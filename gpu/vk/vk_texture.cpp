@@ -2717,7 +2717,7 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
     HT_SCOPE("texture upload_unswizzle_gpu");
 #endif
     VkFormat vf;
-    if (tex.bc || !(tex.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
+    if (tex.bc || tex.sparse || !(tex.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
         !unswizzle_shape(tex.type, tex.astc, tex.format, tex.d.format ? vk_format(tex.nvn_format).format : tex.format,
                          nvn_tex_is_linear(&tex.d), total, tex.block_w, tex.block_h, tex.bpb, &vf))
         return false;
@@ -2773,6 +2773,7 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
     const VkBuffer src_buffer = arena ? arena.buffer : src.buffer;
     const uint64_t src_offset = arena ? arena.offset : src.offset;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, unsw_pipe);
+    descriptors_disturbed();   // (also when a view fails and the CPU path takes over)
     for (uint32_t level = 0; level < tex.levels; level++) {
         const LevelGeo g = level_geo(tex, level);
         bool any = false;
@@ -2815,7 +2816,6 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
         });
     }
     full_barrier(cmd);
-    descriptors_disturbed();
     return true;
 }
 
