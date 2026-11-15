@@ -549,6 +549,7 @@ bool create_device() {
     if (software_dot2_extension_wanted(fadd_driver.driverID, dev.props))
         optional(VK_VALVE_SHADER_MIXED_FLOAT_DOT_PRODUCT_EXTENSION_NAME, dev.mixed_dot_f16);
 #endif
+    optional(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME, dev.depth_bias_control);
     optional(VK_KHR_MAINTENANCE_5_EXTENSION_NAME, dev.maintenance5);
     // (longshot) the GPU's own float add on storage buffers: the game's RED/ATOM.ADD.F32 become one OpAtomicFAddEXT instead
     // of a compare-exchange loop, which gives up after CAS_LOOP_MAX_TRIES attempts and loses that add (eden
@@ -682,6 +683,8 @@ bool create_device() {
     VkPhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE mixed_dot{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MIXED_FLOAT_DOT_PRODUCT_FEATURES_VALVE};
     if (dev.mixed_dot_f16) *tail = &mixed_dot, tail = &mixed_dot.pNext;
 #endif
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
+    if (dev.depth_bias_control) *tail = &dbc, tail = &dbc.pNext;
     VkPhysicalDeviceMaintenance5FeaturesKHR m5{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
     if (dev.maintenance5) *tail = &m5, tail = &m5.pNext;
     VkPhysicalDeviceShaderAtomicFloatFeaturesEXT afloat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
@@ -704,6 +707,11 @@ bool create_device() {
     descriptor_buffer.descriptorBufferCaptureReplay = VK_FALSE;
     dev.view_2d_of_3d = dev.view_2d_of_3d && v2d3d.sampler2DViewOf3D;
     dev.memory_priority = dev.memory_priority && mem_priority.memoryPriority;
+    // (VK_EXT_depth_bias_control: on only with the D24 unit a D24 kept as D32 needs, vk_draw.cpp; the rest off)
+    dev.depth_bias_control = dev.depth_bias_control && dbc.depthBiasControl &&
+                             dbc.leastRepresentableValueForceUnormRepresentation;
+    dbc.depthBiasControl = dbc.leastRepresentableValueForceUnormRepresentation = dev.depth_bias_control;
+    dbc.floatRepresentation = VK_FALSE, dbc.depthBiasExact = VK_FALSE;
     // (VK_KHR_maintenance5 needs dynamic rendering; kept only where A1B5G5R5, NVN's RGB5A1 bit for bit, is sampled and
     // rendered to: vk_formats.cpp. Else RGB5A1 stays A1R5G5B5 with the view's R/B swap, vk_texture.cpp)
     // (nor where custom border colors are made without a format, below: a sampler with one must not sample an A1B5G5R5
