@@ -167,7 +167,7 @@
     X(vkResetQueryPool) \
     X(vkCmdSetDepthClipEnableEXT) X(vkCmdSetLogicOpEXT) X(vkCmdClearAttachments) X(vkCmdSetDepthBoundsTestEnable) \
     X(vkCmdSetCheckpointNV) X(vkGetQueueCheckpointDataNV) X(vkGetDeviceFaultInfoEXT) X(vkCmdWriteBufferMarkerAMD) \
-    X(vkGetDeviceImageMemoryRequirements) X(vkGetDeviceBufferMemoryRequirements) X(vkCmdBindIndexBuffer2KHR) X(vkCmdExecuteCommands) \
+    X(vkGetDeviceImageMemoryRequirements) X(vkGetDeviceBufferMemoryRequirements) X(vkCmdBindIndexBuffer2KHR) X(vkCmdExecuteCommands) X(vkCmdSetDepthBias2EXT) \
     X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)
 
 namespace vkx {
