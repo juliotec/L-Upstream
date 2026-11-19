@@ -2773,7 +2773,7 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
     const VkBuffer src_buffer = arena ? arena.buffer : src.buffer;
     const uint64_t src_offset = arena ? arena.offset : src.offset;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, unsw_pipe);
-    descriptors_disturbed();   // (also when a view fails and the CPU path takes over)
+    descriptors_disturbed();   // (defensive: the cache forgets whatever was pushed here)
     for (uint32_t level = 0; level < tex.levels; level++) {
         const LevelGeo g = level_geo(tex, level);
         bool any = false;
