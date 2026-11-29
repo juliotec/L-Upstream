@@ -1,29 +1,37 @@
 # Fork copy for GitHub Actions (juliotec/L-Upstream): the .forgejo workflow with GitHub's token, runners and artifact actions.
-# Longshot's releases (docs/releases.md; how to make one: RELEASING.md). The same workflow as MagicBeanDev/LongshotLauncher's,
-# but for what is built: here the two builders.
+# Longshot's releases (docs/dev/reference/releases.md; how to make one: "Making a release" there). The same workflow as MagicBeanDev/LongshotLauncher's,
+# but for what is built: here longshot-builder, one self-contained program per platform.
 #
-#   a push to main       the nightly: nightly-<commits since the fork>-<commit>, a pre-release
-#   a tag vX.Y.Z-rc.N    a release candidate, a pre-release (the rc channel)
-#   a tag vX.Y.Z         a stable (the stable channel, and rc too). Longshot's first is v3.0.0
+#   a push to main       the nightly: nightly-<commits since the fork>-<commit>, a pre-release, 5 minutes after the last of a few
+#                        merges in a row (at once when the newest nightly is an hour old, so at least once an hour)
+#                        and none when the commits since the nightly before put nothing on its page (ci:, chore:)
+#   a tag vX.Y.Z         a stable (the stable channel), on a tested nightly's commit. Longshot's first is v3.0.0
 #
-# 1. version: tools.lock is checked first (scripts/tools.py check --require: every tool the Windows and the Linux builder
-#    need is in Longshot's packages), then the version's name; a tag is checked too (scripts/release.py check-tag: its form, on main, above
-#    every release, and as high as the commits since the last stable call for). Either refused builds nothing.
-#    A tag whose commit CI has released already (its nightly; for a stable, its release candidate) names that release in
-#    `checked` (scripts/release.py released-as: published, its SHA256SUMS signed by a key the launcher trusts and naming its
-#    every file; one that is not stops the run). Its run passed every check of the commit, so the build checks that ship
-#    no file are not run again. Its files are not reused: each carries its version (the AppImage's VERSION and Vulkan back
-#    end, the zip's VERSION and builder), and a release never ships a file that names another version.
-# 2. linux, windows: Longshot-<v>-x86_64.AppImage and LongshotBuilder-<v>-windows-x64.zip (build-linux.yml, build-windows.yml).
-# 3. publish: SHA256SUMS over the files and tools.lock, SHA256SUMS.sig (the release key), the notes (git-cliff, cliff.toml),
-#    then a draft release with every file, published last: until then no launcher sees it. A nightly also prunes the
-#    nightlies past the newest 20. Nothing is committed back to the repository.
+# 1. version: the version's name first; a tag is checked too (scripts/release.py check-tag: its form, on main, above every
+#    release, and as high as the commits since the last stable call for). A refused tag builds nothing.
+#    tools.lock is checked by each build job (`longshot-builder dev tools check --require`, with the builder it builds
+#    anyway: every tool the Windows and the Linux builder carry has its line, and every line's archive is in Longshot's
+#    store with its size and SHA-256), before it uploads anything; publish needs both builds, so a refusal ships nothing.
+#    A release only downloads the pinned tools: the Make tools workflow (tools.yml, started by hand) makes and uploads
+#    them, never a release.
+#    A tag on a commit CI has released already (for a stable, the nightly of its commit) reuses none of its files: each
+#    carries its version (the VERSION in what longshot-builder carries), and a release never ships a file that names
+#    another version. The back end's build checks, which ship no file, are CI's (ci.yml's renderer job), not a release's.
+#    The builds take every tool from the store (`longshot-builder dev tools install`) into what longshot-builder carries.
+# 2. linux, windows (build-linux.yml, build-windows.yml), per platform p (linux-x64, windows-x64):
+#    longshot-builder-<v>-<p> (.exe on Windows), the deltas to it from the channel's last 5 releases,
+#    longshot-builder-<from>-to-<v>-<p>.zst-patch, its manifest, longshot-builder-<v>-<p>.json, and RecompLauncher's
+#    longshot-builder-<v>-<p>-recomplauncher.zip (the program as Longshot.exe or Longshot.x86_64, and recomplauncher.json)
+#    (`longshot-builder dev release files` and `recomplauncher`, run by the Linux job's longshot-builder before its pack
+#    is attached; windows runs after linux and takes that program as its tool), uploaded. They restore only the
+#    release's own cache, of downloads each checked by its SHA-256 when used (docs/dev/reference/ci.md).
+# 3. publish: SHA256SUMS over the builds' files and tools.lock, SHA256SUMS.sig (the release key), the notes (git-cliff,
+#    cliff.toml), then a draft release with every file, published last: until then no launcher sees it. A nightly also
+#    prunes the nightlies past the newest 20 that are 5 days old or more. Nothing is committed back to the repository.
 #
-# Secret (RELEASING.md, One-time setup): RELEASE_SIGNING_KEY (the release key's private PEM). Releases are made with the job's
-# own token (forgejo.token, passed to scripts/release.py as RELEASE_TOKEN; no secret, no bot account): on a push to this repository Forgejo gives it write access to this repository's every
-# unit (routers/api/v1/permissions/repo_access.go), so it may make, upload to, publish and delete releases and delete tags
-# here, and nowhere else. No `permissions:` key: Forgejo 17 ignores it (with a warning). Variable: RELEASE_UPLOAD_API (passed to release.py as FORGEJO_UPLOAD_API; Forgejo reserves the FORGEJO_ prefix for variables), the
-# API's address without Cloudflare in front, when a file is larger than its 100 MB upload limit.
+# Secret (docs/dev/reference/releases.md, One-time setup): RELEASE_SIGNING_KEY (the release key's private PEM). Releases
+# are made with the job's own token (secrets.GITHUB_TOKEN, passed to scripts/release.py as RELEASE_TOKEN; no secret, no
+# bot account), which on this repository may make, upload to, publish and delete releases and delete tags here.
 name: Release
 on:
   push:
@@ -45,26 +53,19 @@ jobs:
   version:
     name: The version
     runs-on: ubuntu-24.04  # (a quick job: the runner kept free for these takes it, or any runner with room)
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.name.outputs.tag }}
       ref: ${{ steps.name.outputs.ref }}
-      checked: ${{ steps.name.outputs.checked }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the commit, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none   # (history without file contents: the server sends commits and trees only; files come when read)
           persist-credentials: false
-      - name: The tools
-        run: |
-          # (every tool the Windows and the Linux builder need is in tools.lock and its packages: before any build, not
-          # after both. Neither builder carries its tools: they download them by tools.lock)
-          if ! python3 -I scripts/tools.py check --require; then
-            echo "::error::tools.lock or its packages lack a tool a builder needs; RELEASING.md, Bump a tool"
-            exit 1
-          fi
-      - id: name
+      - name: The version's name (on a push to main, a wait of 5 minutes for more merges first, unless the last nightly is an hour old)
+        id: name
         env:
           RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_FORGE: github
@@ -74,20 +75,47 @@ jobs:
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             tag=${GITHUB_REF#refs/tags/}
             python3 -I scripts/release.py check-tag "$tag" --main origin/main
-            # (the release CI made of this commit already, checked: its build checks are not run again; it stops here when
-            # a release of this commit is not signed or not whole)
-            checked=$(python3 -I scripts/release.py released-as "$ref" --not "$tag")
-            echo "checked=$checked" >> "$GITHUB_OUTPUT"
-            [[ -z $checked ]] || echo "::notice::$checked is this commit's release: its build checks are not run again"
           else
-            # (a nightly whose commit is no longer main's skips itself: the release runs queue one at a time, and of a few
-            # merges in a row only the newest one builds; the one already running goes on)
-            head=$(git rev-parse origin/main)
-            if [[ $GITHUB_EVENT_NAME == push && $head != "$ref" ]]; then
-              echo "::notice::main has moved on to ${head:0:8}: this nightly skips, the newer one builds"
-              echo "tag=" >> "$GITHUB_OUTPUT"
-              echo "ref=$ref" >> "$GITHUB_OUTPUT"
-              exit 0
+            # (merges in a row build one nightly: the release runs queue one at a time, and a nightly whose commit is still
+            # main's waits 5 minutes for more. One whose commit is no longer main's, then or before, skips: the newer one
+            # builds. Unless the newest nightly is an hour old: then it neither waits nor skips, so while merges keep coming a
+            # nightly still comes out each hour, and one after a quiet hour starts at once.)
+            if [[ $GITHUB_EVENT_NAME == push ]]; then
+              age=$(python3 -I scripts/release.py nightly-age) || age=none   # (no answer: it builds)
+              if [[ $age != none ]] && (( age >= 3600 )); then
+                echo "::notice::the newest nightly is an hour old (${age}s): this one builds now, with no wait for more merges"
+              elif [[ $(git rev-parse origin/main) == "$ref" ]]; then
+                echo "::notice::waiting 5 minutes for more merges before naming the nightly (main is still at ${ref:0:12})"
+                for minute in 1 2 3 4 5; do
+                  sleep 60
+                  echo "waited ${minute} of 5 minutes for more merges"
+                done
+                git fetch -q origin main
+              fi
+              head=$(git rev-parse origin/main)
+              if [[ $head != "$ref" ]]; then
+                if [[ $age != none ]] && (( age < 3600 )); then
+                  echo "::notice::main has moved on to ${head:0:8}: this nightly skips, the newer one builds"
+                  echo "tag=" >> "$GITHUB_OUTPUT"
+                  echo "ref=$ref" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+                echo "::notice::main has moved on to ${head:0:8}, but the newest nightly is an hour old (${age}s): this one builds"
+              fi
+            fi
+            # (a nightly whose page would list nothing new since the nightly before, only ci: or chore: commits, is not
+            # made: the next one comes with what follows. git-cliff decides, as for the notes; no answer: it builds)
+            if [[ $GITHUB_EVENT_NAME == push ]]; then
+              news=yes
+              if cliff=$(python3 -I scripts/release.py git-cliff "$RUNNER_TEMP/cliff"); then
+                news=$(GIT_CLIFF=$cliff python3 -I scripts/release.py nightly-news) || news=yes
+              fi
+              if [[ $news == no ]]; then
+                echo "::notice::nothing for the notes since the newest nightly (ci: or chore: commits only): no nightly"
+                echo "tag=" >> "$GITHUB_OUTPUT"
+                echo "ref=$ref" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
             fi
             tag=$(python3 -I scripts/release.py nightly-name)
           fi
@@ -96,29 +124,29 @@ jobs:
           echo "$tag, from $ref"
 
   linux:
-    name: Linux builder
+    name: longshot-builder (Linux)
     needs: version
-    if: needs.version.outputs.tag != ''
+    if: needs.version.outputs.tag != '
     uses: ./.github/workflows/build-linux.yml
     with:
       tag: ${{ needs.version.outputs.tag }}
       ref: ${{ needs.version.outputs.ref }}
-      checked: ${{ needs.version.outputs.checked }}
 
   windows:
-    name: Windows builder
-    needs: version
-    if: needs.version.outputs.tag != ''
+    name: longshot-builder (Windows)
+    # (after linux: its longshot-builder, before its pack, is this job's tool, so a release compiles the builder once per
+    # platform)
+    needs: [version, linux]
+    if: needs.version.outputs.tag != '
     uses: ./.github/workflows/build-windows.yml
     with:
       tag: ${{ needs.version.outputs.tag }}
       ref: ${{ needs.version.outputs.ref }}
-      checked: ${{ needs.version.outputs.checked }}
 
   publish:
     name: Sign and publish
     needs: [version, linux, windows]
-    if: needs.version.outputs.tag != ''
+    if: needs.version.outputs.tag != '
     runs-on: ubuntu-24.04  # (a short job: it starts as the builds end, never behind them; the same machine and secrets)
     timeout-minutes: 60
     env:
@@ -127,47 +155,59 @@ jobs:
       RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_FORGE: github
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the commit, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.ref }}
           fetch-depth: 0
           filter: blob:none   # (history without file contents: the server sends commits and trees only; files come when read)
           persist-credentials: false
-      # (from Forgejo's public address behind Cloudflare, as the build jobs' upload: fetched once more when it failed)
-      - id: download_1
+      # (the programs, deltas and manifests the build jobs uploaded: fetched once more when it failed)
+      - name: Download longshot-builder-linux
+        id: download_1
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: Longshot-linux-x86_64
+          name: longshot-builder-linux
           path: files
-      - if: steps.download_1.outcome == 'failure'
+      - name: Download longshot-builder-linux (again, the first try having failed)
+        if: steps.download_1.outcome == 'failure'
         uses: actions/download-artifact@v4
         with:
-          name: Longshot-linux-x86_64
+          name: longshot-builder-linux
           path: files
-      # (from Forgejo's public address behind Cloudflare, as the build jobs' upload: fetched once more when it failed)
-      - id: download_2
+      # (the programs, deltas and manifests the build jobs uploaded: fetched once more when it failed)
+      - name: Download longshot-builder-windows
+        id: download_2
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: LongshotBuilder-windows
+          name: longshot-builder-windows
           path: files
-      - if: steps.download_2.outcome == 'failure'
+      - name: Download longshot-builder-windows (again, the first try having failed)
+        if: steps.download_2.outcome == 'failure'
         uses: actions/download-artifact@v4
         with:
-          name: LongshotBuilder-windows
+          name: longshot-builder-windows
           path: files
+      # (each platform's program, manifest and RecompLauncher zip, made by its build job: this runner builds and runs no
+      # program of the checkout's, it only signs and publishes files)
       - name: The files
         run: |
           git fetch -q --tags origin
           cp tools.lock files/
           ls -l files
-          test -f "files/Longshot-$TAG-x86_64.AppImage" && test -f "files/LongshotBuilder-$TAG-windows-x64.zip"
+          for p in linux-x64 windows-x64; do
+            exe=; [ "$p" = windows-x64 ] && exe=.exe
+            for f in "longshot-builder-$TAG-$p$exe" "longshot-builder-$TAG-$p.json" "longshot-builder-$TAG-$p-recomplauncher.zip"; do
+              test -s "files/$f" || { echo "::error::the builds made no $f (or an empty one)"; exit 1; }
+            done
+          done
       - name: SHA256SUMS, signed
         env:
           KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
-          [[ -n $KEY ]] || { echo "::error::no RELEASE_SIGNING_KEY secret (RELEASING.md, One-time setup)"; exit 1; }
+          [[ -n $KEY ]] || { echo "::error::no RELEASE_SIGNING_KEY secret (docs/dev/reference/releases.md, One-time setup)"; exit 1; }
           python3 -I scripts/release.py sums files/* --out files/SHA256SUMS
           umask 077
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.pem"
@@ -186,4 +226,4 @@ jobs:
         run: python3 -I scripts/release.py publish "$TAG" --target "$REF" --notes notes.md files/*
       - name: Prune the nightlies
         if: startsWith(needs.version.outputs.tag, 'nightly-')
-        run: python3 -I scripts/release.py prune --keep 20
+        run: python3 -I scripts/release.py prune --keep 20 --keep-days 5

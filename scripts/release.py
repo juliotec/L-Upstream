@@ -45,8 +45,9 @@ this is; $FORGEJO_API, $FORGEJO_UPLOAD_API):
         no launcher sees it. A draft left by a failed run of the same tag is reused. The page is the notes under a header
         (release_page): the launcher's, big download links to its own files; Longshot's, "to play, get the Longshot
         Launcher", with longshot.magicbean.dev's links to the newest launcher of the same channel
-    python -I scripts/release.py prune [--keep 5]
-        the nightly releases and their tags past the newest <keep>; nothing else is ever deleted
+    python -I scripts/release.py prune [--keep 5] [--keep-days 0]
+        the nightly releases and their tags past the newest <keep> and older than <keep-days> days; nothing else is ever
+        deleted
     python -I scripts/release.py released-as <commit> [--not <tag>]
         the published release CI made of that commit (a nightly, or a release candidate under its stable), its SHA256SUMS
         signed by a key the launcher trusts and naming its every file; nothing when there is none. A release of the commit
@@ -244,6 +245,15 @@ def nightly_name(product, root=ROOT):
     return "nightly-%s-%s" % (count, git("rev-parse", "--short=8", "HEAD", root=root))
 
 
+def age_of(rel, now=None):
+    """The seconds since a release came out (its published_at, else created_at), or None when it says neither"""
+    stamp = rel.get("published_at") or rel.get("created_at")
+    if not stamp:
+        return None
+    when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    return int((time.time() if now is None else now) - when.timestamp())
+
+
 def nightly_age(rels, now=None):
     """The seconds since the newest published nightly came out (its published_at, else created_at), or None when there is
     none: a nightly that waited for more merges still builds when the one before is an hour old"""
@@ -251,11 +261,7 @@ def nightly_age(rels, now=None):
     if not published:
         return None
     newest = max(published, key=lambda r: int(NIGHTLY.match(r["tag_name"]).group(1)))
-    stamp = newest.get("published_at") or newest.get("created_at")
-    if not stamp:
-        return None
-    when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    return int((time.time() if now is None else now) - when.timestamp())
+    return age_of(newest, now)
 
 
 def previous_tag(tag, first_major, root=ROOT):
@@ -743,14 +749,17 @@ def publish(tag, target, notes_file, files, product):
     print("published %s: %s/%s/releases/tag/%s" % (tag, "https://github.com" if on_github() else SERVER, repo, tag))
 
 
-def prune(keep, product):
-    """The published nightlies past the newest keep, and the drafts of nightlies older than the newest published one (left
-    by failed runs), with their tags; never a stable or a release candidate (the build tools are packages, not releases)"""
+def prune(keep, product, keep_days=0, now=None):
+    """The published nightlies past the newest keep that are also older than keep_days days (one that says no age is kept),
+    and the drafts of nightlies older than the newest published one (left by failed runs), with their tags; never a stable or a
+    release candidate (the build tools are packages, not releases)"""
     repo = repo_of(product)
     count = lambda r: int(NIGHTLY.match(r["tag_name"]).group(1))
     nightlies = sorted((r for r in releases(repo) if NIGHTLY.match(r["tag_name"])), key=count, reverse=True)
     published = [r for r in nightlies if not r.get("draft")]
-    gone = published[keep:] + [r for r in nightlies if r.get("draft") and published and count(r) < count(published[0])]
+    old = lambda r: age_of(r, now) is not None and age_of(r, now) >= keep_days * 86400
+    gone = [r for r in published[keep:] if old(r)] + \
+        [r for r in nightlies if r.get("draft") and published and count(r) < count(published[0])]
     for r in gone:
         api("DELETE", "/repos/%s/releases/%d" % (repo, r["id"]))
         api("DELETE", ("/repos/%s/git/refs/tags/%s" if on_github() else "/repos/%s/tags/%s") % (repo,
@@ -907,6 +916,7 @@ def main(argv=None):
     s.add_argument("files", nargs="+")
     s = sub.add_parser("prune")
     s.add_argument("--keep", type=int, default=5)
+    s.add_argument("--keep-days", type=float, default=0, help="also keep every nightly younger than this many days")
     sub.add_parser("channels")
     s = sub.add_parser("released-as")
     s.add_argument("commit")
@@ -1007,7 +1017,7 @@ def main(argv=None):
     elif a.cmd == "publish":
         publish(a.tag, a.target, a.notes, a.files, product)
     elif a.cmd == "prune":
-        prune(a.keep, product)
+        prune(a.keep, product, a.keep_days)
     elif a.cmd == "git-cliff":
         print(fetch_git_cliff(a.folder))
     elif a.cmd == "artifacts":
