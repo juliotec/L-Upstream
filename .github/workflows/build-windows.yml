@@ -253,7 +253,7 @@ jobs:
           "$wine" "dist/longshot-builder-$TAG-windows-x64.exe" --version | tee "$RUNNER_TEMP/version.txt"
           grep -q "^longshot-builder " "$RUNNER_TEMP/version.txt"
           start=$(date +%s%N)
-          "$wine" "dist/longshot-builder-$TAG-windows-x64.exe" sources --cache 'C:\longshot-cache'
+          "$wine" "dist/longshot-builder-$TAG-windows-x64.exe" dev sources --cache 'C:\longshot-cache'
           echo "first start: $(( ($(date +%s%N) - start) / 1000000 )) ms to unpack"
 
       # (the release's stamps (the program run under Wine), the deltas from its channel's last releases and its manifest
