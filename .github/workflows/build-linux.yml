@@ -47,7 +47,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           for try in 1 2 3; do
-            apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl xz-utils zstd python3 \
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends git ca-certificates curl xz-utils zstd python3 \
               build-essential && break
             [ "$try" = 3 ] && exit 1
             echo "::notice::the package install failed: trying again in 20 s ($try of 3)"
