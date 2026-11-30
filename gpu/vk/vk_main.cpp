@@ -512,6 +512,7 @@ bool create_device() {
     if (software_dot2_extension_wanted(fadd_driver.driverID, dev.props))
         optional(VK_VALVE_SHADER_MIXED_FLOAT_DOT_PRODUCT_EXTENSION_NAME, dev.mixed_dot_f16);
 #endif
+    optional(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME, dev.depth_bias_control);
     // (longshot) the GPU's own float add on storage buffers: the game's RED/ATOM.ADD.F32 become one OpAtomicFAddEXT instead
     // of a compare-exchange loop, which gives up after CAS_LOOP_MAX_TRIES attempts and loses that add (eden
     // spirv_emit_context.cpp DefineStorageBuffers). By default with NVIDIA's driver, AMD's Windows driver on 0x1114 from 0x8001a0, and Intel's Windows driver on the
@@ -648,6 +649,8 @@ bool create_device() {
     VkPhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE mixed_dot{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MIXED_FLOAT_DOT_PRODUCT_FEATURES_VALVE};
     if (dev.mixed_dot_f16) *tail = &mixed_dot, tail = &mixed_dot.pNext;
 #endif
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
+    if (dev.depth_bias_control) *tail = &dbc, tail = &dbc.pNext;
     VkPhysicalDeviceShaderAtomicFloatFeaturesEXT afloat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
     if (atomic_float) *tail = &afloat, tail = &afloat.pNext;
     VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
@@ -666,6 +669,11 @@ bool create_device() {
     descriptor_buffer.descriptorBufferCaptureReplay = VK_FALSE;
     dev.view_2d_of_3d = dev.view_2d_of_3d && v2d3d.sampler2DViewOf3D;
     dev.memory_priority = dev.memory_priority && mem_priority.memoryPriority;
+    // (VK_EXT_depth_bias_control: on only with the D24 unit a D24 kept as D32 needs, vk_draw.cpp; the rest off)
+    dev.depth_bias_control = dev.depth_bias_control && dbc.depthBiasControl &&
+                             dbc.leastRepresentableValueForceUnormRepresentation;
+    dbc.depthBiasControl = dbc.leastRepresentableValueForceUnormRepresentation = dev.depth_bias_control;
+    dbc.floatRepresentation = VK_FALSE, dbc.depthBiasExact = VK_FALSE;
     coop.cooperativeMatrixRobustBufferAccess = VK_FALSE;
 #ifdef VK_VALVE_shader_mixed_float_dot_product
     {   // (only the f16 one into f32 on: the one the Dot2 form emits)
@@ -726,6 +734,7 @@ bool create_device() {
     // (longshot) the occlusion queries' real counts (vk_replay.cpp, RX_VK_OCC_QUERIES): a sample count, not only "any", and
     // their reset from the CPU once read (both on when the device has them: the queried chain is what it is created with)
     dev.occlusion_precise = f.features.occlusionQueryPrecise == VK_TRUE;
+    dev.depth_bias_clamp = f.features.depthBiasClamp == VK_TRUE;
     dev.host_query_reset = f12.hostQueryReset == VK_TRUE;
     dev.custom_border_color = dev.custom_border_color && border.customBorderColors && border.customBorderColorWithoutFormat;
     dev.depth_clip_control = dev.depth_clip_control && clip.depthClipControl;
