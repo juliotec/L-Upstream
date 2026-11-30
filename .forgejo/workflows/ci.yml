@@ -2,18 +2,18 @@
 # ShellCheck, actionlint); the third-party parts and the guide screenshots; the Rust workspace's checks (rustfmt, clippy,
 # cargo test, then the builder end to end on a synthetic game, from the same build); the host's C compiled for Windows
 # (scripts/check_host_compile.py, with llvm-mingw); the renderer built alone for Linux and Windows, without and with AMD
-# FSR 4, when the change touches it (longshot-builder compile --only renderer); tests/run_all.py's game-free checks, in
+# FSR 4, when the change touches it (longshot-builder dev compile --only renderer); tests/run_all.py's game-free checks, in
 # 2 parts (the shader recompiler's SPIR-V fixtures among them); the website's build and checks, whose dist/ is the pull
-# request's preview (website.yml). The title and the description are pr-description.yml's. No game data is involved.
+# request's preview (MagicBeanAdmin/Release's longshot-website-preview.yml). The title and the description are pr-description.yml's. No game data is involved.
 # There is no Windows runner: what only Windows can check is in docs/dev/reference/releases.md, "Windows tester".
 #
 # The jobs that need tools run in a CI image (scripts/linux/checks.Dockerfile, its tools installed by
 # scripts/linux/ci_setup.sh): git.magicbean.dev/magicbeandev/longshot-ci-checks:<tag> (the compilers and Rust: rust,
 # host-windows, tests) or longshot-ci-lite:<tag> (lint, website), each tag a hash of the images' inputs, which
-# ci-image.yml pushes from main only. A pull request that changes those inputs has no image yet: its jobs run ci_setup.sh first, on
-# the runners' own Ubuntu 24.04, so it is checked with its own tools and pushes nothing (job changes,
-# scripts/linux/ci_image.sh). Caches are read by every run and written only by a push to main, so a pull request never
-# writes what another reads (docs/dev/reference/ci.md, Caches): main's tree (scripts/ci_git_base.sh), the registry crates'
+# MagicBeanAdmin/Release's longshot-ci-image.yml pushes from main only. A pull request that changes those inputs has
+# no image yet: its jobs run ci_setup.sh first, on the runners' own Ubuntu 24.04, so it is checked with its own tools
+# and pushes nothing (job changes, scripts/linux/ci_image.sh). Caches are read by every run and written only by a push
+# to main, so a pull request never writes what another reads (docs/dev/reference/ci.md, Caches): main's tree (scripts/ci_git_base.sh), the registry crates'
 # builds (scripts/ci_cargo_prune.py), ccache's objects, llvm-mingw's and tools.lock's downloads. A pull request that
 # changes only the site, the docs or the other workflows' files skips the compiling jobs (job changes,
 # scripts/ci_changes.py); a push to main runs every job. A pull request's newer push cancels its older run.
@@ -518,7 +518,7 @@ jobs:
       - name: The object store's key
         id: store
         env:
-          FILES: ${{ hashFiles('gpu/**', 'host/**', 'game/**/*.h', 'third_party/**', 'assets/longshot.png', 'assets/profiles/**', 'builder/**', 'Cargo.lock', 'tools.lock') }}
+          FILES: ${{ hashFiles('gpu/**', 'host/**', 'game/**/*.h', 'third_party/**', 'assets/longshot*.png', 'assets/longshot*.ico', 'assets/profiles/**', 'builder/**', 'Cargo.lock', 'tools.lock') }}
         run: |
           echo "prefix=renderer-store-$SYSTEM-" >> "$GITHUB_OUTPUT"
           echo "key=renderer-store-$SYSTEM-$FILES" >> "$GITHUB_OUTPUT"
@@ -530,7 +530,7 @@ jobs:
           restore-keys: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') && steps.store.outputs.prefix || '' }}
       - name: ${{ matrix.module }}
         run: |
-          "$BUILDER" compile --only renderer --work "$RUNNER_TEMP/vk-work" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
+          "$BUILDER" dev compile --only renderer --work "$RUNNER_TEMP/vk-work" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
             --jobs "$(nproc)" | tee "$RUNNER_TEMP/vk.log"
           test "${PIPESTATUS[0]}" -eq 0
           if grep -q "with AMD FSR 4" "$RUNNER_TEMP/vk.log"; then echo "::error::built with AMD FSR 4 unasked"; exit 1; fi
@@ -538,7 +538,7 @@ jobs:
       - name: ${{ matrix.module }} with AMD FSR 4
         if: ${{ !cancelled() }}
         run: |
-          "$BUILDER" compile --only renderer --work "$RUNNER_TEMP/vk-fsr" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
+          "$BUILDER" dev compile --only renderer --work "$RUNNER_TEMP/vk-fsr" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
             --jobs "$(nproc)" --upscaler fsr4 | tee "$RUNNER_TEMP/vk-fsr.log"
           test "${PIPESTATUS[0]}" -eq 0
           grep -q "with AMD FSR 4" "$RUNNER_TEMP/vk-fsr.log"
@@ -672,7 +672,7 @@ jobs:
 
   # (on every change, not only website/ ones: the site reads docs/ and the repository's files, so other changes can break
   # it. No secrets here. A pull request's built site (dist/) is kept as the artifact website-dist-<head commit>, which
-  # website.yml's preview uploads as files, from main's code: the site is built once)
+  # MagicBeanAdmin/Release's longshot-website-preview.yml uploads as files, from its own code: the site is built once)
   website:
     name: Website build and checks
     needs: changes

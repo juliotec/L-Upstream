@@ -8,7 +8,7 @@ a pack, a cache or a profile ([the rule with no exceptions](../../CONTRIBUTING.m
 Everything a build makes from the dump goes to its `--out` folder, its work folder and the stores: with `mise run
 build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOCALAPPDATA%\longshot-dev` on Windows;
 [where dev data lives](reference/build.md#where-dev-data-lives)); with `longshot-builder` alone, the per-user cache
-(`~/.cache/longshot-builder`, `%LOCALAPPDATA%\Longshot\Builder`), or `--work`.
+(`~/.cache/longshot-builder`, `%LOCALAPPDATA%\Longshot\Builder`), or `dev build --work`.
 
 ## 1. Get the code and set it up
 
@@ -157,7 +157,7 @@ headers) in the checkout's `tools/`, as longshot-builder carries them. Without t
 The release's Linux `longshot-builder` is linked against glibc 2.35 (tools.lock's sysroot; its windows load X11 or
 Wayland at run time) and carries the same tools, so it and a game built with it run on glibc 2.35 and newer with a Vulkan 1.3 driver (mesh shaders recommended). Nobody makes the tools themselves to
 build: CI makes each archive from its pins and uploads it, and `tools.lock` names it. Only someone bumping a pin makes one
-(`builder/tools/make.sh`, or the Make tools workflow: [bumping a tool](reference/releases.md#bumping-a-tool)).
+(`builder/tools/make.sh`, or the Check tools workflow: [bumping a tool](reference/releases.md#bumping-a-tool)).
 
 `RX_TARGET=windows` builds the Windows game on Linux, with llvm-mingw's Linux build in `LONGSHOT_MINGW` (the checkout's
 Windows `cpm` and `sdl` from `cargo run --release -p longshot-builder -- dev tools install . --system windows-x64`: its llvm-mingw, a Windows program, is not taken).
@@ -172,15 +172,22 @@ checks every file's SHA-256, and asks you to accept the vendor's license first (
 | `python -I scripts/fetch.py dlss [--platform linux\|windows]` | NVIDIA's DLSS SDK, in your development folder's `sdk/ngx-<platform>`, where `dev.py`'s builds take it; for other builds, `LONGSHOT_NGX_SDK=<sdk folder>` |
 | `python -I scripts/fetch.py fsr [--game <game folder>]` | AMD's FSR 4 runtime (Windows); build with `--upscaler fsr4` |
 | `python -I scripts/fetch.py xess [--game <game folder>]` | Intel's `libxess.dll` (Windows) |
+| `python -I scripts/fetch.py streamline [--game <game folder>]` | NVIDIA Streamline's SDK (Windows), for DLSS Frame Generation through Streamline, in your development folder's `sdk/sl`; build with `LONGSHOT_SL_SDK=<sdk folder>` to compile with it in place of the headers in `third_party/streamline`, which every Windows build with DLSS compiles with. `--game` copies its runtime beside that folder's `longshot.exe`, unless a runtime file of another release is there: that one is left alone, nothing is copied, and the output says which |
 
 Each takes another folder as its last argument. A player's build needs none of this: `longshot-builder --upscaler ...
 --accept-licenses ...` downloads the same pinned files itself ([the upscalers' runtimes](reference/build.md#the-upscalers-runtimes)).
 `dev.py`'s builds take DLSS when they find an NGX SDK, and FSR 4 with `--fsr`.
 
-Never share a game folder built with the DLSS SDK. On Windows, never put NGX's core (`_nvngx.dll`) beside the game.
+Never share a game folder built with the DLSS SDK or with Streamline's. On Windows, never put NGX's core (`_nvngx.dll`)
+beside the game.
 A change to the pinned DLSS release updates `scripts/fetch.py` (`DLSS_COMMIT` and its table), `tests/test_ngx_sdk.py`
 and the release named in the Longshot Launcher's license text (`App/ViewModels/SettingsStepViewModel.cs` in
-MagicBeanDev/LongshotLauncher).
+MagicBeanDev/LongshotLauncher). A change to the pinned Streamline release updates `scripts/sl_sdk.py` (`VERSION`, the
+zip's SHA-256 and its tables), the builder's (`builder/crates/build-driver/src/runtimes.rs`: `SL_REPO`, `SL_ZIP`,
+`SL_RUNTIME`), `third_party/streamline` (the release's headers, LF, with their `PROVENANCE.md`, then
+`python -I scripts/check_third_party.py --update streamline`) and `tests/test_sl_sdk.py`, which checks they agree; the old runtime's names and SHA-256s go in
+`EARLIER_PINS` there, so a game folder's runtime of the earlier pin is still the builder's to replace, never kept as
+the player's. The receipt asked of players moves with the pin (`SL_PIN`).
 
 ## 4. Build a game folder from your dump
 
@@ -191,14 +198,16 @@ build warns). The game folder reads its romfs from the .nup: keep the .nup where
 the [requirements](../user/requirements.md).
 
 ```sh
-longshot-builder build --game "path/game.nup" --out <game folder> --language en-US    # from a .nup
-longshot-builder build --game <folder with romfs/ and exefs/> --out <game folder>     # from an unpacked dump
-longshot-builder check --game "path/game.nup"                                         # check the game and version only
-longshot-builder update <game folder>                                                 # build the folder again
+longshot-builder dev build --game "path/game.nup" --out <game folder> --language en-US    # from a .nup
+longshot-builder dev build --game <folder with romfs/ and exefs/> --out <game folder>     # from an unpacked dump
+longshot-builder check --game "path/game.nup"                                             # check the game and version only
+longshot-builder build --profile <dir> --game "path/game.nup"                             # a profile's game folder, as players build it
 ```
 
-`mise run build -- <the same arguments>` compiles this checkout's `longshot-builder` and runs it with the tree, your
-development folder's store and its `work/` as the work folder (`dev.py packs run --`). Useful options: `--work
+Run again into the same folder, `dev build` builds only what changed.
+
+`mise run build -- build --game ... --out ...` compiles this checkout's `longshot-builder` and runs it with the tree, your
+development folder's store and its `work/` as the work folder (`dev.py packs run --`, which puts the `dev` in). Useful options of `dev build`: `--work
 <folder>`, `--jobs N`, `--compile-shaders most|all`, `--no-prepare-shaders`, `--upscaler dlss,fsr4,xess` with
 `--accept-licenses nvidia,amd,intel`; all of them, the switches and the errors are in [the build](reference/build.md). How long a first build
 takes: [build times](reference/build.md#build-times). The built game's own arguments are in [advanced
@@ -213,7 +222,7 @@ Players build through the [Longshot Launcher](https://longshot.magicbean.dev/dow
 yourself, take its file for your platform from [the releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases)
 (`longshot-builder-<v>-linux-x64`, `longshot-builder-<v>-windows-x64.exe`), check it against `SHA256SUMS`, and run it as
 above; it needs nothing else, and unpacks what it carries into its cache at the first use (about 2 s).
-`--cache` (or `LONGSHOT_CACHE`) on an external SSD keeps that, the work folders and the stores there.
+`LONGSHOT_CACHE` on an external SSD keeps that, the work folders and the stores there.
 
 ## Repository layout
 
@@ -227,7 +236,7 @@ above; it needs nothing else, and unpacks what it carries into its cache at the 
 | `game/sites/` | One folder per supported game build, `<build id>/locations.toml`: where each hook site is in that build, which the lift finds and hooks ([hooks.md](reference/hooks.md)). Function names, offsets and a few masked instruction words; no other game data. In `host/` because every `longshot-builder` carries it: a pull request built with a nightly's tools gets its own tables |
 | `gpu/vk/` | The Vulkan renderer, with Eden's shader recompiler and sirit ([architecture](reference/architecture.md)) |
 | `gpu/render/`, `gpu/third_party/` | The op stream the host records and the renderer replays; suyu's headers, kept whole (none of its sources is compiled) |
-| `scripts/` | Development builds, test runs, profile readers, release tooling (`longshot_builder.py`: the release's `longshot-builder` built with the pinned Rust; its pack and deltas are `longshot-builder dev release`); `scripts/linux/` (the Linux build tools) |
+| `scripts/` | Development builds, test runs, profile readers, release tooling (`longshot_builder.py`: the release's `longshot-builder` and `longshot-packager` built with the pinned Rust; the latter makes its pack and deltas); `scripts/linux/` (the Linux build tools) |
 | `tests/` | The game-free checks ([developing](developing.md#run-the-checks)) |
 | `third_party/` | Unmodified upstream code, each part with its `PROVENANCE.md` |
 | `assets/` | Shipped data: the guest profile and the renderer's profile (`profiles/`), pipeline state lists (`pipeline_states/`), scrubbed saves (`saves/`) |

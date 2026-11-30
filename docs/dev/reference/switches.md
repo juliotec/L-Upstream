@@ -14,10 +14,12 @@ switches are in [profiling](profiling.md). When to add a switch and how to choos
 At start the game takes switches from, in order:
 
 1. **The environment.** A name already set when the game starts wins.
-2. **`longshot_env.txt`** beside `image.bin`, or the file `HOS_ENV_FILE=<path>` names instead. A line for a name the
-   environment already set is left out, and the log says so.
+2. **One switches file.** An explicit `HOS_ENV_FILE` selects that file alone. Otherwise the game reads
+   `<profile>/longshot_env.txt` when present, falling back to `config/longshot_env.txt` in an organized build or
+   `longshot_env.txt` at the root of an older build when the profile has no file or the game starts without a profile. An empty profile file overrides the build file.
+   The log identifies lines skipped because the environment already set their values.
 
-Settings from the Insert menu live in a separate file, [`longshot_options.ini`](#the-options-file). A `player` switch that
+Settings from the Insert menu live in the profile's [`settings.ini`](#the-options-file). A `player` switch that
 stands in for a menu row overrides it for that run only; the options file keeps the player's own value.
 
 ### longshot_env.txt
@@ -115,6 +117,7 @@ Keys whose numbers are not obvious from the row:
 | `hud_health_x/y/scale`, `hud_buttons_x/y/scale`, `hud_minimap_x/y/scale` | Custom HUD placement, with horizontal and vertical offsets in percent of the picture and scale in percent of the usual size |
 | `key_toggle_hud`, `pad_toggle_hud` | Session HUD shortcut, unbound by default. Uses the Controls page's normal binding format |
 | `walk_mode` | 0 Hold, 1 Toggle |
+| `keyboard` | The Controls page's Keyboard row (`HOS_OPT_KEYBOARD`, `host/nn_hid.c` `keyboard_counts`): 1 On (the default: the keyboard's controls and the menu's keys count beside a controller), 0 Auto (they count only while no controller is connected, so Steam Input's Desktop layout on a Steam Deck in Desktop Mode does not double them), 2 Off. With no controller connected the open menu keeps the keyboard whatever the row says, so Off can still be undone without a mouse. Mouse buttons stay independent |
 | `dlss5_detail`, `dlss5_colour`, `dlss5_intensity`, `dlss5_local_structure`, `dlss5_local_tone`, `dlss5_skin` | The DLSS 5 rows that show 0 to 2, in hundredths (`154` is 1.54); `dlss5_skin=-100` follows the local structure. `dlss5_highlight` is in tenths (`20` is 2.0x), `dlss5_resolution` a percent of the picture, `dlss5_style` 0 Standard, 1 Natural, 2 Cinematic, `dlss5_strengths` 0 As in OptiScaler, 1 Model defaults, 2 Applied |
 | `threaded_rendering` | The Debug tab's Threaded rendering row (`gpu/vk/threaded_rendering.h`): 0 Auto (default), 1 On (`RX_VK_ASYNC=1` and `RX_VK_RECORDER=thread`), 2 Off. Auto goes by the physical cores the process may run on (`usable_cores` in `gpu/vk/vk_progcache.cpp`): 4 or more cores, the render thread and the recorder thread, as On; fewer, Off. Where only buffer-pool mirrors are absent (integrated GPUs where `!f.discrete()`, or `RX_VK_MIRROR=0`), Auto keeps the render thread off and runs the recorder thread alone with 6 or more physical cores (`kAutoRecorderOnlyCores`), and Off with fewer. Auto is also Off, whatever the cores, where the mode is not safe on the run (the capture off, `RX_VK_LOW_SPEC`, a frame dump, a benchmark replay). `threaded::kAutoEnabled` turned off makes Auto Off on every PC |
 
@@ -130,6 +133,12 @@ The switches players are pointed to (`RX_VK_ASTC_RGBA8`, `RX_VK_MESH_NOCULL` on 
 ([advanced setup](../../user/advanced.md#switches-longshot_envtxt), [common problems](../../user/common-issues.md)).
 Scripted input, screenshots, frame dumps and crash switches are in [developing](../developing.md#run-the-game-for-a-test).
 Upscaler switches are in [upscalers](upscalers.md#switches).
+
+### Game-free checks
+
+| Switch | What it does |
+|---|---|
+| `LONGSHOT_CHECK_CACHE=<folder>\|0` | Where `tests/run_all.py` keeps compiled checks, shared across worktrees. Unset: `%LOCALAPPDATA%\Longshot\check-cache` on Windows when available, else `$XDG_CACHE_HOME/longshot-checks` or `~/.cache/longshot-checks`. Set a folder to move it, or `0` to turn it off. |
 
 ### Switches for test runs
 
@@ -170,7 +179,7 @@ These override a menu row for the run only (kind `player`).
 | `HOS_FULLSCREEN=0/1` | Fullscreen |
 | `HOS_OUTPUT_RES=<w>x<h>`, `HOS_ASPECT=<ratio>`, `HOS_HANDHELD=1` | Output resolution, Aspect ratio, handheld profile |
 | `HOS_DYNRES=0/1`, `HOS_REALTIME_STEP=0/1`, `HOS_TEXT_SPEED=0..3` | Resolution (Auto), Game speed, Text speed |
-| `HOS_FPS_MAX=<30 or 61..1000>` | Game frame rate cap |
+| `HOS_FPS_MAX=<30, 45 or 61..1000>` | Game frame rate cap |
 | `HOS_WIDE_UI=0/1` | HUD layout on a screen that is not 16:9 |
 | `HOS_PAD_SPEAKER_VOLUME=<0-200>`, `HOS_PAD_SPEAKER_HEADPHONE_MODE=<0-2>`, `HOS_PAD_SPEAKER_<CLASS>=<0-2>` | Controller speaker: Speaker volume, Headphones on the controller (0 Off, 1 Controller sounds, 2 All sound), a kind of sound's row (`NAVI_VOICE`, `NAVI_SOUND`, `TARGET`, `OCARINA`, `PICKUP`, `ITEM`, `FAIRY`, `UI`, `AGONY`, `LOW_HEALTH`, `FISHING`, `BOTTLE`: 0 Off, 1 Controller only, 2 Controller + TV) |
 | `RX_VK_DEVICE=<n>` | GPU device (the index of `vk: device <n>` in the log) |
@@ -179,11 +188,12 @@ These override a menu row for the run only (kind `player`).
 | `RX_VK_DLSS=0/1/2`, `RX_VK_FSR4=0/1/2`, `RX_VK_XESS=0/1/2`, `RX_VK_FSR=0/1` | Upscaler: `0` never, `1` the upscaler, `2` its native AA |
 | `RX_VK_FSR4_MODEL=auto\|lite` | The FSR 4 network for one run: Auto lets AMD pick, Lite forces the INT8 Lite provider |
 | `RX_VK_FSR4_STANDIN=0` | No FSR 4 on a GPU AMD's library lists no FSR 4 model for (by default the INT8 Lite provider stands in there) |
-| `RX_VK_FRAMEGEN=0`, `RX_VK_FRAMEGEN_MULT=2..8`, `RX_VK_DLSS_FG=0/1`, `RX_VK_FSR_FG=0/1` | Frame generation (`RX_VK_FRAMEGEN=0` keeps it off whatever the menu says) |
+| `RX_VK_FRAMEGEN=0`, `RX_VK_FRAMEGEN_MULT=2..8`, `RX_VK_DLSS_FG=0/1`, `RX_VK_FSR_FG=0/1`, `RX_VK_DLSSG=0` | Frame generation (`RX_VK_FRAMEGEN=0` keeps it off whatever the menu says; `RX_VK_DLSSG=0` keeps DLSS FG on NGX in a build with NVIDIA Streamline: [upscalers](upscalers.md#dlss-fg-through-streamline)) |
 | `RX_VK_ASYNC=0/1`, `RX_VK_RECORDER=sync\|defer\|thread` | Threaded rendering: the render thread, the recorder (the parallel replay is gone: [threads.md](threads.md)) |
 | `RX_VK_COMPILE_SHADERS=most\|all` | Compile shaders |
 | `RX_VK_NO_INTEL_SERIAL=1/0` | Intel shader compiles: Side by side, One at a time ([below](#intels-compiler-on-windows)) |
 | `RX_VK_ASTC_RGBA8=1` | ASTC as RGBA8 (Debug tab): ASTC textures decoded to RGBA8 instead of BC, which takes much more memory |
+| `RX_VK_QUEUE_PRIORITY=low\|medium\|high\|realtime\|off` | Game queue priority (Debug tab): the replay's queue's global priority for the run, at any level its queue family lists and on any driver, frame generation's row then taking no restart; the row is locked while it is set |
 
 ### The controller speaker
 
@@ -207,7 +217,7 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | Switch | What it does |
 |---|---|
 | `RX_VK_VALIDATION=1` | The Khronos validation layer |
-| `RX_VK_CHECKPOINTS=0` | No NVIDIA draw checkpoints (on by default: after a lost device they name the draw) |
+| `RX_VK_CHECKPOINTS=1` | A marker before each draw and dispatch (NVIDIA's diagnostic checkpoints; AMD buffer markers where NV's are missing): after a lost device they name the draw. Off by default, since each costs recording time; `ext` enables the NVIDIA extension without the markers |
 | `RX_VK_FAULT_INFO=1` | At a device loss, also query the driver's fault info |
 | `RX_VK_GPU_HANG_SEC=<s>` | GPU work that finishes nothing for this long (30) is a hang that ends the game; `0` only logs |
 | `RX_VK_HANG_DUMP=<file>` | Every thread's stack to the file once no frame was shown for `RX_VK_HANG_SEC` seconds |
@@ -229,7 +239,8 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | `RX_VK_TRANSLATE_WAIT_MS=<ms>` | Bound the wait for translating shaders, then leave their draws out (off by default) |
 | `RX_VK_DRIVER_FAULTS=0/2` | Ask the driver again for programs it faulted on (`0`), or build one at a time on every driver (`2`) |
 | `RX_VK_PROGRAM_CACHE_ZSTD=1` | Keep translated programs zstd-compressed in `longshot_programs.zst.bin`, a file of its own: `longshot_programs.bin` is left alone, and the first run translates every program again. Its records are only read whole, so programs load before the title (`RX_VK_LOAD=start`'s way, `load_default.h`) |
-| `LONGSHOT_SHADER_STORE=<folder>\|0` | Where the shader store keeps the programs' SPIR-V once for every game folder (`spirv.pack`, `spirv.idx`, `spirv.lock`; [architecture](architecture.md)). Unset: `%LOCALAPPDATA%\Longshot\shaders`, on Linux `$XDG_CACHE_HOME/longshot/shaders` (else `~/.cache/longshot/shaders`). `0`: none, each record keeps its SPIR-V as before. A cache written for another store starts over at the next start; one whose store did not open this run (a file held by another program) is kept for the next. Kept for the game `longshot-builder` and the launcher start (`build_driver::shaders::game_env`: the preparation at the build, the launcher's Play), so it is set where the build runs too. Not with `RX_VK_PROGRAM_CACHE_ZSTD` |
+| `LONGSHOT_SHADER_STORE=<folder>\|0` | Where the shader store keeps the programs' SPIR-V once for every game folder (`spirv.pack`, `spirv.idx`, `spirv.lock`; [architecture](architecture.md)). Unset: `%LOCALAPPDATA%\Longshot\shaders`, on Linux `$XDG_CACHE_HOME/longshot/shaders` (else `~/.cache/longshot/shaders`). `0`: none, each record keeps its SPIR-V as before. A cache written for another store starts over at the next start; one whose store did not open this run (a file held by another program) is kept for the next. With the variable unset, a direct start tries the store named in `longshot_shader_store_ref.txt` when the record matches the primary program cache. If the recorded custom store is unavailable within 750 ms, the game preserves the primary cache and uses a separate writable fallback with the standard store, or with inline SPIR-V if it cannot open the standard store. A missing standard store is recreated. Kept for the game `longshot-builder` and the launcher start (`build_driver::shaders::game_env`: the preparation at the build, the launcher's Play), so it is set where the build runs too. Not with `RX_VK_PROGRAM_CACHE_ZSTD` |
+| `LONGSHOT_PREVIOUS_SHADER_STORE=<former path>` | Builder migration hint for a custom SPIR-V store moved before upgrading. Use the exact original path spelling alongside the current `LONGSHOT_SHADER_STORE`. The builder verifies the old cache's GPU/driver hash and the current store's pack and index. The old path is used only to reconstruct the key. After a successful preparation the hint can be removed. |
 
 #### Intel's compiler on Windows
 
@@ -325,6 +336,7 @@ The memory budget and its `vk: budget:` lines are in [architecture](architecture
 
 | Switch | What it does |
 |---|---|
+| `HOS_MOVIE_PACE=0` | Leave pacing at the Game frame rate cap during movies instead of raising a 60 FPS cap to 240 for movie pictures (issue #73); explicit 30 and 45 FPS caps use the selected rate during movies |
 | `RX_VK_MOVIE_UPSCALE=linear` | The movies' neural upscale always replaced by a linear one (by default only where the networks can't run or measure too slow). `RX_VK_NETWORK_KEEP=all` wins over it |
 | `HOS_VIDEO_NO_CATCHUP=1` | Never skip pictures that are behind the movie's sound (by default they are, decoding ahead at most a picture's time in a frame, and not while the decoder is slower than the movie) |
 | `HOS_VIDEO_NO_HOLD=1` | Hand a movie's next picture out whenever the game asks for it, even when it is ahead of the movie's clock (by default one more than 25 ms early waits, and the last picture is shown again: issue 1964) |

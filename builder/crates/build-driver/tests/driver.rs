@@ -159,6 +159,156 @@ fn tree(d: &Path) -> PathBuf {
     root
 }
 
+/// A player's report: their game, set to Chinese in its menu, came back in English after a launcher update, which named
+/// English. A game from before game_language= kept the menu's choice in language.txt alone, which the build writes again.
+/// Its language.txt is the menu's only when it was written after the folder's last build (the build writes its record after
+/// language.txt): one the build wrote is the build's own language, which the player never chose.
+#[test]
+fn an_update_from_an_older_game_keeps_the_language_its_menu_chose() {
+    for chose in [true, false] {
+        let d = scratch(if chose { "menu-language" } else { "build-language" });
+        let root = tree(&d);
+        std::fs::write(root.join("game/features.txt"), "game_language\n").unwrap();
+        let nup = d.join("game.nup");
+        std::fs::write(&nup, b"stand-in").unwrap();
+        // (an older game's flat folder: language.txt at its root, zh-Hans, and a record without the feature; the menu's choice
+        // written after the build, or the build's own language written before its record)
+        let out = d.join("Longshot");
+        std::fs::create_dir_all(&out).unwrap();
+        let (txt, record) = (out.join("language.txt"), out.join(build_driver::folder::RECORD_FILE));
+        std::fs::write(&txt, build_driver::folder::language_text("zh-Hans")).unwrap();
+        build_driver::folder::Record::new("v0", &GameSource::Nup(nup.clone()), &[]).write(&out).unwrap();
+        if chose {
+            written_after(&txt, &record);
+        } else {
+            written_after(&record, &txt);
+        }
+        // (a profile the game never ran with yet: no settings.ini)
+        let profile = d.join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let settings = profile.join("settings.ini");
+        let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+        (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+        (o.language, o.profile, o.prepare_shaders, o.update) =
+            (Some("en-US".into()), Some(profile.clone()), false, true);
+        let game = FakeGame { romfs_done: AtomicBool::new(false) };
+        let compile = FakeCompile { fail: AtomicBool::new(false) };
+        let lift = build_driver::stages::LiftStage;
+        let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+        let p = Places::of(&o).unwrap();
+        let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+
+        build::build(&o, &p, &st, &r).unwrap();
+        assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt after the build");
+        assert!(!txt.exists() && !out.join("config/language.txt").exists(), "the leftover language.txt removed");
+        if !chose {
+            assert_eq!(
+                std::fs::read_to_string(&settings).ok().as_deref(),
+                Some("game_language=en-US\n"),
+                "the older build's own language is not taken for a choice: the update's seeds the profile"
+            );
+            std::fs::remove_dir_all(&d).unwrap();
+            continue;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&settings).ok().as_deref(),
+            Some("game_language=zh-Hans\n"),
+            "the menu's choice kept in the profile's settings"
+        );
+
+        // ---- the next update, of a profile with no choice: the update's language seeds it, no language.txt is written
+        std::fs::remove_file(&settings).unwrap();
+        o.language = Some("fr".into());
+        build::build(&o, &p, &st, &r).unwrap();
+        assert_eq!(build_driver::folder::folder_language(&out), None);
+        assert_eq!(std::fs::read_to_string(&settings).ok().as_deref(), Some("game_language=fr\n"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+/// The first update to a game with game_language= asks for the language the older game's menu chose: the choice is still
+/// kept in the profile, since that update's folder has the feature, and the next update, asking for another language,
+/// would otherwise write over the only place the choice was.
+#[test]
+fn a_menu_choice_is_kept_when_the_first_update_asks_for_the_same_language() {
+    let d = scratch("same-language");
+    let root = tree(&d);
+    std::fs::write(root.join("game/features.txt"), "game_language\n").unwrap();
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let out = d.join("Longshot");
+    std::fs::create_dir_all(&out).unwrap();
+    let (txt, record) = (out.join("language.txt"), out.join(build_driver::folder::RECORD_FILE));
+    std::fs::write(&txt, build_driver::folder::language_text("zh-Hans")).unwrap();
+    build_driver::folder::Record::new("v0", &GameSource::Nup(nup.clone()), &[]).write(&out).unwrap();
+    written_after(&txt, &record);
+    let profile = d.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let settings = profile.join("settings.ini");
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    (o.language, o.profile, o.prepare_shaders, o.update) = (Some("zh-Hans".into()), Some(profile.clone()), false, true);
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = FakeCompile { fail: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let p = Places::of(&o).unwrap();
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&settings).ok().as_deref(),
+        Some("game_language=zh-Hans\n"),
+        "the menu's choice kept in the profile though the update asked for it too"
+    );
+    // ---- the second update asks for English (the launcher's): the build's language.txt says so, the profile keeps zh-Hans
+    o.language = Some("en-US".into());
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
+    assert_eq!(std::fs::read_to_string(&settings).ok().as_deref(), Some("game_language=zh-Hans\n"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// `path`'s modified time set two seconds after `other`'s (a file system's clock is coarse: FAT's is two seconds)
+fn written_after(path: &Path, other: &Path) {
+    let t = std::fs::metadata(other).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+}
+
+/// The build's language goes into the profile's settings when the profile has no choice of its own, and never into a
+/// language.txt (the maintainer's call: the launcher plays only builds of a builder that has game_language=).
+#[test]
+fn a_build_seeds_the_profile_s_language_when_it_has_none() {
+    let d = scratch("seed-language");
+    let root = tree(&d);
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let out = d.join("Longshot");
+    let profile = d.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let settings = profile.join("settings.ini");
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    (o.language, o.profile, o.prepare_shaders) = (Some("fr".into()), Some(profile.clone()), false);
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = FakeCompile { fail: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let p = Places::of(&o).unwrap();
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(std::fs::read_to_string(&settings).ok().as_deref(), Some("game_language=fr\n"), "seeded");
+    assert!(!out.join("config/language.txt").exists() && !out.join("language.txt").exists(), "no language.txt");
+    // ---- the player's choice since (the menu's or the launcher's): an update in another language leaves it
+    std::fs::write(&settings, "game_language=ja\nfps=60\n").unwrap();
+    (o.language, o.update) = (Some("de".into()), true);
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "game_language=ja\nfps=60\n", "the choice kept");
+    assert!(!out.join("config/language.txt").exists(), "no language.txt");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn a_build_an_update_and_a_failed_link() {
     let d = scratch("build");
@@ -190,44 +340,50 @@ fn a_build_an_update_and_a_failed_link() {
     assert!(ev.iter().any(|e| e["type"] == "warning" && e["code"] == "shaders_not_prepared"));
     assert!(ev.iter().any(|e| e["type"] == "warning" && e["code"] == "low_disk_space"));
     assert!(game.romfs_done.load(Ordering::SeqCst));
-    for f in ["image.bin", "longshot_vk.so", "language.txt", "longshot_build.json", "longshot_romfs.idx"] {
+    for f in ["data/image.bin", "longshot_vk.so", "longshot_build.json", "data/longshot_romfs.idx"] {
         assert!(out.join(f).is_file(), "{f} in the game folder");
     }
     assert!(built.exe.is_file());
-    assert!(out.join("licenses/stb_image/LICENSE").is_file());
-    assert_eq!(build_driver::folder::folder_language(&out), Some("de"));
+    assert!(out.join("data/licenses/stb_image/LICENSE").is_file());
+    assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
+    assert!(
+        std::fs::read_to_string(out.join("config/settings.ini")).unwrap().lines().any(|l| l == "game_language=de"),
+        "a build without a profile: the settings the game reads then (config/settings.ini) hold its language"
+    );
     let version = std::fs::read_to_string(out.join("longshot_version.txt")).unwrap();
     assert!(version.starts_with("version=v9.9-test\nsource=v9.9-test (source "), "{version}");
     let units = std::fs::read_to_string(&built.exe).unwrap();
     assert!(units.contains("lifted_80000010.ll"), "{units}");
 
-    // ---- an update: the record's game, the folder's language, the lift skipped
-    let mut u = build::update_options(&out).unwrap();
-    (u.root, u.work, u.store, u.jobs, u.prepare_shaders) =
-        (o.root.clone(), o.work.clone(), o.store.clone(), o.jobs, false);
-    u.language = Some("fr".into()); // (an update keeps the folder's)
-    assert_eq!(u.game, GameSource::Nup(nup));
+    // ---- a rebuild: the same game, the folder's language (none named), the lift skipped
+    let mut u = BuildOptions::new(GameSource::Nup(nup), &out);
+    (u.root, u.work, u.store, u.jobs, u.prepare_shaders, u.update) =
+        (o.root.clone(), o.work.clone(), o.store.clone(), o.jobs, false, true);
     build::build(&u, &p, &st, &r).unwrap();
     let ev = events(&buf);
     assert!(ev.iter().any(|e| e["type"] == "log" && e["text"].as_str().unwrap().contains("lift: unchanged")));
     assert!(ev.iter().any(|e| e["type"] == "log" && e["text"].as_str().unwrap().contains("0 files copied in")));
     assert!(ev.last().unwrap()["previous_seconds"].is_number());
-    assert_eq!(build_driver::folder::folder_language(&out), Some("de"));
+    assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
+    assert!(
+        std::fs::read_to_string(out.join("config/settings.ini")).unwrap().lines().any(|l| l == "game_language=de"),
+        "a build without a profile: the settings the game reads then (config/settings.ini) hold its language"
+    );
 
     // ---- verify: every file the finish put there checked; damaged, put back from the work folder or by an update
     use build_driver::verify;
     let v = verify::verify(&out, 2).unwrap();
     assert!(v.intact() && v.extra.is_empty(), "{v:?}");
-    assert!(v.checked >= 5 && v.excluded.contains(&"language.txt".to_string()), "{v:?}");
+    assert!(v.checked >= 5 && v.excluded.contains(&"config/".to_string()), "{v:?}");
     std::fs::create_dir_all(out.join("user")).unwrap();
     std::fs::write(out.join("user/save.bin"), b"the player's").unwrap();
-    std::fs::write(out.join("image.bin"), b"damaged").unwrap();
-    std::fs::write(out.join("licenses/stb_image/LICENSE"), b"MIT, changed\n").unwrap();
+    std::fs::write(out.join("data/image.bin"), b"damaged").unwrap();
+    std::fs::write(out.join("data/licenses/stb_image/LICENSE"), b"MIT, changed\n").unwrap();
     std::fs::remove_file(out.join("longshot_version.txt")).unwrap();
     let v = verify::verify(&out, 2).unwrap();
     assert_eq!(v.missing, ["longshot_version.txt"]);
-    assert_eq!(v.changed, ["image.bin", "licenses/stb_image/LICENSE"]);
-    assert_eq!(verify::repair(&out, &p.work.dir, &v, &r).unwrap(), ["image.bin"], "the work folder's image");
+    assert_eq!(v.changed, ["data/image.bin", "data/licenses/stb_image/LICENSE"]);
+    assert_eq!(verify::repair(&out, &p.work.dir, &v, &r).unwrap(), ["data/image.bin"], "the work folder's image");
     build::build(&u, &p, &st, &r).unwrap();
     let ev = events(&buf);
     assert!(ev.iter().any(|e| e["type"] == "log" && e["text"].as_str().unwrap().contains("1 files copied in")));
@@ -403,7 +559,7 @@ fn a_build_whose_compile_fails_leaves_the_old_build_s_assets_in_the_game_folder(
     let p = Places::of(&o).unwrap();
     let quiet = || Reporter::to(Format::Json, Box::new(Buf::default()));
     build::build(&o, &p, &st, &quiet()).unwrap();
-    let text = out.join("texts/msg.sarc");
+    let text = out.join("data/texts/msg.sarc");
     assert_eq!(std::fs::read_to_string(&text).unwrap(), "the first build's");
     // (the next build's texts are made beside its compile, which fails: the game folder keeps the first build's)
     *assets.0.lock().unwrap() = "the second build's";

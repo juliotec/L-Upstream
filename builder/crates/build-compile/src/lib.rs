@@ -19,6 +19,7 @@
 
 pub mod compile;
 pub mod generated;
+pub mod hotsplit;
 pub mod key;
 pub mod link;
 pub mod options;
@@ -317,7 +318,7 @@ fn anchors(o: &Options, tc: &toolchain::Toolchain, p: &plan::Plan) -> key::Ancho
         a.add("spirv", sp);
         a.add("vma", vma);
     }
-    for (name, dir) in [("ffmpeg_windows", &p.ffmpeg_windows), ("dav1d", &p.dav1d), ("ngx", &p.ngx)] {
+    for (name, dir) in [("ffmpeg_windows", &p.ffmpeg_windows), ("dav1d", &p.dav1d), ("ngx", &p.ngx), ("sl", &p.sl)] {
         if let Some(d) = dir {
             a.add(name, d);
         }
@@ -349,7 +350,11 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
     }
     let state = state::State::load(&l.out);
     let log = |s: &str| r.log(s);
-    let tc = toolchain::Toolchain::find(&o.settings, &o.work, &log)?;
+    let build = match o.mode {
+        Mode::ThirdPartySet(_) => toolchain::Build::ThirdPartySet,
+        _ => toolchain::Build::of_tree(&o.root),
+    };
+    let tc = toolchain::Toolchain::find(&o.settings, &o.work, build, &log)?;
 
     // ---- the files the build writes
     let describe = generated::version::describe(&o.root, o.settings.version.as_deref());
@@ -391,11 +396,13 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
     let store = store::Store::open(&o.store_dir());
     let set_dir = match &o.mode {
         // (the release's set: compiled, but for the objects a set named outright (LONGSHOT_THIRD_PARTY_OBJECTS: the last
-        // release's, `dev release last-objects`) holds by their keys, taken as they are; never the set written now)
+        // release's, `longshot-packager release last-objects`) holds by their keys, taken as they are; never the set written now)
         Mode::ThirdPartySet(out) => match &o.settings.third_party_objects {
             Some(Some(seed)) if seed != out => Some(seed.clone()),
             _ => None,
         },
+        // (a build from source on a CPU without x86-64-v3 compiles its third-party code for this CPU: never the set)
+        _ if !tc.takes_prebuilt() => None,
         _ => prebuilt::folder(&o.settings.third_party_objects, &o.root),
     };
     let set = set_dir.as_deref().and_then(prebuilt::Prebuilt::open);
@@ -469,7 +476,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
         };
         r.log(format!("dry run: {} files to compile besides the lift's, {} missing", units.len(), missing.len()));
         // (a release's check: the game's Rust it carries is the prebuilt library of its own sources, so a player's
-        // build compiles no Rust; `longshot-builder dev release dry-run` looks for the line)
+        // build compiles no Rust; `longshot-packager release dry-run` looks for the line)
         if rust::has_rust(&o.root) {
             let target = rust::Target::of(&tc);
             let held = rust::prebuilt(&o.root, target, &rust::source_key(&o.root)?).is_some();
@@ -760,12 +767,12 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
                 Made::Stored(k) => key[i] = Some(k),
                 Made::Unstored => compiled += 1,
                 Made::Failed { text, killed, made } => {
-                    r.log(format!(
-                        "not compiled: {} ({secs:.0}s){}:\n{}",
-                        units[i].name,
-                        if killed || !cfg!(unix) || made.is_some() { ", tried again alone at the end" } else { "" },
-                        compile::short(&text, 1500)
-                    ));
+                    let retry = killed || !cfg!(unix) || made.is_some();
+                    r.trace(|| {
+                        tracing::warn!(code = "compile_attempt_failed", unit = %units[i].name, retry, seconds = secs,
+                        "not compiled: {} ({secs:.0}s){}:\n{}", units[i].name,
+                        if retry { ", tried again alone at the end" } else { "" }, compile::short(&text, 1500))
+                    });
                     failed.push((i, text, killed, made));
                     return true;
                 }
@@ -796,7 +803,7 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
         // now (players' builds stopped on one-character typos in the lift's output: main's #2305))
         if !killed && cfg!(unix) && first.is_none() {
             r.send(Event::Unit { name: units[i].name.clone(), seconds: 0.0, result: UnitResult::Failed });
-            r.log(format!("FAILED {}:\n{text}", units[i].name));
+            r.trace(|| tracing::error!(code = "compile_failed", unit = %units[i].name, retried = false, "FAILED {}:\n{text}", units[i].name));
             still.push(FailedUnit {
                 name: units[i].name.clone(),
                 from_lift: units[i].kind.from_lift(),
@@ -826,7 +833,7 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
             Made::Stored(k) => key[i] = Some(k),
             Made::Unstored => retried += 1,
             Made::Failed { text, .. } => {
-                r.log(format!("FAILED {} ({secs:.0}s, alone too):\n{text}", units[i].name));
+                r.trace(|| tracing::error!(code = "compile_failed", unit = %units[i].name, retried = true, seconds = secs, "FAILED {} ({secs:.0}s, alone too):\n{text}", units[i].name));
                 still.push(FailedUnit {
                     name: units[i].name.clone(),
                     from_lift: units[i].kind.from_lift(),
@@ -881,15 +888,26 @@ fn parallel<T: Send>(n: usize, jobs: usize, f: impl Fn(usize) -> T + Sync) -> Ve
     out.into_inner().unwrap_or_else(|p| p.into_inner()).into_iter().flatten().collect()
 }
 
-/// The game's Windows resources: Longshot's icon (`assets/longshot.ico`, icon 1 the window loads), and the
+/// The game's Windows resources: Longshot's desktop and window icons, and the
 /// name Windows shows for the exe when the driver wrote it (`<work>/longshot_game.res`; a resource of an older
 /// builder with a game icon in it is kept without the icon); and the manifest.
 fn exe_resources(o: &Options, l: &Layout) -> Result<Vec<PathBuf>> {
     use generated::res;
     let mut out = Vec::new();
-    if let Ok(ico) = std::fs::read(o.root.join("assets/longshot.ico")) {
+    let shell = match std::fs::read(o.root.join("assets/longshot-desktop.ico")) {
+        Ok(ico) => Ok(ico),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::read(o.root.join("assets/longshot.ico")),
+        Err(e) => return Err(Error::io(&o.root.join("assets/longshot-desktop.ico"), e)),
+    };
+    if let Ok(ico) = shell {
+        let shell = res::ico_images(&ico)?;
+        let window = match std::fs::read(o.root.join("assets/longshot-window.ico")) {
+            Ok(ico) => res::ico_images(&ico)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(Error::io(&o.root.join("assets/longshot-window.ico"), e)),
+        };
         let brand = o.work.join("longshot_brand.res");
-        generated::write(&brand, &res::icon_res(&res::ico_images(&ico)?))?;
+        generated::write(&brand, &res::icon_res(&shell, &window))?;
         out.push(brand);
     }
     let named = o.work.join("longshot_game.res");
@@ -898,7 +916,7 @@ fn exe_resources(o: &Options, l: &Layout) -> Result<Vec<PathBuf>> {
         if !out.is_empty() {
             let title_only = res::without_icons(&cached)?;
             if title_only != cached {
-                if title_only == res::icon_res(&[]) {
+                if title_only == res::icon_res(&[], &[]) {
                     use_named = PathBuf::new();
                 } else {
                     use_named = o.work.join("longshot_game_title_only.res");
@@ -1041,7 +1059,7 @@ fn links(
         let res = link::run(&cmd, &exe, cc_id, &log)?;
         if !res.ok {
             let undefined = res.undefined();
-            r.log(format!("link FAILED ({:.0}s), {} undefined symbols", compile::since(t), undefined.len()));
+            r.trace(|| tracing::error!(code = "link_failed", output = %exe.display(), undefined = undefined.len(), seconds = compile::since(t), "link FAILED: {} undefined symbols", undefined.len()));
             let text = if undefined.is_empty() {
                 compile::short(&res.said, 3000)
             } else {
@@ -1158,7 +1176,7 @@ fn link_renderer(
     let name = vdll.file_name().unwrap_or_default().to_string_lossy().into_owned();
     if !res.ok {
         let undefined = res.undefined();
-        r.log(format!("{name} link FAILED, {} undefined symbols", undefined.len()));
+        r.trace(|| tracing::error!(code = "link_failed", output = %name, undefined = undefined.len(), "{name} link FAILED, {} undefined symbols", undefined.len()));
         let text = if undefined.is_empty() {
             compile::short(&res.said, 3000)
         } else {
@@ -1220,7 +1238,7 @@ fn link_forwarder(
     let res = link::run(&cmd, &dst, cc_id, &|t: &str| r.log(t))?;
     if !res.ok {
         let text = compile::short(&res.said, 3000);
-        r.log(format!("{NR_FORWARDER} link FAILED"));
+        r.trace(|| tracing::error!(code = "link_failed", output = NR_FORWARDER, "{NR_FORWARDER} link FAILED"));
         r.log(text.as_str());
         return Ok(Err(Failure { stopped: Stopped::RendererLink, units: Vec::new(), text, objects: Vec::new() }));
     }

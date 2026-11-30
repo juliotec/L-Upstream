@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MKWVK_API_VERSION 48   /* (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows) */
+#define MKWVK_API_VERSION 56   /* (49: shared keyboard policy; 56: turf actor position and statistics) */
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
@@ -45,6 +45,13 @@ enum { HOS_OPT_DLSS_JITTER_W = 24, HOS_OPT_DLSS_JITTER_H, HOS_OPT_DLSS_JITTER_PH
 /* (longshot) the Audio tab's rows (host/nn_audio.c reads them every 100 ms): the volume in percent, and no sound while
    another window has the focus */
 enum { HOS_OPT_VOLUME = 27, HOS_OPT_MUTE_BACKGROUND };
+/* (longshot) the Audio tab's Pause in background, HOS_OPT_PAUSE_BACKGROUND, 170 (host/background_pause.c): 1 the game
+   held while its window is behind another one or minimised; off. While it is on, Mute in background is on and
+   Controller in background off (gpu/vk/menu/gameplay.cpp, menu/volume.cpp, menu/controller.cpp). HOS_OPT_BACKGROUND_PAUSED, 171: set by the host, never read: the game
+   was held and goes on, so the present after it ends no frame (gpu/vk/vk_fps.cpp: the frame times and the performance
+   summary). The existing option callback and option_set: no new member. 170 and 171 were free on main and in the open
+   pull requests on 2026-11-28.) */
+enum { HOS_OPT_PAUSE_BACKGROUND = 170, HOS_OPT_BACKGROUND_PAUSED = 171 };
 /* (longshot) the Controls tab's Walk mode and Walk speed (host/nn_hid.c: the Walk control, HOS_KEY_WALK): 0 Link walks
    while its key is held, 1 one press walks and the next runs again; how far the movement keys then tilt the left stick, in
    percent of the way (15 to 90) */
@@ -63,11 +70,19 @@ enum { HOS_OPT_PROMPTS = 46 };
    makes the scene buffer RGBA16F only then, so Native HDR with the row on Vanilla keeps the game's R11G11B10F and the
    temporal upscalers, which take only that scene) */
 enum { HOS_OPT_HDR_TONEMAP = 47 };
-/* (HOS_OPT_FPS_CAP, 53: the Game frame rate cap row, host/nn_vi.c fps_refresh reads it at each present: 0 the console's 60, then
-   90, 120, 144, 165, 240, 6 Uncapped; a change applies in play) */
+/* (HOS_OPT_FPS_CAP, 53: the Game frame rate cap row, host/nn_vi.c fps_refresh reads it at each present:
+   -2: 45, -1: 30, 0: 60, 1–5: 90–240, 6: Uncapped; a change applies in play) */
 enum { HOS_OPT_FPS_CAP = 53 };
 /* Hold-to-toggle's enabled Switch buttons, 1 << HOS_SW_*. Off (zero) by default; the existing option callback. */
 enum { HOS_OPT_HOLD_TOGGLE = 54 };
+/* (HOS_OPT_KEYBOARD, 99: Controls' Keyboard row, host/nn_hid.c keyboard_counts: 1 On (the default, a keyboard beside a
+   controller), 0 Auto (the keyboard's controls and the Insert menu's keys count only while no controller is connected,
+   which stops Steam Input's Desktop layout doubling them on a Steam Deck in Desktop Mode), 2 Off. With no controller
+   connected the open menu keeps the keyboard whatever the row says, so Off can be undone without a mouse; mouse buttons
+   stay independent, and F1 and the enabled Insert shortcut always answer. The renderer's key intake asks the same member,
+   so gameplay and the menu answer by one rule (issue #1563). The existing option callback: no new member. 99 because 62 to
+   70, 80, 88 and 90 are taken by open pull requests and 93, 97 and 98 are main's) */
+enum { HOS_OPT_KEYBOARD = 99 };
 /* Audio output: 0 Auto, 1 Stereo, 2 5.1, 3 Mono. Only Mono averages final stereo output live. */
 enum { HOS_OPT_AUDIO_OUTPUT = 57 };
 /* (HOS_OPT_SPRINT, 97: the Controls tab's Sprint row, game/oot_sprint.c: 1 on, 0 Sprint's key and button do
@@ -119,6 +134,11 @@ enum { HOS_OPT_PAD_SPEAKER_SYNC = 153 };
    HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME, 155: their volume in percent. host/pad_speaker.c) */
 enum { HOS_OPT_PAD_SPEAKER_HEADPHONES = 154 };
 enum { HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME = 155 };
+/* (HOS_OPT_STICK_RANGE, 77: Controls' Stick range, host/nn_hid.c hos_stick_range: percent of a pad's own range at which a
+   stick counts as fully tilted, 70 to 100; 100 leaves the sticks as the pad reports them. The existing option callback:
+   no new member. 77: free on main and in the open pull requests on 2026-11-20 (72 to 74 are the HUD's here, and 72 is
+   claimed by three open ones too).) */
+enum { HOS_OPT_STICK_RANGE = 77 };
 
 /* (longshot) the controls' names (host/nn_hid.c, host/pad_sdl.c, the pad_ and key_ lines of longshot_options.ini):
    the Switch's buttons in nn::hid's bit order, and a gamepad's inputs by position (the bottom face button first:
@@ -392,6 +412,13 @@ typedef struct MkwVkHost {
     /* (version 48, longshot) the game's rows of the Insert menu (game/game.h game_menu_rows, game/menu/): plain data, *count
        of them, which the menu adds to its own at the start (gpu/vk/menu/game_rows.cpp) */
     const struct GameMenuRow *(*game_menu_rows)(int *count);
+    /* (version 49, longshot) shared keyboard acceptance policy; mouse buttons stay independent. nn_hid.c's
+       keyboard_counts(): 1 On (a keyboard beside a controller), 0 Auto (only while no controller is connected), 2 Off -
+       gameplay's key() and the Insert menu's own key intake answer by the same rule (issue #1563) */
+    int (*keyboard_counts)(int key);
+    /* (version 56) Link's current world position, in game units. Returns zero before play
+       and when the actor has not been updated recently. Independent of the active camera. */
+    int (*turf_actor_position)(float position[3]);
 } MkwVkHost;
 /* (version 35) a cheat's kind: a heading (no opcodes), a data cheat (switched), a master cheat (always on), not supported (note) */
 enum { MKWVK_CHEAT_HEADING, MKWVK_CHEAT_DATA, MKWVK_CHEAT_MASTER, MKWVK_CHEAT_UNSUPPORTED };
@@ -402,6 +429,14 @@ typedef struct MkwVkJitter {
 } MkwVkJitter;
 
 /* what the back end gives the executable: the rx_* functions (gpu/render/rx_nvn.h, rx_core) */
+typedef struct MkwVkTurfStats {
+    uint32_t blades, blade_budget;
+    uint32_t compute_groups, compute_limit;
+    uint32_t mesh_groups, mesh_limit;   /* busiest pool and hardware limit, native mesh or compute fallback */
+    uint32_t blade_demand, mesh_submitted, fade_power;
+    uint32_t mesh_trigger_groups;   /* workgroups that first activated automatic fade for these settings */
+} MkwVkTurfStats;
+
 typedef struct MkwVkRenderer {
     uint32_t version;
     int (*start)(void *hwnd);
@@ -479,6 +514,7 @@ typedef struct MkwVkRenderer {
     int (*output_trial_phase)(uint64_t serial, int cancel);
     int (*output_trial_publish)(uint64_t serial, void (*apply)(void *state, uint64_t generation), void *state);
     void (*nvn_present_trial)(const nvn_tex *t, const int crop[4], uint64_t generation);
+    int (*turf_stats)(MkwVkTurfStats *out);
 } MkwVkRenderer;
 
 /* the DLL's one export: null when Vulkan is not usable (the executable then draws nothing) */

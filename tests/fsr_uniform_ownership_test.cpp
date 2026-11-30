@@ -43,7 +43,8 @@ uint64_t rec_ticket[64];    // (vk_replay.cpp, RX_VK_RECORDER_PARTS: each slot's
 void logf(const char*,...) {}
 // (vk_draw.cpp, adaptive simulated turf: a recording's demand samples read back at the slot's next begin; none taken here)
 void invalidate_mapped(VmaAllocation,uint64_t) {}
-void sim_turf_observe(uint64_t,bool,uint32_t,uint64_t) { require(false,"a simulated-turf sample read back with none taken"); }
+struct RecordingRes;
+void sim_turf_begin_recording(RecordingRes&) {}
 bool create_buffer(uint64_t size,VkBufferUsageFlags,bool,VkBuffer& buffer,VmaAllocation& allocation,void** mapped,bool=false) {
     if(fail_buffer) return false;
     buffer=handle<VkBuffer>(); auto& a=buffers[buffer]; a.cpu.assign((size_t)size,0x9a); a.visible.assign((size_t)size,0xc3);
@@ -90,7 +91,7 @@ struct Use { BufferRef ref;std::vector<uint8_t> expected; };
 std::vector<Use> pending;
 // A slot is recycled through the actual wait/begin functions, not a CPU frame count.
 void read_pending();
-struct Recording { int slot=0; VkCommandBuffer cmd{},upload{};VkCommandPool pool{},upload_pool{};VkFence fence{};uint64_t value=0,batch=0,part=0;bool submitted=false; };
+struct Recording { int slot=0; VkCommandBuffer cmd{},upload{}; std::vector<VkCommandBuffer> upload_bufs{}; size_t upload_idx=0; VkCommandPool pool{},upload_pool{};VkFence fence{};uint64_t value=0,batch=0,part=0;bool submitted=false; };
 constexpr int kRecordings=2;
 Recording recordings[kRecordings];int recording_index=0;
 uint64_t rec_part_next=0;   // (the readback's part numbers: gpu/vk/vk_replay.cpp's begin_recording)

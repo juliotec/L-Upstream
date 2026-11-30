@@ -1,5 +1,5 @@
 /* nn::oe (applet), nn::account, nn::time, nn::pl, nn::err: what a game asks the system about itself.
-   The answers describe a docked console in English (HOS_LANGUAGE / language.txt: another language) with one user,
+   The answers describe a docked console in English (HOS_LANGUAGE / the settings' game_language: another language) with one user,
    "Player". */
 #include "hos.h"
 #include "hos_paths.h"
@@ -13,22 +13,37 @@
 #include <string.h>
 #include <time.h>
 #include <windows.h>   /* (the exe's folder; the browser build: the Microsoft C runtime's time functions) */
-#include "hos_atomic_file.h"   /* (language.txt's first write is whole or not at all) */
 
 static int64_t boot_ns;
 
 /* ---- nn::oe ------------------------------------------------------------------------------------------------- */
 HLE(_ZN2nn2oe10InitializeEv) { if (!boot_ns) boot_ns = hos_now_ns(); }
 HLE(_ZN2nn2oe17FinishStartupLogoEv) { hos_log("oe: startup logo finished"); }
-/* GetDesiredLanguage() -> settings::LanguageCode (char[8]) by value: the language the game shows. HOS_LANGUAGE, or language.txt
-   beside the exe: its first line that is not blank or a comment. The file is written on the first start, with the choices: the 16
-   languages in romfs/Mals. After SkyboundTotk PR 16 by sardigital. */
+/* GetDesiredLanguage() -> settings::LanguageCode (char[8]) by value: the language the game shows. HOS_LANGUAGE; else the player's
+   choice, game_language= in the settings (the Insert menu's Game language row writes it, gpu/vk/vk_menu.cpp, and the launcher's
+   for the profile, and longshot-builder seeds with the build's language when there is none: the profile's settings.ini,
+   host/options_path.c, which an update or a rebuild never writes over a choice); else a language.txt beside the exe that a build
+   from before left and the start could not move into the settings (host/options_path.c hos_language_move: no settings file this
+   run, or one that cannot be written): its first line that is not blank or a comment; else English (US). No build writes
+   language.txt now, and the game writes none (the maintainer's call). The 16 languages in romfs/Mals. After SkyboundTotk PR 16
+   by sardigital. */
 static const struct { const char *code, *name; } languages[] = {
     {"en-US", "English (US)"},       {"en-GB", "English (UK)"},       {"fr", "French (France)"},     {"fr-CA", "French (Canada)"},
     {"de", "German"},                {"it", "Italian"},               {"es", "Spanish (Spain)"},     {"es-419", "Spanish (Latin America)"},
     {"pt-BR", "Portuguese (Brazil)"}, {"nl", "Dutch"},                {"pl", "Polish"},              {"ru", "Russian"},
     {"ja", "Japanese"},              {"ko", "Korean"},                {"zh-Hans", "Chinese (Simplified)"}, {"zh-Hant", "Chinese (Traditional)"},
 };
+static int ini_text(const char *key, char *out, size_t size);
+/* The settings' game_language, in the game's spelling, when it names a language the game has (any case): whether it does */
+static int chosen_language(char *out, size_t size) {
+    char text[80];
+    if (!ini_text("game_language", text, sizeof text)) return 0;
+    text[strcspn(text, " \t\r\n")] = 0;
+    for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)
+        if (!_stricmp(text, languages[i].code)) return snprintf(out, size, "%s", languages[i].code), 1;
+    if (text[0]) hos_log("oe: the settings' game_language \"%s\" is not a language the game has: passed over", text);
+    return 0;
+}
 static const char *desired_language(void) {
     static char lang[8];
     if (lang[0]) return lang;
@@ -37,12 +52,14 @@ static const char *desired_language(void) {
     if (getenv("HOS_LANGUAGE")) {
         snprintf(want, sizeof want, "%s", getenv("HOS_LANGUAGE"));
         from = "HOS_LANGUAGE";
+    } else if (chosen_language(want, sizeof want)) {
+        from = "game_language in the settings";
     } else {
         char path[300] = "language.txt";
 #if !defined(__EMSCRIPTEN__)   /* (linux too: host/posix) */
         DWORD n = hos_game_path_a(path, 260);
         while (n > 0 && path[n - 1] != 92 && path[n - 1] != 47) n--;
-        snprintf(path + n, sizeof path - n, "language.txt");
+        snprintf(path + n, sizeof path - n, "%s", hos_organized_build() ? "config/language.txt" : "language.txt");
 #endif
         FILE *f = fopen(path, "r");
         if (f) {
@@ -69,12 +86,6 @@ static const char *desired_language(void) {
                 break;
             }
             fclose(f);
-        } else {   /* (written whole or not at all: half a template has no language line) */
-            char text[2048];
-            size_t n = (size_t)snprintf(text, sizeof text, "# The game's language. Change the line below to one of the codes listed here, save, and start the game again.\n\nen-US\n\n");
-            for (size_t i = 0; i < sizeof languages / sizeof *languages && n < sizeof text; i++)
-                n += (size_t)snprintf(text + n, sizeof text - n, "# %-8s %s\n", languages[i].code, languages[i].name);
-            if (n < sizeof text) hos_atomic_write(path, text, n);
         }
     }
     want[strcspn(want, " \t\r\n")] = 0;
@@ -126,8 +137,9 @@ static int handheld(void) {
     return v;
 }
 /* (longshot) The Insert menu's Output resolution (output_res=, HOS_OUTPUT_RES over it), docked only: a size, "<width>x<height>",
-   each side a multiple of 8 (rounded down to one), at least 640 x 360, at most 5120 x 2880's pixels (the largest the render
-   targets' pool, hos_rt_pool_size, was played at) and between 5:4 and 48:9 in shape (host/hos_main.c's screen shapes); anything
+   each side a multiple of 8 (rounded down to one), at least 640 x 360, at most 7680 x 2160's pixels (a 32:9 monitor's native
+   size; the render targets' pool, hos_rt_pool_size, stays at 900 MB above 3840 x 2160's pixels) and between 5:4 and 48:9 in
+   shape (host/hos_main.c's screen shapes); anything
    else is the game's own size, said in the log. The menu offers 2048x1152 and the screen's display modes (gpu/vk/display_modes.h;
    where they are not known 1920x1080, 2560x1440, 3840x2160, 5120x1440 and 5120x2880), and any other size as its own choice. The numbers it saved before are read as their sizes: 0 the game's
    2048 x 1152, 1 2560 x 1440, 2 3840 x 2160, 3 1920 x 1080, 4 5120 x 1440, 5 5120 x 2880. The game's frame is its display size
@@ -144,7 +156,7 @@ int hos_output_parse(const char *text, uint32_t *w, uint32_t *h) {   /* (an expl
     if (sscanf(text, "%u%*[xX]%u", &a, &b) == 2) {
         a &= ~7u, b &= ~7u;
         if (!hos_output_size_valid(a, b)) {
-            hos_log("oe: output_res=%s is not a size the game can use (640x360 to 5120x2880's pixels, 5:4 to 48:9): the game's own", text);
+            hos_log("oe: output_res=%s is not a size the game can use (640x360 to 7680x2160's pixels, 5:4 to 48:9): the game's own", text);
             return 0;
         }
         if (a == 2048 && b == 1152) return 0;   /* (the game's own) */
@@ -194,9 +206,9 @@ uint32_t hos_output_size(int height) {
    was scaled for, or the game crashes as Kokiri Forest loads, a null pointer or "texture handle ids -1");
    Castle Town's guard-house conversation/camera crashes with 305 MB at 2560 x 1440 and passes with 512 MB.
    Keep at least 512 MB by default; larger scaled pools and an explicit HOS_RT_POOL_MB=<MB> still win. An output with more pixels
-   than 3840 x 2160 (a size of the player's own, up to 5120 x 2880's pixels: hos_output_parse) keeps its pool to 900 MB:
-   5120 x 2880 scales to 1220 MB, and 1220 and 1000 MB both failed the game's own reservation at boot; at 900 MB it boots and
-   plays with the 3D at the full size. */
+   than 3840 x 2160 (a size of the player's own, up to 7680 x 2160's pixels: hos_output_parse) keeps its pool to 900 MB:
+   5120 x 2880 scales to 1220 MB and 7680 x 2160 to about 1373 MB, and 1220 and 1000 MB both failed the game's own reservation
+   at boot; at 900 MB 5120 x 2880 boots and plays with the 3D at the full size. 7680 x 2160 uses that same 900 MB. */
 uint64_t hos_rt_pool_size(uint64_t game) {
     const char *e = getenv("HOS_RT_POOL_MB");
     extern volatile uint64_t hos_wide_out;

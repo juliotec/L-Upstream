@@ -1,6 +1,7 @@
 // The Insert menu (vk_menu.cpp): options that apply while the game runs, kept in longshot_options.ini in the user folder
 // (vk_paths.h options_path, host/options_path.c).
 #pragma once
+#include <atomic>
 #include "auto_settings.h"
 
 #include "vk_internal.h"
@@ -32,7 +33,7 @@ struct Options {
     int hdr_contrast = 100;   // HDR contrast in percent around mid grey, as RenoDX grades it; 100 none (vk_framegen.cpp framegen_hdr)
     int hdr_tonemap = 0;  // (longshot) the scene's tone mapper with Native HDR: 0 the game's (Vanilla), 1 PsychoV35, as RenoDX's zelda-oot-oz
                           // (ir_opt/scene_tonemap_pass.h; vk_shader.cpp scene_tonemap_for)
-    int fps_cap = 0;      // (longshot) Frame rate cap: 0 60 (the console's), 90, 120, 144, 165, 240, 6 Uncapped (host/nn_vi.c: frame_rate_cap= at the start, then HOS_OPT_FPS_CAP in play)
+    int fps_cap = 0;      // Game frame rate cap: -2 45, -1 30, 0 60, 1–5 90–240, 6 Uncapped (host/nn_vi.c)
     int resolution = 0;   // the 3D's (Render resolution): 0 Auto (the game's dynamic resolution), else a share of the output,
                           // 1..6 = 100%, 75%, 67%, 50%, 58%, 33% (upscaler_rows.h; the hook sites dynres.*, render.fixedScale*)
     int output_res = 0;   // the game's whole frame, docked: 0 its 2048x1152, then the sizes the screen offers (vk_menu.cpp outputs,
@@ -125,6 +126,8 @@ struct Options {
     int vibration = 0;    // (longshot) Vibration: 0 Auto, 1 Basic (the motors), 2 Off (host/vibration.h)
     int ds_hd_haptics = 1;   // (longshot) DualSense HD Haptics: its speaker and triggers too, 1 on (HOS_OPT_DS_HD_HAPTICS)
     int stick_dead_zone = 0;  // circular stick cutoff: 0 XInput's 7849 (~24%), 1..5 5% to 30% (host/nn_hid.c)
+    int stick_range = 100;    // a pad's stick counts as fully tilted at this percent of its own range, 70 to 100 (100: as the
+                              // pad reports it; host/nn_hid.c hos_stick_range: HOS_OPT_STICK_RANGE, 77)
     int hold_toggle = 0;  // enabled Switch buttons (1 << HOS_SW_*); persisted as toggle_<button>, not one mask entry
     int pad_layout = 0;   // 0 Nintendo (default), 1 Xbox / PC, 2 Swap Face Buttons, 3 Switch 2 Pro (every button the pad's own), 4 Custom
     int pad_menu = 1;     // the controller's button that opens and closes the Insert menu: 0 none, 1 Home, 2 GL, 3 GR (the back buttons)
@@ -146,6 +149,10 @@ struct Options {
     int robust = 0;       // bounds-checked buffer access: 0 Auto (on), 1 Off, 2 On (gpu/vk/vk_main.cpp; RX_VK_ROBUST)
     int present_queue = 0;   // (longshot) Present queue (Debug tab): 0 Off, 1 On, the presents on a compute family's queue of
                              // their own (gpu/vk/vk_main.cpp create_device; RX_VK_PRESENT_QUEUE over it). Read once, at the start
+    int game_queue_priority = 0;   // (longshot) Game queue priority (Debug tab): 0 Off, none asked; 1 Low, the replay's queue at
+                                   // global priority low with NVIDIA's driver on Windows and a fixed frame generation multiplier
+                                   // at the start (device_policy.h replay_queue_priority; RX_VK_QUEUE_PRIORITY over it). Read
+                                   // once, at the start (vk_main.cpp create_device)
     int descriptor_reuse = 1;  // (on by default since options_version 4) a draw keeps its descriptors through other slots' registrations (gpu/vk/vk_draw.cpp; RX_VK_DESC_REUSE)
     int sampler_cache = 0;     // sampler ids answer their parameters without the registrations' lock (gpu/vk/vk_draw.cpp; RX_VK_SAMPLER_CACHE)
     int astc_rgba8 = 0;   // (longshot) big ASTC textures kept as decoded RGBA8, not re-encoded to BC3 (gpu/vk/vk_texture.cpp bc_ready;
@@ -165,14 +172,21 @@ struct Options {
     int debug_tools = 0;   // (longshot) the Debug tab's tools (flight, free camera, teleport, inventory): 0 off; HOS_OOT_CHEATS=1 also turns them on
     int volume = 100;     // (longshot) the game's sound in percent, 0 to 100 (host/nn_audio.c: HOS_OPT_VOLUME, 27)
     int mute_background = 0;   // (longshot) no sound while another window has the focus (host/nn_audio.c: HOS_OPT_MUTE_BACKGROUND, 28)
-    int game_lang = 0;    // the game's language (vk_menu_i18n.h game_lang_code): language.txt's, not kept in the options file
-    int menu_lang = 0;    // this menu's language: 0 Auto (the game's own, language.txt), else menu_i18n::kLangs[menu_lang - 1]
+    int pause_background = 0;  // (longshot) the game held while another window has the focus or it is minimised; mute_background
+                               // on and pad_background off while it is on (host/background_pause.c: HOS_OPT_PAUSE_BACKGROUND, 170)
+    int game_lang = 0;    // the game's language (vk_menu_i18n.h game_lang_code): game_language= in the options file, written apart (save)
+    int menu_lang = 0;    // this menu's language: 0 Auto (the game's own), else menu_i18n::kLangs[menu_lang - 1]
                           // (vk_menu_i18n.cpp). Saved as menu_language
+    int keyboard = 1;   // 1 On, 0 Auto (only while no controller is connected), 2 Off; persisted by the Keyboard row
     int mic = 1;          // (longshot) the ocarina's microphone: 0 Off, 1 the system's default, 2.. a device as host->mic_name lists it (host/nn_audio_in.c)
     int microphone_gain = 100; // software capture gain, 0..400%; leaves the system's input volume alone
     int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 Warm, 2 Cool, 3 User (its file in reshade/selected.txt), 4.. the others (reshade/fx_builtin.h)
 };
 extern Options opts;
+// (longshot, issue #1563) the Keyboard row published for the window thread's reads (vk_replay.cpp's option callback): the
+// menu writes opts.keyboard on its own thread, so its value crosses to the reader through this atomic, never bare
+extern std::atomic<int> keyboard_policy;
+extern int pause_background_now;   // (published to the game and audio threads; accessed atomically)
 // (the game's rows of the menu keep their values apart, by option id: Field of view, Text speed and size, Skip title screen,
 // Skip opening, Discord status, Ultrawide menus. game/menu/, gpu/vk/menu/game_rows.cpp)
 int* menu_game_value(int id);   // (the value of the game's row with this option id, game/options.h; nullptr: no such row)
@@ -189,6 +203,9 @@ int menu_vsync();
 /// The persisted colour correction mode, shared between menu edits and presentation.
 void menu_colour_vision_changed(int mode);
 int menu_colour_vision_mode();
+/// The live AMD Anti-Lag 2 row, shared atomically between menu edits and presentation threads.
+void menu_antilag_changed(int on);
+int menu_antilag();
 /// (longshot) The Threaded rendering row as this run resolved it, once, at the start (threaded_rendering.h's rule: On, or what
 /// Auto picks for this PC), in its two halves: menu_render_thread, the render thread (On; Auto from 4 cores when buffer pools
 /// are mirrored), and menu_recorder_thread, the recorder thread (On; Auto from 4 cores with mirrors, or alone with serial
@@ -198,6 +215,11 @@ int menu_colour_vision_mode();
 bool menu_render_thread();
 bool menu_recorder_thread();
 void menu_set_gpu_count(int count);
+/// (longshot) The row with this value takes a restart from now on, its start value (as its row_restart_value compares it) what
+/// the game runs with: Frame generation's where the replay's queue's global priority follows it (vk_main.cpp create_device,
+/// once the device is made). True when a row with that value has its slot (false: none, or no room left for it, menu_restart.h
+/// kMax: nothing follows its value, and a change runs at once)
+bool menu_row_takes_restart(const int* value);
 std::string driver_text();   // (vk_main.cpp: the driver as it names itself, for the log and Save my pipeline list)
 std::string device_name_text();   // (vk_main.cpp: the GPU the game runs on, as its driver names it)
 bool output_preview_request(uint32_t width, uint32_t height);

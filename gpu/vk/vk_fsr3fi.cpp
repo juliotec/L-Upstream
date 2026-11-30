@@ -19,6 +19,8 @@
 #include <utility>
 
 #include "vk_fsr3fi.h"
+#include "vk_dlssg.h"   // (dlssg_active: the renderer's own frame generation is off then)
+#include "vk_framegen.h"   // (frame generation as it runs: framegen_running)
 #include "vk_menu.h"    // (the Frame generation row)
 #include "vk_gprof.h"   // (RX_VK_PASS_TIMING: a span per pass, so the report names them)
 #include "vk_texture.h"
@@ -348,8 +350,9 @@ uint32_t asked() {
         return e && *e ? std::max(0, atoi(e)) : -1;
     }();
     if (env >= 0) return env ? 1u : 0u;
-    // (DLSS FG on the row: where DLSS-G makes none; FSR 3.1 FG: all of them; Built-in FG: the renderer's own)
-    return opts.framegen >= 1 && opts.framegen_by != 1 ? 1u : 0u;
+    // (DLSS FG on the row: where DLSS-G makes none; FSR 3.1 FG: all of them; Built-in FG: the renderer's own. Frame generation
+    // as it runs: turned on or off where that waits for a restart, not yet)
+    return framegen_running() >= 1 && opts.framegen_by != 1 ? 1u : 0u;
 }
 
 /// kKeepStatic, unless RX_VK_FSR_FG_HUD=0 (AMD's passes, the HUD moved with the scene: for an A/B)
@@ -704,8 +707,9 @@ bool capable() {
 }
 
 uint32_t frames_wanted() {
-    // (the row first: a device is not asked anything, and nothing is logged, while frame generation is not at 2x)
-    return asked() && capable() ? 1u : 0u;
+    // (the row first: a device is not asked anything, and nothing is logged, while frame generation is not at 2x. None while
+    // NVIDIA DLSS Frame Generation runs, vk_dlssg.cpp: the renderer's own frame generation is off then)
+    return asked() && !dlssg_active() && capable() ? 1u : 0u;
 }
 
 /// The made frames' images, made[0..n): those not there yet are made (at the sizes prepare made the rest for) and left for

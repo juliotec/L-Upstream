@@ -312,12 +312,17 @@ fn used_of(d: &Path, marks: &[&str]) -> SystemTime {
     marks.iter().filter_map(|m| time_of(&d.join(m))).max().or_else(|| time_of(d)).unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
-/// `path`'s use marked now: its [`crate::sources::USED`] mark when it is a folder, its own time when a file (best
-/// effort: an unmarked entry is only older).
+/// `path`'s use marked now: its [`crate::sources::USED`] mark when it is a folder (made if missing), its own time when
+/// a file (best effort: an unmarked entry is only older). The mark is written empty and its time set too: on Windows
+/// the write leaves an empty file's time as it was, and on Unix setting a time needs the file's owner, where the write
+/// (another user's mark in a shared cache) needs only write access.
 pub fn mark_used(path: &Path) {
-    if path.is_dir() {
-        let _ = std::fs::write(path.join(crate::sources::USED), b"");
-    } else if let Ok(f) = std::fs::File::options().write(true).open(path) {
+    let file = if path.is_dir() {
+        std::fs::File::options().create(true).truncate(true).write(true).open(path.join(crate::sources::USED))
+    } else {
+        std::fs::File::options().write(true).open(path)
+    };
+    if let Ok(f) = file {
         let _ = f.set_modified(SystemTime::now());
     }
 }
@@ -415,7 +420,7 @@ impl Kind for Lifts {
 }
 
 /// The shader cache folders (crate::shaders::cache_dir), each `<translator stamp>/<driver>/` an entry: held while a
-/// game keeps its program cache's lock there (gpu/vk/vk_progcache.cpp: `longshot_programs.bin.lock`).
+/// game holds its program cache lock or a builder is preparing the shaders.
 struct Shaders;
 
 impl Kind for Shaders {
@@ -439,18 +444,27 @@ impl Kind for Shaders {
     }
 
     fn remove(&self, _: &Places, e: &Entry) -> std::io::Result<bool> {
-        remove_any(&e.path)?;
-        // (its translator's folder too, once empty)
-        if let Some(t) = e.path.parent() {
-            let _ = std::fs::remove_dir(t);
+        let _lease = match crate::shaders::preparation_lease(&e.path, false) {
+            Ok(lease) => lease,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        if program_cache_held(&e.path) || used_lately(used_of(&e.path, &[crate::sources::USED])) {
+            return Ok(false);
         }
+        remove_any(&e.path)?;
         Ok(true)
     }
 }
 
-/// Whether a game holds the shader folder `d`'s program cache lock (gpu/vk/vk_progcache.cpp).
 fn shaders_held(d: &Path) -> bool {
-    ["longshot_programs.bin.lock", "longshot_programs.zst.bin.lock"].iter().any(|l| locked(&d.join(l)))
+    locked(&crate::shaders::preparation_lock_path(d)) || program_cache_held(d)
+}
+
+fn program_cache_held(d: &Path) -> bool {
+    ["longshot_programs.bin.lock", "longshot_programs.zst.bin.lock", "longshot_programs.fallback.bin.lock"]
+        .iter()
+        .any(|l| locked(&d.join(l)))
 }
 
 /// Whether a last use `t` is within [`MIN_AGE`] of now (a play's start marks what it uses).
@@ -707,6 +721,34 @@ mod tests {
     }
 
     #[test]
+    fn eviction_keeps_an_active_shader_preparation() {
+        let root = crate::scratch("storage-active-preparation");
+        let places = Places { cache: root.join("cache"), store: root.join("store") };
+        let path = places.cache.join(crate::shaders::SHADERS).join("translator/driver");
+        std::fs::create_dir_all(&path).unwrap();
+        let used = std::fs::File::create(path.join(crate::sources::USED)).unwrap();
+        used.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        drop(used);
+        let e = Shaders.entries(&places).pop().unwrap();
+        assert!(!e.held);
+        let lease = crate::shaders::preparation_lease(&path, false).unwrap();
+        assert!(Shaders.entries(&places)[0].held);
+        assert!(Shaders.in_use_now(&places, &e));
+        assert!(!Shaders.remove(&places, &e).unwrap());
+        assert!(path.is_dir());
+        drop(lease);
+        let fallback = std::fs::File::create(path.join("longshot_programs.fallback.bin.lock")).unwrap();
+        fallback.lock().unwrap();
+        assert!(Shaders.entries(&places)[0].held);
+        assert!(!Shaders.remove(&places, &e).unwrap());
+        drop(fallback);
+        assert!(Shaders.remove(&places, &e).unwrap());
+        assert!(!path.exists());
+        assert!(crate::shaders::preparation_lock_path(&path).is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn the_builder_s_kinds_measure_the_cache_and_a_held_work_folder_is_kept() {
         let d = crate::scratch("storage-kinds");
         let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
@@ -732,6 +774,28 @@ mod tests {
         assert!(d.join("cache/work/game-1").is_dir());
         assert!(d.join("cache/tools/clang-1234").is_dir() && d.join("cache/runtimes/00ff-x.dll").is_file());
         drop(lock);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_use_marks_a_folder_and_a_file_now_each_time() {
+        let d = crate::scratch("storage-mark-used");
+        let (dir, file) = (d.join("tools-x"), d.join("runtime.dll"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        mark_used(&dir);
+        let mark = dir.join(crate::sources::USED);
+        assert!(mark.is_file(), "the first use makes the mark");
+        // (each used a month ago, then used again: its time is now, the mark's (empty, as it was) too)
+        let month = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        for p in [&mark, &file] {
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(month).unwrap();
+        }
+        mark_used(&dir);
+        mark_used(&file);
+        for (p, t) in [(&mark, used_of(&dir, &[crate::sources::USED])), (&file, time_of(&file).unwrap())] {
+            assert!(t.elapsed().unwrap_or_default() < Duration::from_secs(3600), "{} still a month old", p.display());
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -22,9 +22,9 @@ members = [
     "builder/crates/passes",
     "builder/crates/profile",
     "builder/crates/release",
-    "builder/crates/steam",
     "builder/crates/launcher-profile",
     "builder/crates/longshot-builder",
+    "builder/crates/longshot-packager",
     "builder/crates/ui",
     "builder/crates/synthetic-game",
     "game/crates/guest",
@@ -59,11 +59,12 @@ lift = { path = "builder/crates/lift" }
 passes = { path = "builder/crates/passes" }
 profile = { path = "builder/crates/profile" }
 release = { path = "builder/crates/release" }
-steam = { path = "builder/crates/steam" }
 ui = { path = "builder/crates/ui" }
 launcher-profile = { path = "builder/crates/launcher-profile" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 miniz_oxide = "0.8"
 thiserror = "2.0"
 sha1_smol = "1.0"

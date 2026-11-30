@@ -135,6 +135,7 @@ void logf(const char*, ...) {}
 
 namespace ur = upscaler_rows;
 int upscaler() { return opts.dlss; }
+int upscaler_row() { return upscaler(); }   // (no Streamline here: nothing waits for the restart)
 // (the Output resolution's preview in play, none; a module's row locked by its own locked(), none: the CRT rows have none)
 Out output_preview_target{};
 bool module_locked(const int*) { return false; }
@@ -150,6 +151,8 @@ bool gpu_card_missing = false;
 std::mutex options_save_mu;
 std::string output_id_key(const char* id) { return id; }
 std::string output_name_key(const char* name) { return name; }
+std::string dlss5_custom_text() { return {}; }   // (menu/dlss5.cpp: the DLSS 5 Custom set's options line, none here)
+void dlss5_custom_read(const char*) {}
 void refresh_outputs() {}
 bool can_outputs() { return false; }
 void refresh_monitors() {}
@@ -447,7 +450,8 @@ def fixture(source):
         "/* SAVE */": definition(menu, "void save"),
         "/* LOAD_OPTIONS */": init[load_at:init.index("    first_start = !has_options;", load_at)],
         "/* ROW_RESTART_VALUE */": definition(menu, "int row_restart_value"),
-        "/* RESTART_INIT */": definition(menu, "void restart_init"),
+        "/* RESTART_INIT */": definition(menu, "const char* restart_name_of") + "\n" +
+                              definition(menu, "void restart_init"),
         "/* RESTART_VALUES */": definition(menu, "void restart_values"),
         "/* RESTART_PENDING */": definition(menu, "unsigned restart_pending"),
         "/* SET_ROW */": definition(menu, "void set_row"),

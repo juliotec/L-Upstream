@@ -58,8 +58,10 @@ about Ocarina of Time is in `game/` ([its README](../../../game/README.md)). The
 
 `tests/test_game_boundary.py` checks both sides. Each hook is a plain C function; a table of function pointers is used
 only where the host keeps one already (the control bridge's `HosControlGame`). The game's C is compiled with the
-host's flags into the same game binary, and the game's Rust is linked into it through `longshot-rs`, the one
-staticlib: two would each carry Rust's standard library. A player's build compiles no Rust: the release carries a
+host's flags into the same game binary; its C++ (`game/*.cpp`) too, with `-std=c++17 -fno-exceptions -fno-rtti`
+added, and since the C driver links the game it may use nothing of the C++ runtime (no `new`, `throw`, `typeid` or
+the standard library's compiled parts). The game's Rust is linked into it through `longshot-rs`, the one staticlib:
+two would each carry Rust's standard library. A player's build compiles no Rust: the release carries a
 `liblongshot_rs.a` of the tree's Rust sources for each platform (`builder/crates/build-compile/src/rust.rs`).
 
 ### From dump to game folder
@@ -162,7 +164,9 @@ it was. What the game writes at run time goes in two subfolders, which the host 
   translator on this driver sharing it; `vk_paths.h` `cache_path`), and its `cache/` holds only what the build put
   there. Deleting the driver faults file sends the programs that crashed the driver's compiler to it again, and
   deleting the state list loses the pipelines this PC's play recorded.
-- `logs/`: logs and traces.
+- `logs/`: logs and traces. In a folder the builder organized (its image in `data/image.bin`), it is
+  `diagnostics/logs/`, beside the crash records' `diagnostics/bug-reports/`; the host makes `diagnostics/` again when
+  it is missing.
 
 The programs' SPIR-V is not in `longshot_programs.bin` but in the player's **shader store** (`gpu/vk/spirv_pack.h`):
 `%LOCALAPPDATA%\Longshot\shaders` on Windows, `$XDG_CACHE_HOME/longshot/shaders` (else `~/.cache/longshot/shaders`) on
@@ -174,6 +178,20 @@ the store while no game runs is safe: each game folder prepares again. A store m
 ones' place, never the old ones cut short, so a game still reading them keeps them (Linux), and while one has them open
 they are not replaced (Windows). `longshot-builder` and the launcher keep `LONGSHOT_SHADER_STORE` for the game they start (the
 shaders' preparation at the build, the launcher's Play), so the shaders are prepared in the store the game plays with.
+The primary program cache records its store's id and folder in `longshot_shader_store_ref.txt`. A
+game started directly with no `LONGSHOT_SHADER_STORE` can reopen that store to keep its prepared
+programs. The check runs off the startup thread with a 750 ms deadline. If the store is missing,
+unreadable, or too slow, the original cache and record stay intact. The game releases their lock
+and uses `longshot_programs.fallback.bin` with its own index and lock. It uses the standard store
+for the fallback when available and keeps SPIR-V inline otherwise. Later starts can reuse the
+fallback until the original store returns. An explicit `LONGSHOT_SHADER_STORE` still selects the
+store the builder or player requested. A deleted standard store is recreated, which invalidates
+caches that still name its old generation.
+
+When shader preparation opens a shared pack larger than 8 GiB, it can compact it to at most
+6 GiB if no other current renderer has it open. Compaction keeps the most recently appended
+blobs and verifies their hashes. Existing program caches resolve moved blobs by hash and
+retranslate evicted ones as needed. Normal launches don't perform the compaction.
 
 ### The host
 
@@ -183,6 +201,12 @@ shaders' preparation at the build, the launcher's Play), so the shaders are prep
 - **Memory** is one reservation of 512 GB (`host/hos.h`). The image sits at `0x80000000`, the heap grows up from 64 GB,
   and address regions grow down from 512 GB. Memory is committed when it is handed out or first touched.
 - **Guest threads** run on virtual cores (`HOS_VCORES`, on by default).
+- **The game's code stays in memory** (Linux). A guest thread that faults on a page of code the page cache let go waits
+  for the disk with its virtual core held, and the threads behind it, the main thread among them, wait too: on a 16 GB
+  PC with the game on a hard drive, frames of 100-500 ms while playing. So a host thread at nice 19
+  ([`host/code_warm.c`](../../../host/code_warm.c), `HOS_CODE_WARM`) reads a byte of each cached page of the process's
+  main executable's mappings every 2 s, and the kernel reclaims other memory first. Its `code:` line in the log, once a minute,
+  says how much code it keeps and what a pass costs.
 - **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone. For example, MKW's
   hooks check `hos_game_is_mkw`.
 
@@ -192,7 +216,11 @@ shaders' preparation at the build, the launcher's Play), so the shaders are prep
   buffers record an op stream (`gpu/render/rx_nvn.h`), and queue submits hand that stream to the back end.
 - `gpu/vk` replays it on Vulkan 1.3. Guest pools are imported as host memory and mirrored in VRAM. SM86 programs go
   through Eden's recompiler to SPIR-V, and mesh and task programs use `VK_EXT_mesh_shader` or a compute fallback
-  (`RX_VK_MESH_SHADERS`).
+  (`RX_VK_MESH_SHADERS`). NVN wrote those programs for 32-lane warps. Where a compute stage can be held to 32 lanes, the
+  fallback's warp is the subgroup's, and on RADV it stays the subgroup's on GCN too (RX 400/500 and Vega, 64 lanes
+  only), where it compiles and draws right. On AMD's Windows driver on GCN, whose compiler took minutes over each such
+  stage, and on Mesa's Intel driver, a 32-invocation stage with no warp operation in a loop has its ballots, votes and
+  shuffles go through workgroup memory instead (`device_policy.h` `mesh_shared_warp`, `RX_VK_MESH_SHARED_WARP`).
 - Its threads: the game's own, one render thread that replays every command buffer, from 4 cores (where Auto's mode is
   safe; or alone with serial replay at 6 or more cores when only buffer-pool mirrors are absent on integrated GPUs or
   `RX_VK_MIRROR=0`) a recorder thread that makes the driver's calls for it and ends and submits each part the replay hands
@@ -302,6 +330,19 @@ is in. On Linux, the guest memory behind `imports` is shared memory, so it is no
 | `captures`, `capture spares`, `capture staging spares`, `capture table` | Submit-time copies of guest pages, plus spares kept for reuse |
 | `imports`, `retired imports`, `retired records` | Guest memory the driver has pinned for the GPU |
 
+Capture spares are bounded by twelve buffers and their existing byte allowance
+(at most 768 MB, 32 MB while Linux is reclaiming memory). A completed capture
+that fits the allowance replaces spares of the most represented size first,
+oldest-returned on a tie. The incoming buffer counts as a representative too,
+so it can replace its own class without flushing the only spare of another
+class. This lets the cached size mix follow a new area's submissions while
+retaining rare large loading spares through repeated small returns. Otherwise a pool
+of unsuitable sizes can reject every return of the new size and allocate it
+again on every submission. Prewarm workers' byte and slot reservations remain
+protected; a speculative prewarm never displaces a returned spare. Displaced
+buffers are destroyed outside the spare-pool mutex, using the usual asynchronous
+release path unless `RX_VK_CAP_FREE_ASYNC=0` is set.
+
 `unaccounted` is the driver's count less the VRAM sum. It is the memory the renderer did not allocate itself: the
 swapchain, the driver's pipelines and its own objects, memory the upscaler libraries allocate internally, two small
 buffers made outside the allocator, plus a few tens of MB of timing noise. It reads `n/a` without
@@ -336,6 +377,16 @@ What the pools leave comes off the texture cache's budget. Within the allowance 
 smaller cards a floor that rises with an idle card up to half the allowance), so a full card does not evict the textures
 in use one pass after another. Past the allowance there is no floor (`floor_within`): the driver pages VRAM out to system
 memory there, and only the textures used in the last 60 presents stay.
+
+A texture the GPU drew that an eviction lets go is written back into the game's memory first, since its image holds the
+only copy of its texels. Its copies go into the present's uploads and nothing waits for them: the texture stays in the
+cache, *retiring*, its bytes counted as already gone, until a later present finds the GPU past the copies. Then its
+texels go into its memory (pages the CPU wrote since keep the CPU's bytes) and it is destroyed. One used, drawn into or
+finalized while retiring is live again, and one drawn over by another image since is not written back
+(`gpu/vk/evict_retire.h`). Guest pages unmapped or remapped under a retiring texture (`vmap_changing`) write it back
+into the old mapping at once and make it live again; its pending write-back is dropped, since it would land in the new
+mapping. `RX_VK_EVICT_WRITEBACK_WAIT=1` waits for the write-backs in the eviction pass instead, as
+before; that wait drained the queue and made a 320 ms frame on an RX 580.
 
 ### Each heap's budget
 
@@ -492,10 +543,25 @@ frame rate. `tests/test_framegen_fixed_pace.py` runs the timing functions throug
    - Under immediate (V-Sync Off), a set presented as it arrives shows almost only the game's frame.
    - Spacing a set's frames evenly makes the motion stutter as much as the game's frame times vary.
    - Under FIFO, a frame goes at its time but no sooner than a refresh after the frame before (`fifo_slot`).
+   - The game's timeline is the game's thread's presents (`fixed_clock`, the time `present` in `vk_replay.cpp` was
+     called), not the render thread's hand-over of the frame. The hand-over comes after the main thread's signal and the
+     frame's replay, a few milliseconds later and several times less even, and the screen follows whichever the set's
+     times are taken from. So the presents give the intervals and the hand-over's lag after them, smoothed, the phase:
+     the GPU's delay (rule 3) then takes up only how much the lag varies, and stays under a game frame even when the lag
+     is near one. A set whose present is not known is put at its hand-over, the lag kept.
+   - That holds while the game runs at its cap. Below it, the game's thread waits in its present: for the main thread's
+     signal that the frame's data is written, then for room in the render thread's queue. Each present then comes the
+     game's own work after the present before let it go, and sets placed on them take in how both vary. `fixed_clock`
+     smooths how long the thread waited in its present (`game_wait`, from the present's time to its job in the queue,
+     taken in `enqueue`): over 1 ms the sets are at their hand-over, under 0.5 ms they go back on the presents. Without
+     the render thread (`RX_VK_ASYNC=0`) no wait is taken and the sets stay on the presents.
+     `RX_VK_FG_GAME_CLOCK=0` takes the times from the hand-over for an A/B.
    - `RX_VK_FG_TIMELINE=0` turns this off for an A/B.
 3. **The GPU's delay is fed back only from sets taken as they came** (`pace_delay`, and `as_came` in `display_main`).
    A set that was late for another reason (no free swapchain image, the display thread busy) would raise the delay by
    its own lateness. That pushes the next set's copies later still, and at 4x the delay grows to a whole game frame.
+   Nor from a set after a long game frame, on the game's timeline or in the hand-overs (`pace_feeds`): it came early or
+   late by that frame, not by the GPU.
 4. **A set presented ahead needs a frame slot for every frame of both sets in flight, plus two sets' spare swapchain
    images** (`present_slots_for` in `vk_replay.cpp`; `create_swapchain` in `vk_main.cpp`; `present_ahead_wanted`).
    - Each present waits for the copy last made in its slot. With fewer slots, a set's copies wait behind each other, or
@@ -518,6 +584,10 @@ frame rate. `tests/test_framegen_fixed_pace.py` runs the timing functions throug
      of its time. The frames left out are spread evenly over the set (6x with 3 shown: the 2nd, 4th and 6th), and their
      copies are never made.
    - At most all made frames but one are left out, so 2x keeps its made frame.
+   - A set on the game's presents whose game frame was due before the render thread handed it over (its lag past the
+     smoothed one by more than the set's lead and the GPU's delay, as with a present held in the replay) is measured
+     from where its hand-over puts that frame, as with `RX_VK_FG_GAME_CLOCK=0`. Its frames cannot be shown sooner, and
+     measured from a time already past it left all its made frames out but one.
    - The GPU's delay is still fed back against the set's first frame.
    - `RX_VK_FG_FIFO_CAP=1` (off) uses Reflex to cap the game at the multiplier's share of refresh − refresh²/3600.
      This suits G-SYNC and FreeSync displays only: on a fixed-refresh display it leaves refreshes without a new frame.
@@ -592,7 +662,8 @@ MENU_MODULE(hdr) {
   order is worked out once, whatever order the modules register in.
 - **Kinds**: Choice, Toggle, Slider, headings, Action (a button: `on_activate`, `verb`, `confirm`) and Page (`opens`).
 - **Hooks** instead of checks by label elsewhere: `shown`, `locked`, `text`, `hint`, `step_fn`, `on_change`,
-  `on_activate`, `restart_value`, `stops_at_ends`, `restart`, `preset_exempt`.
+  `on_activate`, `restart_value`, `restart_name` (what the restart line and question call its restart, when not its
+  label), `stops_at_ends`, `restart`, `preset_exempt`.
 - **What needs the renderer is fenced**: the checks compile every module with `MENU_LAYOUT_ONLY`, without Vulkan. Such
   code goes under `#ifndef MENU_LAYOUT_ONLY` and its hooks are `MENU_HOOK(...)`. What a module asks of the renderer is
   declared in `menu_module.h`'s "what modules ask the renderer" section.

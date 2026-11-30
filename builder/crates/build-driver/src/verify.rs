@@ -18,9 +18,11 @@ use std::path::{Path, PathBuf};
 
 /// What the game and the player write in a game folder, by its name there (a file, or a folder and all in it):
 /// `verify` never checks, repairs nor counts it as extra. The saves (`user/`), the mods (`mods/`, `mods.json`, the
-/// mods' own cache), the settings (`longshot_options.ini`, `language.txt`, `longshot_env.txt`, the mouse's), the
+/// mods' own cache), the settings (`longshot_options.ini`, `longshot_env.txt`, the mouse's), the
 /// caches and logs the game makes (`cache/`, `logs/`, its bug reports), the performance statistics.
-pub const USER_DATA: [&str; 15] = [
+pub const USER_DATA: [&str; 16] = [
+    "config",
+    "diagnostics",
     "user",
     "mods",
     "mods.json",
@@ -33,7 +35,6 @@ pub const USER_DATA: [&str; 15] = [
     "longshot_perf.ini",
     "longshot_options.ini",
     "longshot_env.txt",
-    "language.txt",
     "mouse_sens.txt",
     "saves-moved.txt",
 ];
@@ -176,6 +177,7 @@ pub fn verify(out: &Path, jobs: usize) -> Result<Verified> {
 /// Where a copy of the game folder's `rel` may still be in work folder `work`: the finish's assets as made
 /// (`finish/`), the compile's outputs (`build/`: the game, the renderer, their libraries), the image (`image/`).
 fn copies(work: &Path, rel: &str) -> Vec<PathBuf> {
+    let rel = rel.strip_prefix("data/").unwrap_or(rel);
     let mut at = vec![work.join("finish").join(rel)];
     if !rel.contains('/') {
         at.push(work.join("build").join(rel));
@@ -261,7 +263,6 @@ mod tests {
             ("longshot_options.ini", b"[video]"),
             ("cache/longshot_programs.bin", b"programs"),
             ("logs/longshot_log.txt", b"log"),
-            ("language.txt", b"fr\n"),
             ("mods/a/mod.json", b"{}"),
         ] {
             std::fs::create_dir_all(out.join(rel).parent().unwrap()).unwrap();
@@ -288,11 +289,13 @@ mod tests {
     #[test]
     fn an_intact_folder_is_intact_and_the_player_s_data_is_excluded() {
         let (out, _) = built("verify-intact");
+        std::fs::write(out.join("language.txt"), b"fr\n").unwrap();
         let v = verify(&out, 4).unwrap();
         assert!(v.intact(), "{v:?}");
         assert_eq!(v.checked, 3);
-        assert!(v.extra.is_empty(), "{v:?}");
-        assert_eq!(v.excluded, ["cache/", "language.txt", "logs/", "longshot_options.ini", "mods/", "user/"]);
+        // (a leftover language.txt, a folder from before: no longer the player's, said as an extra and left as it is)
+        assert_eq!(v.extra, ["language.txt"], "{v:?}");
+        assert_eq!(v.excluded, ["cache/", "logs/", "longshot_options.ini", "mods/", "user/"]);
     }
 
     #[test]

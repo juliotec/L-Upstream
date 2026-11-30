@@ -41,10 +41,11 @@ void new_refused();                       // (vk_main.cpp: the renderer's new_ha
 void new_refuse_test(int64_t presents);   // (vk_main.cpp: HOS_TEST_ALLOC_REFUSE's allocation, at the replay's present)
 void queue_flush_locked();   // (vk_replay.cpp, RX_VK_BATCH: held submits out; dev.present_mu held)
 void queue_flush();          // (the same, taking dev.present_mu)
-bool replay_flush_upload(VkCommandBuffer cur);   // (vk_replay.cpp: submits, waits on and re-begins the recording's upload command buffer)
+bool replay_flush_upload(VkCommandBuffer& cur);   // (vk_replay.cpp: submits the recording's upload command buffer chunk and advances cur)
 // (longshot) held submits out, then vkDeviceWaitIdle with the present queue's lock taken too (dev.present_mu held): the device's
 // every queue is synchronized by the host around it
 void device_wait_idle_locked();
+bool device_idle_for_probe_locked();
 // (longshot) why the swapchain is SDR though the Insert menu's HDR is on (Device::hdr_sdr_why): no VK_EXT_swapchain_colorspace;
 // HDR off in Windows' display settings; HDR on there but the driver lists no HDR10 surface
 // (docs/user/common-issues.md); the display lists none and the system's setting is not known (Linux, or a Windows that doesn't say).
@@ -108,9 +109,17 @@ struct Device {
          view_2d_of_3d = false, // (VK_EXT_image_2d_view_of_3d: a 3D texture a 2D sample instruction reads)
          memory_priority = false, // (VK_EXT_memory_priority with its feature, asked for by RX_VK_MEMORY_PRIORITY: vk_vma.cpp)
          coop_matrix = false,   // (VK_KHR_cooperative_matrix with its feature)
-         depth_bias_control = false, // (VK_EXT_depth_bias_control: a D24 kept as D32 biased in D24 units)
-         maintenance5 = false,  // (VK_KHR_maintenance5 with A1B5G5R5 sampled and rendered to: NVN's RGB5A1 as is)
-         native_mma = false;    // (HMMA on it: the cooperative matrix test passed, vk_coopmat.cpp)
+          depth_bias_control = false, // (VK_EXT_depth_bias_control: a D24 kept as D32 biased in D24 units)
+          native_mma = false,    // (HMMA on it: the cooperative matrix test passed, vk_coopmat.cpp)
+          // (longshot) VK_VALVE_shader_mixed_float_dot_product with shaderMixedFloatDotProductFloat16AccFloat32: the software
+          // multiplies' Dot2 form (mma_software.h; v_dot2_f32_f16 on RADV, RDNA 2 and later)
+          mixed_dot_f16 = false;
+
+         native_mma = false,    // (HMMA on it: the cooperative matrix test passed, vk_coopmat.cpp)
+         // (longshot) VK_VALVE_shader_mixed_float_dot_product with shaderMixedFloatDotProductFloat16AccFloat32: the software
+         // multiplies' Dot2 form (mma_software.h; v_dot2_f32_f16 on RADV, RDNA 2 and later)
+         mixed_dot_f16 = false,
+         maintenance5 = false;  // (VK_KHR_maintenance5 with A1B5G5R5 sampled and rendered to: NVN's RGB5A1 as is)
     bool float_atomic_add = false;   // (longshot) VK_EXT_shader_atomic_float's shaderBufferFloat32AtomicAdd: the translator's float adds
     bool eds3_polygon = false, eds3_clamp = false, eds3_blend = false, eds3_a2c = false;
     bool swapchain_colorspace = false;   // (longshot) VK_EXT_swapchain_colorspace: HDR10 surfaces are listed
@@ -291,6 +300,9 @@ bool memory_init();                                   // vk_memory.cpp
 enum class TableCover : uint8_t { Held, Written, Conflict, Outside, Copy };
 TableCover memory_table_cover(uint64_t gpu, uint64_t n, uint64_t address);
 void page_table_check_close();   // (vk_draw.cpp: RX_VK_GP_TABLE's last line, the GPU waited for with =2)
+void present_probe_close();   // (vk_replay.cpp: RX_VK_PRESENT_PROBE's lines queued written, its file closed; at the window's close)
+bool present_probe_has_resources();  // (present_image_mu held, after close)
+void present_probe_retire();  // (after probe close, with present_image_mu held and the device successfully idle)
 void memory_cpu_owned(uint64_t guest, uint64_t size);   // (longshot: words the replay writes on the CPU, left out of write-backs)
 // (longshot) The replay's own CPU writes of guest memory, by GPU address: every one goes through guest_cpu_write (or, for a
 // write made in pieces, host->gpu_write and then guest_cpu_wrote over the whole range), so that the write-back diff's shadows
@@ -334,9 +346,16 @@ void checkpoints_report();
 /// The device is lost: that report once, then the process ends (vk_replay.cpp). why: the FATAL line, when it is not that the
 /// driver returned VK_ERROR_DEVICE_LOST (a hang it never reported: gpu_hang_watch_start)
 [[noreturn]] void device_lost(const char* why = nullptr);
+/// The renderer cannot go on for a reason that is not the device's (vk_main.cpp: a C++ exception out of it): the FATAL
+/// line why, the log written out and the process ended with exit code 3, as vk_replay.cpp's replay_fatal, which this is
+[[noreturn]] void fatal_end(const char* why);
 /// VK_AMD_buffer_marker's buffer, for RX_VK_CHECKPOINTS on a device without the NV checkpoints (vk_draw.cpp)
 void buffer_markers_init();
 void coopmat_init();   // vk_coopmat.cpp (once the device is made)
+/// Whether create_device asks for VK_VALVE_shader_mixed_float_dot_product: where the software multiplies' Dot2 form can be tried,
+/// by the same rules choose_software_form uses (vk_coopmat.cpp software_unroll_wanted, software_dot2_wanted: RX_VK_MMA_UNROLL,
+/// RX_VK_MMA_DOT2), as whether they run in software is known only once the device is made
+bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDeviceProperties& props);
 /// A marker of another kind of GPU work (m: mirror sync, b: write-back, u: texture upload, g: GPU unswizzle; key: its
 /// pool or texture), RX_VK_CHECKPOINTS
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);
@@ -629,6 +648,7 @@ bool swapchain_dlssg();     // (vk_main.cpp: and DLSS-G makes its sets: V-Sync A
 void retire_swapchain();   // (dev.present_mu held)
 bool invalidate_lost_surface(VkResult result);   // (dev.present_mu held)
 bool replay_start();                          // vk_replay.cpp
+bool sim_turf_pools_on();                      // vk_shader.cpp
 bool precompile_wanted();                     // vk_draw.cpp
 void precompile_run(void (*progress)(size_t done, size_t total));
 void texture_pipelines_warm();                 // (vk_texture.cpp: the ASTC decoder, BC encoders and GPU unswizzle made before the game)

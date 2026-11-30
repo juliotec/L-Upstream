@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,7 @@
 #endif
 
 #include "vk_api.h"
+#include "../../host/launcher_startup.h"
 #include "vk_draw.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
@@ -33,6 +35,8 @@
 #include "vk_bug_report.h"
 #include "auto_settings.h"
 #include "vk_dlss.h"
+#include "vk_dlssg.h"
+#include "vk_dlssg_layer.h"
 #include "vk_fsr4.h"
 #include "vk_xess.h"
 #include "vk_reflex.h"
@@ -67,9 +71,15 @@ VKX_DEVICE3(VKX_DEFINE)
 static PFN_vkGetInstanceProcAddr get_instance_proc;
 
 bool load_global() {
+    // (longshot: NVIDIA DLSS Frame Generation through Streamline, vk_dlssg.cpp) NVIDIA Streamline's loader in place of
+    // vulkan-1.dll's when the rows as saved ask DLSS FG for frames and it started: it hooks the instance, the device, the
+    // swapchain and the present, and gives vulkan-1.dll's own for the rest. Null in a build without it
+    get_instance_proc = mkwvk::dlssg_load();
 #ifdef _WIN32
     // Windows Vulkan shims can intercept the executable's imports but miss calls from this DLL.
-    if (mkwvk::host && mkwvk::host->vulkan_loader_proc) {
+    if (get_instance_proc) {
+        // (Streamline loads vulkan-1.dll itself)
+    } else if (mkwvk::host && mkwvk::host->vulkan_loader_proc) {
         get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(mkwvk::host->vulkan_loader_proc());
     } else {
         // Older hosts leave System32 loader resolution to the renderer. The loader chooses the drivers in use.
@@ -261,6 +271,11 @@ bool create_instance() {
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
     std::vector<const char*> ext_list(exts, exts + n_exts);
+    std::vector<const char*> layers;
+    // (longshot) Longshot's own layer under NVIDIA Streamline, while that makes DLSS FG's frames (vk_dlssg_layer.h): the
+    // instance is made without it, and without what it asks, when the loader refuses it
+    const char* const dlssg_layer = dlssg_instance_layer();
+    size_t without_layer = 0;
     {   // (longshot) what NVIDIA DLSS needs (vk_dlss.cpp; nothing in a build without it)
         uint32_t n = 0;
         vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
@@ -272,13 +287,24 @@ bool create_instance() {
         // whenever the driver has it; the SDR choice in create_swapchain keeps to the sRGB surface)
         if (has_extension(all, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
             ext_list.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME), dev.swapchain_colorspace = true;
+        without_layer = ext_list.size();
+        if (dlssg_layer) dlssg_layer_instance_extensions(ext_list, all);
     }
-    ci.enabledExtensionCount = (uint32_t)ext_list.size();
     ci.ppEnabledExtensionNames = ext_list.data();
     // RX_VK_VALIDATION=1: the Khronos validation layer (when installed)
-    const char* layer = "VK_LAYER_KHRONOS_validation";
-    if (env_on("RX_VK_VALIDATION")) ci.enabledLayerCount = 1, ci.ppEnabledLayerNames = &layer;
-    if (vkCreateInstance(&ci, nullptr, &dev.instance) != VK_SUCCESS) {
+    if (env_on("RX_VK_VALIDATION")) layers.push_back("VK_LAYER_KHRONOS_validation");
+    VkResult made = VK_ERROR_INITIALIZATION_FAILED;
+    for (int with_layer = dlssg_layer ? 1 : 0; with_layer >= 0 && made != VK_SUCCESS; with_layer--) {
+        if (with_layer) layers.push_back(dlssg_layer);
+        ci.enabledExtensionCount = (uint32_t)(with_layer ? ext_list.size() : without_layer);
+        ci.enabledLayerCount = (uint32_t)layers.size();
+        ci.ppEnabledLayerNames = layers.empty() ? nullptr : layers.data();
+        made = vkCreateInstance(&ci, nullptr, &dev.instance);
+        if (with_layer) layers.pop_back();
+        if (with_layer && made != VK_SUCCESS)
+            logf("vk: the instance was not made with Longshot's layer under Streamline (VkResult %d): made without it", (int)made);
+    }
+    if (made != VK_SUCCESS) {
         logf("vk: vkCreateInstance failed");
         return false;
     }
@@ -387,6 +413,7 @@ static bool native_fadd_wanted(const char* env, VkDriverId driver, uint32_t devi
 }
 
 bool create_device() {
+    dlssg_device(dev.physical);   // (longshot: Streamline asked whether DLSS FG runs on the GPU chosen; no: it gives up, vk_dlssg.cpp)
     uint32_t n = 0;
     vkEnumerateDeviceExtensionProperties(dev.physical, nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> exts(n);
@@ -464,17 +491,27 @@ bool create_device() {
     // (longshot, RX_VK_MEMORY_PRIORITY, off by default: memory_priority.h. The extension is asked for only with the switch on)
     if (memory_priority::parse(getenv("RX_VK_MEMORY_PRIORITY")).on) optional(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME, dev.memory_priority);
     optional(VK_EXT_IMAGE_2D_VIEW_OF_3D_EXTENSION_NAME, dev.view_2d_of_3d);
-    // (longshot) on by default: with a marker before each draw and dispatch the device has not been lost (five
-    // runs); without them it was, every run, shortly after OoT's first gameplay frames (nvlddmkm event 153; the
-    // extension alone, RX_VK_CHECKPOINTS=ext, did not keep it). The race they hide is not found yet.
-    // RX_VK_CHECKPOINTS=0: off
-    if (!getenv("RX_VK_CHECKPOINTS") || strcmp(getenv("RX_VK_CHECKPOINTS"), "0") != 0)
+    // (longshot) off by default: a marker before each draw and dispatch costs recording time on every draw (an A/B on
+    // an RTX 3090 at 1080p, Hyrule Field: +8 % fps with them off, within the runs' spread). They once kept the device from being lost on
+    // NVIDIA Windows (nvlddmkm event 153, every run without them; the extension alone, RX_VK_CHECKPOINTS=ext, did not
+    // keep it): the race they hide is not found yet, so a device lost there is the thing to look for first.
+    // RX_VK_CHECKPOINTS=1 (or ext: the extension alone): on
+    if (const char* c = getenv("RX_VK_CHECKPOINTS"); c && strcmp(c, "0") != 0)
         optional(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME, dev.checkpoints);
     // (asked for only: a marker written twice a draw, where the NV ones are not there to hide a race)
     if (const char* c = getenv("RX_VK_CHECKPOINTS"); !dev.checkpoints && c && strcmp(c, "0") != 0 && strcmp(c, "ext") != 0)
         optional(VK_AMD_BUFFER_MARKER_EXTENSION_NAME, dev.buffer_marker);
     optional(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, dev.device_fault);
     optional(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, dev.coop_matrix);
+    // (longshot) f16 pair dot products into f32 (v_dot2_f32_f16 on RADV): the software multiplies' Dot2 form, vk_coopmat.cpp
+    // choose_software_form. Asked for only where that form can be tried, by its own rules (software_dot2_extension_wanted:
+    // RADV and AMD RDNA 4 on AMD's proprietary driver, RX_VK_MMA_UNROLL and RX_VK_MMA_DOT2 over them), as whether the
+    // multiplies run in software (no cooperative matrices, or their tests failing) is known only once the device is made.
+    // Only with Vulkan headers that have it (1.4.345 does)
+#ifdef VK_VALVE_shader_mixed_float_dot_product
+    if (software_dot2_extension_wanted(fadd_driver.driverID, dev.props))
+        optional(VK_VALVE_SHADER_MIXED_FLOAT_DOT_PRODUCT_EXTENSION_NAME, dev.mixed_dot_f16);
+#endif
     optional(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME, dev.depth_bias_control);
     optional(VK_KHR_MAINTENANCE_5_EXTENSION_NAME, dev.maintenance5);
     // (longshot) the GPU's own float add on storage buffers: the game's RED/ATOM.ADD.F32 become one OpAtomicFAddEXT instead
@@ -498,6 +535,7 @@ bool create_device() {
     if (fsr4_wants_descriptor_buffer()) optional(VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME, fsr_descriptor_buffer);
     xess_device_extensions(want, exts);   // (longshot: Intel XeSS's, when its library is there and the instance took its own)
     reflex_device_extensions(want, exts);   // (longshot: NVIDIA Reflex's, vk_reflex.cpp)
+    dlssg_layer_device_extensions(want, exts);   // (longshot: present timing for Longshot's layer under Streamline, vk_dlssg_layer.cpp)
     antilag_device_extensions(want, exts);   // (longshot: AMD Anti-Lag 2's, vk_antilag.cpp)
 
     // the queue: one family for graphics, compute and transfer
@@ -608,6 +646,10 @@ bool create_device() {
     if (dev.memory_priority) *tail = &mem_priority, tail = &mem_priority.pNext;
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR coop{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
     if (dev.coop_matrix) *tail = &coop, tail = &coop.pNext;
+#ifdef VK_VALVE_shader_mixed_float_dot_product
+    VkPhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE mixed_dot{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MIXED_FLOAT_DOT_PRODUCT_FEATURES_VALVE};
+    if (dev.mixed_dot_f16) *tail = &mixed_dot, tail = &mixed_dot.pNext;
+#endif
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
     if (dev.depth_bias_control) *tail = &dbc, tail = &dbc.pNext;
     VkPhysicalDeviceMaintenance5FeaturesKHR m5{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
@@ -617,6 +659,7 @@ bool create_device() {
     VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
     if (fsr_descriptor_buffer) *tail = &descriptor_buffer, tail = &descriptor_buffer.pNext;
     reflex_device_features(tail);   // (present ids, when NVIDIA Reflex's extensions are there)
+    dlssg_layer_device_features(tail);   // (longshot: present timing's, when its extensions were added)
     VkPhysicalDevicePresentIdFeaturesKHR present_id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
     VkPhysicalDevicePresentWaitFeaturesKHR present_wait{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
     if (want_present_wait) {
@@ -649,6 +692,15 @@ bool create_device() {
     }
     m5.maintenance5 = dev.maintenance5;
     coop.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+#ifdef VK_VALVE_shader_mixed_float_dot_product
+    {   // (only the f16 one into f32 on: the one the Dot2 form emits)
+        dev.mixed_dot_f16 = dev.mixed_dot_f16 && mixed_dot.shaderMixedFloatDotProductFloat16AccFloat32;
+        mixed_dot.shaderMixedFloatDotProductFloat16AccFloat32 = dev.mixed_dot_f16 ? VK_TRUE : VK_FALSE;
+        mixed_dot.shaderMixedFloatDotProductFloat16AccFloat16 = VK_FALSE;
+        mixed_dot.shaderMixedFloatDotProductBFloat16Acc = VK_FALSE;
+        mixed_dot.shaderMixedFloatDotProductFloat8AccFloat32 = VK_FALSE;
+    }
+#endif
     dev.coop_matrix = dev.coop_matrix && coop.cooperativeMatrix &&
                       f12.vulkanMemoryModel && f12.vulkanMemoryModelDeviceScope;
     {   // (only the float add on buffers on: the one the translator emits)
@@ -864,9 +916,18 @@ bool create_device() {
         pf.robust_image_access = f13.robustImageAccess;
         pf.subgroup_size = dev.subgroup_size, pf.subgroup_max = dev.subgroup_max;
         pf.sg32_stages = dev.sg32_stages;
+        // (frame generation as the run starts: the menu's row, loaded by pick_device's menu_init with RX_VK_FRAMEGEN_MULT
+        // over it; RX_VK_FRAMEGEN=0 keeps it off for the run, and so does a run with no window, HOS_HEADLESS as the host
+        // reads it: vk_framegen.cpp framegen_on, never offscreen)
+        pf.framegen = policy_rule::framegen_at_start(opts.framegen, getenv("RX_VK_FRAMEGEN"), env_on("HOS_HEADLESS"));
+        // (the Debug tab's Game queue priority row, loaded by the same menu_init, RX_VK_QUEUE_PRIORITY over it: Low asks low
+        // for the replay's queue where device_policy.h's rules let it, Off, the default, nothing)
+        pf.game_queue_low = opts.game_queue_priority != 0;
         dev.policy = device_policy(pf);
         // (and the switches over them, read once, by one rule: device_policy_env)
         device_policy_env(dev.policy, pf, [](const char* name) -> const char* { return getenv(name); });
+        // (alpha-to-coverage in the pipeline, not dynamic state: AMD's Windows driver on GCN applies it when the state says off)
+        if (dev.policy.a2c_in_pipeline) dev.eds3_a2c = false;
         // (longshot) the translation's vendor and driver workarounds (device_policy.h fetch_bounds, nan_bits, gather_offset),
         // each forced by its RX_VK_ switch
         device_policy_fixes_env(dev.policy, [](const char* name) -> const char* { return getenv(name); });
@@ -874,6 +935,123 @@ bool create_device() {
         logf("vk: vendor fixes for %s (%s): out-of-bounds texel fetches 0 %d, NaN tests by bits %d, gather offset %d",
              dev.driver.driverName, dev.driver.driverInfo, (int)dev.policy.fetch_bounds, (int)dev.policy.nan_bits,
              (int)dev.policy.gather_offset);
+    }
+    // (longshot) The queues' global priority (VK_KHR_global_priority, else VK_EXT_global_priority): the replay's queue's is
+    // the device policy's (device_policy.h replay_queue_priority: none by default; with the Debug tab's Game queue priority
+    // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over
+    // it), the presents' own queue's (RX_VK_PRESENT_QUEUE=1)
+    // RX_VK_PRESENT_QUEUE_PRIORITY's, for a diagnosis: low, medium, high or realtime, unset none. A level the queue's family
+    // does not list is not asked (device_policy.h's queue_priority_listed, tests/test_queue_priority.py), and a device not
+    // made with them is made again without them (said refused only for the spec's refusals, its queue_priority_refused); the
+    // log says what was asked and what the device was made with, and the policy's level is 0 where none was (the policy's
+    // log block, after the device, shows the level the replay's queue has).
+    // The device keeps the level it is made with. Where the row's level follows frame generation (the row at Low, NVIDIA's
+    // driver on Windows, its switch unset, RX_VK_FRAMEGEN not 0, a window: device_policy.h replay_priority_follows_framegen;
+    // never with the row at Off), the level frame generation would have is looked for even with it off or at Auto at the
+    // start, unasked; where the family lists it, turning frame generation on or off in the menu then asks for a restart
+    // (menu_row_takes_restart, once the device is made). What is asked and what takes a restart are device_policy.h's
+    // queue_priority_look, _chained and _restart. The presents' own queue's family is a compute family without graphics
+    // (above), so never the replay's: each queue's level is its own create info's
+    VkDeviceQueueGlobalPriorityCreateInfoKHR queue_priority[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR},
+                                                                  {VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR}};
+    const char* priority_ext = nullptr;   // (set when a priority is chained: the extension added to `want`)
+    bool fg_restart = false;              // (the replay's queue's level follows frame generation, and the family lists it)
+    {
+        const DeviceFacts& pf = dev.facts;
+        const uint32_t fg_level = policy_rule::replay_queue_priority(pf.game_queue_low, pf.windows, pf.driver_id, 2);
+        const bool follows_fg = policy_rule::replay_priority_follows_framegen(
+            pf.game_queue_low, pf.windows, pf.driver_id, dev.policy.set(Sw::replay_queue_priority), getenv("RX_VK_FRAMEGEN"),
+            env_on("HOS_HEADLESS"));
+        // (the row at Low asking nothing of the replay's queue: why, once; the row at Off says nothing, as on main)
+        if (const char* why = policy_rule::game_queue_low_unused(pf.game_queue_low, pf.windows, pf.driver_id,
+                                                                 dev.policy.set(Sw::replay_queue_priority),
+                                                                 getenv("RX_VK_FRAMEGEN"), env_on("HOS_HEADLESS")))
+            logf("vk: the Game queue priority row is at Low, but %s", why);
+        const char* const whose[2] = {"the replay's queue", "the presents' own queue"};
+        const char* const by[2] = {dev.policy.set(Sw::replay_queue_priority) ? "its switch"
+                                   : follows_fg ? "the Game queue priority row at Low with frame generation at 2x or more"
+                                                : "the Game queue priority row",
+                                   "RX_VK_PRESENT_QUEUE_PRIORITY"};
+        const uint32_t family_of[2] = {dev.queue_family, compute_family};
+        uint32_t asked[2] = {dev.policy.replay_queue_priority, 0};
+        if (const char* e = getenv("RX_VK_PRESENT_QUEUE_PRIORITY"); e && *e && !policy_rule::parse_queue_priority(e, asked[1]))
+            logf("vk: RX_VK_PRESENT_QUEUE_PRIORITY=%s: not low, medium, high, realtime or off; no priority asked for the presents' "
+                 "own queue", e);
+        const char* const ext = has_extension(exts, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME)   ? VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME
+                                : has_extension(exts, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME) ? VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+                                                                                             : nullptr;
+        const bool can_list = has_extension(exts, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME) ||
+                              has_extension(exts, VK_EXT_GLOBAL_PRIORITY_QUERY_EXTENSION_NAME);
+        for (int k = 0; k < 2; k++) {
+            const bool follows = k == 0 && follows_fg;   // (the replay's queue's level follows frame generation)
+            const policy_rule::QueuePriorityLook look = policy_rule::queue_priority_look(asked[k], follows, fg_level);
+            const uint32_t level = look.level;
+            if (!level) continue;
+            const char* const name = policy_rule::queue_priority_name(level);
+            if (family_of[k] == UINT32_MAX) {
+                logf("vk: global priority %s for %s (by %s): the presents have no queue of their own (RX_VK_PRESENT_QUEUE); not "
+                     "asked", name, whose[k], by[k]);
+                continue;
+            }
+            if (!ext) {
+                logf("vk: global priority %s for %s (by %s): the driver has no VK_KHR_global_priority nor "
+                     "VK_EXT_global_priority; not asked", name, whose[k], by[k]);
+                continue;
+            }
+            std::string listed;   // (the family's levels, where its list is read)
+            std::vector<VkQueueFamilyGlobalPriorityPropertiesKHR> gp;   // (the families' lists, where the driver gives them)
+            if (can_list) {
+                auto props2 = (PFN_vkGetPhysicalDeviceQueueFamilyProperties2)instance_proc()(dev.instance,
+                                                                                            "vkGetPhysicalDeviceQueueFamilyProperties2");
+                uint32_t count = 0;
+                if (props2) props2(dev.physical, &count, nullptr);
+                if (props2 && family_of[k] < count) {
+                    gp.assign(count, {VK_STRUCTURE_TYPE_QUEUE_FAMILY_GLOBAL_PRIORITY_PROPERTIES_KHR});
+                    std::vector<VkQueueFamilyProperties2> fp(count, {VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2});
+                    for (uint32_t i = 0; i < count; i++) fp[i].pNext = &gp[i];
+                    props2(dev.physical, &count, fp.data());
+                    const VkQueueFamilyGlobalPriorityPropertiesKHR& g = gp[family_of[k]];
+                    for (uint32_t i = 0; i < g.priorityCount && i < VK_MAX_GLOBAL_PRIORITY_SIZE_KHR; i++) {
+                        listed += (listed.empty() ? "" : "/");
+                        listed += policy_rule::queue_priority_name((uint32_t)g.priorities[i]);
+                    }
+                    if (listed.empty()) listed = "none";
+                }
+            }
+            // (the family's gate, device_policy.h's; no list read: the level asked unlisted, the device made again without it
+            // if refused)
+            const VkQueueFamilyGlobalPriorityPropertiesKHR* const g = gp.empty() ? nullptr : &gp[family_of[k]];
+            const bool in_list = policy_rule::queue_priority_listed(level, g ? g->priorities : nullptr, g ? g->priorityCount : 0);
+            const bool restart = policy_rule::queue_priority_restart(look, follows, in_list);
+            const bool chained = policy_rule::queue_priority_chained(look, in_list);
+            const char* const said_restart = restart ? "; turning frame generation on or off in the menu takes a restart" : "";
+            if (g)
+                logf("vk: global priority %s for %s (family %u, by %s): the family lists %s%s%s", name, whose[k], family_of[k],
+                     by[k], listed.c_str(),
+                     !in_list       ? "; not asked"
+                     : look.unasked ? "; not asked: frame generation is not at a fixed multiplier (2x or more) at the start"
+                                    : "",
+                     said_restart);
+            else   // (the driver gives no list, or one it says it gives could not be read: no call, or not that family)
+                logf("vk: global priority %s for %s (family %u, by %s): %s; %s%s", name, whose[k], family_of[k], by[k],
+                     can_list ? "no list of the family's levels could be read"
+                              : "the driver gives no list of the family's levels (no VK_KHR_global_priority nor "
+                                "VK_EXT_global_priority_query)",
+                     look.unasked ? "unlisted, not asked: frame generation is not at a fixed multiplier (2x or more) at the start"
+                                  : "asked unlisted",
+                     said_restart);
+            if (restart) fg_restart = true;
+            if (!chained) continue;
+            for (auto& x : qs)
+                if (x.queueFamilyIndex == family_of[k]) {
+                    queue_priority[k].globalPriority = (VkQueueGlobalPriorityKHR)level;
+                    x.pNext = &queue_priority[k];
+                    priority_ext = ext;
+                }
+        }
+        if (priority_ext && std::find_if(want.begin(), want.end(), [&](const char* w) { return !strcmp(w, priority_ext); }) == want.end())
+            want.push_back(priority_ext);
+        if (!queue_priority[0].globalPriority) dev.policy.replay_queue_priority = 0;   // (none asked: the driver's own)
     }
     // (longshot) Intel XeSS's features (vk_xess.cpp), last, into the chain as it will be made: the library sets what it needs in
     // the renderer's structures and adds what it lacks (VK_EXT_mutable_descriptor_type's); nothing without its library, and a
@@ -886,10 +1064,42 @@ bool create_device() {
     ci.pQueueCreateInfos = qs.data();
     ci.enabledExtensionCount = (uint32_t)want.size();
     ci.ppEnabledExtensionNames = want.data();
-    if (vkCreateDevice(dev.physical, &ci, nullptr, &dev.device) != VK_SUCCESS) {
+    VkResult made = vkCreateDevice(dev.physical, &ci, nullptr, &dev.device);
+    if (priority_ext) {   // (the queues' global priority, asked above)
+        if (made == VK_SUCCESS) {
+            const std::string presents = compute_family == UINT32_MAX
+                                             ? std::string("the presents on the replay's queue (none of their own)")
+                                             : std::string("the presents' own ") +
+                                                   policy_rule::queue_priority_name((uint32_t)queue_priority[1].globalPriority);
+            logf("vk: the device was made with the queues' global priority asked (%s; the replay's %s, %s)", priority_ext,
+                 policy_rule::queue_priority_name((uint32_t)queue_priority[0].globalPriority), presents.c_str());
+        } else {
+            if (policy_rule::queue_priority_refused(made))   // (the spec's: no privilege, or no resources, for the level)
+                logf("vk: vkCreateDevice refused the queues' global priority (VkResult %d): made again without it", (int)made);
+            else
+                logf("vk: vkCreateDevice failed (VkResult %d) with the global priority asked: made again without it, the cause "
+                     "may be another", (int)made);
+            for (auto& x : qs) x.pNext = nullptr;
+            want.erase(std::remove_if(want.begin(), want.end(), [&](const char* w) { return !strcmp(w, priority_ext); }), want.end());
+            ci.enabledExtensionCount = (uint32_t)want.size();
+            ci.ppEnabledExtensionNames = want.data();
+            dev.policy.replay_queue_priority = 0;   // (made without it: the driver's own)
+            fg_restart = false;                     // (nor would a restart have it)
+            made = vkCreateDevice(dev.physical, &ci, nullptr, &dev.device);
+        }
+    }
+    if (made != VK_SUCCESS) {
         logf("vk: vkCreateDevice failed");
         return false;
     }
+    // (longshot) Frame generation's row asks for a restart where the replay's queue's level follows it (above): the device
+    // keeps the level it was made with, and frame generation keeps the kind it started with until then (framegen_hold).
+    // With no room left in the menu for the row, each change runs at once, as without the level
+    if (fg_restart && menu_row_takes_restart(&opts.framegen)) framegen_hold();
+    else if (fg_restart)
+        logf("vk: frame generation's row has no slot left in the menu to take a restart: turning frame generation on or off "
+             "applies at once, and the replay's queue keeps the global priority it was made with (%s) until the next start",
+             policy_rule::queue_priority_name(dev.policy.replay_queue_priority));
 
 
     load_device(dev.device);
@@ -908,6 +1118,7 @@ bool create_device() {
     if (dev.buffer_marker) buffer_markers_init();
     coopmat_init();
     reflex_device_created();
+    dlssg_device_made();   // (longshot: Streamline's plugins are loaded now: their functions, vk_dlssg.cpp)
     antilag_device_created();
     // (longshot: on the Steam Deck the GPU held at amdgpu's peak power state while the game runs (RX_VK_GPU_CLOCK=0: not), gpu_clock.h;
     // the device's render node from VK_EXT_physical_device_drm, which needs no enabling to be asked)
@@ -1093,9 +1304,13 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     static std::string told_display;
     if (!opts.hdr) told = -1;
     if (opts.hdr) {
+        // (A2B10G10R10 when it is listed, in any order: gamescope's WSI layer lists A2R10G10B10 too, but makes a swapchain
+        // only in a format the driver has, and NVIDIA's has A2B10G10R10 alone, so A2R10G10B10 was refused (#1682). The HDR
+        // picture is blitted in (present_image_with_trial), so either one shows the same colours)
         for (const auto& f : formats)
-            if ((f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) &&
-                f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT)
+            if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
+                (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                 (f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32 && !(dev.hdr && fmt.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32))))
                 fmt = f, dev.hdr = true;
         std::string display;   // (the display Windows was asked about, named in the line: a PC can have several)
         if (!dev.hdr) {
@@ -1297,6 +1512,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
          vsync == 1 ? "On" : vsync == 2 ? "Off" : "Auto");
     swap_views_make(ci.imageUsage, mutable_view ? view_formats[1] : fmt.format);
     reflex_swapchain_created(sc);   // (NVIDIA Reflex: its sleep mode on the new swapchain)
+    dlssg_swapchain_made();   // (longshot: Streamline's DLSS FG, the toggle's hold from the screen's VRR floor, vk_dlssg.cpp)
     return true;
 }
 
@@ -1606,6 +1822,7 @@ void window_size(uint32_t* w, uint32_t* h) {
 #endif
 }
 void prepare_with_screen() {
+    const bool launcher = launcher_startup();
     prep_ended = CreateEventA(nullptr, TRUE, FALSE, nullptr);
     prep_running.store(true);
     std::thread worker([] {
@@ -1646,10 +1863,11 @@ void prepare_with_screen() {
     const auto t0 = clock::now();
     static std::atomic<bool> paint_stop{false};
     HANDLE painted = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    std::thread painter([t0, painted] {
+    std::thread painter([t0, painted, launcher] {
         ProgressClock eta;   // (over the whole bar: its units, PrepareBar)
         PrepareBar bar;
-        double next_log = 10;
+        double next_log = 10, next_progress = 0;
+        int announced_stage = -1;
         bool prepared = false;   // (this start prepares the programs: a first start after an update, two steps)
         uint32_t last_w = dev.swap_extent.width, last_h = dev.swap_extent.height;
         for (;;) {
@@ -1672,6 +1890,24 @@ void prepare_with_screen() {
                      total, whole * 100, left >= 0 ? ", " : "", left_text(left).c_str());
                 next_log = secs + 10;
             }
+            if (launcher) {
+                // No acquire or present on a hidden surface. The launcher shows this same progress.
+                if (secs >= next_progress || stage != announced_stage || finished) {
+                    const char* step = prep_skip[0].load() || stage ? "pipelines" : "shaders";
+                    if (left >= 0 && std::isfinite(left))
+                        printf("{\"v\":1,\"type\":\"startup_progress\",\"stage\":\"%s\",\"permille\":%d,\"seconds\":%.0f}\n",
+                               step, (int)(whole * 1000), std::ceil(left));
+                    else
+                        printf("{\"v\":1,\"type\":\"startup_progress\",\"stage\":\"%s\",\"permille\":%d}\n",
+                               step, (int)(whole * 1000));
+                    fflush(stdout);
+                    next_progress = secs + 0.25;
+                    announced_stage = stage;
+                }
+                if (finished) break;
+                Sleep(33);
+                continue;
+            }
             if (stage == 0 && total) prepared = true;
             StartupState st;
             st.stage = stage, st.done = done, st.total = total, st.left = left, st.secs = secs;
@@ -1689,6 +1925,10 @@ void prepare_with_screen() {
             if (w && h) present_image(nullptr, dev.swap_extent.width, dev.swap_extent.height, nullptr);
             if (finished || paint_stop.load()) break;
             Sleep(33);
+        }
+        if (launcher) {
+            SetEvent(painted);
+            return;
         }
         // (the end: a fade to black over 0.4 s, so the game's first frame comes out of black, not cut in over the screen; none
         // after a screen of under 1.5 s, a blink, or when the window is not shown (paint_stop: its presents wait))
@@ -2041,6 +2281,8 @@ bool prepare_compiler_busy() { return prepare_cpu_busy.load(std::memory_order_re
 // starts that crashed in a step are put back as this start found them (crash_markers.h): a quit is not a crash. Then, while the
 // shaders are prepared, their workers are stopped and what they made is kept (10 s at most: a driver can take longer on one
 // pipeline). Looked up by name, so an executable and a back end of different versions still close
+// (longshot) With NVIDIA Streamline's loader as the renderer's (vk_dlssg.cpp), Streamline is shut down instead of the
+// swapchain's retire below: it holds the presents and the queue until the process ends (dlssg_shutdown).
 extern "C"
 #ifdef _WIN32
 __declspec(dllexport)
@@ -2059,6 +2301,7 @@ void mkwvk_close_asked(void) {
     module_ids_flush();
     page_table_census_log("close");   // (the guest pools the page table cannot reach: how many came, vk_memory.cpp)
     page_table_check_close();         // (RX_VK_GP_TABLE: its bindings covered, and with =2 the loads checked, vk_draw.cpp)
+    present_probe_close();            // (RX_VK_PRESENT_PROBE: its lines queued written, its file flushed and closed, vk_replay.cpp)
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)
     pipeline_cache_close();   // (in play: the pipelines made since the last save, kept for the next start)
@@ -2068,6 +2311,7 @@ void mkwvk_close_asked(void) {
         if (WaitForSingleObject(prep_ended, 10000) != WAIT_OBJECT_0) logf("vk: the preparation did not stop within 10 s: closing anyway");
     }
     dlss_fg_close();   // (NVIDIA DLSS Frame Generation through NGX: its feature let go before the process exits, vk_dlss.cpp)
+    if (dlssg_shutdown()) return;   // (Streamline: its own shutdown, which keeps the present and queue locks to the end)
     // (longshot) let go of the window's swapchain and everything it pins while the process is still here. The compositor
     // (gamescope on the Deck, any Wayland/X server) reprograms the display right as the window goes away, and on the Deck an
     // atomic commit there failed with ENOMEM after a long run had this process holding most of the system's memory: the
@@ -2109,6 +2353,7 @@ void mkwvk_close_asked(void) {
         logf("vk: the window is closing with the queue busy: the swapchain goes with the process, as it always did");
         return;
     }
+    if (dev.device && present_probe_has_resources() && device_idle_for_probe_locked()) present_probe_retire();
     const bool had = dev.swapchain != VK_NULL_HANDLE;   // (a window that never presented: nothing was ever made)
     retire_swapchain();   // (device_wait_idle_locked, the rendered semaphores, the chain: vk_main.cpp above)
     if (had) logf("vk: the window is closing: the swapchain is let go with its images (what the compositor needs back for its final frames)");
@@ -2147,13 +2392,7 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     cxx_escape::g_hooks.out_of_memory = [](const char* what) {
         if (host && host->out_of_memory) host->out_of_memory(what);   // (does not return)
     };
-    cxx_escape::g_hooks.fatal = [](const char* why) {   // (as vk_replay.cpp's replay_fatal: the crash window reads its "vk: FATAL:")
-        logf("vk: FATAL: %s", why);
-        if (host && host->log_flush) host->log_flush();
-        std::fprintf(stderr, "vk: FATAL: %s\n", why);
-        std::fflush(stderr);
-        std::_Exit(3);
-    };
+    cxx_escape::g_hooks.fatal = fatal_end;   // (vk_replay.cpp's replay_fatal: the crash window reads its "vk: FATAL:")
     if (!load_global()) {
 #ifdef _WIN32
         logf("vk: load_global failed (Vulkan loader library or vkCreateInstance missing)");

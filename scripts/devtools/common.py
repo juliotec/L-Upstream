@@ -55,7 +55,7 @@ LAYOUT = (
     ("config", "dev_build.json and job_queue.json: your settings for dev.py's builds and the queue"),
     ("builder-cache", "longshot-builder's per-user cache for every dev build (LONGSHOT_CACHE: runtimes, sources, tools), not a player's"),
     ("work", "`mise run build`'s work folders, one per checkout (work-windows: the Windows game built on Linux)"),
-    ("sdk", "the vendors' SDKs scripts/fetch.py downloads: ngx-linux, ngx-windows, ffx, xess"),
+    ("sdk", "the vendors' SDKs scripts/fetch.py downloads: ngx-linux, ngx-windows, ffx, xess, sl"),
     ("runs", "game runs' output: longshot_ctl.py's control runs, memtour.py's, cover.py's"),
     ("update", "`dev.py update`'s worktree, work folder, backups of the game folder and history"),
     ("tools", "tools the checks and profiling use: glslang, Tracy's capture tools"),
@@ -192,6 +192,20 @@ def ensure_dir(d):
     """
     if not os.path.isdir(d):
         os.makedirs(d, exist_ok=True)
+
+
+def organized_game(game):
+    """Whether game is a folder longshot-builder organized (its data/image.bin): its logs and traces are then in
+    diagnostics/logs/ and its crash records in diagnostics/bug-reports/ (gpu/vk/vk_paths.h organized_game and log_path,
+    game/game_layout.c); a folder it did not organize keeps them in logs/ and bug-reports/"""
+    return os.path.isfile(os.path.join(game, "data", "image.bin"))
+
+
+def game_diagnostics(game, rel):
+    """<game>/<rel> where the game writes rel ("logs", "bug-reports", or a path under them): under diagnostics/ in a folder
+    longshot-builder organized"""
+    parts = rel.split("/")
+    return os.path.join(game, "diagnostics", *parts) if organized_game(game) else os.path.join(game, *parts)
 
 
 def ago(sec):

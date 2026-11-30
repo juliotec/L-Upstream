@@ -17,7 +17,7 @@ use crate::times::{self, BuildTime};
 use crate::tools::ToolVars;
 use crate::{env, runtimes, shaders};
 use build_compile::{Failure, Outcome, Stopped};
-use build_core::report::{Event, Reporter, Stage};
+use build_core::report::{Event, Format, Reporter, Stage};
 use build_core::{Error, IoContext, Result, fsx};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,13 +41,19 @@ pub struct Places {
 impl Places {
     /// The places of a build of `o`.
     pub fn of(o: &BuildOptions) -> Result<Places> {
-        let root = layout::tree_root(o.root.as_deref(), env)?;
+        Self::resolve(o, |_, _| {})
+    }
+
+    /// Determine the work folder and worker count before unpacking the tools.
+    pub fn resolve(o: &BuildOptions, before_tools: impl FnOnce(&Work, usize)) -> Result<Places> {
         let out = layout::game_folder(&o.out);
         let cache = layout::cache_root(crate::env_os);
         let work = o.work.clone().unwrap_or_else(|| layout::default_work(&cache, &out));
         let work = Work::at(std::path::absolute(&work).unwrap_or(work));
         let stores = Stores { root: layout::store_root(o.store.as_deref(), &cache, env) };
         let jobs = build_core::jobs::chosen(o.jobs, env("LONGSHOT_JOBS").as_deref())?;
+        before_tools(&work, jobs);
+        let root = layout::tree_root(o.root.as_deref(), env)?;
         Ok(Places { root, out, work, stores, jobs })
     }
 }
@@ -99,11 +105,14 @@ fn disk_warnings(st: &Stages, p: &Places, r: &Reporter) {
     }
 }
 
-/// The language this build writes: an update keeps the folder's (the player may have changed it there); else the one
-/// asked for; else the folder's; else the system's; else English (US).
+/// The language of this build, which it puts in the settings when they hold none: an update keeps the folder's leftover
+/// language.txt's (the player may have changed it there); else the one asked for; else the folder's; else the system's;
+/// else English (US).
 fn language(o: &BuildOptions, out: &Path) -> Result<&'static str> {
+    // (a rebuild keeps the folder's language unless one is named: the profile's)
     let kept = folder::folder_language(out);
     if o.update
+        && o.language.is_none()
         && let Some(k) = kept
     {
         return Ok(k);
@@ -130,8 +139,15 @@ pub fn compile_options(p: &Places, upscalers: &[Upscaler], ngx: Option<&Path>) -
     // (a player's build: no console window, the shaders prepared before the title)
     c.settings.release = true;
     c.settings.fsr = upscalers.contains(&Upscaler::Fsr4);
+    asked_sdks(&mut c.settings, upscalers)?;
+    Ok(c)
+}
+
+/// The NVIDIA SDKs the compile takes: DLSS's, which a build with DLSS must have, and a developer's Streamline SDK
+/// (`LONGSHOT_SL_SDK`, DLSS Frame Generation through Streamline) beside it; neither for a build without DLSS.
+fn asked_sdks(s: &mut build_compile::Settings, upscalers: &[Upscaler]) -> Result<()> {
     if upscalers.contains(&Upscaler::Dlss) {
-        if c.settings.ngx_sdk.is_none() {
+        if s.ngx_sdk.is_none() {
             return Err(Error::player(
                 "dlss_sdk_missing",
                 "NVIDIA DLSS needs NVIDIA's DLSS SDK: download it under NVIDIA's license and name its folder in \
@@ -139,10 +155,30 @@ pub fn compile_options(p: &Places, upscalers: &[Upscaler], ngx: Option<&Path>) -
             ));
         }
     } else {
-        // (a DLSS SDK the PC has set is not taken for a build that did not ask for DLSS)
-        c.settings.ngx_sdk = None;
+        // (a DLSS or Streamline SDK the PC has set is not taken for a build that did not ask for DLSS)
+        s.ngx_sdk = None;
+        s.sl_sdk = None;
     }
-    Ok(c)
+    Ok(())
+}
+
+/// The places of a one-stage command (`longshot-builder image | lift | compile`, `longshot-packager compile`): the tree
+/// (`root`, else `LONGSHOT_ROOT`, else the carried one), the work folder `work` with its output (`out`, else its
+/// `folder`), the stores and the jobs.
+pub fn stage_places(
+    root: Option<&Path>,
+    work: Option<&Path>,
+    out: Option<&Path>,
+    store: Option<&Path>,
+    jobs: Option<usize>,
+) -> Result<Places> {
+    let root = layout::tree_root(root, env)?;
+    let cache = layout::cache_root(crate::env_os);
+    let work = work.map(Path::to_path_buf).unwrap_or_default();
+    let work = Work::at(std::path::absolute(&work).unwrap_or(work));
+    let stores = Stores { root: layout::store_root(store, &cache, env) };
+    let jobs = build_core::jobs::chosen(jobs, env("LONGSHOT_JOBS").as_deref())?;
+    Ok(Places { root, out: out.map_or_else(|| work.dir.join("folder"), Path::to_path_buf), work, stores, jobs })
 }
 
 /// What a link's failure says when its objects are what failed: a symbol no object has, or one two objects have (an
@@ -275,12 +311,12 @@ fn finished_files(
             files.push((src, game_dir.join(&n)));
         }
     }
-    files.push((p.work.image.join("image.bin"), p.out.join("image.bin")));
+    files.push((p.work.image.join("image.bin"), p.out.join("data/image.bin")));
     for (vendor, licence) in [("reshade_fx", "LICENSE.md"), ("stb_image", "LICENSE")] {
         for name in [licence, "PROVENANCE.md"] {
             let src = p.root.join("third_party").join(vendor).join(name);
             if src.is_file() {
-                files.push((src, p.out.join("licenses").join(vendor).join(name)));
+                files.push((src, p.out.join("data/licenses").join(vendor).join(name)));
             }
         }
     }
@@ -316,8 +352,72 @@ impl Clock {
     }
 }
 
+/// Announce the work before the first stage. The compiler refines its share after it checks
+/// the object cache, and the shader stage refines its estimate once the GPU reports progress.
+pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, r: &Reporter) -> bool {
+    let carried = crate::sources::embedded();
+    let unpack = o.root.is_none()
+        && env("LONGSHOT_ROOT").is_none_or(|root| root.trim().is_empty())
+        && !carried.is_empty()
+        && crate::sources::unpacks_now(carried, &layout::cache_root(crate::env_os));
+    let windows = cfg!(windows) || env("RX_TARGET").is_some_and(|target| target.eq_ignore_ascii_case("windows"));
+    let shaders = shaders::skipped(o.prepare_shaders, windows, env).is_none();
+    let out = layout::game_folder(&o.out);
+    let program = crate::play::game_program(&out);
+    let level = o.compile_shaders.or_else(|| folder::folder_compile_shaders(&out)).unwrap_or(CompileShaders::Most);
+    let shaders_cached =
+        shaders && !shaders::would_prepare(program.parent().unwrap_or(&out), o.profile.as_deref(), windows, level, env);
+    let cpu = (24.0 / jobs.max(1) as f64).powf(0.85);
+    let prior = times::last(&work.times(), if o.update { "update" } else { "build" });
+    let time = |stage, default| {
+        prior
+            .as_ref()
+            .and_then(|build| build.stages.get(stage))
+            .copied()
+            .filter(|time| time.is_finite() && *time > 0.0)
+            .unwrap_or(default)
+    };
+    let compile = prior
+        .as_ref()
+        .and_then(|build| {
+            let (changed, total) = build.compiled;
+            (total > 0 && changed > 0 && build.compile_seconds.is_finite()).then(|| {
+                let uncached = (changed as f64 / total as f64).max(0.03);
+                (build.compile_seconds / uncached).clamp(20.0 * cpu, 1800.0 * cpu)
+            })
+        })
+        .unwrap_or(305.0 * cpu);
+    let mut plan = Vec::new();
+    if unpack {
+        plan.push((Stage::Tools, 12.0));
+    }
+    plan.extend([
+        (Stage::Read, time("read", 76.0)),
+        (Stage::Lift, time("lift", 57.0 * cpu)),
+        // Use a full compile baseline until the compiler knows how many objects it needs.
+        (Stage::Compile, compile),
+        (Stage::Finish, time("finish", if program.is_file() { 5.0 } else { 66.0 })),
+    ]);
+    if shaders {
+        // The saved shader time can be only the tail of work done during compile, or a cached read.
+        // Use the cold baseline until this run can measure its own preparation rate.
+        plan.push((Stage::Shaders, 311.0));
+    }
+    if launching {
+        // A managed launch also loads cached pipelines before presenting its first frame.
+        // (with --output json a launcher shows the start-up, and the game its start-up screen: longer than a window's)
+        let start = if r.format() == Format::Json { 15.0 } else { 2.0 };
+        plan.push((Stage::Start, start));
+    }
+    r.plan(plan, shaders_cached);
+    unpack
+}
+
 /// The build `o` asks for, in `p`, by `st`'s stages, said through `r`.
 pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<Built> {
+    if o.shaders_only && crate::play::game_program(&p.out).is_file() {
+        return shaders_again(o, p, r);
+    }
     let mut clock = Clock::new();
     build_core::stay_awake(); // (a build is the best part of an hour, and sleep stopped it)
     // (before anything is made: a refused place gets no folder and no lock file)
@@ -332,6 +432,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let _game_lock = build_core::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
     let language = language(o, &p.out)?;
+    // (the language an older game's menu may have chosen, read now: the install below can move a flat folder's layout)
+    let menu_language = folder::menu_language(&p.out);
     disk_warnings(st, p, r);
     st.game.check_writable(&p.out)?;
     r.log(format!(
@@ -391,6 +493,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         &o.upscalers,
         env_settings.windows,
         env_settings.ngx_sdk.as_deref(),
+        env_settings.sl_sdk.is_some(),
+        o.streamline,
         &layout::cache_root(crate::env_os),
         &p.out,
         r,
@@ -418,10 +522,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         .as_ref()
         .filter(|_| windows == cfg!(windows))
         .and_then(|_| crate::tools::stamps(&p.root).ok())
-        .zip(shaders::driver_id(env))
-        .and_then(|((_, translator), driver)| {
-            shaders::cache_dir(&layout::cache_root(crate::env_os), &translator, &driver)
-        });
+        .and_then(|(_, translator)| shaders::cache_for(&layout::cache_root(crate::env_os), &translator, env));
+    if shared.as_deref().is_some_and(|cache| !shaders::has_prepared_outputs(cache)) {
+        r.shaders_cached(false);
+    }
     let early = shaders::Early::new(
         o.prepare_shaders,
         windows,
@@ -431,12 +535,16 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         &p.work.finish(),
         &p.work.dir.join("prepare"),
         &fetched.files,
+        o.profile.as_deref(),
         &p.root,
         level,
         p.jobs,
         &gate,
     );
     let _stop_early = StopEarly(early.clone());
+    if let Some(early) = early.clone() {
+        r.parallel_shaders(move || early.progress());
+    }
     compile_opts.early = early.as_ref().map(shaders::renderer_hook);
     let (lifted, compiled, romfs, made) = std::thread::scope(|s| -> Result<_> {
         // (the romfs's index, then the finish's assets from it (texts, prompts, shader list, pipeline lists, icon):
@@ -544,11 +652,16 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let finish = p.work.finish();
     let assets: Vec<PathBuf> = if finish.is_dir() { fsx::files_under(&finish)? } else { Vec::new() };
     for rel in &assets {
-        files.push((finish.join(rel), p.out.join(rel)));
+        files.push((finish.join(rel), p.out.join("data").join(rel)));
     }
     let mut remove: Vec<PathBuf> = folder::installed(&p.out)
         .into_iter()
-        .filter(|rel| crate::assets::MADE.iter().any(|m| rel == m || rel.starts_with(&format!("{m}/"))))
+        .filter(|rel| {
+            crate::assets::MADE.iter().any(|m| {
+                rel.strip_prefix("data/").unwrap_or(rel) == *m
+                    || rel.strip_prefix("data/").unwrap_or(rel).starts_with(&format!("{m}/"))
+            })
+        })
         .map(|rel| p.out.join(rel))
         .filter(|dst| !files.iter().any(|f| &f.1 == dst))
         .collect();
@@ -556,6 +669,26 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     // was not built in; the player's own stay)
     for u in [Upscaler::Dlss, Upscaler::Fsr4, Upscaler::Xess].into_iter().filter(|u| !o.upscalers.contains(u)) {
         remove.extend(runtimes::game_folder_files(u, windows, &p.out));
+    }
+    // (Streamline's runtime not placed by this build (not asked for, left out): the one the builder put there before
+    // goes, so the game never loads a runtime this build was not made with; kept, the player's stays with the rest)
+    if !runtimes::streamline_stays(fetched.streamline) {
+        remove.extend(runtimes::streamline_files(&p.out));
+    }
+    // Only the manifest can authorize removing a loose file from a previous build.
+    for (_, dst) in &files {
+        if let Ok(rel) = dst.strip_prefix(p.out.join("data")) {
+            remove.push(p.out.join(rel));
+        }
+    }
+    remove.sort();
+    remove.dedup();
+    for name in ["data", "config", "diagnostics"] {
+        let dir = p.out.join(name);
+        if dir.symlink_metadata().is_ok_and(|m| !m.is_dir() || m.is_symlink()) {
+            return Err(Error::format(dir.display().to_string(), "expected an installation directory"));
+        }
+        std::fs::create_dir_all(&dir).at(&dir)?;
     }
     let n = folder::install(&p.out, &files, &fetched.pins, &remove)?;
     // (the swap went in: what the game folder has of the builder's that this build is not, out now, never before)
@@ -611,7 +744,43 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     for (i, (what, result)) in made.into_iter().enumerate() {
         optional(i + 1, what, result);
     }
-    fsx::write_if_changed(&p.out.join("language.txt"), folder::language_text(language).as_bytes())?;
+    // (the game's language: the settings' game_language=, which the game reads (host/nn_applet.c); a build writes no
+    // language.txt (the maintainer's call). Into the profile's settings.ini, else the settings the game reads in this folder
+    // without a profile, when they hold none: the language an older game's menu chose, kept in language.txt alone, else
+    // this build's. A choice in them, the Insert menu's or the launcher's, is never written over)
+    let settings = match &o.profile {
+        Some(profile) => profile.join(launcher_profile::SETTINGS),
+        None => folder::settings_path(&p.out),
+    };
+    let (placed, gone) = folder::settle_language(&p.out, &settings, menu_language.unwrap_or(language))?;
+    if placed == folder::Placed::Put {
+        r.log(match menu_language {
+            Some(chosen) => format!(
+                "the game's language chosen in its menu ({chosen}) kept in {} ({}), this build's being {language}",
+                settings.display(),
+                folder::GAME_LANGUAGE_KEY
+            ),
+            None => {
+                format!("the game's language {language} put in {} ({})", settings.display(), folder::GAME_LANGUAGE_KEY)
+            }
+        });
+    } else if placed == folder::Placed::Kept {
+        r.log(format!(
+            "the game's language: {} has its own {} (the player's choice), kept; this build's {language} is put there only \
+             when it has none",
+            settings.display(),
+            folder::GAME_LANGUAGE_KEY
+        ));
+    } else {
+        r.log(format!(
+            "the game's language: {} could not be read, so no language is put there and a language.txt from before is kept \
+             (the game moves it into the settings at its start)",
+            settings.display()
+        ));
+    }
+    if !gone.is_empty() {
+        r.log(format!("the game folder: {} removed (the language is the settings' now)", gone.join(", ")));
+    }
     if let Some(level) = o.compile_shaders {
         folder::write_compile_shaders(&p.out, level)?;
     }
@@ -638,22 +807,11 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let mut record = Record::new(&release, &o.game, &o.upscalers);
     record.stamp = o.stamp.clone();
     record.features = folder::features(&features);
+    record.streamline = fetched.streamline.map(str::to_string);
     record.write(&p.out)?;
-    r.progress(1.0);
     clock.done("finish");
     let total = clock.t0.elapsed().as_secs_f64();
     let compile_seconds = clock.stages.get("compile").copied().unwrap_or(0.0);
-    let previous = times::record(
-        &p.work.times(),
-        BuildTime {
-            when: times::now(),
-            kind: if o.update { "update" } else { "build" }.into(),
-            compiled: (compiled.compiled, compiled.units),
-            compile_seconds,
-            total_seconds: total,
-            stages: clock.stages.clone(),
-        },
-    );
     // (the rest of the per-user folders' clean-up: what this build's own folders do not need, nothing it reads)
     let cache = layout::cache_root(crate::env_os);
     // (only in the builder's own cache: a launcher's own folder (LONGSHOT_CACHE, --cache) may hold anything)
@@ -671,6 +829,43 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     // (the cache's one budget: the least recently used of every kind let go while it is over, crate::storage)
     crate::storage::prune_here(Some(&p.stores.root), r);
     let stages_text: Vec<String> = clock.stages.iter().map(|(k, v)| format!("{k} {}", times::clock(*v))).collect();
+    r.progress(1.0);
+
+    // ---- the shaders (after the times: they stay comparable, without a GPU's minutes that can be switched off)
+    let shader_start = Instant::now();
+    let prepared = match shaders::skipped(o.prepare_shaders, windows, env) {
+        Some(why) => shaders::not_prepared(r, why),
+        None => early.as_ref().and_then(|e| e.finish(r)).unwrap_or_else(|| {
+            shaders::prepare_unless_kept(
+                &exe,
+                exe.parent().unwrap_or(&p.out),
+                o.profile.as_deref(),
+                windows,
+                level,
+                p.jobs,
+                env,
+                r,
+            )
+        }),
+    };
+    if !prepared && shaders::skipped(o.prepare_shaders, windows, env).is_none() {
+        // (tried and failed for these inputs: noted, so the next start does not build again to fail again)
+        shaders::note_failed(exe.parent().unwrap_or(&p.out), o.profile.as_deref(), windows, level, env);
+    }
+    if prepared && shader_start.elapsed().as_secs_f64() >= 1.0 {
+        clock.stages.insert("shaders".into(), shader_start.elapsed().as_secs_f64());
+    }
+    let previous = times::record(
+        &p.work.times(),
+        BuildTime {
+            when: times::now(),
+            kind: if o.update { "update" } else { "build" }.into(),
+            compiled: (compiled.compiled, compiled.units),
+            compile_seconds,
+            total_seconds: total,
+            stages: clock.stages.clone(),
+        },
+    );
     r.log(format!(
         "the build took {} ({}){}",
         times::clock(total),
@@ -678,19 +873,6 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         previous.map_or(String::new(), |p| format!(", the last one {}", times::clock(p)))
     ));
 
-    // ---- the shaders (after the times: they stay comparable, without a GPU's minutes that can be switched off)
-    match shaders::skipped(o.prepare_shaders, windows, env) {
-        Some(why) => {
-            shaders::not_prepared(r, why);
-        }
-        None => match early.as_ref().and_then(|e| e.finish(r)) {
-            Some(true) => shaders::remember(&p.out, windows, level, env),
-            Some(false) => {}
-            None => {
-                shaders::prepare_unless_kept(&exe, exe.parent().unwrap_or(&p.out), windows, level, p.jobs, env, r);
-            }
-        },
-    }
     r.send(Event::Done {
         folder: p.out.display().to_string(),
         seconds: total,
@@ -700,10 +882,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     Ok(Built { folder: p.out.clone(), exe, seconds: (total, compile_seconds, previous) })
 }
 
-/// The options of an update of game folder `out`: its record's game and upscalers (no profile: its mods are given again
-/// by play or `update --profile`). No licence: they are the caller's to give, a profile's ([`crate::play::options`]) or
-/// `--accept-licenses`' for that run; without them an upscaler whose vendor's files need one is left out
-/// (`upscaler_dropped`).
+/// The options of an update of game folder `out`: its record's game and upscalers.
 pub fn update_options(out: &Path) -> Result<BuildOptions> {
     let out = layout::game_folder(out);
     let rec = Record::read(&out)?;
@@ -711,6 +890,34 @@ pub fn update_options(out: &Path) -> Result<BuildOptions> {
     o.upscalers = rec.upscalers;
     o.update = true;
     Ok(o)
+}
+
+/// A built folder's shaders prepared again, and nothing else (BuildOptions::shaders_only: the fast check's
+/// RebuildReason::Shaders, a new driver or another GPU), under the work folder's and the game folder's locks as a
+/// build is. Its `done` event, as a build's.
+fn shaders_again(o: &BuildOptions, p: &Places, r: &Reporter) -> Result<Built> {
+    let t = Instant::now();
+    std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
+    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
+    let _game_lock = build_core::lock::GameLock::take(&p.out)?;
+    let exe = crate::play::game_program(&p.out);
+    let windows = exe.extension().is_some_and(|e| e == "exe");
+    let level = o.compile_shaders.or_else(|| folder::folder_compile_shaders(&p.out)).unwrap_or(CompileShaders::Most);
+    r.log("the game folder is current: only its shaders are prepared again");
+    match shaders::skipped(o.prepare_shaders, windows, env) {
+        Some(why) => {
+            shaders::not_prepared(r, why);
+        }
+        None => {
+            let dir = exe.parent().unwrap_or(&p.out);
+            if !shaders::prepare_unless_kept(&exe, dir, o.profile.as_deref(), windows, level, p.jobs, env, r) {
+                shaders::note_failed(dir, o.profile.as_deref(), windows, level, env);
+            }
+        }
+    }
+    let seconds = t.elapsed().as_secs_f64();
+    r.send(Event::Done { folder: p.out.display().to_string(), seconds, compile_seconds: 0.0, previous_seconds: None });
+    Ok(Built { folder: p.out.clone(), exe, seconds: (seconds, 0.0, None) })
 }
 
 /// `check`: whether the game is the supported build, said as a `check` event.
@@ -754,7 +961,8 @@ pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> R
     r.stage(Stage::Read, "Indexing the game's romfs");
     std::fs::create_dir_all(out).at(out)?;
     if let GameSource::Nup(nup) = game
-        && let Some((len, toc)) = game_files::romfs::identity(&out.join(game_files::romfs::INDEX_FILE))
+        && let Some((len, toc)) =
+            game_files::romfs::identity(&build_core::game_layout::data(out).join(game_files::romfs::INDEX_FILE))
     {
         let n = game_files::nup::Nup::open(nup)?;
         if n.len != len || n.toc_sha256 != toc {
@@ -770,7 +978,7 @@ pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> R
         }
     }
     // (in place: a developer's command, or a game folder whose game is already built)
-    let placed = st.game.romfs(game, out, out, r)?;
+    let placed = st.game.romfs(game, out, &build_core::game_layout::data(out), r)?;
     // (only the index's own removals: nothing was installed, so an old builder's game in `bin/` stays playable)
     let gone = folder::index_removals(out, &placed.remove, placed.romfs_dir);
     if !gone.is_empty() {
@@ -836,12 +1044,22 @@ pub fn compile_only(
     let mut c = compile_options(p, upscalers, None)?;
     c.settings.release = env("RX_RELEASE").as_deref() == Some("1");
     c.mode = mode.unwrap_or(build_compile::Mode::Game);
-    // (the units' texts the lift did not write, made again as the compile needs them)
-    let texts = stages::lift_texts(&alone_ask(&p.root, &p.work, &p.stores, p.jobs), None);
+    // (a compile of the lift's units: the hot split's switch as the lift was made with it)
+    if matches!(c.mode, build_compile::Mode::Game | build_compile::Mode::GameOnly) {
+        stages::check_hot_split(&p.work.gen_dir)?;
+    }
+    // (the units' texts the lift did not write, made again as the compile needs them; only where it compiles the
+    // lifted units, so that the lift's switches are not read, nor refused, for the renderer alone or a dry run)
+    let texts = match c.mode {
+        build_compile::Mode::Game | build_compile::Mode::GameOnly => {
+            stages::lift_texts(&alone_ask(&p.root, &p.work, &p.stores, p.jobs), None)?
+        }
+        build_compile::Mode::RendererOnly | build_compile::Mode::DryRun | build_compile::Mode::ThirdPartySet(_) => None,
+    };
     c.ir_text = texts.clone().map(|t| build_compile::IrSource(t as std::sync::Arc<dyn build_compile::IrText>));
     let outcome = st.compile.compile(&c, r);
     if let Some(t) = &texts {
-        let _ = t.0.finish();
+        t.note(r);
     }
     match outcome? {
         Outcome::Built(b) => Ok(b),
@@ -873,6 +1091,65 @@ pub fn compile_only(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shader_only_build_reads_the_selected_profiles_settings() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::scratch("shaders-only-profile");
+        let out = root.join("game");
+        let profile = root.join("selected profile");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        let exe = out.join("longshot");
+        std::fs::write(profile.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        std::fs::write(out.join("longshot_options.ini"), "hdr=0\n").unwrap();
+        std::fs::write(
+            &exe,
+            r#"#!/bin/sh
+if [ -n "$LONGSHOT_PROFILE" ]; then
+    cat "$LONGSHOT_PROFILE/settings.ini" > settings-seen || exit 1
+else
+    cat longshot_options.ini > settings-seen || exit 1
+fi
+echo '@@done shaders'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let places = Places {
+            root: root.clone(),
+            out: out.clone(),
+            work: Work::at(root.join("work")),
+            stores: Stores { root: root.join("stores") },
+            jobs: 1,
+        };
+        let mut options = BuildOptions::new(GameSource::Nup(root.join("unused.nup")), &out);
+        let reporter = Reporter::to(Format::Text, Box::new(std::io::sink()));
+        for (selected, expected) in [(Some(profile), "hdr=2\nhdr_tone_mapper=1\n"), (None, "hdr=0\n")] {
+            options.profile = selected;
+            shaders_again(&options, &places, &reporter).unwrap();
+            assert_eq!(std::fs::read_to_string(out.join("settings-seen")).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn the_nvidia_sdks_set_on_the_pc_are_taken_only_by_a_build_with_dlss() {
+        let vars = |ngx: bool| {
+            move |n: &str| match n {
+                "LONGSHOT_NGX_SDK" if ngx => Some("ngx".to_string()),
+                "LONGSHOT_SL_SDK" => Some("sl".to_string()),
+                _ => None,
+            }
+        };
+        let mut s = build_compile::Settings::from_lookup(vars(true));
+        asked_sdks(&mut s, &[Upscaler::Dlss, Upscaler::Fsr4]).unwrap();
+        assert_eq!((s.ngx_sdk.as_deref(), s.sl_sdk.as_deref()), (Some(Path::new("ngx")), Some(Path::new("sl"))));
+        asked_sdks(&mut s, &[Upscaler::Fsr4]).unwrap();
+        assert_eq!((s.ngx_sdk, s.sl_sdk), (None, None));
+        let mut s = build_compile::Settings::from_lookup(vars(false));
+        assert!(matches!(asked_sdks(&mut s, &[Upscaler::Dlss]), Err(Error::Player { code: "dlss_sdk_missing", .. })));
+    }
 
     #[test]
     fn a_link_forgets_the_objects_only_when_they_are_what_failed() {

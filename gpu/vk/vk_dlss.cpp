@@ -46,7 +46,9 @@
 #include "perf_report.h"
 #include "shaders/dlss_nr_hdr_proxy_comp_spv.h"
 #include "upscaler_rows.h"
+#include "vk_dlssg.h"   // (DLSS Frame Generation through NVIDIA Streamline: NGX's own DLSS-G is not asked then)
 #include "vk_fps.h"
+#include "vk_framegen.h"
 #include "vk_internal.h"
 #include "vk_menu.h"
 #include "vk_paths.h"
@@ -811,14 +813,23 @@ bool ngx_init_locked() {
                     loadable |= dlss_checks::ascii(fs::canonical(f.path(), real).native()) && !real;
 #endif
                 }
+        // (0xbad00004, NVSDK_NGX_Result_FAIL_FeatureNotFound, while NVIDIA Streamline runs (DLSS FG, vk_dlssg.cpp): NGX
+        // did not find the runtime, though one is there. NGX keeps the folders of its first start in the process, which is
+        // Streamline's then, and vk_dlssg.cpp names these folders to it too: a folder NGX was not told of, not the GPU)
+        const bool not_found = (unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound && dlssg_loaded();
         if (needs_driver) logf("vk: NVIDIA DLSS: needs NVIDIA's driver %u.%u or newer", major, minor);
         else if (!runtime) logf("vk: NVIDIA DLSS: not available: no %s in %s (scripts/fetch.py dlss fetches it)", kRuntime, where.c_str());
         else if (!loadable)
             logf("vk: NVIDIA DLSS: not available: %s is only in folders whose path is not all ASCII (%s), and NVIDIA's NGX on "
                  "Linux loads it only from one that is: put it in $XDG_DATA_HOME/longshot/ngx, or RX_VK_DLSS_DIR=<an ASCII folder>",
                  kRuntime, where.c_str());
+        else if (not_found)
+            logf("vk: NVIDIA DLSS: not available: NGX did not find %s (%#x, feature not found), though it is in %s: NVIDIA "
+                 "Streamline (DLSS FG) started NGX first, and NGX looks only in the folders that start named",
+                 kRuntime, (unsigned)init, where.c_str());
         else logf("vk: NVIDIA DLSS: not available on this GPU (%#x): DLSS needs an NVIDIA RTX GPU", (unsigned)init);
-        g_why = needs_driver ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : !loadable ? DLSS_RUNTIME_NOT_ASCII : DLSS_NEEDS_RTX;
+        g_why = needs_driver ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : !loadable ? DLSS_RUNTIME_NOT_ASCII
+              : not_found ? DLSS_NO_RUNTIME : DLSS_NEEDS_RTX;
         return false;
     }
     if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&s.params)) || !s.params) return false;
@@ -1682,6 +1693,7 @@ struct Fg {
     unsigned most = 1;                // (the most frames it makes between two of the game's: MultiFrameCountMax)
     NVSDK_NGX_Parameter* params = nullptr;
     NVSDK_NGX_Handle* feature = nullptr;
+    VkFormat color_format = VK_FORMAT_UNDEFINED;
     uint32_t fw = 0, fh = 0;          // (the picture its feature was made for)
     int create_failures = 0;
     int refusals = 0;                 // (sets NGX refused in a row: kFgRefusalsOff of them give frame generation up)
@@ -1722,12 +1734,15 @@ bool fg_possible() {
     static const bool yes = env_switch("RX_VK_DLSS_FG") != 0 && env_switch("RX_VK_DLSS") != 0;
     return yes;
 }
-/// Whether it is asked for now: RX_VK_DLSS_FG=1 for the run, else the Frame generation by row (read each time: it changes
-/// while the game runs)
-bool fg_asked() {
+/// Whether DLSS FG is chosen now: RX_VK_DLSS_FG=1 for the run, else the Frame generation by row (read each time: it
+/// changes while the game runs)
+bool fg_chosen() {
     static const bool forced = env_switch("RX_VK_DLSS_FG") > 0;
     return fg_possible() && (forced || opts.framegen_by == 0);
 }
+/// Whether NGX's DLSS-G is asked for now: chosen, and not while NVIDIA Streamline makes DLSS FG's frames (vk_dlssg.cpp),
+/// where this file's feature is never made
+bool fg_asked() { return fg_chosen() && !dlssg_active(); }
 
 /// A 4x4 inverse in doubles (a float one of a projection with a far plane in the thousands loses what reprojection needs)
 bool fg_inverse(const float* m, float* out) {
@@ -1929,6 +1944,7 @@ int dlss_fg_skip(unsigned* most) {
 bool dlss_fg_wanted() { return fg_asked(); }
 
 int dlss_fg_unavailable() {
+    if (dlssg_active()) return FG_SKIP_NONE;   // (NVIDIA Streamline makes its frames in this run, vk_dlssg.cpp: NGX is not asked)
     if (dlss_why() != DLSS_OK) return FG_SKIP_DEVICE;   // (RX_VK_DLSS=0 too: dlss_why's DLSS_ENV_OFF)
     if (!fg_possible()) return FG_SKIP_OFF;
     const Fg& g = fgs();
@@ -1952,8 +1968,9 @@ bool dlss_fg_holds() {
 }
 
 void dlss_fg_probe() {
-    // (DLSS's own answer first: dlss_probe, on the same thread. Where DLSS does not run, the row knows without NGX)
-    if (!fg_possible() || dlss_why() != DLSS_OK || !dev.device) return;
+    // (DLSS's own answer first: dlss_probe, on the same thread. Where DLSS does not run, the row knows without NGX; nor
+    // while NVIDIA Streamline makes DLSS FG's frames, its own answer at the start)
+    if (!fg_possible() || dlssg_active() || dlss_why() != DLSS_OK || !dev.device) return;
     Fg& g = fgs();
     if (g.answered.load(std::memory_order_acquire)) return;
     std::lock_guard lk(g.mu);   // (as dlss_fg_frames: then ngx_init's own lock)
@@ -1975,6 +1992,8 @@ bool dlss_fg_runs(int frames) {
 // (temporal_wanted) the renderer's own or FSR 3.1 makes every set, at the row's multiplier, as when NGX said no or its
 // feature was given up)
 int dlss_fg_most() {
+    // (through NVIDIA Streamline, vk_dlssg.cpp: what its DLSS-G makes at most, known once the device is made)
+    if (dlssg_active()) return fg_chosen() && temporal_wanted() ? dlssg_frames_most() : 0;
     if (!fg_asked() || dlss_why() != DLSS_OK || !temporal_wanted()) return 0;
     const Fg& g = fgs();
     // (most_known is 0 until NGX's answer, at the start-up screen (dlss_fg_probe) or the first present with a fixed
@@ -2043,7 +2062,7 @@ void dlss_fg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float pro
     Fg& g = fgs();
     std::lock_guard lk(g.mu);
     if (g.closed || !fg_start(g)) return;
-    if (opts.framegen < 2) return void(g.have_last = false);   // (not a fixed multiplier: the next inputs start a history)
+    if (framegen_running() < 2) return void(g.have_last = false);   // (not a fixed multiplier: the next inputs start a history)
     const uint32_t rw = f.render_w, rh = f.render_h;
     if (!f.depth.image || !f.motion.image || !rw || !rh) return;
     // the camera without the jitter: view = P^-1 * VP, the camera's frame its inverse
@@ -2093,7 +2112,8 @@ void dlss_fg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float pro
     }
 }
 
-int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, uint32_t w, uint32_t h, int count,
+int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, VkFormat color_format,
+                   uint32_t w, uint32_t h, int count,
                    const VkImage* out, const VkImageView* out_views, bool blend, uint64_t sequence) {
     if (!fg_possible()) return skip(FG_SKIP_OFF);
     Fg& g = fgs();
@@ -2137,12 +2157,12 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, u
     }
     if (g.inputs == g.used || !g.rw) return g.no_inputs++, skip(FG_SKIP_INPUTS);
     g.used = g.inputs;
-    if (g.feature && (g.fw != w || g.fh != h)) fg_release(g);
+    if (g.feature && (g.fw != w || g.fh != h || g.color_format != color_format)) fg_release(g);
     if (!g.feature) {
         if (g.create_failures >= 3) return g.refused++, skip(FG_SKIP_REFUSED);
         NVSDK_NGX_DLSSG_Create_Params cp{};
         cp.Width = w, cp.Height = h;
-        cp.NativeBackbufferFormat = VK_FORMAT_R8G8B8A8_UNORM;   // (the window's picture, vk_framegen.cpp's frames)
+        cp.NativeBackbufferFormat = color_format;   // (the window's picture, vk_framegen.cpp's frames)
         cp.RenderWidth = g.rw, cp.RenderHeight = g.rh;
         // (frame generation's own size keys, which NGX takes over the generic ones the helper sets: it warned about those)
         NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_Width, w);
@@ -2162,14 +2182,14 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, u
             if (g.create_failures >= 3) g.start_failed = true;
             return g.refused++, skip(FG_SKIP_REFUSED);
         }
-        g.fw = w, g.fh = h;
+        g.fw = w, g.fh = h, g.color_format = color_format;
         g.held = true;
         g.last_sequence = 0;
-        logf("vk: DLSS Frame Gen (NGX): feature made for %ux%u from %ux%u inputs, %d made frame(s) a set", w, h, g.rw, g.rh,
-             count);
+        logf("vk: DLSS Frame Gen (NGX): feature made for %ux%u from %ux%u inputs, %d made frame(s) a set, color format %u",
+             w, h, g.rw, g.rh, count, (unsigned)color_format);
     }
     const VkImageSubresourceRange one{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    NVSDK_NGX_Resource_VK back = NVSDK_NGX_Create_ImageView_Resource_VK(color_view, color, one, VK_FORMAT_R8G8B8A8_UNORM, w, h, false);
+    NVSDK_NGX_Resource_VK back = NVSDK_NGX_Create_ImageView_Resource_VK(color_view, color, one, color_format, w, h, false);
     NVSDK_NGX_Resource_VK depth = NVSDK_NGX_Create_ImageView_Resource_VK(g.depth.view, g.depth.image, one, g.depth.format, g.rw,
                                                                          g.rh, false);
     NVSDK_NGX_Resource_VK mvecs = NVSDK_NGX_Create_ImageView_Resource_VK(g.motion.view, g.motion.image, one, g.motion.format,
@@ -2191,7 +2211,7 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, u
     std::memcpy(o.cameraPos, g.pos, sizeof g.pos), std::memcpy(o.cameraUp, g.up, sizeof g.up);
     std::memcpy(o.cameraRight, g.right, sizeof g.right), std::memcpy(o.cameraFwd, g.fwd, sizeof g.fwd);
     o.cameraNear = g.near_z, o.cameraFar = g.far_z, o.cameraFOV = g.fov, o.cameraAspectRatio = g.aspect;
-    o.colorBuffersHDR = false;
+    o.colorBuffersHDR = color_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     o.depthInverted = g.depth_reversed;   // (the chain's depth: [0, 1], reversed for FSR 3.1 on the chain: depth_reversed)
     o.cameraMotionIncluded = true;      // (its motion is the whole of it: camera and actors)
     // (a new history after a present NGX did not make, a cut the chain saw, or a new feature)
@@ -2236,7 +2256,7 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, u
     fg_barrier(cmd);
     for (int k = 1; k <= count; k++) {
         NVSDK_NGX_Resource_VK made = NVSDK_NGX_Create_ImageView_Resource_VK(out_views[k - 1], out[k - 1], one,
-                                                                            VK_FORMAT_R8G8B8A8_UNORM, w, h, true);
+                                                                            color_format, w, h, true);
         ep.pOutputInterpFrame = &made;
         o.multiFrameIndex = (unsigned)k;
         ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (NGX records into cmd itself)
@@ -2346,7 +2366,8 @@ bool dlss_fg_runs(int) { return false; }
 int dlss_fg_most() { return 0; }
 void dlss_fg_device_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
 void dlss_fg_inputs(VkCommandBuffer, const TemporalFrame&, const float*, const float*, const float*, bool) {}
-int dlss_fg_frames(VkCommandBuffer, VkImage, VkImageView, uint32_t, uint32_t, int, const VkImage*, const VkImageView*, bool,
+int dlss_fg_frames(VkCommandBuffer, VkImage, VkImageView, VkFormat, uint32_t, uint32_t, int, const VkImage*,
+                   const VkImageView*, bool,
                    uint64_t) {
     return 0;
 }

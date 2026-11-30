@@ -26,7 +26,7 @@ will. That includes:
   `HOS_INPUT_ROUTE=1` that hold the input, Link's positions and the camera's angles as numbers, no guest words and no
   addresses, checked by `dev.py route check` ([their README](assets/routes/README.md)). Any other input recording
   (`HOS_INPUT_RECORD`, the Insert menu's Record input) holds the game's memory words and stays on your PC;
-- saves (`user/`), `longshot_options.ini`, `longshot_env.txt` and `language.txt`. The one exception: scrubbed saves
+- saves (`user/`), `longshot_options.ini`, `longshot_env.txt` and `language.txt` (an old file: no build writes it now). The one exception: scrubbed saves
   under `assets/saves/` ([the rules](assets/saves/README.md)): one slot each (`progress.sav` and `caption.sav` only),
   its picture made grey and its date reset by `scripts/longshot_saves.py scrub`, passing `check-repo-saves`, made fresh
   for the farm (never someone's own adventure), and added through a pull request two maintainers approve.
@@ -43,7 +43,8 @@ a file is game data, leave it out.
 - **A change the game runs is tested in the game on your PC before its pull request opens**, and a fix comes with a
   game-free test that fails on `main`.
 - **A performance change shows its measured gain against `main`.** No measured gain, no merge.
-- **Vendor SDKs are never committed, bundled or uploaded**: NVIDIA's DLSS SDK, AMD's FSR runtime, Intel's `libxess.dll`.
+- **Vendor SDKs are never committed, bundled or uploaded**: NVIDIA's DLSS SDK and Streamline's runtime, AMD's FSR
+  runtime, Intel's `libxess.dll`.
 - **Only code you can license under the GPL** ([Licensing](#licensing)).
 
 The full list, and how each is checked, is in [standards](docs/dev/standards.md).
@@ -102,7 +103,9 @@ others; and a64-kit, whose notice for host/ and builder/rt is host/NOTICE.TOTKPo
 them, and don't relicense their code. NVIDIA's DLSS
 SDK is not one of them: it is never in the repository ([upscaler SDKs](docs/dev/setup.md#upscaler-sdks-optional)). Nor
 is Intel's `libxess.dll` (Intel's license): only XeSS's MIT API headers are (`third_party/xess`), and the player puts the
-DLL beside the game ([optional upscalers](docs/user/advanced.md#optional-upscalers)).
+DLL beside the game ([optional upscalers](docs/user/advanced.md#optional-upscalers)). Nor is NVIDIA Streamline's runtime
+(NVIDIA's licenses): only Streamline's MIT headers are (`third_party/streamline`), and its runtime comes from NVIDIA to
+the PC that runs the game ([the upscalers' runtimes](docs/dev/reference/build.md#the-upscalers-runtimes)).
 
 ## Where to talk
 

@@ -29,6 +29,9 @@ void hos_discord_start(void);               /* the Discord status (discord_rpc.c
 void hos_mods_init(const char *image_path); /* the mods that are on (mods.c) */
 void hos_cheats_init(void);                 /* the cheats of the mods that are on (cheats.c) */
 
+/* ---- the end (host/hos_relaunch.c) */
+void game_close_log(void);                  /* the game's last log lines at a close, before the log's flush (oot_tools.c) */
+
 /* ---- the frame */
 /* game_phase_run (phases.h, host/nn_vi.c at the window acquire): a frame phase's callbacks */
 void hos_cheats_frame(void);                /* (host/nn_vi.c, each present) the cheats' writes (cheats.c) */
@@ -64,6 +67,7 @@ int hos_cheat_info(int i, const char **name, const char **mod, const char **note
 void hos_cheat_set(int i, int on);
 const char *hos_perf_info(char *map, int cap, int64_t movie[5], float pose[5], int *has_pose);
 void hos_perf_tracking(int enabled);
+int game_turf_actor_position(float position[3]);
 
 /* ---- files (host/nn_fs.c, host/prompts.c): what the mods replace, and the stand-ins for damaged files */
 int hos_mods_romfs(const char *rel, char *out, size_t cap);

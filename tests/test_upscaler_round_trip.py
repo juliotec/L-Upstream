@@ -85,6 +85,7 @@ std::atomic<int> grass_distance_now{0};   // (vk_menu.cpp: the Grass distance ro
 /* ROW */
 unsigned available = (1u << ur::kUpscalers) - 1;
 int upscaler() { return available & ur::bit(opts.dlss) ? opts.dlss : (int)ur::GAME; }
+int upscaler_row() { return upscaler(); }   // (no Streamline here: nothing waits for the restart)
 unsigned upscalers_available() { return available; }
 bool row_fixed(const int*) { return false; }
 struct Out { uint32_t w, h; };
@@ -108,6 +109,7 @@ int output_for_aspect(int) { return opts.output_res; }
 bool framegen_by_dlss_offered() { return true; }
 int dlss_fg_most() { return 0; }
 int framegen_capped(int framegen, int) { return framegen; }
+int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
 int aspect_for_choice(int) { return opts.ultrawide; }
 int ultrawide_read = 0, aspect_started = 0;
 bool aspect_follows_host(int) { return false; }
@@ -132,6 +134,8 @@ int output_pick;
 std::string output_want, output_saved_name;
 std::string output_id_key(const char* text) { return text; }
 std::string output_name_key(const char* text) { return text; }
+std::string dlss5_custom_text() { return {}; }   // (menu/dlss5.cpp: the DLSS 5 Custom set's options line, none here)
+void dlss5_custom_read(const char*) {}
 bool output_forced() { return false; }
 bool can_outputs() { return false; }
 void output_chosen() { CHECK(false); } // No playback-device row is exercised by this fixture.

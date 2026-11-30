@@ -2,7 +2,8 @@
 
 Astro/Starlight front page and player documentation for Longshot by Team MagicBean.
 The game build is independent of this directory. Production deploys from main through
-`.forgejo/workflows/website.yml`; pull-request previews require that workflow's review gate.
+MagicBeanAdmin/Release's `longshot-website.yml` (after a push to `main`, and hourly); a pull request's preview is its
+`longshot-website-preview.yml`, for a branch of this repository or a fork's with the label `preview`.
 
 ## Local preview
 
@@ -124,6 +125,9 @@ page that says so and names the newest launcher there is. The channels follow th
 (`Core/ReleaseManifest.cs`, `scripts/release.py newest` in MagicBeanDev/Tooling), and the release list is kept 60 seconds.
 `npx wrangler dev` (after `npm run build`) serves the site with the Worker; `tests/download.test.ts` checks the channel
 rules.
+
+A release that has `…-windows-x64.exe` offers portable mode in that program. Its portable zip stays attached for older
+launchers' updates, but isn't offered, and its `windows-portable` link goes to the Windows setup file.
 
 The install page reads `versions.json` when opened and shows the selected channel's launcher version above its
 download buttons. Once loaded, the buttons link to that exact release's files, so a later publication cannot change

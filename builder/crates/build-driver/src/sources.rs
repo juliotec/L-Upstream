@@ -1,7 +1,7 @@
 //! What a release's longshot-builder carries: everything a player's PC builds the game with. The sources the compile
 //! reads (host/, gpu/, the third-party code and assets the build reads, the release's name), the prebuilt third-party
-//! objects, and the build tools, as one pack appended to the program after it is linked (`longshot-builder dev release
-//! sources` makes it, with [`write`] here; `dev release attach` appends it, with [`attach`]). A developer's build carries
+//! objects, and the build tools, as one pack appended to the program after it is linked (`longshot-packager release
+//! sources` makes it, with [`write`] here; `release attach` appends it, with [`attach`]). A developer's build carries
 //! none and builds from a checkout (`--root`, `LONGSHOT_ROOT`, or the checkout the program is in).
 //!
 //! The pack is made of members, each a zstd frame of its own, so that a release whose tools (or most of whose sources)
@@ -50,7 +50,7 @@
 //! frame's checksum), so the same files give the same bytes, and a release's members that did not change keep theirs.
 //! A release's members are made several at once ([`write_with`], one zstd process each, put in the pack in their
 //! order), and each ends with its key, the SHA-256 of its raw bytes' and of what compressed them (the zstd program's
-//! version, [`MEMBER_ZSTD`]): a member of the last release's pack (its signature checked: `dev release last-objects`)
+//! version, [`MEMBER_ZSTD`]): a member of the last release's pack (its signature checked: `release last-objects`)
 //! with this one's name and key, its frame decompressed to these raw bytes, is taken as it is, the bytes compressing
 //! them again would give, and the rest are compressed.
 
@@ -547,7 +547,7 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
         current.push(cache.join("tools").join(format!("{}-{}", &m.name["tools/".len()..], &m.sha[..16])));
     }
     for d in &current {
-        let _ = std::fs::write(d.join(USED), b"");
+        crate::storage::mark_used(d);
     }
     Ok(Unpacked { dir, hash, files, tools, fresh })
 }
@@ -655,12 +655,12 @@ fn write_files(m: &Member<'_>, dir: &Path) -> Result<u64> {
     }
 }
 
-// ---- the writer (`longshot-builder dev release sources`, `unpack`): the one that makes what the reader above reads ----
+// ---- the writer (`longshot-packager release sources`, `unpack`): the one that makes what the reader above reads ----
 
 /// The tree a player's build reads, as tracked: the game's sources (`host/`, `game/`, `gpu/`, and the game's Rust, whose
 /// key says whether the prebuilt `liblongshot_rs.a` added with `--add` is theirs: build-compile's `rust`), the
 /// third-party code it compiles and the licences the game folder gets, the assets the finish makes its files from.
-pub const TREE: [&str; 15] = [
+pub const TREE: [&str; 18] = [
     "Cargo.toml",
     "Cargo.lock",
     "longshot-rs",
@@ -673,6 +673,9 @@ pub const TREE: [&str; 15] = [
     "assets/prompt_faces",
     "assets/longshot.png",
     "assets/longshot.ico",
+    "assets/longshot-window.png",
+    "assets/longshot-window.ico",
+    "assets/longshot-desktop.ico",
     "assets/addresses.ini",
     "LICENSE",
     "tools.lock",
@@ -772,7 +775,8 @@ fn executable_file(p: &Path) -> bool {
 }
 
 /// The tree's files, sorted: `tracked` (the checkout's tracked files under [`TREE`], at `root`) but [`LEFT_OUT`],
-/// `VERSION` (the release's name), the third-party objects at `third_party_objects/` (`longshot-builder compile
+/// `VERSION` (the release's name), `BUILD_ORIGIN` (`release`: build-compile's `toolchain::ORIGIN_FILE`, which a
+/// release's build on a CPU without x86-64-v3 is refused by), the third-party objects at `third_party_objects/` (`longshot-builder compile
 /// --third-party-objects`'s folder, its `set.json` in it) and each of `add` (`<path in the tree>=<file>`, over a tracked
 /// file of that path). A tree with no pipeline state list is refused: a release ships them.
 pub fn tree_entries(
@@ -782,14 +786,16 @@ pub fn tree_entries(
     objects: Option<&Path>,
     add: &[String],
 ) -> std::result::Result<Vec<Entry>, String> {
-    tree_entries_leaving(root, tracked, version, objects, add, &LEFT_OUT)
+    tree_entries_leaving(root, tracked, version, "release", objects, add, &LEFT_OUT)
 }
 
-/// [`tree_entries`] with another list of what is left out than [`LEFT_OUT`] (`from-source`: the source's own).
+/// [`tree_entries`] with another list of what is left out than [`LEFT_OUT`] and another `BUILD_ORIGIN` (`from-source`:
+/// the source's own list, `source`).
 pub fn tree_entries_leaving(
     root: &Path,
     tracked: &[String],
     version: &str,
+    origin: &str,
     objects: Option<&Path>,
     add: &[String],
     left_out: &[&str],
@@ -806,6 +812,7 @@ pub fn tree_entries_leaving(
         put(rel.clone(), u8::from(executable_file(&full)), Body::File(full));
     }
     put("VERSION".into(), 0, Body::Bytes(format!("{version}\n").into_bytes()));
+    put("BUILD_ORIGIN".into(), 0, Body::Bytes(format!("{origin}\n").into_bytes()));
     if let Some(objects) = objects {
         if !objects.join("set.json").is_file() {
             return Err(format!(
@@ -1032,7 +1039,7 @@ pub struct Packing<'a> {
     /// ([`key_frame`]), and the member of `reuse` of the same name and key is taken instead of compressing it again.
     /// None: no key frames, nothing reused (a pack for this PC alone).
     pub settings: Option<String>,
-    /// The members of an earlier pack (`(name, bytes)`, [`reusable`]: a signed release's, `dev release last-objects`).
+    /// The members of an earlier pack (`(name, bytes)`, [`reusable`]: a signed release's, `release last-objects`).
     pub reuse: &'a [(String, Vec<u8>)],
     /// How many members are made at once (each by one zstd of one thread); at least 1.
     pub jobs: usize,

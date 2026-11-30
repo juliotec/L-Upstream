@@ -29,6 +29,18 @@
 use serde::Serialize;
 use std::io::Write;
 use std::sync::Mutex;
+use std::time::Instant;
+
+pub mod console;
+mod diagnostics;
+mod forecast;
+pub use diagnostics::Diagnostics;
+use std::sync::{Arc, OnceLock};
+use tracing_subscriber::prelude::*;
+
+fn serialize_build_eta<S: serde::Serializer>(seconds: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u64(seconds.unwrap_or_default())
+}
 
 /// The events' format version: the `"v"` of every JSON line. A change that a reader of an older version would
 /// misread raises it.
@@ -52,6 +64,8 @@ pub enum Stage {
     /// The shaders prepared by the built game (`longshot --prepare-shaders`), after the build's times: the build's own
     /// bar is full, and the step's `fraction` is its own.
     Shaders,
+    /// Handing off to the game process after a play-triggered build.
+    Start,
     /// `from-source`: the commit's source, downloaded (or the archive given) and checked, unpacked into the cache. The
     /// `from-source` steps share a bar of their own (the run's `overall`), not a build's.
     Source,
@@ -78,7 +92,7 @@ impl Stage {
             Stage::Lift => (0.15, 0.26),
             Stage::Compile => (0.26, 0.87),
             Stage::Finish => (0.87, 1.0),
-            Stage::Shaders => (1.0, 1.0),
+            Stage::Shaders | Stage::Start => (1.0, 1.0),
             // (from-source's own bar: a cold run's usual shares, docs/dev/reference/build.md, "A builder from source")
             Stage::Source => (0.0, 0.02),
             Stage::Rust => (0.02, 0.08),
@@ -124,6 +138,32 @@ pub enum Event {
         /// The whole build's, 0 to 1.
         overall: f64,
     },
+    /// The work needed for a build, in execution order.
+    BuildPlan {
+        /// The stages the builder expects to perform.
+        stages: Vec<Stage>,
+        /// The builder suppresses the ETA while it is still collecting evidence.
+        eta_deferred: bool,
+        /// The existing shader preparation looks reusable, pending a check of the new build.
+        shaders_cached: bool,
+    },
+    /// The builder's estimate across the current operation, including work still to come.
+    BuildProgress {
+        /// Estimated fraction done, from 0 to 1.
+        fraction: f64,
+        /// Estimated seconds until completion. Zero on the wire until an estimate is available.
+        #[serde(serialize_with = "serialize_build_eta")]
+        seconds: Option<u64>,
+    },
+    /// The result of checking whether a play or reload requires a rebuild.
+    PlayPlan {
+        /// The reason a rebuild is required, or none when the game can start directly.
+        rebuild: Option<&'static str>,
+    },
+    /// The game will report its startup work and signal when it reveals its window.
+    GameStarting,
+    /// The game process was successfully started.
+    GameStarted,
     /// What the compile will do.
     CompilePlan {
         /// The units it compiles.
@@ -149,6 +189,20 @@ pub enum Event {
     Log {
         /// The line.
         text: String,
+        /// Tracing severity.
+        level: &'static str,
+        /// Tracing target.
+        target: String,
+        /// Origin of the diagnostic.
+        source: String,
+        /// Child process stream, if applicable.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stream: Option<String>,
+        /// Stable diagnostic identifier, when available.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        /// Typed diagnostic fields.
+        fields: serde_json::Map<String, serde_json::Value>,
     },
     /// Something the player may want to know or fix, that does not stop the build.
     Warning {
@@ -240,23 +294,6 @@ pub enum Event {
         /// The files put back (`--repair`).
         repaired: Vec<String>,
     },
-    /// Longshot's tile in Steam's library, after `longshot-builder steam-shortcut` added, changed or removed it.
-    SteamShortcut {
-        /// What it did: `added`, `updated`, `unchanged`, `removed` or `absent` (`--remove`, and there was none).
-        action: &'static str,
-        /// The tile's name.
-        name: String,
-        /// Its Steam id, unsigned (its art's file names start with it).
-        app_id: u32,
-        /// The library written: the account's `shortcuts.vdf`.
-        library: String,
-        /// What the tile starts: the program and its launch options.
-        command: String,
-        /// The art's files written now (the grid folder's empty slots).
-        artwork: usize,
-        /// Whether Steam runs: it shows the change once it starts again.
-        steam_running: bool,
-    },
     /// `longshot-builder doctor`'s answer: each check of this PC and the profile, with its fix.
     Doctor {
         /// Whether no check failed.
@@ -282,7 +319,7 @@ pub enum Event {
         /// Where it would go.
         address: String,
     },
-    /// How far `longshot-builder fetch` (or a self-update) is: its step (`list`, `manifest`, `delta`, `patch`,
+    /// How far `longshot-builder fetch` is: its step (`list`, `manifest`, `delta`, `patch`,
     /// `check`, `full`, `place`), the hop of a chain of `hops` (0 and 0 for the full file), and the bytes of the
     /// step's downloads so far of `total`.
     FetchProgress {
@@ -321,19 +358,6 @@ pub enum Event {
         size: u64,
         /// The manifest's stamps (`compiler`, `translator`).
         stamps: std::collections::BTreeMap<String, String>,
-    },
-    /// `longshot-builder self-update`'s answer (and play's background check's, in its log).
-    SelfUpdate {
-        /// `updated`, `up_to_date`, `declined` (the player said no, once), `not_asked` (an update, but no one to
-        /// ask: `--output user` asks), `not_a_release` (a developer's build), `checked_today` (play's background check
-        /// at most once a day).
-        action: &'static str,
-        /// This program's version.
-        version: String,
-        /// The channel followed.
-        channel: String,
-        /// The newer version, when there is one.
-        to: Option<String>,
     },
     /// `longshot-builder info`'s answer (docs/dev/reference/build.md, "info"): its fields as they are.
     Info {
@@ -428,6 +452,7 @@ struct State {
     shown_eta: u64,
     /// The step's sentence ([`Format::Lines`] says it with each progress line).
     stage_text: String,
+    forecast: Option<forecast::Forecast>,
 }
 
 /// The run's last event, once a reporter of this process sent it: 1 `done`, 2 `error` (0: not yet). A panic after it
@@ -445,13 +470,16 @@ pub fn ended() -> Option<bool> {
 /// The build's voice, shared by every thread.
 pub struct Reporter {
     format: Format,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    dispatch: OnceLock<tracing::Dispatch>,
     /// Told every event as it is said ([`Reporter::observed`]: play's progress window).
     observer: Option<Observer>,
 }
 
 /// What a [`Reporter`] tells every event to, beside its output.
 pub type Observer = std::sync::Arc<dyn Fn(&Event) + Send + Sync>;
+
+type ShaderProgress = Box<dyn Fn() -> Option<f64> + Send + Sync>;
 
 #[derive(Serialize)]
 struct Line<'a> {
@@ -470,26 +498,75 @@ impl Reporter {
     pub fn to(format: Format, out: Box<dyn Write + Send>) -> Reporter {
         Reporter {
             format,
-            state: Mutex::new(State {
+            dispatch: OnceLock::new(),
+            state: Arc::new(Mutex::new(State {
                 out,
                 stage: None,
                 shown_percent: -1,
                 shown_eta: u64::MAX,
                 stage_text: String::new(),
-            }),
+                forecast: None,
+            })),
             observer: None,
         }
     }
 
     /// This reporter, telling `observer` every event too (play's progress window: the step and how far it is).
     pub fn observed(mut self, observer: Option<Observer>) -> Reporter {
+        self.dispatch.take();
         self.observer = observer;
         self
+    }
+
+    /// Add the build logs once the work folder has been resolved.
+    pub fn set_output(&mut self, out: Box<dyn Write + Send>) {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).out = out;
     }
 
     /// How it writes.
     pub fn format(&self) -> Format {
         self.format
+    }
+
+    /// Announce the stages and their initial time estimates, then use their live progress to refine them.
+    pub fn plan(&self, estimates: Vec<(Stage, f64)>, shaders_cached: bool) {
+        let plan = Event::BuildPlan {
+            stages: estimates.iter().map(|&(stage, _)| stage).collect(),
+            eta_deferred: true,
+            shaders_cached,
+        };
+        let (forecast, progress) = forecast::Forecast::new(estimates, Instant::now(), shaders_cached);
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if self.format == Format::Json {
+            json_line(&mut st.out, &plan);
+            json_line(&mut st.out, &progress);
+        }
+        st.forecast = Some(forecast);
+        drop(st);
+        self.observe(&plan);
+        self.observe(&progress);
+    }
+
+    /// Sample shader preparation that runs alongside the compile without switching the active stage.
+    pub fn parallel_shaders(&self, progress: impl Fn() -> Option<f64> + Send + Sync + 'static) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(forecast) = &mut st.forecast {
+            forecast.parallel_shaders(Box::new(progress));
+        }
+    }
+
+    /// Revise the shader estimate once the new build's preparation can be checked.
+    pub fn shaders_cached(&self, cached: bool) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(forecast) = &mut st.forecast {
+            forecast.shaders_cached(cached);
+        }
+    }
+
+    fn observe(&self, event: &Event) {
+        if let Some(o) = &self.observer {
+            o(event);
+        }
     }
 
     /// Says `event`.
@@ -520,13 +597,27 @@ impl Reporter {
                 }
             }
         };
+        let progress = st.forecast.as_mut().and_then(|f| f.observe(&event, Instant::now()));
+        if self.format == Format::Json
+            && matches!(event, Event::Done { .. })
+            && let Some(progress) = &progress
+        {
+            json_line(&mut st.out, progress);
+        }
         if let Some(line) = line {
             let _ = writeln!(st.out, "{line}");
             let _ = st.out.flush();
         }
+        if self.format == Format::Json
+            && !matches!(event, Event::Done { .. })
+            && let Some(progress) = &progress
+        {
+            json_line(&mut st.out, progress);
+        }
         drop(st);
-        if let Some(o) = &self.observer {
-            o(&event);
+        self.observe(&event);
+        if let Some(progress) = &progress {
+            self.observe(progress);
         }
     }
 
@@ -543,9 +634,26 @@ impl Reporter {
         self.send(Event::Progress { stage, fraction, overall: lo + (hi - lo) * fraction });
     }
 
+    /// Route worker diagnostics through this build's writer and observer, including on worker threads.
+    pub fn trace(&self, emit: impl FnOnce()) {
+        let dispatch = self.dispatch.get_or_init(|| {
+            let sink = Reporter {
+                format: self.format,
+                state: Arc::clone(&self.state),
+                observer: self.observer.clone(),
+                dispatch: OnceLock::new(),
+            };
+            tracing::Dispatch::new(tracing_subscriber::registry().with(Diagnostics(move |event| sink.send(event))))
+        });
+        tracing::dispatcher::with_default(dispatch, emit);
+    }
+
     /// A line of the log.
+    #[track_caller]
     pub fn log(&self, text: impl Into<String>) {
-        self.send(Event::Log { text: text.into() });
+        let caller = std::panic::Location::caller();
+        let text = text.into();
+        self.trace(|| tracing::info!(file = caller.file(), line = caller.line(), "{text}"));
     }
 
     /// A warning.
@@ -556,6 +664,13 @@ impl Reporter {
     /// The build stopped on `error`.
     pub fn error(&self, error: &crate::Error) {
         self.send(Event::Error { code: error.code(), text: error.to_string() });
+    }
+}
+
+fn json_line(out: &mut dyn Write, event: &Event) {
+    if let Ok(line) = serde_json::to_string(&Line { v: VERSION, event }) {
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
     }
 }
 
@@ -601,7 +716,14 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
             *shown_eta = min;
             format!("compile: about {min} min left")
         }
-        Event::Log { text } => text.clone(),
+        Event::BuildPlan { .. }
+        | Event::BuildProgress { .. }
+        | Event::PlayPlan { .. }
+        | Event::GameStarting
+        | Event::GameStarted => {
+            return None;
+        }
+        Event::Log { text, .. } => text.clone(),
         Event::Warning { text, .. } => format!("warning: {text}"),
         Event::Check { ok, build, text } => {
             format!("{} (build {build}): {text}", if *ok { "supported" } else { "not supported" })
@@ -652,16 +774,6 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
                 "nothing let go".to_string()
             }
         }
-        Event::SteamShortcut { action, name, app_id, library, command, artwork, steam_running } => {
-            let mut line = format!("steam: {name} {action} ({library}, id {app_id}): {command}");
-            if *artwork > 0 {
-                line += &format!("; {artwork} pictures written");
-            }
-            if *steam_running {
-                line += "; Steam is running: it shows the change once it starts again";
-            }
-            line
-        }
         Event::Doctor { ok, checks } => {
             let mut text = String::new();
             for c in checks {
@@ -703,10 +815,6 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
             };
             format!("{version}: {program} ({by}, {} KB downloaded)", downloaded >> 10)
         }
-        Event::SelfUpdate { action, version, channel, to } => match to {
-            Some(t) => format!("self-update ({channel}): {action}, {version} -> {t}"),
-            None => format!("self-update ({channel}): {action}, {version}"),
-        },
         Event::Info { fields } => serde_json::to_string_pretty(fields).unwrap_or_default(),
         Event::Error { text, .. } => format!("error: {text}"),
         Event::Done { folder, seconds, .. } => format!("done in {:.0} min: {folder}", seconds / 60.0),
@@ -736,6 +844,59 @@ mod tests {
         let r = Reporter::to(format, Box::new(buf.clone()));
         f(&r);
         String::from_utf8(buf.0.lock().unwrap().clone()).unwrap().lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn worker_diagnostics_reach_the_build_writer_with_typed_fields() {
+        let output = lines(Format::Json, |r| {
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    r.trace(|| {
+                        tracing::error!(
+                            code = "compile_failed",
+                            seconds = 1.25,
+                            retry = false,
+                            "bad header\nsecond line"
+                        )
+                    })
+                });
+            });
+            r.log("finished");
+        });
+        assert_eq!(output.len(), 2);
+        let row: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+        assert_eq!(row["type"], "log");
+        assert_eq!(row["level"], "ERROR");
+        assert_eq!(row["fields"], serde_json::json!({"retry": false, "seconds": 1.25}));
+        assert_eq!(row["code"], "compile_failed");
+        assert_eq!(row["text"], "bad header\nsecond line");
+        let row: serde_json::Value = serde_json::from_str(&output[1]).unwrap();
+        assert_eq!(row["source"], "builder");
+        assert_eq!(row["text"], "finished");
+    }
+
+    #[test]
+    fn json_announces_the_plan_and_reaches_one_before_the_build_done_event() {
+        let output: Vec<serde_json::Value> = lines(Format::Json, |r| {
+            r.plan(vec![(Stage::Read, 10.0), (Stage::Shaders, 90.0)], false);
+            r.stage(Stage::Read, "Read");
+            r.stage(Stage::Shaders, "Prepare the shaders");
+            r.progress(0.5);
+            r.send(Event::Done { folder: "game".into(), seconds: 1.0, compile_seconds: 0.0, previous_seconds: None });
+        })
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+        assert_eq!(
+            output[0],
+            serde_json::json!({"v":1,"type":"build_plan","stages":["read","shaders"],"eta_deferred":true,"shaders_cached":false})
+        );
+        assert_eq!(output[1], serde_json::json!({"v":1,"type":"build_progress","fraction":0.0,"seconds":0}));
+        assert_eq!(
+            output[output.len() - 2],
+            serde_json::json!({"v":1,"type":"build_progress","fraction":1.0,"seconds":0})
+        );
+        assert_eq!(output.last().unwrap()["type"], "done");
     }
 
     #[test]

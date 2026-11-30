@@ -192,7 +192,7 @@ class MenuI18nTests(unittest.TestCase):
             "2560x1600. Each side is rounded down to a multiple of 8; a size the Output resolution offers is chosen there. Empty: "
             "none. Docked only. Applies after a restart.",
             "Type the width, an x, then the height: 3440x1440.",
-            "Not a size the game can draw: at least 640x360, at most 5120x2880's pixels, from 5:4 to 48:9 in shape.",
+            "Not a size the game can draw: at least 640x360, at most 7680x2160's pixels, from 5:4 to 48:9 in shape.",
             "None", "Edit", "Paste", "Done", "Cancel", "Caret", "Character", "Add", "Remove",
         )
         self.assertEqual(len(self.tables), 13)
@@ -204,6 +204,48 @@ class MenuI18nTests(unittest.TestCase):
                 with self.subTest(table=table, text=text):
                     self.assertIn(text, translated)
                     self.assertNotEqual(translated[text], text)
+
+    def test_streamline_texts_are_translated(self):
+        # (what the Frame generation rows and NVIDIA Reflex say while NVIDIA Streamline makes DLSS FG's frames, or could:
+        # gpu/vk/menu/framegen.cpp. The restart's name keeps the table's own name of the Frame generation row)
+        texts = (
+            "After a restart, NVIDIA Streamline makes DLSS FG's frames and shows them at even times. Until then, NVIDIA's NGX "
+            "makes them.",
+            "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are "
+            "made. This choice applies after a restart.",
+            "NVIDIA DLSS Frame Generation through NVIDIA Streamline: made from the Upscaler's depth and motion, and shown at "
+            "even times.",
+            "With this Upscaler NVIDIA's NGX makes these frames, without NVIDIA Streamline's even pacing: choose NVIDIA DLSS "
+            "or DLAA for it.",
+            "Frame generation (Streamline)",
+            "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for "
+            "the scene's depth and motion. Changes at once, or after a restart where NVIDIA Streamline makes the frames. "
+            "Where Streamline could make them, a restart brings it in.",
+            "NVIDIA Streamline keeps Reflex on: Off is On here.",
+            "NVIDIA Streamline keeps Reflex on: Off is On here. With this menu closed and V-Sync On or Auto, the frames shown "
+            "stay just under the display's refresh (116 FPS at 120 Hz).",
+            "Through NVIDIA Streamline. With this menu closed and V-Sync On or Auto, the frames shown stay just under the "
+            "display's refresh (116 FPS at 120 Hz).",
+            "Through NVIDIA Streamline: the driver paces the frames for less latency.",
+            "Through NVIDIA Streamline, the GPU's clocks kept up. With this menu closed and V-Sync On or Auto, the frames shown "
+            "stay just under the display's refresh (116 FPS at 120 Hz).",
+            "Through NVIDIA Streamline: the driver paces the frames for less latency, and the GPU's clocks are kept up.",
+        )
+        self.assertEqual(len(self.tables), 13)
+        for text in texts:
+            self.assertIn(text, self.menu)
+        for table, pairs in self.tables.items():
+            translated = dict(pairs)
+            for text in texts:
+                with self.subTest(table=table, text=text):
+                    self.assertIn(text, translated)
+                    self.assertNotEqual(translated[text], text)
+                    self.assertIn("Streamline", translated[text])   # (a product's name: never translated)
+                    if "116 FPS at 120 Hz" in text:   # (the frame limit's example: its numbers kept)
+                        self.assertIn("116", translated[text])
+                        self.assertIn("120", translated[text])
+            with self.subTest(table=table):
+                self.assertIn(translated["Frame generation"], translated["Frame generation (Streamline)"])
 
     def test_custom_output_hint_uses_local_row_name(self):
         for table, pairs in self.tables.items():

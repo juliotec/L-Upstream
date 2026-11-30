@@ -35,6 +35,8 @@ void hos_tracy_start(void) {
 #include "hos_wide_size.h"   /* (the widescreen picture's size, shared with the Insert menu) */
 #include "ws_floor.h"        /* (the game's memory kept in RAM: HOS_WS_FLOOR_MB) */
 #include "../gpu/vk/vk_api.h"
+#include "longshot_profile.h"
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,13 +57,13 @@ const char *hos_version(void);   /* (host/version.c: the one file builder/crates
 #include <sys/prctl.h>
 #include <sys/sysinfo.h>
 #endif
-#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>   /* (hand_over: the builder a regular file) */
 #endif
 #include "hos_atomic_file.h"   /* (the files the saves' move copies, saves-moved.txt and the stand-ins' clean-up: whole or not at all) */
+#include "log_gate.h"   /* (the game always writes its own longshot_log.txt, and copies its lines to the stderr it was given) */
 /* (linux) the separator of the paths the executable's folder is joined with */
 #ifdef _WIN32
 #define SEP 92
@@ -613,7 +615,7 @@ static const char *saves_dir(const char *beside) {
 }
 
 /* (longshot) What a write of a setting that a kill cut left (host/hos_atomic_file.h), at the start, before the game reads any
-   setting: a "<name>.hosnew" beside the setting. language.txt is the game folder's; mouse_sens.txt is the user folder's; the
+   setting: a "<name>.hosnew" beside the setting. language.txt is the game folder's (a game from before wrote it); mouse_sens.txt is the user folder's; the
    settings file is where options_path.c chose it (the profile's settings.ini, else the game folder's): the options'
    one-time copy into the profile leaves its stand-in there. */
 static void recover_writes(void) {
@@ -621,7 +623,7 @@ static void recover_writes(void) {
     const DWORD len = hos_game_path_a(path, HOS_PATH_CAP);
     char *slash = len ? strrchr(path, SEP) : NULL;
     if (slash) {
-        snprintf(slash + 1, (size_t)(path + HOS_PATH_CAP - slash - 1), "language.txt");
+        snprintf(slash + 1, (size_t)(path + HOS_PATH_CAP - slash - 1), "%s", hos_organized_build() ? "config/language.txt" : "language.txt");
         hos_atomic_remove_stale(path);
     }
     if (hos_options_file()[0]) hos_atomic_remove_stale(hos_options_file());
@@ -629,7 +631,7 @@ static void recover_writes(void) {
     hos_atomic_remove_stale(path);
 }
 
-/* longshot_env.txt beside the game: NAME=VALUE lines set as environment variables before anything reads them, for the
+/* longshot_env.txt in the profile, or beside the game when the profile has none: NAME=VALUE lines set as environment variables before anything reads them, for the
    switches players are asked to test (RX_VK_NOOPT and the rest). Lines starting with # are notes. On Linux this runs
    before the window, so HOS_HEADLESS and HOS_WINDOW_SIZE are already set when the window is made.
    HOS_ENV_FILE=<path> reads that file instead: a scripted or A/B test run brings its own switches and leaves the
@@ -677,14 +679,22 @@ static int env_line_allowed(const char *name, const char *value) {
 static void load_longshot_env(void) {
     char path[HOS_PATH_CAP + 32];
     const char *other = getenv("HOS_ENV_FILE");
+    FILE *f = NULL;
     if (other && *other) {
-        snprintf(path, sizeof path, "%s", other);
+        f = fopen(other, "r");
     } else {
-        DWORD n = hos_game_path_a(path, HOS_PATH_CAP);
-        while (n && path[n - 1] != 92 && path[n - 1] != 47) n--;
-        memcpy(path + n, "longshot_env.txt", 17);
+        if (longshot_profile_path(getenv(LONGSHOT_PROFILE), SEP, "longshot_env.txt", path, sizeof path)) {
+            f = fopen(path, "r");
+            if (!f && errno != ENOENT) return;
+        }
+        if (!f) {
+            DWORD n = hos_game_path_a(path, HOS_PATH_CAP);
+            if (!n || n >= HOS_PATH_CAP) return;
+            while (n && path[n - 1] != 92 && path[n - 1] != 47) n--;
+            snprintf(path + n, sizeof path - n, "%s", hos_organized_build() ? "config/longshot_env.txt" : "longshot_env.txt");
+            f = fopen(path, "r");
+        }
     }
-    FILE *f = fopen(path, "r");
     if (!f) return;
     /* The environment the game was started with wins over the file: a switch set for one launch (HOS_FULLSCREEN=0 in a
        shell, a script's RX_VK_PACE=1) beats the same name saved in the file. The file's own later lines still replace its
@@ -997,6 +1007,7 @@ static int game_main(int argc, char **argv) {
     }
 #endif
     void hos_crash_record_prepare(const char *log_path);
+    void hos_crash_record_recover_previous(void);
     int hos_log_redact_file(const char *path, const char *run_id);   /* (host/log_redact.h) */
     {   // (started from its icon the game has nowhere to log to: longshot_log.txt in the game folder's logs/ (game/game_layout.c), for players to send in)
 #ifdef _WIN32
@@ -1022,32 +1033,26 @@ static int game_main(int argc, char **argv) {
         int prepare_only = 0;
         for (int i = 1; i < argc; i++)
             if (!strcmp(argv[i], "--prepare-shaders")) prepare_only = 1;
-        /* (Steam's Gaming mode hands the game its own log pipe on stderr — measured on Deck hardware 2026-11-17: fd/2 is an
-           anonymous FIFO shared with Steam, drained into Steam's console-linux.txt. The player cannot see that sink, and a
-           Gaming-mode crash report came with no game log (#1259): the game saw "external stderr" and wrote no file, while
-           the report collector read the game folder's logs/ and found nothing. Steam's own pipe counts as
-           nowhere-to-log-to like /dev/null does: the game writes its own log, and the crash report's readlink of fd/2
-           then finds a regular file, exactly as in Desktop mode. Two things say this pipe is STEAM's rather than a
-           pipe the player chose or a developer's live stream: Steam's marker variables (SteamGameId/SteamAppId, set in
-           everything Steam starts, non-Steam games and the launcher's routed Play included), and stdin — Steam gives
-           the programs it starts /dev/null there (measured), while a developer's own terminal session has a tty and
-           keeps its live stream even with Steam's markers in the environment. A player's `game | tee` carries neither
-           marker; a terminal stderr streams; a redirect to a real file (DISK) is honored as it was) */
-        if (err_kind == FILE_TYPE_UNKNOWN
-#ifndef _WIN32
-            || (!prepare_only && err_kind == FILE_TYPE_PIPE &&
-                (getenv("SteamGameId") || getenv("SteamAppId")) && !isatty(STDIN_FILENO))
-#endif
-            ) {
+        /* (Steam's Gaming mode hands a non-Steam game its own log pipe on stderr, drained into Steam's console-linux.txt, a sink
+           the player cannot see: a Gaming-mode crash report came with no game log (#1259). The game's own log is the answer
+           for that pipe as for every other stderr, below) */
+        /* (the game always writes its own log, over whatever stderr it was given: longshot-builder's JSON relay, the launcher's
+           shortcut file, Steam's pipe, a terminal, a file or pipe a player chose. That stderr is not lost: hos_relaunch_keep_env
+           made a copy of it before this, and every log line goes to it as well (hos_log_tee_set below), so a terminal, the
+           launcher's start-up screen and its launch log read what they always read. Only a --prepare-shaders run, whose pipe the
+           builder reads, writes no log: the rule is host/log_gate.h's) */
+        if (hos_log_gate(err_kind, prepare_only)) {
             char path[HOS_PATH_CAP + 32];
             DWORD n = hos_game_path_a(path, HOS_PATH_CAP);
             while (n && path[n - 1] != 92 && path[n - 1] != 47) n--;
-            if (n && n + 5 < HOS_PATH_CAP) {   /* (its logs/, which hos_game_layout made; else beside the game, as before) */
-                memcpy(path + n, "logs", 5);
-                if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) path[n + 4] = path[n - 1], n += 5;
+            const char *log_dir = hos_organized_build() ? "diagnostics/logs" : "logs";
+            const size_t log_len = strlen(log_dir);
+            if (n && n + log_len + 1 < HOS_PATH_CAP) {   /* (its logs/, which hos_game_layout made; else beside the game, as before) */
+                memcpy(path + n, log_dir, log_len + 1);
+                if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) path[n + log_len] = path[n - 1], n += (DWORD)log_len + 1;
             }
             memcpy(path + n, "longshot_log.txt", 17);
-            hos_crash_record_prepare(path);   /* recovery before rotation; keep this run's actual destination */
+            hos_crash_record_recover_previous();   /* recovery must read the previous log before rotation */
             /* (the four runs before stay as longshot_log.1.txt (the last) to .4.txt: a player who started the game again after a
                crash sent in the new run's log, and the crash was gone) */
             char from[HOS_PATH_CAP + 32], to[HOS_PATH_CAP + 32];
@@ -1066,10 +1071,20 @@ static int game_main(int argc, char **argv) {
             /* (opened first: freopen closes stderr when it cannot open the file, and the next file opened would take its
                descriptor. A log that cannot be written leaves the stderr the game was started with) */
             FILE *log = fopen(path, "w");
+            int redirected = 0;
             if (log) {
                 fclose(log);
-                if (freopen(path, "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+                if (freopen(path, "w", stderr)) {
+                    setvbuf(stderr, NULL, _IONBF, 0);
+                    redirected = 1;
+                    if (hos_log_tee_wanted(err_kind)) {
+                        void hos_log_tee_set(intptr_t h);
+                        intptr_t hos_relaunch_start_stderr(void);   /* (host/hos_relaunch.c: the copy made before the log took stderr's place) */
+                        hos_log_tee_set(hos_relaunch_start_stderr());
+                    }
+                }
             }
+            hos_crash_record_prepare(redirected ? path : NULL);
         } else hos_crash_record_prepare(NULL);   /* an externally supplied stderr, not the game's log */
     }
     hos_log("longshot %s", LONGSHOT_VERSION);   /* (the log's first line: which build a report comes from) */
@@ -1139,7 +1154,7 @@ static int game_main(int argc, char **argv) {
         if (slash) {
             *slash = 0;
             SetCurrentDirectoryA(dir);
-            snprintf(beside_image, HOS_PATH_CAP, "%s" SEP_S "image.bin", dir);
+            snprintf(beside_image, HOS_PATH_CAP, "%s" SEP_S "%s", dir, hos_organized_build() ? "data/image.bin" : "image.bin");
             snprintf(beside_romfs, HOS_PATH_CAP, "%s" SEP_S "romfs", dir);
             snprintf(beside_user, HOS_PATH_CAP, "%s" SEP_S "user", dir);
             if (GetFileAttributesA(beside_image) != INVALID_FILE_ATTRIBUTES) {
@@ -1191,6 +1206,7 @@ static int game_main(int argc, char **argv) {
     recover_writes();   /* (what a write of a setting that a kill cut left: before anything reads the settings) */
     CreateDirectoryA(hos_user_dir, NULL);
     hos_options_carry();   /* (a game folder's settings from before into the profile, once: host/options_path.c) */
+    hos_language_move();   /* (and a leftover language.txt's language into them, before the game or the menu reads it) */
     if (!reserve_guest()) {
         fprintf(stderr, "cannot reserve the guest window\n");
         return 1;
@@ -1272,10 +1288,11 @@ static int game_main(int argc, char **argv) {
         if (want > game * 1.01 || (want > 1.0f && want < game * 0.99)) {
             const double r = hos_wide_clamp(want);
             /* (the height kept, the width at the screen's ratio, at most hos_wide_max_px() pixels (5120 x 2160's, a 21:9 screen's
-               native at the 4K output) with the shape kept: host/hos_wide_size.h, which the Insert menu's Output and Render
+               native at the 4K output) with the shape kept, unless the output is already that shape and a size the game
+               accepts (7680 x 2160): host/hos_wide_size.h hos_wide_picture, which the Insert menu's Output and Render
                resolution rows share) */
             unsigned ow, oh;
-            hos_wide_size(output_h, r, hos_wide_max_px(), &ow, &oh);
+            hos_wide_picture(output_w, output_h, r, hos_wide_max_px(), &ow, &oh);
             const unsigned sh = oh * 3 / 4, sw = (unsigned)(ow * 0.75 / 8 + 0.5) * 8;   /* (the scene, 3/4 of the picture as shipped) */
             hos_wide_out = (uint64_t)oh << 32 | ow;
             hos_wide_scene = (uint64_t)sh << 32 | sw;
@@ -1301,6 +1318,8 @@ static int game_main(int argc, char **argv) {
     uint64_t sp = c->x[31];
     void hos_prof_start(void);
     hos_prof_start();   /* HOS_PROFILE_EVERY=<seconds>, the samplers, HOS_PROFILE=1 */
+    void hos_code_warm_start(void);
+    hos_code_warm_start();   /* (longshot) the game's code kept in memory under pressure, HOS_CODE_WARM (host/code_warm.c) */
     void hos_chain_start(void);
     hos_chain_start();  /* HOS_CHAIN=<path> */
     hos_ab_start();     /* (longshot) HOS_AB=<switch>=<value>: an A/B within the run (host/hos_ab.c), before the game's threads */

@@ -25,6 +25,17 @@ const char *hos_version(void);   /* (host/version.c) */
    through MkwVkHost perf_info): "" while no save is loaded (before one, and back at the title) */
 static SRWLOCK map_lock = SRWLOCK_INIT;
 static char map_now[100];
+static int64_t turf_actor_ns;
+static float turf_actor_position[3];
+
+int game_turf_actor_position(float position[3]) {
+    const int64_t now = hos_now_ns();
+    AcquireSRWLockShared(&map_lock);
+    const int valid = map_now[0] && turf_actor_ns && now - turf_actor_ns < 1000000000LL;
+    if (valid) memcpy(position, turf_actor_position, sizeof turf_actor_position);
+    ReleaseSRWLockShared(&map_lock);
+    return valid;
+}
 /* (Link's pose for the same summary's one-second samples: oot_perf_pose sets it from his update, at most every
    PERF_POSE_EVERY_NS, and clears it while an event plays; one not set for PERF_POSE_STALE_NS is no pose, since Link isn't
    updating: the title, the file select, a reset, a load. hos_perf_info gives none while there is no map either, and
@@ -69,6 +80,13 @@ void game_init(void) {
     hos_oot_heap_test_init();
     const char *protect_hearts = getenv("HOS_OOT_PROTECT_HEARTS");
     hos_oot_protect_hearts = protect_hearts && !strcmp(protect_hearts, "1");
+    void hos_oot_cloth_init(void);   /* (game/oot_cloth.c: HOS_NATIVE_CLOTH=check's sites, before the game's threads) */
+    hos_oot_cloth_init();
+}
+/* the game's last log lines at a close (game.h; host/hos_relaunch.c's hos_close_finish) */
+void game_close_log(void) {
+    void hos_oot_cloth_end(void);   /* (game/oot_cloth.c: HOS_CLOTH_DECLINES' last counts) */
+    hos_oot_cloth_end();
 }
 /* Trace the request before the save manager queues it. */
 int hos_oot_trace_save(Ctx *c) {
@@ -169,6 +187,45 @@ static int oot_pouch_count(Ctx *c, const char *name) {
     return (int)(int32_t)n;
 }
 
+/* Ammunition and the bags that hold it, smallest first. The game keeps as many as the largest bag held holds and clamps an
+   add past it, so with no bag an add does nothing (the Debug tab's amounts stayed 0: #871, #2335). Seen in the game: a
+   Bomb Bag given comes with 20 bombs (the bigger ones 30, 40; Bombchus need one too), a Bullet Bag with 30 seeds, a Quiver
+   with 30 arrows (40, 50); the smallest Deku Stick or Nut Bag comes empty (it holds 10 sticks, 20 nuts), the bigger
+   ones filled (20 sticks, 30 nuts). */
+static const struct { const char *ammo; const char *bags[3]; } oot_ammo_bags[] = {
+    {"Item_DekuStick", {"Item_StickBag_Small", "Item_StickBag_Medium", "Item_StickBag_Large"}},
+    {"Item_DekuNut", {"Item_NutBag_Small", "Item_NutBag_Medium", "Item_NutBag_Large"}},
+    {"Item_Bomb", {"Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"}},
+    {"Item_Bombchu", {"Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"}},
+    {"Item_DekuSeed", {"Item_BulletBag_Small", "Item_BulletBag_Medium", "Item_BulletBag_Large"}},
+    {"Item_Arrow_Normal", {"Item_Quiver_Small", "Item_Quiver_Medium", "Item_Quiver_Large"}},
+};
+
+/* Adds or removes ammunition or any other pouch content; returns the event status (-1: nothing sent). An add of
+   ammunition with none of its bags held gives the smallest bag first (the add alone would be clamped to nothing), then
+   the add, which the game applies after it. A removal is cut to what Link holds: the game refuses one of more, whole
+   (status 3: Bombchus -3 with 2 held stayed 2), as it did to the Debug tab's -10 on a smaller count. */
+static int oot_pouch_add(Ctx *c, const char *name, int delta) {
+    if (delta < 0) {
+        const int held = oot_pouch_count(c, name);
+        if (held >= 0 && -delta > held) delta = -held;
+        if (!delta) return -1;
+    }
+    for (unsigned i = 0; delta > 0 && i < sizeof oot_ammo_bags / sizeof oot_ammo_bags[0]; i++) {
+        if (strcmp(name, oot_ammo_bags[i].ammo)) continue;
+        int held = 0, known = 0;
+        for (unsigned k = 0; k < 3; k++) {
+            const int n = oot_pouch_count(c, oot_ammo_bags[i].bags[k]);
+            known |= n >= 0, held |= n > 0;
+        }
+        if (known && !held)
+            hos_log("cheats: %s needs a bag: gave %s first (event status %d)", name, oot_ammo_bags[i].bags[0],
+                    oot_pouch_change(c, oot_ammo_bags[i].bags[0], 1));
+        break;
+    }
+    return oot_pouch_change(c, name, delta);
+}
+
 static void oot_edit_pouch(Ctx *c, int action) {
     static const char *const items[] = {
         "Item_DekuSeed", "Item_DekuNut", "Item_DekuStick", "Item_Bomb", "Item_Arrow_Normal"
@@ -176,7 +233,7 @@ static void oot_edit_pouch(Ctx *c, int action) {
     const unsigned item = (unsigned)(action - 200) / 32;
     const int delta = (action - 200) % 32 - 10;
     if (item >= sizeof items / sizeof items[0] || !delta || delta < -10 || delta > 10) return;
-    const int result = oot_pouch_change(c, items[item], delta);
+    const int result = oot_pouch_add(c, items[item], delta);
     if (result >= 0) hos_log("cheats: pouch %s %+d (event status %d)", items[item], delta, result);
 }
 
@@ -190,22 +247,39 @@ static const unsigned char oot_item_kinds[] = {OOT_CHEAT_ITEMS(OOT_NO_SECTION, O
 
 static int oot_item_count(Ctx *c, const char *name);
 static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value);
+static const char *oot_gamedata_queue_enum(Ctx *c, uint32_t hash, uint32_t value);
+static const char *oot_gamedata_add_int(Ctx *c, uint32_t hash, int delta);
+static const char *oot_gamedata_setters(void);
 static int oot_event_playing(Ctx *c);
 
-/* The first adult night's time lock (Longshot #1064): f_8347c020 holds the clock at 20:00 while the saved Bool
-   HrlField_isFirstNightTime_Adult (0x8592aa82) is 1 and quest 0x4dbca27f is not Ready. The flag belongs to Hyrule
-   Field's first night only. A save in any other map that still holds it cannot leave night: clear it there with the
-   game's own Bool, once, and say so, never while an event (the escape's cutscene) is running. HOS_OOT_FIRST_NIGHT_FIX=0
-   turns the repair off for a run. Returns 1 when it cleared the flag. */
+/* The first adult night's time lock (Longshot #1064, #2636): f_8347c020 holds the clock (at 20:00 on the reports) while
+   quest Meet_DekuTree (0x4dbca27f) is not Ready and the saved Bool HrlField_HasEnteredFirstTime_Adult (0x8592aa82) is 1.
+   The Temple of Time sets it when Link becomes adult; only the arrival from the Market's main gate onto the field
+   (Dm_SY_BancChangeArrive_HyruleField_02) clears it. So the lock belongs to the Temple (inside the Market's maps) and
+   the ruined Market, and the Chamber of Sages on the way: a save anywhere else that still holds it (reached by a warp,
+   a teleport, or saved in the field with it set) cannot leave night. Clear it there with the game's own Bool setter,
+   which queues the save's copy too (a write of the live byte alone lasts until the next load: the save keeps the lock),
+   and say so; never while an event is running (the field's arrival clears it itself). HOS_OOT_FIRST_NIGHT_FIX=0 turns
+   the repair off for a run. Returns 1 when it cleared the flag. */
 static int oot_first_night_fix(Ctx *c, const char *map) {
     static int on = -1;
     if (on < 0) on = env_on_or("HOS_OOT_FIRST_NIGHT_FIX", 1);
-    if (!on || !map[0] || !strncmp(map, "HyruleField", 11) || oot_event_playing(c)) return 0;
+    if (!on || !map[0] || oot_event_playing(c)) return 0;
     const uint64_t mgr = game_flags_mgr();
+    if (!strncmp(map, "Market", 6) || !strncmp(map, "SageRoom", 8)) {   /* (the lock's own maps, Link adult or age unknown) */
+        int child = 0;   /* (Sequence_IsChildhood) */
+        if (!game_flag_bool(mgr, 0xcea220d3u, &child) || !child) return 0;
+    }
     int set = 0;
     if (!game_flag_bool(mgr, 0x8592aa82u, &set) || !set) return 0;
-    if (!game_flag_set_bool(mgr, 0x8592aa82u, 0)) return 0;
-    hos_log("oot: cleared the first adult night's time lock (the save was in %s, outside Hyrule Field)", map);
+    const char *missing = oot_gamedata_queue_bool(c, 0x8592aa82u, 0);
+    if (missing) {   /* (another game build: say so once, a report's log then shows why the night stayed) */
+        static int said;
+        if (!said) said = 1, hos_log("oot: the first adult night's time lock is set in %s, but %s was not found: left", map, missing);
+        return 0;
+    }
+    hos_log("oot: cleared the first adult night's time lock (the save was in %s, away from the Temple and the ruined Market)",
+            map);
     return 1;
 }
 
@@ -230,6 +304,7 @@ static void oot_inventory_refresh(Ctx *c, int64_t now) {
         logged[0] = 0;
         AcquireSRWLockExclusive(&map_lock);
         map_now[0] = 0;
+        turf_actor_ns = 0;
         ReleaseSRWLockExclusive(&map_lock);
         perf_pose_clear();   /* (nor is Link's last place in the field: the title's samples have no pose) */
     }
@@ -244,6 +319,7 @@ static void oot_inventory_refresh(Ctx *c, int64_t now) {
                 hos_log("map: %s", line), snprintf(logged, sizeof logged, "%s", line);
                 AcquireSRWLockExclusive(&map_lock);   /* (the performance summary's map: hos_perf_info) */
                 snprintf(map_now, sizeof map_now, "%s", line);
+                turf_actor_ns = 0;
                 ReleaseSRWLockExclusive(&map_lock);
                 perf_pose_clear();   /* (the pose is of the map before: the next update of Link's gives this one's) */
             }
@@ -294,12 +370,113 @@ static int oot_mask_alias(const char *name, char *alias, size_t size) {
     return 0;
 }
 
+/* Bottles. The game keeps them in five slots, not as a pouch content: its count by name reads 0 for Item_Bottle,
+   Weapon_Bottle and every Item_Bottle_* with bottles held, and it refuses the removal of one (status 3), so the Empty
+   Bottle row showed 0 and Left did nothing (#803, #2335). Slot X (A to E) is the struct
+   PlayerStatus.AssignableItem.BottleInfo.BottleX: the Bool .IsValid (a bottle is there) and the Enum .BottleItem (what is
+   in it, by the hash of its name: Empty, RedPotion, GreenPotion, BluePotion, BlueFire, Fish, Letter, BigPoe, Poe, Bug,
+   Fairy, MaxMilk, HalfMilk; Empty while no bottle is there too). Seen in the game: Item_Bottle +1 (the add, which stays
+   the game's own) set BottleA's IsValid, then BottleB's, each with Empty, and added 1 to OOT_BOTTLES_HELD, which the HUD
+   reads to show the bottle button (at 1 or more). PlayerStatus.AssignableItem.Child and .Adult (Enum) name the item on
+   the item button for each age, a bottle by its slot ("BottleB"). */
+#define OOT_BOTTLE_ITEM "Item_Bottle"
+#define OOT_BOTTLE_SLOTS 5
+#define OOT_BOTTLES_HELD 0x8a5eeacfu   /* (an Int whose name is not known: the bottles held) */
+static const char *const oot_bottle_slots[OOT_BOTTLE_SLOTS] = {"BottleA", "BottleB", "BottleC", "BottleD", "BottleE"};
+/* the slots: a bottle there, what is in it, and the slot it was in when read (-1: none, taken) */
+typedef struct { int valid[OOT_BOTTLE_SLOTS], from[OOT_BOTTLE_SLOTS]; uint32_t item[OOT_BOTTLE_SLOTS]; } OotBottles;
+
+static uint32_t oot_name_hash(const char *name) { return game_flag_hash(name, strlen(name)); }
+static uint32_t oot_bottle_flag(unsigned slot, const char *member) {
+    char name[96];
+    const int n = snprintf(name, sizeof name, "PlayerStatus.AssignableItem.BottleInfo.%s.%s", oot_bottle_slots[slot], member);
+    return game_flag_hash(name, (size_t)n);
+}
+
+/* the five slots as the game has them: 0 when no save is loaded (no such flags) */
+static int oot_bottles_read(OotBottles *b) {
+    const uint64_t mgr = game_flags_mgr();
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS; i++) {
+        int64_t item = 0;
+        if (!game_flag_bool(mgr, oot_bottle_flag(i, "IsValid"), &b->valid[i]) ||
+            !game_flag_number(mgr, GAME_FLAG_ENUM, oot_bottle_flag(i, "BottleItem"), &item)) return 0;
+        b->item[i] = (uint32_t)item, b->from[i] = (int)i;
+    }
+    return 1;
+}
+
+static int oot_bottles_empty(const OotBottles *b) {
+    const uint32_t empty = oot_name_hash("Empty");
+    int n = 0;
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS; i++) n += b->valid[i] && b->item[i] == empty;
+    return n;
+}
+
+/* Takes up to n empty bottles out of b, one at a time: the last empty one goes, and the last bottle held moves into its
+   slot, so the bottles held stay the first slots (the game gives the next bottle the first slot not held). Returns how
+   many were taken. */
+static int oot_bottles_take(OotBottles *b, int n) {
+    const uint32_t empty = oot_name_hash("Empty");
+    int taken = 0;
+    for (; taken < n; taken++) {
+        int last = -1, hole = -1;
+        for (int i = 0; i < OOT_BOTTLE_SLOTS; i++)
+            if (b->valid[i]) last = i, hole = b->item[i] == empty ? i : hole;
+        if (hole < 0) break;
+        b->item[hole] = b->item[last], b->from[hole] = b->from[last];
+        b->valid[last] = 0, b->item[last] = empty, b->from[last] = -1;
+    }
+    return taken;
+}
+
+/* Left on the Empty Bottle row: n empty bottles taken (oot_bottles_take) and written with the game's setters, which the
+   next save keeps: each slot changed, an item button that named a bottle moved or taken (to its new slot, or Empty: no
+   item), and the bottles held, lowered by as many (not below 0). Returns how many were taken, -1 when nothing was written
+   for want of a save or a setter. */
+static int oot_bottles_remove(Ctx *c, int n) {
+    OotBottles was, now;
+    const char *missing = oot_gamedata_setters();
+    if (missing || !oot_bottles_read(&was)) {
+        if (missing) hos_log("cheats: bottles: %s not found", missing);
+        return -1;
+    }
+    now = was;
+    const int taken = oot_bottles_take(&now, n);
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS && taken && !missing; i++) {
+        if (now.item[i] != was.item[i]) missing = oot_gamedata_queue_enum(c, oot_bottle_flag(i, "BottleItem"), now.item[i]);
+        if (!missing && now.valid[i] != was.valid[i]) missing = oot_gamedata_queue_bool(c, oot_bottle_flag(i, "IsValid"), now.valid[i]);
+    }
+    static const char *const buttons[] = {"PlayerStatus.AssignableItem.Child", "PlayerStatus.AssignableItem.Adult"};
+    for (unsigned k = 0; k < 2 && taken && !missing; k++) {
+        int64_t on = 0;
+        if (!game_flag_number(game_flags_mgr(), GAME_FLAG_ENUM, oot_name_hash(buttons[k]), &on)) continue;
+        for (int i = 0; i < OOT_BOTTLE_SLOTS; i++) {
+            if ((uint32_t)on != oot_name_hash(oot_bottle_slots[i])) continue;
+            int to = -1;   /* (where slot i's bottle is now) */
+            for (int j = 0; j < OOT_BOTTLE_SLOTS; j++) to = now.valid[j] && now.from[j] == i ? j : to;
+            if (to != i)
+                missing = oot_gamedata_queue_enum(c, oot_name_hash(buttons[k]), oot_name_hash(to < 0 ? "Empty" : oot_bottle_slots[to]));
+            break;
+        }
+    }
+    int64_t held = 0;
+    if (taken && !missing && game_flag_number(game_flags_mgr(), GAME_FLAG_INT, OOT_BOTTLES_HELD, &held) && held > 0)
+        missing = oot_gamedata_add_int(c, OOT_BOTTLES_HELD, -(int)(held < taken ? held : taken));
+    char line[OOT_BOTTLE_SLOTS + 1] = {0};
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS; i++) line[i] = now.valid[i] ? (char)('A' + (now.from[i] < 0 ? 0 : now.from[i])) : '.';
+    hos_log("cheats: bottles: took %d empty of %d asked (slots now %s, by the slot each came from; bottles held before %lld)%s%s",
+            taken, n, line, (long long)held, missing ? ", stopped: not found: " : "", missing ? missing : "");
+    return missing ? -1 : taken;
+}
+
 static int oot_item_count(Ctx *c, const char *name) {
     const uint32_t song = oot_song_flag(name);
     if (song) {
         int learned = 0;
         return game_flag_bool(game_flags_mgr(), song, &learned) ? learned : -1;
     }
+    OotBottles bottles;
+    if (!strcmp(name, OOT_BOTTLE_ITEM) && oot_bottles_read(&bottles)) return oot_bottles_empty(&bottles);
     char alias[64];
     const int n = oot_pouch_count(c, name);
     if (!oot_mask_alias(name, alias, sizeof alias)) return n;
@@ -342,6 +519,10 @@ static void oot_inventory_edit(Ctx *c, int action) {
         delta = 1;
     }
     int result = -1;
+    if (!strcmp(name, OOT_BOTTLE_ITEM) && delta < 0) {   /* (the slots: the game's pouch can't take a bottle away) */
+        oot_bottles_remove(c, -delta);
+        return;
+    }
     if (is_mask && delta < 0) {   /* remove under whichever spelling holds it */
         const char *spellings[2] = {name, alias};
         for (unsigned k = 0; k < 2; k++) {
@@ -349,7 +530,7 @@ static void oot_inventory_edit(Ctx *c, int action) {
             if (held > 0) result = oot_pouch_change(c, spellings[k], -held);
         }
     } else {
-        result = oot_pouch_change(c, is_mask ? alias : name, delta);   /* (masks are added as Item_Mask_X, as the shop does) */
+        result = oot_pouch_add(c, is_mask ? alias : name, delta);   /* (masks are added as Item_Mask_X, as the shop does) */
     }
     hos_log("cheats: inventory %s %+d (had %d, now %d, event status %d)", name, delta, have, oot_item_count(c, name), result);
 }
@@ -449,13 +630,35 @@ static uint64_t oot_singleton(Ctx *c, uint64_t slot) {
     return holder ? recomp_load64(c, holder) : 0;
 }
 
-/* The game's Bool setter queues the live value and the copy written by the next save. */
-static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value) {
-    if (!game_has(0x806a2b20ULL)) return "the game's Bool setter";
+/* The game's flag setters, each f(GameDataMgr, value, hash): they queue the live value and the copy written by the next
+   save. The Bool one (f_806a2b20), the Enum one (f_80400980, the same queue in the Enum container; its value is the hash of
+   the value's name) and the Int one that adds (f_80fe42d0, its queue's entries marked 1: what the game calls with 1 for each
+   bottle given). */
+#define OOT_SET_BOOL 0x806a2b20ULL
+#define OOT_SET_ENUM 0x80400980ULL
+#define OOT_ADD_INT 0x80fe42d0ULL
+static const char *oot_gamedata_queue(Ctx *c, uint64_t setter, const char *name, uint32_t hash, uint64_t value) {
+    if (!game_has(setter)) return name;
     const uint64_t mgr = game_flags_mgr();
     if (!mgr) return "the game data manager";
-    if (!game_call(c, 0x806a2b20ULL, 0, 3, (const uint64_t[]){mgr, value != 0, hash}, NULL)) return "a guest thread to call it on";
+    if (!game_call(c, setter, 0, 3, (const uint64_t[]){mgr, value, hash}, NULL)) return "a guest thread to call it on";
     return NULL;
+}
+static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value) {
+    return oot_gamedata_queue(c, OOT_SET_BOOL, "the game's Bool setter", hash, value != 0);
+}
+static const char *oot_gamedata_queue_enum(Ctx *c, uint32_t hash, uint32_t value) {
+    return oot_gamedata_queue(c, OOT_SET_ENUM, "the game's Enum setter", hash, value);
+}
+static const char *oot_gamedata_add_int(Ctx *c, uint32_t hash, int delta) {
+    return oot_gamedata_queue(c, OOT_ADD_INT, "the game's Int adder", hash, (uint32_t)delta);
+}
+/* (all three there, and the game data manager: NULL, or what is missing; checked before writes that go together) */
+static const char *oot_gamedata_setters(void) {
+    if (!game_has(OOT_SET_BOOL)) return "the game's Bool setter";
+    if (!game_has(OOT_SET_ENUM)) return "the game's Enum setter";
+    if (!game_has(OOT_ADD_INT)) return "the game's Int adder";
+    return game_flags_mgr() ? NULL : "the game data manager";
 }
 
 /* One argument of an EventRequestArg: the array of 200-byte entries at arg+8, capacity arg+0, count arg+16.
@@ -927,6 +1130,19 @@ static int oot_flight_moved_away(Ctx *c, uint64_t actor, const float held[3]) {
     return apart > 2.0f * 2.0f;
 }
 
+static void oot_turf_actor(Ctx *c, uint64_t actor) {
+    float position[3];
+    int valid = 1;
+    for (unsigned i = 0; i < 3; ++i) {
+        position[i] = oot_load_float(c, actor + 796 + i * 4);
+        valid &= isfinite(position[i]) && fabsf(position[i]) <= 1e6f;
+    }
+    AcquireSRWLockExclusive(&map_lock);
+    turf_actor_ns = valid ? hos_now_ns() : 0;
+    if (valid) memcpy(turf_actor_position, position, sizeof position);
+    ReleaseSRWLockExclusive(&map_lock);
+}
+
 static void oot_update_player_cheats(Ctx *c, uint64_t actor, uint64_t components) {
     int rx_option(int id, int otherwise);
     static uint64_t flying_actor, marked_actor, marked_controller;
@@ -1098,6 +1314,25 @@ int hos_oot_loading(void) {
     return game_flag_bool(game_flags_mgr(), 0xef2b60c2u, &loading) && loading;   /* Sequence_IsLoadingBanc */
 }
 
+/* (host/mouse_native.c: the native mouse look starts again from the game's angles across a map's load, Longshot #1728)
+   What the map is doing now: bit 0 a map loads (Sequence_IsLoadingBanc), bit 1 an event plays (EventMgr's event at +0x68,
+   what SeqQueryIsEventRunning reads), and the map's name's hash (Sequence_CurrentBanc) in *map, 0 when not read or none.
+   Any thread: bounded reads */
+int hos_oot_map_moment(uint32_t *map) {
+    const uint64_t mgr = game_flags_mgr();
+    int loading = 0, moment = 0;
+    if (game_flag_bool(mgr, 0xef2b60c2u, &loading) && loading) moment |= 1;   /* Sequence_IsLoadingBanc */
+    uint64_t holder = 0, events = 0, event = 0;
+    const void *p = hos_guest_range(OOT_EVENTMGR_SLOT, 8);
+    if (p) memcpy(&holder, p, 8);
+    if (holder >= 0x100000 && (p = hos_guest_range(holder, 8))) memcpy(&events, p, 8);
+    if (events >= 0x100000 && (p = hos_guest_range(events + 0x68, 8))) memcpy(&event, p, 8);
+    if (event) moment |= 2;
+    char name[64];
+    *map = game_flag_text(mgr, 0x1d6189dau, name, sizeof name) && name[0] ? game_flag_hash(name, strlen(name)) : 0;
+    return moment;
+}
+
 int hos_oot_player_seen(void) {
 #if defined(_WIN32) || defined(__linux__)   /* (the debug tools: host/posix has what they call) */
     const int64_t seen = __atomic_load_n(&flight_player_seen, __ATOMIC_RELAXED);
@@ -1266,6 +1501,7 @@ void hos_oot_lift_player(Ctx *c, uint64_t actor) {
     static SRWLOCK cheats_lock = SRWLOCK_INIT;
     if (!TryAcquireSRWLockExclusive(&cheats_lock)) return;
     oot_update_player_cheats(c, actor, components);
+    oot_turf_actor(c, actor);
     void hos_oot_state_tap(uint64_t actor);   /* the control bridge's copied snapshot and per-connection samples */
     hos_oot_state_tap(actor);
     /* (longshot, issue 1113) an input recording's marks and anchors, and a replay held to them: Link's position (+0x31c, as

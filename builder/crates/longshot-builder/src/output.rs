@@ -11,7 +11,8 @@
 //! `WAYLAND_DISPLAY`) and nothing says no one is looking (`HOS_HEADLESS=1`, a job queue's job: `LONGSHOT_JOB` or a
 //! `LONGSHOT_JOB_*` variable, `CI`, RecompLauncher's Big Picture mode); else `text` ([`decide`]).
 
-pub use build_driver::modhook::Output;
+pub use build_core::report::console::{child_line, error, json_requested, log, stdout};
+pub use build_driver::modhook::{Output, take_output as take};
 
 /// The output of a run asked `asked` (`--output`'s, if given): it, else `user` or `text` as the module's docs say.
 /// `terminal`: whether stderr is a terminal; `get`: the environment's variables; `names`: their names (for the job
@@ -42,35 +43,14 @@ pub fn set(asked: Option<Output>) -> Output {
     use std::io::IsTerminal;
     let names: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
     let o = decide(asked, std::io::stderr().is_terminal(), &|k| std::env::var(k).ok(), &names, cfg!(windows));
-    *CHOSEN.get_or_init(|| o)
+    let o = *CHOSEN.get_or_init(|| o);
+    build_core::report::console::set_json(o == Output::Json);
+    o
 }
 
 /// This run's output ([`set`]'s; text before it).
 pub fn chosen() -> Output {
     CHOSEN.get().copied().unwrap_or(Output::Text)
-}
-
-/// `--output <value>` (or `--output=<value>`) taken out of `args` (before a `--`): the output asked, or the error's
-/// text. The others left as they were.
-pub fn take(args: &mut Vec<String>) -> Result<Option<Output>, String> {
-    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    let Some(i) = args[..end].iter().position(|a| a == "--output" || a.starts_with("--output=")) else {
-        return Ok(None);
-    };
-    let value = match args[i].strip_prefix("--output=") {
-        Some(v) => {
-            let v = v.to_string();
-            args.remove(i);
-            v
-        }
-        None if i + 1 < end => {
-            let v = args.remove(i + 1);
-            args.remove(i);
-            v
-        }
-        None => return Err("--output needs a value".into()),
-    };
-    Output::parse(&value).map(Some)
 }
 
 #[cfg(test)]
@@ -131,6 +111,11 @@ mod tests {
         let mut a = w("--output=user -w");
         assert_eq!(take(&mut a), Ok(Some(Output::User)));
         assert_eq!(a, w("-w"));
+        let mut a = w("build --output=json -- --output json");
+        assert!(json_requested(&a));
+        assert_eq!(take(&mut a), Ok(Some(Output::Json)));
+        assert_eq!(a, w("build -- --output json"));
+        assert!(!json_requested(&a));
         let mut a = w("-- --output json");
         assert_eq!(take(&mut a), Ok(None), "the game's");
         assert!(take(&mut w("--output")).is_err());

@@ -77,8 +77,10 @@ download is genuine.
 
 1. **Let the launcher run as a program.** In your file manager, open its **Properties** and turn on "Allow executing
    file as program", or run `chmod +x LongshotLauncher-*-x86_64.AppImage`.
-2. **Check your system.** Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or newer). A CPU without AVX2
-   builds and plays too: the game and its renderer are built for your processor.
+2. **Check your system.** Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or newer). Stable and nightly releases need a CPU with AVX2
+   (`lscpu | grep avx2` prints a line if yours has it): on an older one the build stops with "this PC's CPU lacks
+   AVX2". Choose a build-from-source version in the launcher (main or a pull request) instead: it is built for your CPU
+   ([requirements](requirements.md)).
 
 [Search Linux reports](https://longshot.magicbean.dev/progress/#problem-search?q=linux)
 
@@ -91,7 +93,7 @@ download is genuine.
    driver update can't add it to an older card that doesn't have it.
 3. **AMD cards** have known crashes ([#708](https://github.com/NotRexed/Hookshot/issues/708),
    [#614](https://github.com/NotRexed/Hookshot/issues/614)). To try the other drawing path, add the line
-   `RX_VK_MESH_SHADERS=compute` to `longshot_env.txt` in the game folder (usually a little slower; delete the line to
+   `RX_VK_MESH_SHADERS=compute` to your profile's [`longshot_env.txt`](advanced.md#switches-longshot_envtxt) (usually a little slower; delete the line to
    undo it).
 4. **Read the end of the log.** `longshot_log.txt` in the game folder's `logs` folder has the last run; its last lines
    usually say what failed.
@@ -321,8 +323,9 @@ Keep save files private: don't post them.
 
 ### The game is in the wrong language
 
-Change **Gameplay → Game language** in the menu and restart, or change the code in `language.txt` in the game folder:
-the file lists them all, and an update keeps the one you set.
+Change **Gameplay → Game language** in the menu and restart, or choose it on the launcher's **Profiles** page. Either
+keeps it with your profile's settings, so an update keeps it too. A version from before that still had a `language.txt`
+in its game folder: the first start after the update moves its language into your settings and removes the file.
 
 [Search language reports](https://longshot.magicbean.dev/progress/#problem-search?q=language)
 

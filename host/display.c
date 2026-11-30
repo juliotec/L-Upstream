@@ -22,6 +22,7 @@ void hos_input_clear_toggles(void);
 void rx_close_asked(void);   /* host/rx_backend.c */
 #include "../gpu/vk/vk_api.h"
 #include "display_pointer.h"
+#include "launcher_startup.h"
 #include "fullscreen_monitor.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
@@ -38,6 +39,14 @@ void hos_text_put(uint32_t c);
 volatile LONG64 hos_present_count;   /* (nvn_native.c: the game's presents) */
 static HWND hwnd;
 static int renderer;   /* the renderer presents into the window */
+
+/* (longshot) Pause in background (host/background_pause.c): the window minimised holds the game, and its focus changes
+   wake a held game to look again */
+#include "background_pause.h"
+int hos_window_minimized(void) {
+    HWND w = __atomic_load_n(&hwnd, __ATOMIC_RELAXED);
+    return w && IsIconic(w);
+}
 
 /* mouse capture: raw motion accumulated here, taken by nn_hid.c */
 static volatile LONG mouse_dx, mouse_dy;
@@ -387,6 +396,7 @@ static void menu_press(HWND w, LPARAM lp, LONG bit) {   /* (a click while the me
 }
 /* (longshot) the clipboard's first line into the Insert menu's text field that has the keyboard (Ctrl+V, Shift+Insert, or the
    menu's own Paste: WM_APP + 12), as typed: its characters as code points, a pair of UTF-16 halves as one */
+void hos_text_paste(uint32_t c);   /* rx_backend.c: clipboard provenance survives Keyboard Auto/Off */
 static void paste_clipboard(HWND w) {
     if (!hos_text_focus() || !OpenClipboard(w)) return;
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
@@ -394,13 +404,47 @@ static void paste_clipboard(HWND w) {
     for (size_t i = 0; t && t[i] && t[i] != '\r' && t[i] != '\n'; i++) {
         uint32_t c = t[i];
         if (c >= 0xD800 && c < 0xDC00 && t[i + 1] >= 0xDC00 && t[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (t[++i] - 0xDC00);
-        hos_text_put(c);
+        hos_text_paste(c);
     }
     if (t) GlobalUnlock(data);
     CloseClipboard();
 }
 void hos_display_paste(void) {
     if (hwnd) PostMessageA(hwnd, WM_APP + 12, 0, 0);
+}
+
+/* The first game frame asks the window thread to reveal the window. */
+static LONG launcher_window_hidden;
+void hos_display_first_frame(void) {
+    if (__atomic_load_n(&launcher_window_hidden, __ATOMIC_RELAXED) &&
+        __atomic_exchange_n(&launcher_window_hidden, 0, __ATOMIC_RELAXED))
+        PostMessageA(hwnd, WM_APP + 13, 0, 0);
+}
+
+static void show_game_window(HWND window) {
+    if (env_on("HOS_WINDOW_NOACTIVATE"))
+        SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else
+        ShowWindow(window, SW_SHOW);
+}
+
+/* Group 1 is the shell icon. Use group 2 for each window icon size, reloading on a DPI change. */
+static void set_window_icons(HWND w, UINT dpi) {
+    static HICON owned[2];
+    static const WPARAM kind[] = {ICON_SMALL, ICON_BIG};
+    static const int pixels[] = {16, 32};
+    HMODULE exe = GetModuleHandleA(NULL);
+    for (unsigned i = 0; i < 2; ++i) {
+        HICON next = NULL;
+        if (dpi) {
+            const int size = MulDiv(pixels[i], (int)dpi, 96);
+            next = (HICON)LoadImageA(exe, MAKEINTRESOURCEA(2), IMAGE_ICON, size, size, 0);
+            if (!next) continue;   /* a build with the old, shared class icon only */
+        } else if (!owned[i]) continue;
+        SendMessageA(w, WM_SETICON, kind[i], (LPARAM)next);
+        if (owned[i]) DestroyIcon(owned[i]);
+        owned[i] = next;
+    }
 }
 
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -503,8 +547,21 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_KEYDOWN: {
         extern void hos_vk_note_key_press(unsigned key);
-        if (!(lp & (1 << 30))) hos_vk_note_key_press((unsigned)wp);
-        if (wp == VK_ESCAPE) {   /* (it may open the Insert menu too: a capture let go here comes back) */
+        extern int hos_keyboard_counts(int key);
+        extern void hos_keyboard_note_dropped(void);
+        const int first = !(lp & (1 << 30));
+        const int counts = hos_keyboard_counts((int)wp);
+        /* (F1 and the enabled Insert shortcut stay ways out: a press they carry was not dropped) */
+        const int way_out = wp == VK_F1 || wp == VK_INSERT;
+        /* (the press is judged here, at the window event, and recorded only if it counts now: the Insert menu takes
+           queued presses whenever it next runs, and the policy can flip in between (a pad hot-plugged or unplugged).
+           Deciding at the drain lost keys the player was allowed (typed text dropped when a pad arrived mid-frame, an
+           Escape that let the mouse capture go but never opened the menu) and replayed keys it had dropped (an Escape
+           recorded while suppressed, delivered after unplugging). One decision, at the event: F1 and Insert recorded
+           either way, the menu still honours its Insert-shortcut row when it takes them) */
+        if (first && (counts || way_out)) hos_vk_note_key_press((unsigned)wp);
+        if (first && !counts && !way_out) hos_keyboard_note_dropped();
+        if (wp == VK_ESCAPE && counts) {   /* (it may open the Insert menu too: a capture let go here comes back. Suppressed, it must not let the capture go: nothing would open the menu to give it back) */
             if (!menu_open && !game_menu_open && mouse_captured) esc_had_capture = 1;
             mouse_capture(w, 0);
         }
@@ -513,8 +570,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (!mod) set_fullscreen(w, !fullscreen);
         }
         if (hos_text_focus()) {   /* (a text field of the Insert menu has the keyboard: its editing keys, repeats too, and paste) */
+            int hos_keyboard_counts(int key);
             if ((wp == 'V' && GetKeyState(VK_CONTROL) < 0) || (wp == VK_INSERT && GetKeyState(VK_SHIFT) < 0)) {
-                if (!(lp & (1 << 30))) paste_clipboard(w);
+                if (!(lp & (1 << 30)) && hos_keyboard_counts((int)wp)) paste_clipboard(w);
             }
             else if (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_HOME || wp == VK_END || wp == VK_BACK || wp == VK_DELETE ||
                      wp == VK_RETURN || wp == VK_ESCAPE)
@@ -553,7 +611,11 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP + 12:   /* (longshot: the Insert menu's Paste, MkwVkHost.take_text) */
         paste_clipboard(w);
         return 0;
+    case WM_NCDESTROY:
+        set_window_icons(w, 0);
+        break;
     case WM_DPICHANGED:
+        set_window_icons(w, LOWORD(wp));
         if (!fullscreen) {
             const RECT *s = (const RECT *)lp;
             SetWindowPos(w, NULL, s->left, s->top, s->right - s->left, s->bottom - s->top,
@@ -561,7 +623,11 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         pointer_update(w, 0, 0);
         return 0;
+    case WM_ACTIVATEAPP:   /* (Pause in background, host/background_pause.c: a held game looks again at once) */
+        hos_background_focus_changed();
+        break;
     case WM_SETFOCUS:
+        hos_background_focus_changed();
         pointer_update(w, 0, 0);
         break;
     case WM_KILLFOCUS:
@@ -583,6 +649,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         pointer_update(w, 0, 0);
         break;
     case WM_SIZE:
+        if (wp == SIZE_MINIMIZED || wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED) hos_background_focus_changed();
         pointer_update(w, 0, 0);
         if (mouse_captured) { mouse_capture(w, 0); mouse_capture(w, 1); }
         if (renderer) rx_resize(LOWORD(lp), HIWORD(lp));
@@ -595,6 +662,11 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_ERASEBKGND:
         return renderer ? 1 : DefWindowProcA(w, msg, wp, lp);
+    case WM_APP + 13:
+        show_game_window(w);
+        if (hos_monitor_start_fullscreen()) set_fullscreen(w, 1);
+        launcher_game_ready();
+        return 0;
     case WM_APP + 9:   /* (the Insert menu's Restart now: closed as by the player, then started again: host/hos_relaunch.c) */
         hos_relaunch_ask();
         /* fall through */
@@ -642,10 +714,10 @@ static DWORD WINAPI display_main(void *p) {
     }
     RECT r = {0, 0, win_w, win_h};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    const int noactivate = env_on("HOS_WINDOW_NOACTIVATE");
     hwnd = CreateWindowA("Longshot", HOS_GAME_TITLE, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                          CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!hwnd) display_start_failed("CreateWindowA");
+    set_window_icons(hwnd, window_dpi(hwnd));
     if (window_dpi(hwnd) != 96) {
         const UINT dpi = window_dpi(hwnd);
         RECT s = {0, 0, (LONG)(win_w * dpi / 96), (LONG)(win_h * dpi / 96)};
@@ -657,14 +729,12 @@ static DWORD WINAPI display_main(void *p) {
         if (MultiByteToWideChar(CP_UTF8, 0, hos_game_title(HOS_GAME_TITLE), -1, title, 256))
             DefWindowProcW(hwnd, WM_SETTEXT, 0, (LPARAM)title);
     }
-    /* (no activate: shown at the bottom of the z-order, so a game in front keeps its focus) */
-    if (noactivate)
-        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    else
-        ShowWindow(hwnd, SW_SHOW);
+    const int managed = launcher_startup();
+    __atomic_store_n(&launcher_window_hidden, managed, __ATOMIC_RELAXED);
+    if (!managed) show_game_window(hwnd);
     hos_monitor_load();
     refresh_monitors();
-    if (hos_monitor_start_fullscreen()) set_fullscreen(hwnd, 1);
+    if (!managed && hos_monitor_start_fullscreen()) set_fullscreen(hwnd, 1);
     RAWINPUTDEVICE rid = {1, 2, 0, hwnd};   /* generic desktop mouse: WM_INPUT while the window is in front */
     RegisterRawInputDevices(&rid, 1, sizeof rid);
     pointer_update(hwnd, 0, 0);

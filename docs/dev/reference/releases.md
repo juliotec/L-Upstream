@@ -67,7 +67,7 @@ candidate tag (`vX.Y.Z-rc.N`) is on no channel.
 
 The public surface is the command line of `longshot-builder`, `longshot-builder --output json`'s events and
 error codes ([builder events](build-events.md)), the `RX_` and `HOS_` switches, `longshot_options.ini`,
-`longshot_env.txt`, the files a build writes into a game folder (`language.txt`, `longshot_version.txt`,
+`longshot_env.txt`, the files a build writes into a game folder (`longshot_version.txt`,
 `longshot_build.json`, `longshot_romfs.idx`), the version folder's layout (`builds/`, `cache/`, `profile/`), the keys of
 `profile.json` the builder reads (`game`, `upscalers`), the game's channel to its builder (`LONGSHOT_BUILDER_CHANNEL`), saves, the release files' names, the manifest's format, `SHA256SUMS` and the format of
 `longshot_log.txt`. C sources and internal headers are not an API.
@@ -85,25 +85,29 @@ tells two builds of one version apart.
 
 ## The release workflow
 
-`.forgejo/workflows/release.yml` runs on every push to `main` and every `v*` tag:
+[MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release)'s [`longshot.yml`](https://git.magicbean.dev/MagicBeanAdmin/Release/src/branch/main/.forgejo/workflows/longshot.yml) makes the releases. Every 5 minutes it looks for a nightly of
+`main` to make (5 minutes after the last of a few merges, hourly while they keep coming); a stable is tagged here, then
+run there by hand with its tag and **publish** on:
 
 | Job | What it does | Run by |
 |---|---|---|
-| The version | names the version: a tag is checked; a push gets the nightly name, after waiting for more merges and only when it brings something for the notes. Then, only when there is a version, checks `tools.lock` has every tool the packs carry and every line's archive is in Longshot's store with its size and SHA-256: a release uploads no tool, and stops on a line whose archive isn't there ([bumping a tool](#bumping-a-tool)) | `release.py check-tag`, `nightly-age`, `nightly-news`, `nightly-name`, then `longshot-builder dev tools check`, `dev tools check --require` (a builder built first) |
-| longshot-builder (Linux) | compiles the program it ships once (the dist profile, linked by tools.lock's clang against its sysroot, glibc 2.35, the game's floor; `scripts/longshot_builder.py link-tools` fetches both first, each checked by its size and SHA-256), which carries nothing yet and is the job's tool: it installs `tools.lock`'s linux-x64 tools, builds the third-party objects, packs the sources, objects, RenHDrum and tools (`dev release sources`, taking each member that did not change from the last release's pack), and appends the pack to a copy of itself, the release's file (`dev release attach`, read back; its headers then checked); then starts a player's build's dry run from it, makes the stamps, the deltas from the channel's last 5 releases and a nightly's from the latest stable (their full files through `RELEASE_UPLOAD_API` when the runner reaches it; fewer than 5 while more releases have the platform's files is a warning, and so is the latest stable's file that could not be had, though no stable with it yet is not) and the manifest, zips RecompLauncher's file and uploads all of it. It uploads the program before its pack too, as `longshot-builder-linux-tool`, the Windows job's tool. Only the release's own caches are restored ([ci](ci.md#the-releases-cache)) | `build-linux.yml`: `scripts/longshot_builder.py build`, then that builder's `dev tools install`, `dev release last-objects`, `compile --third-party-objects`, `dev release sources`, `dev release attach`, `scripts/longshot_builder.py check`, `dev release dry-run`, `dev release files` (which runs `fetch-bases`, then `deltas`), `dev release recomplauncher` |
-| longshot-builder (Windows) | the same for windows-x64, after the Linux job: its tool is the Linux job's program before its pack (an artifact of the run), so it compiles only the program it ships, once, cross-built on Linux with llvm-mingw's Linux build, then attaches its pack and checks it under Wine. Forgejo lists each build's job under the release's, as "longshot-builder (Linux): build" and "longshot-builder (Windows): build" | `build-windows.yml`: `scripts/longshot_builder.py llvm-mingw`, `build`, `check`; the Linux builder's `dev release last-objects`, `sources`, `attach`, `unpack`, `dry-run`, `files`, `recomplauncher` |
-| Sign and publish | on the deploy runner, which compiles nothing: checks every platform's files are there (RecompLauncher's zips too), writes and signs `SHA256SUMS`, checks the signature with the key the launcher trusts, writes the notes, uploads everything to a draft and publishes it; a nightly also deletes the nightlies past the newest 20 that are 5 days old or more | `release.py sums`, `sign`, `verify`, `notes`, `publish`, `prune` |
+| The version | names the version: a tag is checked; a push gets the nightly name, after waiting for more merges and only when it brings something for the notes | `release.py check-tag`, `nightly-age`, `nightly-news`, `nightly-name` |
+| longshot-builder (Linux) | builds [`longshot-packager`](../../../builder/crates/longshot-packager/README.md), the job's tool, for itself (`scripts/longshot_builder.py packager`: the release profile, never shipped); checks `tools.lock` has every tool the packs carry and every line's archive is in Longshot's store with its size and SHA-256 (a release uploads no tool, and stops on a line whose archive isn't there: [bumping a tool](#bumping-a-tool)); compiles the program it ships once (the dist profile, linked by tools.lock's clang against its sysroot, glibc 2.35, the game's floor; `scripts/longshot_builder.py link-tools` fetches both first, each checked by its size and SHA-256), which carries nothing yet; installs `tools.lock`'s linux-x64 tools, builds the third-party objects, packs the sources, objects, RenHDrum and tools (`release sources`, taking each member that did not change from the last release's pack), and appends the pack to a copy of the program, the release's file (`release attach`, read back; its headers then checked); then starts a player's build's dry run from that file, makes the stamps, the deltas from the channel's last 5 releases and a nightly's from the latest stable (their full files through the server's LAN address; fewer than 5 while more releases have the platform's files is a warning, and so is the latest stable's file that could not be had, though no stable with it yet is not) and the manifest, zips RecompLauncher's file and uploads all of it. Only the release's own caches are restored ([ci](ci.md#the-releases-cache)) | *Linux*: `scripts/longshot_builder.py packager`, `build`; `longshot-packager tools check`, `tools check --require`, `tools install`, `release last-objects`, `compile --third-party-objects`, `rust-key`, `release sources`, `release attach`, `scripts/longshot_builder.py check`, `longshot-packager release dry-run`, `release files` (which runs `fetch-bases`, then `deltas`), `release recomplauncher` |
+| longshot-builder (Windows) | the same for windows-x64, beside the Linux job, not after it: it builds its own `longshot-packager` for its Linux runner, cross-builds the program it ships once, on Linux with llvm-mingw's Linux build, attaches its pack and checks it under Wine. The dry run of a player's Windows build is the packager's own `compile --dry-run` (the builder's code, from the same commit) over the pack's tree, unpacked | *Windows*: `scripts/longshot_builder.py llvm-mingw`, `packager`, `build`, `check`; `longshot-packager tools`, `release last-objects`, `compile`, `rust-key`, `release sources`, `attach`, `unpack`, `dry-run`, `files`, `recomplauncher` |
+| Sign and publish | compiling nothing: checks every platform's files are there (RecompLauncher's zips too), writes and signs `SHA256SUMS`, checks the signature with the key the launcher trusts, writes the notes, uploads everything to a draft and publishes it; a nightly also deletes the nightlies past the newest 20 that are 5 days old or more | `release.py sums`, `sign`, `verify`, `notes`, `publish`, `prune` |
 
+- **The two build jobs depend on the version alone**, and each runs on whichever release runner is free
+  (`trusted-build`), with that runner's own cache.
 - **Drafts make a release appear at once.** Until the last step no launcher sees it; a failed run leaves a draft, which
-  a re-run of the same tag reuses.
-- **A release builds only what it ships.** Every file carries its version, so a tag always builds again. The Vulkan
+  a run of the same tag by hand reuses.
+- **A release builds only what it ships, and its packager.** Every file carries its version, so a tag always builds again. The Vulkan
   back end's build checks (Linux and Windows, without and with AMD FSR 4), which ship no file, are `ci.yml`'s
   `renderer` job on the pull requests that touch the renderer and on every push to `main`
   ([ci](ci.md#what-a-pull-request-runs)).
 - **Every job runs on Linux.** The Windows files are cross-built; what only Windows can check is a
   [Windows tester's](#windows-tester).
 - **The third-party objects come from the last release where they can.** Before compiling them, each build job runs
-  `longshot-builder dev release last-objects`: the channel's newest release with the platform's file (up to 3 tried,
+  `longshot-packager release last-objects`: the channel's newest release with the platform's file (up to 3 tried,
   newest first) has its `SHA256SUMS` checked against `SHA256SUMS.sig` with the keys the builder trusts, as a player's
   update checks it, then its full file by the SHA-256 the signed sums give, and only then is its pack read (appended,
   or compiled in by a release from before) and its `tree/third_party_objects` member written out, each file checked.
@@ -116,7 +120,7 @@ tells two builds of one version apart.
   signed with the release key and checked before a byte of them is used, never a runner's cache that anyone could
   have written.
 - **The pack's members that did not change come from the last release too.** `last-objects` keeps that release's whole
-  pack (`<out>/sources.pack`), read from the file its signed sums named, and `dev release sources --reuse` takes from it
+  pack (`<out>/sources.pack`), read from the file its signed sums named, and `release sources --reuse` takes from it
   each member whose key is this build's: every member of a release's pack ends with a zstd skippable frame holding the
   SHA-256 of its raw bytes and of what compressed them (the zstd program's `-V` and its arguments, `MEMBER_ZSTD`), and
   one is taken only when that key is this member's and its frame, decompressed, is this member's raw bytes, compared
@@ -131,7 +135,6 @@ tells two builds of one version apart.
   none (`debug = false`) and strips what the standard library brings (`strip = "debuginfo"`); the symbols stay, so a
   panic's backtrace names its functions, without files or lines.
 - **The build jobs' artifacts are zipped stored** (`compression-level: 0`): what `dist/` holds is compressed already.
-  The Linux tool, a plain program, is zipped at level 1.
 
 ## Making a release
 
@@ -237,38 +240,18 @@ page only.
 
 ## Signing
 
-CI signs `SHA256SUMS` with the release key (ECDSA P-256, the organization secret `RELEASE_SIGNING_KEY_SEALED`, opened
-only on the server's runner: [CI](ci.md#secrets-only-our-runners-can-open)), then checks
+CI signs `SHA256SUMS` with the release key (ECDSA P-256, a secret of MagicBeanAdmin/Release: [CI](ci.md#secrets)), then checks
 the signature against the public keys the launcher trusts (Longshot's [release_keys.json](../../../scripts/release_keys.json),
 the launcher's `Core/ReleaseTrust.cs`): a key the launcher doesn't trust stops the release in CI. The launcher checks
 the signature, then each file it downloads against `SHA256SUMS`, and a file it made from a delta against the
 manifest's SHA-256 of the full file. `longshot-builder` checks every file of its pack against its SHA-256 as it unpacks it.
-`LONGSHOT_LAUNCHER_TRUST=<public .pem>` makes a launcher trust one more key, for trying a test release; `longshot-builder`'s `fetch` and `self-update` read it too, and `LONGSHOT_TRUST` for the builder alone (`release::trust::TRUST_VARIABLES`). Never set either for players.
+`LONGSHOT_LAUNCHER_TRUST=<public .pem>` makes a launcher trust one more key, for trying a test release; `longshot-builder`'s `fetch` reads it too, and `LONGSHOT_TRUST` for the builder alone (`release::trust::TRUST_VARIABLES`). Never set either for players.
 
-Who can sign: anyone who can push a branch to this repository can run a workflow on the deploy runner and unseal the
-release key and the packages token ([CI](ci.md#secrets-only-our-runners-can-open)): push access is release-signing
-access, until the deploy runner takes only `main`'s and the tags' jobs.
+Who can sign: whoever can push to [MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release), which holds the release key as an ordinary secret, and
+whoever can push to `main` or a `v*` tag here, since that is what gets built and signed.
 
-Uploads go through `RELEASE_UPLOAD_API` (an organization variable, passed to `release.py` as `FORGEJO_UPLOAD_API`): the
-API without Cloudflare in front, which cuts uploads at 100 MB. The build jobs' artifacts (`longshot-builder-<platform>`, the Linux
-tool) and the CI images' layers are uploaded the same way first: `upload-artifact` with `ACTIONS_RESULTS_URL` set to
-that host; when that fails, or the variable is unset, through the public address, then once more. (If Forgejo answers
-with upload addresses under its `ROOT_URL`, the bytes still go through Cloudflare: the run's log shows which.) Releases are made with the job's own token; no other
-secret is needed.
-
-### Rotating the key
-
-When it may have leaked, or on a schedule:
-
-1. `python -I ../Tooling/scripts/release.py keygen <safe folder>` makes `release.pem` and `release.pub.pem` and prints the lines.
-2. **The launcher first:** add the new key beside the old one in `Core/ReleaseTrust.cs` and `scripts/release_keys.json`,
-   and release the launcher **signed with the old key**.
-3. **Then switch,** once most players have that launcher: replace `RELEASE_SIGNING_KEY_SEALED` with the new
-   `release.pem`, sealed (`scripts/ci_secret.sh seal --key seal.key < release.pem`),
-   remove the old key from both files, and release the launcher with the new key.
-
-Older launchers then refuse new releases and the player downloads the launcher by hand. If the old key leaked, do
-steps 2 and 3 at once and tell players.
+Releases are uploaded over Release's runners' own network, past Cloudflare, which cuts uploads at 100 MB (its
+README), as are the [CI images](ci.md#the-ci-images) and the [tools' archives](#bumping-a-tool).
 
 ## tools.lock
 
@@ -299,25 +282,25 @@ each with `longshot-builder dev tools make`: sorted, every time and owner fixed,
 builds that zstd and the nasm FFmpeg and dav1d are assembled with (2.16.03) from their pins, so a PC's own changes
 nothing. `docker.sh` runs `make.sh` in `builder/tools/Dockerfile`'s Ubuntu 22.04 on any distribution.
 The sysroot is the build system's files of the day: its version carries the date, and it comes out the same twice only
-within a day on one system, which is what the Make tools workflow checks.
+within a day on one system, which is what making each archive twice checks.
 
 **The compiler is LLVM's own release, trimmed.** Linux's `llvm` is 96.3 MB compressed and 407 MB unpacked: its
 `clang-23` is LLVM's static build, which carries every LLVM target. A clang and lld of our own, built from the pinned
 LLVM source with only the targets the build needs (X86, plus AArch64 for the synthetic-game test) as LLVM's single
 multi-call driver, would be about half that: an estimated 40-50 MB compressed and 170-190 MB unpacked. It is planned
 as a recipe of `builder/tools/` that builds it the same
-every time, made and uploaded by the Make tools workflow like the other tools, `tools.lock` then naming
+every time, made and uploaded like the other tools, `tools.lock` then naming
 it. Its cost: an LLVM build of 1.5 to 3 hours in CI on each LLVM bump. Not done yet.
 
-The release puts every tool in its `longshot-builder` (`longshot-builder dev tools install <bundle> --system <s>` unpacks each at its dest,
-`tools/<name>`; `longshot-builder dev release sources --tools <bundle>/tools` packs them in), each a member of the pack of
+The release puts every tool in its `longshot-builder` (`longshot-packager tools install <bundle> --system <s>` unpacks each at its dest,
+`tools/<name>`; `longshot-packager release sources --tools <bundle>/tools` packs them in), each a member of the pack of
 its own. At the first use each is unpacked once into `<cache>/tools/<name>-<hash>/` and linked into the unpacked tree as
 `tools/<name>` (build-driver's `sources.rs`), so a release with the same tool unpacks nothing of it, and its delta
 carries nothing of it. The compile takes them from there (build-driver's `tools/`; [build.md](build.md#the-build-tools)):
 nothing of the player's PC stands in for them, not even its own `RX_CPM` or `LONGSHOT_MINGW`. A developer installs them
 into a checkout the same way (`mise run tools`, or `cargo run --release -p longshot-builder -- dev tools install .
 --system linux-x64`: `tools/`, git-ignored), or lets `dev.py` install
-them into its `tools-store/`, shared by every checkout (named with `LONGSHOT_OWN_TOOLS=1`). `longshot-builder stamps
+them into its `tools-store/`, shared by every checkout (named with `LONGSHOT_OWN_TOOLS=1`). `longshot-builder dev stamps
 [--output json]` prints the compiler's stamp (of the compiler, sysroot and `cpm` lines) and the shader translator's, which a
 launcher keys shader caches by (the [`stamps` event](build-events.md#the-events)); a build writes both into the game
 folder's `longshot_version.txt`.
@@ -332,34 +315,38 @@ and developers run. Making them is for whoever bumps a pin. A bump is two pull r
    `LLVM_MINGW_LINUX_SHA256` there, the same release's Linux build CI cross-builds with (`scripts/longshot_builder.py
    llvm-mingw` reads both; `tests/test_windows_on_linux.py` checks tools.lock's line is that release). Try it locally
    with `builder/tools/docker.sh --check <system>/<name>` (Ubuntu 22.04 in a container; `builder/tools/make.sh` on an
-   Ubuntu 22.04 PC), and on the pull request's branch with the Make tools workflow, which makes it twice and uploads
-   nothing off `main`. Check nothing made from the game is in it, and build the game with it: `make.sh` writes the
+   Ubuntu 22.04 PC), and on the pull request's branch with the Check tools workflow (`tools-check.yml`), which makes it
+   twice and uploads nothing. Check nothing made from the game is in it, and build the game with it: `make.sh` writes the
    `longshot-builder dev tools add ... --no-upload` lines that put it in a checkout's `tools.lock` to `add.sh` beside
    the archives (`build-linux/tools-made/`), then `mise run tools` and a build.
-2. **The archive.** Once the pin is on `main`, start the Make tools workflow there (*Actions* > *Make tools* > *Run
-   workflow*, its input `<system>/<name> ...` or `all`). Its make job makes each archive with its recipe in Ubuntu
-   22.04, makes it again from nothing but the downloads and stops unless the two are the same bytes; its publish job,
-   on the deploy runner and on `main` only, uploads them as BeanTools with the sealed `PACKAGES_TOKEN_SEALED`
-   (`scripts/ci_tools_publish.py`, Python's standard library: it compiles and runs nothing of the checkout's), checks
-   each is in the store, and gives `tools.lock` with their lines in the run's summary and as the artifact `tools-lock`.
+2. **The archive.** Once the pin is on `main`, someone with access to
+   [MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release) starts its *Longshot tools* workflow
+   ([`longshot-tools.yml`](https://git.magicbean.dev/MagicBeanAdmin/Release/src/branch/main/.forgejo/workflows/longshot-tools.yml):
+   *Actions* > *Longshot tools* > *Run workflow*, **tools** `<system>/<name> ...` or `all`, **publish** on; off is a dry
+   run that uploads nothing). Its make job makes each archive of `main` with its recipe in Ubuntu 22.04, makes it again from
+   nothing but the downloads and stops unless the two are the same bytes; its publish job, which runs nothing of this
+   repository's, refuses a version `tools.lock` names with other bytes, uploads the archives as BeanTools with Release's
+   `PACKAGES_TOKEN` (its `scripts/longshot-tools-publish.py`, Python's standard library), checks each is in the store,
+   and gives `tools.lock` with their lines in the run's summary and as the artifact `tools-lock`.
 3. **The line.** Commit that `tools.lock` in a pull request (`build(windows): llvm-mingw 20261201`). The next release
    carries the new tool.
 
 A package version's files never change, and are never pruned: an archive whose version `tools.lock` names already must
-be that line's bytes (`make.sh` and `ci_tools_publish.py` refuse another), so a recipe that keeps other files takes a
+be that line's bytes (`make.sh` and Release's upload refuse another), so a recipe that keeps other files takes a
 new version (its `*_TRIM`). Every line's first two URLs must be the store's (`dev tools check` refuses any other), and
-before any build the release checks every line's archive is there with its size and SHA-256 (`dev tools check
---require`, in the version job): a release only downloads tools. A line whose archive is not there stops it with "a
-tools.lock line's archive is not in Longshot's store": run the Make tools workflow for it. Every one of these is the
-builder's (`longshot-builder dev tools`, the one reader of `tools.lock`: build-driver's `tools/`); each job that runs
-one builds a `longshot-builder` first, which needs none of the tools to be built. In an emergency an archive can be
+each of the release's build jobs checks before it builds the program it ships that every line's archive is there with
+its size and SHA-256 (`longshot-packager tools check --require`): a release only downloads tools. A line whose archive
+is not there stops it with "a tools.lock line's archive is not in Longshot's store": run Release's *Longshot tools*
+workflow for it. Every one of these is build-driver's `tools/`, the one reader of `tools.lock`, run as
+`longshot-builder dev tools` (developers, CI) or `longshot-packager tools` (the release); each job that runs one builds
+its program first, which needs none of the tools to be built. In an emergency an archive can be
 uploaded by hand: `dev tools add` without `--no-upload`, with `RELEASE_TOKEN` (`write:package`) and, past 100 MB,
 `FORGEJO_UPLOAD_API`. Play profiles are not tools: they are committed in `assets/profiles/`.
 
 RenHDrum isn't a tool either. The release builds `renhdrum.dll` and `renhdrum.so` from `third_party/renhdrum`
-(`scripts/renhdrum.py build` in `build-windows.yml` and `build-linux.yml`, with a pinned Rust, its build crate by its
+(`scripts/renhdrum.py build` in Release's `longshot.yml`, with a pinned Rust, its build crate by its
 `Cargo.lock` SHA-256 and libopus from `third_party/opus`) and packs them into `longshot-builder`'s tree
-(`longshot-builder dev release sources --add`), where a player's build finds them. A newer RenHDrum: its `PROVENANCE.md` says how. A newer Rust:
+(`longshot-packager release sources --add`), where a player's build finds them. A newer RenHDrum: its `PROVENANCE.md` says how. A newer Rust:
 `RUST_VERSION` and the parts' SHA-256 in `scripts/renhdrum.py`.
 
 ## Update channels
@@ -375,10 +362,10 @@ The launcher reads the channels from the repository's list of published releases
 A draft is on no channel, and so is an old `vX.Y.Z-rc.N`. Each build in the launcher follows its own channel, and the
 launcher updates itself from a channel of its own (*Settings*). It never moves a build or itself to a lower version;
 going down is the player's choice. The launcher installs each `longshot-builder` with
-[`longshot-builder fetch`](build.md#fetch-a-version) and starts it with `--no-self-update`; how it updates itself is
-documented in [LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher). A copy of `longshot-builder`
-no launcher manages (RecompLauncher's zip, a version folder of its own) updates itself on its channel, after asking the
-player once ([self-update](build.md#self-update)). The game doesn't look for updates.
+[`longshot-builder fetch`](build.md#fetch-a-version) and refuses one whose `info` names another `protocol`; how it updates itself is
+documented in [LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher). A `longshot-builder` does
+not update itself: a copy no launcher manages (RecompLauncher's zip, a version folder of its own) is replaced by hand
+or with `fetch`. The game doesn't look for updates.
 
 ### Deltas, applied
 
@@ -406,6 +393,31 @@ launcher: `/download/launcher/<os>` for the best channel there is (stable, else 
 `<channel>` is `stable` or `nightly` (an old `rc` link goes to `stable`); `<os>` is `windows`, `windows-portable` or
 `linux`. There are no links to `longshot-builder`'s files: only the launcher downloads them.
 
+### Installing the launcher
+
+The Rust launcher ships one program per platform. Download `LongshotLauncher-<v>-windows-x64.exe` on Windows or
+`LongshotLauncher-<v>-linux-x64.AppImage` on Linux. On first launch, choose where the program and its data should live.
+
+| Choice | Where files go |
+| --- | --- |
+| Install on Windows | The program goes in `%LOCALAPPDATA%\Programs\LongshotLauncher`, with a Start menu shortcut and an Apps & features entry. |
+| Install on Linux | The AppImage goes in `$XDG_DATA_HOME/longshot`, normally `~/.local/share/longshot/LongshotLauncher.AppImage`. The installer adds an applications menu entry. |
+| Use the download portably | A `Longshot` folder beside the program contains `.portable`, `data/` for profiles, saves, mods and versions, and `cache/` for generated build files. Move the program and this folder together. |
+
+Existing portable installations keep their data location. Windows recognizes the `portable` file beside the executable
+and its `LongshotLauncher-data` folder. Linux recognizes an existing `<AppImage>.home` folder. Package-managed copies
+receive launcher updates through their package manager.
+
+**Compatibility downloads.** Releases also publish the Windows executable under its old `-windows-x64-setup.exe`
+name, a `-windows-x64-portable.zip` containing that same executable, and the AppImage under its old `-x86_64.AppImage`
+name. Older launchers and permanent download links can continue using these assets. Extracting the ZIP into a fresh
+folder opens the same install choice.
+
+**Switching tracks.** Choose Stable or Nightly in Settings → Launcher to check that channel. When a compatible version
+is available, choose **Install and restart**. An installed copy or a legacy portable copy can switch to an older release
+using its original asset name. A new portable copy checks whether the target release understands its data layout. When a
+stable release predates that layout, Settings explains the limitation and directs the player to an installed copy.
+
 ## Pull requests' and main's builds
 
 A pull request's head, or main's newest commit, has no release. The launcher builds one on the player's PC with the
@@ -425,8 +437,8 @@ once) and the crates (about 55 MB, once). CI builds no pull request's files for 
 
 [RecompLauncher](https://recomplauncher.com) can install and build Longshot through `recomplauncher.json`
 (`tests/test_recomplauncher_json.py`). A release carries it in `longshot-builder-<v>-<platform>-recomplauncher.zip`, made
-by each platform's build job (`longshot-builder dev release recomplauncher`, the job's Linux builder, right after
-`dev release files`) from the platform's full file, and uploaded with it: `SHA256SUMS` names both. RecompLauncher only finds releases on GitHub, so a
+by each platform's build job (`longshot-packager release recomplauncher`, right after
+`release files`) from the platform's full file, and uploaded with it: `SHA256SUMS` names both. RecompLauncher only finds releases on GitHub, so a
 player adds the zip to it by hand.
 
 RecompLauncher's [Recomp Standards](https://github.com/elripalda/RecompLauncher/blob/main/docs/DEVELOPERS.md#recomp-standards)
@@ -448,18 +460,18 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
 | `{config}/Longshot/saves/` | the game's saves (from `LONGSHOT_PROFILE`): `save/`, `save-work/` |
 
 - **Play** (`start`: `Longshot.exe --profile {config}/Longshot`): longshot-builder plays (`src/play.rs`,
-  `build_driver::play`): the fast check, `update` only when it says so (the log in
+  `build_driver::play`): the fast check, a rebuild only when it says so (the log in
   `builds/default/logs/longshot_update.log`), then `builds/default/longshot` with every other argument and
-  `LONGSHOT_PROFILE` in its environment (the game's saves are the profile's `saves/`, its settings its `settings.ini`). It waits for the game and its exit status is the game's; a game that asked to be built again over its channel and exited 0 is an update and a new start. A profile with no copy and none chosen exits 120; a build or a
+  `LONGSHOT_PROFILE` in its environment (the game's saves are the profile's `saves/`, its settings its `settings.ini`). It waits for the game and its exit status is the game's; a game that asked to be built again over its channel and exited 0 is a rebuild and a new start. A profile with no copy and none chosen exits 120; a build or a
   start that failed exits 121; a second start of a profile whose game runs (or is being built) exits 123 with
-  `--output text` (the profile's lock, [one copy per profile](build.md#one-copy-per-profile)). An update that failed of a folder that has its game says why and then starts the game it
+  `--output text` (the profile's lock, [one copy per profile](build.md#one-copy-per-profile)). A rebuild that failed of a folder that has its game says why and then starts the game it
   had (the swap puts in all of a build or none, so that game is whole). Both are said in a message box (Windows; zenity
   or kdialog on Linux, when there) when the output is `user` (never in RecompLauncher's Big Picture mode:
   [output](build.md#output)), and `exit_codes` explain them; `folders.logs` is the game folder's `logs/`.
   RecompLauncher's placeholders are taken in `start.args` as in `prepare.args`; should a
   RecompLauncher take none there, `start` with no arguments still plays, with `profile/` beside the program.
 - **No console on Windows**: the zip's `Longshot.exe` is the full file with its PE subsystem made a windowed one's (2,
-  not 3: `windowed` in `release_cmd.rs`), so nothing opens a console when it starts, and it gives what it starts (the
+  not 3: `windowed` in the release crate's `swap.rs`), so nothing opens a console when it starts, and it gives what it starts (the
   compilers, the shader preparation) a hidden console of its own (build-core's `hidden_console`). Started from a
   console (a developer's terminal), it joins that one instead (`AttachConsole(ATTACH_PARENT_PROCESS)`), so what it says
   shows there. Its standard handles stay the ones it was given, so `prepare`'s lines still reach RecompLauncher and the
@@ -472,12 +484,12 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
   .nup where it is, so it must stay there; nothing of it is copied, and there is no `keeps_copy`.
 - **The build** (`prepare`) is `Longshot.exe build --game <copy> --profile {config}/Longshot --output recomplauncher` (a builder
   command, so by that name too it builds): the profile's `profile.json` written (its copy and upscalers), then
-  `{install}/builds/default` built with the stamp the fast check compares.
+  `{install}/builds/default` made current (built, built again, or nothing) with the stamp the fast check compares.
   RecompLauncher reads `progress <0..1> <the step>` and `error <text>` lines on stdout (`--output recomplauncher`, build-core's
   `Format::Lines`; the build to 0.9 of the bar, the shader preparation the rest), and every other line is the log's.
   The work folder and the stores are in the version folder's `cache/` (the program carries its pack: [where things
   are](build.md#where-things-are)). A build of a folder it built before keeps what did
-  not change, as `update` does. The ticks add `--upscaler dlss` with `--accept-licenses nvidia`, and `--upscaler xess`
+  not change. The ticks add `--upscaler dlss` with `--accept-licenses nvidia`, and `--upscaler xess`
   with `--accept-licenses intel` on Windows: longshot-builder fetches those files itself. The build is finished when
   the folder has its record, `builds/default/longshot_build.json` (`done`).
 - **Saves** are the save folders only: the profile's `saves/save`, and the save folders and mouse sensitivity of the
@@ -498,24 +510,19 @@ What a repository needs before its first release (the organization's secret is s
    launcher's `Core/ReleaseTrust.cs` and in [`scripts/release_keys.json`](../../../scripts/release_keys.json), a pull
    request to each. Keep `release.pem` backed up offline: losing it means a launcher with a new key that every player
    downloads by hand.
-2. **The secret** (MagicBeanDev > *Settings* > *Actions* > *Secrets*): `RELEASE_SIGNING_KEY_SEALED`, `release.pem`
-   sealed with the server's `seal.key` (`scripts/ci_secret.sh seal --key seal.key < release.pem`; [CI](ci.md#secrets-only-our-runners-can-open)).
-   No token secret or bot account: `release.yml` makes the release with the job's own token, which Forgejo
-   gives write access to its own repository on a push or a tag. Don't protect `nightly-*` tags, or the prune can't delete
+2. **The secrets**, in [MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release): `RELEASE_SIGNING_KEY`, `release.pem` as it is, and
+   `PUBLISH_TOKEN`, a token that writes this repository. Don't protect `nightly-*` tags here, or the prune can't delete
    them. `longshot-builder dev tools` and `release.py` run by hand (`add`, `publish`, `prune`) take your own token as
    `RELEASE_TOKEN`.
-   `PACKAGES_TOKEN_SEALED`: the token of BeanTools (an account in a team with *Packages: Write* alone, `write:package`),
-   sealed the same way; the Make tools workflow's publish job opens it on the deploy runner only.
-3. **The upload address.** Uploads through Cloudflare are cut at 100 MB, and the Linux `longshot-builder` is larger. Set the
-   organization variable `RELEASE_UPLOAD_API` (passed to `release.py` as `FORGEJO_UPLOAD_API`, since Forgejo refuses
-   variable names that start with `FORGEJO_`) to the API without Cloudflare, as the runners reach it. Unset, uploads go
-   to `https://git.magicbean.dev/api/v1`.
+   `PACKAGES_TOKEN`, for the CI images and the tools: the token of BeanTools (an account in a team with
+   *Packages: Write* alone, `write:package`).
+3. **The release runners' LAN address** for uploads past Cloudflare's 100 MB limit: Release's README.
 4. **The attachment limits** in Forgejo's `app.ini`: `[attachment] MAX_SIZE` at least the largest file, and
    `[repository.release] ALLOWED_TYPES` empty, so `.exe`, `.zst-patch`, `.json`, files without an extension and
    `SHA256SUMS` are accepted.
 5. **Actions and runners:** Actions enabled on the repository, and Linux runners registered (the Windows files are
    cross-built on Linux; the runners are in [CI](ci.md#runners)).
-6. **The tools' packages:** every line's archive in the store (the Make tools workflow uploads them), so that
+6. **The tools' packages:** every line's archive in the store (Release's *Longshot tools* workflow uploads them), so that
    `longshot-builder dev tools check --require` passes.
 7. **Try it** on a fork, or with a throwaway key: `LONGSHOT_LAUNCHER_TRUST=<test .pub.pem>` makes a launcher accept a
    release signed with it.
@@ -524,20 +531,16 @@ What a repository needs before its first release (the organization's secret is s
 
 | Symptom | Fix |
 |---|---|
-| *SHA256SUMS, signed*: "the sealed secret is empty" | `RELEASE_SIGNING_KEY_SEALED` isn't set or visible to the repository ([one-time setup](#one-time-setup), step 2) |
-| *SHA256SUMS, signed*: "the seal broker gave no key (refused: ...)" | the broker's reason follows: a run that isn't main's or a `v*` tag's, or another repository ([CI](ci.md#secrets-only-our-runners-can-open)) |
-| *SHA256SUMS, signed*: "the seal broker gave no key ()", or curl can't connect | the job ran on a runner that can't reach the broker (only the server's quick runner should carry `deploy`), or `SEAL_BROKER_PIN` doesn't match the broker's certificate |
-| *SHA256SUMS, signed*: "no ID token" | the publish job lost `enable-openid-connect: true` |
-| *SHA256SUMS, signed*: "bad decrypt" | the secret was sealed with another `seal.key`: seal it again with the server's |
+| *SHA256SUMS, signed*: "no RELEASE_SIGNING_KEY secret" | add it in MagicBeanAdmin/Release ([one-time setup](#one-time-setup), step 2) |
+| *Publish*: HTTP 413 or a cut connection | the upload went through Cloudflare (100 MB): the runner must reach the server's LAN address (Release's README) |
 | `verify`: "not signed by a trusted key" | the secret's key isn't in `release_keys.json`: set the matching key, or rotate |
-| *Publish*: HTTP 413 or a cut connection | an upload over Cloudflare's 100 MB limit: set `RELEASE_UPLOAD_API` |
-| *Publish*: "upload N of 4 failed", HTTP 5xx | `release.py` tries each upload four times; if all fail, check Forgejo's log and re-run (the draft is reused) |
+| *Publish*: "upload N of 4 failed", HTTP 5xx | `release.py` tries each upload four times; if all fail, check Forgejo's log and run the release again by hand (the draft is reused) |
 | *Publish*: HTTP 400/422 | Forgejo's attachment size or type limits (`[attachment] MAX_SIZE`, `[repository.release] ALLOWED_TYPES` empty) |
 | *Publish*: HTTP 401/403 | the run isn't a push to this repository: release from a tag or push here only |
 | "is already published" | a re-run of a released version: nothing to do |
 | *The version*: "tools.lock is missing" | [bump the tool](#bumping-a-tool) |
-| *The version*: "a tools.lock line's archive is not in Longshot's store" | run the Make tools workflow on `main` for that tool, or fix the line ([bumping a tool](#bumping-a-tool)) |
-| *Make tools*: "is not made the same twice" or "A package version's files never change" | the recipe's output depends on something unpinned (a time stamp, a path, the system's own tool), or its files changed under a version already in the store: fix the recipe, or give it a new version (its `*_TRIM`) |
+| *The version*: "a tools.lock line's archive is not in Longshot's store" | run Release's *Longshot tools* workflow for that tool, or fix the line ([bumping a tool](#bumping-a-tool)) |
+| *Longshot tools*: "is not made the same twice" or "A package version's files never change" | the recipe's output depends on something unpinned (a time stamp, a path, the system's own tool), or its files changed under a version already in the store: fix the recipe, or give it a new version (its `*_TRIM`) |
 | Too many nightlies | the prune failed on a protected `nightly-*` tag: unprotect it, or `RELEASE_TOKEN=<token> release.py prune` |
 | `next` or `notes`: "git-cliff is needed" | `export GIT_CLIFF=$(python -I ../Tooling/scripts/release.py git-cliff <folder>)` |
 | A launcher offers nothing on a channel | `release.py channels`, then check that release's files and signature |
@@ -553,7 +556,7 @@ What a repository needs before its first release (the organization's secret is s
 |---|---|
 | `python -I ../Tooling/scripts/release.py` | versions (`next`, `check-tag`, `nightly-name`), notes, sums and signatures (`sums`, `sign`, `verify`, `keygen`), publishing (`publish`, `prune`, `released-as`, `channels`); `--help` lists all |
 | `longshot-builder dev tools` | `tools.lock`: `check`, `install`, `add`, `make` (`cargo run --release -p longshot-builder -- dev tools ...`; `mise run tools` installs this system's into the checkout) |
-| `python -I scripts/longshot_builder.py` | what must run before there is a builder: `longshot-builder` per platform with the pinned Rust (`build`), its headers checked (`check`), the pinned llvm-mingw that links the Windows one (`llvm-mingw`) |
-| `longshot-builder dev release` | the release's packaging, by a builder already built: the last release's third-party objects (`last-objects`), the pack it carries (`sources`, `unpack`: build-driver's `sources.rs` writes and reads it; `attach`, which appends it to a linked program and reads it back), a player's build's dry run (`dry-run`), the earlier releases' files (`fetch-bases`), the deltas and the manifest (`deltas`; `files`: the stamps, `fetch-bases` and `deltas` together), RecompLauncher's zip (`recomplauncher`); `dev release --help` |
+| `python -I scripts/longshot_builder.py` | what builds the release's programs with the pinned Rust: `longshot-builder` per platform (`build`), its headers checked (`check`), `longshot-packager` for the Linux system that runs it (`packager`), the pinned llvm-mingw that links the Windows builder (`llvm-mingw`) |
+| `longshot-packager release` | the release's packaging, never shipped ([longshot-packager](../../../builder/crates/longshot-packager/README.md)): the last release's third-party objects (`last-objects`), the pack the program carries (`sources`, `unpack`: build-driver's `sources.rs` writes and reads it; `attach`, which appends it to a linked program and reads it back), a player's build's dry run (`dry-run`), the earlier releases' files (`fetch-bases`), the deltas and the manifest (`deltas`; `files`: the stamps, `fetch-bases` and `deltas` together), RecompLauncher's zip (`recomplauncher`); `longshot-packager release --help`. Beside it `longshot-packager compile` (the third-party objects, a dry run) and `rust-key` |
 | `builder/tools/make.sh`, `docker.sh` | the build tools' archives, each made from its pins by its recipe (`make.sh linux-x64/sdl2 ...`, `all`; `--check` makes each twice); `docker.sh` in an Ubuntu 22.04 container |
 | [cliff.toml](../../../cliff.toml) | git-cliff's settings for the release notes |

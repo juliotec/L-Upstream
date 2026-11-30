@@ -22,6 +22,8 @@ void hos_input_clear_toggles(void);
 #include "../hos_paths.h"   /* (the game folder: its title and icon) */
 #include "../../gpu/vk/vk_api.h"
 #include "../display_pointer.h"
+#include "../hos_video_order.h"   /* (the driver order a run asks for) */
+#include "../launcher_startup.h"
 #include "../fullscreen_monitor.h"
 #include <math.h>
 #include <limits.h>
@@ -42,6 +44,10 @@ void hos_text_put_utf8(const char *s, int first_line);
 volatile LONG64 hos_present_count;   /* (nvn_native.c: the game's presents) */
 __attribute__((visibility("default"))) volatile uint8_t hos_posix_keys[256];
 __attribute__((visibility("default"))) volatile int hos_posix_window[4];   /* focused, screen width, screen height, fullscreen */
+/* (longshot) Pause in background (host/background_pause.c): SDL's focus events wake a held game; a minimised window is
+   not asked for here (the window loses the keyboard's focus when it is minimised, on X11 and Wayland alike) */
+#include "../background_pause.h"
+int hos_window_minimized(void) { return 0; }
 
 static volatile LONG mouse_dx, mouse_dy, mouse_captured;
 int hos_mouse_take(int32_t *dx, int32_t *dy) {
@@ -65,7 +71,20 @@ static int ptr_in;
 static uint32_t ptr_held;
 static int menu_open;   /* window-thread only */
 static void *window;
+/* SDL window operations run on the main thread. One game frame requests the reveal. */
+static int launcher_window;
+void hos_display_first_frame(void) {
+    int hidden = 1;
+    if (__atomic_load_n(&launcher_window, __ATOMIC_RELAXED) == hidden)
+        __atomic_compare_exchange_n(&launcher_window, &hidden, 2, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
 int hos_mouse_pointer(MkwVkPointer *out) { return hos_pointer_take(&pointer, out); }
+
+/* (a variable with a value: a wrapper that exports a name and sets it to nothing is a placeholder, not evidence) */
+static int hos_env_set(const char *name) {
+    const char *v = getenv(name);
+    return v && *v;
+}
 
 /* SDL's window/mouse queries belong on the main thread, never on the renderer's pointer callback. */
 static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
@@ -88,6 +107,41 @@ static void pointer_update(uint32_t pressed, int wheel) {
     pointer_publish_at(x, y, pressed, wheel);
 }
 static uint32_t sdl_button_bit(int b) { return b == 1 ? HOS_MOUSE_LEFT : b == 3 ? HOS_MOUSE_RIGHT : b == 2 ? HOS_MOUSE_MIDDLE : 0; }
+
+/* ---- (longshot) the cursor over the window, as host/display.c's on Windows (gm_cursor_shown): shown until the pads or the keys
+   are used (nn_hid.c: hos_player_input_ns), and again once the mouse is (moved, or a button pressed). Before, it was hidden
+   only while the mouse was captured, so a player on a controller had it in the middle of the picture. While it is hidden a
+   move of up to 4 units (SDL's window units) does not bring it back, nor does the first move after
+   the window changed size (SDL can report the cursor at rest at its new point in the window: F11). The Insert menu shows it, for
+   its clicks; a move under it counts as the mouse used. Without the focus it is shown. The capture's relative mode hides it on
+   its own. Window thread only ---- */
+int64_t hos_player_input_ns(void);
+static int gm_shown = 1, gm_rebase = 1, cursor_hidden;
+static float gm_mx, gm_my;
+static int64_t gm_mouse_ns;
+static void gm_mouse_init(void) { hos_sdl_mouse_position(&gm_mx, &gm_my); gm_rebase = 0; }
+static void gm_mouse_used(void) { gm_mouse_ns = hos_now_ns(), gm_shown = 1; }
+static int gm_cursor_shown(void) {
+    if (gm_shown && hos_player_input_ns() > gm_mouse_ns) gm_shown = 0;
+    return gm_shown;
+}
+/* a move to (x, y): from the last point a move counted at, any other point while shown, more than 4 units away while hidden */
+static void gm_mouse_moved(float x, float y) {
+    if (gm_rebase) {
+        gm_rebase = 0, gm_mx = x, gm_my = y;
+        return;
+    }
+    const float slack = gm_cursor_shown() ? 0.0f : 4.0f;
+    if (fabsf(x - gm_mx) <= slack && fabsf(y - gm_my) <= slack) return;
+    gm_mx = x, gm_my = y;
+    gm_mouse_used();
+}
+static void cursor_apply(void) {
+    const int hide = !menu_open && hos_posix_window[0] && !gm_cursor_shown();
+    if (hide == cursor_hidden) return;
+    cursor_hidden = hide;
+    hos_sdl_cursor(!hide);
+}
 
 /* ---- keys: SDL's scancodes (USB HID usages) as Windows' virtual keys ---- */
 static void keys_update(void) {
@@ -132,10 +186,11 @@ static void paste_clipboard(void) {   /* (the clipboard's first line, as typed) 
     hos_sdl_free(t);
 }
 static void text_key(const HosSdlEvent *e) {
+    int hos_keyboard_counts(int key);
     static const struct { int scancode, vk; } keys[] = {{80, VK_LEFT}, {79, VK_RIGHT}, {74, VK_HOME}, {77, VK_END}, {42, VK_BACK},
                                                        {76, VK_DELETE}, {40, VK_RETURN}, {88, VK_RETURN}, {41, VK_ESCAPE}};
     if ((e->key == 'v' && (e->mod & 0xC0)) || (e->scancode == 73 && (e->mod & 3))) {   /* (Ctrl+V, Shift+Insert) */
-        if (!e->repeat) paste_clipboard();
+        if (!e->repeat && hos_keyboard_counts(0)) paste_clipboard();
         return;
     }
     for (size_t i = 0; i < sizeof keys / sizeof keys[0] && !(e->mod & 0x300); i++)   /* (not with Alt: Alt+Enter is fullscreen) */
@@ -295,8 +350,18 @@ int hos_display_init(void) {
        Under gamescope (XDG_CURRENT_DESKTOP names it: Steam Deck game mode) SDL keeps its own order.) */
     const char* desktop = getenv("XDG_CURRENT_DESKTOP");
     const int gamescope = desktop && strstr(desktop, "gamescope");
-    if (!getenv("SDL_VIDEODRIVER") && !getenv("SDL_VIDEO_DRIVER") && !gamescope)
-        hos_sdl_hint(hos_sdl_load() == 3 ? "SDL_VIDEO_DRIVER" : "SDL_VIDEODRIVER", "wayland,x11");
+    /* (started by Steam on a Steam Deck's desktop session, ask for an X11 window first. Steam is an X11 client and
+       does not follow the focus of a native Wayland window, so it keeps the desktop layout bound to the controller and
+       the player's presses arrive as the desktop's keys (a controller button opening the in-game menu, L2 sending
+       Escape). Given an X11 window it follows the focus and hands the controller to the game, as it does in Game
+       Mode. Only the Deck: elsewhere the cost of leaving Wayland's mailbox present is unmeasured, so those desktops
+       keep Wayland, and a session without XWayland falls back to it, keeping Steam's desktop layout, its own bug) */
+    /* (a variable Steam sets is evidence; one set to nothing is a wrapper's placeholder, not a launch: see hos_env_set) */
+    const int steam_launch = hos_env_set("SteamGameId") || hos_env_set("SteamAppId") ||
+                             hos_env_set("STEAM_COMPAT_CLIENT_INSTALL_PATH");
+    const char* order = hos_sdl_video_order(steam_launch, gamescope, hos_sdl_is_deck());
+    if (!hos_env_set("SDL_VIDEODRIVER") && !hos_env_set("SDL_VIDEO_DRIVER") && order)
+        hos_sdl_hint(hos_sdl_load() == 3 ? "SDL_VIDEO_DRIVER" : "SDL_VIDEODRIVER", order);
     /* (SDL2 on Wayland: libdecor from the start. SDL2 2.32 asks for the compositor's decorations before the window's first
        configure, and a compositor that answers "the client draws them" (COSMIC) has it unmap and map the window again
        with libdecor inside that wait, which then waits forever on a field the switch cleared: no window, no renderer.
@@ -341,7 +406,8 @@ void hos_display_loop(void) {
         int w = 0, h = 0;
         if (sscanf(getenv("HOS_WINDOW_SIZE"), "%dx%d", &w, &h) == 2 && w >= 64 && h >= 64) win_w = w, win_h = h;
     }
-    window = hos_sdl_window(window_title(hos_game_title(HOS_GAME_TITLE)), win_w, win_h);   /* (the game's own name: host/hos_paths.h) */
+    const int managed = launcher_startup();
+    window = hos_sdl_window(window_title(hos_game_title(HOS_GAME_TITLE)), win_w, win_h, managed);   /* (the game's own name: host/hos_paths.h) */
     if (!window) {
         hos_log("display: SDL_CreateWindow: %s: no window", hos_sdl_error());
         fprintf(stderr, "display: SDL_CreateWindow: %s: no window\n", hos_sdl_error());
@@ -351,30 +417,42 @@ void hos_display_loop(void) {
         ExitProcess(1);
     }
     vk_window.window = window;
-    hos_posix_window[0] = 1;
-    {   /* the window's icon: longshot.png in the game folder (longshot-builder puts it there: the game's own icon, else Longshot's),
+    __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);
+    {   /* the window's icon: longshot.png in the game folder (longshot-builder puts the compact mark there),
            for X11 and the compositors that take one from the window; the others find it through the menu entry. (The folder, not
            the exe's: the game is bin/longshot in a packaged builder's folder, and the icon was looked for in bin/) */
         char png[MAX_PATH];
         DWORD n = hos_game_path_a(png, MAX_PATH);
         while (n && png[n - 1] != '/') n--;
-        snprintf(png + n, sizeof png - n, "longshot.png");
+        snprintf(png + n, sizeof png - n, "%s", hos_organized_build() ? "data/longshot.png" : "longshot.png");
         hos_sdl_icon(window, png);
     }
     refresh_monitors();
-    if (hos_monitor_start_fullscreen()) set_fullscreen(1);
+    if (!managed && hos_monitor_start_fullscreen()) set_fullscreen(1);
     __atomic_store_n(&refresh_now, hos_sdl_refresh_mhz(window), __ATOMIC_RELAXED);
     {   /* (the desktop's size, before the renderer starts: the Quality preset Auto (this PC) reads it once, desktop_size) */
         int dw, dh;
         if (hos_monitor_screen_size(&dw, &dh))
             __atomic_store_n(&desktop_w, dw, __ATOMIC_RELAXED), __atomic_store_n(&desktop_h, dh, __ATOMIC_RELAXED);
     }
+    gm_mouse_init();   /* establish the point before the first motion, even if the pads are used first */
     pointer_update(0, 0);
+    __atomic_store_n(&launcher_window, managed, __ATOMIC_RELAXED);
     CloseHandle(CreateThread(NULL, 0, renderer_main, NULL, 0, NULL));
     DWORD refresh_asked = GetTickCount();
     int text_on = 0;
     hos_sdl_text_input(window, 0);   /* (SDL2 starts with it on: off until a text field of the menu has the keyboard) */
     for (;;) {
+        if (__atomic_load_n(&launcher_window, __ATOMIC_ACQUIRE) == 2) {
+            __atomic_store_n(&launcher_window, 0, __ATOMIC_RELAXED);
+            if (!hos_sdl_show_window(window)) {
+                hos_log("display: SDL_ShowWindow: %s", hos_sdl_error());
+                hos_log_flush();
+                ExitProcess(1);
+            }
+            if (hos_monitor_start_fullscreen()) set_fullscreen(1);
+            launcher_game_ready();
+        }
         hos_sdl_pads_pump();
         if (GetTickCount() - refresh_asked >= 1000) {   /* (the window may have moved to another display) */
             refresh_asked = GetTickCount();
@@ -405,6 +483,7 @@ void hos_display_loop(void) {
                     rx_close_asked();
                     hos_window_closed_exit();
                 case HOS_SDL_EV_RESIZED:
+                    gm_rebase = 1;
                     pointer_update(0, 0);   /* publish pixels before waking the renderer's size consumer */
                     if (renderer) {
                         int w = 0, h = 0;
@@ -413,11 +492,13 @@ void hos_display_loop(void) {
                     }
                     break;
                 case HOS_SDL_EV_FOCUS_GAINED:
-                    hos_posix_window[0] = 1;
+                    __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);   /* (read on the game's thread) */
+                    hos_background_focus_changed();   /* (Pause in background: a held game goes on at once) */
                     break;
                 case HOS_SDL_EV_FOCUS_LOST:
                     hos_input_clear_toggles();
-                    hos_posix_window[0] = 0;
+                    __atomic_store_n(&hos_posix_window[0], 0, __ATOMIC_RELEASE);
+                    hos_background_focus_changed();
                     esc_had_capture = 0;
                     mouse_capture(0);
                     ptr_in = 0, ptr_held = 0;
@@ -434,9 +515,17 @@ void hos_display_loop(void) {
                     break;
                 case HOS_SDL_EV_KEY_DOWN: {
                     const int scancode = e.scancode, mod = e.mod;
-                    if (e.scancode == 41) {   /* Esc (it may open the Insert menu too: the capture comes back) */
-                        if (!menu_open && mouse_captured) esc_had_capture = 1;
-                        mouse_capture(0);
+                    {
+                        /* (the shared keyboard policy: a press it drops is noted once, and Esc's capture release
+                           waits for it: suppressed, nothing would open the menu to give the capture back) */
+                        int hos_keyboard_counts(int key);
+                        void hos_keyboard_note_dropped(void);
+                        const int counts = hos_keyboard_counts(0);
+                        if (!e.repeat && !counts) hos_keyboard_note_dropped();
+                        if (scancode == 41 && counts) {   /* Esc (it may open the Insert menu too: the capture comes back) */
+                            if (!menu_open && mouse_captured) esc_had_capture = 1;
+                            mouse_capture(0);
+                        }
                     }
                     if (!e.repeat && ((scancode == 68 && !(mod & 0x0FC3)) || (scancode == 40 && (mod & 0x300)))) set_fullscreen(!fullscreen);   /* F11, Alt+Enter */
                     if (hos_text_focus()) text_key(&e);   /* (a text field of the Insert menu has the keyboard) */
@@ -445,6 +534,7 @@ void hos_display_loop(void) {
                 case HOS_SDL_EV_MOUSE_DOWN:
                     ptr_in = 1;
                     ptr_held |= sdl_button_bit(e.button);
+                    gm_mouse_used();
                     if (menu_open) pointer_publish_at(e.x, e.y, sdl_button_bit(e.button), 0);   /* (the menu's click) */
                     else if (renderer && !mouse_captured) mouse_capture(1);
                     break;
@@ -455,7 +545,7 @@ void hos_display_loop(void) {
                     if (menu_open) pointer_update(0, (int)(e.wheel * 120));
                     break;
                 case HOS_SDL_EV_MOUSE_MOTION:
-                    if (!mouse_captured) ptr_in = 1;
+                    if (!mouse_captured) ptr_in = 1, gm_mouse_moved(e.x, e.y);
                     if (mouse_captured) {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
                         static float rx, ry;
                         rx += e.dx, ry += e.dy;
@@ -489,5 +579,6 @@ void hos_display_loop(void) {
         }
         pointer_update(0, 0);
         keys_update();
+        cursor_apply();
     }
 }

@@ -14,11 +14,11 @@ fine.
 |---|---|---|
 | Against a base | `dev.py pack` ([below](#test-a-change-against-a-base)) | Any change you want to run in the game |
 | Renderer only | `dev.py vk` | A change under `gpu/vk/` that the game isn't built from |
-| Again, in place | `longshot-builder update <game folder>` | Your own game folder after a change: only the units and files the change touched compile |
+| Again, in place | `longshot-builder dev build --game <file.nup> --out <game folder>` again | Your own game folder after a change: only the units and files the change touched compile |
 | Fast | `dev.py game --quick`, or `RX_HOT_OPT=O1` | Checking that something works: a start, a menu, a log, a screenshot |
 | Default | `mise run build -- <longshot-builder args>`, `dev.py game`, `longshot-builder build` | Anything you measure, and every release |
 
-`dev.py vk` is `longshot-builder compile --only renderer`; `mise run build-dev` is `longshot-builder compile` alone, over a
+`dev.py vk` is `longshot-builder dev compile --only renderer`; `mise run build-dev` is `longshot-builder dev compile` alone, over a
 work folder already lifted.
 
 **Never measure a fast build.** It compiles the hot code at `-O1`: no fps, frame times, build times or profiles from it.
@@ -28,12 +28,12 @@ work folder already lifted.
 
 ### What is kept between builds
 
-- **The work folder**, one per game folder (the cache's `work/`, or `--work`): the read stage's files, the lift's
+- **The work folder**, one per game folder (the cache's `work/`, or `dev build --work`): the read stage's files, the lift's
   gen/ and the compile's objects, so the next build of that folder lifts and compiles only what changed. It stays until
   you delete it.
 - **The stores**, shared by every work folder: the object store (objects by key) and the lifts' store (whole lifts
   by key), kept by their last use within the cache's budget ([the build](reference/build.md#the-caches-budget)). Under `dev.py` they are your development folder's `store/` ([where dev data
-  lives](reference/build.md#where-dev-data-lives)); otherwise `--store`, `LONGSHOT_STORE`, or the cache's `store/`. A
+  lives](reference/build.md#where-dev-data-lives)); otherwise `dev build --store`, `LONGSHOT_STORE`, or the cache's `store/`. A
   work folder's objects are hard links to the store's, so keep the store on the drive your builds are on.
 
 ### What builds again
@@ -80,7 +80,7 @@ python -I scripts/dev.py bases            # the bases, their packs, when each wa
 | `rt [--empty]` | A game folder to run: the base's files copied (copy-on-write clones on btrfs or XFS), its romfs index with them, so it reads the same .nup; the pack over it. Run again, it refreshes the runtime in place: only files that differ are replaced, and its caches, logs, saves and settings stay |
 | `bases` | The shared bases, their packs and when each was last used |
 | `game [--quick \| --timing] [--fsr]` | A whole game folder, `build-linux/game/` (`--quick`: `-O1` hot code; `--timing`: a measured build) |
-| `vk` | The renderer alone (`longshot-builder compile --only renderer`), its exports checked |
+| `vk` | The renderer alone (`longshot-builder dev compile --only renderer`), its exports checked |
 | `env` | The build environment as shell lines, for a build of your own |
 | `update ...` | A game folder of yours kept on main ([below](#keep-a-game-on-main)) |
 
@@ -111,7 +111,10 @@ python -I scripts/dev.py packs run [--tree <checkout>] -- <longshot-builder args
   (DLSS, from that SDK), `LONGSHOT_FSR=1` (FSR 4), `LONGSHOT_XESS_SDK` (XeSS). `LONGSHOT_FFX_SDK` beside `LONGSHOT_FSR=1`,
   and `LONGSHOT_XESS_SDK`, say the vendor's license was accepted when `scripts/fetch.py` fetched it: the base passes
   `--accept-licenses amd` or `intel`, and longshot-builder puts its own pinned copy of the runtime in the game folder;
-  `LONGSHOT_NGX_SDK` goes to it as `--ngx-sdk`. A base's packs build with the base's, so build a new base to change them.
+  `LONGSHOT_NGX_SDK` goes to it as `--ngx-sdk`. A Windows build with DLSS compiles DLSS Frame Generation through
+  Streamline from its MIT headers in `third_party/streamline`, or from `LONGSHOT_SL_SDK` (NVIDIA Streamline,
+  `scripts/fetch.py streamline`) when it is set ([upscalers](reference/upscalers.md#dlss-fg-through-streamline)).
+  A base's packs build with the base's, so build a new base to change them.
 - A pack makes a runtime prepare its shaders again when its build's `translator_stamp` (in the game folder's
   `longshot_version.txt`, written by longshot-builder) is not its base's.
 - `warm` plays a pack-less runtime and copies the caches it grew back into the base, so no runtime compiles pipelines
@@ -142,7 +145,7 @@ python -I scripts/dev.py update --gui               # all of it in a window: mer
   ([what is kept between builds](#what-is-kept-between-builds)): only the units and files the new commits changed
   compile.
 - **The game files:** a folder with a `longshot_build.json` is built again from the .nup it names
-  (`longshot-builder update`); any other folder is built from the game `dev.py` finds (`LONGSHOT_DEV_GAME`, else
+  (`longshot-builder dev build`, with the record's game and upscalers); any other folder is built from the game `dev.py` finds (`LONGSHOT_DEV_GAME`, else
   `"game"` in `dev_build.json`, below).
 - **What it keeps:** saves, mods, `longshot_options.ini` and `longshot_env.txt`, as a launcher update does. Before each
   build it backs up the folder's build files into `update/backups/` (the last three); a failed or stopped build is put
@@ -181,15 +184,25 @@ screen, so a screenshot or a stream says which change it is (default: the job's 
 |---|---|---|
 | `build` | `longshot-builder`, `dev.py packs base` / `pack`, the test suites (`mise run test`, `tests/run_all.py`) and any compile-and-run check | 2 at once; never a timed run |
 | `light` | Small game-free work: a copy, one quick check, `dev.py vk` | 4 at once; never a timed run |
-| `shared` | A game run that is not a number: screenshots, logs, checks | 3 at once, each with its own game and data folder |
+| `shared` | A game run that is not a number: screenshots, logs, checks | 3 at once, each with its own game and data folder (1 with `LONGSHOT_QUEUE_ONE_GAME`) |
 | `gpu` | The game alone on the GPU, not a measurement | Builds |
 | `timing` | fps, frame times, hitches | Nothing heavy; own CPUs; memory not swapped; not while you play |
 | `timing-cpu` | A measured build | GPU runs on the other CPUs |
 | `profile` | A profile recorded in the game | As `timing` |
 
+Every job gets the queue's own NVIDIA shader cache, `queue/nvcache/` in the development folder (`LONGSHOT_QUEUE_NV_CACHE`;
+a `__GL_SHADER_DISK_CACHE_PATH` you set is kept). NVIDIA files its cache by the program's name alone, so without it a
+build's shader preparation and the queue's runs would fill and evict the cache of the game you play on this PC.
+The queue-managed cache allows NVIDIA's cleanup and defaults to a 10 GiB limit (`__GL_SHADER_DISK_CACHE_SIZE` can
+override it). If its folder cannot be created, the job stops instead of using the player's cache.
+
+- **A PC that can run one game at a time** sets `"LONGSHOT_QUEUE_ONE_GAME": "1"` in `config/job_queue.json` in the
+  development folder. Then one job with the game (`shared`, `gpu`, `timing`, `profile`) runs at a time, and it also waits
+  for a game no job started: the one you play, or one an ended job left. Builds still run beside it. Off by default.
 - **Measure with `timing`, run everything else with `shared`.** Keep each GPU job short: a long batch holds the queue.
 - **A timed run says when the PC was busy.** While it measures, the queue samples every 2 s what the run's own processes
-  stalled on (CPU, memory and disk: its job's cgroup), the other CPUs' use, builds outside the queue and jobs beside it.
+  stalled on (CPU, memory and disk: its job's systemd scope, the whole PC's without one), the other CPUs' use, builds
+  outside the queue and jobs beside it.
   The PC swapping is recorded but no noise by itself: a game holding 18 GB swaps the rest of a 32 GB PC out. A run past any
   limit (`NOISY` in `scripts/devtools/jobqueue.py`) is marked NOISY in `dev.py queue history`, and `dev.py ab` adds a
   **Noisy:** line naming it, judged on its measured stretch only (`--noise FILE` gives a caller the samples). Run a noisy
@@ -234,6 +247,11 @@ the whole suite's stand-in. Ruff (`ruff.toml`: pyflakes and a few error rules, 1
 compile with `-Werror`; when you change C++ that a check compiles, run them with both compilers (`CXX=g++ ...`, then
 `CXX=clang++ ...`). Before a pull request, run the whole suite.
 
+The checks' compiles are cached by what they compile (the preprocessed source, the flags, the compiler), in one folder
+every clone and worktree on the PC shares, so a second run, or a run in another worktree, compiles only what changed;
+the run's last lines count the hits. `LONGSHOT_CHECK_CACHE=<dir>` moves the cache, and `LONGSHOT_CHECK_CACHE=0` turns
+it off (`tests/check_cache.py` says what it keys on and what it leaves alone).
+
 `tests/run_vulkan_fixtures.py` runs write-back, copy and aspect/crop cases on Mesa's software Vulkan driver (lavapipe)
 with validation. It needs the loader, headers, `vulkaninfo`, lavapipe and the validation layer, and is CPU Vulkan, not
 a GPU or a game run:
@@ -249,7 +267,7 @@ need your dump read your work folder, on your PC only:
 
 | Command | What it checks |
 |---|---|
-| `longshot-builder lift --work <dir>` | The whole lift: it stops on any hook site that does not resolve or edit it cannot write; an instruction the semantics do not cover becomes a trap where it is, and the log counts them ("instructions lowering does not do") |
+| `longshot-builder dev lift --work <dir> --repo <checkout> --exefs <dir>/exefs` | The whole lift: it stops on any hook site that does not resolve or edit it cannot write; an instruction the semantics do not cover becomes a trap where it is, and the log counts them ("instructions lowering does not do") |
 | `longshot-builder dev discover --image <dir>/image` | Discovery alone: the functions, tables and stubs it finds, and its time |
 | `longshot-builder dev sites --image <dir>/image --tables game` | The hook sites placed over the image's discovery, without a lift |
 | `python -I scripts/lower_test.py <folder>` | Shader programs that failed to translate (from `RX_VK_DUMP_FAILED`): a renderer tool, not the build's |
@@ -331,8 +349,10 @@ Only `stop: close work done ...` in the log **and** an observed exit code 0 mean
 
 ### Read the log
 
-The log is `logs/longshot_log.txt` in the game folder when the game has no stderr (started from its icon or the
-launcher); started from a terminal, it logs to stderr.
+The log is always `logs/longshot_log.txt` in the game folder (`diagnostics/logs/` in an installed build), whatever the
+game was started from. When it was started with a stderr (a terminal, longshot-builder's `--output json` relay, the
+launcher's shortcut), each log line goes there as well; a `--prepare-shaders` step writes no log of its own and keeps its
+pipe.
 
 - The first line is the version; the next names the run's random `run_id`, which its crash records repeat.
 - `vk: switches set (n): ...` lists every switch the run set, and names any `RX_` or `HOS_` name that is no switch
@@ -480,6 +500,21 @@ What it can't do, by hand: frame pacing on the screen (PresentMon during the sam
 as a pack and compare the two packs). Run each side as `dev.py queue run NAME --mode timing -- <your run>`, with
 the settings pinned (`--options`, the run's profile's `settings.ini`) and each log's `vk: switches set` line read back.
 
+### Several changes against one baseline
+
+When several changes or switches are measured on one PC in the same session, they share one `main`:
+
+- **One `main` build, at one commit**, for every change: base each change on that commit, so one baseline serves them
+  all. No `main` build per change.
+- **A switch is its own A/B**: a change behind a runtime switch runs its own build with the switch off and on; off
+  must log what `main` logs.
+- **One batch**: `main`, then each change once (off and on), then `main` again at the end. The two `main` runs show the
+  PC's drift over the batch: when they differ by more than the gap a change shows, the batch says nothing about it.
+- **More runs only for what looks like a gain**: interleave those with `main`, at least two each, before the number
+  goes in a pull request.
+- **One job at a time on the PC**, builds included: a build beside a timed run spoils it. Changing the shader
+  translation needs a warm-up run of that build first.
+
 ### An A/B within one run
 
 Two runs of one build can differ by a few fps, more than many changes are worth. `HOS_AB` measures both sides of a
@@ -509,19 +544,19 @@ without breaking what the other value built.
 A change to the lifter, the compile flags, the shader preparation or `tools.lock` measures the players' build time
 ([standards](standards.md#performance-and-build-changes)); so does each stable, on its nightly. From a clean build:
 
-1. Use fresh folders so nothing is reused: an empty `--cache` (the unpacked sources and tools, the work
+1. Use fresh folders so nothing is reused: an empty `LONGSHOT_CACHE` (the unpacked sources and tools, the work
    folder, the stores), a new game folder, and an empty `__GL_SHADER_DISK_CACHE_PATH`.
 2. Download the release's (or your build's) `longshot-builder-<v>-<platform>` and `SHA256SUMS`, and check them
    (`python -I ../Tooling/scripts/release.py verify SHA256SUMS --files .`, Tooling's release tool, with
-   `SHA256SUMS.sig` beside it). A build of your own: `longshot-builder dev release sources`, then `python -I
-   scripts/longshot_builder.py build`, then `longshot-builder dev release attach <program> <pack> --out <file>`
-   ([releases](reference/releases.md#tools)).
-3. Run `longshot-builder-<v>-<platform> build --game <your .nup> --out <new folder> --language en-US --compile-shaders
+   `SHA256SUMS.sig` beside it). A build of your own: `python -I scripts/longshot_builder.py packager` (Linux),
+   `longshot-packager release sources`, then `python -I scripts/longshot_builder.py build`, then `longshot-packager
+   release attach <program> <pack> --out <file>` ([releases](reference/releases.md#tools)).
+3. Run `longshot-builder-<v>-<platform> dev build --game <your .nup> --out <new folder> --language en-US --compile-shaders
    most --output json`, keeping the events. Its first step unpacks what it carries (about 2 s), in the `tools` stage's time.
 4. Read the times: each stage from its `stage` event to the next, the whole build and the compile from the `done`
    event (`seconds`, `compile_seconds`), the shader preparation from the `shaders` stage to the end. The work
    folder's `build_times.json` keeps each build's stages, and `build/compile_state.json` each unit's compile time.
-5. Then the incremental cases: `longshot-builder update <folder>` with nothing changed, and after a one-function change
+5. Then the incremental cases: the same `dev build` into that folder with nothing changed, and after a one-function change
    (one hook site's table entry), each with its `compile_plan` event's `changed` count.
 
 For a change, do the same with `main` and the change on the same PC (`dev.py game --timing` through the queue's

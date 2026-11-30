@@ -63,8 +63,38 @@ static XInputGetStateFn xinput_get;
 static int64_t sampling;
 
 int rx_option(int id, int otherwise);
+static volatile LONG pad_count_now;   /* (the controllers connected at the last read: pads_read) */
+/* (hookshot) Whether the keyboard's bindings count: the Insert menu's Keyboard row (HOS_OPT_KEYBOARD), 1 On (the
+   default), 0 Auto (they count only while no controller is connected), 2 Off. Steam Input's Desktop layout sends a pad's
+   stick and buttons to the window in front as key presses (the left stick the arrow keys, A Enter, View Tab, Menu Esc),
+   and those reached the game's camera and Plus when they were read as the keyboard's: walking moved the camera, and View
+   and Menu both opened the pause menu, on a Steam Deck in Desktop Mode with the game started outside Steam. A mouse
+   button is the mouse's, not the keyboard's: only the keyboard's keys go through the row. The menu shares this policy,
+   except its explicit shortcuts. */
+static volatile LONG keyboard_dropped_noted;   /* (Auto's note said once a run) */
+
+static int keyboard_counts(int vk) {
+    if (vk >= 0x01 && vk <= 0x06 && vk != 0x03) return 1;   /* (VK_LBUTTON to VK_XBUTTON2 but VK_CANCEL: the mouse's buttons) */
+    const int mode = rx_option(HOS_OPT_KEYBOARD, 1);   /* (On when the renderer cannot answer: the row's default) */
+    const int no_pad = __atomic_load_n(&pad_count_now, __ATOMIC_ACQUIRE) == 0;   /* (pads_read stores it atomically) */
+    /* (no controller and the menu open: the keyboard drives the menu whatever the row says, or Off would leave a player
+       without a mouse unable to set it back to On. Gameplay's key() refuses the keyboard while the menu is open, so this
+       is the menu's input alone.) */
+    if (no_pad && rx_option(1, 0)) return 1;
+    return mode == 1 ? 1 : mode == 2 ? 0 : no_pad;
+}
+/* (the row is dropping the keyboard's keys: say so once a run, where a press arrives, so a bug report shows why the
+   keyboard stopped working. Off is the player's own choice and says nothing) */
+void hos_keyboard_note_dropped(void) {
+    if (rx_option(HOS_OPT_KEYBOARD, 1) != 0) return;
+    if (InterlockedExchange(&keyboard_dropped_noted, 1) != 0) return;
+    hos_log("hid: Controls > Keyboard is Auto and a controller is connected: the keyboard's keys are ignored, Steam's "
+            "Desktop layout's too. Set Controls > Keyboard to On to use a keyboard beside a controller");
+}
+/* The menu shares gameplay's keyboard policy, even while the connected controller is idle. */
+int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
 /* (the Insert menu takes the keyboard while it is open) */
-static int key(int vk) { return !rx_option(1, 0) && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+static int key(int vk) { return !rx_option(1, 0) && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 int hos_mouse_take(int32_t *dx, int32_t *dy);   /* display.c */
 
@@ -991,15 +1021,54 @@ void hos_filter_stick(int16_t x, int16_t y, int zone, int32_t out[2]) {
     out[1] = active ? b : 0;
 }
 
-static volatile int xinput_pads_now;   /* (xinput_poll: the controllers XInput has, while it is polled) */
-int hos_xinput_pads(void) { return xinput_pads_now; }   /* (host/prompts.c: Auto's face) */
+/* Apply the Insert menu's Stick range to a pad's two sticks (left x, y, right x, y), for XInput and SDL, once, after the
+   dead zone: percent of the pad's own range at which a stick counts as fully tilted, 70 to 100 (100, the default: as the
+   pad reports it). Some pads read short of +-32767 on an ordinary full push (a Switch Pro Controller over Bluetooth
+   through SDL read 89 to 98%; why is not known), and the game needs nearly the whole way for some moves: Link rolls only
+   from a full tilt and otherwise keeps running (#88). The player lowers it for such a pad; 90% was enough there.
+   Each stick is scaled along its own direction, and one past an axis's end is brought back along it, so the angle the
+   player holds is the angle the game gets. The left stick as the pad gave it is kept for stick_witness. */
+static volatile LONG pad_left_raw[2];
+void hos_stick_range(int percent, int32_t v[4]) {
+    if (v[0] || v[1])   /* (a second pad at rest leaves the moving one's, for the log's "the pad gave") */
+        InterlockedExchange(&pad_left_raw[0], v[0]), InterlockedExchange(&pad_left_raw[1], v[1]);
+    if (percent < 70 || percent >= 100) return;
+    for (int s = 0; s < 4; s += 2) {
+        const int64_t x = v[s], y = v[s + 1], ax = x < 0 ? -x : x, ay = y < 0 ? -y : y, top = ax > ay ? ax : ay;
+        /* (past an axis's end at this range: from the pad's own values, so that rounding never gives less than they were) */
+        const int past = top * 100 > (int64_t)32767 * percent;
+        v[s] = (int32_t)(past ? x * 32767 / top : x * 100 / percent);
+        v[s + 1] = (int32_t)(past ? y * 32767 / top : y * 100 / percent);
+    }
+}
+
+/* HOS_STICK_LOG=1: a press of Action with the left stick held, as the game got it and as the pad gave it, in percent of
+   the whole way: what a report of a roll that became a run needs (#88). The first 300 of a run, a press each. */
+static void stick_witness(uint64_t buttons, const int32_t stick[4]) {
+    static uint64_t was;
+    static int logged, on = -1;
+    if (on < 0) on = env_on("HOS_STICK_LOG");
+    if (!on) return;
+    const uint64_t pressed = buttons & ~was & (1ULL << B_A);
+    was = buttons;
+    if (!pressed || logged >= 300 || (!stick[0] && !stick[1])) return;
+    const int32_t rx = (int32_t)pad_left_raw[0], ry = (int32_t)pad_left_raw[1];
+    logged++;
+    hos_log("hid: Action pressed with the left stick at %d, %d (%.0f%% of the way); the pad gave %d, %d (%.0f%%), Stick range %d%%",
+            stick[0], stick[1], sqrt((double)stick[0] * stick[0] + (double)stick[1] * stick[1]) * 100 / 32767, (int)rx, (int)ry,
+            sqrt((double)rx * rx + (double)ry * ry) * 100 / 32767, rx_option(HOS_OPT_STICK_RANGE, 100));
+}
+
+
+static volatile LONG xinput_pads_now;   /* (xinput_poll: the controllers XInput has, while it is polled) */
+int hos_xinput_pads(void) { return (int)__atomic_load_n(&xinput_pads_now, __ATOMIC_ACQUIRE); }   /* (host/prompts.c: Auto's face) */
 
 /* (longshot) XInput's controllers, read on a thread of their own (xinput_main), never on the game's: XInputGetState on
    a slot with no controller in it is slow (it looks for the device again, a millisecond or more, longer with Bluetooth
    or a virtual pad's driver installed), and with no controller SDL reads, the game's input read asked all four empty
    slots each second, in one read. Players on a keyboard and mouse got that hitch every second, and a controller
    plugged in "raised the frame rate". pads_read now takes the thread's last reading. */
-static void xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
+static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
     static int64_t retry[XUSER_MAX_COUNT];
     static int was_connected[XUSER_MAX_COUNT];
     uint64_t raw = 0;
@@ -1034,15 +1103,11 @@ static void xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         if (xinput_get((DWORD)p, &xs) != ERROR_SUCCESS) {
             if (was_connected[p]) hos_log("hid: controller %d disconnected", p);
             was_connected[p] = 0;
-            int any = 0;
-            for (int q = 0; q < XUSER_MAX_COUNT; q++) any |= was_connected[q];
-            xinput_pads_now = any;
             retry[p] = now + 1000000000LL;
             continue;
         }
         if (!was_connected[p]) hos_log("hid: controller %d connected", p);
         was_connected[p] = 1;
-        xinput_pads_now = 1;
         const WORD w = xs.Gamepad.wButtons;
         for (unsigned i = 0; i < sizeof map / sizeof *map; i++)
             if (w & map[i].x) raw |= 1ULL << map[i].b;
@@ -1054,11 +1119,16 @@ static void xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         const int zone = rx_option(11, 0);   /* (the menu's Stick dead zone) */
         hos_filter_stick(thumb[0], thumb[1], zone, v);
         hos_filter_stick(thumb[2], thumb[3], zone, v + 2);
+        hos_stick_range(rx_option(HOS_OPT_STICK_RANGE, 100), v);
         if (rx_option(16, 0)) v[2] = -v[2];
         if (rx_option(17, 0)) v[3] = -v[3];
         stick_max(s, v);
     }
+    int live = 0;
+    for (int q = 0; q < XUSER_MAX_COUNT; q++) live += was_connected[q] != 0;
+    __atomic_store_n(&xinput_pads_now, (LONG)live, __ATOMIC_RELEASE);
     *out_raw |= raw;
+    return live;
 }
 
 static SRWLOCK xinput_lock = SRWLOCK_INIT;
@@ -1067,10 +1137,12 @@ static int32_t xinput_stick[4];
 static volatile int64_t xinput_wanted_ns;   /* (pads_read wanted XInput's pads then: SDL had none, or HOS_XINPUT=1) */
 #define XINPUT_WANTED_NS 100000000LL        /* (wanted this recently: the thread reads) */
 
-static void xinput_publish(uint64_t raw, const int32_t s[4]) {
+static int xinput_connected;   /* (the controllers XInput has, published with its readings) */
+static void xinput_publish(uint64_t raw, const int32_t s[4], int connected) {
     AcquireSRWLockExclusive(&xinput_lock);
     xinput_raw = raw;
     memcpy(xinput_stick, s, sizeof xinput_stick);
+    xinput_connected = connected;
     ReleaseSRWLockExclusive(&xinput_lock);
 }
 
@@ -1084,20 +1156,24 @@ static DWORD WINAPI xinput_main(void *arg) {
         const int64_t now = hos_now_ns();
         uint64_t raw = 0;
         int32_t s[4] = {0};
+        static int last_live;
         const int wanted = now - __atomic_load_n(&xinput_wanted_ns, __ATOMIC_RELAXED) < XINPUT_WANTED_NS;
-        if (wanted) xinput_poll(now, &raw, s);
-        xinput_publish(raw, s);   /* (not wanted: nothing held, so a reading from before SDL took over never comes back) */
-        Sleep(wanted && xinput_pads_now ? 2 : 100);
+        const int live = wanted ? xinput_poll(now, &raw, s) : last_live;
+        if (wanted) last_live = live;
+        xinput_publish(raw, s, live);   /* (not wanted: nothing held, so a reading from before SDL took over never
+                                           comes back; the count is the last one read, so it does not flap to none
+                                           while nothing is asking) */
+        Sleep(wanted && __atomic_load_n(&xinput_pads_now, __ATOMIC_RELAXED) ? 2 : 100);
     }
     return 0;
 }
 
 /* XInput's pads into raw and s: the thread's last reading (started at the first ask), or read here where there are
    no threads */
-static void xinput_read(int64_t now, uint64_t *raw, int32_t s[4]) {
+static void xinput_read(int64_t now, uint64_t *raw, int32_t s[4], int *pads) {
     __atomic_store_n(&xinput_wanted_ns, now, __ATOMIC_RELAXED);
 #ifdef __EMSCRIPTEN__
-    xinput_poll(now, raw, s);
+    *pads = xinput_poll(now, raw, s);
 #else
     static volatile LONG started;
     if (!started && !InterlockedExchange(&started, 1)) {
@@ -1108,6 +1184,7 @@ static void xinput_read(int64_t now, uint64_t *raw, int32_t s[4]) {
     AcquireSRWLockShared(&xinput_lock);
     *raw |= xinput_raw;
     memcpy(v, xinput_stick, sizeof v);
+    *pads = xinput_connected;
     ReleaseSRWLockShared(&xinput_lock);
     stick_max(s, v);
 #endif
@@ -1132,6 +1209,7 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     int32_t s[4] = {0};
     int sdl_pads = 0;
     int deck_builtin = 0;   /* (the Deck's built-in controls give gameplay input: its mouse must not) */
+    int controlled = 0;   /* connected controllers, including idle ones */
     {   /* every controller SDL knows (DualSense, DualShock 4, Switch Pro, ...: hos/pad_sdl.c) */
         int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input);
         static int was;
@@ -1139,14 +1217,18 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
         if (n != was) hos_log("hid: %d controller%s through SDL", n, n == 1 ? "" : "s");
         was = n;
         sdl_pads = n;
+        controlled = n;
     }
     /* Polling XInput alongside SDL causes double-reads and conflicting button mappings when Steam Input
        or controller wrappers emulate an XInput controller for a pad SDL is already reading.
        Only poll XInput when SDL has no open controllers, unless HOS_XINPUT=1 is explicitly requested. */
     static int poll_xinput_env = -1;
     if (poll_xinput_env < 0) poll_xinput_env = env_on("HOS_XINPUT");
-    if (!sdl_pads || poll_xinput_env) xinput_read(now, &raw, s);
+    int xinput_pads = 0;
+    if (!sdl_pads || poll_xinput_env) xinput_read(now, &raw, s, &xinput_pads);
+    if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
     InterlockedExchange(&pad_raw_now, (LONG)raw);
+    __atomic_store_n(&pad_count_now, (LONG)controlled, __ATOMIC_RELEASE);
     /* Back and Start together open the Insert menu (gpu/vk/vk_menu.cpp, for pads whose Home button the system
        keeps): they reach the game only one at a time */
     const uint64_t chord = 1ULL << HOS_PAD_BACK | 1ULL << HOS_PAD_START;
@@ -1625,6 +1707,7 @@ static void npad_states(Ctx *c) {
         const int synthetic_sprint = buttons >> B_SPRINT & 1;
         buttons &= ~(1ULL << B_SPRINT);
         hos_hid_buttons = buttons;   /* (cheats.c: the cheats' button conditions) */
+        stick_witness(buttons, stick);
         const int menu_open = rx_option(1, 0);
         const uint64_t enabled = (uint32_t)rx_option(HOS_OPT_HOLD_TOGGLE, 0) &
                                  ~((1ULL << B_PLUS) | (1ULL << B_MINUS));

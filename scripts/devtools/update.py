@@ -25,7 +25,7 @@ An update:
   3. builds that tree into the folder with its own dev.py when it has this command (so its own tools.lock and builder),
      through the job queue, with its own longshot-builder (`dev.py packs run`) in the player's build environment, sharing
      the development folder's stores: only the units and objects that changed are lifted and compiled. A folder
-     longshot-builder made is built again from the game its longshot_build.json names (longshot-builder update); another
+     longshot-builder made is built again from the game its longshot_build.json names (longshot-builder dev build); another
      from the game dev.py finds (LONGSHOT_DEV_GAME, dev_build.json's "game", the newest .nup in ~/Games);
   4. on failure, or when stopped, puts the backup back (a stopped update is put back by the next `dev.py update` command);
      on success writes the commit into the folder (.longshot_dev_update; the picks into .longshot_dev_update_picks, the
@@ -77,6 +77,7 @@ PICKER = ["-c", "user.name=dev.py update", "-c", "user.email=dev-update@localhos
 LOG_PARTS = (("logs", 12, 64), ("bug-reports", 40, 8), ("longshot_env.txt", 1, 1), ("longshot_options.ini", 1, 1),
              ("language.txt", 1, 1), ("exefs_patches.txt", 1, 1), ("cache/longshot_driver_env.txt", 1, 1), (MARK, 1, 1),
              (PICKS, 1, 1), (OPEN, 1, 1))
+DIAGNOSTICS = ("logs", "bug-reports")   # (LOG_PARTS' folders a folder longshot-builder organized keeps in diagnostics/)
 NEVER_SHARED = ("local-only",)   # (bug-reports/local-only: HOS_CRASH_MINIDUMP's minidumps hold game and private data)
 
 
@@ -386,15 +387,21 @@ def gather_logs(game, out_dir=None):
     taken = []
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for rel, newest, max_mb in LOG_PARTS:
-            p = os.path.join(game, *rel.split("/"))
+            # (the logs and crash records: in diagnostics/ in a folder longshot-builder organized, and the older ones a
+            # folder built flat before it was organized still keeps at the top: each place with its own limits)
+            places = [os.path.join(game, *rel.split("/"))]
+            if rel in DIAGNOSTICS and common.organized_game(game):
+                places.append(common.game_diagnostics(game, rel))
             files = []
-            if os.path.isfile(p):
-                files = [p]
-            elif os.path.isdir(p):
-                for d, subs, names in os.walk(p):
-                    subs[:] = [s for s in subs if s not in NEVER_SHARED and not s.startswith("profile-")]
-                    files += [os.path.join(d, n) for n in names]
-                files = sorted(files, key=os.path.getmtime, reverse=True)[:newest]
+            for p in places:
+                if os.path.isfile(p):
+                    files.append(p)
+                elif os.path.isdir(p):
+                    found = []
+                    for d, subs, names in os.walk(p):
+                        subs[:] = [s for s in subs if s not in NEVER_SHARED and not s.startswith("profile-")]
+                        found += [os.path.join(d, n) for n in names]
+                    files += sorted(found, key=os.path.getmtime, reverse=True)[:newest]
             for f in files:
                 if os.path.getsize(f) <= max_mb << 20:
                     arc = os.path.join("game", os.path.relpath(f, game))
@@ -437,18 +444,36 @@ def open_folder(path):
 
 # ---- the build ----
 def build_cmd(tree, game, log):
-    """(env, the command) of the folder's build: `dev.py packs run` of the tree, longshot-builder's update of a folder it
-    built (its longshot_build.json names the game; an old name of it in a folder an earlier builder made), else its build
-    from the game dev.py finds"""
+    """(env, the command) of the folder's build: `dev.py packs run` of the tree, longshot-builder's `dev build` of a folder
+    it built again from the game and upscalers its longshot_build.json names (an old name of it in a folder an earlier
+    builder made; its language kept), else its build from the game dev.py finds"""
     env = build.environment()
-    if any(os.path.isfile(os.path.join(game, r)) for r in RECORDS):
-        args = ["update", game]
+    recorded = recorded_build(game)
+    if recorded:
+        source, upscalers = recorded
+        args = ["dev", "build", "--game", source, "--out", game, "--upscaler", ",".join(upscalers) or "none"]
     else:
-        args = ["build", "--game", build.game_source(build.config()), "--out", game, "--language", "en-US",
+        args = ["dev", "build", "--game", build.game_source(build.config()), "--out", game, "--language", "en-US",
                 "--upscaler", build.upscalers(env)]
     cmd = [sys.executable, "-I", os.path.join(tree, "scripts", "dev.py"), "packs", "run", "--tree", tree, "--"] + args + \
         ["--work", part("work"), "--log", log]
     return env, cmd
+
+
+def recorded_build(game):
+    """(the game, the upscalers) the record of a folder longshot-builder built names (RECORDS), or None"""
+    for name in RECORDS:
+        try:
+            with open(os.path.join(game, name), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        source = rec.get("game") if isinstance(rec, dict) else None
+        if isinstance(source, dict) and source.get("nup"):
+            return source["nup"], list(rec.get("upscalers") or [])
+        if isinstance(source, dict) and source.get("exefs"):
+            return os.path.dirname(os.path.normpath(source["exefs"])), list(rec.get("upscalers") or [])
+    return None
 
 
 def run_build(tree, game, commit):
