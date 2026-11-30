@@ -4,9 +4,9 @@
 # unpacked into its cache at the first use (build-driver's sources.rs). Built against glibc 2.35, the oldest system the game
 # it builds is for (glibc 2.35: RenHDrum's library is linked here). No game data is involved.
 # Called by release.yml with the version's name, it also makes the deltas from the channel's last releases and the
-# release's manifest for this platform (`longshot-builder dev release files`) and RecompLauncher's zip (`dev release
+# release's manifest for this platform (`longshot-packager release files`) and RecompLauncher's zip (`release
 # recomplauncher`), and uploads them. The program is compiled once: before its pack is attached
-# (`dev release attach`) it is this job's tool for all of it, and build-windows.yml's (an artifact). It checks tools.lock with that builder before anything is uploaded, and
+# (`release attach`) it is this job's tool for all of it, and build-windows.yml's (an artifact). It checks tools.lock with longshot-packager before anything is uploaded, and
 # restores only the release's own caches: downloads, each checked by its SHA-256 when used, and for a run of main or a
 # v* tag the builder's compiled Rust (docs/dev/reference/ci.md, The release's cache). It carries the version, so a tag
 # always builds it again. The back end's build checks, which ship nothing, are CI's (ci.yml's renderer job), not a
@@ -104,14 +104,22 @@ jobs:
           restore-keys: release-rust-target-linux-dist-x86_64-unknown-linux-gnu-${{ hashFiles('scripts/renhdrum.py') }}-
       # (the program this release ships, the dist profile, compiled once, before it carries anything: linked by tools.lock's
       # clang (lld) against tools.lock's sysroot, glibc 2.35, the game's floor, which the build checks. Until its pack is attached
-      # it is this job's tool: it installs the tools, makes the third-party objects from the checkout (--root), packs what
-      # the release carries, runs the dry run, makes the deltas and the manifest (`dev release`); build-windows.yml takes
-      # it too, uploaded below)
+      # longshot-packager, compiled beside it, is this job's tool: it installs the tools, makes the third-party objects
+      # from the checkout (--root), packs what the release carries, runs the dry run, makes the deltas and the manifest
+      # (`release`); build-windows.yml takes it too, uploaded below)
       - name: longshot-builder-<version>-linux-x64, before its pack
         run: >-
           python3 -I scripts/longshot_builder.py build --target linux --profile dist --cache "$RUNNER_TEMP/rust"
           --out "$RUNNER_TEMP/host/longshot-builder" --jobs "$(nproc)"
           --linker "$RUNNER_TEMP/link-tools/llvm/bin/clang" --sysroot "$RUNNER_TEMP/link-tools/sysroot"
+      # (longshot-packager, the release's packaging tool (docs/dev/reference/releases.md): never shipped, compiled for
+      # this Linux system with the same pinned Rust and cargo home as the builder above; the tool of this job and of
+      # build-windows.yml's, uploaded below)
+      - name: longshot-packager
+        run: >-
+          python3 -I scripts/longshot_builder.py packager --cache "$RUNNER_TEMP/rust" --work "$RUNNER_TEMP/rust-packager"
+          --out "$RUNNER_TEMP/host/longshot-packager" --jobs "$(nproc)"
+          --linker "$RUNNER_TEMP/link-tools/llvm/bin/clang"
       - name: Save the shipped builder's compiled Rust (main's and tags' runs only)
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.rust-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -125,7 +133,7 @@ jobs:
       # and upload. publish needs both builds, so a refusal here ships nothing)
       - name: The tools
         run: |
-          TOOLS="$RUNNER_TEMP/host/longshot-builder dev tools"
+          TOOLS="$RUNNER_TEMP/host/longshot-packager tools"
           if ! $TOOLS check; then
             echo "::error::tools.lock lacks a tool a builder needs; docs/dev/reference/releases.md, Bumping a tool"
             exit 1
@@ -136,26 +144,26 @@ jobs:
           fi
 
       # (tools.lock's linux-x64 bundle: each tool from Longshot's packages, checked by its SHA-256, unpacked at
-      # tools/<name>/ of the checkout (`longshot-builder dev tools install`, by the longshot-builder above: the builder
-      # needs none of these tools to be built), where longshot-builder --root <checkout> takes them
+      # tools/<name>/ of the checkout (`longshot-packager tools install`, by longshot-packager: the builder needs none of
+      # these tools to be built), where longshot-builder --root <checkout> takes them
       # (build-driver's tools))
       - name: The build tools (tools.lock, linux-x64)
         run: |
-          "$RUNNER_TEMP/host/longshot-builder" dev tools install "$PWD" --system linux-x64 --cache "$RUNNER_TEMP/tools-cache"
+          "$RUNNER_TEMP/host/longshot-packager" tools install "$PWD" --system linux-x64 --cache "$RUNNER_TEMP/tools-cache"
           echo "BUNDLE=$PWD" >> "$GITHUB_ENV"
 
       # (the third-party code's objects a player's build takes instead of compiling them (build-compile's prebuilt.rs),
       # made with the bundle's tools, as a player's build compiles them.
       # Each object whose key (the compiler, the flags, the source, every header it read) is the channel's newest
-      # release's is taken from that release, its SHA256SUMS signature checked first (`dev release last-objects`): the
+      # release's is taken from that release, its SHA256SUMS signature checked first (`release last-objects`): the
       # same bytes, so the pack's member and the deltas stay the same; the rest are compiled. None to be had: all compiled)
       - name: The third-party objects
         run: |
-          "$RUNNER_TEMP/host/longshot-builder" dev release last-objects --version "$TAG" --platform linux-x64 \
+          "$RUNNER_TEMP/host/longshot-packager" release last-objects --version "$TAG" --platform linux-x64 \
             --out "$RUNNER_TEMP/last-objects"
           last="$RUNNER_TEMP/last-objects/objects/third_party_objects"
           [ -f "$last/set.json" ] || last=0
-          LONGSHOT_THIRD_PARTY_OBJECTS="$last" "$RUNNER_TEMP/host/longshot-builder" compile \
+          LONGSHOT_THIRD_PARTY_OBJECTS="$last" "$RUNNER_TEMP/host/longshot-packager" compile \
             --work "$RUNNER_TEMP/third-party-work" --root "$PWD" --store "$RUNNER_TEMP/third-party-work/store" \
             --jobs "$(nproc)" --third-party-objects "$RUNNER_TEMP/third_party_objects"
 
@@ -166,7 +174,7 @@ jobs:
         run: |
           python3 -I scripts/longshot_builder.py game-rust --target linux --cache "$RUNNER_TEMP/rust" \
             --out "$RUNNER_TEMP/longshot-rs/linux-x64"
-          "$RUNNER_TEMP/host/longshot-builder" dev rust-key --root "$PWD" > "$RUNNER_TEMP/longshot-rs/linux-x64/sources.key"
+          "$RUNNER_TEMP/host/longshot-packager" rust-key --root "$PWD" > "$RUNNER_TEMP/longshot-rs/linux-x64/sources.key"
 
       # (RenHDrum (host/rumble_renhdrum.c): renhdrum.so from third_party/renhdrum with scripts/renhdrum.py's pinned Rust,
       # linked here against glibc 2.35; a player's build puts it beside the game)
@@ -189,20 +197,20 @@ jobs:
           key: release-downloads-linux-${{ hashFiles('Cargo.lock', 'third_party/renhdrum/Cargo.lock', 'scripts/renhdrum.py', 'tools.lock') }}
 
       # (what the program carries: the sources, the objects, RenHDrum's library, the tools, each part a zstd member of its
-      # own (`longshot-builder dev release sources`), several compressed at once; each member whose raw bytes and zstd
-      # are the last release's is taken from that release's pack, kept by `dev release last-objects` above after its
+      # own (`longshot-packager release sources`), several compressed at once; each member whose raw bytes and zstd
+      # are the last release's is taken from that release's pack, kept by `release last-objects` above after its
       # signed SHA256SUMS were checked (--reuse), the bytes compressing it again would give; then a copy of the program
-      # with it appended and read back (`dev release attach`), and that copy's headers checked: x86-64, glibc 2.35 at most, glibc's libraries only (its windows
+      # with it appended and read back (`release attach`), and that copy's headers checked: x86-64, glibc 2.35 at most, glibc's libraries only (its windows
       # load X11 or Wayland at run time))
       - name: longshot-builder-<version>-linux-x64
         run: |
-          "$RUNNER_TEMP/host/longshot-builder" dev release sources --out "$RUNNER_TEMP/sources.pack" --version "$TAG" \
+          "$RUNNER_TEMP/host/longshot-packager" release sources --out "$RUNNER_TEMP/sources.pack" --version "$TAG" \
             --third-party-objects "$RUNNER_TEMP/third_party_objects" \
             --add "longshot-rs/prebuilt/linux-x64/liblongshot_rs.a=$RUNNER_TEMP/longshot-rs/linux-x64/liblongshot_rs.a" \
             --add "longshot-rs/prebuilt/linux-x64/sources.key=$RUNNER_TEMP/longshot-rs/linux-x64/sources.key" \
             --add "third_party/renhdrum/renhdrum.so=$RUNNER_TEMP/renhdrum/renhdrum.so" --tools "$BUNDLE/tools" \
             --reuse "$RUNNER_TEMP/last-objects/sources.pack"
-          "$RUNNER_TEMP/host/longshot-builder" dev release attach "$RUNNER_TEMP/host/longshot-builder" \
+          "$RUNNER_TEMP/host/longshot-packager" release attach "$RUNNER_TEMP/host/longshot-builder" \
             "$RUNNER_TEMP/sources.pack" --out "dist/longshot-builder-$TAG-linux-x64"
           python3 -I scripts/longshot_builder.py check "dist/longshot-builder-$TAG-linux-x64"
           ls -l dist
@@ -212,21 +220,21 @@ jobs:
       # the program does not carry, or a third-party object a player's build would compile, fails here)
       - name: A player's build from the program
         run: >-
-          "$RUNNER_TEMP/host/longshot-builder" dev release dry-run "dist/longshot-builder-$TAG-linux-x64" --clean
+          "$RUNNER_TEMP/host/longshot-packager" release dry-run "dist/longshot-builder-$TAG-linux-x64" --clean
           --cache "$RUNNER_TEMP/player-cache" --work "$RUNNER_TEMP/dry"
 
       # (the release's stamps, the deltas from its channel's last releases and its manifest for linux-x64; the bases are
       # fetched as anyone else's would be)
       - name: The deltas and the manifest
         run: >-
-          "$RUNNER_TEMP/host/longshot-builder" dev release files "dist/longshot-builder-$TAG-linux-x64" --version "$TAG"
+          "$RUNNER_TEMP/host/longshot-packager" release files "dist/longshot-builder-$TAG-linux-x64" --version "$TAG"
           --platform linux-x64 --work "$RUNNER_TEMP/release"
 
       # (RecompLauncher's release file: the same program as Longshot.x86_64, and recomplauncher.json, zipped by the
-      # job's longshot-builder into dist/, so it travels with the rest and SHA256SUMS names it)
+      # job's longshot-packager into dist/, so it travels with the rest and SHA256SUMS names it)
       - name: longshot-builder-<version>-linux-x64-recomplauncher.zip
         run: |
-          "$RUNNER_TEMP/host/longshot-builder" dev release recomplauncher "dist/longshot-builder-$TAG-linux-x64" --out dist
+          "$RUNNER_TEMP/host/longshot-packager" release recomplauncher "dist/longshot-builder-$TAG-linux-x64" --out dist
           ls -l dist
 
       # (an upload can fail once, and the action does not send a block again. Sent once more when it failed: GitHub takes
@@ -252,14 +260,17 @@ jobs:
           path: dist/
           if-no-files-found: error
           compression-level: 0
-      # (the program before its pack: build-windows.yml's tool, not a release file (publish takes the artifact above only))
+      # (the program before its pack, and longshot-packager: build-windows.yml's tools, not release files (publish
+      # takes the artifact above only))
       - name: Upload longshot-builder-linux-tool
         id: upload_tool_1
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: longshot-builder-linux-tool
-          path: ${{ runner.temp }}/host/longshot-builder
+          path: |
+            ${{ runner.temp }}/host/longshot-builder
+            ${{ runner.temp }}/host/longshot-packager
           if-no-files-found: error
           compression-level: 1
       - name: Upload longshot-builder-linux-tool (again, the first try having failed)
@@ -267,6 +278,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: longshot-builder-linux-tool
-          path: ${{ runner.temp }}/host/longshot-builder
+          path: |
+            ${{ runner.temp }}/host/longshot-builder
+            ${{ runner.temp }}/host/longshot-packager
           if-no-files-found: error
           compression-level: 1
