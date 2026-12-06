@@ -15,6 +15,7 @@ void EmitDemoteToHelperInvocation(EmitContext& ctx) {
         ctx.OpDemoteToHelperInvocationEXT();
     } else {
         ctx.OpKill();
+        ctx.AddLabel(); // (a fresh block: the If's EndIf emits its closing OpBranch here, after the terminator)
     }
 }
 
