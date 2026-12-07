@@ -11031,7 +11031,7 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
             VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vc.image = hi.img[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
             vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]);
+            if (vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS) { hi.view[i] = VK_NULL_HANDLE; return; }
             VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
             ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -12865,7 +12865,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vc.image = hist, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
         vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCreateImageView(dev.device, &vc, nullptr, &hist_view);
+        if (vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS) { hist_view = VK_NULL_HANDLE; return false; }
         VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};   // (UNDEFINED -> GENERAL, once)
         ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
         ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
