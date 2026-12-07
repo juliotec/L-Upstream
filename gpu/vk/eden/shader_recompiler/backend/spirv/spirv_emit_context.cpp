@@ -1944,14 +1944,14 @@ void EmitContext::DefineRenderArea(const Info& info) {
         u32 member_index{0};
 
         members.push_back(F32[4]);
-        render_are_member_index = member_index++;
+        render_area_member_index = member_index++;
 
         const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
         Decorate(push_constant_struct, spv::Decoration::Block);
         Name(push_constant_struct, "RenderAreaInfo");
 
-        MemberDecorate(push_constant_struct, render_are_member_index, spv::Decoration::Offset, 0);
-        MemberName(push_constant_struct, render_are_member_index, "render_area");
+        MemberDecorate(push_constant_struct, render_area_member_index, spv::Decoration::Offset, 0);
+        MemberName(push_constant_struct, render_area_member_index, "render_area");
 
         const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
         render_area_push_constant =

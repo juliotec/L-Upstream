@@ -318,7 +318,7 @@ public:
     u32 image_rescaling_index{};
 
     Id render_area_push_constant{};
-    u32 render_are_member_index{};
+    u32 render_area_member_index{};
 
     Id local_memory{};
 
