@@ -133,6 +133,13 @@ jobs:
           "$RUNNER_TEMP/host/longshot-packager" tools install "$PWD" --system windows-x64 --cache "$RUNNER_TEMP/tools-cache"
           echo "BUNDLE=$PWD" >> "$GITHUB_ENV"
 
+      # (Longshot's own shaders compiled into gen/shaders/ with tools.lock's glslang, before anything compiles
+      # the tree: the builder's compile now needs gen/shaders/STAMP, nothing compiled is checked in
+      # (builder/crates/gen-shaders). Ported from ci.yml's "The generated shaders" step, added by the base's
+      # dev revamp (068fb8ebe), which our fork's build jobs predate.)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
+
       # (the third-party code's objects a player's build takes instead of compiling them (build-compile's prebuilt.rs): made
       # with the bundle's llvm-mingw and CPM cache, what a player's build compiles them with)
       # (each object whose key is the channel's newest release's taken from it, its SHA256SUMS signature checked first, as
