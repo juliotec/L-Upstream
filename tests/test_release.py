@@ -653,7 +653,8 @@ class Publish(unittest.TestCase):
 
     def releases_of(self, *rows):
         """FakeForgejo's releases from (tag, draft, prerelease) rows; a published one has its tag"""
-        FakeForgejo.releases = [{"id": i + 1, "tag_name": t, "draft": d, "prerelease": p, "assets": []}
+        FakeForgejo.releases = [{"id": i + 1, "tag_name": t, "draft": d, "prerelease": p, "assets": [],
+                                 "created_at": "2026-12-01T00:00:00Z"}
                                 for i, (t, d, p) in enumerate(rows)]
         FakeForgejo.tags = {t for t, d, _ in rows if not d}
 
