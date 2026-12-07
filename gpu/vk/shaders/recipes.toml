@@ -27,6 +27,7 @@ builtin = [
     { name = "quad_draws_comp", source = "quad_draws.comp", target = "vulkan1.3" },
     { name = "widen8_comp", source = "widen8.comp", target = "vulkan1.3" },
     { name = "d24_conv_comp", source = "d24_conv.comp", target = "vulkan1.3" },
+    { name = "d32_to_d24_comp", source = "d32_to_d24.comp", target = "vulkan1.3" },
     { name = "dlss_actor_frag", source = "dlss_actor.frag", target = "vulkan1.3" },
     { name = "dlss_actor_vert", source = "dlss_actor.vert", target = "vulkan1.3" },
     { name = "dlss_capture_frag", source = "dlss_capture.frag", target = "vulkan1.3" },
