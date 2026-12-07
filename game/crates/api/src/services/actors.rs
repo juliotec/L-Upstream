@@ -409,14 +409,34 @@ impl Services {
         Ok(taken)
     }
 
-    /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit).
+    /// `player.resetAirPeak`: Link's air peak set to his y at his next update, on his own thread (the site
+    /// `actors.write`), before his update reads it; in play, with his air peak read.
+    pub(crate) fn player_reset_air_peak(&self, cx: &CallCx<'_>) -> ApiResult<bool> {
+        let main = cx.main()?;
+        let Some(link) = game_core::player::actor() else { return Ok(false) };
+        if self.game_mode() != GameMode::Play || game_core::player::air_peak(link).is_none() {
+            return Ok(false);
+        }
+        let mut w = ActorWrite::new(WriteTarget::Address(link));
+        w.air_peak = true;
+        self.queue_write(main, cx.mod_id, "state.write", w)
+    }
+
+    /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit or
+    /// an air peak reset: each a write of its own; a second reset of the frame is the first).
     fn queue_write(&self, main: &MainThread, id: &ModId, perm: &'static str, w: ActorWrite) -> ApiResult<bool> {
         let mut s = self.actors.borrow_mut();
         let frame_max = game_core::actors::WRITES_MAX / 2;
         let mine = s.queued.iter().filter(|q| &q.owner == id).count();
-        if let Some(q) = s.queued.iter_mut().find(|q| {
-            &q.owner == id && q.perm == perm && q.w.target == w.target && q.w.damage.is_none() && w.damage.is_none()
-        }) {
+        let alone = |w: &ActorWrite| w.damage.is_some() || w.air_peak;
+        if w.air_peak && s.queued.iter().any(|q| &q.owner == id && q.w.target == w.target && q.w.air_peak) {
+            return Ok(true);
+        }
+        if let Some(q) = s
+            .queued
+            .iter_mut()
+            .find(|q| &q.owner == id && q.perm == perm && q.w.target == w.target && !alone(&q.w) && !alone(&w))
+        {
             q.w.life = w.life.or(q.w.life);
             q.w.pos = w.pos.or(q.w.pos);
             q.w.rot = w.rot.or(q.w.rot);
@@ -583,6 +603,8 @@ impl Services {
             let n = g.len();
             for block in g {
                 let Some(a) = game_core::actors::by_life(main, block.target) else { continue };
+                let src = game_core::actors::by_address(main, block.source, block.source_serial);
+                let own = game_core::actors::by_address(main, block.owner, block.owner_serial);
                 let e = ActorGuard {
                     actor: handle_of(&a),
                     key: key_of(&a),
@@ -590,6 +612,14 @@ impl Services {
                     file: a.file.clone(),
                     reaction: game_core::guard::reaction_name(block.guard_type).and_then(GuardReaction::by_name),
                     nayrus_love: block.nayrus_love,
+                    source_kind: block.from.map(|k| match k {
+                        game_core::rules::SourceKind::Player => DamageSourceKind::Player,
+                        game_core::rules::SourceKind::Other => DamageSourceKind::Other,
+                    }),
+                    source_key: src.as_ref().map(key_of),
+                    source_type: src.as_ref().map(|s| s.type_name.clone()),
+                    owner_key: own.as_ref().map(key_of),
+                    owner_type: own.as_ref().map(|s| s.type_name.clone()),
                     frame: self.frame_no(),
                 };
                 scripts.fire(main, self, EventId::ActorsGuarded as u16, &e.to_value(), None);

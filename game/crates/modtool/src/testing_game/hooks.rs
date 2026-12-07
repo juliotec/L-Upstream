@@ -390,6 +390,10 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     f32_of(p.get("z"), was[2]),
                 ]);
             }
+            // (the top of a jump he is in: after his position, which puts it at his y as he stands)
+            if let Some(y) = a.get("airPeakY").and_then(J::as_f64) {
+                g.world.set_air_peak(y as f32);
+            }
             for (key, flag) in [
                 ("life", World::LIFE),
                 ("maxLife", World::MAX_LIFE),
@@ -400,6 +404,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     g.world.set_number(flag, n as i64);
                 }
             }
+            // (his update seen again after his fields: what it samples (his air peak) is theirs at the first read,
+            //  before a frame passes; the call above put him there first, so a position given in part keeps the rest)
+            g.world.set_link(true);
             // (his tokens and pieces of heart, as the game counts them every 2 s: counted at once here; a count not
             //  given is kept, and null is not counted)
             if a.get("skulltulas").is_some() || a.get("heartPieces").is_some() {
@@ -1194,7 +1201,19 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 if target == "Player" { Some(g.world.link_life()) } else { g.world.life_component_of(target) }
                     .filter(|c| *c != 0)
                     .ok_or_else(|| format!("guard: no actor {target:?} with a life (setActor first)"))?;
-            g.world.guard(component, value, nayrus_love);
+            // (who dealt it: the hit's link to what hit, and that actor's creator, as `damage` names them)
+            // (the owner is the source's: who shot or wielded it, so it needs the source)
+            let source = a.get("source").and_then(J::as_str);
+            let owner = a.get("owner").and_then(J::as_str);
+            if owner.is_some() && source.is_none() {
+                return Err("guard: an owner is the source's (who shot or wielded it): name the source too".into());
+            }
+            for key in [source, owner].into_iter().flatten() {
+                if g.world.actor_address(key).is_none() {
+                    return Err(format!("guard: no actor {key:?} (setActor first)"));
+                }
+            }
+            g.world.guard(component, value, nayrus_love, source, owner);
             Ok(J::Null)
         }
         "damage" => {

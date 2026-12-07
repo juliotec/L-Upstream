@@ -78,6 +78,68 @@ fn a_passing_and_a_failing_test_each_in_a_game_of_its_own() {
     assert_eq!(r.counts(), (2, 1, 0));
 }
 
+/// `player.state().airPeakY` is the top of Link's jump as his life component keeps it (his y while he stands), and
+/// `player.resetAirPeak()` puts his y there after the frame's `update`, in play only.
+#[test]
+fn the_air_peak_is_read_and_a_reset_puts_links_y_there() {
+    let s = Scratch::new("air-peak");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/peak", "name": "Peak", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"],
+  "settings": [{ "id": "try", "type": "slider", "label": "Try", "min": 1, "max": 10, "step": 1, "default": 1 }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import player from "longshot/player";
+import { changed } from "longshot/settings";
+import log from "longshot/log";
+changed.on("try", () => log.info(`reset: ${player.resetAirPeak()}`));
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "the peak, then a reset": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 1, y: 2, z: 3 }, airPeakY: 5.5 });
+    assert.equal(game.player().airPeakY, 5.5, "the first read, before a frame: the peak given");
+    game.setPlayer({ position: { x: 1, y: 2, z: 3 } });
+    await game.frames(1);
+    assert.equal(game.player().airPeakY, 2, "standing: his y");
+    game.setPlayer({ airPeakY: 5.5 });
+    await game.frames(1);
+    assert.equal(game.player().airPeakY, 5.5, "the top of a jump");
+    game.setSetting("try", 2);
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["reset: true"]);
+    assert.equal(game.player().airPeakY, 2, "his y again");
+  },
+  "no reset on the title screen": async (game, assert) => {
+    game.setSetting("try", 2);
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["reset: false"]);
+  },
+  "no reset in a cutscene, Link there and his peak read": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 1, y: 2, z: 3 } }).setPlayer({ airPeakY: 5.5 });
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    assert.equal(game.player().airPeakY, 5.5, "read in the cutscene");
+    game.setSetting("try", 2);
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["reset: false"]);
+    assert.equal(game.player().airPeakY, 5.5, "unchanged");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the peak, then a reset").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "no reset on the title screen").status, Status::Passed, "{r:#?}");
+    let cutscene = status_of(&r, "no reset in a cutscene, Link there and his peak read");
+    assert_eq!(cutscene.status, Status::Passed, "{r:#?}");
+}
+
 /// `game.time` is the game's seconds, each frame's dt added: not the wall clock.
 #[test]
 fn the_fake_games_time_is_its_frames_dt() {
@@ -451,6 +513,32 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "exps").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn text_flags_by_name() {
+    let s = a_mod(
+        "text",
+        r#"import { flags, update } from "longshot/game";
+import log from "longshot/log";
+// (a number flag is no text flag: `get` reads it)
+const refused = (name) => { try { flags.text(name); return "read"; } catch (e) { return e.name; } };
+update.on(() => log.info(`mask "${flags.text("PlayerStatus.EquipHeadArmor")}" ${refused("PlayerStatus.Life")}`));"#,
+        r#"export default {
+  "text": async (game, assert) => {
+    game.enterMap("test-field").setFlag("PlayerStatus.EquipHeadArmor", "", { kind: "text" });
+    game.setFlag("PlayerStatus.Life", 12, { kind: "int" });
+    await game.frames(1);
+    game.setFlag("PlayerStatus.EquipHeadArmor", "Armor_Child_Mask_Bunny", { kind: "text" });
+    await game.frames(1);
+    const said = game.logs.map((l) => l.text).filter((t) => t.startsWith("mask "));
+    assert.deepEqual(said.slice(-2),
+      ['mask "" UnknownNameError', 'mask "Armor_Child_Mask_Bunny" UnknownNameError']);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "text").status, Status::Passed, "{r:#?}");
 }
 
 #[test]
@@ -1554,6 +1642,123 @@ actors.damaged.on((e) => log.info(`damaged ${e.type}`));
     );
     let r = run_dir(&s, None);
     let t = status_of(&r, "each block is told once, with its reaction");
+    assert_eq!(t.status, Status::Passed, "{r:#?}");
+}
+
+/// A blocked hit names who dealt it, as a hit does: the actor its link names (an enemy's blow, a shot rock, Link's
+/// sword) and that actor's owner (who shot or wielded it, else itself), and whether that owner is Link; none for a
+/// block the game names no attacker for.
+#[test]
+fn a_blocked_hit_names_who_dealt_it() {
+    let s = Scratch::new("guarded-source");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["actors.read"], "multiplayer": "all",
+  "requires": ["actors.guarded"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import actors from "longshot/actors";
+import log from "longshot/log";
+// (which listed actor each key names, by the list itself: a key swapped or wrong shows as another actor)
+const named = (key) => (key === null ? "none" : actors.list().find((a) => a.key === key)?.type ?? "unlisted");
+actors.guarded.on((e) => {
+  log.info(`${e.type} ${e.sourceKind} ${e.sourceType} ${e.ownerType} source=${named(e.sourceKey)} owner=${named(e.ownerKey)}`);
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "who dealt each block": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ life: 12, maxLife: 12 });
+    game.setActor("w", { type: "Enemy_Wolfos", life: 20, maxLife: 20 });
+    game.setActor("o", { type: "Enemy_Octorok", life: 8, maxLife: 8 });
+    game.setActor("rock", { type: "Octorok_Rock" });
+    game.setActor("sword", { type: "Link_Sword" });
+    await game.frames(2);
+    assert.throws(() => game.guard({ source: "nobody" }), /no actor "nobody"/);
+    assert.throws(() => game.guard({ owner: "o" }), /owner is the source's/);
+    game.guard({ source: "w" });
+    game.guard({ source: "rock", owner: "o" });
+    game.guard({ target: "w", source: "sword", owner: "Player" });
+    game.guard({});
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), [
+      "Player other Enemy_Wolfos Enemy_Wolfos source=Enemy_Wolfos owner=Enemy_Wolfos",
+      "Player other Octorok_Rock Enemy_Octorok source=Octorok_Rock owner=Enemy_Octorok",
+      "Enemy_Wolfos player Link_Sword Player source=Link_Sword owner=Player",
+      "Player other null null source=none owner=none",
+    ]);
+    // (Link gone: he names no source or owner)
+    game.setPlayer(null);
+    assert.throws(() => game.guard({ target: "w", source: "Player" }), /no actor "Player"/);
+    assert.throws(() => game.guard({ target: "w", source: "sword", owner: "Player" }), /no actor "Player"/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "who dealt each block");
+    assert_eq!(t.status, Status::Passed, "{r:#?}");
+}
+
+/// An actor the mod spawned (its id given by the game as it is made) can be what dealt a blocked hit: the link to it
+/// names its handle by that id, so the block names it.
+#[test]
+fn a_blocked_hit_names_an_actor_the_mod_spawned() {
+    let s = Scratch::new("guarded-spawned");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/gs", "name": "GS", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["actors.read", "actors.spawn", "state.read"], "multiplayer": "all",
+  "requires": ["actors.guarded", "actors.spawn", "game.mapLoaded"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import actors from "longshot/actors";
+import { mapLoaded } from "longshot/game";
+import log from "longshot/log";
+mapLoaded.on(async () => {
+  const key = await actors.spawn({ type: "Enemy_Octorok", position: { x: 0, y: 0, z: 6 } });
+  log.info(`spawned ${key !== null}`);
+});
+const named = (key) => (key === null ? "none" : actors.list().find((a) => a.key === key)?.type ?? "unlisted");
+actors.guarded.on((e) => {
+  log.info(`${e.type} ${e.sourceKind} source=${named(e.sourceKey)} owner=${named(e.ownerKey)}`);
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "a spawned Octorok as what dealt a block, and as a rock's owner": async (game, assert) => {
+    game.enterMap("HyruleField_Child").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    game.enterMap("KokiriForest_Child");
+    await game.frames(130);
+    const [o] = game.spawned.live;
+    assert.equal(o.type, "Enemy_Octorok");
+    game.setActor("rock", { type: "Octorok_Rock" });
+    await game.frames(1);
+    game.guard({ source: o.testKey });
+    game.guard({ source: "rock", owner: o.testKey });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text).filter((t) => t.startsWith("Player")), [
+      "Player other source=Enemy_Octorok owner=Enemy_Octorok",
+      "Player other source=Octorok_Rock owner=Enemy_Octorok",
+    ]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "a spawned Octorok as what dealt a block, and as a rock's owner");
     assert_eq!(t.status, Status::Passed, "{r:#?}");
 }
 

@@ -173,6 +173,8 @@ pub struct World {
     pub rules_published: u32,
     /// Link's life component.
     link_life: u64,
+    /// Link's player object (his components +0x358).
+    link_player: u64,
     /// Link's skeleton, and whether his last update was skipped.
     link_skeleton: u64,
     link_held: bool,
@@ -180,6 +182,8 @@ pub struct World {
     link_controller: u64,
     /// The actor links' ids handed out.
     link_ids: u32,
+    /// The hit record a fake block is handed in, made once and used again (the guard site reads it at once).
+    guard_hit: u64,
     /// The actors' ids handed out (the engine's, in their handles).
     actor_ids: u32,
     /// The ModelBind component's class (`attach.modelBindVtable`).
@@ -370,10 +374,12 @@ impl World {
             bool64_used: 0,
             cell: 0,
             link_life: 0,
+            link_player: 0,
             link_skeleton: 0,
             link_controller: 0,
             link_held: false,
             link_ids: 0,
+            guard_hit: 0,
             actor_ids: 1000,
             model_bind_class: 0,
             link_sp: 0,
@@ -550,7 +556,14 @@ impl World {
         host_sys::fake::write_u64(lc + la::LIFE_CURRENT.offset(), life);
         host_sys::fake::write_u64(lc + la::LIFE_MAX.offset(), max);
         host_sys::fake::write_u64(lc + game_core::layout::rules::LIFE_ACTOR.offset(), link);
+        // (his internal damage calculator's actor, him: where his air peak is told his; the peak his y, as he stands)
+        host_sys::fake::write_u64(lc + lp::AIR_PEAK_ACTOR.offset(), link);
         self.link_life = lc;
+        // (his player object, its actor him: where the game keeps the point his fall is measured from)
+        let player = self.alloc(lp::FALL_START_Y2.offset() + 8);
+        host_sys::fake::write_u64(player + lp::PLAYER_ACTOR.offset(), link);
+        host_sys::fake::write_u64(components + lp::COMPONENTS_PLAYER.offset(), player);
+        self.link_player = player;
         self.link_skeleton = self.make_skeleton(components);
         let components = read_u64(link + lp::COMPONENTS.offset());
         host_sys::fake::write_u64(components + la::LIFE_COMPONENT.offset(), lc);
@@ -590,19 +603,62 @@ impl World {
         }
     }
 
-    /// What the next hit is dealt with, as the game's external damage records it: its kinds of damage, a bit each
-    /// (game_core::rules::DAMAGE_TYPES; 0 none).
     /// A blocked hit handed to the life component of the actor that blocked, as the game's guard function takes it: a hit
-    /// with its guard type and flags, through the core's site (`actors.guard`).
-    pub fn guard(&mut self, component: u64, guard_type: u32, nayrus_love: bool) {
+    /// with its guard type and flags and its link to what dealt it (`source`, the key of what hit, `None` none: an
+    /// empty link), that actor's creator link naming `owner` (who threw or wielded it; `None` none: the source owns
+    /// itself), through the core's site (`actors.guard`). The links name the actors' own handles and ids, and the hit
+    /// record is one kept for these calls (the site reads it before this returns).
+    pub fn guard(
+        &mut self,
+        component: u64,
+        guard_type: u32,
+        nayrus_love: bool,
+        source: Option<&str>,
+        owner: Option<&str>,
+    ) {
         use game_core::layout::guard as gl;
-        let hit = self.alloc(0x100);
+        use game_core::layout::rules as lr;
+        if self.guard_hit == 0 {
+            self.guard_hit = self.alloc(0x100);
+        }
+        let hit = self.guard_hit;
         host_sys::fake::write_u32(hit + gl::HIT_GUARD_TYPE.offset(), guard_type);
         host_sys::fake::write_u32(hit + gl::HIT_GUARDED.offset(), 2);
         host_sys::fake::write(hit + gl::HIT_GUARD_FLAGS.offset(), &[if nayrus_love { gl::NAYRUS_LOVE } else { 0 }]);
+        let src = source.and_then(|k| self.actor_address(k));
+        let own = owner.and_then(|k| self.actor_address(k));
+        Self::link_to_own(hit + gl::HIT_SOURCE_AT, src);
+        if let Some(s) = src {
+            Self::link_to_own(s + lr::ACTOR_CREATOR_AT, own.filter(|o| *o != s));
+        }
         game_core::guard::site(component + gl::RECORD_IN_LIFE, hit);
     }
 
+    /// An actor's address in the fake game's memory, by its key ("Player" is Link, while he is here), `None` for no
+    /// such actor.
+    pub fn actor_address(&self, key: &str) -> Option<u64> {
+        if key == "Player" {
+            return self.link_here.then_some(self.link);
+        }
+        self.actor(key).map(|a| a.address)
+    }
+
+    /// An actor link at `at` naming the actor at `actor` (`None`: empty) by the actor's own handle and id, as the game's
+    /// links do: no handle is made.
+    fn link_to_own(at: u64, actor: Option<u64>) {
+        use game_core::layout::attach as lt;
+        use game_core::layout::rules as lr;
+        let named = actor.and_then(|a| Some((lt::ACTOR_HANDLE.read(a)?, lt::ACTOR_ID.read(a)?)));
+        let Some((handle, id)) = named else {
+            host_sys::fake::write_u32(at + lr::LINK_ID.offset(), u32::MAX);
+            return;
+        };
+        host_sys::fake::write_u64(at + lr::LINK_HANDLE.offset(), handle);
+        host_sys::fake::write_u32(at + lr::LINK_ID.offset(), id);
+    }
+
+    /// What the next hit is dealt with, as the game's external damage records it: its kinds of damage, a bit each
+    /// (game_core::rules::DAMAGE_TYPES; 0 none).
     pub fn hit_with(&mut self, component: u64, damage_types: u32) {
         use game_core::layout::rules as lr;
         host_sys::fake::write_u32(component + lr::EXTERNAL_DAMAGE_TYPES.offset(), damage_types);
@@ -1105,6 +1161,10 @@ impl World {
             host_sys::fake::write(a.address + la::ROT.offset(), &rot);
             host_sys::fake::write_u32(a.address + ls2::ACTOR_STATE.offset(), ls2::STATE_IN_MAP);
             host_sys::fake::write_u32(a.address + ls2::ACTOR_ID.offset(), self.serial);
+            // (its handle names it by the same id, as the game's handles do: a link to it is checked against both)
+            if let Some(handle) = game_core::layout::attach::ACTOR_HANDLE.read(a.address) {
+                host_sys::fake::write_u32(handle + game_core::layout::attach::HANDLE_ID.offset(), self.serial);
+            }
             host_sys::fake::write_u64(ask.request + 0x20, a.address);
             host_sys::fake::write_u32(ask.request + ls2::REQUEST_STATE.offset(), ls2::REQUEST_MADE);
             self.spawns.push((key, ask.name.clone(), None));
@@ -1431,6 +1491,21 @@ impl World {
     pub fn set_position(&mut self, p: [f32; 3]) {
         self.position = p;
         self.write_position();
+        // (he stands there: his air peak is his y, as the game keeps it while he stands)
+        self.set_air_peak(p[1]);
+    }
+
+    /// The highest y Link reached since he last stood on the ground, as his life component keeps it and his player
+    /// object's fall start, from which the game makes it.
+    pub fn set_air_peak(&mut self, y: f32) {
+        if self.link_life != 0 {
+            host_sys::fake::write(self.link_life + lp::AIR_PEAK_Y.offset(), &y.to_le_bytes());
+        }
+        if self.link_player != 0 {
+            for f in [lp::FALL_START_Y, lp::FALL_START_Y2] {
+                host_sys::fake::write(self.link_player + f.offset(), &y.to_le_bytes());
+            }
+        }
     }
 
     fn write_position(&self) {
@@ -1850,6 +1925,12 @@ impl World {
         if matches!(self.mode, Mode::Play | Mode::Movie) {
             // (each actor's update makes the writes published for it: the site actors.write, played here)
             if self.link_here {
+                // (his writes: an air peak reset (always a write of its own) made as the site makes it, his y into his
+                //  life component and his fall start; the fake game takes no other write of his, which ages out, as
+                //  one his update never took)
+                let link = self.link;
+                let reset = game_core::actors::WriteKinds::AIR_PEAK;
+                game_core::actors::fake_writes(link, Some(reset), &mut |_| game_core::player::reset_air_peak_of(link));
                 use game_core::layout::pose as lpose;
                 host_sys::fake::write_u32(self.link + lpose::FRAME_FLAGS.offset(), 0);
                 self.link_held = game_core::pose::fake_hold(self.link);
@@ -1861,7 +1942,7 @@ impl World {
             let actors: Vec<(String, Actor)> = self.actors.iter().filter(|(_, a)| a.here).cloned().collect();
             for (key, a) in actors {
                 let mut made = Vec::new();
-                game_core::actors::fake_writes(a.address, &mut |e| {
+                game_core::actors::fake_writes(a.address, None, &mut |e| {
                     made.push(*e);
                     true
                 });
