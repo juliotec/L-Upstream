@@ -37,3 +37,9 @@ commit_parsers = [
   { message = "^ci", skip = true },
   { message = "^chore", skip = true },
 ]
+
+[remote]
+# The fork runs on GitHub: git-cliff auto-detects the upstream remote (juliotec/L-Upstream) and fetches PR
+# metadata from the GitHub API. The repo is private and the fetch is unauthenticated, so it 404s and git-cliff
+# panics ("Could not get github metadata"). The notes use no PR numbers, so run offline: no fetch, no panic.
+offline = true

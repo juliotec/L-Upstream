@@ -1,60 +1,62 @@
-"""Releases on git.magicbean.dev (docs/releases.md, RELEASING.md), for both products: Longshot (its builders, released from
-MagicBeanDev/Longshot) and the Longshot Launcher (MagicBeanDev/LongshotLauncher). The same file is in both repositories; it
-finds out which one it is in. Python's standard library, git, and the openssl command line (for keys and signatures) only.
+"""Releases on git.magicbean.dev, for both products: Longshot (its builders, released from MagicBeanDev/Longshot) and the
+Longshot Launcher (MagicBeanDev/LongshotLauncher). It lives in Tooling and works on the repository it is run from: run it
+from that repository's root (it reads its git history, cliff.toml, and the keys the launcher trusts there; the launcher's
+repository provides assets/keys/release_keys.json or the older Core/ReleaseTrust.cs). Each repository's CI runs it from a clone of Tooling at the commit its
+.tooling-rev names. Python's standard library, git, and the openssl command line (for keys and signatures) only.
 
 A release is a Forgejo release of the repository: a tag, a page with the notes, and the product's files, with SHA256SUMS (each
 file's SHA-256) and SHA256SUMS.sig (an ECDSA P-256 signature of SHA256SUMS by the release key, base64 DER). The channels are
-read from the list of published releases: stable is the newest vX.Y.Z, rc the newest vX.Y.Z-rc.N or vX.Y.Z, nightly the
-newest nightly-<count>-<commit>.
+read from the list of published releases: stable is the newest vX.Y.Z, nightly the newest nightly-<count>-<commit>.
 
 Versions and notes:
-    python -I scripts/release.py next [--tag <tag>]
+    python -I ../Tooling/scripts/release.py next [--tag <tag>] [--line vX.Y]
         the version the commits since the last stable call for (feat: minor, fix and perf: patch, ! or BREAKING CHANGE:
-        major), the next release candidate's tag, and the notes git-cliff would write (a preview; nothing is changed)
-    python -I scripts/release.py check-tag <tag> [--releases <releases.json>]
-        refuses a tag that is not vX.Y.Z or vX.Y.Z-rc.N, not on main, not above every release there is, or lower than the
-        commits since the last stable call for (CI runs it before it builds anything)
-    python -I scripts/release.py nightly-name
+        major), the next stable's tag, and the notes git-cliff would write (a preview; nothing is changed). --line, on a
+        release line's branch (release/vX.Y): that line's next patch instead
+    python -I ../Tooling/scripts/release.py check-tag <tag> [--releases <releases.json>] [--main origin/main]
+        refuses a tag that is not vX.Y.Z, not on main, not above every release there is, or lower than the
+        commits since the last stable call for (CI runs it before it builds anything). A patch on a release line
+        (its commit on <remote>/release/vX.Y, not main): above that line's releases, and the bump does not apply
+    python -I ../Tooling/scripts/release.py nightly-name
         nightly-<commits since the product's first commit>-<8 hex of HEAD>: the nightly's version
-    python -I scripts/release.py nightly-news
+    python -I ../Tooling/scripts/release.py nightly-news
         yes when HEAD brings something the notes list since the newest nightly on its history (git-cliff, cliff.toml: a ci:
         or chore: commit is in no notes), else no: the release workflow makes no nightly with nothing new on its page
-    python -I scripts/release.py nightly-age
+    python -I ../Tooling/scripts/release.py nightly-age
         the seconds since the newest published nightly came out, or none: the release workflow builds a nightly at
         least once an hour while merges keep coming
-    python -I scripts/release.py notes <tag> [--out <file>]
-        the release notes: git-cliff with cliff.toml, over the commits since the tag before (of the product's numbers); an rc
-        after the first also lists what the earlier release candidates since the last stable brought
-    python -I scripts/release.py git-cliff <folder>
+    python -I ../Tooling/scripts/release.py notes <tag> [--out <file>]
+        the release notes: git-cliff with cliff.toml, over the commits since the tag before (of the product's numbers)
+    python -I ../Tooling/scripts/release.py git-cliff <folder>
         the pinned git-cliff (GIT_CLIFF below), downloaded and checked by its SHA-256 into <folder>; prints its path
 
 Files and signatures:
-    python -I scripts/release.py sums <file>... --out SHA256SUMS
-    python -I scripts/release.py sign SHA256SUMS --key <private .pem> --out SHA256SUMS.sig
-    python -I scripts/release.py verify SHA256SUMS [--sig SHA256SUMS.sig] [--pub <.pem>] [--files <folder>]
+    python -I ../Tooling/scripts/release.py sums <file>... --out SHA256SUMS
+    python -I ../Tooling/scripts/release.py sign SHA256SUMS --key <private .pem> --out SHA256SUMS.sig
+    python -I ../Tooling/scripts/release.py verify SHA256SUMS [--sig SHA256SUMS.sig] [--pub <.pem>] [--files <folder>]
         the signature, by the key given or a key the launcher trusts (trusted_keys); with --files, every file's SHA-256 too
-    python -I scripts/release.py keygen <out folder>
+    python -I ../Tooling/scripts/release.py keygen <out folder>
         a new ECDSA P-256 key pair, release.pem (private: keep it out of every repository) and release.pub.pem, and the lines
         for the launcher's Core/ReleaseTrust.cs and Longshot's scripts/release_keys.json
-    python -I scripts/release.py key-id <.pem>
+    python -I ../Tooling/scripts/release.py key-id <.pem>
 
 The release on Forgejo ($RELEASE_TOKEN: in CI the job's own token, forgejo.token; $GITHUB_REPOSITORY or the repository
 this is; $FORGEJO_API, $FORGEJO_UPLOAD_API):
-    python -I scripts/release.py publish <tag> --target <commit> --notes <file> <file>...
+    python -I ../Tooling/scripts/release.py publish <tag> --target <commit> --notes <file> <file>...
         a draft release (pre-release unless a stable), every file uploaded and checked, then published: until that last step
         no launcher sees it. A draft left by a failed run of the same tag is reused. The page is the notes under a header
         (release_page): the launcher's, big download links to its own files; Longshot's, "to play, get the Longshot
         Launcher", with longshot.magicbean.dev's links to the newest launcher of the same channel
-    python -I scripts/release.py prune [--keep 5] [--keep-days 0]
+    python -I ../Tooling/scripts/release.py prune [--keep 5] [--keep-days 0]
         the nightly releases and their tags past the newest <keep> and older than <keep-days> days; nothing else is ever
         deleted
-    python -I scripts/release.py released-as <commit> [--not <tag>]
-        the published release CI made of that commit (a nightly, or a release candidate under its stable), its SHA256SUMS
+    python -I ../Tooling/scripts/release.py released-as <commit> [--not <tag>]
+        the published release CI made of that commit (for a stable, the nightly of its commit), its SHA256SUMS
         signed by a key the launcher trusts and naming its every file; nothing when there is none. A release of the commit
         that fails those checks stops it
-    python -I scripts/release.py channels
+    python -I ../Tooling/scripts/release.py channels
         what each channel offers now, as the launcher reads it
-    python -I scripts/release.py artifacts <folder> --run <run id> <name>...
+    python -I ../Tooling/scripts/release.py artifacts <folder> --run <run id> <name>...
         the build jobs' files: the named artifacts of a workflow run (CI: $GITHUB_RUN_ID), each unpacked into <folder>, from
         the address without Cloudflare when $FORGEJO_UPLOAD_API names one (through Cloudflare they come at about 1 MB/s)
 """
@@ -70,6 +72,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -77,14 +80,16 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.getcwd()   # (the repository released: run from its root)
 SERVER = "https://git.magicbean.dev"
-# (each product: its repository, its first version's major number, and the commit its nightlies count from: Longshot from the
-# fork, e2a4d453 "Rename the project to Longshot"; the launcher from its repository's first commit)
+# (each product: its repository, its first version's major number, the commit its nightlies count from (Longshot from the
+# fork, e2a4d453 "Rename the project to Longshot"; the launcher from its repository's first commit), and the page that says
+# what to do when CI refuses a tag)
 PRODUCTS = {
     "longshot": {"repo": "MagicBeanDev/Longshot", "first_major": 3, "display": "Longshot",
-                 "since": "e2a4d45398ffba162f54026bb7e708a7157bbed9"},
-    "launcher": {"repo": "MagicBeanDev/LongshotLauncher", "first_major": 1, "display": "Longshot Launcher", "since": None},
+                 "since": "e2a4d45398ffba162f54026bb7e708a7157bbed9", "refused": "docs/dev/reference/releases.md"},
+    "launcher": {"repo": "MagicBeanDev/LongshotLauncher", "first_major": 1, "display": "Longshot Launcher", "since": None,
+                 "refused": "RELEASING.md"},
 }
 CHANNELS = ("stable", "rc", "nightly")
 # (git-cliff for the notes, Linux x86-64, pinned: its release page gives the SHA-256)
@@ -97,7 +102,7 @@ NIGHTLY = re.compile(r"^nightly-([0-9]{1,9})-([0-9a-f]{8})$")
 # (names that look like the game's files, a dump's, or NVIDIA's runtime: never uploaded, CONTRIBUTING.md)
 NOT_A_RELEASE_FILE = re.compile(r"(\.(nso|nca|nsp|xci|nsz|xcz|nup|nx|keys|bin)$|romfs|exefs|nvngx|dlss|streamline|^sl\..*\.dll$)",
                                 re.IGNORECASE)
-# (a Conventional Commit title: type(scope)!: description; scripts/forge.py checks pull request titles with the same types)
+# (a Conventional Commit title: type(scope)!: description; Tooling's forge.py checks pull request titles with the same types)
 TITLE = re.compile(r"^(feat|fix|perf|refactor|docs|test|ci|build|chore|revert)(\([^)]*\))?(!)?: ")
 
 
@@ -106,8 +111,13 @@ def fail(message):
 
 
 def product_of(root=ROOT):
-    """launcher in the launcher's repository (it has Core/ReleaseTrust.cs), else longshot"""
-    return "launcher" if os.path.isfile(os.path.join(root, "Core", "ReleaseTrust.cs")) else "longshot"
+    """Identify the Rust or .NET launcher before the shared release-key location."""
+    if any(os.path.isfile(os.path.join(root, *path)) for path in (
+        ("assets", "keys", "release_keys.json"),
+        ("Core", "ReleaseTrust.cs"),
+    )):
+        return "launcher"
+    return "longshot" if os.path.isfile(os.path.join(root, "scripts", "release_keys.json")) else None
 
 
 # ---- versions ----
@@ -119,6 +129,11 @@ def version_key(tag):
     if not m:
         return None
     return int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if m.group(4) else 1, int(m.group(4) or 0)
+
+
+def nightly_count(tag):
+    """A nightly's count, the order of the nightlies"""
+    return int(NIGHTLY.match(tag).group(1))
 
 
 def is_version(tag, first_major):
@@ -177,7 +192,7 @@ def commits(since, root=ROOT, ref="HEAD"):
 
 def bump_of(subjects_bodies):
     """major, minor, patch or None: the largest change a list of commits makes (a squash-merged pull request's title is its
-    commit's subject: CONTRIBUTING.md, Pull request titles)"""
+    commit's subject: docs/dev/standards.md, Titles)"""
     level = None
     for subject, body in subjects_bodies:
         m = TITLE.match(subject)
@@ -203,10 +218,21 @@ def required(first_major, root=ROOT, ref="HEAD", below=None):
         return "v%d.%d.0" % (x, y + 1), last, level
     return "v%d.%d.%d" % (x, y, z + 1), last, level   # (patch, or nothing a player sees: still a new number)
 
-
 def base_of(tag):
     k = version_key(tag)
     return (k[0], k[1], k[2]) if k else None
+
+
+def line_of(tag):
+    """A stable's line, vX.Y, and its release branch's name, release/vX.Y (RELEASING.md, "A patch on a release line")"""
+    x, y, _ = STABLE.match(tag).groups()
+    return "v%s.%s" % (x, y), "release/v%s.%s" % (x, y)
+
+
+def line_ref(main, tag):
+    """The release branch of tag's line, as main is named: origin/main gives origin/release/vX.Y, main gives release/vX.Y"""
+    remote = main.rsplit("/", 1)[0] + "/" if "/" in main else ""
+    return remote + line_of(tag)[1]
 
 
 def check_tag(tag, existing, first_major, root=ROOT, main="origin/main"):
@@ -227,6 +253,18 @@ def check_tag(tag, existing, first_major, root=ROOT, main="origin/main"):
         problems.append("%s is lower than the commits since %s call for: at least %s (%s)"
                         % (tag, last or "the start", low, level or "a new number"))
     return problems
+
+
+def next_on_line(existing, line, first_major):
+    """A release line's next patch (vX.Y: the patch after the highest vX.Y.Z there is, released or tagged)"""
+    m = re.match(r"^v(\d+)\.(\d+)$", line or "")
+    if not m:
+        fail("--line takes vX.Y (a release line, as its branch release/vX.Y names it): %s" % line)
+    ours = [t for t in existing if is_version(t, first_major) and version_key(t)[:2] == (int(m.group(1)), int(m.group(2)))]
+    if not ours:
+        fail("no release of %s: a line starts at %s.0, made from main" % (line, line))
+    x, y, z = version_key(max(ours, key=version_key))
+    return "v%d.%d.%d" % (x, y, z + 1)
 
 
 def next_tag(existing, first_major, root=ROOT):
@@ -255,13 +293,12 @@ def age_of(rel, now=None):
 
 
 def nightly_age(rels, now=None):
-    """The seconds since the newest published nightly came out (its published_at, else created_at), or None when there is
-    none: a nightly that waited for more merges still builds when the one before is an hour old"""
+    """The seconds since the newest published nightly came out, or None when there is none: a nightly that waited for more
+    merges still builds when the one before is an hour old"""
     published = [r for r in rels if NIGHTLY.match(r["tag_name"]) and not r.get("draft")]
     if not published:
         return None
-    newest = max(published, key=lambda r: int(NIGHTLY.match(r["tag_name"]).group(1)))
-    return age_of(newest, now)
+    return age_of(max(published, key=lambda r: nightly_count(r["tag_name"])), now)
 
 
 def previous_tag(tag, first_major, root=ROOT):
@@ -294,6 +331,7 @@ def nightly_news(product, root=ROOT):
     if git("rev-list", "--count", previous + "..HEAD", root=root) == "0":
         return False
     return any(line.startswith("- ") for line in git_cliff("--strip", "all", previous + "..HEAD", root=root).splitlines())
+
 
 
 RC_TAGS = r"^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$"   # (git-cliff --ignore-tags: the earlier release candidates in one list)
@@ -480,7 +518,6 @@ def release_page(tag, product, notes_text, names, repo=None):
 # ---- keys and signatures ----
 
 def fetch_git_cliff(folder):
-    import tarfile
     version, want, url = GIT_CLIFF
     exe = os.path.join(folder, "git-cliff-%s" % version, "git-cliff")
     if os.path.isfile(exe):
@@ -490,7 +527,7 @@ def fetch_git_cliff(folder):
     if hashlib.sha256(data).hexdigest() != want:
         fail("%s: not the SHA-256 GIT_CLIFF names" % url)
     os.makedirs(folder, exist_ok=True)
-    with tarfile.open(fileobj=__import__("io").BytesIO(data)) as t:
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
         t.extractall(folder, filter="data")
     if not os.path.isfile(exe):
         fail("no git-cliff in %s" % url)
@@ -628,8 +665,8 @@ class ServerTrouble(Exception):
 
 def api(method, path, body=None, data=None, content_type=None, upload=False, missing_ok=False, again=False):
     """again: a 5xx answer or a lost connection raises ServerTrouble instead of ending the run, for a caller that retries.
-    A GET changes nothing, so it is made again here, READ_TRIES times in all: git.magicbean.dev has cut off the list of
-    releases mid-answer (IncompleteRead), which ended v1.0.0-rc.11's publish with every file built and signed"""
+    A GET changes nothing, so it is made again here, READ_TRIES times in all: the server can cut an answer off midway
+    (IncompleteRead)"""
     tries = 1 if again or method != "GET" else READ_TRIES
     for attempt in range(1, tries + 1):
         try:
@@ -703,7 +740,7 @@ def releases(repo, pages=1000):
     releases whose field equals the value (draft=true lists the drafts alone)"""
     out, seen = [], set()
     for page in range(1, pages + 1):
-        items = api("GET", "/repos/%s/releases?limit=50&per_page=50&page=%d" % (repo, page)) or []
+        items = api("GET", "/repos/%s/releases?limit=50&page=%d" % (repo, page)) or []
         new = [r for r in items if r["id"] not in seen]
         if not new:
             return out
@@ -752,7 +789,7 @@ def publish(tag, target, notes_file, files, product):
 def prune(keep, product, keep_days=0, now=None):
     """The published nightlies past the newest keep that are also older than keep_days days (one that says no age is kept),
     and the drafts of nightlies older than the newest published one (left by failed runs), with their tags; never a stable or a
-    release candidate (the build tools are packages, not releases)"""
+    (the build tools are packages, not releases)"""
     repo = repo_of(product)
     count = lambda r: int(NIGHTLY.match(r["tag_name"]).group(1))
     nightlies = sorted((r for r in releases(repo) if NIGHTLY.match(r["tag_name"])), key=count, reverse=True)
@@ -838,7 +875,7 @@ def artifacts(run_id, names, out, product, limit=4 << 30):
 
 
 def released_as(commit, product, root=ROOT, but=None):
-    """The tag of the published release CI made of commit (a nightly, or for a stable its release candidate), or None.
+    """The tag of the published release CI made of commit (for a stable, the nightly of its commit), or None.
     Forgejo's list says a release's tag, git (the tags fetched) which commit it is. CI publishes a release only when every
     job of its run passed, and signs its SHA256SUMS: a release of commit is taken only with SHA256SUMS signed by a key the
     launcher trusts and naming exactly its files. One that is not stops this (fail): a bad release of the commit is never
@@ -879,7 +916,7 @@ def released_as(commit, product, root=ROOT, but=None):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--product", choices=sorted(PRODUCTS), default=None, help="(default: the repository this file is in)")
+    p.add_argument("--product", choices=sorted(PRODUCTS), default=None, help="(default: the repository it is run from)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("next")
     s.add_argument("--tag")

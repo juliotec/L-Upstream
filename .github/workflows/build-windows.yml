@@ -1,6 +1,6 @@
 # longshot-builder for Windows (docs/dev/reference/builder.md, "What a release carries"): longshot-builder-<version>-windows-x64.exe, one program
 # (x86_64-pc-windows-gnullvm, the dist profile: scripts/longshot_builder.py, with llvm-mingw) that carries everything a
-# player's PC builds the game with: the sources, the release's third-party objects, RenHDrum's DLL and the build tools
+# player's PC builds the game with: the sources, the release's third-party objects, the game's Rust library and the build tools
 # (tools.lock's windows-x64 bundle), unpacked into its cache at the first use (build-driver's sources.rs). No game data is
 # involved. Called by release.yml with the version's name, it also makes the deltas from the channel's last releases, the
 # release's manifest and RecompLauncher's zip for this platform, all uploaded. It restores only the release's own caches
@@ -87,7 +87,7 @@ jobs:
             ${{ runner.temp }}/rust/crates
             ${{ runner.temp }}/tools-cache
             ${{ runner.temp }}/llvm/.cache
-          key: release-downloads-windows-${{ hashFiles('Cargo.lock', 'third_party/renhdrum/Cargo.lock', 'scripts/renhdrum.py', 'builder/tools/pins.sh', 'tools.lock') }}
+          key: release-downloads-windows-${{ hashFiles('Cargo.lock', 'builder/tools/pins.sh', 'tools.lock') }}
           restore-keys: release-downloads-windows-
       - name: llvm-mingw
         run: echo "LLVM_MINGW=$(python -I scripts/longshot_builder.py llvm-mingw "$RUNNER_TEMP/llvm" --host linux)" >> "$GITHUB_ENV"
@@ -161,25 +161,22 @@ jobs:
           python -I scripts/longshot_builder.py game-rust --target windows --cache "$RUNNER_TEMP/rust" \
             --out "$RUNNER_TEMP/longshot-rs/windows-x64"
 
-      # (renhdrum.dll, the DualSense haptics' back end (host/haptic.c), from third_party/renhdrum with the pinned Rust and the
-      # llvm-mingw above. --target windows: this runner is Linux)
-      - name: renhdrum.dll
-        run: >-
-          python -I scripts/renhdrum.py build --target windows --llvm-mingw "$LLVM_MINGW" --cache "$RUNNER_TEMP/rust"
-          --out "$RUNNER_TEMP/renhdrum/renhdrum.dll"
-
-      # (the compiled Rust of the shipped builder's compile: cargo's target folder, kept for trusted runs only (a run of
-      # main or a v* tag), by platform, profile, target and the pinned Rust
-      # (scripts/renhdrum.py), then Cargo.lock; another Cargo.lock restores the newest entry of the same toolchain.
+      # (the compiled Rust, the builder's and liblongshot_rs.a's: cargo's target folders, kept for trusted runs only (a run
+      # of main or a v* tag), by the pinned Rust (tools.lock) first, then Cargo.toml and Cargo.lock, and the commit
+      # built (inputs.ref); a restore never mixes in another compiler's objects or another commit's.
       # Unlike the downloads above, what it holds is not checked again: docs/dev/reference/ci.md, The release's cache)
       - name: Restore the shipped builder's compiled Rust (main's and tags' runs only)
         id: rust-target
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/rust-work/target
-          key: release-rust-target-windows-dist-x86_64-pc-windows-gnullvm-${{ hashFiles('scripts/renhdrum.py') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: release-rust-target-windows-dist-x86_64-pc-windows-gnullvm-${{ hashFiles('scripts/renhdrum.py') }}-
+          path: |
+            ${{ runner.temp }}/rust-work/target
+            ${{ runner.temp }}/rust-game-work/target
+          key: release-rust-target-windows-${{ hashFiles('tools.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ inputs.ref }}
+          restore-keys: |
+            release-rust-target-windows-${{ hashFiles('tools.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
+            release-rust-target-windows-${{ hashFiles('tools.lock') }}-
       # (the program this release ships, the dist profile, compiled once, before it carries anything)
       - name: longshot-builder-<version>-windows-x64.exe, before its pack
         run: >-
@@ -189,13 +186,14 @@ jobs:
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.rust-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/rust-work/target
-          key: release-rust-target-windows-dist-x86_64-pc-windows-gnullvm-${{ hashFiles('scripts/renhdrum.py') }}-${{ hashFiles('Cargo.lock') }}
-      # (saved as soon as the last download is made (the game's Rust, RenHDrum's and the program's: the pinned Rust with
-      # Windows' standard library, Cargo.lock's crates, RenHDrum's), not at the job's end: a later step that fails (the
-      # Wine checks, the deltas) then leaves the next run its downloads, where it saved none and the next run fetched the
-      # Rust and every crate again, one at a time. Its key names every pin of what it holds: the Rust (renhdrum.py), both
-      # Cargo.locks, llvm-mingw (builder/tools/pins.sh) and tools.lock)
+          path: |
+            ${{ runner.temp }}/rust-work/target
+            ${{ runner.temp }}/rust-game-work/target
+          key: release-rust-target-windows-${{ hashFiles('tools.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ inputs.ref }}
+      # (saved as soon as the last download is made (the pinned Rust with Windows' standard library and Cargo.lock's
+      # crates), not at the job's end: a later step that fails (the Wine checks, the deltas) then leaves the next run its
+      # downloads, where it saved none and the next run fetched the Rust and every crate again, one at a time. Its key
+      # names every pin of what it holds: Cargo.lock, llvm-mingw (builder/tools/pins.sh) and tools.lock)
       - name: Save the release's downloads (each checked by its SHA-256 when used)
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.release-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -205,7 +203,7 @@ jobs:
             ${{ runner.temp }}/rust/crates
             ${{ runner.temp }}/tools-cache
             ${{ runner.temp }}/llvm/.cache
-          key: release-downloads-windows-${{ hashFiles('Cargo.lock', 'third_party/renhdrum/Cargo.lock', 'scripts/renhdrum.py', 'builder/tools/pins.sh', 'tools.lock') }}
+          key: release-downloads-windows-${{ hashFiles('Cargo.lock', 'builder/tools/pins.sh', 'tools.lock') }}
       # (what the program carries, each part a zstd member of its own (`longshot-packager release sources`), several
       # compressed at once, each whose raw bytes and zstd are the last release's taken from that release's pack, its
       # signed SHA256SUMS checked by `release last-objects` above (--reuse); then the
@@ -217,7 +215,7 @@ jobs:
           "$RUNNER_TEMP/host/longshot-packager" release sources --out "$RUNNER_TEMP/sources.pack" --version "$TAG" \
             --third-party-objects "$RUNNER_TEMP/third_party_objects" \
             --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$RUNNER_TEMP/longshot-rs/windows-x64/liblongshot_rs.a" \
-            --add "third_party/renhdrum/renhdrum.dll=$RUNNER_TEMP/renhdrum/renhdrum.dll" --tools "$BUNDLE/tools" \
+            --tools "$BUNDLE/tools" \
             --reuse "$RUNNER_TEMP/last-objects/sources.pack"
           mkdir -p dist
           "$RUNNER_TEMP/host/longshot-packager" release attach "$RUNNER_TEMP/longshot-builder.exe" \

@@ -1,8 +1,8 @@
 # longshot-builder for Linux (docs/dev/reference/builder.md, "What a release carries"): longshot-builder-<version>-linux-x64, one program
 # (linked against glibc 2.35, tools.lock's sysroot, the game's own floor; the dist profile: scripts/longshot_builder.py) that carries everything a player's PC builds the game with: the
-# sources, the release's third-party objects, RenHDrum's library and the build tools (tools.lock's linux-x64 bundle),
+# sources, the release's third-party objects, the game's Rust library and the build tools (tools.lock's linux-x64 bundle),
 # unpacked into its cache at the first use (build-driver's sources.rs). Built against glibc 2.35, the oldest system the game
-# it builds is for (glibc 2.35: RenHDrum's library is linked here). No game data is involved.
+# it builds is for (glibc 2.35: the game's Rust library is linked here). No game data is involved.
 # Called by release.yml with the version's name, it also makes the deltas from the channel's last releases and the
 # release's manifest for this platform (`longshot-packager release files`) and RecompLauncher's zip (`release
 # recomplauncher`), and uploads them. The program is compiled once: before its pack is attached
@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 60
     steps:
       # (git for the version, curl and xz for the downloads, zstd for the pack and the deltas (1.4.8: --patch-from), Python
-      # for the scripts, gcc for RenHDrum's link, against this glibc (2.35))
+      # for the scripts, against this glibc (2.35))
       - name: System packages
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -82,13 +82,13 @@ jobs:
             ${{ runner.temp }}/rust/crates
             ${{ runner.temp }}/tools-cache
             ${{ runner.temp }}/link-tools/.cache
-          key: release-downloads-linux-${{ hashFiles('Cargo.lock', 'third_party/renhdrum/Cargo.lock', 'scripts/renhdrum.py', 'tools.lock') }}
+          key: release-downloads-linux-${{ hashFiles('Cargo.lock', 'tools.lock') }}
           restore-keys: release-downloads-linux-
-      # (the pinned Rust (scripts/renhdrum.py's RUST) and Cargo.lock's crates, each checked by its SHA-256, into
-      # $RUNNER_TEMP/rust, which RenHDrum's build below takes too)
-      # (the compiled Rust of the shipped builder's compile: cargo's target folder, kept for trusted runs only (a run of
-      # main or a v* tag), by platform, profile, target and the pinned Rust
-      # (scripts/renhdrum.py), then Cargo.lock; another Cargo.lock restores the newest entry of the same toolchain.
+      # (the pinned Rust and Cargo.lock's crates, each checked by its SHA-256, into
+      # $RUNNER_TEMP/rust)
+      # (the compiled Rust, the packager's, the builder's and liblongshot_rs.a's: cargo's target folders, kept for trusted
+      # runs only (a run of main or a v* tag), by the pinned Rust (tools.lock) first, then Cargo.toml and Cargo.lock, and
+      # the commit built (inputs.ref); a restore never mixes in another compiler's objects or another commit's.
       # Unlike the downloads above, what it holds is not checked again: docs/dev/reference/ci.md, The release's cache)
       # (what links it, before there is a builder to install tools with: tools.lock's linux-x64 llvm and sysroot from
       # Longshot's store, each archive checked by its size and SHA-256, unpacked into $RUNNER_TEMP/link-tools)
@@ -99,9 +99,13 @@ jobs:
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/rust-work/target
-          key: release-rust-target-linux-dist-x86_64-unknown-linux-gnu-${{ hashFiles('scripts/renhdrum.py') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: release-rust-target-linux-dist-x86_64-unknown-linux-gnu-${{ hashFiles('scripts/renhdrum.py') }}-
+          path: |
+            ${{ runner.temp }}/rust-work/target
+            ${{ runner.temp }}/rust-game-work/target
+          key: release-rust-target-linux-${{ hashFiles('tools.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ inputs.ref }}
+          restore-keys: |
+            release-rust-target-linux-${{ hashFiles('tools.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
+            release-rust-target-linux-${{ hashFiles('tools.lock') }}-
       # (the program this release ships, the dist profile, compiled once, before it carries anything: linked by tools.lock's
       # clang (lld) against tools.lock's sysroot, glibc 2.35, the game's floor, which the build checks. Until its pack is attached
       # longshot-packager, compiled beside it, is this job's tool: it installs the tools, makes the third-party objects
@@ -124,8 +128,10 @@ jobs:
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.rust-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/rust-work/target
-          key: release-rust-target-linux-dist-x86_64-unknown-linux-gnu-${{ hashFiles('scripts/renhdrum.py') }}-${{ hashFiles('Cargo.lock') }}
+          path: |
+            ${{ runner.temp }}/rust-work/target
+            ${{ runner.temp }}/rust-game-work/target
+          key: release-rust-target-linux-${{ hashFiles('tools.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ inputs.ref }}
 
       # (every tool the Windows and the Linux builder carry is in tools.lock, every line's first URLs Longshot's store's,
       # and every line's archive there with its size and SHA-256: checked here, with the builder above, before anything
@@ -181,14 +187,7 @@ jobs:
           python3 -I scripts/longshot_builder.py game-rust --target linux --cache "$RUNNER_TEMP/rust" \
             --out "$RUNNER_TEMP/longshot-rs/linux-x64"
 
-      # (RenHDrum (host/rumble_renhdrum.c): renhdrum.so from third_party/renhdrum with scripts/renhdrum.py's pinned Rust,
-      # linked here against glibc 2.35; a player's build puts it beside the game)
-      - name: renhdrum.so
-        run: >-
-          python3 -I scripts/renhdrum.py build --target linux --linker gcc --cache "$RUNNER_TEMP/rust"
-          --out "$RUNNER_TEMP/renhdrum/renhdrum.so"
-
-      # (saved as soon as the last download is made (RenHDrum's Rust and crates, above), not at the job's end: a later
+      # (saved as soon as the last download is made (the Rust and the crates, above), not at the job's end: a later
       # step that fails then leaves the next run its downloads all the same)
       - name: Save the release's downloads (each checked by its SHA-256 when used)
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.release-cache.outputs.cache-hit != 'true'
@@ -199,9 +198,9 @@ jobs:
             ${{ runner.temp }}/rust/crates
             ${{ runner.temp }}/tools-cache
             ${{ runner.temp }}/link-tools/.cache
-          key: release-downloads-linux-${{ hashFiles('Cargo.lock', 'third_party/renhdrum/Cargo.lock', 'scripts/renhdrum.py', 'tools.lock') }}
+          key: release-downloads-linux-${{ hashFiles('Cargo.lock', 'tools.lock') }}
 
-      # (what the program carries: the sources, the objects, RenHDrum's library, the tools, each part a zstd member of its
+      # (what the program carries: the sources, the objects, the game's Rust library, the tools, each part a zstd member of its
       # own (`longshot-packager release sources`), several compressed at once; each member whose raw bytes and zstd
       # are the last release's is taken from that release's pack, kept by `release last-objects` above after its
       # signed SHA256SUMS were checked (--reuse), the bytes compressing it again would give; then a copy of the program
@@ -212,7 +211,7 @@ jobs:
           "$RUNNER_TEMP/host/longshot-packager" release sources --out "$RUNNER_TEMP/sources.pack" --version "$TAG" \
             --third-party-objects "$RUNNER_TEMP/third_party_objects" \
             --add "longshot-rs/prebuilt/linux-x64/liblongshot_rs.a=$RUNNER_TEMP/longshot-rs/linux-x64/liblongshot_rs.a" \
-            --add "third_party/renhdrum/renhdrum.so=$RUNNER_TEMP/renhdrum/renhdrum.so" --tools "$BUNDLE/tools" \
+            --tools "$BUNDLE/tools" \
             --reuse "$RUNNER_TEMP/last-objects/sources.pack"
           "$RUNNER_TEMP/host/longshot-packager" release attach "$RUNNER_TEMP/host/longshot-builder" \
             "$RUNNER_TEMP/sources.pack" --out "dist/longshot-builder-$TAG-linux-x64"
