@@ -156,9 +156,10 @@ jobs:
             --third-party-objects "$RUNNER_TEMP/third_party_objects"
       # (the game's Rust, longshot-rs over game/crates: liblongshot_rs.a with the pinned Rust, which a player's build
       # links instead of compiling Rust: build-compile's rust.rs)
+      # (LONGSHOT_MINGW: what compiles the crates' C, where the source has any)
       - name: liblongshot_rs.a
         run: |
-          python -I scripts/longshot_builder.py game-rust --target windows --cache "$RUNNER_TEMP/rust" \
+          LONGSHOT_MINGW="$LLVM_MINGW" python -I scripts/longshot_builder.py game-rust --target windows --cache "$RUNNER_TEMP/rust" \
             --out "$RUNNER_TEMP/longshot-rs/windows-x64"
 
       # (the compiled Rust, the builder's and liblongshot_rs.a's: cargo's target folders, kept for trusted runs only (a run
