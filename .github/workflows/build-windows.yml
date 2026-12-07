@@ -154,14 +154,12 @@ jobs:
             "$RUNNER_TEMP/host/longshot-packager" compile --work "$RUNNER_TEMP/third-party-work" \
             --store "$RUNNER_TEMP/third-party-work/store" --root "$PWD" --jobs "$(nproc)" \
             --third-party-objects "$RUNNER_TEMP/third_party_objects"
-      # (the game's Rust, longshot-rs over game/crates: liblongshot_rs.a with the pinned Rust, and beside it the key of the
-      # sources it was built from, which a player's build checks before it links it instead of compiling Rust:
-      # build-compile's rust.rs)
+      # (the game's Rust, longshot-rs over game/crates: liblongshot_rs.a with the pinned Rust, which a player's build
+      # links instead of compiling Rust: build-compile's rust.rs)
       - name: liblongshot_rs.a
         run: |
           python -I scripts/longshot_builder.py game-rust --target windows --cache "$RUNNER_TEMP/rust" \
             --out "$RUNNER_TEMP/longshot-rs/windows-x64"
-          "$RUNNER_TEMP/host/longshot-packager" rust-key --root "$PWD" > "$RUNNER_TEMP/longshot-rs/windows-x64/sources.key"
 
       # (renhdrum.dll, the DualSense haptics' back end (host/haptic.c), from third_party/renhdrum with the pinned Rust and the
       # llvm-mingw above. --target windows: this runner is Linux)
@@ -219,7 +217,6 @@ jobs:
           "$RUNNER_TEMP/host/longshot-packager" release sources --out "$RUNNER_TEMP/sources.pack" --version "$TAG" \
             --third-party-objects "$RUNNER_TEMP/third_party_objects" \
             --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$RUNNER_TEMP/longshot-rs/windows-x64/liblongshot_rs.a" \
-            --add "longshot-rs/prebuilt/windows-x64/sources.key=$RUNNER_TEMP/longshot-rs/windows-x64/sources.key" \
             --add "third_party/renhdrum/renhdrum.dll=$RUNNER_TEMP/renhdrum/renhdrum.dll" --tools "$BUNDLE/tools" \
             --reuse "$RUNNER_TEMP/last-objects/sources.pack"
           mkdir -p dist
