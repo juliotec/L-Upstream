@@ -1,143 +1,133 @@
 # Mods
 
-Longshot loads mods that replace or add the game's files: textures, models, texts, sounds and other data. Mods that
-change the game's code with patch files work too, once the game has been built again with them
-([below](#mods-that-change-the-games-code)). This page covers installing mods, turning them off, their order and
-checking that they loaded.
+Mods change how the game looks, plays and sounds: HD textures, new music, trackers, timers, new rules and more. This
+page shows how to install them, which kinds Longshot plays, how to stay safe, and where to start if you want to make
+your own.
 
-## Before you start
-
-- **Back up your saves.** A mod can change what gets saved, and removing it later doesn't undo progress made with it.
-  See [where Longshot keeps them](saves.md#where-longshot-keeps-them).
-- **Stop the game.** Mods are found once, when the game starts: add, remove, rename or edit them with the game
-  closed, then start it again.
+> **Back up your saves first.** A mod can change what gets saved, and removing it later doesn't undo that. See
+> [where Longshot keeps them](updates-and-saves.md#where-longshot-keeps-them).
 
 ## Install a mod
 
-1. **Open the game folder.** In the launcher, select the version and choose **Open folder**. Each version has its
-   own game folder, so each has its own mods.
-2. **Make a `mods` folder** there, beside `image.bin`, if there isn't one yet.
-3. **Put each mod in a folder of its own** inside `mods`, with the mod's `romfs` folder in it (and its `exefs` and
-   `cheats` folders, when it has them):
+Open the launcher's **Mods** page from the tabs at the top.
 
-   ```text
-   mods/
-     01-hd-textures/
-       romfs/
-         ...
-     02-new-music/
-       romfs/
-         ...
-   ```
+<a href="images/guide/launcher-mods.png">
 
-   Most mods made for emulators already come in this layout: unpack them into `mods` as they are. Their deeper
-   layouts work too, such as `mods/contents/<title id>/<name>/romfs`.
-4. **Start the game.**
+![The launcher's Add mods page, opened from Mods: Add a file, Add a folder and Manage repositories at the top, and a Search mods bar.](images/guide/launcher-mods.png)
 
-An update of the game keeps your `mods` folder. A mod made for an older version of the game files may need an update
-of its own.
+</a>
 
-## Turn a mod off
+### Add a mod you downloaded
 
-Open Longshot's menu in the game (<kbd>F1</kbd>) and go to the **Mods** tab (it is there when you have mods). It
-lists your mods, each On or Off: Left and Right switch the selected one. The change applies at the next start, and
-closing the menu offers the restart.
+1. Click **Add mods**.
+2. Choose **Add a file** for a `.lsmod` or a `.zip`, or **Add a folder** for a mod's folder. You can also drop the file
+   or folder onto the page.
+3. The mod shows up under **Your mods**, switched on. Mod changes apply the next time the game starts.
 
-With the game closed you can also rename a mod's folder so that it starts with `_` or `-`, for example
-`_02-new-music`. Everything inside it is then left out, and the mod is not on the tab. Remove the `_` to bring it
-back. Delete the folder to remove the mod for good.
+The launcher checks what you picked and tells you if it isn't a mod (a game file, for example).
 
-The tab's switches and order are kept in `mods.json`, beside your settings file (`longshot_options.ini`),
-so an update of the game keeps them.
+**Open mods folder** opens the `mods` folder of your current profile. Putting a mod there works too, but a mod you
+copy in yourself starts **off**: switch it on in the list.
 
-`longshot_mods.txt`, where much older builds kept the list, is no longer read. If your game folder still has one and
-no `mods.json` was ever made from it (no `longshot_mods.txt.imported` beside it), its order and switches are not
-carried over: every mod starts on, in the order of the mods' paths. Set them again on the Mods tab once.
+> **Don't install mods into the game's own files.** Longshot doesn't read a `mods` folder in the game folder, and
+> mixing files into the game can break it. Always use **Add mods**, or the `mods` folder the launcher opens.
 
-## When two mods change the same file
+### Get mods from a repository
 
-The one lower in the Mods tab's list wins. On the tab, Enter picks the selected mod up and Up and Down move it; the
-new order applies at the next start. Until you move something, the list is in the order of the mods' paths inside
-`mods`, ignoring case, so numbering the folders (`01-...`, `02-...`) still sets it: here `02-new-music` wins over
-`01-hd-textures` for any file they both have. Files that only one mod has are used either way, and the tab says
-how many of a mod's files a lower mod takes.
+Mod authors share their mods in **repositories**. There is no central store: you choose the ones you follow.
 
-## Mods that make files bigger
+1. Click **Add mods**, then **Manage repositories**.
+2. Paste the repository's address. The launcher shows what it holds and its signing key: check the key with the
+   repository's owner, then add it.
+3. Back on **Add mods**, find its mods under **Discover mods** (or **Search mods**) and click **Install**.
 
-The game sets aside a fixed amount of memory for each of its files, in a resource size table
-(`System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs`). A mod with larger files, such as HD
-textures, ships that table with its entries grown. Without it the game leaves the mod's file out, or a loading screen
-waits forever.
+Mods from a repository stay up to date: when a new version is out, the mod offers **Update to** that version.
 
-You don't have to combine tables yourself. At each start Longshot makes one table from the game's and every enabled
-mod's (the larger entry wins), and raises the entry of any mod file that is bigger than its entry says, so mods that
-each make files bigger load together. The button prompts' sizes are in it too, so your controller's icons keep
-working. The first start after you add large mods can take a few seconds longer while their files are measured.
+### Switch, order and remove
 
-## Check that a mod loaded
+Select a mod to see its details on the side, with **Enable** / **Disable**, **Settings** (when it has some), **Details**
+and **Uninstall**. Drag a mod by its handle to change the load order: when two mods change the same file, the one lower
+in the list wins. Mods marked **Loads last** stay at the bottom.
 
-Open `longshot_log.txt` in the game folder's `logs` folder after a start:
+Each profile has its own mods. You can also switch mods and their permissions in the game, in Longshot's menu
+(<kbd>F1</kbd>) on the **Mods** tab.
 
-| The log says | It means |
-|---|---|
-| `mods: 2 mods from ...` | The mods found, and the folder they came from |
-| `mods: the list (the order and the switches) is ...` | Which `mods.json` this start read |
-| `mods: 01-hd-textures: 154 RomFS files (...)` | That mod is on, with this many files |
-| `mods: ... <- ...` | The game read that file from a mod |
-| `mods: none in ...` | A `mods` folder with no mod in it: check that each mod has its `romfs` folder |
-| `mods: ...: off (the Mods tab)` | A mod you switched off on the tab |
-| `mods: ... is off (its name starts with _)` | A folder you turned off by its name |
-| `mods: resource size table: ...` | The one size table made from your mods' tables |
-| `mods: ...: ExeFS ...: built into the game` | That code patch is in this build of the game |
-| `mods: ...: ExeFS ...: not in the game yet: ...` | That code patch waits for a build (below) |
+## Kinds of mods
 
-No `mods:` lines at all means there is no `mods` folder in this version's game folder.
+### Longshot mods
 
-## Mods that change the game's code
+Mods made for Longshot with its own [mod API](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/README.md),
+written in TypeScript. They come as a `.lsmod` file, a `.zip` or a folder with a `mod.toml`. They can add HUDs,
+trackers, timers, new rules, items, characters, a photo mode and more, and can bring game files, textures and settings
+of their own.
 
-Some mods have an `exefs` folder with patch files (`.ips`, `.pchtxt`): a new menu page, a gameplay change, a frame
-rate patch. Longshot builds the game's code ahead of time, so such a patch is not read at a start: it goes in when the
-game is built, and only from a Longshot mod (a folder with `mod.json` in your profile's `mods` folder). A mod made for
-emulators is imported once, which makes it a Longshot mod:
+### Mods made for emulators
 
-```text
-Longshot.exe mod import <the mod's folder>
-```
+Longshot also plays the usual Switch mod layouts, as a `.zip` or a folder:
 
-1. **Import the mod.** A mod left in an emulator's layout in your profile's `mods` folder (`romfs`, `exefs` or
-   `cheats` folders and no `mod.json`) is left out: Longshot says so at each start, naming it, until it is imported.
-2. **Start Longshot.** It builds the patches of the mods that are on into the game. Only the game code the patches
-   change is rebuilt, so this takes seconds to a minute or two.
-3. The Mods tab says for each mod whether its patches are built into the game.
+- **Game file mods (RomFS)**: a `romfs` folder that replaces or adds the game's files: textures, models, texts,
+  sounds and other data.
+- **Code patches (ExeFS)**: an `exefs` folder with `.ips` or `.pchtxt` patches, or a console patch set
+  (`atmosphere/exefs_patches/...`). Longshot builds these into the game, so the first start after adding one takes a
+  little longer.
+- **Cheats**: a `cheats` folder in Atmosphere's text format. Turn each cheat on or off on the mod's page in the game's
+  **Mods** tab.
 
-A mod's patches in a game folder's `mods` folder are never built in: their files and cheats load, their code does
-not, so such a mod can look half there (a menu page that does nothing). Import it.
+### Other add-ons
 
-A patch made for another version of the game is left out, and the tab says so.
+- **Texture packs**: PNG images that replace the game's textures at any resolution.
+- **ReShade presets**: picked in Longshot's menu.
 
-**Cheats** in a mod's `cheats` folder (Atmosphere's text format) are listed under the mod on the Mods tab and
-switched there, at once. Cheats that change the game's code are not supported and are listed as such.
+### What doesn't work yet
 
-## What doesn't work
+Code modules that patch the game when they start (exlaunch and similar), and cheats that change the game's code. The
+mod's page in the **Mods** tab tells you when part of a mod is left out, and why.
 
-- **Code modules.** A mod whose `exefs` folder holds a `subsdk` file brings its own program code. That part is not
-  loaded; the mod's other files still are.
-- **Installers.** Nothing downloads or unpacks mods for you: you put them in the `mods` folder, and the Mods tab
-  switches and orders what is there.
+## Mods and safety
 
-Longshot rewords one of the game's texts for a PC (a hint that names the console's built-in microphone). A mod that
-has its own copy of that text file wins over the rewording.
+Mods are made by other players, not by the Longshot team. Here is how much each kind can do.
 
-## For mod authors
+| Kind | Safe? | Why |
+|---|---|---|
+| Longshot mod using only the mod API | **Yes** | It can only do what the API offers, and only with your permission |
+| Game file mods (RomFS), texture packs | **Yes** | They only replace the game's files: no code |
+| Code patches (ExeFS), code modules | **Can be unsafe** | They change the game's own code |
+| Longshot mod with custom hooks or the unsafe tier | **Can be unsafe** | Full access to the running game |
 
-The [file mod contract](../dev/reference/mods.md) covers discovery, the order, conflicting files, the size table,
-disabling and what the loader does not provide, with an example checked without the game. Also:
+### Longshot mods are sandboxed
 
-- **Code patches** apply when their file's name (IPS) or its `@nsobid` line (pchtxt) is the game code's build id,
-  `E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348`. `exefs_patches.txt` in the game folder lists what the build applied.
-  Bytes a patch writes into a word the game's loader relocates are left out, and that file says how many.
-- **Cheats** run as Atmosphere runs them, every frame (opcodes 0 to A and C0 to C3), from
-  `mods/<name>/cheats/E0F3CCFAF50065AE.txt`. `{Master}` codes are always on.
-- **The size table** Longshot makes at each start is written to `modcache/rsizetable.zs` in the game folder.
-- **Elsewhere:** `HOS_MODS=<folder>` in `longshot_env.txt` names the folder that holds the mods, not one mod's
-  `romfs`. `HOS_TEXTS=0` shows the game's own texts instead of the ones reworded for a PC.
+A Longshot mod reaches the game only through the mod API. It can't touch your files, the game's memory or the network
+on its own: each thing it may do is a **permission**, described in plain words ("Can see what happens in your game",
+"Can give you items", "Can keep its own data on this PC"...). It gets a permission only when you allow it, and you can
+take it back on the mod's **Permissions** page in the game's **Mods** tab. Before a mod reaches the internet or your
+home network, Longshot asks you in a window of its own, naming what it wants to reach.
+
+That holds for mods that stick to the API's named features. Some mods ask for more, and the launcher tags them
+**Unsafe**:
+
+- **Custom hooks**: a mod with its own hook sites (a `sites.toml`) hooks the game's code at places Longshot never named.
+- **The unsafe tier**: reading or changing the game's memory directly. Changing it can run any code on your PC, as you.
+- **Code patches** (`exefs`) of its own.
+
+These have full access to the running game. Allow them only for mods whose source you trust.
+
+### What the launcher asks you
+
+- When a mod needs permissions, the launcher's play screen says **Mods need your approval**. Click **Review
+  permissions** to see what each mod asks for and accept it.
+- A mod whose code waits for your approval is tagged **Review…**. Mods that can do more than the API allows are tagged
+  **Unsafe**, with a note on what they can do.
+- You are asked again whenever a mod or what it asks for changes.
+
+### Be careful
+
+- Install mods only from people and repositories you trust.
+- **Never run an `.exe` or add DLLs that a mod asks for.** Longshot mods never need either: everything installs through
+  **Add mods**. A "mod" that asks you to run a program or copy DLLs into the game can do anything to your PC.
+- Read what a mod asks for before you accept it. A texture mod has no reason to want the network.
+
+## Make your own mods
+
+Longshot mods are written in TypeScript, and all you need to start is the launcher and a game it built. Follow
+[the modding docs](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/README.md): they start
+with a tutorial for your first mod and come with dozens of example mods.

@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include "../gpu/vk/compat/longshot_env.h"
+#define SPIRV_PACK_NO_ZSTD   // (the store keeps its blobs as they are here: tests/spirv_pack_test.cpp has zstd's)
 #include "../gpu/vk/spirv_pack.h"
 
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); std::exit(1); } } while (0)
@@ -114,12 +115,13 @@ std::string disk_path;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_taken;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (a record that could not be written stops the saves: no write fails here)
 FILE* disk_idx = nullptr;
 bool disk_listing = true;
 bool disk_on = true;
 bool disk_zstd = false;
 // (the shader store, as vk_progcache.cpp has it: off here, the stages' code read from the file)
-spirv_pack::Store store;
+spirv_pack::Store* store = new spirv_pack::Store;   // (as vk_progcache.cpp holds it)
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -137,6 +139,14 @@ void module_id_learned(uint64_t, uint64_t, VkShaderModule) {}
 void descriptor_arrays_note(const Program&) {}   // (the census of indexed descriptor arrays, vk_programs.cpp: none here)
 bool env_on(const char*) { return false; }
 #define PROF_EXACT() ((void)0)
+namespace rt {   // (the ray tracing hooks the cache functions call: off here)
+enum : int { kAO = 1, kShadow = 2, kGI = 4, kRefl = 8 };
+inline int mode() { return 0; }
+inline bool on() { return false; }
+template <class P, class S> inline void scene_program_translated(const P&, const S&) {}
+inline bool gi_patch_fragment(std::vector<uint32_t>&) { return false; }
+inline uint32_t refl_patch_fragment(std::vector<uint32_t>&, bool) { return 0; }
+}
 
 size_t ZSTD_compressBound(size_t src_size) { return src_size + 32; }
 size_t ZSTD_compress(void* dst, size_t dst_cap, const void* src, size_t src_size, int) {

@@ -5,7 +5,7 @@ as the pixels the same in both frames, and the minimap, the button prompts' see-
 animated failed the guess: they were moved with the scene, smeared and shaking at every turn of the camera. Now the picture is
 copied right after the upscale (vk_framegen.cpp framegen_hud_before), and at the present what the game drew over it since is
 marked in the interpolation source's alpha (hud_source, shaders/fg_hud.comp), which the patched interpolation reads
-(Inputs::hud_mask; scripts/shaders.py FI_PATCHES 3). By default the mask pass also writes the copy itself, cropped as
+(Inputs::hud_mask; gpu/vk/shaders/recipes.toml's patches, 3). By default the mask pass also writes the copy itself, cropped as
 the frame, and FSR 3.1 is given that as its HUD-less colour with the frame as presented over it (Inputs::present: AMD's
 HUD-less mode, #1310 after #1464); RX_VK_FSR_FG_HUDLESS=0 gives the marked source instead (not run here: read once).
 Laid over whole, the presented frame brought the real frame's scene through the HUD's see-through parts, a halo around
@@ -23,26 +23,31 @@ Vulkan and the FSR 3.1 backend, no GPU and no game:
     to the generated scene. The first sRGB fit afterwards starts without a prior sample;
   - the next present with no new copy (a menu, a movie: no gameplay upscale): the frame as it is, the HUD guessed, not last
     frame's picture;
-  - the picture destroyed or moved since the copy, or not the presented picture's size: the frame as it is;
+  - a reduced output at the presented crop's origin: capture and compare at the crop's own extent;
+  - the picture destroyed or moved since the copy, or an unmatched extent or origin: the frame as it is;
   - a picture not in the scene's formats (a movie's RGBA8), or FSR 3.1 not asked for: nothing copied.
 
     python -I -B tests/test_fsr3fi_hud_mask.py --headers <Vulkan-Headers/include> [--cxx g++]
 """
 import argparse
-import ast
 import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block, between  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYER_HELPERS = ("bool hud_layer_wanted(", "bool hudless_wanted(", "VkFormat hud_layer_format(", "bool hud_layer(")
+# (NVIDIA DLSS Frame Generation's part, #1075: its UI pass among the HUD's helpers, and the gate the copies share)
+DLSS_HELPERS = ("bool hud_ui(", "bool hudless_pq(")
+GATE = ("bool dlss_fg_takes_hud(", "bool dlssg_takes_hud(", "bool framegen_hud_wanted(")
 
 PREFIX = r'''
 #include <algorithm>
@@ -69,7 +74,7 @@ constexpr int kMaxMult = 8;
 '''
 
 STUBS = r'''
-struct { int framegen = 2, hdr_peak = 1000, hdr = 0; } opts;
+struct { int framegen = 2, hdr = 0; } opts;
 struct { bool hdr = false; } dev;
 constexpr uint32_t FG_HUD_COMP_SPV[] = {0};
 constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
@@ -77,6 +82,20 @@ constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
 [[maybe_unused]] constexpr uint32_t FG_HUD_COMPOSITE_COMP_SPV[] = {2};
 [[maybe_unused]] constexpr uint32_t FG_HUD_LAYER_RGBA8_COMP_SPV[] = {3};
 [[maybe_unused]] constexpr uint32_t FG_HUD_COMPOSITE_RGBA8_COMP_SPV[] = {4};
+[[maybe_unused]] constexpr uint32_t FG_HUD_UI_COMP_SPV[] = {6};
+// (vk_dlss.cpp's and vk_framegen.cpp's: NVIDIA DLSS Frame Generation through NGX not making the frames here (dlss_fg_most 0),
+// so the HUD copies are FSR 3.1's alone, #1075; its UI recomposition off)
+bool dlss_fg_hudless_wanted() { return true; }
+bool dlss_fg_uir() { return false; }
+int dlss_fg_most() { return 0; }
+// (NVIDIA Streamline's DLSS-G: not making the frames here either)
+bool dlssg_hudless_wanted() { return true; }
+int dlssg_making() { return 0; }
+bool ui_modal() { return false; }
+VkSampler hud_nearest() { return fg.nearest; }   // (the HUD passes' sampler: frame generation's)
+int framegen_now() { return 2; }
+// (its Native HDR HUD-less colour, hudless_pq: never asked here, DLSS-G not making the frames)
+[[maybe_unused]] constexpr uint32_t FG_HUDLESS_PQ_COMP_SPV[] = {7};
 #define BUILTIN_SPV_ARGS(words) words, sizeof words
 struct Texture {   // (vk_texture.h's, the fields framegen_hud_before reads)
     VkImage image = VK_NULL_HANDLE;
@@ -100,7 +119,10 @@ bool make_pipe(Pipe& p, const uint32_t* code, size_t, std::initializer_list<VkDe
     p.pipe = handle<VkPipeline>(), p.layout = handle<VkPipelineLayout>(), p.set = handle<VkDescriptorSetLayout>();
     return ++made_pipes, true;
 }
-bool make_img(Img& i, uint32_t, uint32_t, VkFormat, VkImageUsageFlags) {
+struct ImageAllocation { uint32_t w, h; VkFormat format; };
+std::vector<ImageAllocation> image_allocations;
+bool make_img(Img& i, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags) {
+    image_allocations.push_back({w, h, format});
     i.image = handle<VkImage>(), i.view = handle<VkImageView>();
     return ++made_images, true;
 }
@@ -250,7 +272,7 @@ int main() {
     alive.push_back({picture.gpu, &picture});
     uint64_t sequence = 0;
     const auto present = [&](int cur) {
-        hud_source(cmd, cur, 2560, 1440, 0, 0, 2560, 1440, false);
+        hud_source(cmd, fg.frames[cur].view, fg.color_format, 2560, 1440, 0, 0, 2560, 1440, false);
         CHECK(fsr3fi_frames(cmd, set, cur, 2560, 1440, ++sequence, false, t, slot, 1) == 1);
         return fsr3fi::given;
     };
@@ -298,7 +320,7 @@ int main() {
 
     // (a crop of the picture: the mask's corner in it)
     framegen_hud_before(cmd, &picture, 0);
-    hud_source(cmd, 0, 2560, 1440, 320, 0, 1920, 1440, false);
+    hud_source(cmd, fg.frames[0].view, fg.color_format, 2560, 1440, 320, 0, 1920, 1440, false);
     CHECK(fsr3fi_frames(cmd, set, 0, 1920, 1440, ++sequence, false, t, slot, 1) == 1 && fsr3fi::given.present);
     CHECK(passes.size() == 4 && passes[3].pc[0] == 320 && passes[3].pc[1] == 0 && passes[3].pc[2] == 1920 &&
           passes[3].pc[3] == 1440 && passes[3].pc[4] == 0 && passes[3].w == 1920);
@@ -314,7 +336,7 @@ int main() {
     fg.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     const size_t fits_before_pq = fits.size(), composites_before_pq = overs.size();
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 1, 2560, 1440, 0, 0, 2560, 1440, true));
+    CHECK(hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2560, 1440, true));
     CHECK(fsr3fi_frames(cmd, set, 1, 2560, 1440, ++sequence, true, t, slot, 1) == 1);
     CHECK(passes.size() == 5 && passes[4].pc[4] == 1);
     CHECK(passes[4].pipe == hud.mask_pq.pipe && hud.mask_pq.pipe != hud.mask.pipe);
@@ -344,8 +366,51 @@ int main() {
 
     // (a picture not the presented picture's size: no mark)
     framegen_hud_before(cmd, &picture, 0);
-    hud_source(cmd, 1, 3840, 2160, 0, 0, 3840, 2160, false);
+    hud_source(cmd, fg.frames[1].view, fg.color_format, 3840, 2160, 0, 0, 3840, 2160, false);
     CHECK(fsr3fi_frames(cmd, set, 1, 3840, 2160, ++sequence, false, t, slot, 1) == 1 && !fsr3fi::given.present);
+
+    // A 1152p output is cropped from the 1440p present texture. The gameplay upscale and HUD share the compact picture.
+    {
+        Texture reduced = picture;
+        reduced.width = 2048, reduced.height = 1152, reduced.image = handle<VkImage>(), reduced.gpu = 0x90000000;
+        alive.push_back({reduced.gpu, &reduced});
+        const size_t first_copy = copies.size(), first_alloc = image_allocations.size();
+        framegen_hud_before(cmd, &reduced, 0);
+        CHECK(hud_source(cmd, fg.frames[0].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, false));
+        CHECK(copies.size() == first_copy + 2);
+        for (size_t i = first_copy; i < copies.size(); ++i)
+            CHECK(copies[i].src == reduced.image && copies[i].w == 2048 && copies[i].h == 1152);
+        for (size_t i = first_alloc; i < image_allocations.size(); ++i)
+            CHECK(image_allocations[i].w == 2048 && image_allocations[i].h == 1152);
+        CHECK(passes.back().pc[0] == 0 && passes.back().pc[1] == 0 && passes.back().w == 2048 && passes.back().h == 1152);
+        CHECK(fits.back().pc[4] == 0);
+        CHECK(fsr3fi_frames(cmd, set, 0, 2048, 1152, ++sequence, false, t, slot, 1) == 1);
+        CHECK(fsr3fi::given.present == fsr3fi::given.color && fsr3fi::given.color == passes.back().views[4]);
+
+        // Equal extent does not establish alignment with an offset crop. A rejected crop also invalidates its capture.
+        framegen_hud_before(cmd, &reduced, 0);
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 16, 0, 2048, 1152, false));
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, false));
+        framegen_hud_before(cmd, &reduced, 0);
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 16, 2048, 1152, false));
+        framegen_hud_before(cmd, &reduced, 0);
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1151, false));
+
+        // A compact Native HDR picture still supplies only the PQ HUD mask.
+        fg.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        const size_t fits_before = fits.size();
+        framegen_hud_before(cmd, &reduced, 0);
+        CHECK(hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, true));
+        CHECK(fsr3fi_frames(cmd, set, 1, 2048, 1152, ++sequence, true, t, slot, 1) == 1);
+        CHECK(passes.back().pipe == hud.mask_pq.pipe);
+        CHECK(image_allocations.size() >= 2);
+        CHECK(image_allocations[image_allocations.size() - 2].format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+        CHECK(image_allocations.back().format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+        CHECK(fsr3fi::given.hud_mask && fsr3fi::given.color == passes.back().views[3] && fits.size() == fits_before);
+        CHECK(fsr3fi::given.color_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+        fg.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+        alive.pop_back();
+    }
 
     // (not the scene's formats: a movie's RGBA8 upscale is not copied; nor anything at another level)
     size_t n = copies.size();
@@ -381,7 +446,7 @@ int main() {
         layer_pipes_fail = true;
         const size_t o = overs.size();
         framegen_hud_before(cmd, &fresh, 0);
-        hud_source(cmd, 0, 1920, 1080, 0, 0, 1920, 1080, false);
+        hud_source(cmd, fg.frames[0].view, fg.color_format, 1920, 1080, 0, 0, 1920, 1080, false);
         CHECK(fsr3fi_frames(cmd, set, 0, 1920, 1080, ++sequence, false, t, slot, 1) == 1);
         CHECK(fsr3fi::given.present == fg.frames[0].view && fsr3fi::given.color != fg.frames[0].view);
         CHECK(overs.size() == o);
@@ -406,11 +471,8 @@ def pixel_fixture(source):
     # Use the actual mask expression and the patched FSR shader that consumes it.
     shader = (source / "gpu/vk/shaders/fg_hud.comp").read_text(encoding="utf-8")
     alpha = re.search(r"imageStore\(dst, g, vec4\(shown, (.*?)\)\);", shader)[1]
-    tool = ast.parse((source / "scripts/shaders.py").read_text(encoding="utf-8"))
-    patches = next(node.value for node in tool.body if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == "FI_PATCHES" for target in node.targets))
-    patched = "\n".join(edit.elts[1].value for edits in patches.values for edit in edits.elts
-                        if isinstance(edit.elts[1], ast.Constant))
+    recipes = tomllib.loads((source / "gpu/vk/shaders/recipes.toml").read_text(encoding="utf-8"))
+    patched = "\n".join(p["new"] for p in recipes["fsr3"]["patches"])
     hud = block(patched, "FfxBoolean LongshotHud(")
     static_pixel = block(patched, "void LongshotStaticPixel(").replace("inout ", "").replace("fColor,", "&fColor,")
     static_pixel = static_pixel.replace("fInPaintingWeight)", "&fInPaintingWeight)")
@@ -427,17 +489,19 @@ def main():
     fg = (a.source / "gpu/vk/vk_framegen.cpp").read_text(encoding="utf-8")
     structs = between(fg, "struct Img {", "int64_t now_ns()")
     hud = between(fg, "struct HudState {", "void hud_retire(")
+    # (the HUD copies' gate, framegen_hud_wanted, and DLSS-G's part in it, before the state: in a source that has them)
+    gate = "".join(block(fg, m) + "\n" for m in GATE if m in fg)
     # (the HUD layer's helpers are hud_source's: a source without them has a hud_source that does not call them, and fails
     # below for what it does, not for what it lacks)
     functions = "\n".join(block(fg, m) for m in ("void hud_retire(", "void hud_free_dead(", "bool hud_image(",
                                                   "bool hud_layer_wanted(", "bool hudless_wanted(",
-                                                  "VkFormat hud_layer_format(", "bool hud_layer(",
+                                                  "VkFormat hud_layer_format(", "bool hud_layer(", "bool hud_ui(", "bool hudless_pq(",
                                                   "bool hud_source(", "void framegen_hud_before(",
                                                   "int fsr3fi_frames(")
-                          if m in fg or m not in LAYER_HELPERS)
+                          if m in fg or m not in LAYER_HELPERS + DLSS_HELPERS)
     with tempfile.TemporaryDirectory(prefix="fsr3fi-hud-mask-") as temp:
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        cpp.write_text(PREFIX + structs + STUBS + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + PREFIX + structs + STUBS + gate + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-Wno-unused-function", "-Wno-unused-parameter", "-pthread", "-I" + str(a.headers), str(cpp),
                         "-o", str(exe)], check=True)

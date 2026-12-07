@@ -2,7 +2,7 @@
 (read and unpacked), atomic writes and subprocesses that stop with a clear message. Python's
 standard library only.
 
-fetch.py, renhdrum.py, check_third_party.py, longshot_builder.py and shaders.py import it. python -I leaves
+fetch.py, rust_toolchain.py, check_third_party.py and longshot_builder.py import it. python -I leaves
 scripts/ off sys.path, so each puts its own folder there first. (The release tool, release.py, lives in MagicBeanDev/Tooling
 and does not import it.)
 """
@@ -10,7 +10,9 @@ import hashlib
 import io
 import os
 import subprocess
+import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 
@@ -34,10 +36,11 @@ def read_url(url, timeout=120):
         return r.read()
 
 
-def download(urls, dest, sha256, size=None, timeout=600, tries=1, opener=None, progress=None):
+def download(urls, dest, sha256, size=None, timeout=600, tries=1, wait=0, opener=None, progress=None):
     """The first of urls (one URL or a list) that gives bytes with this SHA-256, into dest through dest.part, which is
     removed whatever happens: True when downloaded, False when dest has those bytes already. A URL whose connection fails
-    is asked again, tries times in all; more than size bytes are refused. Raises OSError (no answer) or ValueError (other
+    is asked again, tries times in all, wait seconds after the first failure and twice as long after each next one (a
+    server unreachable for a moment); more than size bytes are refused. Raises OSError (no answer) or ValueError (other
     bytes) for the last URL. opener(url, timeout=...): a file-like answer in place of urllib's (the tests);
     progress(bytes so far) after each block."""
     if os.path.isfile(dest) and sha256_file(dest) == sha256:
@@ -45,7 +48,9 @@ def download(urls, dest, sha256, size=None, timeout=600, tries=1, opener=None, p
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     part, error = dest + ".part", OSError("no URL")
     for url in [urls] if isinstance(urls, str) else urls:
-        for _ in range(tries):
+        for attempt in range(tries):
+            if attempt and wait:
+                time.sleep(wait * 2 ** (attempt - 1))
             try:
                 _fetch(url, part, sha256, size, timeout, opener or urlopen, progress)
                 os.replace(part, dest)
@@ -91,15 +96,67 @@ def archive_files(source, lead=""):
                     if m.isfile() and m.name.startswith(lead)}
 
 
+def inside_filter(member, dest):
+    """tarfile's "data" filter, but a link's target resolved from the member's own folder: Python 3.10's and 3.11's
+    backports resolved a relative link from the destination instead (gh-107845), refusing llvm-mingw's
+    `<arch>/include -> ../generic-w64-mingw32/include`. Nothing written or linked outside dest"""
+    dest = os.path.realpath(dest)
+
+    def plain(name):
+        # (Windows reads a \ as a separator and a : as a drive's or a stream's; build-tools' paths.rs refuses both too)
+        return not (name.startswith("/") or "\\" in name or ":" in name)
+
+    def inside(path):
+        return os.path.commonpath([dest, path]) == dest
+
+    # (where the member lands, the links already unpacked followed: what a relative link is resolved from)
+    folder = os.path.realpath(os.path.join(dest, os.path.dirname(member.name)))
+    # (and what is written there: through a link at its own place too. A link member replaces what is there)
+    place = folder if member.issym() else os.path.realpath(os.path.join(dest, member.name))
+    if not plain(member.name) or ".." in member.name.split("/") or not inside(folder) or not inside(place):
+        raise tarfile.OutsideDestinationError(member, member.name)
+    if member.issym() or member.islnk():
+        target = os.path.join(folder if member.issym() else dest, member.linkname)
+        if not plain(member.linkname) or not inside(os.path.realpath(target)):
+            raise tarfile.LinkOutsideDestinationError(member, target)
+        return member.replace(mode=None if member.issym() else member.mode & 0o755, uid=None, gid=None,
+                              uname=None, gname=None, deep=False)
+    if not (member.isfile() or member.isdir()):
+        raise tarfile.SpecialFileError(member)
+    return member.replace(mode=member.mode & 0o755 | (0o600 if member.isfile() else 0o700), uid=None, gid=None,
+                          uname=None, gname=None, deep=False)
+
+
 def extract(archive, folder):
-    """A zip's or a tar's members into folder. A tar goes through the "data" filter where Python has it (3.12): nothing
-    written outside folder, its links inside it kept"""
+    """A zip's or a tar's members into folder. A tar goes through the "data" filter on Python 3.12 and later, else
+    inside_filter (the same rules, with the backports' link bug fixed): nothing written outside folder, its links inside
+    it kept"""
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as z:
             z.extractall(folder)
         return
     with tarfile.open(archive) as t:
-        t.extractall(folder, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+        if sys.version_info >= (3, 12):
+            t.extractall(folder, filter="data")
+        elif hasattr(tarfile, "data_filter"):
+            t.extractall(folder, filter=inside_filter)
+        else:
+            t.extractall(folder)
+
+
+def lock_lines(name, system):
+    """tools.lock's lines of the tool name for system (one an archive), each (version, sha256, size, prefix, urls): Rust's
+    rustc, cargo and standard library are three. For what must run before there is a build-tools program (builder/crates/
+    build-tools, the lock's reader); SystemExit when there is none"""
+    found = []
+    with open(os.path.join(ROOT, "tools.lock"), encoding="utf-8") as f:
+        for line in f:
+            w = line.split()
+            if len(w) >= 9 and w[0] == "tool" and (w[1], w[3]) == (name, system):
+                found.append((w[2], w[4], int(w[5]), w[7], w[8:]))
+    if not found:
+        raise SystemExit("tools.lock has no %s line for %s" % (name, system))
+    return found
 
 
 def write_text(path, text):

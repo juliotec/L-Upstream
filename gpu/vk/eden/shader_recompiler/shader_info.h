@@ -196,6 +196,7 @@ inline constexpr u32 kSimTurfStorageBit = 0x80000000u, kSimTurfStoragePool = 0x4
 
 struct TextureBufferDescriptor {
     bool has_secondary;
+    bool shift_single_word{};
     u32 cbuf_index;
     u32 cbuf_offset;
     u32 shift_left;
@@ -235,6 +236,7 @@ struct TextureDescriptor {
     bool is_multisample;
     bool is_integer;
     bool has_secondary;
+    bool shift_single_word{};
     u32 cbuf_index;
     u32 cbuf_offset;
     u32 shift_left;
@@ -392,7 +394,7 @@ struct Info {
     std::array<u32, MAX_CBUFS> constant_buffer_used_sizes{};
     u32 nvn_buffer_base{};
     // (longshot) storage buffer tables: NVN descriptors (address, size) at cbuf_offset + 16k of a constant buffer,
-    // which global memory accesses pick at run time (OoT's froxel fog: c4 + 0xe0 + 16 * a loop index). The global
+    // which global memory accesses pick at run time (the game's froxel fog: c4 + 0xe0 + 16 * a loop index). The global
     // memory fallbacks search their kGlobalTableSize entries (AddNVNStorageBuffers adds them as descriptors).
     static constexpr u32 kGlobalTableSize{16};
     std::array<std::pair<u32, u32>, 4> global_tables{};

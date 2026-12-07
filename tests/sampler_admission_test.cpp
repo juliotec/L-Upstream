@@ -44,6 +44,7 @@ template<class T, int Tag> using FaultVector = std::vector<T, FaultAllocator<T, 
 /* ENUMS */
 struct {
     VkDevice device{}; VkPhysicalDeviceProperties props{}; VkPhysicalDeviceFeatures features{};
+    bool null_descriptor = true;
     bool custom_border_color = false;
 } dev;
 std::mutex replay_mu;
@@ -105,8 +106,6 @@ bool sampler_of(int id, nvn_samp_par* p) {
 const char* getenv(const char* name) {
     if (!std::strcmp(name, "RX_VK_PUSH_ALL") && descriptor_policy == "descriptor-whole") return "1";
     if (!std::strcmp(name, "RX_VK_SAMPLER_CACHE") && cache_off) return "0";
-    if (!std::strcmp(name, "RX_VK_ANISO") && policy == "anisotropy") return "16";
-    if (!std::strcmp(name, "RX_VK_ANISO") && policy == "anisotropy-env-off") return "0";
     if (!std::strcmp(name, "RX_VK_FORCE_LINEAR") && policy == "force-linear") return "1";
     return nullptr;
 }
@@ -155,8 +154,21 @@ void vkDestroySampler(VkDevice, VkSampler sampler, const VkAllocationCallbacks*)
 /* ACTUAL */
 
 struct Program { bool push = true; VkPipelineLayout layout{}; VkDescriptorSetLayout set_layout{}; };
-struct DescWriter { std::vector<VkWriteDescriptorSet> writes; } descriptor_writes;   // (bind_descriptors names the type)
+struct DescWriter { std::vector<VkWriteDescriptorSet> writes; std::vector<uint8_t> tpl_data; } descriptor_writes;   // (bind_descriptors names the type)
 DescWriter& dw() { return descriptor_writes; }
+bool cmd_fast_on() { return false; }
+void vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer, VkDescriptorUpdateTemplate, VkPipelineLayout, uint32_t, const void*) {}
+void vkUpdateDescriptorSetWithTemplate(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, const void*) {}
+struct DescTemplate { VkDescriptorUpdateTemplate set_tpl{}; VkDescriptorUpdateTemplate push_tpl[2]{}; size_t data_bytes = 0; };
+const DescTemplate* desc_template_for(const Program&) { return nullptr; }
+void pack_template_data(const DescWriter&, uint8_t*) {}
+namespace rec {
+inline bool on() { return false; }
+inline thread_local size_t g_template_bytes = 0;
+template <class Pack> void update_and_bind_descriptor_set(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, VkCommandBuffer,
+                                                          VkPipelineBindPoint, VkPipelineLayout, size_t, const Pack&) {}
+}
+enum { CK_BindDescriptorSets }; inline void call_count(int) {}
 struct Pushed;
 std::array<Pushed, 2>& pushed();
 struct Recording {   // (vk_draw.cpp's RecordingRes: its pools, and what the recording took of them)
@@ -353,6 +365,13 @@ void run(const std::string& test) {
         create_result = VK_SUCCESS; frame_no++; images[1].sampler = get(2); valid(images[1].sampler);
         assert(bind_descriptors(cmd, bp, p));
         assert(p.push ? descriptor_pushes == pushes + 1 : descriptor_updates == updates + 1 && descriptor_binds == binds + 1);
+        // A device without null descriptors must reject an unavailable view before writing either descriptor path.
+        dev.null_descriptor = false;
+        const auto writes = descriptor_pushes + descriptor_updates;
+        assert(!bind_descriptors(cmd, bp, p));
+        assert(descriptor_pushes + descriptor_updates == writes);
+        images[0].imageView = images[1].imageView = reinterpret_cast<VkImageView>(uintptr_t(22));
+        assert(bind_descriptors(cmd, bp, p));
         // Storage images do not consume a sampler: their null sampler remains legal.
         dw().writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; images[0].sampler = images[1].sampler = VK_NULL_HANDLE;
         assert(bind_descriptors(cmd, bp, p));
@@ -461,7 +480,7 @@ void run(const std::string& test) {
     }
     policy = test;
     if (test == "upscale-bias" || test == "upscale-bias-plain") up_bias = -0.25f;
-    if (test == "anisotropy-row" || test == "anisotropy-env-off" || test == "anisotropy-no-mips" || test == "anisotropy-nearest-mip") row_times = 16;
+    if (test == "anisotropy-row" || test == "anisotropy-no-mips" || test == "anisotropy-nearest-mip") row_times = 16;
     const bool compare = test.find("compare") == 0;
     const int id = test == "unknown-id" ? -1 : 0;
     auto sampler = get(id, compare); valid(sampler);
@@ -482,8 +501,8 @@ void run(const std::string& test) {
     if (test == "standard-border") assert(!saved.custom && ci.borderColor == VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE);
     if (test == "reduction" || test == "custom-reduction") assert(saved.reduced && saved.reduction == VK_SAMPLER_REDUCTION_MODE_MIN);
     if (test == "compare-reduction") assert(!saved.reduced);
-    if (test == "anisotropy" || test == "anisotropy-row" || test == "anisotropy-nearest-mip") assert(ci.anisotropyEnable && ci.maxAnisotropy == 8);   // (the device's limit)
-    if (test == "anisotropy-game" || test == "anisotropy-env-off" || test == "anisotropy-no-mips" || test == "healthy") assert(!ci.anisotropyEnable && ci.maxAnisotropy == 1);
+    if (test == "anisotropy-row" || test == "anisotropy-nearest-mip") assert(ci.anisotropyEnable && ci.maxAnisotropy == 8);   // (the device's limit)
+    if (test == "anisotropy-game" || test == "anisotropy-no-mips" || test == "healthy") assert(!ci.anisotropyEnable && ci.maxAnisotropy == 1);
 }
 } // namespace fixture
 int main(int argc, char** argv) {

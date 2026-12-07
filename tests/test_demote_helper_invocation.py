@@ -1,0 +1,221 @@
+"""The non-native fallback for DemoteToHelperInvocation must discard the invocation directly.
+
+The demote is only ever emitted inside the demote If's body (whose condition is the demote
+condition, OR'ed by the combination pass) or unconditionally, so by the time the emitter runs
+the condition is already true. The fallback therefore must emit OpKill directly, with no branch
+on a constant (the buggy code emitted OpSelectionMerge + OpBranchConditional(ctx.true_value, ...),
+a redundant branch that always fell through to OpKill).
+
+Because OpKill is a terminator and the demote If's EndIf emits its closing OpBranch into the same
+SPIR-V block (Traverse, emit_spirv.cpp), the fallback must also emit an OpLabel after the OpKill so
+that the closing OpBranch lands in a fresh block. Without it the module is invalid (spirv-val:
+"Branch must appear in a block").
+
+The fixture cuts the emitter from the real source and models the demote inside an If whose body
+continues with the EndIf's closing OpBranch, then validates the module with spirv-val.
+
+    python -I -B tests/test_demote_helper_invocation.py --headers <SPIRV-Headers/include> [--cxx g++] [--spirv-val spirv-val]
+"""
+import argparse
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}"]
+
+ROOT = Path(__file__).resolve().parents[1]
+VK = ROOT / "gpu" / "vk"
+SPIRV = VK / "eden" / "shader_recompiler" / "backend" / "spirv"
+
+
+def block(text, marker, start=0):
+    at = text.index(marker, start)
+    end = text.index("{", at) + 1
+    depth = 1
+    while depth:
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
+    return text[at:end]
+
+
+FIXTURE = r"""
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
+#include <vector>
+#include <sirit/sirit.h>
+#include "shader_recompiler/profile.h"
+#include "shader_recompiler/stage.h"
+using Sirit::Id;
+using Shader::Stage;
+struct EmitContext : Sirit::Module {
+    using Sirit::Module::Module;
+    Shader::Profile profile{};
+    Stage stage{Stage::Fragment};
+    Id U1{};
+    Id U32{};
+    Id true_value{};
+    Id false_value{};
+};
+@@DEMOTE@@
+int main(int argc, char** argv) {
+    // (mode, output)
+    if (argc < 3) return 2;
+    EmitContext ctx{0x00010600};
+    ctx.stage = Stage::Fragment;
+    ctx.profile.supported_spirv = 0x00010600;
+    ctx.profile.support_demote_to_helper_invocation = argv[1][0] == '1';
+    ctx.AddCapability(spv::Capability::Shader);
+    if (ctx.profile.support_demote_to_helper_invocation) {
+        ctx.AddCapability(spv::Capability::DemoteToHelperInvocation);
+    }
+    ctx.SetMemoryModel(spv::AddressingModel::Logical, spv::MemoryModel::GLSL450);
+    ctx.U1 = ctx.TypeBool();
+    ctx.U32 = ctx.TypeInt(32, false);
+    ctx.true_value = ctx.ConstantTrue(ctx.U1);
+    ctx.false_value = ctx.ConstantFalse(ctx.U1);
+    const Id void_t{ctx.TypeVoid()};
+    const Id main_id{ctx.OpFunction(void_t, spv::FunctionControlMask::MaskNone, ctx.TypeFunction(void_t))};
+    // entry block: a Function-scope local that survives the demote (as Traverse leaves a live local)
+    const Id ptr_t{ctx.TypePointer(spv::StorageClass::Function, ctx.U32)};
+    const Id zero{ctx.Constant(ctx.U32, 0u)};
+    const Id one{ctx.Constant(ctx.U32, 1u)};
+    const Id l0{ctx.OpLabel()};
+    const Id body{ctx.OpLabel()};
+    const Id endif{ctx.OpLabel()};
+    ctx.AddLabel(l0);
+    const Id local{ctx.AddLocalVariable(ptr_t, spv::StorageClass::Function, zero)};
+    ctx.OpStore(local, one);
+    // the demote If (Traverse: If emits SelectionMerge + BranchConditional in the current block)
+    ctx.OpSelectionMerge(endif, spv::SelectionControlMask::MaskNone);
+    ctx.OpBranchConditional(ctx.true_value, body, endif);
+    // demote body block (Traverse Block: AddLabel then the demote instruction)
+    ctx.AddLabel(body);
+    Shader::Backend::SPIRV::EmitDemoteToHelperInvocation(ctx);
+    // Traverse EndIf: if (current_block) OpBranch(merge) -- emitted in the demote body block, no AddLabel
+    ctx.OpBranch(endif);
+    // merge block: continue with another instruction, then return
+    ctx.AddLabel(endif);
+    const Id v{ctx.OpLoad(ctx.U32, local)};
+    ctx.OpStore(local, v);
+    ctx.OpReturn();
+    ctx.OpFunctionEnd();
+    ctx.AddExecutionMode(main_id, spv::ExecutionMode::OriginUpperLeft);
+    ctx.AddEntryPoint(spv::ExecutionModel::Fragment, main_id, "main", {});
+    const std::vector<u32> code{ctx.Assemble()};
+    FILE* f = std::fopen(argv[2], "wb");
+    if (!f) return 3;
+    std::fwrite(code.data(), 4, code.size(), f);
+    std::fclose(f);
+    return 0;
+}
+"""
+
+OP_FUNCTION_END = 56
+OP_LABEL, OP_SELECTION_MERGE, OP_BRANCH, OP_BRANCH_CONDITIONAL = 248, 247, 249, 250
+OP_KILL, OP_RETURN, OP_DEMOTE = 252, 253, 5380
+TERMINATORS = {OP_BRANCH, OP_BRANCH_CONDITIONAL, OP_KILL, OP_RETURN}
+
+
+def instructions(words):
+    i = 5
+    while i < len(words):
+        n = words[i] >> 16
+        yield words[i] & 0xFFFF, words[i + 1:i + n]
+        i += n
+
+
+def function_blocks(ops):
+    # the function's SPIR-V blocks: a block starts at its OpLabel and ends at its terminator
+    blocks, current = [], None
+    for op, operands in ops:
+        if op == OP_FUNCTION_END:
+            current = None
+        elif op == OP_LABEL:
+            current = [(op, operands)]
+            blocks.append(current)
+        elif current is not None:
+            current.append((op, operands))
+            if op in TERMINATORS:
+                current = None
+    return blocks
+
+
+def check(name, ops, native):
+    blocks = function_blocks(ops)
+    demote_blocks = [b for b in blocks if any(op == OP_DEMOTE for op, _ in b[1:])]
+    kill_blocks = [b for b in blocks if any(op == OP_KILL for op, _ in b[1:])]
+    if native:
+        if len(demote_blocks) != 1:
+            raise SystemExit("FAIL: %s: the native path must emit exactly one OpDemoteToHelperInvocation" % name)
+        bad = [op for op, _ in demote_blocks[0][1:] if op in (OP_KILL, OP_SELECTION_MERGE, OP_BRANCH_CONDITIONAL)]
+        if bad:
+            raise SystemExit("FAIL: %s: the native path must not emit OpKill/OpSelectionMerge/OpBranchConditional" % name)
+        return "one OpDemoteToHelperInvocation"
+    if len(kill_blocks) != 1:
+        raise SystemExit("FAIL: %s: the fallback must emit exactly one OpKill" % name)
+    if demote_blocks:
+        raise SystemExit("FAIL: %s: the fallback must not emit OpDemoteToHelperInvocation" % name)
+    # the demote body block is the emitter's (the fixture opens it with AddLabel(body), the block after
+    # the entry): the buggy code put its OpSelectionMerge + OpBranchConditional(ctx.true_value, ...)
+    # there, a branch on a constant that always fell through to the OpKill
+    emitter_block = blocks[1]
+    bad = [op for op, _ in emitter_block[1:] if op in (OP_SELECTION_MERGE, OP_BRANCH_CONDITIONAL, OP_DEMOTE)]
+    if bad:
+        raise SystemExit("FAIL: %s: the fallback must not branch on a constant (OpSelectionMerge/"
+                         "OpBranchConditional) or emit OpDemoteToHelperInvocation" % name)
+    # the OpKill is a terminator: the If's EndIf emits its closing OpBranch into the same SPIR-V block
+    # (Traverse), so the fallback must emit an OpLabel after the OpKill for the branch to land in a
+    # fresh block (without it the closing OpBranch follows the terminator and the module is invalid)
+    i = blocks.index(kill_blocks[0])
+    if i + 1 >= len(blocks):
+        raise SystemExit("FAIL: %s: the fallback must emit an OpLabel after the OpKill (the EndIf's closing "
+                         "OpBranch must land in a fresh block, not after the terminator)" % name)
+    return "one OpKill, no branch, closing label"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--headers", type=Path, required=True)
+    parser.add_argument("--cxx", default="g++")
+    parser.add_argument("--spirv-val", default=None)
+    args = parser.parse_args()
+    control = (SPIRV / "emit_spirv_control_flow.cpp").read_text(encoding="utf-8")
+    demote = block(control, "void EmitDemoteToHelperInvocation(EmitContext& ctx)", 0)
+    fixture = FIXTURE.replace("@@DEMOTE@@", "namespace Shader::Backend::SPIRV {\n" + demote + "\n}\n")
+    sirit = VK / "sirit"
+    with tempfile.TemporaryDirectory(prefix="demote-helper-invocation-") as tmp:
+        tmp = Path(tmp)
+        cpp, exe = tmp / "fixture.cpp", tmp / "fixture.exe"
+        cpp.write_text(fixture, encoding="utf-8")
+        r = subprocess.run([args.cxx, "-std=c++20", "-O1", "-I" + str(sirit / "include"), "-I" + str(sirit / "src"),
+                            "-I" + str(args.headers), "-I" + str(VK / "eden"), "-I" + str(VK / "compat"), str(cpp),
+                            *map(str, sorted((sirit / "src").rglob("*.cpp"))), "-o", str(exe)],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode:
+            print(r.stdout + r.stderr)
+            raise SystemExit("FAIL: the fixture did not build")
+        for name, native in (("native", "1"), ("fallback", "0")):
+            spv = tmp / ("%s.spv" % name)
+            r = subprocess.run([str(exe), native, str(spv)], capture_output=True, text=True, timeout=30)
+            if r.returncode:
+                print(r.stdout + r.stderr)
+                raise SystemExit("FAIL: %s: the fixture stopped" % name)
+            data = spv.read_bytes()
+            ops = list(instructions(list(struct.unpack("<%dI" % (len(data) // 4), data))))
+            what = check(name, ops, native == "1")
+            validator = args.spirv_val or shutil.which("spirv-val")
+            if validator:
+                r = subprocess.run([validator, "--target-env", "vulkan1.3", str(spv)], capture_output=True, text=True,
+                                   timeout=60)
+                if r.returncode:
+                    print(r.stdout + r.stderr)
+                    raise SystemExit("FAIL: %s: spirv-val" % name)
+            print("%s: %s, %s" % (name, what, "spirv-val ok" if validator else "spirv-val unavailable"))
+    print("PASS: the demote fallback discards directly, with no branch on a constant")
+
+
+if __name__ == "__main__":
+    main()

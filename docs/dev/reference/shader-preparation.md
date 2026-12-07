@@ -20,12 +20,25 @@ starts the Vulkan renderer with no window and no game, does what a first start d
    pipeline cache and let go.
 4. The pipeline cache written out.
 
-Its progress goes to the builder as `@@stage` and `@@progress` lines. A preparation that fails is never a failed build:
+Its progress goes to the builder as `@@stage` and `@@progress` lines (the weighted bar), and its real counts beside them:
+`@@counts programs|predicted|noted <done> <total>` (the shader programs finished, not the bar's work, which counts a
+compute program's driver compiles at their cost; the predicted pipelines built; the noted pipelines built) and `@@phase
+<words>` for a phase with no total yet (reading the game's shaders, the pipeline notes, the shader cache, saving the
+pipeline cache), at most four counts a second. `build-driver`'s `shaders.rs` reads them for RecompLauncher's text
+(`Preparing shaders · 5,000 of 65,000 programs`, [releases](releases.md#recomplauncher)); a game that says only
+`@@progress` still shows the step's words and the bar. A preparation that fails is never a failed build:
 the build says `the shaders were not prepared now (<why>)` and the game prepares them at its first start.
 
 For a profile's game folder, play's fast check (`shaders::would_prepare`) asks for the shaders again when their key
 (the driver, the renderer, the shader and pipeline lists, the level, and the scene-format mode) is not the prepared one's; that reason ("shaders only") runs
-the preparation alone (`BuildOptions::shaders_only`), not a build. A preparation that failed is noted by its inputs'
+the preparation alone (`BuildOptions::shaders_only`), not a build. A preparation that got to its end leaves its record
+in the shared cache, `longshot_preparations/<key>.grown` (`shader_receipt.rs`), for every installation that shares it.
+The record holds while the cache holds at least what that preparation left: the same `longshot_prepared.bin`, and a
+program cache and a pipeline cache no shorter than they were. The game grows both in play (each program it translates,
+the first start's save of the pipelines the preparation left to it, the play files written into the pipeline cache), and
+none of that asks for the shaders again; a cleared, shorter or other driver's cache, or another preparation's
+`longshot_prepared.bin`, does. Older builders read the record beside it, `<key>` alone, which takes the two caches' exact
+sizes and write times. A preparation that failed is noted by its inputs'
 key in the game folder's `cache/longshot_prepare_failed_key.txt` (`shaders::FAILED_KEY`), and the fast check does not
 ask for it again until those inputs change; a preparation that works removes the note. A profile with
 `prepare_shaders` off never has the shaders as a reason.

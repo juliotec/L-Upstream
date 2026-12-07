@@ -12,12 +12,16 @@
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include "../game/game.h"   /* (game_builder_pad*: the pads are the builder's when it serves them, builder_link/pads.rs) */
+#define PAD_REMOTE(value) do { if (game_builder_pads_remote()) return (value); } while (0)
+#define PAD_REMOTE_VOID(action) do { if (game_builder_pads_remote()) { action; return; } } while (0)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #ifdef _WIN32
 #include <setupapi.h>
 #include <devpropdef.h>
 #include <mmdeviceapi.h>
+#include <endpointvolume.h>
 #include <propsys.h>
 #include <objbase.h>
 #endif
@@ -30,8 +34,14 @@ static struct {
         *GetDesktopDisplayMode, *Vulkan_CreateSurface, *PixelSize, *GetKeyboardState, *GetMouseState, *WaitEventTimeout,
         *PollEvent, *GetWindowSize, *LoadPNG, *SetWindowIcon, *DestroySurface, *GetWindowDisplay, *GetCurrentDisplayMode;
     void *StartTextInput, *StopTextInput, *GetClipboardText;   /* (longshot: the menu's text fields; optional) */
+    void *SetTextInputArea, *SetClipboardText;   /* (longshot: UI's input method and copy; optional) */
+    void *PushEvent;   /* (longshot: the control bridge's keys, hos_sdl_push_key; optional) */
     void *ShowCursor, *HideCursor;   /* (longshot: the cursor hidden while the pads or keys are used, host/posix/display_sdl.c; optional) */
+    void *CreateSystemCursor, *SetCursor;   /* (longshot: UI's cursor shapes, hos_sdl_cursor_shape; optional) */
     void *GetDisplays, *GetNumVideoDisplays, *GetDisplayName, *GetCurrentVideoDriver, *GetWindowPosition, *GetWindowFlags, *SyncWindow;
+    /* (longshot: the pop-out windows; optional, without them none: hos_sdl_popout_window NULL) */
+    void *DestroyWindow, *GetWindowID, *SetWindowSize, *SetWindowTitle, *SetWindowHitTest, *GetWindowSurface,
+        *UpdateWindowSurface, *GetWindowDisplayScale, *GetWindowPixelDensity, *SizeInPixels;
     /* sound */
     void *OpenAudioDevice, *PauseAudioDevice, *OpenAudioDeviceStream, *ResumeAudioStreamDevice, *PutAudioStreamData;
     /* controllers */
@@ -115,7 +125,25 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.StopTextInput = GetProcAddress(m, "SDL_StopTextInput");
     *(FARPROC *)&f.ShowCursor = GetProcAddress(m, "SDL_ShowCursor");   /* (SDL2: SDL_ShowCursor(0) hides it) */
     if (three) *(FARPROC *)&f.HideCursor = GetProcAddress(m, "SDL_HideCursor");
+    *(FARPROC *)&f.CreateSystemCursor = GetProcAddress(m, "SDL_CreateSystemCursor");
+    *(FARPROC *)&f.SetCursor = GetProcAddress(m, "SDL_SetCursor");
     *(FARPROC *)&f.GetClipboardText = GetProcAddress(m, "SDL_GetClipboardText");
+    *(FARPROC *)&f.SetTextInputArea = GetProcAddress(m, three ? "SDL_SetTextInputArea" : "SDL_SetTextInputRect");
+    *(FARPROC *)&f.SetClipboardText = GetProcAddress(m, "SDL_SetClipboardText");
+    *(FARPROC *)&f.PushEvent = GetProcAddress(m, "SDL_PushEvent");   /* (longshot: the control bridge's keys) */
+    /* (longshot: the pop-out windows. SDL_SetWindowHitTest: SDL2 2.0.4 on; SDL_GetWindowSizeInPixels: SDL2 2.26 on) */
+    *(FARPROC *)&f.DestroyWindow = GetProcAddress(m, "SDL_DestroyWindow");
+    *(FARPROC *)&f.GetWindowID = GetProcAddress(m, "SDL_GetWindowID");
+    *(FARPROC *)&f.SetWindowSize = GetProcAddress(m, "SDL_SetWindowSize");
+    *(FARPROC *)&f.SetWindowTitle = GetProcAddress(m, "SDL_SetWindowTitle");
+    *(FARPROC *)&f.SetWindowHitTest = GetProcAddress(m, "SDL_SetWindowHitTest");
+    *(FARPROC *)&f.GetWindowSurface = GetProcAddress(m, "SDL_GetWindowSurface");
+    *(FARPROC *)&f.UpdateWindowSurface = GetProcAddress(m, "SDL_UpdateWindowSurface");
+    *(FARPROC *)&f.SizeInPixels = GetProcAddress(m, "SDL_GetWindowSizeInPixels");
+    if (three) {
+        *(FARPROC *)&f.GetWindowDisplayScale = GetProcAddress(m, "SDL_GetWindowDisplayScale");
+        *(FARPROC *)&f.GetWindowPixelDensity = GetProcAddress(m, "SDL_GetWindowPixelDensity");
+    }
     GET(GetDisplayName,"SDL_GetDisplayName");
     GET(GetCurrentVideoDriver,"SDL_GetCurrentVideoDriver");
     GET(GetWindowPosition,"SDL_GetWindowPosition");
@@ -169,7 +197,7 @@ int hos_sdl_load(void) {
            manager's SIGTERM into it: the run went on until SIGKILL. SDL installs them when its first subsystem starts
            (sound, video and the controllers each start its events) and reads this hint only then, so it is set here,
            before any: in a headless run the sound starts first, for the Insert menu's list of outputs
-           (gpu/vk/vk_menu.cpp menu_init). Without them the signals end the run as usual. With a window, the window's
+           (gpu/vk/settings/ settings_init). Without them the signals end the run as usual. With a window, the window's
            loop reads the quit event) */
         if (version && env_on("HOS_HEADLESS")) {
             if (version == 3) CALL(_Bool (*)(const char *, const char *), SetHint)("SDL_NO_SIGNAL_HANDLERS", "1");
@@ -181,10 +209,27 @@ int hos_sdl_load(void) {
     return version;
 }
 
+/* (longshot) each subsystem started once: SDL counts a subsystem's starts in 8 bits (src/SDL.c's Uint8
+   SDL_SubsystemRefCount, an SDL_assert its only check), so the 256th start wrapped the count to 0 and the next one
+   started it again. For sound that runs SDL_QuitAudio, which destroys every stream opened with
+   SDL_OpenAudioDeviceStream: rec_ready starts sound for each microphone list and open, a microphone chosen by name is
+   looked up every 5 s (nn_audio_in.c), and the game then read the freed stream (#1524). Nothing here stops SDL, so a
+   subsystem once started stays started. Under a lock: SDL_InitSubSystem is not safe from two threads at once (the
+   microphones' list and the sound's output can ask first together) */
 int hos_sdl_init(uint32_t subsystems) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static uint32_t started;   /* the subsystems started (lock) */
     if (!hos_sdl_load()) return 0;
-    return version == 3 ? CALL(_Bool (*)(uint32_t), InitSubSystem)(subsystems)
-                        : CALL(int (*)(uint32_t), InitSubSystem)(subsystems) == 0;
+    AcquireSRWLockExclusive(&lock);
+    const uint32_t want = subsystems & ~started;
+    int ok = 1;
+    if (want) {
+        ok = version == 3 ? CALL(_Bool (*)(uint32_t), InitSubSystem)(want)
+                          : CALL(int (*)(uint32_t), InitSubSystem)(want) == 0;
+        if (ok) started |= want;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return ok;
 }
 void hos_sdl_hint(const char *name, const char *value) {
     if (!hos_sdl_load()) return;
@@ -229,6 +274,114 @@ void *hos_sdl_window(const char *title, int width, int height, int hidden) {
     if (w) CALL(_Bool (*)(void *, int, int), SetWindowPosition)(w, CENTRED, CENTRED);
     return w;
 }
+/* ---- (longshot, MkwVkHost version 94) the pop-out windows: plain windows, their pictures put on their surfaces ---- */
+enum { WIN_BORDERLESS = 0x10 };
+void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y) {
+    if (!version || !f.DestroyWindow || !f.GetWindowID || !f.SetWindowSize || !f.GetWindowSurface || !f.UpdateWindowSurface)
+        return NULL;
+    const uint32_t flags = WIN_BORDERLESS | WIN_HIGH_DENSITY | WIN_HIDDEN;
+    if (version == 2)
+        return CALL(void *(*)(const char *, int, int, int, int, uint32_t), CreateWindow)(title, x, y, width, height, flags);
+    void *w = CALL(void *(*)(const char *, int, int, uint64_t), CreateWindow)(title, width, height, flags);
+    if (w) CALL(_Bool (*)(void *, int, int), SetWindowPosition)(w, x, y);
+    return w;
+}
+void hos_sdl_destroy_window(void *window) {
+    if (window && f.DestroyWindow) CALL(void (*)(void *), DestroyWindow)(window);
+}
+uint32_t hos_sdl_window_id(void *window) {
+    return window && f.GetWindowID ? CALL(uint32_t (*)(void *), GetWindowID)(window) : 0;
+}
+void hos_sdl_set_window_size(void *window, int width, int height) {
+    if (!window || !f.SetWindowSize) return;
+    if (version == 3) CALL(_Bool (*)(void *, int, int), SetWindowSize)(window, width, height);
+    else CALL(void (*)(void *, int, int), SetWindowSize)(window, width, height);
+}
+void hos_sdl_set_window_title(void *window, const char *utf8) {
+    if (!window || !f.SetWindowTitle) return;
+    if (version == 3) CALL(_Bool (*)(void *, const char *), SetWindowTitle)(window, utf8);
+    else CALL(void (*)(void *, const char *), SetWindowTitle)(window, utf8);
+}
+void hos_sdl_window_position(void *window, int *x, int *y) {
+    *x = *y = 0;
+    if (!window) return;
+    if (version == 3) CALL(_Bool (*)(void *, int *, int *), GetWindowPosition)(window, x, y);
+    else CALL(void (*)(void *, int *, int *), GetWindowPosition)(window, x, y);
+}
+float hos_sdl_window_density(void *window) {
+    if (!window) return 1.0f;
+    if (version == 3 && f.GetWindowPixelDensity) {
+        const float d = CALL(float (*)(void *), GetWindowPixelDensity)(window);
+        return d > 0 ? d : 1.0f;
+    }
+    int ww = 0, wh = 0, pw = 0, ph = 0;
+    hos_sdl_window_size(window, &ww, &wh);
+    if (f.SizeInPixels) {
+        if (version == 3) CALL(_Bool (*)(void *, int *, int *), SizeInPixels)(window, &pw, &ph);
+        else CALL(void (*)(void *, int *, int *), SizeInPixels)(window, &pw, &ph);
+    }
+    return ww > 0 && pw > 0 ? (float)pw / (float)ww : 1.0f;
+}
+float hos_sdl_window_scale(void *window) {
+    if (window && version == 3 && f.GetWindowDisplayScale) {
+        const float s = CALL(float (*)(void *), GetWindowDisplayScale)(window);
+        if (s > 0) return s;
+    }
+    return hos_sdl_window_density(window);
+}
+static int (*drag_of)(void *window, int x, int y, void *data);
+static int hit_test(void *window, const int *point, void *data) {   /* (SDL_HitTest: SDL_HITTEST_DRAGGABLE 1, NORMAL 0) */
+    return drag_of && point && drag_of(window, point[0], point[1], data) ? 1 : 0;
+}
+int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data) {
+    if (!window || !f.SetWindowHitTest) return 0;
+    drag_of = drag;
+    if (version == 3) return CALL(_Bool (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data);
+    return CALL(int (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data) == 0;
+}
+int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int stride, uint32_t background) {
+    if (!window || !bgra || w <= 0 || h <= 0 || !f.GetWindowSurface || !f.UpdateWindowSurface) return 0;
+    const uint8_t *s = CALL(const uint8_t *(*)(void *), GetWindowSurface)(window);
+    if (!s) return 0;
+    /* (SDL_Surface: SDL3 its format at 4, w, h and pitch at 8, 12 and 16, pixels at 24; SDL2 its SDL_PixelFormat's pointer at 8
+       (the format first in it), w, h and pitch at 16, 20 and 24, pixels at 32) */
+    uint32_t format = 0;
+    int sw = 0, sh = 0, pitch = 0;
+    uint8_t *px = NULL;
+    if (version == 3) {
+        memcpy(&format, s + 4, 4), memcpy(&sw, s + 8, 4), memcpy(&sh, s + 12, 4), memcpy(&pitch, s + 16, 4);
+        memcpy(&px, s + 24, sizeof px);
+    } else {
+        const uint8_t *pf;
+        memcpy(&pf, s + 8, sizeof pf);
+        if (pf) memcpy(&format, pf, 4);
+        memcpy(&sw, s + 16, 4), memcpy(&sh, s + 20, 4), memcpy(&pitch, s + 24, 4);
+        memcpy(&px, s + 32, sizeof px);
+    }
+    /* (XRGB8888 and ARGB8888: B, G, R, A in memory; XBGR8888 and ABGR8888: R, G, B, A) */
+    const int bgr = format == 0x16161804u || format == 0x16362004u, rgb = format == 0x16561804u || format == 0x16762004u;
+    if (!px || sw <= 0 || sh <= 0 || (!bgr && !rgb)) {
+        static int told;
+        if (!told) told = 1, hos_log("sdl: a pop-out window's surface (format 0x%x) is not one it draws on", (unsigned)format);
+        return 0;
+    }
+    const uint32_t br = background >> 16 & 255, bgg = background >> 8 & 255, bb = background & 255;
+    for (int y = 0; y < sh; y++) {
+        const uint8_t *row = bgra + (size_t)(y * h / sh) * stride;
+        uint8_t *d = px + (size_t)y * pitch;
+        for (int x = 0; x < sw; x++, d += 4) {
+            const uint8_t *p = row + (size_t)(x * w / sw) * 4;
+            const uint32_t k = 255u - p[3];   /* (premultiplied over the background) */
+            const uint32_t b0 = p[0] + (bb * k + 127) / 255, g0 = p[1] + (bgg * k + 127) / 255, r0 = p[2] + (br * k + 127) / 255;
+            const uint8_t b = (uint8_t)(b0 > 255 ? 255 : b0), g = (uint8_t)(g0 > 255 ? 255 : g0), r = (uint8_t)(r0 > 255 ? 255 : r0);
+            if (bgr) d[0] = b, d[1] = g, d[2] = r, d[3] = 255;
+            else d[0] = r, d[1] = g, d[2] = b, d[3] = 255;
+        }
+    }
+    return version == 3 ? CALL(_Bool (*)(void *), UpdateWindowSurface)(window)
+                        : CALL(int (*)(void *), UpdateWindowSurface)(window) == 0;
+}
+
 int hos_sdl_show_window(void *window) {
     if (version == 3) return CALL(_Bool (*)(void *), ShowWindow)(window);
     CALL(void (*)(void *), ShowWindow)(window);
@@ -339,8 +492,8 @@ void hos_sdl_relative_mouse(void *window, int on) {
     else CALL(int (*)(int), SetRelativeMouseMode)(on);
 }
 int hos_sdl_desktop_size(int *width, int *height) {
-    /* (longshot) no SDL loaded (a windowless start: HOS_HEADLESS), so the screen is unknown. The menu asks while it runs
-       (MkwVkHost.screen_size, rx_backend.c), and SDL2's branch below would call an empty slot */
+    /* (longshot) no SDL loaded (a windowless start: HOS_HEADLESS), so the screen is unknown. The game asks while it runs
+       (hos_monitor_screen_size, fullscreen_monitor.c), and SDL2's branch below would call an empty slot */
     if (!version) return 0;
     if (version == 3) {   /* (SDL_DisplayMode: displayID, format, w and h at 8 and 12 in screen units, pixel_density at
                              16: in pixels, as SDL2 gave them) */
@@ -402,7 +555,34 @@ void hos_sdl_cursor(int shown) {
         if (fn) ((_Bool (*)(void))fn)();
     } else if (version == 2 && f.ShowCursor) CALL(int (*)(int), ShowCursor)(shown ? 1 : 0);
 }
+/* MKW_UI_CURSOR_*'s system cursors: SDL3's SDL_SystemCursor and SDL2's number them alike (DEFAULT/ARROW 0, TEXT/IBEAM 1,
+   CROSSHAIR 3, NWSE_RESIZE/SIZENWSE 5, EW_RESIZE/SIZEWE 7, NS_RESIZE/SIZENS 8, MOVE/SIZEALL 9, NOT_ALLOWED/NO 10,
+   POINTER/HAND 11). Each made once and kept for the run (SDL_SetCursor keeps no reference of its own to free) */
+void hos_sdl_cursor_shape(int shape) {
+    static const int sdl_of[] = {0, 11, 1, 10, 7, 8, 5, 9, 3};   /* (in MKW_UI_CURSOR_*'s order) */
+    static void *made[sizeof sdl_of / sizeof sdl_of[0]];
+    if (!version || !f.CreateSystemCursor || !f.SetCursor) return;
+    if (shape < 0 || shape >= (int)(sizeof sdl_of / sizeof sdl_of[0])) shape = 0;
+    if (!made[shape]) made[shape] = CALL(void *(*)(int), CreateSystemCursor)(sdl_of[shape]);
+    if (!made[shape]) return;
+    if (version == 3) CALL(_Bool (*)(void *), SetCursor)(made[shape]);
+    else CALL(void (*)(void *), SetCursor)(made[shape]);
+}
 char *hos_sdl_clipboard(void) { return f.GetClipboardText ? CALL(char *(*)(void), GetClipboardText)() : NULL; }
+void hos_sdl_text_area(void *window, const float frac[4]) {
+    if (!f.SetTextInputArea || !f.GetWindowSize) return;
+    int w = 0, h = 0;
+    hos_sdl_window_size(window, &w, &h);
+    struct { int x, y, w, h; } r = {(int)(frac[0] * (float)w), (int)(frac[1] * (float)h), 0, 0};   /* (SDL_Rect) */
+    r.w = (int)((frac[2] - frac[0]) * (float)w) + 1, r.h = (int)((frac[3] - frac[1]) * (float)h) + 1;
+    if (version == 3) CALL(_Bool (*)(void *, const void *, int), SetTextInputArea)(window, &r, 0);
+    else CALL(void (*)(const void *), SetTextInputArea)(&r);
+}
+void hos_sdl_set_clipboard(const char *utf8) {
+    if (!f.SetClipboardText || !utf8) return;
+    if (version == 3) CALL(_Bool (*)(const char *), SetClipboardText)(utf8);
+    else CALL(int (*)(const char *), SetClipboardText)(utf8);
+}
 void hos_sdl_free(void *p) {
     if (p && f.Free) CALL(void (*)(void *), Free)(p);
 }
@@ -436,9 +616,14 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
     memcpy(&type, raw, 4);
     memset(e, 0, sizeof *e);
     int32_t i[2];
+    /* (longshot: the window's id, for the pop-out windows' events: SDL3's at 16 in its window, key, text and mouse events,
+       SDL2's at 8) */
+    if ((type >= 0x200 && type < 0x300) || (type >= 0x300 && type <= 0x303) || (type >= 0x400 && type <= 0x403))
+        memcpy(&e->window, raw + (version == 3 ? 16 : 8), 4);
     if (version == 3) {
         switch (type) {
         case 0x100: e->type = HOS_SDL_EV_QUIT; break;
+        case 0x204: e->type = HOS_SDL_EV_EXPOSED; break;
         case 0x207: e->type = HOS_SDL_EV_RESIZED; break;   /* (PIXEL_SIZE_CHANGED) */
         case 0x20d: e->type = HOS_SDL_EV_MOUSE_LEAVE; break;
         case 0x20e: e->type = HOS_SDL_EV_FOCUS_GAINED; break;
@@ -448,12 +633,25 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
             e->type = HOS_SDL_EV_KEY_DOWN;
             memcpy(i, raw + 24, 8), e->scancode = i[0], e->key = i[1];
             memcpy(&e->mod, raw + 32, 2), e->repeat = raw[37];
+            {
+                uint32_t which;   /* (the keyboard's id at 20: hos_sdl_push_key's mark, the control bridge's key) */
+                memcpy(&which, raw + 20, 4);
+                e->bridge = which == HOS_SDL_BRIDGE_WHICH;
+            }
             break;
         case 0x303: {   /* (SDL_TextInputEvent: the text's pointer at 24) */
             const char *t;
             memcpy(&t, raw + 24, sizeof t);
             e->type = HOS_SDL_EV_TEXT;
             event_text(e, t);
+            break;
+        }
+        case 0x302: {   /* (SDL_TextEditingEvent: the text's pointer at 24, start at 32) */
+            const char *t;
+            memcpy(&t, raw + 24, sizeof t), memcpy(i, raw + 32, 4);
+            e->type = HOS_SDL_EV_EDIT;
+            event_text(e, t);
+            e->edit_start = i[0];
             break;
         }
         case 0x20c: e->type = HOS_SDL_EV_MOUSE_ENTER; break;
@@ -483,17 +681,26 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
     case 0x200:   /* (SDL_WindowEvent: what at 12) */
         e->type = raw[12] == 6 ? HOS_SDL_EV_RESIZED : raw[12] == 10 ? HOS_SDL_EV_MOUSE_ENTER : raw[12] == 11 ? HOS_SDL_EV_MOUSE_LEAVE
                 : raw[12] == 12 ? HOS_SDL_EV_FOCUS_GAINED : raw[12] == 13 ? HOS_SDL_EV_FOCUS_LOST
-                : raw[12] == 14 ? HOS_SDL_EV_CLOSE : HOS_SDL_EV_OTHER;
+                : raw[12] == 14 ? HOS_SDL_EV_CLOSE : raw[12] == 3 ? HOS_SDL_EV_EXPOSED : HOS_SDL_EV_OTHER;
         break;
     case 0x300:   /* (SDL_KeyboardEvent: repeat at 13, scancode at 16, keycode at 20, mod at 24) */
         e->type = HOS_SDL_EV_KEY_DOWN;
         memcpy(i, raw + 16, 8), e->scancode = i[0], e->key = i[1];
         memcpy(&e->mod, raw + 24, 2), e->repeat = raw[13];
+        e->bridge = raw[15] == HOS_SDL_BRIDGE_PAD2;   /* (padding3: hos_sdl_push_key's mark) */
         break;
     case 0x303:   /* (SDL_TextInputEvent: the text itself at 12, 32 bytes) */
         e->type = HOS_SDL_EV_TEXT;
         event_text(e, (const char *)raw + 12);
         break;
+    case 0x302: {   /* (SDL_TextEditingEvent: the text itself at 12, 32 bytes; start at 44) */
+        char t[33];
+        memcpy(t, raw + 12, 32), t[32] = 0;
+        e->type = HOS_SDL_EV_EDIT;
+        event_text(e, t);
+        memcpy(i, raw + 44, 4), e->edit_start = i[0];
+        break;
+    }
     case 0x400:   /* (SDL_MouseMotionEvent: x and y at 20 and 24, xrel and yrel at 28 and 32, whole pixels) */
         e->type = HOS_SDL_EV_MOUSE_MOTION;
         memcpy(i, raw + 20, 8), e->x = (float)i[0], e->y = (float)i[1];
@@ -526,6 +733,25 @@ int hos_sdl_poll_event(HosSdlEvent *e) {
     const int got = version == 3 ? CALL(_Bool (*)(void *), PollEvent)(raw) : CALL(int (*)(void *), PollEvent)(raw) != 0;
     if (got) read_event(raw, e);
     return got;
+}
+/* (longshot) a key pressed or let go, put on SDL's event queue as the keyboard's own (the control bridge's key command,
+   from its thread: SDL_PushEvent is safe from any). The event's keycode and modifiers are 0, its window the focused one;
+   it is marked as the bridge's (HOS_SDL_BRIDGE_WHICH, HOS_SDL_BRIDGE_PAD2), so read_event sets bridge and the Insert
+   menu takes it while the window is not focused (a windowed test run) */
+int hos_sdl_push_key(int scancode, int down) {
+    if (!f.PushEvent) return 0;
+    _Alignas(8) uint8_t raw[128];
+    memset(raw, 0, sizeof raw);
+    const uint32_t type = down ? 0x300 : 0x301;   /* (KEY_DOWN, KEY_UP: both's numbers) */
+    memcpy(raw, &type, 4);
+    if (version == 3) {   /* (SDL_KeyboardEvent: scancode at 24, down at 36) */
+        const uint32_t which = HOS_SDL_BRIDGE_WHICH;
+        memcpy(raw + 20, &which, 4), memcpy(raw + 24, &scancode, 4), raw[36] = (uint8_t)(down != 0);
+        return CALL(_Bool (*)(void *), PushEvent)(raw);
+    }
+    memcpy(raw + 16, &scancode, 4), raw[12] = (uint8_t)(down != 0);   /* (SDL2: keysym.scancode at 16, state at 12) */
+    raw[15] = HOS_SDL_BRIDGE_PAD2;
+    return CALL(int (*)(void *), PushEvent)(raw) == 1;
 }
 
 /* ---- sound ---- */
@@ -666,34 +892,66 @@ int hos_sdl_output_resolve(const char *id) {
 
 /* Match the HID interface and the Windows audio endpoint by device container. SDL exposes only the endpoint's
    display name, so require that name to be unique in both lists; never guess when either identity is unavailable. */
-int hos_sdl_pad_audio_endpoint(void *pad) {
+typedef struct { int set; float level; int mute, done; } PadVolume;   /* (Windows' own volume of the matched endpoint) */
+#ifndef _WIN32
+static int endpoint_guessed;   /* (several DualSense cards: which is a pad's is not known) */
+/* No device container to match on here, and SDL gives a device only its name (#3003). The card the pad's vibration
+   already plays on, when it holds one (every cabled pad plays the same speaker sounds, so which of two cards is whose
+   changes nothing on the speakers; the headphone jack is not used then, hos_sdl_pad_audio_guessed); else the one
+   four-channel DualSense card there is, and none when there are several. */
+static int pad_endpoint_by_name(void *pad) {
+    int rh_usb_token_of(const void *pad);   /* (host/rumble_renhdrum.c) */
+    if (!pad) return -1;
+    const int held = rh_usb_token_of(pad);
+    int token = -1, cards = 0;
+    const int n = hos_sdl_output_count();
+    for (int i = 0; i < n; i++) {
+        char id[HOS_OUTPUT_ID_CAP], name[HOS_OUTPUT_NAME_CAP];
+        if (!hos_sdl_output_info(i, id, (int)sizeof id, name, (int)sizeof name)) continue;
+        if (!strstr(name, "DualSense") && !strstr(name, "Wireless Controller")) continue;
+        if (hos_sdl_output_channels(i) < 4) continue;
+        if (++cards == 1) token = hos_sdl_output_resolve(id);
+    }
+    endpoint_guessed = cards > 1;
+    if (held >= 0) return held;
+    return cards == 1 ? token : -1;
+}
+#endif
+static int pad_endpoint(void *pad, PadVolume *volume) {
 #ifdef _WIN32
     static const DEVPROPKEY container = {{0x8c7ed206,0x3f8a,0x4827,{0xb3,0xab,0xae,0x9e,0x1f,0xae,0xfc,0x6c}},2};
     static const PROPERTYKEY label = {{0xa45c254e,0xdf1c,0x4efd,{0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0}},14};
     static const GUID clsid = {0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
     static const GUID iid = {0xa95664d2,0x9614,0x4f35,{0xa7,0x46,0xde,0x8d,0xb6,0x36,0x17,0xe6}};
-    const char *path = hos_sdl_pad_path(pad);
-    WCHAR wide[1024];
-    if (!*path || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024)) return -1;
-    HDEVINFO set = SetupDiCreateDeviceInfoList(NULL, NULL);
-    if (set == INVALID_HANDLE_VALUE) return -1;
-    SP_DEVICE_INTERFACE_DATA iface = {.cbSize = sizeof iface};
-    SP_DEVINFO_DATA dev = {.cbSize = sizeof dev};
     GUID pad_container;
     static const GUID no_container = {0};
-    DEVPROPTYPE type = 0;
-    union { SP_DEVICE_INTERFACE_DETAIL_DATA_W d; WCHAR room[2048]; } detail;
-    detail.d.cbSize = sizeof detail.d;
-    int ok = SetupDiOpenDeviceInterfaceW(set, wide, 0, &iface) &&
-             SetupDiGetDeviceInterfaceDetailW(set, &iface, &detail.d, sizeof detail, NULL, &dev) &&
-             SetupDiGetDevicePropertyW(set, &dev, &container, &type, (BYTE *)&pad_container, sizeof pad_container, NULL, 0) &&
-             type == DEVPROP_TYPE_GUID && memcmp(&pad_container, &no_container, sizeof pad_container);
-    SetupDiDestroyDeviceInfoList(set);
-    if (!ok) return -1;
+    if (game_builder_pads_remote()) {   /* (the builder looks the pad's container up: no path is handed out) */
+        if (!pad || !game_builder_pad_container(pad, (uint8_t *)&pad_container) ||
+            !memcmp(&pad_container, &no_container, sizeof pad_container))
+            return -1;
+    } else {
+        const char *path = hos_sdl_pad_path(pad);
+        WCHAR wide[1024];
+        if (!*path || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024)) return -1;
+        HDEVINFO set = SetupDiCreateDeviceInfoList(NULL, NULL);
+        if (set == INVALID_HANDLE_VALUE) return -1;
+        SP_DEVICE_INTERFACE_DATA iface = {.cbSize = sizeof iface};
+        SP_DEVINFO_DATA dev = {.cbSize = sizeof dev};
+        DEVPROPTYPE type = 0;
+        union { SP_DEVICE_INTERFACE_DETAIL_DATA_W d; WCHAR room[2048]; } detail;
+        detail.d.cbSize = sizeof detail.d;
+        int ok = SetupDiOpenDeviceInterfaceW(set, wide, 0, &iface) &&
+                 SetupDiGetDeviceInterfaceDetailW(set, &iface, &detail.d, sizeof detail, NULL, &dev) &&
+                 SetupDiGetDevicePropertyW(set, &dev, &container, &type, (BYTE *)&pad_container, sizeof pad_container, NULL, 0) &&
+                 type == DEVPROP_TYPE_GUID && memcmp(&pad_container, &no_container, sizeof pad_container);
+        SetupDiDestroyDeviceInfoList(set);
+        if (!ok) return -1;
+    }
     HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     IMMDeviceEnumerator *e = NULL;
     IMMDeviceCollection *list = NULL;
     int token = -1, matches = 0;
+    IMMDevice *matched = NULL;
     char matched_name[HOS_OUTPUT_NAME_CAP] = "";
     if (SUCCEEDED(CoCreateInstance(&clsid, NULL, CLSCTX_ALL, &iid, (void **)&e)) && e &&
         SUCCEEDED(e->lpVtbl->EnumAudioEndpoints(e, eRender, DEVICE_STATE_ACTIVE, &list)) && list) {
@@ -717,7 +975,11 @@ int hos_sdl_pad_audio_endpoint(void *pad) {
                         if (hos_sdl_output_info(j, id, sizeof id, sdl_name, sizeof sdl_name) &&
                             !strcmp(name, sdl_name) && hos_sdl_output_channels(j) >= 4) {
                             token = hos_sdl_output_resolve(id);
-                            if (token >= 0) matches++, strcpy(matched_name, name);
+                            if (token >= 0) {
+                                matches++, strcpy(matched_name, name);
+                                if (matched) matched->lpVtbl->Release(matched);
+                                matched = d, matched->lpVtbl->AddRef(matched);
+                            }
                         }
                     }
                 }
@@ -746,14 +1008,47 @@ int hos_sdl_pad_audio_endpoint(void *pad) {
         }
         if (labels != 1) matches = 0;
     }
+    if (volume && matches == 1 && matched) {
+        static const GUID volume_iid = {0x5cdf2c82,0x841e,0x4546,{0x97,0x22,0x0c,0xf7,0x40,0x78,0x22,0x9a}};
+        IAudioEndpointVolume *v = NULL;
+        if (SUCCEEDED(matched->lpVtbl->Activate(matched, &volume_iid, CLSCTX_ALL, NULL, (void **)&v)) && v) {
+            if (volume->set) {
+                volume->done = SUCCEEDED(v->lpVtbl->SetMasterVolumeLevelScalar(v, volume->level, NULL)) &&
+                               SUCCEEDED(v->lpVtbl->SetMute(v, volume->mute ? TRUE : FALSE, NULL));
+            } else {
+                BOOL mute = FALSE;
+                volume->done = SUCCEEDED(v->lpVtbl->GetMasterVolumeLevelScalar(v, &volume->level)) &&
+                               SUCCEEDED(v->lpVtbl->GetMute(v, &mute));
+                volume->mute = mute != FALSE;
+            }
+            v->lpVtbl->Release(v);
+        }
+    }
+    if (matched) matched->lpVtbl->Release(matched);
     if (list) list->lpVtbl->Release(list);
     if (e) e->lpVtbl->Release(e);
     if (SUCCEEDED(com)) CoUninitialize();
     return matches == 1 ? token : -1;
 #else
-    (void)pad;
-    return -1;
+    (void)volume;
+    return pad_endpoint_by_name(pad);
 #endif
+}
+int hos_sdl_pad_audio_endpoint(void *pad) { return pad_endpoint(pad, NULL); }
+int hos_sdl_pad_audio_guessed(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    return endpoint_guessed;
+#endif
+}
+/* (longshot) Windows' volume (0 to 1) and mute of this pad's four-channel endpoint, read (set 0) or written: 1 when done.
+   Elsewhere never */
+int hos_sdl_pad_volume(void *pad, float *level, int *mute, int set) {
+    PadVolume v = {set, *level, *mute, 0};
+    pad_endpoint(pad, &v);
+    if (v.done && !set) *level = v.level, *mute = v.mute;
+    return v.done;
 }
 typedef struct {
     void (*pull)(void *user, uint8_t *out, int len);
@@ -1081,6 +1376,7 @@ void hos_sdl_mic_close(void *mic) {
 
 /* ---- controllers ---- */
 int hos_sdl_pads_list(int32_t *ids, int *opens, int max) {   /* (SDL3 opens by id; SDL2 by device index) */
+    PAD_REMOTE(game_builder_pads_list(ids, opens, max));
     int n = 0;
     if (version == 3) {
         int count = 0;
@@ -1095,29 +1391,44 @@ int hos_sdl_pads_list(int32_t *ids, int *opens, int max) {   /* (SDL3 opens by i
     return n;
 }
 void *hos_sdl_pad_open(int what) {
+    PAD_REMOTE(game_builder_pad_open(what));
     return version == 3 ? CALL(void *(*)(uint32_t), PadOpen)((uint32_t)what) : CALL(void *(*)(int), PadOpen)(what);
 }
 static void pad_headphones_forget(void *pad);
 void hos_sdl_pad_close(void *pad) {
+    PAD_REMOTE_VOID(game_builder_pad_close(pad));
     pad_headphones_forget(pad);   /* (longshot: its jack's reader goes with it, as SDL may hand the address to the next pad) */
     CALL(void (*)(void *), PadClose)(pad);
 }
 int hos_sdl_pad_connected(void *pad) {
+    PAD_REMOTE(game_builder_pad_connected(pad));
     return version == 3 ? CALL(_Bool (*)(void *), PadConnected)(pad) : CALL(int (*)(void *), PadConnected)(pad) != 0;
 }
-void hos_sdl_pads_update(void) { CALL(void (*)(void), PadsUpdate)(); }
+void hos_sdl_pads_update(void) { PAD_REMOTE_VOID(game_builder_pads_update()); CALL(void (*)(void), PadsUpdate)(); }
 int hos_sdl_pad_button(void *pad, int button) {
+    PAD_REMOTE(game_builder_pad_button(pad, button));
     return version == 3 ? CALL(_Bool (*)(void *, int), PadButton)(pad, button)
                         : CALL(uint8_t (*)(void *, int), PadButton)(pad, button) != 0;
 }
-int16_t hos_sdl_pad_axis(void *pad, int axis) { return CALL(int16_t (*)(void *, int), PadAxis)(pad, axis); }
+int16_t hos_sdl_pad_axis(void *pad, int axis) { PAD_REMOTE(game_builder_pad_axis(pad, axis)); return CALL(int16_t (*)(void *, int), PadAxis)(pad, axis); }
 const char *hos_sdl_pad_name(void *pad) {
+    PAD_REMOTE(game_builder_pad_name(pad));
     const char *n = CALL(const char *(*)(void *), PadName)(pad);
     return n ? n : "?";
 }
 /* SDL_GUID / SDL_JoystickGUID: the same 16-byte hardware identifier in both ABIs, not the device's serial number. */
 typedef struct { uint8_t data[16]; } HosSdlGuid;
-void hos_sdl_pad_log_connection(void *pad, int motion, int steam) {
+void hos_sdl_pad_log_connection(void *pad, const HosSdlPadDiag *diag) {
+    const HosSdlPadDiag d = diag ? *diag : (HosSdlPadDiag){ .wireless = -1, .battery = -1 };
+    char meta[192];
+    int m = snprintf(meta, sizeof meta,
+                     "id=%d; serial=%u; vid:pid=%04x:%04x; transport=%s; virtual=%d; type=%d; vib_kind=%d",
+                     (int)d.id, (unsigned)d.serial, (unsigned)d.vendor, (unsigned)d.product,
+                     hos_sdl_pad_transport(d.wireless), d.virtual_pad != 0, d.type, d.vib_kind);
+    if (d.battery >= 0 && m > 0 && (size_t)m < sizeof meta)
+        snprintf(meta + m, sizeof meta - (size_t)m, "; battery=%d%%", d.battery);
+    PAD_REMOTE_VOID(hos_log("hid: controller \"%.128s\" connected (SDL in the builder)%s%s; %s", hos_sdl_pad_name(pad),
+                            d.motion ? ", with a gyroscope" : "", d.steam ? ", Steam Input's" : "", meta));
     char guid[33] = "unavailable";
     if (f.GetJoystick && f.JoystickGUID) {
         void *joystick = CALL(void *(*)(void *), GetJoystick)(pad);
@@ -1147,9 +1458,9 @@ void hos_sdl_pad_log_connection(void *pad, int motion, int steam) {
     int mapping_len = 0;
     if (mapping)
         while (mapping_len < 1024 && mapping[mapping_len]) mapping_len++;
-    hos_log("hid: controller \"%.128s\" connected (SDL)%s%s; guid=%s; mapping=%s; mapping-name=\"%.*s\"",
-            hos_sdl_pad_name(pad), motion ? ", with a gyroscope" : "", steam ? ", Steam Input's" : "",
-            guid, status, name_len, name);
+    hos_log("hid: controller \"%.128s\" connected (SDL)%s%s; %s; guid=%s; mapping=%s; mapping-name=\"%.*s\"",
+            hos_sdl_pad_name(pad), d.motion ? ", with a gyroscope" : "", d.steam ? ", Steam Input's" : "",
+            meta, guid, status, name_len, name);
     /* hos_log has a 1024-byte message buffer: keep the capped mapping intact in labelled 512-byte parts. */
     for (int at = 0; at < mapping_len; at += 512) {
         const int n = mapping_len - at < 512 ? mapping_len - at : 512;
@@ -1159,37 +1470,46 @@ void hos_sdl_pad_log_connection(void *pad, int motion, int steam) {
     if (mapping) CALL(void (*)(void *), Free)(mapping);
 }
 int32_t hos_sdl_pad_id(void *pad) {
+    PAD_REMOTE(game_builder_pad_id(pad));
     return version == 3 ? (int32_t)CALL(uint32_t (*)(void *), GetGamepadID)(pad)
                         : CALL(int32_t (*)(void *), JoystickInstanceID)(CALL(void *(*)(void *), GetJoystick)(pad));
 }
 void hos_sdl_pad_rumble(void *pad, uint16_t low, uint16_t high, uint32_t ms) {
+    PAD_REMOTE_VOID(game_builder_pad_rumble(pad, low, high, ms));
     if (version == 3) CALL(_Bool (*)(void *, uint16_t, uint16_t, uint32_t), PadRumble)(pad, low, high, ms);
     else CALL(int (*)(void *, uint16_t, uint16_t, uint32_t), PadRumble)(pad, low, high, ms);
 }
-int hos_sdl_pad_type(void *pad) { return f.PadType ? CALL(int (*)(void *), PadType)(pad) : 0; }
+int hos_sdl_pad_type(void *pad) { PAD_REMOTE(game_builder_pad_type(pad)); return f.PadType ? CALL(int (*)(void *), PadType)(pad) : 0; }
 int hos_sdl_pad_virtual(int32_t id, int open_index) {
+    PAD_REMOTE(game_builder_pad_virtual(id));
     if (!f.JoystickVirtual) return 0;
     if (version == 3) return CALL(_Bool (*)(uint32_t), JoystickVirtual)((uint32_t)id);
     return CALL(int (*)(int), JoystickVirtual)(open_index) != 0;
 }
-int hos_sdl_pad_has_effect(void) { return f.PadEffect != NULL; }
+/* (the builder's pads: its SDL3 has the effect call, and checks each effect against the pad's kind,
+   build_core::pads Out) */
+int hos_sdl_pad_has_effect(void) { PAD_REMOTE(1); return f.PadEffect != NULL; }
 int hos_sdl_pad_effect(void *pad, const void *data, int size) {
+    PAD_REMOTE(game_builder_pad_effect(pad, data, size));
     if (!f.PadEffect) return 0;
     if (version == 3) return CALL(_Bool (*)(void *, const void *, int), PadEffect)(pad, data, size);
     return CALL(int (*)(void *, const void *, int), PadEffect)(pad, data, size) == 0;
 }
 /* (motion) type: HOS_SDL_SENSOR_ACCEL or _GYRO, the same numbers in both */
 int hos_sdl_pad_has_sensor(void *pad, int type) {
+    PAD_REMOTE(game_builder_pad_has_sensor(pad, type));
     if (!f.PadHasSensor || !f.PadSensorEnable || !f.PadSensorData) return 0;
     return version == 3 ? CALL(_Bool (*)(void *, int), PadHasSensor)(pad, type)
                         : CALL(int (*)(void *, int), PadHasSensor)(pad, type) != 0;
 }
 int hos_sdl_pad_sensor_enable(void *pad, int type, int on) {
+    PAD_REMOTE(game_builder_pad_sensor_enable(pad, type, on));
     if (!f.PadSensorEnable) return 0;
     return version == 3 ? CALL(_Bool (*)(void *, int, _Bool), PadSensorEnable)(pad, type, on != 0)
                         : CALL(int (*)(void *, int, int), PadSensorEnable)(pad, type, on != 0) == 0;
 }
 int hos_sdl_pad_sensor(void *pad, int type, float *data, int n) {
+    PAD_REMOTE(game_builder_pad_sensor(pad, type, data, n));
     if (!f.PadSensorData) return 0;
     return version == 3 ? CALL(_Bool (*)(void *, int, float *, int), PadSensorData)(pad, type, data, n)
                         : CALL(int (*)(void *, int, float *, int), PadSensorData)(pad, type, data, n) == 0;
@@ -1197,14 +1517,20 @@ int hos_sdl_pad_sensor(void *pad, int type, float *data, int n) {
 /* (Steam's stand-in pads, host/steam_pads.h) whether the SDL tells them apart; a pad's USB vendor and product (0
    unknown); its Steam Input handle, not 0 for a Steam stand-in pad */
 int hos_sdl_knows_steam_pads(void) { return f.PadVendor && f.PadSteamHandle && f.SetHintPriority; }
-uint16_t hos_sdl_pad_vendor(void *pad) { return f.PadVendor ? CALL(uint16_t (*)(void *), PadVendor)(pad) : 0; }
-uint16_t hos_sdl_pad_product(void *pad) { return f.PadProduct ? CALL(uint16_t (*)(void *), PadProduct)(pad) : 0; }
+uint16_t hos_sdl_pad_vendor(void *pad) { PAD_REMOTE(game_builder_pad_vendor(pad)); return f.PadVendor ? CALL(uint16_t (*)(void *), PadVendor)(pad) : 0; }
+uint16_t hos_sdl_pad_product(void *pad) { PAD_REMOTE(game_builder_pad_product(pad)); return f.PadProduct ? CALL(uint16_t (*)(void *), PadProduct)(pad) : 0; }
 uint64_t hos_sdl_pad_steam_handle(void *pad) {
+    PAD_REMOTE(game_builder_pad_steam_handle(pad));
     return f.PadSteamHandle ? CALL(uint64_t (*)(void *), PadSteamHandle)(pad) : 0;
 }
+/* (longshot) a pad's battery percent while it runs on it, and the first finger across its touchpad (0 to 1000): -1 for
+   neither. Only the builder's pads say (build_core::pads) */
+int hos_sdl_pad_battery(void *pad) { PAD_REMOTE(game_builder_pad_battery(pad)); (void)pad; return -1; }
+int hos_sdl_pad_touch(void *pad) { PAD_REMOTE(game_builder_pad_touch(pad)); (void)pad; return -1; }
 /* (longshot, vibration: host/pad_sdl.c, host/rumble_renhdrum.c) a pad's transport: 1 wireless, 0 a cable, -1 when the
    SDL cannot say */
 int hos_sdl_pad_wireless(void *pad) {
+    PAD_REMOTE(game_builder_pad_wireless(pad));
     if (!f.PadWireless || !f.GetJoystick || !pad) return -1;
     void *joystick = CALL(void *(*)(void *), GetJoystick)(pad);
     if (!joystick) return -1;
@@ -1215,13 +1541,17 @@ int hos_sdl_pad_wireless(void *pad) {
 }
 /* an Xbox One or Series pad's trigger motors; 1 when sent */
 int hos_sdl_pad_rumble_triggers(void *pad, uint16_t left, uint16_t right, uint32_t ms) {
+    PAD_REMOTE(game_builder_pad_rumble_triggers(pad, left, right, ms));
     if (!f.PadTriggers) return 0;
     if (version == 3) return CALL(_Bool (*)(void *, uint16_t, uint16_t, uint32_t), PadTriggers)(pad, left, right, ms);
     return CALL(int (*)(void *, uint16_t, uint16_t, uint32_t), PadTriggers)(pad, left, right, ms) == 0;
 }
-/* a pad's device path ("" when the SDL cannot say), and a second handle on it, written beside SDL's own (a DualSense's
-   Bluetooth haptics, report 0x32). hos_sdl_hid_write: the bytes written, -1 on failure */
+/* a pad's device path ("" when the SDL cannot say, and with the builder's pads, which never hand one out), and a second
+   handle on it, written beside SDL's own (a DualSense's Bluetooth haptics, report 0x32). hos_sdl_hid_write: the bytes
+   written, -1 on failure. With the builder's pads the handle is the pad's own: the builder opens the device and writes
+   each report the pad's kind takes (game_builder_pad_hid_write) */
 const char *hos_sdl_pad_path(void *pad) {
+    PAD_REMOTE("");
     /* (looked up here, on first use, not with the rest at load: the connection diagnostics read no path or serial
        number, tests/test_sdl_pad_diagnostics.py. The path only opens the device; it is never logged) */
     static void *path_of;
@@ -1235,20 +1565,24 @@ const char *hos_sdl_pad_path(void *pad) {
     return p ? p : "";
 }
 int hos_sdl_hid_can(void) { return f.HidOpenPath && f.HidWrite && f.HidClose; }
+int hos_sdl_pad_hid_can(void *pad) { PAD_REMOTE(pad != NULL); return hos_sdl_hid_can() && *hos_sdl_pad_path(pad); }
+void *hos_sdl_pad_hid_open(void *pad) { PAD_REMOTE(pad); return hos_sdl_hid_open(hos_sdl_pad_path(pad)); }
 void *hos_sdl_hid_open(const char *path) {
     if (!hos_sdl_hid_can() || !path || !*path) return NULL;
     if (version == 3) return CALL(void *(*)(const char *), HidOpenPath)(path);
     return CALL(void *(*)(const char *, int), HidOpenPath)(path, 0);   /* (SDL2's: not exclusive) */
 }
 int hos_sdl_hid_write(void *hid, const void *data, int size) {
+    PAD_REMOTE(hid ? game_builder_pad_hid_write(hid, data, size) : -1);
     return hid && f.HidWrite ? CALL(int (*)(void *, const unsigned char *, size_t), HidWrite)(hid, data, (size_t)size) : -1;
 }
 void hos_sdl_hid_close(void *hid) {
+    PAD_REMOTE_VOID(if (hid) game_builder_pad_hid_close(hid));
     if (hid && f.HidClose) CALL(int (*)(void *), HidClose)(hid);
 }
 /* (longshot) Headphones in a DualSense's jack (host/pad_speaker.c, once a second): 1 in, 0 out, -1 when it cannot be read
    (an SDL without its HID calls, a pad whose report says nothing). The pad's USB input report (0x01) carries it at byte 54,
-   bit 0 (bit 1: a microphone): read on a second handle to the pad (hos_sdl_hid_open, as the vibration's Bluetooth reports
+   bit 0 (bit 1: a microphone), its Bluetooth report (0x31) at byte 55: read on a second handle to the pad (hos_sdl_hid_open, as the vibration's Bluetooth reports
    are written), which Windows hands every report as it does SDL's own, emptied of the reports queued since the last
    second. Its path is never logged. */
 static void *hp_dev, *hp_pad;   /* (the reader's second handle, and the pad it reads: for that pad's open life only) */
@@ -1259,6 +1593,7 @@ static void pad_headphones_forget(void *pad) {   /* (the pad closed: its handle 
     hp_dev = NULL, hp_pad = NULL, hp_failed = 0, hp_last = -2;
 }
 int hos_sdl_pad_headphones(void *pad) {
+    PAD_REMOTE(pad ? game_builder_pad_headphones(pad) : -1);   /* (the builder reads the jack: build_core::pads) */
     if (!f.HidReadTimeout || !f.HidOpenPath || !f.HidClose || !pad) return -1;
     if (pad != hp_pad) {
         if (hp_dev) hos_sdl_hid_close(hp_dev);
@@ -1274,7 +1609,7 @@ int hos_sdl_pad_headphones(void *pad) {
         }
     }
     unsigned char report[80], seen[80];
-    int got = 0;
+    int got = 0, at = 54;
     for (int i = 0; i < 256; i++) {   /* (up to a second of reports queued: the newest counts) */
         const int n = CALL(int (*)(void *, unsigned char *, size_t, int), HidReadTimeout)(hp_dev, report, sizeof report, 0);
         if (n < 0) {
@@ -1283,11 +1618,13 @@ int hos_sdl_pad_headphones(void *pad) {
             return -1;
         }
         if (n == 0) break;
-        if (report[0] == 0x01 && n >= 55) memcpy(seen, report, sizeof seen), got = 1;
+        /* (Bluetooth's report 0x31 holds the same bytes one further on) */
+        if (report[0] == 0x01 && n >= 55) memcpy(seen, report, sizeof seen), at = 54, got = 1;
+        if (report[0] == 0x31 && n >= 56) memcpy(seen, report, sizeof seen), at = 55, got = 1;
     }
     if (!got) return hp_last >= 0 ? hp_last : -1;
-    const int now = seen[54] & 1;
-    if (now != hp_last) hos_log("sdl: the DualSense's plug status 0x%02x", seen[54]);
+    const int now = seen[at] & 1;
+    if (now != hp_last) hos_log("sdl: the DualSense's plug status 0x%02x", seen[at]);
     hp_last = now;
     return now;
 }

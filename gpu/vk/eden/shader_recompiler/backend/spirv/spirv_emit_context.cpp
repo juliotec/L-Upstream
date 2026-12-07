@@ -1408,7 +1408,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             const Id ssbo_size{OpUConvert(U64, OpLoad(U32[1], ssbo_size_pointer))};
             Id ssbo_end{OpIAdd(U64, unaligned_addr, ssbo_size)};
             // (EvilOOT) no further than what is bound: a buffer the back end could not bind is a null descriptor (length 0), and an
-            // address in its range read 0 through it instead of going on to the page table (OoT's ambient light probes: 0, the
+            // address in its range read 0 through it instead of going on to the page table (the game's ambient light probes: 0, the
             // foliage and signs black)
             if (Sirit::ValidId(struct_pointer_of(ssbo_member)) && Sirit::ValidId(ssbos[index].*ssbo_member)) {
                 const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
@@ -1497,7 +1497,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 const Id ssbo_addr{OpBitwiseAnd(U64, unaligned_addr, Constant(U64, ssbo_align_mask))};
                 const Id size_word{OpCompositeExtract(U32[1], OpLoad(U32[2], size_pointer), 0U)};
                 Id ssbo_end{OpIAdd(U64, unaligned_addr, OpUConvert(U64, size_word))};
-                // (EvilOOT) an entry without a size (OoT's culling setup keeps bare pointers, the size word 0: the back end
+                // (EvilOOT) an entry without a size (the game's culling setup keeps bare pointers, the size word 0: the back end
                 // binds those up to 1 MB of their pool, vk_draw.cpp): the binding's own length is the end
                 if (const Id struct_pointer{struct_pointer_of(ssbo_member)}; Sirit::ValidId(struct_pointer)) {
                     const Id elements{OpArrayLength(U32[1], OpAccessChain(struct_pointer, table_id, Const(k)), 0U)};
@@ -1561,7 +1561,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
     const auto define_load{[&](DefPtr ssbo_member, Id element_pointer, Id type, u32 shift) {
         const Id function_type{TypeFunction(type, U64)};
         // (#994, the floating trees) the task and mesh stages' load helpers are inlined (EDEN_NX2_GM_INLINE=0: not; an EDEN_
-        // switch, so in the program cache's stamp). Not inlined, NVIDIA's compiler (RTX 3070, Windows) gave OoT's tree task
+        // switch, so in the program cache's stamp). Not inlined, NVIDIA's compiler (RTX 3070, Windows) gave the game's tree task
         // 3cb76827 a wrong address for its third load: n = load(file + 4), code = load(cells[e]), then
         // load(file + (n + 9 + e) * 4) went to file + (code + 9 + e) * 4, the second call's result in place of the first's,
         // though the SPIR-V names the first. That load, the cell's end in the placement file's prefix sums, read 0 outside
@@ -1911,6 +1911,18 @@ Id EmitContext::MeshFallbackWord(Id address) {
     return OpAccessChain(pointer_type, OpConvertUToPtr(mesh_fallback_word_ptr, address), Const(0U));
 }
 
+/// (longshot #1477 BC-1a) the same, for four words at once: a block of four, member 0 of which the vec4's address is
+Id EmitContext::MeshFallbackVec4(Id address) {
+    if (!Sirit::ValidId(mesh_fallback_vec4_ptr)) {
+        const Id block{TypeStruct(U32[4])};
+        Decorate(block, spv::Decoration::Block);
+        MemberDecorate(block, 0, spv::Decoration::Offset, 0U);
+        mesh_fallback_vec4_ptr = TypePointer(spv::StorageClass::PhysicalStorageBuffer, block);
+    }
+    const Id pointer_type{TypePointer(spv::StorageClass::PhysicalStorageBuffer, U32[4])};
+    return OpAccessChain(pointer_type, OpConvertUToPtr(mesh_fallback_vec4_ptr, address), Const(0U));
+}
+
 void EmitContext::DefineRescalingInputUniformConstant() {
     const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, F32[4])};
     rescaling_uniform_constant =
@@ -1932,14 +1944,14 @@ void EmitContext::DefineRenderArea(const Info& info) {
         u32 member_index{0};
 
         members.push_back(F32[4]);
-        render_are_member_index = member_index++;
+        render_area_member_index = member_index++;
 
         const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
         Decorate(push_constant_struct, spv::Decoration::Block);
         Name(push_constant_struct, "RenderAreaInfo");
 
-        MemberDecorate(push_constant_struct, render_are_member_index, spv::Decoration::Offset, 0);
-        MemberName(push_constant_struct, render_are_member_index, "render_area");
+        MemberDecorate(push_constant_struct, render_area_member_index, spv::Decoration::Offset, 0);
+        MemberName(push_constant_struct, render_area_member_index, "render_area");
 
         const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
         render_area_push_constant =
@@ -2709,7 +2721,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
         1U);
     // Whole blocks of 32 primitives, as the attributes: the program writes the index bytes of every primitive block, lanes past
     // max_primitives too (a count of 0 wraps its min(count - 1, lane) to every lane). Sized to max_primitives, those writes were
-    // clamped onto the last byte, the last primitive's last corner: with 126 primitives (most of OoT's) a stray vertex, flashing
+    // clamped onto the last byte, the last primitive's last corner: with 126 primitives (most of the game's) a stray vertex, flashing
     // triangles over Kokiri's foliage and ground (as nxnative found: "primitive index bytes for every primitive block")
     mesh_map_bytes = 4 + mesh_info.Corners() * Common::DivCeil(mesh_info.max_primitives, 32U) * 32;
     mesh_shared_u32 = TypePointer(spv::StorageClass::Workgroup, U32[1]);

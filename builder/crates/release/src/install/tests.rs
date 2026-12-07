@@ -16,6 +16,8 @@ struct FakeForge {
     files: BTreeMap<String, Vec<u8>>,
     failing: BTreeSet<String>,
     asked: RefCell<Vec<String>>,
+    /// A tag's query answered with this release's JSON instead (a forge that answers with another release).
+    answers: BTreeMap<String, Value>,
 }
 
 fn link(tag: &str, name: &str) -> String {
@@ -29,6 +31,9 @@ impl Net for FakeForge {
             return Ok(Value::Array(self.releases.clone()).to_string());
         }
         if let Some(tag) = url.strip_prefix(&format!("{API}/releases/tags/")) {
+            if let Some(answer) = self.answers.get(tag) {
+                return Ok(answer.to_string());
+            }
             return self
                 .releases
                 .iter()
@@ -125,9 +130,9 @@ impl FakeForge {
 /// A version folder with release `tag`'s program `bytes` and its record.
 fn installed(dir: &Path, tag: &str, bytes: &[u8]) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join("Longshot.x86_64"), bytes).unwrap();
+    std::fs::write(dir.join("Longshot"), bytes).unwrap();
     let rec = json!({"v": 1, "version": tag, "channel": "nightly", "platform": P,
-        "full": {"name": "x", "size": bytes.len(), "sha256": crate::sha256_hex(bytes)}, "program": "Longshot.x86_64"});
+        "full": {"name": "x", "size": bytes.len(), "sha256": crate::sha256_hex(bytes)}, "program": "Longshot"});
     std::fs::write(dir.join(RECORD), rec.to_string()).unwrap();
     dir.to_path_buf()
 }
@@ -208,14 +213,14 @@ fn a_real_single_delta_and_a_real_two_hop_chain() {
     let r = run(&f, &nightly(2), &d.join("v2"), std::slice::from_ref(&have), &real_patch);
     let got = ok(&r);
     assert_eq!((got.how, got.from.as_deref()), (How::Delta, Some(nightly(1).as_str())));
-    assert!(std::fs::read(d.join("v2/Longshot.x86_64")).unwrap() == b);
+    assert!(std::fs::read(d.join("v2/Longshot")).unwrap() == b);
     assert_eq!(Record::read(&d.join("v2")).unwrap().version, nightly(2));
     assert!(!d.join("v2").join(STAGING).exists(), "the intermediates cleaned up");
     // (two hops: nightly 3 from 1, through 2)
     let r = run(&f, "nightly", &d.join("v3"), &[have], &real_patch);
     let got = ok(&r);
     assert_eq!((got.how, got.through.clone()), (How::Chain, vec![nightly(2)]));
-    assert!(std::fs::read(d.join("v3/Longshot.x86_64")).unwrap() == c);
+    assert!(std::fs::read(d.join("v3/Longshot")).unwrap() == c);
     assert!(
         f.asked.borrow().iter().all(|u| !u.ends_with(&format!("longshot-builder-{}-{P}", nightly(3)))),
         "no full file"
@@ -236,7 +241,7 @@ fn five_hops_and_never_six() {
     assert!(r.steps.iter().any(|s| s.step == "delta" && s.hop == 5 && s.hops == 5));
     let r = run(&f, &nightly(27), &d.join("v27"), &[have], &fake_patch);
     assert_eq!(ok(&r).how, How::Full, "6 hops refused: the full file");
-    assert!(std::fs::read(d.join("v27/Longshot.x86_64")).unwrap() == full(27));
+    assert!(std::fs::read(d.join("v27/Longshot")).unwrap() == full(27));
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -264,7 +269,7 @@ fn a_broken_middle_hop_falls_back_to_the_full_file() {
     let r = run(&f, &nightly(11), &d.join("v11"), &[have], &fake_patch);
     assert_eq!(ok(&r).how, How::Full);
     assert!(r.said.iter().any(|s| s.contains("did not apply")), "{:?}", r.said);
-    assert!(std::fs::read(d.join("v11/Longshot.x86_64")).unwrap() == full(11));
+    assert!(std::fs::read(d.join("v11/Longshot")).unwrap() == full(11));
     assert!(!d.join("v11").join(STAGING).exists());
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -298,7 +303,7 @@ fn a_result_of_another_sha256_falls_back() {
     assert!(r.said.iter().any(|s| s.contains("not the file the release names")), "{:?}", r.said);
     // (a kept program changed since its record: no base, the full file)
     let have = installed(&d.join("v2b"), &nightly(2), &full(2));
-    std::fs::write(have.join("Longshot.x86_64"), b"changed").unwrap();
+    std::fs::write(have.join("Longshot"), b"changed").unwrap();
     let r = run(&f, &nightly(3), &d.join("v3b"), &[have], &fake_patch);
     assert_eq!(ok(&r).how, How::Full);
     std::fs::remove_dir_all(&d).unwrap();
@@ -344,6 +349,24 @@ fn a_stable_into_a_nightly() {
 }
 
 #[test]
+fn a_full_file_whose_bytes_are_not_the_signed_ones_is_refused() {
+    // (the forge, or the way to it, serves other bytes under the signed name: the SHA-256 the signed manifest names
+    // refuses them, and nothing is put in place)
+    let d = scratch("tampered");
+    let mut f = FakeForge::default();
+    f.release(&nightly(1), &full(1), &[]);
+    let name = link(&nightly(1), &format!("longshot-builder-{}-{P}", nightly(1)));
+    let mut bytes = f.files[&name].clone();
+    bytes[0] ^= 1;
+    f.files.insert(name, bytes); // (the same size: only the SHA-256 tells)
+    let out = d.join("v");
+    let e = run(&f, &nightly(1), &out, &[], &fake_patch).result.unwrap_err();
+    assert_eq!(e.code, "download_failed", "{e:?}");
+    assert!(!out.join("Longshot.x86_64").exists() && !out.join(RECORD).exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn a_make_game_release_is_refused_clearly() {
     let d = scratch("makegame");
     let mut f = FakeForge::default();
@@ -371,12 +394,12 @@ fn a_kept_program_with_no_record_is_hashed_and_a_windowed_one_read_as_released()
     let mut f = FakeForge::default();
     f.release(&nightly(1), &console, &[]);
     f.release(&nightly(2), &next, &[(&nightly(1), &console, fake_delta(&console, &next))]);
-    // (a standalone copy: its Longshot.x86_64 windowed, no record)
+    // (a standalone copy: its Longshot windowed, no record)
     let dir = d.join("old");
     std::fs::create_dir_all(&dir).unwrap();
     let mut windowed = console.clone();
     crate::swap::set_subsystem(&mut windowed, 2).unwrap();
-    std::fs::write(dir.join("Longshot.x86_64"), &windowed).unwrap();
+    std::fs::write(dir.join("Longshot"), &windowed).unwrap();
     let b = bases(std::slice::from_ref(&dir), P);
     assert_eq!(b[0].sha256, crate::sha256_hex(&console), "the full file it was made from");
     let r = run(&f, &nightly(2), &d.join("new"), &[dir], &fake_patch);
@@ -398,5 +421,21 @@ fn a_version_the_launcher_installed_is_a_base_by_its_toolchain_json() {
     std::fs::write(old.join("toolchain.json"), rec.to_string()).unwrap();
     let r = run(&f, &nightly(2), &d.join("new"), &[old], &fake_patch);
     assert_eq!(ok(&r).how, How::Delta);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_tag_asked_for_is_the_release_installed() {
+    // (v3.2.0 is not in the list, and the query for its tag answers with v3.1.0: a signed release, but not the one
+    // asked for, so nothing is installed under v3.2.0)
+    let d = scratch("asked-tag");
+    let mut f = FakeForge::default();
+    f.release("v3.1.0", &full(31), &[]);
+    let older = f.releases[0].clone();
+    f.answers.insert("v3.2.0".into(), older);
+    let out = d.join("v3.2.0");
+    let r = run(&f, "v3.2.0", &out, &[], &fake_patch);
+    assert_eq!(r.result.as_ref().map(|got| got.manifest.version.clone()).unwrap_err().code, "no_such_release");
+    assert!(!out.join("Longshot.x86_64").exists() && !out.join(RECORD).exists());
     std::fs::remove_dir_all(&d).unwrap();
 }

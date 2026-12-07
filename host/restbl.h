@@ -1,6 +1,6 @@
 /* The game's resource size table (host/restbl.c): System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs,
    a zstd-compressed RESTBL. The game sizes the buffer it loads a file into from the file's entry, so a mod file larger than
-   the game's own needs a larger entry, and a file a mod adds needs one of its own. game/mods.c merges the tables the mods
+   the game's own needs a larger entry, and a file a mod adds needs one of its own. The game side (game/crates/content/src/restbl.rs) merges the tables the mods
    ship and raises the entries of the files they serve.
 
    From valentderah/totk-pc-recomp runtime/restbl.h (MIT):
@@ -15,7 +15,7 @@
    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-   (hookshot) The estimates are Ocarina of Time's (restbl.c), the packs' members are left out. */
+   (hookshot) The estimates are the game's (restbl.c), the packs' members are left out. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

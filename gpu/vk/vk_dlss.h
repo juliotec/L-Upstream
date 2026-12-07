@@ -24,16 +24,21 @@ bool dlss_built();
 int dlss_nr_scale();
 void dlss_nr_idle();
 bool dlss_nr_pending();   // (a check asked for (dlss_nr_retry) waits for the recording thread)
+/// Before the process exits (mkwvk_close_asked): DLSS 5 made no more, and what it made let go by the recording thread once
+/// the frames that used it are done on the GPU, waited for (2 s at most)
+void dlss_nr_close();
+/// dlss_nr_close was asked: each present lets DLSS 5's memory go (vk_temporal.cpp temporal_idle)
+bool dlss_nr_closing();
 /// The model over the upscaler's picture (vk_temporal.cpp draw_engine): true with result the picture to show instead of
 /// f.output; false, nothing done (off, not available, or failed: the upscaler's picture is shown)
 bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, TemporalImage& result);
-/// The menu's DLSS 5 rows show (gpu/vk/menu/dlss5.cpp): NVIDIA's model, nvngx_dlssnr.dll, is in one of the folders NGX
+/// The menu's DLSS 5 rows show (gpu/vk/settings/dlss5.cpp): NVIDIA's model, nvngx_dlssnr.dll, is in one of the folders NGX
 /// searches for DLSS's runtime (runtime_dirs: RX_VK_DLSS_DIR, the game's ngx folder, LOCALAPPDATA's Longshot/ngx), or
 /// (Windows) the known community FP16 one in such a folder's fp16 folder (dlss_nr_model.h), on an NVIDIA GPU, in a build
 /// with DLSS. Linux: only with RX_VK_DLSS_NR_LINUX=1 (native NGX finds its own runtime). Looked for once a run: a DLL put in
 /// while the game runs shows the rows at the next start
 bool dlss_nr_offered();
-/// The DLSS 5 model row shows (gpu/vk/menu/dlss5.cpp): an RTX 50 with both files, NVIDIA's and the known FP16 one (Windows)
+/// The DLSS 5 model row shows (gpu/vk/settings/dlss5.cpp): an RTX 50 with both files, NVIDIA's and the known FP16 one (Windows)
 bool dlss_nr_model_offered();
 enum DlssNrStatus { NR_WAITING, NR_ACTIVE, NR_PENDING, NR_FAILED };
 DlssNrStatus dlss_nr_status();   // (the last evaluation's, for the menu: never inferred from the On row)
@@ -55,7 +60,7 @@ void dlss_nr_publish(const DlssNrControls& controls);
 dlss_nr::MetricsView dlss_nr_metrics();
 /// Why DLSS cannot be chosen here (the Insert menu's Upscaler row says it), DLSS_OK when it can or is not known yet
 enum DlssWhy { DLSS_OK, DLSS_NOT_BUILT, DLSS_ENV_OFF, DLSS_NEEDS_RTX, DLSS_NEEDS_DRIVER, DLSS_NO_RUNTIME,
-               DLSS_RUNTIME_NOT_ASCII, DLSS_WHY_COUNT };
+               DLSS_RUNTIME_NOT_ASCII, DLSS_NOT_STARTED, DLSS_WHY_COUNT };
 DlssWhy dlss_why();
 /// Asks NGX once whether DLSS runs on this device, so dlss_why knows before the first upscale (the menu, when it opens).
 /// Nothing off an NVIDIA device with NGX's extensions, or in a build without DLSS
@@ -103,9 +108,14 @@ int dlss_fg_skip(unsigned* most = nullptr);
 int dlss_fg_unavailable();
 /// (longshot) RX_VK_DLSS_FG=1 for the run: DLSS-G asked for whatever the Frame generation by row says (the row shows it so)
 bool dlss_fg_forced();
+/// (longshot) Whether NGX's DLSS Frame Generation runtime (nvngx_dlssg.dll; libnvidia-ngx-dlssg.so.* on Linux) is in one of
+/// the folders NGX looks for its runtimes in (RX_VK_DLSS_DIR, the game folder's ngx, the user's), looked for once a run.
+/// The DLSS FG through setting (vk_dlssg.h dlssg_through_row) offers NGX only with it there: under NVIDIA Streamline NGX's
+/// DLSS-G is never asked, so this is what says NGX could make the frames after a restart
+bool dlss_fg_runtime_found();
 /// (longshot) NGX asked once a run whether DLSS-G runs here (its runtime, the GPU and the driver), before any present needs
-/// it, so the Frame generation by row knows its choices: at the start-up screen on a thread of its own (vk_menu.cpp
-/// probe_upscalers_soon), and when the menu opens on the present thread (menu_tick, present_image_mu held). The answer is
+/// it, so the Frame generation by row knows its choices: at the start-up screen on a thread of its own (settings/settings.cpp
+/// probe_upscalers_soon), and when the menu opens on the present thread (renderer_tick, present_image_mu held). The answer is
 /// logged
 void dlss_fg_probe();
 /// (longshot) Whether the set dlss_fg_frames did not make is the game's frame alone (vk_framegen.cpp framegen_record): DLSS FG
@@ -131,16 +141,40 @@ void dlss_fg_device_extensions(std::vector<const char*>& want, const std::vector
 /// next present. projection and view_projection: the scene's, jittered by clip_jitter; motion: the chain had the frame before's
 void dlss_fg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float projection[16], const float view_projection[16],
                     const float clip_jitter[2], bool motion);
+/// (longshot) The HUD for DLSS-G's frames, this present's (vk_framegen.cpp hud_source, #1075). The game draws its HUD
+/// into the same picture as the scene: given that picture alone, DLSS-G can move the hearts, the minimap and the
+/// prompts with the scene in the frames it makes. hudless: the picture from before the game drew its HUD, cropped and
+/// encoded as the frame, and the frame itself to the bit wherever no HUD is (NGX's HUD-less colour), the back buffer's
+/// size and format. ui: the HUD alone, its colour premultiplied by how opaque it is (RGBA8, the same size), for NGX's
+/// UI recomposition (dlss_fg_uir); null without it
+struct DlssFgHud {
+    VkImage hudless = VK_NULL_HANDLE;
+    VkImageView hudless_view = VK_NULL_HANDLE;
+    VkImage ui = VK_NULL_HANDLE;
+    VkImageView ui_view = VK_NULL_HANDLE;
+};
+/// Whether DLSS-G is given the HUD-less picture (RX_VK_DLSS_FG_HUDLESS, read once: on; =0 the whole picture alone, as
+/// before), and the HUD copies are made for it where AMD FSR 3.1 does not ask for them (vk_framegen.cpp framegen_hud_wanted)
+bool dlss_fg_hudless_wanted();
+/// Whether NGX's UI recomposition is asked at its feature's creation, and the HUD alone given with the HUD-less picture
+/// (RX_VK_DLSS_FG_UIR=1, read once: off. DLSS-G then makes its frames from the scene alone and lays the HUD back over them)
+bool dlss_fg_uir();
 /// At the present (vk_framegen.cpp framegen_record): `count` frames between the last picture and this one (color, the
 /// window's, w x h RGBA8) into out[0..count). Returns count, or 0 when it did not make them (the renderer's own methods do).
-/// blend: there is a picture before this one; sequence: the present's count (one skipped makes a new history)
+/// blend: there is a picture before this one; sequence: the present's count (one skipped makes a new history); hud: this
+/// present's HUD-less picture (and the HUD alone), null when there is none this present (no gameplay upscale: a menu, a
+/// movie; in Native HDR, its encode not made; RX_VK_DLSS_FG_HUDLESS=0)
 int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, VkFormat color_format,
                    uint32_t w, uint32_t h, int count,
-                   const VkImage* out, const VkImageView* out_views, bool blend, uint64_t sequence);
+                   const VkImage* out, const VkImageView* out_views, bool blend, uint64_t sequence,
+                   const DlssFgHud* hud);
 /// Frame generation at Off or Auto (no fixed multiplier: dlss_fg_frames is not asked): its feature, if made, let go and its
 /// memory back, as when the Frame generation by row changes. Each such present (vk_replay.cpp); nothing to do is one load
 void dlss_fg_idle();
-/// Before the process exits (mkwvk_close_asked): its feature let go with the queue idle
+/// Before the process exits (mkwvk_close_asked, after dlss_nr_close, which has the presents let go of things): made no more,
+/// and its feature let go by the recording thread once the frames that used it are done on the GPU, waited for (2 s at most)
 void dlss_fg_close();
+/// Each present after dlss_fg_close (vk_temporal.cpp temporal_idle, the chain's lock held): what DLSS FG made let go
+void dlss_fg_let_go();
 
 } // namespace mkwvk

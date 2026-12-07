@@ -21,19 +21,26 @@
 namespace fixture {
 using VmaAllocation = void*;
 constexpr int kMaxMult = 8;
-struct Device { VkDevice device{}; bool push_descriptor = true, offscreen = false; std::mutex present_mu; } dev;
+struct Device {
+    VkDevice device{};
+    VkPhysicalDeviceProperties props{};
+    bool push_descriptor = true, offscreen = false;
+    std::mutex present_mu;
+    Device() { props.limits.maxComputeSharedMemorySize = 16384; }
+} dev;
 struct Options { int framegen = 2; } opts;
+namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 auto vkCmdPushDescriptorSetKHR = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(uintptr_t(1));
 constexpr uint32_t FG_COPY_COMP_SPV[] = {0}, FG_LUMA_COMP_SPV[] = {0}, FG_FLOW_COMP_SPV[] = {0},
-                   FG_MEDIAN_COMP_SPV[] = {0}, FG_SYNTH_COMP_SPV[] = {0}, FG_SCALE_COMP_SPV[] = {0};
-constexpr uint32_t CRT_DOWNSAMPLE_COMP_SPV[] = {0}, CRT_LOTTES_COMP_SPV[] = {0},
-                   CRT_HYLLIAN_COMP_SPV[] = {0}, CRT_ZFAST_COMP_SPV[] = {0};
+                   FG_FLOW_UNTILED_COMP_SPV[] = {0}, FG_MEDIAN_COMP_SPV[] = {0}, FG_SYNTH_COMP_SPV[] = {0},
+                   FG_SCALE_COMP_SPV[] = {0};
 // (gpu/vk/vk_builtin_spv.h's lookup as with RX_VK_SHADER_DIR unset: the compiled-in words themselves)
 #define BUILTIN_SPV_ARGS(words) words, sizeof words
 /* ACTUAL_STRUCTS */
 int multiplier() { return opts.framegen; }
 bool dlssg_active() { return false; }   // (vk_dlssg.cpp: NVIDIA DLSS Frame Generation not running)
 int framegen_running() { return opts.framegen; }   // (the menu's frame generation, nothing held: test_framegen_hold.py's)
+int framegen_now() { return framegen_running(); }   // (no Auto by DLSS FG here: the row as it runs)
 int display_refresh_mhz() { return 60000; }
 void logf(const char*, ...) {}
 struct Object { char kind; uint64_t parent; };
@@ -102,14 +109,14 @@ void to_general(VkCommandBuffer, VkImage image) { CHECK(image && live.count(imag
 
 void clear_model() {
     CHECK(!gate_held);
-    CHECK(live.empty()); fg.init = fg.failed = false; fg.w = fg.h = 0; fg.mult = 0;
+    CHECK(live.empty()); fg.init = fg.failed = false; fg.w = fg.h = 0; fg.mult = 0; fg.frame_ring = 0; fg.auto_slots = false;
     fg.have_prev = false; fg.recorded = nullptr; fg.nearest = fg.linear = 0;
     fg.copy = fg.luma = fg.flow = fg.median = fg.synth = {};
-    fg.cur = fg.next_set = 0; fg.jobs.clear();
-    for (int i = 0; i < 2; ++i) fg.frames[i] = fg.lumas[i] = fg.flows[i] = {};
-    for (auto& set : fg.sets) { set.busy = false; for (auto& image : set.frame) image = {}; }
+    fg.cur = fg.next_set = 0; fg.prev_ring = -1; fg.jobs.clear();
+    for (int i = 0; i < State::kFrameRing; ++i) fg.frames[i] = {};
+    for (int i = 0; i < 2; ++i) fg.lumas[i] = fg.flows[i] = {};
+    for (auto& set : fg.sets) { set.busy = false; set.game_ring = -1; for (auto& image : set.frame) image = {}; }
     scale.init = scale.failed = false; scale.pipe = {}; scale.linear = 0;
-    crt = {};
     attempts = fail_at = barriers = waits = 0; submitted = false; idle = true;
 }
 void inspect_disabled() {
@@ -131,7 +138,7 @@ int run(const std::string& phase) {
     }
     // Every image or view failure at fixed2x and max8x, in either colour format.
     for (VkFormat format : {sdr, hdr}) {
-        for (int mult : {2, 8}) for (int failed = 1; failed <= 2 * (6 + 3 * mult); ++failed) {
+        for (int mult : {2, 8}) for (int failed = 1; failed <= 2 * (State::kFrameRing + 4 + 3 * (mult - 1)); ++failed) {
             clear_model(); opts.framegen = mult; CHECK(init() && live.size() == 17);
             fail_at = attempts + failed; CHECK(!ensure_size({}, 3440, 1440, format));
             CHECK(barriers == 0 && !fg.w && !fg.h && !fg.mult && !fg.have_prev && !fg.recorded);
@@ -139,9 +146,24 @@ int run(const std::string& phase) {
             inspect_disabled();
         }
     }
+    // Auto mode: failing an extra ring image (frames[2] or frames[3]) falls back to the 2-frame copy path without failing.
+    for (int extra : {0, 1}) {
+        clear_model(); opts.framegen = 1; CHECK(init() && live.size() == 17);
+        fail_at = attempts + 2 * 9 + 1 + extra;
+        CHECK(ensure_size({}, 1720, 720, sdr));
+        CHECK(fg.frame_ring == 2 && barriers == 9 && live.size() == 17 + 3 * 9 && framegen_on());
+        drop_size(); drop_setup();
+    }
+    // Auto mode: failing any of the 9 required images (2 base frames + 4 luma/flow + 3 set frames) still rolls back.
+    for (int failed = 1; failed <= 2 * 9; ++failed) {
+        clear_model(); opts.framegen = 1; CHECK(init() && live.size() == 17);
+        fail_at = attempts + failed; CHECK(!ensure_size({}, 1720, 720, sdr));
+        inspect_disabled();
+    }
     // Resize must drain old work before releasing it, then roll back a partially allocated replacement.
     clear_model(); opts.framegen = 2; CHECK(init()); CHECK(ensure_size({}, 1720, 720, sdr));
-    CHECK(live.size() == 53 && barriers == 12 && framegen_on());
+    CHECK(live.size() == 50 && barriers == 11 && framegen_on());
+    headset::is = true; CHECK(!framegen_on()); headset::is = false;   // (no made frames with the headset)
     const int count = attempts; CHECK(ensure_size({}, 1720, 720, sdr) && attempts == count);
     submitted = true; idle = false; fail_at = attempts + 8;
     CHECK(!ensure_size({}, 3440, 1440, sdr)); CHECK(waits == 2 && idle);
@@ -150,31 +172,7 @@ int run(const std::string& phase) {
     for (int failure = 1; failure <= 5; ++failure) {
         clear_model(); fail_at = failure; CHECK(!init_scale() && scale.failed && live.empty());
     }
-    // CRT's shared downsample/samplers roll back every setup failure, before any image is used.
-    for (int failure = 1; failure <= 6; ++failure) {
-        clear_model(); fail_at = failure;
-        CHECK(!init_crt(0) && crt.failed && live.empty());
-        const int attempted = attempts;
-        CHECK(!init_crt(0) && attempts == attempted);
-    }
-    // A selected filter pipeline can fail independently; its partial objects are all released.
-    for (int failure = 7; failure <= 10; ++failure) {
-        clear_model(); fail_at = failure; CHECK(!init_crt(0));
-        CHECK(!crt.failed && crt.tried[0] && live.size() == 5);
-        const int attempted = attempts;
-        CHECK(!init_crt(0) && attempts == attempted);
-        drop_pipe(crt.downsample);
-        vkDestroySampler(dev.device, crt.nearest, nullptr);
-        vkDestroySampler(dev.device, crt.linear, nullptr);
-        CHECK(live.empty());
-    }
-    clear_model(); CHECK(init_crt(0) && attempts == 10);
-    CHECK(init_crt(0) && attempts == 10);   // no per-frame construction
-    CHECK(init_crt(1) && attempts == 14);   // another shader, same samplers/downsample
-    drop_pipe(crt.filter[0]); drop_pipe(crt.filter[1]); drop_pipe(crt.downsample);
-    vkDestroySampler(dev.device, crt.nearest, nullptr);
-    vkDestroySampler(dev.device, crt.linear, nullptr);
-    CHECK(live.empty());
+    // (the CRT filter is the crt system mod's screen effect now, game/mods/crt: the renderer builds none of its own)
     std::puts("PASS: framegen setup/image rollback, checked samplers, no stale size, queue drain and direct fallback gate");
     return 0;
 }

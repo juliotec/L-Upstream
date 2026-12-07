@@ -40,7 +40,7 @@ fn a_second_play_of_a_held_profile_is_refused_and_other_profiles_play() {
 fn managed_builder_resolves_the_named_profile_from_its_own_installation() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("managed-one-copy");
     std::fs::create_dir_all(&dir).unwrap();
-    let builder = dir.join(if cfg!(windows) { "Longshot.exe" } else { "Longshot.x86_64" });
+    let builder = dir.join(if cfg!(windows) { "Longshot.exe" } else { "Longshot" });
     std::fs::copy(env!("CARGO_BIN_EXE_longshot-builder"), &builder).unwrap();
     let profiles = dir.join("profiles");
     let profile = profiles.join("p-12345678");
@@ -91,7 +91,7 @@ fn installed_versions_reuse_their_own_builds_with_one_profile() {
         let version = home.join("versions").join(id);
         let build = version.join("builds/default");
         fs::create_dir_all(&build).unwrap();
-        let builder = version.join("Longshot.x86_64");
+        let builder = version.join("Longshot");
         fs::hard_link(env!("CARGO_BIN_EXE_longshot-builder"), &builder).unwrap();
         let mut record = json!({"format":1,"id":id,"version":"nightly-1-aabbccdd"});
         record.as_object_mut().unwrap().extend(choices.as_object().unwrap().clone());
@@ -106,7 +106,7 @@ fn installed_versions_reuse_their_own_builds_with_one_profile() {
         let mut effective = play::Profile::read(&profile).unwrap().unwrap();
         effective.upscalers = modules.to_vec();
         let mut built = Record::new("test", &GameSource::from_path(&game).unwrap(), &modules);
-        built.stamp = Some(play::stamp(&version, &profile, &effective, &builder_stamp));
+        built.stamp = Some(play::stamp(&profile, &effective, &builder_stamp));
         built.write(&build).unwrap();
         installs.push((builder, modules[0].name()));
     }
@@ -146,7 +146,11 @@ fn installed_versions_reuse_their_own_builds_with_one_profile() {
             assert!(plan["rebuild"].is_null(), "{plan}");
             run("build", &[]);
             run("build", &["--upscaler", name]);
-            assert_eq!(fs::read_to_string(profile.join("profile.json")).unwrap(), profile_json);
+            // (the profile's own settings as they were; the builder records the profile's mods once, #3105)
+            let mut kept: Value = serde_json::from_str(&profile_json).unwrap();
+            kept["mods_recorded"] = json!(1);
+            let now: Value = serde_json::from_str(&fs::read_to_string(profile.join("profile.json")).unwrap()).unwrap();
+            assert_eq!(now, kept);
             if legacy_fsr && *name == "fsr4" {
                 fs::write(
                     &record,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which file runs DLSS 5 (vk_dlss.cpp), shared by the renderer, the menu's DLSS 5 model row (gpu/vk/menu/dlss5.cpp) and the
+// Which file runs DLSS 5 (vk_dlss.cpp), shared by the renderer, the menu's DLSS 5 model row (gpu/vk/settings/dlss5.cpp) and the
 // tests. No Vulkan, NGX or files here.
 //
 // NVIDIA's own nvngx_dlssnr.dll is its FP8 model, which runs on RTX 50 cards only: NGX loads it (feature 18) through its
@@ -18,7 +18,7 @@ namespace mkwvk::dlss_nr {
 
 enum class Model { none, nvidia, fp16 };
 
-/// The DLSS 5 model row's choices (opts.dlss5_model). Auto is NVIDIA's file on an RTX 50, as the Bloodborne port's Auto
+/// The DLSS 5 model setting's choices (the settings' dlss5_model, as the run started). Auto is NVIDIA's file on an RTX 50, as the Bloodborne port's Auto
 enum ModelChoice { kModelAuto = 0, kModelNvidia = 1, kModelFp16 = 2 };
 
 /// The DLSS 5 files found: NVIDIA's (<ngx folder>/nvngx_dlssnr.dll) and the known FP16 one (<ngx folder>/fp16/nvngx_dlssnr.dll)

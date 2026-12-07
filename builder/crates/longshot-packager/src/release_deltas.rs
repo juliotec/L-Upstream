@@ -20,7 +20,7 @@
 //! result against "full"'s SHA-256; else it downloads the full file.
 
 use build_core::report::console;
-use build_driver::tools::{archive, store};
+use build_driver::tools::{pack, store};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,8 +31,9 @@ pub const NAME: &str = "longshot-builder-{v}-{p}";
 pub const DELTA: &str = "longshot-builder-{from}-to-{v}-{p}.zst-patch";
 /// The manifest's name: version, platform.
 pub const MANIFEST: &str = "longshot-builder-{v}-{p}.json";
-/// How many earlier releases of the channel a release has deltas from.
-pub const KEEP: usize = 5;
+/// How many earlier releases of the channel a release has deltas from: each is a builder compared and uploaded per
+/// platform; a launcher further behind applies a chain of them (the release crate's chain.rs) or takes the full file.
+pub const KEEP: usize = 3;
 /// The delta's window log: 1 GB, past any full file (LongshotLauncher's LongshotBuildRelease.DeltaWindowLog).
 pub const LONG: u32 = 30;
 /// The platforms and their full file's extension.
@@ -137,7 +138,7 @@ fn curl_file(url: &str, to: &Path, sha256: &str, size: u64) -> Result<(), String
     )
     .map_err(|e| format!("curl did not start: {e}"))
     .and_then(|s| if s.success() { Ok(()) } else { Err(format!("{url}: curl failed ({s})")) })
-    .and_then(|()| archive::sha256_file(&part))
+    .and_then(|()| build_driver::sha256_file(&part))
     .and_then(|(sha, n)| {
         if sha == sha256 && n == size {
             std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
@@ -332,7 +333,7 @@ pub struct Deltas<'a> {
 }
 
 fn sha(path: &Path) -> Result<(String, u64), String> {
-    archive::sha256_file(path)
+    build_driver::sha256_file(path)
 }
 
 /// The stamps in `text`: one JSON object, or `longshot-builder stamps --output json`'s JSON Lines (the last event with
@@ -392,7 +393,7 @@ pub fn manifest_text(v: Value) -> String {
 }
 
 fn zstd(args: &[&std::ffi::OsStr]) -> Result<bool, String> {
-    let z = archive::zstd()?;
+    let z = pack::zstd()?;
     console::tool_status(build_core::child::command(&z).args(args))
         .map(|s| s.success())
         .map_err(|e| format!("zstd did not start: {e}"))
@@ -870,7 +871,7 @@ mod tests {
 
     #[test]
     fn a_delta_gives_the_full_file_back() {
-        if archive::zstd().is_err() {
+        if pack::zstd().is_err() {
             eprintln!("no zstd program: skipped");
             return;
         }
@@ -912,7 +913,7 @@ mod tests {
 
     #[test]
     fn a_nightly_has_a_delta_from_a_stable() {
-        if archive::zstd().is_err() {
+        if pack::zstd().is_err() {
             eprintln!("no zstd program: skipped");
             return;
         }

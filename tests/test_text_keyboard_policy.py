@@ -27,15 +27,26 @@ def main():
     enums = "\n".join(re.findall(r"^enum \{ HOS_TEXT_[^\n]*\};$", api, re.M))
     policy = text.block(hid, "static int keyboard_counts(")
     queue = text.between(backend, "enum { TEXT_QUEUE", "static const MkwVkHost vk_host")
-    # (main's input-recording wrappers sit at the end of this stretch of rx_backend.c, pulling host/input_movie.h and
-    # its functions; neither is this fixture's subject - the text queue is - so the block is cut before them)
-    queue = queue[:queue.index("/* (longshot, issue 1113) MkwVkHost's input recordings")]
+    # (the renderer's other entries sit at the end of this stretch of rx_backend.c; they are not this fixture's subject -
+    # the text queue is - so the block is cut before them)
+    queue = queue[:queue.index("int nvn_output_preview_request(")]
     source = text.HOST_FIXTURE.split("int main(void) {")[0]
     source = source.replace("int hos_keyboard_counts(int key) { (void)key; return 1; }", "")
     source = source.replace("@@TEXT_ENUMS@@", enums).replace("@@CUT@@", """
 static int mode, pad_count_now;
-enum { HOS_OPT_KEYBOARD = 62 };
-static int rx_option(int id, int otherwise) { return id == HOS_OPT_KEYBOARD ? mode : otherwise; }
+/* (#2434, host/game_settings.h: the game's snapshot's keyboard row; no menu holds the input here) */
+static int row_mode() { return mode; }
+#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode())
+static int hos_input_held(void) { return 0; }
+volatile int hos_scene_rgba16f;   /* (host/nn_vi.c's, which rx_backend.c's stretch reads) */
+/* (the window's input method and clipboard, version 66: nothing to place here) */
+void hos_display_text_area(void) {}
+void hos_display_clipboard(void) {}
+#pragma GCC diagnostic ignored "-Wunused-function"
+#ifdef __clang__   /* (clang's own: GCC's -Wall calls a clang pragma unknown) */
+#pragma clang diagnostic ignored "-Wunknown-warning-option"
+#pragma clang diagnostic ignored "-Wunused-but-set-global"
+#endif
 """ + policy + "\nint hos_keyboard_counts(int key) { return keyboard_counts(key); }\n" + queue)
     win = (ROOT / "host/display.c").read_text()
     source += r'''
@@ -49,7 +60,7 @@ static HANDLE GetClipboardData(int kind) { (void)kind; return clipboard; }
 static const void *GlobalLock(HANDLE h) { return h; }
 static void GlobalUnlock(HANDLE h) { (void)h; }
 static void CloseClipboard(void) {}
-''' + text.block(win, "static void paste_clipboard(")
+''' + text.block(win, "static uint32_t clipboard_line(") + "\n" + text.block(win, "static void paste_clipboard(")
     source += r'''
 int main(void) {
     uint32_t out[512];
@@ -95,10 +106,17 @@ enum { VK_LEFT=37, VK_RIGHT=39, VK_HOME=36, VK_END=35, VK_BACK=8, VK_DELETE=46,
        VK_RETURN=13, VK_ESCAPE=27, HOS_TEXT_KEY=0x40000000 };
 struct HosSdlEvent { int key, mod, scancode, repeat; };
 static bool allowed;
-static int pastes, keys;
+[[maybe_unused]] static int pastes, keys;
 int hos_keyboard_counts(int) { return allowed; }
 void paste_clipboard() { ++pastes; }
 void hos_text_put(uint32_t) { ++keys; }
+// (display_sdl.c's ui_key_vk by the key's place alone: the layout's remaps are not this fixture's subject)
+static int ui_key_vk(int, int scancode) {
+    static const int sc[][2] = {{80, VK_LEFT}, {79, VK_RIGHT}, {74, VK_HOME}, {77, VK_END}, {42, VK_BACK},
+                                {76, VK_DELETE}, {40, VK_RETURN}, {88, VK_RETURN}, {41, VK_ESCAPE}};
+    for (const auto& k : sc) if (k[0] == scancode) return k[1];
+    return 0;
+}
 '''+ text.block(sdl, "static void text_key(") + r'''
 int main() {
     HosSdlEvent e{'v',0xC0,0,0};

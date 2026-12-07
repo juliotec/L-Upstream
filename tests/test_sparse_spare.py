@@ -49,8 +49,8 @@ def ordered(text, needles, where):
 
 def check_source():
     mem = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
-    # (the cap: RX_VK_SPARSE_SPARE_MB, the header's default without it; 0 is no spares)
-    need(block(mem, "uint64_t sparse_spare_cap() {"), ['getenv("RX_VK_SPARSE_SPARE_MB")', "sparse_spare::kDefaultMb", "<< 20",
+    # (the cap: the sparse_spare_mb setting (RX_VK_SPARSE_SPARE_MB, n + 1), the header's default at Auto; 1 is no spares)
+    need(block(mem, "uint64_t sparse_spare_cap() {"), ["settings_start().sparse_spare_mb", "v > 0 ? v - 1 :", "sparse_spare::kDefaultMb", "<< 20",
                                                       "std::min<uint64_t>(asked, dev.props.limits.sparseAddressSpaceSize / 4)"], "sparse_spare_cap()")
     # (a mirror's buffer: the spare of its size first, with the spare's requirements; a new one counts as made)
     take = block(mem, "bool sparse_buffer_for(")
@@ -66,7 +66,7 @@ def check_source():
         raise SystemExit("vk_memory.cpp: sparse_buffer_unused() destroys a buffer itself: a spare's unbinding may still be on the queue")
     # (mirror_make: through those, and the size it made the buffer with recorded once the mirror has it)
     make = block(mem, "bool mirror_make(Pool& pool) {")
-    need(make, ["sparse_buffer_for(n, kUsage, sparse_buf, sparse_req, spare_after)", "sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);",
+    need(make, ["sparse_buffer_for(n, pool_usage(), sparse_buf, sparse_req, spare_after)", "sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);",
                 "sparse_buffer_doom(sparse_buf, spare_after);", "if (sparse_buf) p->sparse_made = n;"], "mirror_make()")
     if make.count("sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);") != 2:
         raise SystemExit("vk_memory.cpp: mirror_make() gives a buffer it bound nothing to back in two places (no live block, over the budget)")

@@ -1,5 +1,5 @@
 /* The widescreen picture's size, worked out the same way by host/hos_main.c (hos_wide_out, at the start) and by the Insert
-   menu's Output and Render resolution rows (gpu/vk/vk_menu.cpp, the sizes they show): the Output resolution's height kept, the
+   menu's Output and Render resolution rows (gpu/vk/settings/, the sizes they show): the Output resolution's height kept, the
    width at the screen's ratio (whole multiples of 8 pixels), then at most hos_wide_max_px() pixels with the shape kept
    (hos_wide_picture keeps an output that is already a valid size of that shape, such as 7680 x 2160).
    Header only, C and C++. */
@@ -19,13 +19,13 @@ static inline int hos_output_size_valid(uint32_t w, uint32_t h) {
            (uint64_t)w * 4 >= (uint64_t)h * 5 && (uint64_t)w * 9 <= (uint64_t)h * 48;
 }
 
-/* The Output resolution when none is chosen (no output_res= line in the options file, no HOS_OUTPUT_RES): the game's docked
+/* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked
    picture, 2560 x 1440 (its display size at the full graphics scale: host/nn_applet.c hos_output_parse), or the main screen's
    own size where that has fewer pixels (a Steam Deck's 1280 x 800, a 1080p monitor), so the game draws no more than the screen
    shows. That size keeps the screen's shape, on purpose: 2560 x 1080 (21:9) or 2256 x 1504 (3:2) starts at its own size,
    pixel for pixel, a picture of the monitor's shape (hos_output_own_shape), the shape the Aspect ratio row's default gives a
    16:9 size too; 1280 x 800 and 1920 x 1200 did so before. A screen not known (0 x 0), or of no size the game takes, gets
-   2560 x 1440 too. host/nn_applet.c at boot and the Insert menu's first start (gpu/vk/vk_menu.cpp menu_init) take it alike,
+   2560 x 1440 too. host/nn_applet.c at boot and the Insert menu's first start (gpu/vk/settings/ settings_init) take it alike,
    so the run and the menu agree with no restart. */
 static inline void hos_output_default(uint32_t sw, uint32_t sh, uint32_t *w, uint32_t *h) {
     *w = 2560, *h = 1440;
@@ -55,26 +55,26 @@ static inline double hos_wide_clamp(double want) {
    output made a 7680 x 2160 picture whose pool at the output's size ran out as Kokiri Forest loaded (a null pointer, issue
    1031), and a pool for that whole picture, 1.4 GB, failed the game's own reservation at boot. HOS_WIDE_MAX_PX=<pixels>
    overrides it (3840 x 2160's, 8294400, as before). */
-static inline double hos_wide_max_px(void) {
-    const char *e = getenv("HOS_WIDE_MAX_PX");
-    const double v = e ? atof(e) : 0.0;
-    return v >= 640.0 * 360.0 ? v : 5120.0 * 2160.0;
+/* HOS_WIDE_MAX_PX's value (0 where it is not set), read once: a getenv takes the C runtime's lock and walks the whole
+   environment, and the Insert menu works out the picture's size many times a frame on the game's main thread (its
+   capabilities and the renderer's status, asked each frame: ~5 % of that thread's time in getenv, 4 Dec). The
+   environment is set before any thread reads it (game_host.c hos_switch_set). Each translation unit keeps its own; a
+   thread that still sees -1 reads it again and stores the same value (relaxed atomics: no torn read) */
+static inline double hos_wide_max_env(void) {
+    static double v = -1.0;
+    double got;
+    __atomic_load(&v, &got, __ATOMIC_RELAXED);
+    if (got < 0.0) {
+        const char *e = getenv("HOS_WIDE_MAX_PX");
+        got = e ? atof(e) : 0.0;
+        if (!(got > 0.0)) got = 0.0;
+        __atomic_store(&v, &got, __ATOMIC_RELAXED);
+    }
+    return got;
 }
-
-/* (longshot) The Aspect ratio row (ultrawide=) as the game starts with it: 1 the monitor's shape, 0 the game's 16:9. saved: the
-   options file's value, -1 without the line (the default: the monitor's shape); version: its options_version, 0 without one.
-   A file from before version 6 wrote ultrawide=0, the 16:9 that was the default then, whether chosen or not: on a screen
-   narrower than 16:9 (16:10, the Steam Deck's 1280x800, 4:3), where 16:9 only adds bars above and below the picture, that
-   moves to the monitor's shape. An ultrawide keeps its 16:9 (a choice there as often as not), and a file from version 6 on
-   keeps whichever it says. "Narrower" as host/hos_main.c takes it: more than 1% under 16:9, and wider than tall.
-   host/hos_main.c starts the game with it; the Insert menu's row follows what the host started with (gpu/vk/vk_menu.cpp
-   menu_init) */
-static inline int hos_aspect_on(int saved, int version, int screen_w, int screen_h) {
-    if (saved < 0) return 1;
-    if (saved == 0 && version < 6 && screen_w > screen_h && screen_h > 0 &&
-        (double)screen_w / screen_h < 16.0 / 9.0 * 0.99)
-        return 1;
-    return saved != 0;
+static inline double hos_wide_max_px(void) {
+    const double v = hos_wide_max_env();
+    return v >= 640.0 * 360.0 ? v : 5120.0 * 2160.0;
 }
 
 /* The picture for an output height at ratio r (hos_wide_clamp's): *w x *h */
@@ -95,13 +95,23 @@ static inline void hos_wide_size(unsigned out_h, double r, double max_px, unsign
    output (3840 x 2160 at 32:9 on a 5120 x 1440 screen) is a different shape from its output and stays on the
    5120 x 2160 budget. An explicit HOS_WIDE_MAX_PX is the budget for a native output too. */
 static inline void hos_wide_picture(unsigned ow, unsigned oh, double r, double max_px, unsigned *w, unsigned *h) {
-    const char *e = getenv("HOS_WIDE_MAX_PX");
     hos_wide_size(oh, r, max_px, w, h);
-    if (e && atof(e) >= 640.0 * 360.0) return;
+    if (hos_wide_max_env() >= 640.0 * 360.0) return;
     if (!oh || !hos_output_size_valid(ow, oh)) return;
     const double got = (double)ow / (double)oh;
     const double off = got > r ? got / r - 1.0 : r / got - 1.0;
     if (off <= 0.02 && (uint64_t)ow * oh > (uint64_t)(*w) * (*h)) *w = ow, *h = oh;
+}
+
+/* The picture an output of ow x oh shows, worked out before or without hos_wide_out: its own shape when it has one, else
+   the screen's (sw x sh, 0 x 0 not known) where the Aspect ratio follows it (ultrawide), widened or narrowed when that is
+   more than 1 % off 16:9; otherwise the output itself. */
+static inline void hos_wide_shown(unsigned ow, unsigned oh, int ultrawide, int sw, int sh, double max_px, unsigned *w,
+                                  unsigned *h) {
+    const double game = 16.0 / 9.0;
+    const double want = hos_output_own_shape(ow, oh) ? (double)ow / oh : ultrawide && sw > 0 && sh > 0 ? (double)sw / sh : 0.0;
+    *w = ow, *h = oh;
+    if (want > game * 1.01 || (want > 1.0 && want < game * 0.99)) hos_wide_picture(ow, oh, hos_wide_clamp(want), max_px, w, h);
 }
 
 #endif

@@ -18,8 +18,6 @@ exefs, `longshot_romfs.idx` and the checks' answers to `build-driver` and `image
 - [`src/patches.rs`](src/patches.rs): the manifest mods' IPS, IPS32 and IPSwitch patches for main: collected from the
   mods the Mod API's layer gives, in their order, and applied (one that clashes with a hook site is refused by
   `build-driver`'s `clashes.rs`, which reads the sites' tables).
-- [`src/mod_layout.rs`](src/mod_layout.rs): the mods in a profile left in the emulators' layout (bare `romfs`, `exefs`,
-  `cheats`, no `mod.json`), which `Longshot.exe mod import` turns into manifest mods: the `mod_needs_import` warning.
 - [`src/title.rs`](src/title.rs): the game's name and icon from its .nup; [`src/disk.rs`](src/disk.rs): free space,
   the file system, whether a folder is on a hard drive.
 - [`src/le.rs`](src/le.rs): little-endian fields read without trusting their place.
@@ -28,7 +26,7 @@ exefs, `longshot_romfs.idx` and the checks' answers to `build-driver` and `image
 
 ## Used by / uses
 
-Used by `image`, `build-assets`, `build-driver` and `synthetic-game` (with `testkit`). Uses `build-core`, lz4_flex,
+Used by `image`, `build-assets`, `build-driver`, `modtool`, `mods-stamp`, `profile-mods`, `longshot-builder` and `synthetic-game` (with `testkit`). Uses `build-core`, lz4_flex,
 ruzstd, serde, serde_json, sha2; libc on Unix, windows-sys on Windows.
 
 ## Rules it keeps
@@ -51,7 +49,9 @@ cargo test -p game-files
 
 The .nup listed and verified, the romfs index written and read, NSO loading and its bounds, zstd and ZBIC frames
 (against frames the zstd command made, `testdata/`), the patch formats, the checks, the title, the
-disk. The examples: `nup`, a .nup listed, verified, extracted or indexed by hand; `mods`, for `tests/test_mods_list.py`.
+disk. The examples: `nup`, a .nup listed, verified, extracted or indexed by hand; `mods`, for parity checks (it compared
+the build's reading of the old `mods.json` with game/mods.c's, in a test that went with that C; the game's reader is
+`game/crates/api/src/loader/list.rs` now).
 
 See [the romfs, read in place](../../../docs/dev/reference/builder.md#the-romfs-read-in-place),
 [a build](../../../docs/dev/reference/builder.md#a-build) (step 2, read), [ExeFS patch mods](../../../docs/dev/reference/hooks.md#exefs-patch-mods)

@@ -32,14 +32,15 @@ and writes the game folder and its assets.
 | `crates/build-assets` | The finish's assets, from the romfs (the index or a folder): the texts reworded for a PC, the button prompts (the icon font, the textures in ASTC and BC4, the ring and hint places), the shader list, the shipped pipeline lists, the window's icon and the exe's name, the pipeline list's zip for `share`; each output cached by exactly its inputs |
 | `crates/build-driver` | The driver: the stages in order with their caches, the work folder and the stores, the game folder's files ([below](#a-build)) |
 | `crates/release` | Longshot's releases as a builder installs them (`fetch`: [fetch](build.md#fetch-a-version)): the forge's list through Cloudflare's edge, the signed `SHA256SUMS` (ECDSA P-256, `scripts/release_keys.json`), the manifest, a delta or a chain of up to 5 applied by ruzstd; the Longshot Launcher's, ported |
-| `crates/longshot-builder` | The command the launcher runs; a release's carries the pack, appended to the program after the link (`longshot-packager release attach`). `longshot-builder dev`, the developers' commands: the profile-less build and the stages (`build`, `image`, `index`, `compile`, `prepare`, `share`, `sources`, `stamps`, `storage`), the lifter's own (`lift`, `discover`, `sites`, `profile`, `site-hooks`, `words`, `decode`) and `tools` (`tools.lock`) |
-| `crates/longshot-packager` | What packages a release: the pack, the third-party objects, the dry run, the deltas and the manifest, RecompLauncher's zip, `tools.lock`'s tools and the Rust sources' key. Built and run by the release's jobs, never shipped ([releases](releases.md#the-release-workflow)) |
+| `crates/longshot-builder` | The command the launcher runs; a release's carries the pack, appended to the program after the link (`longshot-packager release attach`), and in the pack's tree the game's Rust built from it for its platform (`longshot-rs/prebuilt/<platform>/`, linked by a build of that tree alone: build-driver's `sources::carried_rust`). `longshot-builder dev`, the developers' commands: the profile-less build and the stages (`build`, `image`, `index`, `compile`, `prepare`, `share`, `sources`, `stamps`, `storage`), the lifter's own (`lift`, `discover`, `sites`, `profile`, `site-hooks`, `words`, `decode`; `facts` and `disasm` for the [reverse-engineering](reverse-engineering.md) index) and `tools` (`tools.lock`) |
+| `crates/longshot-packager` | What packages a release: the pack, the third-party objects, the dry run, the deltas and the manifest, RecompLauncher's zip and `tools.lock`'s tools. Built and run by the release's jobs, never shipped ([releases](releases.md#the-release-workflow)) |
 | `crates/synthetic-game` | The builder end to end on a synthetic game: a small AArch64 program of its own (`game/main.S`) packed as a .nup, built through every stage, run with a test host, and built again after a one-instruction change ([below](#building-and-checking-the-builder)) |
 | `rt/` | The runtime the lifted code and the host share (`a64.h`, `a64_rt.c`, `a64_fp.c`), written into gen/rt/ by the lift ([below](#the-runtime)) |
 
 The dependencies are few and pinned by checksum in `Cargo.lock`: serde, serde_json, thiserror, toml, sha1_smol, sha2,
 miniz_oxide, ruzstd, lz4_flex, libc and windows-sys, and for build-assets' fonts, pictures and xz the pure-Rust
-ab_glyph_rasterizer, ttf-parser, png, zune-jpeg, flate2, crc32fast and lzma-rs, and for the release key's signature
+ab_glyph_rasterizer, ttf-parser, png, zune-jpeg, flate2, crc32fast and lzma-rs, for the Steam banner's one movie frame
+matroska-demuxer and re_rav1d (AV1, built without its assembly), and for the release key's signature
 RustCrypto's p256 (with its ecdsa, elliptic-curve and their own few). A new one is named in its pull request.
 
 ## A build
@@ -67,7 +68,7 @@ flowchart TD
    otherwise) and the game folder too (`.longshot-builder.lock` in it, `game_folder_busy`: two work folders building
    into one game folder), the PC kept awake, the game folder apart from the work folder, the stores and the tools
    (`game_folder_overlaps`) and writable, warnings for a hard drive (`slow_disk`) or little room (`low_disk_space`).
-2. **Read** (`read`): the exefs from the .nup (game-files), the mods' ExeFS patches (`mods.json`'s order, clashes with
+2. **Read** (`read`): the exefs from the .nup (game-files), the mods' ExeFS patches (the profile's list's order, clashes with
    hook sites refused), the image (`image::build`). Once the exefs is read, the romfs's index is written on a thread of
    its own, beside the patches, the image, the lift and the compile: it reads the .nup, they compute. Then, on that
    thread, the assets (texts, prompts, shader list, pipeline lists, icon), into the work folder's `finish/`. The
@@ -119,7 +120,7 @@ flowchart TD
    runs in `<work>/prepare/` (the assets, the renderer and the fetched files linked in) once the build's memory gate,
    the compile's own, has room for it (9.5 GB, at most `LONGSHOT_MEM_LIMIT_GB`) beside the compilers running, or no
    compiler is in it: one limit holds both, and the compile keeps its floor while the preparation runs. The driver is the game's executable without the lifted game (`build_compile::link_prepare`: the
-   host, the game's Rust and the lift's runtime, the lifted game's few symbols the host names stood in for), named `longshot` as the
+   host, the game's Rust and the lift's runtime, the lifted game's few symbols the host names stood in for), named `longshot-game` as the
    game is, since NVIDIA's driver files its shader cache by the program's name; `--prepare-shaders` returns before the
    image and the OS layer, so it runs the game's own code for this. Its lines wait until this step, so its progress
    never shows as the compile's; from the step on they are said as they come while the build waits for its end
@@ -147,10 +148,10 @@ that changed are made again.
 
 | File | What |
 |---|---|
-| `longshot` / `longshot.exe` | The game (a folder built by the old Windows Builder had it in `bin/`, which `host/hos_paths.h` still reads) |
+| `longshot-game` / `longshot-game.exe` | The game (`build_core::game_layout::program_name`), which the builder starts; a player never does (a folder built by the old Windows Builder had it as `bin/longshot.exe`, which `host/hos_paths.h` still reads) |
 | `longshot_vk.so` / `longshot_vk.dll` | The renderer, beside the game |
 | `longshot_nvngx.dll_nr.dll` | Windows, a build with NVIDIA's NGX SDK: DLSS 5's forwarder beside the renderer, through which it calls the community FP16 model ([DLSS 5](../../user/dlss5.md)); `gpu/vk/dlss_nr_forwarder.c`, linked by `build-compile`'s `link_forwarder` |
-| `libSDL2-2.0.so.0`, `renhdrum.so` / `SDL2.dll`, `SDL3.dll`, `renhdrum.dll` | The controllers' libraries, beside the game; on Windows a shared FFmpeg's DLLs too |
+| `libSDL2-2.0.so.0` / `SDL2.dll`, `SDL3.dll` | The controllers' library, beside the game; on Windows a shared FFmpeg's DLLs too |
 | `image.bin` | The game's image: its modules laid out, patched and relocated. Made from the dump: it never leaves the PC |
 | `longshot_romfs.idx` | The romfs's index: where each file of the romfs is in the player's .nup ([below](#the-romfs-read-in-place)) |
 | `longshot_damaged_files.txt` | Only for an incomplete dump: its damaged files and what is read in their place |
@@ -158,9 +159,37 @@ that changed are made again.
 | `longshot_options.ini` (`config/build.ini`) | The shader preparation's level (`compile_shaders=`) when `--compile-shaders` was given. No `language.txt`: the game's language is the settings' `game_language=` ([the build](build.md)), and a leftover one is removed |
 | `longshot_version.txt` | The release (`version=`), the sources' fingerprint (`source=`), the report addresses, the shader caches' stamps. What the game can do (the tree's `game/features.txt`: `profile`) is in the build record, and a launcher asks `longshot-builder info` for it (its `capabilities.game`), never a version. A folder built before still has a `features=` line here, which `info` reads |
 | `exefs_patches.txt` | The mods' ExeFS patches applied, and those refused (the Mods tab reads it) |
-| `longshot_build.json` | The record, one file written whole: what the folder was built from and, built for a profile, the stamp play's fast check compares (`stamp`: [play](build.md#play-the-version-folder-and-the-profile)) (`longshot_builder.json` or `longshot.json` in a folder an earlier development builder made, read when `longshot_build.json` is missing and replaced by it at the next write); and its `files`, what the last finish copied in (each file's SHA-256 and stat, written at the swap, then `longshot_version.txt`'s and `exefs_patches.txt`'s: a file the builder put there and nobody changed is its own to replace or remove, and what `longshot-builder verify` checks the folder against, [the build](build.md#verify-a-game-folder); `romfs/` when a build linked a dump's in). A folder an earlier builder made keeps that note apart, in `.longshot_installed.json`: read while the record has no `files`, and merged into it (the file removed) at the next write. A name in the note outside the folder (absolute, `..`) is not read |
+| `longshot_build.json` | The record, one file written whole: what the folder was built from, the mods' stamp (below) and, built for a profile, the stamp play's fast check compares (`stamp`: [play](build.md#play-the-version-folder-and-the-profile)) (`longshot_builder.json` or `longshot.json` in a folder an earlier development builder made, read when `longshot_build.json` is missing and replaced by it at the next write); and its `files`, what the last finish copied in (each file's SHA-256 and stat, written at the swap, then `longshot_version.txt`'s and `exefs_patches.txt`'s: a file the builder put there and nobody changed is its own to replace or remove, and what `longshot-builder verify` checks the folder against, [the build](build.md#verify-a-game-folder); `romfs/` when a build linked a dump's in). A folder an earlier builder made keeps that note apart, in `.longshot_installed.json`: read while the record has no `files`, and merged into it (the file removed) at the next write. A name in the note outside the folder (absolute, `..`) is not read |
 | `.longshot-builder.lock`, `.longshot_romfs.json` | One build at a time into this folder; the rules and the .nup the romfs index was made by |
 | `licenses/` | The licences of the vendored code the game folder carries |
+| `sdk/tools/` | Gone: an older build put the Node mod tools there for the game's `longshot mod`. The mod tools are the builder's `mod` command now (`modtool`), and the finish takes out what an older build put there ([`build-driver/src/sdk.rs`](../../../builder/crates/build-driver/src/sdk.rs)) |
+
+**The mods' stamp.** The record's `"mods"` says which mods' code the build took, so the builder can tell before it
+starts the game whether the mods still match the build (the game makes the same stamp from its own read:
+`api::loader`'s `Loader::mods_stamp`; one compute for both, the crate `mods-stamp`):
+
+```json
+"mods": {"v": 1, "hash": "<sha256 hex>", "mods": [{"id": "a/code", "code_hash": "sha256:...", "parts": ["patches", "sites"]}], "trust": "<sha256 hex>"}
+```
+
+- `mods`: each mod whose code the build takes, in the profile's list's order (`profile.json`'s `"mods"`; the mods it does not name after it, by id in
+  lower case): a manifest mod whose code the player accepted as it is now (`code_hash`, the hash its acceptance keeps),
+  and a mod of the emulators' layout with ExeFS patches or code modules (`local/<folder>`, its `exefs/` files hashed
+  by the same rule). `parts`, sorted: `sites` (its `sites.toml`, on or off), `patches` (when it is on, or the build made
+  it a switch: `exefs_switch.txt`), `subsdk` (when it is on). A mod with no part taken is left out.
+- `hash`: SHA-256 (hex) of `longshot mods stamp 1\n` and a line a mod, `<id>\t<code_hash>\t<parts, comma between>\n`.
+- `trust`: SHA-256 (hex) of a line a manifest mod in the list, `<id>\t<accepted hash>\n`, sorted by id.
+
+`game_files::code_mods::current_stamp(game, user, env)` is the stamp now; `mods_stamp::compare(built, now)` says what
+needs a build: a mod added or removed, its code or its parts changed, its place moved among the mods with `patches` or
+`subsdk` (a mod's own sites are placed apart), or the accepted set changed. A mod built in behind a switch switched, a sites mod
+switched, or mods of sites alone moved, is no change. A record of an earlier builder has no stamp. Play's fast check
+(`build_driver::play::rebuild_reason`) compares the two before each start, in the folder the profile's mods name
+(`game_files::code_mods::mods_stamp`, which counts a mod's patches whether it is on or off, and leaves a mod of the
+emulators' layout to an accepted copy that brings its patches whether the copy is on or off), the name and the stamp
+now made from one reading of the mods (`game_files::code_mods::Scan`): a switched mod turned on or off is a restart in
+the same folder, and patches the last build fixed in, or such a copy (the build takes the original only while the
+copy is off), turned on or off, are built again there.
 
 There is no `romfs` folder: the game reads its romfs from the .nup. A game folder built from an unpacked dump (a
 developer's) has its `romfs` hard-linked in instead, and no index. What the game writes at run time (`cache/`,
@@ -203,10 +232,12 @@ longshot-builder dev lift --work <dir> --repo <checkout> --exefs <dir>/exefs    
 ```
 
 `longshot-builder dev` with no arguments prints its usage, with the rest: `--profile-generate`, `--profile`, the IR's switches
-(`--no-polls`, `--no-mark-bitmap`, `--sync-all-at-calls`, `--mark-each`, `--no-simplify`), `--unit-cost`, `--force`.
+(`--sync-all-at-calls`, `--mark-each`, `--no-simplify`), `--unit-cost`, `--force`.
 
 1. **Discovery** (`cfg`): the entries from the image alone (the modules' symbols, relocations, unwind tables, BL and
-   ADR targets, the HLE hooks), the functions walked, the jump tables, PLT stubs and setjmp owners. `--entries` adds
+   ADR targets, the HLE hooks, and a mod module's MOVZ+MOVK constant added to another register and then called or
+   jumped to, when that constant is a 4-aligned offset in main and a call does not land inside a function main's
+   unwind table covers), the functions walked, the jump tables, PLT stubs and setjmp owners. `--entries` adds
    entries, `--devirt` devirtualised calls. Two seconds on the game.
 2. **The edits** (`edits`): the sites `sites` places from `game`'s tables, the supported build's patches,
    `host/`'s and `game/`'s `ENTRY_HOOK_SYM` hooks, planned per function and written in as each function is built
@@ -245,12 +276,14 @@ All of it is in gen/:
   program by `crates/lift/build.rs`, the edits' lowering among them), the edits' data compiled in (the patches and the
   sites' code, hashed apart, so a change of it is a lift whose functions' keys say what changed), the image's files,
   the options, the site tables' files for this build, what of `host/`'s and `game/`'s sources the lift reads, `main.npdm`, the
-  profile. The same key, with every file there at its size: the lift is skipped (0.2 s). The lifts' store
-  (`<store>/lifts/<key>/`) keeps whole lifts by key, hard-linked, for other work folders, by their last use within the
-  cache's budget ([below](#the-stores-and-the-work-folder)).
+  profile, and the mods' switches (their numbers and bytes, not which is on). The same key, with every file there at
+  its size: the lift is skipped (0.2 s). The lifts' store (`<store>/lifts/<key>/`) keeps whole lifts by key,
+  hard-linked, for other work folders, by their last use within the cache's budget
+  ([below](#the-stores-and-the-work-folder)).
 - Each function has a key of exactly what lifting it reads (`lift::Program::inputs`: its instructions and words, its
   labels and tables, and of each address its code goes to whether that is an entry, where a PLT stub leads and the
-  setjmp owner there; its edits' key, `FunctionEdits::key`; its profile counts), and each unit a key of the lifter, the
+  setjmp owner there; its edits' key, `FunctionEdits::key`; its profile counts; for a function the mods' switches
+  change, its switches and each version's inputs), and each unit a key of the lifter, the
   IR options and its functions' keys. A unit whose key is the one `units.txt` lists (with its file at its size, when
   the texts are kept) is not lifted again. A unit lifted again to the same text is not written again (its time kept), so the compile, which keys
   objects by their bytes, sees only the units whose text changed.
@@ -322,6 +355,41 @@ four zero bits, and before one that would take it past its budget. So one functi
 boundaries beside it, and a unit's name is its first entry (`lifted_<entry>.ll`), the same from lift to lift. On the
 game the largest unit is 25 MB of IR (a single function of that size).
 
+### Switching a code mod
+
+A mod's ExeFS patches are written into `main` before the lift, so a patch that writes code is translated as the image
+has it. A mod the read stage makes a switch (`game_files::switches::plan`: mods of data and, at most
+`CODE_SWITCH_MAX` (8), mods with code, on or off) has its patches in the image as with every switch on, and the
+switches' table (`exefs_switch.txt`) is given to the lift (`LiftOptions::switches`, `lift::whole::switches`):
+
+- A function depends on switches that write its instructions or bytes the CFG reads to recover one of its jump
+  tables. Each other state walks the function again with that state's bytes, including the game's own or an earlier
+  writer's bytes. A walk that reaches another switch's instructions or table adds that switch and its states.
+- each such state is a version, `f_<entry>__s<state>` (bit `i` of the state: the function's `i`th switch on), in the
+  function's unit; the function itself, as lifted with every switch on, first tests its switches' bytes
+  (`hos_patch_on[n]`, set by the game at its start: `longshot-game`'s `switches.rs`) and tail calls the version of
+  their state when they are not all on (`lift::switch::dispatch`);
+- Discovery includes calls and code addresses taken with ADR or ADRP+ADD in the unpatched code, with the usual
+  unwind-span filter for address references. Further in-code calls from a version can add entries for up to three
+  discovery rounds. If a transfer still has no function, the builder fixes the affected mods as selected in the
+  profile, rebuilds the image and patch lists, and discovers the remaining switches again. Their code is then lifted
+  as any mod's without a switch is. Built in, such a function is the version of the profile's state: when that
+  version calls or branches where no code is (and the game's own code does not), the build stops first, without
+  making the image again, and names the mods and the place (`unsafe_patch_switch`).
+
+After the hook-site check, the read stage compares the valid patch files, including those of mods that are off.
+If files write different values at one byte, all mods writing it need a build to switch. Among the files that are
+on, the lowest in the list supplies the byte even when it restores the game's value. The log and Mods tab name
+the writers in that build and its winner: the log every overlap, a file's note three and a count of the others.
+
+The version 2 switch table records the switch count and write count in its header. If the game cannot read the
+whole table, it keeps the image's bytes and dispatches the all-on code. It also reads complete version 1 tables.
+
+The lift key for a switch is independent of its profile state. A fixed mod's applied bytes are part of the image.
+Each function a switch changes is translated and compiled once more (three times more for two switches). A mod
+that changes a few functions adds a few functions to the build. A function changed by more than eight switches stops
+the lift. This limit also counts mods that write jump tables in data.
+
 ## The gen/ folder
 
 What the lift writes and the compile builds: the contract between the two. Every file is written whole by a rename,
@@ -329,16 +397,18 @@ and only when its bytes change.
 
 | File | What | Built |
 |---|---|---|
-| `lifted_<entry>.ll`, `lifted_hot_<entry>.ll`, `lifted_cold_<entry>.ll` | (`LONGSHOT_KEEP_IR=1`, `longshot-builder dev lift`, an instrumented lift) The lifted functions, LLVM IR, `f_<entry>(ptr)` each; else not written, [made as the compile needs them](#the-units-texts) | each one object; hot ones at the hot code's level, cold ones at the cold code's |
+| `lifted_<entry>.ll`, `lifted_hot_<entry>.ll`, `lifted_cold_<entry>.ll` | (`LONGSHOT_KEEP_IR=1`, `longshot-builder dev lift`, an instrumented lift) The lifted functions, LLVM IR, `f_<entry>(ptr)` each (and beside a function the mods' switches change, a version for each other state of its switches, `f_<entry>__s<state>`: [switching a code mod](#switching-a-code-mod)); else not written, [made as the compile needs them](#the-units-texts) | each one object; hot ones at the hot code's level, cold ones at the cold code's |
 | `units.txt` | A line per unit, most costly first: `<file> <compile cost> <bytes> <key> <content sha1> <functions>` (the cost in bytes of IR, a function's size plus its square over 1.4 MB; `-` for the content key of a unit whose text is not made yet, its cost and size estimated) | read by the compile: its order, and the start of each object's key |
 | `table.c` | `a64_fn_count`, `a64_fn_addr[]`, `a64_fn_ptr[]`: every function and hooked address, ascending (what `a64_lookup` searches); each hooked address's `f_<address>`, a tail call of its host function | one object |
 | `imports.c` | A stub for each hooked symbol `host/` does not define (it logs its first call and returns 0), and each NVN function routed to `nvn2_dispatch` | one object |
-| `image.c` | The boot constants `host/hos_main.c` reads (`hos_image_base` ..., the modules' DT_INIT, the entry points, the main thread's stack, priority and core from `main.npdm`, the thread hooks) | one object |
-| `rt/a64.h`, `rt/a64_config.h` | The guest model: the context, guest memory, the page marks, the runtime's calls. The config is the lift's choices (the window's base, the marks' table, the GPU page bitmap, polls), which the host must be compiled with: `-I gen/rt`, and none of them defined on the command line | included by `host/` and `gpu/` |
+| `image.c` | The boot constants `host/hos_main.c` reads (`a64_image`, an `A64Image`: the image's span, each module's segments as `svcQueryMemory` reports them, the modules' DT_INIT, the entry points, the main thread's stack, priority and core from `main.npdm`, the thread hooks) | one object |
+| `locations.c` | `a64_locations_resolved` (the runtime's `hos_locations_resolved` asks it through the module's table): the build's named locations (`game/sites/sites.toml`'s `[[location]]` tables, each one's entry for the build), names in name order with their addresses; none (NULL) for a build whose tables name none ([named locations](hooks.md#named-locations)) | one object |
+| `rt/a64.h`, `rt/a64_config.h` | The guest model: the context, guest memory, the page marks, the runtime's calls. The config is the lift ABI's fixed choices (the window's base, the marks' table, the GPU page bitmap, polls; `builder/rt/a64_config.h`, a lift asked for others refused), which the host is compiled with: `-I gen/rt`, and none of them defined on the command line | included by `host/` and `gpu/` |
 | `rt/a64_rt.c`, `rt/a64_fp.c` | The runtime ([below](#the-runtime)) | an object each, at `-O2` |
+| `rt/a64_module.c` | The game module's one export, `ls_game_module(A64_MODULE_ABI)`: the table the runtime reads once at its start (`host/game_module.c`): the lookup, an indirect call, the page marks and the GPU page bitmap, the replace sites' callee, `a64_image` and the named locations. The runtime names nothing else of the lifted game ([the runtime](#the-runtime)) | one object |
 | `functions.txt` | `<entry> <instructions> <unit>` a function | none: for tools (profiles, Tracy) |
 | `edits.txt` | `<entry> <edits' key> <what changes it>` a function the edits change | none: what the lift did |
-| `profile_map.txt` | (`--profile-generate` only) what each unit's counters count | read by `longshot-builder dev profile` |
+| `profile_map.txt` | (`--profile-generate` only) what each unit's counters count | read by `longshot-builder dev profile` and `scripts/re.py trace` ([reverse engineering](reverse-engineering.md)) |
 | `lift.key` | The lift's key and counts | none |
 
 gen/ is made from the game: like everything in the work folder, it stays on the PC.
@@ -347,13 +417,14 @@ gen/ is made from the game: like everything in the work folder, it stays on the 
 
 `build_compile::run` builds the game's executable from gen/ and `host/` (with libopus, zstd's decoder, and Tracy's
 client in a Tracy build), and the renderer, `longshot_vk.so` / `longshot_vk.dll`, from `gpu/vk` with Eden's shader
-recompiler, sirit, Dear ImGui, ReShade's FX compiler and zbic's zstd. `cargo run -p build-compile --example plan --
+recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-compile --example plan --
 --work <dir>` prints every unit it would compile and its flags.
 
 - **Levels**: lifted units at `-O1` (`LONGSHOT_IR_LEVEL`), hot units at `-O2` (`RX_HOT_OPT`), cold units (functions
   the guest profile saw never run) at `-O0` (`RX_COLD_OPT`), the runtime at `-O2`
   (`RX_A64_RT_O2=0`: at the lifted units' level). The renderer is built with its play profile,
-  `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it).
+  `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it), and on Linux with ThinLTO: its own files
+  optimised together at its link (`RX_VK_LTO=0`: each on its own).
 - **CPU level**: the game at `-march=native` (`RX_MARCH` sets another); the third-party code at x86-64-v3, so a
   player's keys are those of the release's prebuilt third-party objects. On a CPU without every feature of v3 as
   LLVM defines it (`toolchain::V3`: v2's, then AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE) a release's build
@@ -392,7 +463,7 @@ recompiler, sirit, Dear ImGui, ReShade's FX compiler and zbic's zstd. `cargo run
   (1080p native, no upscaler, uncapped, RTX 3090, 3 interleaved pairs, median): Hyrule Field 124.8 against 124.7 fps,
   1 % low 104.2 against 104.6; the Market 109.7 against 109.8 fps, 1 % low 78.1 against 80.7.
 - **The prebuilt third-party objects** (`prebuilt.rs`) a release ships go into the object store by their keys, each
-  checked against its `set.json`, so a player's first build does not compile Eden, sirit, ImGui, zstd or libopus.
+  checked against its `set.json`, so a player's first build does not compile Eden, sirit, zstd or libopus.
 - **The shader stamp** (`generated/shader_stamp.rs`): a hash of the shader translator's sources (`gpu/vk/eden`,
   `gpu/vk/sirit`, `gpu/vk/compat`, `vk_shader.cpp`, `vk_bank.cpp`, `vk_state.h`; C and C++ by their tokens, so a
   comment changes nothing), compiled into the renderer. A new stamp drops the shader caches: every player translates
@@ -405,12 +476,20 @@ pack at the end of its file (`builder/crates/build-driver/src/sources.rs`, the p
 `longshot-packager release sources` makes the pack):
 
 - **the tree** it builds from: `host/`, `gpu/`, the `third_party/` and `assets/` the build reads, the release's name
-  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`), RenHDrum's library;
+  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`);
 - **the build tools**, `tools.lock`'s for its platform, each at `tools/<name>/` in the tree.
+
+In the pack's tree is **the game's Rust**, `liblongshot_rs.a` built from that tree for the program's platform, at
+`longshot-rs/prebuilt/<platform>/` (the release builds it, `scripts/longshot_builder.py game-rust`, and adds it,
+`release sources --add`; `from-source` does the same for the builder it makes; a release's has no debug info, [symbols](releases.md#symbols)): a build of the tree the program carries
+links it, and compiles no Rust; a build of any other tree, a checkout's, takes the tree's own from the object store by
+its inputs' key, or compiles it there once with cargo ([the game's Rust in the
+store](build.md#the-games-rust-in-the-store)), on a thread of its own beside the C's compile, the links waiting for it. `longshot-builder dev sources` says whether the program carries it (`the game's Rust: carried for <platform>`).
 
 The pack is made of members, each a zstd frame of its own (`tree/<part>`, `tools/<name>`), so that a release whose tools
 or most of whose sources did not change has the same bytes there, and a delta from the last release is small (about
-760 KB for a one-file change). At the first use the tree is unpacked into `<cache>/sources/<the members' hash>/`, each
+760 KB for a one-file change). The game's Rust is one library in a member of its own, `tree/longshot-rs`, which most
+changes rewrite in places: it alone is compressed with `zstd --rsyncable`, so a delta resends part of it, not all. At the first use the tree is unpacked into `<cache>/sources/<the members' hash>/`, each
 file checked against its SHA-256 and the folder renamed into place once whole; each tool once into
 `<cache>/tools/<name>-<hash>/`, linked from there, so a release with the same tool unpacks nothing of it. That takes
 about 2 s. `longshot-builder dev sources` unpacks it now and prints the folders (a launcher can do it ahead of the first
@@ -496,11 +575,44 @@ work folder (or the whole cache) is always safe; the next build is a first build
 
 `rt/` is the lifter's own runtime: what the IR calls (`a64_svc`, `a64_trap`, `a64_icall_site`, `a64_ijump_site`,
 `a64_lookup`, the exclusive monitor `recomp_ldxr` ... `recomp_clrex`, `recomp_cntpct`, the setjmp calls `recomp_sj_*`,
-`a64_icall`; `a64_dirty` it defines; `a64_poll_cur`, `a64_gpu_pages` and `lsp_register` are the host's), and what the
+`a64_icall`; the data every lifted store or replace site touches it defines: `a64_dirty`, `a64_gpu_pages` (which the
+host sets), the thread-local `hos_site_callee` (which the host and the game's Rust read and put back through
+`hos_site_callee_get` and `_set`); `a64_poll_cur` and `lsp_register` are the host's), and what the
 host uses of it (the context, `recomp_load*`/`store*`, `A64_MARK`, `A64_POLL`, `a64_vset64`, the weak hooks it
 overrides). `a64_fp.c` holds the two exact float helpers host code calls in place of guest instructions
 (`recomp_fpe_fma32`, `recomp_fpe_div32`), under the lifter's [float model](#floating-point). The lift copies `rt/`
-into gen/rt/ with its config, so the host and the lifted code are always compiled against the same guest model.
+into gen/rt/ with its config, `a64_config.h`, which is fixed: the lift ABI's choices, which `llvm`'s `abi` repeats and a
+lift asked for others refuses. So the host and the lifted code are always compiled against the same guest model, and a
+game module built on a player's PC fits any runtime of the same ABI. A host function more than 2 GB from `a64_lookup`
+(a host call, seen from a game module apart from the runtime's executable) has no 32-bit offset for the call caches: it
+gets one of 512 module-local thunks that tail-call it, and the caches keep the thunk.
+
+The runtime (the host, the game's Rust) reaches the lifted game only through the module's table,
+`rt/a64_module.c`'s `ls_game_module`, which `host/game_module.c` reads first thing in `main`: linked into one executable it
+is called directly; with `LONGSHOT_GAME_MODULE=<path>` the module is loaded from that path, and with no game linked in
+from `game.so` (`game.dll`) beside the executable, and its `ls_game_module` looked up. A module of another table ABI (`A64_MODULE_ABI`) or lift ABI is refused with a sentence. The host's names for
+the image's constants (`hos_image_base`, the region table `query_memory` answers from ...) are copies taken at the load; the page marks are `A64_DIRTY` and
+`A64_GPU_PAGES`, which the host's C (compiled with `-DA64_RUNTIME`) reads through the table's pointers.
+
+**The game module's link** (`RX_GAME_MODULE`, Linux, a development switch until the builder carries a runtime built in
+CI). The lifted game is linked apart, as `game.so` beside the executable:
+
+- **What goes in it**: the lifted units and the lift's C but `a64_fp.c` (the game's Rust calls it, so it stays in the
+  runtime), compiled `-fPIC`, the C also `-fvisibility=hidden -DA64_GAME_MODULE` (no runtime defaults in `a64_rt.c`).
+  With `RX_GAME_MODULE=1` the guest libc's entry hooks (`host/nn_libc.c`, every guest `memcpy` and `memset`) go in too,
+  beside the code that calls them, their page marks set inline (`HOS_WRITTEN` under `A64_GAME_MODULE`);
+  `RX_GAME_MODULE=runtime-libc` leaves them in the runtime, one import's jump a call away (the measurement's control).
+- **Its link**: `-shared` with a version script that exports `ls_game_module` alone (`local: *`), so lld binds the
+  lifted code's calls and loads of its own symbols inside the module with no PLT or GOT; `--gc-sections` and the guest
+  profile's `hfsort` order, as the one executable has. Only the runtime's functions and data are imports. The replace
+  sites' thread-local, `hos_site_callee`, stays general-dynamic (`__tls_get_addr`): a module opened after the start may
+  not use the static TLS block.
+- **The export list**: the builder reads the module's undefined dynamic symbols that name no version (those that do are
+  libc's) with a small ELF reader (`build-compile`'s `link::module_imports`), and links the executable with an
+  `EXTERN` for each (`--undefined`: the game's Rust is an archive) and `--export-dynamic-symbol-list`. Then it checks
+  that the executable exports every strong import, or the link fails naming those it misses: the module would not load
+  (`RTLD_NOW`).
+- **Not yet**: Windows (the executable's import library for `game.dll`), and play from the store.
 
 ## The guest profile
 
@@ -561,8 +673,26 @@ check is a NaN result or any subnormal (FZ or not: rare, and it keeps the check 
 branch weighted unlikely) the exact semantics run instead, in a helper written once per unit (`internal`, `noinline`,
 `cold`), taking the operands and FPCR. The semantics check counts both paths and fails unless both ran.
 
-By default (`LONGSHOT_FP_NAN_MID=0` turns it off: [build switches](build.md#build-switches)), the slow path of an add,
-subtract, multiply, divide, FMULX or fused multiply-add in a hot unit has a middle path (`nan_mid` in
+A build leaves the add, subtract, multiply, divide, fused multiply-add and square root without that check (`native` in
+`crates/sem/src/fpfast.rs`, before the other passes; `LONGSHOT_FP_NATIVE=0` keeps it: [build
+switches](build.md#build-switches)). Their flush then comes from the host: every MSR FPCR is followed by a call of
+`a64_fpn_mxcsr` with the value written (`host/hos_thread.c`), which gives the thread's MXCSR FTZ and DAZ as FPCR has
+FZ, and a guest thread's start and a fiber's do the same with the FPCR they start with. On Linux a thread made by
+`pthread_create` would inherit its maker's MXCSR: the `CreateThread` shim starts each at the default (`0x1F80`), as
+Windows does, so a thread whose FPCR.FZ is 0 never flushes. Host threads made with `std::thread` or Rust's threads
+still inherit their maker's; they run host code only. x86 flushes under FTZ and DAZ as the model does (a
+result tiny after rounding); what differs is a NaN result's bits: x86's default NaN is negative, FPCR.DN is not
+followed, and which operand's NaN an operation passes on can differ. No other operation's value changes: the others
+keep their check, which still sends a subnormal operand to the exact semantics, and a result FTZ flushes is one FZ
+flushes too (tiny after rounding, as the model has it). The game's host calls on its threads run under that MXCSR too. The semantics check runs the fixed NaN cases so in every run, and every
+form with `--fp-native`, each under the MXCSR its FPCR gives; the lanes of those six may hold another NaN than
+Unicorn's, and nothing else may differ. Its first form (#2235, on the old lift) measured the Steam Deck at 12 to 20 %
+less CPU time a frame; on the Rust lift, the game's loop is 8 to 9 % shorter in the Market, Hyrule Field and Lake
+Hylia on a Ryzen 9 3900X and an RTX 3080 (fps +7 %, +8 % and +1 %), and the Steam Deck spends 7 to 9 % less CPU time a
+frame.
+
+With `LONGSHOT_FP_NAN_MID=1` (off by default since 2026-11-29: [build switches](build.md#build-switches)), the slow
+path of an add, subtract, multiply, divide, FMULX or fused multiply-add in a hot unit has a middle path (`nan_mid` in
 `crates/sem/src/fpfast.rs`, after `simplify`): where no operand lane and no lane of the fast value is subnormal, every
 flush of the exact semantics is the identity, so their value is the NaN choice applied to the host's operation, inline;
 only a subnormal lane takes the helper. A vector with a NaN in one lane (the cloth keeps one in its fourth) so takes a
@@ -579,7 +709,13 @@ targets the harness checks).
 
 ## Building and checking the builder
 
-Rust 1.99.1, as `mise.toml` pins it (`scripts/renhdrum.py`'s `RUST_VERSION` pins the same for the release's builds).
+Rust 1.99.1, as `mise.toml` pins it (`tools.lock` pins the same for the release's builds).
+And a C++ compiler, with tools.lock's `shaderc` (`mise run tools`): the `effect-compiler` crate (the game's compile of a
+mod's screen effects, and modtool's `mod shaders`) links glslang through it. `.cargo/config.toml` names the checkout's
+`toolchain/shaderc/lib` (`SHADERC_LIB_DIR`); without it `shaderc-sys` builds its C++ with CMake and Ninja. The tree it builds needs its compiled shaders (`gen/shaders/STAMP`, `mise run
+shaders`): `compile` refuses a tree without them or with them out of date (`shaders_not_generated`,
+`shaders_out_of_date`), and a release's pack carries them (`sources::generated_shaders`). The release's programs link its C++ runtime
+in, `libstdc++.a` or llvm-mingw's `libc++.a` (`scripts/longshot_builder.py`); CI installs the tools with `scripts/ci_shaders.sh`.
 
 ```
 cargo build --release -p longshot-builder                                   # target/release/longshot-builder
@@ -588,9 +724,14 @@ python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++    #  tools
 ```
 
 - `tests/test_lifter.py` runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
-  deny `unsafe` and ask for docs on every public item. Three modules allow it, each for plain system queries:
-  `build-core/src/sys.rs`'s Windows module (Win32), `build-core/src/vulkan.rs` (the Vulkan loader asked for its GPUs,
-  `doctor`'s) and `game-files/src/disk.rs`'s (`statvfs`, the Windows volume queries).
+  deny `unsafe` and ask for docs on every public item. A module or function that reaches the system itself (a call
+  into the system or a C library, or a raw handle or descriptor taken, a file mapped into memory) allows it
+  (`#[allow(unsafe_code)]`): `build-core/src/sys.rs`'s Windows module (Win32), `vulkan.rs` (the Vulkan loader asked
+  for its GPUs, `doctor`'s), `game-files/src/disk.rs` (`statvfs`, the Windows volume queries), the sandboxes' and the
+  game's file service (`sandbox_windows.rs`, `sandbox_linux.rs`, `files_windows.rs`, `files_linux.rs`), the pads and
+  the controller drivers (`pads.rs`'s SDL3, `switch2.rs`'s WinUSB and HID), the game's log and crash record
+  (`game_log.rs`, `crash_block.rs`), and the network broker's sockets among them; each `unsafe` block says why it
+  holds in a `// SAFETY:` comment above it (one may cover a short run of plain calls).
 - `crates/a64/tests/llvm_mc.rs` checks the decoder against LLVM's disassembler (`llvm-mc -mcpu=cortex-a78c -M
   no-aliases`) word for word: random words in every encoding group, both must agree on whether each is an instruction
   and on its text. `LIFTER_WORDS=<n>` sets the words per group (40000 by default; 400000 has been run).
@@ -628,7 +769,7 @@ made from the game: no instruction words of it, no addresses beyond what a
 
 - A driver shader cache folder of Longshot's own (`__GL_SHADER_DISK_CACHE_PATH`, `MESA_SHADER_CACHE_DIR`, set by the
   game when no one else did), shared by the preparation and play: not done, since on Linux NVIDIA files its cache by
-  the program's name (both are `longshot`) and play was measured to find all 38,021 pipelines the preparation built
+  the program's name (both are `longshot-game`) and play was measured to find all 38,021 pipelines the preparation built
   (3.9 s to load them, against 188 s to build them); it would cost every player one rebuild. Only if Mesa (RADV) is
   measured to miss what the preparation made. The preparation's `.built` marker likewise waits for RADV's first-play
   numbers.

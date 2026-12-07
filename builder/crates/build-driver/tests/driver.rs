@@ -1,12 +1,14 @@
 //! The driver end to end on synthetic inputs: a stand-in read stage writes a small image (instructions assembled here,
 //! none from the game), the real lift lifts it, a stand-in compile links nothing but files, and the game folder is
-//! put together. Then an update (everything reused), and a failed link (what the next build is left).
+//! put together. Then an update (everything reused), and a failed link (what the next build is left). And a mod's
+//! patch behind a switch whose version calls where no code is, built with the mod on and with it off.
 
 use build_compile::{Built as Compiled, Failure, Outcome, Stopped};
 use build_core::report::{Format, Reporter};
 use build_core::{Error, Result};
 use build_driver::stages::{Check, Compile, Disk, GameFiles, GameRead, Patches, PendingAssets, RomfsPlaced};
 use build_driver::{BuildOptions, GameSource, Places, Stages, build, layout};
+use game_files::patches::{Kind, PatchFile};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,8 +23,9 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// The image: one module, `main`, f0 calling f1 calling a hooked address (builder/crates/lift's own test image).
-fn write_image(image: &Path) {
+/// The image's memory: one module, `main`, f0 calling f1 calling a hooked address (builder/crates/lift's own test
+/// image), `writes` (offset from main's start, byte: a mod's patch) over it.
+fn memory(writes: &[(u64, u8)]) -> Vec<u8> {
     let mut mem = vec![0u8; 0x1000];
     let mut put = |at: u64, b: &[u8]| mem[(at - BASE) as usize..][..b.len()].copy_from_slice(b);
     put(BASE + 4, &0x200u32.to_le_bytes());
@@ -39,8 +42,16 @@ fn write_image(image: &Path) {
     }
     put(BASE + 0x200, b"MOD0");
     put(BASE + 0x204, &0x20i32.to_le_bytes());
+    for &(off, b) in writes {
+        mem[off as usize] = b;
+    }
+    mem
+}
+
+/// The image: [`memory`] with `writes`, and its image.json.
+fn write_image(image: &Path, writes: &[(u64, u8)]) {
     std::fs::create_dir_all(image).unwrap();
-    std::fs::write(image.join("image.bin"), &mem).unwrap();
+    std::fs::write(image.join("image.bin"), memory(writes)).unwrap();
     let json = format!(
         r#"{{"base": {BASE}, "end": {}, "modules": [{{"name": "main", "base": {BASE}, "size": 4096,
             "build_id": "00ff", "init": {}, "segments": [{{"name": ".text", "addr": {}, "size": 256}},
@@ -54,6 +65,119 @@ fn write_image(image: &Path) {
         BASE + 0x10,
     );
     std::fs::write(image.join("image.json"), json).unwrap();
+}
+
+/// At +14: BL +80. The hook calls f1 and branches back to the caller's RET at +18.
+const BL_RETURN_PATCH: &str = "@nsobid-00ff\n@enabled\n114 1B000094\n180 E8FFFF97\n184 E5FFFF17\n";
+
+/// main as the patches meet it: the image above, its code from +10.
+fn bl_return_main(d: &Path) -> game_files::nso::Nso {
+    use game_files::nso::{Nso, Segment};
+    let segment = |name, offset, size| Segment { name, offset, size };
+    Nso {
+        name: "main".into(),
+        build_id: "00ff".into(),
+        bss_size: 0,
+        segments: [segment(".text", 0x10, 0x100), segment(".rodata", 0x200, 0x100), segment(".data", 0x300, 0x100)],
+        image: std::fs::read(d.join("image.bin")).unwrap(),
+        mod0: 0x200,
+        bss: (0, 0),
+        dynamic: Default::default(),
+        symbols: vec![],
+        relocs: vec![],
+        eh_funcs: vec![],
+    }
+}
+
+#[test]
+fn the_lifted_hook_leaves_the_callers_epilogue_in_the_caller() {
+    use game_files::{patches, switches};
+    use lift::whole::{LiftOptions, discover};
+
+    let d = scratch("bl-return");
+    write_image(&d, &[]);
+    let mut image = image::Image::load(&d).unwrap();
+    let n = bl_return_main(&d);
+    let patch = BL_RETURN_PATCH;
+    std::fs::create_dir(d.join("exefs")).unwrap();
+    std::fs::write(d.join("exefs/hook.pchtxt"), patch).unwrap();
+    // The earlier switch writes the hook's call to f1 as the later switch does, so they dispute no byte and both keep
+    // their switches. This gives the hook a translated version with just its own switch on, as well as the all-on one.
+    let earlier = d.join("earlier");
+    std::fs::create_dir_all(earlier.join("exefs")).unwrap();
+    std::fs::write(earlier.join("exefs/earlier.pchtxt"), "@nsobid-00ff\n@enabled\n180 E8FFFF97\n").unwrap();
+    let mods = [("earlier".into(), earlier, false), ("hook".into(), d.clone(), false)];
+    let files = patches::collect(&n, &mods, |_| Ok(()), &mut |_| {}).unwrap();
+    let options = LiftOptions::new(&d, &d);
+    let (_, original) = patches::parse_pchtxt(patch, n.image.len() as u64).unwrap();
+    for (off, byte) in original {
+        assert!(image.set_byte(BASE + off as u64, byte));
+    }
+    let caller = BASE + 0x10;
+    let back = BASE + 0x18;
+    let hook = BASE + 0x80;
+    let before = discover(&options, &image).unwrap();
+    let edits = Default::default();
+    let lifted = lift::Program::new(&image, &before, &edits).lift(hook).unwrap();
+    assert!(lifted.body.blocks().any(|(_, block)| block.pc == back), "the original B runs the caller's RET");
+
+    for &(off, byte) in files.iter().flat_map(|f| &f.writes) {
+        assert!(image.set_byte(BASE + off, byte));
+    }
+    let after = discover(&options, &image).unwrap();
+    assert!(after.functions[&caller].pcs().any(|pc| pc == back));
+    assert_eq!(after.functions[&hook].pcs().collect::<Vec<_>>(), [hook, hook + 4]);
+    let lifted = lift::Program::new(&image, &after, &edits).lift(hook).unwrap();
+    assert!(lifted.body.blocks().all(|(_, block)| block.pc != back));
+    let table = lift::whole::switches::Switches::parse(&switches::table_text(&n, &files).unwrap()).unwrap();
+    let states = lift::whole::switches::plan(&image, &after, &[], &table).unwrap();
+    let off = &states.functions[&caller].versions[0];
+    assert_eq!(off.words[&(BASE + 0x14)], 0x9100_0400, "switch off restores the caller's ADD");
+    let switched = &states.functions[&hook];
+    assert_eq!(switched.switches, [0, 1]);
+    let hook_only = switched.versions.iter().find(|v| v.state == 2).unwrap();
+    assert_eq!(hook_only.function.pcs().collect::<Vec<_>>(), [hook, hook + 4]);
+    let exit = hook + 4;
+    assert_eq!(hook_only.words.get(&exit).copied().or_else(|| image.word(exit)), Some(0xd65f_03c0));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn two_mods_with_the_same_hook_return_in_every_switch_state() {
+    use game_files::{patches, switches};
+    use lift::whole::{LiftOptions, discover};
+
+    // Identical copies of the hook dispute no byte, so each mod keeps its own switch, and the earlier one on alone
+    // supplies the whole hook: every state's version of it returns.
+    let d = scratch("bl-return-twice");
+    write_image(&d, &[]);
+    let mut image = image::Image::load(&d).unwrap();
+    let n = bl_return_main(&d);
+    let mut mods = Vec::new();
+    for m in ["first", "second"] {
+        let dir = d.join(m);
+        std::fs::create_dir_all(dir.join("exefs")).unwrap();
+        std::fs::write(dir.join("exefs/hook.pchtxt"), BL_RETURN_PATCH).unwrap();
+        mods.push((m.to_string(), dir, false));
+    }
+    let files = patches::collect(&n, &mods, |_| Ok(()), &mut |_| {}).unwrap();
+    for &(off, byte) in files.iter().flat_map(|f| &f.writes) {
+        assert!(image.set_byte(BASE + off, byte));
+    }
+    let after = discover(&LiftOptions::new(&d, &d), &image).unwrap();
+    let (hook, exit) = (BASE + 0x80, BASE + 0x84);
+    assert_eq!(after.functions[&hook].pcs().collect::<Vec<_>>(), [hook, exit], "both on");
+    assert_eq!(image.word(exit), Some(0xd65f_03c0), "both on");
+    let table = lift::whole::switches::Switches::parse(&switches::table_text(&n, &files).unwrap()).unwrap();
+    let states = lift::whole::switches::plan(&image, &after, &[], &table).unwrap();
+    let switched = &states.functions[&hook];
+    assert_eq!(switched.switches, [0, 1]);
+    for (state, on) in [(1, "first"), (2, "second")] {
+        let version = switched.versions.iter().find(|v| v.state == state).unwrap();
+        assert_eq!(version.function.pcs().collect::<Vec<_>>(), [hook, exit], "{on} on alone");
+        assert_eq!(version.words.get(&exit).copied().or_else(|| image.word(exit)), Some(0xd65f_03c0), "{on} on alone");
+    }
+    std::fs::remove_dir_all(d).unwrap();
 }
 
 /// The read stage, standing in: the exefs is main.npdm alone, the image the one above, the romfs nothing.
@@ -83,9 +207,9 @@ impl GameFiles for FakeGame {
     fn patches(&self, _: &Path, _: Option<&Path>, _: &Path, _: &Reporter) -> Result<Patches> {
         Ok(Patches::default())
     }
-    fn image(&self, _: &Path, _: &Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
+    fn image(&self, _: &Path, _: &mut Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
         if !image.join("image.bin").is_file() {
-            write_image(image);
+            write_image(image, &[]);
         }
         Ok(())
     }
@@ -120,7 +244,7 @@ impl Compile for FakeCompile {
             }));
         }
         std::fs::create_dir_all(&o.build_dir).unwrap();
-        let exe = o.build_dir.join(if o.settings.windows { "longshot.exe" } else { "longshot" });
+        let exe = o.build_dir.join(build_core::game_layout::program_name(o.settings.windows));
         let names: Vec<String> = units.iter().map(|u| u.0.clone()).collect();
         std::fs::write(&exe, names.join("\n")).unwrap();
         let vk = o.build_dir.join("longshot_vk.so");
@@ -186,7 +310,7 @@ fn an_update_from_an_older_game_keeps_the_language_its_menu_chose() {
         // (a profile the game never ran with yet: no settings.ini)
         let profile = d.join("profile");
         std::fs::create_dir_all(&profile).unwrap();
-        let settings = profile.join("settings.ini");
+        let settings = profile.join("settings/settings.ini");
         let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
         (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
         (o.language, o.profile, o.prepare_shaders, o.update) =
@@ -244,7 +368,7 @@ fn a_menu_choice_is_kept_when_the_first_update_asks_for_the_same_language() {
     written_after(&txt, &record);
     let profile = d.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    let settings = profile.join("settings.ini");
+    let settings = profile.join("settings/settings.ini");
     let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
     (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
     (o.language, o.profile, o.prepare_shaders, o.update) = (Some("zh-Hans".into()), Some(profile.clone()), false, true);
@@ -286,7 +410,7 @@ fn a_build_seeds_the_profile_s_language_when_it_has_none() {
     let out = d.join("Longshot");
     let profile = d.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    let settings = profile.join("settings.ini");
+    let settings = profile.join("settings/settings.ini");
     let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
     (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
     (o.language, o.profile, o.prepare_shaders) = (Some("fr".into()), Some(profile.clone()), false);
@@ -347,8 +471,11 @@ fn a_build_an_update_and_a_failed_link() {
     assert!(out.join("data/licenses/stb_image/LICENSE").is_file());
     assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
     assert!(
-        std::fs::read_to_string(out.join("config/settings.ini")).unwrap().lines().any(|l| l == "game_language=de"),
-        "a build without a profile: the settings the game reads then (config/settings.ini) hold its language"
+        std::fs::read_to_string(out.join("config/longshot_options.ini"))
+            .unwrap()
+            .lines()
+            .any(|l| l == "game_language=de"),
+        "a build without a profile: the older settings file the game reads into config/settings.toml holds its language"
     );
     let version = std::fs::read_to_string(out.join("longshot_version.txt")).unwrap();
     assert!(version.starts_with("version=v9.9-test\nsource=v9.9-test (source "), "{version}");
@@ -366,8 +493,11 @@ fn a_build_an_update_and_a_failed_link() {
     assert!(ev.last().unwrap()["previous_seconds"].is_number());
     assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
     assert!(
-        std::fs::read_to_string(out.join("config/settings.ini")).unwrap().lines().any(|l| l == "game_language=de"),
-        "a build without a profile: the settings the game reads then (config/settings.ini) hold its language"
+        std::fs::read_to_string(out.join("config/longshot_options.ini"))
+            .unwrap()
+            .lines()
+            .any(|l| l == "game_language=de"),
+        "a build without a profile: the older settings file the game reads into config/settings.toml holds its language"
     );
 
     // ---- verify: every file the finish put there checked; damaged, put back from the work folder or by an update
@@ -542,6 +672,9 @@ impl build_driver::stages::Assets for TextAssets {
     fn window_icon(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.window_icon(at, r)
     }
+    fn game_banner(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+        PendingAssets.game_banner(at, r)
+    }
 }
 
 #[test]
@@ -570,4 +703,131 @@ fn a_build_whose_compile_fails_leaves_the_old_build_s_assets_in_the_game_folder(
     compile.fail.store(false, Ordering::SeqCst);
     build::build(&o, &p, &st, &quiet()).unwrap();
     assert_eq!(std::fs::read_to_string(&text).unwrap(), "the second build's");
+}
+
+/// A mod's patch that makes f0's `add` (main + 0x14) a `bl` into .rodata (main + 0x200), where no code is.
+const STRAY: u32 = 0x9400_007b;
+
+/// `mem` as an NSO: one segment of it all, stored plainly, no hash (what the build reads of main again: its bytes).
+fn nso(mem: &[u8]) -> Vec<u8> {
+    let mut raw = vec![0u8; 0x100];
+    raw[..4].copy_from_slice(b"NSO0");
+    let size = mem.len() as u32;
+    for (i, (at, len)) in [(0, size), (size, 0), (size, 0)].into_iter().enumerate() {
+        let file = 0x100 + at;
+        raw[0x10 + 0x10 * i..0x14 + 0x10 * i].copy_from_slice(&file.to_le_bytes());
+        raw[0x14 + 0x10 * i..0x18 + 0x10 * i].copy_from_slice(&at.to_le_bytes());
+        raw[0x18 + 0x10 * i..0x1c + 0x10 * i].copy_from_slice(&len.to_le_bytes());
+        raw[0x60 + 4 * i..0x64 + 4 * i].copy_from_slice(&len.to_le_bytes());
+    }
+    raw.extend_from_slice(mem);
+    raw
+}
+
+/// [`FakeGame`]'s read stage with one mod, `local/stray`, whose patch ([`STRAY`]) the build takes behind a switch, the
+/// mod on or off in the profile: main is in the exefs (the game's own bytes), and the image takes the patch while the
+/// build does (the mod on, or its switch).
+struct SwitchedGame {
+    game: FakeGame,
+    on: bool,
+}
+
+impl SwitchedGame {
+    fn files(&self) -> Vec<PatchFile> {
+        let writes = STRAY.to_le_bytes().into_iter().enumerate().map(|(i, b)| (0x14 + i as u64, b)).collect();
+        vec![PatchFile {
+            mod_name: "local/stray".into(),
+            file: "stray.ips".into(),
+            hash: "00000000".into(),
+            kind: Kind::Code,
+            note: String::new(),
+            on: self.on,
+            writes,
+            switch: Some(0),
+        }]
+    }
+}
+
+impl GameFiles for SwitchedGame {
+    fn check(&self, game: &GameSource) -> Result<Check> {
+        self.game.check(game)
+    }
+    fn disk(&self, folder: &Path) -> Disk {
+        self.game.disk(folder)
+    }
+    fn check_writable(&self, out: &Path) -> Result<()> {
+        self.game.check_writable(out)
+    }
+    fn read_exefs(&self, game: &GameSource, exefs: &Path, staging: &Path, r: &Reporter) -> Result<GameRead> {
+        let read = self.game.read_exefs(game, exefs, staging, r)?;
+        build_core::fsx::write_if_changed(&exefs.join("main"), &nso(&memory(&[])))?;
+        Ok(read)
+    }
+    fn patches(&self, exefs: &Path, _: Option<&Path>, _: &Path, _: &Reporter) -> Result<Patches> {
+        let main = game_files::nso::Nso::load(&exefs.join("main"))?;
+        let files = self.files();
+        Ok(Patches {
+            list: game_files::patches::list_text(&files),
+            applied: files.len(),
+            switches: game_files::switches::table_text(&main, &files).unwrap_or_default(),
+            files,
+            modules: Vec::new(),
+        })
+    }
+    fn image(&self, _: &Path, p: &mut Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
+        let writes: Vec<(u64, u8)> = p.files.iter().filter(|f| f.takes()).flat_map(|f| f.writes.clone()).collect();
+        write_image(image, &writes);
+        Ok(())
+    }
+    fn romfs(&self, game: &GameSource, out: &Path, staging: &Path, r: &Reporter) -> Result<RomfsPlaced> {
+        self.game.romfs(game, out, staging, r)
+    }
+}
+
+/// A whole build of [`SwitchedGame`] (`on`: the mod in the profile) into the game folder it names, with its events.
+fn switched_build(name: &str, on: bool) -> (Result<()>, PathBuf, Vec<serde_json::Value>) {
+    let d = scratch(name);
+    let root = tree(&d);
+    let out = d.join("Longshot");
+    let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), &out);
+    (o.root, o.work, o.store, o.prepare_shaders) = (Some(root), Some(d.join("work")), Some(d.join("store")), false);
+    let game = SwitchedGame { game: FakeGame { romfs_done: AtomicBool::new(false) }, on };
+    let compile = FakeCompile { fail: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let p = Places::of(&o).unwrap();
+    let buf = Buf::default();
+    let built = build::build(&o, &p, &st, &Reporter::to(Format::Json, Box::new(buf.clone()))).map(|_| ());
+    (built, out, events(&buf))
+}
+
+/// The mod on: built in as the profile has it, its patch still calls where no code is (the version the switch made
+/// unsafe is the one the player chose). The build stops, in the player's words, naming the mod and the place.
+#[test]
+fn a_switched_mod_on_whose_patch_calls_where_no_code_is_stops_the_build() {
+    let (built, out, _) = switched_build("switched-stray-on", true);
+    let Err(e) = built else {
+        panic!("the build accepted local/stray, on, calling into .rodata at 0x80000200");
+    };
+    assert!(matches!(e, Error::Player { code: "unsafe_patch_switch", .. }), "{e:?}");
+    let text = e.to_string();
+    assert!(text.contains("local/stray") && text.contains("80000200"), "{text}");
+    assert!(!out.join("data/image.bin").exists(), "no game folder put together");
+}
+
+/// The mod off: its patch's version (the mod on) calls where no code is, so the mod is no switch but built in as the
+/// profile has it, off: the image made again without its patch and lifted again, and the game folder has no switch
+/// table (turned on at a start, the version would call into .rodata) and the game's own word in its image.
+#[test]
+fn a_switched_mod_off_whose_patch_calls_where_no_code_is_built_in_off() {
+    let (built, out, ev) = switched_build("switched-stray-off", false);
+    built.unwrap();
+    assert!(
+        !out.join(game_files::switches::FILE).exists(),
+        "local/stray still a switch: on at a start, f0 would call into .rodata"
+    );
+    let image = std::fs::read(out.join("data/image.bin")).unwrap();
+    assert_eq!(image[0x14..0x18], 0x9100_0400u32.to_le_bytes(), "f0's own add: the mod off, as the profile has it");
+    let logs: Vec<&str> = ev.iter().filter(|e| e["type"] == "log").filter_map(|e| e["text"].as_str()).collect();
+    assert!(logs.iter().any(|l| l.contains("local/stray") && l.contains("80000200")), "{logs:#?}");
 }

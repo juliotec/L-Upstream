@@ -1,4 +1,4 @@
-"""Copy Ocarina of Time saves between Longshot, Hookshot and the emulators and ports that run the game: they all keep the
+"""Copy the game's saves between Longshot, Hookshot and the emulators and ports that run the game: they all keep the
 same files, so a copy is all it takes.
 
     python -I scripts/longshot_saves.py list
@@ -23,7 +23,7 @@ script made on Linux stay in $XDG_DATA_HOME/oot-save-backups. Close every game f
 scrub makes a save in the repository (assets/saves) from one slot: its picture made mid-grey and its saved date set
 to 2026-01-01 00:00:00 (there is no player's name in these saves); check-repo-saves checks them all.
 docs/dev/reference/saves.md has the rules.
-Standard library only; the guide is docs/user/saves.md.
+Standard library only; the guide is docs/user/updates-and-saves.md.
 """
 import argparse
 import collections
@@ -43,7 +43,7 @@ WINDOWS = os.name == "nt"
 
 # ---- Where things are: every folder this script looks in or writes to, per OS ----
 # {data} = $XDG_DATA_HOME or ~/.local/share, {appdata} = %APPDATA%, {localappdata} = %LOCALAPPDATA%, {home} = the home
-# folder; a * at the end matches any folder there. The sources are in docs/user/saves.md.
+# folder; a * at the end matches any folder there. The sources are in docs/user/updates-and-saves.md.
 # Longshot: its data folder on Linux. On Windows the launcher's folder, which it starts every build with as --user (saves in
 # its save\<id>), then the game folder of before the launcher, the builder's and a build started on its own (saves in its
 # user\save\<id>)
@@ -85,7 +85,7 @@ EMULATORS = [
     Program("eglantine", "Eglantine", EGLANTINE_FOLDERS, ["eglantine"], []),
     Program("nx2navi", "NX2navi", NX2NAVI_FOLDERS, ["nx2navi", "ocarina"], []),
 ]
-LONGSHOT = Program("longshot", "Longshot", LONGSHOT_FOLDERS, ["longshot"], [])
+LONGSHOT = Program("longshot", "Longshot", LONGSHOT_FOLDERS, ["longshot", "longshot-game"], [])   # (the builder, the game it starts)
 HOOKSHOT = Program("hookshot", "Hookshot", HOOKSHOT_FOLDERS, ["hookshot"], [])
 OTHERS = [HOOKSHOT] + EMULATORS
 FOLDER = Program("folder", "the folder", {"linux": [], "windows": []}, [], [])
@@ -193,7 +193,7 @@ def locate(program, override, flag):
             raise Fail("no folder at %s" % override)
         found = find_saves(override)
         if not found:
-            raise Fail("no Ocarina of Time save under %s (a folder with account.sav and slot_*, or %s under an "
+            raise Fail("no save of the game under %s (a folder with account.sav and slot_*, or %s under an "
                        "emulator's nand\\user\\save): start the game there once and save" % (override, TITLE))
         return override, found
     tried = folders(program)
@@ -214,7 +214,7 @@ def old_folder_note(program, override, used):
     where = os.path.join(launcher, SAVE_DIR)
     if used != launcher:
         return ("note: Longshot's save is in %s, the old game folder (where Longshot kept it before the launcher). The launcher "
-                "keeps it in %s and moves an old one in when it opens (docs/user/saves.md)" % (used, where))
+                "keeps it in %s and moves an old one in when it opens (docs/user/updates-and-saves.md)" % (used, where))
     if os.path.isdir(old) and find_saves(old):
         return ("note: %s, the old game folder, also holds a save (the launcher moves it into %s when it opens); this uses the "
                 "launcher's. --longshot %s uses the old one" % (old, where, old))
@@ -246,7 +246,7 @@ def pick(found, name, flag, wanted=None):
         raise Fail("%s has no profile %s; it has: %s" % (name, wanted, ", ".join(sorted(found))))
     if len(found) > 1:
         lines = "".join("\n  %s  %s" % (k, found[k]) for k in sorted(found))
-        raise Fail("%s has Ocarina of Time saves in %d profiles, so pick one with %s:%s" % (name, len(found), flag, lines))
+        raise Fail("%s has saves of the game in %d profiles, so pick one with %s:%s" % (name, len(found), flag, lines))
     return next(iter(found.items()))
 
 

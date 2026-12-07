@@ -1,5 +1,9 @@
 """Characterize the current #1519 host cap and swapchain policy with source cuts.
 
+The game's own limiter, its nominal rate and the frame's step are the game side's (game/game.h game_presented, which
+realtime_step calls with the cap it paces at: game/crates/game-core's video.rs, whose tests check the limiter, the rate and
+the step); here a spy checks the host hands it the cap of each row.
+
 Run with python -I -B tests/test_pacing_policy.py [--cxx clang++].
 The Windows and non-Windows selection branches run against the same fake
 surface. No game, Vulkan device, display, or real waits are needed.
@@ -13,11 +17,15 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import between, block  # noqa: E402
+from area_settings import HOS_SETTING_C  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 
 STUBS = r'''
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,7 +34,8 @@ STUBS = r'''
 #include "gpu/vk/vk_api.h"
 
 namespace fps_stats = mkwvk::fps_stats;
-struct { int fps_cap = 0, vsync = 0, framegen = 0; } opts;
+struct { int fps_cap = 0, fps_cap_custom = 45, vsync = 0, framegen = 0; } opts;
+namespace headset { bool on() { return false; } }   // (vk_headset.h)
 int refresh_mhz = 0;
 int display_refresh_mhz() { return refresh_mhz; }
 
@@ -37,27 +46,46 @@ using DWORD = uint32_t;
 #define WINAPI
 int64_t clock_ns = 1000000000LL, slept_ns;
 int64_t hos_now_ns() { return clock_ns; }
+int64_t hos_thread_cpu_ns() { return clock_ns; }   // (host/hos_thread.c: the acquire phase's CPU time, the frame trace's)
 void hos_log(const char*, ...) {}
-enum GamePhase { GAME_PHASE_ACQUIRE = 0 };   // (game/phases.h: the frame phases; nothing added here)
-void game_phase_run(GamePhase, uint64_t) {}
+void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
-int hos_ini_option(const char*, int fallback) { return fallback; }
+int hos_ab_value(const char*, int normal) { return normal; }   // (host/hos.h: no HOS_AB run here)
+static void realtime_step(int64_t now);   // (nn_vi.c's, cut in below: the display queue's step calls it)
 bool per_frame = false;
-int rx_option(int id, int fallback) {
-    if (id == HOS_OPT_FPS_CAP) return opts.fps_cap;
-    if (id == 0) return !per_frame;
+int setting_value(const char* field, int fallback) {
+    if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;
+    if (!std::strcmp(field, "frame_rate_cap_custom")) return opts.fps_cap_custom;
+    if (!std::strcmp(field, "game_speed")) return !per_frame;
     return fallback;
 }
+const LsRendererStatus* rx_status() { return nullptr; }   // (no renderer status: dynamic resolution, SDR)
 
-// Only the fields touched by the host's game-time/limiter code have meaning here.
-constexpr uint64_t MODULE = 0x1000;
+// (guest memory: the VRR query writes its answer there; the resolution log reads it)
 alignas(8) unsigned char guest[0x4000];
 #define GP(address) (guest + (address))
-volatile uint64_t hos_gfx_module = MODULE, hos_res_module, hos_step_probe = 0x2000;
-volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f;
-volatile float hos_text_scale, hos_camera_scale;
-volatile uint32_t hos_frame_seconds_bits, hos_fixed_scale_bits;
+volatile uint64_t hos_res_module;
+volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f, hos_scene_rgba16f_wanted;
+volatile uint32_t hos_fixed_scale_bits;
+// (game/game.h: the movie player's last update, and the game's part of each present, the cap it was handed)
+int64_t movie_seen_ns;
+int64_t game_movie_seen_ns() { return movie_seen_ns; }
+int menu_up_now;   // (game/game.h game_menu_up: the title and file select, the pause menu or game over)
+int game_menu_up() { return menu_up_now; }
+int insert_menu_now;   // (rx_menu_open: the Insert menu)
+int rx_menu_open() { return insert_menu_now; }
+int loading_now;   // (game/game.h game_loading: a map loads)
+int game_loading() { return loading_now; }
+int refresh_mhz_now;   // (rx_display_refresh_mhz: 0 not known)
+int rx_display_refresh_mhz() { return refresh_mhz_now; }
+uint32_t presented_cap;
+void game_presented(int64_t, uint32_t cap) { presented_cap = cap; }
+// (fast-forward, #2800: nn_vi.c hands the game the held trigger's speed just before game_presented. Pacing does not
+// depend on it, so the trigger reads as not held (100%) and the game's side only records what it was handed.)
+int hos_fast_forward_percent() { return 100; }
+int32_t fast_forward_percent = 100;
+void game_set_fast_forward(int32_t percent) { fast_forward_percent = percent; }
 volatile int64_t hos_acquire_slept_ns;
 volatile int hos_fps_timing;
 void InterlockedAdd64(volatile int64_t*, int64_t) {}
@@ -84,6 +112,7 @@ int ngx_most = 0;
 int dlss_fg_most() { return ngx_most; }
 bool dlssg_active() { return false; }   // (NVIDIA Streamline making DLSS FG's frames, vk_dlssg.cpp: not in these rows)
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
+std::atomic<int> auto_dlss_settled{-1};   // (vk_framegen.cpp: Auto's multiplier by DLSS FG, none here)
 void logf(const char*, ...) {}
 struct VkSwapchainCreateInfoKHR {
     int type;
@@ -94,6 +123,16 @@ enum { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
 struct { int surface = 1; } dev;
 '''
 
+# (the renderer's read of the game's snapshot, settings_now: the cap the host's rx_option has, the row's one value)
+SNAPSHOT = r'''
+LsSettings now_settings;
+const LsSettings& settings_now() {
+    now_settings.frame_rate_cap = opts.fps_cap;
+    now_settings.frame_rate_cap_custom = opts.fps_cap_custom;
+    return now_settings;
+}
+'''
+
 CHECKS = r'''
 void expect(bool ok, const char* row, const char* field) {
     if (!ok) {
@@ -102,30 +141,18 @@ void expect(bool ok, const char* row, const char* field) {
     }
 }
 
-float game_step() {
-    float step;
-    const uint32_t bits = hos_frame_seconds_bits;
-    std::memcpy(&step, &bits, sizeof step);
-    return step;
-}
-
 // Run each host row in a new process so production's read-once switches start fresh.
 void host_row(char** args) {
     const char* name = args[1];
     opts.fps_cap = atoi(args[2]);
     per_frame = atoi(args[3]) != 0;
     const int movie_age_ns = atoi(args[4]);  // -1 means a player has never updated
-    if (movie_age_ns >= 0) movie_seen_at = (uint64_t)(clock_ns - movie_age_ns);
+    if (movie_age_ns >= 0) movie_seen_ns = clock_ns - movie_age_ns;
     const int host_cap = atoi(args[5]), overlay_cap = atoi(args[6]), interval = atoi(args[7]);
-    const double seconds = atof(args[8]);   // zero means the fractional hook is unset
-    const int nominal_rate = atoi(args[9]);
-    const bool no_pacing = atoi(args[10]) != 0;
+    const bool no_pacing = atoi(args[8]) != 0;
 
-    auto& limit = *reinterpret_cast<int*>(GP(MODULE + 0xfc));
-    auto& rate = *reinterpret_cast<int*>(GP(MODULE + 0x2c8));
-    limit = rate = 60;
     realtime_step(clock_ns);
-    expect(fps_max() == host_cap && limit == host_cap, name, "host cap and guest limiter");
+    expect(fps_max() == host_cap && presented_cap == (uint32_t)host_cap, name, "host cap, handed to the game");
     const int64_t tick = 1000000000LL / host_cap;
     try { vsync_main(nullptr); } catch (TickerStop) {}
     expect(slept_ns == tick, name, "first ticker period");
@@ -133,18 +160,10 @@ void host_row(char** args) {
     slept_ns = 0;
     schedule_show(clock_ns);
     hos_vi_native_acquire(1);
-    expect(slept_ns == (no_pacing ? 0 : tick * interval), name, "host texture acquire sleep");
-
-    // 1 ms between presents exercises the capped fractional step's lower bound.
-    clock_ns += 1000000;
-    realtime_step(clock_ns);
-    expect(std::abs(game_step() - seconds) < 1e-7, name, "game-time hook");
-    expect(rate == nominal_rate, name, "nominal game step slot");
-    if (seconds > 0) {
-        clock_ns += 200000000;
-        realtime_step(clock_ns);
-        expect(std::abs(game_step() - 1.0 / 15) < 1e-7, name, "upper bound of the fractional step");
-    }
+    // (a movie raises the game's limiter and ticker to 240 whatever the cap; its presents are 60 a second)
+    const bool movie_raised = host_cap == 240 && movie_age_ns >= 0 && movie_age_ns < 250000000;
+    const int64_t shown = movie_raised ? 1000000000LL / 60 : tick * interval;
+    expect(slept_ns == (no_pacing ? 0 : shown), name, "host texture acquire sleep");
 
     expect(fps_cap_now() == overlay_cap, name, "FPS overlay cap");
     const double target = overlay_cap ? 1000.0 / overlay_cap : 0;
@@ -155,13 +174,82 @@ void host_row(char** args) {
     _ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE();
     expect(guest[0] == 0 && guest_result == 0, name, "guest QueryDisplayVrrSupported");
 
-    if (host_cap == 240 && overlay_cap == 60) {
-        clock_ns = (int64_t)movie_seen_at + 249999999LL;
+    if (movie_age_ns < 0) {
+        // (a loading screen is presented at 60 a second at most; a cap under 60 stays)
+        loading_now = 1;
+        clock_ns += 1000000000LL;
+        schedule_show(clock_ns);
+        slept_ns = 0;
+        hos_vi_native_acquire(1);
+        const int64_t most = 1000000000LL / 60, loads = tick * interval < most ? most : tick * interval;
+        expect(slept_ns == (no_pacing ? 0 : loads), name, "presents while a map loads");
+        loading_now = 0;
+    }
+
+    {
+        // (a menu is presented at the display's refresh, over or under the cap, a movie behind it or not, the game's
+        // limiter with it; a refresh not known leaves the cap or the movie's 60; a load comes first)
+        const int cap_period_rows = host_cap < 60 ? 1 : interval;
+        for (const int insert : {0, 1}) {
+            for (const int mhz : {0, 59940, 120000, 360000}) {
+                menu_up_now = !insert, insert_menu_now = insert, refresh_mhz_now = mhz;
+                clock_ns += 1000000000LL;
+                if (movie_raised) movie_seen_ns = clock_ns;
+                realtime_step(clock_ns);
+                const int hz = (mhz + 500) / 1000;
+                const int limit = !mhz ? host_cap : movie_raised && hz < 240 ? 240 : hz;
+                expect(fps_max() == limit && presented_cap == (uint32_t)limit, name, "the game's rate in a menu");
+                schedule_show(clock_ns);
+                slept_ns = 0;
+                hos_vi_native_acquire(1);
+                const int64_t want = mhz ? 1000000000000LL / mhz : movie_raised ? 1000000000LL / 60 : tick * cap_period_rows;
+                expect(slept_ns == (no_pacing ? 0 : want), name, "presents in a menu");
+            }
+        }
+        if (!movie_raised) {
+            loading_now = 1;
+            clock_ns += 1000000000LL;
+            realtime_step(clock_ns);
+            schedule_show(clock_ns);
+            slept_ns = 0;
+            hos_vi_native_acquire(1);
+            const int64_t most = 1000000000LL / 60, loads = tick * cap_period_rows < most ? most : tick * cap_period_rows;
+            expect(slept_ns == (no_pacing ? 0 : loads) && fps_max() == host_cap, name, "a load comes before a menu");
+            loading_now = 0;
+        }
+        menu_up_now = insert_menu_now = refresh_mhz_now = 0;
+        clock_ns += 1000000000LL;
+        if (movie_raised) movie_seen_ns = clock_ns;
         realtime_step(clock_ns);
-        expect(fps_max() == 240 && limit == 240, name, "last ns of movie override");
+        expect(fps_max() == host_cap, name, "the menu closed: the rate before it");
+    }
+
+    if (movie_raised) {
+        // (a movie's late frame is made up by the next ones; the cap's own schedule never bursts)
+        {
+            const int64_t period = 1000000000LL / 60;
+            movie_seen_ns = clock_ns;
+            realtime_step(clock_ns);
+            for (int i = 0; i < 4; ++i) { clock_ns += period; movie_seen_ns = clock_ns; schedule_show(clock_ns); }
+            clock_ns += 3 * period;   // one frame three periods long
+            movie_seen_ns = clock_ns;
+            schedule_show(clock_ns);
+            slept_ns = 0;
+            hos_vi_native_acquire(1);
+            expect(slept_ns == 0, name, "a movie's late frame is not waited after");
+        }
+        clock_ns = movie_seen_ns + 249999999LL;
+        realtime_step(clock_ns);
+        expect(fps_max() == 240 && presented_cap == 240, name, "last ns of movie override");
         ++clock_ns;
         realtime_step(clock_ns);
-        expect(fps_max() == 60 && limit == 60, name, "movie expiry restores the limiter");
+        expect(fps_max() == overlay_cap && presented_cap == (uint32_t)overlay_cap, name, "movie expiry gives the game its cap back");
+        // (an interval the game asked for during the movie does not divide a cap under 60 after it)
+        clock_ns += 1000000000LL;
+        schedule_show(clock_ns);
+        slept_ns = 0;
+        hos_vi_native_acquire(1);
+        expect(slept_ns == 1000000000LL / overlay_cap * (overlay_cap < 60 ? 1 : interval), name, "the cap's own presents after the movie");
     }
 }
 
@@ -240,7 +328,7 @@ void fg_rows(bool timeline_off) {
 }
 
 int main(int argc, char** argv) {
-    if (argc == 11) host_row(argv);
+    if (argc == 9) host_row(argv);
     else if (!std::strcmp(argv[1], "modes")) mode_rows();
     else fg_rows(!std::strcmp(argv[1], "legacy"));
 }
@@ -252,7 +340,7 @@ def source_cuts():
         return (ROOT / path).read_text(encoding="utf-8")
 
     host = read("host/nn_vi.c")
-    menu = read("gpu/vk/vk_menu.cpp")
+    menu = renderer_text()
     main = read("gpu/vk/vk_main.cpp")
     fg = read("gpu/vk/vk_framegen.cpp")
     replay = read("gpu/vk/vk_replay.cpp")
@@ -266,15 +354,12 @@ def source_cuts():
         block(host, "int hos_vi_native_interval("),
         between(host, "static int64_t shown_at", "/* (mkw-recomp) MKW's frame pacer"),
         "void schedule_show(int64_t now) {",
-        between(host, "    const int64_t period = 1000000000LL / fps_max() * present_interval;",
-                "    const int64_t n = InterlockedIncrement64(&presents);"),
+        between(host, "    fps_refresh();   /* (the menu's cap, in play: this present",
+                "    const int64_t n = InterlockedIncrement64(&presents);").split("\n", 1)[1],
         "}",
-        block(host, "static float text_scale("),
-        block(host, "static float camera_scale("),
-        block(host, "static int realtime_rate("),
         block(host, "static void realtime_step("),
         block(host, "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"),
-        block(menu, "int menu_vsync() {"),
+        block(menu, "int vsync_row() {"),
         block(menu, "int fps_cap_now() {"),
         block(menu, "double fps_target_ms() {"),
         block(fg, "int framegen_capped("),
@@ -293,22 +378,26 @@ Selection select_swapchain(const std::vector<VkPresentModeKHR>& modes, Caps caps
     ])
 
 
-# name, cap row, Per frame, movie age in ns, host cap, overlay cap, VI interval,
-# short game step, nominal rate at that step, and optional read-once switches.
+# name, cap row, Per frame, movie age in ns, host cap, overlay cap, VI interval, and optional read-once switches.
 HOST_ROWS = [
-    ("30 real time",         -1, 0,        -1,   30,  30, 1,  1/240, 60, {}),
-    ("30 Per frame, movie",  -1, 1,         0,   30,  30, 1,  1/240, 60, {}),
-    ("60 real time",          0, 0,        -1,   60,  60, 1,      0, 60, {}),
-    ("60 Per frame",          0, 1,        -1,   60,  60, 2,      0, 60, {}),
-    ("60 Per frame, movie",   0, 1,         0,  240,  60, 2,  1/240, 60, {}),
-    ("60 stale boundary",     0, 0, 250000000,   60,  60, 1,      0, 60, {}),
-    ("60 movie disabled",     0, 0,         0,   60,  60, 1,      0, 60, {"HOS_MOVIE_PACE": "0"}),
-    ("120 Per frame, movie",  2, 1,         0,  120, 120, 2,  1/240, 60, {}),
-    ("uncapped",              6, 0,        -1, 1000,   0, 1, 1/1000, 60, {}),
-    ("120, no acquire pace",  2, 0,        -1,  120, 120, 1,  1/240, 60, {"HOS_NO_PACING": "1"}),
-    ("120, step hook off",    2, 0,        -1,  120, 120, 1,      0, 120, {"HOS_FPS_STEP": "0"}),
-    ("env overrides 120",     2, 0,         0,  240,  60, 1,  1/240, 60, {"HOS_FPS_MAX": "60"}),
-    ("unknown cap row",       7, 0,        -1,   60,  60, 1,      0, 60, {}),
+    ("30 real time",         -1, 0,        -1,   30,  30, 1, {}),
+    ("30 Per frame, movie",  -1, 1,         0,  240,  30, 2, {}),
+    ("45 movie",             -2, 0,         0,  240,  45, 1, {}),
+    ("60 real time",          0, 0,        -1,   60,  60, 1, {}),
+    ("60 Per frame",          0, 1,        -1,   60,  60, 2, {}),
+    ("60 Per frame, movie",   0, 1,         0,  240,  60, 2, {}),
+    ("60 stale boundary",     0, 0, 250000000,   60,  60, 1, {}),
+    ("60 movie disabled",     0, 0,         0,   60,  60, 1, {"HOS_MOVIE_PACE": "0"}),
+    ("120 Per frame, movie",  2, 1,         0,  240, 120, 2, {}),
+    ("uncapped",              6, 0,        -1, 1000,   0, 1, {}),
+    ("120, no acquire pace",  2, 0,        -1,  120, 120, 1, {"HOS_NO_PACING": "1"}),
+    ("env overrides 120",     2, 0,         0,  240,  60, 1, {"HOS_FPS_MAX": "60"}),
+    ("custom default 45",     7, 0,        -1,   45,  45, 1, {}),
+    ("40 preset",             8, 0,        -1,   40,  40, 1, {}),
+    ("48 preset, Per frame",  9, 1,        -1,   48,  48, 1, {}),
+    ("72 preset",            11, 0,        -1,   72,  72, 1, {}),
+    ("180 preset",           14, 0,        -1,  180, 180, 1, {}),
+    ("unknown cap row",      15, 0,        -1,   60,  60, 1, {}),
 ]
 
 
@@ -316,7 +405,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="clang++")
     args = parser.parse_args()
-    fixture = "\n".join((STUBS, source_cuts(), CHECKS))
+    fixture = "\n".join((STUBS, HOS_SETTING_C, SNAPSHOT, source_cuts(), CHECKS))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HOS_", "RX_VK_"))}
     with tempfile.TemporaryDirectory(prefix="pacing-policy-") as tmp:
         source = Path(tmp) / "fixture.cpp"

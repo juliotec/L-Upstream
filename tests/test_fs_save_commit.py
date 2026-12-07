@@ -3,6 +3,7 @@
 Cases (a)-(h) cover failed overwrites, publication, discarded work, crash recovery, incomplete journals,
 delete/rename, staging failure and mount fallback. Extra checks cover links, hostile journals, retries,
 type changes, shared mounts, open writers and traces. --source accepts an unchanged nn_fs.c for the regression proof.
+The close (hos_close_finish, cut from host/hos_close.c) waits for a Commit in progress and lets none start after.
 """
 import argparse
 import json
@@ -18,6 +19,8 @@ import time
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (srccut.py: python -I leaves tests/ off the path)
+from srccut import block   # noqa: E402
 
 if sys.platform == "linux":
     import resource
@@ -84,6 +87,7 @@ char test_logs[1024 * 1024];
 int hos_trace, test_fail_renames, test_crash_apply, test_apply_count;
 int hos_hle_stats;   /* (HOS_HLE_STATS: off here, every HLE runs its body directly) */
 void hos_hle_counted(HleCount *h, void (*fn)(Ctx *c), Ctx *c) { (void)h; fn(c); }
+void game_save_note(int kind, const char *rel) { (void)kind; (void)rel; }   /* (game/game.h: the mods' storage told of a save; none here) */
 int test_fail_journal_move, test_fail_journal_delete, test_committed_deletes;
 #ifndef _WIN32
 static pthread_rwlock_t *test_save_lock;
@@ -102,6 +106,17 @@ int __wrap_pthread_rwlock_rdlock(pthread_rwlock_t *lock) {
 void test_hold_save_lock(void) { __real_pthread_rwlock_wrlock(test_save_lock); }
 void test_release_save_lock(void) { pthread_rwlock_unlock(test_save_lock); }
 #endif
+/* (the builder's hello, as the test says it: TEST_SAID_<key> in the environment, host/nn_fs.c's save folder) */
+int game_builder_said(const char *key, char *out, size_t cap) {
+    char name[64];
+    snprintf(name, sizeof name, "TEST_SAID_%s", key);
+    const char *v = getenv(name);
+    if (!v) return -1;
+    const size_t n = strlen(v);
+    if (n + 1 > cap) return -2;
+    memcpy(out, v, n + 1);
+    return (int)n;
+}
 void hos_log(const char *fmt, ...) {
     size_t at = strlen(test_logs);
     va_list ap; va_start(ap, fmt);
@@ -130,6 +145,7 @@ int hos_mods_dir_extras(const char *r, const char *b, void (*f)(void *, const ch
 int hos_blank_cached_icon(const char *g, const char *h) { (void)g; (void)h; return 0; }
 int hos_ultrawide_redirect(const char *g, char *o, size_t n) { (void)g; (void)o; (void)n; return 0; }
 int hos_stand_in_damaged(const char *g, char *p, size_t n) { (void)g; (void)p; (void)n; return 0; }
+void hos_movie_opened(const char *g) { (void)g; }
 /* (host/romfs.c is compiled in: the folder backend, no index; a .nup's stored frames are never decoded here) */
 size_t hos_zs_frame(void *d, size_t cap, const void *s, size_t n) { (void)d; (void)cap; (void)s; (void)n; return 0; }
 size_t hos_zs_frame_head(void *d, size_t cap, const void *s, size_t n) { (void)d; (void)cap; (void)s; (void)n; return 0; }
@@ -157,6 +173,24 @@ BOOL __wrap_DeleteFileA(LPCSTR path) {
     return __real_DeleteFileA(path);
 }
 #endif
+'''
+
+# (the shared close tail, host/hos_close.c's hos_close_finish, compiled in; its other calls do nothing here: what it
+# waits for is nn_fs.c's)
+CLOSE = r'''
+#include <stdint.h>
+int64_t hos_now_ns(void);
+void hos_log(const char *fmt, ...);
+void hos_log_flush(void) {}
+void hos_input_movie_close(void) {}
+void hos_pad_speaker_shutdown(void) {}
+void hos_sdl_vibration_shutdown(void) {}
+void hos_ab_end(void) {}
+void game_close_log(void) {}
+void game_shutdown(void) {}
+void hos_net_finish(void) {}
+void hos_crash_clean_end(void) {}
+/* HOS_CLOSE_FINISH */
 '''
 
 
@@ -278,6 +312,24 @@ def run_cases(lib, tmp, only):
         assert token in f.text(), token
     f.unmount()
     print("PASS (b): three files become committed together; no staging or journal remains; no-op commit", flush=True)
+
+    # (a confined game, build_core::sandbox_linux's rules: the user folder only listed and the folder it is in not opened at all.
+    # The folder above refused here as Landlock refuses it, EACCES on its open; every Commit failed on it, and the game
+    # asked again without end, its load never done)
+    if os.geteuid() != 0:
+        up = tmp / "confined"
+        f = Fs(lib, up / "user")
+        f.mount()
+        up.chmod(0o311)   # (passed through, not opened)
+        try:
+            f.replace("slot_00/progress.sav", b"progress")
+            assert f.commit() == 0, "(confined): a folder the game may not open failed the commit"
+            assert (f.c / "slot_00/progress.sav").read_bytes() == b"progress"
+            f.clean()
+            f.unmount()
+        finally:
+            up.chmod(0o700)
+        print("PASS (confined): the user folder's parent refused, as the sandbox does: Commit still publishes", flush=True)
 
     f = new("c")
     (f.c / "option.sav").write_bytes(b"old")
@@ -890,9 +942,9 @@ def process_cases(libpath, tmp):
 
 
 def save_dir_worker(libpath, user, save_dir, want):
-    """One process (the save folder is chosen once a run): the game's saves in the profile's saves/ (LONGSHOT_PROFILE), or
-    its refusal; with no profile, the user folder's ("none"). A HOS_SAVE_DIR the environment brings (a switch that is gone)
-    changes nothing"""
+    """One process (the save folder is taken once a run): the game's saves in the folder the builder's hello names
+    (build_core::user_folder saves_of: the profile's saves/, made and tried there), or its refusal said; with none said,
+    the user folder's ("none"). A HOS_SAVE_DIR the environment brings (a switch that is gone) changes nothing"""
     lib = ctypes.CDLL(libpath)
     lib.hos_save_dir_choose.restype = ctypes.c_int
     lib.hos_save_dir_refused.restype = ctypes.c_char_p
@@ -914,9 +966,7 @@ def save_dir_worker(libpath, user, save_dir, want):
     saves = Path(save_dir)
     f = Fs(lib, Path(user))
     assert lib.hos_save_dir_choose() == 1
-    assert lib.hos_save_dir_source().decode() == "LONGSHOT_PROFILE"
-    assert (saves / "save").is_dir() and (saves / "save-work").is_dir(), "the profile's saves folders made"
-    assert not list((saves / "save").iterdir()), "the write test left nothing"
+    assert lib.hos_save_dir_source().decode() == "the builder"
     f.mount()
     f.replace("slot_00/progress.sav", b"profile two")
     assert f.commit() == 0
@@ -942,33 +992,64 @@ def save_dir_cases(libpath, tmp):
     base = tmp / "profiles"
     base.mkdir()
     # ((profile or None, the folder the worker checks, want, HOS_SAVE_DIR or None))
-    cases = [(str(base / "two/"), str(base / "two/saves"), "ok", None),
-             (str(base / "three"), str(base / "three/saves"), "ok", str(base / "elsewhere")),
-             (None, str(base / "gone"), "none", str(base / "gone")),
-             ("profile", "profile/saves", "not a whole path", None)]
-    if os.geteuid() != 0:
-        locked = base / "locked"
-        locked.mkdir()
-        (base / "five/saves/save").mkdir(parents=True)
-        (base / "five/saves/save-work").mkdir()
-        (base / "five/saves/save").chmod(0o500)
-        cases += [(str(locked / "inner"), str(locked / "inner/saves"), "could not be made", None),
-                  (str(base / "five"), str(base / "five/saves"), "cannot write", None)]
-        locked.chmod(0o500)
-    try:
-        for i, (profile, saves, want, other) in enumerate(cases):
-            env = {k: v for k, v in os.environ.items() if k not in ("HOS_SAVE_DIR", "LONGSHOT_PROFILE")}
-            if profile is not None:
-                env["LONGSHOT_PROFILE"] = profile
-            if other is not None:
-                env["HOS_SAVE_DIR"] = other
-            user = tmp / ("user-%d-%s" % (i, want.replace(" ", "-")))
-            subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--save-dir-worker", str(libpath), str(user),
-                            saves.rstrip("/"), want], env=env, check=True)
-    finally:
-        if os.geteuid() != 0:
-            (base / "locked").chmod(0o700)
-            (base / "five/saves/save").chmod(0o700)
+    # ((the folder hello says or None, its refusal or None, want, HOS_SAVE_DIR or None); the folder's own checks
+    # (a whole path, made, written to once) are the builder's: build_core::user_folder's tests)
+    refused = "the profile's saves folder profile/saves is not a whole path (a folder from the root, as a launcher gives it)"
+    cases = [(str(base / "two/saves"), None, "ok", None),
+             (str(base / "three/saves"), None, "ok", str(base / "elsewhere")),
+             (None, None, "none", str(base / "gone")),
+             (None, refused, "not a whole path", None)]
+    for i, (saves, why, want, other) in enumerate(cases):
+        env = {k: v for k, v in os.environ.items() if k not in ("HOS_SAVE_DIR", "LONGSHOT_PROFILE")}
+        if saves is not None:
+            for sub in ("save", "save-work", "modstore"):   # (made by the builder before the start)
+                (Path(saves) / sub).mkdir(parents=True, exist_ok=True)
+            env["TEST_SAID_saves"] = saves
+        if why is not None:
+            env["TEST_SAID_saves_refused"] = why
+        if other is not None:
+            env["HOS_SAVE_DIR"] = other
+        user = tmp / ("user-%d-%s" % (i, want.replace(" ", "-")))
+        folder = saves or str(base / ("gone" if want == "none" else "profile/saves"))
+        subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--save-dir-worker", str(libpath), str(user),
+                        folder, want], env=env, check=True)
+
+
+def close_worker(libpath, root):
+    """A close while a Commit runs (it holds save_lock from its start to its end): the close waits for it, and no
+    Commit starts after it"""
+    lib = ctypes.CDLL(libpath)
+    f = Fs(lib, Path(root))
+    (f.c / "option.sav").write_bytes(b"old")
+    f.mount()   # (the first mount takes save_lock first: test_hold_save_lock's lock)
+    f.replace("option.sav", b"late")   # (a change for a Commit asked after the close)
+    held, ended = threading.Event(), threading.Event()
+
+    def committing():
+        lib.test_hold_save_lock()
+        held.set()
+        time.sleep(0.3)
+        ended.set()
+        lib.test_release_save_lock()
+
+    threading.Thread(target=committing, daemon=True).start()
+    held.wait()
+    start = time.monotonic()
+    lib.hos_close_finish()
+    assert ended.is_set(), "the close returned %.0f ms in, while a save was still being committed" % (
+        (time.monotonic() - start) * 1000)
+    late = threading.Thread(target=f.commit, daemon=True)
+    late.start()
+    late.join(0.3)
+    assert late.is_alive() and (f.c / "option.sav").read_bytes() == b"old", "a Commit ran after the close"
+    print("PASS (close): the close waits for a Commit in progress and lets none start after it", flush=True)
+    os._exit(0)   # (the late Commit waits for the lock until the process ends, as in the game)
+
+
+def close_cases(libpath, tmp):
+    env = {k: v for k, v in os.environ.items() if k not in ("HOS_SAVE_DIR", "LONGSHOT_PROFILE")}
+    subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--close-worker", str(libpath),
+                    str(tmp / "close")], env=env, check=True, timeout=120)
 
 
 def main():
@@ -976,6 +1057,7 @@ def main():
     parser.add_argument("--worker", nargs=2, metavar=("LIB", "ROOT"))
     parser.add_argument("--save-dir-worker", nargs=4, metavar=("LIB", "USER", "SAVE_DIR", "WANT"))
     parser.add_argument("--windows-worker", nargs=2, metavar=("LIB", "ROOT"))
+    parser.add_argument("--close-worker", nargs=2, metavar=("LIB", "ROOT"))
     parser.add_argument("--cc", default=os.environ.get("CC", "gcc"))
     parser.add_argument("--source", type=Path, default=ROOT / "host/nn_fs.c")
     parser.add_argument("--case", choices=["a", "all"], default="all")
@@ -985,6 +1067,9 @@ def main():
         return
     if args.save_dir_worker:
         save_dir_worker(*args.save_dir_worker)
+        return
+    if args.close_worker:
+        close_worker(*args.close_worker)
         return
     if args.windows_worker:
         libpath, root = args.windows_worker
@@ -1023,6 +1108,8 @@ def main():
         tmp = Path(temporary)
         (tmp / "a64.h").write_text(A64)
         (tmp / "stubs.c").write_text(STUBS)
+        finish = block((ROOT / "host/hos_close.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
+        (tmp / "close.c").write_text(CLOSE.replace("/* HOS_CLOSE_FINISH */", finish))
         if sys.platform == "win32":
             libpath = tmp / "fs.dll"
             subprocess.run([args.cc, "-std=gnu11", "-shared", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
@@ -1040,7 +1127,7 @@ def main():
                  "-include", str(ROOT / "gpu/vk/compat/longshot_env.h")]
         subprocess.run([args.cc, "-std=gnu11", "-fPIC", "-O1", "-Wall", "-Wextra", "-I", str(ROOT / "host/posix"),
                         "-c", str(ROOT / "host/posix/win32_posix.c"), "-o", str(tmp / "posix.o")], check=True)
-        subprocess.run(flags + [str(args.source.resolve()), str(tmp / "stubs.c"), *ROMFS,
+        subprocess.run(flags + [str(args.source.resolve()), str(tmp / "stubs.c"), str(tmp / "close.c"), *ROMFS,
                                str(tmp / "posix.o"), "-Wl,--wrap=MoveFileExA", "-Wl,--wrap=DeleteFileA",
                                "-Wl,--wrap=pthread_rwlock_wrlock", "-Wl,--wrap=pthread_rwlock_rdlock", "-Wl,-Bsymbolic",
                                "-lpthread", "-ldl", "-o", str(libpath)], check=True)
@@ -1048,6 +1135,7 @@ def main():
         if args.case == "all":
             process_cases(libpath, tmp)
             save_dir_cases(libpath, tmp)
+            close_cases(libpath, tmp)
     print("PASS: save commit HLE checks")
 
 

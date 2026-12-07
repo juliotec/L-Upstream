@@ -5,6 +5,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #version 450
+#ifdef ASTC_TO_BC
+#extension GL_GOOGLE_include_directive : require
+#endif
 
 #ifdef VULKAN
 
@@ -25,9 +28,19 @@
 #endif
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#ifdef ASTC_TO_BC
+// (built with ASTC_TO_BC: the workgroup's side in blocks, 8 unless set, as specialization constants 4 and 5: 4 where a footprint's
+// tile of 8 x 8 blocks would take too much shared memory)
+layout(local_size_x_id = 4, local_size_y_id = 5) in;
+#endif
 
+// (Longshot) The block footprint as specialization constants 1 and 2: the renderer makes a pipeline a footprint
+// (vk_texture.cpp astc_ready), so the driver folds the weight grid's steps and unrolls the texel loops. 0, a pipeline made
+// without them: the push constants' footprint
+layout(constant_id = 1) const uint kSpecBlockW = 0u;
+layout(constant_id = 2) const uint kSpecBlockH = 0u;
 BEGIN_PUSH_CONSTANTS
-UNIFORM(1) uvec2 block_dims;
+UNIFORM(1) uvec2 push_block_dims;
 UNIFORM(2) uint layer_stride;
 UNIFORM(3) uint block_size;
 UNIFORM(4) uint x_shift;
@@ -37,15 +50,55 @@ UNIFORM(7) uint native_tiling;
 UNIFORM(8) uint blocks_x;
 UNIFORM(9) uint blocks_y;
 UNIFORM(10) uint srgb;
+#if defined(ASTC_TO_TEXELS) || defined(ASTC_TO_BC)
+UNIFORM(11) uint level_w;      // (the texel buffer's level: its size, and its first word; ASTC_TO_BC: its first 16-byte unit)
+UNIFORM(12) uint level_h;
+UNIFORM(13) uint out_offset;
+#endif
+#ifdef ASTC_TO_BC
+UNIFORM(14) uint bc_mode;      // (bc_store's: 0 BC3, 1 BC1, 2 BC5)
+#endif
 END_PUSH_CONSTANTS
+#define block_dims (kSpecBlockW != 0u ? uvec2(kSpecBlockW, kSpecBlockH) : push_block_dims)
+// (a block's texel loops run to the footprint, a constant when specialized, and stop at the image's edge)
+#define TEXEL_LOOP(v, edge, dim) for (uint v = 0u; v < dim; ++v) if (v >= edge) break; else
 
 layout(binding = BINDING_INPUT_BUFFER, std430) readonly restrict buffer InputBufferU32 {
     uvec4 astc_data[];
 };
 
+#ifdef ASTC_TO_TEXELS
+// (Longshot, built with ASTC_TO_TEXELS: astc_texels_comp_spv.h) The texels go into a buffer, one word each (R | G << 8 | B << 16 |
+// A << 24), layer after layer, row after row of level_w x level_h, from out_offset words: what bc3_texels.comp encodes. No image
+layout(binding = BINDING_OUTPUT_IMAGE, std430) writeonly restrict buffer OutputTexels {
+    uint out_texels[];
+};
+void StoreTexel(ivec3 at, uvec4 v) {
+    out_texels[out_offset + (uint(at.z) * level_h + uint(at.y)) * level_w + uint(at.x)] = v.x | (v.y << 8u) | (v.z << 16u) | (v.w << 24u);
+}
+#elif defined(ASTC_TO_BC)
+// (Longshot, built with ASTC_TO_BC: astc_bc_comp_spv.h) The texel route in one pass: a workgroup's blocks decode their texels into
+// shared memory, its tile of the level (the workgroup's blocks, a multiple of 4 texels each way whatever the footprint), then its
+// invocations encode the tile's 4x4 blocks with bc3_from_texels.comp's encoder into `blocks`, where that encoder would have put
+// them: no texel buffer, and none of its traffic. Specialization constant 6: the tile's words (the renderer's
+// side x side x footprint)
+layout(binding = BINDING_OUTPUT_IMAGE, std430) writeonly restrict buffer Blocks {
+    uvec4 blocks[];
+};
+layout(constant_id = 6) const uint kTileWords = 1u;
+shared uint s_tile[kTileWords];
+uvec2 tile_origin;   // (the tile's first texel in the level, and its width)
+uint tile_w;
+void StoreTexel(ivec3 at, uvec4 v) {
+    s_tile[(uint(at.y) - tile_origin.y) * tile_w + (uint(at.x) - tile_origin.x)] = v.x | (v.y << 8u) | (v.z << 16u) | (v.w << 24u);
+}
+#include "bc3_encode.glsl"
+#else
 // The texels are stored as their bytes, through an R8G8B8A8_UINT view of the (R8G8B8A8_UNORM, MUTABLE_FORMAT) image: an integer
 // store keeps the bits as they are, where a UNORM store of n / 255.0 is exact only on a driver that rounds to nearest.
 layout(binding = BINDING_OUTPUT_IMAGE, rgba8ui) uniform writeonly restrict uimage2DArray dest_image;
+#define StoreTexel(at, v) imageStore(dest_image, at, v)
+#endif
 
 const uint GOB_SIZE_X_SHIFT = 6u;
 const uint GOB_SIZE_Y_SHIFT = 3u;
@@ -392,7 +445,7 @@ uint UnquantizeColorValue(uint encoding, uint bitlen, uint bitval, uint D) {
     return (A & 0x80u) | (T >> 2u);
 }
 
-uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
+uint UnquantizeTexelWeightArith(uint encoding, uint bitlen, uint bitval, uint D) {
     if (encoding == JUST_BITS) {
         if (bitlen >= 1u && bitlen <= 5u) {
             // The specification's table: the weight's bits replicated to six, then 1 added above 32.
@@ -429,6 +482,30 @@ uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
         return res + (res > 32u ? 1u : 0u);
     }
     return 0u;
+}
+
+// (Longshot) The texel weights' unquantized values, a table: kWeightAt[encoding * 6 + bits] is where the range's values start
+// (0xFFFF: none in the table, a range texel weights never use), value D << bits | bitval there. Made from
+// UnquantizeTexelWeightArith above (every value of every range), which the decoder's fixture holds bit-exact
+const uint kWeightAt[18] = uint[](
+    0u, 1u, 3u, 7u, 15u, 31u,
+    63u, 68u, 78u, 65535u, 65535u, 65535u,
+    98u, 101u, 107u, 119u, 65535u, 65535u
+);
+const uint kWeightLut[143] = uint[](
+    0u, 0u, 64u, 0u, 21u, 43u, 64u, 0u, 9u, 18u, 27u, 37u, 46u, 55u, 64u, 0u,
+    4u, 8u, 12u, 17u, 21u, 25u, 29u, 35u, 39u, 43u, 47u, 52u, 56u, 60u, 64u, 0u,
+    2u, 4u, 6u, 8u, 10u, 12u, 14u, 16u, 18u, 20u, 22u, 24u, 26u, 28u, 30u, 34u,
+    36u, 38u, 40u, 42u, 44u, 46u, 48u, 50u, 52u, 54u, 56u, 58u, 60u, 62u, 64u, 0u,
+    16u, 32u, 48u, 64u, 0u, 64u, 7u, 57u, 14u, 50u, 21u, 43u, 28u, 36u, 0u, 64u,
+    16u, 48u, 3u, 61u, 19u, 45u, 6u, 58u, 23u, 41u, 9u, 55u, 26u, 38u, 13u, 51u,
+    29u, 35u, 0u, 32u, 64u, 0u, 64u, 12u, 52u, 25u, 39u, 0u, 64u, 17u, 47u, 5u,
+    59u, 23u, 41u, 11u, 53u, 28u, 36u, 0u, 64u, 8u, 56u, 16u, 48u, 24u, 40u, 2u,
+    62u, 11u, 53u, 19u, 45u, 27u, 37u, 5u, 59u, 13u, 51u, 22u, 42u, 30u, 34u
+);
+uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
+    const uint at = bitlen < 6u ? kWeightAt[encoding * 6u + bitlen] : 0xFFFFu;
+    return at != 0xFFFFu ? kWeightLut[at + ((D << bitlen) | bitval)] : UnquantizeTexelWeightArith(encoding, bitlen, bitval, D);
 }
 
 void EmitDecodedValue(uint tid, uint encoding, uint num_bits, uint bit_val, uint qt_val, bool is_color) {
@@ -799,14 +876,14 @@ int FindLayout(uint mode) {
 
 // (Frizti/Fritchii f52631cf6, from CheezerWheezer's Lichii) The image's size: a block at the right or bottom edge of an
 // image whose size is not a multiple of the block size reaches past it. Storing those texels is undefined (robustImageAccess2
-// is off); on AMD they landed in other images' memory (black blocks and a crosshatch in OoT on an RX 6750 XT, at last a GPU
+// is off); on AMD they landed in other images' memory (black blocks and a crosshatch in the game on an RX 6750 XT, at last a GPU
 // fault), where NVIDIA dropped them.
 ivec3 image_extent;
 
 void FillError(ivec3 coord, uint max_x, uint max_y) {
     for (uint j = 0u; j < max_y; ++j) {
         for (uint i = 0u; i < max_x; ++i) {
-            imageStore(dest_image, coord + ivec3(int(i), int(j), 0), uvec4(0u));
+            StoreTexel(coord + ivec3(int(i), int(j), 0), uvec4(0u));
         }
     }
 }
@@ -821,7 +898,7 @@ void FillVoidExtentLDR(ivec3 coord, uint max_x, uint max_y) {
     const uvec4 color = uvec4(r, g, b, a);
     for (uint j = 0u; j < max_y; ++j) {
         for (uint i = 0u; i < max_x; ++i) {
-            imageStore(dest_image, coord + ivec3(int(i), int(j), 0), color);
+            StoreTexel(coord + ivec3(int(i), int(j), 0), color);
         }
     }
 }
@@ -1074,7 +1151,7 @@ void DecompressBlock(ivec3 coord, uint tid) {
     const uvec4 C0_3 = num_partitions > 3u ? ReplicateByteTo16(ep0_3) : uvec4(0u);
     const uvec4 C1_3 = num_partitions > 3u ? ReplicateByteTo16(ep1_3) : uvec4(0u);
 
-    for (uint j = 0u; j < max_y; ++j) {
+    TEXEL_LOOP(j, max_y, block_dims.y) {
         uint row_v0 = 0u, ft = 0u;
         if (direct_grid) {
             row_v0 = j * size_params.x;
@@ -1089,7 +1166,7 @@ void DecompressBlock(ivec3 coord, uint tid) {
         const uint row_d = num_partitions > 3u ? (pp.s8 * j + pp.o4) : 0u;
         const int y = coord.y + int(j);
 
-        for (uint i = 0u; i < max_x; ++i) {
+        TEXEL_LOOP(i, max_x, block_dims.x) {
             uint primary_w, secondary_w = 0u;
             if (direct_grid) {
                 const uint idx = row_v0 + i;
@@ -1166,7 +1243,7 @@ void DecompressBlock(ivec3 coord, uint tid) {
             const uvec4 Cf = (C0 * (uvec4(64u) - wv) + C1 * wv + uvec4(32u)) >> 6u;
             // The texel is the top eight bits of the 16-bit result (astcenc's 8-bit decode truncates), channels (a, r, g, b) to (r, g, b, a).
             const uvec4 out_rgba = Cf.yzwx >> 8u;
-            imageStore(dest_image, ivec3(coord.x + int(i), y, coord.z), out_rgba);
+            StoreTexel(ivec3(coord.x + int(i), y, coord.z), out_rgba);
         }
     }
 }
@@ -1179,10 +1256,7 @@ uint SwizzleOffset(uvec2 pos) {
            (pos.x & 15u);
 }
 
-void main() {
-    uvec3 pos = gl_GlobalInvocationID;
-    // The shared BC scratch can be much larger than the mip being decoded.
-    if (pos.x >= blocks_x || pos.y >= blocks_y) return;
+void DecodeAt(uvec3 pos) {
     pos.x <<= BYTES_PER_BLOCK_LOG2;
     uint swizzle = SwizzleOffset(pos.xy);
     if (native_tiling != 0u) {
@@ -1200,10 +1274,50 @@ void main() {
     offset += swizzle;
 
     const ivec3 coord = ivec3(gl_GlobalInvocationID * uvec3(block_dims, 1u));
+#if defined(ASTC_TO_TEXELS) || defined(ASTC_TO_BC)
+    image_extent = ivec3(int(level_w), int(level_h), 0x40000000);
+#else
     image_extent = imageSize(dest_image);
+#endif
     if (any(greaterThanEqual(coord, image_extent))) {
         return;
     }
     local_buff = offset / 16u < uint(astc_data.length()) ? astc_data[offset / 16u] : uvec4(0u);
     DecompressBlock(coord, gl_LocalInvocationIndex);
+}
+
+#ifdef ASTC_TO_BC
+/// The tile's 4x4 blocks inside the level, each from its texels (past the level's last column or row, that column or row),
+/// into blocks: the layer's rows of whole blocks from out_offset, as bc3_from_texels.comp writes them
+void EncodeTile() {
+    const uint columns = (level_w + 3u) >> 2u, rows = (level_h + 3u) >> 2u;
+    const uint per_row = tile_w >> 2u, count = per_row * ((gl_WorkGroupSize.y * block_dims.y) >> 2u);
+    const uint lanes = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
+    for (uint b = gl_LocalInvocationIndex; b < count; b += lanes) {
+        const uint bx = (tile_origin.x >> 2u) + b % per_row, by = (tile_origin.y >> 2u) + b / per_row;
+        if (bx >= columns || by >= rows) continue;
+        for (uint k = 0u; k < 16u; k++) {
+            const uint x = min(bx * 4u + (k & 3u), level_w - 1u), y = min(by * 4u + (k >> 2u), level_h - 1u);
+            px[k] = s_tile[(y - tile_origin.y) * tile_w + (x - tile_origin.x)];
+        }
+        bc_store(bc_mode, out_offset, (gl_WorkGroupID.z * rows + by) * columns + bx);
+    }
+}
+#endif
+
+void main() {
+    const uvec3 pos = gl_GlobalInvocationID;
+#ifdef ASTC_TO_BC
+    tile_w = gl_WorkGroupSize.x * block_dims.x;
+    tile_origin = gl_WorkGroupID.xy * gl_WorkGroupSize.xy * block_dims;
+    // The shared BC scratch can be much larger than the mip being decoded.
+    if (pos.x < blocks_x && pos.y < blocks_y) DecodeAt(pos);
+    memoryBarrierShared();
+    barrier();   // (the whole tile decoded before any of its blocks is encoded)
+    EncodeTile();
+#else
+    // The shared BC scratch can be much larger than the mip being decoded.
+    if (pos.x >= blocks_x || pos.y >= blocks_y) return;
+    DecodeAt(pos);
+#endif
 }

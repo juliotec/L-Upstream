@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://longshot.magicbean.dev/"><b>Website</b></a> |
-  <a href="https://longshot.magicbean.dev/download"><b>Download</b></a> |
+  <a href="https://longshot.magicbean.dev/install/"><b>Download</b></a> |
   <a href="https://discord.gg/magicbean"><b>Discord</b></a> |
   <a href="#features">Features</a> |
   <a href="#install-and-play">Install and play</a> |
@@ -36,7 +36,7 @@ project.
 
 > [!IMPORTANT]
 > This repository **does not contain the game, keys or an executable**, and it does not explain how to get them. You
-> need your own copy. Everything the build creates (`longshot.exe`, the generated code, the shader caches and your
+> need your own copy. Everything the build creates (`longshot-game.exe`, the generated code, the shader caches and your
 > saves) comes from your game and stays on your PC. Never share those files.
 
 ## Install and play
@@ -45,16 +45,16 @@ project.
 
 ### [🐧 &nbsp;Download for Linux (AppImage)](https://longshot.magicbean.dev/download/launcher/linux)
 
-Windows without installing: choose **Run portable** on the first start (the 1.x launcher also has a
-[portable zip](https://longshot.magicbean.dev/download/launcher/windows-portable)) · Not sure? [longshot.magicbean.dev/download](https://longshot.magicbean.dev/download) picks for your computer.
+Without installing: choose **Run portable** on the first start · Not sure? [longshot.magicbean.dev/install](https://longshot.magicbean.dev/install/) picks for your computer.
 
 Longshot doesn't come ready to play: the **Longshot Launcher** builds it on your PC, from your own copy of the game, and
 keeps it up to date. Download the launcher, not the builder: the files on
 [Longshot's releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases) are what the launcher installs for you.
 
 **You need** your own copy of the game (program `0400486024DEC000`, update v131072, build `e0f3ccfa`), 64-bit Windows
-10/11 or Linux, a Vulkan 1.3 graphics card with 4 GB of video memory (mesh shaders and 12 GB recommended), 16 GB of RAM
-and about 5 GB free for the build ([requirements](docs/user/requirements.md)). The game reads its files from your copy of the game where it is, so keep it there.
+10/11 or Linux, a Vulkan 1.3 graphics card with 6 GB of video memory (mesh shaders and 8 GB recommended), 12 GB of RAM (16 GB
+recommended)
+and 10 GB free for the build ([requirements](docs/user/requirements.md)). The game reads its files from your copy of the game where it is, so keep it there.
 The [system requirements](docs/user/requirements.md) have the details.
 
 The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.dev/):
@@ -66,8 +66,7 @@ The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.de
 | [Playing on the Steam Deck](docs/user/steam-deck-playbook.md) | The build, the settings and the switches that help on the Deck |
 | [Settings](docs/user/graphics-and-controls.md) | The in-game menu: every row, and the controls |
 | [Advanced setup](docs/user/advanced.md) | Build options, DLSS, FSR 4 and XeSS, `longshot_env.txt`, the command line |
-| [Updates and saves](docs/user/updates-and-saves.md) | Updates, channels, where the files go, what Longshot connects to |
-| [Moving your saves](docs/user/saves.md) | Saves from and to emulators, Hookshot and other builds |
+| [Updates and saves](docs/user/updates-and-saves.md) | Updates, profiles, moving saves to and from emulators and Hookshot, where the files go, what Longshot connects to |
 | [Mods](docs/user/using-mods.md) | Installing, ordering and checking mods |
 
 ## Features
@@ -78,6 +77,7 @@ The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.de
   upscaling and frame generation with NVIDIA DLSS, AMD FSR 3.1 and FSR 4, and Intel XeSS.
 - **Controllers, keyboard and mouse:** any controller SDL supports, rumble and DualSense haptics, motion, a mouse
   camera, and figure tags read from files or a Switch 2 Pro Controller.
+- **Ray tracing (experimental):** ray-traced ambient occlusion, sun shadows, global illumination and reflections on GPUs with Vulkan ray queries.
 - **Mods:** file mods, ExeFS patches and cheats, ordered and switched on a Mods tab in the in-game menu.
 - **An in-game menu** for graphics, audio, gameplay and controls ([settings](docs/user/graphics-and-controls.md)), and
   crash and bug reports you can send in one press.
@@ -116,8 +116,8 @@ are Longshot's.
     Longshot: Copyright (C) 2026 the Longshot contributors
 
 It includes code from Eden and suyu, which are under the GPL too. Third-party parts under other licenses that
-work with the GPL (Sirit, the Vulkan Memory Allocator, SDL, Opus, Dear ImGui, zstd, the Libertinus fonts and zbic) keep
-their own notices in their folders; TOTKPort's notice for the parts after a64-kit (host/, builder/rt) is
+work with the GPL (Sirit, the Vulkan Memory Allocator, SDL, Opus, stb_truetype, zstd, shaderc with glslang and SPIRV-Tools,
+the Atkinson Hyperlegible Next and Libertinus fonts and zbic) keep their own notices in their folders; TOTKPort's notice for the parts after a64-kit (host/, builder/rt) is
 host/NOTICE.TOTKPort.md.
 
 Longshot is an unofficial fan project, not affiliated with or endorsed by Nintendo. The Legend of Zelda and Ocarina of
@@ -141,9 +141,16 @@ people:
 - **NVIDIA DLSS**: builds made with NVIDIA's DLSS SDK (optional, downloaded by each build, never bundled) use NVIDIA DLSS
   Super Resolution, NVIDIA's technology. NVIDIA and DLSS are trademarks of NVIDIA Corporation.
 - **AMD FSR 3.1 and FSR 4**: every build has AMD FidelityFX Super Resolution 3.1, built from AMD's MIT-licensed FidelityFX
-  SDK shaders; builds made with FSR 4 (optional; AMD's DLLs are never bundled) use AMD FidelityFX Super Resolution 4
-  through AMD's MIT-licensed FSR API headers. Both are AMD's technology. AMD, Radeon and FidelityFX are trademarks of Advanced Micro
-  Devices, Inc.
+  SDK shaders, and uses FSR 1's upscaling pass where one of the game's own upscale networks cannot run; builds made with
+  FSR 4 (optional; AMD's DLLs are never bundled) use AMD FidelityFX Super Resolution 4 through AMD's MIT-licensed FSR API
+  headers. Both are AMD's technology. AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
+- **Snapdragon Game Super Resolution 2**: Qualcomm's upscaler, built into every build from its shaders in
+  [SnapdragonStudios/snapdragon-gsr](https://github.com/SnapdragonStudios/snapdragon-gsr) (BSD-3-Clause,
+  [license](gpu/vk/shaders/sgsr2.LICENSE); Copyright (c) Qualcomm Innovation Center, Inc.). Snapdragon is a trademark of
+  Qualcomm Incorporated.
+- **MAKO Scaler**: the Upscaler's MAKO Scaler is adapted from the open spatial upscaler of
+  [eugeniosegala/MAKO](https://github.com/eugeniosegala/MAKO) (GPL-3.0-or-later, Copyright (C) 2025-2026 Eugenio Segala
+  and contributors; [the pinned original](third_party/mako/PROVENANCE.md)).
 - **[kinnay/zbic](https://github.com/kinnay/zbic)**, **Opus** and **SDL**: decompression, audio and controllers.
 - **[sostenesfreitas/ocarina-recomp](https://github.com/sostenesfreitas/ocarina-recomp)**: this README's layout, and its notes
   confirmed the mesh stage's control section.

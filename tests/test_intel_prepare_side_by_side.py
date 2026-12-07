@@ -8,7 +8,7 @@ row's Auto is side by side only on the Arc B-series (intel_compiles.h). The faul
 pipeline cache's data fetched beside builds, which pcache_fetch_lock keeps apart by itself (#190).
 
 The real gate (vk_internal.h: intel_gate_on, IntelDriverGate and, where there, IntelPrepareLane and intel_prepare_open),
-the real row questions (gpu/vk/menu/intel.cpp) and the real cached_graphics and cached_compute (gpu/vk/vk_draw.cpp) are cut
+the real row questions (gpu/vk/settings/intel.cpp) and the real cached_graphics and cached_compute (gpu/vk/vk_draw.cpp) are cut
 out and compiled with stand-ins: a "driver" that counts the builds inside it at once. Four threads build, on a preparation
 thread (IntelPrepareLane) or not, a graphics or a compute pipeline, for an Intel GPU, driver and row value each run. And
 intel_prepare_workers (intel_compiles.h): the workers held to the free memory (#1717, a 16 GB A730M at its commit limit).
@@ -76,7 +76,8 @@ struct VkGraphicsPipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
 struct VkComputePipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
 void logf(const char*, ...) {}
 struct { struct { uint32_t vendorID = 0x8086, deviceID = 0, driverVersion = 0; } props; } dev;
-struct { int intel_compiles = 0; } opts;
+struct LsSettings { int intel_shader_compiles = 0; } start_settings;   // (the start's snapshot: the row as the run started)
+const LsSettings& settings_start() { return start_settings; }
 VkResult intel_gate_busy() { return VK_PIPELINE_COMPILE_REQUIRED; }
 struct ComputeTurn {
     explicit ComputeTurn(const VkComputePipelineCreateInfo&) {}
@@ -107,7 +108,7 @@ VkResult create_cached(VkResult (*create)(VkPipelineCache, const CI*, VkPipeline
 MAIN = r"""
 int main(int argc, char** argv) {
     if (argc != 6) return 2;
-    opts.intel_compiles = atoi(argv[1]);
+    start_settings.intel_shader_compiles = atoi(argv[1]);
     dev.props.deviceID = (uint32_t)strtoul(argv[2], nullptr, 0);
     dev.props.driverVersion = (uint32_t)strtoul(argv[3], nullptr, 0);
     const bool lane = atoi(argv[4]) != 0, graphics = argv[5][0] == 'g';
@@ -170,7 +171,7 @@ def gate_source():
 
 
 def menu_source():
-    intel = (VK / "menu" / "intel.cpp").read_text(encoding="utf-8")
+    intel = (VK / "settings" / "intel.cpp").read_text(encoding="utf-8")
     out = [block(intel, "bool intel_compiles_side_by_side() {")]
     if "bool intel_prepare_side_by_side() {" in intel:
         out.append(block(intel, "bool intel_prepare_side_by_side() {"))

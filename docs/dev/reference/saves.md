@@ -1,6 +1,6 @@
 # Saves
 
-Players move saves with the launcher: [moving your saves](../../user/saves.md), and
+Players move saves with the launcher: [moving your saves](../../user/updates-and-saves.md#moving-saves), and
 [updates and saves](../../user/updates-and-saves.md) for what an update keeps. This page is what a developer needs: the
 files, where they live, how the save script works and how a save gets into the repository.
 
@@ -23,16 +23,45 @@ Longshot, Hookshot and the emulators that run the game keep the same files, so a
     caption.sav         the Load screen's header and picture
 ```
 
+**Which folder a slot is.** The game has 6 slots a quest: `slot_00` to `slot_05`, and Master Quest's `slot_06` to
+`slot_11`. With the save slots system mod (`game/mods/save-slots`, on by default) each quest has 50, and past the game's
+6 the two quests take turns, so neither ever writes the other's folders:
+
+| Slots | Normal | Master Quest |
+|---|---|---|
+| 1 to 6 (the game's) | `slot_00` to `slot_05` | `slot_06` to `slot_11` |
+| 7 to 50 | `slot_12, 14, 16, ... 98` | `slot_13, 15, 17, ... 99` |
+
+So a folder number is not a slot number past `slot_11`: slot i (0 up) of the normal game is folder `i` below 6, else
+`12 + 2(i - 6)`; of Master Quest `6 + i` below 6, else `13 + 2(i - 6)` (`game/mods/save-slots/src/files.rs`). A tool
+that places, imports or lists saves goes by this (the launcher's free-slot placement assumes the game's 6). An emulator,
+or Hookshot, sees the game's 12 folders alone: the others travel with an export, unused there.
+
 The save folder is `save/<user id>/` under the [profile](profiles.md)'s `saves/` the game plays (`LONGSHOT_PROFILE`), or
 under the user folder for a game started with no profile (a developer's game folder). The user id is `5a3c9e1f0b7d24680000000000000001` in every
 Longshot and Hookshot build (`user_uid` in `host/nn_applet.c`; `host/nn_fs.c` mounts `save/<id>`).
 
 | Where | User folder |
 |---|---|
-| Linux | `$XDG_DATA_HOME/longshot` (`~/.local/share/longshot`), so every build shares it (`saves_dir` in `host/hos_main.c` moves an old `user/` beside the executable there once) |
+| Linux | `$XDG_DATA_HOME/longshot` (`~/.local/share/longshot`), so every build shares it (the builder moves an old `user/` beside the executable there once, before the start: `build_core::user_folder`) |
 | Windows, launched by the launcher | `%APPDATA%\Longshot` (the launcher passes `--user`) |
-| Windows, started directly | `%APPDATA%\Longshot` too (`saves_dir` moves an old `<game folder>\user` there once, unless the folder holds an entry of the same name as any of `user`'s already or one is a link; then `<game folder>\user` stays. The move copies each entry under `.moving-<name>`, renames them in, commits by renaming `.moving-names` to `.moved-names`, then deletes the old entries: a start cut anywhere leaves every save in the place the next start uses, and `tests/test_linux_saves_move.py` cuts it at every step) |
+| Windows, started directly | `%APPDATA%\Longshot` too (the builder moves an old `<game folder>\user` there once, before the start, unless the folder holds an entry of the same name as any of `user`'s already or one is a link; then `<game folder>\user` stays. The move copies each entry under `.moving-<name>`, renames them in, commits by renaming `.moving-names` to `.moved-names`, then deletes the old entries: a start cut anywhere leaves every save in the place the next start uses, and `build_core::user_folder`'s tests cut it at every step) |
 | Any, with `--user <folder>` | `<folder>` (its saves only without a profile) |
+
+A launcher profile's `saves/` (`LONGSHOT_PROFILE`: [profiles](profiles.md)) takes the user
+folder's place for `save/` and `save-work/`. A mod's own save folder (`game/crates/api/src/profiles.rs`, spec 9.6's
+"save profile": a mod with `"saves": "separate"` or `save.flags`) takes it in turn for the run: `game_init` chooses it
+from the mods that load and calls `hos_saves_profile` (`host/nn_fs.c`) before the guest's first instruction, so the
+folder is `<saves>/save/.profiles/<name>/` with its own `save/<user id>/`, `save-work/` and `profile.json`, and the
+player's own `save/<user id>/` is never opened. The mods' own per-save data (`storage.save`) is not in that folder:
+there is one store of it, `<saves>/modstore/save/<user id>/slot_NN/`, and a profile's slot NN is its
+`slot_NN/.profiles/<name>/<owner>~<mod>.json` there (`StorageConfig::save_profile` in `game/crates/api/src/storage.rs`).
+Data an older Longshot kept in `<saves>/save/.profiles/<name>/modstore/save/` is moved once, at the start that plays
+that profile (`move_mod_saves` in `profiles.rs`): each file is written into the store, then deleted; a file the store
+already has stays where it was and is never overwritten; the folders it empties are removed. The game saves stay where
+they were. A folder that cannot be made or written ends the start. With no such
+mod the saves are the folder above, untouched. A transfer to an emulator copies `save/<user id>/` alone. (In these docs
+a "profile" is the launcher's alone; the mod API keeps its names, `storage.saves.profile` and `SaveProfile`.)
 
 ## The script
 

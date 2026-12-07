@@ -27,6 +27,7 @@
     X(vkGetPhysicalDeviceQueueFamilyProperties)                                                                       \
     X(vkGetPhysicalDeviceMemoryProperties)                                                                            \
     X(vkGetPhysicalDeviceFormatProperties)                                                                            \
+    X(vkGetPhysicalDeviceFormatProperties2)                                                                           \
     X(vkGetPhysicalDeviceImageFormatProperties)                                                                            \
     X(vkGetPhysicalDeviceSparseImageFormatProperties)                                                                 \
     X(vkEnumerateDeviceExtensionProperties)                                                                           \
@@ -65,6 +66,7 @@
     X(vkCreateSemaphore)                                                                                              \
     X(vkDestroySemaphore)                                                                                             \
     X(vkWaitSemaphores)                                                                                               \
+    X(vkSignalSemaphore)                                                                                              \
     X(vkGetSemaphoreCounterValue)                                                                                     \
     X(vkCreateImageView)                                                                                              \
     X(vkDestroyImageView)                                                                                             \
@@ -103,6 +105,7 @@
     X(vkCreateDescriptorPool)                                                                                         \
     X(vkResetDescriptorPool)                                                                                          \
     X(vkAllocateDescriptorSets)                                                                                       \
+    X(vkFreeDescriptorSets)                                                                                           \
     X(vkUpdateDescriptorSets)                                                                                         \
     X(vkCreateSampler)                                                                                                \
     X(vkCmdBeginRendering)                                                                                            \
@@ -145,7 +148,9 @@
 
 // textures, pipelines and the rest of the replay (extension functions are null when the device lacks them)
 #define VKX_DEVICE3(X) \
-    X(vkCmdDrawMeshTasksIndirectCountEXT) X(vkCmdPushDescriptorSetKHR) X(vkCreateBufferView) X(vkDestroyBufferView) \
+    X(vkCmdDrawMeshTasksIndirectCountEXT) X(vkCmdPushDescriptorSetKHR) X(vkCmdPushDescriptorSetWithTemplateKHR) \
+    X(vkCreateDescriptorUpdateTemplate) X(vkDestroyDescriptorUpdateTemplate) X(vkUpdateDescriptorSetWithTemplate) \
+    X(vkCreateBufferView) X(vkDestroyBufferView) \
     X(vkDestroySampler) X(vkDestroyDescriptorSetLayout) X(vkDestroyPipelineLayout) X(vkDestroyDescriptorPool) \
     X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData) X(vkMergePipelineCaches) X(vkCmdFillBuffer) \
     X(vkCmdResolveImage) X(vkCmdBeginConditionalRenderingEXT) X(vkCmdEndConditionalRenderingEXT) \

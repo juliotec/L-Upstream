@@ -2,20 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
-import { readGraphicsSettings, formatGraphicsSettings, readMenuRows, GAME_ROWS_MARKER, MODULES_MARKER, SHORT_CHOICES } from '../src/repo-docs/graphics-settings.ts';
+import { readGraphicsSettings, formatGraphicsSettings, readManifests, readMenuRows, SHORT_CHOICES } from '../src/repo-docs/graphics-settings.ts';
 import { matchesSetting, installGraphicsSettings } from '../src/lib/graphics-settings.ts';
+import { PAGES, TABS } from '../../game/mods/menu/src/layout.ts';
 
-// The settings page holds the table of every menu row's choices and defaults; the menu's source holds the rest.
+// The settings page holds the table of every menu row's choices and defaults; the menu's rows hold the rest.
 const page = await readFile(new URL('../../docs/user/graphics-and-controls.md', import.meta.url), 'utf8');
-// (vk_menu.cpp, then its feature modules, gpu/vk/menu/*.cpp, as pages.ts gives them)
-const moduleDir = new URL('../../gpu/vk/menu/', import.meta.url);
-const modules = await Promise.all((await readdir(moduleDir)).filter(name => name.endsWith('.cpp')).sort()
-  .map(name => readFile(new URL(name, moduleDir), 'utf8')));
-const menu = await readFile(new URL('../../gpu/vk/vk_menu.cpp', import.meta.url), 'utf8') + MODULES_MARKER + modules.join('\n') +
-  GAME_ROWS_MARKER + await readFile(new URL('../../game/menu/rows.c', import.meta.url), 'utf8');
+// (the system mods' manifests, game/mods/*/mod.toml, as pages.ts gives them)
+const modsDir = new URL('../../game/mods/', import.meta.url);
+const menu = readManifests(await Promise.all((await readdir(modsDir, { withFileTypes: true }))
+  .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  .map(name => readFile(new URL(`${name}/mod.toml`, modsDir), 'utf8'))));
 const processor = await createMarkdownProcessor();
 
-test('game rows supply the published menu help, section and restart flag', () => {
+/// The manifests with the setting `id` changed (`change` given a copy; null leaves it out)
+function changed(id, change) {
+  let found = false;
+  const manifests = menu.map(manifest => ({ ...manifest, settings: (manifest.settings || []).flatMap(setting => {
+    if (setting.id !== id) return [setting];
+    found = true;
+    const copy = change({ ...setting });
+    return copy ? [copy] : [];
+  }) }));
+  assert(found, id);
+  return manifests;
+}
+
+/// The manifests with `setting` added to the mod `id`'s
+const adding = (id, setting) => menu.map(manifest => manifest.id === id ? { ...manifest, settings: [...manifest.settings, setting] } : manifest);
+
+test('the declarations supply the published menu help, section and restart flag', () => {
   const groups = readGraphicsSettings(page, menu);
   const find = name => groups.flatMap(group => group.settings).find(setting => setting.name === name);
   assert(groups.find(group => group.name === 'Screen')?.settings.some(setting => setting.name === 'Ultrawide menus'));
@@ -32,6 +48,24 @@ test('frame-generation visibility has a badge and still requires its documented 
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Frame generation by/);
 });
 
+test('Dynamic res. min. has a badge and still requires its documented condition', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'Dynamic res. min.');
+  assert(setting.badges.includes('While Dynamic resolution is On'));
+  const undocumented = page.replace('shown while Dynamic resolution is On; ', '');
+  assert.notEqual(undocumented, page);
+  assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Dynamic res\. min\./);
+});
+
+test('Custom frame rate cap has a badge and still requires its documented condition', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'Custom frame rate cap');
+  assert(setting.badges.includes('While Game frame rate cap is Custom'));
+  const undocumented = page.replace('shown while Game frame rate cap is Custom; ', '');
+  assert.notEqual(undocumented, page);
+  assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Custom frame rate cap/);
+});
+
 test('CRT-line visibility has a badge and still requires its documented condition', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
     .find(setting => setting.name === 'CRT lines');
@@ -41,18 +75,16 @@ test('CRT-line visibility has a badge and still requires its documented conditio
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for CRT lines/);
 });
 
-test('Custom HUD rows require their visibility condition and the registered reset action', () => {
+test('Custom HUD rows require their visibility condition', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
-  for (const name of ['Hearts and magic horizontal', 'Reset HUD placement']) {
-    assert(settings.find(setting => setting.name === name).badges.includes('Custom HUD layout without a HOS_WIDE_UI override'));
+  for (const name of ['Hearts and magic X', 'Reset HUD placement']) {
+    assert(settings.find(setting => setting.name === name).badges.includes('With HUD layout set to Custom'));
   }
-  assert.throws(() => readGraphicsSettings(page.replaceAll('shown with HUD layout set to Custom and no `HOS_WIDE_UI` override', 'Custom'), menu),
-    /no condition for Hearts and magic horizontal/);
-  assert.throws(() => readGraphicsSettings(page, menu.replace('MENU_HOOK(reset_hud_placement)', 'MENU_HOOK(other_action)')),
-    /coverage mismatch at Reset HUD placement/);
+  assert.throws(() => readGraphicsSettings(page.replaceAll('used with HUD layout set to Custom', 'Custom'), menu),
+    /no condition for Hearts and magic X/);
 });
 
-test('the registered fullscreen monitor selector retains its identity-backed choices; unsupported rows fail', () => {
+test('the fullscreen monitor selector keeps the table\'s choices and default and the menu\'s help', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
     .find(setting => setting.name === 'Fullscreen monitor');
   assert.equal(setting.defaultValue, 'Auto (current monitor)');
@@ -60,17 +92,6 @@ test('the registered fullscreen monitor selector retains its identity-backed cho
   assert.match(setting.choices, /named connected screen/);
   assert.match(setting.summary, /F11 and Alt\+Enter/);
   assert.equal(setting.id, 'setting-fullscreen-monitor');
-  // (gpu/vk/menu/display.cpp registers it: its own pointer, its text and its hint)
-  for (const [from, to] of [['.value = &monitor_pick,', '.value = &unknown_pick,'],
-    ['std::string(tx_fullscreen_monitor(v))', 'std::string(tx_unknown(v))'],
-    ['.hint = MENU_HOOK(hn_fullscreen_monitor)', '.hint = MENU_HOOK(hn_unknown)']]) {
-    assert(menu.includes(from), from);
-    assert.throws(() => readGraphicsSettings(page, menu.replace(from, to)), /coverage mismatch at Fullscreen monitor/);
-  }
-  // A different Graphics row cannot borrow this selector's pointer or formatter registration.
-  assert(menu.includes('.value = &opts.fullscreen,'));
-  assert.throws(() => readGraphicsSettings(page, menu.replace('.value = &opts.fullscreen,', '.value = &monitor_pick,')),
-    /coverage mismatch at Fullscreen/);
 });
 
 test('HDR Native condition accepts current prose but remains required', () => {
@@ -91,15 +112,14 @@ test('the Audio, Gameplay, Controls and NFC tabs follow the table, and Debug sta
   assert.equal(new Set(groups.flatMap(group => group.settings).map(setting => setting.id)).size, groups.flatMap(group => group.settings).length);
 });
 
-test('registered text fields retain their choices and restart requirements; unknown actions still fail', () => {
+test('the Custom output size text field keeps its choices, and its restart on both sides', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
     .find(setting => setting.name === 'Custom output size');
   assert.equal(setting.defaultValue, 'None');
   assert.equal(setting.restart, true);
   assert.match(setting.choices, /<width>x<height>/);
-  const unregistered = menu.replace(/const FieldRow field_rows\[\][\s\S]*?;/, 'const FieldRow field_rows[] = {};');
-  assert.notEqual(unregistered, menu);
-  assert.throws(() => readGraphicsSettings(page, unregistered), /coverage mismatch at Custom output size/);
+  assert.throws(() => readGraphicsSettings(page, changed('custom_output_size', setting => ({ ...setting, restart: false }))),
+    /restart mismatch at Custom output size/);
   const wrongRestart = page.replace(/(\| \| Custom output size \|[^\n]*)\(most changes apply after a restart\)/, '$1');
   assert.notEqual(wrongRestart, page);
   assert.throws(() => readGraphicsSettings(wrongRestart, menu), /restart mismatch at Custom output size/);
@@ -120,38 +140,63 @@ test('all Graphics rows follow the source sections and preserve the table\'s cho
   assert(!settings.some(setting => setting.name === 'Volume'));
 });
 
-test('upstream value and section-name edits flow through without another settings list', () => {
-  const groups = readGraphicsSettings(page.replace('| Docked; a quality preset sets it |', '| Handheld |'), menu.replace('"Resolution and upscaling", nullptr', '"Picture size", nullptr'));
-  assert.equal(groups.find(group => group.name === 'Picture size').settings.find(setting => setting.name === 'Profile').defaultValue, 'Handheld');
+test('upstream value, label and section-name edits flow through without another settings list', () => {
+  // (the row's line whatever its default's words say)
+  const renamed = page.replace(/^\| \| Profile \|[^\n]*$/m, '| | Console profile | Docked, Handheld (after a restart) | Handheld |');
+  assert.notEqual(renamed, page, 'the table has a Profile line');
+  const groups = readGraphicsSettings(renamed, changed('handheld_profile', setting => ({ ...setting, label: 'Console profile' })));
+  assert.equal(groups.find(group => group.name === 'Resolution and upscaling').settings
+    .find(setting => setting.name === 'Console profile').defaultValue, 'Handheld');
+  // (the section titles are the menu's headings, layout.ts's)
+  const headings = TABS.find(tab => tab.key === 'graphics').entries.filter(entry => typeof entry === 'object' && 'heading' in entry);
+  const pages = PAGES.filter(page => page.from?.tab === 'graphics');
+  assert.deepEqual(groups.filter(group => group.tab === 'Graphics').map(group => group.name),
+    ['Quality preset', ...headings.map(heading => heading.label), ...pages.map(page => page.label)]);
 });
 
 test('missing tables, incomplete cells, added/removed/reordered rows stop publication', () => {
   assert.throws(() => readGraphicsSettings('', menu), /Missing the settings table/);
-  assert.throws(() => readGraphicsSettings(page, ''), /Missing menu/);
+  assert.throws(() => readGraphicsSettings(page, []), /Missing menu rows/);
   assert.throws(() => readGraphicsSettings(page.replace('| | Sharpness |', '| | Gone |'), menu), /mismatch/);
   assert.throws(() => readGraphicsSettings(page.replace(/^\| \| Sharpness .*\n/m, ''), menu), /mismatch/);
   assert.throws(() => readGraphicsSettings(page.replace('| 0%; a quality preset sets it |', '| |'), menu), /Incomplete/);
   assert.throws(() => readGraphicsSettings(page.replace('| | Sharpness |', '| | New cell | Sharpness |'), menu), /structure/);
-  assert.throws(() => readGraphicsSettings(page, menu.replace('"Resolution and upscaling", nullptr', '"Resolution and upscaling", NULL')), /coverage mismatch/);
+  // (a row its declaration moves to another section, or places on no tab or page the menu has)
+  assert.throws(() => readGraphicsSettings(page, changed('shadow_resolution', setting => ({ ...setting, place: { tab: 'graphics', section: 'hdr' } }))),
+    /order mismatch at Shadow resolution/);
+  assert.throws(() => readGraphicsSettings(page, changed('volume', setting => ({ ...setting, place: { tab: 'sound' } }))),
+    /Unrecognized menu row: volume/);
 });
 
 test('ReShade actions and user selector are accounted for', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
-  for (const name of ['Compare ReShade Preset', 'User preset file', 'Rescan ReShade presets'])
+  for (const name of ['User preset file', 'Rescan ReShade presets'])
     assert(settings.some(setting => setting.name === name));
-  assert.throws(() => readGraphicsSettings(page, menu.replace('MENU_HOOK(scan_presets)', 'MENU_HOOK(other_action)')), /coverage mismatch at Rescan ReShade presets/);
   assert.throws(() => readGraphicsSettings(page.replaceAll('with User selected', 'when selected'), menu), /no condition for User preset file/);
 });
 
-test('the registered Simulated turf page row takes its named help; another page row fails', () => {
-  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings).find(setting => setting.name === 'Simulated turf');
-  assert.match(setting.summary, /fluid simulation/);
+test('the Simulated turf link, the menu\'s own, has its card in the Detail section', () => {
+  const groups = readGraphicsSettings(page, menu);
+  const setting = groups.find(group => group.name === 'Detail').settings.find(setting => setting.name === 'Simulated turf');
   assert.equal(setting.id, 'setting-simulated-turf');
-  // (gpu/vk/menu/sim_turf.cpp registers it: its key, a Page row with no option pointer, and the page it opens)
-  for (const [from, to] of [['.opens = "sim_turf_settings"', '.opens = "other_page"'], ['.key = "@Simulated turf"', '.key = "@Other turf"']]) {
-    assert(menu.includes(from), from);
-    assert.throws(() => readGraphicsSettings(page, menu.replace(from, to)), /coverage mismatch at Simulated turf/);
-  }
+});
+
+test('the Volumetric Fog link follows Simulated turf in Graphics Detail', () => {
+  const rows = readMenuRows(menu);
+  const turf = rows.findIndex(row => row.key === 'sim_turf_settings');
+  assert(turf >= 0);
+  const link = rows[turf + 1];
+  assert.deepEqual([link.key, link.tab, link.section, link.name, link.link],
+    ['fog_settings', 'Graphics', 'graphics_detail', 'Volumetric Fog', true]);
+  assert.match(page, /^\| \| Volumetric Fog \| Opens volumetric-fog presets:.+Fully clear; Custom\./m);
+});
+
+test('DLSS FG through names both of its files and Frame generation as its conditions', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings).find(setting => setting.name === 'DLSS FG through');
+  assert.deepEqual(setting.badges, ["With Streamline's and NGX's DLSS FG files", 'While Frame generation is on']);
+  // (its restart is the renderer's to say, restartWhen, as Frame generation by's: no After a restart badge)
+  assert.equal(setting.restart, false);
+  assert.equal(setting.defaultValue, 'Streamline');
 });
 
 test('the DLSS 5 rows name their conditions; the page row only, and the page\'s rows ride on its card', () => {
@@ -169,25 +214,22 @@ test('the DLSS 5 rows name their conditions; the page row only, and the page\'s 
     /no condition for DLSS 5,/);
   assert.throws(() => readGraphicsSettings(page.replace('Opens the DLSS 5 page (shown while DLSS 5 is On;', 'Opens the DLSS 5 page (('), menu),
     /no condition for DLSS 5 settings/);
-  // (gpu/vk/menu/dlss5.cpp registers it: a page row with no option pointer)
-  const [from, to] = ['.opens = "dlss5_settings"', '.opens = "other_page"'];
-  assert(menu.includes(from), from);
-  assert.throws(() => readGraphicsSettings(page, menu.replace(from, to)), /coverage mismatch at DLSS 5 settings/);
 });
 
-test('the menu table reader joins C strings, reads escapes and skips comments', () => {
-  const rows = readMenuRows(`Row rows[] = {
-    // {TAB_GRAPHICS, "Commented out", &opts.x},
-    {TAB_GRAPHICS, "Odd, name", &opts.a, 0, 1, 1, tx_onoff, "Says \\"hi\\", "
-     "then more. Applies after a restart.", nullptr, true, true},
-    {TAB_GRAPHICS, "Heading", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true},
-};
-bool row_shown(int i) {
-    return v != &opts.a;
-}`);
-  assert.deepEqual(rows.map(row => [row.name, row.restart, row.heading, row.shown]), [['Odd, name', true, false, false], ['Heading', false, true, true]]);
-  assert.equal(rows[0].help, 'Says "hi", then more. Applies after a restart.');
-  assert.throws(() => readMenuRows(menu.replace(/bool row_shown\(int i\) \{/, 'bool shown(int i) {')), /row_shown/);
+test('the menu\'s rows are the declarations as the menu lays them out, each hidden where the menu can hide it', () => {
+  const rows = readMenuRows(menu);
+  const row = name => rows.find(row => row.name === name);
+  // (a row the layout does not name goes where its place says: CRT filter after Fullscreen mode, in the Screen section)
+  assert.equal(row('CRT filter').section, 'screen');
+  assert.equal(rows.indexOf(row('CRT filter')), rows.indexOf(row('Fullscreen mode')) + 1);
+  // (needs, shownIf and choiceNeeds can hide a row, and a link shown with a row hides with it; any other row shows)
+  for (const name of ['NVIDIA Reflex', 'CRT lines', 'Frame generation by', 'DLSS 5 settings']) assert.equal(row(name).shown, false, name);
+  assert.equal(row('Fullscreen').shown, true);
+  // (the menu's own lines and links are rows too; the bindings' grid is not, and the Debug tab is left out)
+  assert(row('Microphone level') && row('Motion') && row('Simulated turf'));
+  assert(!rows.some(row => row.key.startsWith('bind_') || row.key === 'debug_tools'));
+  assert.equal(row('GPU device').restart, true);
+  assert.equal(row('Fullscreen').restart, false);
 });
 
 test('cards take the menu\'s help, the source restart flag and the table\'s conditions', () => {
@@ -197,7 +239,7 @@ test('cards take the menu\'s help, the source restart flag and the table\'s cond
   assert(settings.every(setting => setting.summary), 'every card has the menu\'s description');
   assert(!settings.some(setting => /Applies after/.test(setting.summary)));
   assert.deepEqual(settings.filter(setting => setting.restart).map(setting => setting.name),
-    ['Aspect ratio', 'Output resolution', 'Custom output size', 'Profile', 'Upscaler', 'Frame generation by', 'GPU device', 'Speaker layout', 'Skip title screen', 'Game language', 'Button prompts']);
+    ['Aspect ratio', 'Output resolution', 'Custom output size', 'Profile', 'GPU device', 'Headset', 'Speaker layout', 'Skip title screen', 'Autosaves to keep', 'Game language', 'Button prompts']);
   assert.deepEqual(find('NVIDIA Reflex').badges, ['NVIDIA GPUs only']);
   assert.deepEqual(find('HDR tone mapper').badges, ['With HDR on Native']);
   assert(find('HDR contrast').badges.includes('While HDR is on'));
@@ -212,12 +254,15 @@ test('restart, coverage and condition drift between the table and the menu stop 
   assert.notEqual(noSpeakerRestart, page, 'Speaker layout fixture must remove its restart annotation');
   assert.throws(() => readGraphicsSettings(noSpeakerRestart, menu), /restart mismatch at Speaker layout/);
   // (a row of another tab added to the menu, or one the table lists that the menu lacks)
-  assert.throws(() => readGraphicsSettings(page, menu.replace(GAME_ROWS_MARKER, '\nMENU_MODULE(balance) {\n    menu::tab("audio")\n        .row({.key = "balance", .label = "Balance", .help = "x", .value = &opts.volume});\n}\n' + GAME_ROWS_MARKER)), /Audio coverage mismatch/);
+  assert.throws(() => readGraphicsSettings(page, adding('system/audio', { id: 'balance', type: 'slider', label: 'Balance', help: 'x', place: { tab: 'audio' } })),
+    /Audio coverage mismatch/);
+  assert.throws(() => readGraphicsSettings(page, adding('system/graphics', { id: 'gamma', type: 'slider', label: 'Gamma', help: 'x', place: { tab: 'graphics', section: 'screen' } })),
+    /graphics coverage mismatch at Gamma/);
   assert.throws(() => readGraphicsSettings(page.replace(/^\| \| Mute in background .*\n/m, ''), menu), /Audio coverage mismatch/);
   assert.throws(() => readGraphicsSettings(page.replace('| | Text size |', '| | Text sizes |'), menu), /Gameplay coverage mismatch/);
   // (a row the menu hides on some PCs, with no condition in the table)
   assert.throws(() => readGraphicsSettings(page.replace(' (shown only on AMD GPUs with `VK_AMD_anti_lag`)', ''), menu), /no condition for AMD Anti-Lag 2/);
-  assert.throws(() => readGraphicsSettings(page, menu.replace('.label = "Game speed",', '.label = "Game speed",\n              .shown = [] { return false; },')), /no condition for Game speed/);
+  assert.throws(() => readGraphicsSettings(page, changed('game_speed', setting => ({ ...setting, needs: 'reflex' }))), /no condition for Game speed/);
 });
 
 test('escaped pipes remain choices and do not become extra cells', () => {
@@ -234,16 +279,24 @@ test('cards retain markup, stable anchors, conditions and a readable no-JS fallb
   assert(result.includes('only in builds with'));
   assert(result.includes('data-settings-filters hidden'));
   assert(result.includes('<li class="graphics-badge-restart">After a restart</li>'));
-  assert(result.includes('<li>Custom HUD layout without a HOS_WIDE_UI override</li>'));
+  assert(result.includes('<li>With HUD layout set to Custom</li>'));
   assert(result.includes('<p class="graphics-summary">Runs the game as the console docked or handheld.</p>'));
-  assert(result.includes('<a href="#settings-hdr">HDR</a>') && result.includes('<a href="#settings-controls">'));
+  // (a row of links, one a tab, to that tab's heading; each Graphics section keeps its anchor)
+  const nav = result.match(/<nav class="graphics-tabs"[\s\S]*?<\/nav>/)[0];
+  assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]),
+    [['settings-graphics', 'Graphics'], ['settings-audio', 'Audio'], ['settings-gameplay', 'Gameplay'], ['settings-controls', 'Controls'], ['settings-nfc', 'NFC']]);
+  for (const [, id] of nav.matchAll(/href="#([^"]+)"/g)) assert(result.includes(`<h3 class="graphics-tab-title" id="${id}">`), id);
   const groups = readGraphicsSettings(page, menu);
-  for (const group of groups) assert(result.includes(`href="#${group.id}"`) && result.includes(`id="${group.id}"`));
+  for (const group of groups) assert(result.includes(`id="${group.id}"`), group.id);
+  assert(result.includes('id="settings-hdr"'));
+  // (one search field: no section filter, no reset button)
+  assert(!/<select|type="reset"/.test(result));
+  assert.equal((result.match(/<input /g) || []).length, 1);
   const long = groups.flatMap(group => group.settings).filter(setting => setting.choices.length > SHORT_CHOICES).length;
-  assert.equal((result.match(/<details><summary>Choices and requirements<\/summary>/g) || []).length, long);
+  assert.equal((result.match(/<details><summary>All choices and details<\/summary>/g) || []).length, long);
   assert(long > 0 && long < groups.flatMap(group => group.settings).length / 2);
   assert(!result.includes('| Tab | Option | Choices | Default |'), 'the table is replaced by the cards');
-  assert(result.includes('Writing the controls in longshot_options.ini yourself'), 'the text after the table stays');
+  assert(result.includes('Writing the controls in your settings file yourself'), 'the text after the table stays');
   for (const heading of page.match(/^## .+$/gm)) assert(result.includes(heading));
   await assert.rejects(formatGraphicsSettings('no table', menu, processor), /Missing the settings table/);
   const table = page.match(/^\| Tab \| Option[\s\S]*?\n\n/m)[0];
@@ -277,22 +330,23 @@ function catalogueFixture(unfoldedHdr = false) {
     { dataset: { settingsGroup: 'picture' }, querySelectorAll: () => cards.slice(0, 2) },
     { dataset: { settingsGroup: 'hdr' }, querySelectorAll: () => cards.slice(2) },
   ];
-  const fields = { query: { value: '' }, group: { value: '' } };
+  const tabs = [{ querySelectorAll: () => groups }];
+  const fields = { query: { value: '' } };
   const form = events({ hidden: true, elements: { namedItem: name => fields[name] }, reset() { this.emit('reset'); } });
   const count = {}, empty = {};
   const root = events({
     querySelector: selector => ({ form, '[data-settings-count]': count, '[data-settings-empty]': empty })[selector],
-    querySelectorAll: selector => selector === '[data-setting]' ? cards : groups,
+    querySelectorAll: selector => ({ '[data-setting]': cards, '[data-settings-tab]': tabs, '[data-settings-group]': groups })[selector],
     contains: target => cards.some(card => card.heading === target),
   });
   const document = { querySelector: () => root, getElementById: id => cards.find(card => card.id === id)?.heading };
   const window = events({ location: new URL('https://example.test/Longshot/guides/graphics-and-controls/'), requestAnimationFrame: fn => fn() });
   installGraphicsSettings(document, window);
-  const search = (query, group = '') => { fields.query.value = query; fields.group.value = group; form.emit('input'); };
-  return { cards, groups, fields, form, count, empty, root, window, search };
+  const search = query => { fields.query.value = query; form.emit('input'); };
+  return { cards, groups, tabs, fields, form, count, empty, root, window, search };
 }
 
-test('search and sections combine; reset restores all cards and previous disclosures', () => {
+test('search hides what does not match, then its tab; Esc restores all cards and previous disclosures', () => {
   const f = catalogueFixture();
   assert.equal(f.form.hidden, false);
   f.cards[1].querySelector().open = true;
@@ -300,10 +354,16 @@ test('search and sections combine; reset restores all cards and previous disclos
   assert.deepEqual(f.cards.map(card => card.hidden), [false, true, true]);
   assert.equal(f.cards[0].querySelector().open, true);
   assert.equal(f.groups[1].hidden, true);
-  assert.equal(f.count.textContent, '1 of 3 settings shown.');
-  f.search('NVIDIA', 'hdr');
+  assert.equal(f.tabs[0].hidden, false);
+  assert.equal(f.count.textContent, '1 of 3 settings match.');
+  f.search('NVIDIA nothing');
   assert.equal(f.empty.hidden, false);
-  assert.equal(f.count.textContent, '0 of 3 settings shown.');
+  assert.equal(f.tabs[0].hidden, true);
+  assert.equal(f.count.textContent, '0 of 3 settings match.');
+  f.form.emit('keydown', { key: 'Escape' });
+  assert.equal(f.fields.query.value, '');
+  assert.equal(f.tabs[0].hidden, false);
+  f.search('NVIDIA');
   f.form.reset();
   assert(f.cards.every(card => !card.hidden));
   assert.deepEqual(f.cards.map(card => card.querySelector().open), [false, true, false]);

@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/area_settings.py: python -I leaves this folder off the path)
+from area_settings import HOS_SETTING_C   # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
@@ -29,6 +31,11 @@ def block(text, marker):
         end += 1
     return text[start:end]
 
+
+# (read_input's pad block keeps the pads' right stick for Invert aiming, #1084: tests/test_aim_invert.py checks it)
+AIM_STUB = r"""static int32_t pad_aim[2];   /* (Invert aiming's record of the pads' right stick, #1084: test_aim_invert.py) */
+static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
+"""
 
 PRELUDE = r"""#include <stdint.h>
 #include <stdio.h>
@@ -71,22 +78,25 @@ static void hos_log(const char *format, ...) { (void)format; }
 static int64_t now_ns = 1000000000LL;
 static int64_t hos_now_ns(void) { return now_ns; }
 static int menu_open;
-int rx_option(int id, int otherwise) { return id == 1 ? menu_open : id == 11 || id == 16 || id == 17 ? 0 : otherwise; }
+int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "input_held") ? menu_open
+         : !strcmp(field, "stick_dead_zone") || !strcmp(field, "invert_camera_x") || !strcmp(field, "invert_camera_y") ? 0
+         : otherwise;
+}
 static uint64_t pads_down;      /* (by position, 1 << HOS_PAD_*: every pad SDL has, merged as pad_sdl.c merges them) */
 static int32_t pads_stick[4];
 int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) { (void)deck_builtin_input; *buttons |= pads_down; memcpy(stick, pads_stick, sizeof pads_stick); return 2; }
 static void player_used(void) {}
 static void binds_load(void) {}
-static SRWLOCK pad_bind_lock = SRWLOCK_INIT;
+static void binds_fresh(void) {}
 static int pad_bind[HOS_KEY_N][2] = {[HOS_KEY_TOGGLE_HUD] = {-1, -1}};
 static int sampled_pad(int i, int k) { return pad_bind[i][k]; }
 static LONG hud_bind_generation;
 static uint64_t oc_consumed_pads;
 static volatile LONG pad_count_now;
 static int sprint_now;   /* (Sprint's gamepad input, read with the pads: tests/test_sprint.py) */
-enum { SPRINT_KEY = 1, SPRINT_PAD = 2, SPRINT_L3 = 4 };   /* (nn_hid.c's: L3, the gamepad input held is the left stick's press) */
 static int sprint_read(void) { return sprint_now; }
-"""
+""" + AIM_STUB
 
 MAIN = r"""
 /* one read of the game's: what the pads give it */
@@ -116,6 +126,7 @@ int main(void) {
     menu_open = 0; CHECK(game(s) == 0 && sprint_now == 0 && s[0] == 30000);
     CHECK(game(s) == 0 && sprint_now == 0);
     pads_down = 0; CHECK(game(s) == 0 && sprint_now == 0);
+    /* (#2038: the left stick's press is SPRINT_PAD | SPRINT_L3, so L3 is told from another pad button) */
     pads_down = PAD(LSTICK); CHECK(game(s) == 0 && sprint_now == (SPRINT_PAD | SPRINT_L3));
     pads_down = 0; pads_stick[0] = 0; CHECK(game(s) == 0);
 
@@ -168,15 +179,17 @@ def main():
         block(api, "enum { HOS_SW_A") + ";", block(api, "enum { HOS_PAD_SOUTH") + ";",
         block(api, "enum { HOS_KEY_MOVE_UP") + ";",
         re.search(r"^enum \{ HOS_PAD_TOUCHPAD = \d+ \};", api, re.M).group(0),
-        PRELUDE,
-        block(hid, "static const signed char pad_default[HOS_SW_N] =") + ";",
-        block(hid, "static void stick_max("), block(hid, "static uint64_t hud_pad_mask("),
+        # (#2038 added SPRINT_L3: the test's hand-copied enum had only SPRINT_PAD, so the cut pad_sprint_down did not
+        #  compile. Cut nn_hid.c's own, as the HOS_ ones come from vk_api.h, so the next constant cannot drift again)
+        block(hid, "enum { SPRINT_KEY = 1") + ";",
+        PRELUDE, HOS_SETTING_C,   # (#2434: the host reads the game's snapshot by field)
+        "static const signed char pad_default[HOS_SW_N] = {1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12};",
+        block(hid, "static void stick_max("), block(hid, "static void pads_stick_in("), block(hid, "static uint64_t hud_pad_mask("),
         block(hid, "static uint64_t bound_pad_buttons("), state,
         block(hid, "static int pad_sprint_down("),
         block(hid, "void hos_filter_stick("),
-        # (the Stick range row's scaling, which xinput_poll, the XInput thread's read, calls after the dead zone: this
-        # rx_option answers it with its default, 100, which changes nothing)
-        re.search(r"^enum \{ HOS_OPT_STICK_RANGE = \d+ \};", api, re.M).group(0),
+        # (the Stick range row's scaling, which xinput_poll, the XInput thread's read, calls after the dead zone: the
+        # game's snapshot by field, HOS_SETTING(stick_range, ...), which answers with its default, 100, changing nothing)
         "static volatile LONG pad_left_raw[2];", block(hid, "void hos_stick_range("),
         # (the XInput code before pads_read: its thread and its reading; never started here, SDL has the pads)
         hid[hid.index("static volatile LONG xinput_pads_now;"):hid.index("static void pads_read(")],

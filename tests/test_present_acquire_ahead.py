@@ -16,7 +16,7 @@ timeout of 0 gives none. The presenter runs right after each hand-over, or late 
 at all (stuck). Each platform's side of the source's _WIN32 lines is compiled on its own.
 
 On by default with every driver (device_policy.h's acquire_ahead, which tests/test_device_policy.py checks on its made-up
-PCs); RX_VK_ACQUIRE_AHEAD=0 or =1 is read over it (device_policy_env). Each platform side runs six ways: a policy that says
+PCs); acquire_ahead Off or On is read over it (device_policy_settings). Each platform side runs six ways: a policy that says
 off (none does now; kept so the off path stays checked) and the default on, each with the switch unset, =0 and =1. Checked:
 
 - off: one acquire in each present, on the render thread, before its copy, waited for there (#1458's order); none on the
@@ -76,7 +76,8 @@ using VkFence = uint64_t; using VkSemaphore = uint64_t; using VkSwapchainKHR = u
 using VkCommandPool = uint64_t;
 constexpr uint64_t VK_NULL_HANDLE = 0;
 constexpr VkResult VK_SUCCESS = 0, VK_NOT_READY = 1, VK_TIMEOUT = 2, VK_ERROR_DEVICE_LOST = -4,
-    VK_ERROR_SURFACE_LOST_KHR = -1000000000, VK_SUBOPTIMAL_KHR = 1000001003, VK_ERROR_OUT_OF_DATE_KHR = -1000001004;
+    VK_ERROR_SURFACE_LOST_KHR = -1000000000, VK_SUBOPTIMAL_KHR = 1000001003, VK_ERROR_OUT_OF_DATE_KHR = -1000001004,
+    VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT = -1000255000;   // (#3247: Exclusive fullscreen lost, Alt+Tab)
 constexpr int VK_TRUE = 1, VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8, VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO = 9,
     VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO = 1000314005,
     VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO = 1000314006, VK_STRUCTURE_TYPE_SUBMIT_INFO_2 = 1000314004;
@@ -103,22 +104,28 @@ struct QueueLock {   // (dev.present_mu, the queue's: the replay's submits take 
     bool try_lock() { return held ? false : (held = true); }
 };
 enum class Sw { acquire_ahead };
-struct Policy {   // (device_policy.h's acquire_ahead: the PC's default, RX_VK_ACQUIRE_AHEAD over it; main sets it)
+struct Policy {   // (device_policy.h's acquire_ahead: the PC's default, acquire_ahead over it; main sets it)
     bool acquire_ahead = false, by_switch = false;
     bool set(Sw) const { return by_switch; }
 };
 struct Device { int device = 1; VkSwapchainKHR swapchain = 1; uint64_t swapchain_generation = 0; Extent swap_extent;
     struct { uint32_t vendorID = 0; } props;
-    std::vector<VkSemaphore> swap_rendered{901, 902, 903, 904}; QueueLock present_mu, presenter_queue_mu;
+    std::vector<VkSemaphore> swap_rendered{901, 902, 903, 904}; QueueLock present_mu, presenter_queue_mu, present_queue_mu;
     VkPresentModeKHR swap_mode = VK_PRESENT_MODE_IMMEDIATE_KHR; Policy policy; } dev;
 struct Frame { VkCommandPool pool = 11; VkCommandBuffer cmd = 12; VkFence done = 13; VkSemaphore acquired = 0, retired_acquire = 0; };
 namespace fps_stats { enum { kGpuWait, kPace }; }
 namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }
+using VkImage = uint64_t; using VkImageView = uint64_t; using VkFormat = int; struct PresentRect;   // (the helpers' declaration
+// of vk_framegen.cpp's framegen_hudless_for_dlssg, #3202)
+namespace ui { void popouts_fence_done(VkFence) {} }   // (vk_paint.cpp: the pop-outs' reads of the frame's fence, #3175)
 void fps_wait(int, int64_t) {}
+struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
 bool fps_breakdown_on() { return false; }
 void framelog_collect(int) {}
 int64_t now_ns = 0;   // (the model's clock: only the waits move it, and the frames' work)
 int64_t fps_clock() { return now_ns; }
+thread_local int64_t present_shown_at = 0, present_shown_wait = 0;   // (do_present's: the game's present, for the pacer)
+int64_t pace_cap_period() { return 0; }   // (the pacer's period at the hand-over: none in this model)
 std::vector<std::string> logs;
 template<class... T> void logf(const char* f, T... a) {
     char b[1024];
@@ -133,6 +140,7 @@ bool present_thread_on() { return true; }   // (on every PC since #1763)
 struct Lost {};
 int lost_reports = 0;
 [[noreturn]] void device_lost() { ++lost_reports; throw Lost{}; }
+void present_gate_signal_locked(uint64_t) {}   // (the present gate, #3298: off here, every hand-over's value 0)
 int problems = 0;
 void problem(const char* what) {   // (the first 12 said)
     if (++problems <= 12) std::printf("FAIL (%s, %s): %s\n", PLATFORM, MODE, what);
@@ -167,6 +175,9 @@ void remake() {   // (the swapchain made again)
     dev.swapchain_generation++, dev.swapchain++, next_image = 0, out_of_date = false;
 }
 bool create_swapchain(uint32_t, uint32_t) { remake(); return true; }
+bool present_thread_drain();
+bool swapchain_made_ready() { return present_thread_drain(); }   // (vk_replay.cpp's: drained first)
+void retire_swapchain() {}   // (#2727: let go before it is made again: create_swapchain's remake, here)
 void engine_lets_go() { for (auto& s : fences) if (s.at == kNever) s.at = now_ns; }
 void hide() {   // (the window hidden: what is out and not given back yet stays so, an image asked for ahead too)
     shown = false;
@@ -304,6 +315,7 @@ void presenter_run() {   // (the presenter thread's turn: the present handed ove
     presenter_presented = false;
     const bool copied = true;
     VkResult res = model_present(index, sc);
+    if (!gate_signalled) gate_signal();   // (presenter_loop's, right after its present: the present gate, #3298)
     presenter_lk = &lk;
     struct Off { ~Off() { presenter_lk = nullptr; } } off;
 @@LOOP_TAIL@@
@@ -313,7 +325,7 @@ bool present_out(uint32_t index, std::unique_lock<QueueLock>& qk, OutputTrialSou
     if (!qk.owns_lock()) problem("the present made without the queue's lock");
     if (!present_copy_done) problem("present_image's present without its copy's fence: not handed to the presenter");
     qk.unlock();
-    present_hand_off(index, present_copy_done, 0, 0, {trial.generation});
+    present_hand_off(index, present_copy_done, 0, 0, {trial.generation}, 0);
     if (presenter.trial.generation != trial.generation) problem("trial receipt lost at hand-over");
     return true;
 }
@@ -370,11 +382,11 @@ const std::string* last_log(const char* start) {
 int main() {
     model_nvidia = std::getenv("MODEL_NVIDIA") != nullptr;
     if (model_nvidia) dev.props.vendorID = 0x10de;
-    {   // (the mode: the driver's default, then the switch over it by device_policy_env's rule, for the values the check sets)
+    {   // (the mode: the driver's default, then the acquire_ahead setting over it by device_policy_settings' rule: 1 Off, 2 On)
         const char* d = std::getenv("MODEL_DEFAULT_ON");
         dev.policy.acquire_ahead = d && std::strcmp(d, "1") == 0;
-        if (const char* e = std::getenv("RX_VK_ACQUIRE_AHEAD"); e && *e)
-            dev.policy.acquire_ahead = std::strcmp(e, "0") != 0, dev.policy.by_switch = true;
+        if (const char* e = std::getenv("MODEL_SETTING"); e && (!std::strcmp(e, "1") || !std::strcmp(e, "2")))
+            dev.policy.acquire_ahead = std::strcmp(e, "2") == 0, dev.policy.by_switch = true;
     }
     const bool on = dev.policy.acquire_ahead, counted = on && dev.policy.by_switch;
     presenter.started = true;   // (the model runs the presenter itself: presenter_run)
@@ -400,12 +412,12 @@ int main() {
         const std::string* l = last_log("vk: the window's image (600 presents): waited for ");
         double ms = -1;
         if (!counted && l)
-            problem("a counter line for the window's image without RX_VK_ACQUIRE_AHEAD set to on (a player's log gets none)");
+            problem("a counter line for the window's image without acquire_ahead set to on (a player's log gets none)");
         else if (counted && (!l || std::sscanf(l->c_str(), "vk: the window's image (600 presents): waited for %lf", &ms) != 1))
-            problem("RX_VK_ACQUIRE_AHEAD=1: no counter line for the window's image after 600 presents");
+            problem("acquire_ahead=On: no counter line for the window's image after 600 presents");
         else if (counted && (ms > 0.01 || l->find("asked for a present ahead") == std::string::npos ||
                              l->find(" 0 waited for there") == std::string::npos))
-            problem("RX_VK_ACQUIRE_AHEAD=1: the counter line does not say the images were asked for ahead and found free");
+            problem("acquire_ahead=On: the counter line does not say the images were asked for ahead and found free");
     }
     {   // (the first present's line: which way it went, and why; once)
         int said = 0;
@@ -417,8 +429,8 @@ int main() {
                                 : "vk: acquire ahead: off by default with this driver";
         if (said != 1) problem("the first present's line on which way acquire ahead went is not said once");
         else if (first->rfind(want, 0) != 0) problem("the first present's line does not say which way it went, and why");
-        else if (dev.policy.by_switch && first->find("set by RX_VK_ACQUIRE_AHEAD") == std::string::npos)
-            problem("the first present's line does not say RX_VK_ACQUIRE_AHEAD set it");
+        else if (dev.policy.by_switch && first->find("set by the acquire_ahead setting") == std::string::npos)
+            problem("the first present's line does not say acquire_ahead set it");
     }
     // 2. the image back 20 ms after its acquire, frames of 10 ms: none dropped
     delay_ns = 20 * kMs;
@@ -718,7 +730,7 @@ def fixture(replay, windows, mode):
     idle = block(replay, "bool presenter_wait_idle(std::unique_lock<std::mutex>& lk, int limit_ms = 0) {")
     idle = (idle.replace("presenter.cv.wait_for(lk, std::chrono::milliseconds(limit_ms), idle)", "model_wait(lk, idle)")
                 .replace("presenter.cv.wait(lk, idle);", "if (!model_wait(lk, idle)) problem(\"a hand-over waits without end\");"))
-    hand = block(replay, "void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t antilag_id, OutputTrialFrame trial) {")
+    hand = block(replay, "void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t antilag_id, OutputTrialFrame trial, uint64_t gate) {")
     hand = hand.replace('::mkwvk::cxx_escape::spawn_needed("presenter", presenter_loop);', "")
     drain = block(replay, "bool present_thread_drain() {")
     loop = block(replay, "void presenter_loop() {")
@@ -734,17 +746,17 @@ def fixture(replay, windows, mode):
             + platform_side(ahead, windows) + presenter + "\n" + body)
 
 
-# (the policy's default: off, which no driver has now; on, every driver's), and RX_VK_ACQUIRE_AHEAD over it (None: unset)
-MODES = [(False, None), (False, "0"), (False, "1"), (True, None), (True, "0"), (True, "1")]
+# (the policy's default: off, which no driver has now; on, every driver's), and acquire_ahead over it (None: unset)
+MODES = [(False, None), (False, "1"), (False, "2"), (True, None), (True, "1"), (True, "2")]
 
 
 def build_and_run(cxx, replay, windows, temp, name, modes, quiet=False, nvidia=False):
-    """Compiles the fixture and runs it in each of modes (the driver's default, RX_VK_ACQUIRE_AHEAD): whether every run passed
+    """Compiles the fixture and runs it in each of modes (the driver's default, acquire_ahead): whether every run passed
     (None: the fixture did not compile, said)"""
     cpp, exe = Path(temp) / (name + ".cpp"), Path(temp) / (name + ".exe")
     ok = True
     for default_on, value in modes:
-        src = fixture(replay, windows, "default %s, RX_VK_ACQUIRE_AHEAD=%s" % ("on" if default_on else "off",
+        src = fixture(replay, windows, "default %s, acquire_ahead=%s" % ("on" if default_on else "off",
                                                                             value if value is not None else "unset"))
         cpp.write_text(src, encoding="utf-8")
         c = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-variable",
@@ -754,13 +766,13 @@ def build_and_run(cxx, replay, windows, temp, name, modes, quiet=False, nvidia=F
             print("FAIL (%s): the fixture does not compile" % name)
             return None
         env = dict(os.environ)
-        env.pop("RX_VK_ACQUIRE_AHEAD", None)
+        env.pop("MODEL_SETTING", None)
         env.pop("MODEL_NVIDIA", None)
         if nvidia:
             env["MODEL_NVIDIA"] = "1"
         env["MODEL_DEFAULT_ON"] = "1" if default_on else "0"
         if value is not None:
-            env["RX_VK_ACQUIRE_AHEAD"] = value
+            env["MODEL_SETTING"] = value
         r = subprocess.run([str(exe)], env=env, timeout=60, capture_output=quiet, text=True)
         ok &= r.returncode == 0
     return ok
@@ -782,7 +794,7 @@ def main():
                 print("FAIL: the broken variant '%s' finds its place %d times, not once (the source changed?)" % (what, replay.count(old)))
                 failed = True
                 continue
-            ran = build_and_run(a.cxx, replay.replace(old, new), True, temp, "broken", modes[0] if modes else ((False, "1"),),
+            ran = build_and_run(a.cxx, replay.replace(old, new), True, temp, "broken", modes[0] if modes else ((False, "2"),),
                                 quiet=True)
             if ran is None or ran:   # (a variant that does not compile proves nothing either)
                 print("FAIL: the broken variant '%s' %s" % (what, "does not compile" if ran is None else

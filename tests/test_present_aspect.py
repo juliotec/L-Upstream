@@ -45,16 +45,11 @@ struct {
     struct { uint32_t width, height; } swap_extent;
     bool hdr = false;
     std::array<VkImageView, 1> swap_views{17};
+    int swap_format = 0;   // (Streamline's HUD-less picture's image is made in it: not here)
 } dev;
-namespace colour_vision { bool enabled(int mode) { return mode != 0; } }
-int menu_colour_vision_mode() { return 0; }
-bool colour_vision_sdr(int, VkImageView, uint32_t, uint32_t, const int*, VkImage, VkImageView,
-                       PresentRect, int, bool) {
-    CHECK(false);  // The aspect fixture exercises the default, uncorrected blit.
-    return false;
-}
 std::atomic<bool> present_native_pq{false};
-struct { int hdr_contrast = 100; } opts;
+struct LsSettings { int hdr_contrast = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 struct Host { float (*aspect_ratio)(); };
 Host* host;
 float logical_aspect;
@@ -73,6 +68,12 @@ int tells;
 void dlssg_backbuffer(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t image_w, uint32_t image_h) {
     ++tells; told = {x, y, w, h}; told_w = image_w; told_h = image_h;
 }
+// (and its HUD-less picture, vk_framegen.cpp framegen_hudless_for_dlssg and vk_dlssg.cpp dlssg_hudless: Streamline does
+// not run here)
+bool dlssg_active() { return false; }
+bool dlssg_hudless_wanted() { return false; }
+template <class... A> bool framegen_hudless_for_dlssg(A...) { return false; }
+template <class... A> void dlssg_hudless(A...) {}
 const int* drawn_crop;
 VkImage drawn_source;
 void vkCmdClearColorImage(int, VkImage, int, const VkClearColorValue* color, int count,
@@ -152,9 +153,9 @@ int main() {
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
         hdr_ready = true; present_native_pq = true; // Native PQ: the pass too, told it is PQ, at 100% contrast...
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
-        opts.hdr_contrast = 150; // ... and graded.
+        now_settings.hdr_contrast = 150; // ... and graded.
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
-        opts.hdr_contrast = 100;
+        now_settings.hdr_contrast = 100;
         hdr_ready = false; // Native without the pass: the scaled picture, else black (said once), not the image blitted.
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
         hdr_ready = true;

@@ -24,6 +24,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block   # noqa: E402
+from area_settings import SETTINGS_CXX   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -49,7 +50,12 @@ FIXTURE = r"""
 #include <vector>
 
 #include "compat/longshot_env.h"
+#include "pipe_fast.h"
 #include "quick_pipe.h"
+#include "setting_text.h"   // (setting_number, setting_choice: the settings as the old switches' text)
+using mkwvk::setting_choice;
+using mkwvk::setting_number;
+@SETTINGS_CXX@
 
 #define PROF_EXACT() ((void)0)
 #define FINE_N(a, b) ((void)0)
@@ -60,11 +66,9 @@ using VkPipeline = void*;
 using VkPipelineCache = void*;
 using VkPrimitiveTopology = int;
 
-template <class K, class V>
-using FlatMap = std::unordered_map<K, V>;
-
 struct {
     struct { bool pipelineCreationCacheControl = true; } vk13;
+    bool eds3_blend = true, eds3_polygon = true, eds3_clamp = true, eds3_a2c = true;
 } dev;
 
 struct PipeEntry {
@@ -77,7 +81,21 @@ struct Program {
     uint64_t key = 0;
     uint64_t variant = 0;
     bool fallback = false;
+    bool rt_gi = false;       // (a Ray tracing row's lit variant, vk_rt_lit.cpp: none here)
+    uint8_t rt_refl = 0;
     bool modules_dropped = false;
+    bool mesh = false;
+    struct StageStub {
+        uint32_t vk_stage = 0;
+        struct {
+            struct {
+                bool Generic(size_t) const { return false; }
+            } loads{};
+            bool stores_frag_color[8]{};
+            uint8_t frag_color_components[8]{};
+        } info{};
+    };
+    std::vector<StageStub> stages{};
 };
 
 struct NvnState {
@@ -127,6 +145,13 @@ struct ComputePlan {
 };
 
 static thread_local PipeFast pipe_fast[2]{};
+static thread_local int pipe_fast_mode = 0;
+static inline mkwvk::pipe_fast::StateT<PipeEntry>& pipe_fast_tls() {
+    static thread_local mkwvk::pipe_fast::StateT<PipeEntry> st;
+    return st;
+}
+static inline void pipe_fast_check_record(mkwvk::pipe_fast::StateT<PipeEntry>&, const Program&, const Targets&, uint8_t,
+                                          uint64_t, uint64_t, PipeEntry*, PipeEntry*, bool) {}
 static thread_local bool ask_start_first = false;
 thread_local bool gate_busy = false;
 static thread_local bool slow_full_build = false;
@@ -291,6 +316,7 @@ inline VkPipeline build_graphics(const Program& p, const NvnState&, const Target
 inline void jobs_push(std::function<void()>, bool = false, std::atomic<bool>* = nullptr, std::function<void()> = {}) {
     ++stub_jobs_pushed;
 }
+inline void jobs_push_late(std::function<void()>, std::atomic<bool>* = nullptr, std::function<void()> = {}) { std::abort(); }
 
 // ---- Production blocks cut from gpu/vk/vk_draw.cpp ----
 #include "graphics_pipeline.inc"
@@ -515,6 +541,14 @@ int main() {
     CHECK(e2 && !e2->ready.load());
     CHECK(stub_build_probe_calls == 1 && census.load_pipes_cold.load() == 1 && stub_jobs_pushed == 1);
 
+    // 7. RX_VK_PIPE_FAST=1 fast L1 path: creates once and hits L1 on repeat without re-probing or pushing jobs.
+    reset_pipe_counters();
+    pipe_fast_mode = 1;
+    Program p3{0x22, 1, false, false};
+    PipeEntry* e3a = graphics_pipeline(p3, s, at, 3, types);
+    PipeEntry* e3b = graphics_pipeline(p3, s, at, 3, types);
+    CHECK(e3a && e3a == e3b && stub_jobs_pushed == 1);
+
     if (fails) {
         std::fprintf(stderr, "FAIL: %d checks failed\n", fails);
         return 1;
@@ -555,7 +589,7 @@ def main():
         (tmp / "programs_index.inc").write_text(pi_inc + "\n", encoding="utf-8")
         cpp = tmp / "fixture.cpp"
         exe = tmp / ("fixture.exe" if os.name == "nt" else "fixture")
-        cpp.write_text(FIXTURE, encoding="utf-8")
+        cpp.write_text(FIXTURE.replace("@SETTINGS_CXX@", SETTINGS_CXX), encoding="utf-8")
         cmd = [args.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread",
                "-I", str(tmp), "-I", str(src_root / "gpu/vk"), str(cpp), "-o", str(exe)]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)

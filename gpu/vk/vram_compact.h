@@ -1,7 +1,7 @@
 // (longshot) The compaction's rules (on unless RX_VK_COMPACT=0; vk_texture.cpp's compact_step and the texture budget), apart from Vulkan so
 // that tests/test_vram_compact.py can run them.
 //
-// The driver counts VMA's blocks whole. An evicted texture's memory stays inside its 128 MB block, so the count keeps what the
+// The driver counts VMA's blocks whole. An evicted texture's memory stays inside its block (32 MB: vk_vma.cpp's image_block), so the count keeps what the
 // cache gave up: at DLAA 2560 x 1440 on a 12 GB card the count sat at 10.0 of the 10.9 GB the driver allows with 1.4-1.7 GB of it
 // free inside the blocks. There the GPU's frame went from ~10 ms to 13-20 ms (the driver itself short, and the write-back
 // shadows given back at 95%): 34-49 frames over 33 ms in a five-minute walk across Hyrule Field, a 1% low of 26-29 fps.
@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <cstdlib>
 
 namespace vram_compact {
@@ -24,10 +25,12 @@ inline bool enabled(const char* env) { return !env || atoi(env) != 0; }
 /// The driver's count over 90% of what it allows: a run starts for less free space, and the next one sooner
 inline bool pressed(uint64_t used, uint64_t allowed) { return allowed && used > allowed / 10 * 9; }
 
-/// The free space in the textures' pool from which a run starts: proportional to `allowed` (allowed / 16, clamped to 64-512 MB)
-/// unless overridden by RX_VK_COMPACT_MB, and 192 MB while pressed.
+/// The free space in the textures' pool from which a run starts: proportional to `allowed` (allowed / 64, clamped to 64-128 MB)
+/// unless overridden by RX_VK_COMPACT_MB, and 192 MB while pressed. It was allowed / 16 up to 512 MB, set for blocks of 128 MB
+/// (4 of them); they are 32 MB now, and at 512 MB on a 16 GB card no run started in a five-zone tour while 600-1000 MB sat
+/// free in the blocks. At 128 MB: 30-38 runs a tour, the driver's count 320 MB lower on average, frames as smooth or smoother
 inline uint64_t default_min_free(uint64_t allowed) {
-    return allowed ? std::clamp<uint64_t>(allowed / 16, 64ull << 20, 512ull << 20) : (512ull << 20);}
+    return allowed ? std::clamp<uint64_t>(allowed / 64, 64ull << 20, 128ull << 20) : (128ull << 20);}
 inline uint64_t run_from(uint64_t min_free, bool is_pressed) { return is_pressed ? std::min<uint64_t>(min_free, 192ull << 20) : min_free; }
 
 /// The blocks a pool starts with (each block made in play is a vkAllocateMemory on the replay thread, ~170 ms on AMD's
@@ -184,6 +187,42 @@ inline bool hold_keeps(uint64_t unused) { return unused < kHoldUnused; }
 /// over 85% for 5%, over 87% for 0-1%, peaks of 87-88%, no more uploads
 inline constexpr uint64_t kReservePoints = 5;
 inline constexpr uint64_t kReserveUnused = 600;
+
+/// A texture's age for the hold's and the reserve's waits above (three and ten seconds at 60 fps) and for the rendered textures'
+/// keep (keep_rendered.h): its presents unused, plus, where the game ran under 60 fps since, the time those presents took beyond
+/// a 60th each. Counted as presents the waits stretch with the frame rate: at 3.5 fps (a UHD Graphics laptop, i3-1115G4) the hold
+/// let go of next to nothing (1,776 MB of textures against a budget of 1,299 MB, 0 to 13 of them retired a pass). Each texture by
+/// its own time: one rate averaged over the last seconds aged what was used after a slow stretch as if it had sat through it.
+/// A mark is taken at each look at the budget; a texture's time counts from the first mark after its last use, so its age is
+/// never more than it is. At 60 fps or more the age is the count of presents. Presents slower than kMinFps count as at kMinFps,
+/// so that a load's stall does not age every texture at once
+inline constexpr double kMinFps = 2.0;
+inline constexpr uint64_t kAgeKept = 3600;   // (the longest wait asked about: the rendered textures' keep)
+struct AgeClock {
+    struct Mark { uint64_t present; double at60; };   // (at60: the presents so far, a slow one as many as its time at 60 fps)
+    std::deque<Mark> marks;                          // (oldest first; the first is kAgeKept behind, once that much has run)
+    double last_s = 0;
+    /// At the start of the present `present`, `seconds` on a steady clock
+    void mark(uint64_t present, double seconds) {
+        double at60 = 0;
+        if (!marks.empty()) {
+            const double n = (double)(present - marks.back().present);
+            at60 = marks.back().at60 + std::clamp((seconds - last_s) * 60.0, n, n * (60.0 / kMinFps));
+        }
+        last_s = seconds;
+        marks.push_back({present, at60});
+        while (marks.size() > 1 && at60 - marks[1].at60 >= (double)kAgeKept) marks.pop_front();
+    }
+    /// The age at the present `now` of a texture last used in the present `used`; with no marks, its presents unused
+    uint64_t age(uint64_t used, uint64_t now) const {
+        const uint64_t unused = now - used;
+        const auto it = std::upper_bound(marks.begin(), marks.end(), used,
+                                         [](uint64_t u, const Mark& m) { return u < m.present; });
+        if (it == marks.end()) return unused;
+        const double slow = marks.back().at60 - it->at60 - (double)(marks.back().present - it->present);
+        return unused + (uint64_t)std::max(slow, 0.0);
+    }
+};
 inline uint64_t reserve_pct(uint64_t pct) { return pct > kReservePoints ? pct - kReservePoints : 0; }
 
 /// What the rules that are not the hold's (the budget's size, the 90% rule, the driver's limit at 97%) ask an eviction to go down

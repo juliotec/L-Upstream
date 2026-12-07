@@ -22,7 +22,9 @@
 #include "shadow_slot.h"   /* (the storage a character's shadow map reserves) */
 #include "scene_format.h"   /* (the scene's light in RGBA16F with PsychoV35) */
 #include "../gpu/render/rx_nvn.h"
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_RENDER_THREAD: the present poll, nvnEventGetValue) */
+#include "../gpu/vk/vk_api.h"
+#include "../game/game.h"   /* (game_prompts_pool, game_prompts_pool_gone: the Button prompts system mod's events) */
+#include "game_settings.h"   /* (HOS_SETTING_START: system/host-settings' nvn_rec_shift, shadow_bucket) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -176,7 +178,7 @@ int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n) {
 }
 
 /* ---- device ---- */
-static volatile LONG depth_minus_w = 1;   /* (OoT's mode from the start: the shaders prepared before the game made its device were
+static volatile LONG depth_minus_w = 1;   /* (the game's mode from the start: the shaders prepared before the game made its device were
                                             translated without the depth conversion, and the menu's text and logo fell outside the depth range
                                             on a first start. d3zessete, Longshot PR 54) */
 int nvn_depth_minus_w(void) { return depth_minus_w != 0; }
@@ -209,7 +211,7 @@ NV(nvnDeviceGetProcAddress) {
     char name[256];
     RET(U64(1) ? nvn_native_proc(guest_name(U64(1), name, sizeof name)) : 0);
 }
-/* (longshot) API version 231.40: OoT (SDK 22.2.8) skips its graphics setup unless the minor is >= 40 (main
+/* (longshot) API version 231.40: the game (SDK 22.2.8) skips its graphics setup unless the minor is >= 40 (main
    0x8348c11c); MKW's driver said 39, which MKW accepts too. */
 /* The Switch 2 NVN2 driver's device limits: its nvnDeviceGetInteger (sdk+0x65b680) run for every id under
    Unicorn with a zeroed device. The few it reads from device state (0 there) keep NVN1's value (TOTKPort). */
@@ -340,8 +342,7 @@ NV(nvnMemoryPoolInitialize) {
     if (u_ == &detached_descriptor_only) { RET(1); return; }
     hos_gpu_track(o->gpu, o->size, 1);   /* (the CPU's writes to it reach the renderer through write watch) */
     rx_nvn_pool_created(o->gpu, o->size);
-    void hos_prompts_pool(uint64_t mem, uint64_t size);   /* (longshot, prompts.c: the button prompts' textures, changed in place) */
-    hos_prompts_pool(o->mem, o->size);
+    game_prompts_pool(o->mem, o->size);   /* (longshot: the button prompts' textures, changed in place: system/prompts) */
     OLOG("pool %#llx size %#llx flags %#x", (unsigned long long)o->gpu, (unsigned long long)o->size, o->flags);
     RET(1);
 }
@@ -358,6 +359,14 @@ static int no_pool(Ctx *c, const char *what) {
 NV(nvnMemoryPoolFinalize) {
     if (no_pool(c, "finalize")) return;
     nvn_pool *o = (nvn_pool *)P(0);
+    /* (longshot) a pool object finalized already: the host counts pools by range (nvdrv.c), so untracking it again
+       would take another live pool of the same range out of the renderer's pool table */
+    if (o->magic != NVN_MAGIC('P', 'O', 'O', 'L')) {
+        static volatile LONG told;
+        if (InterlockedIncrement(&told) <= 4)
+            hos_log("nvn: finalize of a memory pool not live (lr %#llx): ignored", (unsigned long long)c->x[30]);
+        return;
+    }
     struct nvn_vmap *vm = pool_vmap(o);
     if (vm) {   /* (its GPU range is not reused) */
         int mapped = 0;   /* (pages still mapped: what the GPU drew there goes into their memory first) */
@@ -379,8 +388,7 @@ NV(nvnMemoryPoolFinalize) {
         ReleaseSRWLockExclusive(&vmap_lock);
     } else if (o->mem) {
         hos_gpu_track(o->gpu, o->size, 0);
-        void hos_prompts_pool_gone(uint64_t mem);   /* (longshot, prompts.c: the prompts' textures no longer written there) */
-        hos_prompts_pool_gone(o->mem);
+        game_prompts_pool_gone(o->mem);   /* (longshot: the prompts' textures no longer written there: system/prompts) */
     }
     o->magic = 0;
 }
@@ -411,7 +419,8 @@ NV(nvnMemoryPoolInvalidateMappedRange) {   /* the CPU is about to read what the 
     HT_ZONE_TEXTF(tz, "%llu bytes, lr %#llx", (unsigned long long)U64(2), (unsigned long long)c->x[30]);
 #endif
     const nvn_pool *o = (const nvn_pool *)P(0);
-    if ((int64_t)U64(1) >= 0) rx_nvn_invalidate(o->gpu + U64(1), U64(2));
+    if (U64(2) && (int64_t)U64(1) >= 0 && !(o->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) && o->mem)
+        rx_nvn_invalidate(o->gpu + U64(1), U64(2));
 }
 NV(nvnMemoryPoolSetDebugLabel) {}
 /* NVNmappingRequest (0x28 bytes): physical pool (guest pointer), physical offset, virtual offset, size, storage class */
@@ -522,12 +531,24 @@ static uint64_t scratch_map(uint64_t size, uint64_t lr) {
     ReleaseSRWLockExclusive(&lock);
     return r;
 }
+/* (longshot) nvnBufferMap answering 0: the game may write at it unchecked (thread PlacementMgr crashed writing at guest
+   0xa0, Kakariko and Castle Town). Which 0 it was (no buffer, or a pool with no storage: virtual, finalized or
+   reused), and who asked, the first 4 times: a warning, so it stands out above a crash that follows. */
+static void map_null(const Ctx *c, const char *why, const nvn_buffer *o, const nvn_pool *pool) {
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) > 4) return;
+    hos_log_at(HOS_LOG_WARN,
+               "nvn: nvnBufferMap of %s (lr %#llx, buffer %#llx magic %#x, pool %#llx magic %#x flags %#x size %#llx): 0",
+               why, (unsigned long long)c->x[30], (unsigned long long)c->x[0], o ? o->magic : 0u,
+               (unsigned long long)h2g(pool), pool ? pool->magic : 0u, pool ? pool->flags : 0u,
+               (unsigned long long)(pool ? pool->size : 0));
+}
 NV(nvnBufferMap) {
+    if (!c->x[0]) { map_null(c, "no buffer", NULL, NULL); RET(0); return; }   /* (before P(0): see no_pool) */
     const nvn_buffer *o = (const nvn_buffer *)P(0);
-    if (!o) { RET(0); return; }
     if (!o->pool) { RET(scratch_map(o->size ? o->size : 0x1000, c->x[30])); return; }
     const nvn_pool *pool = POOL(o->pool);
-    if (!pool->mem) { RET(0); return; }
+    if (!pool->mem) { map_null(c, "a pool with no storage", o, pool); RET(0); return; }
     RET(pool->mem + (uint64_t)o->off);
 }
 NV(nvnBufferGetAddress) {
@@ -544,7 +565,11 @@ NV(nvnBufferInvalidateMappedRange) {
     HT_ZONE_TEXTF(tz, "%llu bytes, lr %#llx", (unsigned long long)U64(2), (unsigned long long)c->x[30]);
 #endif
     const nvn_buffer *o = (const nvn_buffer *)P(0);
-    if (o->pool) rx_nvn_invalidate(POOL(o->pool)->gpu + (uint64_t)o->off + U64(1), U64(2));
+    if (o->pool && U64(2) && (int64_t)U64(1) >= 0) {
+        const nvn_pool *p = POOL(o->pool);
+        if (!(p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) && p->mem)
+            rx_nvn_invalidate(p->gpu + (uint64_t)o->off + U64(1), U64(2));
+    }
 }
 NV(nvnBufferSetDebugLabel) {}
 
@@ -682,9 +707,8 @@ static int no_builder(Ctx *c, const char *what) {
 static int shadow_slot_layout(const nvn_texdesc *d, nvn_texlayout *out) {
     static int step = -1;
     if (step < 0) {
-        const char *e = getenv("HOS_SHADOW_BUCKET");
-        step = e ? atoi(e) : HOS_SHADOW_SLOT_STEP;
-        if (step < 0) step = 0;
+        const int set = HOS_SETTING_START(shadow_bucket, 0);   /* (system/host-settings, HOS_SHADOW_BUCKET's: 0 Auto, n + 1 n) */
+        step = set > 0 ? set - 1 : HOS_SHADOW_SLOT_STEP;
     }
     const uint32_t side = hos_shadow_slot_side(d->target == NVN_TEXTURE_TARGET_2D, d->format, d->levels, d->depth, d->width,
                                                d->height, (uint32_t)step);
@@ -1231,40 +1255,76 @@ NV(nvnEventInitialize) {
     RET(1);
 }
 NV(nvnEventFinalize) { ((nvn_event *)P(0))->magic = 0; }
-/* (longshot) an NVN event's value from the host (hos_thread.c's present poll): 0 when it is no event */
-int hos_nvn_event_value(uint64_t guest_event, uint32_t *v) {
-    const nvn_event *e = (const nvn_event *)hos_guest_range(guest_event, sizeof(nvn_event));
-    if (!guest_event || !e || e->magic != NVN_MAGIC('E', 'V', 'N', 'T')) return 0;
-    *v = 0;
-    nvn_gpu_read(e->gpu, v, 4);
-    return 1;
-}
+/* (longshot) the game's present reads its frame's event here (present.eventPoll, present.eventPollLoop: the sites' handler
+   below), every other caller as the GPU wrote it */
 NV(nvnEventGetValue) {
-    {   /* (longshot, experiment) HOS_PRESENT_NOWAIT=1: OoT's present poll (hos_thread.c present_poll) sees its frame's
-           event signalled at once: the replay reads memory as submitted, so the game may go on to the next frame
-           while this one is replayed, as far as the window's textures and the replay's queue let it */
-        /* (longshot) RX_VK_ASYNC=1 (any value but 0), the render thread (gpu/vk/vk_replay.cpp async_on): the same, as its
-           rule. The event is signalled by the GPU at the end of the frame's work, so the poll held the game until the replay
-           it had just handed over was recorded and run (20 of a 37 ms frame asleep here). Answered at once, the
-           presenting thread goes on to its present, where the render thread holds it while the present before is not
-           replayed (RX_VK_PRESENTS_AHEAD), and holds the present itself until the main thread's signal for the frame
-           (rx_release_due). HOS_PRESENT_NOWAIT=0 with the render thread (a test): polled */
-        /* (longshot) whether the render thread runs is the renderer's to say, once (HOS_OPT_RENDER_THREAD: vk_replay.cpp
-           async_on), not RX_VK_ASYNC read here: the Insert menu's Threaded rendering turns it on too, with the switch
-           unset, and the poll must then be answered exactly as with RX_VK_ASYNC=1. Kept once the renderer has answered
-           (-1: none loaded yet, or one without the option: polled, and asked again) */
-        int rx_option(int id, int otherwise);   /* (rx_backend.c: the renderer's answer, `otherwise` with none) */
-        static int nowait = -1;
-        int now = nowait;
-        if (now < 0) {
-            const char *e = getenv("HOS_PRESENT_NOWAIT");
-            now = e ? !env_value_off(e) : rx_option(HOS_OPT_RENDER_THREAD, -1);
-            if (now >= 0) nowait = now = now != 0;
-        }
-        if (now > 0 && (c->x[30] == 0x805904a0 || c->x[30] == 0x80590530)) { RET(1); return; }
-    }
     uint32_t v = 0; nvn_gpu_read(((const nvn_event *)P(0))->gpu, &v, 4); RET(v);
     if (sync_log()) hos_log("nvn: EventGetValue %p = %u (lr %#llx)", P(0), v, (unsigned long long)c->x[30]);
+}
+/* (longshot) Whether the game's present poll is answered 1 at once (1), read from the GPU (0), or not known yet (-1): the
+   switch HOS_PRESENT_NOWAIT when set (env, any value but an off one), else the renderer's answer for its render thread
+   (option: LsRendererStatus.render_thread, -1 while no renderer has answered). */
+int nvn_present_nowait(const char *env, int option) {
+    if (env) return !env_value_off(env);
+    return option < 0 ? -1 : option != 0;
+}
+/* (longshot) present.eventPoll and present.eventPollLoop (replace of the game's present's two `blr x8` to nvnEventGetValue,
+   x0 the frame's event): with the render thread, the poll sees its frame's event signalled at once (HOS_PRESENT_NOWAIT=1
+   too). The event is signalled by the GPU at the end of the frame's work, so the poll held the game until the replay it
+   had just handed over was recorded and run (20 of a 37 ms frame asleep here). Answered at once, the presenting thread
+   goes on to its present, where the render thread holds it while the present before is not replayed
+   (RX_VK_PRESENTS_AHEAD), and holds the present itself until the main thread's signal for the frame (rx_release_due);
+   the replay reads memory as submitted. Whether the render thread runs is the renderer's to say, once
+   (LsRendererStatus.render_thread: vk_replay.cpp async_on), so the Insert menu's Threaded rendering turns it on as RX_VK_ASYNC=1
+   does. Kept once the renderer has answered; HOS_PRESENT_NOWAIT=0 with the render thread (a test): polled. Otherwise
+   the call is made as the game made it. */
+int hos_site_present_event_poll(Ctx *A64_NOESC c) {
+    static int nowait = -1;
+    int now = nowait;
+    if (now < 0) {
+        const char *e = getenv("HOS_PRESENT_NOWAIT");
+        const LsRendererStatus *rx_status(void);   /* (rx_backend.c: the renderer's status, NULL with none) */
+        const LsRendererStatus *st = e ? NULL : rx_status();
+        now = nvn_present_nowait(e, e ? 0 : st ? (st->render_thread & 1) : -1);
+        if (now >= 0) nowait = now;
+    }
+    if (now > 0) {
+        RET(1);
+        return 0;
+    }
+    hos_game_icall(c, c->x[8]);
+    return 0;
+}
+/* (longshot) frame.limiterWait (replace of the game's frame limiter's `blr x8` to nvnSyncWait, once a frame, x0 the frame before's
+   sync): with the Skip Upscaler Wait row on (HOS_FRAME_SKIP_TAIL) that frame counts as done once the GPU has finished it up
+   to its gameplay upscale; the renderer says where that does not hold, the row off included (gpu/vk/vk_replay.cpp
+   skip_tail_wait: -1), and then the call is made as the game made it. */
+int hos_site_frame_limiter_wait(Ctx *A64_NOESC c) {
+    const nvn_sync *s = c->x[0] ? (const nvn_sync *)P(0) : NULL;
+    if (s && s->fenced) {
+        if (s->fenced == 1 && s->fence > rx_nvn_fence()) held_flush();   /* (as nvnSyncWait: a wait flushes what it waits for) */
+        if (!rx_nvn_wait(s->fence, 0)) {
+            const int r0 = rx_nvn_skip_tail_wait(s->fence, 0);
+            if (r0 == 1) { RET(NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED); return 0; }
+            if (r0 == 0) {
+                const int away = hos_vcore_away();
+                const int64_t t0 = hos_now_ns();
+                const int r = rx_nvn_skip_tail_wait(s->fence, U64(1));
+                if (away) hos_vcore_back();
+                if (r >= 0) {
+                    wait_note(r ? 0 : 1, t0);
+                    RET(r ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);
+                    return 0;
+                }
+                /* (the wait as before after a part of it spent: the game's call gets what is left of its timeout, an
+                   endless one, as the frame limiter's, stays endless) */
+                const uint64_t t = U64(1), spent = (uint64_t)(hos_now_ns() - t0);
+                if (t != UINT64_MAX) c->x[1] = t > spent ? t - spent : 0;
+            }
+        }
+    }
+    hos_game_icall(c, c->x[8]);
+    return 0;
 }
 NV(nvnEventSignal) {
     const nvn_event *e = (const nvn_event *)P(0);
@@ -1506,7 +1566,7 @@ NV(nvnCommandBufferAddCommandMemory) {
 /* live copies by the 64 KiB block of their control memory position: AddControlMemory releases a range's copies without
    looking at the others (a scan of every copy at each call was ~4% of TOTK's frame threads: ~22000 live copies). By
    4 KiB page a 2 MiB range walked ~500 buckets under the exclusive lock the recording threads also take
-   (totk-pc-recomp dc69797: 1.4.3 field walk 72-77 -> 78-80 fps with 64 KiB blocks). HOS_NVN_REC_SHIFT=12: by page. */
+   (totk-pc-recomp dc69797: 1.4.3 field walk 72-77 -> 78-80 fps with 64 KiB blocks). HOS_NVN_REC_SHIFT=12 (system/host-settings:nvn_rec_shift): by page. */
 typedef struct rec_node { uint64_t ctl; uint8_t *copy; struct rec_node *next; int marked; } rec_node;
 #define REC_BUCKETS 65536u
 static rec_node **rec_buckets;
@@ -1783,8 +1843,8 @@ NV(nvnCommandBufferEndRecording) {
     }
     AcquireSRWLockExclusive(&copy_lock);
     if (!rec_buckets) {
-        const char *e = getenv("HOS_NVN_REC_SHIFT");
-        if (e && atoi(e) >= 12 && atoi(e) <= 24) rec_shift = (unsigned)atoi(e);
+        const int shift = HOS_SETTING_START(nvn_rec_shift, 0);   /* (system/host-settings, HOS_NVN_REC_SHIFT's; 0 Auto: 16) */
+        if (shift >= 12 && shift <= 24) rec_shift = (unsigned)shift;
         rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
     }
     const unsigned b = rec_bucket(n->ctl);
@@ -1912,7 +1972,7 @@ NV(nvnCommandBufferWaitSync) {
     if (k <= 40 || k % 5000 == 0) hos_log("nvn: CommandBufferWaitSync #%ld (lr %#llx)", (long)k, (unsigned long long)c->x[30]);
 }
 /* (longshot) nvnCommandBufferPushComputeConstants(cmdbuf, int ?, offset, size, const void* data): compute push
-   constants, which NVN2 compute programs read from their driver bank (c0) after the workgroup counts. OoT pushes a
+   constants, which NVN2 compute programs read from their driver bank (c0) after the workgroup counts. The game pushes a
    colour matrix (0x40 bytes) for the shader that turns its movie's NV12 planes into RGBA. Copied at record time, as
    UpdateUniformBuffer; the replay keeps them in the compute state (vk_bank.cpp serves them). */
 NV(nvnCommandBufferPushComputeConstants) {
@@ -1962,7 +2022,7 @@ NV(nvnCommandBufferReportCounter) {
         r->type |= NVN_COUNTER_WRITTEN;
     }
 }
-/* (longshot) nvnCommandBufferClearBuffer(cmdbuf, BufferAddress dst, size_t size, uint32_t value): OoT's gameplay
+/* (longshot) nvnCommandBufferClearBuffer(cmdbuf, BufferAddress dst, size_t size, uint32_t value): the game's gameplay
    clears small GPU buffers (counters, 8 bytes) with it */
 NV(nvnCommandBufferClearBuffer) {
     nvn_p_clear_buf *r = REC(CB(P(0)), NOP_CLEAR_BUF, nvn_p_clear_buf);
@@ -2137,14 +2197,30 @@ NV(nvnCommandBufferBindVertexStreamState) {
     memcpy(r->st, PN(2, 8 * (size_t)n), 8 * (size_t)n);
     hw_fix(o, 4 * (16 + (uint64_t)n));
 }
+/* (longshot) a Bind*s call's guest array, n elements of elem bytes at x[i], its count checked already: all of it in the
+   guest window, and guest address 0 only with no element (PN gives NULL for 0, which the watch or the record's copy
+   would read). P checks an array's first byte only: one running off the window's end was read past it */
+static const void *bind_span(Ctx *c, int i, int n, size_t elem) {
+    if (n && !c->x[i]) die("bind of %d array elements at guest address 0", n);
+    return PN(i, elem * (uint64_t)n);
+}
+/* (longshot) BindVertexBuffer(s)' first and count, before anything is read or recorded: first 0 to 16, the count 0 to
+   16 - first, each compared alone (first + n, a sum of two of the game's ints, can overflow) */
+static void vbufs_check(int first, int n) {
+    if (first < 0 || first > 16 || n < 0 || n > 16 - first) die("BindVertexBuffers %d+%d", first, n);
+}
 static void bind_vbufs(nvn_cmd *o, int first, int n, const NVNbufferRange *rg) {
-    if (n < 0 || first < 0 || first + n > 16) die("BindVertexBuffers %d+%d", first, n);
+    vbufs_check(first, n);
     nvn_p_bind_vbuf *r = RECN(o, NOP_BIND_VBUF, nvn_p_bind_vbuf, r, n);
     r->first = first, r->n = n;
-    memcpy(r->r, rg, sizeof *rg * (size_t)n);
+    if (n) memcpy(r->r, rg, sizeof *rg * (size_t)n);   /* (no range: rg may be NULL) */
     hw_fix(o, 24 * (uint64_t)n);
 }
-NV(nvnCommandBufferBindVertexBuffers) { bind_vbufs(CB(P(0)), I(1), I(2), (const NVNbufferRange *)P(3)); }
+NV(nvnCommandBufferBindVertexBuffers) {   /* (first and the count, then the whole array, before a read) */
+    const int first = I(1), n = I(2);
+    vbufs_check(first, n);
+    bind_vbufs(CB(P(0)), first, n, (const NVNbufferRange *)bind_span(c, 3, n, sizeof(NVNbufferRange)));
+}
 NV(nvnCommandBufferBindVertexBuffer) { NVNbufferRange r = {U64(2), U64(3)}; bind_vbufs(CB(P(0)), I(1), 1, &r); }
 static void bind_buf(nvn_cmd *o, uint32_t op, int stage, int index, uint64_t addr, uint64_t size) {
     nvn_p_bind_buf *r = REC(o, op, nvn_p_bind_buf);
@@ -2179,42 +2255,87 @@ static void bind_handles(nvn_cmd *o, uint32_t op, int stage, int first, int n, c
     hw_fix(o, hw ? hw : 16 + 4 * (uint64_t)n);
 }
 /* HOS_NVN_WATCH_TEX=<handle hex> (debugging): who binds that texture handle, as guest call chains (frame pointers),
-   each new chain logged once */
-static void watch_tex(Ctx *c, const uint64_t *h, int n) {
-    static uint64_t want = ~0ull;
-    if (want == ~0ull) want = getenv("HOS_NVN_WATCH_TEX") ? strtoull(getenv("HOS_NVN_WATCH_TEX"), NULL, 16) : 0;
-    if (!want) return;
+   each new chain logged once (64 of them, then one line says new ones no longer are). Every texture bind tests
+   watch_tex_want inline: ~0 until the first bind reads the switch, then the handle, or 0 when it is off (or wider than
+   the 32 bits compared). The walk reads only whole frames inside the guest stack the bind's context runs on
+   (hos_ctx_stack: an nn::os fiber's own, else the recording thread's, as svcQueryMemory bounds it) that are also
+   mapped: a link into the heap, the image or another stack ends it. Threads recording at once: the switch is read once
+   and the chains seen are looked up and added under watch_tex_lock; the lines are logged outside it */
+static uint64_t watch_tex_want = ~0ull;
+static SRWLOCK watch_tex_lock = SRWLOCK_INIT;
+static __attribute__((noinline, cold)) void watch_tex_chains(Ctx *c, const uint64_t *h, int n);
+static inline void watch_tex(Ctx *c, const uint64_t *h, int n) {
+    if (__builtin_expect(__atomic_load_n(&watch_tex_want, __ATOMIC_RELAXED) != 0, 0)) watch_tex_chains(c, h, n);
+}
+static void watch_tex_chains(Ctx *c, const uint64_t *h, int n) {
+    uint64_t want = __atomic_load_n(&watch_tex_want, __ATOMIC_RELAXED);
+    if (want == ~0ull) {
+        AcquireSRWLockExclusive(&watch_tex_lock);
+        want = __atomic_load_n(&watch_tex_want, __ATOMIC_RELAXED);
+        if (want == ~0ull) {
+            const char *s = getenv("HOS_NVN_WATCH_TEX");
+            want = s ? strtoull(s, NULL, 16) : 0;
+            if (want > 0xFFFFFFFFull) want = 0;
+            __atomic_store_n(&watch_tex_want, want, __ATOMIC_RELAXED);
+        }
+        ReleaseSRWLockExclusive(&watch_tex_lock);
+    }
+    if (!want || n < 0 || n > 32) return;   /* (a count out of range: bind_handles stops the game next) */
     for (int i = 0; i < n; i++) {
         if ((h[i] & 0xFFFFFFFFull) != want) continue;
-        uint64_t chain[8] = {c->x[30]}, fp = c->x[29];
-        for (int k = 1; k < 8 && fp && fp < 0x8000000000ull && !(fp & 7); k++) chain[k] = G64(fp + 8), fp = G64(fp);
+        uint64_t chain[8] = {c->x[30]}, fp = c->x[29], stk = 0, stk_n = 0;
+        hos_ctx_stack(c, &stk, &stk_n);   /* (none, with no guest thread: no frame is walked) */
+        for (int k = 1; k < 8 && fp && !(fp & 7) && stk_n >= 16 && fp >= stk && fp - stk <= stk_n - 16 &&
+                        hos_mem_region(fp, 16); k++) {   /* (the whole frame in the stack c runs on, and mapped) */
+            const uint64_t next = G64(fp);
+            chain[k] = G64(fp + 8);
+            if (next <= fp) break;   /* (a caller's frame lies above: any other link ends the walk) */
+            fp = next;
+        }
         static uint64_t seen[64];
-        static int nseen;
+        static int nseen, full;
         uint64_t key = 0;
         for (int k = 0; k < 8; k++) key = key * 0x9E3779B97F4A7C15ull + chain[k];
-        for (int k = 0; k < nseen; k++) if (seen[k] == key) return;
-        if (nseen < 64) seen[nseen++] = key;
-        hos_log("nvn: texture %llx bound from %llx < %llx < %llx < %llx < %llx < %llx < %llx < %llx",
-                (unsigned long long)want, (unsigned long long)chain[0], (unsigned long long)chain[1],
-                (unsigned long long)chain[2], (unsigned long long)chain[3], (unsigned long long)chain[4],
-                (unsigned long long)chain[5], (unsigned long long)chain[6], (unsigned long long)chain[7]);
+        int say = 1;   /* (1 a new chain, 2 the first new one once the table is full, 0 nothing) */
+        AcquireSRWLockExclusive(&watch_tex_lock);
+        for (int k = 0; k < nseen && say; k++) if (seen[k] == key) say = 0;
+        if (say && nseen < 64) seen[nseen++] = key;
+        else if (say) say = full ? 0 : 2, full = 1;
+        ReleaseSRWLockExclusive(&watch_tex_lock);
+        if (say == 2)
+            hos_log("nvn: HOS_NVN_WATCH_TEX: 64 call chains logged, new ones no longer are");
+        else if (say)
+            hos_log("nvn: texture %llx bound from %llx < %llx < %llx < %llx < %llx < %llx < %llx < %llx",
+                    (unsigned long long)want, (unsigned long long)chain[0], (unsigned long long)chain[1],
+                    (unsigned long long)chain[2], (unsigned long long)chain[3], (unsigned long long)chain[4],
+                    (unsigned long long)chain[5], (unsigned long long)chain[6], (unsigned long long)chain[7]);
         return;
     }
 }
+/* (longshot) a Bind*s call's handle array (x3 handles at x4): the count checked first (0 to 32, what bind_handles
+   records), then the array (bind_span), before the watch or the record reads a handle. A count of 0 at guest address 0
+   (PN's NULL) gives none, an empty array that is not NULL: bind_handles' copy of 0 handles is never given NULL */
+static const uint64_t *bind_array(Ctx *c) {
+    static const uint64_t none[1];
+    const int n = I(3);
+    if (n < 0 || n > 32) die("bind of %d handles", n);
+    const uint64_t *h = (const uint64_t *)bind_span(c, 4, n, 8);
+    return h ? h : none;
+}
 NV(nvnCommandBufferBindTexture) { const uint64_t h = U64(3); watch_tex(c, &h, 1); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), 1, &h, 0, 0); }
-NV(nvnCommandBufferBindTextures) { watch_tex(c, (const uint64_t *)P(4), I(3)); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), (const uint64_t *)P(4), 0, 0); }
+NV(nvnCommandBufferBindTextures) { const uint64_t *h = bind_array(c); watch_tex(c, h, I(3)); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), h, 0, 0); }
 NV(nvnCommandBufferBindImage) { const uint64_t h = U64(3); bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), 1, &h, 0, 24); }
-NV(nvnCommandBufferBindImages) { bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), I(3), (const uint64_t *)P(4), 0, 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindImages) { bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
 NV(nvnCommandBufferBindSeparateTexture) { const uint64_t h = U64(3); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), 1, &h, 0, 24); }
-NV(nvnCommandBufferBindSeparateTextures) { bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), (const uint64_t *)P(4), 0, 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindSeparateTextures) { bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
 NV(nvnCommandBufferBindSeparateSampler) { const uint64_t h = U64(3); bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), 1, &h, 0, 24); }
-NV(nvnCommandBufferBindSeparateSamplers) { bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), I(3), (const uint64_t *)P(4), 0, 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindSeparateSamplers) { bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
 /* NVN 55 *Deferred binds (what the inline fast paths call: always, see nvn_cmd.inline_cur): the console driver only
    records the game's handle array and reads it at submit; the game fills material tables after recording */
-NV(nvnCommandBufferBindTexturesDeferred) { watch_tex(c, (const uint64_t *)P(4), I(3)); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), (const uint64_t *)P(4), U64(4), 0); }
-NV(nvnCommandBufferBindImagesDeferred) { bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), I(3), (const uint64_t *)P(4), U64(4), 16 + 8 * (uint64_t)I(3)); }
-NV(nvnCommandBufferBindSeparateTexturesDeferred) { bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), (const uint64_t *)P(4), U64(4), 16 + 8 * (uint64_t)I(3)); }
-NV(nvnCommandBufferBindSeparateSamplersDeferred) { bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), I(3), (const uint64_t *)P(4), U64(4), 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindTexturesDeferred) { const uint64_t *h = bind_array(c); watch_tex(c, h, I(3)); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), h, U64(4), 0); }
+NV(nvnCommandBufferBindImagesDeferred) { bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindSeparateTexturesDeferred) { bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindSeparateSamplersDeferred) { bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
 static void stencil(Ctx *c, int which) {
     nvn_p_stencil *r = REC(CB(P(0)), NOP_STENCIL, nvn_p_stencil);
     r->face = I(1), r->which = which;
@@ -2384,7 +2505,7 @@ static void clear_tex(Ctx *c, int is_uint) {
 NV(nvnCommandBufferClearTexture) { clear_tex(c, 0); }
 NV(nvnCommandBufferClearTextureui) { clear_tex(c, 1); }
 NV(nvnCommandBufferSetCopyRowStride) { REC(CB(P(0)), NOP_COPY_STRIDE, nvn_p_copy_stride)->stride = (int64_t)U64(1); }
-/* (longshot) the buffer stride between layers of a 3D / array copy; OoT sets 0 (tightly packed, the default the
+/* (longshot) the buffer stride between layers of a 3D / array copy; the game sets 0 (tightly packed, the default the
    replay assumes). A real stride is logged: the replay would need it. */
 NV(nvnCommandBufferSetCopyImageStride) {
     static int once;
@@ -2610,7 +2731,6 @@ NV(nvnWindowBuilderSetNumActiveTextures) { if (I(1) < 2 || I(1) > 4) die("%d act
 NV(nvnWindowBuilderSetPresentInterval) { WB(P(0))->interval = I(1); }
 NV(nvnWindowBuilderGetNativeWindow) { RET(WB(P(0))->native); }
 NV(nvnWindowBuilderGetPresentInterval) { RET((uint32_t)WB(P(0))->interval); }
-static void detached_probe_capture(Ctx *c, const nvn_win *win);
 NV(nvnWindowInitialize) {
     const nvn_win_builder *b = WB(P(1));
     nvn_win *o = (nvn_win *)P(0);
@@ -2624,7 +2744,6 @@ NV(nvnWindowInitialize) {
     const nvn_tex *t0 = win_tex(o, 0);
     hos_log("nvn: window of %d textures (%d active), %dx%d format %#x", o->ntex, o->active, (int)t0->d.width,
             (int)t0->d.height, t0->d.format);
-    detached_probe_capture(c, o);
     RET(1);
 }
 NV(nvnWindowFinalize) {}
@@ -2635,7 +2754,7 @@ NV(nvnWindowGetPresentInterval) { RET((uint32_t)((const nvn_win *)P(0))->interva
 /* the game picks its interval from its frame time; in real-time mode (nn_vi.c) frames are paced by our limiter */
 NV(nvnWindowSetPresentInterval) {
     nvn_win *o = (nvn_win *)P(0);
-    {   /* (OoT changes it several times a second: logged with a backtrace only the first times, it was a syscall-heavy cost) */
+    {   /* (the game changes it several times a second: logged with a backtrace only the first times, it was a syscall-heavy cost) */
         static int told;
         if (o->interval != I(1) && told++ < 6) hos_log("nvn: the game sets present interval %d -> %d", o->interval, I(1)), hos_backtrace();
     }
@@ -2691,6 +2810,7 @@ typedef struct {
 _Static_assert(sizeof(detached_window) <= 4096, "NVN objects precede the page-aligned pool storage");
 
 extern int hos_mem_mapped(uint64_t, uint64_t);
+extern const char *const *hos_locations_resolved(const uint64_t **at);   /* (game_host.h: the named locations) */
 static uint64_t detached_owner, detached_original;
 static DWORD detached_boot_thread;
 static uint64_t detached_boot_addr, detached_boot_bytes;
@@ -2727,10 +2847,22 @@ static _Thread_local unsigned detached_received_instance, detached_last_present_
 static _Thread_local uint64_t detached_last_present_window, detached_last_present_generation;
 static int detached_idle_enabled;
 
-int nvn_detached_observe_present_wait(Ctx *c) {
-    if (!__atomic_load_n(&detached_idle_enabled, __ATOMIC_ACQUIRE) || c->x[30] != 0x834a3084) return 0;
-    HosThread *thread = hos_self();
-    return thread && !strcmp(hos_thread_name(thread), "Presentation Thread");
+/* present.queueWait (before f_834a3060's bl ReceiveLightMessageQueue): the presentation thread's wait on its queue is
+   watched (its receive, which this thread makes next, takes the mark: nvn_detached_take_present_wait) */
+static _Thread_local int detached_queue_wait_next;
+int hos_site_present_queue_wait(Ctx *A64_NOESC c) {
+    (void)c;
+    HosThread *thread;
+    detached_queue_wait_next = __atomic_load_n(&detached_idle_enabled, __ATOMIC_ACQUIRE) && (thread = hos_self()) &&
+                               !strcmp(hos_thread_name(thread), "Presentation Thread");
+    return 0;
+}
+/* (nn_os_sync.c's ReceiveLightMessageQueue) whether this receive is the presentation thread's watched wait: the mark
+   present.queueWait left for it, taken */
+int nvn_detached_take_present_wait(void) {
+    const int watched = detached_queue_wait_next;
+    detached_queue_wait_next = 0;
+    return watched;
 }
 
 void nvn_detached_present_received(SRWLOCK *queue_lock, unsigned instance) {
@@ -2784,6 +2916,21 @@ int hos_defer_native_output_rebuild(Ctx *c) {
     return 1;
 }
 
+/* The game's framework object (its graphics at +0xd8), from its slot, the named location present.framework (0 in a build
+   that names none, and the swap then does nothing) */
+static uint64_t detached_framework(Ctx *c) {
+    static uint64_t slot = 1;   /* (1: not looked up yet) */
+    if (slot == 1) {
+        const uint64_t *at = NULL;
+        const char *const *names = hos_locations_resolved(&at);
+        uint64_t found = 0;
+        for (size_t i = 0; names && at && names[i]; ++i)
+            if (!strcmp(names[i], "present.framework")) found = at[i];
+        slot = found;
+    }
+    return slot && hos_mem_mapped(slot, 8) ? recomp_load64(c, slot) : 0;
+}
+
 static void detached_publish_at_acquire(Ctx *c, int may_restore) {
     const uint64_t candidate_window = h2g(&detached_candidate->window);
     const uint64_t serial = detached_candidate->textures[0].serial;
@@ -2807,8 +2954,8 @@ static void detached_publish_at_acquire(Ctx *c, int may_restore) {
         if (owns_window) {
             recomp_store64(c, detached_owner + 0x70, detached_old_window);
             for (int i = 0; i < 3; ++i) recomp_store64(c, detached_owner + 0x88 + i * 8, detached_old_textures[i]);
-            const uint64_t framework = recomp_load64(c, 0x84ea2de0);
-            if (hos_mem_mapped(framework, 0xe0) && recomp_load64(c, framework + 0xd8) == detached_graphics &&
+            const uint64_t framework = detached_framework(c);
+            if (framework && hos_mem_mapped(framework, 0xe0) && recomp_load64(c, framework + 0xd8) == detached_graphics &&
                 hos_mem_mapped(detached_graphics, 0x54a) && recomp_load8(c, detached_graphics + 0x549) == 1)
                 recomp_store8(c, detached_graphics + 0x549, 0);
         }
@@ -2835,7 +2982,7 @@ static void detached_publish_at_acquire(Ctx *c, int may_restore) {
         detached_old_textures[i] = recomp_load64(c, detached_owner + 0x88 + i * 8);
         if (!detached_old_textures[i] || detached_old_textures[i] != original->tex[i]) return;
     }
-    const uint64_t framework = recomp_load64(c, 0x84ea2de0);
+    const uint64_t framework = detached_framework(c);
     if (!framework || !hos_mem_mapped(framework, 0xe0)) return;
     const uint64_t graphics = recomp_load64(c, framework + 0xd8);
     if (!graphics || !hos_mem_mapped(graphics, 0x54a) || recomp_load8(c, graphics + 0x549) != 0) return;
@@ -2863,9 +3010,11 @@ static void detached_rollback_overdue(void) {
     hos_log("detached activation: native rollback did not land; presenting the preview window untagged");
 }
 
+/* present.preAcquire (before the instruction after f_81207a50's bl WaitEvent, x19 the receiver): the preview window is
+   published at an idle acquisition, or swapped back (the rollback's guest writes above) */
 void nvn_detached_pre_acquire(Ctx *c) {
     if (!__atomic_load_n(&detached_idle_enabled, __ATOMIC_ACQUIRE) || GetCurrentThreadId() != detached_boot_thread ||
-        !detached_candidate || c->x[30] != 0x81207a6c) return;
+        !detached_candidate) return;
     const uint64_t receiver = c->x[19];
     const int same_owner = receiver && hos_mem_mapped(receiver, 0x188) &&
                            recomp_load64(c, receiver + 0x180) == detached_owner;
@@ -2908,10 +3057,8 @@ void nvn_detached_pre_acquire(Ctx *c) {
     if (rollback) detached_rollback_overdue();
 }
 
-static void detached_probe_capture(Ctx *c, const nvn_win *win) {
-    if (c->x[30] != 0x8114e974 ||
-        strcmp(hos_main_build_id, "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348") || win->ntex != 3) return;
-    const uint64_t owner = c->x[19];
+static void detached_probe_capture(Ctx *c, uint64_t owner, const nvn_win *win) {
+    if (win->ntex != 3) return;
     const nvn_tex *t = win_tex(win, 0);
     if (!owner || !hos_mem_mapped(owner, 0xc9) || !t->pool || t->d.width != 1280 || t->d.height != 720 ||
         recomp_load64(c, owner + 0x70) != h2g(win) || recomp_load64(c, owner + 0xc0) != h2g(t->pool)) return;
@@ -2928,6 +3075,22 @@ static void detached_probe_capture(Ctx *c, const nvn_win *win) {
     detached_original = h2g(win);
     __atomic_store_n(&detached_idle_enabled, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&detached_ui_state, OUTPUT_IDLE, __ATOMIC_RELEASE);
+}
+
+/* (longshot) present.preAcquire: the preview's publication and its way back, above */
+int hos_site_present_pre_acquire(Ctx *A64_NOESC c) {
+    nvn_detached_pre_acquire(c);
+    return 0;
+}
+
+/* (longshot) present.windowMade (replace of f_8114e4f0's `blr x8` to nvnWindowInitialize, x0 the window, x19 its owner):
+   the call made, then a window made of three 1280x720 textures records its owner, for the preview's swap */
+int hos_site_present_window_made(Ctx *A64_NOESC c) {
+    const uint64_t window = c->x[0], owner = c->x[19];
+    hos_game_icall(c, c->x[8]);
+    const nvn_win *win = window ? hos_guest_range(window, sizeof *win) : NULL;
+    if ((uint32_t)c->x[0] == 1 && win && win->magic == NVN_MAGIC('W', 'I', 'N', 'D')) detached_probe_capture(c, owner, win);
+    return 0;
 }
 
 static int detached_probe_stage(Ctx *c, const nvn_win *source) {

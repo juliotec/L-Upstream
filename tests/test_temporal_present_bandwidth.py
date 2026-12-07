@@ -8,16 +8,15 @@ dlss_prep.comp:
      no-HUD, opaque, translucent, and additive HUD values through 8-bit UNORM quantization.
   2. Cropped framegen_scale scaling passes sample src directly with push-constant crop UVs (zero scale.cropped
      blit/copy or full_barrier for both SDR and Native HDR PQ), while CRT-only cropped present still crops for CRT,
-     SPIR-V PushConstant offsets match the 36-byte scalar C++ struct, and crop_uv() clamps strictly inside crop texels.
+     SPIR-V PushConstant offsets match the 32-byte scalar C++ struct, and crop_uv() clamps strictly inside crop texels.
   3. Temporal format selection picks VK_FORMAT_B10G11R11_UFLOAT_PACK32 for SDR FSR 3.1 when
      shaderStorageImageExtendedFormats + storage/sampled features are supported and preserves RGBA16F for HDR,
-     options.hdr != 0, PsychoV35, pre-bloom, FSR 4, XeSS, DLSS, or unsupported GPUs; dlss_prep_packed_comp_spv.h
-     matches dlss_prep.comp with R11fG11fB10f storage image; FSR 3.1 accepts B10G11R11 on its direct-output path.
+     options.hdr != 0, PsychoV35, pre-bloom, FSR 4, XeSS, DLSS, or unsupported GPUs; dlss_prep.comp's packed variant
+     (DLSS_PREP_PACKED, compiled here) has an R11fG11fB10f storage image; FSR 3.1 accepts B10G11R11 on its direct-output path.
 
-    python -I -B tests/test_temporal_present_bandwidth.py --headers <Vulkan-Headers/include> [--cxx g++] [--glslang glslangValidator] [--write]
+    python -I -B tests/test_temporal_present_bandwidth.py --headers <Vulkan-Headers/include> [--cxx g++] [--glslang glslangValidator]
 """
 import argparse
-import hashlib
 import re
 import shutil
 import subprocess
@@ -36,24 +35,14 @@ SHADERS = VK / "shaders"
 ENV_ON_H = str(VK / "compat" / "longshot_env.h")
 
 
-def packed_prep_source_line(comp):
-    digest = hashlib.sha256(comp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    return ("// dlss_prep.comp sha256 %s (tests/test_temporal_present_bandwidth.py --write: "
-            "glslangValidator -V --target-env vulkan1.3 -DDLSS_PREP_PACKED=1 --vn DLSS_PREP_PACKED_COMP_SPV)\n"
-            % digest).encode()
-
-
-def compile_packed_prep(glslang, comp, out):
-    r = subprocess.run([glslang, "-V", "--target-env", "vulkan1.3", "-DDLSS_PREP_PACKED=1",
-                        "--vn", "DLSS_PREP_PACKED_COMP_SPV", "-o", str(out), str(comp)],
+def compile_spv(glslang, comp, target, defines, var, out):
+    """One variant of a shader compiled as gen-shaders makes it at every build (nothing compiled is checked
+    in): glslang's C header"""
+    r = subprocess.run([glslang, "-V", "--target-env", target, *defines, "--vn", var, "-o", str(out), str(comp)],
                        capture_output=True, text=True)
     if r.returncode:
-        raise SystemExit("dlss_prep.comp (-DDLSS_PREP_PACKED=1) does not compile:\n" + r.stdout + r.stderr)
-    return out.read_bytes()
-
-
-def without_version(header):
-    return header.partition(b"\n")[2]
+        raise SystemExit("%s (%s) does not compile:\n%s%s" % (comp.name, " ".join(defines), r.stdout, r.stderr))
+    return out.read_text(encoding="utf-8")
 
 
 def run_cpp(cxx, code, prefix, extra_flags=()):
@@ -96,9 +85,12 @@ constexpr int kMaxMult = 8;
 '''
 
 HUD_STUBS = r'''
-struct { int framegen = 2, hdr_peak = 1000, hdr = 0; } opts;
+struct { int framegen = 2, hdr = 0; } opts;
+struct LsSettings { int hdr_peak_brightness = 1000; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 struct { bool hdr = false; } dev;
 constexpr uint32_t FG_HUD_COMP_SPV[] = {0};
+[[maybe_unused]] constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {5};
 [[maybe_unused]] constexpr uint32_t FG_HUD_LAYER_COMP_SPV[] = {1};
 [[maybe_unused]] constexpr uint32_t FG_HUD_COMPOSITE_COMP_SPV[] = {2};
 [[maybe_unused]] constexpr uint32_t FG_HUD_LAYER_RGBA8_COMP_SPV[] = {3};
@@ -191,6 +183,14 @@ struct Inputs {
 uint32_t generate(VkCommandBuffer, const Inputs&, const float*, uint32_t count) { return count; }
 VkImage made_image(uint32_t) { return (VkImage)(uintptr_t)0x77; }
 }
+// (NVIDIA DLSS Frame Generation's HUD copies: asked for by nothing here)
+bool framegen_hud_wanted() { return fsr3fi::frames_wanted(); }
+bool dlss_fg_takes_hud() { return false; }
+bool dlssg_takes_hud() { return false; }   // (nor through NVIDIA Streamline)
+VkSampler hud_nearest() { return fg.nearest; }   // (the HUD passes' sampler: frame generation's)
+bool dlss_fg_uir() { return false; }
+bool hud_ui(VkCommandBuffer, VkImageView, uint32_t, uint32_t, bool) { return false; }
+bool hudless_pq(VkCommandBuffer, int, int, uint32_t, uint32_t) { return false; }
 '''
 
 HUD_MAIN = r'''
@@ -215,7 +215,7 @@ int main() {
     // SDR: hud.layer must allocate VK_FORMAT_R8G8B8A8_UNORM while hud.fit stays RGBA16F.
     opts.hdr = 0; dev.hdr = false;
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 0, 2880, 1800, 0, 0, 2880, 1800, false));
+    CHECK(hud_source(cmd, fg.frames[0].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     CHECK(fsr3fi_frames(cmd, set, 0, 2880, 1800, 1, false, t, slot, 1) == 1);
     if (last_format_for(&hud.layer) != VK_FORMAT_R8G8B8A8_UNORM) {
         std::fprintf(stderr, "FAIL: SDR hud.layer format was %d, expected VK_FORMAT_R8G8B8A8_UNORM (%d)\n",
@@ -227,7 +227,7 @@ int main() {
     // HDR composition active: hud.layer must switch to VK_FORMAT_R16G16B16A16_SFLOAT.
     opts.hdr = 1; dev.hdr = true;
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 1, 2880, 1800, 0, 0, 2880, 1800, false));
+    CHECK(hud_source(cmd, fg.frames[1].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     CHECK(fsr3fi_frames(cmd, set, 1, 2880, 1800, 2, false, t, slot, 1) == 1);
     CHECK(last_format_for(&hud.layer) == VK_FORMAT_R16G16B16A16_SFLOAT);
     CHECK(last_format_for(&hud.fit) == VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -235,7 +235,7 @@ int main() {
     // Back to SDR: hud.layer returns to VK_FORMAT_R8G8B8A8_UNORM.
     opts.hdr = 0; dev.hdr = false;
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 0, 2880, 1800, 0, 0, 2880, 1800, false));
+    CHECK(hud_source(cmd, fg.frames[0].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     CHECK(last_format_for(&hud.layer) == VK_FORMAT_R8G8B8A8_UNORM);
 
     // Partial pipeline setup failure: if over_pipe fails after fit_pipe succeeds, fit_pipe is released (no leak).
@@ -345,8 +345,6 @@ SCALE_TEMPLATE = r'''
 #include <mutex>
 #include <utility>
 #include "vk_present_rect.h"
-#include "crt_policy.h"
-namespace crt_policy = mkwvk::crt_policy;
 using mkwvk::PresentSourceRect;
 using mkwvk::present_source_rect;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL scale line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
@@ -378,7 +376,16 @@ struct Layers { int aspect = 0, level = 0, first = 0, count = 0; };
 struct VkImageBlit { Layers srcSubresource, dstSubresource; Offset srcOffsets[2], dstOffsets[2]; };
 struct Extent { uint32_t width = 0, height = 0, depth = 0; };
 struct VkImageCopy { Layers srcSubresource; Offset srcOffset; Layers dstSubresource; Offset dstOffset; Extent extent; };
-struct { int upscale = 0, sharpness = 0, framegen = 0, crt_filter = 0; } opts;
+struct { int upscale = 0, framegen = 0; } opts;
+struct LsSettings { int unused = 0; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
+constexpr int MKWVK_FX_STAGE_SDR = 1;
+bool output_fx = false;   // (the mods' output effects of the SDR picture, the CRT filter's among them: vk_effects.h)
+int fx_present(bool) { return 0; }
+bool fx_output_any(int, int) { return output_fx; }
+bool dlssg_active() { return false; }   // (NVIDIA Streamline's DLSS FG: not here)
+namespace headset { bool on() { return false; } }
+int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
 struct SpyMutex { void lock() {} void unlock() {} };
 struct { bool push_descriptor = true, offscreen = false; int device = 1; SpyMutex present_mu; } dev;
 struct { bool failed = false; } fg;
@@ -409,23 +416,23 @@ void pass(int, const Pipe&, std::initializer_list<std::pair<VkImageView, VkSampl
     ++dispatches;
     last_push_bytes = bytes;
     last_sampled_view = b.begin()->first;
-    if (bytes >= 36) std::memcpy(last_crop, (const char*)data + 20, sizeof last_crop);
+    if (bytes >= 32) std::memcpy(last_crop, (const char*)data + 16, sizeof last_crop);
 }
 void logf(const char*, ...) {}
-VkImage record_crt(int, VkImageView src, uint32_t, uint32_t, uint32_t, uint32_t, VkImageView& view) {
-    ++crt_calls; crt_source = src; view = 99; return 98;
+VkImage output_stage(int, VkImageView src, uint32_t, uint32_t, uint32_t, uint32_t, bool) {
+    ++crt_calls; crt_source = src; return 98;
 }
 // PRODUCTION_FUNCTIONS
 static void reset() {
-    scale = {}; opts = {}; wide_now = WideSides{};
+    scale = {}; opts = {}; now_settings = {}; wide_now = WideSides{}; output_fx = false;
     blits = copies = dispatches = crt_calls = 0;
     last_push_bytes = last_pipe_push = 0;
     last_sampled_view = crt_source = 0;
     for (int& v : last_crop) v = -1;
 }
 int main() {
-    // 16:9 crop inside 16:10 texture with Lanczos2 + RCAS: must sample src directly with zero crop blit/copy.
-    reset(); opts.upscale = 2; opts.sharpness = 50;
+    // 16:9 crop inside 16:10 texture with Lanczos2: must sample src directly with zero crop blit/copy.
+    reset(); opts.upscale = 2;
     const int crop169[] = {0, 80, 2560, 1440};
     CHECK(framegen_scale(1, 12, 11, 2560, 1600, crop169, 2880, 1620, false));
     if (blits != 0 || copies != 0 || last_sampled_view != 12) {
@@ -433,7 +440,7 @@ int main() {
                      blits, copies, (unsigned long long)last_sampled_view);
         return 1;
     }
-    CHECK(last_push_bytes == 36 && last_pipe_push == 36 && !scale.cropped.image);
+    CHECK(last_push_bytes == 32 && last_pipe_push == 32 && !scale.cropped.image);
     CHECK(last_crop[0] == 0 && last_crop[1] == 80 && last_crop[2] == 2560 && last_crop[3] == 1440);
 
     // Native HDR PQ cropped scaling: zero vkCmdCopyImage into scale.cropped.
@@ -453,11 +460,11 @@ int main() {
     CHECK(blits == 0 && copies == 0 && dispatches == 2 && last_sampled_view == 12 && !scale.cropped.image);
     CHECK(last_crop[0] == 0 && last_crop[1] == 80 && last_crop[2] == 2560 && last_crop[3] == 1440);
 
-    // CRT-only cropped present (no scaling) still crops into scale.cropped for record_crt.
-    reset(); opts.crt_filter = 1;
+    // Output-effects-only cropped present (no scaling: the CRT filter's) still crops into scale.cropped for output_stage.
+    reset(); output_fx = true;
     CHECK(framegen_scale(1, 12, 11, 2560, 1600, crop169, 2880, 1620, false) == 98);
     CHECK(blits == 1 && crt_calls == 1 && crt_source == scale.cropped.view);
-    std::puts("PASS: cropped fg_scale samples src directly with zero blit/copy; CRT-only preserves crop");
+    std::puts("PASS: cropped fg_scale samples src directly with zero blit/copy; output effects alone preserve the crop");
     return 0;
 }
 '''
@@ -518,11 +525,11 @@ int main() {
 '''
 
 
-def spv_push_constant_offsets(header_path):
-    """Parse SPIR-V OpMemberDecorate Offset entries for the PushConstant struct in a *_spv.h header."""
-    words = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", header_path.read_text(encoding="utf-8"))]
+def spv_push_constant_offsets(name, header):
+    """Parse SPIR-V OpMemberDecorate Offset entries for the PushConstant struct in a *_spv.h header's text."""
+    words = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", header)]
     if len(words) < 5 or words[0] != 0x07230203:
-        raise SystemExit("FAIL: %s does not contain valid SPIR-V words" % header_path.name)
+        raise SystemExit("FAIL: %s does not contain valid SPIR-V words" % name)
     ptr_target = {}
     pc_ptr_types = set()
     member_offsets = {}
@@ -531,7 +538,7 @@ def spv_push_constant_offsets(header_path):
         wc = words[i] >> 16
         op = words[i] & 0xFFFF
         if wc == 0 or i + wc > len(words):
-            raise SystemExit("FAIL: truncated SPIR-V instruction in %s" % header_path.name)
+            raise SystemExit("FAIL: truncated SPIR-V instruction in %s" % name)
         if op == 32 and wc >= 4 and words[i + 2] == 9:       # OpTypePointer PushConstant
             ptr_target[words[i + 1]] = words[i + 3]
         elif op == 59 and wc >= 4 and words[i + 3] == 9:     # OpVariable PushConstant
@@ -541,12 +548,12 @@ def spv_push_constant_offsets(header_path):
         i += wc
     pc_structs = [ptr_target[t] for t in pc_ptr_types if t in ptr_target]
     if len(pc_structs) != 1:
-        raise SystemExit("FAIL: %s expected 1 PushConstant struct, found %d" % (header_path.name, len(pc_structs)))
+        raise SystemExit("FAIL: %s expected 1 PushConstant struct, found %d" % (name, len(pc_structs)))
     offs = member_offsets.get(pc_structs[0], {})
     return [offs[k] for k in sorted(offs)]
 
 
-def check_fg_scale_crop(cxx):
+def check_fg_scale_crop(cxx, glslang):
     fg = (VK / "vk_framegen.cpp").read_text(encoding="utf-8")
     fns = (block(fg, "void drop_pipe(") + "\n" +
            block(fg, "struct ScaleState") + " scale;\n" +
@@ -561,15 +568,21 @@ def check_fg_scale_crop(cxx):
     comp = (SHADERS / "fg_scale.comp").read_text(encoding="utf-8")
     if "vec2 crop_uv(" not in comp:
         raise SystemExit("FAIL: fg_scale.comp does not define crop_uv() for direct cropped sampling")
-    # Guard against GLSL std430 vector alignment drift (e.g. ivec4 after 5 scalars pads to offset 32, 48 B total)
-    # against vk_framegen.cpp's 36-byte scalar push-constant struct.
-    want_offsets = [0, 4, 8, 12, 16, 20, 24, 28, 32]
-    for spv_name in ("fg_scale_comp_spv.h", "fg_scale_pq_comp_spv.h"):
-        got = spv_push_constant_offsets(SHADERS / spv_name)
-        if got != want_offsets:
-            raise SystemExit("FAIL: %s PushConstant member offsets %s != expected 36-byte scalar layout %s" %
-                             (spv_name, got, want_offsets))
-    print("PASS: fg_scale SPIR-V PushConstant member offsets match 36-byte C++ layout (0..32)")
+    # Guard against GLSL std430 vector alignment drift (the shader's block is scalars alone, so none pads)
+    # against vk_framegen.cpp's 32-byte scalar push-constant struct.
+    want_offsets = [0, 4, 8, 12, 16, 20, 24, 28]
+    if glslang:
+        with tempfile.TemporaryDirectory(prefix="fg-scale-spv-") as tmp:
+            for spv_name, defines in (("fg_scale_comp_spv.h", []), ("fg_scale_pq_comp_spv.h", ["-DFG_SCALE_PQ"])):
+                made = compile_spv(glslang, SHADERS / "fg_scale.comp", "vulkan1.2", defines, "FG_SCALE_COMP_SPV",
+                                   Path(tmp) / spv_name)
+                got = spv_push_constant_offsets(spv_name, made)
+                if got != want_offsets:
+                    raise SystemExit("FAIL: %s PushConstant member offsets %s != expected 32-byte scalar layout %s" %
+                                     (spv_name, got, want_offsets))
+        print("PASS: fg_scale SPIR-V PushConstant member offsets match 32-byte C++ layout (0..28)")
+    else:
+        print("SKIP: no glslangValidator: fg_scale's PushConstant offsets not checked")
     crop_fn = block(comp, "vec2 crop_uv(")
     print(run_cpp(cxx, CROP_UV_SHIM + "static " + crop_fn + "\n" + CROP_UV_MAIN, "fg-scale-uv-"))
 
@@ -619,28 +632,21 @@ def check_temporal_formats(cxx, glslang):
     prep_text = prep.read_text(encoding="utf-8")
     if "#ifdef DLSS_PREP_PACKED" not in prep_text or "r11f_g11f_b10f" not in prep_text:
         raise SystemExit("FAIL: dlss_prep.comp lacks DLSS_PREP_PACKED r11f_g11f_b10f binding")
-    header = SHADERS / "dlss_prep_packed_comp_spv.h"
-    if not header.exists():
-        raise SystemExit("FAIL: dlss_prep_packed_comp_spv.h is missing (run --write)")
-    first, _, body = header.read_bytes().partition(b"\n")
-    if first + b"\n" != packed_prep_source_line(prep):
-        raise SystemExit("FAIL: dlss_prep_packed_comp_spv.h hash does not match dlss_prep.comp (run --write)")
-    words = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", body.decode("utf-8"))]
-    assert words and words[0] == 0x07230203
-    i, formats = 5, []
-    while i < len(words):
-        count, opcode = words[i] >> 16, words[i] & 0xFFFF
-        assert count > 0 and i + count <= len(words)
-        if opcode == 25:  # OpTypeImage
-            formats.append(words[i + 8])
-        i += count
-    if 8 not in formats or 2 in formats:  # 8 = R11fG11fB10f, 2 = Rgba16f
-        raise SystemExit(f"FAIL: dlss_prep_packed_comp_spv.h storage image formats {formats} expected R11fG11fB10f (8), no Rgba16f (2)")
     if glslang:
         with tempfile.TemporaryDirectory(prefix="dlss-prep-packed-") as tmp:
-            made = compile_packed_prep(glslang, prep, Path(tmp) / "out.h")
-            if without_version(made) != without_version(body):
-                raise SystemExit("FAIL: dlss_prep_packed_comp_spv.h differs from glslang output (run --write)")
+            body = compile_spv(glslang, prep, "vulkan1.3", ["-DDLSS_PREP_PACKED=1"], "DLSS_PREP_PACKED_COMP_SPV",
+                               Path(tmp) / "out.h")
+        words = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", body)]
+        assert words and words[0] == 0x07230203
+        i, formats = 5, []
+        while i < len(words):
+            count, opcode = words[i] >> 16, words[i] & 0xFFFF
+            assert count > 0 and i + count <= len(words)
+            if opcode == 25:  # OpTypeImage
+                formats.append(words[i + 8])
+            i += count
+        if 8 not in formats or 2 in formats:  # 8 = R11fG11fB10f, 2 = Rgba16f
+            raise SystemExit(f"FAIL: dlss_prep.comp -DDLSS_PREP_PACKED=1 storage image formats {formats} expected R11fG11fB10f (8), no Rgba16f (2)")
 
     fsr3 = (VK / "vk_fsr3.cpp").read_text(encoding="utf-8")
     eval_fn = block(fsr3, "bool chain_evaluate(")
@@ -654,23 +660,13 @@ def main():
     p.add_argument("--cxx", default="g++")
     p.add_argument("--headers", type=Path)
     p.add_argument("--glslang", default="glslangValidator")
-    p.add_argument("--write", action="store_true", help="regenerate dlss_prep_packed_comp_spv.h from dlss_prep.comp")
     a = p.parse_args()
     glslang = shutil.which(a.glslang) or shutil.which("glslang")
-    if a.write:
-        if not glslang:
-            raise SystemExit(f"--write needs {a.glslang}")
-        comp = SHADERS / "dlss_prep.comp"
-        with tempfile.TemporaryDirectory(prefix="dlss-prep-packed-") as tmp:
-            out = packed_prep_source_line(comp) + compile_packed_prep(glslang, comp, Path(tmp) / "out.h")
-            (SHADERS / "dlss_prep_packed_comp_spv.h").write_bytes(out)
-            print("wrote", SHADERS / "dlss_prep_packed_comp_spv.h")
-        return
     if not a.headers:
         raise SystemExit("--headers <Vulkan-Headers/include> is required")
     failures = []
     for fn, args in ((check_hud_layer, (a.cxx, a.headers)),
-                     (check_fg_scale_crop, (a.cxx,)),
+                     (check_fg_scale_crop, (a.cxx, glslang)),
                      (check_temporal_formats, (a.cxx, glslang))):
         try:
             fn(*args)

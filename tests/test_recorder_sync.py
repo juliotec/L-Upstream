@@ -49,6 +49,9 @@ import subprocess
 import tempfile
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
@@ -59,17 +62,22 @@ VK = ROOT / "gpu" / "vk"
 # (files that call vkCmd* without vk_work.h, and why that is right)
 UNWRAPPED_OK = {
     "vk_coopmat.cpp": "the cooperative-matrix probe at start: its own command pool, buffer, submit and fence wait",
-    "vk_imgui.cpp": "Dear ImGui's overlays: vk_menu.cpp calls boundary(B_DIRECT) before each ui::record/record_to (checked below)",
+    "vk_headset.cpp": "the headset's thread: its own command pool, buffer, submit and fence wait (the game's picture is copied through "
+                      "the recorder, in vk_headset_picture.cpp)",
+    "vk_paint.cpp": "the painter's overlays: vk_menu.cpp calls boundary(B_DIRECT) before each ui::record/record_to (checked below)",
+    "vk_pcie_link.cpp": "the PCIe link's probe at start (create_device): its own command pool, buffer, submit and fence wait",
 }
 # (files that make a boundary call (RX_REC_BOUNDARIES: begin/end/reset, submit, wait, read, destroy) without vk_work.h, and why no packet
 # can be held then: RX_VK_RECORDER=defer drains only through vk_work.h's macros and the replay lock)
 BOUNDARY_OK = {
     "vk_coopmat.cpp": "the start-up probe: before any replay, its own vkCmd* direct (nothing held)",
+    "vk_pcie_link.cpp": "the PCIe link's probe in create_device: before any replay, its own vkCmd* direct (nothing held)",
     "vk_main.cpp": "retire_swapchain drains through device_wait_idle_locked before destroying views, semaphores and the chain. "
                    "Surface destruction follows retirement, or discards an unpublished surface without a chain.",
     "vk_shader.cpp": "a dropped try's own modules, and those of a program already made, which no recorded command uses",
     "vk_progcache.cpp": "program_cache_borrow's and a partial record's own modules and layouts, which no recorded command uses",
-    "vk_imgui.cpp": "its own font/logo texture views, which only its direct recordings use",
+    "vk_headset.cpp": "the headset's thread: its own command pool, buffer and fence, which no recorded command uses",
+    "vk_paint.cpp": "its own textures' views and descriptor sets, which only its direct recordings use",
 }
 # (the names a boundary has: a new one in a vk_work.h file must be in RX_REC_BOUNDARIES)
 BOUNDARY_NAME = re.compile(r"\b(vk(?:Begin|End|Reset)\w*|vkQueue\w+|vkWait\w+|vkDeviceWaitIdle|vkDestroy\w+|vkFree\w+|"
@@ -100,8 +108,11 @@ NGX_RECORD_CALL = re.compile(r"\b(?:NGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)|NVSDK_NG
                              r"|\bd\s*\.\s*(?:create|evaluate)\s*\(\s*d\s*\.\s*model_(?:create|evaluate)\b")
 FFX_RECORD_CALL = re.compile(r"\bl\s*\.\s*dispatch\s*\(")   # (AMD FidelityFX's ffxDispatch, through its loaded pointer: its own commands into cmd)
 XESS_RECORD_CALL = re.compile(r"\bl\s*\.\s*execute\s*\(")   # (Intel XeSS's xessVKExecute, through its loaded pointer: its own commands into cmd)
+# (vk_rt_scene.cpp: vkCmdBuildAccelerationStructuresKHR, vkCmdBuildMicromapsEXT and the transform feedback calls through the
+# pointers it loads itself (RT_LOAD: as_build, mm_build, xfb_bind, xfb_begin, xfb_end), not vk_work.h: straight into cmd)
+RT_RECORD_CALL = re.compile(r"(?<![\w.>:])(?:as_build|mm_build|xfb_bind|xfb_begin|xfb_end)\s*\(")
 OPAQUE_RECORD_CALL = re.compile(UI_RECORD_CALL.pattern + "|" + NGX_RECORD_CALL.pattern + "|" + FFX_RECORD_CALL.pattern + "|" +
-                                XESS_RECORD_CALL.pattern + r"|\bnr_(?:create|evaluate)_feature\s*\(")
+                                XESS_RECORD_CALL.pattern + "|" + RT_RECORD_CALL.pattern + r"|\bnr_(?:create|evaluate)_feature\s*\(")
 B_DIRECT_BEFORE = re.compile(r"::\s*mkwvk\s*::\s*rec\s*::\s*boundary\s*\(\s*::\s*mkwvk\s*::\s*rec\s*::\s*B_DIRECT\s*\)\s*;\Z")
 
 
@@ -115,7 +126,7 @@ def statement_before(code, at):
 
 
 def direct_unbounded(text, fname="vk_menu.cpp", call=UI_RECORD_CALL):
-    """Recordings into a command buffer by code vk_work.h does not see (Dear ImGui's ui::record/record_to in vk_menu.cpp,
+    """Recordings into a command buffer by code vk_work.h does not see (the painter's ui::record/record_to in vk_menu.cpp,
     NVIDIA NGX's NGX_VULKAN_*_EXT in vk_dlss.cpp; any spacing, split over lines) whose statement before is not the
     B_DIRECT boundary. Comments are blanked first (newlines kept): a boundary in a // or /* */ comment does not count"""
     code = blank_comments(text)
@@ -220,8 +231,8 @@ def check_sources():
             problems.append("%s calls %s without vk_work.h: RX_VK_RECORDER=defer would not drain before them" % (name, used))
     for name in set(BOUNDARY_OK) - set(unbounded):
         print("(%s: no boundary calls without vk_work.h now; its entry in BOUNDARY_OK can go)" % name)
-    # (vk_imgui.cpp's entries above hold only if every Dear ImGui recording starts after a B_DIRECT boundary)
-    menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
+    # (vk_paint.cpp's entries above hold only if every painter's recording starts after a B_DIRECT boundary)
+    menu = renderer_text()
     problems += direct_unbounded(menu)
     # (controls: each way of losing the last boundary must be caught: a line comment, a block comment over lines,
     # removal with the call spaced `ui::record_to (`, removal with the call split over lines)
@@ -259,6 +270,15 @@ def check_sources():
         problems.append("vk_xess.cpp: no xessVKExecute call (l.execute) found: update XESS_RECORD_CALL")
     elif not direct_unbounded(xess.replace(B_DIRECT_STMT, "", 1), "vk_xess.cpp", XESS_RECORD_CALL):
         problems.append("the B_DIRECT check missed an xessVKExecute recording without its boundary")
+    # (the ray tracing scene part builds its acceleration structures and micromaps into cmd through its own pointers: each
+    # build after a B_DIRECT boundary, so the barriers, dispatches and instance writes recorded before it through vk_work.h
+    # reach cmd first; control: one boundary removed)
+    scene = (VK / "vk_rt_scene.cpp").read_text(encoding="utf-8")
+    problems += direct_unbounded(scene, "vk_rt_scene.cpp", RT_RECORD_CALL)
+    if not RT_RECORD_CALL.search(blank_comments(scene)):
+        problems.append("vk_rt_scene.cpp: no as_build / mm_build call found: update RT_RECORD_CALL")
+    elif not direct_unbounded(scene.replace(B_DIRECT_STMT, "", 1), "vk_rt_scene.cpp", RT_RECORD_CALL):
+        problems.append("the B_DIRECT check missed an acceleration structure build without its boundary")
     # (and any other recording vk_work.h does not see must be registered: every hand-written note_work() follows a known one)
     for path in sorted(VK.glob("*.cpp")):
         problems += opaque_unregistered(path.read_text(encoding="utf-8"), path.name)
@@ -480,7 +500,7 @@ def main():
          broken(rec, "        recorder_fatal(e.what());", "        (void)e;", "fatal"), work_h, ("--throw", None)),
         # (rec::unordered(): a call that does depend on the ring added to it must fail a check)
         ("thread: vkQueueSubmit2 made without waiting (added to unordered())", unordered_too(rec, "vkQueueSubmit2"), work_h, ("--only", None)),
-        ("thread: direct recording (Dear ImGui) without waiting (B_DIRECT added to unordered())", unordered_too(rec, "DIRECT"), work_h,
+        ("thread: direct recording (the painter) without waiting (B_DIRECT added to unordered())", unordered_too(rec, "DIRECT"), work_h,
          (None, None)),
         ("thread: vkDestroyBuffer made without waiting (added to unordered())", unordered_too(rec, "vkDestroyBuffer"), work_h, ("--only", None)),
         ("thread: vkEndCommandBuffer made without waiting (added to unordered())", unordered_too(rec, "vkEndCommandBuffer"), work_h, ("--only", None)),

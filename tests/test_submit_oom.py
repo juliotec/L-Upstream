@@ -104,10 +104,17 @@ static VkResult vmaCreateBuffer(void*, const VkBufferCreateInfo* bi, const VmaAl
     }
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 }
+// (#1477 CS-1) the records' 16-byte alignment request goes through VMA's per-buffer entry point. This model tracks heaps and
+// budgets, not where a buffer sits inside a block, and a 16-byte request changes only that, so it places the buffer as
+// vmaCreateBuffer does
+static VkResult vmaCreateBufferWithAlignment(void* allocator, const VkBufferCreateInfo* bi, const VmaAllocationCreateInfo* ai,
+                                             uint64_t, VkBuffer* buffer, VmaAllocation* allocation, VmaAllocationInfo* info) {
+    return vmaCreateBuffer(allocator, bi, ai, buffer, allocation, info);
+}
 
-// (vk_internal.h's declaration: not dedicated unless asked)
+// (vk_internal.h's declaration: not dedicated unless asked, and no alignment request from a caller that does not make records)
 bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool host_visible, VkBuffer& buffer, VmaAllocation& allocation,
-                   void** mapped, bool dedicated = false);
+                   void** mapped, bool dedicated = false, uint64_t min_align = 0);
 /* CREATE_BUFFER */
 
 static int failures = 0;
@@ -184,9 +191,15 @@ SUBMIT = r"""
 
 enum VkResult { VK_SUCCESS = 0, VK_ERROR_OUT_OF_HOST_MEMORY = -1, VK_ERROR_OUT_OF_DEVICE_MEMORY = -2, VK_ERROR_INITIALIZATION_FAILED = -3,
                 VK_ERROR_DEVICE_LOST = -4 };
-struct VkSubmitInfo2 { int sType; };
+typedef void* VkSemaphore;
+enum { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO = 1000314005, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT = 0x10000 };
+struct VkSemaphoreSubmitInfo { int sType; VkSemaphore semaphore; uint64_t value; int stageMask; };
+struct VkSubmitInfo2 { int sType; uint32_t waitSemaphoreInfoCount; const VkSemaphoreSubmitInfo* pWaitSemaphoreInfos; };
 typedef void* VkFence;
 typedef void* VkQueue;
+// (the present gate, #3298, cut out: never armed here, so submit_or_retry adds no wait)
+static VkSemaphore present_gate = nullptr;
+static std::atomic<uint64_t> present_gate_pending{0};
 static struct { VkQueue queue = nullptr; } dev;
 static std::string log_text;
 #define logf fixture_logf   // (not <cmath>'s logf)
@@ -282,7 +295,8 @@ int main(int argc, char** argv) {
 """
 
 START_SUBMIT = "bool submit_retry_on() {"
-END_SUBMIT = "// ---- (longshot) recordings by number"
+END_SUBMIT = "// (longshot) The present gate ("   # (the present gate's code, #3298: its stand-ins in SUBMIT)
+SUBMIT_OR_RETRY = "VkResult submit_or_retry(const VkSubmitInfo2& "
 
 
 def compile_and_run(cxx, source, temp, name, runs, includes=()):
@@ -342,7 +356,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="longshot-submit-oom-") as temp:
         placement = PLACEMENT.replace("/* CREATE_BUFFER */", block(vma, "bool create_buffer(uint64_t size, VkBufferUsageFlags usage"))
         failed |= compile_and_run(a.cxx, placement, temp, "placement", [([], {})])
-        submit = SUBMIT.replace("/* SUBMIT_OR_RETRY */", between(replay, START_SUBMIT, END_SUBMIT))
+        submit = SUBMIT.replace("/* SUBMIT_OR_RETRY */", between(replay, START_SUBMIT, END_SUBMIT) + block(replay, SUBMIT_OR_RETRY))
         env_clear = {"RX_VK_TEST_SUBMIT_REFUSE": ""}
         failed |= compile_and_run(a.cxx, submit, temp, "submit",
                                   [(["on"], env_clear), (["off"], env_clear), (["reset"], env_clear),

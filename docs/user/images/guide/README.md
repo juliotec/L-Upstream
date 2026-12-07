@@ -8,21 +8,17 @@ links to those public files.
 ## Provenance
 
 `manifest.json` records each image's dimensions, SHA-256, capture conditions, application release and reviewed UI
-source hashes. All six launcher images are UI-only captures built from Launcher nightly-52-b1d9f7a9 source
-`b1d9f7a9b19fa99b91ec3e8cd24455d4703d6d25`; they replace the earlier official-AppImage and rc.3 fixture captures.
-The current Graphics image was captured from `b31dccaec81d00c0de7b8f734c6b0255b7d4ffaf` (main 22d0d200, nightly 895,
-with the new striped Longshot logo), because the banner draws `assets/longshot.png`. Its rows, values, help, tab strip
-and footer match the image before it (captured from `e78aa33d`); the logo, the version text and the text's
-antialiasing (another clang and SDL) differ.
+source hashes. The install guide's two (`launcher-welcome.png`, `launcher-build.png`, kind `launcher-capture`) are
+captures of the Rust launcher's window, run from its source with an empty throwaway profile on a virtual display; their
+`capture_notes` say how, and what was staged for the coming release. The four save-transfer images are UI-only captures
+of the earlier launcher, built from Launcher nightly-52-b1d9f7a9 source `b1d9f7a9b19fa99b91ec3e8cd24455d4703d6d25`
+with `scripts/screenshots/`, which drives that launcher only.
+The Graphics tab's image was removed with the menu's rewrite as a script system mod (#2434): its game-free capture
+helper drew the old menu. A new capture waits for a game-free way to draw the new one. Earlier images and their source
+reviews remain in repository history.
 
-Source review: the Graphics image is retained after the later UI-source changes, none of which touches a pictured row; [the queue priority and present probe sources](source-review-3a0339ab.md) and [the Game queue priority row and Frame generation's restart](source-review-36693701.md) say what each input is. No new capture was made.
-The [fullscreen-monitor source review](source-review-fullscreen-monitor.md) records the nightly 680 comparison and
-historical rc.8 comparisons. Earlier images remain in repository history.
-
-The Graphics entry's `captured_source` records that original capture. Its `reviewed_source.revision` gives the
-Git commit last compared with the image. Verify the reviewed source and fixture files with
-`scripts/check_guide_screenshots.py --review-sources`.
-Older reviews may use a `sha256:` revision computed from the sorted file/hash pairs in `reviewed_source.files`.
+An entry's `captured_source` records the capture inputs and its `reviewed_source.revision` the Git commit last compared
+with the image. Verify them with `scripts/check_guide_screenshots.py --review-sources`.
 These are real maintained views rendered with synthetic state, not screenshots of a running game or a claim of
 reproducible official binaries. `captured_source` records the capture inputs; `reviewed_source` records the inputs reviewed for retention.
 
@@ -60,7 +56,7 @@ correct. Extend the source list when the UI gains a dependency or moves to anoth
 | Change | Author's action | Reviewer checks |
 |---|---|---|
 | Longshot menu labels, layout, defaults or available controls | Run the source review below; inspect the affected guide and recapture if it no longer matches. | Correct visible labels and navigation, platform/capability caveats and version caption. |
-| Menu font, ImGui, capture backend or fixture | Rebuild the UI-only fixture and inspect its output; update capture provenance if replacing the PNG. | Only bundled redistributable fonts, real menu code, no game assets, private paths or save data. |
+| Menu font, the mods' UI (which draws the menu), or capture backend | Recapture from a game run with the menu open (below: there is no UI-only fixture now) and inspect it; update capture provenance if replacing the PNG. | Only bundled redistributable fonts, real menu code, no game assets, private paths or save data. |
 | Launcher screens, navigation, file/save workflow or release | Review from the candidate Launcher checkout with `--launcher-source`; open a companion Longshot documentation PR when needed. | Windows/Linux behavior and exact action names against that release, using empty or synthetic state. |
 | Implementation-only change with identical visible behavior | Retain the capture only after comparison; record the newer reviewed revision/hashes and the reason for retaining it. | Evidence that the affected controls and written steps still match; no automatic hash refresh. |
 
@@ -126,55 +122,11 @@ and the rendered pages inspected. A passing integrity check alone is not a visua
 
 ## UI-only settings fixture
 
-`scripts/screenshots/menu.cpp` compiles the real `gpu/vk/vk_menu.cpp`, the menu's model and feature modules
-(`gpu/vk/menu_model.cpp`, `gpu/vk/menu/*.cpp`, which hold most of its rows), translation code and bundled ImGui. It calls
-its drawing function with deterministic illustrative settings and renders the resulting geometry through SDL2's
-software renderer. It uses bundled Libertinus fonts over a solid background and draws the banner's logo from `assets/longshot.png`. It does not initialize a game,
-Vulkan device, game-font loader, saved configuration or save workflow. Hardware-specific capabilities are disabled
-fixture inputs. The result is an explicitly captioned UI-only example, not a runtime screenshot or a configuration
-recommendation. Differences from a live Vulkan presentation have not been validated.
-
-On Linux, install a C++20 compiler, Python 3, pkg-config, SDL2/libpng development files and Vulkan headers, then run:
-
-```sh
-python -I scripts/screenshots/capture_menu.py \
-  --source /path/to/clean/Longshot-checkout \
-  --vulkan-headers /path/to/include \
-  --output /tmp/longshot-menu-capture
-```
-
-`--vulkan-headers` must contain `vulkan/vulkan.h`; no Vulkan runtime or private game files are needed. The source
-checkout must include bundled ImGui, Libertinus and `assets/longshot.png`. This optional local capture build is separate from site builds
-and the lightweight CI guard. It outputs Graphics, Audio and Controls PNGs plus `menu-capture.json`; currently only
-the Graphics image is published. Inspect the output before copying a selected image into this directory.
-
-For an older source without `gpu/vk/menu_model.cpp`, use the helper that matches its menu layout. For the
-historical rc.8 comparison, run `scripts/screenshots/capture_menu.py` from a checkout of `f4fa8dae` with
-`--source` pointing at the clean rc.8 checkout (`2f1c0c9c`). Use the current helper for modular sources.
-The current helper reports an unsupported source before compiling.
-
-Run the Linux smoke check with the same compiler and Vulkan headers you use for capture:
-
-```sh
-python -I -B scripts/screenshots/check_menu_capture.py --cxx clang++ --vulkan-headers /path/to/include
-```
-
-It links the maintained menu and renders Graphics in a temporary directory. The fast guide workflow checks
-image integrity and source drift without compiling the fixture.
-
-For the Sprint change, compare the published Graphics image with a capture from the updated head, including the
-visible labels, values, selected help and navigation. Record the comparison and reviewed source hashes in the
-manifest if it still matches; otherwise replace the image and record the new capture provenance.
-
-The helper derives repository input hashes from the compiler's dependency list and rejects dirty or untracked
-capture inputs. It records the source revision, fixture hashes, compiler/library versions and explicit display
-state. Preserve those records in the manifest when replacing an image. Recheck the dependency set when menu code
-changes: a successful old dependency hash check cannot detect an entirely new, unlisted dependency by itself.
-
-For a matched Screen-section comparison, add `--views graphics graphics-screen`. The optional
-`graphics-screen` view selects the maintained Fullscreen row by name on both revisions and fails if it is absent.
-It retains the same illustrative display, defaults and software renderer; no real monitor is probed. The standard
-`graphics` view stays at the first row and remains the canonical Quality-preset illustration.
+The game-free menu fixture (`scripts/screenshots/menu.cpp`, `capture_menu.py`, `check_menu_capture.py`) compiled the
+C++ menu's drawing, which is gone: the Insert menu's rows are the menu system mod's (`game/mods/menu`, TypeScript, drawn
+by the mods' UI). Until a capture path for it exists, a settings screenshot is taken from a game run with the menu open
+(`RX_VK_SHOTS` with `RX_VK_SHOT_MENU=1`, which draws the menu's page and the mods' HUDs into the shots as a window shows them, docs/dev/developing.md) has the game's picture behind it, which a shared image
+cannot hold; the Graphics image waits for a game-free capture.
 
 ## Launcher decision screens
 
@@ -229,11 +181,10 @@ small screens. These placements implement the independent UI and documentation r
 |---|---|---|---|
 | Install | Welcome | Press **Build**, before later build/Play instructions | Where do I start? |
 | Install | Game files | **Browse…**, drag/drop or **romfs and exefs folders** | What should I select next? |
-| Settings | Graphics layout | Navigation table and shortcut note, before persistence/restart details | Where are the tabs, values and help? |
-| Transfer a save | Home with Manage saves | Opening navigation instruction | How do I reach the Saves page? |
-| Transfer a save | Empty Saves page | After preparation, before the import/export procedures | Which action brings saves in or sends them out? |
-| Transfer a save | Import chooser | Inside emulator-import step 3, before confirmation | What if my emulator is not listed? |
-| Transfer a save | Import confirmation | Inside step 4, before pressing **Import** | What will be replaced, and where is the backup? |
+| Updates & saves | Home with Manage saves | Opening navigation instruction | How do I reach the Saves page? |
+| Updates & saves | Empty Saves page | After preparation, before the import/export procedures | Which action brings saves in or sends them out? |
+| Updates & saves | Import chooser | Inside emulator-import step 3, before confirmation | What if my emulator is not listed? |
+| Updates & saves | Import confirmation | Inside step 4, before pressing **Import** | What will be replaced, and where is the backup? |
 
 The two import images and their captions must stay inside their numbered list items. The site test checks that they
 remain with the relevant action. The updates overview links to the transfer guide; do not duplicate this sequence

@@ -8,7 +8,7 @@
    Mouse: a click in the window captures the mouse (hidden, kept in the window), Esc or leaving the window releases
    it (nn_hid.c reads its motion). While the Insert menu is open the mouse is free (the cursor shown, for the menu's
    clicks: hos_mouse_pointer) and the game gets none of it; the capture it had comes back when the menu closes. The same
-   while one of the game's own menus is open (game/oot_menu.c: hos_mouse_game_menu each frame it runs), its clicks and
+   while one of the game's own menus is open (game-core's menus.rs: hos_mouse_game_menu each frame it runs), its clicks and
    wheel for that menu (hos_mouse_game_pointer). */
 #include "hos.h"
 void hos_input_clear_toggles(void);
@@ -17,18 +17,22 @@ void hos_input_clear_toggles(void);
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <imm.h>   /* (longshot: UI's text fields, the input method's composition; imm32.dll loaded when first needed) */
 #include "hos_paths.h"   /* (hos_game_title: the game's own name, from its folder) */
 #include "../gpu/render/rx.h"
 void rx_close_asked(void);   /* host/rx_backend.c */
 #include "../gpu/vk/vk_api.h"
+#include "../gpu/vk/ui_draw.h"   /* (MkwUiPopoutAsk: the pop-out windows UI asks for) */
 #include "display_pointer.h"
 #include "launcher_startup.h"
 #include "fullscreen_monitor.h"
+#include "fullscreen_style.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include "game_settings.h"   /* the game's settings snapshot */
 
-void hos_relaunch_ask(void);        /* (host/hos_relaunch.c) */
+void hos_restart_ask(void);        /* (host/hos_close.c) */
 void hos_window_closed_exit(void);
 int hos_text_focus(void);          /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
 void hos_text_put(uint32_t c);
@@ -70,7 +74,7 @@ static HosPointer pointer = HOS_POINTER_INIT;
 static int menu_open, captured_before_menu;
 static int pointer_tracking;
 /* Esc let the captured mouse go just before it opened the Insert menu (WM_KEYDOWN; Menu shortcut "Insert,
-   F1 or Esc", gpu/vk/vk_menu.cpp): the capture that comes back when the menu closes. Spent by the next capture or menu */
+   F1 or Esc", gpu/vk/settings/): the capture that comes back when the menu closes. Spent by the next capture or menu */
 static int esc_had_capture;
 /* the game's own menus: open while one of their screens runs with the mouse (stamped each frame on the
    game's thread), their clicks */
@@ -84,16 +88,38 @@ static HosPointer game_pointer = HOS_POINTER_INIT;
 /* The cursor over the game's window, in play and in the game's menus (not the Insert menu), is shown until the pads or
    the keys are used (nn_hid.c: hos_player_input_ns) and again once the mouse is (moved or a button pressed): a player on
    a controller sees it only until the first input, and a mouse at rest takes no part in the menus (no pointing or clicks
-   while hidden). The wheel works hidden too, and does not show it: a button held (R, for the item choice) counts as the
+   while hidden). It hides after the mouse has been still for the idle delay while the window is in front, too, unless
+   the Insert menu or a game menu has the pointer (their clicks need it shown); coming back to the window starts that
+   delay again. The wheel works hidden too, and does not show it: a button held (R, for the item choice) counts as the
    pad in use, and hid the cursor again at each notch. gm_mx, gm_my: the last point a move counted at, in screen
    coordinates */
 int64_t hos_player_input_ns(void);
 static volatile LONG gm_shown = 1, gm_mx = -1, gm_my = -1;
 static volatile LONG64 gm_mouse_ns;
+/* (the idle delay: 2.5 s, long enough to find the pointer again after reading a screen and short enough that it is gone
+   before it is in the way. The window's timer asks every 250 ms, so the hide lands within it) */
+#define GM_IDLE_HIDE_NS 2500000000LL
 static void gm_mouse_used(void) { InterlockedExchange64(&gm_mouse_ns, (LONG64)hos_now_ns()); InterlockedExchange(&gm_shown, 1); }
 static int gm_cursor_shown(void) {
     if (gm_shown && hos_player_input_ns() > InterlockedCompareExchange64(&gm_mouse_ns, 0, 0)) InterlockedExchange(&gm_shown, 0);
     return (int)gm_shown;
+}
+/* The idle delay, asked by the window's timer and WM_SETCURSOR: the window thread only, where the mouse's use is stamped
+   and the menus' state is current (gm_cursor_shown is asked on the game's thread too). Coming back in front starts the
+   delay again, and shows a cursor only the delay had hidden: not one the pads or keys hid, nor a game menu's (hidden till
+   the mouse is used there). The free cursor only: the capture's own Hide, and its camera motion, are no idle use */
+static int gm_focused;
+static void gm_focus_changed(int focused) {
+    if (focused && !gm_focused && !game_menu_open && hos_player_input_ns() <= InterlockedCompareExchange64(&gm_mouse_ns, 0, 0))
+        gm_mouse_used();
+    gm_focused = focused;
+}
+static void gm_idle_tick(HWND w) {
+    const int focused = GetForegroundWindow() == w;
+    gm_focus_changed(focused);
+    if (focused && gm_shown && !menu_open && !game_menu_open && !mouse_captured &&
+        (LONG64)hos_now_ns() - InterlockedCompareExchange64(&gm_mouse_ns, 0, 0) >= GM_IDLE_HIDE_NS)
+        InterlockedExchange(&gm_shown, 0);
 }
 /* Whether a move to (x, y) is the mouse used, from the last point one counted at (ax, ay). While the cursor is shown any
    other point is. While it is hidden only one more than slack pixels away: a bumped desk or a sensor's noise does not
@@ -117,7 +143,9 @@ static void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) {
     sample.x = at.x, sample.y = at.y, sample.width = rc.right, sample.height = rc.bottom;
     sample.held = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? HOS_MOUSE_LEFT : 0) |
                   ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? HOS_MOUSE_RIGHT : 0) |
-                  ((GetAsyncKeyState(VK_MBUTTON) & 0x8000) ? HOS_MOUSE_MIDDLE : 0);
+                  ((GetAsyncKeyState(VK_MBUTTON) & 0x8000) ? HOS_MOUSE_MIDDLE : 0) |
+                  ((GetAsyncKeyState(VK_XBUTTON1) & 0x8000) ? HOS_MOUSE_X1 : 0) |
+                  ((GetAsyncKeyState(VK_XBUTTON2) & 0x8000) ? HOS_MOUSE_X2 : 0);
     const int inside = at.x >= 0 && at.y >= 0 && at.x < rc.right && at.y < rc.bottom;
     const int active = valid && !IsIconic(w) && GetForegroundWindow() == w &&
                        ((inside && over) || GetCapture() == w);
@@ -202,11 +230,41 @@ static void refresh_monitors(void) {
     EnumDisplayMonitors(NULL,NULL,collect_monitor,0);
     hos_monitor_publish(window_monitors,window_monitor_count,hwnd!=NULL);
 }
-void hos_monitor_prepare(void) { hos_monitor_load(); refresh_monitors(); }
+void hos_monitor_prepare(void) { refresh_monitors(); }
 static HMONITOR fullscreen_target(HWND w) {
     char wanted[512]; hos_monitor_wanted(wanted);
     int pick=hos_monitor_find(window_monitors,window_monitor_count,wanted);
     return pick>=0?window_monitor_handles[pick]:MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST);
+}
+
+/* Whether the fullscreen window is the framed one now (HOS_FULLSCREEN_FRAMED, and its mark was taken): what the window
+   procedure goes by, not the switch, which the plain fallback window also runs under. The window thread's alone. */
+static int framed_fullscreen;
+/* HOS_FULLSCREEN_FRAMED (fullscreen_style.h): read once, said once when it asks for anything */
+static int fullscreen_framed(void) {
+    static int mode = -1;
+    if (mode < 0) {
+        mode = env_on_or("HOS_FULLSCREEN_FRAMED", 1) ? 1 : 0;   /* (on unless set off: 0, off, false, no) */
+        hos_log(mode ? "display: framed fullscreen: the fullscreen window keeps its caption's style, with no frame area (HOS_FULLSCREEN_FRAMED=0: plain)"
+                     : "display: HOS_FULLSCREEN_FRAMED=0: the fullscreen window is the plain borderless one");
+    }
+    return mode;
+}
+/* The framed fullscreen window drawn by the desktop (another window over it, Alt+Tab): square corners and no border line,
+   as the plain one; back to Windows' own when it is a window again. Where dwmapi has no such attribute nothing happens. */
+static void fullscreen_frame_plain(HWND w, int on) {
+    static HRESULT (WINAPI *set_attribute)(HWND, DWORD, LPCVOID, DWORD);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        const HMODULE dwm = LoadLibraryExA("dwmapi.dll", NULL, 0x00000800);   /* (LOAD_LIBRARY_SEARCH_SYSTEM32: Windows' own only) */
+        if (dwm) set_attribute = (HRESULT (WINAPI *)(HWND, DWORD, LPCVOID, DWORD))(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    }
+    if (!set_attribute) return;
+    const DWORD corner = on ? 1 : 0;                       /* DWMWCP_DONOTROUND : DWMWCP_DEFAULT */
+    const DWORD border = on ? 0xFFFFFFFEu : 0xFFFFFFFFu;   /* DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT */
+    set_attribute(w, 33, &corner, sizeof corner);          /* DWMWA_WINDOW_CORNER_PREFERENCE */
+    set_attribute(w, 34, &border, sizeof border);          /* DWMWA_BORDER_COLOR */
 }
 
 static void set_fullscreen(HWND w, int on) {
@@ -222,21 +280,32 @@ static void set_fullscreen(HWND w, int on) {
             windowed_place.length = sizeof windowed_place;
             if (!GetWindowPlacement(w,&windowed_place)) return;
         }
-        SetWindowLongA(w,GWL_STYLE,style&~WS_OVERLAPPEDWINDOW);
-        if (GetWindowLongA(w,GWL_STYLE)!=(style&~WS_OVERLAPPEDWINDOW)) {
+        const int framed=fullscreen_framed();
+        const LONG fullscreen_style=(LONG)hos_fullscreen_style(style,WS_OVERLAPPEDWINDOW,framed);
+        SetWindowLongA(w,GWL_STYLE,fullscreen_style);
+        if (GetWindowLongA(w,GWL_STYLE)!=fullscreen_style) {
             hos_log("display: fullscreen style request failed");
             return;
         }
-        const int was_fullscreen=fullscreen;
+        const int was_fullscreen=fullscreen, was_framed=framed_fullscreen;
+        framed_fullscreen=framed;   /* (before the move: its WM_NCCALCSIZE is the framed window's already) */
         fullscreen=1; /* re-entrant WM_DPICHANGED must not apply a windowed suggested rectangle */
         if (!SetWindowPos(w,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,
                           mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_NOOWNERZORDER|SWP_FRAMECHANGED)) {
             SetWindowLongA(w,GWL_STYLE,style);
             fullscreen=was_fullscreen;
+            framed_fullscreen=was_framed;
             hos_log("display: fullscreen monitor request failed (%lu)",(unsigned long)GetLastError());
             return;
         }
         fullscreen=1;
+        if (framed && !SetPropA(w,HOS_FS_FRAMED_PROP,(HANDLE)1)) {
+            /* (unmarked, the Insert menu's row would read its caption as a window: the plain fullscreen window instead) */
+            hos_log("display: the framed fullscreen window could not be marked (%lu): the plain one",(unsigned long)GetLastError());
+            framed_fullscreen=0;
+            SetWindowLongA(w,GWL_STYLE,style&~WS_OVERLAPPEDWINDOW);
+            SetWindowPos(w,NULL,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_FRAMECHANGED);
+        } else if (framed) fullscreen_frame_plain(w,1);
     } else {
         SetWindowLongA(w, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
         fullscreen=0;
@@ -250,6 +319,10 @@ static void set_fullscreen(HWND w, int on) {
         if (!SetWindowPos(w, NULL, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED))
             hos_log("display: refreshing restored window frame failed (%lu)",(unsigned long)GetLastError());
+        /* (the mark goes last: until here the Insert menu's row still reads fullscreen, as on a failed restore above) */
+        RemovePropA(w,HOS_FS_FRAMED_PROP);
+        if (framed_fullscreen) fullscreen_frame_plain(w,0);
+        framed_fullscreen=0;
     }
     if (mouse_captured) { mouse_capture(w,0); mouse_capture(w,1); }
     refresh_monitors();
@@ -279,9 +352,14 @@ static void gm_mouse_moved(HWND w) {
     gm_mouse_used();
 }
 
+/* game/game.h: the builder's clip_cursor (1 held, 0 not, -1 no builder that serves it) */
+int game_builder_clip_cursor(int on);
+/* whether the game asked the builder for the cursor's clip (its own ClipCursor refused): let go with the capture, answered
+   or not (an answer that came late may have clipped it; the builder lets go only its own clip) */
+static int builder_clip;
+
 static void mouse_capture(HWND w, int on) {
-    int rx_option(int id, int otherwise);
-    if (on && rx_option(6, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
+    if (on && HOS_SETTING(mouse_camera, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
     if (on == (int)mouse_captured) return;
     mouse_captured = on;
     InterlockedExchange(&mouse_dx, 0);
@@ -298,11 +376,26 @@ static void mouse_capture(HWND w, int on) {
         RECT rc;
         GetClientRect(w, &rc);
         MapWindowPoints(w, NULL, (POINT *)&rc, 2);
-        ClipCursor(&rc);
+        if (!ClipCursor(&rc)) {
+            /* (refused: the sandbox's AppContainer has no WINSTA_WRITEATTRIBUTES, error 5, and the cursor would run onto the
+               other monitors; the builder holds it in this window for the game, its window in front alone) */
+            const DWORD err = GetLastError();
+            const int held = game_builder_clip_cursor(1);
+            builder_clip = held != -1;
+            static int told;
+            if (!told) {
+                told = 1;
+                hos_log("display: the cursor's clip refused (error %lu): %s", (unsigned long)err,
+                        held == 1 ? "held by the builder" : "not held: it can leave the window");
+            }
+        }
         if (!cursor_hidden) { ShowCursor(FALSE); cursor_hidden = 1; }
     } else {
         ClipCursor(NULL);
+        if (builder_clip) { game_builder_clip_cursor(0); builder_clip = 0; }
         if (cursor_hidden) { ShowCursor(TRUE); cursor_hidden = 0; }
+        /* (the free cursor's idle delay starts now: after the pads' rule is asked, so a pad used while captured still hides it) */
+        if (gm_cursor_shown()) InterlockedExchange64(&gm_mouse_ns, (LONG64)hos_now_ns());
     }
     pointer_update(w, 0, 0);
 }
@@ -313,10 +406,36 @@ static void gm_cursor_off(HWND w) {
     RECT rc;
     if (GetCursorPos(&p) && ScreenToClient(w, &p) && GetClientRect(w, &rc) && PtInRect(&rc, p)) SetCursor(NULL);
 }
+
+/* (longshot, MkwVkHost.cursor, version 88) the cursor's shape UI asks for over what is under the pointer (gpu/vk/ui_draw.h's
+   MKW_UI_CURSOR_*: the arrow, a hand over what a click works, an I-beam over a text field...): kept here, set by
+   WM_SETCURSOR over the client area while the cursor shows; a change is set at once by WM_APP + 16. The system's cursors,
+   each loaded once. The presenting thread asks, only when the shape changed; the window's thread sets it */
+static volatile LONG cursor_shape;
+void hos_display_cursor(uint32_t shape) {
+    if (InterlockedExchange(&cursor_shape, (LONG)shape) != (LONG)shape && hwnd) PostMessageA(hwnd, WM_APP + 16, 0, 0);
+}
+static HCURSOR cursor_of(LONG shape) {
+    static const LPCTSTR ids[] = {IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEWE, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEALL,
+                                  IDC_CROSS};   /* (in MKW_UI_CURSOR_*'s order) */
+    static HCURSOR loaded[sizeof ids / sizeof ids[0]];
+    if (shape < 0 || shape >= (LONG)(sizeof ids / sizeof ids[0])) shape = 0;
+    if (!loaded[shape]) loaded[shape] = LoadCursor(NULL, ids[shape]);
+    return loaded[shape];
+}
+/* the shape set now while the cursor shows over the client area (not at the next move's WM_SETCURSOR) */
+static void cursor_shape_now(HWND w) {
+    POINT p;
+    RECT rc;
+    if (mouse_captured || (!menu_open && !gm_cursor_shown()) || GetForegroundWindow() != w) return;
+    if (GetCursorPos(&p) && ScreenToClient(w, &p) && GetClientRect(w, &rc) && PtInRect(&rc, p))
+        SetCursor(cursor_of(cursor_shape));
+}
 /* a menu opened (the Insert menu or the game's): the mouse let go (its capture kept for later); both closed: the capture
    back, if the window still has the focus */
 static void menus_mouse(HWND w, int insert_open, int game_open) {
     const int was = menu_open || game_menu_open, now = insert_open || game_open, game_was = game_menu_open;
+    const int insert_opened = insert_open && !menu_open;
     if ((insert_open && !menu_open) || (game_open && !game_was)) hos_input_clear_toggles();
     menu_open = insert_open, game_menu_open = game_open;
     InterlockedExchange(&game_menu_mouse, game_open && !insert_open);
@@ -338,6 +457,7 @@ static void menus_mouse(HWND w, int insert_open, int game_open) {
     }
     /* (a game menu opened: its cursor hidden till the mouse is used, at once; the release above showed it) */
     if (game_open && !game_was && !insert_open) gm_cursor_off(w);
+    if (insert_opened) cursor_shape_now(w);
     hos_pointer_reset(&pointer);
     hos_pointer_reset(&game_pointer);
     pointer_update(w, 0, 0);
@@ -348,17 +468,17 @@ static void menu_mouse(HWND w, int open, int opened_by_escape) {
     menus_mouse(w, open, game_menu_open);
 }
 
-/* (game/oot_menu.c, the game's thread) one of the game's menus ran this frame */
+/* (game-core's menus.rs, the game's thread) one of the game's menus ran this frame */
 void hos_mouse_game_menu(void) {
     const LONG64 before = InterlockedExchange64(&game_menu_seen_ns, (LONG64)hos_now_ns());
     if (!before && hwnd) PostMessageA(hwnd, WM_APP + 10, 1, 0);
 }
-/* (game/oot_menu.c, the game's thread) frames go on with none of the game's menus holding the mouse: closed now */
+/* (game-core's menus.rs, the game's thread) frames go on with none of the game's menus holding the mouse: closed now */
 void hos_mouse_game_menu_gone(void) {
     const LONG64 seen = InterlockedCompareExchange64(&game_menu_seen_ns, 0, 0);
     if (seen && hwnd && InterlockedCompareExchange64(&game_menu_seen_ns, 0, seen) == seen) PostMessageA(hwnd, WM_APP + 11, 0, 0);
 }
-/* (game/oot_menu.c, the game's thread) the wheel's notches since the last call, for a screen that takes only the wheel
+/* (game-core's menus.rs, the game's thread) the wheel's notches since the last call, for a screen that takes only the wheel
    and leaves the mouse as it is (the R button's item choice, in play: the mouse the camera's). Notches count only while
    such a screen reads them (a call in the last 200 ms): a wheel turned in play does not wait for the next one */
 static volatile LONG play_wheel;
@@ -370,6 +490,8 @@ int hos_mouse_wheel_take(void) {
     if (wl % WHEEL_DELTA) InterlockedExchangeAdd(&play_wheel, wl % WHEEL_DELTA);
     return wl / WHEEL_DELTA;
 }
+/* (the game side's mouse::left_held) the left mouse button held now */
+int hos_mouse_left_held(void) { return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0; }
 /* the free mouse over the game's menus: its position (client pixels) and the window's size, the buttons pressed
    (HOS_MOUSE_*) and the wheel's notches since the last call. 0 when the Insert menu has it or it is outside the window;
    2 while the cursor is hidden: the wheel only (no presses; the position is not one to point with) */
@@ -384,6 +506,15 @@ int hos_mouse_game_pointer(int *x, int *y, int *w, int *h, uint32_t *pressed, in
     *wheel = sample.wheel;
     return shown ? 1 : 2;
 }
+/* A mouse button's message (down or up): its HOS_MOUSE_* bit, the side buttons' (Mouse 4, Mouse 5) by its wParam; 0 for
+   another message */
+static uint32_t button_bit(UINT msg, WPARAM wp) {
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) return HOS_MOUSE_LEFT;
+    if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) return HOS_MOUSE_RIGHT;
+    if (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP) return HOS_MOUSE_MIDDLE;
+    if (msg != WM_XBUTTONDOWN && msg != WM_XBUTTONUP) return 0;
+    return GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? HOS_MOUSE_X1 : GET_XBUTTON_WPARAM(wp) == XBUTTON2 ? HOS_MOUSE_X2 : 0;
+}
 static void game_menu_press(LPARAM lp, LONG bit) {
     const POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
     gm_mouse_used();
@@ -391,26 +522,140 @@ static void game_menu_press(LPARAM lp, LONG bit) {
 }
 static void menu_press(HWND w, LPARAM lp, LONG bit) {   /* (a click while the menu is open: the menu's) */
     const POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
+    gm_mouse_used();   /* (the mouse used, as on Linux: a click that closes the menu leaves the cursor shown, its idle delay anew) */
     SetCapture(w);   /* a drag past the window edge still reaches it */
     pointer_publish_at(w, at, (uint32_t)bit, 0);
 }
 /* (longshot) the clipboard's first line into the Insert menu's text field that has the keyboard (Ctrl+V, Shift+Insert, or the
    menu's own Paste: WM_APP + 12), as typed: its characters as code points, a pair of UTF-16 halves as one */
 void hos_text_paste(uint32_t c);   /* rx_backend.c: clipboard provenance survives Keyboard Auto/Off */
-static void paste_clipboard(HWND w) {
-    if (!hos_text_focus() || !OpenClipboard(w)) return;
+static uint32_t clipboard_line(HWND w, uint32_t *out, uint32_t max) {   /* (also a pop-out window's paste) */
+    uint32_t n = 0;
+    if (!OpenClipboard(w)) return 0;
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     const WCHAR *t = data ? (const WCHAR *)GlobalLock(data) : NULL;
-    for (size_t i = 0; t && t[i] && t[i] != '\r' && t[i] != '\n'; i++) {
+    for (size_t i = 0; t && t[i] && t[i] != '\r' && t[i] != '\n' && n < max; i++) {
         uint32_t c = t[i];
         if (c >= 0xD800 && c < 0xDC00 && t[i + 1] >= 0xDC00 && t[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (t[++i] - 0xDC00);
-        hos_text_paste(c);
+        out[n++] = c;
     }
     if (t) GlobalUnlock(data);
     CloseClipboard();
+    return n;
+}
+static void paste_clipboard(HWND w) {
+    uint32_t c[256];   /* (rx_backend.c's TEXT_QUEUE: no more is taken) */
+    const uint32_t n = hos_text_focus() ? clipboard_line(w, c, 256) : 0;
+    for (uint32_t i = 0; i < n; i++) hos_text_paste(c[i]);
 }
 void hos_display_paste(void) {
     if (hwnd) PostMessageA(hwnd, WM_APP + 12, 0, 0);
+}
+/* (longshot, UI's text fields: rx_backend.c's version 66) the input method's composition read as the player types it
+   (shown in the field, not in the input method's own window), what it gives typed (as code points: the window is an ANSI
+   one, whose WM_CHAR drops a double-byte character), its windows placed by the field's caret, and the clipboard written */
+void hos_text_compose(const char *utf8, int caret_chars);
+int hos_text_area(float out[4]);
+char *hos_clipboard_take(void);
+void hos_display_text_area(void) {
+    if (hwnd) PostMessageA(hwnd, WM_APP + 14, 0, 0);
+}
+void hos_display_clipboard(void) {
+    if (hwnd) PostMessageA(hwnd, WM_APP + 15, 0, 0);
+}
+static struct {
+    int tried;
+    HIMC(WINAPI *get)(HWND);
+    BOOL(WINAPI *release)(HWND, HIMC);
+    LONG(WINAPI *string)(HIMC, DWORD, LPVOID, DWORD);
+    BOOL(WINAPI *window)(HIMC, LPCOMPOSITIONFORM);
+    BOOL(WINAPI *candidate)(HIMC, LPCANDIDATEFORM);
+} imm;
+static int imm_ready(void) {
+    if (!imm.tried) {
+        imm.tried = 1;
+        HMODULE m = LoadLibraryExA("imm32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (m) {
+            *(FARPROC *)&imm.get = GetProcAddress(m, "ImmGetContext");
+            *(FARPROC *)&imm.release = GetProcAddress(m, "ImmReleaseContext");
+            *(FARPROC *)&imm.string = GetProcAddress(m, "ImmGetCompositionStringW");
+            *(FARPROC *)&imm.window = GetProcAddress(m, "ImmSetCompositionWindow");
+            *(FARPROC *)&imm.candidate = GetProcAddress(m, "ImmSetCandidateWindow");
+        }
+    }
+    return imm.get && imm.release && imm.string;
+}
+/* one of the composition's strings (GCS_COMPSTR, GCS_RESULTSTR) as UTF-8 into out (cut at a character), its length in
+   UTF-16 units into *units */
+static void imm_text(HIMC c, DWORD which, char *out, int max, int *units) {
+    WCHAR w[128];
+    const LONG bytes = imm.string(c, which, w, sizeof w);
+    const int n = bytes > 0 ? (int)(bytes / 2) : 0;
+    *units = n;
+    const int got = n ? WideCharToMultiByte(CP_UTF8, 0, w, n, out, max - 1, NULL, NULL) : 0;
+    out[got > 0 ? got : 0] = 0;
+}
+/* WM_IME_COMPOSITION while a field has the keyboard: 1 when it was taken (the composition the field's; the result typed) */
+static int ime_composition(HWND w, LPARAM lp) {
+    if (!hos_text_focus() || !imm_ready()) return 0;
+    HIMC c = imm.get(w);
+    if (!c) return 0;
+    char text[256];
+    int units = 0;
+    if (lp & GCS_RESULTSTR) {
+        WCHAR r[128];
+        const LONG bytes = imm.string(c, GCS_RESULTSTR, r, sizeof r);
+        for (int i = 0, n = bytes > 0 ? (int)(bytes / 2) : 0; i < n; i++) {
+            uint32_t ch = r[i];
+            if (ch >= 0xD800 && ch < 0xDC00 && i + 1 < n && r[i + 1] >= 0xDC00 && r[i + 1] < 0xE000)
+                ch = 0x10000 + ((ch - 0xD800) << 10) + (r[++i] - 0xDC00);
+            hos_text_put(ch);
+        }
+        hos_text_compose(NULL, -1);
+    }
+    if (lp & GCS_COMPSTR) {
+        imm_text(c, GCS_COMPSTR, text, sizeof text, &units);
+        const LONG at = (lp & GCS_CURSORPOS) ? imm.string(c, GCS_CURSORPOS, NULL, 0) : -1;
+        hos_text_compose(text, at >= 0 && at <= units ? (int)at : -1);   /* (UTF-16 units: a character each, but for a pair) */
+    }
+    imm.release(w, c);
+    return 1;
+}
+/* WM_APP + 14: the input method's composition and candidate windows by the field's caret */
+static void ime_place(HWND w) {
+    float f[4];
+    if (!hos_text_area(f) || !imm_ready() || !imm.window) return;
+    RECT r;
+    GetClientRect(w, &r);
+    const LONG cw = r.right - r.left, ch = r.bottom - r.top;
+    HIMC c = imm.get(w);
+    if (!c) return;
+    COMPOSITIONFORM cf = {CFS_POINT, {(LONG)(f[0] * cw), (LONG)(f[3] * ch)}, {0, 0, 0, 0}};
+    imm.window(c, &cf);
+    if (imm.candidate) {
+        CANDIDATEFORM cand = {0, CFS_EXCLUDE, {(LONG)(f[0] * cw), (LONG)(f[3] * ch)},
+                              {(LONG)(f[0] * cw), (LONG)(f[1] * ch), (LONG)(f[2] * cw) + 1, (LONG)(f[3] * ch)}};
+        imm.candidate(c, &cand);
+    }
+    imm.release(w, c);
+}
+/* WM_APP + 15: the text UI copied on the clipboard, as UTF-16 */
+static void clipboard_write(HWND w) {
+    char *t = hos_clipboard_take();
+    const int n = t ? MultiByteToWideChar(CP_UTF8, 0, t, -1, NULL, 0) : 0;
+    HGLOBAL g = n > 0 ? GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)n * sizeof(WCHAR)) : NULL;
+    WCHAR *wt = g ? (WCHAR *)GlobalLock(g) : NULL;
+    if (wt) {
+        MultiByteToWideChar(CP_UTF8, 0, t, -1, wt, n);
+        GlobalUnlock(g);
+        if (OpenClipboard(w)) {
+            EmptyClipboard();
+            if (SetClipboardData(CF_UNICODETEXT, g)) g = NULL;   /* (the system's now) */
+            CloseClipboard();
+        }
+    }
+    if (g) GlobalFree(g);
+    free(t);
 }
 
 /* The first game frame asks the window thread to reveal the window. */
@@ -447,8 +692,42 @@ static void set_window_icons(HWND w, UINT dpi) {
     }
 }
 
+static void popouts_sync(void);   /* (the pop-out windows, at the end of the file) */
+
+/* (host/game_host.h) the Insert menu's Restart now and Quit, to the window's thread */
+/* (game_host.h: the output sizes the game offers, api::services::output) */
+int hos_screen_primary(int *width, int *height) {
+    const int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    if (w <= 0 || h <= 0) return hos_monitor_screen_size(width, height);
+    *width = w, *height = h;
+    return 1;
+}
+int hos_screen_mode(int index, int *width, int *height) {
+    MONITORINFOEXW mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    /* (the primary's modes before there is a window) */
+    const int known = hwnd && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi);
+    DEVMODEW m;
+    memset(&m, 0, sizeof m);
+    m.dmSize = sizeof m;
+    if (index < 0 || !EnumDisplaySettingsW(known ? mi.szDevice : NULL, (DWORD)index, &m)) return 0;
+    *width = (int)m.dmPelsWidth, *height = (int)m.dmPelsHeight;
+    return 1;
+}
+int hos_window_menu_mouse(int free, int esc_opened) {
+    if (!hwnd) return 0;
+    PostMessageA(hwnd, WM_APP + 8, free != 0, free && esc_opened);
+    return 1;
+}
+void hos_window_restart(void) { if (hwnd) PostMessageA(hwnd, WM_APP + 9, 0, 0); }
+void hos_window_quit(void) { if (hwnd) PostMessageA(hwnd, WM_CLOSE, 0, 0); }
+
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_APP + 17:   /* (longshot: the pop-out windows asked changed, MkwVkHost.popouts) */
+        popouts_sync();
+        return 0;
     case WM_MOUSEMOVE: {
         if (mouse_captured) return 0;
         gm_mouse_moved(w);
@@ -476,13 +755,21 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (menu_open) menu_press(w, lp, HOS_MOUSE_MIDDLE);
         else if (game_menu_open) game_menu_press(lp, HOS_MOUSE_MIDDLE);
         return 0;
+    case WM_XBUTTONDOWN:   /* (the side buttons, Mouse 4 and 5: the Insert menu's, so a Keybind can take one, #3226; in a
+                              game menu and in play their controls', read by nn_hid.c, so not game_menu_press) */
+        if (!menu_open) break;
+        menu_press(w, lp, button_bit(msg, wp));
+        return TRUE;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
     case WM_MBUTTONUP:
-        if (GetCapture() == w && !(wp & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) ReleaseCapture();
+    case WM_XBUTTONUP:
+        if (GetCapture() == w && !(wp & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) ReleaseCapture();
         pointer_update(w, 0, 0);
-        return 0;
-    case WM_APP + 8:   /* (the Insert menu opened or closed: gpu/vk/vk_menu.cpp) */
+        if (msg != WM_XBUTTONUP) return 0;
+        if (menu_open) return TRUE;
+        break;   /* (out of the Insert menu a side button goes on to DefWindowProc, as before) */
+    case WM_APP + 8:   /* (the Insert menu opened or closed: hos_window_menu_mouse) */
         menu_mouse(w, (int)wp, wp && lp);
         return 0;
     case WM_APP + 10:   /* (a game menu opened: hos_mouse_game_menu) */
@@ -519,11 +806,17 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (game_menu_open && seen && (LONG64)hos_now_ns() - seen > 300000000LL &&
             InterlockedCompareExchange64(&game_menu_seen_ns, 0, seen) == seen)
             menus_mouse(w, menu_open, 0);
-        /* (hidden by the pads or keys: at once, not at the next move's WM_SETCURSOR) */
+        /* (hidden by the pads or keys, or by the idle delay: at once, not at the next move's WM_SETCURSOR) */
+        gm_idle_tick(w);
         if (!menu_open && !gm_cursor_shown() && GetForegroundWindow() == w) gm_cursor_off(w);
         return 0;
     }
     case WM_SYSCOMMAND:
+        /* (an Alt tap, released: DefWindowProc's SC_KEYMENU with no character starts Windows' keyboard menu mode,
+           which then beeps at the next key with no menu to open; Alt+Space's lParam is the space, its system menu) */
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
+        /* (asked only of the framed fullscreen window: the plain one makes no call here) */
+        if (fullscreen && framed_fullscreen && hos_fullscreen_refuses_command(1, 1, IsIconic(w), (unsigned long)wp)) return 0;
         if ((wp & 0xFFF0) == SC_SCREENSAVE && !(wp & SCF_ISSECURE) &&
             renderer && GetForegroundWindow() == w && !IsIconic(w)) {
             BOOL secure = TRUE;   /* unknown or protected policy keeps Windows' normal handling */
@@ -575,7 +868,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!(lp & (1 << 30)) && hos_keyboard_counts((int)wp)) paste_clipboard(w);
             }
             else if (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_HOME || wp == VK_END || wp == VK_BACK || wp == VK_DELETE ||
-                     wp == VK_RETURN || wp == VK_ESCAPE)
+                     wp == VK_RETURN || wp == VK_ESCAPE ||
+                     ((wp == 'A' || wp == 'C' || wp == 'X') && GetKeyState(VK_CONTROL) < 0))   /* (UI's select all, copy, cut) */
                 hos_text_put(HOS_TEXT_KEY | (uint32_t)wp);
         }
         return 0;
@@ -601,9 +895,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         break;
-    case WM_SYSCHAR:   /* (its character: without this Windows beeps, as for an Alt key with no menu) */
-        if (wp == '\r') return 0;
-        break;
+    case WM_SYSCHAR:   /* (every Alt character but space is taken: Windows beeps at one with no menu, and space is its window menu) */
+        if (wp == ' ') break;
+        return 0;
     case WM_APP + 7:   /* (the Insert menu's row) */
         refresh_monitors();
         set_fullscreen(w, (int)wp);
@@ -611,6 +905,24 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP + 12:   /* (longshot: the Insert menu's Paste, MkwVkHost.take_text) */
         paste_clipboard(w);
         return 0;
+    case WM_APP + 14:   /* (longshot: UI's field's caret moved, MkwVkHost.text_area) */
+        ime_place(w);
+        return 0;
+    case WM_APP + 15:   /* (longshot: UI's copy, MkwVkHost.clipboard_put) */
+        clipboard_write(w);
+        return 0;
+    case WM_APP + 16:   /* (longshot: UI's cursor's shape changed, MkwVkHost.cursor) */
+        cursor_shape_now(w);
+        return 0;
+    case WM_IME_SETCONTEXT:   /* (longshot: a field shows the composition itself, so the input method's own window is not drawn) */
+        if (hos_text_focus()) lp &= ~(LPARAM)ISC_SHOWUICOMPOSITIONWINDOW;
+        break;
+    case WM_IME_COMPOSITION:
+        if (ime_composition(w, lp)) return 0;
+        break;
+    case WM_IME_ENDCOMPOSITION:
+        hos_text_compose(NULL, -1);
+        break;
     case WM_NCDESTROY:
         set_window_icons(w, 0);
         break;
@@ -627,10 +939,14 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         hos_background_focus_changed();
         break;
     case WM_SETFOCUS:
+        gm_focus_changed(1);
+        cursor_shape_now(w);
         hos_background_focus_changed();
         pointer_update(w, 0, 0);
         break;
     case WM_KILLFOCUS:
+        gm_focus_changed(0);
+        /* fall through */
     case WM_CANCELMODE:
         hos_input_clear_toggles();
         esc_had_capture = 0;
@@ -639,8 +955,13 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         hos_pointer_reset(&game_pointer);
         break;
     case WM_SETCURSOR:
+        gm_idle_tick(w);
         if ((mouse_captured || (!menu_open && !gm_cursor_shown())) && LOWORD(lp) == HTCLIENT) {
             SetCursor(NULL);
+            return TRUE;
+        }
+        if (LOWORD(lp) == HTCLIENT) {   /* (UI's shape: the class's arrow when it asks for none) */
+            SetCursor(cursor_of(cursor_shape));
             return TRUE;
         }
         break;
@@ -660,6 +981,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         break;
+    case WM_NCCALCSIZE:   /* (HOS_FULLSCREEN_FRAMED: the framed fullscreen window's client area is the whole window) */
+        if (fullscreen && framed_fullscreen && hos_fullscreen_no_frame_area(1, 1, IsIconic(w))) return 0;
+        break;
     case WM_ERASEBKGND:
         return renderer ? 1 : DefWindowProcA(w, msg, wp, lp);
     case WM_APP + 13:
@@ -667,10 +991,16 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (hos_monitor_start_fullscreen()) set_fullscreen(w, 1);
         launcher_game_ready();
         return 0;
-    case WM_APP + 9:   /* (the Insert menu's Restart now: closed as by the player, then started again: host/hos_relaunch.c) */
-        hos_relaunch_ask();
+    case WM_APP + 9:   /* (the Insert menu's Restart now: closed as by the player, then started again by the builder: host/hos_close.c) */
+        hos_restart_ask();
         /* fall through */
     case WM_CLOSE:
+        /* Release cursor capture and hide the window immediately so the player
+           doesn't see a frozen game window while pipeline cache save, swapchain
+           retirement, and save/pad cleanup finish synchronously. The HWND stays
+           valid while hidden so Vulkan swapchain teardown still succeeds. */
+        mouse_capture(w, 0);
+        ShowWindow(w, SW_HIDE);
         rx_close_asked();   /* (a start still preparing the shaders keeps what it made) */
         hos_window_closed_exit();
         return 0;
@@ -779,4 +1109,401 @@ void hos_display_start(void) {
     HANDLE thread = CreateThread(NULL, 0, display_main, NULL, 0, NULL);
     if (!thread) display_start_failed("CreateThread");
     CloseHandle(thread);
+}
+
+/* (longshot, MkwVkHost version 94) The pop-out windows: a mod window UI shows in a system window of its own, beside the game's
+   (a second monitor). The renderer asks for them once a present (hos_display_popouts: opened, closed, sized; what each did
+   since given back) and hands each its picture (hos_display_popout_show: BGRA premultiplied, drawn by the renderer). They
+   are the game window's thread's, as it is: layered windows (UpdateLayeredWindow: the picture's alpha is the window's, its
+   rounded corners see-through), no frame, moved by the title bar UI says (WM_NCHITTEST), their size the picture's. Their
+   mouse, keys and typed text are their own, apart from the game window's; their place is kept for the run, by key */
+enum { POP_MAX = 8, POP_PLACES = 16 };
+typedef struct Pop {
+    uint64_t key;
+    HWND w;
+    int wanted, made, shown, close, failed;
+    float size[2], drag[4];
+    wchar_t title[128];
+    int titled;   /* (the title set on the window is this one) */
+    /* what it did since the last hos_display_popouts */
+    int focused, pointer_in;
+    float x, y;
+    uint32_t held, pressed, released;
+    int wheel;   /* 1/120 notches */
+    uint32_t nkeys, ntext;
+    uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint32_t text[MKW_VK_POPOUT_TEXT];
+    int tracking;
+    /* its picture: the newest the renderer gave, painted by the window's thread */
+    uint8_t *pix;
+    uint32_t pw, ph, pcap;
+    int fresh;
+} Pop;
+static Pop pops[POP_MAX];
+static SRWLOCK pop_lock = SRWLOCK_INIT;
+static struct { uint64_t key; POINT at; } pop_places[POP_PLACES];   /* (where each was last: the run's) */
+static int pop_place_next;
+
+int hos_display_popouts_able(void) {
+    return hwnd && renderer && !env_on("HOS_HEADLESS") && !env_on("HOS_NO_POPOUTS");
+}
+
+static Pop *pop_of_window(HWND w) {
+    for (int i = 0; i < POP_MAX; i++)
+        if (pops[i].w == w) return &pops[i];
+    return NULL;
+}
+
+static float pop_scale(HWND w) { return (float)window_dpi(w) / 96.0f; }
+
+int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {
+    int n = 0, sync = 0;
+    AcquireSRWLockExclusive(&pop_lock);
+    for (int i = 0; i < POP_MAX; i++) pops[i].wanted = 0;
+    for (uint32_t a = 0; a < nwant && want; a++) {
+        Pop *p = NULL;
+        for (int i = 0; i < POP_MAX && !p; i++)
+            if (pops[i].made && pops[i].key == want[a].key) p = &pops[i];
+        for (int i = 0; i < POP_MAX && !p; i++)
+            if (!pops[i].made && !pops[i].w) {
+                p = &pops[i];
+                memset(p, 0, sizeof *p);
+                p->key = want[a].key, p->made = 1, sync = 1;
+            }
+        if (!p) continue;   /* (more than POP_MAX: the rest stay in the picture's UI, never shown) */
+        p->wanted = 1;
+        if (p->size[0] != want[a].size[0] || p->size[1] != want[a].size[1]) sync = 1;
+        memcpy(p->size, want[a].size, sizeof p->size);
+        memcpy(p->drag, want[a].drag, sizeof p->drag);
+        wchar_t t[128];
+        const int units = want[a].title && want[a].ntitle
+                              ? MultiByteToWideChar(CP_UTF8, 0, (const char *)want[a].title, (int)want[a].ntitle, t, 127) : 0;
+        t[units > 0 ? units : 0] = 0;
+        if (wcscmp(t, p->title)) wcscpy(p->title, t), p->titled = 0, sync = 1;
+    }
+    for (int i = 0; i < POP_MAX; i++) {
+        Pop *p = &pops[i];
+        if (p->made && !p->wanted) p->made = 0, sync = 1;   /* (no longer asked: closed by the window's thread) */
+        if (!p->made || !p->w || (uint32_t)n >= max) continue;
+        MkwVkPopout *g = &got[n++];
+        memset(g, 0, sizeof *g);
+        g->key = p->key, g->scale = pop_scale(p->w), g->close = (uint32_t)p->close;
+        /* (a button pressed or let go in it since the last report was over it, whatever came after: a quick click's
+           WM_MOUSELEAVE, posted as its capture ended, would otherwise lose the click) */
+        g->focused = (uint32_t)p->focused, g->pointer_in = (uint32_t)(p->pointer_in || p->pressed || p->released);
+        g->x = p->x, g->y = p->y, g->held = p->held, g->pressed = p->pressed, g->released = p->released;
+        g->wheel = p->wheel / 120, p->wheel %= 120;
+        g->nkeys = p->nkeys, g->ntext = p->ntext;
+        memcpy(g->keys, p->keys, sizeof g->keys);
+        memcpy(g->text, p->text, sizeof g->text);
+        p->pressed = p->released = 0, p->nkeys = p->ntext = 0;
+    }
+    ReleaseSRWLockExclusive(&pop_lock);
+    if (sync && hwnd) PostMessageA(hwnd, WM_APP + 17, 0, 0);
+    return n;
+}
+
+void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride) {
+    if (!bgra || !w || !h || w > 8192 || h > 8192) return;
+    HWND to = NULL;
+    AcquireSRWLockExclusive(&pop_lock);
+    for (int i = 0; i < POP_MAX; i++) {
+        Pop *p = &pops[i];
+        if (!p->made || !p->w || p->key != key) continue;
+        const uint32_t need = w * h * 4;
+        if (p->pcap < need) {
+            uint8_t *n = (uint8_t *)realloc(p->pix, need);
+            if (!n) break;
+            p->pix = n, p->pcap = need;
+        }
+        /* (premultiplied as Windows takes it: no colour above its alpha, which an sRGB image's encoding can leave at an
+           edge's partly covered pixels) */
+        for (uint32_t y = 0; y < h; y++) {
+            const uint8_t *s = (const uint8_t *)bgra + (size_t)y * stride;
+            uint8_t *d = p->pix + (size_t)y * w * 4;
+            for (uint32_t x = 0; x < w; x++, s += 4, d += 4) {
+                const uint8_t a = s[3];
+                d[0] = s[0] < a ? s[0] : a, d[1] = s[1] < a ? s[1] : a, d[2] = s[2] < a ? s[2] : a, d[3] = a;
+            }
+        }
+        p->pw = w, p->ph = h, p->fresh = 1, to = p->w;
+        break;
+    }
+    ReleaseSRWLockExclusive(&pop_lock);
+    if (to) PostMessageW(to, WM_APP + 18, 0, 0);
+}
+
+/* (its window's thread) the newest picture put on the layered window, which takes its size; shown the first time */
+static void pop_paint(HWND w) {
+    uint32_t pw = 0, ph = 0;
+    void *bits = NULL;
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    HDC screen = GetDC(NULL), mem = CreateCompatibleDC(screen);
+    HBITMAP bmp = NULL;
+    int first = 0;
+    POINT at = {0, 0};
+    AcquireSRWLockExclusive(&pop_lock);
+    Pop *p = pop_of_window(w);
+    if (p && p->fresh && p->pix) {
+        pw = p->pw, ph = p->ph;
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = (LONG)pw, bi.bmiHeader.biHeight = -(LONG)ph;   /* (top-down) */
+        bi.bmiHeader.biPlanes = 1, bi.bmiHeader.biBitCount = 32, bi.bmiHeader.biCompression = BI_RGB;
+        bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (bmp && bits) memcpy(bits, p->pix, (size_t)pw * ph * 4);
+        p->fresh = 0;
+        first = !p->shown;
+        p->shown = 1;
+    }
+    ReleaseSRWLockExclusive(&pop_lock);
+    if (bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        SIZE size = {(LONG)pw, (LONG)ph};
+        POINT src = {0, 0};
+        BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        RECT r;
+        GetWindowRect(w, &r);
+        at.x = r.left, at.y = r.top;
+        UpdateLayeredWindow(w, screen, &at, &size, mem, &src, 0, &blend, ULW_ALPHA);
+        SelectObject(mem, old);
+        if (first) ShowWindow(w, SW_SHOWNA);   /* (the game keeps the keyboard: a click on it gives it the focus) */
+    }
+    if (bmp) DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(NULL, screen);
+}
+
+static void pop_place_keep(uint64_t key, POINT at) {
+    for (int i = 0; i < POP_PLACES; i++)
+        if (pop_places[i].key == key) { pop_places[i].at = at; return; }
+    pop_places[pop_place_next].key = key, pop_places[pop_place_next].at = at;
+    pop_place_next = (pop_place_next + 1) % POP_PLACES;
+}
+
+/* Where a new one opens: where it was last this run; else on a monitor other than the game's, in its middle, if there is
+   one; else beside the game window's top-left */
+static POINT pop_place(uint64_t key, int w, int h) {
+    for (int i = 0; i < POP_PLACES; i++)
+        if (pop_places[i].key == key && key) return pop_places[i].at;
+    HMONITOR game = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    for (int i = 0; i < window_monitor_count; i++) {
+        if (window_monitor_handles[i] == game) continue;
+        MONITORINFO mi = {sizeof mi};
+        if (!GetMonitorInfoA(window_monitor_handles[i], &mi)) continue;
+        POINT at = {(mi.rcWork.left + mi.rcWork.right - w) / 2, (mi.rcWork.top + mi.rcWork.bottom - h) / 2};
+        return at;
+    }
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    POINT at = {r.left + 48, r.top + 48};
+    return at;
+}
+
+static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_NCHITTEST: {   /* (its title bar, but for its boxes: the system moves it) */
+        POINT at = {(SHORT)LOWORD(lp), (SHORT)HIWORD(lp)};
+        ScreenToClient(w, &at);
+        const float s = pop_scale(w);
+        AcquireSRWLockShared(&pop_lock);
+        const Pop *p = pop_of_window(w);
+        const int bar = p && at.x >= p->drag[0] * s && at.x < p->drag[2] * s && at.y >= p->drag[1] * s && at.y < p->drag[3] * s;
+        ReleaseSRWLockShared(&pop_lock);
+        return bar ? HTCAPTION : HTCLIENT;
+    }
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN:
+    case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: case WM_XBUTTONUP: {
+        const uint32_t bit = button_bit(msg, wp);
+        const int down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) {
+            p->x = (float)(SHORT)LOWORD(lp), p->y = (float)(SHORT)HIWORD(lp), p->pointer_in = 1;
+            if (bit && down) p->held |= bit, p->pressed |= bit;
+            else if (bit) p->held &= ~bit, p->released |= bit;
+            if (!p->tracking) {
+                TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0};
+                p->tracking = TrackMouseEvent(&t) != 0;
+            }
+        }
+        const uint32_t held = p ? p->held : 0;
+        ReleaseSRWLockExclusive(&pop_lock);
+        if (bit && down) SetCapture(w);
+        else if (bit && !held && GetCapture() == w) ReleaseCapture();
+        return msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP;   /* (a side button's: TRUE, its message handled) */
+    }
+    case WM_MOUSELEAVE: {
+        /* (also sent as a click's capture ends with the pointer still over it: in it while the cursor is; the next move
+           tracks it again. Asked before the lock: WindowFromPoint hit-tests this thread's windows, WM_NCHITTEST locks) */
+        POINT c;
+        const int over = GetCursorPos(&c) && WindowFromPoint(c) == w;
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) p->tracking = 0, p->pointer_in = GetCapture() == w || over;
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) p->wheel += GET_WHEEL_DELTA_WPARAM(wp);
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+        if (msg == WM_SYSKEYDOWN && wp != VK_F10) break;   /* (Alt+F4 and the rest: Windows') */
+        const int first = !(lp & (1 << 30));
+        const int edit = wp == VK_LEFT || wp == VK_RIGHT || wp == VK_HOME || wp == VK_END || wp == VK_BACK || wp == VK_DELETE ||
+                         wp == VK_RETURN || wp == VK_ESCAPE || ((wp == 'A' || wp == 'C' || wp == 'X') && GetKeyState(VK_CONTROL) < 0);
+        /* (Ctrl+V, Shift+Insert: the clipboard's first line as typed, read before the lock) */
+        uint32_t paste[MKW_VK_POPOUT_TEXT];
+        const uint32_t npaste = first && ((wp == 'V' && GetKeyState(VK_CONTROL) < 0) || (wp == VK_INSERT && GetKeyState(VK_SHIFT) < 0))
+                                    ? clipboard_line(w, paste, MKW_VK_POPOUT_TEXT) : 0;
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p && first && p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)wp;
+        if (p && edit && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)wp;   /* (repeats too) */
+        for (uint32_t i = 0; p && i < npaste && p->ntext < MKW_VK_POPOUT_TEXT; i++) p->text[p->ntext++] = paste[i];
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_SYSCHAR:   /* (as the game window's: every Alt character but space is taken, so Windows does not beep at it) */
+        if (wp == ' ') break;
+        return 0;
+    case WM_SYSCOMMAND:   /* (as the game window's: an Alt tap's keyboard menu mode would beep at the next key; Alt+Space's lParam is the space) */
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
+        break;
+    case WM_CHAR: {   /* (a Unicode window: UTF-16, a pair of halves as one code point) */
+        static uint32_t high;
+        const uint32_t u = (uint32_t)wp;
+        uint32_t c = 0;
+        if (u >= 0xD800 && u < 0xDC00) { high = u; return 0; }
+        if (u >= 0xDC00 && u < 0xE000) c = high ? 0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00) : 0;
+        else c = u;
+        high = 0;
+        if (c < 0x20 || c == 0x7F) return 0;   /* (Backspace, Enter, Esc and Ctrl+letters: WM_KEYDOWN above) */
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = c;
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS: {
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) {
+            p->focused = msg == WM_SETFOCUS;
+            if (!p->focused) p->released |= p->held, p->held = 0;
+        }
+        ReleaseSRWLockExclusive(&pop_lock);
+        hos_background_focus_changed();   /* (it is the game's: Pause in background holds nothing while it is in front) */
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {   /* (UI's shape for what is under the pointer) */
+            SetCursor(cursor_of(cursor_shape));
+            return TRUE;
+        }
+        break;
+    case WM_MOVE: {
+        RECT r;
+        GetWindowRect(w, &r);
+        AcquireSRWLockShared(&pop_lock);
+        const Pop *p = pop_of_window(w);
+        const uint64_t key = p ? p->key : 0;
+        ReleaseSRWLockShared(&pop_lock);
+        POINT at = {r.left, r.top};
+        if (key) pop_place_keep(key, at);
+        return 0;
+    }
+    case WM_DPICHANGED: {   /* (its place the system's; its size the next picture's, drawn at the new scale) */
+        const RECT *s = (const RECT *)lp;
+        SetWindowPos(w, NULL, s->left, s->top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+        return 0;
+    }
+    case WM_APP + 18:
+        pop_paint(w);
+        return 0;
+    case WM_CLOSE: {   /* (the player closed it: hidden now, UI puts the window back in the picture and stops asking for it) */
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) p->close = 1, p->focused = 0, p->pointer_in = 0, p->held = 0;
+        ReleaseSRWLockExclusive(&pop_lock);
+        ShowWindow(w, SW_HIDE);
+        return 0;
+    }
+    }
+    return DefWindowProcW(w, msg, wp, lp);
+}
+
+/* WM_APP + 17 (the game window's thread): the windows made, closed, sized and titled as last asked */
+static void popouts_sync(void) {
+    static int registered;
+    if (!registered) {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof wc);
+        wc.lpfnWndProc = pop_wndproc;
+        wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));
+        wc.lpszClassName = L"LongshotPopout";
+        registered = RegisterClassW(&wc) != 0;
+        if (!registered) {
+            hos_log("display: the pop-out windows' class was not registered (error %lu)", (unsigned long)GetLastError());
+            return;
+        }
+    }
+    for (int i = 0; i < POP_MAX; i++) {
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = &pops[i];
+        HWND gone = NULL, made = NULL;
+        wchar_t title[128];
+        int retitle = 0, make = p->made && !p->w && !p->failed;
+        uint64_t key = p->key;
+        float size[2] = {p->size[0], p->size[1]};
+        if (!p->made && p->w) {
+            gone = p->w;
+            free(p->pix);
+            memset(p, 0, sizeof *p);
+        } else if (p->made && p->w && !p->titled) {
+            wcscpy(title, p->title), p->titled = 1, retitle = 1, made = p->w;
+        }
+        ReleaseSRWLockExclusive(&pop_lock);
+        if (gone) {
+            RECT r;
+            if (GetWindowRect(gone, &r)) {
+                POINT at = {r.left, r.top};
+                pop_place_keep(key, at);
+            }
+            DestroyWindow(gone);
+        }
+        if (retitle) SetWindowTextW(made, title);
+        if (!make) continue;
+        const float s = (float)window_dpi(hwnd) / 96.0f;
+        const int w = (int)(size[0] * s + 0.5f), h = (int)(size[1] * s + 0.5f);
+        const POINT at = pop_place(key, w, h);
+        HWND nw = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, L"LongshotPopout", L"", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+                                  at.x, at.y, w > 0 ? w : 1, h > 0 ? h : 1, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        if (!nw) {   /* (never shown: the window stays in the game's picture, UI never told it is out) */
+            hos_log("display: a pop-out window was not made (error %lu)", (unsigned long)GetLastError());
+            AcquireSRWLockExclusive(&pop_lock);
+            if (p->key == key && p->made) p->failed = 1;
+            ReleaseSRWLockExclusive(&pop_lock);
+            continue;
+        }
+        AcquireSRWLockExclusive(&pop_lock);
+        if (p->made && p->key == key && !p->w) {
+            p->w = nw;
+            wcscpy(title, p->title), p->titled = 1;
+            ReleaseSRWLockExclusive(&pop_lock);
+            SetWindowTextW(nw, title);
+        } else {   /* (no longer asked meanwhile) */
+            ReleaseSRWLockExclusive(&pop_lock);
+            DestroyWindow(nw);
+        }
+    }
 }

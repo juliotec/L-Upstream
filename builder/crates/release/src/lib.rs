@@ -1,5 +1,5 @@
-//! Longshot's releases as a player's builder installs them (docs/dev/reference/releases.md): `longshot-builder fetch`
-//! and `self-update`. The Longshot Launcher did this in C# (Core/LongshotBuildRelease.cs, Releases.cs,
+//! Longshot's releases as a player's builder installs them (docs/dev/reference/releases.md): `longshot-builder fetch`.
+//! The Longshot Launcher did this in C# (Core/LongshotBuildRelease.cs, Releases.cs,
 //! ReleaseTrust.cs, CdnFetcher.cs, SelfUpdate.cs, App/ZstdPatcher.cs); it now asks the builder.
 //!
 //! - [`versions`]: the channels and the version order.
@@ -10,7 +10,7 @@
 //! - [`chain`]: a chain of up to 5 deltas through earlier releases, within a look-back of 20.
 //! - [`patch`]: a delta applied (`zstd --patch-from --long=30`), by ruzstd.
 //! - [`install`]: all of it: a version's program into a version folder, by a delta, a chain or the full file.
-//! - [`swap`]: a program replaced by a new one while it runs (self-update), and a Windows program made windowed.
+//! - [`swap`]: retrying held files and changing a Windows program's PE subsystem.
 
 pub mod chain;
 pub mod curl;
@@ -119,11 +119,17 @@ pub fn platform() -> &'static str {
     if cfg!(windows) { "windows-x64" } else { "linux-x64" }
 }
 
-/// The program's name in a version folder for a platform: `Longshot.exe` (windowed) or `Longshot.x86_64` (play.rs's
+/// The Linux program's name before it was `Longshot`. Still needed: the Longshot Launcher installs and starts the
+/// builder by it on Linux (its `game/process.rs` `executable`), so a builder named so plays (longshot-builder's
+/// `play::wanted`) and a version folder with it is found ([`install`]). Plain `Longshot` is the name everywhere else;
+/// this goes once the launcher installs by `Longshot`.
+pub const OLD_LINUX_NAME: &str = "Longshot.x86_64";
+
+/// The program's name in a version folder for a platform: `Longshot.exe` (windowed) or `Longshot` (play.rs's
 /// names).
 #[must_use]
 pub fn program_name(platform: &str) -> &'static str {
-    if platform == "windows-x64" { "Longshot.exe" } else { "Longshot.x86_64" }
+    if platform == "windows-x64" { "Longshot.exe" } else { "Longshot" }
 }
 
 #[cfg(test)]

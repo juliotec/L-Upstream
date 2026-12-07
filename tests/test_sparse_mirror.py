@@ -8,6 +8,7 @@ mirror leave such blocks out, a write-back never reads one, and a freed mirror's
 python -I -B tests/test_sparse_mirror.py [--cxx g++]
 """
 import argparse
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,6 +16,78 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+
+RELEASE_FIXTURE = r'''
+#include "sparse_mirror.h"
+#include <atomic>
+#include <cassert>
+#include <map>
+#include <vector>
+
+struct Pool {
+    enum { MIRROR_ON };
+    bool sparse = true;
+    int mstate = MIRROR_ON, mirror = 1;
+    uint64_t lo = 0, hi = 128, address = 1000, last_value = 4, resident_bytes = 128;
+    std::vector<int*> blocks, released;
+    std::vector<uint8_t> wanted, has;
+    std::vector<uint64_t> block_dead_since, last_bound;
+    std::vector<uint32_t> release_gen;
+};
+struct GuestPool { uint64_t lo, hi; };
+struct DeadBlock { int buffer; Pool* pool; size_t index; int* alloc; uint64_t value; uint32_t gen; };
+struct { struct { bool sparse_keep = false; } policy; } dev;
+std::map<uint64_t, Pool> imported;
+std::vector<GuestPool> guest_pools;
+std::vector<DeadBlock> dead_blocks;
+uint64_t mirror_epoch = 0, mem_rec_value = 5, mirror_bytes = 128;
+int64_t st_sparse_released = 0;
+std::atomic<uint64_t> pools_gen{0};
+int page_updates = 0, stamp_updates = 0;
+uint64_t sparse_block(const Pool&) { return 64; }
+uint64_t last_bound_of(const Pool& p, size_t i) { return p.last_bound[i]; }
+void block_has_set(Pool& p, size_t i, bool value) { p.has[i] = value; }
+void guest_pages_set(uint64_t a, uint64_t e, uint64_t address) {
+    assert(a == 64 && e == 128 && address == 1064);
+    ++page_updates;
+}
+void update_bind_stamp_fast() { ++stamp_updates; }
+
+@IDLE@
+@RELEASE@
+
+void check_release(bool keep) {
+    int live_alloc = 1, idle_alloc = 2;
+    Pool p;
+    p.blocks = {&live_alloc, &idle_alloc};
+    p.released = {nullptr, nullptr};
+    p.wanted = {0, 0}; p.has = {1, 1};
+    p.block_dead_since = {0, 0}; p.last_bound = {0, 0}; p.release_gen = {0, 0};
+    imported.clear(); imported.emplace(0, p);
+    guest_pools = {{0, 64}}; dead_blocks.clear();
+    mirror_bytes = 128; st_sparse_released = 0; pools_gen = 0;
+    page_updates = stamp_updates = 0; dev.policy.sparse_keep = keep;
+    mirror_epoch = kSparseIdleEpochs;
+    sparse_release();
+    mirror_epoch += kSparseIdleEpochs;
+    sparse_release();
+    const Pool& result = imported.begin()->second;
+    assert(result.blocks[0] == &live_alloc && result.has[0]);
+    if (keep) {
+        assert(result.blocks[1] == &idle_alloc && result.has[1] && !result.released[1]);
+        assert(result.block_dead_since[1] == 0 && dead_blocks.empty());
+        assert(result.resident_bytes == 128 && mirror_bytes == 128);
+        assert(!page_updates && !stamp_updates && !st_sparse_released && pools_gen == 0);
+    } else {
+        assert(!result.blocks[1] && !result.has[1] && result.released[1] == &idle_alloc);
+        assert(dead_blocks.size() == 1 && dead_blocks[0].pool == &result && dead_blocks[0].index == 1 &&
+               dead_blocks[0].alloc == &idle_alloc && dead_blocks[0].value == 5 && dead_blocks[0].gen == 1);
+        assert(result.resident_bytes == 64 && mirror_bytes == 64);
+        assert(page_updates == 1 && stamp_updates == 1 && st_sparse_released == 1 && pools_gen == 1);
+    }
+}
+int main() { check_release(true); check_release(false); }
+'''
 
 
 def block(text, marker):
@@ -105,13 +178,28 @@ def check_source():
     if replay.count("if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;") != 4:
         raise SystemExit("vk_replay.cpp: a submission of recordings (the flush, an upload chunk, a submit, a recorder's part) does "
                          "not wait for the sparse binds")
+    tl_bind = block(mem, "VkResult sparse_tl_bind(")
+    need(tl_bind, ["si.pSignalSemaphores = &sparse_tl;", "vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE)"], "sparse_tl_bind()")
+    if not tl_bind.index("vkCreateSemaphore(") < tl_bind.index("vkQueueBindSparse("):
+        raise SystemExit("vk_memory.cpp: sparse_tl_bind() binds before the binds' semaphore is made")
+    # (the binds' semaphore is made under dev.present_mu, which memory_sparse_wait reads it under: both callers hold it)
     binds = block(mem, "bool sparse_bind_infos(")
-    need(binds, ["si.pSignalSemaphores = &sparse_tl;", "vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE)"], "sparse_bind_infos()")
-    if "vkWaitSemaphores(" in binds:
-        raise SystemExit("vk_memory.cpp: sparse_bind_infos() waits for the binds on the CPU again")
-    # (the binds' semaphore is made under dev.present_mu, which memory_sparse_wait reads it under)
-    if not binds.index("std::lock_guard qk(dev.present_mu);") < binds.index("vkCreateSemaphore(") < binds.index("vkQueueBindSparse("):
-        raise SystemExit("vk_memory.cpp: sparse_bind_infos() makes the binds' semaphore outside dev.present_mu")
+    tex_binds = block(mem, "VkResult memory_sparse_bind(")
+    for name, b in (("sparse_bind_infos()", binds), ("memory_sparse_bind()", tex_binds)):
+        if "vkWaitSemaphores(" in b:
+            raise SystemExit(f"vk_memory.cpp: {name} waits for the binds on the CPU again")
+        if not b.index("std::lock_guard qk(dev.present_mu);") < b.index("sparse_tl_bind("):
+            raise SystemExit(f"vk_memory.cpp: {name} binds outside dev.present_mu")
+    # (a sparse texture's binds on the same timeline, not waited for on the CPU; a read-back waits for them on the GPU, and the
+    # texture's memory is not freed before its latest bind is done)
+    tex = (ROOT / "gpu/vk/vk_texture.cpp").read_text(encoding="utf-8")
+    flush = block(tex, "bool sparse_flush(Texture* tex) {")
+    need(flush, ["memory_sparse_bind(bi, !no_idle, &signaled)", "tex->sparse_tl = signaled;"], "vk_texture.cpp sparse_flush()")
+    if "vkWaitForFences(" in flush or "vkQueueBindSparse(" in flush:
+        raise SystemExit("vk_texture.cpp: sparse_flush() binds on its own and waits for the binds on the CPU again")
+    need(block(tex, "bool readback_submit_wait() {"), ["if (memory_sparse_wait(&sparse_wait))"], "vk_texture.cpp readback_submit_wait()")
+    need(block(tex, "void destroy_later(Texture& tex, uint64_t completed) {"), ["memory_sparse_done(tex.sparse_tl)"],
+         "vk_texture.cpp destroy_later()")
     need(block(mem, "void sparse_reap() {"), ["sparse_frees.front().first <= done", "dead_sparse.front().binds <= done"], "sparse_reap()'s frees")
     vma = (ROOT / "gpu/vk/vk_vma.cpp").read_text(encoding="utf-8")
     need(block(vma, "bool create_sparse_buffer("), ["VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT",
@@ -129,6 +217,16 @@ def main():
         exe = Path(tmp) / "sparse-mirror"
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/test_sparse_mirror.cpp"), "-o", str(exe)],
                        check=True)
+        subprocess.run([str(exe)], check=True)
+        mem = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
+        idle = re.search(r"constexpr uint64_t kSparseIdleEpochs\s*=\s*[^;]+;", mem)
+        if not idle:
+            raise SystemExit("vk_memory.cpp: no sparse idle threshold")
+        source = RELEASE_FIXTURE.replace("@IDLE@", idle.group()).replace("@RELEASE@", block(mem, "void sparse_release() {"))
+        cpp = Path(tmp) / "sparse-release.cpp"
+        cpp.write_text(source, encoding="utf-8")
+        subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "gpu/vk"),
+                        str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 

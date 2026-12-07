@@ -3,6 +3,7 @@
 // The footer reads the latest record. Nothing here feeds the upscalers: their camera, output size and gates are their own.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -27,9 +28,12 @@ struct Sample {
 };
 
 // (display thread) The footer shows its render lines now: the drawing paths publish for a second after the last call
+inline std::atomic<int64_t> g_wanted_at{0};
 void want();
 // (replay thread) Whether any path should publish: one relaxed load and a clock read
 bool wanted();
+// (replay thread) Fast O(1) precheck without cross-TU call when the footer has not been requested recently.
+inline bool wanted_fast() { return g_wanted_at.load(std::memory_order_relaxed) != 0; }
 // (replay thread) A draw into what may be the 3D scene (a colour target in the scene's formats, with depth and a camera): the
 // largest such size lately is how a network known by its shape only is told to be the gameplay upscale
 void note_scene(uint32_t w, uint32_t h);
@@ -53,6 +57,8 @@ inline const char* engine_name(int u) {
     case ur::FSR4: case ur::FSR4_AA: return "FSR 4";
     case ur::XESS: case ur::XESS_AA: return "XeSS";
     case ur::OFF: return "off";
+    case ur::SGSR2: return "GSR 2";
+    case ur::MAKO: return "MAKO";
     default: return "Built-in";
     }
 }
@@ -95,7 +101,15 @@ inline void footer_lines(const Sample* s, int upscaler, int resolution, std::str
         out[1] = label + "linear blit, no AA" + missing;
         return;
     case Route::Stretch:
-        out[1] = native ? "Upscaling: off, no AA" : "Upscaling: off (stretched)";
+        if (s->engine == ur::MAKO) {
+            const char* const stop = stop_name(s->engine, share);
+            if (native) out[1] = "AA: none (MAKO)";
+            else if (stop) out[1] = std::string("Upscaling: MAKO ") + stop;
+            else out[1] = "Upscaling: MAKO " + std::to_string(share) + "%";
+            if (!native && ur::percent(resolution) == 0) out[1] += " (Auto)";
+            return;
+        }
+        out[1] = (native ? "Upscaling: off, no AA" : "Upscaling: off (stretched)") + (upscaler == ur::MAKO ? missing : "");
         return;
     case Route::Engine:
         break;

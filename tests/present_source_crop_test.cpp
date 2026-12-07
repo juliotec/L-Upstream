@@ -16,15 +16,32 @@
 #define VK_USE_64_BIT_PTR_DEFINES 0
 #include <vulkan/vulkan.h>
 #include "vk_present_rect.h"
+#include "mod_gfx.h"
+#if __has_include("framegen_auto.h")
+#include "framegen_auto.h"
+#endif
 using namespace mkwvk;
 using VmaAllocation = void*;
 constexpr int kMaxMult = 8;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 /* ACTUAL_STATE */
-struct { int framegen = 2, hdr_white = 200, hdr_peak = 1000, hdr_contrast = 100; } opts;
+struct { int framegen = 2; } opts;
+struct LsSettings { int hdr_paper_white = 200, hdr_peak_brightness = 1000, hdr_contrast = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 struct { bool push_descriptor = true; std::mutex present_mu; } dev;
 constexpr bool vkCmdPushDescriptorSetKHR = true;
-constexpr uint32_t HDR_ENCODE_COMP_SPV[] = {0};
+constexpr uint32_t HDR_ENCODE_COMP_SPV[] = {0}, HDR_NITS_COMP_SPV[] = {0}, HDR_NITS32_COMP_SPV[] = {0},
+                   HDR_PQ_COMP_SPV[] = {0};
+// (vk_effects.h's output effects: none here, so framegen_hdr takes its one pass)
+struct FxOutputFrame { int stage = 0, present = 0; float paper_white = 80, peak = 80; bool world = true; };
+struct FxOutputImage { VkImage image = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
+bool fx_output_any(int, int) { return false; }
+VkFormat fx_output_nits_format(int) { std::abort(); }
+bool fx_output_run(VkCommandBuffer, const FxOutputFrame&, VkImageView, uint32_t, uint32_t, uint32_t, uint32_t, FxOutputImage*) {
+    std::abort();
+}
+int fx_present(bool pq) { return pq ? MKWVK_FX_PRESENT_NATIVE : MKWVK_FX_PRESENT_SDR; }
+FxOutputFrame fx_frame(int stage, bool pq) { FxOutputFrame f; f.stage = stage, f.present = fx_present(pq); return f; }
 // (gpu/vk/vk_builtin_spv.h's lookup as with RX_VK_SHADER_DIR unset: the compiled-in words themselves)
 #define BUILTIN_SPV_ARGS(words) words, sizeof words
 bool init_scale() { std::abort(); }
@@ -38,11 +55,14 @@ float hdr_uv[4]{};
 int blits = 0, clears = 0, initializations = 0, sizes = 0, dispatches = 0, copies = 0;
 uint32_t allocated_w = 0, allocated_h = 0;
 namespace fsr3fi { bool wanted = false; bool frames_wanted() { return wanted; } }
-// (NVIDIA DLSS Frame Generation through NGX, vk_dlss.cpp: not asked for here, so the sets are the renderer's own)
+// (NVIDIA DLSS Frame Generation through NGX, vk_dlss.cpp: not asked for here, so the sets are the renderer's own; its HUD
+// (vk_dlss.h DlssFgHud, vk_framegen.cpp hud_for_dlss_fg) none, as no picture is copied here)
 bool dlss_fg_wanted() { return false; }
+struct DlssFgHud {};
+const DlssFgHud* hud_for_dlss_fg(bool, DlssFgHud&) { return nullptr; }
 int dlss_fg_frames(VkCommandBuffer, VkImage, VkImageView, VkFormat format, uint32_t, uint32_t, int, const VkImage*,
-                   const VkImageView*, bool, uint64_t) {
-    CHECK(format == fg.color_format);
+                   const VkImageView*, bool, uint64_t, const DlssFgHud* hud) {
+    CHECK(format == fg.color_format && !hud);
     return 0;
 }
 uint64_t reflex_frame() { return 0; }   // (vk_reflex.cpp: NVIDIA Reflex not on here)
@@ -53,9 +73,12 @@ void note_maker(FgMaker m) { last_maker = m; }
 // (vk_dlss.cpp dlss_fg_holds: DLSS FG chosen, and no Upscaler picture for the set, as in the game's own menus)
 bool holds = false;
 bool dlss_fg_holds() { return holds; }
+bool fg_holds() { return holds; }
 uint64_t antilag_frame() { return 0; }   // (vk_antilag.cpp: AMD Anti-Lag 2 not on here)
 // (vk_framegen.cpp hud_source: FSR 3.1's source with the HUD marked; no picture copied here, the frame as it is)
-bool hud_source(VkCommandBuffer, int, uint32_t, uint32_t, int, int, uint32_t, uint32_t, bool) { return false; }
+bool hud_source(VkCommandBuffer, VkImageView, VkFormat, uint32_t, uint32_t, int, int, uint32_t, uint32_t, bool) {
+    return false;
+}
 int fsr_calls = 0, fsr_result = 1;
 bool last_native_pq = false;
 int fsr3fi_frames(VkCommandBuffer, OutSet&, int, uint32_t w, uint32_t h, uint64_t sequence, bool native_pq, const float* t,
@@ -78,8 +101,10 @@ void vkCmdClearColorImage(VkCommandBuffer, VkImage, VkImageLayout, const VkClear
 }
 bool init() { ++initializations; return true; }
 bool init_pq_framegen() { return true; }
+void drain_framegen_sets() {}   // (vk_framegen.cpp: no sets in flight here)
 int multiplier() { return 2; }
 int framegen_running() { return opts.framegen; }   // (the menu's frame generation, nothing held: test_framegen_hold.py's)
+int framegen_now() { return framegen_running(); }   // (no Auto by DLSS FG here: the row as it runs)
 bool ensure_size(VkCommandBuffer, uint32_t w, uint32_t h, VkFormat format) {
     // (the sets are made for the row's multiplier, which framegen_record then takes from fg.mult, as the real one)
     ++sizes; allocated_w = w; allocated_h = h; fg.mult = multiplier(); fg.color_format = format; return true;
@@ -88,6 +113,19 @@ int64_t now_ns() { return 1000000; }
 // (compat/longshot_env.h's reading of a switch's value: RX_VK_FG_GAME_CLOCK, read by framegen_record, is unset here)
 bool env_value_off(const char* v) { return v && v[0] == '0'; }
 int display_refresh_mhz() { return 60000; }
+int framegen_target_row() { return 0; }
+int64_t gpu_time_ns() { return 0; }
+bool auto_guard_enabled() { return true; }
+#if __has_include("framegen_auto.h")
+struct AutoGuardState {
+    framegen_auto::AutoGuard auto_guard;
+    int64_t last_gpu_ns = 0;
+    bool was_auto = false;
+    std::atomic<uint32_t> pace_bad{0};
+    std::atomic<int> log_max_made{-1}, log_cap_made{-1}, log_target_fps{0};
+    std::atomic<uint32_t> log_downs{0}, log_ups{0}, log_hitches{0};
+} fg_auto;
+#endif
 int auto_slots(int64_t, int64_t, int64_t, int64_t&, float*, int64_t*, int) { return 0; }
 void display_main() { std::abort(); } // Never started: isolated recorder sets thread_started.
 void full_barrier(VkCommandBuffer) {}
@@ -127,22 +165,22 @@ void check(uint32_t sw, uint32_t sh, const int* crop, uint32_t x, uint32_t y, ui
     const bool recorded = framegen_record(nullptr, 1, sw, sh, crop, false, 0, 0);
     CHECK(recorded == valid && initializations == int(valid) && sizes == int(valid));
     if (valid) {
-        CHECK(allocated_w == w && allocated_h == h && dispatches == 2 && copies == 1);
+        CHECK(allocated_w == w && allocated_h == h && dispatches == 2 && copies == 0 && fg.recorded->game_ring >= 0);
         CHECK(last_maker == FgMaker::None);   // (nothing to blend from yet: none made)
         CHECK(copy_pc[0] == int(x) && copy_pc[1] == int(y) && copy_pc[2] == int(w) && copy_pc[3] == int(h));
         // Newly merged FSR3 receives the same validated extent; fallback still uses the shared crop.
         fsr3fi::wanted = true;
         CHECK(framegen_record(nullptr, 1, sw, sh, crop, false, 0, 0) && fsr_calls == 1 && fg.recorded->made == 1);
-        CHECK(dispatches == 4 && copies == 2 && last_maker == FgMaker::Fsr3 && !last_native_pq);
+        CHECK(dispatches == 4 && copies == 0 && fg.recorded->game_ring >= 0 && last_maker == FgMaker::Fsr3 && !last_native_pq);
         fsr_result = 0;
         CHECK(framegen_record(nullptr, 1, sw, sh, crop, true, 0, 0) && fsr_calls == 2 && fg.recorded->made == 1);
         CHECK(last_maker == FgMaker::BuiltIn && last_native_pq);   // (FSR 3.1 made none: the renderer's own did)
-        CHECK(dispatches == 9 && copies == 3);
+        CHECK(dispatches == 9 && copies == 0 && fg.recorded->game_ring >= 0);
         // (DLSS FG chosen, the set without an Upscaler picture: the game's frame alone, neither FSR 3.1's nor the built-in one's)
         holds = true;
-        for (auto& set : fg.sets) set.busy = false;   // (three sets, no display thread to show them: free for a fourth)
+        for (auto& set : fg.sets) { set.busy = false; set.game_ring = -1; }   // (three sets, no display thread to show them: free for a fourth)
         CHECK(framegen_record(nullptr, 1, sw, sh, crop, false, 0, 0) && fsr_calls == 2 && fg.recorded->made == 0);
-        CHECK(last_maker == FgMaker::DlssPaused && dispatches == 11 && copies == 4);   // (its copy and luma passes only)
+        CHECK(last_maker == FgMaker::DlssPaused && dispatches == 11 && copies == 0 && fg.recorded->game_ring >= 0);   // (its copy and luma passes only)
         holds = false;
         CHECK(copy_pc[0] == int(x) && copy_pc[1] == int(y) && copy_pc[2] == int(w) && copy_pc[3] == int(h));
     } else {

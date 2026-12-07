@@ -2,15 +2,20 @@
 //
 // While the Insert menu's NVIDIA Reflex row (Off / On / On + Boost; RX_VK_REFLEX=0 / 1 / 2 over it) is on, the swapchain is
 // made with latency mode on (VkSwapchainLatencyCreateInfoNV) and its sleep mode set from the row; turning the row on or off
-// makes the swapchain again (reflex_swapchain_stale, at the next present). Off is the game as without Reflex: no latency
-// mode, no markers, no sleep, no present ids, nothing logged. The device's extensions are enabled whenever it has them, so
-// the row needs no restart: enabled alone they do nothing, nothing of them is used until the row is on. Each frame the driver gets markers with the
-// present's id: the game's simulation start (and input) once the sleep returns, its end and the rendering's submission start
+// makes the swapchain again (reflex_swapchain_stale, at the next present). Off is NVIDIA's Off (its Reflex programming guide:
+// the sleep and the markers "must always be called even when Reflex Low Latency mode is Off"): the swapchain in latency mode,
+// the markers, the present ids and the sleep each frame as with the row on, the sleep mode with low latency and boost off.
+// Without them NVIDIA's driver held a present for up to ~200 ms with frame generation on (an RTX 4070 SUPER, DLSS FG or the
+// built-in one), with the queue's lock held: the replay's submits waited behind it. RX_VK_REFLEX_OFF_PACED=0: Off as before,
+// the game as without Reflex (no latency mode, no markers, no sleep, no present ids). The device's extensions are enabled
+// whenever it has them, so the row needs no restart: enabled alone they do nothing (with RX_VK_REFLEX_OFF_PACED=0 nothing of
+// them is used until the row is on). Each frame the driver gets markers with the present's id: the game's simulation start
+// (and input) once the sleep returns, its end and the rendering's submission start
 // at the game's present (do_present), the submission's end before the present's submit, and the present's start and end
 // around vkQueuePresentKHR. vkLatencySleepNV after the present waits until the driver wants the next frame to start: with
 // sleep mode off it returns at once.
 //
-// What the markers stand for is approximate: OoT simulates on its main thread and renders on its presentation thread, and the
+// What the markers stand for is approximate: the game simulates on its main thread and renders on its presentation thread, and the
 // replay records the GPU work as the game submits it; the sleep holds the presentation thread, which the main thread waits for.
 // With frame generation on, the game's frames are marked and paced the same way (the sleep and the simulation and submission
 // markers belong to the game's frame, at do_present), and its display thread shows each set later, made frames first: a set
@@ -23,7 +28,7 @@
 // game's rendering the frame being made, a batch the frame of its first command buffer, a present's copy the frame it shows,
 // frame generation's made frames none. Without it the driver guesses the frame of each submit; with frame generation the
 // display thread's copies and DLSS-G's work sit between the game's frames, and its "GPU end" of a frame reads hundreds of ms
-// against ~21 ms from simulation start to present end. A batch (RX_VK_BATCH,
+// against ~21 ms from simulation start to present end. A batch (batch_submits,
 // vk_replay.cpp) is tagged with the frame of its first command buffer, read when the batch starts: one that spans two game
 // frames counts as the first's, and one begun before the frame's sleep returned goes untagged. An approximation that only
 // batching makes, and batching is on by default only with RADV, which has no Reflex.
@@ -43,7 +48,7 @@
 
 #include "longshot_env.h"
 #include "vk_dlssg.h"   // (Streamline's Reflex while DLSS Frame Generation runs)
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_framegen.h"   // (framegen_on: the cap under FIFO, fifo_min_interval_us)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the latency-sleep wait; =thread does not need to, the driver signals it)
 
@@ -87,12 +92,20 @@ int wanted_mode() {
     return std::clamp(e && *e ? atoi(e) : opts.reflex, 0, 2);
 }
 
-/// With r.mu held: the row on, the extension and its feature, and a swapchain made with latency mode. With frame generation
-/// too: its presents are told apart by reflex_present_frame. Off while NVIDIA Streamline runs DLSS Frame Generation
+/// Whether Reflex's calls are made with the row Off: NVIDIA's Off (the file's top). RX_VK_REFLEX_OFF_PACED=0: none while Off
+bool off_paced() {
+    static const bool v = env_on_or("RX_VK_REFLEX_OFF_PACED", 1);
+    return v;
+}
+/// The swapchain in latency mode and the calls made: the row on, or Off with off_paced
+bool engaged() { return wanted_mode() > 0 || off_paced(); }
+
+/// With r.mu held: the row on (or Off with off_paced), the extension and its feature, and a swapchain made with latency mode.
+/// With frame generation too: its presents are told apart by reflex_present_frame. Off while NVIDIA Streamline runs DLSS Frame Generation
 /// (vk_dlssg.cpp: its Reflex is Streamline's)
 bool on() {
     Reflex& r = rx();
-    return r.ready && r.swapchain && r.latency && wanted_mode() > 0 && !dlssg_active();
+    return r.ready && r.swapchain && r.latency && engaged() && !dlssg_active();
 }
 
 /// A marker for a frame: the one being made (id 0), or the one a present shows
@@ -223,8 +236,8 @@ bool reflex_available() { return rx().ready; }
 
 void reflex_swapchain_info(VkSwapchainCreateInfoKHR& ci) {
     Reflex& r = rx();
-    r.latency_next = r.ready && wanted_mode() > 0;
-    if (!r.latency_next) return;   // (Off: the swapchain as without Reflex)
+    r.latency_next = r.ready && engaged();
+    if (!r.latency_next) return;   // (Off with RX_VK_REFLEX_OFF_PACED=0: the swapchain as without Reflex)
     r.latency_info.pNext = ci.pNext;
     r.latency_info.latencyModeEnable = VK_TRUE;
     ci.pNext = &r.latency_info;
@@ -233,7 +246,7 @@ void reflex_swapchain_info(VkSwapchainCreateInfoKHR& ci) {
 bool reflex_swapchain_stale() {
     Reflex& r = rx();
     std::lock_guard lk(r.mu);
-    return r.ready && r.swapchain && r.latency != (wanted_mode() > 0);
+    return r.ready && r.swapchain && r.latency != engaged();
 }
 
 void reflex_swapchain_created(VkSwapchainKHR swapchain) {

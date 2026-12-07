@@ -3,7 +3,7 @@ handlers off before SDL starts anything. With no window nothing reads SDL's quit
 signals into that event: a smoke run under `timeout 150` went on rendering for 83 minutes, until SIGKILL. SDL installs its
 handlers when its first subsystem starts (sound, video and the controllers each start its events) and reads
 SDL_NO_SIGNAL_HANDLERS only then. In a headless run the first is the sound (the Insert menu's list of outputs at the
-renderer's start, gpu/vk/vk_menu.cpp menu_init), before the controllers (host/pad_sdl.c pads_start), which set the hint
+renderer's start, gpu/vk/vk_menu.cpp settings_init), before the controllers (host/pad_sdl.c pads_start), which set the hint
 too late.
 
 host/hos_sdl.c's hos_sdl_load and hos_sdl_init are cut out and run against a stand-in SDL (SDL3 and SDL2) that installs
@@ -42,6 +42,10 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG value, LONG compar
     return old;
 }
 static LONG InterlockedExchange(volatile LONG *p, LONG value) { const LONG old = *p; *p = value; return old; }
+typedef struct { int held; } SRWLOCK;   /* (hos_sdl_init's lock: one thread here) */
+#define SRWLOCK_INIT {0}
+static void AcquireSRWLockExclusive(SRWLOCK *l) { l->held = 1; }
+static void ReleaseSRWLockExclusive(SRWLOCK *l) { l->held = 0; }
 static void Sleep(unsigned ms) { (void)ms; }
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 
@@ -108,7 +112,7 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory(prefix="sdl-headless-signals-") as tmp:
         c, exe = Path(tmp) / "signals.c", Path(tmp) / "signals"
-        c.write_text(FIXTURE.replace("LOAD", load).replace("INIT", init), encoding="utf-8")
+        c.write_text(FIXTURE.replace("\nLOAD\n", f"\n{load}\n").replace("\nINIT\n", f"\n{init}\n"), encoding="utf-8")
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I", str(ROOT / "gpu" / "vk" / "compat"), str(c), "-o", str(exe)], check=True)
         cases = [(sdl, first, headless) for sdl in (3, 2) for first in ("audio", "gamepad") for headless in (True, False)]

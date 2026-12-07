@@ -32,7 +32,7 @@ int hos_sdl_refresh_mhz(void *window);   /* the refresh rate of the window's dis
 int hos_sdl_vulkan_surface(void *window, void *instance, void *surface_out);   /* (VkInstance, VkSurfaceKHR *): 1 if made */
 void hos_sdl_pixel_size(void *window, int *width, int *height);
 const uint8_t *hos_sdl_keys(int *count);   /* the keyboard by scancode (USB HID usage), 1 a key down */
-uint32_t hos_sdl_mouse_buttons(void);   /* 1 left, 2 middle, 4 right */
+uint32_t hos_sdl_mouse_buttons(void);   /* 1 left, 2 middle, 4 right, 8 and 16 the side buttons */
 void hos_sdl_mouse_position(float *x, float *y);   /* main thread, window-coordinate units */
 void hos_sdl_window_size(void *window, int *width, int *height);   /* (in the units of the mouse's position, not pixels) */
 void hos_sdl_icon(void *window, const char *png);   /* (SDL 3.4's PNG loader: nothing on SDL2 or an older SDL3) */
@@ -43,28 +43,60 @@ void hos_sdl_text_input(void *window, int on);
 /* (longshot) the cursor over the game's window shown or hidden (SDL3's SDL_ShowCursor and SDL_HideCursor, SDL2's
    SDL_ShowCursor(1 or 0); nothing in an SDL without them). Main thread */
 void hos_sdl_cursor(int shown);
+/* (longshot) the cursor's shape over the game's window: a gpu/vk/ui_draw.h MKW_UI_CURSOR_* (0 the arrow), one of SDL's system
+   cursors, each made once; nothing in an SDL without them. Main thread, only when the shape changes */
+void hos_sdl_cursor_shape(int shape);
 char *hos_sdl_clipboard(void);
+/* (longshot) the input method's windows placed by a field's caret (left, top, right, bottom as fractions of the window), and
+   the clipboard's text set (UTF-8); nothing on an SDL without them */
+void hos_sdl_text_area(void *window, const float frac[4]);
+void hos_sdl_set_clipboard(const char *utf8);
 void hos_sdl_free(void *p);
 
 /* ---- events, as the window's loop wants them ---- */
 enum {
     HOS_SDL_EV_OTHER, HOS_SDL_EV_QUIT, HOS_SDL_EV_CLOSE, HOS_SDL_EV_RESIZED, HOS_SDL_EV_FOCUS_GAINED,
     HOS_SDL_EV_FOCUS_LOST, HOS_SDL_EV_MOUSE_LEAVE, HOS_SDL_EV_KEY_DOWN, HOS_SDL_EV_MOUSE_DOWN, HOS_SDL_EV_MOUSE_MOTION,
-    HOS_SDL_EV_MOUSE_UP, HOS_SDL_EV_MOUSE_WHEEL, HOS_SDL_EV_MOUSE_ENTER, HOS_SDL_EV_TEXT
+    HOS_SDL_EV_MOUSE_UP, HOS_SDL_EV_MOUSE_WHEEL, HOS_SDL_EV_MOUSE_ENTER, HOS_SDL_EV_TEXT, HOS_SDL_EV_EDIT,
+    HOS_SDL_EV_EXPOSED   /* (longshot: a window to draw again: a pop-out window's surface) */
 };
 typedef struct {
     int type;
     int scancode, repeat;   /* (key down) */
+    int bridge;             /* (key down: pushed by hos_sdl_push_key, the control bridge's key command; not the keyboard) */
     int key;                /* (key down: SDL's keycode, by the keyboard's layout: a letter's lower case) */
     uint16_t mod;           /* (key down: 0x300 an Alt key, 0xC0 a Ctrl key, 3 a Shift key) */
     float dx, dy;           /* (mouse motion, relative) */
     float x, y;             /* (mouse motion, down and up: the cursor in the window, hos_sdl_window_size's units) */
     int button;             /* (mouse down and up: 1 left, 2 middle, 3 right, as SDL numbers them) */
     float wheel;            /* (mouse wheel: notches, up or away from the player positive) */
-    char text[32];          /* (text: what was typed, UTF-8, cut at a character's end to fit) */
+    char text[32];          /* (text: what was typed, UTF-8, cut at a character's end to fit; edit: the composition) */
+    int edit_start;         /* (edit: the composition's caret, characters in; -1 not given) */
+    uint32_t window;        /* (longshot: the window's id, hos_sdl_window_id, of a window's, key's, text's or mouse's event; 0 none) */
 } HosSdlEvent;
+/* (longshot, MkwVkHost version 94: the pop-out windows, host/posix/display_sdl.c) a plain window (no Vulkan), borderless,
+   hidden, of width x height window units at x, y (where the system lets it place one); NULL none */
+void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y);
+void hos_sdl_destroy_window(void *window);
+uint32_t hos_sdl_window_id(void *window);
+void hos_sdl_set_window_size(void *window, int width, int height);
+void hos_sdl_set_window_title(void *window, const char *utf8);
+void hos_sdl_window_position(void *window, int *x, int *y);
+/* its pixels per virtual px (SDL3: the display's scale; SDL2: its pixels per window unit) and per window unit */
+float hos_sdl_window_scale(void *window);
+float hos_sdl_window_density(void *window);
+/* a press at (x, y), window units, moves the window when drag says so (SDL_SetWindowHitTest): 1 set */
+int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data);
+/* bgra (w x h, stride bytes, premultiplied) over background (0xRRGGBB) on the window's surface, scaled to it: 1 shown */
+int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int stride, uint32_t background);
 int hos_sdl_wait_event(HosSdlEvent *e, int timeout_ms);   /* 1 when there was one */
 int hos_sdl_poll_event(HosSdlEvent *e);
+int hos_sdl_push_key(int scancode, int down);   /* (longshot: the control bridge's key command) 1 when queued; its
+                                                  key down reads back with bridge set */
+/* (longshot) the mark hos_sdl_push_key puts on its key events: SDL3's keyboard id ("which", at 20), SDL2's last
+   padding byte (at 15); no keyboard SDL knows has it */
+#define HOS_SDL_BRIDGE_WHICH 0x4C53484Bu   /* ("LSHK") */
+#define HOS_SDL_BRIDGE_PAD2 0xB7u
 
 /* Playback tokens are process-local, never saved or reused for another endpoint. UINT32_MAX means Default.
    Saved identities are backend-qualified names; ambiguous duplicate names are not offered. Discovery opens no stream. */
@@ -72,7 +104,9 @@ int hos_sdl_output_count(void);
 int hos_sdl_output_info(int index, char *id, int id_capacity, char *name, int name_capacity);
 int hos_sdl_output_resolve(const char *id);
 int hos_sdl_output_channels(int index);   /* (longshot) the index'th device's channels, after hos_sdl_output_count; 0 unknown */
+int hos_sdl_pad_volume(void *pad, float *level, int *mute, int set);   /* Windows' volume of that endpoint */
 int hos_sdl_pad_audio_endpoint(void *pad); /* token for this pad's four-channel endpoint, or -1 */
+int hos_sdl_pad_audio_guessed(void);       /* 1: that token may be another pad's (Linux with several cards) */
 void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int frames,
                          void (*pull)(void *user, uint8_t *out, int len), void *user);
 void hos_sdl_audio_close(void *audio);   /* stops callbacks before freeing their state */
@@ -99,8 +133,18 @@ void hos_sdl_pads_update(void);
 int hos_sdl_pad_button(void *pad, int button);
 int16_t hos_sdl_pad_axis(void *pad, int axis);
 const char *hos_sdl_pad_name(void *pad);
-/* Connection diagnostics only: hardware GUID and active mapping name, never a serial number or device path. */
-void hos_sdl_pad_log_connection(void *pad, int motion, int steam);
+/* Connection diagnostics only: hardware GUID, active mapping name, and already-queried connect metadata; never a device
+   serial number or device path. */
+typedef struct {
+    int32_t id;
+    uint32_t serial;   /* process-local monotonic open counter, not a hardware serial number */
+    uint16_t vendor, product;
+    int wireless, virtual_pad, type, vib_kind, battery, motion, steam;
+} HosSdlPadDiag;
+static inline const char *hos_sdl_pad_transport(int wireless) {
+    return wireless == 1 ? "wireless" : wireless == 0 ? "wired" : "unknown";
+}
+void hos_sdl_pad_log_connection(void *pad, const HosSdlPadDiag *diag);
 int32_t hos_sdl_pad_id(void *pad);
 void hos_sdl_pad_rumble(void *pad, uint16_t low, uint16_t high, uint32_t ms);
 /* (HD rumble, host/pad_sdl.c) the pad's SDL_GetGamepadType / SDL_GameControllerGetType, in the loaded SDL's numbers (0
@@ -124,10 +168,17 @@ uint64_t hos_sdl_pad_steam_handle(void *pad);
 /* (longshot) vibration (host/pad_sdl.c, host/rumble_renhdrum.c): a pad's transport (1 wireless, 0 wired, -1 when SDL
    cannot say); an Xbox pad's trigger motors (1 sent); a pad's device path ("" unknown) and a second handle on it */
 int hos_sdl_pad_wireless(void *pad);
+int hos_sdl_pad_battery(void *pad);   /* the percent while it runs on its battery, else -1 */
+int hos_sdl_pad_touch(void *pad);     /* the first finger across its touchpad, 0 to 1000, else -1 */
 int hos_sdl_pad_rumble_triggers(void *pad, uint16_t left, uint16_t right, uint32_t ms);
 const char *hos_sdl_pad_path(void *pad);
 int hos_sdl_hid_can(void);
+/* (a pad's HID device for vibration's reports: whether it can be written, and a handle to it; with the builder's pads
+   the handle is the pad's own, its reports written by the builder) */
+int hos_sdl_pad_hid_can(void *pad);
+void *hos_sdl_pad_hid_open(void *pad);
 void *hos_sdl_hid_open(const char *path);
-int hos_sdl_hid_write(void *hid, const void *data, int size);   /* the bytes written, -1 on failure */
+/* the bytes written, -1 on failure; 0 for a Switch pad's rumble (0x10) through the builder while its last write is under way */
+int hos_sdl_hid_write(void *hid, const void *data, int size);
 void hos_sdl_hid_close(void *hid);
 int hos_sdl_pad_headphones(void *pad);   /* (longshot) a DualSense's jack: 1 headphones in, 0 out, -1 when it cannot say */

@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
+#include "../gpu/vk/compat/longshot_env.h"
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #ifdef TRACY_ENABLE
@@ -46,7 +49,7 @@ static uint64_t get_info(uint32_t id0, uint64_t id1, int *ok) {
     case 15: return HOS_SYSTEM_END - HOS_SYSTEM_BASE;      /* StackRegionSize */
     case 16: case 17: return 0;                            /* SystemResourceSize total / used */
     case 18: return hos_program_id;                        /* ProgramId (main.npdm's, gen/image.c) */
-    case 20: {   /* UserExceptionContextAddress: (longshot) OoT's nn::os::SetDyingMessageRegionPrivate writes its
+    case 20: {   /* UserExceptionContextAddress: (longshot) the game's nn::os::SetDyingMessageRegionPrivate writes its
                     dying-message region into it; a zeroed page, made once */
         static uint64_t ctx_page;
         if (!ctx_page) ctx_page = hos_sys_alloc(0x1000, 0x1000);
@@ -231,7 +234,7 @@ static void signal_key(uint64_t key, int32_t count) {
 }
 
 /* ---- (longshot) the address arbiter: svcWaitForAddress / svcSignalToAddress -----------------------------------
-   OoT's SDK (22.2.8) uses them; MKW's never did. Waiters share the table above (on_key 2, key = the address) and klock,
+   the game's SDK (22.2.8) uses them; MKW's never did. Waiters share the table above (on_key 2, key = the address) and klock,
    so the condition check and the sleep are atomic against a signal, as in Horizon's KAddressArbiter (mesosphere).
    Wait types: 0 WaitIfLessThan, 1 DecrementAndWaitIfLessThan, 2 WaitIfEqual (32-bit), 3 WaitIfEqual64 (21.0+).
    Signal types: 0 Signal, 1 SignalAndIncrementIfEqual, 2 SignalAndModifyByWaitingCountIfEqual. */
@@ -333,16 +336,41 @@ void hos_kernel_dump(void) {
     hos_thread_log_handles();
 }
 
-/* svcQueryMemory: MemoryInfo { u64 addr, size; u32 state, attr, perm, ipc_refs, device_refs, pad } */
-extern const uint64_t hos_image_end;
+/* svcQueryMemory: MemoryInfo { u64 addr, size; u32 state, attr, perm, ipc_refs, device_refs, pad }.
+   The image is one region per module segment (gen/image.c's table, copied at load). A module finds the game's main
+   by walking down from its own address, as it does on a console. HOS_QUERY_MEMORY_OLD=1 answers the whole image as
+   one executable region, as before. An address the table does not hold, inside the image, gets that same answer. */
+static int image_region(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *state, uint32_t *perm) {
+    for (int i = 0; i < hos_region_count; i++) {
+        if (addr < hos_region_addr[i] || addr - hos_region_addr[i] >= hos_region_size[i]) continue;
+        *base = hos_region_addr[i];
+        *size = hos_region_size[i];
+        *perm = hos_region_perm[i];
+        *state = hos_region_perm[i] == 3 ? 0x04 : 0x03;  /* CodeMutable : CodeStatic */
+        return 1;
+    }
+    return 0;
+}
+
 static void query_memory(uint64_t out, uint64_t addr) {
+    static int whole_cache = -1;
+    int whole = __atomic_load_n(&whole_cache, __ATOMIC_RELAXED);
+    if (whole < 0) {
+        const int value = env_on("HOS_QUERY_MEMORY_OLD");
+        if (__atomic_compare_exchange_n(&whole_cache, &whole, value, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            whole = value;
+    }
     uint64_t base = 0, size = 0;
     uint32_t state = 0, perm = 0;   /* Free */
     uint64_t stack, stack_size, output, output_size;
     hos_thread_stack(hos_self(), &stack, &stack_size);
     hos_output_boot_region(&output, &output_size);
     if (addr >= stack && addr < stack + stack_size) { base = stack; size = stack_size; state = 0x0B; perm = 3; }   /* Stack */
-    else if (addr >= hos_image_base && addr < hos_image_end) { base = hos_image_base; size = hos_image_end - base; state = 0x03; perm = 5; }   /* Code */
+    else if (addr >= hos_image_base && addr < hos_image_end) {
+        if (whole || !image_region(addr, &base, &size, &state, &perm)) {
+            base = hos_image_base; size = hos_image_end - base; state = 0x03; perm = 5;
+        }
+    }
     else if (addr >= HOS_HEAP_BASE && addr < HOS_HEAP_BASE + hos_heap_size) { base = HOS_HEAP_BASE; size = hos_heap_size; state = 0x05; perm = 3; }   /* Normal */
     else if (addr >= HOS_SYSTEM_BASE && addr < HOS_SYSTEM_END) { base = HOS_SYSTEM_BASE; size = HOS_SYSTEM_END - HOS_SYSTEM_BASE; state = 0x05; perm = 3; }
     else if (addr >= output && addr < output + output_size) { base = output; size = output_size; state = 0x05; perm = 3; }
@@ -404,6 +432,8 @@ void a64_svc(Ctx *c, uint32_t imm) {
         return;
     case 0x07:   /* ExitProcess */
         hos_log("svcExitProcess");
+        void hos_sdl_vibration_shutdown(void);
+        hos_sdl_vibration_shutdown();   /* (no trigger, speaker or grip mode left on: ExitProcess skips atexit) */
         hos_log_flush();
         void hos_crash_clean_end(void);
         hos_crash_clean_end();
@@ -526,7 +556,7 @@ void a64_svc(Ctx *c, uint32_t imm) {
         c->x[0] = R_OK;
         return;
     case 0x1F: { /* ConnectToNamedPort(-, name) -> (result, session handle): (longshot) SDK code that resolves a
-                    service through "sm:" (nn::sm::Initialize, from nn::nsd's HIPC client in OoT) gets a session
+                    service through "sm:" (nn::sm::Initialize, from nn::nsd's HIPC client in the game) gets a session
                     whose requests svc 0x21 answers empty, as for any service the runtime does not emulate. */
         static volatile LONG next = 0;
         const char *name = c->x[1] ? (const char *)GP(c->x[1]) : "";

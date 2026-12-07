@@ -90,9 +90,19 @@ void disk_init() {}
 void logf(const char*, ...) {}
 bool whole_variants = false;   // (RX_VK_LOAD_ALL_VARIANTS=1: the way before)
 bool env_on(const char* name) { return !std::strcmp(name, "RX_VK_LOAD_ALL_VARIANTS") && whole_variants; }
+// (ray tracing's hooks in program_cache_save and _read, vk_rt.h: ray tracing off here, so neither patches a module)
+namespace rt {
+enum : int { kAO = 1, kShadow = 2, kGI = 4, kRefl = 8 };
+inline int mode() { return 0; }
+inline bool on() { return false; }
+template <class P, class S> inline void scene_program_translated(const P&, const S&) {}   // (the ray tracing scene's capture: off here)
+inline bool gi_patch_fragment(std::vector<uint32_t>&) { return false; }
+inline uint32_t refl_patch_fragment(std::vector<uint32_t>&, bool) { return 0; }
+}
 bool disk_on = true, disk_listing = true;
 FILE* disk_in = nullptr;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (a record that could not be written stops the saves: no write fails here)
 FILE* disk_idx = nullptr;
 std::mutex disk_mu;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;
@@ -106,10 +116,11 @@ constexpr size_t kZstdHead = 20;
 constexpr uint32_t kCompressedKind = 16;
 // (the shader store, gpu/vk/spirv_pack.h, as vk_progcache.cpp has it: on when the runner names a folder for it, a second
 // argument. Each stage's SPIR-V is then a reference to it, and every read takes it from there)
+#define SPIRV_PACK_NO_ZSTD   // (the store keeps its blobs as they are here: tests/spirv_pack_test.cpp has zstd's)
 #include "../gpu/vk/spirv_pack.h"
 // (never destroyed, as vk_progcache.cpp's: destroyed at exit, after the main thread's read handle, it would close that handle
 // a second time)
-spirv_pack::Store& store = *new spirv_pack::Store;
+spirv_pack::Store* store = new spirv_pack::Store;
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -184,7 +195,7 @@ int main(int argc, char** argv) {
     CHECK(argc == 2 || argc == 3);
     whole_variants = !std::strcmp(argv[1], "whole");
     if (argc == 3) {
-        CHECK(store.open(argv[2]));
+        CHECK(store->open(argv[2]));
         store_on = true;
     }
     // (with the store, the code is read from it and not from the file: bytes_read counts the file's reads alone)
@@ -297,11 +308,11 @@ int main(int argc, char** argv) {
         CHECK(cut);
         std::FILE* was = disk_in;
         disk_in = cut;   // (an empty file in its place)
-        const std::string folder = store.folder();
-        if (store_on) store.close();   // (and the store gone: its code is there)
+        const std::string folder = store->folder();
+        if (store_on) store->close();   // (and the store gone: its code is there)
         CHECK(!program_cache_complete(*v[0]) && v[0]->failed && !v[0]->stages[0].module);
         CHECK(!program_cache_complete(*v[0]));
-        if (store_on) CHECK(store.open(folder));
+        if (store_on) CHECK(store->open(folder));
         disk_in = was;
         std::fclose(cut);
     }

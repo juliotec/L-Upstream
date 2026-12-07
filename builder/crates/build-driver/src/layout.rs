@@ -20,6 +20,9 @@
 //!   sources/<hash>/                a release's carried tree, unpacked (crate::sources), its tools linked in
 //!   tools/<name>-<hash>/           each carried tool once, for every release that carries it
 //!   runtimes/                      the upscalers' vendor files, by their SHA-256 (crate::runtimes)
+//!   mods/                          the mod store (game/crates/mod-store): sources' mods, fetched again when cleared
+//!     blobs/<h[..2]>/<sha256>        each file once, by its SHA-256 (the blobstore crate)
+//!     versions/<id>/<version>.json   one record per installed version: its files' paths and blobs, source, hash
 //! ```
 //!
 //! The stores live outside the builder's install folder and every work folder, so a new builder release finds them
@@ -123,20 +126,14 @@ fn existing_or<const N: usize>(older: [PathBuf; N], fresh: PathBuf) -> PathBuf {
 pub fn portable_launcher_folders(version: &Path) -> Option<(&Path, PathBuf)> {
     let versions = version.parent().filter(|p| p.file_name().is_some_and(|name| name == "versions"))?;
     let data = versions.parent()?;
-    let regular = |p: PathBuf| p.symlink_metadata().is_ok_and(|m| m.is_file());
-    if data.file_name().is_some_and(|name| name == "data") {
-        let container = data.parent()?;
-        if container.file_name().is_some_and(|name| name == "Longshot") && regular(container.join(".portable")) {
-            return Some((data, container.join("cache/longshot-builder")));
-        }
+    if !build_core::portable::marked(data) {
+        return None;
     }
-    let name = data.file_name()?;
-    let marked = (name == "Longshot" && regular(data.join(".portable")))
-        || (cfg!(windows) && name == "LongshotLauncher-data" && regular(data.parent()?.join("portable")))
-        || (cfg!(target_os = "linux")
-            && data.extension().is_some_and(|ext| ext == "home")
-            && regular(data.with_extension("")));
-    marked.then(|| (data, data.join("work/longshot-builder")))
+    let cache = match data.parent() {
+        Some(container) if data.file_name().is_some_and(|name| name == "data") => container.join("cache"),
+        _ => data.join("work"),
+    };
+    Some((data, cache.join("longshot-builder")))
 }
 
 /// A folder holding existing user state, including one we lack permission to inspect.
@@ -363,9 +360,8 @@ pub fn tree_root(given: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> 
             ),
         ));
     }
-    let carried = crate::sources::embedded();
-    if !carried.is_empty() {
-        return Ok(crate::sources::unpack(carried, &cache_root(crate::env_os))?.dir);
+    if !crate::sources::embedded().is_empty() {
+        return Ok(crate::sources::unpack_embedded(&cache_root(crate::env_os))?.dir);
     }
     let exe = std::env::current_exe().ok().and_then(|e| std::fs::canonicalize(e).ok());
     if let Some(found) = exe.as_deref().and_then(|e| e.ancestors().skip(1).find(|d| is_tree(d))) {

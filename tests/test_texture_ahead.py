@@ -54,10 +54,10 @@ def check_source():
         fail.append("vk_replay.cpp: status_tick does not call texture_ahead_frame")
     elif "draw_stats(" not in tick[:tick.index("texture_ahead_frame(")]:
         fail.append("vk_replay.cpp: status_tick does not give texture_ahead_frame the frame's draws (draw_stats)")
-    # off unless asked for, block formats in the game's own memory only, and through the same path as a draw's first use
+    # on unless =0, block formats in the game's own memory only, and through the same path as a draw's first use
     on = block(tex, "bool ahead_on()")
-    if 'getenv("RX_VK_TEX_AHEAD")' not in on or "atoi(e) != 0" not in on:
-        fail.append("ahead_on: RX_VK_TEX_AHEAD no longer turns it on, or it is no longer off without it")
+    if 'getenv("RX_VK_TEX_AHEAD")' not in on or "!e || atoi(e) != 0" not in on:
+        fail.append("ahead_on: RX_VK_TEX_AHEAD=0 no longer turns it off, or it is no longer on without it")
     wanted = block(tex, "bool ahead_wanted(const nvn_texdesc& d, uint64_t gpu, uint64_t size)")
     for needle in ("nvn_block_size(", "1ull << 39", "bw > 1 || bh > 1"):
         if needle not in wanted:
@@ -90,9 +90,10 @@ def check_source():
         fail.append("upload() does not remember a draw's first upload (ahead_learn, outside the preparing)")
     # the switches are documented by their rows in gpu/vk/switches.def
     rows = {name: next((l for l in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8").splitlines()
-                        if l.startswith("SW(%s," % name)), "") for name in ("RX_VK_TEX_AHEAD", "RX_VK_TEX_AHEAD_MS")}
+                        if l.startswith(("SW(%s," % name, "SETTING(%s," % name))), "")
+            for name in ("RX_VK_TEX_AHEAD", "RX_VK_TEX_AHEAD_MS")}
     for name, needle in (("RX_VK_TEX_AHEAD", "=1 makes and uploads"), ("RX_VK_TEX_AHEAD", "longshot_textures_drawn.bin"),
-                         ("RX_VK_TEX_AHEAD_MS", "<n>")):
+                         ("RX_VK_TEX_AHEAD_MS", "system/memory-settings:texture_ahead_us")):
         if needle not in rows[name]:
             fail.append("gpu/vk/switches.def: %s's row does not document: %s" % (name, needle))
     if fail:

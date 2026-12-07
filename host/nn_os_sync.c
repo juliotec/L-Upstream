@@ -326,7 +326,7 @@ static Obj *obj_mutex(uint64_t key, int kind) {
    poke_multiwait: a stall until the 250 ms vcore escape) */
 /* (longshot) HOS_OBJ_CACHE=<entries> (16384 when unset): the per-thread cache with that many entries (256 to 65536,
    rounded up to a power of two), made on the heap at the thread's first lookup, instead of the fixed 1024; and a log
-   line every 10 s with its lookups and misses. OoT's f_80364080 (under the graphics front end's record pass,
+   line every 10 s with its lookups and misses. The game's f_80364080 (under the graphics front end's record pass,
    0x806602e0) searches a table whose every slot has its own mutex, locking and unlocking each slot it passes: a search
    over more slots than the cache holds misses at every step, and obj_lookup was ~80 % of that function's time on the
    main thread and 2 % of the main thread's samples in the Market (RTX 3090, 5900X). Four ways a set (a set is one
@@ -761,7 +761,7 @@ static void mw_watch_remove_locked(uint64_t key) {
     }
 }
 /* o: the object that changed. Only an object some holder links into a multi-wait can make a WaitAny ready, so the
-   others no longer wake every WaitAny: each event, semaphore or queue change anywhere woke them all, and OoT's three
+   others no longer wake every WaitAny: each event, semaphore or queue change anywhere woke them all, and the game's three
    nn.npln threads (offline: their own events never set) woke ~8,500 times a second each to sleep again, 57% of the game's
    context switches. The check is under mw_lock, as Link and WaitAny's scan are: a link before it is seen here, one after
    it is followed by a scan that sees the stored state. HOS_MW_WAKE=all: every change, as before */
@@ -980,28 +980,55 @@ static void mutex_lock(Obj *m, uint64_t guest, Ctx *c) {
     if (mutex_take(m, self)) { m->count = 1; return; }
     spin_until_free(m);
     if (mutex_take(m, self)) { m->count = 1; return; }
-    /* HOS_MUTEX_TRACE=<ms> (diagnostic): waits longer than that are logged with the thread that held the mutex */
-    static int trace_ms = -1;
-    if (trace_ms < 0) { const char *e = getenv("HOS_MUTEX_TRACE"); trace_ms = e ? atoi(e) : 0; }
-    HosThread *holder = __atomic_load_n(&m->owner, __ATOMIC_RELAXED);
-    const int64_t t0 = trace_ms && holder ? hos_now_ns() : 0;
+    /* HOS_MUTEX_TRACE=<ms> (diagnostic): waits longer than that are logged with the thread that held the mutex. A
+       number of ms from 1 to 2147483647, anything else off; read at the first wait that gets here, through an atomic
+       (two first waits may both read it and store the same value), and kept in trace_ms for the whole wait */
+    static int trace_read = -1;
+    int trace_ms = __atomic_load_n(&trace_read, __ATOMIC_RELAXED);
+    if (trace_ms < 0) {
+        const char *e = getenv("HOS_MUTEX_TRACE");
+        char *end = NULL;
+        const long long v = e ? strtoll(e, &end, 10) : 0;
+        trace_ms = e && end != e && !*end && v > 0 && v <= INT32_MAX ? (int)v : 0;
+        __atomic_store_n(&trace_read, trace_ms, __ATOMIC_RELAXED);
+    }
+    const int64_t t0 = trace_ms && __atomic_load_n(&m->owner, __ATOMIC_RELAXED) ? hos_now_ns() : 0;
     const int chain = hos_chain_on;
 #ifdef TRACY_ENABLE
     HT_WAIT(tz, "mutex wait");
-    HT_ZONE_TEXTF(tz, "%#llx, lr %#llx, held by %s", (unsigned long long)m->key, (unsigned long long)(c ? c->x[30] : 0),
-                  holder ? hos_thread_name(holder) : "nobody");
+    const int name_holder = 1;
+#else
+    const int name_holder = t0 != 0;
 #endif
     if (chain) hos_chain_note(HOS_CHAIN_WAIT, m->key, c ? c->x[30] : 0);
     AcquireSRWLockExclusive(&m->lk);
     __atomic_add_fetch(&m->mwait, 1, __ATOMIC_SEQ_CST);
-    {   /* (EvilOOT, 11-07: a wait of over 10 s says who holds the mutex, once per wait: the freeze after Load) */
+    /* The holder's name, copied now: with this wait counted in mwait and m->lk held, the holder's unlock (mutex_give)
+       waits for m->lk, so it cannot unlock, end and be freed while it is read; after the wait it may have. The owner
+       load is seq_cst: with the mwait increment above it pairs with mutex_give's owner exchange and mwait load (each
+       side stores, then loads what the other stored), which C11 orders only when all four are seq_cst. The same holds
+       for the 10 s log below, which reads it with m->lk held again. The name copy also synchronizes with renaming */
+    char held_by[48] = "nobody";
+    if (name_holder) {
+        HosThread *h = __atomic_load_n(&m->owner, __ATOMIC_SEQ_CST);
+        if (h) hos_thread_name_copy(h, held_by, sizeof held_by);
+    }
+#ifdef TRACY_ENABLE
+    HT_ZONE_TEXTF(tz, "%#llx, lr %#llx, held by %s", (unsigned long long)m->key, (unsigned long long)(c ? c->x[30] : 0),
+                  held_by);
+#endif
+    {   /* (EvilOOT, 11-07: a wait of over 10 s says who holds the mutex, once per wait: the freeze after Load. Not its
+           count: the owner changes that without m->lk) */
         int64_t told_at = hos_now_ns() + 10000000000ll;
         while (!mutex_take(m, self)) {
             hos_cv_sleep(&m->cv, &m->lk, 2000);
             if (told_at && hos_now_ns() > told_at) {
-                HosThread *h = __atomic_load_n(&m->owner, __ATOMIC_RELAXED);
-                hos_log("mutex %#llx (obj %p): %s waiting 10 s; held by %s (count %d, %d waiting)", (unsigned long long)guest, (void *)m,
-                        hos_thread_name(self), h ? hos_thread_name(h) : "nobody", m->count, (int)m->mwait);
+                HosThread *h = __atomic_load_n(&m->owner, __ATOMIC_SEQ_CST);
+                char holder[48] = "nobody", waiter[48];
+                if (h) hos_thread_name_copy(h, holder, sizeof holder);
+                hos_thread_name_copy(self, waiter, sizeof waiter);
+                hos_log("mutex %#llx (obj %p): %s waiting 10 s; held by %s (%d waiting)", (unsigned long long)guest, (void *)m,
+                        waiter, holder, (int)__atomic_load_n(&m->mwait, __ATOMIC_RELAXED));
                 told_at = 0;
             }
         }
@@ -1015,7 +1042,7 @@ static void mutex_lock(Obj *m, uint64_t guest, Ctx *c) {
         static volatile LONG logged;
         if (waited > (int64_t)trace_ms * 1000000 && InterlockedIncrement(&logged) <= 60)
             hos_log("mutex %#llx: waited %.1f ms (lr %#llx); held by %s", (unsigned long long)guest, waited / 1e6,
-                    (unsigned long long)(c ? c->x[30] : 0), hos_thread_name(holder));
+                    (unsigned long long)(c ? c->x[30] : 0), held_by);
     }
 }
 
@@ -1545,7 +1572,7 @@ HLE(_ZN2nn2os24InitializeLightSemaphoreEPNS0_18LightSemaphoreTypeEii) { sema_ini
 HLE(_ZN2nn2os22FinalizeLightSemaphoreEPNS0_18LightSemaphoreTypeE) { drop(ARG(0)); }
 HLE(_ZN2nn2os21AcquireLightSemaphoreEPNS0_18LightSemaphoreTypeE) { sema_acquire(obj(ARG(0), K_SEMA)); }
 HLE(_ZN2nn2os21ReleaseLightSemaphoreEPNS0_18LightSemaphoreTypeE) { sema_release(obj(ARG(0), K_SEMA), 1); }
-/* (longshot) the count overload, which OoT imports: left to the guest SDK it would bypass the host's state */
+/* (longshot) the count overload, which the game imports: left to the guest SDK it would bypass the host's state */
 HLE(_ZN2nn2os21ReleaseLightSemaphoreEPNS0_18LightSemaphoreTypeEi) { sema_release(obj(ARG(0), K_SEMA), (int)ARG(1)); }
 /* (longshot) the timed and try acquires: left to the guest SDK they read its count words, which the HLE never writes, and
    wait on a kernel key no HLE release signals (the C library's timed semaphore wait and NVIDIA's OS layer call
@@ -1597,10 +1624,9 @@ static int queue_put(Obj *q, uint64_t v, int jam, int try_only) {
     return 1;
 }
 /* take: remove it; timeout_ns: < 0 forever, 0 try, > 0 timed. Returns 1 if a value was read. */
-extern int nvn_detached_observe_present_wait(Ctx *c);
+extern int nvn_detached_take_present_wait(void);   /* (present.queueWait's mark, nvn_native.c) */
 extern void nvn_detached_present_wait(const int *length, SRWLOCK *queue_lock, const unsigned *life);
 extern void nvn_detached_present_received(SRWLOCK *queue_lock, unsigned instance);
-extern void nvn_detached_pre_acquire(Ctx *c);
 static int queue_get_impl(Obj *q, uint64_t *out, int take, int64_t timeout_ns, int observe_idle) {
     int64_t deadline = timeout_ns > 0 ? hos_now_ns() + timeout_ns : 0;
     const int was_set = __atomic_load_n(&q->qlen, __ATOMIC_RELAXED) > 0;
@@ -1664,7 +1690,7 @@ HLE(_ZN2nn2os20JamLightMessageQueueEPNS0_21LightMessageQueueTypeEm) { queue_put(
 HLE(_ZN2nn2os23TryJamLightMessageQueueEPNS0_21LightMessageQueueTypeEm) { RET(queue_put(obj(ARG(0), K_QUEUE), ARG(1), 1, 1)); }
 HLE(_ZN2nn2os24ReceiveLightMessageQueueEPmPNS0_21LightMessageQueueTypeE) {
     uint64_t v;
-    const int observe_idle = c->x[30] == 0x834a3084 && nvn_detached_observe_present_wait(c);
+    const int observe_idle = nvn_detached_take_present_wait();
     queue_get_impl(obj(ARG(1), K_QUEUE), &v, 1, -1, observe_idle);
     G64(ARG(0)) = v;
 }
@@ -1885,7 +1911,6 @@ HLE(_ZN2nn2os11SystemEventD2Ev) { drop(ARG(0)); }
 /* ---- the remaining waits on the HLE's objects ----------------------------------------------------------------- */
 HLE(_ZN2nn2os9WaitEventEPNS0_9EventTypeE) {
     event_wait(obj(ARG(0), K_EVENT), 0, 0);
-    if (c->x[30] == 0x81207a6c) nvn_detached_pre_acquire(c);
 }
 HLE(_ZN2nn2os12TryWaitEventEPNS0_9EventTypeE) { RET(event_wait(obj(ARG(0), K_EVENT), 0, 1)); }
 HLE(_ZN2nn2os14TimedWaitEventEPNS0_9EventTypeENS_8TimeSpanE) {

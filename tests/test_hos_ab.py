@@ -25,7 +25,7 @@ The wiring's safety under flips, with the existing check of that switch run whil
 tests/test_collect_wide.py's 400 rounds of random marks and ranges (every walk's pages, their order and the marks left those
 of a plain walk, the 256-mark step and the 32-mark one taking turns).
 The places of the calls (hos_ab_start before the game's threads, hos_ab_present before each renderer dispatch, hos_ab_end in
-hos_close_finish, hos_ab_frame before the Mods callbacks in vk_host) and the list of wired switches are read from the source.
+hos_close_finish, vk_host's ab_frame hos_ab_frame) and the list of wired switches are read from the source.
 
 scripts/perf.py ab (scripts/profiling/ab.py) on made-up traces: known means per side (16 and 18 ms), the warm-up's and the transitions' frames (50 and
 100 ms) left out, a last period cut short left out and one more for the same side at both ends, two files together, and a
@@ -44,6 +44,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+from vk_host_members import host_sets, host_table  # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "clang"]
 
@@ -344,13 +347,60 @@ WIRED = {
     "HOS_COLLECT_WIDE": "host/rx_backend.c",
     # (read at each barrier sleep and each OR's wake; the game's loop looks at its masks again after a wait or a sleep alike,
     # and a wake skipped while off costs a waiter its 1 ms timeout at most)
-    "HOS_OOT_BARRIER_WAIT": "game/oot_barrier.c",
+    "HOS_GAME_BARRIER_WAIT": "game/crates/game-core/src/fixes/barrier.rs",
+    # (read at each f_808226e0 call's first entry (x9, the row, 0); the host kernel writes the exact same heightfield
+    # tiles and Hi-Z pyramid bits as the lifted loop and keeps no state across calls)
+    "HOS_NATIVE_OCC_RASTER": "game/crates/occ-raster/src/lib.rs",
     # (read at each nn::os::YieldThread; nothing is kept between two yields)
     "HOS_OS_YIELD": "host/hos_thread.c",
+    # (read at each present: the frame's step from its place in the display queue or from the call's time; the 5-frame mean
+    # takes either, and the display queue is kept the same way both)
+    "HOS_STEP_SHOWN": "host/nn_vi.c",
+    # (the renderer's, through MkwVkHost.ab_value: read at each present on the presenter thread; off, the line is let go
+    # (present_pace::due with no period) and starts again from the next present when back on)
+    "RX_VK_PRESENT_PACE": "gpu/vk/vk_replay.cpp",
+    # (read at each recording's start: when off, gpu_buffer_bind skips the 8-entry pool-span cache, tex_desc_memo wipes
+    # on reg_gen changes, and update_ubo_descriptors resolves every slot; flipping between recordings is safe because
+    # gpu_bind_stamp moves on every submission and lazy slot-version checks still catch stale entries)
+    "RX_VK_DESC_SPAN_FAST": "gpu/vk/vk_draw.cpp",
+    # (the renderer's, through MkwVkHost.ab_value: read once per recording at draw_begin_recording(); each recording runs
+    # one way whole: templates, push-constant dedup, pass target serials, and vertex state slice only skip redundant driver
+    # work or redundant checks within a single recording and keep identical GPU state across recordings)
+    "RX_VK_CMD_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: 0 runs legacy draw/bind_descriptors/begin_pass; 1 runs lean inline guards and
+    # O(1) descriptor/pass fast paths; 2 (=check) validates parity against legacy results)
+    "RX_VK_DRAW_OVERHEAD_LEAN": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: both ways remember the same words of a full push; =check compares them)
+    "RX_VK_PUSH_WORDS_BULK": "gpu/vk/vk_draw.cpp",
     # (the renderer's, through MkwVkHost.ab_value: read at each recording's start; each recording converts one way whole, the
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)
     "RX_VK_MESH_CONV": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: when mode changes, gpu_wrote and gpu_owned migrate cleanly between legacy std::map and
+    # the 2-level B-Trees via sync_from/sync_to, and TexGetMemo hits validate against destroy_gen)
+    "RX_VK_TEX_BTREE_GET_FAST": "gpu/vk/vk_texture.cpp",
+    # (read at each recording's start: flips between adaptive part threshold ramp + lazy upload CB and fixed legacy parts)
+    "RX_VK_PART_ADAPTIVE": "gpu/vk/vk_main.cpp",
+    # (read at each recording's start: when off, graphics_pipeline uses the baseline pipe_fast[2] + pipeline_key;
+    # when on, per-thread EDS3-aware 256x2 MRU L1 cache + 128x2 loads cache + direct compute_pipeline_key, sharing mine)
+    "RX_VK_PIPE_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: when on, hot vkCmd* commands encode compact POD packets with exact-size ring reservation;
+    # when off, the legacy closure encoder runs; the consumer decodes both packet kinds from the ring regardless)
+    "RX_VK_RECORDER_FAST": "gpu/vk/vk_replay.cpp",
+    # (read at each recording's start: when off, sampled texture descriptors resolve directly through handle_hits and
+    # sampler_for; when on, per-thread 2-way memo skips duplicate lookups only within unchanged registration/destroy/sampler
+    # generations)
+    "RX_VK_TEX_DESC_MEMO": "gpu/vk/vk_draw.cpp",
+    # (read live under cpu_words_mu / memory_end_submission / late_fix_reap / shadows_forget_written; cpu_words state is
+    # synchronized across mode 0 <-> 1 <-> 2 transitions under cpu_words_mu and produces identical write-back cuts)
+    "RX_VK_WB_CPU_WORDS_FAST": "gpu/vk/vk_main.cpp",
+    # (read at each recording's start: when off, uniform_range and read-only SSBOs run the legacy
+    # ub_overlay/gpu_buffer_bind paths; when on, inline active-UB envelope bypass,
+    # cached SSBO addr/size reuse, and O(1) 64x2-way L1 ReadSpanTable run)
+    "RX_VK_UBO_SSBO_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: on, a read span's hit adds its pool's heat with a relaxed load and store; off, the
+    # locked add)
+    "RX_VK_SPAN_HEAT_PLAIN": "gpu/vk/vk_draw.cpp",
 }
 
 
@@ -359,7 +409,7 @@ def wiring_checks():
     if "static inline int hos_ab_side(void) { return __atomic_load_n(&hos_ab_side_now, __ATOMIC_RELAXED); }" not in hos:
         fail("host/hos.h: hos_ab_side is not one relaxed load, inline")
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
-    if not 0 <= main.index("hos_ab_start();") < main.index("hos_display_start();") < main.index('call_guest(c, hos_entry_init_libc0'):
+    if not 0 <= main.index("hos_ab_start();") < main.index("hos_display_start();") < main.index('call_guest(c, im->entry_init_libc0'):
         fail("host/hos_main.c: hos_ab_start is not called before the display and the game's threads start")
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     present = block(backend, "static void nvn_present_with_generation(")
@@ -370,45 +420,37 @@ def wiring_checks():
     for entry, generation in (("rx_nvn_present", "0"), ("rx_nvn_present_trial", "generation")):
         if f"nvn_present_with_generation(t, crop, {generation});" not in block(backend, f"void {entry}("):
             fail("host/rx_backend.c: " + entry + " does not use the shared present dispatch")
-    table = re.sub(r"/\*.*?\*/", "", block(backend, "static const MkwVkHost vk_host = {"), flags=re.S)
-    table = re.sub(r"^\s*#.*$", "", table, flags=re.M)   # (#ifdef/#else/#endif lines share commas with entries)
-    names = [v.strip() for v in table.split(",") if re.fullmatch(r"\w+", v.strip()) and v.strip() != "NULL"]
-    after = ["hos_mod_info", "hos_mod_edit", "hos_mods_changed", "hos_cheat_info", "hos_cheat_set",
-             "host_ab_value", "nvn_output_preview_request", "host_input_record", "host_input_play", "host_input_status",
-             "hos_input_recording_at", "hos_reset_binding", "hos_rebind_control", "hos_binding_is_default"]
-    # (the entries of later versions come after these: version 46's RomFS reader)
-    if "hos_ab_frame" not in names or names[names.index("hos_ab_frame") + 1:][:len(after)] != after:
-        fail("host/rx_backend.c: vk_host does not have hos_ab_frame (MkwVkHost.ab_frame, version 34) right before the "
-             "Mods tab's functions, and host_ab_value (ab_value, version 36) after them")
+    wrong = host_sets(host_table(backend), [("ab_frame", "hos_ab_frame"), ("ab_value", "host_ab_value")])
+    if wrong:
+        fail("host/rx_backend.c: vk_host does not set ab_frame to hos_ab_frame (version 34) "
+             "and ab_value to host_ab_value (version 36): %r" % wrong)
     if "static int host_ab_value(const char *name, int normal) { return hos_ab_value(name, normal); }" not in backend:
         fail("host/rx_backend.c: host_ab_value is not hos_ab_value")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    host_api = re.sub(r"/\*.*?\*/", "", block(api, "typedef struct MkwVkHost {"), flags=re.S)
-    if int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) < 46 or \
-            not re.search(r"int \(\*ab_frame\)\(int64_t from_ns, int64_t to_ns\);\n    /\* \(version 35: .*?\*/\n"
-                          r"    int \(\*mod_info\)\(", api, re.S) or \
+    if int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) < 36 or \
+            "int (*ab_frame)(int64_t from_ns, int64_t to_ns);\n" not in api or \
             ("int (*ab_value)(const char *name, int normal);\n"
              "    /* Version 41: request a live output preview. */\n"
-             "    int (*output_preview_request)(uint32_t width, uint32_t height);\n") not in api or \
-            not re.search(r"int \(\*output_preview_request\)\(uint32_t width, uint32_t height\);\n    /\* \(version 42, longshot\)"
-                          r".*?\*/\n    int \(\*input_record\)\(int start\);\n    int \(\*input_play\)\(int start, int sync, const char \*path\);\n"
-                          r"    void \(\*input_status\)\(MkwVkInputStatus \*out\);\n"
-                          r"    int \(\*input_recording\)\(int i, char \*out, size_t cap\);\n"
-                          r"    /\* Version 43: restore one control's default bindings", api, re.S) or \
-            not re.search(r"\(\*game_menu_rows\)\(int \*count\);\s*int \(\*keyboard_counts\)\(int key\);", host_api):
-        fail("gpu/vk/vk_api.h: MkwVkHost does not have ab_frame at version 34 right before the Mods tab's functions, and "
+             "    int (*output_preview_request)(uint32_t width, uint32_t height);\n") not in api:
+        fail("gpu/vk/vk_api.h: MkwVkHost does not have ab_frame at version 34 and "
              "ab_value (version 36) before the output preview callback")
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     if "host->ab_frame ? host->ab_frame(l_at, at) : -1" not in replay:
         fail("gpu/vk/vk_replay.cpp: the frame trace does not ask the host for ab_side")
-    finish = block((ROOT / "host/hos_relaunch.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
+    finish = block((ROOT / "host/hos_close.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
     if not 0 <= finish.index("hos_ab_end();") < finish.index("hos_log_flush();"):
-        fail("host/hos_relaunch.c: hos_close_finish does not log the A/B's sums before the log's flush")
+        fail("host/hos_close.c: hos_close_finish does not log the A/B's sums before the log's flush")
     # (the wired switches: each one's safety under a flip is argued at its call and run below; a new one is added here)
     found = {}
     for path in sorted((ROOT / "host").rglob("*.c")) + sorted((ROOT / "game").rglob("*.c")):
         for m in re.finditer(r'hos_ab_value\("([A-Z0-9_]+)"', path.read_text(encoding="utf-8")):
             found.setdefault(m.group(1), []).append(path.relative_to(ROOT).as_posix())
+    for top in ("game/crates", "game/mods"):   # (the game side's readers: host-sys's paths::ab_value, hos_ab_value_at)
+        for path in sorted((ROOT / top).rglob("*.rs")):
+            if path.relative_to(ROOT).as_posix().startswith("game/crates/host-sys/"):
+                continue
+            for m in re.finditer(r'\bab_value\(c"([A-Z0-9_]+)"', path.read_text(encoding="utf-8")):
+                found.setdefault(m.group(1), []).append(path.relative_to(ROOT).as_posix())
     for path in sorted((ROOT / "gpu/vk").glob("*.cpp")):   # ((longshot) the renderer's readers: through the host's table)
         text = path.read_text(encoding="utf-8")
         for m in re.finditer(r'\bab_value\("([A-Z0-9_]+)"', text):

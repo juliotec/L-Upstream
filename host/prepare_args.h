@@ -28,6 +28,20 @@ static inline const char *hos_prepare_arg_switch(const char *arg) {
     return NULL;
 }
 
+/* The game's settings for one run (game/crates/longshot-game/src/modtool.rs: --set <mod id>:<key>=<value>, --settings <file>):
+   2 when the argument takes the next as its value, 1 for one with its value in it (--set=...), 0 for any other */
+static inline int hos_settings_arg(const char *arg) {
+    if (!strcmp(arg, "--set") || !strcmp(arg, "--settings")) return 2;
+    return !strncmp(arg, "--set=", 6) || !strncmp(arg, "--settings=", 11);
+}
+
+/* The mods' start arguments (game/crates/longshot-game/src/mod_tests.rs game_start_args reads them: --mod-dev,
+   --mod-tests <folder>), answered as hos_settings_arg does: neither is the game's image */
+static inline int hos_mod_arg(const char *arg) {
+    if (!strcmp(arg, "--mod-tests")) return 2;
+    return !strcmp(arg, "--mod-dev");
+}
+
 /* Every such argument of the command line set as its switch, wherever it stands (before the renderer is loaded) */
 static inline void hos_prepare_args_env(int argc, char **argv) {
     for (int i = 1; i + 1 < argc; i++) {

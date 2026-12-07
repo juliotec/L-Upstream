@@ -64,7 +64,8 @@ using VkFence = uint64_t; using VkSemaphore = uint64_t; using VkSwapchainKHR = u
 using VkCommandPool = uint64_t;
 constexpr uint64_t VK_NULL_HANDLE = 0;
 constexpr VkResult VK_SUCCESS = 0, VK_NOT_READY = 1, VK_TIMEOUT = 2, VK_ERROR_DEVICE_LOST = -4,
-    VK_ERROR_SURFACE_LOST_KHR = -1000000000, VK_SUBOPTIMAL_KHR = 1000001003, VK_ERROR_OUT_OF_DATE_KHR = -1000001004;
+    VK_ERROR_SURFACE_LOST_KHR = -1000000000, VK_SUBOPTIMAL_KHR = 1000001003, VK_ERROR_OUT_OF_DATE_KHR = -1000001004,
+    VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT = -1000255000;   // (#3247: Exclusive fullscreen lost, Alt+Tab)
 constexpr int VK_TRUE = 1, VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8, VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO = 1000314005,
     VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO = 1000314006, VK_STRUCTURE_TYPE_SUBMIT_INFO_2 = 1000314004;
 constexpr uint64_t VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT = 0x10000;
@@ -90,11 +91,17 @@ struct Device { int device = 1; VkSwapchainKHR swapchain = 1; uint64_t swapchain
 struct Frame { VkCommandPool pool = 11; VkCommandBuffer cmd = 12; VkFence done = 13; VkSemaphore acquired = 0, retired_acquire = 0; };
 namespace fps_stats { enum { kGpuWait, kPace }; }
 namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }   // (vk_work.h: a wait left out of the GPU wait counts)
+using VkImage = uint64_t; using VkImageView = uint64_t; using VkFormat = int; struct PresentRect;   // (the helpers' declaration
+// of vk_framegen.cpp's framegen_hudless_for_dlssg, #3202)
+namespace ui { void popouts_fence_done(VkFence) {} }   // (vk_paint.cpp: the pop-outs' reads of the frame's fence, #3175)
+struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
 void fps_wait(int, int64_t) {}
 int64_t fps_clock() { return 0; }
 template<class... T> void logf(const char*, T...) {}
-void present_thread_drain() {}
+bool present_thread_drain() { return true; }
 bool invalidate_lost_surface(VkResult) { return true; }
+bool swapchain_made_ready() { return present_thread_drain(); }
+void retire_swapchain() {}
 bool create_swapchain(uint32_t, uint32_t) { return true; }
 struct Lost {};
 int lost_reports = 0;

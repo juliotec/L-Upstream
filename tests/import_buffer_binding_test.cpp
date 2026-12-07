@@ -47,10 +47,13 @@ std::set<VkBuffer> bound_buffers;
 std::set<VkDeviceMemory> memories;
 std::vector<char> release_order;
 constexpr VkBufferUsageFlags kUsage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+VkBufferUsageFlags pool_usage() { return kUsage; }   // (vk_memory.cpp's: kUsage, and ray tracing's build input bit when it is on)
 bool failing(Fault f, int kind) { return fault == f && (fail_kind == EveryMemory || fail_kind == kind); }
 void logf(const char*, ...) {}
 const char* getenv(const char*) { return nullptr; }
 bool env_on(const char* name) { const char* v = getenv(name); return v && !env_value_off(v); }   // (the switches through the stand-in)
+struct StartSettings { int32_t dmabuf_piece_mb = 0; };   // (the game's settings as the run started: Auto)
+const StartSettings& settings_start() { static const StartSettings s; return s; }
 using SIZE_T = size_t;
 constexpr int MEM_COMMIT = 1, MEM_RESERVE = 2, PAGE_READWRITE = 4;
 struct MEMORY_BASIC_INFORMATION { uint8_t* BaseAddress; size_t RegionSize; int State; };

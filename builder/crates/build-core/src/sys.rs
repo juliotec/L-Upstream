@@ -1,9 +1,26 @@
 //! What only the system can tell or do: the memory free, what a process tree holds, keeping the PC awake, a file
 //! removed when the PC restarts (Windows, for an administrator), the registry, a hidden console, a message box, a
-//! game's window brought to the front, and the children tied to the builder ([`crate::child`]).
+//! game's window brought to the front, a file's copy-on-write clone, and the children tied to the builder
+//! ([`crate::child`]).
 //!
 //! Linux reads `/proc` and asks `prctl` for a child's end; Windows calls the Win32 functions through `windows-sys`.
 //! This is the builder's one place with `unsafe` (each call is a plain query on memory this module owns).
+
+/// `to` (an empty file) made a copy-on-write clone of `from` (Linux's FICLONE: Btrfs, XFS, bcachefs): whether it was.
+/// Elsewhere false (the caller copies the bytes).
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(crate) fn reflink(from: &std::fs::File, to: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: both are open files of this process; FICLONE reads the source's descriptor and nothing else.
+    unsafe { libc::ioctl(to.as_raw_fd(), libc::FICLONE, from.as_raw_fd()) == 0 }
+}
+
+/// `to` made a copy-on-write clone of `from`: not on this system (false).
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn reflink(_: &std::fs::File, _: &std::fs::File) -> bool {
+    false
+}
 
 /// The memory available now, in bytes.
 pub(crate) fn available_memory() -> Option<u64> {
@@ -57,19 +74,11 @@ pub(crate) fn adopt(child: &std::process::Child) {
 
 /// Windows: the builder put in its own job at its start (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so every process it
 /// starts is in the job from its creation, with every process that one starts: whatever ends the builder ends them.
-/// The job lets a child break away when it asks ([`detached`]: the game the player keeps). Whether the builder is in
+/// No child breaks away: the game ends with the builder too. Whether the builder is in
 /// it (false: Windows refused, a builder in a job that takes none inside it, before Windows 8; each child is then put
 /// in once started, [`adopt`]). Nothing to do elsewhere (false).
 pub fn join_job() -> bool {
     imp::join_job()
-}
-
-/// A command for a program the player keeps (the game), started outside the builder's job on Windows
-/// (`CREATE_BREAKAWAY_FROM_JOB`), so it outlives the builder: its status once ended. Where Windows refuses the break
-/// away (a job around the builder's that allows none: a launcher's, Steam's), it is started in the job as it is.
-/// Elsewhere, [`std::process::Command::status`].
-pub fn detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-    imp::detached(cmd)
 }
 
 /// A key of the registry's HKEY_LOCAL_MACHINE (`path`, its parts split by `\\`): its values, each a name and its text
@@ -99,21 +108,32 @@ pub fn hidden_console() {
     imp::hidden_console();
 }
 
-/// The game a player plays, started with `cmd` and waited for: its status. Windows: out of the builder's job
-/// ([`detached`]). Linux: SIGTERM and SIGINT sent to the builder by another program (a launcher stopping it, `kill`)
-/// are passed on to the game while it runs (a terminal's Ctrl+C reaches the game itself, in the same process group,
-/// and is not sent twice); the builder lives on until the game ends. Elsewhere, [`std::process::Command::status`].
+/// The game a player plays, started with `cmd` and waited for: its status. It ends with the builder, which is the game:
+/// Windows, in the builder's kill-on-close job; Linux, `PR_SET_PDEATHSIG` (from the thread that starts it, which waits
+/// for it). Linux: SIGTERM and SIGINT sent to the builder by another program (a launcher stopping it, `kill`) are
+/// passed on to the game while it runs (a terminal's Ctrl+C reaches the game itself, in the same process group, and is
+/// not sent twice). Elsewhere, [`std::process::Command::status`].
 pub fn run_game(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-    imp::run_game(cmd, &mut |_| {})
+    crate::driver_caches::apply(cmd);
+    imp::run_game(cmd, &mut |_| {}, None, &crate::channel::SharedStart::default())
 }
 
 /// [`run_game`], `started` told the game's process id once it is started (play's crash watch: its records are found
-/// by it, and on Linux its cgroup's out-of-memory count is read then).
+/// by it, and on Linux its cgroup's out-of-memory count is read then). `start`: the channel's [`crate::channel::Start`],
+/// which the sandbox fills with its part before the game starts (what it confined, its notes; the game reads them in
+/// `hello`).
 pub fn run_game_with(
     cmd: &mut std::process::Command,
     started: &mut dyn FnMut(u32),
+    block: Option<&crate::crash_block::Block>,
+    start: Option<&crate::channel::SharedStart>,
 ) -> std::io::Result<std::process::ExitStatus> {
-    imp::run_game(cmd, started)
+    crate::driver_caches::apply(cmd);
+    if let Some(b) = block {
+        b.prepare(cmd);
+    }
+    let own = crate::channel::SharedStart::default();
+    imp::run_game(cmd, started, block, start.unwrap_or(&own))
 }
 
 /// Windows: `text` in a message box titled `title` (an error's icon when `error`), until the player closes it: true
@@ -129,6 +149,32 @@ pub fn raise_window_of_child(parent: u32) -> bool {
     imp::raise_window_of_child(parent)
 }
 
+/// Windows: the cursor clipped to the client area of the window in front, when process `pid` owns it, in the screen's
+/// real pixels (the thread per-monitor DPI aware meanwhile): the rectangle clipped, `[left, top, right, bottom]`, or why
+/// none was ([`crate::cursor_clip`]). Elsewhere an error.
+///
+/// # Errors
+///
+/// The window in front not `pid`'s, one with no area, or Windows' refusal, as a sentence.
+pub fn clip_cursor_to_front(pid: u32) -> Result<[i32; 4], String> {
+    imp::clip_cursor_to_front(pid)
+}
+
+/// Windows: the cursor's clip now (`GetClipCursor`, in real pixels), `[left, top, right, bottom]`. Elsewhere `None`.
+pub fn cursor_clip_now() -> Option<[i32; 4]> {
+    imp::cursor_clip_now()
+}
+
+/// Windows: the cursor's clip let go (`ClipCursor(NULL)`). Nothing elsewhere.
+pub fn cursor_unclip() {
+    imp::cursor_unclip();
+}
+
+/// Windows: the process id of the window in front, 0 when none. Elsewhere 0.
+pub fn front_window_pid() -> u32 {
+    imp::front_window_pid()
+}
+
 #[cfg(not(windows))]
 mod imp {
     pub(super) fn hidden_console() {}
@@ -138,6 +184,8 @@ mod imp {
     pub(super) fn run_game(
         cmd: &mut std::process::Command,
         started: &mut dyn FnMut(u32),
+        block: Option<&crate::crash_block::Block>,
+        start: &crate::channel::SharedStart,
     ) -> std::io::Result<std::process::ExitStatus> {
         use std::sync::atomic::{AtomicI32, Ordering};
         /// The game's pid while it runs, 0 otherwise.
@@ -152,7 +200,56 @@ mod imp {
                 }
             }
         }
-        let mut child = cmd.spawn()?;
+        // (the game dies with the builder: PR_SET_PDEATHSIG, child.rs's tie; the builder is the game)
+        tie(cmd);
+        // (the game confined by the builder: crate::sandbox_linux, the private folders below Landlock ABI 9; a start
+        // that fails with it is tried once more without, its files then open and the game's seccomp alone)
+        // (its settings file the channel's choice, made ready once: crate::settings_folder)
+        let settings = start.lock().unwrap_or_else(std::sync::PoisonError::into_inner).settings.clone();
+        // (the pads the builder's, the Steam Deck's own sensors with them: every start, confined or not)
+        let mut pads = crate::sandbox_linux::pads_slot(cmd);
+        // (a sandboxed game's title bar plugin, before the rules that let it be read are made)
+        crate::sandbox_linux::libdecor_plugins(cmd);
+        let mut sandbox = crate::sandbox_linux::confine(cmd, settings.as_deref());
+        for note in sandbox.iter().flat_map(|s| s.notes.iter()) {
+            tracing::info!("{note}");
+        }
+        // (HOS_SANDBOX=strict: never started unconfined, by the builder no more than by the game)
+        let strict = !crate::sandbox_linux::may_start_unconfined(cmd);
+        if strict && sandbox.is_none() {
+            return Err(std::io::Error::other(
+                "sandbox: HOS_SANDBOX=strict and the builder could not confine the game: it does not start",
+            ));
+        }
+        // (said in hello, which the game asks as soon as it runs: before the start)
+        let said = || start.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(s) = &sandbox {
+            s.said(&mut said());
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => match sandbox.take() {
+                Some(_) if strict => {
+                    return Err(std::io::Error::other(format!(
+                        "sandbox: HOS_SANDBOX=strict and the game did not start confined ({e}): it does not start"
+                    )));
+                }
+                Some(s) => {
+                    tracing::warn!(
+                        "sandbox: the game did not start confined by the builder ({e}): its files stay open (seccomp alone)"
+                    );
+                    s.withdraw(cmd, &mut said());
+                    cmd.spawn()?
+                }
+                None => return Err(e),
+            },
+        };
+        if let Some(s) = &mut sandbox {
+            s.started();
+        }
+        if let Some(p) = &mut pads {
+            p.started();
+        }
         GAME.store(child.id() as i32, Ordering::SeqCst);
         started(child.id());
         let sigs = [libc::SIGTERM, libc::SIGINT];
@@ -168,19 +265,57 @@ mod imp {
                 libc::sigaction(sig, &sa, &mut old[k]);
             }
         }
-        let status = child.wait();
+        let status = wait_game(&mut child, block);
         for (k, sig) in sigs.into_iter().enumerate() {
             // SAFETY: the handlers there before, put back.
             unsafe { libc::sigaction(sig, &old[k], std::ptr::null_mut()) };
         }
         GAME.store(0, Ordering::SeqCst);
+        drop(sandbox); // (the sandbox ended, its filter's folder removed)
+        drop(pads); // (no reconnect of the pads after the run)
         status
+    }
+
+    /// The game waited for until it ends, its stops seen: a crash's (its crash block filled, host/hos_crash_record.c)
+    /// read by the builder ([`crate::crash_block::Block::stopped`]) and the game let go on; any other stop left to
+    /// whoever made it (a terminal's job control).
+    #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
+    fn wait_game(
+        child: &mut std::process::Child,
+        block: Option<&crate::crash_block::Block>,
+    ) -> std::io::Result<std::process::ExitStatus> {
+        use std::os::unix::process::ExitStatusExt;
+        let Some(block) = block else { return child.wait() };
+        let pid = child.id() as libc::pid_t;
+        loop {
+            let mut status = 0;
+            // SAFETY: our own child, not reaped yet (std's Child is never waited after this).
+            let got = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
+            if got < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e);
+            }
+            if libc::WIFSTOPPED(status) {
+                if block.stopped(pid as u32) {
+                    // SAFETY: our child, stopped.
+                    unsafe { libc::kill(pid, libc::SIGCONT) };
+                }
+                continue;
+            }
+            return Ok(std::process::ExitStatus::from_raw(status));
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
     pub(super) fn run_game(
         cmd: &mut std::process::Command,
         started: &mut dyn FnMut(u32),
+        _block: Option<&crate::crash_block::Block>,
+        _start: &crate::channel::SharedStart,
     ) -> std::io::Result<std::process::ExitStatus> {
         let mut child = cmd.spawn()?;
         started(child.id());
@@ -193,6 +328,20 @@ mod imp {
 
     pub(super) fn raise_window_of_child(_parent: u32) -> bool {
         false
+    }
+
+    pub(super) fn clip_cursor_to_front(_pid: u32) -> Result<[i32; 4], String> {
+        Err("the cursor is clipped for the game on Windows alone".into())
+    }
+
+    pub(super) fn cursor_clip_now() -> Option<[i32; 4]> {
+        None
+    }
+
+    pub(super) fn cursor_unclip() {}
+
+    pub(super) fn front_window_pid() -> u32 {
+        0
     }
 
     pub(super) fn registry(_user: bool, _path: &str) -> (Vec<(String, String)>, Vec<String>) {
@@ -285,10 +434,6 @@ mod imp {
 
     pub(super) fn join_job() -> bool {
         false
-    }
-
-    pub(super) fn detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-        cmd.status()
     }
 }
 
@@ -520,13 +665,36 @@ mod imp {
     pub(super) fn run_game(
         cmd: &mut std::process::Command,
         started: &mut dyn FnMut(u32),
+        block: Option<&crate::crash_block::Block>,
+        start: &crate::channel::SharedStart,
     ) -> std::io::Result<std::process::ExitStatus> {
-        use std::os::windows::process::CommandExt;
-        // (as detached: out of the builder's job where the job allows it)
-        let mut child = match cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn() {
-            Err(e) if e.raw_os_error() == Some(5) => cmd.creation_flags(0).spawn()?,
-            done => done?,
-        };
+        // (in the builder's kill-on-close job, nested in any job around the builder's (a launcher's, Steam's): the
+        // game ends with the builder, which is the game. Confined: the builder starts it in its AppContainer, its
+        // broker beside it, crate::sandbox_windows; what it decided said in hello, `start`)
+        if let Some(status) = crate::sandbox_windows::run(cmd, started, &adopt_handle, block, start) {
+            return status;
+        }
+        // (not confined: the pads the builder's all the same, the Steam Deck's own sensors with them)
+        let pipes = crate::sandbox_windows::pipes_unconfined(cmd);
+        let mut child = cmd.spawn()?;
+        adopt(&child);
+        let _served = pipes.and_then(|p| {
+            use std::os::windows::io::AsHandle;
+            Some(p.started(child.as_handle().try_clone_to_owned().ok()?, cmd))
+        });
+        // (the crash block watched until the game ends: crate::crash_block; its handles inherited by the game alone)
+        if let Some(b) = block {
+            b.uninherit();
+            use std::os::windows::io::AsHandle;
+            let switch =
+                cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case("HOS_CRASH_MINIDUMP")).and_then(|(_, v)| v);
+            let switch =
+                switch.map(|v| v.to_string_lossy().into_owned()).or_else(|| std::env::var("HOS_CRASH_MINIDUMP").ok());
+            let minidump = switch.is_some_and(|v| !matches!(v.as_str(), "" | "0"));
+            if let Ok(game) = child.as_handle().try_clone_to_owned() {
+                b.watch(game, child.id(), minidump, crate::sandbox_windows::dump::game_dir(cmd.get_program()));
+            }
+        }
         started(child.id());
         child.wait()
     }
@@ -621,6 +789,94 @@ mod imp {
         }
     }
 
+    /// The thread per-monitor DPI aware while it lives (the game's own awareness), so a window's client area and the
+    /// cursor's clip are in the screen's real pixels on a scaled display; the thread's awareness before put back after.
+    struct PerMonitor(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+    impl PerMonitor {
+        fn new() -> Self {
+            use windows_sys::Win32::UI::HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+            };
+            // SAFETY: a documented context constant; the call changes this thread's awareness alone.
+            Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+        }
+    }
+    impl Drop for PerMonitor {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the context the thread had, which SetThreadDpiAwarenessContext returned.
+                unsafe { windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0) };
+            }
+        }
+    }
+
+    pub(super) fn front_window_pid() -> u32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        // SAFETY: no argument; a null window when none is in front.
+        let window = unsafe { GetForegroundWindow() };
+        if window.is_null() {
+            return 0;
+        }
+        let mut pid = 0u32;
+        // SAFETY: a window handle Windows just gave; one closed since leaves `pid` 0.
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        pid
+    }
+
+    pub(super) fn clip_cursor_to_front(pid: u32) -> Result<[i32; 4], String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            ClipCursor, GetForegroundWindow, GetWindowInfo, GetWindowThreadProcessId, WINDOWINFO,
+        };
+        let _aware = PerMonitor::new();
+        // (one window throughout: its owner checked, its client area read, and still the one in front just before the
+        // clip, so focus moving meanwhile never clips the cursor to another program's window)
+        // SAFETY: no argument; a null window when none is in front.
+        let window = unsafe { GetForegroundWindow() };
+        let mut owner = 0u32;
+        if !window.is_null() {
+            // SAFETY: a window handle Windows just gave; one closed since leaves `owner` 0.
+            unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        }
+        if pid == 0 || window.is_null() || owner != pid {
+            return Err("the game's window is not in front".into());
+        }
+        // SAFETY: a zeroed WINDOWINFO with its size set, as GetWindowInfo asks; the window as above.
+        let mut info: WINDOWINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = u32::try_from(std::mem::size_of::<WINDOWINFO>()).unwrap_or(0);
+        // SAFETY: as above.
+        if unsafe { GetWindowInfo(window, &mut info) } == 0 {
+            return Err("the game's window could not be read".into());
+        }
+        let r = info.rcClient;
+        if r.right <= r.left || r.bottom <= r.top {
+            return Err("the game's window has no area".into());
+        }
+        // SAFETY: no argument.
+        if unsafe { GetForegroundWindow() } != window {
+            return Err("the game's window is not in front".into());
+        }
+        // SAFETY: a rectangle on the stack, read during the call.
+        if unsafe { ClipCursor(&r) } == 0 {
+            return Err(format!("Windows refused the clip ({})", std::io::Error::last_os_error()));
+        }
+        Ok([r.left, r.top, r.right, r.bottom])
+    }
+
+    pub(super) fn cursor_clip_now() -> Option<[i32; 4]> {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClipCursor;
+        let _aware = PerMonitor::new();
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a rectangle on the stack, written during the call.
+        (unsafe { GetClipCursor(&mut r) } != 0).then_some([r.left, r.top, r.right, r.bottom])
+    }
+
+    pub(super) fn cursor_unclip() {
+        let _aware = PerMonitor::new();
+        // SAFETY: a null rectangle lets the cursor go.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null()) };
+    }
+
     pub(super) fn delete_at_restart(path: &std::path::Path) -> bool {
         use std::os::windows::ffi::OsStrExt;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -644,12 +900,12 @@ mod imp {
     }
 
     /// The builder's job: made at its start ([`join_job`]) or its first child, its handle never closed (the process's
-    /// end closes it, and with it ends every process in it). A child may leave it when it asks (the game).
+    /// end closes it, and with it ends every process in it, the game among them).
     /// `None` when Windows refused one.
     fn job() -> Option<windows_sys::Win32::Foundation::HANDLE> {
         use windows_sys::Win32::System::JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
         };
         // (kept as a number: a HANDLE is a pointer, which a static can't hold)
         static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
@@ -661,8 +917,7 @@ mod imp {
             }
             // SAFETY: a zeroed limit structure is a valid one (no limits); its size is the one given.
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limits.BasicLimitInformation.LimitFlags =
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             // SAFETY: `limits` lives across the call; the job is the one just made.
             let set = unsafe {
                 SetInformationJobObject(
@@ -691,29 +946,24 @@ mod imp {
         joined
     }
 
-    /// CREATE_BREAKAWAY_FROM_JOB: a process started outside its parent's job (the job allows it).
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-
-    pub(super) fn detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-        use std::os::windows::process::CommandExt;
-        // (ERROR_ACCESS_DENIED: a job around the builder's allows no break away; the game then starts in the job, and
-        // the builder waits on it as before)
-        match cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB).status() {
-            Err(e) if e.raw_os_error() == Some(5) => cmd.creation_flags(0).status(),
-            done => done,
-        }
-    }
-
     pub(super) fn adopt(child: &std::process::Child) {
         use std::os::windows::io::AsRawHandle;
+        adopt_handle(child.as_raw_handle());
+    }
+
+    /// A process of the builder's start put in its job ([`adopt`]'s, by handle).
+    fn adopt_handle(process: std::os::windows::io::RawHandle) {
         if IN_JOB.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         let Some(job) = job() else { return };
-        // SAFETY: the job is the builder's own, open for the process; the child's handle is open while `child` lives.
+        // SAFETY: the job is the builder's own, open for the process; the process's handle is open across the call.
         // (refused, the child is not tied: a builder already in a job that takes none inside it, before Windows 8)
         unsafe {
-            windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(job, child.as_raw_handle());
+            windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
+                job,
+                process as windows_sys::Win32::Foundation::HANDLE,
+            );
         }
     }
 }

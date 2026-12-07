@@ -59,8 +59,19 @@ guard_end = main.index('\n        }', guard_start) + len('\n        }')
 start_guard_seq = main[guard_start:guard_end]
 # (longshot) the Windows path carries the same guard (hos_win runs the renderer on its own
 # thread: the same close race exists there): pinned by its own anchor text.
-WIN_LOCKED = '        std::lock_guard pi(present_image_mu);\n        if (dev.closing.load(std::memory_order_acquire)) return 0;\n        if (!create_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;'
-assert WIN_LOCKED in main, "start(): the Windows initial chain is not under the close's lock and flag"
+WIN_LOCKED = (
+    '            std::lock_guard pi(present_image_mu);\n'
+    '            if (dev.closing.load(std::memory_order_acquire)) return false;\n'
+    '            if (!dev.surface) {\n'
+    '                window_size(&width, &height);\n'
+    '                if (!width || !height) return false;\n'
+    '                if (!open_window_surface(true)) return false;\n'
+    '            }\n'
+    '            last_surface_caps_result = VK_SUCCESS;\n'
+    '            if (create_swapchain(width, height)) return true;'
+)
+WIN_START_CALL = '    if (!create_startup_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;'
+assert WIN_LOCKED in main and WIN_START_CALL in main, "start(): the Windows initial chain is not under the close's lock and flag"
 assert SDL_LOCKED in main, "start(): the SDL initial chain is not under the close's lock and flag"
 # (longshot) and the create_swapchain guard: the real function answers not-made while a present is
 # in the making, instead of retiring the chain under the presenter thread (which copies the image
@@ -128,6 +139,27 @@ bool swapchain_made_ready() { return present_thread_drain(); }   // (vk_replay.c
 void fg_latency_swapchain_gone() {}   // (RX_VK_FG_LATENCY_LOG unset: no waits for presents)
 std::atomic<bool> presenter_surface_lost{false};   // (and nothing found lost by it)
 std::atomic<bool> output_preview_path{false};
+// (#3247's Fullscreen mode row, vk_main.cpp: at Auto, and a driver without VK_EXT_full_screen_exclusive: the chain is made
+// as before, and the row's part of present_image's key never remakes it)
+struct { int fullscreen_mode=0; } settings_snapshot;
+const auto& settings_now() {return settings_snapshot;}
+int fullscreen_mode_key() {return 0;}
+#ifdef _WIN32
+using HWND=void*; using HMONITOR=void*;
+constexpr int MONITOR_DEFAULTTONEAREST=2;
+HMONITOR MonitorFromWindow(HWND,int) {return nullptr;}
+HWND app_window() {return nullptr;}
+bool fse_device=false;
+bool fse_window_front() {return false;}
+constexpr int VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT=1000255000,
+    VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT=1000255001,
+    VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT=2, VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT=3;
+constexpr VkResult VK_ERROR_EXTENSION_NOT_PRESENT=-7;
+struct VkSurfaceFullScreenExclusiveInfoEXT {int sType;void* pNext=nullptr;int fullScreenExclusive=0;};
+struct VkSurfaceFullScreenExclusiveWin32InfoEXT {int sType;void* pNext=nullptr;HMONITOR hmonitor=nullptr;};
+using PFN_vkAcquireFullScreenExclusiveModeEXT=VkResult(*)(int,VkSwapchainKHR);
+void* vkGetDeviceProcAddr(int,const char*) {return nullptr;}
+#endif
 int vkCreateSwapchainKHR(int,const CreateInfo* ci,void*,uint64_t* out) {
     if (require_retired_before_create && (ci->oldSwapchain || !chains.empty() || !live.empty() || views_live || !idle))
         created_too_early=true;
@@ -187,7 +219,7 @@ bool create_swapchain(unsigned width,unsigned height) {
     return recreate();
 }
 bool reflex_swapchain_stale() {return stale;}
-int menu_vsync() {return 0;}   // (vk_menu.cpp: the V-Sync row, Auto)
+int vsync_row() {return 0;}   // (vk_menu.cpp: the V-Sync row, Auto)
 int swapchain_framegen() {return 0;}   // (vk_main.cpp: frame generation's multiplier as the swapchain was made, none)
 int framegen_now() {return 0;}   // (vk_framegen.cpp: frame generation's setting as it runs, Off)
 bool swapchain_dlssg() {return false;}   // (vk_main.cpp: and DLSS-G makes its sets: no)

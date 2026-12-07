@@ -49,7 +49,7 @@ class WindowsOnLinuxTests(unittest.TestCase):
             self.assertIn("--host linux", line)
 
     def test_dav1d_is_the_bundles(self):
-        # (dav1d comes from tools.lock's cpm package, in the bundle; builder/tools/windows-x64/dav1d.sh makes it)
+        # (dav1d comes from tools.lock's ffmpeg, in the bundle; builder/tools/windows-x64/dav1d.sh makes it)
         self.assertTrue((ROOT / "builder" / "tools" / "windows-x64" / "dav1d.sh").is_file())
 
     def test_the_back_end_is_checked_in_ci_not_in_a_release(self):
@@ -64,16 +64,16 @@ class WindowsOnLinuxTests(unittest.TestCase):
         self.assertNotRegex(job, r"runs-on: *(release|deploy)")
         self.assertIn("system: linux-x64", job)
         self.assertIn("system: windows-x64", job)
-        self.assertEqual(job.count("\"$BUILDER\" compile --only renderer"), 2)
+        self.assertEqual(job.count("\"$BUILDER\" dev compile --only renderer"), 2)
         self.assertEqual(job.count("--upscaler fsr4"), 1)
         self.assertIn('grep -q "with AMD FSR 4"', job)
         # (a base whose ci_changes.py says no renderer= falls back to code=, then to everything)
         self.assertIn("renderer: ${{ steps.files.outputs.renderer || steps.files.outputs.code || 'true' }}", ci)
         changes = module("ci_changes_under_test", ROOT / "scripts" / "ci_changes.py")
         for f in ("gpu/vk/vk_draw.cpp", "host/hos_tracy.h", "host/posix/win32_posix.c", "tools.lock", "builder/Cargo.toml",
-                  "third_party/imgui/imgui.cpp", ".forgejo/workflows/ci.yml"):
+                  "third_party/fonts/README.md", ".forgejo/workflows/ci.yml"):
             self.assertTrue(changes.needs_renderer([f]), f)
-        for f in ("docs/dev/reference/ci.md", "host/hos_main.c", "game/phases.c", "website/index.html",
+        for f in ("docs/dev/reference/ci.md", "host/hos_main.c", "game/crates/game-core/src/lib.rs", "website/index.html",
                   ".forgejo/workflows/release.yml"):
             self.assertFalse(changes.needs_renderer([f]), f)
         self.assertTrue(changes.needs_renderer([]))   # (no file: unsure, it runs)

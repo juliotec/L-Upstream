@@ -7,7 +7,6 @@ close; and the menu's row keeping its choice by name. SDL, the menu and the cloc
 python -I -B tests/test_audio_in.py [--cc gcc] [--cxx g++]
 """
 import argparse
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -20,7 +19,8 @@ RUN_ALL_ARGS = ["--cc", "gcc", "--cxx", "g++"]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
-from menu_model_fixture import menu_text  # noqa: E402
+from area_settings import setting  # noqa: E402
+
 
 HOS_H = r'''
 #pragma once
@@ -334,107 +334,6 @@ int main(void) {
 '''
 
 
-MENU_FIXTURE = r"""#include <algorithm>
-#include <cstdio>
-#include <cstring>
-#include <string>
-#include <vector>
-struct Opts { int mic = 1; } opts;
-std::vector<std::string> names;   /* the host's microphones */
-struct Told { int mode; std::string name; int index; } told{-9, "", -9};
-struct Host { int (*mic_count)(); const char* (*mic_name)(int); void (*mic_select)(int, const char*, int); };
-int count() { return (int)names.size(); }
-const char* name(int i) { return i >= 0 && i < (int)names.size() ? names[i].c_str() : ""; }
-void select_mic(int mode, const char* n, int index) { told = {mode, n, index}; }
-Host h{count, name, select_mic}, *host = &h;
-struct Row { int* value; int hi; } rows[] = {{&opts.mic, 18}};
-void menu_row_top(const int* value, int hi) {   /* (the renderer's, vk_menu.cpp: the row of this value ends at hi) */
-    for (Row& r : rows) if (r.value == value) r.hi = hi;
-}
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); return 1; } } while (0)
-@TEXT@
-@REFRESH@
-int main() {
-    names = {"USB Mic", "USB Mic", "Webcam"};
-    refresh_mics();
-    CHECK(rows[0].hi == 4 && opts.mic == 1 && mic_want.empty() && told.mode == 1);
-    opts.mic = 3, mic_chosen();                  /* the second of two of one name */
-    CHECK(told.mode == 2 && told.name == "USB Mic" && told.index == 1);
-    refresh_mics();
-    CHECK(opts.mic == 3 && mic_want == "USB Mic" && told.index == 1);   /* stays the second */
-    names = {"Webcam"};                          /* unplugged: an entry of its own, the host told by name */
-    refresh_mics();
-    CHECK(opts.mic == 3 && rows[0].hi == 3 && std::strstr(tx_mic(3), "USB Mic (not connected)") && told.mode == 2 &&
-          told.name == "USB Mic" && told.index == -1);
-    names = {"Webcam", "USB Mic"};               /* back, elsewhere in the list */
-    refresh_mics();
-    CHECK(opts.mic == 3 && rows[0].hi == 3 && !std::strcmp(tx_mic(3), "USB Mic") && told.index == 1);
-    opts.mic = 1, mic_chosen();                  /* the default chosen: the name goes */
-    refresh_mics();
-    CHECK(opts.mic == 1 && mic_want.empty() && !std::strcmp(tx_mic(1), "Default") && !std::strcmp(tx_mic(0), "Off") &&
-          told.mode == 1);
-    opts.mic = 0, mic_chosen();
-    CHECK(told.mode == 0);
-    names = {std::string(100, 'x'), "Webcam"};   /* a long name: kept short, matched by as much of it */
-    opts.mic = 2, mic_chosen();
-    CHECK(mic_want.size() == kMicNameKept && std::strlen("microphone_device=") + mic_want.size() + 1 < 80);
-    names = {"Webcam", std::string(100, 'x')};
-    refresh_mics();
-    CHECK(opts.mic == 3 && told.name == std::string(100, 'x') && told.index == 1);   /* (the whole name to the host) */
-    names = {"Webcam"};
-    refresh_mics();
-    CHECK(told.name == std::string(60, 'x') && told.index == -1);   /* (unplugged: the kept one, cut) */
-    names = {std::string(59, 'x') + "\xc3\xa9" + "yy"};   /* cut at a character's start, not inside the 2-byte one */
-    opts.mic = 2, mic_chosen();
-    CHECK(mic_want == std::string(59, 'x'));
-    names = {"USB Mic", "Webcam"};   /* a saved name read back (the options file's line, with its end) */
-    for (const char* line : {"USB Mic\n", "USB Mic\r\n", "USB Mic   \n"}) {   /* (the last: as an older build saved it) */
-        mic_want = mic_key(line), opts.mic = 2;
-        refresh_mics();
-        CHECK(mic_want == "USB Mic" && !mic_missing && opts.mic == 2 && !std::strcmp(tx_mic(2), "USB Mic") && told.index == 0);
-    }
-    names.clear();
-    for (int i = 0; i < 70; i++) names.push_back(i == 23 ? "Discord VAIO Output" : "Expanded microphone " + std::to_string(i));
-    opts.mic = 1, mic_chosen(), refresh_mics();
-    CHECK(mic_listed == 64 && rows[0].hi == 65 && opts.mic == 1 && told.mode == 1);
-    opts.mic = 25, mic_chosen();
-    CHECK(mic_want == "Discord VAIO Output" && told.index == 23);
-    refresh_mics();
-    CHECK(opts.mic == 25 && !mic_missing);
-    opts.mic = 65, mic_chosen();
-    CHECK(mic_want == "Expanded microphone 63" && told.index == 63);
-    names.resize(63);
-    refresh_mics();
-    CHECK(mic_missing && opts.mic == 65 && rows[0].hi == 65 && told.index == -1);
-    names.push_back("Expanded microphone 63");
-    refresh_mics();
-    CHECK(!mic_missing && opts.mic == 65 && told.index == 63);
-    opts.mic = 1, mic_chosen(), refresh_mics();
-    CHECK(opts.mic == 1 && mic_want.empty() && told.mode == 1);
-    std::puts("PASS: the Microphone row keeps its choice by name, and tells the host (including more than sixteen devices)");
-    return 0;
-}
-"""
-
-
-def block(text, start, end):
-    i = text.index(start)
-    return text[i:text.index(end, i)]
-
-
-def through_function(text, start, last):
-    """text from start to the end of the function that begins with last (its braces counted)"""
-    i = text.index(start)
-    j = text.index('{', text.index(last, i))
-    depth = 0
-    while True:
-        depth += text[j] == '{'
-        depth -= text[j] == '}'
-        j += 1
-        if depth == 0:
-            return text[i:j] + '\n'
-
-
 def check(cond, what):
     if not cond:
         raise SystemExit("FAIL: " + what)
@@ -447,15 +346,14 @@ def main():
     a = p.parse_args()
     source = (ROOT / 'host' / 'nn_audio_in.c').read_text(encoding='utf-8')
     sdl_h = (ROOT / 'host' / 'hos_sdl.h').read_text(encoding='utf-8')
-    # (the menu's row reaches the host: hos_mic_select, in the table it is given)
-    # (the menu's rows, the modules' with vk_menu.cpp's, #1633: the Microphone row is gpu/vk/menu/audio.cpp's)
-    check('"Microphone", &opts.mic, 0,' in menu_text(ROOT), 'the Insert menu has no Microphone row')
-    check(re.search(r'hos_mic_count,\s*hos_mic_name,\s*hos_mic_select', (ROOT / 'host' / 'rx_backend.c').read_text(encoding='utf-8')),
-          'the menu is not given the microphones')
-    check('mic_want = mic_key(eq + 1);' in (ROOT / 'gpu' / 'vk' / 'vk_menu.cpp').read_text(encoding='utf-8'),
-          'the saved microphone is not read through mic_key')
-    check('if (!mic_want.empty()) refresh_mics();' in (ROOT / 'gpu' / 'vk' / 'vk_menu.cpp').read_text(encoding='utf-8'),
-          'the start lists the microphones (and starts SDL audio) even with none chosen')
+    # (#2434 f: the row is system/audio's declaration; the game keeps the chosen one by its name and tells the host
+    # (api services/devices.rs, whose own tests run the row's choice by name))
+    mic = setting('microphone')
+    check(mic is not None and mic.get('type') == 'choice' and mic.get('options', [])[:2] == ['Off', 'Default'],
+          'the Insert menu has no Microphone row (Off, Default, then the microphones)')
+    devices = (ROOT / 'game' / 'crates' / 'api' / 'src' / 'services' / 'devices.rs').read_text(encoding='utf-8')
+    check('host::select_mic(' in devices and 'let mic = mic_key(&c_text(&s.microphone_id));' in devices,
+          'the saved microphone is not read through mic_key and told to the host')
     with tempfile.TemporaryDirectory(prefix='audio-in-') as t:
         folder = Path(t)
         for name, text in (('hos.h', HOS_H), ('windows.h', WINDOWS_H), ('hos_sdl.h', sdl_h), ('nn_audio_in.c', source),
@@ -465,18 +363,6 @@ def main():
         subprocess.run([a.cc, '-std=gnu11', '-include', ENV_ON_H, '-Wall', '-Wextra', '-Werror', '-I', str(folder), str(folder / 'fixture.c'),
                         '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-        # (the menu's side: the row's choice by name, the Audio module's, gpu/vk/menu/audio.cpp: #1633)
-        menu = (ROOT / 'gpu' / 'vk' / 'menu' / 'audio.cpp').read_text(encoding='utf-8')
-        most = re.search(r'^constexpr int kMaxMics = \d+;.*\n', menu, re.M)
-        check(most, 'gpu/vk/menu/audio.cpp: no kMaxMics')
-        fixture = MENU_FIXTURE.replace('@TEXT@', most.group(0) +
-                                       through_function(menu, '// (longshot) the Microphone row:', 'const char* tx_mic('))
-        fixture = fixture.replace('@REFRESH@', through_function(menu, 'void mic_tell_host()', 'void mic_chosen()'))
-        (folder / 'menu.cpp').write_text(fixture, encoding='utf-8')
-        menu_exe = folder / 'menu'
-        subprocess.run([a.cxx, '-std=c++17', '-include', ENV_ON_H, '-Wall', '-Wextra', '-Werror', str(folder / 'menu.cpp'), '-o', str(menu_exe)],
-                       check=True)
-        subprocess.run([str(menu_exe)], check=True)
 
 
 if __name__ == '__main__':

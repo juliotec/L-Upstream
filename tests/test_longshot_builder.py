@@ -7,6 +7,11 @@ no build id; and so when any of those paths has a space in it (a developer's che
 `C:\\Portable Programs\\...`), as cargo splits RUSTFLAGS at every space. The PC's own RUSTFLAGS and
 CARGO_ENCODED_RUSTFLAGS reach nothing.
 
+And strip_archive, what `game-rust --symbols` strips the game's Rust with: each object replaced, a short import left,
+the symbol table pointing at where the members are now.
+
+And problems(): the DLLs a Windows program may import.
+
     python -I -B tests/test_longshot_builder.py
 """
 import contextlib
@@ -73,8 +78,9 @@ class Build(unittest.TestCase):
                 f.write(b"program")
             return subprocess.CompletedProcess(cmd, 0)
         with mock.patch.object(lb, "RUST_DIR", os.path.join(folder, "checkout", "builder")), \
-                mock.patch.object(lb.renhdrum, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
+                mock.patch.object(lb.rust_toolchain, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
                 mock.patch.object(lb, "offline_cargo_home", lambda cache, work: os.path.join(work, "cargo-home")), \
+                mock.patch.object(lb, "shaderc_lib", lambda target, cache: os.path.join(cache, "shaderc", target)), \
                 mock.patch.object(lb, "problems", lambda data, target, this_pc=False: []), \
                 mock.patch.object(lb.subprocess, "run", run), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -83,6 +89,7 @@ class Build(unittest.TestCase):
                           "--out", os.path.join(folder, "out", lb.NAMES[target])])
         self.assertEqual(rc, 0)
         (cmd, env), = calls
+        self.assertEqual(env["SHADERC_LIB_DIR"], os.path.join(folder, "cache", "shaderc", target))
         return rustc_flags(env), os.path.join(folder, "checkout", "builder"), work, sysroot
 
     def check(self, target, folder):
@@ -90,12 +97,15 @@ class Build(unittest.TestCase):
         self.assertIn("--remap-path-prefix=%s=rust" % rust, flags)
         self.assertIn("--remap-path-prefix=%s=crates" % os.path.join(work, "crates"), flags)
         if target == "windows":
-            for want in (["-C", "target-feature=+crt-static"], ["-C", "link-arg=-Wl,--no-insert-timestamp"]):
+            for want in (["-C", "target-feature=+crt-static"], ["-C", "link-arg=-Wl,--no-insert-timestamp"],
+                         ["-C", "link-arg=-l:libc++.a"], ["-C", "link-arg=-l:libc++abi.a"]):
                 self.assertIn(want, pairs(flags))
         else:
             for want in (["-C", "link-arg=-Wl,--build-id=none"], ["-C", "link-arg=--sysroot=%s" % sysroot],
-                         ["-C", "link-arg=-fuse-ld=lld"]):
+                         ["-C", "link-arg=-fuse-ld=lld"], ["-C", "link-arg=-l:libstdc++.a"]):
                 self.assertIn(want, pairs(flags))
+        # (each flag whole: a string added to the list one character at a time is not rustc's)
+        self.assertEqual([f for f in flags if len(f) < 2], [], "flags of one character")
         return flags
 
     def test_the_flags(self):
@@ -115,6 +125,73 @@ class Build(unittest.TestCase):
             flags = self.check("windows", os.path.join(self.dir, "pc"))
         self.assertNotIn("pc", flags)
         self.assertNotIn("--cfg=pc", flags)
+
+
+
+def member(name, body):
+    header = b"%-16s%-12s%-6s%-6s%-8s%-10d`\n" % (name, b"0", b"0", b"0", b"644", len(body))
+    return header + body + b"\n" * (len(body) & 1)
+
+
+def library(bodies):
+    """A static library of bodies, its symbol table naming one symbol in each, and its long names"""
+    names = b"a_long_member_name.o/\n"
+    symbols = b"".join(b"s%d\0" % i for i in range(len(bodies)))
+    size = 4 + 4 * len(bodies) + len(symbols)
+    at = 8 + 60 + size + (size & 1) + len(member(b"//", names))
+    offsets = []
+    members = []
+    for i, body in enumerate(bodies):
+        offsets.append(at)
+        members.append(member(b"m%d/" % i, body))
+        at += len(members[-1])
+    table = len(bodies).to_bytes(4, "big") + b"".join(o.to_bytes(4, "big") for o in offsets) + symbols
+    return b"!<arch>\n" + member(b"/", table) + member(b"//", names) + b"".join(members)
+
+
+class StripArchive(unittest.TestCase):
+    ELF, COFF, IMPORT = b"\x7fELF", b"\x64\x86", b"\0\0\xff\xff"
+
+    def test_the_objects_are_replaced_and_the_symbol_table_follows(self):
+        bodies = [self.ELF + b"code" + b"debug" * 9, self.IMPORT + b"a.dll", self.COFF + b"cod" + b"debug" * 5]
+        got = lb.strip_archive(library(bodies), lambda body: body.replace(b"debug", b""))
+        # (as the library of the stripped objects would be written: the short import as it was)
+        self.assertEqual(got, library([self.ELF + b"code", bodies[1], self.COFF + b"cod"]))
+
+    def test_what_it_does_not_know_is_refused(self):
+        for bad in (b"not a library", library([b"BC\xc0\xde"]), library([self.ELF])[:100],
+                    b"!<arch>\n" + member(b"/", b"\0" * 4) + member(b"/", b"\0" * 4)):
+            with self.subTest(bad[:20]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                lb.strip_archive(bad, lambda body: body)
+
+
+class OfflineCargoHome(unittest.TestCase):
+    """offline_cargo_home: crates.io replaced by the one directory of vendored crates, so cargo downloads nothing"""
+
+    def test_the_source_is_the_directory(self):
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.object(lb.rust_toolchain, "vendor_crates", lambda cache, into, lock: os.makedirs(into)):
+            home = lb.offline_cargo_home(os.path.join(work, "cache"), work)
+            with open(os.path.join(home, "config.toml"), encoding="utf-8") as f:
+                text = f.read()
+        self.assertEqual(text, '[source.crates-io]\nreplace-with = "pinned"\n\n[source.pinned]\ndirectory = "%s"\n'
+                         % os.path.join(work, "crates").replace("\\", "/"))
+
+
+class WindowsImportsTest(unittest.TestCase):
+    """problems(): a Windows program may import System32's DLLs, the windows' and the controllers' (cfgmgr32 among
+    them, beside setupapi and hid), and nothing a player would have to install"""
+
+    def problems(self, imports):
+        with mock.patch.object(lb.rust_toolchain, "pe_info", return_value=(0x8664, imports, None)):
+            return lb.problems(b"MZ", "windows")
+
+    def test_the_controllers_dlls_are_part_of_windows(self):
+        self.assertEqual(self.problems(["kernel32.dll", "hid.dll", "setupapi.dll", "cfgmgr32.dll", "winusb.dll"]), [])
+
+    def test_a_dll_windows_does_not_have_is_refused(self):
+        self.assertEqual(self.problems(["sdl2.dll"]),
+                         ["needs sdl2.dll, which is not part of Windows: a player would need it installed"])
 
 
 if __name__ == "__main__":

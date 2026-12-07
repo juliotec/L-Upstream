@@ -46,6 +46,7 @@ FIXTURE = r"""
 #include <unordered_set>
 #include <vector>
 
+#include "sieve_evict.h"
 #include "evict_reason.h"
 
 // ---- a stub Vulkan: only what the code cut out calls ----
@@ -85,6 +86,8 @@ struct VkCommandBufferSubmitInfo { VkStructureType sType; const void* pNext; VkC
 struct VkSubmitInfo2 { VkStructureType sType; const void* pNext; uint32_t flags; uint32_t waitSemaphoreInfoCount;
                        const void* pWaitSemaphoreInfos; uint32_t commandBufferInfoCount;
                        const VkCommandBufferSubmitInfo* pCommandBufferInfos; };
+struct VkSemaphoreSubmitInfo { int unused; };
+static bool memory_sparse_wait(VkSemaphoreSubmitInfo*) { return false; }   // (no sparse binds made here)
 
 static Obj the_pool{1}, the_cmd{2}, the_fence{3}, the_device{4}, the_queue{5}, a_buffer{6};
 struct Dev { VkDevice device = &the_device; VkQueue queue = &the_queue; uint32_t queue_family = 0; std::mutex present_mu; } dev;
@@ -136,7 +139,11 @@ struct Texture {
     uint32_t id = 0, width = 64, height = 64, depth = 1, layers = 1;
     int nvn_format = 0x25;
     bool gpu_written = true, released = false, uploaded = true;
+    std::atomic<uint8_t> sieve_visited{0};
 };
+// (texture_frame's: the pass is the budget's, not a sweep, and a texture unused for so many presents is cold)
+static const bool sweep = false;
+static const uint64_t min_unused = 60;
 static uint64_t rec_value = 10, frame_no = 1000;
 static void logf(const char*, ...) {}
 static void full_barrier(VkCommandBuffer, const char* = nullptr) {}

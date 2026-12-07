@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Handle tables as descriptor arrays (Lichii bd0171f7): a texture handle the shader reads from a table at an index of its own.
 
-OoT's clustered lights sample each light's shadow map with a handle read per pixel from the light table (a light index from
+The game's clustered lights sample each light's shadow map with a handle read per pixel from the light table (a light index from
 the pixel's list, then the light's 96-byte entry). The translation now makes that a descriptor array of the table's first
 entries, whose handle program computes entry k's handle (HandleOp::Index), and the shader indexes the array per pixel.
 Before, the samples took the light table's address word for the handle and bound no texture: the lights' shadow tests read
@@ -221,8 +221,8 @@ int main() {
     pointer = block(draw, 'bool handle_is_storage_pointer(')
     require(pointer, 'if (d.handle_is_pointer_word) return true;', 'a pointer word binds no texture')
     require(draw, 'stage_handles(s, st, d.handle_program, d.count, table.data(), p.key);', 'the draw binds every entry of a handle table')
-    require(draw, 'is_table && view && tex && d.is_depth && !is_depth_format(tex->format)',
-            'a table entry naming a colour texture for a depth comparison binds nothing')
+    require(draw, 'guard_depth_comparison(view, tex, last_view_format, d.is_depth, is_table, p.key, k)',
+            'the draw applies the shared actual-view format check to table entries')
     require(draw, 'if (is_table && k + 1 == d.count && view) {',
             'a table whose last element names a texture (indices past it are clamped to it) is logged')
     print('handle table source checks passed')

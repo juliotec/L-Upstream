@@ -4,7 +4,7 @@ A texture in a virtual pool (a GPU address at or above 1 TB) is checked page by 
 keeps each 64 KB page's guest address, and a later check takes the pages remapped since as written. texture_touch notes
 that map before a texture's first upload. One the GPU writes first is marked uploaded by texture_written with no upload,
 so it had no map, and its first check after the game finalized it took all of its storage: the whole image was uploaded
-from guest memory over what the GPU drew (Ocarina of Time's HUD button labels blank after a zone change).
+from guest memory over what the GPU drew (the game's HUD button labels blank after a zone change).
 
 First, that every reason texture_written is given in gpu/vk is one NOTED_BY lists, given by one writer, in the file
 NOTED_BY names (see there). Then cuts texture_written, texture_released, texture_dirty and texture_touch's checks and
@@ -49,11 +49,16 @@ NOTED_BY = {
     "a buffer-to-texture copy": ("gpu/vk/vk_xfer.cpp", "copy_b2t: NOP_COPY_B2T and NOP_COPY_T2B (vk_replay.cpp)"),
     "a copy into a BC texture": ("gpu/vk/vk_xfer.cpp", "copy_t2t: NOP_COPY_T2T (vk_replay.cpp)"),
     "a texture-to-texture copy": ("gpu/vk/vk_xfer.cpp", "copy_t2t: NOP_COPY_T2T (vk_replay.cpp)"),
+    "rt mask: the AO into the game's SSAO image": ("gpu/vk/vk_rt_mask.cpp", "the AO's write in place of the game's SSAO: "
+                                                   "run by rt_ssao_stand_in on the recording thread (vk_draw.cpp)"),
+    "rt lamps": ("gpu/vk/vk_rt_lamps.cpp", "the lamp shadows' write over the lit colour: lamps_before_draw, called by draw() "
+                                           "on the recording thread (vk_draw.cpp)"),
 }
 
 FIXTURE = r'''#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -61,6 +66,7 @@ FIXTURE = r'''#include <algorithm>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "tex_btree_get_fast.h"
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 // (texture_dirty's Texture::Run& last = runs.empty() ? runs.emplace_back(Run{...}) : runs.back(): GCC 13's
 // -Wdangling-reference can take it for a reference to the temporary Run. It is the vector's element)
@@ -68,6 +74,7 @@ FIXTURE = r'''#include <algorithm>
 #endif
 namespace mkwvk {
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
+struct PackImage;   // (a texture pack's image, vk_texture.cpp: none here)
 struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h has them)
     uint32_t width = 64, height = 64, layers = 1;
     bool sparse = false;
@@ -80,7 +87,7 @@ struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h 
     struct Run { uint64_t off, guest, n; };
     std::vector<Run> runs;
     uint32_t runs_maps_gen = ~0u;
-    bool gpu_written = false, only_cleared = false;
+    bool gpu_written = false, only_cleared = false, image_empty = false;
     uint64_t gpu_draw_value = 0;
     uint32_t gpu_gen = 0;
     bool released = false;
@@ -88,6 +95,7 @@ struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h 
     uint64_t last_written = 0, first_written = 0, bytes = 0;
     uint32_t id = 0;
     uint64_t first_seen = 0, pool_key = 0, last_value = 0;
+    PackImage* pack = nullptr;
 };
 struct nvn_tex { uint64_t gpu = 0; bool output_preview = false; struct { uint64_t size = 0; } L; };
 struct TextureKey {
@@ -99,6 +107,10 @@ std::map<TextureKey, std::unique_ptr<Texture>> textures;
 std::unordered_multimap<uint64_t, Texture*> by_gpu;
 uint64_t frame_no = 1, rec_value = 0, completed_value = 0;
 std::map<uint64_t, std::pair<uint64_t, uint64_t>> gpu_owned;
+mkwvk::GpuOwnedBTree gpu_owned_btree;
+// (RX_VK_TEX_BTREE_GET_FAST, the run's FAST: 0 the map, 1 the tree, 2 both, compared)
+int tex_btree_fast_cur_mode() { static const int m = std::getenv("FAST") ? std::atoi(std::getenv("FAST")) : 0; return m; }
+void sync_gpu_owned_mode(int) {}
 std::vector<Texture*> rendered_targets;
 Texture* present_source = nullptr;
 uint64_t vk_retirement_value() { return rec_value; }
@@ -117,6 +129,7 @@ void drawn_writeback_note(Texture*) {}
 void note_drawn_storage(Texture*) {}
 struct nvn_tex;
 void reuse_released(const nvn_tex*) {}   // (decoded ASTC used again, gpu/vk/astc_reuse.h: none here)
+void pack_detach(Texture&, const char*) {}   // (texture packs, gpu/vk/texture_pack.h: none here)
 
 // (the host's GPU mappings: each 64 KB virtual page's guest address, and their generations. `calls` counts what the code
 // cut out asks of them and of the page generations: a page walk or a memory check)
@@ -365,7 +378,7 @@ int main() {
 # the check of a texture already uploaded, and the check of one the GPU owns
 SEED = "    if (!tex->uploaded && tex->gpu >= (1ull << 40) && tex->page_map.empty()) {"
 SINCE = "    const uint64_t since = "
-CHECK = "    if (tex->uploaded && !gpu_dirty && !texture_dirty(*tex, since, dirty)) return tex;"
+CHECK = "    if (tex->uploaded && !gpu_dirty && !tex->image_empty && !texture_dirty(*tex, since, dirty)) return tex;"
 LIVE = "if (!texture_dirty(*tex, std::max(tex->upload_gen, tex->gpu_gen), cpu)) return tex;"
 
 # (C++ comments, and the string and character literals that may hold what looks like one: blanked, each character but a
@@ -495,16 +508,17 @@ def main():
         # (env_on from the renderer's own header, ahead of the code cut out; _CRT_SECURE_NO_WARNINGS: Windows' C runtime
         # marks getenv deprecated, an error with -Werror)
         built = subprocess.run([cxx, "-std=c++20", "-D_CRT_SECURE_NO_WARNINGS", "-include", str(ENV_ON_H), "-O0", "-Wall",
-                                "-Wextra", "-Werror", str(tmp / "f.cpp"), "-o", str(exe)])
+                                "-Wextra", "-Werror", "-I", str(ROOT / "gpu" / "vk"), str(tmp / "f.cpp"), "-o", str(exe)])
         if built.returncode:
             raise SystemExit("FAIL: the code cut out of %s does not build in this test's FIXTURE: if the error names a "
                              "Texture field, a global or a function that code uses, add it to FIXTURE" % a.source.name)
         env = {k: v for k, v in os.environ.items() if k != "RX_VK_LOG_REMAP"}
         env["PATH"] = str(Path(cxx).parent) + os.pathsep + env.get("PATH", "")   # (a compiler's runtime DLLs, llvm-mingw's)
-        r = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
-        print((r.stdout + r.stderr).strip())
-        if r.returncode:
-            raise SystemExit("FAIL: the code cut out of %s" % a.source.name)
+        for mode in "012":
+            r = subprocess.run([str(exe)], env={**env, "FAST": mode}, capture_output=True, text=True)
+            print((r.stdout + r.stderr).strip())
+            if r.returncode:
+                raise SystemExit("FAIL: the code cut out of %s (FAST=%s)" % (a.source.name, mode))
 
 
 if __name__ == "__main__":

@@ -4,9 +4,9 @@ the rule, the count and the readers, plus source checks; no game, no GPU.
 
 The rule is one function every reader shares: On is the render thread and the recorder thread together, Off neither, and
 Auto picks by the physical cores among the logical processors the process may run on (a core's SMT siblings counted
-once): 4 or more cores both threads, fewer off. Where only buffer-pool mirrors are absent (integrated GPUs or
-RX_VK_MIRROR=0), the render thread stays off and without_mirrors() runs the recorder thread alone with serial replay
-at 6 or more physical cores (kAutoRecorderOnlyCores), leaving 4- and 5-core non-mirrored systems off. The tiers were
+once): the recorder thread at every count, the render thread beside it from 4. Where buffer-pool mirrors are absent
+(integrated GPUs or RX_VK_MIRROR=0), without_mirrors() keeps the render thread off and the recorder thread runs alone
+with serial replay. The tiers were
 three on 18 Nov 2026 (a Ryzen 9 9950X3D with SMT off held
 to N cores, Castle Town's market: the render thread alone on 4 or 5, both threads 60.9 / 62.1 fps there against 67.6 /
 67.9); on the code after #1763 and #1866 (22 Nov 2026, a Ryzen 7 5700X3D held to 4 of its 8 cores by an affinity mask,
@@ -16,7 +16,7 @@ turned off, Auto is Off on every PC and the row changes nobody's default.
 
 Checked:
  - the rule, compiled: the tiers at every count to 256 (both threads at 4 and 5 cores), without_mirrors() across 0..16
-   cores (off below 6, recorder thread alone at 6 or more, never the render thread), On and Off whatever the CPU, the
+   cores (the recorder thread alone, never the render thread), On and Off whatever the CPU, the
    unsafe gate and the gate over Auto, the start's log line for each answer;
  - the count, compiled: threaded::cores_of on a Steam Deck's 4 cores / 8 threads (4), one sibling of each core usable, the
    Linux and the Windows numbering of siblings, a hybrid CPU, SMT off; and usable_cores itself, cut from vk_progcache.cpp,
@@ -27,12 +27,12 @@ Checked:
    RX_VK_RECORDER, when set, are over their halves;
  - the source: the gate is the only one and on; the row is Auto by default and takes a restart; the menu resolves the row
    once, from usable_cores, asks the pools' mirrors where Auto picked the threads and logs describe's line; RX_VK_ASYNC is
-   read in one place; the host's present poll asks the renderer (HOS_OPT_RENDER_THREAD); the device policy and the facts
+   read in one place; the host's present poll asks the renderer (its status's render_thread); the device policy and the facts
    count cores; the row's help, the settings page, the developer docs and the switch table say the tiers, and nothing names
    the render thread's tier that was taken out;
  - the menu's threaded_choice, compiled from its source on stand-ins and run in made-up environments: Auto is off with the
-   capture off, RX_VK_LOW_SPEC, RX_VK_DUMP, RX_VK_BENCH, or pools with no mirrors (asked only where Auto picked the threads),
-   and logs which; On is not checked;
+   capture off, RX_VK_LOW_SPEC, RX_VK_DUMP, RX_VK_BENCH, and runs the recorder thread alone where pools have no mirrors (asked
+   only where Auto picked the threads), and logs which; On is not checked;
  - and the checks have teeth: broken copies (the recorder thread left off at 4 and 5 cores, or on below 4, the tier from
    6 or 12, SMT siblings counted as cores, the logical count back, the recorder hooked to the render thread's half, the
    mirrors not asked, the old words in the help and the docs, and others) must each fail.
@@ -51,7 +51,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 import sys  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
 VK = ROOT / "gpu" / "vk"
 
 # The rule and the count: threaded_rendering.h alone, and usable_cores cut from vk_progcache.cpp on stand-ins
@@ -132,18 +132,18 @@ int main() {
     CHECK(kAutoCores == 4);
     for (unsigned cores = 0; cores <= 256; cores++) {
         const Choice c = auto_picks(cores);
-        if (cores < 4) CHECK(same(c, false, false, Why::AutoFewCores));
+        if (cores < 4) CHECK(same(c, false, true, Why::AutoFewCores));
         else CHECK(same(c, true, true, Why::AutoBothThreads));
     }
-    // (the recorder thread never without the render thread; Auto picked the threads exactly in its tier)
+    // (the render thread never without the recorder thread; Auto picked the render thread exactly in its tier)
     for (const int setting : {-1, (int)AUTO, (int)ON, (int)OFF, 7})
         for (const bool gate : {false, true})
             for (const bool unsafe : {false, true})
                 for (unsigned cores = 0; cores <= 16; cores++) {
                     const Choice c = choose(setting, cores, unsafe, gate);
-                    CHECK(!c.recorder_thread || c.render_thread);
+                    CHECK(!c.render_thread || c.recorder_thread);
                     CHECK(auto_picked(c) == (c.why == Why::AutoBothThreads));
-                    CHECK(c.render_thread == c.recorder_thread);   // (no answer has one thread without the other now)
+                    if (c.why == Why::AutoFewCores) CHECK(!c.render_thread && c.recorder_thread);
                     CHECK(auto_picked(c) == (setting != ON && setting != OFF && c.render_thread));
                 }
     // (On and Off are the player's word: whatever the CPU, whatever is unsafe, whatever the gate)
@@ -153,11 +153,11 @@ int main() {
                 CHECK(same(choose(ON, cores, unsafe, gate), true, true, Why::On));
                 CHECK(same(choose(OFF, cores, unsafe, gate), false, false, Why::Off));
             }
-    // (Auto with the gate on: both threads from 4 cores, 4 and 5 among them; off below)
-    for (const unsigned cores : {0u, 1u, 2u, 3u}) CHECK(same(choose(AUTO, cores, false, true), false, false, Why::AutoFewCores));
+    // (Auto with the gate on: both threads from 4 cores, 4 and 5 among them; the recorder thread alone below)
+    for (const unsigned cores : {0u, 1u, 2u, 3u}) CHECK(same(choose(AUTO, cores, false, true), false, true, Why::AutoFewCores));
     for (const unsigned cores : {4u, 5u, 6u, 7u, 8u, 11u, 12u, 16u, 64u})
         CHECK(same(choose(AUTO, cores, false, true), true, true, Why::AutoBothThreads));
-    // (not safe: off in Auto's tier, and below it)
+    // (not safe: off in Auto's render-thread tier, and below it)
     for (const unsigned cores : {0u, 3u, 4u, 5u, 6u, 8u, 16u, 64u})
         CHECK(same(choose(AUTO, cores, true, true), false, false, Why::AutoUnsafe));
     // (the gate off: off on every PC, and said so)
@@ -170,30 +170,25 @@ int main() {
     CHECK(choose(-1, 64, false, false).why == Why::AutoGate);
     // (as built: the gate is on, so Auto is its rule)
     CHECK(kAutoEnabled);
-    CHECK(same(choose(AUTO, 3, false), false, false, Why::AutoFewCores));
+    CHECK(same(choose(AUTO, 3, false), false, true, Why::AutoFewCores));
     CHECK(same(choose(AUTO, 4, false), true, true, Why::AutoBothThreads));
     CHECK(same(choose(AUTO, 5, false), true, true, Why::AutoBothThreads));
     CHECK(same(choose(AUTO, 6, false), true, true, Why::AutoBothThreads));
     CHECK(same(choose(AUTO, 6, true), false, false, Why::AutoUnsafe) && same(choose(AUTO, 4, true), false, false, Why::AutoUnsafe));
 
-    // (no buffer-pool mirrors: the render thread requires mirrors and stays off; at kAutoRecorderOnlyCores (6) or more
-    // physical cores the recorder thread runs alone with serial replay; 4- and 5-core non-mirrored handhelds stay off)
-    CHECK(kAutoRecorderOnlyCores == 6);
+    // (no buffer-pool mirrors: the render thread requires mirrors and stays off; the recorder thread runs alone with
+    // serial replay at every count)
     for (unsigned cores = 0; cores <= 16; cores++) {
-        const Choice base = choose(AUTO, cores, false, true);
-        const Choice nm = without_mirrors(base, cores);
-        CHECK(!nm.render_thread);
-        if (cores < kAutoCores) CHECK(same(nm, false, false, Why::AutoFewCores));
-        else if (cores < kAutoRecorderOnlyCores) CHECK(same(nm, false, false, Why::AutoUnsafe));
-        else CHECK(same(nm, false, true, Why::AutoRecorderOnly));
+        const Choice nm = without_mirrors(choose(AUTO, cores, false, true));
+        CHECK(same(nm, false, true, cores < kAutoCores ? Why::AutoFewCores : Why::AutoRecorderOnly));
     }
     for (const unsigned cores : {0u, 2u, 4u, 5u, 6u, 8u, 16u}) {
-        CHECK(same(without_mirrors(choose(ON, cores, true, true), cores), true, true, Why::On));
-        CHECK(same(without_mirrors(choose(OFF, cores, false, true), cores), false, false, Why::Off));
-        CHECK(same(without_mirrors(choose(AUTO, cores, true, true), cores), false, false, Why::AutoUnsafe));
-        CHECK(same(without_mirrors(choose(AUTO, cores, false, false), cores), false, false, Why::AutoGate));
-        CHECK(same(without_mirrors(Choice{false, true, Why::AutoRecorderOnly}, cores), false, true, Why::AutoRecorderOnly));
+        CHECK(same(without_mirrors(choose(ON, cores, true, true)), true, true, Why::On));
+        CHECK(same(without_mirrors(choose(OFF, cores, false, true)), false, false, Why::Off));
+        CHECK(same(without_mirrors(choose(AUTO, cores, true, true)), false, false, Why::AutoUnsafe));
+        CHECK(same(without_mirrors(choose(AUTO, cores, false, false)), false, false, Why::AutoGate));
     }
+    CHECK(same(without_mirrors(Choice{false, true, Why::AutoRecorderOnly}), false, true, Why::AutoRecorderOnly));
 
     // (the count: the physical cores among the usable logical processors, a core's SMT siblings once)
     {
@@ -205,7 +200,7 @@ int main() {
         CHECK(cores_of(deck, 4, ~0ull) == 4);
         CHECK(same(choose(AUTO, cores_of(deck, 4, 0xFF), false, true), true, true, Why::AutoBothThreads));
         CHECK(same(choose(AUTO, cores_of(deck, 4, 0x55), false, true), true, true, Why::AutoBothThreads));
-        CHECK(same(choose(AUTO, cores_of(deck, 4, 0x0F), false, true), false, false, Why::AutoFewCores));
+        CHECK(same(choose(AUTO, cores_of(deck, 4, 0x0F), false, true), false, true, Why::AutoFewCores));
         uint64_t linux_smt[8];   // (8 cores, 16 threads, Linux's numbering: a core's siblings i and i + 8)
         for (int i = 0; i < 8; i++) linux_smt[i] = 1ull << i | 1ull << (i + 8);
         CHECK(cores_of(linux_smt, 8, 0xFFFF) == 8 && cores_of(linux_smt, 8, 0x000F) == 4 && cores_of(linux_smt, 8, 0x0F0F) == 4);
@@ -257,7 +252,7 @@ int main() {
         fake_mask = 0x1F, fake_cpus = 5;
         CHECK(usable_cores() == 5 && same(choose(AUTO, usable_cores(), false, true), true, true, Why::AutoBothThreads));
         fake_mask = 0x7, fake_cpus = 3;
-        CHECK(usable_cores() == 3 && same(choose(AUTO, usable_cores(), false, true), false, false, Why::AutoFewCores));
+        CHECK(usable_cores() == 3 && same(choose(AUTO, usable_cores(), false, true), false, true, Why::AutoFewCores));
         fake_mask = 0x3F, fake_cpus = 6;
         CHECK(usable_cores() == 6 && same(choose(AUTO, usable_cores(), false, true), true, true, Why::AutoBothThreads));
         fake_mask = 0xFF, fake_cpus = 8;
@@ -275,18 +270,18 @@ int main() {
     CHECK(line_of(choose(AUTO, 8, true), 8, 8, "RX_VK_DUMP") == "Auto: off (not safe on this run: RX_VK_DUMP)");
     CHECK(line_of(Choice{false, false, Why::AutoUnsafe}, 6, 12, "the buffer pools have no mirrors") ==
           "Auto: off (not safe on this run: the buffer pools have no mirrors)");
-    CHECK(line_of(without_mirrors(choose(AUTO, 4, false), 4), 4, 8, "the buffer pools have no mirrors") ==
-          "Auto: off (not safe on this run: the buffer pools have no mirrors)");
-    CHECK(line_of(without_mirrors(choose(AUTO, 5, false), 5), 5, 10, "the buffer pools have no mirrors") ==
-          "Auto: off (not safe on this run: the buffer pools have no mirrors)");
-    CHECK(line_of(without_mirrors(choose(AUTO, 6, false), 6), 6, 12, "the buffer pools have no mirrors") ==
+    CHECK(line_of(without_mirrors(choose(AUTO, 4, false)), 4, 8, "the buffer pools have no mirrors") ==
+          "Auto: the recorder thread only (4 cores of 8 logical processors; the render thread off: the buffer pools have no mirrors)");
+    CHECK(line_of(without_mirrors(choose(AUTO, 5, false)), 5, 10, "the buffer pools have no mirrors") ==
+          "Auto: the recorder thread only (5 cores of 10 logical processors; the render thread off: the buffer pools have no mirrors)");
+    CHECK(line_of(without_mirrors(choose(AUTO, 6, false)), 6, 12, "the buffer pools have no mirrors") ==
           "Auto: the recorder thread only (6 cores of 12 logical processors; the render thread off: the buffer pools have no mirrors)");
-    CHECK(line_of(without_mirrors(choose(AUTO, 8, false), 8), 8, 16, "the buffer pools have no mirrors") ==
+    CHECK(line_of(without_mirrors(choose(AUTO, 8, false)), 8, 16, "the buffer pools have no mirrors") ==
           "Auto: the recorder thread only (8 cores of 16 logical processors; the render thread off: the buffer pools have no mirrors)");
-    CHECK(line_of(without_mirrors(choose(AUTO, 8, false), 8), 8, 16, nullptr) ==
+    CHECK(line_of(without_mirrors(choose(AUTO, 8, false)), 8, 16, nullptr) ==
           "Auto: the recorder thread only (8 cores of 16 logical processors; the render thread off: ?)");
     CHECK(line_of(choose(AUTO, 2, false), 2, 4, nullptr) ==
-          "Auto: off (2 cores of 4 logical processors; the render thread and the recorder thread from 4 cores)");
+          "Auto: the recorder thread only (2 cores of 4 logical processors; the render thread from 4 cores)");
     CHECK(line_of(choose(AUTO, 4, false), 4, 8, nullptr) ==
           "Auto: on, the render thread and the recorder thread (4 cores of 8 logical processors)");
     CHECK(line_of(choose(AUTO, 5, false), 5, 5, nullptr) ==
@@ -314,8 +309,8 @@ READERS_FIXTURE = r'''
 #include <cstdlib>
 #include <cstring>
 static mkwvk::threaded::Choice row;   // (the menu's threaded_choice, for the arguments)
-[[maybe_unused]] static bool menu_render_thread() { return row.render_thread; }
-[[maybe_unused]] static bool menu_recorder_thread() { return row.recorder_thread; }
+[[maybe_unused]] static bool render_thread_wanted() { return row.render_thread; }
+[[maybe_unused]] static bool recorder_thread_wanted() { return row.recorder_thread; }
 namespace rec {
 @@MODE_ENUM@@
 inline bool (*g_setting_thread)() = nullptr;
@@ -327,7 +322,7 @@ int main(int argc, char** argv) {
     const unsigned cores = (unsigned)std::atoi(argv[2]);
     row = mkwvk::threaded::choose(std::atoi(argv[1]), cores, std::atoi(argv[3]) != 0);
     if (mkwvk::threaded::auto_picked(row) && std::atoi(argv[4]) == 0)
-        row = mkwvk::threaded::without_mirrors(row, cores);
+        row = mkwvk::threaded::without_mirrors(row);
     if (std::atoi(argv[1]) == @@SPLIT@@)   // (a row with its halves apart: the render thread alone, which no answer of the
         row = mkwvk::threaded::Choice{true, false, mkwvk::threaded::Why::On};   // rule gives now, so each reader's own half shows)
     rec::g_setting_thread = @@HOOK@@;
@@ -342,15 +337,15 @@ AUTO, ON, OFF = 0, 1, 2                     # (the row's values)
 SPLIT = -2                                  # (not a row's value: the fixture's row with the render thread alone)
 # (the row's setting, cores, unsafe, mirrored, the environment's switches; then the render thread, the recorder's mode, refused)
 READER_CASES = [
-    (AUTO, 2, 0, 1, {}, 0, REC_OFF, 0),
-    (AUTO, 3, 0, 1, {}, 0, REC_OFF, 0),
+    (AUTO, 2, 0, 1, {}, 0, THREAD, 0),
+    (AUTO, 3, 0, 1, {}, 0, THREAD, 0),
     (AUTO, 4, 0, 1, {}, 1, THREAD, 0),      # (both threads from 4 cores)
     (AUTO, 5, 0, 1, {}, 1, THREAD, 0),
     (AUTO, 6, 0, 1, {}, 1, THREAD, 0),
     (AUTO, 16, 0, 1, {}, 1, THREAD, 0),
-    (AUTO, 3, 0, 0, {}, 0, REC_OFF, 0),     # (no mirrors, <4 cores: off)
-    (AUTO, 4, 0, 0, {}, 0, REC_OFF, 0),     # (no mirrors, 4 cores, e.g. Steam Deck: off)
-    (AUTO, 5, 0, 0, {}, 0, REC_OFF, 0),     # (no mirrors, 5 cores: off)
+    (AUTO, 3, 0, 0, {}, 0, THREAD, 0),      # (no mirrors, <4 cores: recorder thread alone)
+    (AUTO, 4, 0, 0, {}, 0, THREAD, 0),      # (no mirrors, 4 cores, e.g. Steam Deck: recorder thread alone)
+    (AUTO, 5, 0, 0, {}, 0, THREAD, 0),      # (no mirrors, 5 cores: recorder thread alone)
     (AUTO, 6, 0, 0, {}, 0, THREAD, 0),      # (no mirrors, 6+ cores: recorder thread alone)
     (AUTO, 8, 0, 0, {}, 0, THREAD, 0),
     (AUTO, 16, 0, 0, {}, 0, THREAD, 0),
@@ -375,7 +370,7 @@ READER_CASES = [
     (AUTO, 8, 0, 0, {"RX_VK_ASYNC": "1"}, 1, THREAD, 0),
     (AUTO, 6, 0, 1, {"RX_VK_ASYNC": "0"}, 0, THREAD, 0),
     (AUTO, 4, 0, 1, {"RX_VK_ASYNC": "0"}, 0, THREAD, 0),
-    (AUTO, 2, 0, 1, {"RX_VK_ASYNC": "1"}, 1, REC_OFF, 0),
+    (AUTO, 2, 0, 1, {"RX_VK_ASYNC": "1"}, 1, THREAD, 0),
     (OFF, 16, 0, 1, {"RX_VK_ASYNC": "1", "RX_VK_RECORDER": "thread"}, 1, THREAD, 0),
     (ON, 16, 0, 1, {"RX_VK_ASYNC": "0", "RX_VK_RECORDER": "sync"}, 0, SYNC, 0),
     # (each reader its own half: with the halves apart, the render thread on and the recorder off)
@@ -397,11 +392,12 @@ CHOICE_FIXTURE = r'''
 #include <cstdio>
 #include <cstdlib>
 namespace mkwvk {
-static struct { int threaded_rendering = 0; } opts;
+struct LsSettings { int threaded_rendering = 0; };
+static LsSettings start_settings;   // (the start's snapshot: the row as the run started)
+static const LsSettings& settings_start() { return start_settings; }
 static unsigned fake_cores = 0;
 static bool fake_mirrors = false;
 static int mirrors_asked = 0;
-static void menu_init() {}
 static unsigned usable_cpus() { return fake_cores * 2; }
 static unsigned usable_cores() { return fake_cores; }
 static bool pools_mirrored() { mirrors_asked++; return fake_mirrors; }
@@ -416,7 +412,7 @@ static void logf(const char* f, ...) {
 }
 int main(int argc, char** argv) {
     if (argc != 4) return 2;
-    mkwvk::opts.threaded_rendering = std::atoi(argv[1]);
+    mkwvk::start_settings.threaded_rendering = std::atoi(argv[1]);
     mkwvk::fake_cores = (unsigned)std::atoi(argv[2]);
     mkwvk::fake_mirrors = std::atoi(argv[3]) != 0;
     const mkwvk::threaded::Choice& c = mkwvk::threaded_choice();
@@ -430,10 +426,10 @@ GATES = ("RX_VK_CAPTURE", "RX_VK_LOW_SPEC", "RX_VK_DUMP", "RX_VK_BENCH")
 CHOICE_CASES = [
     (AUTO, 4, 1, {}, 1, 1, 1, "Auto: on, the render thread and the recorder thread (4 cores of 8 logical processors)"),
     (AUTO, 5, 1, {}, 1, 1, 1, "Auto: on, the render thread and the recorder thread (5 cores of 10 logical processors)"),
-    (AUTO, 3, 1, {}, 0, 0, 0, "Auto: off (3 cores of 6 logical processors; "),
-    (AUTO, 3, 0, {}, 0, 0, 0, "Auto: off (3 cores of 6 logical processors; "),   # (the mirrors asked only where Auto picked)
-    (AUTO, 4, 0, {}, 0, 0, 1, "Auto: off (not safe on this run: the buffer pools have no mirrors)"),   # (the Deck, 4-core iGPU)
-    (AUTO, 5, 0, {}, 0, 0, 1, "Auto: off (not safe on this run: the buffer pools have no mirrors)"),
+    (AUTO, 3, 1, {}, 0, 1, 0, "Auto: the recorder thread only (3 cores of 6 logical processors; "),
+    (AUTO, 3, 0, {}, 0, 1, 0, "Auto: the recorder thread only (3 cores of 6 logical processors; "),   # (the mirrors asked only for the render thread)
+    (AUTO, 4, 0, {}, 0, 1, 1, "Auto: the recorder thread only (4 cores of 8 logical processors; the render thread off: the buffer pools have no mirrors)"),   # (the Deck, 4-core iGPU)
+    (AUTO, 5, 0, {}, 0, 1, 1, "Auto: the recorder thread only (5 cores of 10 logical processors; the render thread off: the buffer pools have no mirrors)"),
     (AUTO, 6, 0, {}, 0, 1, 1, "Auto: the recorder thread only (6 cores of 12 logical processors; the render thread off: the buffer pools have no mirrors)"),
     (AUTO, 8, 0, {}, 0, 1, 1, "Auto: the recorder thread only (8 cores of 16 logical processors; the render thread off: the buffer pools have no mirrors)"),
     (AUTO, 8, 0, {"RX_VK_CAPTURE": "0"}, 0, 0, 0, "Auto: off (not safe on this run: RX_VK_CAPTURE)"),
@@ -464,14 +460,14 @@ def block(text, marker):
 
 
 def read_sources():
-    paths = dict(rule=VK / "threaded_rendering.h", menu=VK / "vk_menu.cpp", menu_h=VK / "vk_menu.h", replay=VK / "vk_replay.cpp",
+    paths = dict(rule=VK / "threaded_rendering.h", menu=VK / "settings/settings.cpp", menu_h=VK / "settings/options.h", replay=VK / "vk_replay.cpp",
                  recorder=VK / "vk_recorder.h", api=VK / "vk_api.h", progcache=VK / "vk_progcache.cpp",
                  internal=VK / "vk_internal.h", policy=VK / "device_policy.h", main=VK / "vk_main.cpp",
                  switches=VK / "switches.def", native=ROOT / "host" / "nvn_native.c",
                  settings=ROOT / "docs" / "user" / "graphics-and-controls.md",
                  docs=ROOT / "docs" / "dev" / "reference" / "switches.md")
     s = {k: p.read_text(encoding="utf-8") for k, p in paths.items()}
-    s["menu"] = menu_text(ROOT)   # (vk_menu.cpp and its modules, their rows as table lines, #1633: threads.cpp's row)
+    s["menu"] = menu_sources(ROOT)   # (vk_menu.cpp and its modules, their rows as table lines, #1633: threads.cpp's row)
     return s
 
 
@@ -487,9 +483,6 @@ def check_sources(s):
     auto_cores = constant(rule, "kAutoCores")
     if auto_cores is None:
         return ["threaded_rendering.h: no kAutoCores, Auto's tier"]
-    rec_only_cores = constant(rule, "kAutoRecorderOnlyCores")
-    if rec_only_cores is None:
-        return ["threaded_rendering.h: no kAutoRecorderOnlyCores, Auto's no-mirror recorder-only threshold"]
     # (the render thread's tier, 4 or 5 cores to 22 Nov 2026, taken out: nothing names it or says it)
     for key in ("rule", "menu", "menu_h", "replay", "recorder", "policy", "switches", "settings", "docs"):
         if re.search(r"\b(AutoRenderThread|kAutoRenderCores|kAutoRecorderCores)\b", s[key]):
@@ -514,24 +507,20 @@ def check_sources(s):
     if "kAutoCpus" in rule:
         bad.append("threaded_rendering.h: kAutoCpus, the logical processors' threshold, is back")
 
-    # (the row: Auto by default, read once so it takes a restart)
-    if "    int threaded_rendering = 0;" not in s["menu_h"]:
-        bad.append("vk_menu.h: the Threaded rendering option is not Auto (0) out of the box")
-    row = re.search(r'\{TAB_DEBUG, "Threaded rendering", &opts\.threaded_rendering, 0, 2, 1, tx_vsync,[^{}]*\}', menu)
-    if not row or not row.group(0).endswith("hn_threaded, true, true}"):
-        bad.append("vk_menu.cpp: no Threaded rendering row (Auto, On, Off), or it no longer takes a restart")
-    elif "after a restart" not in row.group(0).replace('"\n     "', ""):
-        bad.append("vk_menu.cpp: the Threaded rendering row's help does not say it applies after a restart")
-    # (the row's line for Auto says the tier as the header has it)
-    hint = block(menu, "const char* hn_threaded(int v, int variant) {")
-    end = hint.find(': "The same as Off, on every PC."')
-    auto_line = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', hint[:end])) if end > 0 else ""
-    for need in ("On with %d or more processor cores" % auto_cores, "Off with fewer",
-                 "%d or more" % rec_only_cores, "mirrors"):
-        if need not in auto_line:
-            bad.append("vk_menu.cpp: hn_threaded's Auto line does not say " + need)
-    if "render thread alone" in auto_line:
-        bad.append("vk_menu.cpp: hn_threaded's Auto line still says the render thread's tier")
+    # (#2434 f: the row is system/graphics' declaration on the Debug tab, Auto (0) by default, On, Off, taking a restart;
+    # the renderer reads the start's value (threaded_choice, below). Its per-choice lines went with the renderer's rows)
+    sys.path.insert(0, str(ROOT / "tests"))
+    from area_settings import setting
+    row = setting("threaded_rendering")
+    if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("restart") is not True or row["place"]["tab"] != "debug":
+        bad.append("no Threaded rendering row (Auto, On, Off) on the Debug tab, or it no longer takes a restart")
+    elif "the recorder thread alone with fewer" not in " ".join(row.get("hints") or []):
+        bad.append("game/mods/developer/mod.toml: the Threaded rendering Auto hint does not say the recorder thread runs alone "
+                   "with fewer than %d cores" % auto_cores)
+    elif row.get("default"):
+        bad.append("the Threaded rendering row is not Auto (0) out of the box")
+    elif "after a restart" not in row.get("help", ""):
+        bad.append("the Threaded rendering row's help does not say it applies after a restart")
 
     # (resolved once, from the cores, the mirrors asked where Auto picked the threads, describe's line logged; each reader
     # its half)
@@ -543,47 +532,46 @@ def check_sources(s):
     doc_end = menu.find(marker)
     if doc_start >= 0 and doc_end > doc_start and "GCN" in menu[doc_start:doc_end]:
         bad.append("vk_menu.cpp: threaded_choice() comment still lists GCN among unmirrored GPUs (discrete GCN has mirrors)")
-    for need in ("static const threaded::Choice choice = [] {", "menu_init();", "const unsigned cpus = usable_cpus(), cores = usable_cores();",
-                 "threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr)",
+    for need in ("static const threaded::Choice choice = [] {", "const unsigned cpus = usable_cpus(), cores = usable_cores();",
+                 "threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr)",
                  'const char* capture = getenv("RX_VK_CAPTURE");',
                  'capture && atoi(capture) == 0 ? "RX_VK_CAPTURE" :', '"RX_VK_LOW_SPEC"',
                  '"RX_VK_DUMP"', '"RX_VK_BENCH"', "if (threaded::auto_picked(c) && !pools_mirrored()) {",
-                 "c = threaded::without_mirrors(c, cores);",
+                 "c = threaded::without_mirrors(c);",
                  "threaded::describe(line, sizeof line, c, cores, cpus, unsafe);", 'logf("vk: Threaded rendering: %s", line);'):
         if resolved and need not in resolved:
             bad.append("vk_menu.cpp: threaded_choice() lost " + need + " (resolved once, from the cores the process may run on, "
                        "off for Auto where the mode is not safe, and logged)")
     if "RX_VK_ASYNC" in resolved or "RX_VK_RECORDER" in resolved:
         bad.append("vk_menu.cpp: threaded_choice() is the row's answer alone: the switches are read over it by their own readers")
-    for need in ("bool menu_render_thread() { return threaded_choice().render_thread; }",
-                 "bool menu_recorder_thread() { return threaded_choice().recorder_thread; }"):
+    for need in ("bool render_thread_wanted() { return threaded_choice().render_thread; }",
+                 "bool recorder_thread_wanted() { return threaded_choice().recorder_thread; }"):
         if need not in menu:
             bad.append("vk_menu.cpp: no " + need.split(" {")[0] + " giving its own half of the row")
-    if "bool menu_render_thread();" not in s["menu_h"] or "bool menu_recorder_thread();" not in s["menu_h"]:
-        bad.append("vk_menu.h: menu_render_thread and menu_recorder_thread are not declared")
+    if "bool render_thread_wanted();" not in s["menu_h"] or "bool recorder_thread_wanted();" not in s["menu_h"]:
+        bad.append("vk_menu.h: render_thread_wanted and recorder_thread_wanted are not declared")
 
     # (the replay: RX_VK_ASYNC in one place, the switch over the row's render thread)
     mode = block(s["replay"], "int render_thread_mode() {")
-    if 'const char* e = getenv("RX_VK_ASYNC");' not in mode or "return e ? atoi(e) : menu_render_thread() ? 1 : 0;" not in mode:
+    if 'const char* e = getenv("RX_VK_ASYNC");' not in mode or "return e ? atoi(e) : render_thread_wanted() ? 1 : 0;" not in mode:
         bad.append("vk_replay.cpp: render_thread_mode() is no longer RX_VK_ASYNC when set, else the row's render thread as 1 or 0")
     if "render_thread_mode() != 0" not in block(s["replay"], "bool async_on() {"):
         bad.append("vk_replay.cpp: async_on() no longer reads render_thread_mode()")
-    if 'getenv("RX_VK_ASYNC")' not in block(menu, "const char* threaded_env() {"):
-        bad.append("vk_menu.cpp: RX_VK_ASYNC is read outside threaded_env(), the row's note that the switch is set")
+    # (#2434 f: the row's note that the switch is set, threaded_env, went with the rows: the replay alone reads it)
+    if 'getenv("RX_VK_ASYNC")' in menu:
+        bad.append("vk_menu.cpp reads RX_VK_ASYNC: the replay's render_thread_mode() alone does")
     # (the recorder: the switch when set; unset, the row's recorder thread, through the pointer vk_replay.cpp sets)
     if "inline bool (*g_setting_thread)() = nullptr;" not in s["recorder"] or \
-            "(rec::g_setting_thread = menu_recorder_thread, true)" not in s["replay"]:
+            "(rec::g_setting_thread = recorder_thread_wanted, true)" not in s["replay"]:
         bad.append("the recorder's question to the row is not its own half (vk_recorder.h g_setting_thread, vk_replay.cpp: "
-                   "menu_recorder_thread)")
+                   "recorder_thread_wanted)")
 
     # (the host: the present poll asks the renderer, which answers async_on(), the render thread's half)
-    if "enum { HOS_OPT_RENDER_THREAD = 58 };" not in s["api"]:
-        bad.append("vk_api.h: HOS_OPT_RENDER_THREAD is not option 58")
-    if "if (id == HOS_OPT_RENDER_THREAD) return async_on();" not in block(s["replay"], "t.option = [](int id) -> int {"):
-        bad.append("vk_replay.cpp: the option callback no longer answers HOS_OPT_RENDER_THREAD with async_on()")
-    poll = block(s["native"], "NV(nvnEventGetValue) {")
-    if "now = e ? !env_value_off(e) : rx_option(HOS_OPT_RENDER_THREAD, -1);" not in poll or 'getenv("HOS_PRESENT_NOWAIT")' not in poll:
-        bad.append("nvn_native.c: the present poll is not HOS_PRESENT_NOWAIT when set, else the renderer's HOS_OPT_RENDER_THREAD")
+    if "render_thread_wanted() ? 1 : 0" not in block(s["menu"], "int fill_renderer_status(LsRendererStatus* out) {"):
+        bad.append("vk_menu.cpp: the renderer's status no longer says whether the render thread runs (render_thread bit 0)")
+    poll = block(s["native"], "int hos_site_present_event_poll(")
+    if "nvn_present_nowait(e, e ? 0 : st ? (st->render_thread & 1) : -1);" not in poll or 'getenv("HOS_PRESENT_NOWAIT")' not in poll:
+        bad.append("nvn_native.c: the present poll is not HOS_PRESENT_NOWAIT when set, else the renderer status's render_thread")
 
     # (the count: usable_cores beside usable_cpus, by the cores' masks, declared; the facts and the policy count cores too)
     marker = "unsigned usable_cores() {"
@@ -622,20 +610,19 @@ def check_sources(s):
         bad.append("docs/user/graphics-and-controls.md: no Threaded rendering line in the settings table, or no paragraph on it")
     else:
         for where, text in (("the option table", table[0]), ("the paragraph", para)):
-            if "%d or more" % auto_cores not in text or "Off with fewer" not in text or "12 or more" in text or \
-                    "render thread alone" in text or "%d or more" % rec_only_cores not in text or "mirror" not in text:
-                bad.append("docs/user/graphics-and-controls.md: %s does not say Auto's tiers (%d or more cores, recorder alone at %d or more without mirrors, Off with fewer)"
-                           % (where, auto_cores, rec_only_cores))
+            if "%d or more" % auto_cores not in text or "recorder thread alone with fewer" not in text or \
+                    "Off with fewer" in text or "12 or more" in text or "render thread alone" in text or "mirror" not in text:
+                bad.append("docs/user/graphics-and-controls.md: %s does not say Auto's tiers (both threads with %d or more "
+                           "cores, the recorder thread alone with fewer or without mirrors)" % (where, auto_cores))
     rows = [line for line in docs.splitlines() if line.startswith("| `threaded_rendering` |")]
     if len(rows) != 1 or "threaded::kAutoEnabled" not in rows[0]:
         bad.append("docs/dev/reference/switches.md: no threaded_rendering row in the options file's keys, or it does not name the gate")
     elif "%d or more cores, the render thread and the recorder thread" % auto_cores not in rows[0] or \
-            "fewer, Off" not in rows[0] or "render thread alone" in rows[0] or "usable_cores" not in rows[0] or \
-            "%d or more" % rec_only_cores not in rows[0] or "kAutoRecorderOnlyCores" not in rows[0]:
-        bad.append("docs/dev/reference/switches.md: the threaded_rendering row does not say Auto's tiers by cores (usable_cores, kAutoRecorderOnlyCores)")
+            "fewer, the recorder thread alone" not in rows[0] or "render thread alone" in rows[0] or \
+            "usable_cores" not in rows[0]:
+        bad.append("docs/dev/reference/switches.md: the threaded_rendering row does not say Auto's tiers by cores (usable_cores)")
     for name, need in (("RX_VK_ASYNC", "on from %d physical cores" % auto_cores),
-                       ("RX_VK_RECORDER", "Auto from %d physical cores" % auto_cores),
-                       ("RX_VK_RECORDER", "%d or more physical cores" % rec_only_cores)):
+                       ("RX_VK_RECORDER", "thread for On and for Auto where the run is safe")):
         m = re.search(r'^SW\(%s, \w+, \w+, "([^"]*)"' % name, s["switches"], re.M)
         if not m or need not in m.group(1):
             bad.append("switches.def: %s's default does not say %s" % (name, need))
@@ -727,11 +714,11 @@ BROKEN = [
      "    if (cores >= kAutoCores) return {true, false, Why::AutoBothThreads};", "rule"),
     ("the recorder thread left off in Auto's tier", "rule", "return {true, true, Why::AutoBothThreads};",
      "return {true, false, Why::AutoBothThreads};", "rule"),
-    ("the recorder thread on below 4 cores", "rule", "return {false, false, Why::AutoFewCores};",
-     "return {false, true, Why::AutoFewCores};", "rule"),
-    ("both threads below 4 cores", "rule", "return {false, false, Why::AutoFewCores};",
+    ("the recorder thread left off below 4 cores", "rule", "return {false, true, Why::AutoFewCores};",
+     "return {false, false, Why::AutoFewCores};", "rule"),
+    ("both threads below 4 cores", "rule", "return {false, true, Why::AutoFewCores};",
      "return {true, true, Why::AutoFewCores};", "rule"),
-    ("the render thread alone below 4 cores", "rule", "return {false, false, Why::AutoFewCores};",
+    ("the render thread alone below 4 cores", "rule", "return {false, true, Why::AutoFewCores};",
      "return {true, false, Why::AutoFewCores};", "rule"),
     ("the recorder thread without the render thread", "rule", "return {true, true, Why::AutoBothThreads};",
      "return {false, true, Why::AutoBothThreads};", "rule"),
@@ -758,14 +745,14 @@ BROKEN = [
     ("usable_cores counting every core of the PC, not the mask's", "progcache",
      "threaded::cores_of(masks.data(), (unsigned)masks.size(), (uint64_t)proc)",
      "threaded::cores_of(masks.data(), (unsigned)masks.size(), ~0ull)", "rule"),
-    ("the recorder hooked to the render thread's half", "replay", "(rec::g_setting_thread = menu_recorder_thread, true)",
-     "(rec::g_setting_thread = menu_render_thread, true)", "readers"),
-    ("the replay on the recorder thread's half", "replay", "return e ? atoi(e) : menu_render_thread() ? 1 : 0;",
-     "return e ? atoi(e) : menu_recorder_thread() ? 1 : 0;", "readers"),
+    ("the recorder hooked to the render thread's half", "replay", "(rec::g_setting_thread = recorder_thread_wanted, true)",
+     "(rec::g_setting_thread = render_thread_wanted, true)", "readers"),
+    ("the replay on the recorder thread's half", "replay", "return e ? atoi(e) : render_thread_wanted() ? 1 : 0;",
+     "return e ? atoi(e) : recorder_thread_wanted() ? 1 : 0;", "readers"),
     ("the row over RX_VK_RECORDER", "recorder", 'if (!e && g_setting_thread && g_setting_thread()) e = "thread";',
      'if (g_setting_thread && g_setting_thread()) e = "thread";', "readers"),
-    ("the menu counting logical processors", "menu", "threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr)",
-     "threaded::choose(opts.threaded_rendering, cpus, unsafe != nullptr)", "source"),
+    ("the menu counting logical processors", "menu", "threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr)",
+     "threaded::choose(settings_start().threaded_rendering, cpus, unsafe != nullptr)", "source"),
     ("the capture's test inverted (Auto on with the capture off)", "menu", "capture && atoi(capture) == 0 ?",
      "capture && atoi(capture) != 0 ?", "source"),
     ("the capture's switch not read", "menu", 'const char* capture = getenv("RX_VK_CAPTURE");',
@@ -773,20 +760,21 @@ BROKEN = [
     ("the mirrors not asked", "menu", "if (threaded::auto_picked(c) && !pools_mirrored()) {",
      "if (false && !pools_mirrored()) {", "source"),
     ("the menu's recorder half from the render thread", "menu",
-     "bool menu_recorder_thread() { return threaded_choice().recorder_thread; }",
-     "bool menu_recorder_thread() { return threaded_choice().render_thread; }", "source"),
+     "bool recorder_thread_wanted() { return threaded_choice().recorder_thread; }",
+     "bool recorder_thread_wanted() { return threaded_choice().render_thread; }", "source"),
     ("the device policy by logical processors", "policy", "threaded::auto_picks(f.cores_usable)",
      "threaded::auto_picks(f.cpus_usable)", "source"),
-    ("the row's help with 18 Nov's threshold", "menu", '"On with 4 or more processor cores', '"On with 6 or more processor cores',
+    # (#2434 f: the row's per-choice help, hn_threaded, went with the rows: its broken copies with it)
+    ("the settings page with the recorder off below 4 cores", "settings", "the recorder thread alone with fewer or when",
+     "Off with fewer or when", "source"),
+    ("the switch table with the recorder off below 4 cores", "docs", "fewer, the recorder thread alone", "fewer, Off",
      "source"),
-    ("the row's help with the render thread's tier", "menu", "for the game, Off with fewer",
-     "for the game, the render thread alone with 4 or 5, Off with fewer", "source"),
-    ("the settings page with the render thread's tier", "settings", "both threads with 4 or more, Off with fewer",
-     "both threads with 6 or more, the render thread alone with 4 or 5, Off with fewer", "source"),
+    ("the settings page with the render thread's tier", "settings", "both threads with 4 or more, the recorder thread alone with",
+     "both threads with 6 or more, the render thread alone with 4 or 5, the recorder thread alone with", "source"),
     ("the switch table with the render thread's tier", "docs", "4 or more cores, the render thread and the recorder thread, as On; fewer",
      "6 or more cores, the render thread and the recorder thread, as On; 4 or 5, the render thread alone; fewer", "source"),
-    ("the recorder's switch with 18 Nov's threshold", "switches", "Auto from 4 physical cores", "Auto from 6 physical cores",
-     "source"),
+    ("the recorder's switch with a core threshold", "switches", "thread for On and for Auto where the run is safe",
+     "thread for On and for Auto from 4 physical cores", "source"),
     # (each of Auto's safety gates dropped with its text kept: the menu's own code, run)
     ("the capture's gate dropped", "menu", "capture && atoi(capture) == 0 ?", "false && capture && atoi(capture) == 0 ?",
      "choice"),
@@ -798,25 +786,16 @@ BROKEN = [
      "if (threaded::auto_picked(c) && !pools_mirrored() && false) {", "choice"),
     ("the mirrors asked before the cores", "menu", "if (threaded::auto_picked(c) && !pools_mirrored()) {",
      "if (!pools_mirrored() && threaded::auto_picked(c)) {", "choice"),
-    ("the unsafe run given the threads", "menu", "c = threaded::without_mirrors(c, cores);",
+    ("the unsafe run given the threads", "menu", "c = threaded::without_mirrors(c);",
      "c = threaded::Choice{true, true, threaded::Why::AutoUnsafe};", "choice"),
     # (no-mirror recorder-only rule mutations)
     ("without_mirrors enables the render thread", "rule", "return {false, true, Why::AutoRecorderOnly};",
      "return {true, true, Why::AutoRecorderOnly};", "rule"),
-    ("without_mirrors enables recorder on 4-core non-mirrored handhelds", "rule",
-     "inline constexpr unsigned kAutoRecorderOnlyCores = 6;",
-     "inline constexpr unsigned kAutoRecorderOnlyCores = 4;", "rule"),
-    ("without_mirrors leaves recorder off at 6+ cores", "rule",
-     "if (cores >= kAutoRecorderOnlyCores) return {false, true, Why::AutoRecorderOnly};",
-     "if (false && cores >= kAutoRecorderOnlyCores) return {false, true, Why::AutoRecorderOnly};", "rule"),
-    ("threaded_choice passes logical processors to without_mirrors", "menu",
-     "c = threaded::without_mirrors(c, cores);", "c = threaded::without_mirrors(c, cpus);", "choice"),
-    ("the row's help omits no-mirror recorder-only tier", "menu",
-     "recorder thread alone with 6 or more when buffer pools have no mirrors",
-     "recorder thread off when buffer pools have no mirrors", "source"),
-    ("switches.def omits no-mirror recorder-only tier", "switches",
-     "and Auto alone with 6 or more physical cores when only buffer-pool mirrors are absent",
-     "and off without mirrors", "source"),
+    ("without_mirrors leaves the recorder off", "rule", "return {false, true, Why::AutoRecorderOnly};",
+     "return {false, false, Why::AutoRecorderOnly};", "rule"),
+    ("the mirrors inverted", "menu",
+     "if (threaded::auto_picked(c) && !pools_mirrored()) {",
+     "if (threaded::auto_picked(c) && pools_mirrored()) {", "choice"),
 ]
 
 
@@ -829,14 +808,12 @@ def main():
     bad = check_sources(s)
     if bad:
         raise SystemExit("FAIL: " + "\nFAIL: ".join(bad))
-    for path in sorted(list(VK.glob("*.cpp")) + list(VK.glob("*.h")) + list((VK / "menu").glob("*.cpp")) +
+    for path in sorted(list(VK.glob("*.cpp")) + list(VK.glob("*.h")) + list((VK / "settings").glob("*.cpp")) +
                        list((ROOT / "host").glob("*.c")) + list((ROOT / "game").glob("*.c"))):
         text = path.read_text(encoding="utf-8", errors="replace")
         reads = len(re.findall(r'getenv\("RX_VK_ASYNC"\)', text))
-        # (the menu's one is threaded_env, the row's line that says the switch is set: it decides nothing. Its module's,
-        # gpu/vk/menu/threads.cpp, #1633; vk_menu.cpp's before the modules)
-        menu_reader = "threads.cpp" if (VK / "menu" / "threads.cpp").exists() else "vk_menu.cpp"
-        if reads != (1 if path.name in ("vk_replay.cpp", menu_reader) else 0):
+        # (#2434 f: the menu's threaded_env, the row's line, went with the rows: the replay's is the one read)
+        if reads != (1 if path.name == "vk_replay.cpp" else 0):
             raise SystemExit("FAIL: %s reads RX_VK_ASYNC itself (%d times): only render_thread_mode() decides by it, once, so "
                              "the row and the switch cannot disagree" % (path.relative_to(ROOT).as_posix(), reads))
 

@@ -95,14 +95,24 @@ void vkDestroyShaderModule(uintptr_t device, VkShaderModule module, const void* 
 void disk_init() {}
 void logf(const char*, ...) {}
 bool env_on(const char*) { return false; }   // (RX_VK_LOAD_ALL_VARIANTS: program_cache_load)
+// (ray tracing's hook in vk_progcache.cpp, rt::scene_program_translated (vk_rt.h): ray tracing off here, so it is never called)
+namespace rt {
+enum : int { kAO = 1, kShadow = 2, kGI = 4, kRefl = 8 };
+inline int mode() { return 0; }
+inline bool on() { return false; }
+template <class P, class S> inline void scene_program_translated(const P&, const S&) {}   // (the ray tracing scene's capture: off here)
+inline bool gi_patch_fragment(std::vector<uint32_t>&) { return false; }
+inline uint32_t refl_patch_fragment(std::vector<uint32_t>&, bool) { return 0; }
+}
 bool disk_on = true, disk_listing = true;
 bool disk_zstd = false;   // (vk_progcache.cpp's RX_VK_PROGRAM_CACHE_ZSTD; the tests below use the uncompressed records)
 constexpr size_t kZstdHead = 20;
 constexpr uint32_t kCompressedKind = 16;
 // (the shader store, gpu/vk/spirv_pack.h, as vk_progcache.cpp has it: on when the runner names a folder for it, a second
 // argument. Each stage's SPIR-V is then a reference to it, and every read takes it from there)
+#define SPIRV_PACK_NO_ZSTD   // (the store keeps its blobs as they are here: tests/spirv_pack_test.cpp has zstd's)
 #include "../gpu/vk/spirv_pack.h"
-spirv_pack::Store& store = *new spirv_pack::Store;   // (never destroyed, as there: its threads' read handles outlive it)
+spirv_pack::Store* store = new spirv_pack::Store;   // (never destroyed, as there: its threads' read handles outlive it)
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -126,6 +136,7 @@ unsigned ZSTD_isError(size_t n) { return n == (size_t)-1; }
 }
 FILE* disk_in = nullptr;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (a record that could not be written stops the saves: no write fails here)
 FILE* disk_idx = nullptr;
 std::mutex disk_mu;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;
@@ -177,7 +188,7 @@ int main(int argc, char** argv) {
     const std::string scenario = argv[1];
     disk_zstd = scenario == "compressed";
     if (argc == 3) {   // (the store as the game has it: none with the compressed cache)
-        CHECK(store.open(argv[2]));
+        CHECK(store->open(argv[2]));
         store_on = !disk_zstd;
     }
     save(7, scenario == "empty", scenario == "answer_stage" ? 1 : scenario == "answer_desc" ? 2 : 0);
@@ -212,7 +223,7 @@ int main(int argc, char** argv) {
     CHECK(created == releases);
     for (const auto& [module, count] : destroyed) { (void)module; CHECK(count == 1); }
     // (every stage's code is the one word 0x07230203: one blob for all of them, kept once)
-    if (store_on) CHECK(store.blob_count() == 1);
+    if (store_on) CHECK(store->blob_count() == 1);
     CHECK(std::fclose(disk_in) == 0);
     std::puts("PASS: no live, invalid or double-destroyed module");
 }

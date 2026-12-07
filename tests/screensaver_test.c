@@ -25,13 +25,13 @@ enum {
     WM_TIMER = 0x113, WM_SYSCOMMAND = 0x112, WM_INPUT = 0xff, WM_LBUTTONDOWN = 0x201,
     WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104, WM_SYSCHAR = 0x106, WM_APP = 0x8000,
     WM_DPICHANGED = 0x2e0, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_CANCELMODE = 0x1f, WM_SETCURSOR = 0x20,
-    WM_MOVE = 3, WM_SIZE = 5, WM_PAINT = 0xf, WM_ERASEBKGND = 0x14, WM_CLOSE = 0x10, WM_ACTIVATEAPP = 0x1c,
+    WM_MOVE = 3, WM_SIZE = 5, WM_NCDESTROY = 0x82, WM_PAINT = 0xf, WM_ERASEBKGND = 0x14, WM_CLOSE = 0x10, WM_ACTIVATEAPP = 0x1c,
     SIZE_RESTORED = 0, SIZE_MINIMIZED = 1, SIZE_MAXIMIZED = 2,
     VK_ESCAPE = 0x1b, VK_F1 = 0x70, VK_F10 = 0x79, VK_F11 = 0x7a, VK_RETURN = 0xd, HTCLIENT = 1,
     VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12,
     SC_SCREENSAVE = 0xf140, SCF_ISSECURE = 1, SPI_GETSCREENSAVESECURE = 0x76,
-    SC_CLOSE = 0xf060, SC_MONITORPOWER = 0xf170, SC_MAXIMIZE = 0xf030,
-    SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, RID_INPUT = 0x10000003,
+    SC_KEYMENU = 0xf100, SC_CLOSE = 0xf060, SC_MONITORPOWER = 0xf170, SC_MAXIMIZE = 0xf030,
+    SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SW_HIDE = 0, RID_INPUT = 0x10000003,
     RIM_TYPEMOUSE = 0, MOUSE_MOVE_ABSOLUTE = 1
 };
 typedef struct { LONG left, top, right, bottom; } RECT;
@@ -92,17 +92,46 @@ static UINT GetRawInputData(HRAWINPUT h, UINT command, void *data, UINT *size, U
 static LONG InterlockedExchangeAdd(volatile LONG *target, LONG value) {
     (void)target; (void)value; unexpected(); return 0;
 }
-static void mouse_capture(HWND w, int on) { (void)w; (void)on; unexpected(); }
+static int close_testing, close_seq[8], close_seq_len;
+enum { EV_RESTART = 1, EV_UNCAPTURE = 2, EV_HIDE = 3, EV_RX_CLOSE = 4, EV_EXIT = 5 };
+static void record_close_ev(int ev) {
+    CHECK("close sequence fits", close_seq_len < (int)(sizeof(close_seq) / sizeof(close_seq[0])));
+    close_seq[close_seq_len++] = ev;
+}
+static void mouse_capture(HWND w, int on) {
+    if (!close_testing) { (void)w; (void)on; unexpected(); return; }
+    CHECK("close releases capture on game window", w == game && on == 0);
+    record_close_ev(EV_UNCAPTURE);
+}
 static void set_fullscreen(HWND w, int on) { (void)w; (void)on; unexpected(); }
 static BOOL SetWindowPos(HWND w, HWND after, int x, int y, int width, int height, UINT flags) {
     (void)w; (void)after; (void)x; (void)y; (void)width; (void)height; (void)flags; unexpected(); return FALSE;
 }
 static void *SetCursor(void *cursor) { (void)cursor; unexpected(); return NULL; }
+static LONG cursor_shape;   /* (host/display.c: the cursor's shape UI asks for) */
+static void *cursor_of(LONG shape) { (void)shape; unexpected(); return NULL; }
+static void cursor_shape_now(HWND w) { (void)w; unexpected(); }
+static void gm_focus_changed(int focused) { (void)focused; }   /* (the focus messages: the idle cursor's rule, test_cursor_hidden_in_play.py) */
 static void rx_resize(unsigned width, unsigned height) { (void)width; (void)height; unexpected(); }
 static BOOL ValidateRect(HWND w, const RECT *rect) { (void)w; (void)rect; unexpected(); return FALSE; }
-static void hos_relaunch_ask(void) { unexpected(); }         /* (host/hos_relaunch.c: WM_APP + 9 and WM_CLOSE end the process) */
-static void hos_window_closed_exit(void) { unexpected(); }
-static void rx_close_asked(void) { unexpected(); }   /* (host/rx_backend.c: WM_CLOSE, not one of the checked messages) */
+static void hos_restart_ask(void) {
+    if (!close_testing) { unexpected(); return; }
+    record_close_ev(EV_RESTART);
+}
+static void hos_window_closed_exit(void) {
+    if (!close_testing) { unexpected(); return; }
+    record_close_ev(EV_EXIT);
+}
+static BOOL ShowWindow(HWND w, int cmd) {
+    if (!close_testing) { (void)w; (void)cmd; unexpected(); return FALSE; }
+    CHECK("close hides game window", w == game && cmd == SW_HIDE);
+    record_close_ev(EV_HIDE);
+    return TRUE;
+}
+static void rx_close_asked(void) {
+    if (!close_testing) { unexpected(); return; }
+    record_close_ev(EV_RX_CLOSE);
+}
 void hos_vk_note_key_press(unsigned key) { (void)key; }   /* (host/rx_backend.c: the menu notes key presses; nothing here) */
 void hos_keyboard_note_dropped(void) {}   /* (nn_hid.c: Auto's once-a-run note; no policy here) */
 /* (the Insert menu's text fields, host/rx_backend.c MkwVkHost.take_text: none has the keyboard here, nothing is typed) */
@@ -121,7 +150,8 @@ enum {
     WM_MOUSEMOVE = 0x200, WM_MOUSELEAVE = 0x2a3, WM_MOUSEWHEEL = 0x20a, WM_LBUTTONUP = 0x202,
     WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205, WM_MBUTTONDOWN = 0x207, WM_MBUTTONUP = 0x208,
     MK_LBUTTON = 1, MK_RBUTTON = 2, MK_MBUTTON = 0x10, TME_LEAVE = 2,
-    HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2, HOS_MOUSE_MIDDLE = 4
+    HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2, HOS_MOUSE_MIDDLE = 4,
+    WM_XBUTTONDOWN = 0x20b, WM_XBUTTONUP = 0x20c, MK_XBUTTON1 = 0x20, MK_XBUTTON2 = 0x40   /* (the side buttons: #3226) */
 };
 typedef struct { UINT cbSize; UINT dwFlags; HWND hwndTrack; UINT dwHoverTime; } TRACKMOUSEEVENT;
 #define GET_WHEEL_DELTA_WPARAM(v) ((short)HIWORD(v))
@@ -137,8 +167,9 @@ static BOOL TrackMouseEvent(TRACKMOUSEEVENT *t) { (void)t; unexpected(); return 
 static HWND GetCapture(void) { unexpected(); return NULL; }
 static BOOL ReleaseCapture(void) { unexpected(); return FALSE; }
 static void menu_press(HWND w, LPARAM lp, LONG bit) { (void)w; (void)lp; (void)bit; unexpected(); }
+static uint32_t button_bit(UINT msg, WPARAM wp) { (void)msg; (void)wp; unexpected(); return 0; }
 static void menu_mouse(HWND w, int open, int opened_by_escape) { (void)w; (void)open; (void)opened_by_escape; unexpected(); }
-/* (the game's own menus take the mouse while one of them is shown (game/oot_menu.c); never here either) */
+/* (the game's own menus take the mouse while one of them is shown (the game side's game_core::menus); never here either) */
 typedef int64_t LONG64;
 typedef struct { LONG x, y; } POINT;
 static int game_menu_open;
@@ -155,10 +186,38 @@ static void gm_mouse_moved(HWND w) { (void)w; unexpected(); }
 /* (the timer asks in play too: a cursor shown is left alone, one the pads or keys hid is turned off) */
 static int cursor_shown = 1, cursor_offs;
 static int gm_cursor_shown(void) { return cursor_shown; }
+static void __attribute__((unused)) gm_idle_tick(HWND w) { (void)w; }   /* (the idle delay's rule: tests/test_cursor_hidden_in_play.py) */
 static void game_menu_press(LPARAM lp, LONG bit) { (void)lp; (void)bit; unexpected(); }
 static void menus_mouse(HWND w, int insert_open, int game_open) { (void)w; (void)insert_open; (void)game_open; unexpected(); }
 static void gm_cursor_off(HWND w) { CHECK("the cursor is turned off over the game's window", w == game); cursor_offs++; }
+/* (UI's text fields: their caret's place for the input method, their copy, the composition; none of it runs here) */
+enum { WM_IME_SETCONTEXT = 0x281, WM_IME_COMPOSITION = 0x10f, WM_IME_ENDCOMPOSITION = 0x10e };
+#define ISC_SHOWUICOMPOSITIONWINDOW 0x80000000
+static void ime_place(HWND w) { (void)w; unexpected(); }
+static void clipboard_write(HWND w) { (void)w; unexpected(); }
+static int ime_composition(HWND w, LPARAM lp) { (void)w; (void)lp; unexpected(); return 0; }
+static void hos_text_compose(const char *utf8, int caret_chars) { (void)utf8; (void)caret_chars; unexpected(); }
 
+/* (the launcher's startup handshake (host/display.c, host/launcher_startup.h): never asked in these cases) */
+static void show_game_window(HWND w) { (void)w; unexpected(); }
+static int hos_monitor_start_fullscreen(void) { unexpected(); return 0; }
+static void launcher_game_ready(void) { unexpected(); }
+/* (HOS_FULLSCREEN_FRAMED, host/fullscreen_style.h: unset here, so the window procedure's two uses of it answer nothing
+   and ask nothing of the window; tests/test_fullscreen_monitor_platform.py runs the rules) */
+#ifndef WM_NCCALCSIZE
+#define WM_NCCALCSIZE 0x0083
+#endif
+static int framed_fullscreen;
+static int hos_fullscreen_no_frame_area(int in_fullscreen, int framed, int minimized) {
+    (void)in_fullscreen; (void)framed; (void)minimized; unexpected(); return 0;
+}
+static int hos_fullscreen_refuses_command(int in_fullscreen, int framed, int minimized, unsigned long command) {
+    (void)in_fullscreen; (void)framed; (void)minimized; (void)command; unexpected(); return 0;
+}
+
+/* (host/display.c's window icons: none here) */
+static void set_window_icons(HWND w, UINT dpi) { (void)w; (void)dpi; }
+static void popouts_sync(void) { unexpected(); }   /* (host/display.c: WM_APP + 17, the pop-out windows) */
 /* ACTUAL_WNDPROC */
 
 static void reset(void) {
@@ -220,6 +279,19 @@ int main(void) {
     reset(); call("unknown command is forwarded", WM_SYSCOMMAND, 0xf2e0, 0, 0);
     reset(); call("zero command is forwarded", WM_SYSCOMMAND, 0, 0, 0);
     reset(); call("unrelated message is forwarded", WM_APP + 99, 0xabc, 0, 0);
-    printf("PASS: %d actual-wndproc screensaver/secure-policy/forwarding cases; all APIs mocked\n", cases);
+    /* WM_CLOSE and WM_APP + 9 (Insert menu Restart now) must release cursor capture and hide the window
+       before rx_close_asked() and hos_window_closed_exit(). */
+    reset(); close_testing = 1; close_seq_len = 0;
+    CHECK("WM_CLOSE is handled", wndproc(game, WM_CLOSE, 0, 0) == 0);
+    CHECK("WM_CLOSE releases capture and hides before renderer close and exit",
+          close_seq_len == 4 && close_seq[0] == EV_UNCAPTURE && close_seq[1] == EV_HIDE &&
+          close_seq[2] == EV_RX_CLOSE && close_seq[3] == EV_EXIT);
+    reset(); close_seq_len = 0;
+    CHECK("WM_APP + 9 restart close is handled", wndproc(game, WM_APP + 9, 0, 0) == 0);
+    CHECK("WM_APP + 9 asks restart then releases capture and hides before renderer close and exit",
+          close_seq_len == 5 && close_seq[0] == EV_RESTART && close_seq[1] == EV_UNCAPTURE &&
+          close_seq[2] == EV_HIDE && close_seq[3] == EV_RX_CLOSE && close_seq[4] == EV_EXIT);
+    close_testing = 0; cases += 2;
+    printf("PASS: %d actual-wndproc screensaver/secure-policy/forwarding/close cases; all APIs mocked\n", cases);
     return 0;
 }

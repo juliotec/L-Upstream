@@ -1,6 +1,7 @@
 #include "hos.h"
 #include "fullscreen_monitor.h"
 #include "options_path.h"
+#include "game_settings.h"   /* (the start's monitor and Fullscreen) */
 #include "../gpu/vk/compat/longshot_env.h"
 #include <windows.h>
 #include <stdio.h>
@@ -15,18 +16,9 @@ void hos_monitor_load(void) {
     AcquireSRWLockExclusive(&monitor_lock);
     if (!monitor_loaded) {
         monitor_loaded=1;
-        FILE *f=fopen(hos_options_file(),"r");
-        if (f) {
-            char line[4096];
-            while (fgets(line,sizeof line,f)) {
-                line[strcspn(line,"\r\n")]=0;
-                if (!strncmp(line,"fullscreen_monitor_id=",22))
-                    hos_monitor_copy_id(monitor_want,sizeof monitor_want,line+22);
-                if (!strncmp(line,"fullscreen=",11)) monitor_start=atoi(line+11)!=0;
-            }
-            fclose(f);
-        }
-        monitor_start=env_on_or("HOS_FULLSCREEN",monitor_start);   /* (set: over the saved row, by the switches' one rule) */
+        /* (the start's monitor and Fullscreen: the game's settings, host/game_settings.h) */
+        hos_monitor_copy_id(monitor_want,sizeof monitor_want,HOS_SETTING_START(fullscreen_monitor_id,""));
+        monitor_start=HOS_SETTING_START(fullscreen,monitor_start)!=0;   /* (HOS_FULLSCREEN sets it for a run) */
     }
     ReleaseSRWLockExclusive(&monitor_lock);
 }
@@ -55,6 +47,15 @@ void hos_monitor_publish(const MkwVkMonitor *list,int count,int window_ready) {
 int hos_monitor_count(void) {
     AcquireSRWLockShared(&monitor_lock); int n=monitor_n; ReleaseSRWLockShared(&monitor_lock); return n;
 }
+int hos_monitor_get(int index,char *id,int id_capacity,char *name,int name_capacity,int *flags) {
+    MkwVkMonitor m;
+    if (!id || id_capacity<=0 || !name || name_capacity<=0 || !flags || !hos_monitor_info(index,&m)) return 0;
+    m.id[sizeof m.id-1]=m.name[sizeof m.name-1]=0;
+    snprintf(id,(size_t)id_capacity,"%s",m.id);
+    snprintf(name,(size_t)name_capacity,"%s",m.name);
+    *flags=m.flags;
+    return 1;
+}
 int hos_monitor_info(int index,MkwVkMonitor *out) {
     if (!out) return 0;
     AcquireSRWLockShared(&monitor_lock);
@@ -63,12 +64,13 @@ int hos_monitor_info(int index,MkwVkMonitor *out) {
     ReleaseSRWLockShared(&monitor_lock);
     return ok;
 }
-int hos_monitor_screen_size(int *width,int *height) {
+/* (want_saved: the saved fullscreen monitor counts, which reads the game's settings; 0 before they may be read) */
+static int screen_size(int *width,int *height,int want_saved) {
     if (!width || !height) return 0;
-    hos_monitor_load();
+    if (want_saved) hos_monitor_load();
     AcquireSRWLockShared(&monitor_lock);
     int pick=-1;
-    if (!monitor_window && monitor_start) pick=hos_monitor_find(monitor_list,monitor_n,monitor_want);
+    if (want_saved && !monitor_window && monitor_start) pick=hos_monitor_find(monitor_list,monitor_n,monitor_want);
     if (pick<0) for (int i=0;i<monitor_n;i++) if (monitor_list[i].flags&HOS_MONITOR_CURRENT) { pick=i; break; }
     if (pick<0) for (int i=0;i<monitor_n;i++) if (monitor_list[i].flags&HOS_MONITOR_PRIMARY) { pick=i; break; }
     int ok=pick>=0 && monitor_list[pick].width>0 && monitor_list[pick].height>0;
@@ -76,3 +78,5 @@ int hos_monitor_screen_size(int *width,int *height) {
     ReleaseSRWLockShared(&monitor_lock);
     return ok;
 }
+int hos_monitor_screen_size(int *width,int *height) { return screen_size(width,height,1); }
+int hos_monitor_main_size(int *width,int *height) { return screen_size(width,height,0); }

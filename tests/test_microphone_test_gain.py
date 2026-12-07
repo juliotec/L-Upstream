@@ -1,20 +1,19 @@
 """Native microphone test/gain lifecycle and sample-processing checks, with fake SDL/clock.
 
-No hardware capture, game, GPU, or installation. Also compile the actual menu lifetime helper.
+No hardware capture, game, GPU, or installation. The test's start and stop paths are devices.rs's tests.
 python -I -B tests/test_microphone_test_gain.py --cc clang --cxx clang++
 """
 import argparse
 import importlib.util
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import block, between
-from menu_model_fixture import menu_text  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_ALL_ARGS = ['--cc', 'clang', '--cxx', '{cxx}']
@@ -28,34 +27,19 @@ def main():
     spec = importlib.util.spec_from_file_location('audio_fixture', ROOT/'tests/test_audio_in.py')
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
-    api = (ROOT/'gpu/vk/vk_api.h').read_text(encoding='utf-8')
-    backend = (ROOT/'host/rx_backend.c').read_text(encoding='utf-8')
-    # (vk_menu.cpp and its modules, their rows as table lines, #1633: the Audio tab's are gpu/vk/menu/audio.cpp's)
-    menu = menu_text(ROOT)
-    header = (ROOT/'gpu/vk/vk_menu.h').read_text(encoding='utf-8')
-    assert int(re.search(r'#define MKWVK_API_VERSION (\d+)', api).group(1)) >= 25   # (25: the microphone test; later versions append)
-    assert api.index('int (*take_text)') < api.index('int (*audio_output_state)') < api.index('int (*mic_test)')
-    initializer = block(backend, 'static const MkwVkHost vk_host =')
-    assert initializer.index('host_take_text,') < initializer.index('hos_audio_output_state,') < initializer.index('hos_mic_test,')
-    assert 'int microphone_gain = 100;' in header
-    for row in ('Microphone gain', 'Test microphone'):
-        assert '{TAB_AUDIO, "'+row+'"' in menu
-    assert '{TAB_AUDIO, "Microphone level"' not in menu
-    assert 'mic_tick{mine}' in menu and '~MicTick() { mic_test_tick(focused); }' in menu
-    assert 'mic_testing = !mic_testing;' in menu
-    # The meter must never register slider hit bounds: it has no editable row value.
-    meter = block(menu, 'void mic_help_meter(ui::Ctx& c, ImVec2 a, ImVec2 b) {')
-    assert 'false, &unused0, &unused1, false)' in meter
-    assert 'hits.' not in meter
-    slider = block(menu, 'void slider_cell(')
-    assert 'ui::triangle' in block(slider, 'if (adjustable)')
-    assert '*t0 = adjustable ? x0 : 0, *t1 = adjustable ? x1 : 0;' in slider
-    assert 'mic_help_meter(c,' in block(menu, 'void help_box(')
-    assert 'mic_testing' not in block(menu, 'void save()')
-    assert 'mic_testing' not in block(menu, 'void menu_init()')
-    # Gain uses the ordinary persisted row path; the test itself is session-only.
-    assert '&opts.microphone_gain, 0, 400, 10, tx_percent' in menu
-    assert 'saved_value(r.value)' in block(menu, 'void save()')
+    # (#2434 f: the rows are system/audio's declarations; the live meter is the renderer's status, mic_state and
+    # mic_levels, which settings-host hands the menu mod (status_json's "mic") to draw as a bar: nothing saved)
+    gain, test = setting('microphone_gain'), setting('test_microphone')
+    assert gain and test and gain['place']['tab'] == test['place']['tab'] == 'audio'
+    assert (gain['type'], gain['min'], gain['max'], gain['step'], gain['store']) == ('slider', 0, 400, 10, 'options')
+    assert test['type'] == 'button' and 'store' not in test
+    devices = (ROOT/'game/crates/api/src/services/devices.rs').read_text(encoding='utf-8')
+    assert 's.mic_state = self.mic_state;' in devices and 's.mic_levels = self.mic_levels.map(|l| l.clamp(0, 1000));' in devices
+    host = (ROOT/'game/crates/api/src/services/settings_host.rs').read_text(encoding='utf-8')
+    assert '"state": s.map_or(0, |s| s.mic_state),' in host and 's.mic_levels[1].clamp(0, 1000)' in host
+    # (the test is session-only: nothing is saved, and its gain is the game's setting, read as it runs; when it runs is
+    # api services/devices.rs's own test)
+    assert '(self.mic_state, self.mic_levels) = host::mic_test(self.mic_testing, s.microphone_gain);' in devices
 
     with tempfile.TemporaryDirectory(prefix='mic-test-gain-') as folder:
         work = Path(folder)
@@ -117,44 +101,7 @@ int main(void) {
         subprocess.run([args.cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(work/'adapter.c'), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
-        # Compile the real post-navigation helper and exercise all lifetime exits.
-        cpp = r'''
-#include <atomic>
-#include <cassert>
-#include <cstring>
-bool mic_testing = false;
-int mic_levels[2] = {}, mic_test_state = 0;
-std::atomic<bool> open_now{true};
-constexpr int TAB_AUDIO = 1;
-int cur_tab = TAB_AUDIO, page = 0, calls, enabled_seen, gain_seen;
-struct { int mic = 1, microphone_gain = 100; } opts;
-int fake_test(int on, int gain, int *levels) {
-    calls++; enabled_seen = on; gain_seen = gain;
-    levels[0] = on ? 100 : 0; levels[1] = on ? 200 : 0;
-    return on ? 11 : 0;
-}
-struct Host { int (*mic_test)(int,int,int*); } host_value{fake_test}, *host = &host_value;
-const char* const kTabIds[] = {"graphics", "audio"};
-@ON_TAB@
-@HELPER@
-int main() {
-    mic_test_tick(true); assert(!enabled_seen); // entering Audio alone never starts capture
-    mic_testing = true; opts.microphone_gain = 200;
-    mic_test_tick(true); assert(enabled_seen && gain_seen == 200 && mic_levels[1] == 200);
-    mic_test_tick(false); assert(!mic_testing && !enabled_seen && !mic_levels[1]);
-    mic_testing = true; open_now = false; mic_test_tick(true); assert(!mic_testing && !enabled_seen);
-    open_now = true; mic_testing = true; cur_tab = 0; mic_test_tick(true); assert(!mic_testing && !enabled_seen);
-    cur_tab = TAB_AUDIO; mic_testing = true; page = 1; mic_test_tick(true); assert(!mic_testing && !enabled_seen);
-    page = 0; mic_testing = true; opts.mic = 0; mic_test_tick(true); assert(!mic_testing && !enabled_seen);
-    opts.mic = 1; mic_test_tick(true); assert(!mic_testing); // restoring a device does not restart a test
-    host = nullptr; mic_testing = true; mic_test_tick(true); assert(!mic_testing && !mic_test_state);
-}
-'''.replace('@HELPER@', block(menu, 'void mic_test_tick(bool focused)')).replace('@ON_TAB@', block(menu, 'bool menu_on_tab(const char* tab) {'))
-        (work/'menu.cpp').write_text(cpp, encoding='utf-8')
-        exe = work/('menu.exe' if os.name == 'nt' else 'menu')
-        subprocess.run([args.cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror', str(work/'menu.cpp'), '-o', str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
-    print('PASS: SDL2 ring/locking, SDL3 reads/errors, menu start/stop/exit paths, persistence and ABI wiring')
+    print('PASS: SDL2 ring/locking, SDL3 reads/errors, persistence')
 
 
 if __name__ == '__main__':

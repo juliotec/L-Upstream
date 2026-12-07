@@ -9,7 +9,7 @@
                    thread's CPU, blocked and virtual-core time, with at_ns, the present on this clock
      cpu.csv       every second: the process's CPU time and resident memory, and the system's available memory
      events.txt    timed events the log has no time for: each wait of HOS_VCORE_LOG_MS or more for a virtual core, its cause
-     process.json  the run's switches (RX_, HOS_, LONGSHOT_), and longshot_options.ini, the settings as the run started
+     process.json  the run's switches (RX_, HOS_, LONGSHOT_), and settings.toml, the settings as the run started
      symbols       the renderer module's (longshot_vk.so / longshot_vk.dll, our own code, never the game's `longshot`) function
                    symbols as "<hex offset> <name>" lines (names as the binary has them, mangled), so the folder can be
                    named anywhere (scripts/profiling/symbols.py reads it); one "# no symbols: <why>" line when there are none
@@ -85,7 +85,7 @@ static void json_string(FILE *f, const char *s) {
     fputc('"', f);
 }
 
-/* (hos_main.c, after longshot_env.txt and hos_game_layout: logs/ is made) the folder chosen and the switches set, before
+/* (hos_main.c, after hos_game_layout: logs/ is made; longshot_env.txt's lines are in the environment the builder gave) the folder chosen and the switches set, before
    anything reads them */
 void hos_profiling_env(void) {
     if (!env_on("HOS_PROFILE")) return;
@@ -238,7 +238,7 @@ static void memory_mb(double *rss, double *avail) {
     memset(&m, 0, sizeof m);
     m.cb = sizeof m;
     if (fn && fn(GetCurrentProcess(), &m, sizeof m)) *rss = m.WorkingSetSize / 1048576.0;
-    MEMORYSTATUSEX ms = {sizeof ms};
+    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
     if (GlobalMemoryStatusEx(&ms)) *avail = ms.ullAvailPhys / 1048576.0;
 #else
     FILE *f = fopen("/proc/self/statm", "r");
@@ -431,7 +431,7 @@ void hos_profiling_start(void) {
     const char *ini = hos_options_file();
     if (ini && *ini) {
         FILE *from = fopen(ini, "rb");
-        in_dir(path, sizeof path, "longshot_options.ini");
+        in_dir(path, sizeof path, "settings.toml");
         FILE *to = from ? fopen(path, "wb") : NULL;
         char buf[4096];
         size_t got;

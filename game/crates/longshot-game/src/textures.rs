@@ -1,0 +1,419 @@
+//! Texture packs and recipes (`gfx.textures`): [`start`] at the game side's start, over the host's RomFS and the mods'
+//! layers ([`HostGame`]), [`reload`] when the packs change while the game runs, and `game.h`'s
+//! `game_texture_replacement*`, which the renderer reaches through `MkwVkHost`
+//! (`gpu/vk/texture_pack.h`'s rules, `vk_texture.cpp`'s override). The work is [`api::textures`]'s; an upscale
+//! recipe's job is written on a thread of its own, off the game's start.
+
+use core::ffi::{c_char, c_int, c_void};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use api::disk::OsDisk;
+use api::textures::{self, Decoded, Game, Served};
+use content::layers::LAYERS;
+
+/// The largest game file read whole for its textures.
+const FILE_MAX: usize = 1 << 30;
+/// How long an upscale job waits for the renderer's decoder, from the game side's start.
+const DECODER_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// The game's files as the game side reads them: the host's RomFS (a .nup's index or a romfs folder) and the mods'
+/// layers over it.
+pub struct HostGame {
+    since: Instant,
+}
+
+impl HostGame {
+    /// One made now (its decoder's wait counts from now).
+    #[must_use]
+    pub fn new() -> Self {
+        Self { since: Instant::now() }
+    }
+}
+
+impl Default for HostGame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn walk(rel: &str, depth: usize, dirs: &mut usize, out: &mut Vec<(String, u64)>) {
+    *dirs += 1;
+    if depth > 32 || *dirs > content::textures::MAX_DIRS {
+        return;
+    }
+    let Some(entries) = host_sys::romfs::list(rel) else { return };
+    for e in entries {
+        let sub = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
+        if e.is_dir {
+            walk(&sub, depth + 1, dirs, out);
+        } else if content::textures::strip_ci(&sub, ".bntx.zs").is_some_and(|s| !s.is_empty()) {
+            out.push((sub, e.size));
+        }
+    }
+}
+
+impl Game for HostGame {
+    fn texture_files(&self) -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        let mut dirs = 0;
+        walk("", 0, &mut dirs, &mut out);
+        if dirs > content::textures::MAX_DIRS {
+            host_sys::log::warn(&format!(
+                "texture packs: the RomFS has over {} folders: the rest are not indexed",
+                content::textures::MAX_DIRS
+            ));
+        }
+        out.sort();
+        out
+    }
+
+    fn head(&self, rel: &str, want: usize) -> Option<(Vec<u8>, u64)> {
+        let b = host_sys::romfs::zs_head(rel, want)?;
+        Some((b, host_sys::romfs::zs_content_size(rel)))
+    }
+
+    fn served(&self, rel: &str) -> Option<Served> {
+        if let Some(path) = LAYERS.file(rel) {
+            let m = std::fs::metadata(&path).ok()?;
+            let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            return Some(Served {
+                source: path.to_string_lossy().into_owned(),
+                size: m.len(),
+                mtime: mtime.map_or(0, |d| d.as_secs()),
+            });
+        }
+        host_sys::romfs::stat(rel).map(|size| Served { source: format!("romfs:{rel}"), size, mtime: 0 })
+    }
+
+    fn read_served(&self, rel: &str) -> Option<Vec<u8>> {
+        match LAYERS.file(rel) {
+            Some(path) => crate::host::zs_read_file(&path, FILE_MAX),
+            None => host_sys::romfs::read_zs(rel, FILE_MAX),
+        }
+    }
+
+    fn decode(&self, format: u32, width: u32, height: u32, gobs: u32, data: &[u8]) -> Decoded {
+        // (the renderer is loaded by the window's thread: its decoder waited for, up to DECODER_WAIT from the start)
+        loop {
+            match host_sys::textures::decode(format, width, height, gobs, data) {
+                host_sys::textures::Decoded::Done(rgba) => return Decoded::Done(rgba),
+                host_sys::textures::Decoded::NotTaken => return Decoded::NotTaken,
+                host_sys::textures::Decoded::Bad => return Decoded::Bad,
+                host_sys::textures::Decoded::Never => return Decoded::NoDecoder,
+                host_sys::textures::Decoded::Later if self.since.elapsed() >= DECODER_WAIT => {
+                    return Decoded::NoDecoder;
+                }
+                host_sys::textures::Decoded::Later => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+}
+
+/// An item icon's file, as the game's pause menu reads it: `UI/Tex/Icon/<item>.bntx.zs` (a mod's new item's is made
+/// there by the content stage, `content::plan`).
+fn icon_file(item: &str) -> String {
+    format!("UI/Tex/Icon/{item}.bntx.zs")
+}
+
+/// How long an item's icon waits for the renderer's decoder (the images' thread, never the game's).
+const ICON_DECODER_WAIT: Duration = Duration::from_secs(30);
+
+/// The game's item icons for `<Icon item>` (`api::services::host::ItemIcons`): the file the game is served for the
+/// item's icon, its first plain 2D texture's level 0 made RGBA8 by the renderer's decoder. Nothing of it is kept or
+/// written: the pixels go to the mods' UI snapshot, which only the renderer reads.
+pub struct ItemIcons;
+
+impl api::services::host::ItemIcons for ItemIcons {
+    fn icon(&self, item: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        let game = HostGame::new();
+        let b = game.read_served(&icon_file(item)).ok_or_else(|| "the game has no icon of that name".to_owned())?;
+        let t = content::textures::brtis(&b, b.len() as u64)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|t| t.kind == content::textures::Kind::Plain2d)
+            .ok_or_else(|| "its icon file holds no picture Longshot reads".to_owned())?;
+        let data = t.bytes(&b).ok_or_else(|| "its icon file is cut short".to_owned())?;
+        let since = Instant::now();
+        loop {
+            match host_sys::textures::decode(t.format, t.width, t.height, t.gobs, data) {
+                host_sys::textures::Decoded::Done(rgba) => return Ok((t.width, t.height, rgba)),
+                host_sys::textures::Decoded::NotTaken => {
+                    return Err(format!("its icon's format {:#x} is not one the decoder takes", t.format));
+                }
+                host_sys::textures::Decoded::Bad => return Err("its icon's data is shorter than its size".into()),
+                host_sys::textures::Decoded::Never => return Err("the renderer did not load: no decoder".into()),
+                host_sys::textures::Decoded::Later if since.elapsed() >= ICON_DECODER_WAIT => {
+                    return Err("the renderer's decoder did not start in time".into());
+                }
+                host_sys::textures::Decoded::Later => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+}
+
+fn log(lines: Vec<(bool, String)>) {
+    for (warn, line) in lines {
+        if warn {
+            host_sys::log::warn(&line);
+        } else {
+            host_sys::log::info(&line);
+        }
+    }
+}
+
+/// A replacement the renderer has been told of: kept for the process, so its id and its strings stay good while the
+/// renderer's threads hold them, whatever the packs are by then.
+struct Known {
+    r: textures::Replacement,
+    name: CString,
+    mod_id: CString,
+}
+
+/// Every replacement told, by its id (its place here), and the ids of those on now.
+#[derive(Default)]
+struct Told {
+    all: Vec<Known>,
+    ids: HashMap<textures::Replacement, u32>,
+    now: Vec<u32>,
+}
+
+impl Told {
+    /// `replacements` are the ones on now: `true` when they are others than before.
+    fn publish(&mut self, replacements: Vec<textures::Replacement>) -> bool {
+        let c = |s: &str| CString::new(s.replace('\0', "?")).unwrap_or_default();
+        let now: Vec<u32> = replacements
+            .into_iter()
+            .map(|r| {
+                if let Some(&id) = self.ids.get(&r) {
+                    return id;
+                }
+                let id = self.all.len() as u32;
+                self.ids.insert(r.clone(), id);
+                self.all.push(Known { name: c(&r.label), mod_id: c(&r.mod_id), r });
+                id
+            })
+            .collect();
+        let changed = now != self.now;
+        self.now = now;
+        changed
+    }
+}
+
+static TOLD: OnceLock<Mutex<Told>> = OnceLock::new();
+/// 0 while no pack has replaced a texture in this run; another number each time the replacements change.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn told() -> std::sync::MutexGuard<'static, Told> {
+    TOLD.get_or_init(Mutex::default).lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn publish(replacements: Vec<textures::Replacement>) {
+    if told().publish(replacements) {
+        GENERATION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// The game's cache folder of the mods, and the packs [`reload`] was last asked for.
+static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static ASKED: Mutex<Option<Vec<textures::Pack>>> = Mutex::new(None);
+static RELOADING: Mutex<bool> = Mutex::new(false);
+
+/// The packs and recipes worked out (`packs`: the loader's [`api::loader::Loader::texture_packs`]) and kept for the
+/// renderer, before it starts; the upscale jobs not done written on a thread of their own. Once.
+pub fn start(game_dir: &Path, packs: &[textures::Pack]) {
+    let cache_dir = game_dir.join("modcache");
+    let _ = CACHE_DIR.set(cache_dir.clone());
+    let game = HostGame::new();
+    let mut state = textures::start(&OsDisk, &game, &cache_dir, packs);
+    log(std::mem::take(&mut state.log));
+    textures::set_start_recipes(std::mem::take(&mut state.recipes));
+    publish(std::mem::take(&mut state.replacements));
+    let jobs = std::mem::take(&mut state.jobs);
+    if jobs.is_empty() {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("lsmod-upscale".into()).spawn(move || {
+        for job in jobs {
+            log(textures::write_job(&OsDisk, &game, &cache_dir, job));
+        }
+    });
+    if spawned.is_err() {
+        host_sys::log::warn("texture packs: the upscale jobs' thread could not start: their jobs are not written");
+    }
+}
+
+/// The packs worked out again while the game runs, off the game's threads: the renderer takes them once they are.
+/// A later call before that is done takes its place. Recipes and upscale jobs stay the start's.
+pub fn reload(packs: Vec<textures::Pack>) {
+    let Some(cache_dir) = CACHE_DIR.get() else { return };
+    let mut reloading = RELOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(packs);
+    if *reloading {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("lsmod-texpacks".into()).spawn(move || {
+        loop {
+            let packs = {
+                // (both locks, as the caller takes them: a call between the last take and the end is not lost)
+                let mut reloading = RELOADING.lock().unwrap_or_else(PoisonError::into_inner);
+                let Some(packs) = ASKED.lock().unwrap_or_else(PoisonError::into_inner).take() else {
+                    *reloading = false;
+                    return;
+                };
+                packs
+            };
+            let mut state = textures::start(&OsDisk, &HostGame::new(), cache_dir, &packs);
+            log(std::mem::take(&mut state.log));
+            publish(state.replacements);
+        }
+    });
+    if spawned.is_err() {
+        host_sys::log::warn("texture packs: no thread to read them again: they apply at the next start");
+    } else {
+        *reloading = true;
+    }
+}
+
+/// The largest side a pack's image is given at (`game_texture_replacement_image`'s `max_side` 0).
+pub const GAME_TEXTURE_PACK_MAX_SIDE: u32 = 8192;
+const _: () = assert!(GAME_TEXTURE_PACK_MAX_SIDE == content::textures::MAX_SIDE);
+
+/// `game.h`'s `GameTextureReplacement`.
+#[repr(C)]
+pub struct GameTextureReplacement {
+    /// The data's full hash.
+    pub hash: u64,
+    /// Its signature.
+    pub signature: u64,
+    /// Its size.
+    pub size: u64,
+    /// `<file>:<name>`.
+    pub name: *const c_char,
+    /// The mod.
+    pub mod_id: *const c_char,
+    /// The replacement's id, for [`game_texture_replacement_image`]: one for these bytes and this image.
+    pub id: u32,
+}
+
+/// 0 while no pack has replaced a texture in this run, else a number that changes when the replacements do. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_texture_replacements_generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+/// The `i`th replacement on now: 1 with it in `*out` (its strings live as long as the process), 0 past the last.
+/// Any thread.
+///
+/// # Safety
+///
+/// `out` must be null or writable for one `GameTextureReplacement`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_texture_replacement(i: c_int, out: *mut GameTextureReplacement) -> c_int {
+    let (Ok(i), false) = (usize::try_from(i), out.is_null()) else { return 0 };
+    let told = told();
+    let Some((&id, k)) = told.now.get(i).and_then(|id| Some((id, told.all.get(*id as usize)?))) else { return 0 };
+    // SAFETY: the caller's contract: out is writable. The strings' bytes stay where they are for the process (a
+    // CString moved with its Vec keeps them), and nothing is taken out of `all`.
+    unsafe {
+        out.write(GameTextureReplacement {
+            hash: k.r.hash,
+            signature: k.r.signature,
+            size: k.r.size,
+            name: k.name.as_ptr(),
+            mod_id: k.mod_id.as_ptr(),
+            id,
+        });
+    }
+    1
+}
+
+/// The images handed to the renderer, by their pixels' address, until it gives them back.
+static IMAGES: Mutex<Option<HashMap<usize, Vec<u8>>>> = Mutex::new(None);
+
+/// The image of the replacement with `id` decoded to RGBA8 (`*w` x `*h`, at most `max_side` a side; 0: the most), given back with
+/// `game_texture_replacement_free`; null when it cannot be read (the log says why). Any thread.
+///
+/// # Safety
+///
+/// `w` and `h` must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_texture_replacement_image(
+    id: u32,
+    max_side: u32,
+    w: *mut u32,
+    h: *mut u32,
+) -> *mut c_void {
+    let Some(r) = told().all.get(id as usize).map(|k| k.r.clone()) else { return core::ptr::null_mut() };
+    if w.is_null() || h.is_null() {
+        return core::ptr::null_mut();
+    }
+    match textures::image(&OsDisk, &r, max_side) {
+        Ok(img) => {
+            // SAFETY: the caller's contract: w and h are writable.
+            unsafe {
+                w.write(img.width);
+                h.write(img.height);
+            }
+            let mut px = img.rgba;
+            let p = px.as_mut_ptr();
+            IMAGES
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(HashMap::new)
+                .insert(p as usize, px);
+            p.cast()
+        }
+        Err(why) => {
+            host_sys::log::warn(&format!(
+                "texture packs: {}: {}: {why} (the game's own texture is drawn)",
+                r.mod_id,
+                r.image.display()
+            ));
+            core::ptr::null_mut()
+        }
+    }
+}
+
+/// An image `game_texture_replacement_image` gave, given back. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_texture_replacement_free(pixels: *mut c_void) {
+    if let Some(m) = IMAGES.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        m.remove(&(pixels as usize));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn replacement(hash: u64, stamp: u64) -> textures::Replacement {
+        textures::Replacement {
+            hash,
+            signature: 1,
+            size: 64,
+            image: PathBuf::from("/p/mods/pack/textures/a.png"),
+            label: "Tex/A:A".into(),
+            mod_id: "a/pack".into(),
+            stamp: (10, stamp),
+        }
+    }
+
+    #[test]
+    fn a_replacements_id_stays_while_the_packs_change_and_an_edited_image_gets_another() {
+        let mut t = Told::default();
+        assert!(!t.publish(Vec::new()), "no pack: nothing changed");
+        assert!(t.publish(vec![replacement(1, 0), replacement(2, 0)]));
+        assert_eq!(t.now, [0, 1]);
+        assert!(!t.publish(vec![replacement(1, 0), replacement(2, 0)]), "the same again");
+        assert!(t.publish(vec![replacement(2, 0)]), "a pack switched off");
+        assert_eq!(t.now, [1]);
+        assert!(t.publish(vec![replacement(1, 5), replacement(2, 0)]), "an image edited");
+        assert_eq!(t.now, [2, 1]);
+        assert_eq!(t.all.len(), 3, "the old image's entry stays for the renderer's threads");
+    }
+}

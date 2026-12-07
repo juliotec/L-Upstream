@@ -47,10 +47,12 @@
 //!
 //! This file is the format's one writer ([`write`], [`tree_entries`], [`tool_entries`]) and its one reader ([`unpack`],
 //! [`unpack_into`]). The writer compresses each member with the zstd program at [`MEMBER_ZSTD`] (one thread, the
-//! frame's checksum), so the same files give the same bytes, and a release's members that did not change keep theirs.
+//! frame's checksum; the game's Rust's member also in blocks that start where its content says, [`RSYNCABLE_ZSTD`], so
+//! a delta resends less of it), so the same files give the same bytes, and a release's members that did not change keep
+//! theirs.
 //! A release's members are made several at once ([`write_with`], one zstd process each, put in the pack in their
 //! order), and each ends with its key, the SHA-256 of its raw bytes' and of what compressed them (the zstd program's
-//! version, [`MEMBER_ZSTD`]): a member of the last release's pack (its signature checked: `release last-objects`)
+//! version, the member's arguments, [`member_args`]): a member of the last release's pack (its signature checked: `release last-objects`)
 //! with this one's name and key, its frame decompressed to these raw bytes, is taken as it is, the bytes compressing
 //! them again would give, and the rest are compressed.
 
@@ -81,6 +83,8 @@ pub const TRAILER_LEN: usize = 64;
 static CARRIED: OnceLock<(&'static [u8], [u8; 32])> = OnceLock::new();
 /// The carried pack's SHA-256 checked (once a process): why not, when it is wrong.
 static CARRIED_CHECKED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+/// The folder the carried pack was unpacked into ([`unpack_embedded`]): the tree the program carries.
+static CARRIED_TREE: OnceLock<PathBuf> = OnceLock::new();
 static TOOLS: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
 
 /// The pack the program carries; empty when it carries none (a developer's build, or before [`load_carried`]).
@@ -309,6 +313,38 @@ pub fn image_end(file: &[u8]) -> Option<usize> {
         return Some(end);
     }
     None
+}
+
+/// The pack the program carries, unpacked into `cache` ([`unpack`]); its folder is the tree the program carries from
+/// then on ([`carried_rust`]).
+pub fn unpack_embedded(cache: &Path) -> Result<Unpacked> {
+    let u = unpack(embedded(), cache)?;
+    let _ = CARRIED_TREE.set(u.dir.clone());
+    Ok(u)
+}
+
+/// Where the tree a release carries holds the game's Rust built from it for `target`'s platform:
+/// `longshot-rs/prebuilt/<platform>/<library>` (the release adds it to the pack: `longshot-packager release sources
+/// --add`). A checkout never has it.
+pub fn carried_rust_path(target: build_compile::rust::Target) -> PathBuf {
+    Path::new("longshot-rs").join("prebuilt").join(target.platform()).join(target.library())
+}
+
+/// The game's Rust the program carries, for a compile of `root`: when `root` is the tree the program carries
+/// (unpacked by [`unpack_embedded`]) and that tree holds the library for this system's platform
+/// ([`carried_rust_path`]), that file; else `None`, and cargo builds the tree's (build-compile's `rust`).
+pub fn carried_rust(root: &Path) -> Option<build_compile::rust::Carried> {
+    carried_rust_of(build_compile::rust::Target::this_system(), CARRIED_TREE.get().map(PathBuf::as_path), root)
+}
+
+/// [`carried_rust`] for `target`, the program carrying the tree `tree`.
+fn carried_rust_of(
+    target: build_compile::rust::Target,
+    tree: Option<&Path>,
+    root: &Path,
+) -> Option<build_compile::rust::Carried> {
+    let library = root.join(carried_rust_path(target));
+    (tree == Some(root) && library.is_file()).then_some(build_compile::rust::Carried { target, library })
 }
 
 /// The folder a carried tool was unpacked into by the last [`unpack`], by its member's name (`tools/<name>`).
@@ -552,8 +588,8 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
     Ok(Unpacked { dir, hash, files, tools, fresh })
 }
 
-/// The files of folder `from` placed at `to` (made when missing), each hard-linked where it can be, else copied, its
-/// relative symbolic links kept as links (a carried tool into the unpacked tree; `from-source`'s tools into its source).
+/// The files of folder `from` placed at `to` (made when missing), but its own notes ([`COMPLETE`], [`USED`]), each
+/// hard-linked where it can be, else copied, its relative symbolic links kept as links (a carried tool into the unpacked tree; `from-source`'s tools into its source).
 pub fn link_dir(from: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(to).at(to)?;
     for e in std::fs::read_dir(from).at(from)? {
@@ -569,7 +605,7 @@ pub fn link_dir(from: &Path, to: &Path) -> Result<()> {
             if e.file_name() != COMPLETE {
                 link_dir(&src, &dst)?;
             }
-        } else if e.file_name() != COMPLETE {
+        } else if e.file_name() != COMPLETE && e.file_name() != USED {
             fsx::link_or_copy(&src, &dst)?;
         }
     }
@@ -658,8 +694,9 @@ fn write_files(m: &Member<'_>, dir: &Path) -> Result<u64> {
 // ---- the writer (`longshot-packager release sources`, `unpack`): the one that makes what the reader above reads ----
 
 /// The tree a player's build reads, as tracked: the game's sources (`host/`, `game/`, `gpu/`, and the game's Rust, whose
-/// key says whether the prebuilt `liblongshot_rs.a` added with `--add` is theirs: build-compile's `rust`), the
-/// third-party code it compiles and the licences the game folder gets, the assets the finish makes its files from.
+/// library the program carries beside the pack: [`carried_rust`]), the
+/// third-party code it compiles and the licences the game folder gets, the assets the finish makes its files from, and
+/// the SDK's mod tools the game folder carries (`sdk/tools/`: `sdk.rs`).
 pub const TREE: [&str; 18] = [
     "Cargo.toml",
     "Cargo.lock",
@@ -681,18 +718,33 @@ pub const TREE: [&str; 18] = [
     "tools.lock",
 ];
 /// What of [`TREE`] a player's build never reads: the third-party code only developers build (Tracy's client,
-/// FidelityFX SDK's shader sources) and RenHDrum's Rust sources (its built library comes as a file added: `--add`).
+/// FidelityFX SDK's shader sources), oxc's formatter's two crates (the builder links them) and RenHDrum's Rust sources
+/// (it is in the game's Rust, which comes as a file added: `--add`).
 pub const LEFT_OUT: [&str; 7] = [
     "third_party/a64-kit/",
     "third_party/tracy/",
     "third_party/fidelityfx-sdk/",
+    "third_party/oxc-formatter/oxc_formatter",
     "third_party/renhdrum/src/",
-    "third_party/renhdrum/vendor/",
     "third_party/renhdrum/Cargo.",
     "third_party/renhdrum/build.rs",
 ];
 /// The zstd program's arguments for a member: one thread and its checksum, so the same files give the same bytes.
 pub const MEMBER_ZSTD: [&str; 5] = ["-19", "-T1", "-q", "-c", "--check"];
+/// The member that holds the game's Rust: one large library that most releases change in places.
+pub const RSYNCABLE_MEMBER: &str = "tree/longshot-rs";
+/// What [`RSYNCABLE_MEMBER`] is compressed with besides [`MEMBER_ZSTD`]: the frame cut into blocks where the content
+/// says, not every so many bytes (`--rsyncable`; still one frame, which every reader takes), so a change leaves the
+/// compressed bytes of what is far from it as they were, and a delta between releases resends less of the member: for
+/// 0.4 to 0.7 MB more of it. `-B256KB` asks for the smallest blocks; zstd raises it to its own least (512 KB since
+/// 1.5, 1 MB before). It needs a zstd built with threads, as the distributions' are.
+pub const RSYNCABLE_ZSTD: [&str; 2] = ["--rsyncable", "-B256KB"];
+
+/// The zstd program's arguments for the member `name`.
+pub fn member_args(name: &str) -> Vec<&'static str> {
+    let extra: &[&str] = if name == RSYNCABLE_MEMBER { &RSYNCABLE_ZSTD } else { &[] };
+    MEMBER_ZSTD.iter().chain(extra).copied().collect()
+}
 
 /// A member's file: its bytes from a file or given.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -767,11 +819,11 @@ pub fn listed(root: &Path, paths: &[&str]) -> std::result::Result<Vec<String>, S
 
 /// Every file under `folder` (links to files followed, a link to a folder not walked): (relative path with `/`, path).
 fn files_under(folder: &Path) -> std::result::Result<Vec<(String, PathBuf)>, String> {
-    Ok(crate::tools::archive::entries(folder)?.into_iter().filter(|(_, p)| p.is_file()).collect())
+    Ok(crate::tools::pack::entries(folder)?.into_iter().filter(|(_, p)| p.is_file()).collect())
 }
 
 fn executable_file(p: &Path) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| crate::tools::archive::executable(&m))
+    std::fs::metadata(p).is_ok_and(|m| crate::tools::pack::executable(&m))
 }
 
 /// The tree's files, sorted: `tracked` (the checkout's tracked files under [`TREE`], at `root`) but [`LEFT_OUT`],
@@ -787,6 +839,41 @@ pub fn tree_entries(
     add: &[String],
 ) -> std::result::Result<Vec<Entry>, String> {
     tree_entries_leaving(root, tracked, version, "release", objects, add, &LEFT_OUT)
+}
+
+/// The compiled shaders' folder (the `gen-shaders` crate's): its `STAMP` and the built-in mods' effects.
+pub const GEN_SHADERS: &str = "gen/shaders";
+
+/// `root`'s compiled shaders as (path in the tree, file), untracked and in every pack, since a player's PC compiles
+/// none of Longshot's shaders: [`GEN_SHADERS`]' files and each output its `STAMP` names (`out  <path>`: the renderer's
+/// SPIR-V headers). A tree with no `STAMP` is refused, unless it still tracks its headers (`tracked` holds
+/// `gpu/vk/shaders/clear_vert_spv.h`: a source from before they were compiled at build time).
+pub fn generated_shaders(root: &Path, tracked: &[String]) -> std::result::Result<Vec<(String, PathBuf)>, String> {
+    let dir = root.join(GEN_SHADERS);
+    let Ok(stamp) = std::fs::read_to_string(dir.join("STAMP")) else {
+        if tracked.iter().any(|t| t == "gpu/vk/shaders/clear_vert_spv.h") {
+            return Ok(Vec::new());
+        }
+        return Err(format!(
+            "{} has no STAMP: the tree's shaders are not compiled (mise run shaders: cargo run -q --locked -p gen-shaders -- all --pinned)",
+            dir.display()
+        ));
+    };
+    let mut out: Vec<(String, PathBuf)> =
+        files_under(&dir)?.into_iter().map(|(rel, full)| (format!("{GEN_SHADERS}/{rel}"), full)).collect();
+    for rel in stamp.lines().filter_map(|l| l.strip_prefix("out  ")) {
+        if rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+            return Err(format!("{GEN_SHADERS}/STAMP names {rel:.120}, not a path in the tree"));
+        }
+        let full = rel.split('/').fold(root.to_path_buf(), |p, part| p.join(part));
+        if !full.is_file() {
+            return Err(format!(
+                "{rel} is missing (mise run shaders: cargo run -q --locked -p gen-shaders -- all --pinned)"
+            ));
+        }
+        out.push((rel.to_string(), full));
+    }
+    Ok(out)
 }
 
 /// [`tree_entries`] with another list of what is left out than [`LEFT_OUT`] and another `BUILD_ORIGIN` (`from-source`:
@@ -810,6 +897,9 @@ pub fn tree_entries_leaving(
             continue;
         }
         put(rel.clone(), u8::from(executable_file(&full)), Body::File(full));
+    }
+    for (rel, full) in generated_shaders(root, tracked)? {
+        put(rel, 0, Body::File(full));
     }
     put("VERSION".into(), 0, Body::Bytes(format!("{version}\n").into_bytes()));
     put("BUILD_ORIGIN".into(), 0, Body::Bytes(format!("{origin}\n").into_bytes()));
@@ -842,7 +932,7 @@ pub fn tree_entries_leaving(
 /// leading out of the folder is refused.
 pub fn tool_entries(folder: &Path) -> std::result::Result<Vec<Entry>, String> {
     let mut out = Vec::new();
-    for (rel, full) in crate::tools::archive::entries(folder)? {
+    for (rel, full) in crate::tools::pack::entries(folder)? {
         let meta = std::fs::symlink_metadata(&full).map_err(|e| format!("{}: {e}", full.display()))?;
         if meta.file_type().is_symlink() {
             let target = std::fs::read_link(&full).map_err(|e| format!("{}: {e}", full.display()))?;
@@ -854,7 +944,7 @@ pub fn tool_entries(folder: &Path) -> std::result::Result<Vec<Entry>, String> {
         } else if meta.is_file() {
             out.push(Entry {
                 path: rel,
-                mode: u8::from(crate::tools::archive::executable(&meta)),
+                mode: u8::from(crate::tools::pack::executable(&meta)),
                 body: Body::File(full),
             });
         }
@@ -920,12 +1010,13 @@ pub fn pack_bytes(members: &[(String, Vec<u8>)]) -> Vec<u8> {
     head
 }
 
-/// `raw` as one zstd frame, by the zstd program at [`MEMBER_ZSTD`] (the same bytes each time: one thread).
-pub fn compress(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+/// `raw`, the member `name`'s bytes, as one zstd frame by the zstd program at [`member_args`] (the same bytes each
+/// time: one thread).
+pub fn compress(name: &str, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     use std::process::Stdio;
     let mut child = build_core::child::spawn(
-        build_core::child::command(crate::tools::archive::zstd()?)
-            .args(MEMBER_ZSTD)
+        build_core::child::command(crate::tools::pack::zstd()?)
+            .args(member_args(name))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
@@ -947,10 +1038,11 @@ pub fn compress(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
 }
 
 /// `raw` as one zstd frame, quickly: the zstd program at `-3` when this PC has one, else ruzstd's fastest level (no
-/// program needed). A pack for this PC alone (`from-source`'s), never a release's: its bytes are not [`compress`]'s.
-pub fn compress_fast(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+/// program needed). A pack for this PC alone (`from-source`'s), never a release's: its bytes are not [`compress`]'s,
+/// and every member is compressed the same way.
+pub fn compress_fast(_name: &str, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     use std::process::Stdio;
-    let Ok(zstd) = crate::tools::archive::zstd() else {
+    let Ok(zstd) = crate::tools::pack::zstd() else {
         return Ok(ruzstd::encoding::compress_to_vec(raw, ruzstd::encoding::CompressionLevel::Fastest));
     };
     let mut child = build_core::child::spawn(
@@ -975,9 +1067,9 @@ pub fn compress_fast(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// A member's compressor: its raw bytes to one zstd frame ([`compress`] for a release). Called from several threads at
-/// once, one member each.
-pub type Compressor<'a> = &'a (dyn Fn(&[u8]) -> std::result::Result<Vec<u8>, String> + Sync);
+/// A member's compressor: its name and raw bytes to one zstd frame ([`compress`] for a release). Called from several
+/// threads at once, one member each.
+pub type Compressor<'a> = &'a (dyn Fn(&str, &[u8]) -> std::result::Result<Vec<u8>, String> + Sync);
 
 /// The magic of the zstd skippable frame a release's member ends with (zstd's 0x184D2A50 to 0x184D2A5F: every zstd
 /// reader passes over one, and this format's reader never reads past a member's last file). Its 32 bytes are the
@@ -986,8 +1078,8 @@ pub const KEY_FRAME_MAGIC: u32 = 0x184D_2A5E;
 /// That frame's length: its magic, its size (32, LE), the key.
 pub const KEY_FRAME_LEN: usize = 40;
 
-/// A member's reuse key: the SHA-256 of what compresses it (`settings`: the zstd program's version and [`MEMBER_ZSTD`],
-/// [`release_settings`]) and of its raw bytes' SHA-256. Two members with the same key are the same bytes compressed the
+/// A member's reuse key: the SHA-256 of what compresses it (`settings`: the zstd program's version and the member's
+/// arguments, [`member_settings`]) and of its raw bytes' SHA-256. Two members with the same key are the same bytes compressed the
 /// same way: the same frame.
 pub fn member_key(raw: &[u8], settings: &str) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -1018,9 +1110,14 @@ pub fn split_key(member: &[u8]) -> Option<(&[u8], [u8; 32])> {
     Some((&member[..at], tail[8..].try_into().ok()?))
 }
 
-/// What compresses a release's members, for [`member_key`]: the zstd program's version (its `-V`) and [`MEMBER_ZSTD`].
+/// What compresses the member `name`, for [`member_key`]: the compressor's `version` and [`member_args`].
+pub fn member_settings(version: &str, name: &str) -> String {
+    format!("{version}; {}", member_args(name).join(" "))
+}
+
+/// The zstd program's version (its `-V`), for [`Packing::settings`].
 pub fn release_settings() -> std::result::Result<String, String> {
-    let out = build_core::child::command(crate::tools::archive::zstd()?)
+    let out = build_core::child::command(crate::tools::pack::zstd()?)
         .arg("-V")
         .output()
         .map_err(|e| format!("zstd -V: {e}"))?;
@@ -1028,14 +1125,15 @@ pub fn release_settings() -> std::result::Result<String, String> {
     if !out.status.success() || version.is_empty() {
         return Err("zstd -V said no version".into());
     }
-    Ok(format!("{version}; {}", MEMBER_ZSTD.join(" ")))
+    Ok(version)
 }
 
 /// How [`write_with`] makes the members.
 pub struct Packing<'a> {
     /// Each member's compressor.
     pub zstd: Compressor<'a>,
-    /// What `zstd` is ([`release_settings`] for [`compress`]): each member then ends with its key's frame
+    /// The version of what `zstd` is ([`release_settings`] for [`compress`]; each member's key adds its arguments,
+    /// [`member_settings`]): each member then ends with its key's frame
     /// ([`key_frame`]), and the member of `reuse` of the same name and key is taken instead of compressing it again.
     /// None: no key frames, nothing reused (a pack for this PC alone).
     pub settings: Option<String>,
@@ -1124,14 +1222,14 @@ pub fn write_with(
     let old: BTreeMap<&str, &[u8]> = p.reuse.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let make = |(name, entries): &(String, Vec<Entry>)| -> Made {
         let raw = member_bytes(entries)?;
-        let Some(settings) = &p.settings else {
-            return Ok(((p.zstd)(&raw)?, raw.len() as u64, false));
+        let Some(version) = &p.settings else {
+            return Ok(((p.zstd)(name, &raw)?, raw.len() as u64, false));
         };
-        let key = member_key(&raw, settings);
+        let key = member_key(&raw, &member_settings(version, name));
         if let Some(b) = old.get(name.as_str()).and_then(|o| reuse_of(o, &raw, &key)) {
             return Ok((b, raw.len() as u64, true));
         }
-        let mut b = (p.zstd)(&raw)?;
+        let mut b = (p.zstd)(name, &raw)?;
         b.extend(key_frame(&key));
         Ok((b, raw.len() as u64, false))
     };
@@ -1207,6 +1305,29 @@ pub fn unpack_into(pack: &[u8], folder: &Path) -> Result<u64> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_carried_rust_is_for_the_carried_tree_alone() {
+        let d = crate::scratch("carried-rust");
+        let (tree, other) = (d.join("tree"), d.join("checkout"));
+        let lin = build_compile::rust::Target::Linux;
+        let gnu = build_compile::rust::Target::WindowsGnu;
+        // (the tree the program carries, without the library: none)
+        assert_eq!(carried_rust_of(lin, Some(&tree), &tree), None, "no library carried");
+        let lib = tree.join(carried_rust_path(lin));
+        std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+        std::fs::write(&lib, b"the library").unwrap();
+        let c = carried_rust_of(lin, Some(&tree), &tree).expect("the carried tree");
+        assert_eq!((c.target, &c.library), (lin, &lib));
+        assert_eq!(lib, tree.join("longshot-rs/prebuilt/linux-x64/liblongshot_rs.a"));
+        // (another platform's library is not there; any other tree, or a program that carries none: cargo builds it)
+        assert_eq!(carried_rust_of(gnu, Some(&tree), &tree), None, "another platform");
+        std::fs::create_dir_all(other.join("longshot-rs/prebuilt/linux-x64")).unwrap();
+        std::fs::write(other.join(carried_rust_path(lin)), b"stale").unwrap();
+        assert_eq!(carried_rust_of(lin, Some(&tree), &other), None, "a checkout");
+        assert_eq!(carried_rust_of(lin, None, &tree), None, "no carried tree");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// A member of `files`, as [`write`] makes one (ruzstd's fastest level for the zstd program's: the reader takes any).
     fn member(files: &[(&str, &[u8])]) -> Vec<u8> {
         let modes: Vec<(&str, u8, &[u8])> = files.iter().map(|(p, d)| (*p, 0, *d)).collect();
@@ -1219,10 +1340,10 @@ mod tests {
             .iter()
             .map(|(p, mode, d)| Entry { path: p.to_string(), mode: *mode, body: Body::Bytes(d.to_vec()) })
             .collect();
-        fast_zstd(&member_bytes(&entries).unwrap()).unwrap()
+        fast_zstd("", &member_bytes(&entries).unwrap()).unwrap()
     }
 
-    fn fast_zstd(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    fn fast_zstd(_name: &str, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
         Ok(ruzstd::encoding::compress_to_vec(raw, ruzstd::encoding::CompressionLevel::Fastest))
     }
 
@@ -1381,7 +1502,38 @@ mod tests {
             std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             std::fs::write(d.join(f), f.as_bytes()).unwrap();
         }
+        // (the generated shaders, untracked)
+        for (f, body) in [
+            ("gen/shaders/STAMP", "glslang 16.6.0\nout  gpu/vk/shaders/a_spv.h\n"),
+            ("gen/shaders/mods/crt/effects/a.glsl.spv", "x"),
+            ("gpu/vk/shaders/a_spv.h", "x"),
+        ] {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), body).unwrap();
+        }
         files.iter().map(|f| f.to_string()).collect()
+    }
+
+    #[test]
+    fn the_tree_carries_its_generated_shaders_and_one_without_them_is_refused() {
+        let d = scratch("gen-shaders");
+        let tracked = checkout(&d, true);
+        let names: Vec<String> =
+            tree_entries(&d, &tracked, "v", None, &[]).unwrap().into_iter().map(|e| e.path).collect();
+        for want in ["gpu/vk/shaders/a_spv.h", "gen/shaders/mods/crt/effects/a.glsl.spv", "gen/shaders/STAMP"] {
+            assert!(names.contains(&want.to_string()), "{want}: {names:?}");
+        }
+        std::fs::remove_file(d.join("gpu/vk/shaders/a_spv.h")).unwrap();
+        assert!(tree_entries(&d, &tracked, "v", None, &[]).unwrap_err().contains("a_spv.h"), "an output gone");
+        std::fs::remove_dir_all(d.join("gen")).unwrap();
+        let e = tree_entries(&d, &tracked, "v", None, &[]).unwrap_err();
+        assert!(e.contains("mise run shaders"), "{e}");
+        // (a source from before they were compiled at build time tracks its headers)
+        let mut old = tracked.clone();
+        old.push("gpu/vk/shaders/clear_vert_spv.h".into());
+        std::fs::write(d.join("gpu/vk/shaders/clear_vert_spv.h"), "x").unwrap();
+        tree_entries(&d, &old, "v", None, &[]).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1408,7 +1560,7 @@ mod tests {
     fn the_members_are_grouped_by_top_folder() {
         assert_eq!(group("VERSION"), "tree/files");
         assert_eq!(group("host/a.c"), "tree/host");
-        assert_eq!(group("third_party/imgui/a.h"), "tree/third_party-imgui");
+        assert_eq!(group("third_party/stb/a.h"), "tree/third_party-stb");
         assert_eq!(group("third_party/LICENSE"), "tree/third_party");
         assert_eq!(group("gpu/vk/x.cpp"), "tree/gpu-vk");
         assert_eq!(group("assets/longshot.png"), "tree/assets");
@@ -1424,14 +1576,14 @@ mod tests {
         std::fs::create_dir_all(d.join("objects/linux")).unwrap();
         std::fs::write(d.join("objects/set.json"), b"{}").unwrap();
         std::fs::write(d.join("objects/linux/a.o"), b"obj").unwrap();
-        std::fs::write(d.join("renhdrum.so"), b"lib").unwrap();
+        std::fs::write(d.join("lib.so"), b"lib").unwrap();
         let tool = d.join("bundle/clang");
         std::fs::create_dir_all(tool.join("usr/lib")).unwrap();
         std::fs::write(tool.join("usr/lib/a.so"), b"a").unwrap();
         std::fs::write(tool.join("clang"), b"#!clang").unwrap();
         std::fs::set_permissions(tool.join("clang"), std::fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::symlink("usr/lib", tool.join("lib")).unwrap();
-        let add = ["third_party/renhdrum/renhdrum.so=".to_string() + &d.join("renhdrum.so").display().to_string()];
+        let add = ["third_party/added/lib.so=".to_string() + &d.join("lib.so").display().to_string()];
         let tree = tree_entries(&d, &tracked, "nightly-7", Some(&d.join("objects")), &add).unwrap();
         let tools = [("clang".to_string(), tool.clone())];
         let out = d.join("out/sources.pack");
@@ -1445,7 +1597,7 @@ mod tests {
         assert_eq!(unpack_into(&first, &into).unwrap(), tree.len() as u64);
         assert_eq!(std::fs::read(into.join("host/a.c")).unwrap(), b"host/a.c");
         assert_eq!(std::fs::read(into.join("third_party_objects/linux/a.o")).unwrap(), b"obj");
-        assert_eq!(std::fs::read(into.join("third_party/renhdrum/renhdrum.so")).unwrap(), b"lib");
+        assert_eq!(std::fs::read(into.join("third_party/added/lib.so")).unwrap(), b"lib");
         assert_eq!(std::fs::read(into.join("VERSION")).unwrap(), b"nightly-7\n");
         let clang = into.join("tools/clang");
         assert_eq!(std::fs::metadata(clang.join("clang")).unwrap().permissions().mode() & 0o777, 0o755);
@@ -1477,9 +1629,9 @@ mod tests {
     ) -> (Vec<u8>, Written, usize) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = AtomicUsize::new(0);
-        let zstd = |raw: &[u8]| {
+        let zstd = |name: &str, raw: &[u8]| {
             calls.fetch_add(1, Ordering::Relaxed);
-            fast_zstd(raw)
+            fast_zstd(name, raw)
         };
         let out = d.join("sources.pack");
         let p = Packing { zstd: &zstd, settings: Some(settings.into()), reuse, jobs };
@@ -1529,7 +1681,7 @@ mod tests {
         // (a member whose key frame names this one's raw bytes but whose frame is another's: refused)
         let mut lying = old.clone();
         let (frame, key) = split_key(&lying[1].1).unwrap();
-        let mut other = fast_zstd(&member_bytes(&entries(&[("gpu/vk/a.cpp", b"else")])).unwrap()).unwrap();
+        let mut other = fast_zstd("", &member_bytes(&entries(&[("gpu/vk/a.cpp", b"else")])).unwrap()).unwrap();
         assert_ne!(other, frame);
         other.extend(key_frame(&key));
         lying[1].1 = other;
@@ -1556,16 +1708,60 @@ mod tests {
 
     #[test]
     fn the_zstd_program_gives_the_same_frame_each_time() {
-        if crate::tools::archive::zstd().is_err() {
+        if crate::tools::pack::zstd().is_err() {
             eprintln!("no zstd program: skipped");
             return;
         }
         let raw = member_bytes(&[Entry { path: "a".into(), mode: 0, body: Body::Bytes(vec![7; 100_000]) }]).unwrap();
-        let one = compress(&raw).unwrap();
-        assert_eq!(compress(&raw).unwrap(), one);
+        let one = compress("tree/x", &raw).unwrap();
+        assert_eq!(compress("tree/x", &raw).unwrap(), one);
         let mut back = Vec::new();
         ruzstd::decoding::StreamingDecoder::new(&one[..]).unwrap().read_to_end(&mut back).unwrap();
         assert_eq!(back, raw);
+    }
+
+    #[test]
+    fn the_game_rust_member_alone_is_rsyncable_and_its_key_says_so() {
+        assert_eq!(member_args("tree/host"), MEMBER_ZSTD, "no other member's bytes or key change");
+        assert_eq!(member_settings("zstd 1", "tools/llvm"), "zstd 1; -19 -T1 -q -c --check");
+        let own = member_settings("zstd 1", RSYNCABLE_MEMBER);
+        assert_eq!(own, "zstd 1; -19 -T1 -q -c --check --rsyncable -B256KB");
+        assert_ne!(member_key(b"raw", &own), member_key(b"raw", &member_settings("zstd 1", "tree/host")));
+    }
+
+    #[test]
+    fn an_rsyncable_member_is_the_same_each_time_and_the_reader_takes_it() {
+        if crate::tools::pack::zstd().is_err() {
+            eprintln!("no zstd program: skipped");
+            return;
+        }
+        let _one = serial();
+        let d = scratch("rsyncable");
+        // (several times zstd's least block: words of a small alphabet in a pseudo-random order, so it compresses and
+        // its content cuts it)
+        let mut x = 0x2545_F491u32;
+        let library: Vec<u8> = (0..6 << 20)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                b"abcdefghijklmnop"[(x >> 28) as usize]
+            })
+            .collect();
+        let tree = entries(&[("longshot-rs/prebuilt/linux-x64/liblongshot_rs.a", &library)]);
+        assert_eq!(group(&tree[0].path), RSYNCABLE_MEMBER);
+        let pack = |name: &str| {
+            let out = d.join(name);
+            let p = Packing { zstd: &compress, settings: Some(release_settings().unwrap()), reuse: &[], jobs: 1 };
+            write_with(&out, &tree, &[], &p).unwrap();
+            std::fs::read(&out).unwrap()
+        };
+        let first = pack("a.pack");
+        assert_eq!(pack("b.pack"), first);
+        // (the product's reader, ruzstd, key frame and all)
+        assert_eq!(unpack_into(&first, &d.join("out")).unwrap(), 1);
+        assert!(std::fs::read(d.join("out").join(&tree[0].path)).unwrap() == library, "the library's bytes");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]
