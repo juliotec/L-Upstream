@@ -5,8 +5,8 @@ it goes through the texture's storage (texture_read_texels, whose upload convert
 followed by shaders/d32_to_d24.comp, which turns each float of the region into round(clamp(f, 0, 1) * 16777215).
 
 Checks copy_b2t's two paths, the push constants against the shader's block, the shader's math (its main() run as C++
-over floats from 0 to 1, NaN and out of range: 1.0 must give 0xffffff, not 1 << 24), and, when glslangValidator is
-here, that d32_to_d24_comp_spv.h is made from the shader as it is now.
+ | here), that d32_to_d24.comp compiles to SPIR-V and that recipes.toml has the entry that makes gen-shaders
+ | build d32_to_d24_comp_spv.h (nothing compiled is checked in).
 
 python -I -B tests/test_d24_copies.py [--cxx clang++] [--glslang glslangValidator]
 """
@@ -112,15 +112,15 @@ def main():
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Werror", str(cpp), "-o", str(exe)], check=True)
         if subprocess.run([str(exe)], timeout=15).returncode:
             raise SystemExit("d32_to_d24.comp does not turn the floats into the game's 24-bit words")
+        recipe = (shaders / "recipes.toml").read_text(encoding="utf-8")
+        if "{ name = \"d32_to_d24_comp\", source = \"d32_to_d24.comp\", target = \"vulkan1.3\" }" not in recipe:
+            raise SystemExit("recipes.toml has no d32_to_d24_comp entry: gen-shaders would not make d32_to_d24_comp_spv.h")
         if not a.glslang:
-            print("glslangValidator not found: d32_to_d24_comp_spv.h not checked")
+            print("glslangValidator not found: d32_to_d24.comp not compiled")
         else:
             out = Path(temp) / "d32_to_d24_comp_spv.h"
             subprocess.run([a.glslang, "-V", "--target-env", "vulkan1.3", "--vn", "D32_TO_D24_COMP_SPV", "-o", str(out),
                             str(shaders / "d32_to_d24.comp")], check=True, capture_output=True)
-            words = lambda t: re.findall(r"0x[0-9a-f]{8}", t)
-            if words(out.read_text()) != words((shaders / out.name).read_text()):
-                raise SystemExit("shaders/d32_to_d24_comp_spv.h is not made from d32_to_d24.comp as it is now")
     print("DEPTH24 kept as D32_SFLOAT: buffer copies go through its storage in and are converted out: ok")
 
 
