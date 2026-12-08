@@ -10,15 +10,16 @@ tested, and a failure clears the handle and stops the function.
 """
 import argparse
 from pathlib import Path
-import shutil
+import os
 import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+from compiler_command import compiler_command, parse_compiler  # noqa: E402
+from srccut import block  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "g++"]
+RUN_ALL_ARGS = ["--cxx", "{cxx_command}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,11 +32,11 @@ TYPED_UPSCALE = (
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cxx", default="g++", help="C++ compiler")
+    p.add_argument("--cxx", help="the C++ compiler (a command with flags too); default $CXX, else g++, else clang++")
     a = p.parse_args()
-    cxx = shutil.which(a.cxx)
-    if not cxx:
-        raise SystemExit("test_vk_create_image_view: no C++ compiler %r (pass --cxx)" % a.cxx)
+    cxx = parse_compiler(a.cxx) if a.cxx else compiler_command("CXX", "g++", "clang++")
+    if not cxx or not cxx[0]:
+        raise SystemExit("test_vk_create_image_view: no C++ compiler (--cxx, CXX, g++ or clang++)")
     src = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
     blend = block(src, HISTORY_BLEND)
     upscale = block(src, TYPED_UPSCALE)
@@ -62,8 +63,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vk-create-image-view-") as temp:
         d = Path(temp)
         (d / "cut.inc").write_text("// (the two functions' bodies, read above for the check)\n", encoding="utf-8")
-        exe = d / "view"
-        subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", '-DCUT="%s"' % (d / "cut.inc"),
+        exe = d / ("view.exe" if os.name == "nt" else "view")
+        subprocess.run([*cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", '-DCUT="%s"' % (d / "cut.inc"),
                         str(ROOT / "tests" / "test_vk_create_image_view.cpp"), "-o", str(exe)], check=True)
         result = subprocess.run([str(exe)], capture_output=True, text=True)
         print(result.stdout, end="")
