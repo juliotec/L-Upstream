@@ -3,6 +3,7 @@
 // a save between two serial builds, the file not read (issue 388). Each case a fresh child (detached workers).
 #include "self_run.h"
 #include "std_all.h"
+#include <condition_variable>
 #include <exception>
 #include <limits>
 #include <new>
@@ -43,8 +44,40 @@ std::atomic<std::size_t> cache_size{64};
 enum Fault { NONE, VECTOR_ALLOC, VECTOR_LENGTH, TMP_ALLOC, QUERY_FAIL, EMPTY, COPY_FAIL, COPY_INCOMPLETE, COPY_SHORT, COPY_OVERSIZE, SHORT_WRITE, BLOCK_COPY, REPLACE_FAIL };
 std::atomic<Fault> fault{NONE};
 std::atomic<int> queries{0}, copies{0}, writes{0}, replacements{0}, save_errors{0}, start_errors{0};
-std::atomic<bool> copy_blocked{false}, allow_copy{false};
-
+std::atomic<bool> copy_blocked{false}, allow_copy{false}, allow_entrants{false};
+std::atomic<int> in_flight{0}, max_in_flight{0};
+std::atomic<bool> hold_entrants{false};
+std::atomic<int> entrants_in{0};
+// The claim-contention case wraps the cut function's busy flag in this stand-in, whose load() joins a two-thread
+// condition_variable barrier the moment it observes false, so the waiters read false in lock-step at the claim
+// boundary. exchange() is the atomic claim (the fix) and never joins, so only one waiter enters there.
+std::atomic<bool> barrier_armed{false};
+int barrier_count{0};  // 0 = nobody at the barrier; 1 = one waiter holding; 2 = both arrived, release.
+std::mutex barrier_mutex;
+std::condition_variable barrier_cv;
+struct ClaimBarrierAtomic {
+    std::atomic<bool> value{false};
+    ClaimBarrierAtomic() = default;
+    explicit ClaimBarrierAtomic(bool v) : value{v} {}
+    bool load() const {
+        const bool v = value.load();
+        if (!v && barrier_armed.load()) {
+            std::unique_lock<std::mutex> lock(barrier_mutex);
+            const int now = ++barrier_count;
+            if (now < 2) {
+                barrier_cv.wait(lock, [&] { return barrier_count == 0; });
+            } else {
+                barrier_count = 0;
+                barrier_cv.notify_all();
+            }
+        }
+        return v;
+    }
+    bool exchange(bool v) { return value.exchange(v); }
+    void store(bool v) { value.store(v); }
+    void operator=(bool v) { value.store(v); }
+    operator bool() const { return value.load(); }
+}
 #define EXPECT(c) do { if (!(c)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
 void logf(const char* fmt, ...) {
@@ -70,6 +103,16 @@ VkResult vkGetPipelineCacheData(int device, int cache, std::size_t* n, void* dat
         ++copies;
         if (fault == COPY_FAIL) return VK_ERROR_UNKNOWN;
         if (fault == COPY_INCOMPLETE) return 5; // VK_INCOMPLETE: bytes must never be published.
+        {
+            int now = ++in_flight;
+            int prev = max_in_flight.load();
+            while (now > prev && !max_in_flight.compare_exchange_weak(prev, now)) {}
+        }
+        if (hold_entrants.load()) {
+            ++entrants_in;
+            while (!allow_entrants.load()) Sleep(1);
+            --entrants_in;
+        }
         if (fault == BLOCK_COPY) {
             copy_blocked = true;
             while (!allow_copy.load()) Sleep(1);
@@ -77,6 +120,7 @@ VkResult vkGetPipelineCacheData(int device, int cache, std::size_t* n, void* dat
         std::memset(data, 'N', *n);
         if (fault == COPY_SHORT) --*n;
         if (fault == COPY_OVERSIZE) ++*n;
+        --in_flight;
     }
     return VK_SUCCESS;
 }
@@ -132,7 +176,7 @@ bool serial_builds_on() { return false; }
 thread_local precompile_save::Outcome pcache_save_outcome;
 using SaveOutcome = precompile_save::Outcome;
 #include "settings_stand_in.h"   // (settings_start(): the play save's growth, play_save_start_mb)
-#include "cut/pcache_save.inc"
+#include "cut/pcache_save_claim.inc"   // (its busy flag is ClaimBarrierAtomic: the claim-contention case arms its barrier)
 bool wait_until(const std::atomic<int>& n, int target) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (n.load() < target && std::chrono::steady_clock::now() < end) Sleep(1);
@@ -311,6 +355,39 @@ static int run(const std::string& name) {
         pipeline_cache_save(true);  // After the worker.
         EXPECT(play_saves == 2 && queries == 0 && copies == 0 && writes == 0 && replacements == 0 && old_file());
         EXPECT(save_errors == 0 && start_errors == 0);
+    } else if (name == "claim-contention") {
+        // The old split claim: a forced save that finds a save under way spun on busy.load() and then set busy = true,
+        // two separate steps. Two forced callers spinning there can both read busy false before either sets it, so both
+        // enter while the first save is still going and two save bodies run at once. The fix claims with busy.exchange(true),
+        // so only one waiter enters. The busy flag is ClaimBarrierAtomic (the cut substitutes it): its load() joins a
+        // two-thread barrier on observing false, so the waiters read false in lock-step at the claim boundary. The
+        // background save is held in the copy stub (BLOCK_COPY); hold_entrants holds any entrant there, so a double entry
+        // piles up and shows as max_in_flight > 1.
+        pcache_built_since_save = 32;
+        fault = BLOCK_COPY;
+        pipeline_cache_save(false);  // Detached worker: holds busy, reaches the copy stub.
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!copy_blocked.load() && std::chrono::steady_clock::now() < end) Sleep(1);
+        EXPECT(copy_blocked);
+        cache_size = 96;  // New data: every entrant writes, so its save body reaches the copy stub.
+        hold_entrants = true;
+        barrier_armed = true;
+        barrier_count = 0;
+        std::atomic<bool> a_finished{false}, b_finished{false};
+        std::thread a([&] { pipeline_cache_save(true); a_finished = true; });
+        std::thread b([&] { pipeline_cache_save(true); b_finished = true; });
+        allow_copy = true;  // Release the worker: it finishes, and its Done drops busy=false.
+        while (entrants_in.load() < 1 && std::chrono::steady_clock::now() < end) Sleep(1);
+        EXPECT(entrants_in.load() >= 1);
+        const auto settle = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+        while (entrants_in.load() < 2 && std::chrono::steady_clock::now() < settle) Sleep(1);
+        allow_entrants = true;
+        a.join();
+        b.join();
+        EXPECT(a_finished && b_finished);
+        EXPECT(max_in_flight <= 1);  // The save bodies never overlap.
+        EXPECT(queries >= 3 && replacements >= 1 && new_file());
+        EXPECT(save_errors == 0 && start_errors == 0);
     } else {
         EXPECT(false);
     }
@@ -335,7 +412,7 @@ static int run_case(const std::string& name) {
 TEST_CASE("the save under faults") {
     for (const char* name : {"success", "force-vector", "async-vector", "force-length", "force-string", "async-string", "thread-start",
                              "api-results", "actual-size", "short-write", "forced-wait", "unchanged", "in-play", "between",
-                             "between-busy", "no-save"}) {
+                             "between-busy", "no-save", "claim-contention"}) {
         CAPTURE(name);
         TempDir dir;
         ScopedEnv env("SAVE_DIR", dir.path.string().c_str());
