@@ -21,23 +21,17 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
+from srccut import block   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
 SPIRV = VK / "eden" / "shader_recompiler" / "backend" / "spirv"
-
-
-def block(text, marker, start=0):
-    at = text.index(marker, start)
-    end = text.index("{", at) + 1
-    depth = 1
-    while depth:
-        depth += (text[end] == "{") - (text[end] == "}")
-        end += 1
-    return text[at:end]
 
 
 FIXTURE = r"""
@@ -183,7 +177,7 @@ def main():
     parser.add_argument("--spirv-val", default=None)
     args = parser.parse_args()
     control = (SPIRV / "emit_spirv_control_flow.cpp").read_text(encoding="utf-8")
-    demote = block(control, "void EmitDemoteToHelperInvocation(EmitContext& ctx)", 0)
+    demote = block(control, "void EmitDemoteToHelperInvocation(EmitContext& ctx)")
     fixture = FIXTURE.replace("@@DEMOTE@@", "namespace Shader::Backend::SPIRV {\n" + demote + "\n}\n")
     sirit = VK / "sirit"
     with tempfile.TemporaryDirectory(prefix="demote-helper-invocation-") as tmp:
