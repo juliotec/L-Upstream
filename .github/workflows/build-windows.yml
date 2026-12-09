@@ -8,10 +8,10 @@
 # builds is CI's check (ci.yml's renderer job), not a release's.
 # Every job runs on a Linux runner: there is no Windows one (docs/dev/reference/ci.md). Everything is
 # cross-compiled with llvm-mingw's Linux build of tools.lock's release (scripts/longshot_builder.py llvm-mingw, pinned in builder/tools/pins.sh);
-# the Linux job's longshot-builder and longshot-packager (build-linux.yml's program before its pack, an artifact:
-# release.yml runs this job after that one) are this job's tools, so no builder is compiled for it: the packager makes
-# the third-party objects and the pack, and appends the pack to the Windows program, which is compiled once; that is
-# started under Wine.
+# the Linux longshot-builder and longshot-packager (build-linux.yml's program before its pack) are this job's tools,
+# compiled here, on this runner, by this commit's code (the same steps build-linux.yml's job makes), so the Windows and
+# the Linux jobs build in parallel: the packager makes the third-party objects and the pack, and appends the pack to the
+# Windows program, which is compiled once; that is started under Wine.
 name: longshot-builder (Windows)
 
 on:
@@ -95,14 +95,41 @@ jobs:
       - name: Version
         run: echo "TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
 
-      # (the Linux longshot-builder and longshot-packager this job runs, build-linux.yml's, before their pack: the
-      # third-party objects below, the pack and its attaching, the dry run, the deltas and the manifest (`release`).
-      # An artifact of this run, made on this runner by this commit's code; an artifact keeps no file mode)
-      - name: The Linux longshot-builder and longshot-packager (build-linux.yml's)
-        uses: actions/download-artifact@v4
-        with:
-          name: longshot-builder-linux-tool
-          path: ${{ runner.temp }}/host
+      # (the Linux longshot-builder and longshot-packager this job runs, before their pack: the third-party objects
+      # below, the pack and its attaching, the dry run, the deltas and the manifest (`release`). Compiled here, on this
+      # runner, by this commit's code (the same steps build-linux.yml's job makes): a release compiles the builder once
+      # per platform, so the Windows and the Linux jobs build in parallel, and this one no longer waits for the Linux
+      # job's artifact)
+      - name: System packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          for try in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends git ca-certificates curl xz-utils zstd python3 \
+              build-essential && break
+            [ "$try" = 3 ] && exit 1
+            echo "::notice::the package install failed: trying again in 20 s ($try of 3)"
+            sleep 20
+          done
+      # (what links the Linux builder and the packager, before there is a builder to install tools with: tools.lock's
+      # linux-x64 llvm and sysroot from Longshot's store, each archive checked by its size and SHA-256, unpacked into
+      # $RUNNER_TEMP/link-tools)
+      - name: The linker and sysroot (tools.lock, linux-x64)
+        run: python -I scripts/longshot_builder.py link-tools "$RUNNER_TEMP/link-tools"
+      # (the program this job runs, the dist profile, compiled once, before it carries anything: linked by tools.lock's
+      # clang (lld) against tools.lock's sysroot, glibc 2.35, the game's floor, which the build checks)
+      - name: longshot-builder (Linux), before its pack
+        run: >-
+          python -I scripts/longshot_builder.py build --target linux --profile dist --cache "$RUNNER_TEMP/rust"
+          --out "$RUNNER_TEMP/host/longshot-builder" --jobs "$(nproc)"
+          --linker "$RUNNER_TEMP/link-tools/llvm/bin/clang" --sysroot "$RUNNER_TEMP/link-tools/sysroot"
+      # (longshot-packager, the release's packaging tool (docs/dev/reference/releases.md): never shipped, compiled for
+      # this Linux system with the same pinned Rust and cargo home as the builder above)
+      - name: longshot-packager (Linux)
+        run: >-
+          python -I scripts/longshot_builder.py packager --cache "$RUNNER_TEMP/rust" --work "$RUNNER_TEMP/rust-packager"
+          --out "$RUNNER_TEMP/host/longshot-packager" --jobs "$(nproc)"
+          --linker "$RUNNER_TEMP/link-tools/llvm/bin/clang"
       - name: The Linux longshot-builder and longshot-packager, runnable
         run: |
           chmod +x "$RUNNER_TEMP/host/longshot-builder" "$RUNNER_TEMP/host/longshot-packager"

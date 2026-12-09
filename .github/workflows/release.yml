@@ -23,7 +23,7 @@
 #    longshot-builder-<from>-to-<v>-<p>.zst-patch, its manifest, longshot-builder-<v>-<p>.json, and RecompLauncher's
 #    longshot-builder-<v>-<p>-recomplauncher.zip (the program as Longshot.exe or Longshot.x86_64, and recomplauncher.json)
 #    (`longshot-builder dev release files` and `recomplauncher`, run by the Linux job's longshot-builder before its pack
-#    is attached; windows runs after linux and takes that program as its tool), uploaded. They restore only the
+#    is attached; windows compiles the same program for itself, so the two build in parallel), uploaded. They restore only the
 #    release's own cache, of downloads each checked by its SHA-256 when used (docs/dev/reference/ci.md).
 # 3. publish: SHA256SUMS over the builds' files and tools.lock, SHA256SUMS.sig (the release key), the notes (git-cliff,
 #    cliff.toml), then a draft release with every file, published last: until then no launcher sees it. A nightly also
@@ -134,9 +134,7 @@ jobs:
 
   windows:
     name: longshot-builder (Windows)
-    # (after linux: its longshot-builder, before its pack, is this job's tool, so a release compiles the builder once per
-    # platform)
-    needs: [version, linux]
+    needs: version
     if: needs.version.outputs.tag != ''
     uses: ./.github/workflows/build-windows.yml
     with:
