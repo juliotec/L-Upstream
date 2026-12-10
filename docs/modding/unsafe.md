@@ -199,7 +199,7 @@ their decimal digits in a string (`BigInt(x)` makes one a `BigInt`; a filter giv
 type's range), the rest as numbers and booleans.
 
 - An **event** gets them frozen. A `serial` event runs there and then, inside the game's code, under the callback budget
-  (5 ms); a `worker` one is told at the next frame's serial point, after the actors' events (at most 256 visits a frame;
+  (50 ms); a `worker` one is told at the next frame's serial point, after the actors' events (at most 256 visits a frame;
   the rest are counted and dropped).
 - A **filter** (serial only) gets a sealed draft: change its fields and they are written back into the registers when it
   returns (a value of the wrong type is a fault, and nothing is written). Its answer, `true` or `false`, is the site's
@@ -260,7 +260,9 @@ The other unsafe code route is the one emulator mods already use, and it needs n
 
 - **An emulator mod's** `exefs/` folder (no `mod.toml`) is read as emulators read it.
 - **A manifest mod's** `exefs/` folder is its code under the permission `exefs`: the build applies it only when its
-  `mod.toml` asks for `exefs` and the player accepted its warning for the mod's code as it is now. Its hash is then
+  `mod.toml` asks for `exefs` and the player accepted its warning for the mod's code as it is now. That yes grants
+  `exefs` too, kept in the trust file beside it: the mod's Permissions page shows it granted (a required permission has
+  no switch of its own), and a yes given before the Mods tab granted it is granted it at the next start. Its hash is then
   over every code file: its `sites.toml` (if any) and its patch files, each as its name from the mod's folder
   (`exefs/<file>`), a 0 byte, its size (8 bytes, little-endian) and its bytes, in the order of the names' bytes, all
   through one SHA-256. Without the permission its `exefs/` is not read. `exefs_patches.txt` lists its files under its id.

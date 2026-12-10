@@ -16,6 +16,8 @@ declare module "longshot/testing" {
     gameFps?: number;
     frameGeneration?: boolean;
     frameGenerationBy?: string;
+    /** "MFG Unlocker": the renderer found it loaded beside the game (LsFrameStats.framegen_with 1); left out: nothing. */
+    frameGenerationWith?: string;
     targetMs?: number;
     frameMs?: number;
     lowFps?: number;
@@ -833,6 +835,8 @@ declare module "longshot/testing" {
     giftCountFor(item: string, where?: { map?: string | null; giver?: string | null }, count?: number): number;
     /** The mod's grants (items.grant) as the game's queue keeps them. */
     readonly grants: readonly GrantRecord[];
+    /** The game's pickup windows shown (a grant's `show`), oldest first; `frame` is the fake game's frame. */
+    readonly pickUpWindows: readonly { item: string; frame: number }[];
     /** Confirm a Quick Select Items choice. Null selects native equipment. */
     selectUsable(item: string | null, options?: { cancel?: boolean }): this;
     /** Count and selection supplied by the item, or null if it is unregistered. */
@@ -841,6 +845,12 @@ declare module "longshot/testing" {
     setActor(key: string, actor?: FakeActorSpec): this;
     /** The actor is gone from the game: the next frame's poll reports it removed. */
     removeActor(key: string): this;
+    /** What Link is locked on to with Z-targeting (`player.target()`): an actor's key, or null for nothing. In the real
+     *  game, hold the target button on it instead (`game.hold("zl", frames)`). */
+    setTarget(key: string | null): this;
+    /** What Navi attends to (`player.attention()`): an actor's key and the game's kind for it (1 unless given: 1 a
+     *  Kokiri, 2 a sign, 3 an enemy in the real game), or null for nothing. In the real game, walk Link near it instead. */
+    setAttention(key: string | null, kind?: number): this;
     /** A hit, as the game deals it where it writes a life, with the rules it was last given: "Player" (Link, the default)
      *  or an actor's key; `source` the actor's key that hit and `owner` the one that threw it (the life's attacker, as
      *  the game records it), `damageType` what it was dealt with (a DamageType: "smallWeapon", "slingshotBullet").
@@ -917,6 +927,9 @@ declare module "longshot/testing" {
     readonly rules: { side: string; rule: { [field: string]: unknown } }[];
     /** How many times the game was given a table of rules. */
     readonly rulesPublished: number;
+    /** Link's speed rate as his next update takes it (1: his own): the Cheats mod's Movement speed times the rate a
+     *  mod holds (player.setSpeedRate), 0.25 to 4. */
+    readonly speedRate: number;
     /** What a placement drops when the game sets it up: the reward for its location (map/id, or the id), else `item`. */
     dropFor(location: string, item: string): string;
     /** The rewards the game applies now, by placement id. */

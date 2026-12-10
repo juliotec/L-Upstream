@@ -311,6 +311,27 @@ every clone and worktree on the PC shares, so a second run, or a run in another 
 the run's last lines count the hits. `LONGSHOT_CHECK_CACHE=<dir>` moves the cache, and `LONGSHOT_CHECK_CACHE=0` turns
 it off (`tests/check_cache.py` says what it keys on and what it leaves alone).
 
+The sources many checks share are built once a run, as libraries (`tests/check_libs.py`: the shader recompiler, its
+IR alone, Sirit), before the checks start, and kept in the cache's `libs/` by a key of the compiler, the flags and the
+files, so a run whose tree did not change them builds none. `--build-libs [--libs-out DIR]` builds every library the
+checks need into `DIR` and prints their paths, and fails when one is not there in the end (a missing tool, such as
+the SPIR-V headers, too; one found in `LONGSHOT_TEST_LIBS` is copied in); `LONGSHOT_TEST_LIBS=DIR` takes them from
+there, as CI's parts take its build job's.
+Each check gets `LONGSHOT_CHECK_JOBS`, its share of the CPUs, for the compilers it runs at once.
+
+Run controls, for CI and for a quick pass:
+
+| Option | What it does |
+|---|---|
+| `--budget S` | Leaves out the checks that took longer than `S` seconds by the times (a check with no time: 1 s) |
+| `--skip-alone` | Leaves out the `RUN_ALL_ALONE` checks (they measure time or CPU) |
+| `--deadline S` | `S` seconds from the start: the preparation (gen-shaders, the libraries) is stopped at it with every process it started, no check starts after it, the running ones are stopped at it, the summary is printed whole and says what it stopped, and the run fails |
+| `--times FILE` | The checks' times from `FILE` instead of `tests/run_all_times.json` (again for more: merged, a later file wins). Times order the checks, slowest first, and split `--shard` |
+| `--times-out FILE` | Writes this run's times (2 s or more) for this OS to `FILE` (`--write-times` writes the committed file, after a full run) |
+
+A failure's name and first error line are printed as soon as it ends, its whole output again at the end. A check that
+took more than 60 s is named in the run's last lines and in CI's summary: keep checks to seconds.
+
 `tests/run_vulkan_fixtures.py` runs write-back, copy and aspect/crop cases on Mesa's software Vulkan driver (lavapipe)
 with validation. It needs the loader, headers, `vulkaninfo`, lavapipe and the validation layer, and is CPU Vulkan, not
 a GPU or a game run:
@@ -352,6 +373,22 @@ the order of the work is the [fix-with-test skill](../../.claude/skills/fix-with
                                                                         # {dav1d}, {cargo}, {llvm_mc}
   RUN_ALL_MODULES = ["zstandard"]                                       # packages it imports
   RUN_ALL_SKIP = {"windows": "POSIX signals: the Linux guard"}          # OS -> why it can't run there
+  RUN_ALL_READS = ["gpu/vk/eden/**"]                                    # files it reads but does not name
+  ```
+
+  `--changed` picks a test whose text names a changed file; `RUN_ALL_READS` adds globs (`*` within a folder, `**`
+  across) for what it reads without naming it.
+- **Link a library rather than compile its sources.** A check of the shader recompiler or of Sirit links the library
+  `tests/check_libs.py` builds (`recompiler`, `recompiler_maxwell`, `recompiler_ir`, `sirit`) and compiles only its
+  own fixture: `{lib:NAME}` in `RUN_ALL_ARGS` is the archive's path (and declares the library, as `RUN_ALL_LIBS` does),
+  and `tests/fixture_build.py` compiles and links. Run alone, with no `--lib`, the test builds the library itself;
+  where there is no archive (Windows, no `ar`), `check_libs.inputs()` gives the sources and the test compiles them as
+  before. `tests/test_depth_sample_types.py` is one to start from:
+
+  ```python
+  RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--lib", "{lib:recompiler}"]
+  lib = check_libs.inputs("recompiler", args.cxx, args.headers, given=args.lib)    # [archive], or its sources
+  fixture_build.build_fixture(args.cxx, flags, [ROOT / "tests/x_ir.cpp"], exe, libs=lib)
   ```
 
 - **Cut from the real source** with `tests/srccut.py`, and compile or run the cut with stand-ins. Never paste a copy of
@@ -572,6 +609,8 @@ it. A run that ended neither cleanly nor through its crash handler (killed, out 
 | `HOS_INPUT_PLAY=<file>` | Plays a recording back in place of the player's devices, the script and the bridge, and logs where the run first leaves it |
 | `HOS_INPUT_SYNC=<n>` | With `HOS_INPUT_PLAY`: Link and the camera put back on the recording at every n-th update (1 by default; 0 never, the exact test) |
 | `HOS_INPUT_SYNC_MAX=<m>` | Past this many metres (1) from the recording the replay has diverged: said once, nothing put back after it |
+| `HOS_INPUT_SYNC_MIN=<m>` | Verify: Link nearer than this (0.05 m) to the recording is left where he is |
+| `HOS_INPUT_VERIFY=1` | A playback started in a running game is Verify (the game's physics, corrected), not Follow (pinned to the recording by game time) |
 | `HOS_INPUT_ROUTE=1` | With `HOS_INPUT_RECORD`: a [route](reference/input.md#routes), no guest words or addresses; `HOS_INPUT_SAVE` names its save |
 | `HOS_INPUT_FROM=boot` | A recording starts at the game's first controller read, not the frame after Link's first update |
 | `RX_VK_MENU_SCRIPT=<s>:<key>,...` | Timed Insert-menu keys: `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR PADS PADE PADW PADN`, `TYPE:<text>`, and in a text field `HOME END BACK DEL`; the run counts as focused for the microphone test |
@@ -595,7 +634,8 @@ that went another way is seen, not taken for a result.
 1. **Record it once.** In the game: the Insert menu's Debug tab, Input recording, Record input; press it again to stop.
    The file is `recordings/<date>-<time>-<map>.jsonl` in the run's user folder. Over the bridge: `record` and `record
    action=stop` (its `path`). From the start: `HOS_INPUT_RECORD=<file>`. A recording to commit is a
-   [route](reference/input.md#routes): `dev.py route record --save <name> --name <route>`. Record at the 60 cap with the
+   [route](reference/input.md#routes): `dev.py route record --save <name> --name <route>` (from the save's load), or `--here` (from where Link stands when
+   you press Debug, Record input). Record at the 60 cap with the
    Per frame step and `HOS_FIXED_TIME`, as a replay runs.
 2. **Play it on the change**, through the queue (`--mode shared`), with
    `LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_TIME=1767225600 HOS_FPS_MAX=60` as it was recorded:
@@ -665,10 +705,10 @@ python -I scripts/dev.py ab --env RX_VK_ASYNC=0 --dry-run      # the plan, nothi
 | Scene | `--scene`: a repository save, then the Debug tab's age switch and teleport (and the hour, set again when the warm-up ends: the clock ran through it, for a time that differs run to run); `--save FOLDER` starts from your own save |
 | Settings | One pinned options file (`--options FILE`, else the defaults) copied for every run; `HOS_FPS_MAX=1000`, V-Sync and frame generation off unless `--vsync` / `--framegen`; the Render resolution at 67 % where the file leaves it at Auto, unless `--dynamic`; `--set NAME=VALUE` for both sides |
 | Render resolution | Auto is the game's dynamic resolution: it sizes the 3D to the GPU's load, so a GPU saving shows as a larger picture, not as frames, and each run settles at a size of its own. One switch came out +6.0 % and then -6.5 % at Auto (Hyrule Field at 4K, RTX 3090), +1.1 % at 67 %. `--dynamic` keeps Auto, to see what a player on Auto gets |
-| Warm-up | `--warmup` seconds at least, then until no frame waited for a pipeline or a shader for 5 s (120 s at most) |
+| Warm-up | `--warmup` sets the minimum in whole seconds (0 through 119). Warm-up continues until no frame waited for a pipeline or a shader for 5 s. If this has not settled by 120 s, the run fails and the comparison produces no verdict |
 | Measure | `--seconds` (60) from the frame trace, `--runs` (3) pairs interleaved A, B, A, B. A switch whose reader takes `HOS_AB` is flipped within each run instead ([below](#an-ab-within-one-run); `--separate` to not) |
 | Check | Refuses to write up runs that differ in a menu setting, a switch, the renderer or the window, apart from what is compared (`--allow KEY` for a row the change adds). A switch whose value is new in every process (the builder's handles, such as `LONGSHOT_CRASH_BLOCK`, and the control bridge's `HOS_CONTROL`) counts as set or not |
-| Write up | The Measurements section is printed and saved in `runs/ab/` of the development folder (`dev.py paths runs`). Separate runs report each run's fps, 1% low, frame times and hitch count, the medians and observed fps ranges; their verdict cannot distinguish noise with one run a side. In-run comparisons report pooled frame times and hitches per minute of retained steady frames on each side, with a verdict based on an interval across periods; even one launch can provide enough periods. `--threads` is temporarily unavailable because CPU samples cannot yet be matched safely to the measured frames. The timing line reports preparation, the run batch and median run phases, including copy and analysis after stopping; phases (including cleanup on failure) are also in `results.json`. Exit status 1 when a run failed, 3 when the sides differed |
+| Write up | Failures are recorded in `results.json` under `runs/ab/` of the development folder (`dev.py paths runs`). When the comparison has a verdict, the Measurements section is printed and saved there as `measurements.md`. Separate runs report each run's fps, 1% low, frame times and hitch count, the medians and observed fps ranges; their verdict cannot distinguish noise with one run a side. In-run comparisons report pooled frame times and hitches per minute of retained steady frames on each side, with a verdict based on an interval across periods; even one launch can provide enough periods. `--threads` is temporarily unavailable because CPU samples cannot yet be matched safely to the measured frames. The timing line reports preparation, the run batch and median run phases, including copy and analysis after stopping; phases (including cleanup on failure) are also in `results.json`. Exit status 1 when a run failed, 3 when the sides differed |
 
 A route that moves: `dev.py ab --route <route>` plays a route of `assets/routes/` in each run and measures while it plays
 (`--sync N`, 1 by default), from the route's save; a run whose replay diverged or missed a load is refused
@@ -723,6 +763,87 @@ route (each side the whole replay), a value `HOS_AB` refuses (a whole number fro
 other than to 0 against unset: the renderer takes `HOS_AB`'s bare number, which means what its environment's text does
 only there (`RX_VK_PIPE_FAST=3` is mode 1 from the environment, mode 2 from `HOS_AB`). An in-run comparison with no
 frames of a side (`HOS_AB` refused) is refused, not reported.
+
+### Benchmark the replay without the game
+
+A change to the replay's per-draw path (`gpu/vk/vk_replay.cpp`, `vk_draw.cpp`, the program pick, descriptors, the
+recording) can be measured and checked without the game. [`tests/replay_bench.cpp`](../../tests/replay_bench.cpp) loads
+a built `longshot_vk.dll` (`.so`) with a host of its own, writes synthetic NVN work (a render target, textures, uniform,
+storage, index and vertex buffers, and programs of a few hand-encoded instructions that read them; no game code or data),
+and replays it on the real Vulkan device: the real `replay()`, `draw()` and `dispatch()`. It times each frame's replay
+and reports the time per draw or dispatch; with `--census` it also counts and hashes every Vulkan command the renderer
+records, and reads back the picture (each draw covers most of the target: the last draws show) and the storage buffers the dispatches wrote.
+
+1. Build each renderer: `python -I scripts/dev.py vk` builds `build-windows/vk-work/build/longshot_vk.dll`.
+   Copy `main`'s aside before building the change.
+2. Run it (one job at a time on the PC, like any measurement):
+
+   ```sh
+   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll                                  # one renderer
+   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll --dll-b change/longshot_vk.dll --census
+   python -I tests/test_replay_bench.py --dll change/longshot_vk.dll --env-b RX_VK_MY_SWITCH=0 --census   # a switch
+   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll -- --scene dispatches --programs 32
+   ```
+
+   Each run is its own process from an empty folder, A and B alternated (`--runs`, 5 a side). `--cxx` and `--headers`
+   (Vulkan-Headers' `include`) default to what `tests/run_all.py` finds: a new worktree has neither `tools/headers`
+   (`mise run tools`) nor `_deps` (`mise run test-deps`), so there set `LONGSHOT_HEADERS` to a tools bundle's `headers`
+   folder (the one holding `vulkanheaders/<version>/include`), or pass `--headers <Vulkan-Headers>/include`.
+3. Read it: each side's scene and empty-frame replay times, `us each` (the replay's time per draw or dispatch: scene
+   less empty, divided by their count) of the fastest frames and of the medians, and `B - A` of each. The fastest
+   frames' is the steadier: `main` against itself, 5 runs a side, came within 2.2 % with draws in two sets of runs
+   (within 1.6 % in four with `--geom-mb 0`; the medians within 4 %), and within 2.5 % with dispatches alone, whose
+   frames are short. A smaller difference than that needs more runs (`--runs 10`) or a set repeated. With
+   `--census`: how many of the scene's draws and
+   dispatches reached Vulkan (fewer is a skipped draw: a program that did not translate, a missing binding), and
+   whether A and B record the same commands (by kind: count and a hash of the arguments and the data they point to,
+   handles numbered as first submitted), in the same order and the same picture. The order is the commands' as their command buffers were submitted,
+   whichever thread recorded each buffer and however the commands were split into buffers: a path recording parts on
+   another thread compares with the serial one. A fast path with its switch off and on must give the same census.
+   A bound descriptor set is hashed as what was written to it, its handles numbered with the bind's, not by its own
+   handle, which a pool reset gives out again; descriptor writes, made on the device, are counted as made.
+   `vkCmdUpdateBuffer`'s bytes are left out (the guest page table's device addresses differ from run to run), and so
+   are `pNext` chains. Another handle the driver gives out again (a buffer, an image) keeps the number it first had.
+   A pipeline is compared by its place among those used, and the bench's programs draw alike: a path that swaps two
+   programs at every bind is not seen. The census covers 4 scene frames after the warm-up (`--warmup`).
+   Each `us each` also comes as `us a frame`, times the scene's draws and dispatches: the default scene's 2000 draws are
+   about the Market's a frame (some 2,100), so read it against the game's frame, 10.6 ms at 94 fps in the Market center
+   on a Ryzen 7 5700X3D with an RX 9070 XT, where 3-pair A/Bs in the game have moved by 1 to 2 % from pair to pair. A
+   gain of 100 us a frame (1 %) does not show there, however large a share of a draw it is.
+
+| Bench option (after `--`) | Default | What it changes |
+|---|---|---|
+| `--scene draws\|dispatches\|mixed` | `draws` | What a frame holds |
+| `--draws N`, `--dispatches N` | 2000, 150 | How many a frame |
+| `--programs N` | 8 | Programs cycled through (each its own translation and pipeline) |
+| `--textures N`, `--ubos N` | 4, 2 | Textures the fragment stage samples, uniform buffers bound to each of the draws' stages (0..32, 0..14; a dispatch uses one, whatever N). Each round of the programs, a program meets the next ones |
+| `--change-every N` | 2 | Every N draws, and every N dispatches, a program and its bindings are bound again, going round the programs (below 1 counts as 1; about the Market's mix: 0.5 a draw) |
+| `--arrays` | indexed | Draws without an index buffer |
+| `--geom-mb N` | 256 | Each draw's indices, and each vertex buffer it binds, at a place of their own, spread over N MB of 64 MB pools that the renderer imports and mirrors as it does the game's (sparse mirrors where the device has them). 0: eight meshes in one pool, which every index and vertex lookup finds again |
+| `--frames N`, `--warmup N` | 60, 20 | Measured and warm-up frames (each measured scene frame is paired with an empty one) |
+
+Keep the geometry pools for a change to how buffers are found (`gpu_buffer_bind`, the read spans, the draws' index and
+vertex lookups): with the eight meshes a cache there hits all but every lookup, and the game's draws are spread over
+hundreds of megabytes of models. One such cache (`RX_VK_GEOM_SPAN_FAST`) found 99.9 % of its lookups in it with the
+meshes, 33 % with the pools and 40 % in the game, and was no faster with the pools, nor in the game. The mirrors are
+the device's: sparse on a discrete GPU with strict sparse residency for buffers (as an RX 9070 XT), whole on other
+discrete GPUs, where a lookup takes another path (`RX_VK_MIRROR_SPARSE=0` on both sides gives whole ones, for a second
+A/B of such a change); an integrated GPU mirrors none, and its lookups read the imported pools.
+`--keep-logs DIR` keeps each run's renderer log (`A-1.log`, `census-B.log`, ...), where a switch's check mode counts.
+
+The bench's environment is the shell's without its `RX_`, `HOS_`, `LONGSHOT_` and `GAME_` variables (it names those
+it left out): a switch reaches a side only through `--env-a` or `--env-b`.
+The renderer's switches come from the environment, as in the game (not `switches.def`'s `SETTING` rows or
+`LONGSHOT_SET`: the bench's host has no settings, and refuses them); the bench sets `RX_VK_ASYNC=0` (the replay runs on the submitting thread, so the
+call's time is the replay thread's: the replay, its captures of guest memory and its submissions to the driver),
+`RX_VK_RECORDER=0`, `RX_VK_PRECOMPILE=0` and `RX_VK_FRAMEGEN=0` when they are not set. With `RX_VK_ASYNC=1` a frame is
+timed until `nvn_replayed` reports it, which follows the GPU's progress too. The census needs the renderer to load
+Vulkan through the host, as it does on Windows; on Linux it opens `libvulkan.so.1` itself, and the census refuses.
+Where the renderer diffs its write-backs on the GPU (a mirrored pool), that pass's dispatch and its table's address
+enter the census too: if two runs of one renderer differ there, compare with `RX_VK_WB_DIFF=0` on both sides. The
+storage hash is each storage buffer's last dispatch's result. The bench measures the CPU's side of the replay: its
+shaders are a few instructions and its target 256 x 256, so the GPU's time is not the game's. A gain here still needs the game's A/B ([above](#measure-a-change)) before it is
+claimed. In `tests/run_all.py`, without a GPU, the bench's self-test runs: its streams, programs and census hashing.
 
 ### Measure the build time
 

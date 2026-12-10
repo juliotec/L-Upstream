@@ -5,8 +5,9 @@ mod give him items. It is what a tracker, a randomizer's client or a multiworld 
 reference is [longshot/items](reference.md#longshotitems); how the game does it underneath is
 [docs/dev/reference/items.md](../dev/reference/items.md).
 
-> **Preview.** Built from reading the game's code; the feature tests ([a mod's own tests in the game](../dev/developing.md#run-the-game-for-a-test)) are its only runs in the game, and the list below says what they have not yet confirmed. [docs/dev/reference/items.md](../dev/reference/items.md#what-a-game-run-has-to-confirm)
-> lists what a first run will confirm.
+> **Preview.** Windows game runs confirmed that a mod can give an item in play, that its grant stays within its
+> profile, and that an unsaved grant is given again after restarting in the same save profile.
+> The developer reference lists [what a game run still has to confirm](../dev/reference/items.md#what-a-game-run-has-to-confirm).
 
 ## Two events: a check, and an item
 
@@ -63,23 +64,33 @@ import { grant } from "longshot/items";
 // needs "items.grant" in mod.toml's permissions, and "multiplayer": "all" or "host"
 const result = await grant("Item_Bomb", { count: 5, key: "ap-item-42" });   // "given" once it arrived, or "known"
 void grant("Item_Melody_SariaSong");                                        // one, with no key: no need to wait
+void grant("Obj_Rupee_Red", { show: true });                                // the game's pickup window shows it
 ```
 
 `grant(item, options)` answers with a **Promise** that settles when the grant is done: `"given"` once the item has
 reached Link (at the frame after its `granted`), `"known"` at once when a grant with this key was made before, and
 `"dropped"` when the game takes nothing of that name. A pouch with no room keeps it waiting, the Promise too. It takes
-an options record, `{ count, key }` ([GrantOptions](reference.md#grantoptions-record)):
-both may be left out (one, no key), and so may the record. `count` is 1 to 999; a `key` is 1 to 200 bytes. A name that
+an options record, `{ count, key, show }` ([GrantOptions](reference.md#grantoptions-record)):
+each may be left out (one, no key, no window), and so may the record. `count` is 1 to 999; a `key` is 1 to 200 bytes. A name that
 is not an item's name is `UnknownNameError`; a count or key out of range `ArgumentError`; a full queue (65,536 grants)
 `LimitError`. An item a mod's [content module](content.md) added is named by its id, `"owner/name:Rupee7"`, or
 `":Rupee7"` for the mod's own (its game name, `Obj_M37444242_Rupee7`, works too); `held` takes the same.
 
 - The grant **waits in the mod's queue** and is given at the next frame where the game can take an item: in play, not
   in a cutscene, not loading. One is given a frame.
-- The queue is **kept on the PC** (`longshot_mod_items.txt` in the user folder), so a crash or a quit does not lose a
-  grant: the next session gives it.
-- **A key makes a grant once only.** With a key, a second `grant` with the same key does nothing and settles `known`,
-  in this session and later ones. A multiworld client uses the server's item index (or the sender and the location) as
+- The queue is **kept on the PC**, beside the saves it is for, so a crash or a quit does not lose a grant: the next
+  session gives it. Its file, `longshot_mod_items.txt`, is in one of three places:
+  - a launcher profile's run: the profile's `saves/modstore/`;
+  - a mod's own save profile (`"saves": "separate"`): `.profiles/<its folder>/` of that run's `modstore/` (the launcher
+    profile's `saves/modstore/`, or the user folder's `modstore/` without one);
+  - a run with neither: the user folder.
+
+  Each launcher profile, and each save profile of a mod's own, has a queue of its own: a grant made in one is never
+  given in another's saves.
+- **A key makes a grant once only**, within the queue it is in (one launcher profile's, one save profile's). With a
+  key, a second `grant` with the same key does nothing and settles `known`, in this session and later ones. Keys from
+  before Longshot kept a queue per profile are in the user folder's file, which a profile's run no longer reads: such a
+  key is not known there, and a grant with it is given once more. A multiworld client uses the server's item index (or the sender and the location) as
   the key, and can then grant everything the server sends after a reconnect without counting.
 - **Saves and loads.** A grant given since the game last saved is not in the save. When a save is loaded, such grants
   wait in the queue again and are given again; once the game has saved after a grant, a load does not give it again.
@@ -91,6 +102,20 @@ granted.on((e) => {
 });
 ```
 
+- **`show: true` asks for the game's own pickup window** once the item is given: the window over Link with the item's
+  picture and how many he has now, as when he picks one up (a rupee given this way shows the wallet's new count). It is
+  best effort: the item is given whether or not its window shows.
+  - The game shows one at a time: each waits until the window shows nothing, and until the game has been in play, out
+    of a load and an event (a cutscene, a map's arrival), for 60 frames in a row since the first window waiting was
+    queued (about a second at 60 frames a second); then the game's own short wait before it appears. The waits are counted in frames, so they last longer at a lower frame rate.
+  - At most 16 windows wait; one more is not shown (the log says so once). A window that waited 1,800 frames for its
+    turn is let go, and so are the windows not shown yet at a map's load (as the game's own window for a pickup cut off
+    by a loading zone) and those of a mod that stops.
+  - None shows for a song or a dungeon item (flags, which the window has no picture for), a grant that waited for room,
+    one given again (a save loaded, the game's next start: the window is not kept in the queue's file, and a window is
+    for the moment you asked), or on a game build Longshot cannot find the window in (its locations absent).
+  - Windows in a row are each cut short by the next, as the game's own pickups made in a row are.
+  - In the fake game, `game.pickUpWindows` lists the windows shown (`{ item, frame }`).
 - `pending()` says how many of your grants wait.
 - `remove(item, { count })` takes items from Link at the call (count 1 to 999, one when left out; a song by unlearning
   it), in play only: elsewhere it takes nothing and returns `false`. Nothing is queued, a load does not give it back,

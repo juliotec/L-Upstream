@@ -32,7 +32,7 @@ void rx_close_asked(void);   /* host/rx_backend.c */
 #endif
 #include "game_settings.h"   /* the game's settings snapshot */
 
-void hos_restart_ask(void);        /* (host/hos_close.c) */
+uint32_t hos_restart_window(int foreground);   /* (host/hos_close.c) */
 void hos_window_closed_exit(void);
 int hos_text_focus(void);          /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
 void hos_text_put(uint32_t c);
@@ -86,6 +86,12 @@ static int game_menu_open;
    menu takes, stay their controls'. host/nn_hid.c mouse_buttons_arm) */
 static volatile LONG game_menu_mouse;
 int hos_mouse_in_game_menu(void) { return (int)game_menu_mouse; }
+/* (nn_hid.c) Linux's game screens with the mouse let go and no pointing of their own (host/posix/display_sdl.c): here the
+   game's menus point with it, hos_mouse_in_game_menu */
+int hos_mouse_screen_buttons(uint32_t *down) {
+    *down = 0;
+    return 0;
+}
 static volatile LONG64 game_menu_seen_ns;
 static HosPointer game_pointer = HOS_POINTER_INIT;
 /* The cursor over the game's window, in play and in the game's menus (not the Insert menu), is shown until the pads or
@@ -133,10 +139,79 @@ static int gm_move_counts(int shown, LONG x, LONG y, LONG ax, LONG ay, LONG slac
     return shown ? dx || dy : dx > slack || dy > slack;
 }
 
-int hos_mouse_pointer(MkwVkPointer *out) { return hos_pointer_take(&pointer, out); }
 
-/* Publish client coordinates on the DPI-aware window thread, including the exact button event point. */
-static void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) {
+/* (longshot, MkwVkHost.ui_hits, version 100) where a click in the game's picture is the UI's: its windows open there and an
+   open dropdown's options, as last drawn, in the pixels of a picture ui_hits_w x ui_hits_h. Each press and the wheel are
+   tested at their own point, once, as they come (a click before the next frame is still the window's by where it is),
+   and the owner chosen then goes on through the capture and the mailboxes. Not while the camera has the mouse: its
+   cursor is hidden, and every click is the camera's. The presenting thread tells; the window's thread reads */
+static SRWLOCK ui_hits_lock = SRWLOCK_INIT;
+static float (*ui_hits_rect)[4];   /* every one the UI gave: grown to fit, never shrunk */
+static uint32_t ui_hits_n, ui_hits_cap, ui_hits_w, ui_hits_h;
+static uint32_t ui_held;   /* the buttons whose press was the UI's: their release is its too */
+static int ui_waiting;   /* the UI has not answered a press it read yet (ui_hits_lock: told with the rectangles that answer) */
+static int64_t ui_press_ns;   /* when the last press was given to the UI (hos_now_ns; window-thread only) */
+#define UI_ANSWER_NS 250000000LL   /* (a UI that has not answered in this long: a stalled one; clicks go on as before) */
+void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_t height, uint32_t waiting) {
+    if (!rects) n = 0;
+    AcquireSRWLockExclusive(&ui_hits_lock);   /* (the rectangles and the answer together: a click sees both or neither) */
+    if (n > ui_hits_cap) {   /* (all of them, however many windows the mods have open: none dropped) */
+        void *grown = realloc(ui_hits_rect, (size_t)n * sizeof *ui_hits_rect);
+        if (grown) ui_hits_rect = (float (*)[4])grown, ui_hits_cap = n;
+        else n = ui_hits_cap;
+    }
+    for (uint32_t i = 0; i < n; i++)
+        for (int j = 0; j < 4; j++) ui_hits_rect[i][j] = rects[i * 4 + j];
+    ui_hits_n = n, ui_hits_w = width, ui_hits_h = height;
+    ui_waiting = waiting != 0;
+    ReleaseSRWLockExclusive(&ui_hits_lock);
+}
+/* the renderer's read of the UI's pointer: a press it takes waits for the UI's answer, from the same step (a click
+   between the read and the mark sees it unread or waiting, never neither) */
+int hos_mouse_pointer(MkwVkPointer *out) {
+    AcquireSRWLockExclusive(&ui_hits_lock);
+    const int active = hos_pointer_take(&pointer, out);
+    if (active && out->pressed) ui_waiting = 1;   /* (until the renderer says the UI answered it) */
+    ReleaseSRWLockExclusive(&ui_hits_lock);
+    return active;
+}
+/* one look at the UI's state for a press at a point of the client area (cw x ch), the mouse free: over one of its
+   windows (the return), and, in `due` when asked, whether its answer to a press it was given is still to come (read,
+   not yet ticked: a press on a window that takes the focus, whose rectangles come with the next frame; or not read
+   yet), so a left click that misses is still its, never the camera's, and the click that takes that focus away reaches
+   it. Both from one snapshot: the answer and the rectangles it brings are told together */
+static int ui_hit(POINT at, LONG cw, LONG ch, int *due) {
+    if (due) *due = 0;
+    if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) || cw <= 0 || ch <= 0) return 0;
+    int hit = 0;
+    AcquireSRWLockShared(&ui_hits_lock);
+    const float x = (float)at.x * (float)ui_hits_w / (float)cw, y = (float)at.y * (float)ui_hits_h / (float)ch;
+    for (uint32_t i = 0; i < ui_hits_n && !hit; i++) {
+        const float *r = ui_hits_rect[i];
+        hit = x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
+    }
+    if (due && !hit)
+        *due = hos_now_ns() - ui_press_ns < UI_ANSWER_NS && (ui_waiting || hos_pointer_pending_press(&pointer));
+    ReleaseSRWLockShared(&ui_hits_lock);
+    return hit;
+}
+/* the UI owns a press or the wheel at client point `at`: the Insert menu is open, or it is over one of its windows;
+   `due`, when asked: a left click there is still its, its answer to the last one to come (ui_hit) */
+static int ui_owns_at(HWND w, POINT at, int *due) {
+    RECT rc;
+    if (due) *due = 0;
+    return menu_open || (GetClientRect(w, &rc) && ui_hit(at, rc.right, rc.bottom, due));
+}
+/* the same at a button message's point (its lp: client coordinates) */
+static int ui_owns(HWND w, LPARAM lp, int *due) {
+    const POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
+    return ui_owns_at(w, at, due);
+}
+
+/* Publish client coordinates on the DPI-aware window thread, including the exact button event point. A press, a release
+   and the wheel go to the UI's mailbox when `to_ui` (its owner, chosen once at the event), else to the game menu's: never
+   both */
+static void pointer_publish_to(HWND w, POINT at, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
     if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;
     RECT rc = {0};
     POINT screen = at;
@@ -152,14 +227,18 @@ static void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) {
     const int inside = at.x >= 0 && at.y >= 0 && at.x < rc.right && at.y < rc.bottom;
     const int active = valid && !IsIconic(w) && GetForegroundWindow() == w &&
                        ((inside && over) || GetCapture() == w);
-    sample.pressed = menu_open ? pressed : 0, sample.wheel = menu_open ? wheel : 0;
+    sample.pressed = to_ui ? pressed : 0, sample.released = to_ui ? released : 0, sample.wheel = to_ui ? wheel : 0;
     hos_pointer_publish(&pointer, sample, active);
-    sample.pressed = pressed, sample.wheel = wheel;
+    sample.pressed = to_ui ? 0 : pressed, sample.released = 0, sample.wheel = to_ui ? 0 : wheel;
     hos_pointer_publish(&game_pointer, sample, active && game_menu_open && !menu_open);
+}
+/* A press or the wheel there: the UI's while the Insert menu is open, else the game menu's */
+static void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) {
+    pointer_publish_to(w, at, pressed, 0, wheel, menu_open);
 }
 
 /* Moving/resizing with a stationary cursor also changes its client point. */
-static void pointer_update(HWND w, uint32_t pressed, int wheel) {
+static void pointer_update_to(HWND w, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
     if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;   /* mouse_capture cleared both mailboxes on entry */
     POINT at = {0};
     if (!GetCursorPos(&at) || !ScreenToClient(w, &at)) {
@@ -167,8 +246,9 @@ static void pointer_update(HWND w, uint32_t pressed, int wheel) {
         hos_pointer_reset(&game_pointer);
         return;
     }
-    pointer_publish_at(w, at, pressed, wheel);
+    pointer_publish_to(w, at, pressed, released, wheel, to_ui);
 }
+static void pointer_update(HWND w, uint32_t pressed, int wheel) { pointer_update_to(w, pressed, 0, wheel, menu_open); }
 
 static HANDLE renderer_up;
 static int fullscreen;
@@ -525,11 +605,20 @@ static void game_menu_press(LPARAM lp, LONG bit) {
     gm_mouse_used();
     pointer_publish_at(hwnd, at, (uint32_t)bit, 0);
 }
-static void menu_press(HWND w, LPARAM lp, LONG bit) {   /* (a click while the menu is open: the menu's) */
+static void menu_press(HWND w, LPARAM lp, LONG bit) {   /* (a click the UI owns (ui_owns): the Insert menu's or a UI window's) */
     const POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
     gm_mouse_used();   /* (the mouse used, as on Linux: a click that closes the menu leaves the cursor shown, its idle delay anew) */
     SetCapture(w);   /* a drag past the window edge still reaches it */
-    pointer_publish_at(w, at, (uint32_t)bit, 0);
+    ui_held |= (uint32_t)bit;   /* (its release is the UI's too) */
+    ui_press_ns = hos_now_ns();   /* (its answer due: ui_hit) */
+    pointer_publish_to(w, at, (uint32_t)bit, 0, 0, 1);
+}
+/* a button let go: its release to the UI when the press was its (or the Insert menu is open), latched, so a press and its
+   release between two of the renderer's reads are both seen */
+static void pointer_release(HWND w, uint32_t bit) {
+    const int ui = menu_open || (ui_held & bit) != 0;
+    ui_held &= ~bit;
+    pointer_update_to(w, 0, ui ? bit : 0, 0, ui);
 }
 /* (longshot) the clipboard's first line into the Insert menu's text field that has the keyboard (Ctrl+V, Shift+Insert, or the
    menu's own Paste: WM_APP + 12), as typed: its characters as code points, a pair of UTF-16 halves as one */
@@ -728,7 +817,21 @@ int hos_window_menu_mouse(int free, int esc_opened) {
 void hos_window_restart(void) { if (hwnd) PostMessageA(hwnd, WM_APP + 9, 0, 0); }
 void hos_window_quit(void) { if (hwnd) PostMessageA(hwnd, WM_CLOSE, 0, 0); }
 
+static DWORD foreground_pid(void) {
+    HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    if (front) GetWindowThreadProcessId(front, &pid);
+    return pid;
+}
+
+static void log_managed_reveal(void) {
+    const DWORD pid = foreground_pid(), ours = GetCurrentProcessId();
+    hos_log("display: managed first reveal (foreground process %lu, game process %lu)",
+            (unsigned long)pid, (unsigned long)ours);
+}
+
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    static int restart_waiting_for_enter;
     switch (msg) {
     case WM_APP + 17:   /* (longshot: the pop-out windows asked changed, MkwVkHost.popouts) */
         popouts_sync();
@@ -747,21 +850,27 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         pointer_tracking = 0;
         pointer_update(w, 0, 0);
         return 0;
-    case WM_MOUSEWHEEL:
-        if (menu_open || game_menu_open) pointer_update(w, 0, GET_WHEEL_DELTA_WPARAM(wp));   /* (hidden or not) */
+    case WM_MOUSEWHEEL: {   /* (the UI's over one of its windows at the message's own point; else the game menu's) */
+        POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};   /* (the screen's point the wheel turned at, not the cursor's now) */
+        const int known = ScreenToClient(w, &at);
+        const int ui = menu_open || (known && ui_owns_at(w, at, NULL));
+        if ((ui || game_menu_open) && known) pointer_publish_to(w, at, 0, 0, GET_WHEEL_DELTA_WPARAM(wp), ui);   /* (hidden or not) */
+        else if (ui || game_menu_open) pointer_update_to(w, 0, 0, GET_WHEEL_DELTA_WPARAM(wp), ui);
         else if ((LONG64)hos_now_ns() - InterlockedCompareExchange64(&play_wheel_ns, 0, 0) < 200000000LL)
             InterlockedExchangeAdd(&play_wheel, GET_WHEEL_DELTA_WPARAM(wp));   /* (a screen that takes the wheel only) */
         return 0;
+    }
     case WM_RBUTTONDOWN:
-        if (menu_open) menu_press(w, lp, HOS_MOUSE_RIGHT);
+        if (ui_owns(w, lp, NULL)) menu_press(w, lp, HOS_MOUSE_RIGHT);
         else if (game_menu_open) game_menu_press(lp, HOS_MOUSE_RIGHT);
         return 0;
     case WM_MBUTTONDOWN:
-        if (menu_open) menu_press(w, lp, HOS_MOUSE_MIDDLE);
+        if (ui_owns(w, lp, NULL)) menu_press(w, lp, HOS_MOUSE_MIDDLE);
         else if (game_menu_open) game_menu_press(lp, HOS_MOUSE_MIDDLE);
         return 0;
     case WM_XBUTTONDOWN:   /* (the side buttons, Mouse 4 and 5: the Insert menu's, so a Keybind can take one, #3226; in a
-                              game menu and in play their controls', read by nn_hid.c, so not game_menu_press) */
+                              game menu and in play their controls', read by nn_hid.c, so not game_menu_press, nor a mod
+                              window's under the pointer: a game binding on them would count as well) */
         if (!menu_open) break;
         menu_press(w, lp, button_bit(msg, wp));
         return TRUE;
@@ -770,7 +879,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MBUTTONUP:
     case WM_XBUTTONUP:
         if (GetCapture() == w && !(wp & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) ReleaseCapture();
-        pointer_update(w, 0, 0);
+        pointer_release(w, button_bit(msg, wp));
         if (msg != WM_XBUTTONUP) return 0;
         if (menu_open) return TRUE;
         break;   /* (out of the Insert menu a side button goes on to DefWindowProc, as before) */
@@ -839,11 +948,14 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return DefWindowProcA(w, msg, wp, lp);
     }
-    case WM_LBUTTONDOWN:
-        if (menu_open) menu_press(w, lp, HOS_MOUSE_LEFT);
+    case WM_LBUTTONDOWN: {   /* (the Insert menu's, a UI window's under the free pointer, a game menu's, else the camera's) */
+        int due = 0;   /* (one look: the UI's rectangles and its answer as they were together) */
+        if (ui_owns(w, lp, &due)) menu_press(w, lp, HOS_MOUSE_LEFT);
         else if (game_menu_open) game_menu_press(lp, HOS_MOUSE_LEFT);
+        else if (due) menu_press(w, lp, HOS_MOUSE_LEFT);   /* (the UI's answer to its last click not in yet) */
         else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(w, 1);
         return 0;
+    }
     case WM_KEYDOWN: {
         extern void hos_vk_note_key_press(unsigned key);
         extern int hos_keyboard_counts(int key);
@@ -941,9 +1053,6 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         pointer_update(w, 0, 0);
         return 0;
-    case WM_ACTIVATEAPP:   /* (Pause in background, host/background_pause.c: a held game looks again at once) */
-        hos_background_focus_changed();
-        break;
     case WM_SETFOCUS:
         gm_focus_changed(1);
         cursor_shape_now(w);
@@ -996,12 +1105,36 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP + 13:
         show_game_window(w);
         if (hos_monitor_start_fullscreen()) set_fullscreen(w, 1);
+        log_managed_reveal();
         launcher_game_ready();
         return 0;
     case WM_APP + 9:   /* (the Insert menu's Restart now: closed as by the player, then started again by the builder: host/hos_close.c) */
-        hos_restart_ask();
+        /* Enter confirms on key-down. Wait for its key-up while we still own the foreground, since input
+           delivered elsewhere after hiding can revoke the grant. GetKeyState follows this thread's queue. */
+        if (GetKeyState(VK_RETURN) < 0 && foreground_pid() == GetCurrentProcessId()) {
+            restart_waiting_for_enter = 1;
+            return 0;
+        }
+        goto restart;
+    case WM_ACTIVATEAPP:   /* (Pause in background, host/background_pause.c: a held game looks again at once) */
+        hos_background_focus_changed();
+        if (wp || !restart_waiting_for_enter) break;
+        goto restart;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        if (wp != VK_RETURN || !restart_waiting_for_enter) break;
+    restart: {
+        restart_waiting_for_enter = 0;
+        const int foreground = msg != WM_ACTIVATEAPP && foreground_pid() == GetCurrentProcessId();
+        const DWORD builder = hos_restart_window(foreground);
+        /* The builder has accepted the restart. Pass it the grant before hiding, provided we still own the
+           foreground. The builder can pass it on when it starts the replacement. */
+        if (builder && foreground && foreground_pid() == GetCurrentProcessId())
+            AllowSetForegroundWindow(builder);
+    }
         /* fall through */
     case WM_CLOSE:
+        restart_waiting_for_enter = 0;
         /* Release cursor capture and hide the window immediately so the player
            doesn't see a frozen game window while pipeline cache save, swapchain
            retirement, and save/pad cleanup finish synchronously. The HWND stays
@@ -1150,6 +1283,11 @@ typedef struct Pop {
     uint8_t *pix;
     uint32_t pw, ph, pcap;
     int fresh;
+    uint8_t *spare;   /* (the window's thread's: the picture swapped out of pix to be painted, its buffer reused) */
+    uint32_t scap;
+    HBITMAP dib;   /* (the window's thread's: what UpdateLayeredWindow takes, kept while its size holds) */
+    void *dib_bits;
+    uint32_t dw, dh;
 } Pop;
 static Pop pops[POP_MAX];
 static SRWLOCK pop_lock = SRWLOCK_INIT;
@@ -1242,48 +1380,89 @@ void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_
             if (!n) break;
             p->pix = n, p->pcap = need;
         }
-        /* (premultiplied as Windows takes it: no colour above its alpha, which an sRGB image's encoding can leave at an
-           edge's partly covered pixels) */
-        for (uint32_t y = 0; y < h; y++) {
-            const uint8_t *s = (const uint8_t *)bgra + (size_t)y * stride;
-            uint8_t *d = p->pix + (size_t)y * w * 4;
-            for (uint32_t x = 0; x < w; x++, s += 4, d += 4) {
-                const uint8_t a = s[3];
-                d[0] = s[0] < a ? s[0] : a, d[1] = s[1] < a ? s[1] : a, d[2] = s[2] < a ? s[2] : a, d[3] = a;
-            }
-        }
-        p->pw = w, p->ph = h, p->fresh = 1, to = p->w;
+        /* (a plain copy on the thread that presents, which the game waits for: what Windows needs of it, pop_paint, is
+           done on the window's thread) */
+        if (stride == w * 4) memcpy(p->pix, bgra, (size_t)need);
+        else
+            for (uint32_t y = 0; y < h; y++) memcpy(p->pix + (size_t)y * w * 4, (const uint8_t *)bgra + (size_t)y * stride, (size_t)w * 4);
+        if (!p->fresh) to = p->w;   /* (one message till it is painted: the newest is what it paints) */
+        p->pw = w, p->ph = h, p->fresh = 1;
         break;
     }
     ReleaseSRWLockExclusive(&pop_lock);
-    if (to) PostMessageW(to, WM_APP + 18, 0, 0);
+    if (to && !PostMessageW(to, WM_APP + 18, 0, 0)) {
+        /* (not posted, its thread's queue full: no paint will clear fresh, so it is cleared here and the next picture
+           posts again; none was on its way, as fresh was clear before this one. This picture is not painted: the
+           window keeps the one before until the next comes) */
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(to);
+        if (p) p->fresh = 0;
+        ReleaseSRWLockExclusive(&pop_lock);
+    }
+}
+
+/* (pop_lock held) the newest picture swapped out of pix into spare, no copy, and returned with its size; NULL when none is
+   waiting. fresh is cleared so the next picture posts again, even when this one could not be painted. */
+static const uint8_t *pop_take(Pop *p, uint32_t *pw, uint32_t *ph) {
+    if (!p || !p->fresh || !p->pix) return NULL;
+    uint8_t *const t = p->spare;
+    const uint32_t tcap = p->scap;
+    p->spare = p->pix, p->scap = p->pcap, p->pix = t, p->pcap = tcap;
+    *pw = p->pw, *ph = p->ph;
+    p->fresh = 0;
+    return p->spare;
+}
+
+/* (its window's thread) the DIB a picture of pw x ph is premultiplied into, kept while its size holds and made again,
+   the old one deleted, when the size changed (a larger picture never goes into a smaller DIB); NULL when it could not
+   be made, tried again at the next picture */
+static uint8_t *pop_dib(Pop *p, HDC mem, uint32_t pw, uint32_t ph) {
+    if (p->dib && p->dw == pw && p->dh == ph) {
+        GdiFlush();   /* (GDI done with it before it is written again) */
+        return (uint8_t *)p->dib_bits;
+    }
+    if (p->dib) DeleteObject(p->dib);
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = (LONG)pw, bi.bmiHeader.biHeight = -(LONG)ph;   /* (top-down) */
+    bi.bmiHeader.biPlanes = 1, bi.bmiHeader.biBitCount = 32, bi.bmiHeader.biCompression = BI_RGB;
+    p->dib_bits = NULL;
+    p->dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &p->dib_bits, NULL, 0);
+    if (p->dib && !p->dib_bits) DeleteObject(p->dib), p->dib = NULL;
+    p->dw = p->dib ? pw : 0, p->dh = p->dib ? ph : 0;
+    return p->dib ? (uint8_t *)p->dib_bits : NULL;
 }
 
 /* (its window's thread) the newest picture put on the layered window, which takes its size; shown the first time */
 static void pop_paint(HWND w) {
     uint32_t pw = 0, ph = 0;
-    void *bits = NULL;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
     HDC screen = GetDC(NULL), mem = CreateCompatibleDC(screen);
     HBITMAP bmp = NULL;
     int first = 0;
     POINT at = {0, 0};
+    const uint8_t *pic = NULL;
     AcquireSRWLockExclusive(&pop_lock);
     Pop *p = pop_of_window(w);
-    if (p && p->fresh && p->pix) {
-        pw = p->pw, ph = p->ph;
-        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-        bi.bmiHeader.biWidth = (LONG)pw, bi.bmiHeader.biHeight = -(LONG)ph;   /* (top-down) */
-        bi.bmiHeader.biPlanes = 1, bi.bmiHeader.biBitCount = 32, bi.bmiHeader.biCompression = BI_RGB;
-        bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        if (bmp && bits) memcpy(bits, p->pix, (size_t)pw * ph * 4);
-        p->fresh = 0;
+    /* (swapped out, no copy: the premultiply below runs after the lock is let go, so a present that hands the next
+       picture never waits for its per-pixel loop) */
+    pic = pop_take(p, &pw, &ph);
+    ReleaseSRWLockExclusive(&pop_lock);
+    /* (spare, the DIB and shown are this thread's alone: popouts_sync, which frees them, runs on it too) */
+    uint8_t *d = pic ? pop_dib(p, mem, pw, ph) : NULL;
+    if (d) {
+        /* (premultiplied as Windows takes it: no colour above its alpha, which an sRGB image's encoding can leave at an
+           edge's partly covered pixels) */
+        const uint8_t *s = pic;
+        for (size_t i = 0, n = (size_t)pw * ph; i < n; i++, s += 4, d += 4) {
+            const uint8_t a = s[3];
+            d[0] = s[0] < a ? s[0] : a, d[1] = s[1] < a ? s[1] : a, d[2] = s[2] < a ? s[2] : a, d[3] = a;
+        }
+        bmp = p->dib;
         first = !p->shown;
         p->shown = 1;
     }
-    ReleaseSRWLockExclusive(&pop_lock);
-    if (bmp && bits) {
+    if (bmp) {
         HGDIOBJ old = SelectObject(mem, bmp);
         SIZE size = {(LONG)pw, (LONG)ph};
         POINT src = {0, 0};
@@ -1295,7 +1474,6 @@ static void pop_paint(HWND w) {
         SelectObject(mem, old);
         if (first) ShowWindow(w, SW_SHOWNA);   /* (the game keeps the keyboard: a click on it gives it the focus) */
     }
-    if (bmp) DeleteObject(bmp);
     DeleteDC(mem);
     ReleaseDC(NULL, screen);
 }
@@ -1378,6 +1556,11 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         ReleaseSRWLockExclusive(&pop_lock);
         return 0;
     }
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        /* The pop-out shares the game window's thread and may have received the confirming Enter. */
+        if (wp == VK_RETURN && hwnd) wndproc(hwnd, msg, wp, lp);
+        break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         if (msg == WM_SYSKEYDOWN && wp != VK_F10) break;   /* (Alt+F4 and the rest: Windows') */
@@ -1501,7 +1684,8 @@ static void popouts_sync(void) {
         float size[2] = {p->size[0], p->size[1]};
         if (!p->made && p->w) {
             gone = p->w;
-            free(p->pix);
+            free(p->pix), free(p->spare);
+            if (p->dib) DeleteObject(p->dib);
             memset(p, 0, sizeof *p);
         } else if (p->made && p->w) {
             if (!p->titled) wcscpy(title, p->title), p->titled = 1, retitle = 1;

@@ -176,21 +176,33 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.sync_all()
 }
 
-/// `bytes` written to `path` in place, with `<path>.bak` holding them while it is written ([`Profile::write`]).
+/// `bytes` written to `path` in place ([`crate::write_file_in_place`]: a write that fails part way leaves the file as
+/// it was), with `<path>.bak` holding them while it is written ([`Profile::write`]).
 ///
 /// # Errors
 /// The `.bak` or the file could not be written.
 pub fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_in_place_if(path, bytes, &|| true).map(|_| ())
+}
+
+/// [`write_in_place`], `go` asked once `<path>.bak` is flushed, before the file is touched: `false` (a caller whose
+/// deadline passed meanwhile, the `.bak`'s flush slow) takes the `.bak` away and leaves the file as it was,
+/// `Ok(false)`. `Ok(true)`: written.
+///
+/// # Errors
+/// The `.bak` or the file could not be written.
+pub fn write_in_place_if(path: &Path, bytes: &[u8], go: &dyn Fn() -> bool) -> std::io::Result<bool> {
     let mut bak = path.as_os_str().to_owned();
     bak.push(".bak");
     let bak = std::path::PathBuf::from(bak);
     write_whole(&bak, bytes)?;
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
-    f.write_all(bytes)?;
-    f.set_len(bytes.len() as u64)?;
-    f.sync_all()?;
+    if !go() {
+        let _ = std::fs::remove_file(&bak);
+        return Ok(false);
+    }
+    crate::in_place::write_file_in_place(path, bytes)?;
     let _ = std::fs::remove_file(&bak);
-    Ok(())
+    Ok(true)
 }
 
 impl Default for Profile {
@@ -248,11 +260,11 @@ impl Profile {
     /// Written to `path` in place, never a file moved over it: a confined game's sandbox grants the file it was
     /// given (Landlock and the Windows grant bind the file itself), and one moved over it would be refused to the game
     /// for the rest of its run. The new text goes to `<path>.bak` first, flushed, so a write cut short leaves it there;
-    /// then the file is written, cut to its length and flushed, and `<path>.bak` taken away. Callers hold the profile's
-    /// edit lock.
+    /// then the file is written, cut to its length and flushed (what it held put back if that fails part way), and
+    /// `<path>.bak` taken away. Callers hold the profile's edit lock.
     ///
     /// # Errors
-    /// The file could not be written (`<path>.bak` then holds the text that was to be written).
+    /// The file could not be written (`<path>.bak` then holds the text that was to be written, the file what it held).
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         write_in_place(path, self.to_text().as_bytes())
     }

@@ -33,6 +33,18 @@ pub const EVENT_REASON: Field<u64> = Field::new(0x68);
 pub const EVENT_POINTERS: [(u64, u64); 6] =
     [(0x20, 0x60), (0x30, 0x70), (0x38, 0x68), (0x48, 0x74), (0x50, 0x74), (0x60, EVENT_NAME)];
 
+// ---- the pickup window (the event action OneShotRequestOpenPickUpWindow's) ----
+
+/// The key the action looks the pickup window's screen up by, in the UI's screens.
+pub const PICKUP_SCREEN_KEY: u64 = 0x3f4f_927f;
+/// In the screen: a request waits (1) until the window takes it.
+pub const PICKUP_PENDING: Field<u8> = Field::new(0x340);
+/// In the screen: what is left of the wait before a request is shown (the action asks for one; the window counts it
+/// down each frame it runs).
+pub const PICKUP_DELAY: Field<f32> = Field::new(0x374);
+/// In the screen: the window's two show timers, above 0 while it shows an item (a request taken then is dropped).
+pub const PICKUP_SHOWING: [Field<f32>; 2] = [Field::new(0x378), Field::new(0x37c)];
+
 // ---- the pouch manager's count (QueryGetPouchContentNumByActorName's) ----
 
 /// The count's frame below the caller's stack, 16-aligned: a pointer to the name at +0, the name at +0x10.
@@ -51,6 +63,25 @@ pub const SCAN_MAX: u32 = 64;
 pub const COUNT_MAX: i32 = 999;
 /// A dungeon's small keys held are at most this.
 pub const SMALL_KEYS_MAX: i64 = 99;
+
+// ---- Equipped items and the Quick Select list ----
+
+/// The age index in the pouch state, 0 for adult and 1 for child.
+pub const SHORTCUT_AGE: Field<u8> = Field::new(1472);
+/// The pouch's embedded player save context passed to the equipment and magic value accessors.
+pub const POUCH_SAVE_CONTEXT: Field<u64> = Field::new(0x3bc0);
+/// The live equipment slots behind the pouch.
+pub const LIVE_EQUIPMENT: Field<u64> = Field::new(1136);
+/// The number of groups in a native equipment or Quick Select list.
+pub const SHORTCUT_GROUP_COUNT: Field<u32> = Field::new(8);
+/// The native list's array of group pointers.
+pub const SHORTCUT_GROUPS: Field<u64> = Field::new(0x10);
+/// A native actor name wrapper's string pointer.
+pub const ACTOR_NAME: Field<u64> = Field::new(0);
+/// The saved Link register in a standard frame record.
+pub const FRAME_RETURN_ADDRESS: Field<u64> = Field::new(8);
+/// The Quick Select opener's resolved actor wrapper lies this far below its frame pointer.
+pub const WHEEL_ACTOR_BELOW_FP: u64 = 552;
 
 #[cfg(test)]
 mod tests {

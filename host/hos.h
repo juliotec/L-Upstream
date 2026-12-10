@@ -213,6 +213,8 @@ void hos_fatal(Ctx *c, const char *fmt, ...);
 uint64_t hos_sys_alloc(uint64_t size, uint64_t align);     /* zeroed, from the system region, never freed */
 uint64_t hos_region_alloc(uint64_t size, uint64_t align);  /* address space above the heap */
 void hos_region_free(uint64_t addr);
+void hos_pages_mark_given_back(uint64_t a, uint64_t n, int back);   /* (longshot, hos_mem.c) the game gave the pages back (1), mapped them (0) */
+int hos_pages_given_back(uint64_t a, uint64_t n);   /* (hos_mem.c) 1: a page of [a, a + n) given back and not mapped again */
 int hos_regions(uint64_t (*out)[2], int cap);   /* the regions: {start, end}, at most cap; how many */
 void hos_mem_init(uint64_t image_end);
 int hos_output_page_change_begin(uint64_t addr, uint64_t size);
@@ -246,6 +248,11 @@ uint64_t hos_thread_mask(HosThread *t);
 int hos_thread_priority(HosThread *t, int set, int value);
 int hos_thread_core(HosThread *t);
 int hos_cores(void);
+/* a guest nn::os mutex (its guest address) locked and unlocked by host code as the game's LockMutex and UnlockMutex do
+   (nn_os_sync.c; recursive for the calling guest thread; lr the guest return address, for HOS_MUTEX_WATCH): the lock
+   answers 1 when its first attempt found the mutex owned by another thread */
+int hos_guest_mutex_lock(uint64_t guest, uint64_t lr);
+void hos_guest_mutex_unlock(uint64_t guest, uint64_t lr);
 /* virtual cores (hos_thread.c, HOS_VCORES=1): a guest thread gives its core up for a block (hos_vcore_away: 1 if it
    held one, or ran without one since an escape) and takes one again after it (hos_vcore_back); checkpoints hand it to a
    better waiter that asked */

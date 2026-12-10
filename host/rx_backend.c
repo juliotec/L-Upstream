@@ -429,6 +429,7 @@ void hos_display_paste(void);   /* display.c, posix/display_sdl.c: the clipboard
 void hos_display_text_area(void);   /* (version 66, the same files: the input method's windows placed again, hos_text_area) */
 void hos_display_clipboard(void);   /* (version 66: the clipboard written, hos_clipboard_take) */
 void hos_display_cursor(uint32_t shape);   /* (version 88, the same files: the cursor's shape, MKW_UI_CURSOR_*) */
+void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_t height, uint32_t waiting);   /* (version 100, the same files: where a click is the UI's) */
 /* (version 94, the same files: the pop-out system windows, MkwVkHost.popouts_able, popouts, popout_show) */
 int hos_display_popouts_able(void);
 int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max);
@@ -568,6 +569,8 @@ char *hos_clipboard_take(void) {
 }
 
 int nvn_output_preview_request(uint32_t width, uint32_t height);
+int nvn_program_bound(uint64_t serial);   /* (host/nvn_native.c) */
+int nvn_gpu_snapshot(uint64_t gpu, void *dst, uint64_t n);   /* (host/nvn_native.c) */
 #ifdef _WIN32
 static uintptr_t host_vulkan_loader_proc(void) {
     HMODULE loader = LoadLibraryExA("vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -673,6 +676,9 @@ static const MkwVkHost vk_host = {
     .game_fog_palette_next = game_fog_palette_next,   /* (version 95: fog palette load notifications, game/game.h) */
     .output_picture = host_output_picture,   /* (version 96, longshot) */
     .page_written = host_page_written,   /* (version 97, longshot: one page's write mark, for a read of a page under repair) */
+    .ui_hits = hos_display_ui_hits,   /* (version 100, longshot: a click over a UI window is the UI's, the same files) */
+    .nvn_program_bound = nvn_program_bound,   /* (version 103, longshot: a released program's code kept while a recording binds it) */
+    .nvn_gpu_snapshot = nvn_gpu_snapshot,   /* (version 103, longshot: and read by a copy that holds the mapping, commits nothing) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
@@ -1157,6 +1163,10 @@ int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *he
 }
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx) {
     return vk && vk->shot ? vk->shot(path, after, done, ctx) : 0;
+}
+int rx_control_shot_pair(const char *path, int64_t after,
+                         int (*done)(void*, int64_t, int, const char*), void *ctx) {
+    return vk && vk->version >= 102 && vk->shot_pair ? vk->shot_pair(path, after, done, ctx) : 0;
 }
 /* The mods' screenshots (gfx.screenshot): each asked for is a ticket, its state in a ring of MOD_SHOTS words, the ticket
    times 4 plus its state (0 waiting, 1 written, 2 not written), which the renderer's writing thread sets when it is done.

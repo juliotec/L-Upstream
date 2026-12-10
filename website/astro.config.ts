@@ -42,8 +42,16 @@ export default defineConfig({
       },
     }] },
     title: 'Longshot',
-    description: 'Longshot by Team MagicBean. Guides, project updates, and practical help for your PC adventure.',
+    description: 'Longshot by Team MagicBean: a static recompilation (recomp) that builds a native PC port from your own copy. Guides, project updates, and practical help.',
     favicon: '/branding/longshot.png',
+    // The picture a shared link shows (Discord, Reddit, social sites); Starlight adds the title and description.
+    head: [
+      { tag: 'meta', attrs: { property: 'og:image', content: `${siteUrl}/social/longshot.png` } },
+      { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+      { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+      { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Longshot by Team MagicBean: a native PC recompilation, built on your PC from your own copy.' } },
+      { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+    ],
     customCss: ['./src/styles/theme.css', './src/styles/content.css'],
     components: {
       Header: './src/components/Header.astro',
@@ -67,6 +75,7 @@ export default defineConfig({
       ] },
       { label: 'News', items: [
         { label: 'All news', slug: 'news' },
+        { label: 'Longshot 4.1', slug: 'news/longshot-4-1-0' },
         { label: 'Longshot 4.0', slug: 'news/longshot-4-0-0' },
       ] },
       { label: 'Help', items: [
@@ -84,6 +93,7 @@ export default defineConfig({
       ] },
       { label: 'About', items: [
         { label: 'About Longshot', slug: 'about' },
+        { label: 'What is a recomp?', slug: 'about/recomp' },
         { label: 'Team MagicBean', slug: 'about/team' },
         { label: 'Privacy', slug: 'privacy' },
         { label: 'Discord ↗', link: DISCORD_URL },

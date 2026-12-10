@@ -179,6 +179,27 @@ fields = [
 select sets it while `mode` still says `title` (there is no map yet). `mode` is `loading` for a load once Link is in a map.""" },
 ]
 
+[[enum]]
+name = "EquipmentSlot"
+since = "0.1"
+doc = "A native player equipment slot."
+values = [
+  { name = "weapon", doc = "The sword slot." },
+  { name = "shield", doc = "The shield slot." },
+  { name = "tunic", doc = "The tunic slot." },
+  { name = "accessory", doc = "The accessory assigned to D-pad Up." },
+]
+
+[[record]]
+name = "MagicMeter"
+since = "0.1"
+doc = "The live magic meter in the game's own units."
+fields = [
+  { name = "current", type = "int", doc = "The usable magic." },
+  { name = "capacity", type = "int", doc = "The maximum usable magic, zero before acquisition." },
+  { name = "acquired", type = "bool", doc = "Whether Link has a magic meter." },
+]
+
 [[record]]
 name = "PlayerState"
 since = "0.1"
@@ -532,6 +553,7 @@ not have is an ArgumentError."""
 fields = [
   { name = "count", type = "int", doc = "How many, 1 to 999; 1 when left out." },
   { name = "key", type = "string", doc = "A key that makes the grant once only (such as a multiworld item's index), 1 to 200 bytes; left out, the grant has none." },
+  { name = "show", type = "bool", doc = "`true`: also ask the game's own pickup window to show the item over Link once it is given (its picture and how many he has), as when he picks one up. Best effort: the item is given either way. The windows show one at a time, each when the window is free, after 60 frames of play, out of a load and an event, counted from the first window waiting, and the game's own short wait; at most 16 wait, each let go after 1,800 frames, at a map's load, or when its mod stops. None for a song or a dungeon item (flags, which the window has no picture for), an item that waited for room, a grant given again (a save loaded, a restart), or on a build without the window (`items.grant`'s window locations absent). Left out or `false`: none, as before." },
 ]
 
 [[record]]
@@ -1009,6 +1031,19 @@ fields = [
 ]
 
 [[record]]
+name = "PlayerAttention"
+since = "0.1"
+doc = "What Navi attends to (`player.attention()`): the actor Link can Z-target now, and its kind."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was read in (`Frame.frame`)." },
+  { name = "target", type = "ActorInfo", doc = """The actor she flies to: what the target button would lock on to now, \
+or what Link is locked on to while it is held. Its snapshot, as `actors.info()` gives it.""" },
+  { name = "kind", type = "int", doc = """The game's kind of attention for it (its QueryNaviAttentionType): seen 1 on \
+Kokiri and Saria, 2 on a sign, 3 on an enemy (Peahat larvae); 0 in a short cutscene while she still named the actor \
+(her mode then, not a kind). The game names no kinds.""" },
+]
+
+[[record]]
 name = "ActorLiftEvent"
 since = "0.1"
 doc = "What `actors.lifted`, `actors.thrown` and `actors.dropped` carry."
@@ -1304,6 +1339,15 @@ fields = [
   { name = "right", type = "Stick", doc = "The right stick: the camera." },
   { name = "device", type = "PadDevice", doc = "The kind of controller the player plays with, as the game's Auto button prompts tell it (whatever the player's Button prompts setting shows): `keyboard` with no controller." },
   { name = "gyro", type = "PadGyro?", doc = "The controller's motion as the game is given it, for aiming; null while the game is given a controller lying still (Motion controls off, no controller with a gyroscope, or the game's window behind another)." },
+]
+
+[[record]]
+name = "PositionOptions"
+since = "0.1"
+options = true
+doc = "The options of `player.setPosition` and `actors.setPosition`: each may be left out. A field this version does not have is an ArgumentError."
+fields = [
+  { name = "exact", type = "bool", doc = "True: set exactly where it is asked, by the actor's own direct set (the game's sequences' setting of the player's position), with no collision and no step of the controller's on the way, its velocity kept; shown from the second update after the call, not the next. Only for a character with a controller (Link, an NPC, an enemy): for another the call returns false. Left out or false: the controller's move, as the game's own events move one." },
 ]
 
 [[record]]
@@ -1732,7 +1776,7 @@ name = "EffectPoint"
 since = "0.1"
 doc = "Where in the frame a screen effect runs (`gfx.effect`'s `at`)."
 values = [
-  { name = "beforeUpscale", doc = "On the 3D scene at the render size, before the upscaler (DLSS, FSR, XeSS, the game's own) takes it: what the upscaler then sharpens and keeps from frame to frame. Not reached where the scene is kept in a format the renderer cannot write back (some Render resolution shares, a GPU whose upscale network does not translate): `info()` says so." },
+  { name = "beforeUpscale", doc = "On the 3D scene at the render size, before the upscaler (DLSS, FSR, XeSS, the game's own) takes it: what the upscaler then sharpens and keeps from frame to frame. Reached at every Render resolution (the game's own tone map keeps the scene as RGB9E5 bits, which the renderer reads and packs again; where it cannot, `info()` says `unsupported` and why). Not reached at all on a GPU whose upscale network does not translate, nor with Native HDR's PsychoV35 scene and the game's own upscaler: the effect stays `waiting` there." },
   { name = "afterUpscale", doc = "On the upscaled picture at the output size, before the game draws its HUD over it. The default." },
   { name = "beforeHud", doc = "The last moment before the game's HUD: in this game the HUD is drawn right after the upscale, so this is afterUpscale's moment, after the afterUpscale effects." },
   { name = "output", doc = "At present, on the finished picture with the HUD and frame generation's made frames, before Longshot's overlays: an output effect's (`gfx.outputEffect`). `gfx.effect` does not take it." },
@@ -2654,6 +2698,7 @@ fields = [
   { name = "cpu", type = "string", doc = "The processor's name (\"\" not known)." },
   { name = "gpu", type = "string", doc = "The GPU's name." },
   { name = "driver", type = "string", doc = "The GPU's driver." },
+  { name = "os", type = "string", doc = "The operating system Longshot runs on: `\"Windows\"`, `\"Linux\"` or `\"macOS\"`." },
 ]
 
 [[record]]
@@ -2666,6 +2711,7 @@ fields = [
   { name = "gameFps", type = "number", doc = "The game's own frames a second (with frame generation on, fewer than `fps`)." },
   { name = "frameGeneration", type = "bool", doc = "Frame generation is on." },
   { name = "frameGenerationBy", type = "string?", doc = "Who makes the frames (`\"DLSS FG\"`, `\"FSR 3.1 FG\"`, `\"Built-in FG\"`, `\"DLSS FG paused\"`), null none." },
+  { name = "frameGenerationWith", type = "string?", doc = "`\"MFG Unlocker\"` when the community mod is detected beside the game's program and `frameGenerationBy` is `\"DLSS FG\"` or `\"DLSS FG paused\"`; otherwise null." },
   { name = "targetMs", type = "number", doc = "The frame time the game aims for (the frame rate cap's, or V-Sync's), 0 for none (Uncapped)." },
   { name = "frameMs", type = "number?", doc = "The mean frame time over the last half second; null with no frames in it." },
   { name = "lowFps", type = "number", doc = "The 1% low over the last 10 s: the rate of its slowest 1% of frames; 0 for none." },

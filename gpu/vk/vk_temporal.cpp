@@ -52,6 +52,7 @@
 // in it); =alternate: every other frame the game's own upscale (a test's reference beside the engine's). (The names are
 // DLSS's from before FSR came: they apply to every engine of the chain, FSR 3.1 on it too.)
 #include "vk_temporal.h"
+#include "jitter_tie_bias.h"   // (scene_key: the jittered scene depth for vk_draw.cpp tie_bias_wanted)
 #include "upscale_route.h"   // (the FPS counter footer's record of the gameplay upscale as drawn)
 
 #include <algorithm>
@@ -226,6 +227,8 @@ struct Engine {
 
 struct State {
     std::mutex mu;
+    uint64_t cam_takes = 0, tie_seen = 0;   // (cameras taken; the take the tie key was last published for)
+    std::atomic<uint64_t> jittered_scene{0};   // (jitter_tie::scene_key of this frame's jittered scene depth, 0 none: read without mu)
     Engine engines[5];               // (DLSS, FSR 4, FSR 3.1, XeSS, GSR 2: engine_of)
     const TemporalEngine* drawing = nullptr;   // (the engine that drew last: another one starts a new history)
     int drawn_mode = ur::GAME;
@@ -1098,6 +1101,7 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     k.color = color0;
     k.valid = true;
     if (sharpen_only) return;
+    s.cam_takes++;   // (longshot: the tie bias's publish asks whether this draw took it, temporal_note_tie_scene)
     if (world) s.world_cam = k;
     if (reshade::depth_requested.load(std::memory_order_relaxed))
         s.reshade_depth = {depth, width, height, k.depth_gen, now};
@@ -1291,7 +1295,7 @@ void temporal_prewarm(VkCommandBuffer cmd) {
     // stepping through it makes none; four at the most)
     static bool done = false;
     static int warmed_mode = -1, seen_mode = -1, warmed_n = 0;
-    static uint64_t warmed_pic = 0, seen_since = 0;
+    static uint64_t warmed_pic = 0, seen_since = 0, warmed_size = 0, seen_size = 0;
     if (done || !cmd || !temporal_prewarm_on()) return;
     State& s = st();
     // (a gameplay upscale asked for already: too late, it makes its own)
@@ -1301,22 +1305,36 @@ void temporal_prewarm(VkCommandBuffer cmd) {
     }
     const int mode = temporal_mode();
     const uint64_t frame = texture_frame_no();
-    if (mode != seen_mode) seen_mode = mode, seen_since = frame;
+    const uint64_t pic = prewarm_present.load(std::memory_order_relaxed);
+    const uint32_t ow = (uint32_t)(pic >> 32), oh = (uint32_t)pic;
+    // (the size the feature is made for and first evaluated at: the largest the game will bring (upscale_input_largest: a
+    // fixed Render resolution step's size, the host's dynamic resolution's top under Auto, the output's for DLAA), the same
+    // rule vk_dlss.cpp prepare makes its features by; the full size for the game's own dynamic size, whose areas start there.
+    // NGX keeps a feature's largest evaluation's buffers, and presets L and M cost what those hold: a full-size first evaluation
+    // kept M at 7.3 ms of GPU an evaluation at 3840x2160 from 2560x1440, 4.1 ms first evaluated at 2560x1440)
+    const bool native = ur::full_scale(mode);
+    uint32_t rw = ow, rh = oh;
+    upscale_input_largest(ow, oh, native, rw, rh);
+    if (!rw || !rh) rw = ow, rh = oh;
+    const uint64_t size = (uint64_t)rw << 32 | rh;
+    if (mode != seen_mode || size != seen_size) seen_mode = mode, seen_size = size, seen_since = frame;
     // (a light frame: the title, the file select, a loading screen, as texture_ahead.h's kLightDraws)
     if (prewarm_draws.load(std::memory_order_relaxed) >= 200) return;
-    if (!ur::is_dlss(mode) || frame - seen_since < 30) return;   // (another Upscaler now, or the row just changed)
-    const uint64_t pic = prewarm_present.load(std::memory_order_relaxed);
-    if (mode == warmed_mode && pic == warmed_pic) return;   // (made for this already)
+    // (another Upscaler or Render resolution now, or the row just changed)
+    if (!ur::is_dlss(mode) || frame - seen_since < 30) return;
+    if (mode == warmed_mode && pic == warmed_pic && size == warmed_size) return;   // (made for this already)
     const int ngx = dlss_ngx_ready();
     if (ngx < 0) return;   // (NGX not started yet: the probe's thread starts it)
-    const uint32_t ow = (uint32_t)(pic >> 32), oh = (uint32_t)pic;
     if (ngx == 0 || !ow || !oh) {
         if (ngx == 0) done = true;
         return;
     }
     std::lock_guard lk(s.mu);
     if (s.asked || (s.drawing && warmed_mode < 0)) return void(done = true);
-    warmed_mode = mode, warmed_pic = pic;
+    // (made again for a change before play: the feature made for the old setting let go first, so prepare makes the new one at
+    // once; the row has held the new one 30 frames already)
+    if (warmed_mode >= 0 && s.drawing) s.drawing->release();
+    warmed_mode = mode, warmed_pic = pic, warmed_size = size;
     if (++warmed_n >= 4) done = true;
     const auto t0 = std::chrono::steady_clock::now();
     Engine& engine = engine_of(mode);
@@ -1325,10 +1343,6 @@ void temporal_prewarm(VkCommandBuffer cmd) {
     if (!engine.ok) return;
     if (!make_pipelines()) return;
     (void)make_actor_pipeline();
-    // (the size the scene will have: the output's for DLAA, and for DLSS the full size too, which its scaled mode's range
-    // holds (vk_dlss.cpp prepare): the Render resolution's Auto starts each area at full size)
-    const bool native = ur::full_scale(mode);
-    const uint32_t rw = ow, rh = oh;
     struct Disturbed {
         ~Disturbed() { descriptors_disturbed(); }
     } disturbed;
@@ -1368,9 +1382,9 @@ void temporal_prewarm(VkCommandBuffer cmd) {
     warm.jitter_phases = (uint32_t)dlss_jitter_phases(rw, rh, native ? rw : ow, native ? rh : oh);
     const bool evaluated = engine.e->evaluate(cmd, warm);
     full_barrier(cmd);
-    logf("vk: %s: its feature made ahead of the game's first 3D frame for %ux%u (%.1f ms of the replay's, a light frame%s; "
-         "RX_VK_DLSS_PREWARM)",
-         name_of(mode), ow, oh, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+    logf("vk: %s: its feature made ahead of the game's first 3D frame for %ux%u, evaluated at %ux%u (%.1f ms of the replay's, a "
+         "light frame%s; RX_VK_DLSS_PREWARM)",
+         name_of(mode), ow, oh, rw, rh, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
          evaluated ? ", one evaluation" : ", its evaluation failed");
 }
 
@@ -1394,6 +1408,22 @@ bool temporal_scene_depth_is(const Texture* depth) {
     State& s = st();
     std::lock_guard lk(s.mu);
     return depth && s.cam.valid && s.cam.depth == depth && s.cam.frame == texture_frame_no();
+}
+
+void temporal_note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float wide) {
+    const MkwVkJitter j = temporal_jitter_sample();   // (its own lock, not mu)
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (s.cam_takes == s.tie_seen) return;   // (this draw did not take the scene camera: the key stays as the draw that did left it)
+    s.tie_seen = s.cam_takes;
+    const uint64_t now = texture_frame_no();
+    const bool ours = depth && s.cam.valid && s.cam.depth == depth && s.cam.frame == now && level == 0 && layer == 0 &&
+                      jitter_tie::engine_jitter(s.cam.projection, s.cam.jitter, wide, j.width, j.height, j.phases);
+    s.jittered_scene.store(ours ? jitter_tie::scene_key(now, depth->id) : 0, std::memory_order_release);
+}
+
+bool temporal_scene_depth_jittered(const Texture* depth) {
+    return depth && st().jittered_scene.load(std::memory_order_acquire) == jitter_tie::scene_key(texture_frame_no(), depth->id);
 }
 
 VkImageView temporal_reshade_depth(VkCommandBuffer cmd, uint32_t width, uint32_t height) {
@@ -1820,6 +1850,14 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         return no(why ? why : "it could not be made");
     }
     if (ready == 0) return no(why ? why : "not this frame");
+    {   // (the first gameplay upscale: its render size, and whether the feature made ahead (RX_VK_DLSS_PREWARM) took it)
+        static bool first = true;
+        if (first) {
+            first = false;
+            logf("vk: %s: the first gameplay upscale, %ux%u -> %ux%u: %s", engine.e->name, rw, rh, dw, dh,
+                 ready == 1 ? "the feature already made took it" : "its feature made in this frame");
+        }
+    }
     if (rgba_scene && (!engine.e->hdr || !engine.e->hdr()))
         return fail(ur::is_fsr4(mode)   ? "the RGBA16F scene waits for the native HDR FSR 4 context"
                     : ur::is_xess(mode) ? "the RGBA16F scene waits for the native HDR XeSS context"

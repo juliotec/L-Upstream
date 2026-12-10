@@ -86,6 +86,40 @@ whether this build reads them), and both are **Preview**: read from the game's c
 `behaviour`'s names come from the game you play, not from Longshot, so compare them with what you see in a run
 (`log.info(a.behaviour)` while the actor walks, attacks, flees) rather than with a list: there is none to give.
 
+### What Link is Z-targeting
+
+`player.target()` (`longshot/player`, `actors.read`) is what Link is locked on to now: that actor's snapshot, as
+`info()` gives it, or null when he is locked on to nothing (the target button not held, or held with nothing to lock on
+to), when there is no Link, or for an actor the list does not have. It is the game's own lock-on (its attention
+system's), read at each call through the list as it is then (as `info()` is), so a change may show a frame late.
+Whether Link locks on to an actor is the game's (how far, which way he faces). Feature `player.target`; **Preview**: the lock-on and its end seen in
+runs on Kokiri, Saria, a sign and Peahat larvae (switching between two; lost out of range with the button held;
+killed while locked on, null from the frame after its life read 0), an enemy removed (not killed) while locked on
+not yet.
+
+```js
+import player from "longshot/player";
+const t = player.target();
+if (t) log.info(`locked on to ${t.type} (${t.file})`);
+```
+
+`player.attention()` (`actors.read`) is what Navi attends to: the actor she flies to as Link comes near something he
+can Z-target, before the target button is held (what it would lock on to), and what he is locked on to while it is.
+It is `{ frame, target, kind }`: `target` that actor's snapshot, as `info()` gives it, and `kind` the game's own number
+for it (seen: 1 on Kokiri and Saria, 2 on a sign, 3 on an enemy, Peahat larvae; 0 in a short cutscene while she still
+named the actor; the game names none, so neither does Longshot), or null when she
+attends to nothing, there is no Link, or the list does not have the actor. So an actor Link can Z-target is one Navi
+attends to when he stands near it: a test can walk him there and check `player.attention()?.target.file` without
+pressing anything. Feature `player.attention`; **Preview**: seen in a run on Kokiri, Saria and a sign as Link came
+near and went away, and on Peahat larvae in Hyrule Field (with the button held, null in the same frame as
+`player.target()` when the game dropped an out-of-range lock-on; one killed while locked on read null from the frame
+its life read 0).
+
+```js
+const a = player.attention();
+if (a) log.info(`Navi points at ${a.target.file} (kind ${a.kind})`);
+```
+
 **Not yet: alertness** (whether an actor has noticed Link, or is fighting): the game keeps no single field for it that
 all actors share. The nearest, an actor's "suspicious" flag, has not been seen to change in a run, so it is not offered
 until one shows it does. Who lifted something is the lift events' `lifter` ([Lifting and throwing](#lifting-and-throwing)).
@@ -128,9 +162,10 @@ for (const a of list({ typePrefix: "Enemy_", near: { position: link.position!, w
   nothing, as from any hit; leave time between hits to see each one.
 - **Each call is its own hit**: two calls in a frame are two hits, never merged with each other or with a setter. Each
   counts among the 64 actor writes a mod makes in a frame (LimitError past them), and a hit its actor does not take
-  within three frames (frozen out of range, gone) is dropped. When the game's table of writes waiting for their actors
-  is full (many hits on actors that do not update), the call is a LimitError too, so a hit that answered true is never
-  lost for want of room.
+  within three frames (frozen out of range, gone) is dropped. A hit asked for in the frame of a `setLife` of the same
+  actor is never made before that life: they are made at the same update, or the hit after. When the game's table of
+  writes waiting for their actors is full (many hits on actors that do not update), the call is a LimitError too, so a
+  hit that answered true is never lost for want of room.
 - **The source** is any listed actor (Link, an enemy, a trap). It must still be there when the hit is made. Today the
   game is told every scripted hit is the player's: `sourceKind` is `player` and actors react to it as to Link's.
 - Not a weapon: no collision, no shield, no place on the body. Leave a defeated actor to the game (do not `remove`
@@ -234,8 +269,10 @@ All are also the module's functions (`setLife(actor, life)` and so on), and all 
 taken. **A write is never made at the call**: the game updates each actor on its own threads, so the write waits for the
 actor's next update and is made there, on the game's thread for that actor, before that update's hits (a hit in the same
 frame lowers the new health). `info()` and `list()` show it from the frame after. A later write to the same field of an
-actor in a frame wins (writes of other fields are made together); a write its actor does not take within three frames
-(frozen out of range, or gone) is dropped. A mod writes to at most 64 actors a frame (LimitError). The
+actor wins (writes of other fields are made together), in the frame or while an earlier write still waits for the
+actor: it joins that write. A write its actor does not take within three frames (frozen out of range, or gone) is
+dropped; a later write that joins it starts the three frames again for the whole write, so its earlier fields wait
+longer too. A mod writes to at most 64 actors a frame (LimitError). The
 [pack-heal](examples/pack-heal) example heals an enemy's kin when one is defeated; the
 [spin-lift](examples/spin-lift) one turns Octoroks and makes throws fly higher.
 
@@ -664,7 +701,11 @@ false` is an actor without a character controller, and with `body: true` a physi
 writes answer false for one with neither; `visible: null` is one without a model; a change of `lift` fires `lifted`,
 `thrown` or `dropped` at the next poll, `thrown` carrying `thrownVelocity`, each carrying as `lifter` the actor whose key
 `lifter` is; `target` is the key of the actor `info().target` names, and `behaviour` a word of the test's own that
-`info().behaviour` reads), `game.removeActor(key)`, and `game.damage({ target: key, hit })` to hit one. As in the game, a placed
+`info().behaviour` reads), `game.removeActor(key)`, and `game.damage({ target: key, hit })` to hit one. `game.setTarget(key)` locks Link on to the actor of that key
+(`player.target()`), `game.setTarget(null)` lets go; in the real game, hold the target button on it instead
+(`game.hold("zl", frames)`, with Link in play, not in a cutscene). `game.setAttention(key, kind?)` makes Navi attend to
+that actor (`player.attention()`, kind 1 unless given), `game.setAttention(null)` to nothing; in the real game, Link
+walks near it. As in the game, a placed
 actor is spawned at the next frame's serial point, after `update`, so a HUD reading `list()` at `update` shows it a
 frame later. A write a mod makes is applied after the frame's update listeners, as the game makes it at the actor's next
 update: the next frame's `list()` shows it, and `game.actorWrites` lists those made (`{ key, life?, position?, rotation?,

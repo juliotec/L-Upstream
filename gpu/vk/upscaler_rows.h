@@ -56,19 +56,16 @@ inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
 /// Performance; Auto too, since DLSS follows the game's dynamic size (vk_dlss.cpp makes its feature again when the size
 /// leaves the mode's range; FSR 4's context takes any size up to the output). DLAA, FSR 4's native AA: none (the 3D is drawn at
 /// full size)
-/// Off: the game's and 33% (no network to have one for each share: any size is stretched the same way), Auto too (the game's
-/// dynamic size, stretched as it comes)
-/// MAKO Scaler: FSR 3.1's stops (any size is scaled the same way; 100 % is its sharpening alone)
+/// Off and MAKO Scaler: FSR 3.1's stops (no network to have one for each share: any size is scaled the same way; 100 % is
+/// native size or MAKO's sharpening alone), Auto too (the game's dynamic size, stretched as it comes)
 /// FSR 3.1 and Snapdragon GSR 2 (no Native of their own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
 /// output), then the slider's stops, 92 % down to 33 % (players asked for sharper than Quality without going to full size)
 constexpr int kGameSteps[] = {0, 1, 2, 3, 4};
 constexpr int kDlssSteps[] = {0, 3, 5, 4, 6};
 constexpr int kFsr3Steps[] = {0, 1, 9, 8, 2, 3, 5, 4, 6};
-constexpr int kOffSteps[] = {0, 1, 2, 3, 4, 6};
 inline const int* steps(int upscaler, int& n) {
-    if (upscaler == FSR3 || upscaler == SGSR2 || upscaler == MAKO) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
+    if (upscaler == FSR3 || upscaler == SGSR2 || upscaler == MAKO || upscaler == OFF) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
     if (scales_by_mode(upscaler)) return n = sizeof kDlssSteps / sizeof kDlssSteps[0], kDlssSteps;
-    if (upscaler == OFF) return n = sizeof kOffSteps / sizeof kOffSteps[0], kOffSteps;
     return n = sizeof kGameSteps / sizeof kGameSteps[0], kGameSteps;
 }
 
@@ -180,10 +177,11 @@ inline bool render_fixed(int upscaler) { return full_scale(upscaler) && native_o
 /// The twelfth of the output a share is given to the game as (every twelfth asked came out exact at the three outputs:
 /// 2048x1152 at 0.58 drew 1195x672, so 0.67 draws 8/12, 2560x1440 at 3840x2160), 1 to 12
 inline int twelfths(float scale) { return std::min(std::max((int)(scale * 12.0f + 0.5f), 1), 12); }
-/// The size the game draws the 3D at for a share of an output of ow x oh: its twelfth, the width rounded up
+/// The size the game draws the 3D at for a share of an output of ow x oh: its twelfth, both sides rounded up (a third of
+/// 4416x1864 drew 1472x622, tests/test_dlss_checks.cpp)
 inline void share_size(uint32_t ow, uint32_t oh, float scale, uint32_t& w, uint32_t& h) {
     const uint32_t k = (uint32_t)twelfths(scale);
-    w = (ow * k + 11) / 12, h = oh * k / 12;
+    w = (ow * k + 11) / 12, h = (oh * k + 11) / 12;
 }
 /// The size the 3D is drawn at for Render resolution value v under upscaler, at an output of ow x oh: the value snapped to
 /// the upscaler's steps (snap_render), the full size under a full-scale one (DLAA, FSR 4's and XeSS's native AA). False and

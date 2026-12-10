@@ -204,6 +204,13 @@ int hos_wait_bound(void);
 void hos_wait_on(volatile uint32_t *word, uint32_t expected, uint32_t ms);
 /* Wakes every waiter on the host-memory word `word`. */
 void hos_wake_all(volatile uint32_t *word);
+/* Locks the guest nn::os mutex at `guest` as the game's LockMutex does (recursive for the calling thread), on a guest
+   thread, for a mutex the game initialised; `lr` the guest return address, for HOS_MUTEX_WATCH. 1 when its first attempt
+   found the mutex owned by another thread (the lock waited), 0 when not. */
+int hos_guest_mutex_lock(uint64_t guest, uint64_t lr);
+/* Unlocks the guest nn::os mutex at `guest` that the calling guest thread holds, as the game's UnlockMutex does; `lr` as
+   for the lock. */
+void hos_guest_mutex_unlock(uint64_t guest, uint64_t lr);
 /* The calling guest thread gives its virtual core up for a block: 1 when it held one (then [`hos_vcore_back`]). */
 int hos_vcore_away(void);
 /* The calling guest thread takes a virtual core back after a block. */
@@ -261,6 +268,9 @@ int hos_zs_write(const char *path, const uint8_t *data, size_t n);
 int hos_fs_save_root(char *out, size_t cap);
 /* host/nn_fs.c: lets go of what `hos_fs_save_root` held. */
 void hos_fs_save_end(void);
+/* host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
+   committed with its caption (0 none), and when that was (hos_now_ns). */
+void hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns);
 /* host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
    3 the heap, 4 an address region), 0 when it is not wholly mapped. */
 int hos_mem_region(uint64_t addr, uint64_t size);
@@ -446,8 +456,10 @@ int hos_input_movie_playing(void);
 int hos_input_movie_action(int live, int *dropped);
 /* The action the game took, recorded (0 none). */
 void hos_input_movie_action_taken(int a);
-/* Link's position after his update: 1 with `to` when he is to be put back there. */
-int hos_input_movie_link(const float pos[3], float to[3]);
+/* Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
+   `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is). */
+int hos_input_movie_link(const float pos[3], float face, const float *vel, float to[3], float *to_face, float to_vel[3],
+                         int *exact);
 /* The game clock in 60ths while a recording runs, else -1 (hos.h). */
 double hos_input_movie_clock(void);
 /* Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`). */
@@ -511,9 +523,10 @@ int hos_romfs_case(const char *rel, char *out, size_t cap);
 /* ---- files (host/nn_fs.c, host/game_host.c) */
 /* A file written whole or not at all (`<path>.hosnew` written, flushed and moved over `path`): 1, or 0. */
 int hos_write_whole(const char *path, const void *data, size_t size);
-/* A change of the trust file asked of the builder (a confined game cannot write it): 1 kept, 0
-   refused or failed, -1 no builder. */
-int hos_trust_set(const char *id, const char *key, const char *value);
+/* A change of the trust file asked of the builder (a confined game cannot write it), for the copy of the mod `from`
+   names (its "from"; NULL none, the builder's own): 1 kept, 0 refused or failed (also when the profile has no copy of
+   the mod), 2 not made, the builder finding another copy of the mod in the profile, -1 no builder. */
+int hos_trust_set(const char *id, const char *key, const char *value, const char *from);
 /* host/control.h: a control bridge client the builder handed over (an fd or a handle), the bridge's: 1 taken. */
 int hos_control_adopt(intptr_t h);
 /* A host path's part under the RomFS folder (a pointer into `path`), null when it is not in it. */
@@ -526,6 +539,8 @@ int hos_fs_resolve_read(const char *guest, char *out, size_t cap);
 /* The button prompts' file for a RomFS path by its key (lower case, '/'), written into `out` (`cap` bytes, UTF-8,
    NUL-ended): 1 with one, 0 none. `mod_file`: a mod's file for the path (UTF-8), or null. */
 int hos_prompts_romfs(const char *key, const char *mod_file, char *out, size_t cap);
+/* The launch's accepted Guide resource, if this exact RomFS key belongs to it. */
+int hos_prompts_startup_file(const char *key, char *out, size_t cap);
 /* The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
    when that fits, 0 when no prompts' font is served. */
 uint32_t hos_prompts_font_entry(uint32_t entry);
@@ -535,13 +550,15 @@ void hos_mouse_item_choice_shown(void);
 /* The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player. */
 void hos_mouse_item_wheel(int notches);
 
-/* ---- the mouse in the game's own menus (host/display.c): Windows only, as the game's menus' mouse is (game-core's
-   menus.rs has it under `_WIN32`; host/posix's display has none of it). */
-#ifdef _WIN32
-/* One of the game's menus is open this frame: the free mouse is its. */
+/* ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in
+   them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's
+   menus.rs MOUSE_MENUS). */
+/* One of the game's menus is open this frame: the free mouse is its (Windows: its pointer; Linux: a mod window's clicks,
+   its buttons the game's controls, host/posix/display_sdl.c). Every platform. */
 void hos_mouse_game_menu(void);
-/* Frames go on with none of the game's menus open. */
+/* Frames go on with none of the game's menus open. Every platform. */
 void hos_mouse_game_menu_gone(void);
+#ifdef _WIN32
 /* The wheel's notches since the last call, for a screen that takes only the wheel. */
 int hos_mouse_wheel_take(void);
 /* The free mouse over the game's menus: 1 shown, 2 hidden (the wheel only), 0 not the game's (and nothing). */
@@ -577,6 +594,8 @@ int hos_site_present_event_poll(Ctx *c);
 int hos_site_frame_limiter_wait(Ctx *c);
 /* `present.pollSleep`, the next sleep counted as the present poll's. */
 int hos_site_present_poll_sleep(Ctx *c);
+/* `shadow.characterSide`, a character's shadow map side rounded up to a multiple of 64 (HOS_SHADOW_SIDE). */
+int hos_site_shadow_character_side(Ctx *c);
 /* `present.queueWait`, the presentation thread's idle wait watched. */
 int hos_site_present_queue_wait(Ctx *c);
 /* `present.preAcquire`, the preview window published or swapped back. */

@@ -914,13 +914,8 @@ bool create_device() {
         }
 #ifdef _WIN32
         pf.windows = true;
-        MEMORYSTATUSEX ram{};
-        ram.dwLength = sizeof ram;
-        if (GlobalMemoryStatusEx(&ram)) pf.ram = ram.ullTotalPhys;
-#else
-        const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
-        if (pages > 0 && page > 0) pf.ram = (uint64_t)pages * (uint64_t)page;
 #endif
+        pf.ram = (uint64_t)ram_total_mb() << 20;   // (a cgroup's limit, or RX_VK_TEST_RAM_MB's, where lower)
         pf.cpus_all = std::thread::hardware_concurrency();
         pf.cpus_usable = usable_cpus();
         pf.cores_usable = usable_cores();   // (longshot: Threaded rendering's Auto counts by it)
@@ -1420,7 +1415,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
         static bool told;
         if (!told)
             told = true, logf("vk: V-Sync Auto: FIFO, as On (vsync_auto_fifo: %s; RX_VK_VSYNC_AUTO_FIFO=0: Auto's own choice)",
-                              dev.policy.set(Sw::vsync_auto_fifo) ? "RX_VK_VSYNC_AUTO_FIFO" : "NVIDIA's driver on Linux");
+                              dev.policy.set(Sw::vsync_auto_fifo) ? "its switch" : "NVIDIA's driver on Linux");
     } else if (vsync == 0 && swapchain_framegen() >= 2 && dlss_fg_wanted() && dlss_why() == DLSS_OK)
         logf("vk: V-Sync Auto with frame generation at %dx, its frames the renderer's own (DLSS-G does not make them): Auto's "
              "mode, as without DLSS-G", framegen_now());
@@ -2245,6 +2240,14 @@ bool open_window_surface(bool log_failure) {
     return true;
 }
 
+/// (the machine's own model name, read once: the Steam Deck LCD's Jupiter or the OLED's Galileo, host/deck_identity.h. Read
+/// once because it cannot change during a run; DECK_ID_UNKNOWN where the folder is not there or cannot be read, which is
+/// where gpu_clock.h falls back to the name the graphics chip reports)
+static DeckIdentity deck_identity() {
+    static const DeckIdentity id = deck_identity_read();
+    return id;
+}
+
 /// (longshot) What this PC reports about itself, for the Quality preset Auto (this PC) (auto_settings.h, vk_auto.cpp
 /// auto_for_gpu): once, when the window is known (its screen's size and refresh), the card already chosen
 void auto_profile() {
@@ -2264,18 +2267,18 @@ void auto_profile() {
     hw.rtx = hw.vendor == ::auto_settings::NVIDIA && strstr(p.deviceName, "RTX");
     hw.rdna4 = is_rdna4(p.vendorID, p.deviceID, p.deviceName);
     // (the Steam Deck's APU, LCD and OLED, or Steam's flag on an integrated GPU: Steam sets SteamDeck=1 wherever it runs as on a
-    // Deck, Gaming Mode sessions on desktops with a discrete card too, which are no handheld)
+    // Deck, Gaming Mode sessions on desktops with a discrete card too, which are no handheld). Which Deck it is comes from
+    // what the machine names itself (the LCD's Jupiter, the OLED's Galileo, host/deck_identity.h) and, where that is not to be
+    // read, from the name its graphics chip reports: gpu_clock.h deck_variant, the one place both are weighed. The picture
+    // rule (auto_settings.h choose) is keyed on the answer
     const char* deck = getenv("SteamDeck");
-    hw.handheld = (deck && atoi(deck) == 1 && hw.integrated) || strstr(p.deviceName, "Custom GPU 0405") ||
-                  strstr(p.deviceName, "Custom GPU 0932");
+    hw.deck = gpu_clock::deck_variant(deck_identity(), p.deviceName);
+    hw.handheld = (deck && atoi(deck) == 1 && hw.integrated) || hw.deck != gpu_clock::kNotDeck;
     hw.dlss_built = dlss_built();
     hw.fsr4_built = fsr4_built();
     hw.xess_ready = xess_library_loaded();
     hw.threads = (int)std::thread::hardware_concurrency();
 #ifdef _WIN32
-    MEMORYSTATUSEX m{};
-    m.dwLength = sizeof m;
-    if (GlobalMemoryStatusEx(&m)) hw.ram_mb = (uint32_t)(m.ullTotalPhys >> 20);
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof mi;
     DEVMODEW dm{};
@@ -2289,12 +2292,11 @@ void auto_profile() {
         if (!main_window && dm.dmDisplayFrequency > 1) hw.refresh_hz = (int)dm.dmDisplayFrequency;   // (as display_refresh_mhz)
     }
 #else
-    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
-    if (pages > 0 && page > 0) hw.ram_mb = (uint32_t)(((uint64_t)pages * (uint64_t)page) >> 20);
     const MkwVkWindow* w = (const MkwVkWindow*)main_window;
     if (w && w->version >= 3 && w->desktop_size) w->desktop_size(w->window, &hw.screen_w, &hw.screen_h);
 #endif
     if (main_window || !hw.refresh_hz) hw.refresh_hz = (display_refresh_mhz() + 500) / 1000;
+    hw.ram_mb = ram_total_mb();
     auto_for_gpu(p, hw);
 }
 
@@ -2438,6 +2440,7 @@ void mkwvk_close_asked(void) {
     // player who quits again then ends the process (Force Quit, End task), and so does the system at a log-out: that end comes
     // after a quit, and must not count as a crash either)
     crash_markers::close();
+    programs_start_closed();   // (before the title: closed, not out of memory)
     const auto close_t0 = std::chrono::steady_clock::now();
     struct CloseTimer {
         std::chrono::steady_clock::time_point t0;
@@ -2447,6 +2450,7 @@ void mkwvk_close_asked(void) {
             logf("vk: renderer close finished in %lld ms", (long long)ms);
         }
     } close_timer{close_t0};
+    logf("vk: renderer close started");
     programs_census_log("close");
     perf_report_final(-1);    // (the performance summary's last: ExitProcess is _exit on Linux, so no atexit runs there)
     descriptor_arrays_log("close");   // (the indexed descriptor arrays of the programs translated or read: vk_programs.cpp)
@@ -2461,6 +2465,9 @@ void mkwvk_close_asked(void) {
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)
     xess_close();             // (XeSS's pipeline cache, after its context initializations)
+    const auto close_xess_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - close_t0).count();
+    logf("vk: renderer close continuing after XeSS at %lld ms", (long long)close_xess_ms);
     pipeline_cache_close();   // (in play: the pipelines made since the last save, kept for the next start)
     if (prep_running.load() && !prepare_stopped()) {
         logf("vk: the window was closed while the shaders were prepared: stopping, what is done is kept");

@@ -311,7 +311,7 @@ pub fn set_row(services: &Services, main: &MainThread, a: &J) -> Result<J, Strin
     Ok(J::Null)
 }
 
-/// `game.menu.setRecordings({ files?, mode?, started?, held?, diverged?, frame?, end?, syncs?, largest?, path?, why?,
+/// `game.menu.setRecordings({ files?, mode?, started?, held?, diverged?, frame?, end?, syncs?, largest?, path?, why?, last?,
 /// playAnswer? })`: the host's input recordings (`host_sys::movies`).
 pub fn set_recordings(a: &J) -> Result<J, String> {
     bump();
@@ -336,6 +336,14 @@ pub fn set_recordings(a: &J) -> Result<J, String> {
         largest: a.get("largest").and_then(J::as_f64).unwrap_or(0.0) as f32,
         path: text(a, "path"),
         why: text(a, "why"),
+        // (`last: { clean, diverged, frame, end, syncs }`: how the last playback ended, kept until the next play)
+        last: a.get("last").and_then(J::as_object).map(|l| host_sys::movies::Ended {
+            clean: l.get("clean").and_then(J::as_bool).unwrap_or(false),
+            diverged: l.get("diverged").and_then(J::as_bool).unwrap_or(false),
+            frame: l.get("frame").and_then(J::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            end: l.get("end").and_then(J::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            syncs: l.get("syncs").and_then(J::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+        }),
     });
     fake::set_play_answer(int(a, "playAnswer", 1));
     Ok(J::Null)
@@ -385,13 +393,24 @@ pub fn preview(a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `game.menu.caps({ sizes?: [[w, h], ...] })`: what this PC can run, as the renderer's capabilities say it.
+/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...] })`: what this PC can run, as
+/// the renderer's capabilities say it: each output size, the picture it makes, and whether it is the monitor's own or
+/// Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet).
 pub fn caps(a: &J) -> Result<J, String> {
     bump();
     let mut c = host_sys::settings_link::LsCapabilities::default();
     for (i, z) in a.get("sizes").and_then(J::as_array).into_iter().flatten().enumerate().take(c.sizes.len()) {
         let n = |k: usize| z.get(k).and_then(J::as_u64).and_then(|v| u16::try_from(v).ok()).unwrap_or(0);
-        c.sizes[i] = host_sys::settings_link::LsSize { w: n(0), h: n(1), ..Default::default() };
+        let flag = z.get(4).and_then(J::as_str).unwrap_or("");
+        c.sizes[i] = host_sys::settings_link::LsSize {
+            w: n(0),
+            h: n(1),
+            picture_w: n(2),
+            picture_h: n(3),
+            native: u8::from(flag == "native"),
+            custom: u8::from(flag == "custom"),
+            ..Default::default()
+        };
         c.n_sizes = u16::try_from(i + 1).unwrap_or(u16::MAX);
     }
     host_sys::settings_link::fake_set(Some(c), host_sys::settings_link::status());
@@ -428,11 +447,16 @@ impl api::services::host::SettingsAtStart for FakeAtStart {
     }
 }
 
-/// `game.menu.status({ question?, previewSeconds?, restart?: [keys], micState?, micLevels?: [in, out] })`: what the
+/// `game.menu.status({ question?, previewSeconds?, restart?: [keys], micState?, micLevels?: [in, out], save?: { run, state } })`: what the
 /// renderer does now (`settingsHost.status`), and the settings a restart applies, from now on; null: none (a renderer
 /// that gives no status).
 pub fn status(a: &J) -> Result<J, String> {
     bump();
+    let save = a.get("save");
+    game_core::save_now::set_for_tests(save.map(|s| {
+        let run = s.get("run").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        (run, s.get("state").and_then(J::as_str).unwrap_or(""))
+    }));
     *RESTART.lock().unwrap_or_else(PoisonError::into_inner) = a
         .get("restart")
         .and_then(J::as_array)
@@ -596,6 +620,7 @@ fn with<R>(f: impl FnOnce(&mut Tab) -> R) -> R {
 /// A new game's tab: empty, and no answers given yet.
 pub fn reset() {
     bump();
+    game_core::save_now::set_for_tests(None);
     host_sys::settings_link::fake_set(None, None);
     let _ = host_sys::settings_link::fake_take_actions();
     RESTART.lock().unwrap_or_else(PoisonError::into_inner).clear();
@@ -932,6 +957,8 @@ pub fn stats(a: &J) -> Result<J, String> {
         put_text(line, t.as_str().unwrap_or_default());
     }
     put_text(&mut s.framegen_by, &text(a, "frameGenerationBy"));
+    // (the renderer's one value: MFG Unlocker, gpu/vk/mfg_unlocker_rules.h)
+    s.framegen_with = u32::from(text(a, "frameGenerationWith") == "MFG Unlocker");
     put_text(&mut s.version, &text(a, "version"));
     put_text(&mut s.cpu, &text(a, "cpu"));
     put_text(&mut s.gpu, &text(a, "gpu"));

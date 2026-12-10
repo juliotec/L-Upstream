@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use api::json::string as js;
+use game_ui::canvas::{CanvasList, Cmd};
 use game_ui::core::Msg;
 use game_ui::menu_layout::{Screen, dp, text_px};
 use game_ui::ops::{Change, Surface};
@@ -25,9 +26,14 @@ pub const SERIAL: u32 = api::services::ui::SERIAL_BIT | 0x7fff_ff01;
 pub const LINE_ID: &str = "engine:menu-starting";
 /// Its UI serial.
 pub const LINE_SERIAL: u32 = api::services::ui::SERIAL_BIT | 0x7fff_ff02;
-/// The logo's image id.
-const LOGO_ID: u32 = 0x7fff_ff01; // (below MKW_UI_PAGE_BIT)
-const LOGO_SRC: &str = "longshot.png";
+/// The legacy mark and the Modern dark mark. Separate ids keep both valid across theme changes.
+const LOGOS: [(u32, &str, &[u8]); 2] = [
+    (0x7fff_ff01, "longshot.png", include_bytes!("../../../../../assets/longshot.png")),
+    (0x7fff_ff02, "longshot-standalone.png", include_bytes!(concat!(env!("OUT_DIR"), "/longshot-standalone.png"))),
+];
+const MODERN_DARK: i32 = 0;
+const RIBBON: [[u8; 3]; 5] =
+    [[0xa2, 0x46, 0x28], [0xf6, 0xc4, 0x53], [0xe6, 0xc9, 0xa0], [0x7c, 0xc2, 0x43], [0x50, 0x65, 0x2d]];
 
 /// What the frame is drawn from.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,6 +82,10 @@ pub struct FrameIn {
 }
 
 impl FrameIn {
+    fn branded(&self) -> bool {
+        self.theme == MODERN_DARK
+    }
+
     /// Where the frame's parts are.
     #[must_use]
     pub fn screen(&self) -> Screen {
@@ -117,6 +127,15 @@ impl Tree {
         let id = self.node(parent, "Text", def, "");
         if let Some(n) = self.nodes.last_mut() {
             n.text = Some(t.to_owned());
+        }
+        id
+    }
+
+    /// A text of at most `lines` lines, the last ellipsised when it is longer.
+    fn text_lines(&mut self, parent: u32, def: &str, t: &str, lines: u32) -> u32 {
+        let id = self.text(parent, def, t);
+        if let Some(n) = self.nodes.last_mut() {
+            n.extra = format!(",\"maxLines\":{lines}");
         }
         id
     }
@@ -248,6 +267,23 @@ struct Built {
     tree: Tree,
     root: u32,
     over: u32,
+    ribbon: Option<u32>,
+}
+
+/// The ribbon's size in target pixels.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "bounded window sizes in pixels")]
+fn ribbon_size(f: &FrameIn) -> [u32; 2] {
+    [f.w.max(1.0) as u32, (4.0 * dp(f.unit)).round().clamp(1.0, f.h.max(1.0)) as u32]
+}
+
+fn ribbon_draw([width, height]: [u32; 2]) -> CanvasList {
+    // (nearest whole-pixel fifths, including 0 and the target's full width)
+    let edge = |i: u32| i * (width / 5) + (i * (width % 5) + 2) / 5;
+    let cmds = (0..5)
+        .zip(RIBBON)
+        .map(|(i, color)| Cmd::PixelRect { rect: [edge(i), 0, edge(i + 1), height], color })
+        .collect();
+    CanvasList { cmds, ..CanvasList::default() }
 }
 
 /// Pixels to virtual px for `f`'s window.
@@ -287,13 +323,21 @@ fn build(f: &FrameIn) -> Built {
         ),
         "",
     );
+    let ribbon = f.branded().then(|| {
+        let ribbon = t.node(banner, "Box", r#""position":"absolute","inset":{"left":0,"top":0}"#, r#","inert":true"#);
+        // (the canvas clip encloses the pixel rectangles even after layout rounds the virtual dimensions)
+        let w = v(m.w).ceil() + 1.0;
+        let h = v(4.0 * d + 1.0).ceil() + 1.0;
+        t.node(ribbon, "Canvas", &format!(r#""size":{{"width":{w:.1},"height":{h:.1}}}"#), "")
+    });
     let side = v(m.w * 0.25 - 60.0 * m.unit - m.safe).max(0.0);
+    let gap = if f.branded() { d * if f.compact { 17.0 } else { 19.0 } } else { 10.0 * s };
     let left = t.node(
         banner,
         "Box",
         &format!(
             "\"flexDirection\":\"row\",\"alignItems\":\"center\",\"gap\":{:.1},\"maxSize\":{{\"width\":{side:.1}}},\"overflow\":\"hidden\"",
-            v(10.0 * s)
+            v(gap)
         ),
         "",
     );
@@ -302,34 +346,42 @@ fn build(f: &FrameIn) -> Built {
         left,
         "Image",
         &format!("\"size\":{{\"width\":{lh:.1},\"height\":{lh:.1}}},\"flexShrink\":0"),
-        &format!(",\"src\":{},\"fit\":\"contain\"", js(LOGO_SRC)),
+        &format!(",\"src\":{},\"fit\":\"contain\"", js(LOGOS[usize::from(f.branded())].1)),
     );
-    t.text(
-        left,
-        &format!("\"fontSize\":{:.1},\"fontWeight\":\"bold\",\"color\":\"$ink\"", size(24.0 * m.unit)),
-        "Longshot",
-    );
+    let word_size = size(24.0 * m.unit);
+    let word_style = if f.branded() {
+        format!(
+            r#""fontSize":{word_size:.1},"font":"display","fontWeight":900,"letterSpacing":{:.3},"color":"$ink""#,
+            -0.015 * word_size
+        )
+    } else {
+        format!(r#""fontSize":{word_size:.1},"fontWeight":"bold","color":"$ink""#)
+    };
+    t.text(left, &word_style, "Longshot");
+    // (left of the banner's action, the page's power menu, and right of the tabs' room while a page is hosted: the
+    //  action's word makes it wider than its icon alone)
+    let (name_w, name_margin) = if f.hosted {
+        let a = m.action();
+        (side.min(v(m.name_room())), v(a[2] - a[0] + m.action_gap()))
+    } else {
+        (side, 0.0)
+    };
     let right = t.node(
         banner,
         "Box",
-        // (left of the banner's action, the page's power menu, while a page is hosted)
         &format!(
-            "\"flexDirection\":\"column\",\"alignItems\":\"end\",\"maxSize\":{{\"width\":{side:.1}}},\"margin\":{{\"right\":{:.1}}}",
-            if f.hosted {
-                let a = m.action();
-                v(a[2] - a[0] + m.action_gap())
-            } else {
-                0.0
-            }
+            "\"flexDirection\":\"column\",\"alignItems\":\"end\",\"maxSize\":{{\"width\":{name_w:.1}}},\"margin\":{{\"right\":{name_margin:.1}}}"
         ),
         "",
     );
-    t.text(right, &format!("\"fontSize\":{:.1},\"color\":\"$muted\"", size(15.0 * m.unit)), &f.version);
+    // (one line of the version and two of the run's name at most, ellipsised: the banner's height holds them)
+    t.text_lines(right, &format!("\"fontSize\":{:.1},\"color\":\"$muted\"", size(15.0 * m.unit)), &f.version, 1);
     if !f.run_name.is_empty() {
-        t.text(
+        t.text_lines(
             right,
             &format!("\"fontSize\":{:.1},\"color\":\"$muted\",\"opacity\":0.8", size(13.0 * m.unit)),
             &f.run_name,
+            2,
         );
     }
     // (the help card: the focused control's name and help, and how a text field is typed into)
@@ -490,7 +542,7 @@ fn build(f: &FrameIn) -> Built {
         );
         t.text(p, &format!("\"fontSize\":{:.1},\"color\":\"$sand\"", v(19.0 * d)), label);
     }
-    Built { tree: t, root, over }
+    Built { tree: t, root, over, ribbon }
 }
 
 /// The batch of the frame's line while it hosts no page, "The menu is starting." in the column, its root's id with it
@@ -526,7 +578,7 @@ pub struct MenuFrame {
     shadow: Shadow,
     line: Shadow,
     shown: Option<FrameIn>,
-    logo_sent: bool,
+    logo_sent: [bool; LOGOS.len()],
     /// The nodes shown, each one's style id, and the first style id never used.
     tree: Tree,
     styles: Vec<u32>,
@@ -565,7 +617,12 @@ impl MenuFrame {
             self.shadow = Shadow::default();
             self.line = Shadow::default();
             self.tree = Tree::default();
-            self.logo_sent = false;
+            for (sent, (_, src, _)) in self.logo_sent.into_iter().zip(LOGOS) {
+                if sent {
+                    send(Msg::ImageGone { mod_serial: SERIAL, src: Arc::from(src) });
+                }
+            }
+            self.logo_sent = [false; LOGOS.len()];
             send(Msg::Gone(SERIAL));
             send(Msg::Gone(LINE_SERIAL));
             return;
@@ -594,6 +651,12 @@ impl MenuFrame {
                 return;
             }
         };
+        if let Some(ribbon) = built.ribbon {
+            let size = ribbon_size(&f);
+            if mount.is_some() || self.shown.as_ref().map(ribbon_size) != Some(size) {
+                changes.push(Change::Draw(ribbon, Arc::new(ribbon_draw(size))));
+            }
+        }
         if let Some((root, over)) = mount {
             changes.push(Change::Mount(root, Surface::Screen));
             changes.push(Change::Mount(over, Surface::ScreenOverHost));
@@ -601,13 +664,15 @@ impl MenuFrame {
         if !changes.is_empty() {
             send(Msg::Batch { mod_serial: SERIAL, id: Arc::from(ID), name: Arc::from("Longshot"), changes });
         }
-        if !self.logo_sent {
-            self.logo_sent = true;
-            if let Ok(img) = content::assets::png::decode_rgba(super::startup::LOGO_PNG, 1024) {
+        let logo = usize::from(f.branded());
+        if !self.logo_sent[logo] {
+            self.logo_sent[logo] = true;
+            let (id, src, png) = LOGOS[logo];
+            if let Ok(img) = content::assets::png::decode_rgba(png, 1024) {
                 send(Msg::Image {
                     mod_serial: SERIAL,
-                    src: Arc::from(LOGO_SRC),
-                    id: LOGO_ID,
+                    src: Arc::from(src),
+                    id,
                     width: img.width,
                     height: img.height,
                     rgba: Arc::from(img.rgba),
@@ -715,6 +780,75 @@ mod tests {
     }
 
     #[test]
+    fn the_ribbon_and_display_wordmark_are_confined_to_the_modern_dark_header() {
+        use game_ui::{core::Core, draw::batch, input::Input, style::rgba8};
+
+        for compact in [false, true] {
+            let f = FrameIn { compact, h: 810.0, unit: 1.0125, ..input(true, false, 1442.0) };
+            let built = build(&f);
+            assert!(built.ribbon.is_some());
+            let nodes = &built.tree.nodes;
+            assert_eq!(nodes.iter().filter(|n| n.def.contains(r#""font":"display""#)).count(), 1);
+
+            let mut core = Core::new();
+            MenuFrame::default().tick(Some(f.clone()), &mut |m| core.apply(m));
+            let frame = core.tick(&Input::default(), 1442, 810).unwrap();
+            let list = &frame.list;
+            let mesh = list.batches.iter().find(|b| b.kind == batch::MESH).expect("the ribbon mesh");
+            let clip = &list.clips[mesh.clip as usize].rect;
+            assert!(clip[0] <= 0.0 && clip[1] <= 0.0 && clip[2] >= 1442.0 && clip[3] >= 3.0);
+            assert_eq!(mesh.count, 30, "two triangles per colour");
+            let edges = [0.0, 288.0, 577.0, 865.0, 1154.0, 1442.0];
+            for (i, ([r, g, b], span)) in RIBBON.into_iter().zip(edges.windows(2)).enumerate() {
+                let (l, r_edge) = (span[0], span[1]);
+                let corners = [[l, 0.0], [r_edge, 0.0], [r_edge, 3.0], [l, 3.0]];
+                for (j, corner) in [0, 1, 2, 0, 2, 3].into_iter().enumerate() {
+                    let index = list.indices[mesh.first as usize + i * 6 + j] as usize;
+                    let vertex = list.vertices[index];
+                    assert_eq!(vertex.pos, corners[corner]);
+                    assert_eq!(vertex.color, rgba8(r, g, b, 255));
+                }
+            }
+            let other = build(&FrameIn { theme: 1, ..f });
+            assert!(other.ribbon.is_none());
+            let other = other.tree.ops();
+            assert!(!other.contains(r#""font":"display""#));
+            assert!(other.contains(LOGOS[0].1));
+        }
+    }
+
+    #[test]
+    fn the_builds_name_stays_right_of_the_tabs_and_in_the_banner() {
+        // (the banner's right box, the build's name: at its right end, as wide as it may be, left of its margin)
+        for w in [900.0, 1251.0, 1442.0, 1920.0, 2560.0, 3440.0, 5120.0] {
+            for compact in [false, true] {
+                let f = FrameIn {
+                    compact,
+                    run_name: "#3552 0e57297a2: Dynamic res. target in Upscaling".into(),
+                    ..input(true, false, w)
+                };
+                let (v, m) = (virtual_px(&f), f.screen());
+                let built = build(&f);
+                let def = |n: &str| -> serde_json::Value { serde_json::from_str(&format!("{{{n}}}")).unwrap() };
+                let right = built
+                    .tree
+                    .nodes
+                    .iter()
+                    .map(|n| def(&n.def))
+                    .find(|d| d["alignItems"] == "end" && d["flexDirection"] == "column")
+                    .expect("the build's name's box");
+                let (most, margin) =
+                    (right["maxSize"]["width"].as_f64().unwrap(), right["margin"]["right"].as_f64().unwrap());
+                #[allow(clippy::cast_possible_truncation, reason = "virtual px")]
+                let left = v(m.w) - v(m.safe) - margin as f32 - most as f32;
+                assert!(left >= v(m.tabs()[2]) - 0.5, "{w} wide, compact {compact}: its left {left} in the tabs' room");
+                let at = built.tree.ops();
+                assert!(at.contains("\"maxLines\":2"), "the run's name in two lines at most: {at}");
+            }
+        }
+    }
+
+    #[test]
     fn the_cards_colours_shape_and_text_in_both_sizes() {
         let ops = |compact| build(&FrameIn { compact, ..input(true, false, 1920.0) }).tree.ops();
         let (full, compact) = (ops(false), ops(true));
@@ -796,7 +930,17 @@ mod tests {
         sent.clear();
         m.tick(Some(input(true, false, 1920.0)), &mut |x| sent.push(x));
         assert!(sent.is_empty());
+        m.tick(Some(FrameIn { theme: 1, ..input(true, false, 1920.0) }), &mut |x| sent.push(x));
+        assert!(sent.iter().any(|msg| matches!(msg, Msg::Image { src, .. } if src.as_ref() == LOGOS[0].1)));
+        sent.clear();
+        m.tick(Some(input(true, false, 1920.0)), &mut |x| sent.push(x));
+        assert!(!sent.iter().any(|msg| matches!(msg, Msg::Image { .. })));
+        sent.clear();
         m.tick(None, &mut |x| sent.push(x));
-        assert!(matches!(sent[..], [Msg::Gone(SERIAL), Msg::Gone(LINE_SERIAL)]));
+        assert!(matches!(&sent[..], [
+            Msg::ImageGone { mod_serial: SERIAL, src: legacy },
+            Msg::ImageGone { mod_serial: SERIAL, src: modern },
+            Msg::Gone(SERIAL), Msg::Gone(LINE_SERIAL),
+        ] if legacy.as_ref() == LOGOS[0].1 && modern.as_ref() == LOGOS[1].1));
     }
 }

@@ -183,8 +183,6 @@ lz4_flex = { version = "=0.14.0", default-features = false, features = ["std", "
 sha2 = "=0.10.9"
 # (modtool: a mod repo's signature, Ed25519 over longshot-repo.json, and its key in base64; verify only, no RNG)
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
-# (modtool: mod publish --new-key, an author's Ed25519 seed from the OS; already in the lock through rand_core)
-getrandom = "=0.2.17"
 base64 = "=0.23.1"
 # (release: the release key's ECDSA P-256 signature of SHA256SUMS checked, pure Rust)
 p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "std"] }
@@ -196,6 +194,8 @@ jsonschema = { version = "=0.29.1", default-features = false }
 ab_glyph_rasterizer = "=0.1.10"
 crc32fast = "=1.5.5"
 flate2 = "=1.1.11"
+# (modtool: a git release fetched as its host's .tar.gz of the commit, so installing it needs no git; no xattrs)
+tar = { version = "=0.4.46", default-features = false }
 lzma-rs = "=0.3.0"
 png = "=0.18.1"
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std", "glyph-names"] }
@@ -203,9 +203,9 @@ zune-jpeg = "=0.5.15"
 # (the builder's windows, builder/crates/ui: Slint with only its winit back end and software renderer (compat-1-18 is
 # Slint's required marker, no code); rfd's file chooser
 # with no GTK: Windows' own, the XDG desktop portal on Linux)
-slint = { version = "=1.18.1", default-features = false, features = ["compat-1-18", "backend-winit", "renderer-software"] }
-slint-build = { version = "=1.18.1", default-features = false, features = ["compat-1-18", "renderer-software"] }
-fontique = { version = "=0.11.1", default-features = false, features = ["fontconfig-dlopen"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software"] }
+slint-build = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "renderer-software"] }
+fontique = { version = "=0.12.0", default-features = false, features = ["std", "fontconfig-dlopen"] }
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 # (the game's TypeScript compiler: the release and the features the C build linked, game/DESIGN.md "Libraries")
 oxc_allocator = { version = "=0.157.0", default-features = false }
@@ -324,7 +324,8 @@ panic = "abort"
 overflow-checks = false
 # (optimised across its crates, as one unit: the hooks call through guest, host-sys and game-sites on every hit, and
 # those small functions only inline across crates with LTO. The CPU level is the C's, given by the builder: rust.rs
-# cc_env's -Ctarget-cpu)
+# cc_env's -Ctarget-cpu; the game's Rust a release or from-source carries has none, Rust's baseline, and its cloth
+# kernels take theirs from LONGSHOT_CLOTH_CPU: game/crates/cloth/target_cpu.rs)
 # (thin, not fat: a cold build of the game's Rust here took 96 s thin against 210 s fat, and 86 s with release's own
 # settings, thin-local and 16 units)
 lto = "thin"

@@ -49,11 +49,37 @@ knows a clock the player set is the player's, not its own to override.
 
 ## The game already knows it's on a Deck
 
-On a Deck the game sets itself up: the **Auto (this PC)** quality preset picks the Minimum picture and the game's own
-upscaler; Output resolution starts at the screen's own size, 1280x800 on a Deck; the frame-rate cap stays at 60; and
-two settings measured on Decks ship on there: the game holds the Deck's GPU at its peak clock while it runs and gives
-the clock back when it closes (measured +8 to 20% frame rate on the LCD, more on the OLED, no settings, nothing to
-install), and small GPU results are read
+On a Deck the game sets itself up: the **Auto (this PC)** quality preset, when it chooses (a new install, a profile back at
+its first-start state, or the preset picked again), picks Minimum's memory trimming and the game's own upscaler, and sets the **Render
+resolution** to 100% instead of Minimum's 50%, which on a Deck is 640x400 and is what Deck players report as blurry. That
+50% is the preset's floor, not a guess about your Deck: on an integrated GPU or an old card a frame usually pays for its
+pixels, half of each side is a quarter of them, and Auto starts low on a PC it has never seen and raises the row once it has
+measured the machine in play. Neither half of that reasoning fits a Deck, which has one known graphics chip, one fixed
+1280x800 panel and 16 GB of memory, so the row starts at the panel instead and the raising is not needed. At
+the Deck's own screen the Output resolution is the panel, so that 100% is 1280x800 on the LCD and the OLED alike. Started
+docked, the Output resolution starts at the smaller of the display's size and the game's docked start size of 2560x1440: dock
+to a 1080p TV and it starts at 1920x1080, and an Output resolution you saved there stays, including back at the Deck's own
+screen. 100% is a share of whatever that size turns out to be: this row is never a cap on the display you chose, which makes
+a big TV the place where this row is worth setting by hand. That row **holds**, because the preset's in-play
+stepping of the Render resolution does not run on a Deck (from the size Auto gave it there is one way for it to go, and
+that way is back to the blur). Measured on an LCD Deck in Kokiri Forest's turn and move cell, the scene that runs worst on
+that Deck, 100% costs about 18% of the frame rate against 50% (44 fps against 35, clocks pinned, no frame over 60 ms in
+either arm), so a player who wants the frames more than the sharpness can set the row by hand; the game then leaves it
+where they put it. The Output resolution starts at your own screen's size, 1280x800 on a Deck at its screen; the
+frame-rate cap is its own row, 60 by default, and
+two settings measured on Decks ship on there. On SteamOS the game holds the Deck's GPU a step below its peak clock
+while the CPU is the limit, which leaves the CPU more of the Deck's power. That clock rule asks the graphics driver what the
+render node is (its name, `Custom GPU 0405` or `0932`) rather than the model name the machine carries, which on SteamOS is
+the Deck's APU either way; a Deck recognised for its picture by its model alone is a Deck whose driver has renamed the APU,
+and it gets the same picture and the same clock rule to earn. Where the GPU is what holds the game back
+(roughly, the game waiting for it through more than a tenth of each second for a few seconds), it raises the GPU to the
+peak, and keeps it there at least 30 seconds before it tries the lower step again; the exact rule is the renderer's
+(`gpu/vk/gpu_clock.h`, `Adapt`). With Threaded rendering set to On (the developer mod's Debug tab; the Deck's Auto
+keeps the recorder thread alone) it holds the peak throughout instead, as before this rule. The peak gave +8 to 20%
+frame rate on the LCD against the Deck's own clocks, more on the OLED. The rule as a whole gave about 5% better 1% lows
+than the peak held throughout, measured on the OLED only (15 W, no frame-rate cap); on the LCD it is not measured yet.
+It gives the clock back when it closes (no settings, nothing to install). Under Windows on a Deck the game leaves the
+GPU's clock to the driver. And small GPU results are read
 a frame late where the game's own console behaviour means it can't be relying on them being finished yet (about +20%
 more in busy outdoor views). Leave these alone:
 

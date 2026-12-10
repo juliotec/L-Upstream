@@ -3,10 +3,10 @@
 import { styles } from "longshot/ui";
 import * as host from "longshot/settings-host";
 import type { SettingsHostDecl } from "longshot/settings-host";
-import { t } from "longshot/i18n";
+import { lang, t } from "longshot/i18n";
 import log from "longshot/log";
 import { laidOut } from "./view.ts";
-import type { Asking, View } from "./view.ts";
+import type { Asking, Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 
 export const st = styles({
@@ -25,10 +25,26 @@ export const st = styles({
   meter: { size: { width: 540, height: 12 } },
 });
 
+let trLocale = "";
+const trCache = new Map<string, string>();
+
 /** A page's declarations laid out with the menu's tabs and pages, in the menu's language (kept by the store with them,
  *  once a generation: one function for every reader of a page, so they share it). */
-export const lay = (decls: SettingsHostDecl[], page: string): SettingsHostDecl[] =>
-  laidOut(decls, (english) => t(english), page);
+export const lay = (decls: SettingsHostDecl[], page: string): SettingsHostDecl[] => {
+  const cur = lang();
+  if (cur !== trLocale) {
+    trCache.clear();
+    trLocale = cur;
+  }
+  return laidOut(decls, (english) => {
+    let s = trCache.get(english);
+    if (s === undefined) {
+      s = t(english);
+      trCache.set(english, s);
+    }
+    return s;
+  }, page);
+};
 
 /** A change refused: said once a kind in the log (the row then shows the game's answer). */
 const told = new Set<string>();
@@ -45,6 +61,7 @@ export function settle(what: string, p: Promise<boolean>) {
 export type Go = (a: Act) => void;
 export type Act = { kind: "tab"; tab: number } | { kind: "open"; id: string; label: string } | { kind: "back" }
   | { kind: "ask"; asking: Asking } | { kind: "answered" }
+  | { kind: "power"; power: Power | null }
   | { kind: "search"; query: string; submitted?: boolean }
   /** A search's result: its tab and page, the control to focus there; the Mods tab's: what system/mods-tab is told. */
   | { kind: "goto"; tab: number; page: View["page"]; target: string; mods?: ModsPlace };

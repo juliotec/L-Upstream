@@ -190,7 +190,7 @@ If the row can't be changed, the start sets it for the run (a `LONGSHOT_SET` lin
 
 ### Windows: HDR is on, but the game stays SDR
 
-The **HDR** row on the **Graphics** tab's **HDR** page in the menu (<kbd>F1</kbd>) says why under its help ("The picture stays
+The **HDR** row on the menu's **Display** tab (<kbd>F1</kbd>) says why under its help ("The picture stays
 SDR: ..."), and `longshot_log.txt` has the same in its `vk: HDR:` line.
 
 1. **"HDR is off for this display":** turn on **Use HDR** for the display the game is on, in Windows' **Settings >
@@ -217,12 +217,13 @@ needs it, a short stutter, and it is smooth the next time you pass. You can help
 
 ### Windows, NVIDIA: it stutters on every start, in places you have seen
 
-The driver's shader cache is too small to keep them all (Longshot's take about 2 GB; the driver's default often holds
-only 1 GB, and it throws shaders out as it fills). In the launcher, **Settings → Game** shows the driver's limit under
-**NVIDIA shader cache**: press **Raise to 10 GB** (Windows may ask for an administrator). To do it yourself: open
-the **NVIDIA Control Panel**, then **Manage 3D settings**, and set **Shader Cache Size** to **Unlimited** (or 10 GB). The
-log's `vk: driver shader cache: NVIDIA's holds at most` line says what the game found. On Linux the game raises the
-driver's limit itself.
+The driver's shader cache is too small to keep them all (Longshot's take about 2 GB, and a driver with a small cache
+throws shaders out as it fills). Recent drivers' **Driver Default** holds 16 GB, so leave it unless the problem is there.
+When the launcher finds a small cache, **Settings → Game** shows its limit under **NVIDIA shader cache**: press
+**Raise to 16 GB** (Windows may ask for an administrator). To do it yourself: open the **NVIDIA Control Panel**, then
+**Manage 3D settings**, and set **Shader Cache Size** to **Unlimited** (or 100 GB). The setting is for every game, so do
+not pick a size under your driver's default. The log's `vk: driver shader cache: NVIDIA's holds at most` line says what
+the game found. On Linux the game raises the driver's limit itself.
 
 [Search stutter reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=stutter)
 
@@ -232,12 +233,19 @@ driver's limit itself.
    memory: Minimum (4GB), Low (6GB), Balanced (8GB) and so on. If the log says
    `vk: over the driver's video-memory allowance`, choose a lower one: its smaller render resolution needs less video
    memory.
-2. **Walk through the same spot twice.** Note whether the slowdown clears the second time, or lasts until you restart.
-3. **Compare fairly.** Turn off **Frame generation**, so the FPS counts the game's own frames, and keep the resolution,
+2. **On a PC with a separate graphics card, turn on Resizable BAR** if the log says `resizable BAR 0` (in its
+   `vk: policy: facts` line): without it, the FPS can be much lower. A PC without a separate graphics card always
+   says `0` and doesn't need it. [Resizable BAR](https://longshot.magicbean.dev/help/resizable-bar/) shows how to turn
+   it on in the BIOS.
+3. **Walk through the same spot twice.** Note whether the slowdown clears the second time, or lasts until you restart.
+4. **Compare fairly.** Turn off **Frame generation**, so the FPS counts the game's own frames, and keep the resolution,
    upscaler and frame rate cap the same between runs.
-4. **Keep the log from the slow run** (and from the earlier version, after an update), and say where the FPS dropped.
+5. **Keep the log from the slow run** (and from the earlier version, after an update), and say where the FPS dropped.
    Every 600 frames it writes a `vk: status:` line with the video memory in use against what the driver allows.
-5. **To find out why,** follow [Report slow performance](performance-report.md): the game measures itself while it is
+6. **Run the benchmark** (**Graphics → Benchmark → Run benchmark**, [the benchmark](graphics-and-controls.md#the-benchmark)):
+   the same places measured the same way every time, so you can compare settings, drivers and versions, and send its
+   results (its **Copy** button) with a report.
+7. **To find out why,** follow [Report slow performance](performance-report.md): the game measures itself while it is
    slow.
 
 [Search performance reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=performance)
@@ -272,7 +280,7 @@ button**). To open it with a DualShock 4's or DualSense's touchpad click, set th
 ### A and B are swapped, or a button does the wrong thing
 
 1. **Check the layout.** In the menu, open **Controls → Controls** and check **Layout preset**. Auto follows the first
-   controller. Nintendo puts A on the right. Xbox / PC and Swap Face put it on the bottom.
+   controller. `Nintendo` puts A on the right. Xbox / PC and Swap Face put it on the bottom.
 2. **Rebind a button** on that page: choose its row and the Gamepad or Keyboard column, press <kbd>Enter</kbd>, then the
    new button. <kbd>Esc</kbd> cancels, <kbd>Delete</kbd> clears it, and **Reset to defaults** puts them all back.
 3. **Wrong icons?** **Button prompts** on the same page picks the icons the game shows. It doesn't change what a button

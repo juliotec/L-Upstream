@@ -545,6 +545,24 @@ void utf8_put(std::string& out, uint32_t c) {
 
 }  // namespace
 
+/// (MkwVkHost.ui_hits, version 100) where a click in the game's picture is the UI's (MkwUiOutput.hits, in the pixels of the
+/// picture `tw` x `th` the UI laid out for), handed to the host when they changed: it tests each click at its own point,
+/// so a click that comes before the next frame is still the UI's (or the game's) by where it is. `waiting`: a press the
+/// UI was given that this output does not answer yet (the host keeps a missing left click the UI's meanwhile)
+static void tell_hits(const MkwUiOutput& out, uint32_t tw, uint32_t th, bool waiting) {
+    static std::vector<float> told;
+    static uint32_t told_w, told_h;
+    static bool told_once, told_waiting;
+    if (host->version < 100 || !host->ui_hits) return;
+    const uint32_t n = out.hits ? out.nhits : 0;
+    const bool same = told_once && tw == told_w && th == told_h && waiting == told_waiting && told.size() == (size_t)n * 4 &&
+                      (n == 0 || memcmp(told.data(), out.hits, (size_t)n * 4 * sizeof(float)) == 0);
+    if (same) return;
+    told.assign(out.hits, out.hits + (size_t)n * 4);
+    told_w = tw, told_h = th, told_waiting = waiting, told_once = true;
+    host->ui_hits(n ? told.data() : nullptr, n, tw, th, waiting ? 1u : 0u);
+}
+
 bool ui_captures_input() {
     const uint32_t a = asked.load(std::memory_order_relaxed);
     return (a & MKW_UI_OUT_FOCUS) && !(a & MKW_UI_OUT_PASS_INPUT);
@@ -785,9 +803,18 @@ void ui_tick() {
             in.buttons = ptr.held & MKW_UI_BUTTONS;   // (HOS_MOUSE_* are MKW_UI_BUTTON_*)
             in.pressed = ptr.pressed & MKW_UI_BUTTONS;
             in.wheel[1] = (float)ptr.wheel;
+            if (ptr.wheel) {   // (where it turned: what it scrolls, wherever the pointer went since)
+                MkwVkPointer at = ptr;
+                at.x = ptr.wheel_x, at.y = ptr.wheel_y, at.width = ptr.wheel_width, at.height = ptr.wheel_height;
+                int wx = 0, wy = 0;
+                to_image(at, &wx, &wy);
+                in.flags |= MKW_UI_IN_WHEEL_AT;
+                in.wheel_at[0] = (float)wx, in.wheel_at[1] = (float)wy;
+            }
             if (in.pressed || ptr.wheel) pad_last = false;
         }
-        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & MKW_UI_BUTTONS & ~in.buttons : 0u);
+        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & MKW_UI_BUTTONS & ~in.buttons : 0u) |
+                      (!pop_ptr && in_game ? ptr.released & MKW_UI_BUTTONS & ~in.buttons : 0u);   // (a tap's release too)
         held_buttons = in.buttons;
         // (the keyboard's state as the system has it)
         if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;
@@ -864,6 +891,10 @@ void ui_tick() {
     MkwUiOutput out{};
     // (the host hands a frame's texture changes over until told they were taken: a present with no draw loses none)
     if (took_any) in.flags |= MKW_UI_IN_TAKEN, in.taken = serial_taken;
+    // (each present numbered: the output says the newest it answers, so a press handed in is known answered or not)
+    static uint64_t in_serial, press_serial;
+    in.serial = ++in_serial;
+    if (in.pressed) press_serial = in_serial;
     frame = host->ui_present(&in, tw, th, &out);
     if (ime_usable()) {
         // (the input method's windows by the field's caret, when it moved; the selection copied, on the clipboard)
@@ -875,6 +906,8 @@ void ui_tick() {
     }
     // (the cursor's shape for what is under the pointer (version 88), when it changed: the window's thread sets it)
     if (out.cursor != cursor_told && host->version >= 88 && host->cursor) host->cursor(cursor_told = out.cursor);
+    // (where a click in the picture is the UI's, when it changed: the host tests each click at its own point)
+    tell_hits(out, tw, th, press_serial > out.seen);
     // (the windows popped out, as UI asks them: handed to the host at the next tick; a shown one's pixels, its size times
     //  its scale, for its picture)
     pop_asks = pop_host ? out.popouts : nullptr, pop_nasks = pop_host && out.popouts ? out.npopouts : 0;
@@ -1093,7 +1126,7 @@ void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
 }
 }  // namespace
 
-void ui_draw(paint::List* dl) {
+static void draw_ui(paint::List* dl, bool draw_popouts) {
     if (!usable() || !dl) return;
     const MkwUiFrame* f = frame;
     if (!f) return;
@@ -1153,7 +1186,7 @@ void ui_draw(paint::List* dl) {
             // (drawn after the rest, draw_hosted; but the debug page in play, the menu closed, is drawn here)
             // (a window popped out is drawn into its own system window, never over the game's picture)
             if (g.kind == MKW_UI_ROOT_POPOUT) {
-                draw_popout(f, g);
+                if (draw_popouts) draw_popout(f, g);
                 continue;
             }
             if (g.kind == MKW_UI_ROOT_HOSTED_BAR
@@ -1191,6 +1224,22 @@ bool ui_hosted() {
     for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
         if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) return true;
     return false;
+}
+
+void ui_draw(paint::List* dl) { draw_ui(dl, true); }
+
+void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
+    const MkwUiFrame* f = usable() ? frame : nullptr;
+    if (!dl || !f || !f->width || !f->height || !w || !h) return;
+    const float source_w = (float)f->width, source_h = (float)f->height;
+    const float scale = std::min(w / source_w, h / source_h);
+    const Vec2 offset((w - source_w * scale) * 0.5f, (h - source_h * scale) * 0.5f);
+    // Capture draws into a newly begun list. Its first command can be filled in place; the cached
+    // UI's explicit clips and its full-screen clips all start in the live UI's pixel coordinates.
+    dl->set_full_clip(source_w, source_h);
+    draw_ui(dl, false);
+    transform_since(dl, 0, 0, {0.0f, 0.0f}, offset, scale, 1.0f);
+    dl->set_full_clip((float)w, (float)h);
 }
 
 }  // namespace mkwvk

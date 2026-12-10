@@ -3,7 +3,9 @@
 //! HUD toggle and the HUD screens' update (`sysmod_widescreen`). Each keeps #2411's name and signature where #2411 had
 //! one (`hos_sprint_input`, `hos_wide_ui_tick`, `hos_gameplay_hud_toggle`, `hos_gameplay_hud_screen`); the walk reads
 //! and the boot picture are new (they were `host/nn_hid.c`'s and `host/hos_main.c`'s own code). While a mod is off
-//! each answers as the game shipped: the buttons as they are, no walk, no plan.
+//! each answers as the game shipped: the buttons as they are, no walk, no plan. Beside them, the one wrap of a core fix
+//! (`hos_sound_stop_queue_add`, game_core's `fixes::sound_queue`): the wrap is always there, its lock behind
+//! `HOS_SOUND_QUEUE_LOCK`.
 
 use core::ffi::c_int;
 use std::sync::OnceLock;
@@ -202,6 +204,12 @@ impl GameWideSides {
     }
 }
 
+/// The world's lighting composite for the program hooks' list (`crate::programs`): its key (`system/scene`'s `WORLD`)
+/// and that mod's id as an owner.
+pub(crate) fn world_program() -> (u64, &'static core::ffi::CStr) {
+    (u64::from_str_radix(sysmod_scene::WORLD, 16).unwrap_or(0), sysmod_scene::OWNER)
+}
+
 /// Each present (`host/rx_backend.c`'s `host_wide_sides`, on the presenting thread): the widescreen mod's tick, the
 /// HUD's layout planned for the picture's shape, and the menu sides it gives the renderer in `*out`, with the scene
 /// mod's world (the output effects' `worldDrawn`, the widescreen mod on or off).
@@ -260,6 +268,31 @@ pub unsafe extern "C" fn hos_gameplay_hud_screen(c: *mut Ctx, update: GameGuestU
     // SAFETY: the caller's contract: the wrapped update, on its own context.
     unsafe { update(c) };
     sysmod_widescreen::hud_update_end(u);
+}
+
+/// The builder's wrap around the sound stop queue's adder (sound.stopQueueAdd, f_833316a0; the lifted code calls it
+/// with the adder's context and the adder): the adder runs with the queue's mutex held, as the game's update of the
+/// queue runs ([`game_core::fixes::sound_queue`]).
+///
+/// # Safety
+///
+/// `c` the context the lifted code passed, on the guest thread that runs the adder, `add` the game's function it
+/// wraps: called with `c` once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_sound_stop_queue_add(c: *mut Ctx, add: GameGuestUpdate) {
+    let Some(add) = add else { return };
+    // SAFETY: the caller's contract: c is null or this call's context.
+    let (module, lr) = unsafe { c.as_ref() }.map_or((0, 0), |c| (c.x[0], c.x[30]));
+    game_core::fixes::sound_queue::add_locked(
+        module,
+        // SAFETY: the lifted wrapper calls this on the guest thread running the adder, and `mutex` is its own x0 (the
+        // queue module, the music manager's +0x2f8) + 0x30: the nn::os mutex the game initialised and its update locks.
+        |mutex| unsafe { host_sys::sync::guest_mutex_lock(mutex, lr) },
+        // SAFETY: as for the lock, which this thread took just before and still holds.
+        |mutex| unsafe { host_sys::sync::guest_mutex_unlock(mutex, lr) },
+        // SAFETY: the caller's contract: the wrapped adder, on its own context.
+        || unsafe { add(c) },
+    );
 }
 
 #[cfg(test)]

@@ -184,7 +184,7 @@ def main():
     # guard pinned on its own, because a count over the function lets one guard's removal hide behind the others (an
     # unrelated shift-mask log elsewhere in the file counts '& 15)' too, so the whole-file count reads 4, not 3))
     fb = " ".join(block(draw, "bool fallback_buffers_of(").split())
-    if "create_buffer(records, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, &mapped, false, 16)" \
+    if "create_buffer(records_alloc, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, &mapped, false, 16)" \
             not in fb:
         raise SystemExit("the fallback records allocation does not demand 16")
     if "!(it->records_address & 15)" not in fb:
@@ -210,7 +210,7 @@ def main():
         raise SystemExit("a task draw loses its direct or GPU-provided starting workgroup")
     if "if (p.fallback && d.mesh && !fallback_record(cmd, p, d)) {" not in draw:
         raise SystemExit("the fallback dispatches do not run before the pass")
-    if "vkCmdDrawIndirect(cmd, fallback_draw_records, 0, 1, sizeof(VkDrawIndirectCommand));" not in draw:
+    if "vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset, 1, sizeof(VkDrawIndirectCommand));" not in draw:
         raise SystemExit("the fallback is not drawn from the records' header as an indirect draw")
     if "fallback_payload_address" not in draw or "MESH_FALLBACK_PAYLOAD_PUSH_OFFSET" not in draw:
         raise SystemExit("the fallback's buffer addresses are not pushed")
@@ -286,7 +286,7 @@ def main():
         raise SystemExit("the precompile leaves the mesh fallback's compute pipelines to play")
     shader = _with_cache(ROOT / "gpu" / "vk" / "vk_shader.cpp")
     if "(fallbacks && (it->second[0].kind & 4))" not in block(shader, "size_t program_cache_load_some(") or \
-            "}, plan.all, true);" not in precompile:
+            "}, plan.all, true, programs_start_over);" not in precompile:
         raise SystemExit("the precompile loads only the mesh fallback programs play has drawn (white until compiled)")
     print("mesh shader fallback (compute records and a vertex stage) ok")
 

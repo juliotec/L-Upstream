@@ -133,6 +133,13 @@ unsafe extern "C" {
     pub fn hos_wait_on(word: *mut u32, expected: u32, ms: u32);
     /// Wakes every waiter on the host-memory word `word`.
     pub fn hos_wake_all(word: *mut u32);
+    /// Locks the guest nn::os mutex at `guest` as the game's LockMutex does (recursive for the calling thread), on a guest
+    /// thread, for a mutex the game initialised; `lr` the guest return address, for HOS_MUTEX_WATCH. 1 when its first attempt
+    /// found the mutex owned by another thread (the lock waited), 0 when not.
+    pub fn hos_guest_mutex_lock(guest: u64, lr: u64) -> c_int;
+    /// Unlocks the guest nn::os mutex at `guest` that the calling guest thread holds, as the game's UnlockMutex does; `lr` as
+    /// for the lock.
+    pub fn hos_guest_mutex_unlock(guest: u64, lr: u64);
     /// The calling guest thread gives its virtual core up for a block: 1 when it held one (then [`hos_vcore_back`]).
     pub fn hos_vcore_away() -> c_int;
     /// The calling guest thread takes a virtual core back after a block.
@@ -190,6 +197,9 @@ unsafe extern "C" {
     pub fn hos_fs_save_root(out: *mut c_char, cap: usize) -> c_int;
     /// host/nn_fs.c: lets go of what `hos_fs_save_root` held.
     pub fn hos_fs_save_end();
+    /// host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
+    /// committed with its caption (0 none), and when that was (hos_now_ns).
+    pub fn hos_fs_save_progress(begun: *mut u32, done: *mut u32, done_ns: *mut i64);
     /// host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
     /// 3 the heap, 4 an address region), 0 when it is not wholly mapped.
     pub fn hos_mem_region(addr: u64, size: u64) -> c_int;
@@ -371,8 +381,17 @@ unsafe extern "C" {
     pub fn hos_input_movie_action(live: c_int, dropped: *mut c_int) -> c_int;
     /// The action the game took, recorded (0 none).
     pub fn hos_input_movie_action_taken(a: c_int);
-    /// Link's position after his update: 1 with `to` when he is to be put back there.
-    pub fn hos_input_movie_link(pos: *const f32, to: *mut f32) -> c_int;
+    /// Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
+    /// `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is).
+    pub fn hos_input_movie_link(
+        pos: *const f32,
+        face: f32,
+        vel: *const f32,
+        to: *mut f32,
+        to_face: *mut f32,
+        to_vel: *mut f32,
+        exact: *mut c_int,
+    ) -> c_int;
     /// The game clock in 60ths while a recording runs, else -1 (hos.h).
     pub fn hos_input_movie_clock() -> c_double;
     /// Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`).
@@ -435,9 +454,10 @@ unsafe extern "C" {
     // ---- files (host/nn_fs.c, host/game_host.c) ----
     /// A file written whole or not at all (`<path>.hosnew` written, flushed and moved over `path`): 1, or 0.
     pub fn hos_write_whole(path: *const c_char, data: *const c_void, size: usize) -> c_int;
-    /// A change of the trust file asked of the builder (a confined game cannot write it): 1 kept, 0
-    /// refused or failed, -1 no builder.
-    pub fn hos_trust_set(id: *const c_char, key: *const c_char, value: *const c_char) -> c_int;
+    /// A change of the trust file asked of the builder (a confined game cannot write it), for the copy of the mod `from`
+    /// names (its "from"; NULL none, the builder's own): 1 kept, 0 refused or failed (also when the profile has no copy of
+    /// the mod), 2 not made, the builder finding another copy of the mod in the profile, -1 no builder.
+    pub fn hos_trust_set(id: *const c_char, key: *const c_char, value: *const c_char, from: *const c_char) -> c_int;
     /// host/control.h: a control bridge client the builder handed over (an fd or a handle), the bridge's: 1 taken.
     pub fn hos_control_adopt(h: isize) -> c_int;
     /// A host path's part under the RomFS folder (a pointer into `path`), null when it is not in it.
@@ -450,6 +470,8 @@ unsafe extern "C" {
     /// The button prompts' file for a RomFS path by its key (lower case, '/'), written into `out` (`cap` bytes, UTF-8,
     /// NUL-ended): 1 with one, 0 none. `mod_file`: a mod's file for the path (UTF-8), or null.
     pub fn hos_prompts_romfs(key: *const c_char, mod_file: *const c_char, out: *mut c_char, cap: usize) -> c_int;
+    /// The launch's accepted Guide resource, if this exact RomFS key belongs to it.
+    pub fn hos_prompts_startup_file(key: *const c_char, out: *mut c_char, cap: usize) -> c_int;
     /// The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
     /// when that fits, 0 when no prompts' font is served.
     pub fn hos_prompts_font_entry(entry: u32) -> u32;
@@ -458,15 +480,16 @@ unsafe extern "C" {
     /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.
     pub fn hos_mouse_item_wheel(notches: c_int);
 
-    // ---- the mouse in the game's own menus (host/display.c): Windows only, as the game's menus' mouse is (game-core's menus.rs has it under `_WIN32`; host/posix's display has none of it). ----
+    // ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's menus.rs MOUSE_MENUS). ----
+    /// One of the game's menus is open this frame: the free mouse is its (Windows: its pointer; Linux: a mod window's clicks,
+    /// its buttons the game's controls, host/posix/display_sdl.c). Every platform.
+    pub fn hos_mouse_game_menu();
+    /// Frames go on with none of the game's menus open. Every platform.
+    pub fn hos_mouse_game_menu_gone();
 }
 
 #[cfg(windows)]
 unsafe extern "C" {
-    /// One of the game's menus is open this frame: the free mouse is its.
-    pub fn hos_mouse_game_menu();
-    /// Frames go on with none of the game's menus open.
-    pub fn hos_mouse_game_menu_gone();
     /// The wheel's notches since the last call, for a screen that takes only the wheel.
     pub fn hos_mouse_wheel_take() -> c_int;
     /// The free mouse over the game's menus: 1 shown, 2 hidden (the wheel only), 0 not the game's (and nothing).
@@ -500,6 +523,8 @@ unsafe extern "C" {
     pub fn hos_site_frame_limiter_wait(c: *mut Ctx) -> c_int;
     /// `present.pollSleep`, the next sleep counted as the present poll's.
     pub fn hos_site_present_poll_sleep(c: *mut Ctx) -> c_int;
+    /// `shadow.characterSide`, a character's shadow map side rounded up to a multiple of 64 (HOS_SHADOW_SIDE).
+    pub fn hos_site_shadow_character_side(c: *mut Ctx) -> c_int;
     /// `present.queueWait`, the presentation thread's idle wait watched.
     pub fn hos_site_present_queue_wait(c: *mut Ctx) -> c_int;
     /// `present.preAcquire`, the preview window published or swapped back.

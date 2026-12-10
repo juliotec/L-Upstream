@@ -13,8 +13,9 @@ use std::collections::BTreeSet;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    Age, EventId, FilterId, FlagChange, GameApi, GameFlagsApi, GameMode, GamePaused, GameState, MapLoaded, MapLoading,
-    PlayerApi, PlayerChanges, PlayerStat, PlayerState, SaveWriting, Song, SongPlayed, SongSource, TextShown, Vec3,
+    ActorInfo, Age, EventId, FilterId, FlagChange, GameApi, GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter,
+    MapLoaded, MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerStat, PlayerState, PositionOptions,
+    SaveWriting, Song, SongPlayed, SongSource, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -550,6 +551,36 @@ impl GameFlagsApi for Services {
 }
 
 impl PlayerApi for Services {
+    fn magic(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<MagicMeter>> {
+        let _ = cx.main()?;
+        Ok(game_core::magic::read().map(|meter| MagicMeter {
+            current: i64::from(meter.current),
+            capacity: i64::from(meter.capacity),
+            acquired: meter.capacity > 0,
+        }))
+    }
+
+    fn refill_magic(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        use crate::journal::{NativeChange, NativeWrite, Write};
+        let main = cx.main()?;
+        let Some(before) = game_core::magic::read() else { return Ok(false) };
+        let accepted = game_core::magic::refill();
+        let Some(after) = game_core::magic::read() else { return Ok(false) };
+        if accepted || before != after {
+            self.journal.borrow_mut().write(
+                main,
+                cx.mod_id,
+                Write::Native(NativeWrite::Magic(NativeChange { before, after })),
+            );
+        }
+        Ok(accepted)
+    }
+
+    fn set_full_magic_highlight(&self, cx: &mut CallCx<'_>, enabled: bool) -> ApiResult<()> {
+        game_core::magic::highlight(cx.mod_id.as_str(), enabled);
+        Ok(())
+    }
+
     fn state(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerState>> {
         let p = game_core::player::read();
         if !p.present {
@@ -569,13 +600,21 @@ impl PlayerApi for Services {
         }))
     }
 
+    fn target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
+        self.player_target(cx)
+    }
+
+    fn attention(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerAttention>> {
+        self.player_attention(cx)
+    }
+
     fn set(&self, cx: &mut CallCx<'_>, changes: &PlayerChanges) -> ApiResult<bool> {
         self.player_set(cx, changes)
     }
 
-    fn set_position(&self, cx: &mut CallCx<'_>, position: &Vec3) -> ApiResult<bool> {
+    fn set_position(&self, cx: &mut CallCx<'_>, position: &Vec3, options: &PositionOptions) -> ApiResult<bool> {
         let Some(link) = game_core::player::actor() else { return Ok(false) };
-        self.actor_write_position(cx, link, position)
+        self.actor_write_position(cx, link, position, options.exact.unwrap_or(false))
     }
 
     fn kill(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
@@ -584,6 +623,14 @@ impl PlayerApi for Services {
 
     fn reset_air_peak(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
         self.player_reset_air_peak(cx)
+    }
+
+    fn set_speed_rate(&self, cx: &mut CallCx<'_>, rate: f64) -> ApiResult<bool> {
+        self.player_set_speed_rate(cx, rate)
+    }
+
+    fn clear_speed_rate(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        Ok(self.player_clear_speed_rate(cx))
     }
 
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {

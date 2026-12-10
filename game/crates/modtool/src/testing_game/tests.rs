@@ -140,6 +140,260 @@ changed.on("try", () => log.info(`reset: ${player.resetAirPeak()}`));
     assert_eq!(cutscene.status, Status::Passed, "{r:#?}");
 }
 
+/// `player.target()` through the script API: the fake game's lock-on (`setTarget`) read as the list's snapshot of that
+/// actor, null when locked on to nothing, outside play and for an actor gone.
+#[test]
+fn the_lock_on_target_is_read_as_the_lists_actor() {
+    let s = Scratch::new("ztarget");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/ztarget", "name": "Z", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "state.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+import { update } from "longshot/game";
+export default {
+  "locked on, then not": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    game.setActor("pot", { type: "Pot", file: "Obj_Pot_A_01" });
+    await game.frames(1);
+    assert.equal(player.target(), null, "locked on to nothing");
+    const byFile = (f) => actors.list({ file: f })[0];
+    game.setTarget("kokiri");
+    await game.frames(1);
+    const t = player.target();
+    assert.equal(t?.key, byFile("Npc_Kokiri_Boy").key, "the Kokiri, as the list has it");
+    assert.equal(t?.file, "Npc_Kokiri_Boy");
+    assert.equal(actors.info(t.actor)?.file, "Npc_Kokiri_Boy", "its actor asks again");
+    game.setTarget(null);
+    await game.frames(1);
+    assert.equal(player.target(), null, "let go");
+    game.setTarget("kokiri");
+    game.removeActor("kokiri");
+    await game.frames(1);
+    assert.equal(player.target(), null, "an actor the list no longer has");
+  },
+  "none outside play": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { file: "Npc_Kokiri_Boy" });
+    game.setTarget("kokiri");
+    await game.frames(1);
+    assert.equal(player.target()?.file, "Npc_Kokiri_Boy");
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(player.target(), null, "no Link on the title");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(player.target(), null, "back in play: no lock-on until one is made again");
+    game.setTarget("kokiri");
+    await game.frames(1);
+    assert.equal(player.target()?.file, "Npc_Kokiri_Boy");
+    assert.throws(() => game.setTarget("nobody"), /no actor "nobody"/);
+  },
+  "an actor spawned this frame: null at update, there from its spawned event": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    const seen = [];
+    const sub1 = update.on(() => seen.push(["update", player.target()?.file ?? null, player.attention()?.target.file ?? null]));
+    const sub2 = actors.spawned.on((e) => seen.push(["spawned " + e.file, player.target()?.file ?? null, player.attention()?.target.file ?? null]));
+    game.setActor("kokiri", { file: "Npc_Kokiri_Boy" });
+    game.setTarget("kokiri").setAttention("kokiri");
+    await game.frames(1);
+    sub1.off(); sub2.off();
+    assert.deepEqual(seen, [
+      ["update", null, null],
+      ["spawned Npc_Kokiri_Boy", "Npc_Kokiri_Boy", "Npc_Kokiri_Boy"],
+    ], "read before the list has it, then from its spawned event on, in the same frame");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "locked on, then not").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "none outside play").status, Status::Passed, "{r:#?}");
+    assert_eq!(
+        status_of(&r, "an actor spawned this frame: null at update, there from its spawned event").status,
+        Status::Passed,
+        "{r:#?}"
+    );
+}
+
+/// `player.attention()` through the script API: the fake game's Navi (`setAttention`) read as the list's snapshot of
+/// that actor with its kind, null when she attends to nothing, outside play and for an actor gone.
+#[test]
+fn navis_attention_is_read_as_the_lists_actor_and_kind() {
+    let s = Scratch::new("navi");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/navi", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+export default {
+  "attends, then not": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    game.setActor("sign", { file: "Obj_Kokiri_Signboard_A_01" });
+    await game.frames(1);
+    assert.equal(player.attention(), null, "attends to nothing");
+    game.setAttention("kokiri");
+    await game.frames(1);
+    const a = player.attention();
+    assert.equal(a?.target.key, actors.list({ file: "Npc_Kokiri_Boy" })[0].key, "the Kokiri, as the list has it");
+    assert.equal(a?.target.file, "Npc_Kokiri_Boy");
+    assert.equal(a?.kind, 1, "kind 1 unless given");
+    assert.equal(typeof a?.frame, "number");
+    assert.equal(player.target(), null, "attending is not locking on");
+    game.setAttention("sign", 2);
+    await game.frames(1);
+    assert.equal(player.attention()?.target.file, "Obj_Kokiri_Signboard_A_01");
+    assert.equal(player.attention()?.kind, 2);
+    game.setAttention(null);
+    await game.frames(1);
+    assert.equal(player.attention(), null, "walked away");
+    game.setAttention("kokiri");
+    game.removeActor("kokiri");
+    await game.frames(1);
+    assert.equal(player.attention(), null, "an actor the list no longer has");
+  },
+  "none outside play": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { file: "Npc_Kokiri_Boy" });
+    game.setAttention("kokiri");
+    await game.frames(1);
+    assert.equal(player.attention()?.target.file, "Npc_Kokiri_Boy");
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(player.attention(), null, "no Link on the title");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(player.attention(), null, "back in play: nothing until Navi attends again");
+    game.setAttention("kokiri", 2);
+    await game.frames(1);
+    assert.equal(player.attention()?.kind, 2);
+    assert.throws(() => game.setAttention("nobody"), /no actor "nobody"/);
+    assert.throws(() => game.setAttention("kokiri", -1), /the kind/);
+    assert.throws(() => game.setAttention("kokiri", Infinity), /finite/);
+    assert.throws(() => game.setAttention("kokiri", NaN), /finite/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "attends, then not").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "none outside play").status, Status::Passed, "{r:#?}");
+}
+
+/// `player.setSpeedRate` through the script API: held in play only, 0.25 to 4, one mod's at once (the other's call
+/// is ArgumentError naming the holder), changed by its holder, let go by `clearSpeedRate` and by the holder's stop.
+#[test]
+fn links_speed_rate_is_held_by_one_mod_until_it_clears_or_stops() {
+    let s = Scratch::new("speed-rate");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Speed", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"],
+  "settings": [{{ "id": "rate", "type": "slider", "label": "Rate", "min": 0, "max": 500, "step": 5, "default": 100 }}] }}"#
+        ))
+    };
+    // (the tested mod: its Rate setting in percent, 100 a clear, 0 a stop of the other mod's test step)
+    s.write("fast/mod.toml", manifest("local/fast"));
+    s.write(
+        "fast/src/main.js",
+        r#"import player from "longshot/player";
+import settings, { changed } from "longshot/settings";
+import log from "longshot/log";
+changed.on(() => {
+  const rate = settings.get("rate") / 100;
+  try {
+    log.info(rate === 1 ? `clear: ${player.clearSpeedRate()}` : `hold ${rate}: ${player.setSpeedRate(rate)}`);
+  } catch (e) {
+    log.info(`${e.name}: ${e.message}`);
+  }
+});
+"#,
+    );
+    // (a mod beside it: half speed at its third update in play, after the tested mod's hold, its answer logged)
+    s.write("slow/mod.toml", manifest("local/slow"));
+    s.write(
+        "slow/src/main.js",
+        r#"import player from "longshot/player";
+import { update, state } from "longshot/game";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {
+  if (state().mode !== "play" || ++n !== 3)
+    return;
+  try { log.info(`slow: ${player.setSpeedRate(0.5)}`); } catch (e) { log.info(`slow: ${e.name}: ${e.message}`); }
+});
+"#,
+    );
+    s.write(
+        "fast/test/t.test.js",
+        r#"const said = (game) => game.logs.map((l) => l.text);
+export default {
+  "held, changed, cleared": async (game, assert) => {
+    await game.frames(1);
+    game.setSetting("rate", 200);
+    await game.frames(2);
+    assert.deepEqual(said(game), ["hold 2: false"], "outside play: false");
+    assert.equal(game.speedRate, 1);
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setSetting("rate", 250);
+    await game.frames(2);
+    assert.equal(game.speedRate, 2.5);
+    game.setSetting("rate", 25);
+    await game.frames(2);
+    assert.equal(game.speedRate, 0.25, "the holder changes its rate; below 1 slows him");
+    for (const bad of [20, 405]) {
+      game.setSetting("rate", bad);
+      await game.frames(2);
+    }
+    assert.equal(game.speedRate, 0.25, "out of bounds changes nothing");
+    game.setSetting("rate", 100);
+    await game.frames(2);
+    assert.equal(game.speedRate, 1, "cleared");
+    game.setSetting("rate", 150);
+    await game.frames(1);
+    game.setSetting("rate", 100);
+    await game.frames(2);
+    assert.deepEqual(said(game), [
+      "hold 2: false", "hold 2.5: true", "hold 0.25: true",
+      "ArgumentError: longshot/player setSpeedRate(): the speed rate is from 0.25 to 4, given 0.2",
+      "ArgumentError: longshot/player setSpeedRate(): the speed rate is from 0.25 to 4, given 4.05",
+      "clear: true", "hold 1.5: true", "clear: true",
+    ]);
+  },
+  "one mod at once, let go when it stops": async (game, assert) => {
+    const slow = game.addMod("../slow");
+    await game.frames(1);
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setSetting("rate", 300);
+    await game.frames(4);
+    assert.deepEqual(said(game), ["hold 3: true"]);
+    assert.deepEqual(slow.logs.map((l) => l.text),
+      ["slow: ArgumentError: longshot/player setSpeedRate(): Link's speed rate is held by another mod (local/fast): it stays as that mod set it"]);
+    assert.equal(game.speedRate, 3, "the other mod's call changed nothing");
+    game.stop();
+    await game.frames(1);
+    assert.equal(game.speedRate, 1, "the holder's stop lets go");
+  },
+};"#,
+    );
+    passes(&s, "fast");
+}
+
 /// `game.time` is the game's seconds, each frame's dt added: not the wall clock.
 #[test]
 fn the_fake_games_time_is_its_frames_dt() {
@@ -998,6 +1252,12 @@ fn skip_title_passes_its_tests() {
     assert!(r.counts().0 >= 4, "its tests ran: {:?}", r.counts());
 }
 
+/// The benchmark (`game/mods/benchmark`, #2501): its numbers, its script, its rows' request and the results window.
+#[test]
+fn the_benchmark_passes_its_tests() {
+    system_mod_passes_its_tests("benchmark");
+}
+
 /// Controller speaker (`game/mods/controller-speaker`) passes its own tests on the fake game.
 #[test]
 fn controller_speaker_passes_its_tests() {
@@ -1152,7 +1412,8 @@ update.on(() => {
     return;
   const s = inspect();
   // (a line each: a log line is cut at 239 bytes)
-  log.info(JSON.stringify({ total: s.totalMs, native: s.nativeMs, running: s.running, faults: s.faults }));
+  log.info(JSON.stringify({ total: s.totalMs, native: s.nativeMs, running: s.running, faults: s.faults,
+    fault: s.budget.frameFaultMs }));
   for (const m of s.mods)
     log.info(JSON.stringify([m.id, m.name, m.state, m.system, m.frameMs, m.budgetUsed, m.canRestart, m.canReload,
       m.claims, m.native]));
@@ -1179,10 +1440,14 @@ update.on(() => {
     const [snap, ...rest] = game.logs.map((l) => l.text).filter((t) => /^[[{]/.test(t)).map((t) => JSON.parse(t));
     const mods = rest.slice(0, 3), blog = rest[3];
     const native = { frameMs: 0.5, averageMs: 0, maxMs: 0, sitesMs: 0.25, siteCalls: 0, totalMs: 0, on: true };
-    assert.deepEqual(snap, { total: 2, native: 0.75, running: 2, faults: 2 });
+    const { fault, ...totals } = snap;
+    assert.deepEqual(totals, { total: 2, native: 0.75, running: 2, faults: 2 });
+    assert.ok(fault > 2, "the frame fault budget is over A's 2 ms");
+    // (A's share: its 2 ms of the frame fault budget, script's limits.rs MOD_FRAME_FAULT_NS, as inspect() gives it)
+    const share = Math.round((2 / fault) * 10000) / 10000;
     assert.deepEqual(mods, [
       ["system/insp", "Insp", "running", true, 0, 0, false, false, [], null],
-      ["mooki/a", "A", "running", false, 2, 0.25, false, false, ["camera"], native],
+      ["mooki/a", "A", "running", false, 2, share, false, false, ["camera"], native],
       ["mooki/b", "mooki/b", "stopped", false, 0, 0, true, false, [], null]]);
     assert.deepEqual(blog, [{ frame: 7, level: "warn", text: "b1" }]);
     assert.deepEqual(game.controls, [{ op: "setEnabled", id: "mooki/a", on: false }, { op: "restart", id: "mooki/b" }]);
@@ -1254,6 +1519,174 @@ update.on(() => log.info(JSON.stringify(stats.mods().map((m) => [m.id, m.frameMs
     passes(&s, "insp");
 }
 
+/// `items.grant`'s `show`: once each item is given the game's pickup window shows it, one at a time, each asked once
+/// the window shows nothing (the fake window, as the game's, drops a request it takes while it shows an item); a
+/// grant without it shows none; a rupee shows one though its pouch count never moves (it goes to the wallet); none is
+/// asked until the game has been in play a moment (out of an event), counted from the window queued; a map's load lets go of the windows waiting, and
+/// the window left in it while it showed (its fields stay as they were, through a load longer than a request's wait) is
+/// asked anyway once seen stuck; a reward made as a save is loaded shows, while the play before's waiting window does
+/// not; a mod stopped, or whose `items.grant` is taken back (its `items.read` kept), takes its windows still waiting with
+/// it, also when switched on again at once. The rupee's two go to
+/// the wallet, not the pouch.
+#[test]
+fn a_grant_with_show_puts_up_the_pickup_window_one_at_a_time() {
+    let s = Scratch::new("grant-show");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read", "storage"], "multiplayer": "all",
+  "settings": [{ "id": "items", "type": "text", "label": "Items" }, { "id": "onLoad", "type": "text", "label": "On load" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant, held } from "longshot/items";
+import log from "longshot/log";
+import settings, { changed } from "longshot/settings";
+import { save } from "longshot/storage";
+const give = (list) => {
+  for (const item of list.split(" "))
+    void grant(item.replace("!", ""), { count: 2, show: !item.endsWith("!") }).catch(() => {});
+};
+changed.on(() => {
+  const items = settings.get("items");
+  if (items === "?held") log.info(`held ${JSON.stringify(held("Obj_Rupee_Red"))}`);
+  else if (items) give(items);
+});
+// (a reward made as a save is loaded: its window is the new playthrough's)
+save.loaded.on(() => {
+  const items = settings.get("onLoad");
+  if (items) give(items);
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "each shown in turn": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setPlayer({ rupees: 3, maxRupees: 500 });
+    game.saveGame(0);
+    await game.frames(1);
+    game.setSetting("items", "Item_Bomb Item_Arrow Item_Seed! Obj_Rupee_Red");
+    await game.frames(600);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb", "Item_Arrow", "Obj_Rupee_Red"], "the third had no show");
+    const [a, b] = game.pickUpWindows.map((w) => w.frame);
+    // (the second waits for the first's timers to run out (the fake window's 10 frames), then its own wait (12))
+    assert.ok(b - a >= 10 + 12, `${a} then ${b}`);
+    assert.deepEqual(game.grants.map((g) => g.state), ["given", "given", "given", "given"]);
+    // (two red rupees went to the wallet, at the fake game's 20 each; the pouch holds none)
+    assert.equal(game.player().rupees, 3 + 40, "the wallet took them");
+    game.setSetting("items", "?held");
+    await game.frames(1);
+    assert.ok(game.logs.some((l) => l.text === "held 0"), JSON.stringify(game.logs.map((l) => l.text)));
+  },
+  "a reward made as a save is loaded shows; the play before's waiting window does not": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(1);
+    game.setSetting("items", "Item_Bomb Item_Arrow");
+    for (let i = 0; i < 200 && game.pickUpWindows.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"], "the first shows, the second waits");
+    // (both in the save now: the load gives neither again, and the reward is the frame's one grant; the list emptied
+    // first, as each setting's change gives it)
+    game.saveGame(0);
+    game.setSetting("items", "");
+    game.setSetting("onLoad", "Item_Seed");
+    await game.frames(1);
+    game.loadSlot(0);
+    await game.frames(300);
+    const got = game.pickUpWindows.map((w) => w.item);
+    assert.deepEqual(got, ["Item_Bomb", "Item_Seed"], `the arrow's went with its play: ${JSON.stringify(game.pickUpWindows)}`);
+  },
+  "a window waits until the game has been in play a moment": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(100);
+    game.setState({ mode: "movie" });
+    game.setSetting("items", "Item_Bomb");
+    await game.frames(100);
+    assert.deepEqual(game.pickUpWindows, [], "none in an event");
+    game.setState({ mode: "play" });
+    await game.frames(40);
+    assert.deepEqual(game.pickUpWindows, [], "none in the first frames of play");
+    await game.frames(100);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"]);
+    assert.deepEqual(game.grants.map((g) => g.state), ["given"], "given at once, shown later");
+  },
+  "the settling counts from the window queued, not from play before it": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(200);
+    game.setSetting("items", "Item_Bomb");
+    await game.frames(40);
+    assert.deepEqual(game.pickUpWindows, [], "long in play, yet asked only 60 settled frames after it was queued");
+    await game.frames(100);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"]);
+  },
+  "a map left mid-window: the windows waiting go, and the next map's still show": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(1);
+    game.setSetting("items", "Item_Bomb Item_Arrow");
+    for (let i = 0; i < 200 && game.pickUpWindows.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"], "the first shows");
+    // (left while it shows: the fake window, as the game's, stops with its timers part way, and stays so through a
+    // load longer than a request's wait)
+    game.setState({ mode: "loading" });
+    await game.frames(60);
+    game.enterMap("test-forest");
+    game.setSetting("items", "Item_Seed");
+    await game.frames(300);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb", "Item_Seed"], "the arrow went with its map");
+    assert.deepEqual(game.grants.map((g) => g.state), ["given", "given", "given"], "each given");
+  },
+  "a mod switched off takes its waiting windows": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(1);
+    game.setSetting("items", "Item_Bomb Item_Arrow");
+    for (let i = 0; i < 200 && game.pickUpWindows.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"]);
+    game.stop();
+    await game.frames(300);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"], "the second went with its mod");
+  },
+  "items.grant taken back while a window waits, items.read kept: the window never shows": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(1);
+    game.setSetting("items", "Item_Bomb Item_Arrow");
+    for (let i = 0; i < 200 && game.pickUpWindows.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"], "the first shows, the second waits");
+    // (the fake window's timers reach 0 ten frames after it showed: the arrow would be asked at that frame's step.
+    // Taken back just before it, as the loader applies a player's change before the items' step)
+    await game.frames(9);
+    game.revoke("items.grant");
+    await game.frames(300);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"], "the arrow's window went with the permission");
+  },
+  "a mod switched off and on again before its window's wait ran out: the old window stays gone": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    await game.frames(1);
+    game.setSetting("items", "Item_Bomb Item_Arrow");
+    for (let i = 0; i < 200 && game.pickUpWindows.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"]);
+    await game.turnOff();
+    await game.turnOn();
+    await game.frames(300);
+    assert.deepEqual(game.pickUpWindows.map((w) => w.item), ["Item_Bomb"], "the arrow's went with the stop");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for t in &r.tests {
+        assert!(!t.status.failed(), "{}: {}", t.name, t.message);
+    }
+    assert_eq!(r.tests.len(), 8, "{r:#?}");
+}
+
 /// `items.grant`'s queue per save slot: a grant made while slot 0 is played waits while slot 1 is, and is given once
 /// slot 0 is loaded again; one made on a new game not saved yet takes the slot of the first save.
 #[test]
@@ -1321,6 +1754,207 @@ update.on(() => {
         assert!(!t.status.failed(), "{}: {}", t.name, t.message);
     }
     assert_eq!(r.tests.len(), 2, "{r:#?}");
+}
+
+/// A grant a mod's test makes itself is its mod's: given while the mod runs, its Promise settled, and in the mod's
+/// queue. (The tests call as `tests:<id>`: the grant was queued for that id, which never runs, so it waited for ever,
+/// never given, its Promise never settled.)
+#[test]
+fn a_grant_a_test_makes_is_given_as_its_mod_s() {
+    let s = Scratch::new("grant-from-test");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write("src/main.js", "export {};");
+    s.write(
+        "test/t.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "the test's grant is given": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    let result = null;
+    items.grant("Item_Bomb", { key: "t" }).then((r) => { result = r; });
+    assert.equal(items.pending(), 1, "the mod's pending grant");
+    await game.frames(3);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.key, g.state]), [["Item_Bomb", "t", "given"]]);
+    assert.equal(result, "given");
+    assert.equal(items.pending(), 0);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "the test's grant is given");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The setup API's `game.give` gives its item though the mod lacks `items.grant`: the runner's setup holds it, and its
+/// grant is given while the mod's tests run. (Its setup held `items.grant` only for the call that queued the grant, so
+/// the frame's give never counted the mod: the grant waited for ever, never given, its Promise never settled.)
+#[test]
+fn game_give_is_given_though_the_mod_lacks_items_grant() {
+    let s = Scratch::new("give-without-grant");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/n", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": [], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write("src/main.js", "export {};");
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "game.give's item is given": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    let result = null;
+    game.give("Item_Bomb", 2).then((r) => { result = r; });
+    await game.frames(3);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.count, g.state]), [["Item_Bomb", 2, "given"]]);
+    assert.equal(result, "given");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "game.give's item is given");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The setup API's grant is given though the mod lacks `items.grant`, but no other grant of the mod's is: one the mod
+/// queued before its `items.grant` was taken back stays queued. (Every queued grant of the mod's was given while its
+/// tests ran.)
+#[test]
+fn game_give_gives_its_own_grant_alone() {
+    let s = Scratch::new("give-own-alone");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/o", "name": "O", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant"], "multiplayer": "all",
+  "settings": [{ "id": "key", "type": "text", "label": "Key" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant } from "longshot/items";
+import settings, { changed } from "longshot/settings";
+changed.on(() => void grant("Item_Arrow", { key: settings.get("key") }));"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "game.give's alone": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    game.setSetting("key", "old");
+    await game.frames(1);
+    game.revoke("items.grant");
+    await game.frames(1);
+    let result = null;
+    game.give("Item_Bomb").then((r) => { result = r; });
+    game.setState({ mode: "play" });
+    await game.frames(4);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Arrow", "queued"], ["Item_Bomb", "given"]]);
+    assert.equal(result, "given");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "game.give's alone");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A test run whose files throw as they load leaves no runner behind: its setup's grants reach nothing after, and a
+/// grant its files made as they loaded goes with it (as when a run ends), never given. (The mod runs first, holding
+/// `items.grant`, as in the game, where a mod's tests start once it runs.)
+#[test]
+fn a_runner_that_did_not_start_is_gone() {
+    let s = a_mod(
+        "runner-fails",
+        "export {};",
+        r#"import items from "longshot/items";
+items.grant("Item_Bomb", { key: "at-load" });
+throw new Error("at load");"#,
+    );
+    let text =
+        api::manifest::file::read(s.path(), usize::MAX).expect("read").expect("a mod.toml").json().expect("json");
+    let manifest = Arc::new(api::manifest::parse(&text, api::manifest::Reader::Player).expect("a manifest"));
+    let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = std::fs::canonicalize(s.path()).expect("the folder");
+    let mut session = session::Session::new(&root, manifest);
+    let grants = api::perms::Grants::from_names(["items.grant"]);
+    session.services_mut().perms.get_mut().started("local/t", grants);
+    let r = session.run(find_tests(s.path()), None, 0, &mut |_| {});
+    let why = r.expect_err("the runner failed to start");
+    assert!(why.contains("at load"), "its files threw, after their grant: {why}");
+    assert_eq!(session.services().grants_of("local/t"), [], "the failed run's grant is gone");
+    let perms = session.services().perms.borrow();
+    assert!(!perms.delivers("tests:local/t", api::bindings::Permission::ItemsGrant), "no runner left");
+}
+
+/// A Promise of `game.give`'s is the runner's: the mod turned off and on again before it is given, it is still
+/// settled. (The mod's stop let go of every Promise of its queue's, the runner's too.)
+#[test]
+fn game_give_s_promise_outlives_the_mod_s_stop() {
+    let s = a_mod(
+        "give-turn-off",
+        "export {};",
+        r#"export default {
+  "settled after a restart": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    let result = null;
+    game.give("Item_Bomb").then((r) => { result = r; });
+    await game.turnOff();
+    await game.turnOn();
+    game.setState({ mode: "play" });
+    await game.frames(4);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Bomb", "given"]]);
+    assert.equal(result, "given");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "settled after a restart");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A test's `game.give(":id")` names an item of its mod's content, as the mod's own `items.grant(":id")` does.
+#[test]
+fn game_give_takes_the_mod_s_own_item() {
+    let s = a_mod(
+        "give-own-item",
+        "export {};",
+        r#"export default {
+  "its own item": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const result = await game.give(":Seven");
+    assert.equal(result, "given");
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [[game.content.names.Seven, "given"]]);
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            &MANIFEST
+                .replace("\"state.read\", \"ui.hud\"", "\"content.add\"")
+                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
+        ),
+    );
+    s.write("src/content.js", r#"import { item } from "longshot/content"; item({ id: "Seven", from: "Item_Test" });"#);
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "its own item");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
 /// The two mods of the lib-and-dependent example (each in a folder of its own, beside the other) pass their tests.
@@ -1806,4 +2440,209 @@ songPlayed.on((e) => log.info(`song ${e.frame}`));
     let r = run_dir(&s, None);
     let t = status_of(&r, "in order");
     assert_eq!(t.status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn native_hud_actions_restore_unsaved_changes_and_preserve_later_game_state() {
+    let s = a_mod(
+        "native-hud-undo",
+        r#"
+import { has } from "longshot";
+import { flags, state, update } from "longshot/game";
+import * as items from "longshot/items";
+import * as player from "longshot/player";
+import { changed, get } from "longshot/settings";
+import log from "longshot/log";
+
+update.on(() => {
+  if (state().mode !== "play") return;
+  const value = get("warn_at");
+  if (value === 6) {
+    items.setEquipment("shield", "Weapon_Shield_Hylian");
+    player.refillMagic();
+  }
+  if (value === 7) log.info(JSON.stringify([
+    items.selectNativeItem("Item_NayruLove"),
+    items.setEquipment("shield", "Weapon_Shield_Mirror"),
+  ]));
+});
+changed.on("warn_at", () => {
+  const value = get("warn_at");
+  if (value === 2) {
+    log.info(JSON.stringify([
+      has("items.nativeItemEligible"), has("items.setEquipment"), has("player.refillMagic"),
+      items.nativeItemEligible("Weapon_Range_Bow"),
+      items.equipmentEligible("weapon", "Weapon_Sword_Kokiri"),
+      items.equipmentEligible("weapon", "Weapon_Sword_Master"),
+      items.setEquipment("weapon", "Weapon_Sword_Master"),
+      items.setEquipment("shield", "Weapon_Shield_Hylian"),
+      items.setAccessoryWorn(true),
+      items.selectNativeItem("Item_DinFire"),
+      items.nativeItemSelected("Item_DinFire"),
+      player.magic()?.current,
+      player.refillMagic(),
+      player.magic()?.current,
+    ]));
+  }
+  if (value === 3) log.info(JSON.stringify([
+    flags.text("PlayerStatus.EquipShield"), items.nativeItemSelected("Item_DinFire"),
+  ]));
+  if (value === 4) log.info(String(items.clearEquipment("accessory")));
+  if (value === 5) log.info(String(items.selectNativeItem("Item_NayruLove")));
+});
+"#,
+        r#"
+const shield = "PlayerStatus.EquipShield";
+const mask = "PlayerStatus.EquipHeadArmor";
+const worn = "PlayerStatus.IsActiveHeadArmor";
+const mp = "PlayerStatus.MP";
+
+async function enter(game) {
+  game.enterMap("test-field", { age: "child" })
+    .setHeld("Weapon_Shield_Deku", 1).setHeld("Weapon_Shield_Hylian", 1)
+    .setHeld("Weapon_Sword_Kokiri", 1).setHeld("Weapon_Sword_Master", 1)
+    .setHeld("Weapon_Range_Bow", 1).setHeld("Item_DinFire", 1)
+    .setHeld("Item_NayruLove", 1).setHeld("Item_Mask_Keaton", 1);
+  game.setFlag(shield, "Weapon_Shield_Deku", { kind: "text" });
+  game.setFlag(mask, "Armor_Child_Mask_Keaton", { kind: "text" });
+  game.setFlag("PlayerStatus.MPMax", 240, { kind: "int" });
+  game.setFlag(mp, 120, { kind: "int" });
+  await game.frames(2);
+}
+
+export default {
+  "stopping restores the native values after play resumes": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text),
+      [true, true, true, false, true, false, false, true, true, true, true, 120, true, 240]);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    assert.equal(game.flag(worn), 1);
+    game.setState({ mode: "paused" });
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian", "undo waits for play");
+    assert.equal(game.flag(mp), 240, "refill undo also waits for play");
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+    assert.equal(game.flag(worn), 0);
+    assert.equal(game.flag(mp), 120);
+    await game.turnOn();
+    game.setSetting("warn_at", 3);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), ["Weapon_Shield_Deku", false]);
+  },
+  "restoring a cleared accessory restores both the assignment and wear": async (game, assert) => {
+    await enter(game);
+    game.setFlag(worn, true, { kind: "bool" });
+    game.setSetting("warn_at", 4);
+    await game.frames(2);
+    assert.equal(game.logs.at(-1).text, "true");
+    assert.equal(game.flag(mask), "");
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
+    assert.equal(game.flag(worn), 1);
+  },
+  "a later magic spend and player gear pick take precedence": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setFlag(mp, 90, { kind: "int" });
+    game.setFlag(shield, "", { kind: "text" });
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(mp), 90);
+    assert.equal(game.flag(shield), "");
+  },
+  "a new instance can reclaim the current value while the old undo waits": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setState({ mode: "paused" });
+    await game.turnOff();
+    await game.turnOn();
+    game.setSetting("warn_at", 6);
+    await game.frames(2);
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    assert.equal(game.flag(mp), 240);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+    assert.equal(game.flag(mp), 120);
+  },
+  "refused native requests leave the old undo pending": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setState({ mode: "paused" });
+    await game.turnOff();
+    await game.turnOn();
+    game.setHeld("Item_NayruLove", 0);
+    game.setSetting("warn_at", 7);
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian", "undo waits for play");
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [false, false]);
+    game.setSetting("warn_at", 3);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), ["Weapon_Shield_Deku", false]);
+  },
+  "a refill after another spend restores the latest pre-refill amount": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 6);
+    await game.frames(2);
+    assert.equal(game.flag(mp), 240);
+    game.setFlag(mp, 60, { kind: "int" });
+    await game.frames(2);
+    assert.equal(game.flag(mp), 240);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(mp), 60);
+  },
+  "equipment undo waits for Link's original age": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setState({ age: "adult" });
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    game.setState({ age: "child" });
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+  },
+  "a completed save retains native changes": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.saveGame(0);
+    await game.frames(4);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    assert.equal(game.flag(mp), 240);
+  },
+  "a refused selection leaves no assignment to record": async (game, assert) => {
+    await enter(game);
+    game.setHeld("Item_NayruLove", 0);
+    game.setSetting("warn_at", 5);
+    await game.frames(2);
+    assert.equal(game.logs.at(-1).text, "false");
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+  },
+};
+"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"host", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write", "items.read", "ui.hud"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (9, 0, 0), "{r:#?}");
 }

@@ -23,7 +23,7 @@ typedef intptr_t LRESULT;
 #define HIWORD(v) (((unsigned)(uintptr_t)(v) >> 16) & 0xffff)
 enum {
     WM_TIMER = 0x113, WM_SYSCOMMAND = 0x112, WM_INPUT = 0xff, WM_LBUTTONDOWN = 0x201,
-    WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104, WM_SYSCHAR = 0x106, WM_APP = 0x8000,
+    WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105, WM_SYSCHAR = 0x106, WM_APP = 0x8000,
     WM_DPICHANGED = 0x2e0, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_CANCELMODE = 0x1f, WM_SETCURSOR = 0x20,
     WM_MOVE = 3, WM_SIZE = 5, WM_NCDESTROY = 0x82, WM_PAINT = 0xf, WM_ERASEBKGND = 0x14, WM_CLOSE = 0x10, WM_ACTIVATEAPP = 0x1c,
     SIZE_RESTORED = 0, SIZE_MINIMIZED = 1, SIZE_MAXIMIZED = 2,
@@ -114,9 +114,16 @@ static void cursor_shape_now(HWND w) { (void)w; unexpected(); }
 static void gm_focus_changed(int focused) { (void)focused; }   /* (the focus messages: the idle cursor's rule, test_cursor_hidden_in_play.py) */
 static void rx_resize(unsigned width, unsigned height) { (void)width; (void)height; unexpected(); }
 static BOOL ValidateRect(HWND w, const RECT *rect) { (void)w; (void)rect; unexpected(); return FALSE; }
-static void hos_restart_ask(void) {
-    if (!close_testing) { unexpected(); return; }
+static DWORD GetCurrentProcessId(void) { return 1; }
+static DWORD foreground_pid(void) { return foreground == game ? GetCurrentProcessId() : 0; }
+static uint32_t hos_restart_window(int front) {
+    if (!close_testing) { unexpected(); return 0; }
     record_close_ev(EV_RESTART);
+    return front ? 2 : 0;
+}
+static BOOL AllowSetForegroundWindow(DWORD pid) {   /* (Restart now: the next game may come to the front, test_restart_foreground.py) */
+    if (!close_testing || pid != 2) unexpected();
+    return TRUE;
 }
 static void hos_window_closed_exit(void) {
     if (!close_testing) { unexpected(); return; }
@@ -188,6 +195,17 @@ static int cursor_shown = 1, cursor_offs;
 static int gm_cursor_shown(void) { return cursor_shown; }
 static void __attribute__((unused)) gm_idle_tick(HWND w) { (void)w; }   /* (the idle delay's rule: tests/test_cursor_hidden_in_play.py) */
 static void game_menu_press(LPARAM lp, LONG bit) { (void)lp; (void)bit; unexpected(); }
+/* (where a click is the UI's, and a release that goes with its press: host/display.c; never asked here either) */
+static int ui_owns(HWND w, LPARAM lp, int *due) { (void)w; (void)lp; (void)due; unexpected(); return 0; }
+static int ui_owns_at(HWND w, POINT at, int *due) { (void)w; (void)at; (void)due; unexpected(); return 0; }
+static void pointer_update_to(HWND w, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
+    (void)w; (void)pressed; (void)released; (void)wheel; (void)to_ui; unexpected();
+}
+static void pointer_publish_to(HWND w, POINT at, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
+    (void)w; (void)at; (void)pressed; (void)released; (void)wheel; (void)to_ui; unexpected();
+}
+static void pointer_release(HWND w, uint32_t bit) { (void)w; (void)bit; unexpected(); }
+static BOOL ScreenToClient(HWND w, POINT *p) { (void)w; (void)p; unexpected(); return FALSE; }   /* (the wheel's point: never asked here) */
 static void menus_mouse(HWND w, int insert_open, int game_open) { (void)w; (void)insert_open; (void)game_open; unexpected(); }
 static void gm_cursor_off(HWND w) { CHECK("the cursor is turned off over the game's window", w == game); cursor_offs++; }
 /* (UI's text fields: their caret's place for the input method, their copy, the composition; none of it runs here) */
@@ -201,6 +219,7 @@ static void hos_text_compose(const char *utf8, int caret_chars) { (void)utf8; (v
 /* (the launcher's startup handshake (host/display.c, host/launcher_startup.h): never asked in these cases) */
 static void show_game_window(HWND w) { (void)w; unexpected(); }
 static int hos_monitor_start_fullscreen(void) { unexpected(); return 0; }
+static void log_managed_reveal(void) { unexpected(); }
 static void launcher_game_ready(void) { unexpected(); }
 /* (HOS_FULLSCREEN_FRAMED, host/fullscreen_style.h: unset here, so the window procedure's two uses of it answer nothing
    and ask nothing of the window; tests/test_fullscreen_monitor_platform.py runs the rules) */

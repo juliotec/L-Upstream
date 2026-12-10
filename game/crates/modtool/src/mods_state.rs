@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use api::disk::{Disk, DiskError, Entry, EntryKind, OsDisk};
+use api::disk::{Disk, DiskError, EditLock, Entry, EntryKind, OsDisk};
 use api::loader::{Loader, LoaderConfig};
 use api::manifest::Version;
 use api::settings::OptionsFile;
@@ -182,10 +182,11 @@ pub fn loading_mods(cx: &BuilderCx<'_>, dev: Vec<PathBuf>, list: Option<Vec<u8>>
 }
 
 /// What the trust file's entry of the mod `id` must name in its `"from"` to count for the copy the game's loader finds
-/// in the profile (its folders, packages and pins, `list` as in [`loading_mods`]), loaded or not: the builder's own
-/// reading, which binds its changes of the file (`api::loader::trust::record`). `None`: the profile has no copy of it.
-pub fn trust_from(cx: &BuilderCx<'_>, list: Option<Vec<u8>>, id: &str) -> Option<String> {
-    let state = read_dev(cx, cx.profile_dir.clone(), &[], Vec::new(), list);
+/// in the profile (its folders, packages and pins, `profile.json` as the file is now: the launcher may have replaced the
+/// mod since the game started), loaded or not: the builder's own reading, which binds its changes of the file
+/// (`api::loader::trust::record_for`, under the profile's edit lock). `None`: the profile has no copy of it.
+pub fn trust_from(cx: &BuilderCx<'_>, id: &str) -> Option<String> {
+    let state = read_dev(cx, cx.profile_dir.clone(), &[], Vec::new(), None);
     state.loader.from_of(id).map(str::to_owned)
 }
 
@@ -323,6 +324,12 @@ impl Disk for Overlay {
     fn make_dirs(&self, _path: &Path) -> bool {
         false
     }
+    fn edit_lock(&self, _profile: &Path) -> Option<EditLock> {
+        Some(EditLock::none())
+    }
+    fn writes(&self) -> bool {
+        false
+    }
 }
 
 /// The system's files, a whole-file write made on the disk itself (`build_core::fsx::write_atomic`): the tools run on
@@ -369,6 +376,12 @@ impl Disk for FileDisk {
     fn make_dirs(&self, path: &Path) -> bool {
         self.0.make_dirs(path)
     }
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
+        self.0.edit_lock(profile)
+    }
+    fn writes(&self) -> bool {
+        self.0.writes()
+    }
 }
 
 /// A disk that reads and never writes: every write answers that it was not made.
@@ -412,6 +425,12 @@ impl Disk for ReadOnly {
         false
     }
     fn make_dirs(&self, _path: &Path) -> bool {
+        false
+    }
+    fn edit_lock(&self, _profile: &Path) -> Option<EditLock> {
+        Some(EditLock::none())
+    }
+    fn writes(&self) -> bool {
         false
     }
 }

@@ -354,6 +354,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "toTitle" => {
             g.world.set_mode(Mode::Title);
             g.world.set_link(false);
+            // (no lock-on and nothing for Navi to attend to on the title: back in play, both are set again)
+            g.world.set_target(None);
+            g.world.set_attention(None, 0);
             Ok(J::Null)
         }
         "setState" => {
@@ -658,6 +661,35 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.world.set_actor(key, &spec);
             Ok(J::Null)
         }
+        "setTarget" => {
+            // (what Link is locked on to: an actor's key, or null for nothing)
+            let key = a.as_str();
+            if !a.is_null() && key.is_none() {
+                return Err("setTarget(key): an actor's key, or null".into());
+            }
+            if !g.world.set_target(key) {
+                return Err(format!("setTarget: no actor {:?} (setActor first)", key.unwrap_or_default()));
+            }
+            Ok(J::Null)
+        }
+        "setAttention" => {
+            // (what Navi attends to: an actor's key, or null for nothing, and the game's kind for it)
+            let key = a.get("key").and_then(J::as_str);
+            if a.get("key").is_none_or(|k| !k.is_null() && !k.is_string()) {
+                return Err("setAttention(key, kind?): an actor's key, or null".into());
+            }
+            let kind = match a.get("kind") {
+                None | Some(J::Null) => 1,
+                Some(k) => match k.as_u64().and_then(|k| u32::try_from(k).ok()) {
+                    Some(k) => k,
+                    None => return Err("setAttention(key, kind?): the kind, a whole number from 0".into()),
+                },
+            };
+            if !g.world.set_attention(key, kind) {
+                return Err(format!("setAttention: no actor {:?} (setActor first)", key.unwrap_or_default()));
+            }
+            Ok(J::Null)
+        }
         "actorWrites" => Ok(J::Array(g.world.actor_writes.clone())),
         "hostLogs" => {
             // (the game's own log, the host's: what Longshot says of the mods, as the player's log file has it)
@@ -927,6 +959,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.world.answers(name).map(J::Object).ok_or_else(|| format!("answers(\"{name}\"): no such query"))
         }
         "rulesPublished" => Ok(json!(g.world.rules_published)),
+        // (Link's speed rate as his update takes it: the Cheats mod's Movement speed times a mod's player.setSpeedRate)
+        "speedRate" => Ok(json!(game_core::debug::speed_rate())),
         "writes" => {
             // (the game's trace of the mod's flag writes, oldest first: what became of each)
             let Some(s) = services else { return Ok(json!([])) };
@@ -1135,6 +1169,12 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 return Err("selectUsable: item was not registered".into());
             }
             Ok(J::Null)
+        }
+        "pickUpWindows" => {
+            let list = super::world::pick_up_windows()
+                .into_iter()
+                .map(|(item, frame)| json!({ "item": item, "frame": frame }));
+            Ok(J::Array(list.collect()))
         }
         "grants" => {
             let grants = services.map(|s| s.grants_of(g.id.as_str())).unwrap_or_default();

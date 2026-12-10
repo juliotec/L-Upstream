@@ -184,8 +184,10 @@ impl Source {
 
 /// The configured source a request names, or `refused`: a URL that is not one is never fetched.
 fn configured<'s>(list: &'s [Source], spec: &str) -> Result<&'s Source, OpError> {
+    // (a default repo's former URL, a mod installed from it before it moved, is the repo at its URL now)
+    let now = sources::moved(spec.trim_end_matches('/'), None);
     list.iter()
-        .find(|s| s.spec() == spec || (s.path.is_none() && s.url == spec.trim_end_matches('/')))
+        .find(|s| s.spec() == spec || (s.path.is_none() && s.url == now))
         .ok_or_else(|| OpError::refused(format!("{spec}: not a configured source (`mod source add` adds one)")))
 }
 
@@ -277,11 +279,17 @@ fn sources_op(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 }
 
 fn source_add(a: &SourceAdd, env: &Env<'_, '_>) -> Result<Value, OpError> {
-    let origin = sources::origin(&a.url, a.path.as_deref())?;
+    let mut origin = sources::origin(&a.url, a.path.as_deref())?;
     let (url, path) = match &origin {
         Origin::Git { url, path } => (url.clone(), path.clone()),
         Origin::RepoFile(u) | Origin::Package(u) => (u.clone(), None),
     };
+    // (a default repo's former URL adds the repo at its URL now)
+    let now = sources::moved(&url, path.as_deref());
+    if now != url {
+        origin = sources::origin(&now, None)?;
+    }
+    let url = now;
     if let Some(k) = &a.accept_key
         && !repo::key_ok(k)
     {
@@ -877,6 +885,9 @@ fn installed(a: &InstalledArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 fn check_updates(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     if a.refresh {
         refresh_all(env)?;
+    } else {
+        // (a source never fetched, a default repo just moved to its new address, read first)
+        fetch_new(env)?;
     }
     let list = installed_list(env, &env.profile_dir()?)?;
     Ok(Value::Array(
@@ -887,13 +898,31 @@ fn check_updates(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     ))
 }
 
-/// A release's files fetched from wherever it has them (git first, then each package URL in turn), their content
-/// hash checked against the release's before anything is kept. `hash_mismatch` when files were found but none had
-/// the release's hash.
+/// A release's files fetched from wherever it has them (a git release from its host's archive of the commit, else with
+/// git; then each package URL in turn), their content hash checked against the release's before anything is kept.
+/// `hash_mismatch` when files were found but none had the release's hash.
 fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, OpError> {
     let mut last: Option<OpError> = None;
     let mut mismatch = None;
     let text = format!("downloading {id} {}", r.version);
+    // (an archive whose files have another hash: kept, so a listing gone stale is refreshed even when git can't run)
+    let mut archive_mismatch = None;
+    if let Some(g) = &r.git
+        && let Some(url) = crate::archive::url(&g.url, &g.commit)
+    {
+        // (the host's archive of the commit first: no git needed; one that is not the commit's files, or none, and git
+        // fetches it below)
+        let got = env.with_fetcher(&text, |f| -> Result<ModBundle, OpError> {
+            let bytes = f.net.get(&url, sources::MOD_MAX, f.watch).map_err(sources::net_error)?;
+            ModBundle::of(crate::archive::read(&bytes, g.path.as_deref(), f.watch.cancelled)?)
+        });
+        match got {
+            Ok(m) if m.sha256 == r.sha256 => return Ok(m),
+            Ok(m) => archive_mismatch = Some(format!("{url} has the content hash {}", m.sha256)),
+            Err(e) if e.code == "cancelled" => return Err(e),
+            Err(_) => {}
+        }
+    }
     if let Some(g) = &r.git {
         let got = env.with_fetcher(&text, |f| -> Result<ModBundle, OpError> {
             let dir = f.scratch.join("git");
@@ -921,6 +950,13 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, 
             Err(e) => last = Some(e),
         }
     }
+    // (the archive's mismatch only when nothing else was found: what failed after it, such as no git, said beside it)
+    let mismatch = mismatch.or_else(|| {
+        archive_mismatch.map(|a| match &last {
+            Some(e) => format!("{a} (then: {})", e.text),
+            None => a,
+        })
+    });
     match (mismatch, last) {
         (Some(m), _) => Err(OpError::new(
             "hash_mismatch",
@@ -1082,6 +1118,11 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
     if caller == Caller::Game && (p.source.is_none() || p.version.is_none() || p.sha256.is_none()) {
         return Err(OpError::refused("the game names the mod's source, version and sha256, as the source lists them"));
     }
+    if caller != Caller::Game {
+        // (a source never fetched, a default repo just moved to its new address, read first: an install or an update
+        // may be the first command after the builder was updated)
+        fetch_new(env)?;
+    }
     let dir = env.profile_dir()?;
     // (a mod of mods/ only written down is not one installed: an install takes its place)
     let before = Profile::read(&dir)?.entry(&p.id).filter(|e| !e.copied()).map(profile::Entry::pin);
@@ -1194,6 +1235,8 @@ pub fn ensure(env: &Env<'_, '_>, id: &str, version: &str, hash: &str) -> Result<
         }
         _ => None,
     };
+    // (a source never fetched, a default repo just moved, read first: a repair may be the first thing after an update)
+    fetch_new(env)?;
     let o = find(env, id, source.as_deref())?;
     let Some(r) = o.m.releases.iter().find(|r| r.version == version && r.sha256 == hash) else {
         let newest = sources::newest(&o.m, &o.source).map_or_else(|| "none".to_owned(), |r| r.version.clone());
@@ -1500,7 +1543,7 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 fn forget_trust(dir: &Path, id: &str) -> Result<(), OpError> {
     let _lock = profile::edit_lock(dir)?;
     let mut t = profile::Trust::read(dir)?;
-    t.forget(id);
+    t.forget(id)?;
     t.write()?;
     Ok(())
 }
@@ -1508,13 +1551,14 @@ fn forget_trust(dir: &Path, id: &str) -> Result<(), OpError> {
 /// A mod's grants dropped: its entry's `granted`, and its trust file's acceptance and unsafe grants.
 fn forget_grants(dir: &Path, id: &str) -> Result<(), OpError> {
     let _lock = profile::edit_lock(dir)?;
+    // (the trust file's change made first, in memory: its one refusal comes before anything is written)
+    let mut t = profile::Trust::read(dir)?;
+    t.forget(id)?;
     let mut p = Profile::read(dir)?;
     if let Some(e) = p.entry_mut(id) {
         e.set_granted(&[]);
     }
     p.write()?;
-    let mut t = profile::Trust::read(dir)?;
-    t.forget(id);
     t.write()?;
     Ok(())
 }

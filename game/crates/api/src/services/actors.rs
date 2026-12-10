@@ -23,7 +23,7 @@ use crate::bindings::{
     ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
     BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, GuardReaction,
-    HandleType, LiftState, Permission, Rotation, Vec3,
+    HandleType, LiftState, Permission, PlayerAttention, PositionOptions, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -228,6 +228,14 @@ pub(crate) struct ActorsService {
     pub(crate) posings: Vec<super::poses::Posing>,
     pub(crate) holdings: Vec<super::poses::Holding>,
     pub(crate) anims: super::animations::Anims,
+    /// Link's speed rate held (`player.setSpeedRate`): one mod's at once.
+    speed_hold: Option<SpeedHold>,
+}
+
+/// A mod's hold on Link's speed rate (`player.setSpeedRate`): the core's mod speed rate while it lasts.
+struct SpeedHold {
+    owner: ModId,
+    live: LiveKey,
 }
 
 /// What a poll saw, gathered so the events fire with no borrow held.
@@ -303,6 +311,29 @@ impl Services {
         }
     }
 
+    /// What Link is locked on to (`player.target`): the attention system's lock-on, the list's snapshot of it (null
+    /// for an actor the list does not have).
+    pub(crate) fn player_target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
+        let main = cx.main()?;
+        Ok(game_core::player::target()
+            .and_then(|r| game_core::actors::by_address(main, r.address, r.serial))
+            .map(|a| self.actor_info(main, &a)))
+    }
+
+    /// What Navi attends to (`player.attention`): her attention link's actor, the list's snapshot of it (null for an
+    /// actor the list does not have), and the game's kind for it.
+    pub(crate) fn player_attention(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerAttention>> {
+        let main = cx.main()?;
+        Ok(game_core::player::attention().and_then(|at| {
+            let a = game_core::actors::by_address(main, at.target.address, at.target.serial)?;
+            Some(PlayerAttention {
+                frame: self.frame_no(),
+                target: self.actor_info(main, &a),
+                kind: i64::from(at.kind),
+            })
+        }))
+    }
+
     fn lift_event(&self, main: &MainThread, a: &Actor) -> ActorLiftEvent {
         let lifter =
             a.lifter.and_then(|r| game_core::actors::by_address(main, r.address, r.serial)).map(|t| handle_of(&t));
@@ -355,8 +386,9 @@ impl Services {
         s.queued.push(Queued { owner: id.clone(), perm: "state.write", w });
     }
 
-    /// `player.setPosition`: Link moved by his character controller at his next update.
-    pub(crate) fn actor_write_position(&self, cx: &CallCx<'_>, link: u64, p: &Vec3) -> ApiResult<bool> {
+    /// `player.setPosition`: Link moved by his character controller at his next update, or set there by his own direct
+    /// set (`exact`).
+    pub(crate) fn actor_write_position(&self, cx: &CallCx<'_>, link: u64, p: &Vec3, exact: bool) -> ApiResult<bool> {
         let main = cx.main()?;
         if ![p.x, p.y, p.z].iter().all(|v| finite_within(*v, POSITION_LIMIT)) {
             return Err(ApiError::argument(format!(
@@ -365,12 +397,14 @@ impl Services {
         }
         if self.game_mode() != GameMode::Play
             || !game_core::actors::features().contains(game_core::actors::Features::WRITE_POS)
+            || (exact && !game_core::actors::features().contains(game_core::actors::Features::WRITE_POS_EXACT))
             || game_core::actors::controller(link).is_none()
         {
             return Ok(false);
         }
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.pos = Some([p.x as f32, p.y as f32, p.z as f32]);
+        w.exact = exact;
         self.queue_write(main, cx.mod_id, "state.write", w)
     }
 
@@ -420,6 +454,67 @@ impl Services {
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.air_peak = true;
         self.queue_write(main, cx.mod_id, "state.write", w)
+    }
+
+    /// `player.setSpeedRate`: Link's speed rate held by this mod (the core's mod speed rate, multiplied into Movement
+    /// speed's at his update), taken in play only.
+    pub(crate) fn player_set_speed_rate(&self, cx: &CallCx<'_>, rate: f64) -> ApiResult<bool> {
+        let main = cx.main()?;
+        let play = self.game_mode() == GameMode::Play;
+        self.speed_rate_take(main, cx.mod_id, rate, play)
+    }
+
+    /// [`Self::player_set_speed_rate`] with whether the game is in play given: the rate's bounds, then play (false
+    /// outside it, whoever holds the rate), then the holder (another mod's hold is ArgumentError naming it); the same
+    /// mod's call changes its rate.
+    fn speed_rate_take(&self, main: &MainThread, id: &ModId, rate: f64, play: bool) -> ApiResult<bool> {
+        let (lo, hi) = (game_core::debug::SPEED_RATE_MIN, game_core::debug::SPEED_RATE_MAX);
+        if !(f64::from(lo)..=f64::from(hi)).contains(&rate) {
+            return Err(ApiError::argument(format!("the speed rate is from {lo} to {hi}, given {rate}")));
+        }
+        #[allow(clippy::cast_possible_truncation, reason = "0.25 to 4, checked above")]
+        let rate = rate as f32;
+        if !play {
+            return Ok(false);
+        }
+        if let Some(h) = self.actors.borrow().speed_hold.as_ref() {
+            if &h.owner != id {
+                return Err(ApiError::argument(format!(
+                    "Link's speed rate is held by another mod ({}): it stays as that mod set it",
+                    h.owner
+                )));
+            }
+            // (this mod's own hold: its rate changed, its live effect stands)
+            game_core::debug::set_mod_speed_rate(Some(rate));
+            return Ok(true);
+        }
+        let owner = id.clone();
+        let live = self.live_add(main, id, "Link's speed rate (player.setSpeedRate)".into(), move |s, _| {
+            s.speed_rate_drop(&owner);
+        });
+        self.actors.borrow_mut().speed_hold = Some(SpeedHold { owner: id.clone(), live });
+        game_core::debug::set_mod_speed_rate(Some(rate));
+        host_sys::log::info(&format!("mods: {id}: holds Link's speed rate ({rate}x)"));
+        Ok(true)
+    }
+
+    /// This mod's hold on Link's speed rate ended (the core's rate back to 1): its live effect's key, if it held one.
+    fn speed_rate_drop(&self, id: &ModId) -> Option<LiveKey> {
+        let mut s = self.actors.borrow_mut();
+        if s.speed_hold.as_ref().is_none_or(|h| &h.owner != id) {
+            return None;
+        }
+        let h = s.speed_hold.take()?;
+        game_core::debug::set_mod_speed_rate(None);
+        host_sys::log::info(&format!("mods: {id}: lets go of Link's speed rate"));
+        Some(h.live)
+    }
+
+    /// `player.clearSpeedRate`: this mod's hold on Link's speed rate ended; true when it held one.
+    pub(crate) fn player_clear_speed_rate(&self, cx: &CallCx<'_>) -> bool {
+        let Some(key) = self.speed_rate_drop(cx.mod_id) else { return false };
+        self.live_end(key);
+        true
     }
 
     /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit or
@@ -1092,7 +1187,13 @@ impl ActorsApi for Services {
         self.queue_checked(cx, actor, w)
     }
 
-    fn set_position(&self, cx: &mut CallCx<'_>, actor: Handle, position: &Vec3) -> ApiResult<bool> {
+    fn set_position(
+        &self,
+        cx: &mut CallCx<'_>,
+        actor: Handle,
+        position: &Vec3,
+        options: &PositionOptions,
+    ) -> ApiResult<bool> {
         let p = [position.x, position.y, position.z];
         if !p.iter().all(|v| finite_within(*v, POSITION_LIMIT)) {
             return Err(ApiError::argument(format!(
@@ -1101,6 +1202,7 @@ impl ActorsApi for Services {
         }
         let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
         w.pos = Some(p.map(|v| v as f32));
+        w.exact = options.exact.unwrap_or(false);
         self.queue_checked(cx, actor, w)
     }
 
@@ -1609,6 +1711,47 @@ impl ActorsApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `player.setSpeedRate`: 0.25 to 4; one mod holds it, another's call is ArgumentError naming it and changes
+    /// nothing; outside play false; the holder's clear or stop lets go (the core's rate back to 1), and then another
+    /// mod may hold it.
+    #[test]
+    fn links_speed_rate_is_one_mods_until_it_clears_or_stops() {
+        let main = MainThread::for_tests();
+        let mut s = crate::services::Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let (a, b) = (ModId::new("local/a"), ModId::new("local/b"));
+        game_core::debug::set_mod_speed_rate(None);
+        for bad in [0.2, 4.5, f64::NAN, f64::INFINITY, -1.0] {
+            let e = s.speed_rate_take(&main, &a, bad, true).expect_err("out of bounds");
+            assert_eq!(e.class, ErrorClass::Argument, "{bad}");
+        }
+        assert!(!s.speed_rate_take(&main, &a, 2.0, false).unwrap(), "outside play: false");
+        assert_eq!(game_core::debug::mod_speed_rate(), 1.0, "nothing held outside play");
+        assert!(s.speed_rate_take(&main, &a, 2.0, true).unwrap());
+        assert_eq!(game_core::debug::mod_speed_rate(), 2.0);
+        let e = s.speed_rate_take(&main, &b, 0.5, true).expect_err("held by a");
+        assert_eq!(e.class, ErrorClass::Argument);
+        assert!(e.message.contains("local/a"), "names the holder: {}", e.message);
+        assert_eq!(game_core::debug::mod_speed_rate(), 2.0, "b's call changed nothing");
+        // (a load, say: b's call is false, as any call outside play, not an error; a's hold stays)
+        assert!(!s.speed_rate_take(&main, &b, 0.5, false).unwrap(), "outside play: false, a holding");
+        assert!(!s.speed_rate_take(&main, &a, 3.0, false).unwrap(), "the holder's own call too");
+        assert_eq!(game_core::debug::mod_speed_rate(), 2.0, "a's hold survives the load");
+        assert!(s.speed_rate_take(&main, &a, 0.25, true).unwrap(), "the holder changes its rate");
+        assert_eq!(game_core::debug::mod_speed_rate(), 0.25);
+        assert!(s.speed_rate_drop(&b).is_none(), "b holds none to clear");
+        let key = s.speed_rate_drop(&a).expect("a's hold");
+        s.live_end(key);
+        assert_eq!(game_core::debug::mod_speed_rate(), 1.0, "cleared");
+        assert!(s.speed_rate_drop(&a).is_none(), "nothing left to clear");
+        assert!(s.speed_rate_take(&main, &b, 3.0, true).unwrap(), "b may hold it now");
+        assert_eq!(game_core::debug::mod_speed_rate(), 3.0);
+        s.mod_stopped(&main, &a);
+        assert_eq!(game_core::debug::mod_speed_rate(), 3.0, "a's stop leaves b's hold");
+        s.mod_stopped(&main, &b);
+        assert_eq!(game_core::debug::mod_speed_rate(), 1.0, "b's stop lets go");
+        assert!(s.actors.borrow().speed_hold.is_none());
+    }
 
     #[test]
     fn a_stopped_mods_kill_is_dropped_and_only_its_tag_taken_back() {

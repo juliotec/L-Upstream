@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0xaaa89d00d31f3e07;
+pub const LAYOUT: u64 = 0x14b76ea3220a3e92;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -155,6 +155,7 @@ pub struct LsSettings {
     pub game_aa: i32,
     pub skip_upscaler_wait: i32,
     pub drs_min_scale: i32,
+    pub drs_target: i32,
     pub resolution: i32,
     pub sharpness: i32,
     pub dlss5: i32,
@@ -224,7 +225,6 @@ pub struct LsSettings {
     pub retire_seconds: i32,
     pub sparse_spare_mb: i32,
     pub target_pool_mb: i32,
-    pub target_pool_hold: i32,
     pub target_reuse_memory: i32,
     pub texture_ahead_us: i32,
     pub upload_budget_us: i32,
@@ -471,6 +471,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
     ("game_aa", "int", &["renderer"], false),
     ("skip_upscaler_wait", "int", &["renderer"], false),
     ("drs_min_scale", "int", &["renderer"], false),
+    ("drs_target", "int", &["renderer"], false),
     ("resolution", "int", &["renderer"], false),
     ("sharpness", "int", &["renderer"], false),
     ("dlss5", "int", &["renderer"], false),
@@ -540,7 +541,6 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
     ("retire_seconds", "int", &["renderer"], true),
     ("sparse_spare_mb", "int", &["renderer"], true),
     ("target_pool_mb", "int", &["renderer"], true),
-    ("target_pool_hold", "int", &["renderer"], true),
     ("target_reuse_memory", "int", &["renderer"], true),
     ("texture_ahead_us", "int", &["renderer"], true),
     ("upload_budget_us", "int", &["renderer"], true),
@@ -799,6 +799,7 @@ impl LsSettings {
             game_aa: 0,
             skip_upscaler_wait: 0,
             drs_min_scale: 0,
+            drs_target: 0,
             resolution: 0,
             sharpness: 0,
             dlss5: 0,
@@ -868,7 +869,6 @@ impl LsSettings {
             retire_seconds: 0,
             sparse_spare_mb: 0,
             target_pool_mb: 0,
-            target_pool_hold: 0,
             target_reuse_memory: 0,
             texture_ahead_us: 0,
             upload_budget_us: 0,
@@ -1117,6 +1117,7 @@ impl LsSettings {
             "game_aa" => self.game_aa = v,
             "skip_upscaler_wait" => self.skip_upscaler_wait = v,
             "drs_min_scale" => self.drs_min_scale = v,
+            "drs_target" => self.drs_target = v,
             "resolution" => self.resolution = v,
             "sharpness" => self.sharpness = v,
             "dlss5" => self.dlss5 = v,
@@ -1186,7 +1187,6 @@ impl LsSettings {
             "retire_seconds" => self.retire_seconds = v,
             "sparse_spare_mb" => self.sparse_spare_mb = v,
             "target_pool_mb" => self.target_pool_mb = v,
-            "target_pool_hold" => self.target_pool_hold = v,
             "target_reuse_memory" => self.target_reuse_memory = v,
             "texture_ahead_us" => self.texture_ahead_us = v,
             "upload_budget_us" => self.upload_budget_us = v,
@@ -1437,6 +1437,7 @@ impl LsSettings {
             "game_aa" => self.game_aa,
             "skip_upscaler_wait" => self.skip_upscaler_wait,
             "drs_min_scale" => self.drs_min_scale,
+            "drs_target" => self.drs_target,
             "resolution" => self.resolution,
             "sharpness" => self.sharpness,
             "dlss5" => self.dlss5,
@@ -1506,7 +1507,6 @@ impl LsSettings {
             "retire_seconds" => self.retire_seconds,
             "sparse_spare_mb" => self.sparse_spare_mb,
             "target_pool_mb" => self.target_pool_mb,
-            "target_pool_hold" => self.target_pool_hold,
             "target_reuse_memory" => self.target_reuse_memory,
             "texture_ahead_us" => self.texture_ahead_us,
             "upload_budget_us" => self.upload_budget_us,

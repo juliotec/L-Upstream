@@ -322,11 +322,66 @@ pub const DESTINATIONS: &[Destination] = &[
         at("InsideGanonCastle", "Entrance", "Dm_SY_BancChangeArrive_InsideGanonCastle_01"),
         at("InsideGanonCastle", "Entrance", "Dm_SY_BancChangeArrive_InsideGanonCastle_01"),
     ),
+    // (appended, so no destination before it moved: a bridge's `teleport to=N` and a recording's action 1000 + N keep
+    // their place; the Cheats list shows it with the overworld's, [`MENU_ORDER`])
+    // (Hyrule Field as Link comes out of the Market: the drawbridge's start, the benchmark's second area)
+    both(
+        "Hyrule Field (Market side)",
+        at("HyruleField_Child", "HyruleField_FrontOfMarket", "Dm_SY_BancChangeArrive"),
+        at("HyruleField_Adult", "HyruleField_FrontOfMarket", "Dm_SY_BancChangeArrive"),
+    ),
 ];
 
 /// The destination the age switch reloads through when Link's map is none of them: the Market (the Temple of Time is
 /// in it).
 pub const MARKET: usize = 3;
+
+/// Hyrule Field as Link comes out of the Market (`HyruleField_FrontOfMarket`): the last destination, shown last of the
+/// overworld's ([`MENU_ORDER`]).
+pub const MARKET_SIDE_FIELD: usize = 31;
+
+/// The destinations as a list shows them (the Cheats tab's Teleport to): each a [`DESTINATIONS`] index, the overworld's
+/// first (the Market side of Hyrule Field last of them), then the dungeons'.
+pub const MENU_ORDER: [usize; 32] = [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    MARKET_SIDE_FIELD,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+];
+
+/// The destination of a list's place `choice` ([`MENU_ORDER`]), `None` past its last.
+#[must_use]
+pub fn menu_destination(choice: usize) -> Option<usize> {
+    MENU_ORDER.get(choice).copied()
+}
 
 /// A destination's maps for the child and the adult (`hos_game_destination`), `None` past the last.
 #[must_use]
@@ -836,7 +891,7 @@ impl Traveller {
         }
     }
 
-    /// The Inventory page's counts and Link's age for the Debug tab, twice a second, published for the menu
+    /// The Inventory page's counts, wallet cap and Link's age for the Debug tab, twice a second, published for the menu
     /// ([`inventory`]); the map line logged when Link's map or age changes (where a log's problem happened: the bug
     /// report's "Where in the game" reads the last such line); and once, the inventory probe.
     pub fn refresh_inventory(&mut self, g: &mut GuestCtx<'_>, now: i64) {
@@ -844,7 +899,12 @@ impl Traveller {
             return;
         }
         self.inventory_next = now + 500_000_000;
-        let counts: Vec<Option<i32>> = INVENTORY_ITEMS.iter().map(|name| item_count(g, name)).collect();
+        let rupee_cap = rupee_cap();
+        let rupees = rupee_cap.and_then(|_| rupee_balance());
+        let counts = INVENTORY_ITEMS
+            .iter()
+            .map(|&name| if name == RUPEE_ITEM { rupees } else { item_count(g, name) })
+            .collect::<Vec<_>>();
         // (a save's counts read: the first item's is known)
         let loaded = counts.first().copied().flatten().is_some();
         let mgr = GameData::current();
@@ -852,7 +912,7 @@ impl Traveller {
         // (Link's age for the Debug tab's Switch age row, none with no save loaded: Sequence_IsChildhood)
         let age = if loaded { child.map(Age::of_child) } else { None };
         let mut inventory = lock(&INVENTORY);
-        *inventory = Inventory { counts, age, read: inventory.read + 1 };
+        *inventory = Inventory { counts, rupee_cap, age, read: inventory.read + 1 };
         drop(inventory);
         if !loaded && !self.logged.is_empty() {
             // back at the title or the file select: the summary's time there is not the last map's, nor is Link's
@@ -1397,16 +1457,21 @@ pub const INVENTORY_ITEMS: &[&str] = &[
 /// Live rupee counter (`PlayerStatus.CurrentRupee`, Debug -> Cheats -> More Upgrades, #2717).
 pub const RUPEE_ITEM: &str = "PlayerStatus.CurrentRupee";
 
-/// Owned wallet capacity (99 / 200 / 500), or `None` if either wallet pouch lookup fails
-/// (refuse rupee edits on lookup failure so a larger balance isn't overwritten with 99).
-pub fn rupee_cap(g: &mut GuestCtx<'_>) -> Option<i32> {
-    if pouch_count(g, "Item_Wallet_Large")? > 0 {
-        return Some(500);
-    }
-    if pouch_count(g, "Item_Wallet_Medium")? > 0 {
-        return Some(200);
-    }
-    Some(99)
+/// The wallet's size as the game sets it (`PlayerStatus.MaxRupee`, #3475), or `None` when it is not set (0 before the
+/// game gives a wallet) or cannot be read: the edit is refused rather than guessed.
+pub fn rupee_cap() -> Option<i32> {
+    GameData::current()?
+        .number(FlagKind::Int, crate::layout::player::FLAG_MAX_RUPEES)
+        .filter(|&w| w > 0)
+        .and_then(|w| i32::try_from(w).ok())
+}
+
+/// The live rupee balance, within the counter's valid range.
+pub(crate) fn rupee_balance() -> Option<i32> {
+    GameData::current()?
+        .number(FlagKind::Int, crate::layout::player::FLAG_RUPEES)
+        .and_then(|v| i32::try_from(v).ok())
+        .filter(|&v| (0..100_000).contains(&v))
 }
 
 /// Other spellings the game might use for the same items: logged once with the counts, for checking
@@ -1450,22 +1515,24 @@ impl Age {
     }
 }
 
-/// The Inventory page's counts (by [`INVENTORY_ITEMS`]' order, `None` not known) and Link's age for the Switch age
-/// row (`None`: no save loaded), as Link's update last read them.
+/// The Inventory page's counts (by [`INVENTORY_ITEMS`]' order, `None` not known), wallet cap, and Link's age for the
+/// Switch age row (`None`: no save loaded), as Link's update last read them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inventory {
     /// Each item's count.
     pub counts: Vec<Option<i32>>,
+    /// The wallet cap sampled with the rupee count.
+    pub rupee_cap: Option<i32>,
     /// Link's age.
     pub age: Option<Age>,
     /// Which read of them this is, counted from 1 (0: none yet).
     pub read: u64,
 }
 
-static INVENTORY: Mutex<Inventory> = Mutex::new(Inventory { counts: Vec::new(), age: None, read: 0 });
+static INVENTORY: Mutex<Inventory> = Mutex::new(Inventory { counts: Vec::new(), rupee_cap: None, age: None, read: 0 });
 
-/// The Inventory page's counts and Link's age as last read (the C's `rx_option_set(GAME_CHEAT_ITEM_BASE + i, ...)`
-/// and `GAME_CHEAT_AGE_ID`: the menu reads these now).
+/// The Inventory page's counts, wallet cap and Link's age as last read (the C's
+/// `rx_option_set(GAME_CHEAT_ITEM_BASE + i, ...)` and `GAME_CHEAT_AGE_ID`: the menu reads these now).
 #[must_use]
 pub fn inventory() -> Inventory {
     lock(&INVENTORY).clone()
@@ -1718,11 +1785,7 @@ pub(crate) fn bottles_remove(g: &mut GuestCtx<'_>, n: i32) -> Option<i32> {
 /// known.
 pub fn item_count(g: &mut GuestCtx<'_>, name: &str) -> Option<i32> {
     if name == RUPEE_ITEM {
-        let _ = rupee_cap(g)?;
-        return GameData::current()?
-            .number(crate::flags::FlagKind::Int, crate::layout::player::FLAG_RUPEES)
-            .and_then(|v| i32::try_from(v).ok())
-            .filter(|&v| (0..100_000).contains(&v));
+        return rupee_cap().and_then(|_| rupee_balance());
     }
     if let Some(song) = song_flag(name) {
         return GameData::current().and_then(|m| m.bool(song)).map(i32::from);
@@ -1863,17 +1926,69 @@ mod tests {
 
     #[test]
     fn the_destinations_are_the_menus() {
-        assert_eq!(DESTINATIONS.len(), 31);
+        assert_eq!(DESTINATIONS.len(), 32);
         assert_eq!(DESTINATIONS[MARKET].name, "Market");
         assert_eq!(destination_maps(16), Some((None, Some("GerudoFortress_Adult"))), "the fortress has no child map");
         assert_eq!(destination_maps(4), Some((Some("HyruleCastle"), Some("GanonCastle"))));
-        assert_eq!(destination_maps(31), None);
+        assert_eq!(destination_maps(32), None);
+        assert_eq!(DESTINATIONS[MARKET_SIDE_FIELD].name, "Hyrule Field (Market side)");
+        // (the list shows each destination once, the Market side after Desert Colossus)
+        let mut shown = MENU_ORDER.to_vec();
+        shown.sort_unstable();
+        assert_eq!(shown, (0..DESTINATIONS.len()).collect::<Vec<_>>());
+        assert_eq!(DESTINATIONS[menu_destination(18).unwrap()].name, "Desert Colossus");
+        assert_eq!(menu_destination(19), Some(MARKET_SIDE_FIELD));
+        assert_eq!(DESTINATIONS[menu_destination(20).unwrap()].name, "Inside the Deku Tree");
+        assert_eq!(menu_destination(32), None);
         for d in DESTINATIONS {
             for a in [d.child, d.adult].into_iter().flatten() {
                 // (each string fits its 128 bytes of the request's block, its NUL included)
                 assert!(a.map.len() < 128 && a.start.len() < 128 && a.boot.len() < 128, "{}", d.name);
             }
         }
+    }
+
+    /// The destinations before the Market side of Hyrule Field was added keep their numbers: a bridge's `teleport to=N`
+    /// and a recording's action 1000 + N made before take Link where they did.
+    #[test]
+    fn old_destination_numbers_keep_their_places() {
+        let before = [
+            "Kokiri Forest",
+            "Hyrule Field",
+            "Kakariko Village",
+            "Market",
+            "Hyrule Castle",
+            "Lost Woods",
+            "Sacred Forest Meadow",
+            "Lake Hylia",
+            "Graveyard",
+            "Death Mountain Trail",
+            "Death Mountain Crater",
+            "Goron City",
+            "Zora's River",
+            "Zora's Domain",
+            "Zora's Fountain",
+            "Gerudo Valley",
+            "Gerudo Fortress",
+            "Haunted Wasteland",
+            "Desert Colossus",
+            "Inside the Deku Tree",
+            "Dodongo's Cavern",
+            "Jabu-Jabu's Belly",
+            "Forest Temple",
+            "Fire Temple",
+            "Water Temple",
+            "Shadow Temple",
+            "Spirit Temple",
+            "Bottom of the Well",
+            "Ice Cavern",
+            "Gerudo Training Ground",
+            "Ganon's Castle",
+        ];
+        for (i, name) in before.iter().enumerate() {
+            assert_eq!(DESTINATIONS[i].name, *name, "destination {i}");
+        }
+        assert_eq!(MARKET_SIDE_FIELD, before.len(), "the new one is after them");
     }
 
     #[test]

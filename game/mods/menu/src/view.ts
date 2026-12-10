@@ -342,6 +342,14 @@ export interface Asking {
   readonly then: Then;
 }
 
+/** The power menu's dialog: what follows the save (null: a Save alone), the question asked first, and the save request
+ *  waited for (`status().save.run`; null while the question is up). */
+export interface Power {
+  readonly then: "restart" | "quit" | null;
+  readonly question: string;
+  readonly run: number | null;
+}
+
 /** The id of the page a picking button's row opens (the button's `picks`), over the page `page` it is on. */
 export const pickPage = (page: string, button: string) => `pick:${page}:${button}`;
 /** That id's page and button; null for another page. */
@@ -518,6 +526,8 @@ export interface View {
   /** The page a link opened, and the page that link was on (Back goes there; none: the tab). */
   readonly page: { readonly id: string; readonly label: string; readonly parent?: View["page"] } | null;
   readonly asking: Asking | null;
+  /** The power menu's dialog, shown. */
+  readonly power?: Power | null;
   /** How many times the tab was chosen again while shown (the Mods tab's slot's epoch: its filler back to its top). */
   readonly again?: number;
   /** The focus key of the control a search's result led to, which takes the focus as its page shows it. */
@@ -598,7 +608,6 @@ export const RESOLUTION_PERCENT: readonly number[] = [0, 100, 75, 67, 50, 58, 33
 
 /** Ascending fixed Render resolution stops per upscaler, matching `upscaler_rows.h` `snap_render`. */
 const GAME_STOPS: readonly number[] = [4, 3, 2, 1];                  // 50%, 67%, 75%, 100%
-const OFF_STOPS: readonly number[] = [6, 4, 3, 2, 1];                // 33%, 50%, 67%, 75%, 100%
 const FSR3_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9, 1];      // 33%, 50%, 58%, 67%, 75%, 83%, 92%, 100%
 const SLIDER_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9];       // 33%, 50%, 58%, 67%, 75%, 83%, 92%
 const SLIDER_DESC: readonly number[] = [9, 8, 2, 3, 5, 4, 6];        // descending kSlider tie-break order
@@ -660,10 +669,8 @@ export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
 export function resolutionStops(upscaler: number): readonly number[] {
   if (nativeUpscalerOf(upscaler) !== null)
     return SLIDER_STOPS;
-  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2 || upscaler === UPSCALER.MAKO)
+  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2 || upscaler === UPSCALER.MAKO || upscaler === UPSCALER.OFF)
     return FSR3_STOPS;
-  if (upscaler === UPSCALER.OFF)
-    return OFF_STOPS;
   return GAME_STOPS;
 }
 
@@ -856,6 +863,21 @@ export function rowState(d: SettingsHostDecl, s: SettingsHostRow | null): Settin
   return null;
 }
 
+/** The Output resolution, and Custom output size: drawn by the Output resolution's row, under it, while that is Custom
+ *  or Custom was just picked (rows.tsx OutputResRow), never as a line of its own; a page's lines (the search's) have
+ *  it while the Output resolution is Custom (`customShown`). */
+export const OUTPUT_RES = "output_res";
+export const CUSTOM_OUTPUT_SIZE = "custom_output_size";
+
+/** Whether the Output resolution is Custom (its order's first, a size of the player's own: not `notPickable`), so
+ *  Custom output size's field shows. */
+function customShown(decls: readonly SettingsHostDecl[], stateOf: (key: string) => SettingsHostRow | null): boolean {
+  const out = decls.find((x) => x.key === OUTPUT_RES);
+  const custom = out?.shownOrder?.[0];
+  return out !== undefined && custom !== undefined && !out.notPickable.includes(custom)
+    && stateOf(OUTPUT_RES)?.value === custom;
+}
+
 /** A page's lines in order: a section (its heading) once it has a row shown, then each row shown. */
 export type Line = { readonly heading: SettingsHostDecl } | { readonly row: SettingsHostDecl; readonly state: SettingsHostRow };
 
@@ -873,6 +895,8 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
       continue;
     }
     if (d.kind === "tab" || d.kind === "page" || picked.has(d.key))
+      continue;
+    if (d.key === CUSTOM_OUTPUT_SIZE && !customShown(decls, stateOf))
       continue;
     const s = rowState(d, stateOf(d.key));
     if (!s || !s.shown)

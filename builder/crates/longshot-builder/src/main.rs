@@ -1,7 +1,8 @@
 //! `longshot-builder`: a player's own dump to a game folder (docs/dev/reference/builder.md).
 //!
 //! ```text
-//! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...] [--] [game arguments]   (ensure_built, then the game: play.rs)
+//! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...]
+//!                  [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]   (ensure_built, then the game: play.rs)
 //! longshot-builder build --profile <id | dir> [the profile's settings]   (the settings written, then ensure_built)
 //! longshot-builder check --game <file.nup | dump folder>
 //! longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
@@ -11,6 +12,7 @@
 //! longshot-builder perf-report <folder> [--send | --tick on|off [--keep-sent on|off]]
 //! longshot-builder from-source (--archive <file> | --commit <40 hex>) --out <version folder>   (from_source/)
 //! longshot-builder fetch <tag | stable | nightly> --out <version folder>   (fetch_cmd.rs)
+//! longshot-builder runtimes import <zip | folder>         (runtimes_cmd.rs)
 //! longshot-builder info [--profile <id | dir>]             (info.rs: its protocol among it)
 //! longshot-builder mod [--profile <id | dir>] <command> ...   (modhook.rs)
 //! longshot-builder dev build|runtime|image|index|compile|prepare|share|sources|stamps|storage ...   (developers: here)
@@ -23,15 +25,15 @@
 //! environment (LONGSHOT_CACHE, LONGSHOT_STORE, LONGSHOT_SHADER_STORE, LONGSHOT_ROOT), never a player command's
 //! flags.
 //!
-//! In a version folder (a `builds/` or `profile/` beside it, build_driver::play) and given no arguments, or named
-//! `Longshot.exe`
-//! or `Longshot` (RecompLauncher's zip) and given no command, it plays (play.rs).
+//! Given no arguments where a person may be looking (a desktop, output.rs) or in a version folder (a `builds/` or
+//! `profile/` beside it, build_driver::play), or named `Longshot.exe` or `Longshot` (RecompLauncher's zip) and given no
+//! command, it plays (play.rs): the first time, its setup window asks for the game and the optional modules.
 //!
 //! A release's program carries the sources it builds the game from (build_driver::sources), unpacked into its cache at
 //! the first use; `--root <checkout>` (or `LONGSHOT_ROOT`) builds from a checkout instead, as a developer's must.
 //!
-//! `--output json|text|user|recomplauncher` (output.rs): versioned JSON Lines events on stdout (build-core's report),
-//! text for a person, text and a person's windows, or RecompLauncher's lines; without it, `user` or `text` as output.rs
+//! `--output json|text|recomplauncher` (output.rs): versioned JSON Lines events on stdout (build-core's report),
+//! text for a person, or RecompLauncher's lines; without it, text and a person's windows, or text alone, as output.rs
 //! decides. Exit
 //! status: 0 done (`check`: the supported build), 1 stopped (the `error` event says why; `check`: another build), 2 a
 //! command line it does not take.
@@ -45,6 +47,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod after;
+mod benchmark;
 mod dev;
 mod doctor;
 mod fetch_cmd;
@@ -54,14 +57,18 @@ mod output;
 mod play;
 mod progress;
 mod romfs;
+mod runtimes_cmd;
 mod single;
 
 const USAGE: &str =
     "usage: longshot-builder [play] [--profile <id | dir>] [--builds-dir <dir>] [--output ..] [--safe-start]
-                            [--set <mod id>:<key>=<value> ...] [--] [game arguments]
+                            [--set <mod id>:<key>=<value> ...]
+                            [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]
                             (the profile's game folder built when it must be (build's routine, its events the
                             same), then the game started; by the name Longshot.exe or Longshot, or with no
-                            arguments in a version folder, it plays)
+                            arguments in a version folder, it plays; --benchmark: the game's benchmark, N passes
+                            (1 to 10, default 1), --preset 720p|1080p|1440p|4k or your settings, its results printed
+                            and, with --benchmark-out, written as JSON)
        longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
                             [--streamline on|off] [--compile-shaders most|all] [--jobs N]
@@ -88,6 +95,8 @@ const USAGE: &str =
        longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <version folder> ...]
                             [--platform linux-x64|windows-x64]
                             (a release's builder installed into a version folder, its signature checked)
+       longshot-builder runtimes import <zip | folder>
+                            (an upscaler's files added by hand: its vendor's repository ZIP at the pinned commit)
        longshot-builder info [--profile <id | dir>]
                             (this builder's version, protocol and capabilities, the profile and its game folder)
        longshot-builder mod [--profile <id | dir>] [--output ..] <command> [its arguments]
@@ -96,9 +105,10 @@ const USAGE: &str =
        longshot-builder --version
 Locations come from the environment (docs/dev/reference/build.md, \"Build switches\"): LONGSHOT_CACHE, LONGSHOT_STORE,
 LONGSHOT_SHADER_STORE, LONGSHOT_ROOT, LONGSHOT_NGX_SDK, LONGSHOT_BUILDER_EXE. Every command that builds or plays takes
---output json|text|user|recomplauncher (json: the events alone on stdout, no window of the builder's, the start-up
-events a launcher shows; text; the builder's windows for a person; RecompLauncher's lines. Default: user when started
-from a desktop with no terminal, else text). play and build take --send-build-statistics (the player's yes, which a
+--output json|text|recomplauncher (json: the events alone on stdout, no window of the builder's, the start-up
+events a launcher shows; text, no window; RecompLauncher's lines). Without it, play and build show the builder's
+windows (the setup, the progress, errors) wherever a desktop is there, and the other commands when no terminal reads
+them either. play and build take --send-build-statistics (the player's yes, which a
 launcher passes: each build's end sent, with no log)";
 
 /// `dev`'s usage of the build's stages (the rest of `dev`'s is dev/mod.rs's).
@@ -400,9 +410,12 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             "from-source" if a.archive.is_none() && a.commit.is_none() => {
                 Some(Usage("from-source needs --archive <file> or --commit <40 hex>".into()))
             }
-            "from-source" if a.url.is_some() && a.archive.is_some() => {
-                Some(Usage("from-source: --url goes with --commit alone, not --archive".into()))
-            }
+            // (`--self` with `--archive`, `--commit` and `--url` is the hand-off of `from-source --commit`: the URL its
+            // archive was downloaded from, which `source.json` records)
+            "from-source" if a.url.is_some() && a.archive.is_some() && !(a.this && a.commit.is_some()) => Some(Usage(
+                "from-source: --url goes with --commit, not --archive (but with --self --commit, the hand-off's)"
+                    .into(),
+            )),
             "from-source" => need(&a.out, "--out"),
             #[cfg(debug_assertions)]
             "panic-test" => None,
@@ -503,7 +516,7 @@ fn say_error(r: &Reporter, e: Error, log: Option<&Path>) -> String {
     text
 }
 
-/// The events' format of `a`'s `--output` (text without one: `user` and `text` speak alike on stdout).
+/// The events' format of `a`'s `--output` (text without one: with the windows or without, a person's text alike on stdout).
 fn format(a: &Args) -> Format {
     a.output.map_or(Format::Text, |o| o.format())
 }
@@ -535,6 +548,8 @@ fn settings(a: &Args) -> play::Settings {
         licenses: a.licenses.clone(),
         prepare_shaders: a.prepare_shaders,
         streamline: a.streamline,
+        streamline_license: false,
+        upscaler_edits: Vec::new(),
     }
 }
 
@@ -552,7 +567,7 @@ fn profile_of(a: &Args, exe: &Path) -> std::result::Result<(PathBuf, PathBuf, bu
     } else {
         None
     };
-    let mut p = play::profile_for(&r.dir, &settings, &|| None).map_err(|(_, text)| text)?;
+    let mut p = play::profile_for(&r.dir, &settings, &|| play::SetUp::NoWindow).map_err(|(_, text)| text)?;
     if let Some((cache, _)) = r.managed {
         build_driver::set_flag("LONGSHOT_CACHE", &cache.to_string_lossy());
     }
@@ -575,7 +590,14 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
         let done = match dev_build_options(a) {
             Ok(o) => {
                 after::build_began(&o, crash::build_report::FIRST_BUILD);
-                let done = play::shown_build(&o, run_build, format(a), Some("Longshot is building the game"), false);
+                let done = play::shown_build(
+                    &o,
+                    run_build,
+                    format(a),
+                    Some("Longshot is building the game"),
+                    false,
+                    !o.update,
+                );
                 after::build_ended(&done, release, builder);
                 after::wait_sent();
                 done
@@ -605,11 +627,14 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
         let kind =
             if why == RebuildReason::NotBuilt { crash::build_report::FIRST_BUILD } else { crash::build_report::UPDATE };
         after::build_began(&o, kind);
-        let done = play::shown_build(&o, run_build, format(a), Some("Longshot is building the game"), false);
+        let done = play::shown_build(&o, run_build, format(a), Some("Longshot is building the game"), false, !o.update);
         after::build_ended(&done, release, builder);
         done
     };
-    let done = build_driver::play::ensure_built(&version, &dir, &p, builder, None, &env, &mut checked, &mut build);
+    // (an upscaler the last build left out: a Rebuild tries its download again, whatever the cache holds)
+    let force = build_driver::play::left_out_pending(&version, &dir, &p, builder)
+        .then_some(build_driver::play::RebuildReason::Upscaler);
+    let done = build_driver::play::ensure_built(&version, &dir, &p, builder, force, &env, &mut checked, &mut build);
     after::wait_sent();
     match done {
         Ok(Some(_)) => ExitCode::SUCCESS,
@@ -791,7 +816,7 @@ fn mod_cmd(
         Ok(m) => m,
         Err(why) => return usage_error(why, output::json_requested(args)),
     };
-    let out = output::set(m.output);
+    let out = output::set_tool(m.output);
     let profile = match m.profile.as_deref().map(|v| play::resolve_profile(exe, Some(v))).transpose() {
         Ok(r) => r.map(|r| {
             if let Some((cache, _)) = &r.managed {
@@ -823,7 +848,7 @@ fn mod_cmd(
     hook(&m.rest, &cx)
 }
 
-/// `doctor` (doctor.rs) for the program at `exe`: its checks as one event (text with `--output text` or `user`). Exit
+/// `doctor` (doctor.rs) for the program at `exe`: its checks as one event (text without `--output json`). Exit
 /// status 0 when none failed, 1 when one did.
 fn doctor_cmd(a: &Args, exe: &Path) -> ExitCode {
     if a.vulkan_probe {
@@ -1203,6 +1228,7 @@ fn game_cmd(args: &[String]) -> ExitCode {
     // (the file of switches is the builder's too: its own switches answer from it as the game's, build_driver::env)
     let cwd = std::env::current_dir().unwrap_or_default();
     build_driver::use_switches_file(&|k| std::env::var_os(k), &cwd, Path::new(program).parent());
+    let mut foreground = false;
     loop {
         let mut cmd = std::process::Command::new(program);
         cmd.args(rest);
@@ -1220,12 +1246,19 @@ fn game_cmd(args: &[String]) -> ExitCode {
             }
         };
         let start = channel.passed.start.clone();
+        // (the menu's benchmark request, as play's starts take it: benchmark.rs)
+        if let Some(profile) = game_profile(&cmd) {
+            crate::benchmark::menu_start(&mut cmd, &profile);
+        }
         let paths = game_profile(&cmd).map(|profile| game_paths(&resolved(program), &profile));
         let (status, _) = game_start(
             &mut cmd,
             wait,
             paths.as_ref(),
             &mut |pid| {
+                if foreground {
+                    build_core::allow_game_foreground(pid);
+                }
                 channel.child = None;
                 channel.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
                 if wait {
@@ -1235,9 +1268,10 @@ fn game_cmd(args: &[String]) -> ExitCode {
             Some(&start),
         );
         let restart = channel.end();
-        if let Some(code) = game_ended(&status, restart, program) {
+        if let Some(code) = game_ended(&status, restart.action, program) {
             return code;
         }
+        foreground = restart.foreground;
     }
 }
 
@@ -1361,6 +1395,28 @@ fn game_channel(cmd: &mut std::process::Command) -> Result<play::GameChannel, St
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new(build_driver::shaders::PIPELINE_CACHE_PROBE_ARG)) {
+            let validation = args.next().as_deref() == Some(std::ffi::OsStr::new("1"));
+            let devices = build_core::vulkan::pipeline_cache_devices(validation);
+            return match serde_json::to_string(&devices) {
+                Ok(json) => {
+                    println!("{json}");
+                    ExitCode::SUCCESS
+                }
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+    }
+    let code = main_inner();
+    // (the windows closed and their thread ended before the process does: ui's close)
+    after::ui().close();
+    code
+}
+
+fn main_inner() -> ExitCode {
     build_core::report::console::init("longshot", "longshot_builder");
     // (Windows: the version folder's Longshot.exe is a windowed program, release::swap::windowed: what it starts opens
     // no window; started from a terminal, it says what it does there)
@@ -1410,11 +1466,17 @@ fn main() -> ExitCode {
     if let Some(line) = mod_line(&args) {
         return mod_cmd(&exe, &line, &build_driver::modhook::run);
     }
-    if let Some(game_args) = play::wanted(&exe, &args) {
+    // (no arguments at all where a person may be looking: a play too, whatever the program's name and folder, so the
+    // builder downloaded and opened shows its setup rather than its usage)
+    let bare = args.is_empty() && output::desktop_here();
+    if let Some(game_args) = play::wanted(&exe, &args).or_else(|| bare.then(Vec::new)) {
         let release = build_driver::sources::carried_release(carried).map(|(release, _)| release);
         let builder = builder_stamp(&exe, carried);
         // (the game's status as it is: on Windows a 32-bit one)
-        std::process::exit(play::run(&exe, &game_args, run_build, release.as_deref(), &builder));
+        let status = play::run(&exe, &game_args, run_build, release.as_deref(), &builder);
+        // (the windows closed and their thread ended before the process does: ui's close)
+        after::ui().close();
+        std::process::exit(status);
     }
     match args.first().map(String::as_str) {
         Some("dev") if !args.get(1).is_some_and(|c| DEV_COMMANDS.contains(&c.as_str())) => {
@@ -1426,6 +1488,7 @@ fn main() -> ExitCode {
         Some("game") => return game_cmd(&args[1..]),
         Some("diagnostics") => return ExitCode::from(after::diagnostics(&exe, &args[1..]) as u8),
         Some("fetch") => return fetch_cmd::run(&args[1..]),
+        Some("runtimes") => return runtimes_cmd::run(&args[1..]),
         Some("info") => {
             let carries = build_driver::sources::carried_release(carried);
             let stamp = builder_stamp(&exe, carried);
@@ -1457,7 +1520,12 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(Usage(why)) => return usage_error_in(why, json, dev),
     };
-    output::set(a.output);
+    // (a player's build shows the windows from a terminal too; the other commands are tools: output.rs)
+    if a.command == "build" && !a.dev {
+        output::set(a.output);
+    } else {
+        output::set_tool(a.output);
+    }
     for (var, value) in &a.flags {
         build_driver::set_flag(var, value);
     }
@@ -1801,10 +1869,34 @@ mod tests {
             "from-source --commit 72beb786 --out v".into(),
             format!("from-source --commit {c} --out v --url http://example.org/o/r"),
             "from-source --archive a --url https://example.org/o/r --out v".into(),
+            "from-source --self --archive a --url https://example.org/o/r --out v".into(),
+            format!("from-source --archive a --commit {c} --url https://example.org/o/r --out v"),
             format!("from-source --commit {c} --out v --name ../x"),
             format!("from-source --commit {c} --out v --cache /c"),
         ] {
             assert!(args(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The commit's own builder takes the command line `from-source --commit` hands it (its archive downloaded, the
+    /// repository it came from, `--self`): the hand-off of a build from a commit is not refused as a usage error.
+    #[test]
+    fn the_compiled_builder_takes_the_hand_off_s_command_line() {
+        let c = "72beb786419f0123456789abcdef0123456789ab";
+        for (url, jobs, json) in [(Some(build_tools::source::REPOSITORY), None, false), (None, Some(3), true)] {
+            let given =
+                from_source::hand_over_args(Path::new("a.tar.gz"), c, "main-72beb786", Path::new("v"), url, jobs, json);
+            let w: Vec<String> = given.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+            let a = match parse(&w, false) {
+                Ok(a) => a,
+                Err(Usage(e)) => panic!("{w:?}: refused: {e}"),
+            };
+            assert!(a.this, "{w:?}");
+            assert_eq!((a.commit.as_deref(), a.archive.as_deref()), (Some(c), Some(Path::new("a.tar.gz"))));
+            assert_eq!((a.url.as_deref(), a.jobs, a.name.as_deref()), (url, jobs, Some("main-72beb786")));
+            // (the folder and the output mode are the outer run's own)
+            assert_eq!(a.out.as_deref(), Some(Path::new("v")), "{w:?}");
+            assert_eq!(format(&a) == Format::Json, json, "{w:?}");
         }
     }
 
@@ -1863,7 +1955,19 @@ mod tests {
             let said = args(c).err().map(|u| u.0).unwrap_or_default();
             assert!(!said.contains("unknown command") && !said.contains("developer"), "{c}: {said}");
         }
-        taken.extend(["dev", "game", "diagnostics", "mod", "fetch", "info", "--version", "--help", "-h", "help"]);
+        taken.extend([
+            "dev",
+            "game",
+            "diagnostics",
+            "mod",
+            "fetch",
+            "runtimes",
+            "info",
+            "--version",
+            "--help",
+            "-h",
+            "help",
+        ]);
         for c in &taken {
             assert!(play::COMMANDS.contains(c), "{c} is a command, missing from play.rs's COMMANDS");
             let exe = Path::new("/v/Longshot.exe");

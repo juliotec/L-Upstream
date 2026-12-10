@@ -216,6 +216,10 @@ struct MkwUiOutput;
 // A program's first colour target blended with its own last result.
 #define GAME_HOOK_HISTORY 5
 
+// Which program is the world's lighting composite (`system/scene`'s), by which the renderer's ray tracing knows the
+// opaque world is lit.
+#define GAME_HOOK_WORLD 6
+
 // A `GameTargetShape` field that matches anything.
 #define GAME_HOOK_ANY 4294967295
 
@@ -710,13 +714,16 @@ int game_builder_message_box(const char *title, const char *text);
 int game_builder_clip_cursor(int on);
 
 // The builder's `trust` (build_driver::game_ops: kept only when it narrows the profile's `trust.json`, a grant taken
-// back): 1 kept, 0 not, -1 when the game has no channel to a builder. `host/game_host.h` `hos_trust_set`, any thread
-// but a frame's (it waits for the answer).
+// back, in the entry of the copy `from`, the one the game loaded): 1 kept, 0 not (refused, failed, or no copy of the
+// mod in the profile at all), 2 not made because the builder finds another copy of the mod in the profile (replaced
+// since), -1 when the game has no channel to a builder. `from` null: the request names no copy, and the builder binds
+// it to its own (an older game's). `host/game_host.h` `hos_trust_set`, any thread but a frame's (it waits for the
+// answer).
 //
 // # Safety
 //
-// `id`, `key` and `value` are each null or a NUL-terminated string.
-int game_builder_trust(const char *id, const char *key, const char *value);
+// `id`, `key`, `value` and `from` are each null or a NUL-terminated string.
+int game_builder_trust(const char *id, const char *key, const char *value, const char *from);
 
 // The builder's `perf_send` (build_driver::game_ops: a summary of the game folder's `perf_pending/` posted to the
 // stamp's address): the HTTP status, 0 none (refused, busy or no answer), -1 when the game has no channel to a builder
@@ -1333,6 +1340,46 @@ const struct GameProgramHookList *game_program_hooks(void);
 // `programs` and `ago` null or readable for `n` values each.
 void game_programs_seen(const uint64_t *programs, const int64_t *ago, uint32_t n);
 
+// Prepare one session's layout and line textures from the Builder's metadata and the startup bindings.
+//
+// # Safety
+// `layout` and `textures` obey [`base_of`]'s contract. `metadata` and `geometry` hold their given lengths. `bind`
+// holds the 16 logical pad positions. `lock_path` is null or a NUL-terminated UTF-8 cache ownership path.
+// All inputs are borrowed for this call. The result owns its bytes and cache lease until freed.
+const void *game_prompts_guide_prepare(const void *layout,
+                                       const void *textures,
+                                       const uint8_t *metadata,
+                                       size_t metadata_size,
+                                       const uint8_t *geometry,
+                                       size_t geometry_size,
+                                       const int32_t *bind,
+                                       const char *lock_path);
+
+// The count of Guide runs, and when `out` is supplied, append them in priority order after other prompt runs.
+//
+// # Safety
+// `guide` is null or a live result of [`game_prompts_guide_prepare`]. `out` is null or writable for `cap` runs.
+// The copied pointers remain valid while that guide lives.
+size_t game_prompts_guide_runs(const void *guide, int layout, struct GamePromptsRun *out, size_t cap, uint32_t first);
+
+// Whether a standard prompt run would write bytes reserved for the startup Guide.
+//
+// # Safety
+// `guide` is null or a live result of [`game_prompts_guide_prepare`].
+int game_prompts_guide_intersects(const void *guide, int layout, uint32_t off, uint32_t len);
+
+// Free a rejected or no longer needed Guide preparation.
+//
+// # Safety
+// `guide` is null or from [`game_prompts_guide_prepare`] and all users have finished borrowing its bytes.
+void game_prompts_guide_free(const void *guide);
+
+// Write a locale archive whose Guide icons come from the startup binding snapshot.
+//
+// # Safety
+// `key` and `out` are NUL-terminated. `bind` holds 16 readable pad positions for the duration of the call.
+int game_prompts_guide_texts(const char *key, const char *out, int face, const int32_t *bind);
+
 // `n` bytes at `bytes` read as a `.base` (copied): the base, or null when they are not one.
 //
 // # Safety
@@ -1463,6 +1510,11 @@ int game_prompts_font_bind(uint8_t *otf, size_t n, int face, const int *bind);
 // close of the window for a restart (`host/hos_close.c`), any thread.
 int game_restart_via_builder(void);
 
+#if defined(_WIN32)
+// Windows window close: -1 when refused, 0 when accepted without a foreground handoff, else the builder's PID.
+int64_t game_restart_window(int foreground);
+#endif
+
 // The ReShade presets installed now, the caller's own until [`game_reshade_release`]. Any thread, after the game's
 // start.
 const struct GameReshadeList *game_reshade_presets(void);
@@ -1495,6 +1547,13 @@ int hos_mods_romfs(const char *rel, char *out, size_t cap);
 //
 // As `hos_mods_romfs`.
 int hos_mods_file(const char *rel, char *out, size_t cap);
+
+// Whether the same published mod layer table replaces any of the supplied files.
+//
+// # Safety
+//
+// `paths` is null or points to `n` valid path arguments, as in [`arg`].
+int hos_mods_replaces_any(const char *const *paths, size_t n);
 
 // Each entry the mods' layers have directly in the RomFS folder `rel`, given to `visit` by the name its mod spells it:
 // every one (`all` 1, a folder only mods have), or only those the game's own folder does not list (`all` 0). How

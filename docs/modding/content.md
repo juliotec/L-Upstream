@@ -134,6 +134,23 @@ change is its parameters, its table rows and its model:
 It behaves as what it copies, unless you give it a behaviour of your own: a [scripted component](behaviour.md) (`scripts`)
 or a changed copy of its [behaviour tree](behaviour.md#trees), [new nodes](behaviour.md#new-nodes) and all.
 
+**A copy of a character that passes through the ground falls through it.** Some of the game's characters have a
+physics that does not stand on the ground: its character controller's `DefaultMoveState` is `"Free"` (a Kokiri's
+physics file is then named `..._ThroughGround`). Several of the Kokiri children are, and a few dozen Hylian, Goron and
+Zora characters, shopkeepers among them; so are the flying ones (fairies, Poes), whose copies were not tried. To tell
+one, read its physics from your mod's entry script (with `content.read`, [below](#reading-the-games-data)):
+`(await read.component("Npc_Kokiri_009_Child", "Physics"))?.ControllerSetPath?.PathCharacterController?.DefaultMoveState`,
+the actor by its game name or your actor's id (`":Id"`). The game holds its own one where it is; a copy, under its new name, is
+not held. It falls from its first frames and the game takes it away about two seconds later, far below the floor:
+after [`actors.spawn`](actors.md#spawning) settles with its key, `actors.list({ key })` comes back empty. A game run
+has shown it for copies of `Npc_Kokiri_009_Child`, `Npc_Kokiri_002_Child`, `Npc_Kokiri_011_Child` and
+`Npc_Hylia_050_Child`, each beside the game's own, which stood. Give such a copy a physics that stands: the same file
+without `_ThroughGround`, when the pack has it (`add: [{ ref: "PhysicsRef", file:
+"Component/Physics/Npc_Kokiri_WC_001.engine__component__PhysicsParam.bgyml" }]` for `Npc_Kokiri_009_Child`), or
+another actor's (`add: [{ ref: "PhysicsRef", from: "Npc_Kokiri_011_Child_NoThroughGround" }]`). Both copies of
+`Npc_Kokiri_009_Child` stood in the run. Changing only `DefaultMoveState` to `"OnGround"` does not help (tried on
+`Npc_Kokiri_009_Child`'s copy).
+
 ### Changing the game's actors
 
 A copy is a new actor, placed where you place it. To change **the game's own** actor, every one the game places, give
@@ -189,8 +206,14 @@ actor({
   component's file and their values. The copy gets its own copy of the file, changed. **A path may go through a file the
   component names**: a component's value `"Work/Life/LifeParameters/X.game__life__LifeParameters.gyml"` is another
   file of the pack, and `"LifeParameters/MaxLife"` goes on inside it; that file is copied under your actor's name too,
-  and the copy names it (four files down at most: the drop above is three). A path the file lacks but its parent file
-  has is added to the copy.
+  and the copy names it (four files down at most: the drop above is three). Each file gets its own copy, under the
+  first of these names that is free: `<actor>`, `<actor>_<file>` (the file's own name added), `<actor>_<8 hex digits>`
+  (its path's hash). So when paths go through several files of one folder and type (an AttentionSender's `ClientList/0`
+  and `ClientList/1`), each takes the first of those names still free: usually `<actor>` for the first and
+  `<actor>_<file>` for the others. A name is taken by another copy, by a
+  file your actor's other changes and adds put in, or by a file your actor already has; one too long for the pack (255
+  bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
+  (`pack.made_twice`), never merged. A path the file lacks but its parent file has is added to the copy.
 - **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
   integer stays one, rounded): your change follows the player's game and the other mods' changes of it.
 - **`add`**: components it gets, at most 32: `{ ref, file }`, a component file the pack has

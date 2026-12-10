@@ -58,6 +58,7 @@ static struct {
     void *PadTriggers, *HidOpenPath, *HidWrite, *HidClose, *HidReadTimeout;
     void *GetGamepads, *GetGamepadID, *Free;   /* (SDL3) */
     void *NumJoysticks, *IsGameController, *DeviceInstanceID, *GetJoystick, *JoystickInstanceID;   /* (SDL2; GetJoystick also SDL3's diagnostics) */
+    void *GetVersion;   /* (SDL2: whether its wheel event gives the cursor's point, read_event; optional) */
 } f;
 #define CALL(type, fn) ((type)f.fn)
 
@@ -182,6 +183,7 @@ static int get_all(HMODULE m, int three) {
         GET(DeviceInstanceID, "SDL_JoystickGetDeviceInstanceID");
         GET(GetJoystick, "SDL_GameControllerGetJoystick");
         GET(JoystickInstanceID, "SDL_JoystickInstanceID");
+        *(FARPROC *)&f.GetVersion = GetProcAddress(m, "SDL_GetVersion");
     }
 #undef GET2
 #undef GET
@@ -380,13 +382,17 @@ int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int str
         return 0;
     }
     const uint32_t br = background >> 16 & 255, bgg = background >> 8 & 255, bb = background & 255;
+    uint8_t lb[256], lg[256], lr[256];   /* (the background's share by 255 - alpha, worked out once: no division per pixel) */
+    for (uint32_t k = 0; k < 256; k++)
+        lb[k] = (uint8_t)((bb * k + 127) / 255), lg[k] = (uint8_t)((bgg * k + 127) / 255), lr[k] = (uint8_t)((br * k + 127) / 255);
+    const int same = sw == w && sh == h;   /* (the usual case: no scaling) */
     for (int y = 0; y < sh; y++) {
-        const uint8_t *row = bgra + (size_t)(y * h / sh) * stride;
+        const uint8_t *row = bgra + (size_t)(same ? y : y * h / sh) * stride;
         uint8_t *d = px + (size_t)y * pitch;
         for (int x = 0; x < sw; x++, d += 4) {
-            const uint8_t *p = row + (size_t)(x * w / sw) * 4;
-            const uint32_t k = 255u - p[3];   /* (premultiplied over the background) */
-            const uint32_t b0 = p[0] + (bb * k + 127) / 255, g0 = p[1] + (bgg * k + 127) / 255, r0 = p[2] + (br * k + 127) / 255;
+            const uint8_t *p = row + (size_t)(same ? x : x * w / sw) * 4;
+            const uint8_t k = (uint8_t)(255u - p[3]);   /* (premultiplied over the background) */
+            const uint32_t b0 = p[0] + lb[k], g0 = p[1] + lg[k], r0 = p[2] + lr[k];
             const uint8_t b = (uint8_t)(b0 > 255 ? 255 : b0), g = (uint8_t)(g0 > 255 ? 255 : g0), r = (uint8_t)(r0 > 255 ? 255 : r0);
             if (bgr) d[0] = b, d[1] = g, d[2] = r, d[3] = 255;
             else d[0] = r, d[1] = g, d[2] = b, d[3] = 255;
@@ -680,11 +686,13 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
             e->button = raw[24];
             memcpy(&e->x, raw + 28, 4), memcpy(&e->y, raw + 32, 4);
             break;
-        case 0x403: {   /* (SDL_MouseWheelEvent: y at 28, a float; direction at 32, 1 flipped) */
+        case 0x403: {   /* (SDL_MouseWheelEvent: y at 28, a float; direction at 32, 1 flipped; mouse_x and mouse_y at 36
+                           and 40, floats) */
             uint32_t dir;
             e->type = HOS_SDL_EV_MOUSE_WHEEL;
             memcpy(&e->wheel, raw + 28, 4), memcpy(&dir, raw + 32, 4);
             if (dir == 1) e->wheel = -e->wheel;
+            memcpy(&e->x, raw + 36, 4), memcpy(&e->y, raw + 40, 4), e->at = 1;
             break;
         }
         }
@@ -726,11 +734,20 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
         e->button = raw[16];
         memcpy(i, raw + 20, 8), e->x = (float)i[0], e->y = (float)i[1];
         break;
-    case 0x403: {   /* (SDL_MouseWheelEvent: y at 20, whole notches; direction at 24, 1 flipped) */
+    case 0x403: {   /* (SDL_MouseWheelEvent: y at 20, whole notches; direction at 24, 1 flipped; mouseX and mouseY at 36
+                       and 40, whole pixels, since 2.26) */
         uint32_t dir;
         e->type = HOS_SDL_EV_MOUSE_WHEEL;
         memcpy(i, raw + 20, 4), memcpy(&dir, raw + 24, 4);
         e->wheel = (float)(dir == 1 ? -i[0] : i[0]);
+        static int at = -1;   /* (mouseX and mouseY came in 2.26: an older SDL2's bytes there are not a point; asked once,
+                                 on the window's thread) */
+        if (at < 0) {
+            uint8_t v[3] = {0};
+            if (f.GetVersion) CALL(void (*)(uint8_t *), GetVersion)(v);
+            at = v[0] == 2 && v[1] >= 26;
+        }
+        if (at) memcpy(i, raw + 36, 8), e->x = (float)i[0], e->y = (float)i[1], e->at = 1;
         break;
     }
     }

@@ -1,5 +1,5 @@
 //! `longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <installed version folder> ...]
-//! [--output json|text|user]`: a release's builder installed into a version folder (docs/dev/reference/build.md,
+//! [--output json|text]`: a release's builder installed into a version folder (docs/dev/reference/build.md,
 //! "fetch"; the release crate does it). The launcher calls it instead of its own release and delta code; a portable or
 //! standalone copy is replaced by its launcher, or by hand.
 //!
@@ -74,17 +74,37 @@ impl crate::progress::UserUi for Quiet {
     fn done(&mut self) {}
 }
 
-/// Fetches `a`, said to `r` (and, with `show`, a person's progress under `--output user`), its intermediate files in
+/// The network as fetch asks it: the edge first unless a CDN switch is set (`get`: the environment).
+fn edge_of<'a>(
+    inner: &'a dyn release::forge::Net,
+    get: &dyn Fn(&str) -> Option<String>,
+    say: &'a dyn Fn(String),
+) -> release::forge::Edge<'a> {
+    release::forge::Edge { inner, enabled: release::forge::Edge::enabled_by(get), said: say }
+}
+
+/// The forge as fetch asks it: the release mirror's list first unless a mirror or CDN switch is set.
+fn forge_of<'a>(
+    edge: &'a release::forge::Edge<'a>,
+    get: &dyn Fn(&str) -> Option<String>,
+    cancel: &'a Cancel,
+    scratch: &std::path::Path,
+) -> release::forge::Forge<'a> {
+    release::forge::Forge::new(edge, release::trust::keys(get), cancel, scratch)
+        .with_mirror(release::forge::mirror_enabled_by(get))
+}
+
+/// Fetches `a`, said to `r` (and, with `show`, a person's progress in the builder's windows), its intermediate files in
 /// `a.out`'s staging.
 pub fn fetch(a: &FetchArgs, r: &Reporter, cancel: &Cancel, show: bool) -> Result<Fetched, Error> {
     let curl = release::curl::Curl::new(cancel.clone()).map_err(|t| Error::player("release_unreachable", t))?;
     let get = |k: &str| build_driver::env(k);
     let say = |s: String| r.log(s);
-    let edge = release::forge::Edge { inner: &curl, enabled: release::forge::Edge::enabled_by(&get), said: &say };
+    let edge = edge_of(&curl, &get, &say);
     let out = std::path::absolute(&a.out).map_err(|e| Error::io(&a.out, e))?;
     let made_out = !out.exists();
     let scratch = out.join(install::STAGING);
-    let forge = release::forge::Forge::new(&edge, release::trust::keys(&get), cancel, &scratch);
+    let forge = forge_of(&edge, &get, cancel, &scratch);
     let req =
         Request { want: Want::parse(&a.want), out: out.clone(), from: a.from.clone(), platform: a.platform.clone() };
     let mut ui: Box<dyn crate::progress::UserUi> =
@@ -158,7 +178,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(a) => a,
         Err(why) => return crate::usage_error(why, json),
     };
-    let o = crate::output::set(asked);
+    let o = crate::output::set_tool(asked);
     let r = Reporter::stdout(o.format());
     let cancel = Cancel::default();
     let c = cancel.clone();
@@ -182,6 +202,46 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A network that answers every list with one release and keeps each URL asked.
+    struct Asked(std::cell::RefCell<Vec<String>>);
+
+    impl release::forge::Net for Asked {
+        fn text(&self, url: &str, _max: u64) -> Result<String, release::forge::NetError> {
+            self.0.borrow_mut().push(url.to_string());
+            Ok(r#"[{"tag_name":"v4.1.0","draft":false,"prerelease":false,"assets":[]}]"#.into())
+        }
+        fn download(
+            &self,
+            url: &str,
+            _to: &std::path::Path,
+            _max: u64,
+            _p: &mut dyn FnMut(u64),
+        ) -> Result<(), release::forge::NetError> {
+            self.0.borrow_mut().push(url.to_string());
+            Err(release::forge::NetError::new("not here"))
+        }
+    }
+
+    #[test]
+    fn a_cdn_switch_sends_fetch_to_git_magicbean_dev_alone() {
+        let cancel = Cancel::default();
+        for (name, first) in [
+            ("LONGSHOT_NO_CDN", "https://git.magicbean.dev/"),
+            ("LONGSHOT_LAUNCHER_NO_CDN", "https://git.magicbean.dev/"),
+            ("LONGSHOT_NO_MIRROR", "https://git-cdn.magicbean.dev/"),
+            ("NOTHING_SET", "https://releases.magicbean.dev/"),
+        ] {
+            let get = |k: &str| (k == name).then(|| "1".to_string());
+            let net = Asked(std::cell::RefCell::default());
+            let say = |_: String| {};
+            let edge = edge_of(&net, &get, &say);
+            let forge = forge_of(&edge, &get, &cancel, std::path::Path::new("/nonexistent"));
+            forge.list().unwrap();
+            let asked = net.0.borrow();
+            assert!(asked.iter().all(|u| u.starts_with(first)), "{name}: {asked:?}");
+        }
+    }
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()

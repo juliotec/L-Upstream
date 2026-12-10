@@ -96,6 +96,7 @@ typedef uintptr_t WPARAM;
 typedef intptr_t LPARAM;
 typedef intptr_t LRESULT;
 typedef unsigned UINT;
+typedef void *HBITMAP;   /* (the Pop's painted picture, not read here) */
 enum { WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104 };
 ''' + HOST + r'''
 static Pop pop;
@@ -133,9 +134,13 @@ static void pop_focus_publish(void) {}
 static void hos_background_focus_changed(void) {}
 static uint32_t sdl_button_bit(int b) { return 1u << (b - 1); }
 static void pop_text_utf8(Pop *p, const char *utf8, int first_line) { (void)p; (void)utf8; (void)first_line; }
+static void pop_expose(Pop *p) { (void)p; }   /* (the picture shown again when uncovered: not keys) */
 /* SCANCODE_VK */
 /* UI_KEY_VK */
 static int version;
+/* (hos_sdl.c's table, as the decoder reads it: no SDL2 version to ask here, so a wheel event's point is its SDL3 one) */
+static struct { void *GetVersion; } f;
+#define CALL(type, fn) ((type)f.fn)
 /* DECODER */
 /* POPOUT_EVENT */
 static void key(int vk, int repeat) {
@@ -275,8 +280,10 @@ def source(path):
 
 
 def host_parts(host):
+    # (a host's Pop holds its popOutOnTop state, PopTop (#3478, the SDL host), where it has one: cut with it)
+    top = block(host, "typedef struct PopTop {") + " PopTop;\n" if "typedef struct PopTop {" in host else ""
     return {
-        "/* POP */": block(host, "typedef struct Pop {") + " Pop;",
+        "/* POP */": top + block(host, "typedef struct Pop {") + " Pop;",
         "/* DRAIN */": between(host, "g->nkeys = p->nkeys", "\n    }"),
     }
 
