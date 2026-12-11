@@ -95,6 +95,11 @@ mod tests {
             "types/longshot.d.ts",
             "AGENTS.md",
             "data/tsconfig.x.json",
+            // (mod asset's copies of the game's files: never, at the root; an asset patch ships)
+            "extracted-assets/UI/x.bntx",
+            "extracted-assets/.original/UI/x.bntx",
+            "sub/extracted-assets/x.bin",
+            "romfs/UI/x.bntx.zs.lspatch",
             // (tests and declarations: only under src/, at any depth there)
             "src/ui/panel.test.tsx",
             "src/a.test.mjs",

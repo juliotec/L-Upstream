@@ -44,9 +44,11 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
 
 ## What a mod is (the game's loader, the emulators' layout)
 
-For the game's loader, a folder holding a `romfs`, `exefs` or `cheats` folder, or a patch set (`exefs_patches/<name>/`
-with `.ips` or `.pchtxt` in the folder). Files under `romfs` replace or add to
-the game's RomFS; the game still has to understand them. The loader reads no manifest and checks no format or file
+For the game's loader, a folder holding a `romfs`, `romfslite`, `romfs_ext`, `exefs` or `cheats` folder, or a patch set
+(`exefs_patches/<name>/` with `.ips` or `.pchtxt` in the folder). Files under `romfs` (and `romfslite`, under it)
+replace or add to the game's RomFS; the game still has to understand them. A `romfs/<path>.lspatch` is an asset patch of
+the game's file at `<path>`, and `romfs_ext/<path>.ips` and `.stub` patch or remove a file as the emulators do
+([files.md](../../modding/files.md#asset-patches)). The loader reads no manifest and checks no format or file
 type, and no host code runs from a mod.
 
 - **ExeFS patches** (`exefs/*.ips`, IPS32, `exefs/*.pchtxt`) are applied when the game is built, since its code is

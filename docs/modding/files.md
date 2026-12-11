@@ -28,6 +28,7 @@ A mod's files are the ones under its `romfs` folder, at the path they have there
 mods/
   01-brighter-ui/romfs/UI/Some/File.bntx.zs      replaces the game's UI/Some/File.bntx.zs
   02-other/romfs/UI/Some/File.bntx.zs            lower in the list: this one is served
+  03-patch/romfs/UI/Other.bntx.zs.lspatch         an asset patch of the game's UI/Other.bntx.zs (below)
 ```
 
 The layers are built at each start, before the game opens its first file, and again while the game runs when a folder
@@ -73,6 +74,62 @@ mods/
 Longshot writes each changed pack on your PC, in `modcache/files/`, and serves it in the game's pack's place. The first
 start after a change looks into the game's packs once to find which carry the members (a few seconds), and keeps what it
 found in `modcache/members.txt`. A start with the same files makes nothing again.
+
+## Asset patches
+
+To change a game file that no typed patch covers (a texture, a model, a sound archive, a table of a format of its
+own), **ship an asset patch, not the whole file**: `romfs/<game path>.lspatch`, a binary patch against the game's file:
+the parts it finds in the game's file are copied from the player's copy, and the rest is stored (your changes, and
+sometimes unchanged bytes around them, [the format](lspatch.md)). It is the recommended way to ship any changed game file:
+
+- your mod carries your changes, not the game's file: what is unchanged is copied from the player's game (a few
+  unchanged bytes beside an edit may be stored with it, [the format](lspatch.md));
+- it is a diff of the **decompressed** file (a `.zs` file's content), so a small edit is a small patch;
+- it names the game file it was made from by its SHA-256: after a game update that changed the file, it is not applied
+  (the log names it, and [`mod asset status`](tools.md#asset) says so) rather than making a damaged file.
+
+```
+mods/
+  04-red-tunic/romfs/Model/Link.bfres.zs.lspatch      patches the game's Model/Link.bfres.zs
+```
+
+Make one with [`Longshot.exe mod asset`](tools.md#asset): `mod asset extract Model/Link.bfres` writes the game's file,
+decompressed, to `extracted-assets/Model/Link.bfres` in your mod's folder; edit it; `mod asset diff` writes the patch.
+`extracted-assets/` is your game's data: a `.gitignore` of its own keeps it out of git whatever your mod's says, and it
+is never packed or shipped. A mod that
+already ships whole game files turns each into a patch with `mod asset to-patch <path>`.
+
+How it is served:
+
+- A patch applies onto **the game's own file**, never onto what a mod above it serves (the patch names the game file's
+  hash, and another mod's copy is not it). The result is your mod's copy of the path, as if you shipped that file whole,
+  written in `modcache/files/` once: last layer wins, an archive several mods change is made one of their copies (so an
+  asset patch of a pack and another mod's whole pack merge member by member), and member files and typed patches go into
+  it as into any file.
+- A mod that ships both a file and its patch: the whole file is served (the log says so).
+- Two mods that patch or replace one path: the mod lower in the list is served, and the log says which.
+- The format is open: [the `.lspatch` format](lspatch.md), with test vectors, for other tools and loaders.
+
+## Emulator mods: `romfslite` and `romfs_ext`
+
+A mod in the emulators' layout (a folder with no `mod.toml`, or one [imported](tools.md#sources-and-the-store)) may
+have the RomFS folders the emulators of yuzu's lineage read besides `romfs/`, and Longshot serves them as they do:
+
+- **`romfslite/`** (Atmosphere 1.9.5's): a second folder of files, under the mod's `romfs/` (a path both have is
+  served from `romfs/`).
+- **`romfs_ext/<path>.ips`**: an IPS or IPS32 patch of the RomFS file at `<path>`, applied to **the file's bytes as
+  stored**, so for a `.zs` file to its compressed frame. It patches the file the layers serve (a mod's copy, or the
+  game's own). Of several mods' `.ips` for one path only the one of the mod lowest in the list applies, as an emulator
+  applies one. As on the emulators, a record past the file's end refuses the whole patch, one that runs past it is cut
+  there (a patch never grows a file), and a patch with no end marker is refused: the file is served as it was, and the
+  log says so. The patched file is served whole, so several mods' copies of that path are not merged. Unlike on the emulators, a
+  file larger than 256 MiB is not patched (the log says so).
+- **`romfs_ext/<path>.stub`**: the file or folder at `<path>` is taken out of the RomFS (any mod's stub): the game's
+  open of it finds nothing. A folder listing still names a removed game file.
+
+An `.lspatch` in such a mod's `romfs/` or `romfslite/` is an asset patch, as in any mod. Prefer it to IPS for anything
+new: an IPS patch works on compressed bytes and does not know which version of the file it was made for, so a game
+update can turn it into a damaged file.
 
 ## Typed patches: changing keys, not whole files
 

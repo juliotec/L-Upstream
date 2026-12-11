@@ -9,7 +9,7 @@ Players install mods as [using mods](../user/using-mods.md) says. These pages ar
 
 | Kind | What it is | Start here |
 |---|---|---|
-| **File mod** | A folder whose `romfs` replaces or adds the game's files (textures, models, texts, sounds), as mods for emulators are made; no code, no build | [The file mod contract](../dev/reference/mods.md), [typed patches](files.md) (changing one row or text of a game file instead of replacing it) |
+| **File mod** | A folder whose `romfs` replaces or adds the game's files (textures, models, texts, sounds), as mods for emulators are made; no code, no build | [The file mod contract](../dev/reference/mods.md), [typed patches](files.md) (changing one row or text of a game file instead of replacing it), [asset patches](files.md#asset-patches) (a changed game file as a diff against the player's own copy; [the format](lspatch.md)) |
 | **Texture pack** | PNG images named for the game's textures, swapped in by the renderer at any resolution | [Texture packs](textures.md) |
 | **ReShade presets** | ReShade FX presets, chosen on the Insert menu's ReShade preset row | [ReShade presets](reshade.md) |
 | **Script mod** | TypeScript (or plain JavaScript) that reads the game and reacts to it, through the `longshot` API and with the player's permission: HUDs, trackers, timers, new rules, a photo mode | [Your first mod](getting-started.md), then [using the API](api-guide.md) |

@@ -801,7 +801,8 @@ fn emulator_folder(dir: &Path, e: &profile::Entry) -> bool {
         _ => return false,
     };
     let at = dir.join(rel);
-    !at.join(api::manifest::file::NAME).exists() && ["romfs", "exefs", "cheats"].iter().any(|p| at.join(p).is_dir())
+    !at.join(api::manifest::file::NAME).exists()
+        && ["romfs", "romfslite", "romfs_ext", "exefs", "cheats"].iter().any(|p| at.join(p).is_dir())
 }
 
 /// A mod's switch set in profile.json, in place under its edit lock. Whether it changes code: a code mod's

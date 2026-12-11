@@ -50,9 +50,15 @@ release too.
   ([how TypeScript runs](scripting.md#how-typescript-runs)). A player gets what [`mod pack`](tools.md#pack) would ship:
   `mod.toml`, `src/`, `vendor/`, the mod's assets, data, README and licences. Tests, `types/`, `node_modules/`, the
   npm and TypeScript project files and dot files stay in your repository and are not shipped.
-- **Never in it**: game files, keys, or anything made from the game (dumps, extracted assets, a generated
-  `*.skeleton.gltf`), not even in the repository's history. No compiled programs or bytecode either. At most 2 MiB of
-  script.
+- **Changed game files: as asset patches.** A mod may change the game's files. Ship each change as an
+  [asset patch](files.md#asset-patches) (`romfs/<path>.lspatch`, made with [`mod asset`](tools.md#asset)): it copies the
+  spans the diff finds from each player's own game and stores every other byte literally: your changes, and possibly
+  unchanged bytes beside them, up to the whole file ([what a patch stores](lspatch.md); `mod asset diff` says each
+  patch's size). A whole modified game file in `romfs/` is allowed too, and the index shows a warning beside a
+  release that ships one.
+- **Never in it**: an unmodified game file, keys, the game's code, dumps, or anything else made from the game (your
+  `extracted-assets/`, a generated `*.skeleton.gltf`), not even in the repository's history. No compiled programs or
+  bytecode either. At most 2 MiB of script.
 - **No `.gitattributes` that changes the files git checks out.** A line with `text` (`* text=auto`), `eol`, `ident`,
   a `filter` (Git LFS's too) or `working-tree-encoding`, in the mod's folder or any folder above it, is refused: the
   content hash is over the bytes as committed, and a player's builder must check out those same bytes. Remove such
@@ -188,12 +194,14 @@ Some releases also need a Big Bean's approving review
 ([the table](https://git.magicbean.dev/MagicBeanDev/LongshotMods/src/branch/main/README.md#what-a-big-bean-approves)):
 
 - **A mod new to the index**: once, for its first release.
-- **Every release** that replaces game files (`romfs/`, files in the game's formats), or is built into the game (hook
-  sites, ExeFS patches, cheats) or asks for an unsafe permission.
+- **Every release** that is built into the game (hook sites, ExeFS patches, cheats) or asks for an unsafe permission.
+  A release that ships modified game files needs no approval for that: the index shows a warning beside one that ships
+  whole files (`replaces_game_files`), and none for asset patches alone.
 - **A release that adds a permission of medium risk or more** (`state.write`, `net:...`, `items.grant`, `gfx.shader`,
   ...) that the previous published version did not have.
 
-Any other release (scripts, typed patches, texts, your own textures, sounds, models and shaders) merges once the check
+Any other release (scripts, typed patches, asset patches, modified game files, texts, your own textures, sounds, models
+and shaders) merges once the check
 passes. A merged release is signed and published **within about 10 minutes**, and players get it when their sources
 are next refreshed, on a builder that reads the index from the release mirror
 ([above](#submitting-a-mod-to-the-longshot-mods-index)).

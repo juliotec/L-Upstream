@@ -88,6 +88,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         compare)
     anim <file.gltf> [--out FILE] [--fps 30] [--loop] [--name NAME]
                                         a glTF's animations as an animation file the game reads
+    asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR] [--force]
+                                        changed game files as asset patches (romfs/<path>.lspatch), edited in
+                                        extracted-assets/ (your game's files: never shipped)
     skeleton --model <ModelProjectName>.<FmdbName> [--out FILE.skeleton.gltf]
                                         a model's skeleton from your own game, to animate against (never ship it)
     sites port [folder] --to IMAGE [--from IMAGE] [--write] [--json]
@@ -191,6 +194,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "skeleton" => cmd::skeleton::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
         "data" => cmd::data::run(rest, cx, out),
+        "asset" => cmd::asset::run(rest, cx, out),
         "serve" => cmd::serve::run(rest, cx, out),
         "source" => cmd::source::run(rest, cx, out),
         "show" => cmd::show::run(rest, cx, out),

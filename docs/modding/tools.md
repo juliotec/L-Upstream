@@ -45,6 +45,7 @@ are in).
 | [`pack`](#pack) | Its `.lsmod` |
 | [`anim`](#anim) | A glTF's animations as a file the game plays |
 | [`data`](#data) | Your own game's names, on your PC alone |
+| [`asset`](#asset) | Changed game files as asset patches, edited from your own game's files |
 | [`source`, `search`, `tags`, `details`, `install`, `update`, `pin`, `enable`, `remove`, `installed`, `show`, `add`, `import`, `emulators`, `gc`](#sources-and-the-store) | Mod sources, the store and the profile's mods |
 | [`permissions`](#permissions) | The API's permissions as the game asks for them |
 | [`installed`, `resolve`, `build-state`, `settings`](#what-the-game-will-do) | What the game's next start makes of the profile's mods, and a mod's settings |
@@ -329,6 +330,47 @@ must end in `.skeleton.gltf`: the file is made of your game's model, so **never 
 
 Result: `{"file", "bones"}`.
 
+### asset
+
+```text
+Longshot.exe mod asset extract <path>...   [--mod DIR] [--force]
+Longshot.exe mod asset diff [path...]      [--mod DIR]
+Longshot.exe mod asset edit <path>...      [--mod DIR] [--force]
+Longshot.exe mod asset status              [--mod DIR]
+Longshot.exe mod asset to-patch <path>...  [--mod DIR]
+```
+
+A mod's changed game files as [asset patches](files.md#asset-patches) (`romfs/<path>.lspatch`, [the
+format](lspatch.md)), made from copies of **your own game's** files that you edit. A path is the file's in the RomFS,
+with or without its `.zs` (`Model/Link.bfres` or `Model/Link.bfres.zs`); a path under `extracted-assets/` or `romfs/`
+is taken too. The game's files are read as [`data`](#data) reads them. `--mod` is the mod's folder (default: here).
+
+- `extract`: the game's file, decompressed, written to `extracted-assets/<path>` (its `.zs` left off) to edit, as the
+  game serves it with the mod: its whole copy (`romfs/`'s, else `romfslite/`'s) when it ships one, else its patch
+  applied. A copy with edits no patch holds yet is not written over without `--force`. After a game update that
+  changed the file, the old patch no longer applies: `--force` extracts this game's file and keeps the old patch until
+  `diff` writes the new one. Before any copy it writes `extracted-assets/.gitignore` (`*`), which git takes over every
+  rule above it, so the copies are never committed whatever the mod's own `.gitignore` says (which it leaves as it is). A
+  `.gitignore` inside `extracted-assets/`, or (where git is installed) a file there git already tracks, is refused
+  first: run `git rm --cached -r extracted-assets` for the latter. When git is installed but cannot say (a damaged
+  index), nothing is written either.
+- `diff`: each edited file of `extracted-assets/` (or those named) written as its patch (whole or not at all: a
+  patch there before is kept until the new one is complete), against the game's file; a
+  file that is the game's again has every patch of it removed (`romfs/`'s and `romfslite/`'s, so none is served in
+  its place). It says what it wrote.
+- `edit`: `extracted-assets/<path>` made again from the game's file and the mod's patch (or whole copy).
+- `status`: each patch and whole game file in `romfs/` and `romfslite/` (a patch's suffix in any case, as the game
+  takes it); for a patch, whether it was made from your game's file
+  (after a game update that changed the file it was not: extract and diff it again); and each extracted file whose
+  edits no patch holds yet.
+- `to-patch`: a whole game file the mod ships in `romfs/` (or `romfslite/`) made a patch, and the whole file removed (a file the same as
+  the game's is only removed).
+
+**`extracted-assets/` is your game's data**: `pack`, `check` and the store never ship it and the content hash leaves it
+out. No pristine copy is kept beside it: the original is always read from your game.
+
+Result: `{"files": [{"path", "action" | "state", "note"}]}`.
+
 ### sites port
 
 ```text
@@ -426,7 +468,7 @@ operations](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs
 | `installed` | Every mod the next start sees, as the game reads it, with its updates and pins ([below](#what-the-game-will-do)) |
 | `show <id>[@version]` | A version in the store: its files, source, hash and dates, and its other versions |
 | `add <file.lsmod \| file.zip \| folder> [--plan] [--replace]` | A mod of your own copied into the profile's `mods/`. Over a mod of the same id it is refused without `--replace`, and a replace with other files drops the old mod's grants. `--plan`: only what it would add |
-| `import <folder \| file.zip> [--name NAME]` | Emulator mods (bare `romfs/`, `exefs/`, or `atmosphere/exefs_patches/<name>/` patch files, up to four folders deep; a patch set inside another such mod too) converted once into mods `local/<name>` in the profile's `mods/`. Two that would be one id are refused before anything is written: import each folder alone, with `--name` for one. Over the profile's mod of the same id (an earlier import) it takes its place, and the result says so; one with other files drops the old mod's grants. `--name`: the one mod's name |
+| `import <folder \| file.zip> [--name NAME]` | Emulator mods (bare `romfs/`, `romfslite/`, `romfs_ext/` ([kept as they are](files.md#emulator-mods-romfslite-and-romfs_ext)), `exefs/`, or `atmosphere/exefs_patches/<name>/` patch files, up to four folders deep; a patch set inside another such mod too) converted once into mods `local/<name>` in the profile's `mods/`. Two that would be one id are refused before anything is written: import each folder alone, with `--name` for one. Over the profile's mod of the same id (an earlier import) it takes its place, and the result says so; one with other files drops the old mod's grants. `--name`: the one mod's name |
 | `emulators` | The emulators on this PC (Eden and its forks, yuzu, suyu, sudachi, citron, torzu, Ryujinx) and their mods for this game, for `import` |
 | `gc [--dry-run]` | The store's versions no profile uses removed (each mod's previous version kept 14 days) |
 
@@ -471,7 +513,7 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
 - `remove`: `{"id", "profiles", "deleted"}`; for a folder no entry names, `{"id": null, "path", "profiles": [],
   "deleted"}`.
 - `emulators`: `{"emulators": [{"name", "data_folder", "mod_folders", "problem"}], "mods": [{"emulator", "name",
-  "folder", "source", "enabled", "code", "romfs_files", "romfs_bytes", "patches", "modules", "cheats", "already"}],
+  "folder", "source", "enabled", "code", "romfs_files", "romfs_bytes", "romfs_ext", "patches", "modules", "cheats", "already"}],
   "looked"}`; `enabled` is the emulator's own switch, `already` the profile's `mods/` folder with the same files, or
   `null`.
 - `source refresh`: the `source list` array.

@@ -638,7 +638,8 @@ impl Archive {
         self.manifest.is_some()
     }
 
-    /// Whether it has no manifest and a folder named romfs or exefs (any case) among the first four parts of a path:
+    /// Whether it has no manifest and a folder named romfs, romfslite, romfs_ext or exefs (any case) among the first
+    /// four parts of a path:
     /// an emulator mod's layout (docs/dev/reference/mods.md).
     #[must_use]
     pub fn is_emulator_mod(&self) -> bool {
@@ -650,7 +651,7 @@ impl Archive {
             parts.iter().take(4).enumerate().any(|(depth, p)| {
                 // (a folder: a part with more after it, or a folder entry's last part)
                 let folder = depth + 1 < parts.len() || e.folder;
-                folder && (*p == "romfs" || *p == "exefs")
+                folder && matches!(*p, "romfs" | "romfslite" | "romfs_ext" | "exefs")
             })
         })
     }

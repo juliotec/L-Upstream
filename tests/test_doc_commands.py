@@ -33,7 +33,7 @@ MOD_COMMANDS = {
         "help", "init", "types", "schema", "permissions", "check", "format", "test", "run", "dev", "where", "doctor",
         "allow", "vendor", "pack", "shaders", "anim", "skeleton", "sites", "data", "serve", "source", "show",
         "install", "update", "remove", "search", "details", "installed", "resolve", "build-state", "settings", "pin",
-        "tags", "enable", "order", "disable", "unpin", "add", "import", "emulators", "gc",
+        "tags", "enable", "order", "disable", "unpin", "add", "import", "emulators", "gc", "asset",
     ],
     "game/crates/modtool/src/cmd/live.rs": [
         "status", "log", "reload", "restart", "relaunch", "eval", "shot", "press", "stick", "sequence", "release",
