@@ -22,6 +22,7 @@ builtin = [
     { name = "clear_i_frag", source = "clear_i.frag", target = "vulkan1.3" },
     { name = "clear_u_frag", source = "clear_u.frag", target = "vulkan1.3" },
     { name = "clear_vert", source = "clear.vert", target = "vulkan1.3" },
+    { name = "d32_to_d24_comp", source = "d32_to_d24.comp", target = "vulkan1.3" },
     { name = "dlss_actor_frag", source = "dlss_actor.frag", target = "vulkan1.3" },
     { name = "dlss_actor_vert", source = "dlss_actor.vert", target = "vulkan1.3" },
     { name = "dlss_out_comp", source = "dlss_out.comp", target = "vulkan1.3" },
