@@ -404,14 +404,30 @@ fn chosen() -> Option<profiles::Run> {
 /// started the game names it (`LONGSHOT_MOD_STORE`: a profile's mods from sources, read through their records,
 /// `api::store_disk`), and the script system mods embedded in the program over `<game>/system_mods`
 /// (`api::system_disk`).
+///
+/// One for the whole run, made at its first use: the loader, the services, the workers' services and the script
+/// runtime's reads of a mod's files (`script::files::use_disk`) all read a store mod through the same records.
 fn disk() -> Arc<dyn api::disk::Disk> {
-    let os: Arc<dyn api::disk::Disk> = Arc::new(api::disk::OsDisk);
-    let under: Arc<dyn api::disk::Disk> = match paths::switch(api::store_disk::SWITCH).filter(|s| !s.is_empty()) {
-        Some(store) => Arc::new(api::store_disk::StoreDisk::new(os, Path::new(&store))),
-        None => os,
-    };
-    let game = paths::dir(Dir::Game).unwrap_or_else(|| PathBuf::from("."));
-    Arc::new(api::system_disk::SystemDisk::new(under, &api::system::embedded_dir(&game), api::system_disk::built()))
+    static DISK: OnceLock<Arc<dyn api::disk::Disk>> = OnceLock::new();
+    Arc::clone(DISK.get_or_init(|| {
+        let os: Arc<dyn api::disk::Disk> = Arc::new(api::disk::OsDisk);
+        let store = paths::switch(api::store_disk::SWITCH).filter(|s| !s.is_empty()).map(PathBuf::from);
+        let under: Arc<dyn api::disk::Disk> = match &store {
+            Some(store) => Arc::new(api::store_disk::StoreDisk::new(os, store)),
+            None => os,
+        };
+        let game = paths::dir(Dir::Game).unwrap_or_else(|| PathBuf::from("."));
+        let disk: Arc<dyn api::disk::Disk> = Arc::new(api::system_disk::SystemDisk::new(
+            under,
+            &api::system::embedded_dir(&game),
+            api::system_disk::built(),
+        ));
+        // (the script runtime reads a store mod's modules and JSON through it too: its pin's folder is in no disk)
+        if let Some(store) = &store {
+            script::files::use_disk(Arc::clone(&disk), store);
+        }
+        disk
+    }))
 }
 
 /// The one per-save store's root when the run keeps its saves in a launcher profile's `saves/` (`LONGSHOT_PROFILE`, the
@@ -528,10 +544,11 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
     services.set_log_rings(rings.clone());
     let worker_rings = rings.clone();
     let worker_root = user.join("modstore");
-    let worker_services: script::worker::WorkerServices = Arc::new(move || {
-        // (a worker reaches longshot/log and longshot/files only: services of its own over the same places)
+    let worker_services: script::worker::WorkerServices = Arc::new(move |id, root| {
+        // (a worker reaches longshot/log and longshot/files only: services of its own over the same places, its mod's
+        // folder read through the game's disk, a store mod's too)
         let mut s = Services::new(ServicesConfig {
-            disk: Arc::new(api::disk::OsDisk),
+            disk: disk(),
             storage_root: worker_root.clone(),
             save_storage_root: None,
             save_profile: None,
@@ -541,6 +558,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
             options: Arc::new(api::settings::options::MemOptions::default()),
             setting_switch: Box::new(|_, _| None),
         });
+        s.set_mod_root(id, Some(root.to_path_buf()));
         s.set_log_rings(worker_rings.clone());
         Box::new(s) as Box<dyn api::bindings::ApiServices>
     });

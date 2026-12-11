@@ -5802,6 +5802,7 @@ dependencies = [
  "game-sites",
  "guest",
  "host-sys",
+ "mod-store",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
