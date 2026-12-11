@@ -14,6 +14,13 @@ A change must not break a higher tier to help a lower one.
 | 2 | AMD APUs and handhelds (ROG Ally, Legion Go, 780M/890M/8060S), Intel Arc | Fixed when reported, tested when someone with the hardware can |
 | 3 | Cards without mesh shaders (GTX 10/16, RX 5000 and older) | Best effort through the fallback, never at a Tier 1 cost |
 
+"Tier 1 hardware it can affect" is where the change can behave differently. A change the game runs the same on
+every platform (game logic, data, a mod) runs on any one Tier 1 PC, each of its scenarios once. A change with a path of
+its own for an OS, a GPU vendor or driver, an upscaler or a build is tested on each it changes. A change to nothing the
+game runs (docs, tools, tests) is tested as it is used, like any check. The pull request says which in its Testing
+section's **Affects** line; `.forgejo/review-bot.toml`'s `[[testing]]` rules name the files that always
+need a particular run, whatever the line says.
+
 ## Switches
 
 A switch is an environment variable the game reads ([how switches work](reference/switches.md)).
@@ -154,7 +161,7 @@ from. It has four sections and a checklist:
 | Section | What goes in it |
 |---|---|
 | Summary | What was wrong or missing, what this changes, the result, in plain words; for a fix, how to see the bug on `main`; the files to read first; `Fixes #N` / `See #N` |
-| Testing | **Tested:** where you ran it and what you saw. **Still to test:** what hasn't run, each item with where, what to expect and who runs it (`@Beanstalk ...` or by hand), or None |
+| Testing | **Affects:** nothing the game runs, any platform, or what behaves differently ([hardware tiers](#hardware-tiers)). **Tested:** where you ran it and what you saw. **Still to test:** what hasn't run, each item with where, what to expect and who runs it (`@Beanstalk ...` or by hand), or None |
 | Measurements | A **Verdict:**, the setup and a table of `main` against this PR ([below](#measurements)), or one line saying why there is nothing to measure |
 | Risks | What could break, how to turn it off, what a player notices after updating |
 | Checklist | *Ready for review*: all ticked. *When it applies*: only the boxes that apply, ticked. *Ready to merge*: ticked during review |

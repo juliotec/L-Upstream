@@ -46,7 +46,8 @@ def drop(body, name, level="##"):
 def filled():
     body = TEMPLATE
     for name, text in (("Summary", "The Windows steps for the tests are written down in `docs/dev/setup.md`."),
-                       ("Testing", "**Tested:** followed the steps on Linux.\n\n**Still to test:** None"),
+                       ("Testing", "**Affects:** nothing the game runs.\n\n**Tested:** followed the steps on Linux.\n\n"
+                                   "**Still to test:** None"),
                        ("Measurements", "Nothing to measure: docs only."),
                        ("Risks", "None: docs only.")):
         body = section(body, name, text)
@@ -138,6 +139,17 @@ class Testing(unittest.TestCase):
         self.assertEqual(check.problems(self.still(""), title=FIX),
                          ["## Testing has no 'Still to test:' (write None when Tested covers it)"])
         self.assertEqual(check.review(self.still("None: Linux only."), title=FIX), ([], []))
+
+    def test_affects_is_required_from_its_pull_request_on(self):
+        gone = GOOD.replace(GOOD[GOOD.index("**Affects:**"):GOOD.index("**Tested:**")], "")
+        missing = ("## Testing has no 'Affects:' (nothing the game runs, any platform, or what behaves differently)")
+        self.assertEqual(check.problems(gone, title=FIX), [missing], "a new description (no number) needs it")
+        self.assertEqual(check.review(gone, title=FIX, number=check.AFFECTS_FROM)[0], [missing])
+        problems, warnings = check.review(gone, title=FIX, number=check.AFFECTS_FROM - 1)
+        self.assertEqual((problems, warnings), ([], [missing]), "an earlier pull request is warned")
+        self.assertEqual(check.problems(GOOD.replace(
+            GOOD[GOOD.index("**Affects:**"):GOOD.index("**Tested:**")], "**Affects:** any platform.\n\n"),
+            title=FIX), [])
 
     def test_each_item_says_who_runs_it(self):
         self.assertEqual(check.problems(self.still("- radv: the walls, expecting no gaps (by hand)"), title=FIX), [])
