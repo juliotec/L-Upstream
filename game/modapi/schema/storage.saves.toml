@@ -47,6 +47,15 @@ and the save slot the launcher chose for this start alone (its save picker), if 
 returns = { type = "SaveStart", doc = "The start, a fresh record." }
 
 [[function]]
+name = "slots"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """The Normal Quest's save slots that hold a save, in the saves the game plays with, by slot number. Read from the saves folder \
+at each call: for a menu, not every frame."""
+returns = { type = "list<SaveSlot>", doc = "The slots, a fresh list." }
+
+[[function]]
 name = "titleSkip"
 since = "0.1"
 permission = "state.read"

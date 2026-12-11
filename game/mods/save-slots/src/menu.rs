@@ -659,6 +659,10 @@ fn first_part(screen: u64) -> u64 {
 /// B pressed answers `Pa_CheckButton_01`, the confirm's Cancel; X pressed, with room for a new save, answers
 /// `Pa_CheckButton_00`, the confirm's Save, into the new save's slot.
 pub fn on_list_back(cx: &mut SiteCx<'_, '_>) -> i32 {
+    // (the same request answers the title's buttons: a load a mod asked for there, whether the Save slots run or not)
+    if game_core::title_menu::answer(cx.guest()) {
+        return 1;
+    }
     if now() != State::Open {
         return 0;
     }

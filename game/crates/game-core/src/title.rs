@@ -59,7 +59,8 @@ pub fn pick(c: &mut impl Caller, slot: u32) -> Pick {
     };
     let out = sp + layout::FRAME_RECORD;
     let mut loaded = false;
-    for i in 0..layout::RECORDS {
+    // (six records, or as many as the Save slots mod made the caption manager for: asked until there is none)
+    for i in 0..layout::RECORDS_MAX {
         if !mem::write::<u64>(out, 0, 0) {
             return Pick::NotYet;
         }

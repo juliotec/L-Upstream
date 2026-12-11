@@ -4081,6 +4081,9 @@ builds.e0f3ccfa = { data = 0x84c0eba0 }
 name = "saves.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's vtable: its request's owner)
 builds.e0f3ccfa = { data = 0x84bcad08 }
 [[location]]
+name = "title.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInput's vtable: the title's button wait)
+builds.e0f3ccfa = { data = 0x84bcabc0 }
+[[location]]
 name = "saves.overlayVtable"      # (UISystemOverlayScreen's vtable: the app menu overlay, its button guides)
 builds.e0f3ccfa = { data = 0x84c0f4a0 }
 [[location]]

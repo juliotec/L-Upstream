@@ -21,6 +21,8 @@ pub const FIND_STRUCT: GameFn = GameFn(0x809d_3eb0);
 pub const SET_INT: GameFn = GameFn(0x809d_39e0);
 /// The caption manager's records (CaptionMgr_Construct makes six).
 pub const RECORDS: u64 = 6;
+/// The most records a caption manager is asked for (the Save slots mod's have up to 100).
+pub const RECORDS_MAX: u64 = 100;
 /// A record's slot number.
 pub const RECORD_SLOT: Field<u32> = Field::new(4);
 /// A record's state: bit 1 when its save is usable.

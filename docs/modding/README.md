@@ -57,6 +57,7 @@ How to do one thing, each starting with an example:
 - [Storage](storage.md): a mod's own data in three scopes (with the mod, with the mod list, with the save slot).
 - [Input](input.md): actions the player binds, the controller, a filter on what the game reads, rumble, the mouse.
 - [The pause menu](pause-menu.md): a button of the mod's on the game's pause menu.
+- [The title screen](title-menu.md): Continue taken over, for a save list of the mod's own.
 - [Camera](camera.md): the view each frame, an override, and the pause and HUD a photo mode asks for.
 - [Actors](actors.md): the game's live actors, their handles and events, and changing them.
 - [Behaviour](behaviour.md): scripted components (a behaviour of your own for a type of actor) and behaviour trees.

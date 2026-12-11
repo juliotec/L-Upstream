@@ -2797,6 +2797,63 @@ fields = [
   { name = "renderUpscale", type = "string", doc = "The second: what upscales it, with its anti-aliasing; \"\" otherwise." },
 ]
 
+# ---- the title screen's buttons (game.titleMenu) ----
+
+[[enum]]
+name = "TitleButton"
+since = "0.1"
+doc = "A button of the title screen a mod can take over."
+values = [
+  { name = "continueGame", doc = "Continue, shown when there is a save." },
+]
+
+[[record]]
+name = "TitleMenuPress"
+since = "0.1"
+doc = "What a title screen button's `pressed` carries."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was heard in (`Frame.frame`)." },
+]
+
+[[record]]
+name = "SaveSlot"
+since = "0.1"
+doc = "A save slot of the Normal Quest that holds a save (`storage.saves.slots`). Frozen."
+fields = [
+  { name = "slot", type = "int", doc = "The slot's number as the game counts them, 0 to 49. Not always its folder's: past the first six, slot 6 is the folder `slot_12`, slot 7 `slot_14`, and so on." },
+  { name = "savedAt", type = "int", doc = "When it was saved: seconds since 1 January 1970, UTC." },
+]
+
+[[handle]]
+name = "TitleMenuButton"
+since = "0.1"
+release = "release"
+doc = "A button of the title screen the mod has taken over. Released (`release()`, a `using` block's end, the mod's stop), it is the game's again."
+
+[[handle.function]]
+name = "load"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Loads the save in a slot, from the title screen, as the game's own list does. Call it after `pressed`, while the title is still up: from the menu the press opened. The game loads it over the next frames. A slot with no save the game can load is left, with a line in the log, and the title stays. A ContextError off the title or before the player has chosen the button (choosing another button ends it), a StaleHandleError once the button is released, a PermissionError once the permission is taken back."
+params = [{ name = "slot", type = "int", doc = "The slot's number, 0 to 49 (`SaveSlot.slot`)." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Gives the button back to the game. A second release does nothing."
+
+[[handle.event]]
+name = "pressed"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 36
+payload = "TitleMenuPress"
+doc = "The player chose the button (A, or a click)."
+
 # ---- the pause menu's buttons (game.pauseMenu) ----
 
 [[record]]

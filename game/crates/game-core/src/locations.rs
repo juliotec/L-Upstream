@@ -350,6 +350,8 @@ locations! {
     saves_noticeOwner = "saves.noticeOwner",
     /// The save and load list screen's vtable.
     saves_listScreenVtable = "saves.listScreenVtable",
+    /// The title's button wait node's vtable.
+    title_waitNodeVtable = "title.waitNodeVtable",
     /// The list's button wait node's vtable.
     saves_waitNodeVtable = "saves.waitNodeVtable",
     /// The app menu overlay's vtable.

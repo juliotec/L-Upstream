@@ -777,6 +777,10 @@
             "description": "Can add a button to the game's pause menu"
           },
           {
+            "const": "ui.titlemenu",
+            "description": "Can replace the title screen's Continue and choose which of your saves it loads"
+          },
+          {
             "const": "ui.window",
             "description": "Can open its own windows"
           },
@@ -1009,6 +1013,10 @@
           {
             "const": "ui.pausemenu",
             "description": "Can add a button to the game's pause menu"
+          },
+          {
+            "const": "ui.titlemenu",
+            "description": "Can replace the title screen's Continue and choose which of your saves it loads"
           },
           {
             "const": "ui.window",

@@ -92,6 +92,7 @@ mod slots;
 mod stats;
 mod store;
 pub mod time;
+mod title_menu;
 pub mod together;
 pub mod ui;
 pub mod world;
@@ -176,6 +177,7 @@ pub struct Services {
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
     pause_menu: RefCell<pause_menu::PauseMenuService>,
+    title_menu: RefCell<title_menu::TitleMenuService>,
     progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     mods_host: RefCell<mods_host::ModsHostService>,
@@ -269,6 +271,7 @@ impl Services {
             world: RefCell::default(),
             nav: RefCell::default(),
             pause_menu: RefCell::default(),
+            title_menu: RefCell::default(),
             progress: RefCell::default(),
             settings_host: RefCell::default(),
             mods_host: RefCell::default(),

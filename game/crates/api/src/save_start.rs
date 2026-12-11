@@ -96,6 +96,40 @@ pub fn newest_save_here() -> Option<NewestSave> {
     newest_save(&host_sys::paths::dir(host_sys::paths::Dir::Saves)?)
 }
 
+/// The most saves a quest has (the Save slots mod's).
+pub const QUEST_SLOTS: u32 = 50;
+
+/// The Normal Quest's slot whose saves are in `slot_<folder>`, as the game numbers them: the folder's number below 6;
+/// past the game's own twelve folders the Save slots mod's even ones, in turn (`slot_12` is slot 6, `slot_24` slot 12).
+/// `None` for a Master Quest folder.
+#[must_use]
+pub fn normal_slot(folder: u32) -> Option<u32> {
+    match folder {
+        0..=5 => Some(folder),
+        12..=SLOT_MAX if folder.is_multiple_of(2) => Some(6 + (folder - 12) / 2),
+        _ => None,
+    }
+}
+
+/// The account whose saves the game plays: the same in every build (`user_uid` in `host/nn_applet.c`).
+pub const ACCOUNT: &str = "5a3c9e1f0b7d24680000000000000001";
+
+/// The Normal Quest's slots that hold a save in `saves` (the saves' folder, as [`newest_save`] takes it), each with the
+/// time of its `progress.sav`, by slot number: the game's account's alone.
+#[must_use]
+pub fn slots(saves: &Path) -> Vec<(u32, u64)> {
+    let user = saves.join("save").join(ACCOUNT);
+    let mut found = std::collections::BTreeMap::new();
+    for name in folders(&user).unwrap_or_default() {
+        let Some(slot) = slot_number(&name).and_then(normal_slot) else { continue };
+        let folder = user.join(&name);
+        if saved(&folder) {
+            found.insert(slot, file_time(&folder.join("progress.sav")));
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// The switch the launcher sets.
 pub const SWITCH: &str = "HOS_START_SLOT";
 /// The highest slot number (`slot_00` to `slot_99`).
@@ -201,6 +235,38 @@ pub fn to_record(newest: Option<String>, start: Start) -> SaveStart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_is_the_one_the_host_gives_the_game() {
+        let host = include_str!("../../../../host/nn_applet.c");
+        let words = format!("user_uid[2] = {{0x{}ULL, 0x{}ULL}}", &ACCOUNT[16..], &ACCOUNT[..16]);
+        assert!(host.contains(&words), "host/nn_applet.c's user_uid is not {ACCOUNT}: {words}");
+    }
+
+    #[test]
+    fn the_slots_listed_are_the_games_accounts_saves_that_are_not_empty() {
+        let root = std::env::temp_dir().join(format!("longshot-slots-{}", std::process::id()));
+        let put = |user: &str, slot: &str, bytes: &[u8]| {
+            let dir = root.join("save").join(user).join(slot);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("progress.sav"), bytes).unwrap();
+        };
+        put(ACCOUNT, "slot_01", b"save");
+        put(ACCOUNT, "slot_12", b"save");
+        put(ACCOUNT, "slot_02", b"");
+        put(ACCOUNT, "slot_+3", b"save");
+        put("another", "slot_04", b"save");
+        let found: Vec<u32> = slots(&root).into_iter().map(|(s, _)| s).collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found, [1, 6]);
+    }
+
+    #[test]
+    fn a_folder_is_the_normal_quests_slot_as_the_game_numbers_it() {
+        assert_eq!([0, 5, 12, 14, 24, 58, 98].map(normal_slot), [0, 5, 6, 7, 12, 29, 49].map(Some));
+        // (Master Quest's folders, and one past the last)
+        assert_eq!([6, 11, 13, 99, 100].map(normal_slot), [None; 5]);
+    }
     use host_sys::fake;
 
     fn profile(name: &str, slots: &[(&str, usize)]) -> PathBuf {

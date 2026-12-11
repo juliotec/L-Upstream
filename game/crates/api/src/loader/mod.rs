@@ -3220,6 +3220,8 @@ impl Loader {
             self.tab_dirty = true;
         }
         let answers = services.perms.get_mut().frame(main);
+        // (a permission the player just took back: what it holds goes now, not at the next frame)
+        services.title_menu_check();
         for (id, json) in answers.saves {
             self.grants_save(&id, &json);
         }
@@ -3895,6 +3897,9 @@ impl Loader {
                 }
             }
             Edit::Permission { id, name, on } => {
+                if !on {
+                    services.title_menu_revoked(&id, &name);
+                }
                 if let Some(save) =
                     services.perms.get_mut().switch(&id, &name, on, self.row(&id).is_some_and(|i| self.rows[i].system))
                 {
