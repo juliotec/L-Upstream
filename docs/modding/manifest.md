@@ -127,6 +127,9 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `api` | string | with `runtime` or `sites` | none | The Modding API version the mod was written for, `major.minor` (`"0.3"`) |
 | `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes, no control characters): the launcher shows it when the mod is selected, and a mods index copies it into its entry. Longshot's built-in mods each have one |
 | `sourceCode` | string | no | none | Where the mod's source can be read: an `https://` web address (its folder in a repository, or its own repository), at most 1024 bytes, no spaces. The launcher links to it beside the licence, and a mods index copies it into its entry |
+| `icon` | string | no | none | The mod's icon, a PNG or JPEG inside the mod (`"media/icon.png"`) ([the mod's listing](#the-mods-listing)) |
+| `images` | array of strings | no | `[]` | Pictures of the mod, at most 8, each a PNG or JPEG inside the mod; the first one is its cover ([the mod's listing](#the-mods-listing)) |
+| `longDescription` | string | no | none | A UTF-8 Markdown file inside the mod (`"DESCRIPTION.md"`), at most 64 KiB: the mod's page shows it in place of `description` ([the mod's listing](#the-mods-listing)) |
 | `runtime` | string | no | none: a content-only mod | `"js"` is the only runtime. Leave it out for a mod that runs no code |
 | `entry` | string | with `runtime`, unless `content` | | The script that starts the mod, a path inside the mod: a TypeScript module (`"src/main.ts"`, `.tsx`, `.mts`), which the game compiles as it loads it, or a JavaScript one (`"main.js"`) |
 | `content` | string | no | none | The mod's content module, a `.ts`, `.tsx`, `.mts`, `.js` or `.mjs` file inside the mod, run once while the game starts to declare what the mod adds ([Content](content.md)). Only with `runtime`, and with `content.add` in `permissions` (or `content.patch`, for a module of [typed patches](content.md#typed-patches) alone). A mod with `content` and no `entry` adds its content and runs no script |
@@ -153,8 +156,36 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `replaces` | string or array of strings | no | none | Ids this mod used to have (after a rename or a transfer), so settings and saves carry over. Not its own id |
 
 Every list (`permissions`, `optionalPermissions`, `requires`, `claims`, `replaces`, `game.builds`) is refused if it holds
-the same string twice. `entry` (and `content`) is a relative path with `/` between folders: no leading `/`, no `\`, no `:`, no empty,
-`.` or `..` part, no control characters.
+the same string twice. `entry` (and `content`, `icon`, each of `images` and `longDescription`) is a relative path with `/` between folders: no
+leading `/`, no `\`, no `:`, no empty, `.` or `..` part, no control characters.
+
+## The mod's listing
+
+What the launcher and the [mods index](submitting.md) show of a mod comes from its manifest, and from three files the mod
+carries itself:
+
+```toml
+description = "Shows Link's hearts on the HUD."   # always write one: cards show it
+icon = "media/icon.png"
+images = ["media/cover.png", "media/shot-1.jpg"]   # the first one is the cover
+longDescription = "DESCRIPTION.md"
+```
+
+- **Always write a `description`**: a sentence or two. Cards (the launcher's list, the index's search) show it, and
+  the mod's page shows it when the mod gives no `longDescription`.
+- `icon`: a PNG or JPEG. Square is best: 512×512, and 256×256 at least.
+- `images`: at most 8 PNG or JPEG pictures. **The first one is the mod's cover.** 16:9 is best: 1920×1080.
+- `longDescription`: a Markdown file, UTF-8, at most 64 KiB. The mod's page shows it in place of `description`, which
+  stays as it is for cards. `README.md` is not chosen for it on its own: to use it, name it (`longDescription =
+  "README.md"`).
+
+Each picture is at most 4 MiB, each side 16 to 4096 pixels. The manifest is refused for a path that is not inside the
+mod, for a picture listed twice, or for more than 8 `images`; `Longshot.exe mod check` checks the files themselves
+(error `manifest.listing`, naming the key and the file): each is among the files a package ships (not under a folder
+starting with `.`, not a test), each picture a PNG or JPEG by its first bytes with its size read from its header, the
+Markdown UTF-8. These files ship with the mod like any other, so they count in its content hash. Put them where you like;
+a `media/` folder keeps them together. The builder gives them to the launcher as files on the PC
+([mod tools](tools.md#the-results-a-launcher-reads)), so the launcher shows them offline.
 
 ## Ids
 

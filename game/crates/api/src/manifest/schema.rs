@@ -11,6 +11,7 @@
 
 use serde_json::{Value as J, json};
 
+use super::listing;
 use super::permission::{IPC_ENDPOINT_MAX, NATIVE_GONE};
 use super::setting::{
     HELP_MAX, ID_MAX, KEY_MAX, LABEL_MAX, OPTIONS_MAX, SETTINGS_MAX, TEXT_DEFAULT, TEXT_MAX, UNIT_MAX, key_names,
@@ -619,6 +620,28 @@ fn properties() -> J {
             json!({"type": "string", "pattern": "^https://[^/\\s][^\\s]*$", "maxLength": 1024, "description":
                 "Where the mod's source can be read, an https:// web address (its folder in a repository, or its own \
                  repository): the launcher links to it, and a repo's index carries it"}),
+        ),
+        (
+            "icon",
+            json!({"type": "string", "pattern": path.clone(), "maxLength": 1024, "description": format!(
+                "The mod's icon, a PNG or JPEG inside the mod (\"media/icon.png\"): square, 512x512 best, 256x256 at \
+                 least; each side {} to {} pixels, at most 4 MiB. The launcher and the mod index show it",
+                listing::IMAGE_SIDE_MIN, listing::IMAGE_SIDE_MAX)}),
+        ),
+        (
+            "images",
+            json!({"type": "array", "uniqueItems": true, "maxItems": listing::IMAGES_MAX,
+                   "items": {"type": "string", "pattern": path.clone(), "maxLength": 1024},
+                   "description": format!(
+                "Pictures of the mod, at most {}, each a PNG or JPEG inside the mod: the first one is its cover. 16:9, \
+                 1920x1080 best; each side {} to {} pixels, at most 4 MiB",
+                listing::IMAGES_MAX, listing::IMAGE_SIDE_MIN, listing::IMAGE_SIDE_MAX)}),
+        ),
+        (
+            "longDescription",
+            json!({"type": "string", "pattern": path.clone(), "maxLength": 1024, "description":
+                "A UTF-8 Markdown file inside the mod (\"DESCRIPTION.md\"), at most 64 KiB: the mod's page shows it in \
+                 place of description, which cards still show. README.md is not chosen for it on its own: name it to use it"}),
         ),
         (
             "runtime",

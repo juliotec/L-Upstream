@@ -530,3 +530,49 @@ fn a_game_language_a_mod_adds_is_read_and_set_by_the_settings_command() {
     let r = result(&b, &[&cmd[..], &["--reset", "game_language"]].concat());
     assert_eq!(row(&r), (0, "Auto".to_owned()));
 }
+
+/// A local mod's listing (icon, images, long description) comes as absolute paths of the files in its folder, each
+/// judged as `mod check` judges it: a file it lacks, a picture that is not one, and (on Unix) a file reached through a
+/// link are left out; a mod with none says `null` and `[]`.
+#[test]
+fn installed_gives_a_mods_listing_as_its_files() {
+    let (s, b) = fixture("state-listing");
+    s.write(
+        "profile/mods/lib/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/lib", "name": "Lib", "version": "1.0.0", "icon": "media/icon.png",
+                "images": ["media/gone.png", "media/cover.png", "media/text.png", "media/linked.png"],
+                "longDescription": "DESCRIPTION.md"}"#,
+        ),
+    );
+    let icon = png(256, 256);
+    let cover = png(1920, 1080);
+    s.write("profile/mods/lib/media/icon.png", &icon);
+    s.write("profile/mods/lib/media/cover.png", &cover);
+    s.write("profile/mods/lib/media/text.png", "not a picture");
+    s.write("profile/mods/lib/DESCRIPTION.md", "# Lib\n");
+    #[cfg(unix)]
+    {
+        let outside = s.write("outside.png", png(64, 64));
+        std::os::unix::fs::symlink(outside, s.path().join("profile/mods/lib/media/linked.png")).unwrap();
+    }
+    let r = result(&b, &["installed"]);
+    let lib = by_id(&r, "me/lib");
+    let path = |v: &Value| std::path::PathBuf::from(v.as_str().unwrap_or_else(|| panic!("a path: {lib}")));
+    assert!(path(&lib["icon"]).is_absolute());
+    assert_eq!(std::fs::read(path(&lib["icon"])).unwrap(), icon);
+    assert_eq!(lib["images"].as_array().map(Vec::len), Some(1), "{lib}");
+    assert_eq!(std::fs::read(path(&lib["images"][0])).unwrap(), cover);
+    assert_eq!(std::fs::read_to_string(path(&lib["long_description"])).unwrap(), "# Lib\n");
+    let good = by_id(&r, "me/good");
+    assert_eq!((&good["icon"], &good["images"], &good["long_description"]), (&Value::Null, &json!([]), &Value::Null));
+}
+
+/// A PNG's whole header, of this size: what a listing's picture is judged by.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend_from_slice(&w.to_be_bytes());
+    b.extend_from_slice(&h.to_be_bytes());
+    b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
+}

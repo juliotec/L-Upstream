@@ -772,6 +772,56 @@ fn install_plans_and_brings_its_dependencies() {
     assert_eq!(d["versions"][0]["dependencies"], json!(["a/lib>=1.1.0", "?a/extra"]));
 }
 
+/// An installed mod's own listing (icon, images, long description) comes as absolute paths of its stored files, in
+/// `details`, `search` (the icon, when the index has none) and `installed`; a picture that is not one is left out, as
+/// one the mod lacks.
+#[test]
+fn an_installed_mods_listing_is_given_as_its_files() {
+    let w = World::new("listing");
+    let mut files = mod_files("a/pics", "1.0.0", "");
+    files[1].1 = crate::testing::toml_of(
+        r#"{"id": "a/pics", "name": "Pics", "version": "1.0.0", "icon": "media/icon.png",
+            "images": ["media/cover.png", "media/gone.png", "media/text.png"], "longDescription": "DESCRIPTION.md"}"#,
+    )
+    .into_bytes();
+    let (icon, cover) = (png(256, 256), png(1920, 1080));
+    files.push(("media/icon.png".into(), icon.clone()));
+    files.push(("media/cover.png".into(), cover.clone()));
+    files.push(("media/text.png".into(), b"not a picture".to_vec()));
+    files.push(("DESCRIPTION.md".into(), b"# Pics\n".to_vec()));
+    w.net.serve("https://cdn.example/pics.lsmod", lsmod(&borrowed(&files)));
+    let mods =
+        json!([{"id": "a/pics", "releases": [release("1.0.0", &hash(&files), "https://cdn.example/pics.lsmod")]}]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let read = |p: &Value| std::fs::read(p.as_str().unwrap_or_else(|| panic!("a path: {p}"))).unwrap();
+    let d = w.cli(Op::Details(DetailsArgs { id: "a/pics".into(), source: None }));
+    assert_eq!((&d["icon"], &d["images"], &d["long_description"]), (&Value::Null, &json!([]), &Value::Null));
+    let _ = w.cli(Op::Install(Pick { id: "a/pics".into(), source: None, version: None, sha256: None, plan: false }));
+    let d = w.cli(Op::Details(DetailsArgs { id: "a/pics".into(), source: None }));
+    assert_eq!(read(&d["icon"]), icon);
+    assert_eq!(d["images"].as_array().map(Vec::len), Some(1), "the file it lacks left out: {d}");
+    assert_eq!(read(&d["images"][0]), cover);
+    assert_eq!(read(&d["long_description"]), b"# Pics\n");
+    assert!(std::path::Path::new(d["icon"].as_str().unwrap()).is_absolute());
+    let r = w.cli(Op::Search(SearchArgs::default()));
+    assert_eq!(read(&r["mods"][0]["icon"]), icon);
+    let i = w.cli(Op::Installed(InstalledArgs::default()));
+    let row = i["mods"].as_array().unwrap().iter().find(|m| m["id"] == "a/pics").expect("installed").clone();
+    assert_eq!(read(&row["icon"]), icon, "{row}");
+    assert_eq!(read(&row["images"][0]), cover, "{row}");
+    assert_eq!(read(&row["long_description"]), b"# Pics\n", "{row}");
+}
+
+/// A PNG's whole header, of this size: what a listing's picture is judged by.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend_from_slice(&w.to_be_bytes());
+    b.extend_from_slice(&h.to_be_bytes());
+    b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
+}
+
 #[test]
 fn each_release_says_whether_it_fits_this_game() {
     let w = World::new("fits");

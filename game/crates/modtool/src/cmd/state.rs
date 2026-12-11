@@ -271,6 +271,7 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
         for k in ["sha256", "source", "pinned", "update", "path"] {
             v[k] = entry.map_or(Value::Null, |e| e[k].clone());
         }
+        listing(&st, v);
         // (a mod of the emulators' layout with code is trusted by its code alone: an allow names that hash, bare as
         // any mod's, which is what `profile::plain_mod` checks)
         if v["kind"] == "files"
@@ -292,12 +293,35 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
         for k in ["sha256", "source", "pinned", "update", "path"] {
             v[k] = e[k].clone();
         }
+        listing(&st, &mut v);
         mods.push(v);
     }
     let skipped: Vec<Value> =
         st.loader.skipped().iter().map(|(path, why)| json!({"path": format!("mods/{path}"), "why": why})).collect();
     json!({"format": FORMAT, "game": st.places.json(), "list": list_json(&st, snapshot.list_bad), "skipped": skipped,
            "mods": mods})
+}
+
+/// A mod's listing (docs/modding/manifest.md#the-mods-listing) as absolute paths of its files, each judged as `mod
+/// check` judges it, read through the disk the loader read the mod with, from its row's `folder`: a folder mod's own
+/// folder (no link on the way), or a source mod's pin under the store, whose record the store's disk opened once for
+/// the loader and serves every file from (the path a file's blob). `icon`, `images` and `long_description`, `null`
+/// (`[]`) for what it does not have; nothing for a package (`.lsmod`) copied into the profile's `mods/` by hand.
+fn listing(st: &ModsState, v: &mut Value) {
+    let manifest = v["manifest"].clone();
+    let folder = v["folder"].as_str().map(PathBuf::from);
+    let paths = match folder {
+        Some(folder) if api::store_disk::is_pin(&st.places.store, &folder) || folder.is_dir() => {
+            crate::service::listing_paths(&manifest, |rel, limit| {
+                let bytes = st.disk.read_inside(&folder, rel, usize::try_from(limit).ok()?).ok()?;
+                Some((st.disk.host_path(&folder.join(rel)), bytes))
+            })
+        }
+        _ => crate::service::listing_paths(&Value::Null, |_, _| None),
+    };
+    for k in ["icon", "images", "long_description"] {
+        v[k] = paths[k].clone();
+    }
 }
 
 /// Why a system mod is `not-built`.

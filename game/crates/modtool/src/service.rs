@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use mod_store::ModFiles as _;
+use mod_store::{ModFiles as _, RecordFiles};
 use serde_json::{Value, json};
 
 use crate::cx::BuilderCx;
@@ -511,6 +511,7 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     } as usize;
     let total = hits.len();
     let entries = entries_or_none(env);
+    let store = env.store();
     let page: Vec<Value> = hits
         .iter()
         .skip((a.page as usize).saturating_mul(per))
@@ -521,9 +522,16 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                 Some(Pin::Source { version, .. }) => Value::String(version),
                 _ => Value::String("manual".into()),
             });
+            // (the index's icon, else the installed copy's own: the version and content hash the profile pins)
+            let icon = Some(media(env, o.m.icon.as_deref())).filter(|i| !i.is_null()).or_else(|| {
+                let (v, hash) = pinned(&entries, &o.m.id)?;
+                let copy = stored_copy(&store, &o.m.id, &v, &hash)?;
+                let man = copy_file(&copy, api::manifest::file::NAME).and_then(|b| api::manifest::file::to_value(&b).ok())?;
+                Some(listing_paths(&man, stored_listing_file(&copy))["icon"].clone()).filter(|i| !i.is_null())
+            });
             json!({
                 "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
-                "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": media(env, o.m.icon.as_deref()), "source": o.source.spec(),
+                "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": icon, "source": o.source.spec(),
                 "from_repo": o.source.kind == Kind::Repo,
                 "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size})),
                 "risk": latest.map(|r| crate::tier::of(r).0), "unsafe": latest.is_some_and(crate::tier::is_unsafe),
@@ -584,16 +592,65 @@ fn stored_file(store: &mod_store::Store, id: &str, version: &str, rel: &str, max
     files.read(rel, max).ok()
 }
 
+/// A stored version's files, as the loader opens a pin (`Store::check_pin`): when the store holds `version` of `id`
+/// whole, with the content hash `hash` (a pin's, or the release's the index gives), never another copy of the same
+/// version. Its record is read once, and every file of the answer is read through it.
+pub(crate) fn stored_copy(store: &mod_store::Store, id: &str, version: &str, hash: &str) -> Option<RecordFiles> {
+    match store.check_pin(id, version, hash).ok()? {
+        mod_store::PinState::Ready(record) => RecordFiles::new(record, store.blobs().clone()).ok(),
+        _ => None,
+    }
+}
+
+/// A file of a stored copy, of at most 1 MiB (the manifest, the readme, the vendor file).
+fn copy_file(files: &RecordFiles, rel: &str) -> Option<Vec<u8>> {
+    files.has(rel).then(|| files.read(rel, 1 << 20).ok()).flatten()
+}
+
+/// A stored copy's listing files for [`listing_paths`]: a file's blob and its first bytes.
+pub(crate) fn stored_listing_file(files: &RecordFiles) -> impl Fn(&str, u64) -> Option<(PathBuf, Vec<u8>)> + '_ {
+    move |rel, limit| {
+        if !files.has(rel) {
+            return None;
+        }
+        Some((files.disk_path(rel).ok()?, files.read(rel, limit).ok()?))
+    }
+}
+
+/// A copy's listing (docs/modding/manifest.md#the-mods-listing) as absolute paths of its files: `{"icon", "images",
+/// "long_description"}`, `null` (`[]`) for what it does not have. `manifest` is its `mod.toml` as JSON; `file` gives a
+/// file's path and its bytes, read up to a limit (`None`: not there, or not one to hand out). Each file is judged as
+/// `mod check` judges it ([`api::manifest::listing`]) whether or not the mod was checked: one that fails is left out.
+pub(crate) fn listing_paths(manifest: &Value, file: impl Fn(&str, u64) -> Option<(PathBuf, Vec<u8>)>) -> Value {
+    use api::manifest::listing as l;
+    // (one byte over the limit read: a file longer than it fails its check)
+    let judged = |rel: &str, limit: u64, ok: &dyn Fn(&[u8]) -> bool| {
+        let (path, bytes) = file(rel, limit + 1)?;
+        ok(&bytes).then(|| std::path::absolute(&path).ok()).flatten().map(|p| p.to_string_lossy().into_owned())
+    };
+    let picture = |rel: &str| judged(rel, l::IMAGE_BYTES_MAX, &|b| l::check_picture(b).is_ok());
+    let images: Vec<String> = manifest
+        .get("images")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).filter_map(picture).collect())
+        .unwrap_or_default();
+    json!({
+        "icon": manifest.get("icon").and_then(Value::as_str).and_then(picture),
+        "images": images,
+        "long_description": manifest.get("longDescription").and_then(Value::as_str)
+            .and_then(|rel| judged(rel, l::LONG_DESCRIPTION_MAX, &|b| l::check_long_description(b).is_ok())),
+    })
+}
+
 fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let o = find(env, &a.id, a.source.as_deref())?;
     let store = env.store();
-    // (what is known of its files: the version the profile pins, else the newest one the store holds)
-    let have = pinned(&entries_or_none(env), &a.id)
-        .map(|(v, _)| v)
-        .into_iter()
-        .chain(o.m.releases.iter().map(|r| r.version.clone()))
-        .find(|v| store.record(&a.id, v).ok().flatten().is_some());
-    let file = |rel: &str| have.as_deref().and_then(|v| stored_file(&store, &a.id, v, rel, 1 << 20));
+    // (what is known of its files: the copy the profile pins, else the newest release the store holds, each by its
+    // content hash too: a store record of the same version with other files is not it)
+    let copy = pinned(&entries_or_none(env), &a.id)
+        .and_then(|(v, hash)| stored_copy(&store, &a.id, &v, &hash))
+        .or_else(|| o.m.releases.iter().find_map(|r| stored_copy(&store, &a.id, &r.version, &r.sha256)));
+    let file = |rel: &str| copy.as_ref().and_then(|f| copy_file(f, rel));
     let manifest: Value =
         file(api::manifest::file::NAME).and_then(|b| api::manifest::file::to_value(&b).ok()).unwrap_or(Value::Null);
     let readme = file("README.md").map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -624,9 +681,15 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let screenshots: Vec<Value> =
         o.m.screenshots.iter().map(|u| media(env, Some(u))).filter(|v| !v.is_null()).collect();
     let newest = sources::newest(&o.m, &o.source);
+    let own = copy
+        .as_ref()
+        .map_or_else(|| listing_paths(&Value::Null, |_, _| None), |f| listing_paths(&manifest, stored_listing_file(f)));
+    // (the index's icon first: a submission can override the mod's own)
+    let icon = Some(media(env, o.m.icon.as_deref())).filter(|i| !i.is_null()).unwrap_or_else(|| own["icon"].clone());
     Ok(json!({
         "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
-        "description": o.m.description, "source_code": o.m.source_code, "manifest": manifest, "readme": readme, "icon": media(env, o.m.icon.as_deref()), "screenshots": screenshots,
+        "description": o.m.description, "source_code": o.m.source_code, "manifest": manifest, "readme": readme, "icon": icon, "screenshots": screenshots,
+        "images": own["images"], "long_description": own["long_description"],
         "source": o.source.spec(), "from_repo": o.source.kind == Kind::Repo, "licences": licences,
         "vendored": vendored, "versions": versions, "clash": o.clash,
         "risk": newest.map(|r| crate::tier::of(r).0), "unsafe": newest.is_some_and(crate::tier::is_unsafe),
