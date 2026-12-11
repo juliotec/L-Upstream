@@ -362,7 +362,13 @@ Written and tested without the game. These rest on the game's own save code and 
   autosave or Save as New makes the destination folder after asking for the save. `save.loaded` does not fire for
   that save. If the game makes a different slot folder without asking for a save, its data starts empty.
 - **The save request.** The data is taken at the save request site (the one Transition autosave uses), at the next
-  frame; requests the game makes elsewhere fall back to the data as it is when the save is written.
+  frame; requests the game makes elsewhere fall back to the data as it is when the save is written. The save manager
+  holds back the requests made shortly after a load or a save, and never writes them: a request's snapshot waits 10
+  seconds for its save, then is let go, and a later save the game makes without a request, such as the pause menu's
+  Save, keeps the data as it is then. The cutoff is when the save's `progress.sav` closes, not when the game commits
+  it: a file closed within those 10 seconds takes the request's snapshot, even if its commit comes later; one closed
+  after them takes the data as it is then. (A game that reports no close, such as modtool's test game, is judged at
+  the commit.)
 - **The title screen.** It is seen through `game.state()`'s `mode` (`"title"`). If that mode is late or missed at the
   title, a new game started after playing another slot, without a restart and in a slot the game does not make anew,
   begins with that slot's data.
