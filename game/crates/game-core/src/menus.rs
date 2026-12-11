@@ -1845,6 +1845,7 @@ pub(crate) fn on_menu_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     let screen = g.x(layout::UPDATE_SCREEN_REG);
+    crate::pause_buttons::on_update(g, screen);
     tick(g, screen);
     if trace() {
         trace_prompts();
