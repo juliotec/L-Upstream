@@ -28,9 +28,13 @@ static void callee(Ctx *c) {
 static void poll_callee(Ctx *c) { c->x[0] = 1, c->poll = 0; }   /* (its loop's poll took the request) */
 static void kicking_callee(Ctx *c) { c->x[0] = 2, __atomic_store_n(&c->poll, 1, __ATOMIC_RELAXED), kicked = 1; }
 static void float_callee(Ctx *c);
+static void vector_callee(Ctx *c) {   /* (four results in v0..v3, as a quaternion comes back) */
+    memcpy(&seen, c, sizeof seen);
+    for (int i = 0; i < 4; i++) c->vreg[i][0] = 0x100 + (uint64_t)i, c->vreg[i][1] = 1;
+}
 A64Fn hos_game_lookup(uint64_t fn) {
     return fn == 0x80001000 ? callee : fn == 0x80002000 ? poll_callee : fn == 0x80003000 ? kicking_callee :
-           fn == 0x80004000 ? float_callee : NULL;
+           fn == 0x80004000 ? float_callee : fn == 0x80005000 ? vector_callee : NULL;
 }
 void *hos_self(void) { return guest ? (void *)&ctx : NULL; }
 Ctx *hos_ctx(void) { return guest ? &ctx : NULL; }
@@ -116,6 +120,29 @@ static void more_case(void) {
          "puts the context back whole");
 }
 
+static void vector_case(void) {
+    const uint64_t v[3] = {0x3f800000, 0x40000000, 0x4008000000000000};
+    uint64_t out[4] = {0};
+    fill(&ctx);
+    Ctx before;
+    memcpy(&before, &ctx, sizeof before);
+    held = 1, order[0] = 0;
+    GameCallMore more = {.nvargs = 3, .vargs = v, .vret = out};
+    CHECK(game_call_more(&ctx, 0x80005000, 0, 0, NULL, NULL, &more) == 1);
+    for (int i = 0; i < 3; i++) CHECK(seen.vreg[i][0] == v[i] && !seen.vreg[i][1]);
+    CHECK(seen.vreg[3][0] == before.vreg[3][0] && seen.vreg[3][1] == before.vreg[3][1]);
+    for (int i = 0; i < 4; i++) CHECK(out[i] == 0x100 + (uint64_t)i);
+    CHECK(!memcmp(&ctx, &before, sizeof ctx));
+    callee_runs = 0;
+    more.nvargs = 9;
+    CHECK(!game_call_more(&ctx, 0x80005000, 0, 0, NULL, NULL, &more));
+    more.nvargs = 1, more.vargs = NULL;
+    CHECK(!game_call_more(&ctx, 0x80005000, 0, 0, NULL, NULL, &more));
+    CHECK(!memcmp(&ctx, &before, sizeof ctx));
+    puts("PASS: game_call_more sets v0.. from the float arguments, hands back v0..v3, puts the context back whole, and "
+         "refuses 9 float arguments or none given");
+}
+
 static void refusal_case(void) {
     const uint64_t args[9] = {0};
     uint64_t ret = 77;
@@ -166,6 +193,7 @@ int main(void) {
     poll_case();
     refusal_case();
     more_case();   /* (after refusal_case: game.c logs its first refusal only) */
+    vector_case();
     vcore_case();
     return 0;
 }

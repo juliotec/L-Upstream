@@ -623,20 +623,24 @@ fn sites(m: &ModDir, report: &mut Report) {
     }
     match sites::modsites::parse_mod_table(&text, FILE) {
         Ok(rows) => {
-            let tier = sites::modsites::table_tier(&rows);
-            if let Ok(man) = &m.manifest
-                && !held_by_name(tier).iter().any(|p| man.asks(*p))
-            {
-                let own = rows.iter().filter(|r| r.tier() == "hooks.unsafe").count();
-                let what = if own > 0 {
-                    format!("{own} site{} of the mod's own", if own == 1 { "" } else { "s" })
-                } else {
-                    format!("{} row{} naming the game's sites", rows.len(), if rows.len() == 1 { "" } else { "s" })
+            let Ok(man) = &m.manifest else { return };
+            for need in sites::modsites::table_permissions(&rows) {
+                // (itself, or for a hooks tier one above it)
+                let itself = api::bindings::Permission::by_name(need).is_some_and(|p| man.asks(p));
+                if itself || held_by_name(need).iter().any(|p| man.asks(*p)) {
+                    continue;
+                }
+                let n = rows.iter().filter(|r| r.tier() == need).count();
+                let s = if n == 1 { "" } else { "s" };
+                let (what, user) = match need {
+                    sites::modsites::HOOKS_CALL => (format!("{n} function{s} to call"), "calling"),
+                    "hooks.unsafe" => (format!("{n} site{s} of the mod's own"), "a listener of"),
+                    _ => (format!("{n} row{s} naming the game's sites"), "a listener of"),
                 };
                 report.error(
                     "sites.permission",
                     Some(FILE),
-                    format!("{what}, and mod.toml does not ask for {tier}, the permission a listener of them needs"),
+                    format!("{what}, and mod.toml does not ask for {need}, the permission {user} them needs"),
                 );
             }
         }

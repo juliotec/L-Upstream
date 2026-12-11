@@ -165,6 +165,7 @@
  "Can tell which of the game's graphics programs were drawn lately": "Может узнавать, какие графические программы игры недавно рисовались",
  "Changes the game's own code. Full access to the running game: only for mods you trust": "Меняет собственный код игры. Полный доступ к запущенной игре: только для модов, которым вы доверяете",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "Встраивается в код игры там, где Longshot не называл места. Полный доступ к запущенной игре: только для модов, которым вы доверяете",
+ "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust": "Может вызывать функции самой игры с любыми значениями, что позволяет запустить любой код на вашем ПК от вашего имени с полным доступом к вашим файлам: только для модов, исходному коду которых вы доверяете",
  "low": "низкий",
  "unsafe": "небезопасный",
  "Loads last": "Загружается последним",

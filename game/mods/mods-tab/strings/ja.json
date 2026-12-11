@@ -165,6 +165,7 @@
  "Can tell which of the game's graphics programs were drawn lately": "ゲームのどのグラフィックプログラムが最近描画されたかを知ることができます",
  "Changes the game's own code. Full access to the running game: only for mods you trust": "ゲーム本体のコードを変更します。実行中のゲームへの完全なアクセス: 信頼できるMODだけに",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "Longshotが場所を定めていないゲーム本体のコードにフックします。実行中のゲームへの完全なアクセス: 信頼できるMODだけに",
+ "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust": "ゲーム本体の関数を任意の値で実行できます。これはあなたの権限で、あなたのファイルへの完全なアクセスを持ったまま、PC上で任意のコードを実行できます: ソースを信頼できるMODだけに",
  "low": "低",
  "unsafe": "危険",
  "Loads last": "最後に読み込み",

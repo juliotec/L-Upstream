@@ -165,6 +165,7 @@
  "Can tell which of the game's graphics programs were drawn lately": "Peut savoir quels programmes graphiques du jeu ont été dessinés récemment",
  "Changes the game's own code. Full access to the running game: only for mods you trust": "Change le propre code du jeu. Accès complet au jeu en cours : seulement pour les mods de confiance",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "S'accroche au code du jeu là où Longshot n'a jamais nommé d'endroit. Accès complet au jeu en cours : seulement pour les mods de confiance",
+ "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust": "Peut exécuter les fonctions du jeu avec les valeurs qu'il choisit, ce qui peut exécuter n'importe quel code sur votre PC, en votre nom, avec un accès complet à vos fichiers : seulement pour les mods dont vous faites confiance au code source",
  "low": "faible",
  "unsafe": "non sûr",
  "Loads last": "Chargé en dernier",

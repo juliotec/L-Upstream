@@ -287,7 +287,8 @@
                       "enum": [
                         "romfs.read",
                         "memory.read",
-                        "stats.system"
+                        "stats.system",
+                        "hooks.call"
                       ]
                     }
                   }
@@ -303,7 +304,8 @@
                       "enum": [
                         "romfs.read",
                         "memory.read",
-                        "stats.system"
+                        "stats.system",
+                        "hooks.call"
                       ]
                     }
                   }
@@ -905,6 +907,10 @@
             "description": "(Longshot's own system mods only) Can restart the game into Longshot's benchmark and end the benchmark's run"
           },
           {
+            "const": "hooks.call",
+            "description": "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+          },
+          {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
             "pattern": "^net:(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
             "type": "string"
@@ -1141,6 +1147,10 @@
           {
             "const": "benchmark",
             "description": "(Longshot's own system mods only) Can restart the game into Longshot's benchmark and end the benchmark's run"
+          },
+          {
+            "const": "hooks.call",
+            "description": "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",

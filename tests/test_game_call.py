@@ -7,7 +7,8 @@ neither; the callee sees the stack pointer aligned down to 16, LR 0 and the argu
 context is put back whole, except that a core request pending before the call or asked during it leaves poll set; and the
 refusals (no function, 9 or a negative count of arguments, none given, no context, another context, not a guest thread) call
 nothing.
-game_call_more gives x8 and LR when asked, hands back s0 and s1, and puts the context back the same way; its copy of the
+game_call_more gives x8 and LR when asked, hands back s0 and s1, takes float arguments in v0.. and hands back v0..v3,
+and puts the context back the same way; its copy of the
 context reads every field but poll (another thread stores it at any time: its atomic load is its one read).
 Then host/hos_thread.c's hos_vcore_held, hos_vcore_away and hos_vcore_back, cut from it, over a made-up thread: virtual
 cores off, not a guest thread, a core held, given up, escaped, escaped and then given up.

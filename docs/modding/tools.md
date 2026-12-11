@@ -391,10 +391,14 @@ build will find:
   its signature's words then the words after them, up to 16, finds it once: written as the new entry's signature;
 - **needs a person**: not there, or there several times.
 
+A function the mod calls (`[[function]]`) is found the same way, and what is found must also be where a function of the
+build begins (and not an import's stub): a match anywhere else is passed over for the next signature, and with none left
+it needs a person. When the image doesn't give its functions, the match is reported as unverified.
+
 A row that names one of the game's own sites is the game's table's to find, and left out. Nothing is sent anywhere;
 the suggestion's words are your build's, so check them before you publish them. `--json` prints the result; the
-command fails when a site is not found. Result: `{"build", "sites": [{"name", "ok", "function", "why", "suggest":
-{"signature", "function"} | null}]}`.
+command fails when a site is not found. Result: `{"build", "sites": [{"name", "ok", "function", "why", "unverified",
+"suggest": {"signature", "function"} | null}]}`.
 
 ### Screen effects: glslang
 

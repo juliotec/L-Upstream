@@ -44,6 +44,7 @@ pub mod animations;
 pub mod audio;
 pub mod audio_mix;
 mod benchmark;
+pub mod calls;
 pub mod camera;
 pub mod content;
 pub mod curve;

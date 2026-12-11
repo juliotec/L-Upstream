@@ -913,3 +913,13 @@ since = "0.1"
 system = true
 # (#2501: the built-in benchmark, game/mods/benchmark. System only, as mods.host: the loader refuses it for a player's mod.
 # Added last, so no permission's number moved.)
+
+[[permission]]
+name = "hooks.call"
+risk = "unsafe"
+told = "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+since = "0.1"
+raw = true
+# (A call of a function a mod's sites.toml names, api::services::calls. As much as memory.write: the game's code follows
+# the pointers it is given unchecked. Raw: what a function gives back can be any of the game's data. Not part of the
+# hooks tiers: hooks.unsafe does not hold it. Added last, so no permission's number moved.)

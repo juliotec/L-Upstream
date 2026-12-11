@@ -998,6 +998,10 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "content" => Ok(g.content.clone().unwrap_or(J::Null)),
         "sitesReach" => g.sites.reach(str_of(&a["name"], "sites.reach(name): the site")?, &a["args"]),
         "sitesValue" => Ok(json!(g.sites.value(str_of(&a["name"], "sites.value(name): the site")?))),
+        "sitesAnswer" => {
+            g.sites.answer(str_of(&a["name"], "sites.answer(name): the function")?, &a["results"]).map(|()| J::Null)
+        }
+        "sitesCalls" => g.sites.calls(str_of(&a["name"], "sites.calls(name): the function")?),
         "sitesNotBuilt" => {
             let name = str_of(&a["name"], "sites.notBuilt(name): the site")?;
             let why = a["why"].as_str().unwrap_or("not found in this game's code");

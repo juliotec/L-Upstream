@@ -1500,7 +1500,15 @@ pub fn parse_rows(text: &str, place: &str, references: bool) -> Result<Vec<Row>,
     let mut out: Vec<Row> = Vec::new();
     let mut seen = BTreeSet::new();
     let doc = parse_toml(text, place)?;
-    for (i, raw) in top(&doc, place, FILE_KEYS, FORMAT, None)?.into_iter().enumerate() {
+    let rows = top(&doc, place, FILE_KEYS, FORMAT, None)?;
+    // (a player mod's functions are read by the mods' reader, `sites::modsites`)
+    if !references && doc.contains_key("function") {
+        return Err(whole_file(
+            place,
+            "[[function]]: a function a player mod calls, never the game's or a built-in mod's",
+        ));
+    }
+    for (i, raw) in rows.into_iter().enumerate() {
         let label = label(&raw, i);
         let err = |what: String| TableError { place: place.into(), site: Some(label.clone()), what };
         let t = match raw {
@@ -1542,8 +1550,9 @@ pub fn parse_definitions(text: &str, place: &str) -> Result<Vec<Table>, TableErr
 
 /// The top-level keys of a sites file: `format`, its sites (`[[site]]`) and, the core's only, its named locations
 /// (`[[location]]`, the lifter's `sites::named`) and the values and tables the data rules read (`[[value]]`,
-/// `[[table]]`: [`crate::host::values_of`]).
-pub const FILE_KEYS: &[&str] = &["format", "site", "location", "value", "table"];
+/// `[[table]]`: [`crate::host::values_of`]), and, a player mod's only, the functions of the game it calls
+/// (`[[function]]`, `sites::modsites`).
+pub const FILE_KEYS: &[&str] = &["format", "site", "location", "value", "table", "function"];
 
 /// A row's entry for build `id` (its `builds` key that names it, [`names_build`]), `None` when it has none.
 pub fn build_entry<'a>(row: &'a Table, id: &str) -> Option<&'a Table> {

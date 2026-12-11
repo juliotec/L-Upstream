@@ -165,6 +165,7 @@
  "Can tell which of the game's graphics programs were drawn lately": "可以知道游戏最近绘制了哪些图形程序",
  "Changes the game's own code. Full access to the running game: only for mods you trust": "更改游戏自身的代码。对运行中游戏的完全访问：只给你信任的模组",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "在 Longshot 从未命名位置的地方挂钩游戏自身的代码。对运行中游戏的完全访问：只给你信任的模组",
+ "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust": "可以用它选定的值运行游戏自身的函数，这能以你的身份、在拥有你全部文件访问权的情况下在电脑上运行任意代码：只给你信任其源代码的模组",
  "low": "低",
  "unsafe": "不安全",
  "Loads last": "最后加载",

@@ -513,9 +513,10 @@ the ones below it (`api::manifest::permission::HOOK_TIERS`; a grant of `hooks.un
 a row of `sites.toml` naming one of the game's sites (`site = "items.pouchAdd"`) needs `hooks.observe` for an event and
 `hooks.change` for a filter, a site of the mod's own `hooks.unsafe`. The build takes a `sites.toml` whose rows all name
 the game's sites from a mod holding `hooks.observe` or above, one with a site of its own only with `hooks.unsafe`
-(`sites::modsites::table_tier`); `Longshot.exe mod check` says the same (`sites.permission`). A mod's `sites.toml` is
+and a `[[function]]` row (a function the mod calls) only with `hooks.call`, which no tier holds
+(`sites::modsites::table_permissions`); `Longshot.exe mod check` says the same (`sites.permission`). A mod's `sites.toml` is
 its code, hashed and accepted in the Mods tab before a build takes it, except an observe-only mod's: its `sites.toml`
-is its only code and it asks for `hooks.observe` and no higher tier (nor `exefs`), so it can only hear the game's sites'
+is its only code and it asks for `hooks.observe` and no higher tier (nor `hooks.call` or `exefs`), so it can only hear the game's sites'
 events and their arguments (`mods_stamp::observe_only`, which the builder's `game_files::code_mods`, `modsites::collect`
 and the game's `api::loader` all ask). It is taken with no acceptance and no code warning, and never asked again when
 it changes.
@@ -675,9 +676,14 @@ at one point (function, form and offset, one thread, neither a data rule, their 
 together) share one slot and one hook. A row naming one of the game's sites (`site = "items.pouchAdd"`) takes no slot:
 the build checks this build places that site as a callback site that is not an outcome site on a worker thread.
 
+A mod's table may also have `[[function]]` rows, the functions of the game it calls
+([unsafe.md](../../modding/unsafe.md#calling-the-games-functions)). Each is found as a site at an entry is, must be the
+entry of a function the lift made, and places nothing: the lifted code is the same with or without it.
+
 What became of each is `gen/mod_sites.txt`, which the build puts in the game folder with a whole-mod line (`*`) for
 each mod it left out before the lift: a line a site, tab-separated, `mod, hash, site, slot, thread, shape, at,
-can_return, rule, args, engine, note` (format 2). The game reads it at its start (`api::services::hooks`): its slots'
+can_return, rule, args, engine, note` (format 2); and a line a function, `mod, hash, name, call, function, args,
+returns, note`. The game reads it at its start (`api::services::hooks`): its slots'
 arguments, and for the Mods tab ("Waits for a build", "Not available for your game version" with the note).
 
 ## How a site is placed

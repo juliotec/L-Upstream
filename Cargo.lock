@@ -3572,6 +3572,7 @@ dependencies = [
  "base64 0.23.1",
  "build-assets",
  "build-core",
+ "cfg",
  "code-mods",
  "content",
  "ed25519-dalek",
@@ -3609,6 +3610,7 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
+ "toml_edit",
 ]
 
 [[package]]
