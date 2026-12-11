@@ -28,6 +28,8 @@ serde = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 # (UI's checks, styles and text measure on the main thread: game/DESIGN.md, "The mods' UI in Rust")
 game-ui = { workspace = true, optional = true }
+# (the Progress catalogue and its states: services/progress.rs; the launcher's modtool reads the same)
+progress = { workspace = true, optional = true }
 # (a mod folder's manifest file, mod.toml: manifest::file)
 mod-manifest.workspace = true
 # (the keys' names, one table: a keybind's key)
@@ -57,6 +59,7 @@ runtime = [
     "dep:serde",
     "dep:lewton",
     "dep:game-ui",
+    "dep:progress",
 ]
 
 [build-dependencies]
@@ -68,6 +71,8 @@ ts-transform.workspace = true
 
 [dev-dependencies]
 host-sys = { workspace = true, features = ["fake"] }
+# (the game's flag manager and its setters faked: services/writes.rs's test of a counter's write, #3719)
+game-core = { workspace = true, features = ["fake"] }
 # (the build's JavaScript of the system mods checked against the game's compile: system.rs's tests)
 ts-transform.workspace = true
 # (the builder's own pick of a system mod's shipped files, for the test that the game's hash of them is the table's)

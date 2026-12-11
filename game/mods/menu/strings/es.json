@@ -313,7 +313,7 @@
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "El volumen del altavoz del mando. Suena un tono breve en él cuando cambias este valor.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Lo alto que suena el juego. Las opciones de sonido del juego y el volumen del sistema siguen aplicándose.",
  "How loud the headphones in the controller's jack play.": "El volumen de los auriculares conectados al mando.",
- "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Cuántos fotogramas totales se muestran por cada uno del juego cuando Generación de fotogramas está en Fijo. Con NVIDIA DLSS Frame Generation llega hasta lo que produce el runtime de NVIDIA en esta GPU: 6x en una RTX 50, 2x en una RTX 40.",
+ "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Cuántos fotogramas totales se muestran por cada uno del juego cuando Generación de fotogramas está en Fijo. Con NVIDIA DLSS Frame Generation llega hasta lo que produce el runtime de NVIDIA en esta GPU: 6x en una RTX 50, 2x en una RTX 40 sin mods.",
  "How much of the world you see: 100% is the original view. Higher is wider, lower is closer. Changes apply at once during gameplay. Cutscenes keep their own view.": "Cuánto del mundo ves: 100% es la vista original. Más alto es más amplio, más bajo es más cercano. Los cambios se aplican al instante durante el juego. Las cinemáticas conservan su propia vista.",
  "How slow a turn counts as none, the console's three settings: Standard is its own. High steadies a pad that jitters when held still; Low keeps the smallest movements.": "Lo lento que debe ser un giro para no contar, con los tres ajustes de la consola: Estándar es el suyo. Alta estabiliza un mando que tiembla en reposo; Baja conserva los movimientos más pequeños.",
  "How strongly the controller vibrates, in percent of what the game asks for. A change gives a short buzz at the new strength.": "Con qué intensidad vibra el mando, en porcentaje de lo que pide el juego. Al cambiarla, una vibración corta muestra la nueva intensidad.",
@@ -372,7 +372,7 @@
  "Low (6GB)": "Bajo (6GB)",
  "Low health alarm": "Alarma de vida baja",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "La resolución 3D más baja a la que Resolución dinámica puede bajar cuando la GPU está ocupada.",
- "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Genera fotogramas entre los del juego para un movimiento más fluido, con un poco de retraso en los controles. El movimiento rápido o los cortes de cámara pueden mostrar artefactos. Con NVIDIA DLSS Frame Generation llega hasta lo que genera el runtime de NVIDIA en esta GPU: 6x en una RTX 50, 2x en una RTX 40.",
+ "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Genera fotogramas entre los del juego para un movimiento más fluido, con un poco de retraso en los controles. El movimiento rápido o los cortes de cámara pueden mostrar artefactos. Con NVIDIA DLSS Frame Generation llega hasta lo que genera el runtime de NVIDIA en esta GPU: 6x en una RTX 50, 2x en una RTX 40 sin mods.",
  "Mark position": "Marcar posición",
  "Medium": "Mediano",
  "Menu": "Menú",
@@ -1072,5 +1072,7 @@
  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, sin escalador y sin generación de fotogramas. Tus propios ajustes no cambian.",
  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, sin escalador y sin generación de fotogramas. Tus propios ajustes no cambian.",
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, sin escalador y sin generación de fotogramas. Tus propios ajustes no cambian.",
- "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, sin escalador y sin generación de fotogramas. Tus propios ajustes no cambian."
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, sin escalador y sin generación de fotogramas. Tus propios ajustes no cambian.",
+ "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EXPERIMENTAL - Activado por MFG Unlocker",
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTAL - Activado por MFG Unlocker"
 }

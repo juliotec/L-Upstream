@@ -308,7 +308,7 @@
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Hoe hard de luidspreker van de controller speelt. Als je dit wijzigt, klinkt daar een korte toon.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Hoe hard het spel klinkt. De geluidsinstellingen van het spel en het systeemvolume gelden nog steeds.",
  "How loud the headphones in the controller's jack play.": "Hoe hard de koptelefoon op de controller speelt.",
- "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Hoeveel frames in totaal per spelframe worden getoond wanneer Framegeneratie op Vast staat. Met NVIDIA DLSS Frame Generation stopt dit bij wat de NVIDIA-runtime op deze GPU maakt: 6x op een RTX 50, 2x op een RTX 40.",
+ "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Hoeveel frames in totaal per spelframe worden getoond wanneer Framegeneratie op Vast staat. Met NVIDIA DLSS Frame Generation stopt dit bij wat de NVIDIA-runtime op deze GPU maakt: 6x op een RTX 50, 2x op een RTX 40 zonder mods.",
  "How much of the world you see: 100% is the original view. Higher is wider, lower is closer. Changes apply at once during gameplay. Cutscenes keep their own view.": "Hoeveel van de wereld je ziet: 100% is het originele beeld. Hoger is breder, lager is dichterbij. Wijzigingen werken meteen tijdens het spelen. Tussenfilmpjes houden hun eigen beeld.",
  "How slow a turn counts as none, the console's three settings: Standard is its own. High steadies a pad that jitters when held still; Low keeps the smallest movements.": "Hoe langzaam een draai als geen draai telt, de drie instellingen van de console: Standaard is die van de console. Hoog maakt een pad rustig die trilt als hij stilligt; Laag houdt de kleinste bewegingen.",
  "How strongly the controller vibrates, in percent of what the game asks for. A change gives a short buzz at the new strength.": "Hoe sterk de controller trilt, in procenten van wat het spel vraagt. Een wijziging geeft een korte trilling op de nieuwe sterkte.",
@@ -366,7 +366,7 @@
  "Low (6GB)": "Laag (6GB)",
  "Low health alarm": "Alarm bij weinig levens",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "De laagste 3D-resolutie waarnaar Dynamische resolutie mag zakken wanneer de GPU het druk heeft.",
- "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Maakt frames tussen die van het spel, voor vloeiendere beweging, met een beetje invoervertraging. Snelle beweging of camerawissels kunnen artefacten tonen. Met NVIDIA DLSS Frame Generation gaat het tot wat de runtime van NVIDIA op deze GPU maakt: 6x op een RTX 50, 2x op een RTX 40.",
+ "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Maakt frames tussen die van het spel, voor vloeiendere beweging, met een beetje invoervertraging. Snelle beweging of camerawissels kunnen artefacten tonen. Met NVIDIA DLSS Frame Generation gaat het tot wat de runtime van NVIDIA op deze GPU maakt: 6x op een RTX 50, 2x op een RTX 40 zonder mods.",
  "Mark position": "Positie markeren",
  "Medium": "Middel",
  "Menu language": "Menutaal",
@@ -1057,5 +1057,7 @@
  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
- "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd."
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
+ "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EXPERIMENTEEL - Ingeschakeld door MFG Unlocker",
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTEEL - Ingeschakeld door MFG Unlocker"
 }

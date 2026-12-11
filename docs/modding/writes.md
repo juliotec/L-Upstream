@@ -75,9 +75,11 @@ writes. Two rules say when:
   frame's frozen records, and `flags.get` reads the value before the writes: every mod sees the same frame, whatever
   the others write. From the next frame on, reads see the new values.
 
-How the game takes it: a **counter** (an Int flag: life, rupees, the game's other counts) is written in place; a
-**switch** (a Bool flag) goes through the game's own setter, the one it uses itself, which also queues the save's copy
-and is applied at the game's next update. Either way the next frame reads it.
+How the game takes it: a **switch** (a Bool flag) goes through the game's own setter, the one it uses itself, and a
+**counter** (an Int flag: rupees, keys, the game's other counts) through the game's own adder, by its difference from
+the value it has; both also queue the save's copy and are applied at the game's next update (#3719: a counter written
+in place was not in the next save). Link's life and magic are the exception: written in place, as they are kept up
+against his own records frame by frame. Either way the next frame reads it.
 
 **A speed rate is a hold, not a queued write.** `player.setSpeedRate` follows the first rule (taken in play only, `false`
 outside it), but nothing waits for the frame's writes: a taken call sets the rate at once, in Longshot's own state, and
@@ -136,7 +138,8 @@ Every switch is 0 or 1, and every counter fits 32 bits (−2,147,483,648 to 2,14
 
 A write changes the game's own data, and **the game saves its data as it always does**: the next save, by the player or
 the game's own autosave, is meant to keep the change (a switch's, written through the game's setter, goes to the
-save's copy with it; a counter's is [not yet checked](#not-yet-checked-in-the-game)). There is no separate copy:
+save's copy with it, and so does a counter's, through the game's adder; Link's life and magic, written in place,
+are [not yet checked](#not-yet-checked-in-the-game)). There is no separate copy:
 
 - turning the mod off (or any stop of it) **undoes its changes not saved yet**, each only where the game still has the
   mod's value; changes already in a save stay ([lifecycle](scripting.md#undoing-a-mods-changes)). A mod whose folder
@@ -222,8 +225,7 @@ run must confirm is in [the reference](../dev/reference/world.md#the-worlds-stat
 These need a run in the game before the writes leave preview:
 
 - a switch written through the game's setter shows up by the next frame, and is in the next save;
-- a counter written in place is in the next save (the setter queues the save's copy of a switch; whether a counter
-  written in place reaches the save at once or at the game's own next change of it is not yet known);
+- Link's life and magic, written in place, are in the next save;
 - the HUD follows a life or rupee write (the hearts and the rupee count redraw);
 - the moment a write is made (after the last `update` listener, at the acquire phase): that the game's own update in
   that frame does not overwrite a counter the mods just wrote. Link's life is the exception found so far: the game copies
@@ -249,7 +251,8 @@ into the fake game's `schema.json` and into the reference. The game applies them
 rules changes in the same commit; the fake game's `lib/services.js` applies them in the same order. Both queue what
 passes and make it after `update` (`Services::writes_apply_step`, in the services' frame after the update event; the
 fake game's `_applyWrites`). The writes themselves are `game_core::flags`': `set_bool_queued` (the game's Bool setter,
-through `game_call`) and `set_int`, called by `api::services::writes`. To deny a flag or bound one, add an entry
+through `game_call`), `add_int_queued` (the game's Int adder, for a counter) and `set_int` (Link's life and magic),
+called by `api::services::writes`. To deny a flag or bound one, add an entry
 with its reason to the schema and to `api::services::writes`' table, and run `cargo run -p schema-gen`. `player.set`
 takes the options record `PlayerChanges`, whose fields must be exactly the ranges' `field`s (the generator checks both
 ways); a record parameter is the generator's (an options record whose fields the adapter hands over by name, as a
