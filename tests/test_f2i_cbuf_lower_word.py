@@ -1,0 +1,164 @@
+"""F2I_cbuf with an F64 source must read both constant buffer words.
+
+An F2I_cbuf instruction with src_format F64 reads a 64-bit value from a constant
+buffer: the low 32-bit word at the buffer's byte offset and the high 32-bit word
+at the next one. UnpackCbuf only ever read the high word (byte offset * 4 + 4)
+and packed a hardcoded 0 as the low word, so every F64 read from a constant
+buffer was wrong (the low word was lost). The fix reads both words, like
+GetDoubleCbuf and GetPackedCbuf do.
+
+The fixture cuts UnpackCbuf from the real source and compiles it against stand-ins
+for the IR layer that record the calls it makes (Imm32, GetCbuf,
+CompositeConstruct, PackDouble2x32). It then translates one F2I_cbuf F64
+instruction and checks the IR: the constant buffer must be read twice (the low
+word at offset * 4 and the high word at offset * 4 + 4), and the low word must
+not be a hardcoded 0.
+
+    python -I -B tests/test_f2i_cbuf_lower_word.py [--cxx g++]
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
+from srccut import block   # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "frontend" / "maxwell" / "translate" / "impl" / "floating_point_conversion_integer.cpp"
+
+FIXTURE = r"""
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "common/common_types.h"
+#include "common/bit_field.h"
+
+namespace Shader {
+
+// Stand-in for the recompiler's exception (the real header pulls in fmt): the
+// test only needs the type to exist, UnpackCbuf throws it for out-of-range
+// inputs the test does not use.
+class NotImplementedException : public std::runtime_error {
+public:
+    template <typename... Args>
+    explicit NotImplementedException(const char* message, Args&&...) : std::runtime_error(message) {}
+};
+
+namespace IR {
+
+// Stand-ins for the IR layer: they record the calls UnpackCbuf makes so the
+// test can inspect the IR it produces, without compiling the real (boost, fmt)
+// IR headers.
+struct Value {
+    int kind = 0;   // 1 = imm32, 2 = cbuf, 3 = composite
+    u32 imm = 0;
+    Value() = default;
+    Value(int k, u32 i) : kind(k), imm(i) {}
+};
+using U32 = Value;
+using F64 = Value;
+
+struct IREmitter {
+    mutable std::vector<std::string> calls;   // (const methods record into it)
+    U32 Imm32(u32 value) const {
+        calls.push_back("Imm32:" + std::to_string(value));
+        return Value(1, value);
+    }
+    U32 GetCbuf(const U32& binding, const U32& byte_offset) const {
+        calls.push_back("GetCbuf:binding=" + std::to_string(binding.imm) +
+                        ":offset=" + std::to_string(byte_offset.imm));
+        return Value(2, 0);
+    }
+    Value CompositeConstruct(const Value& e1, const Value& e2) const {
+        calls.push_back("CompositeConstruct:lo=" + std::to_string(e1.kind) +
+                        ":loimm=" + std::to_string(e1.imm) +
+                        ":hi=" + std::to_string(e2.kind) +
+                        ":hiimm=" + std::to_string(e2.imm));
+        return Value(3, 0);
+    }
+    F64 PackDouble2x32(const Value& vector) const {
+        calls.push_back("PackDouble2x32");
+        return vector;
+    }
+};
+
+}   // namespace IR
+}   // namespace Shader
+
+struct TranslatorVisitor {
+    Shader::IR::IREmitter ir;
+};
+
+namespace Shader::Maxwell {
+@@UNPACK_CBUF@@
+}   // namespace Shader::Maxwell
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    const u64 insn = static_cast<u64>(std::stoull(argv[1]));
+    TranslatorVisitor v;
+    Shader::Maxwell::UnpackCbuf(v, insn);
+    for (const auto& c : v.ir.calls) {
+        std::printf("%s\n", c.c_str());
+    }
+    return 0;
+}
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cxx", default="g++")
+    args = parser.parse_args()
+    source = SRC.read_text(encoding="utf-8")
+    unpack = block(source, "IR::F64 UnpackCbuf(TranslatorVisitor& v, u64 insn)")
+    fixture = FIXTURE.replace("@@UNPACK_CBUF@@", unpack)
+    vk = ROOT / "gpu" / "vk"
+    with tempfile.TemporaryDirectory(prefix="f2i-cbuf-lower-word-") as tmp:
+        tmp = Path(tmp)
+        cpp, exe = tmp / "fixture.cpp", tmp / "fixture.exe"
+        cpp.write_text(fixture, encoding="utf-8")
+        r = subprocess.run([args.cxx, "-std=c++20", "-O1",
+                            "-I" + str(vk / "compat"), "-I" + str(vk / "eden"), str(cpp),
+                            "-o", str(exe)],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode:
+            print(r.stdout + r.stderr)
+            raise SystemExit("FAIL: the fixture did not build")
+        # UnpackCbuf only reads the offset and binding fields: offset=2 (bit 21),
+        # binding=0. The low word is at byte offset 8 and the high word at byte 12.
+        # rounding=Trunc(3), offset=2 (byte 8), binding=0. offset*4 = 8, the low word
+        # is at byte 8 and the high word at byte 12.
+        insn = "2097152"   # offset=2 (bit 21): byte offset 8, low word at 8, high at 12
+        r = subprocess.run([str(exe), insn], capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            print(r.stdout + r.stderr)
+            raise SystemExit("FAIL: the fixture stopped")
+        calls = [line for line in r.stdout.splitlines() if line]
+        cbuf_calls = [c for c in calls if c.startswith("GetCbuf:")]
+        composite_calls = [c for c in calls if c.startswith("CompositeConstruct:")]
+        if len(cbuf_calls) != 2:
+            raise SystemExit("FAIL: UnpackCbuf must read both constant buffer words "
+                             "(two GetCbuf), got %d: %s" % (len(cbuf_calls), cbuf_calls))
+        offsets = sorted(int(c.split("offset=")[1]) for c in cbuf_calls)
+        if offsets != [8, 12]:
+            raise SystemExit("FAIL: the two words must be read at byte offsets 8 (low) and 12 "
+                             "(high), got %s" % offsets)
+        # The low word must come from the buffer, not be a hardcoded 0.
+        low_zero = any("lo=1:loimm=0" in c for c in composite_calls)
+        if low_zero:
+            raise SystemExit("FAIL: the low word is a hardcoded 0, not read from the buffer: %s"
+                             % composite_calls)
+        print("two GetCbuf at offsets %s, low word from the buffer" % offsets)
+    print("PASS: F2I_cbuf F64 reads both constant buffer words")
+
+
+if __name__ == "__main__":
+    main()
