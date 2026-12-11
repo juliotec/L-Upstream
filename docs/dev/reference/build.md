@@ -54,7 +54,8 @@ longshot-builder dev image | index | compile ...                 # one stage at 
 `dev.py builder -- build --game ... --out ...` puts the `dev` in itself.
 
 `--game` is a .nup, or a folder with `romfs/` and `exefs/` in it (an unpacked dump: a developer's; its romfs is
-hard-linked into the game folder, a copy across drives). A game folder built from a .nup reads its romfs from the .nup
+hard-linked into the game folder, or, where it can't be, as across drives, read from the dump in place, which then has
+to stay where it is: never copied, but from a Windows network share, which the game's sandbox can't read). A game folder built from a .nup reads its romfs from the .nup
 in place: **keep the .nup where it was**, or the game stops with `nup_moved`. The same .nup moved elsewhere is
 pointed at with `longshot-builder dev index --game <its new place> --out <the game folder>`: the index is made again for
 it and the folder's record names it, once its size and table of contents are found to be the ones the folder was built
@@ -1330,6 +1331,8 @@ the build log, `build.log` in the work folder.
 | `work_folder_busy` | Another build holds the work folder | Wait for it, or stop it |
 | `game_folder_not_writable`, `game_folder_overlaps`, `game_files_overlap` | The game folder can't be written, or it and the builder's own folders or the game files are inside one another | Choose a folder of your own |
 | `romfs_folder_theirs` | A build from an unpacked dump, into a game folder that has a `romfs` folder the builder did not make | Move that folder out of the game folder, or choose another game folder |
+| `romfs_path_unreadable` | A build from an unpacked dump that can't be linked into the game folder, whose path is over 600 bytes or no UTF-8 text | Move or rename the folder, then build again |
+| `romfs_no_room` | A build from an unpacked dump on a Windows network share, which is copied, into a drive without room for it | Free some space, move the dump to a local drive, or build from the .nup |
 | `game_running`, `stage_failed` | The new files could not replace the old (the game is running from there) or could not be written; the old game is untouched | Close the game, free room, build again |
 | `disk_full`, `drive_error` | No room, or the drive could not read its own files | Free room; repair the drive (`chkdsk <drive> /f` on Windows) |
 | `not_built_here` | `verify` of a folder this builder did not build (no `longshot_build.json`) | `build` into it once |
@@ -1346,8 +1349,9 @@ the build log, `build.log` in the work folder.
 | `bad_jobs`, `bad_language`, `bad_upscaler`, `bad_compile_shaders` | An option's value | The text names what it takes |
 
 Warnings do not stop a build: `slow_disk`, `low_disk_space`, `asset_not_made` (the game shows its own text, prompts or
-shaders without it), `shaders_not_prepared` (the game prepares them at its first start), `romfs_copied` (an unpacked
-dump's romfs copied, not linked: another drive), `no_npdm`, and the button prompts' (`prompts_*`, `prompt_picture_*`);
+shaders without it), `shaders_not_prepared` (the game prepares them at its first start), `romfs_in_place` (an unpacked
+dump's romfs can't be linked into the game folder, so the game reads it from the dump), `romfs_copied` (one on a Windows
+network share, copied into the game folder), `no_npdm`, and the button prompts' (`prompts_*`, `prompt_picture_*`);
 [the events](build-events.md#codes) list them all.
 
 A [hook site](hooks.md#why-a-build-stops-here) that does not resolve stops the lift with its own message, naming the

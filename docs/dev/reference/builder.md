@@ -73,8 +73,9 @@ flowchart TD
    its own, beside the patches, the image, the lift and the compile: it reads the .nup, they compute. Then, on that
    thread, the assets (texts, prompts, shader list, pipeline lists, icon), into the work folder's `finish/`. The
    romfs's index, its note and the damaged files' list are written there too, and so are the game's name and icon:
-   nothing of the game folder changes before the finish (but a dump's `romfs/`, linked into it: its 26 GB is not
-   staged).
+   nothing the installed game reads changes before the finish (a dump's romfs is linked into the game folder as
+   `romfs.longshot-new/`, as its 26 GB is not staged, and takes `romfs/`'s place in the finish's swap, which puts the
+   old folder back if it fails).
 3. **Lift** (`lift`, `lift::whole`): unchanged units kept by their keys, a whole lift taken from the lifts' store by
    its key. The units' texts are not written ([below](#the-units-texts)).
 4. **Compile** (`compile`, `build_compile`): every object by its key from the object store, the rest compiled (a lifted
@@ -91,7 +92,7 @@ flowchart TD
    for any more, a language not reworded) are taken out in the same swap. Once the swap is in, what the builder put
    there that this build has none of goes: a damaged files' list, a dump's build's index (and, for a .nup's build, the
    dump's `romfs/`), and what old builders left (`bin/`'s game files, `.longshot_exefs/`, `.longshot_romfs*` but the
-   index's note). A `romfs/` goes only when it is the builder's: the installed note names it (`romfs/`, written when a
+   index's note), and, for a dump's build that could not link it, the `romfs/` an earlier build linked. A `romfs/` goes only when it is the builder's: the installed note names it (`romfs/`, written when a
    build linked it), or every file in it is a hard link of the dump the folder's record names. The game reads a
    `romfs/` before the .nup's index (`host/hos_main.c`), so a stale dump's folder would win; one of the player's own
    stays, said (`romfs_folder_kept`). A build from a dump refuses a game folder whose non-empty `romfs/` is not the
@@ -154,6 +155,7 @@ that changed are made again.
 | `libSDL2-2.0.so.0` / `SDL2.dll`, `SDL3.dll` | The controllers' library, beside the game; on Windows a shared FFmpeg's DLLs too |
 | `image.bin` | The game's image: its modules laid out, patched and relocated. Made from the dump: it never leaves the PC |
 | `longshot_romfs.idx` | The romfs's index: where each file of the romfs is in the player's .nup ([below](#the-romfs-read-in-place)) |
+| `longshot_romfs.dir` | Only for an unpacked dump whose romfs can't be hard-linked into the game folder: the path of the dump's `romfs` folder |
 | `longshot_damaged_files.txt` | Only for an incomplete dump: its damaged files and what is read in their place |
 | `texts/`, `prompts/`, `longshot_shaders.bin`, `longshot_pipeline_states_shipped.bin`, `cache/longshot_pipelines.bin`, `longshot.png` | The assets: the texts reworded for a PC, the other controllers' button prompts, the shader list, the shipped pipeline lists, the window's icon (Linux) |
 | `longshot_options.ini` (`config/build.ini`) | The shader preparation's level (`compile_shaders=`) when `--compile-shaders` was given. No `language.txt`: the game's language is the settings' `game_language=` ([the build](build.md)), and a leftover one is removed |
@@ -192,7 +194,13 @@ the same folder, and patches the last build fixed in, or such a copy (the build 
 copy is off), turned on or off, are built again there.
 
 There is no `romfs` folder: the game reads its romfs from the .nup. A game folder built from an unpacked dump (a
-developer's) has its `romfs` hard-linked in instead, and no index. What the game writes at run time (`cache/`,
+developer's) has its `romfs` hard-linked in instead, and no index. Where a link is refused (the dump on another drive, a
+file system without hard links), nothing is copied: `longshot_romfs.dir` names the dump's `romfs` folder, the build
+says so (`romfs_in_place`), and the game reads it there, so **the dump must stay where it was** (`romfs_moved` at the
+game's start otherwise). The game reads that note before a `romfs` folder or an index, and it goes in and out with the
+build's swap; the sandbox lets the game read the folder only when the build record names the same dump. A dump on a
+Windows network share is copied instead (`romfs_copied`, after a check for room: `romfs_no_room`), as the sandbox can't
+read a share. What the game writes at run time (`cache/`,
 `logs/`, saves) is in [architecture](architecture.md#the-game-folder).
 
 ### The romfs, read in place
@@ -213,7 +221,8 @@ of at most 100 damaged ones.
 
 The game reads the romfs through one API, [`host/romfs.h`](../../../host/romfs.h) (`hos_romfs_stat`, `_read`,
 `_head`, `_list`, `_open`, `_file_read`, `_case`), over either place: the index (`host/romfs_index.c`) when the game
-folder has one, or a romfs folder (`--romfs <folder>`, or `romfs` beside the game). `host/nn_fs.c`, the game's own
+folder has one, or a romfs folder (`--romfs <folder>`, else the one `longshot_romfs.dir` names, else `romfs` beside
+the game). `host/nn_fs.c`, the game's own
 file calls, and the host's readers (the mods, the prompts, the sounds, the zstd dictionaries, the renderer's menu font)
 go through it. Every call may come from any thread: the index never changes once open, and a file is read at an offset.
 A zstd-stored file is decoded whole at its open, one copy for every open of it; closed copies are kept, 256 MB of

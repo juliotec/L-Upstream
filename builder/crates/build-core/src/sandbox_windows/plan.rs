@@ -61,8 +61,10 @@ pub struct Input {
     pub dev_mods: Vec<String>,
     /// The builder's mod store's `blobs\` and `versions\` (`LONGSHOT_MOD_STORE`), read: two at most.
     pub mod_store: Vec<String>,
-    /// `--romfs`, else the game folder's `romfs\`.
+    /// `--romfs`, else the dump's folder [`Input::romfs_note`] names, else the game folder's `romfs\`.
     pub romfs: Option<String>,
+    /// The note that names a dump read where it is (`longshot_romfs.dir`), which the game opens.
+    pub romfs_note: Option<String>,
     /// The image's file, when it is not the game folder's image.bin.
     pub image: Option<String>,
     /// The player's .nup the RomFS is read from in place (the index's), read alone.
@@ -470,6 +472,7 @@ pub fn plan(input: &Input) -> (bool, Grants) {
         p.add(i, Some(d), Access::Read, false, "the mod store, read");
     }
     p.add(i, i.romfs.as_deref(), Access::Read, false, "the RomFS");
+    p.add(i, i.romfs_note.as_deref(), Access::FileRead, false, "the RomFS's note");
     p.add(i, i.image.as_deref(), Access::FileRead, false, "the image");
     p.add(i, i.nup.as_deref(), Access::FileRead, false, "the player's .nup, its files read in place");
     // (the folder alone, listed: nothing in it is opened, mapped or written, and no ACL is changed)
