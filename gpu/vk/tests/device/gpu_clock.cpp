@@ -13,8 +13,10 @@
 #undef AMDGPU_CTX_STABLE_PSTATE_MIN_MCLK
 #undef AMDGPU_CTX_STABLE_PSTATE_PEAK
 #endif
-#include "gpu/vk/gpu_clock.h"
-#include "gpu/vk/vk_gpu_clock.h"   // (gpu_clock_timed and gpu_clock_waits: the waits as the renderer's entries time them)
+#include "cut/gpu_clock_rules.inc"   // (gpu/vk/gpu_clock.h, whole: cuts.toml)
+#include "cut/gpu_clock_waits.inc"   // (gpu/vk/vk_gpu_clock.h, whole: gpu_clock_timed and gpu_clock_waits, the waits as the
+                                     // renderer's entries time them)
+#include "gpu_clock_mutant.h"   // (a mutant's run: the line that proves its own check failed)
 #include "std_all.h"
 #include <cstddef>
 #include <initializer_list>
@@ -117,8 +119,8 @@ struct FakeIo {
     int begun = 0;   // (Worker confirming: the rule begun, the waits sampled from there)
     void begin() { begun++; }
 };
-// (gpu_clock::start with a made-up device: each call in order, a letter each (n node, l level, r render thread, o own,
-// f open, c context, s state, x close, h held, a adapt), and what it was given)
+// (gpu_clock::start with a made-up device: each call in order, a letter each (n node, p the handheld APU check, l level,
+// r render thread, o own, f open, c context, s state, x close, h held, a adapt), and what it was given)
 struct FakeStart {
     bool known = true;          // (the render node known)
     const char* lvl = "auto";   // (the level read; null: not read)
@@ -131,6 +133,8 @@ struct FakeStart {
     uint32_t state_id = 0, adapt_id = 0;
     std::string own_level = "-", held_level = "-";
     bool node() { calls += 'n'; return known; }
+    bool hh = false;   // (handheld's answer: a handheld-class AMD APU)
+    bool handheld() { calls += 'p'; return hh; }
     bool level(char* out, size_t n) {
         calls += 'l';
         if (!lvl) return false;
@@ -202,7 +206,15 @@ static bool tick(gpu_clock::Worker<FakeIo>& wk, double share) {
     wk.io.w += (int64_t)(share * 500'000'000);
     return wk.tick();
 }
-static void expect(bool ok, const char* what) { CHECK_MESSAGE(ok, what); }
+// (a negative control that names the check meant to catch it, its GPU_CLOCK_MUTANT_CATCH (cuts.toml): that check's failure
+// prints the line the mutant's `output` asks for and ends the run (gpu_clock_mutant.h); a control that fails only at
+// other checks, or crashes first, ends without it and is reported not caught)
+static void expect(bool ok, const char* what) {
+    CHECK_MESSAGE(ok, what);
+#ifdef GPU_CLOCK_MUTANT_CATCH
+    if (!ok && strstr(what, GPU_CLOCK_MUTANT_CATCH)) gpu_clock_mutant::caught();
+#endif
+}
 
 TEST_CASE("the GPU clock's rules and its thread") {
     const auto test_start = std::chrono::steady_clock::now();   // (the waits' clock, from the process's start, is within it)
@@ -492,6 +504,30 @@ TEST_CASE("the GPU clock's rules and its thread") {
     expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive on another AMD GPU with the render thread: left to the driver");
     asked.render_thread = false, asked.auto_adapt = true;   // (the policy alone does not make another GPU the Deck)
     expect(choose(asked).pstate == NONE, "adaptive on another AMD GPU, the policy's rule set: left to the driver");
+    // (a handheld-class AMD APU, Apu: adaptive taken there as on the Deck, from the standard, its level auto; the default
+    // and 1 stay the Deck's)
+    Facts handheld = apu;
+    handheld.handheld = true, handheld.env = "adaptive";
+    expect(choose(handheld).pstate == STANDARD && choose(handheld).adapt && looked_at(handheld) &&
+               !strcmp(choose(handheld).why, "RX_VK_GPU_CLOCK=adaptive on a handheld-class AMD APU"),
+           "adaptive on a handheld-class AMD APU: Adapt's rule, from the standard, said as such");
+    handheld.render_thread = true;
+    expect(choose(handheld).pstate == PEAK && !choose(handheld).adapt, "adaptive on a handheld-class APU with the render thread: the peak");
+    handheld.render_thread = false;
+    for (const char* level : {"manual", "profile_standard", "profile_peak"}) {
+        handheld.level = level;
+        expect(choose(handheld).pstate == NONE, "adaptive on a handheld-class APU with a level someone chose: left alone");
+    }
+    handheld.level = nullptr;
+    expect(choose(handheld).pstate == NONE, "adaptive on a handheld-class APU, the level unread: left alone");
+    handheld.level = "auto";
+    handheld.env = nullptr;
+    expect(choose(handheld).pstate == NONE && !looked_at(handheld), "unset on a handheld-class APU: the default stays the Deck's");
+    handheld.env = "1";
+    expect(choose(handheld).pstate == NONE, "RX_VK_GPU_CLOCK=1 on a handheld-class APU: the Deck's rule, not taken here");
+    Facts nv_handheld = nvidia;
+    nv_handheld.handheld = true, nv_handheld.env = "adaptive";
+    expect(choose(nv_handheld).pstate == NONE, "adaptive, handheld set but not AMD: nothing");
     Facts on_deck = deck;   // (on the Deck itself, its APU and SteamOS as they are)
     on_deck.env = "adaptive";
     expect(choose(on_deck).pstate == STANDARD && choose(on_deck).adapt && looked_at(on_deck), "adaptive on the Steam Deck: from the standard");
@@ -1027,6 +1063,50 @@ TEST_CASE("the GPU clock's rules and its thread") {
         expect(no_worker(at_peak, PEAK) == NoWorker::peak && at_peak.asked.empty() && !at_peak.reads,
                "no thread at the peak already: nothing to do");
     }
+
+    // (gpu_clock.h Apu: which APUs are handheld-class, as amdgpu and the system say them)
+    {
+        Apu van_gogh;   // (the Deck: Van Gogh, 8 units, 128 bits, its battery, 15 W by default)
+        van_gogh.read = van_gogh.fusion = van_gogh.battery = true, van_gogh.cus = 8, van_gogh.bus_bits = 128, van_gogh.power_uw = 15'000'000;
+        expect(!not_handheld(van_gogh), "the Deck's APU: handheld-class");
+        Apu ally = van_gogh;   // (Phoenix in a ROG Ally or a Legion Go: no power file, as amdgpu has it on APUs but Van Gogh)
+        ally.cus = 12, ally.power_uw = -1;
+        expect(!not_handheld(ally), "a Phoenix handheld, no power file: handheld-class (the limit is not asked)");
+        Apu z2e = ally;   // (Strix Point, the Z2 Extreme: 16 units, the most that count)
+        z2e.cus = 16;
+        expect(!not_handheld(z2e), "16 compute units: handheld-class");
+        z2e.cus = 17;
+        expect(not_handheld(z2e) && strstr(not_handheld(z2e), "16 compute units"), "17 compute units: not");
+        Apu halo = ally;   // (Strix Halo, Ryzen AI MAX+ 395: 40 units, 256 bits, in a laptop with a battery)
+        halo.cus = 40, halo.bus_bits = 256;
+        expect(not_handheld(halo) != nullptr, "a Strix Halo laptop: not handheld-class");
+        Apu halo16 = halo;   // (its 16-unit Radeon 8040S: kept out by its bus)
+        halo16.cus = 16;
+        expect(not_handheld(halo16) && strstr(not_handheld(halo16), "256 bits"), "a 16-unit Strix Halo, 256-bit bus: not");
+        halo16.bus_bits = 512;
+        expect(not_handheld(halo16) != nullptr, "a wider bus still: not");
+        Apu old_kernel = ally;   // (an older kernel's shorter answer: the bus not said, the rest as read)
+        old_kernel.bus_bits = 0;
+        expect(!not_handheld(old_kernel), "the bus not said: the units and the battery decide");
+        old_kernel.bus_bits = 255;
+        expect(!not_handheld(old_kernel), "a bus under 256 bits: handheld-class");
+        Apu desktop = ally;   // (an 8700G or a 7840HS mini PC: no battery)
+        desktop.battery = false;
+        expect(not_handheld(desktop) && strstr(not_handheld(desktop), "battery"), "the same APU with no battery: not");
+        Apu discrete = ally;
+        discrete.fusion = false;
+        expect(not_handheld(discrete) && strstr(not_handheld(discrete), "FUSION"), "not an APU, in a laptop: not");
+        Apu unread_info = ally;
+        unread_info.read = false;
+        expect(not_handheld(unread_info) != nullptr, "the device info not read: not");
+        Apu no_units = ally;
+        no_units.cus = 0;
+        expect(not_handheld(no_units) != nullptr, "no compute units said: not");
+        Apu with_power = ally;   // (a power limit, where there is one, decides nothing)
+        with_power.power_uw = 54'000'000;
+        expect(!not_handheld(with_power), "a power limit read: logged, not asked");
+    }
+
     // (the start: what is asked of the device, in what order, for each answer it gives)
     {
         Facts deck;
@@ -1151,9 +1231,32 @@ TEST_CASE("the GPU clock's rules and its thread") {
         desk.env = "adaptive";
         FakeStart desk_adaptive;
         start(desk_adaptive, desk);
-        expect(desk_adaptive.calls == "nlro" && desk_adaptive.own_level == "auto" && desk_adaptive.asked == NONE &&
+        expect(desk_adaptive.calls == "nplro" && desk_adaptive.own_level == "auto" && desk_adaptive.asked == NONE &&
                    desk_adaptive.adapted == NONE,
-               "start, RX_VK_GPU_CLOCK=adaptive on another AMD GPU at auto: measured on the Deck only, the driver's own, said, "
-               "nothing opened");
+               "start, RX_VK_GPU_CLOCK=adaptive on another AMD GPU at auto, not a handheld-class APU: checked, the driver's "
+               "own, said, nothing opened for a state");
+        FakeStart handheld_apu;
+        handheld_apu.hh = true;
+        start(handheld_apu, desk);
+        expect(handheld_apu.calls == "nplrfcsha" && handheld_apu.asked == STANDARD && handheld_apu.adapted == STANDARD,
+               "start, RX_VK_GPU_CLOCK=adaptive on a handheld-class AMD APU: checked, then the Deck's start, the rule's thread");
+        FakeStart handheld_no_node;
+        handheld_no_node.known = false, handheld_no_node.hh = true;
+        start(handheld_no_node, desk);
+        expect(handheld_no_node.calls == "n", "start, adaptive, no render node known: not checked, nothing read");
+        Facts deck_adaptive = deck;
+        deck_adaptive.env = "adaptive";
+        FakeStart on_deck;
+        start(on_deck, deck_adaptive);
+        expect(on_deck.calls == "nlrfcsha", "start, adaptive on the Deck: no APU check, the Deck's start as before");
+        FakeStart deck_auto;
+        start(deck_auto, deck);
+        expect(deck_auto.calls == "nlrfcsha", "start, Auto on the Deck: no APU check");
+        Facts desk_one = desk;
+        desk_one.env = "1";
+        FakeStart one_here;
+        one_here.hh = true;
+        start(one_here, desk_one);
+        expect(one_here.calls == "nlro", "start, RX_VK_GPU_CLOCK=1 on another AMD GPU: no APU check, the driver's own");
     }
 }

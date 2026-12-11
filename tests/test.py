@@ -331,11 +331,37 @@ def build_errors(log):
     return out
 
 
+def tsv_output(field):
+    """A mutants.tsv output field as the regex it carries: cuts.py _cmake_output writes the hex of its UTF-8; None for
+    none ("-", or "" in a row from before the column), never a pattern: a regex "-" is written as 2d"""
+    return bytes.fromhex(field).decode("utf-8") if field not in ("", "-") else None
+
+
+def run_verdict(returncode, out, want):
+    """None when a mutant's run caught it, else why not. A mutant without output (want None) is caught by any
+    nonzero status, a crash included, as before. A mutant opts in to a strict catch by naming its output (cuts.toml
+    `output`, a regex): then only a normal exit with a nonzero status and that output in its stdout and stderr catch it,
+    and a crash never does, as it proves no check failed: on POSIX a negative status (killed by a signal), on Windows an
+    NTSTATUS exception code (0xC0000000 and up but 0xFFFFFFFF, an exit(-1); and 0x80000003, a breakpoint)"""
+    if returncode == 0:
+        return "PASSES"
+    if want is None:
+        return None
+    if returncode < 0:
+        return "crashed (signal %d)" % -returncode
+    if os.name == "nt" and (0xC0000000 <= returncode < 0xFFFFFFFF or returncode == 0x80000003):
+        return "crashed (0x%08X)" % returncode
+    if not re.search(want, out):
+        return "failed without its output (%s)" % want
+    return None
+
+
 def run_mutants(a, build, areas, results, t):
-    """Each mutant must fail its check's run; one that does not build is an error unless it says build_fails"""
+    """Each mutant must fail its check's run (run_verdict); one that does not build is an error unless it says
+    build_fails"""
     # mutants.tsv: target, check, executable, what it breaks, ARGS and ENV ("|"-joined), build_fails, build_error,
-    # times_out
-    rows = [r + [""] * (9 - len(r)) for r in read_lines(build / "mutants.tsv") if len(r) >= 4]
+    # times_out, output (a row without the later columns takes them as none)
+    rows = [r + [""] * (10 - len(r)) for r in read_lines(build / "mutants.tsv") if len(r) >= 4]
     if not gpu_on():   # (a gpu check's mutants need a device too)
         gpu = set(listed(build, ["-L", "^gpu$"]))
         rows = [r for r in rows if r[1] not in gpu]
@@ -366,7 +392,8 @@ def run_mutants(a, build, areas, results, t):
 
     def judge(row):
         """None when the mutant is caught, else what is wrong"""
-        target, check, exe, what, args, envs, build_fails, build_error, times_out = row[:9]
+        target, check, exe, what, args, envs, build_fails, build_error, times_out, output = row[:10]
+        output = tsv_output(output)
         if check in broken:
             return "its check itself does not build or pass"
         if check in skipped:   # (its check can't run on this machine: nothing to judge)
@@ -387,17 +414,19 @@ def run_mutants(a, build, areas, results, t):
         env.update(kv.split("=", 1) for kv in envs.split("|") if "=" in kv)
         try:
             r = subprocess.run([exe] + [x for x in args.split("|") if x], cwd=ROOT, capture_output=True, timeout=300, env=env)
-            return None if r.returncode else "PASSES"
+            return run_verdict(r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace"), output)
         except subprocess.TimeoutExpired:   # (a hang is no catch unless the mutant says it may: times_out, ~name)
             return None if times_out == "1" else "TIMES OUT (300 s; times_out = true if that is its catch)"
     with concurrent.futures.ThreadPoolExecutor(a.jobs or JOBS) as pool:
         judged = list(zip(rows, pool.map(judge, rows)))
     # (a cut's mutant is built into every check that includes the cut: caught when one of them fails on it, as a check
-    # of one setting may rightly pass on code another setting's check catches; __m<N> targets are MUTANTS blocks)
+    # of one setting may rightly pass on code another setting's check catches, or fail it another way; __m<N> targets
+    # are MUTANTS blocks)
     caught_cut = {row[3] for row, problem in judged if problem is None and not re.search(r"__m\d+$", row[0])}
     here = [row for row, problem in judged if problem == "skipped here"]
+    run_misses = ("PASSES", "crashed", "failed without its output")
     problems = [(row, problem) for row, problem in judged
-                if problem and problem != "skipped here" and not (problem == "PASSES" and row[3] in caught_cut)]
+                if problem and problem != "skipped here" and not (problem.startswith(run_misses) and row[3] in caught_cut)]
     for row in here:
         say("MUTANT SKIPPED HERE: %s: %s (its check skips on this machine)" % (row[1], row[3]))
     for row, problem in problems:

@@ -7,15 +7,16 @@ ls_test(gcn_mesh_shared_warp SOURCES gcn_mesh_shared_warp.cpp CUTS gcn_shared_wa
         INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wall)
 ls_test(gpu_arch SOURCES gpu_arch.cpp INCLUDES "${REPO}/gpu/vk" FLAGS -O1 WARN)
 ls_test(gpu_choice SOURCES gpu_choice.cpp WARN)
-ls_test(gpu_clock SOURCES gpu_clock.cpp WARN)
-ls_test(gpu_clock_old_drm SOURCES gpu_clock.cpp DEFINES OLD_DRM NEEDS linux WARN)
+ls_test(gpu_clock SOURCES gpu_clock.cpp CUTS gpu_clock_rules gpu_clock_waits INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(gpu_clock_old_drm SOURCES gpu_clock.cpp CUTS gpu_clock_rules gpu_clock_waits DEFINES OLD_DRM NEEDS linux
+        INCLUDES "${REPO}/gpu/vk" WARN)
 # (vk_gpu_clock.cpp's system calls recorded: --wrap reaches std::thread's pthread_create only with libstdc++ linked in)
 set(gpu_clock_wraps -static-libstdc++ -static-libgcc)
 foreach(w open fstat ioctl close fopen fgets fclose openat open64 creat read write pread pwrite dup dup2 dup3 fcntl syscall
           fopen64 fdopen freopen fread fgetc getc getline fstatat stat lstat access faccessat euidaccess eaccess statx readlink
           readlinkat opendir realpath lseek lseek64 fsync fdatasync ftruncate readv writev flock stat64 lstat64 fstat64 fstatat64
           __xstat __xstat64 __lxstat __lxstat64 __fxstat __fxstat64 __fxstatat __fxstatat64 clock_nanosleep usleep sleep
-          pthread_create clock_gettime nanosleep)
+          pthread_create clock_gettime nanosleep readdir closedir fdopendir readdir64 scandir)
   list(APPEND gpu_clock_wraps "-Wl,--wrap=${w}")
 endforeach()
 ls_test(gpu_clock_device SOURCES gpu_clock_device.cpp CUTS gpu_clock_device NO_DOCTEST NEEDS linux INCLUDES "${REPO}/gpu/vk"

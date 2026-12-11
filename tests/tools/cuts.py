@@ -8,9 +8,11 @@ A cut is one or more parts of one source, each `block` (from the marker to the b
 or `between` (from the start marker up to the end marker: an end with a word in it must be the only one after the start
 unless the part says `end_first = true`; one of punctuation and spaces alone is the first after it), joined by
 newlines, then `strip`ped and `replace`d. A marker that is missing or appears twice is an error naming the cut, its source and the marker. A mutant is the cut with more
-replacements; its check must fail on it (`mise run test -- --mutants`; a run that times out counts only with `times_out =
-true`), or, with `build_fails = true` (say why in a comment), it must fail to compile with a static_assert's failure, or
-with the compiler message `build_error` (a regex) names. Standard library only.
+replacements; its check must fail on it (`mise run test -- --mutants`: any nonzero status; a mutant that names `output`, a
+regex, opts in to a strict catch: a normal exit with a nonzero status, never a crash, and its output must match; a run
+that times out counts only with `times_out = true`),
+or, with `build_fails = true` (say why in a comment), it must fail to compile with a static_assert's failure, or with the
+compiler message `build_error` (a regex) names. Standard library only.
 """
 import argparse
 import re
@@ -268,6 +270,25 @@ def _cmake_regex(name, m):
     return rx.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
 
 
+def _cmake_output(name, m):
+    """A mutant's output (a regex its run's stdout and stderr must match for a catch, which then also refuses a crash),
+    as the hex of its UTF-8 so no character of it can split or end a CMake list or a mutants.tsv row (tests/test.py
+    judge decodes it); "-" when it has none"""
+    rx = m.get("output")
+    if rx is None:
+        return "-"
+    if m.get("build_fails"):
+        raise CutError("cuts: %s mutant %r: output on a build_fails mutant, which never runs" % (name, m["name"]))
+    try:
+        empty = re.compile(rx).search("")
+    except re.error as e:
+        raise CutError("cuts: %s mutant %r: output is not a regex: %s" % (name, m["name"], e)) from None
+    if empty:   # (it would match any run's output: it proves nothing)
+        raise CutError("cuts: %s mutant %r: output %r matches the empty string, so any run; name the text that proves "
+                       "the catch" % (name, m["name"], rx))
+    return rx.encode("utf-8").hex()
+
+
 def cmake(out, dirs):
     """add_custom_command per cut and mutant; LS_CUT_MUTANTS_<name> = their count, LS_CUT_MUTANT_*_<name> their fields"""
     me = Path(__file__).resolve().as_posix()
@@ -298,7 +319,8 @@ def cmake(out, dirs):
         fields = {"NAMES": lambda m: m["name"].replace(";", ",").replace('"', "'"),
                   "BUILD_FAILS": lambda m: "1" if m.get("build_fails") else "0",
                   "BUILD_ERRORS": lambda m: _cmake_regex(name, m),
-                  "TIMES_OUT": lambda m: "1" if m.get("times_out") else "0"}
+                  "TIMES_OUT": lambda m: "1" if m.get("times_out") else "0",
+                  "OUTPUTS": lambda m: _cmake_output(name, m)}
         for field, value in fields.items():
             lines.append('set(LS_CUT_MUTANT_%s_%s "%s")' % (field, name, ";".join(map(value, mutants))))
     write_if_changed(out, "\n".join(lines) + "\n")

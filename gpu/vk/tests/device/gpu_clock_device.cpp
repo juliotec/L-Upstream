@@ -62,6 +62,7 @@ void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 bool replay_render_thread_on();
 } // namespace mkwvk
 
+#include <cstddef>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -88,6 +89,7 @@ bool replay_render_thread_on();
 #include <sys/sysmacros.h>
 
 #include "cut/gpu_clock_device.inc"
+#include "gpu_clock_mutant.h"   // (a mutant's run: the line that proves its own check failed)
 
 namespace {
 
@@ -95,6 +97,27 @@ namespace {
 constexpr int kFd = 900;   // (the render node's descriptor)
 constexpr unsigned long kCtxIoctl = 0xC0106442UL;   // (DRM_IOCTL_AMDGPU_CTX: _IOWR('d', 0x42, 16 bytes), as the kernel has it)
 constexpr unsigned long kVersionIoctl = 0xC0406400UL;   // (DRM_IOCTL_VERSION: _IOWR('d', 0x00, 64 bytes) on a 64-bit system)
+constexpr unsigned long kInfoIoctl = 0x40206445UL;   // (DRM_IOCTL_AMDGPU_INFO: _IOW('d', 0x45, 32 bytes), as the kernel has it)
+static_assert(mkwvk::kIoctlAmdgpuInfo == kInfoIoctl, "vk_gpu_clock.cpp's DRM_IOCTL_AMDGPU_INFO");
+// (struct drm_amdgpu_info's layout and the device info's offsets as the kernel's uapi gives them, checked where its header
+// is missing too: return_pointer at 0, return_size at 8, query at 12, 32 bytes; cu_active_number 48, ids_flags 136,
+// vram_bit_width 180; AMDGPU_INFO_DEV_INFO 0x16, AMDGPU_IDS_FLAGS_FUSION 1)
+static_assert(sizeof(mkwvk::Info) == 32 && offsetof(mkwvk::Info, pointer) == 0 && offsetof(mkwvk::Info, size) == 8 &&
+                  offsetof(mkwvk::Info, query) == 12 && mkwvk::kCusAt == 48 && mkwvk::kFlagsAt == 136 && mkwvk::kBusAt == 180 &&
+                  mkwvk::kInfoDevice == 0x16 && mkwvk::kFusion == 1,
+              "vk_gpu_clock.cpp's device-info query is the kernel's uapi");
+#if __has_include(<drm/amdgpu_drm.h>)
+#include <drm/amdgpu_drm.h>
+static_assert(DRM_IOCTL_AMDGPU_INFO == mkwvk::kIoctlAmdgpuInfo && sizeof(struct drm_amdgpu_info) == sizeof(mkwvk::Info) &&
+                  offsetof(struct drm_amdgpu_info, return_pointer) == offsetof(mkwvk::Info, pointer) &&
+                  offsetof(struct drm_amdgpu_info, return_size) == offsetof(mkwvk::Info, size) &&
+                  offsetof(struct drm_amdgpu_info, query) == offsetof(mkwvk::Info, query) &&
+                  AMDGPU_INFO_DEV_INFO == mkwvk::kInfoDevice && AMDGPU_IDS_FLAGS_FUSION == mkwvk::kFusion &&
+                  offsetof(struct drm_amdgpu_info_device, cu_active_number) == mkwvk::kCusAt &&
+                  offsetof(struct drm_amdgpu_info_device, ids_flags) == mkwvk::kFlagsAt &&
+                  offsetof(struct drm_amdgpu_info_device, vram_bit_width) == mkwvk::kBusAt,
+              "vk_gpu_clock.cpp's device-info query is the kernel's");
+#endif
 static_assert(sizeof(void*) != 8 || mkwvk::kIoctlVersion == kVersionIoctl, "vk_gpu_clock.cpp's DRM_IOCTL_VERSION");
 #if __has_include(<drm/drm.h>)
 #include <drm/drm.h>
@@ -123,6 +146,19 @@ struct System {
     bool has_primary = true;            // (the primary node too, 226:0, as the Deck's GPU has it)
     std::vector<std::string> reads;     // (the level file's next reads, in turn, before `level`: "(none)" no file, "" empty,
                                         // "(torn)<text>": fgets copies <text> and then fails, as an I/O error after a part)
+    // (adaptive off the Deck: amdgpu's device info, as DRM_IOCTL_AMDGPU_INFO answers it, and the files and folders the
+    // handheld APU check reads; by default an APU, 12 units, 128 bits, no battery and no power file: not handheld-class)
+    bool info_refused = false;
+    uint64_t ids_flags = 0x7;   // (AMDGPU_IDS_FLAGS_FUSION | PREEMPTION | TMZ, as amdgpu_kms.c sets them on an APU)
+    std::map<std::string, int> reads_left;   // (a handheld check's file opened that many times, then gone: unplugged)
+    std::map<std::string, int> open_errors, read_errors;   // (a file whose fopen, or whose fgets, fails with this errno)
+    std::map<std::string, int> absent_for;   // (a file not there for that many opens, then there: a supply being added)
+    int fds_open = 0, dirs_open = 0;          // (the node's descriptors and the folders open now)
+    uint32_t cus = 12, bus_bits = 128;
+    std::map<std::string, std::string> files;               // (a file's one line)
+    std::map<std::string, std::vector<std::string>> dirs;   // (a folder's entries, in readdir's order)
+    std::map<std::string, int> dir_errors, list_errors;   // (a folder whose opendir fails, or whose readdir fails after its
+                                                         // entries, with this errno)
 };
 System sys;
 std::mutex mu;
@@ -136,6 +172,7 @@ std::map<FILE*, std::unique_ptr<std::string>> stream_bytes;   // (a made-up stre
 std::map<FILE*, int> streams;   // (the streams open now, by their numbers; a closed one's address may come back for another)
 std::map<FILE*, int> gone;      // (the streams closed, by their numbers, until the address comes back)
 std::map<FILE*, std::string> torn;   // (a stream whose fgets copies this and fails)
+std::map<FILE*, int> read_fails;      // (a stream whose fgets fails with this errno: System::read_errors)
 std::string level_text;         // (the level file's bytes as the last fopen gave them)
 
 void record(const std::string& s) {
@@ -151,8 +188,10 @@ std::string fmt(const char* f, ...) {
     va_end(ap);
     return b;
 }
+int folders_left = 0;   // (cases that left a folder open: each case's opendir closed again before the next starts)
 void reset(const System& s = System()) {
     std::lock_guard lk(mu);
+    if (sys.dirs_open) folders_left++;
     sys = s;
     calls.clear(), logs.clear();
     skew_at_standard.store(-1), peak_asked.store(false);
@@ -236,6 +275,7 @@ int __wrap_open(const char* path, int flags, ...) {
         errno = EACCES;
         return -1;
     }
+    sys.fds_open++;
     return sys.fd;
 }
 int __wrap_fstat(int fd, struct stat* st) {
@@ -258,6 +298,15 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
     unsigned char* arg = (unsigned char*)va_arg(ap, void*);   // (as glibc's ioctl reads it: the request's pointer)
     va_end(ap);
     uint32_t in[4] = {};
+    if (req == kInfoIoctl) {   // (amdgpu's device info: its size and query recorded, the answer written as the kernel does)
+        uint32_t size, query;   // (at struct drm_amdgpu_info's offsets, not through the renderer's struct)
+        memcpy(&size, arg + 8, 4), memcpy(&query, arg + 12, 4);
+        const int r = ioctl_answer(fd, req, in, arg);
+        const int e = errno;
+        record(fmt("ioctl %d %#lx info size=%u query=%#x", fd, req, size, query));
+        errno = e;
+        return r;
+    }
     if (req == kCtxIoctl) memcpy(in, arg, sizeof in);
     if (req == kCtxIoctl && in[0] == 6 && in[1] == 4) peak_asked.store(true);
     if (req == kCtxIoctl && in[0] == 6 && in[1] == 1 && peak_asked.load()) {
@@ -277,6 +326,17 @@ int ioctl_answer(int fd, unsigned long req, const uint32_t* in, unsigned char* a
         mkwvk::Version* v = (mkwvk::Version*)(void*)arg;
         memcpy(v->name, sys.driver.data(), std::min(v->name_len, sys.driver.size()));
         v->name_len = sys.driver.size();
+        return 0;
+    }
+    if (fd == sys.fd && req == kInfoIoctl) {   // (the fields read, each where the caller made room for it)
+        uint64_t pointer;
+        uint32_t size, query;   // (struct drm_amdgpu_info: return_pointer at 0, return_size at 8, query at 12)
+        memcpy(&pointer, arg, 8), memcpy(&size, arg + 8, 4), memcpy(&query, arg + 12, 4);
+        if (sys.info_refused || query != 0x16) return errno = EINVAL, -1;
+        unsigned char* out = (unsigned char*)(uintptr_t)pointer;
+        if (size >= 48 + 4) memcpy(out + 48, &sys.cus, 4);
+        if (size >= 136 + 8) memcpy(out + 136, &sys.ids_flags, 8);
+        if (size >= 180 + 4) memcpy(out + 180, &sys.bus_bits, 4);
         return 0;
     }
     if (fd != sys.fd || req != kCtxIoctl) {
@@ -326,10 +386,22 @@ int __wrap_clock_gettime(clockid_t c, struct timespec* ts) {
 }
 int __wrap_close(int fd) {
     record(fmt("close %d", fd));
+    if (fd == sys.fd) sys.fds_open--;
     return fd == sys.fd ? 0 : (errno = EBADF, -1);
 }
 FILE* __wrap_fopen(const char* path, const char* mode) {
     std::lock_guard lk(mu);
+    if (const auto a = sys.absent_for.find(path); a != sys.absent_for.end() && a->second > 0) {   // (not there yet)
+        a->second--;
+        calls.push_back(fmt("fopen %s %s (none)", path, mode));
+        errno = ENOENT;
+        return nullptr;
+    }
+    if (const auto e = sys.open_errors.find(path); e != sys.open_errors.end()) {   // (there, but not to be opened)
+        calls.push_back(fmt("fopen %s %s (errno %d)", path, mode, e->second));
+        errno = e->second;
+        return nullptr;
+    }
     const bool level_path = path == fmt("/sys/dev/char/%lld:%lld/device/power_dpm_force_performance_level",
                                         (long long)sys.major, (long long)sys.minor);
     std::string text = sys.level;
@@ -341,7 +413,10 @@ FILE* __wrap_fopen(const char* path, const char* mode) {
     }
     const bool tear = level_path && text.rfind("(torn)", 0) == 0;
     if (tear) text = text.substr(6);
-    const bool ours = level_path && file;
+    auto other = sys.files.find(path);   // (a file of the handheld APU check)
+    if (other != sys.files.end() && sys.reads_left.count(path) && sys.reads_left[path]-- <= 0) other = sys.files.end();
+    if (!level_path && other != sys.files.end()) text = other->second, file = true, empty = false;
+    const bool ours = (level_path && file) || other != sys.files.end();
     FILE* f = nullptr;
     std::unique_ptr<std::string> bytes;
     if (ours) {
@@ -352,6 +427,8 @@ FILE* __wrap_fopen(const char* path, const char* mode) {
     const int n = f ? ++opened : 0;
     if (f) streams[f] = n, gone.erase(f);
     if (f && tear) torn[f] = text;
+    if (f) read_fails.erase(f);
+    if (f && sys.read_errors.count(path)) read_fails[f] = sys.read_errors[path];
     calls.push_back(f ? fmt("fopen %s %s #%d", path, mode, n) : fmt("fopen %s %s (none)", path, mode));
     if (!f) errno = ENOENT;
     return f;
@@ -364,6 +441,7 @@ char* __wrap_fgets(char* s, int n, FILE* f) {
             return nullptr;
         }
         calls.push_back(fmt("fgets #%d %d", streams[f], n));
+        if (read_fails.count(f)) return errno = read_fails[f], nullptr;   // (the read refused: a device going away)
         if (torn.count(f) && n > 0) {   // (the part copied, then the error: the buffer's bytes not a line)
             const std::string& part = torn[f];
             const size_t k = std::min(part.size(), (size_t)n - 1);
@@ -422,7 +500,48 @@ NOT_OURS(int, eaccess, (const char*, int), -1)
 NOT_OURS(int, statx, (int, const char*, int, unsigned, void*), -1)
 NOT_OURS(ssize_t, readlink, (const char*, char*, size_t), -1)
 NOT_OURS(ssize_t, readlinkat, (int, const char*, char*, size_t), -1)
-NOT_OURS(DIR*, opendir, (const char*), nullptr)
+// (the folders the handheld APU check lists: opened and closed recorded, the entries from sys.dirs)
+struct FakeDir {
+    std::string path;
+    std::vector<std::string> names;
+    size_t at = 0;
+    dirent entry{};
+    int fail = 0;   // (readdir's errno after the entries: System::list_errors)
+};
+DIR* __wrap_opendir(const char* path) {
+    std::lock_guard lk(mu);
+    const auto it = sys.dirs.find(path);
+    const auto refused = sys.dir_errors.find(path);
+    if (refused != sys.dir_errors.end()) {
+        calls.push_back(fmt("opendir %s (refused)", path));
+        return errno = refused->second, nullptr;
+    }
+    calls.push_back(fmt("opendir %s%s", path, it == sys.dirs.end() ? " (none)" : ""));
+    if (it == sys.dirs.end()) return errno = ENOENT, nullptr;
+    sys.dirs_open++;
+    const auto cut = sys.list_errors.find(path);
+    return (DIR*)(void*)new FakeDir{path, it->second, 0, dirent{}, cut == sys.list_errors.end() ? 0 : cut->second};
+}
+dirent* __wrap_readdir(DIR* dir) {
+    FakeDir* d = (FakeDir*)(void*)dir;
+    if (d->at >= d->names.size()) {
+        if (d->fail) errno = d->fail;   // (the real readdir leaves errno as it was at its end, and sets it on a failure)
+        return nullptr;
+    }
+    d->entry = dirent{};
+    snprintf(d->entry.d_name, sizeof d->entry.d_name, "%s", d->names[d->at++].c_str());
+    return &d->entry;
+}
+int __wrap_closedir(DIR* dir) {
+    FakeDir* d = (FakeDir*)(void*)dir;
+    record("closedir " + d->path);
+    sys.dirs_open--;
+    delete d;
+    return 0;
+}
+NOT_OURS(DIR*, fdopendir, (int), nullptr)
+NOT_OURS(void*, readdir64, (DIR*), nullptr)
+NOT_OURS(int, scandir, (const char*, void*, void*, void*), -1)
 NOT_OURS(char*, realpath, (const char*, char*), nullptr)
 NOT_OURS(int, stat64, (const char*, void*), -1)
 NOT_OURS(int, lstat64, (const char*, void*), -1)
@@ -471,10 +590,34 @@ NOT_OURS(int, lstat, (const char*, struct stat*), -1)
 namespace {
 
 int failures = 0;
+// (GPU_CLOCK_DEVICE_FIRST_FAILURE=1, to run a negative control (cuts.toml's mutants) by hand: the run ends at the first check
+// that fails, as a failure there is all a control needs; a run without it checks every case)
+const bool first_failure_ends = [] {
+    const char* v = getenv("GPU_CLOCK_DEVICE_FIRST_FAILURE");
+    return v && !strcmp(v, "1");
+}();
+// (a negative control that names the check meant to catch it, its GPU_CLOCK_MUTANT_CATCH (cuts.toml): the run ends at its
+// first failure, which prints the line the mutant's `output` asks for only where that failure's line holds the text
+// (gpu_clock_mutant.h); a failure at another check, a crash or any other end comes without it: reported not caught)
+// (a check failed, its FAIL line printed: counted, and the run ended there under first_failure_ends or a mutant's catch)
+void failed(const std::string& line) {
+    failures++;
+#ifdef GPU_CLOCK_MUTANT_CATCH
+    if (line.find(GPU_CLOCK_MUTANT_CATCH) != std::string::npos) gpu_clock_mutant::caught();
+    printf("NOT CAUGHT HERE: the first failure is not the check meant to catch this mutant (%s)\n", GPU_CLOCK_MUTANT_CATCH);
+    fflush(nullptr);
+    _exit(1);
+#endif
+    if (first_failure_ends) {
+        fflush(stdout);
+        fflush(stderr);
+        _exit(1);
+    }
+}
 void check(bool ok, const std::string& what) {
     if (!ok) {
         printf("FAIL  %s\n", what.c_str());
-        failures++;
+        failed("FAIL  " + what);
     }
 }
 // (a rule's thread that missed its deadline may still run: the test stops here, before another case or the teardown
@@ -482,6 +625,7 @@ void check(bool ok, const std::string& what) {
 void must(bool ok, const std::string& what) {
     if (ok) return;
     printf("FAIL  %s (stopped here: the rule's thread may still run)\n", what.c_str());
+    failed("FAIL  " + what + " (stopped here: the rule's thread may still run)");
     fflush(stdout);
     fflush(stderr);
     _exit(1);
@@ -496,7 +640,7 @@ void calls_are(const std::string& what, const std::vector<std::string>& want) {
     std::lock_guard lk(mu);
     if (calls != want) {
         printf("FAIL  %s: the calls were%s\n      not%s\n", what.c_str(), joined(calls).c_str(), joined(want).c_str());
-        failures++;
+        failed("FAIL  " + what + ": the calls were");
     }
 }
 bool logged(const char* part);
@@ -531,7 +675,7 @@ void calls_between_are(const std::string& what, const std::string& first, const 
     const std::vector<std::string> got(from, end == calls.end() ? end : end + 1);
     if (got != want) {
         printf("FAIL  %s: the calls were%s\n      not%s\n", what.c_str(), joined(got).c_str(), joined(want).c_str());
-        failures++;
+        failed("FAIL  " + what + ": the calls were");
     }
 }
 // (the trace up to and with the first `last`: what a thread did after it is the next check's)
@@ -541,7 +685,7 @@ void calls_through_are(const std::string& what, const std::string& last, const s
     const std::vector<std::string> got(calls.begin(), end == calls.end() ? end : end + 1);
     if (got != want) {
         printf("FAIL  %s: the calls were%s\n      not%s\n", what.c_str(), joined(got).c_str(), joined(want).c_str());
-        failures++;
+        failed("FAIL  " + what + ": the calls were");
     }
 }
 bool logged(const char* part) {
@@ -584,6 +728,24 @@ std::string alloc_on(int fd) { return fmt("ioctl %d %#lx op=1 flags=0 ctx=0 prio
 std::string version_on(int fd) { return fmt("ioctl %d %#lx op=0 flags=0 ctx=0 prio=0", fd, kVersionIoctl); }
 std::string vk_props() {
     return fmt("vkGetPhysicalDeviceProperties2 %p sType %d", (void*)mkwvk::dev.physical, (int)VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+}
+// (adaptive off the Deck, the handheld APU check: the node opened and checked as for the context, amdgpu's device info
+// asked for its first 184 bytes (to vram_bit_width) and the node closed; then the batteries' folder and the card's hwmon
+// folder, each as the case gives them)
+const char* const kSupplies = "/sys/class/power_supply";
+const char* const kHwmon = "/sys/dev/char/226:128/device/hwmon";
+const std::string kInfo = fmt("ioctl %d %#lx info size=184 query=0x16", kFd, kInfoIoctl);
+std::string none_in(const char* dir) { return fmt("opendir %s (none)", dir); }
+std::string probe(const std::string& supplies = none_in(kSupplies), const std::string& hwmon = none_in(kHwmon)) {
+    return kOpen + "|" + kFstat + "|" + kVersion + "|" + kInfo + "|" + kClose + "|" + supplies + "|" + hwmon;
+}
+std::string line_read(const std::string& path, int n, int size) {   // (a file's line: opened, read, closed)
+    return fmt("fopen %s r #%d|fgets #%d %d|fclose #%d", path.c_str(), n, n, size, n);
+}
+std::string no_file(const std::string& path) { return fmt("fopen %s r (none)", path.c_str()); }
+std::string supply(const char* name, const char* file) { return fmt("%s/%s/%s", kSupplies, name, file); }
+std::string power_dir(const char* name) {   // (a supply's power folder: opened, closed)
+    return fmt("opendir %s|closedir %s", supply(name, "power").c_str(), supply(name, "power").c_str());
 }
 
 // (a DrmStart whose node() found the render node: its paths filled)
@@ -870,6 +1032,302 @@ void device(uint32_t vendor, const char* name, bool integrated, bool adapt_polic
 const char* const kDeck = "AMD Custom GPU 0405 (RADV VANGOGH)";
 enum { kAuto = 0, kOff = 1, kPeak = 2, kStandard = 3, kAdaptive = 4 };
 
+// (RX_VK_GPU_CLOCK=adaptive off the Deck: gpu_clock.h Apu, as the device code reads it)
+void handheld_cases() {
+    const char* const kPhoenix = "AMD Radeon 780M (RADV PHOENIX)";
+    // (a Phoenix handheld: an APU, 12 units, 128 bits, a battery beside the charger, no power file. Adapt's start as on the
+    // Deck, with no thread to be had: the standard, then the peak)
+    System ally;
+    ally.no_thread = true;
+    ally.dirs[kSupplies] = {".", "..", "ADP0", "BAT0"};
+    ally.files[supply("ADP0", "type")] = "Mains";
+    ally.files[supply("BAT0", "type")] = "Battery";
+    ally.dirs[supply("BAT0", "power")] = {".", "..", "autosuspend_delay_ms", "control"};
+    device(0x1002, kPhoenix, true, false, kAdaptive);
+    reset(ally);
+    int n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    calls_are("a Phoenix handheld, Adaptive: checked, then Adapt's start",
+              seq({vk_props(),
+                   probe(fmt("opendir %s", kSupplies) + "|" + line_read(supply("ADP0", "type"), n, 32) + "|" +
+                         line_read(supply("BAT0", "type"), n + 1, 32) + "|" + no_file(supply("BAT0", "scope")) + "|" +
+                         power_dir("BAT0") + "|" + no_file(supply("BAT0", "scope")) + "|" + line_read(supply("BAT0", "type"), n + 2, 32) + "|" + fmt("closedir %s", kSupplies)),
+                   level_read(n + 3, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD), level_read(n + 4, 48),
+                   "pthread_create refused", level_read(n + 5, 48), pstate(gpu_clock::PEAK)}));
+    check(logged("vk: GPU clock: RX_VK_GPU_CLOCK=adaptive off the Steam Deck: a handheld-class AMD APU (amdgpu's device info: "
+                 "an APU, 12 compute units, memory bus 128 bits; a battery: yes; the power limit: no power file)"),
+          "a Phoenix handheld: the check's line, each fact as read");
+    check(logged("RX_VK_GPU_CLOCK=adaptive on a handheld-class AMD APU"), "a Phoenix handheld: the start says why");
+
+    // (the Deck's power file, where the card has one: read for the log, the first hwmon folder's, as a number)
+    System with_power = ally;
+    with_power.dirs[kHwmon] = {".", "..", "hwmon7"};   // (as sysfs lists it: the dots first)
+    with_power.files[std::string(kHwmon) + "/hwmon7/power1_cap_default"] = "15000000";
+    reset(with_power);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("a battery: yes; the power limit: 15.0 W by default)"), "a power file: its limit in the log");
+    check(std::find(calls.begin(), calls.end(), fmt("closedir %s", kHwmon)) != calls.end() && sys.dirs_open == 0,
+          "a power file: its folder closed");
+    with_power.files[std::string(kHwmon) + "/hwmon7/power1_cap_default"] = "15 W";
+    reset(with_power);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("the power limit: unavailable)"), "a power file that is not a number: unavailable");
+    check(sys.dirs_open == 0, "a power file that is not a number: its folder closed");
+    with_power.files[std::string(kHwmon) + "/hwmon7/power1_cap_default"] = "15000000";
+    // (a power file there but refused at its open, or at its read: unavailable, not none)
+    System power_refused = with_power;
+    power_refused.open_errors[std::string(kHwmon) + "/hwmon7/power1_cap_default"] = EACCES;
+    reset(power_refused);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("the power limit: unavailable)") && sys.dirs_open == 0, "a power file that cannot be opened: unavailable");
+    System power_unread = with_power;
+    power_unread.read_errors[std::string(kHwmon) + "/hwmon7/power1_cap_default"] = EIO;
+    reset(power_unread);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("the power limit: unavailable)") && sys.dirs_open == 0, "a power file that cannot be read: unavailable");
+    // (the hwmon folder refused at its open, or its listing failing before a power file: unavailable, not none)
+    System hwmon_refused = with_power;
+    hwmon_refused.dir_errors[kHwmon] = EACCES;
+    reset(hwmon_refused);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("the power limit: unavailable)") && sys.dirs_open == 0, "a hwmon folder that cannot be opened: unavailable");
+    System hwmon_cut = with_power;
+    hwmon_cut.dirs[kHwmon] = {".", ".."};   // (the listing fails after the dots, before hwmon7)
+    hwmon_cut.list_errors[kHwmon] = EIO;
+    reset(hwmon_cut);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("the power limit: unavailable)") && sys.dirs_open == 0, "a hwmon folder whose listing fails: unavailable");
+    with_power.files.erase(std::string(kHwmon) + "/hwmon7/power1_cap_default");
+    reset(with_power);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("the power limit: no power file)") && sys.dirs_open == 0, "a hwmon folder with no power file: closed");
+    // (the power file of the render node the device has: renderD129's, though renderD128's says another limit)
+    System second_node = ally;
+    second_node.minor = 129;
+    second_node.dirs[kHwmon] = {".", "..", "hwmon7"};
+    second_node.files[std::string(kHwmon) + "/hwmon7/power1_cap_default"] = "15000000";
+    const std::string hwmon129 = "/sys/dev/char/226:129/device/hwmon";
+    second_node.dirs[hwmon129] = {".", "..", "hwmon3"};
+    second_node.files[hwmon129 + "/hwmon3/power1_cap_default"] = "25000000";
+    reset(second_node);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("a battery: yes; the power limit: 25.0 W by default)"), "a second render node (226:129): its own power file read");
+    check(!logged("the power limit: 15.0 W by default)") && sys.dirs_open == 0,
+          "a second render node (226:129): not renderD128's power file, its folder closed");
+
+    // (only a controller's battery, scope Device, on a desktop with the same APU: not handheld-class, the driver's own)
+    System desk;
+    desk.dirs[kSupplies] = {"ps-controller-battery-aa:bb"};
+    desk.files[supply("ps-controller-battery-aa:bb", "type")] = "Battery";
+    desk.files[supply("ps-controller-battery-aa:bb", "scope")] = "Device";
+    device(0x1002, kPhoenix, true, false, kAdaptive);
+    reset(desk);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    calls_are("an APU on a desktop, a controller's battery: checked, nothing opened for a state",
+              seq({vk_props(),
+                   probe(fmt("opendir %s", kSupplies) + "|" + line_read(supply("ps-controller-battery-aa:bb", "type"), n, 32) +
+                         "|" + line_read(supply("ps-controller-battery-aa:bb", "scope"), n + 1, 32) + "|" +
+                         fmt("closedir %s", kSupplies)),
+                   level_read(n + 2, 48)}));
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"), "a controller's battery: not the system's");
+    check(sys.fds_open == 0 && sys.dirs_open == 0, "a controller's battery: the node closed, no folder left open");
+    check(logged("RX_VK_GPU_CLOCK=adaptive is taken on the Steam Deck and on handheld-class AMD APUs only"),
+          "not handheld-class: the driver's own, said");
+
+    // (Strix Halo's 16-unit part in a laptop: 256 bits, kept out by its bus; the 40-unit one by its units)
+    System halo = ally;
+    halo.cus = 16, halo.bus_bits = 256;
+    reset(halo);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: a memory bus of 256 bits or more") && logged("16 compute units, memory bus 256 bits"),
+          "a 16-unit Strix Halo: not handheld-class, by its bus as read");
+    check(std::find(calls.begin(), calls.end(), kAlloc) == calls.end(), "a 16-unit Strix Halo: no context made");
+    halo.cus = 40;
+    reset(halo);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: more than 16 compute units"), "a 40-unit Strix Halo: not handheld-class");
+
+    // (amdgpu's device info refused, or the node another driver's: nothing read of it, the files still listed, not handheld)
+    System refused = ally;
+    refused.info_refused = true;
+    reset(refused);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: amdgpu's device info was not read") && logged("device info: not read"),
+          "the device info refused: not handheld-class");
+    check(sys.fds_open == 0 && sys.dirs_open == 0, "the device info refused: the node closed, no folder left open");
+    {
+        const auto info = std::find(calls.begin(), calls.end(), kInfo);
+        check(info != calls.end() && info + 1 != calls.end() && info[1] == kClose, "the device info refused: closed right after");
+    }
+
+    // (a controller unplugged during the check: its type read as Battery, then its files gone; not the system's battery)
+    System unplugged;
+    unplugged.dirs[kSupplies] = {"ps-controller-battery-aa:bb"};
+    unplugged.files[supply("ps-controller-battery-aa:bb", "type")] = "Battery";
+    unplugged.reads_left[supply("ps-controller-battery-aa:bb", "type")] = 1;
+    unplugged.dirs[supply("ps-controller-battery-aa:bb", "power")] = {};   // (still there: the type's second read refuses it)
+    device(0x1002, kPhoenix, true, false, kAdaptive);
+    reset(unplugged);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"),
+          "a controller unplugged between its type and its scope: not the system's battery");
+    check(sys.fds_open == 0 && sys.dirs_open == 0, "not handheld-class: the node closed, no folder left open");
+
+    // (a controller going away: its type still Battery, its scope there but its read refused (ENODEV); not the system's)
+    System going = unplugged;
+    going.reads_left.clear();
+    going.files[supply("ps-controller-battery-aa:bb", "scope")] = "Device";
+    going.read_errors[supply("ps-controller-battery-aa:bb", "scope")] = ENODEV;
+    reset(going);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"),
+          "a scope whose read is refused (a device going away): not the system's battery");
+    // (and one whose scope file cannot be opened but is not missing: not the system's either, its type not asked again)
+    System unopened = unplugged;
+    unopened.reads_left.clear();
+    unopened.open_errors[supply("ps-controller-battery-aa:bb", "scope")] = ENODEV;
+    reset(unopened);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"),
+          "a scope that cannot be opened (ENODEV): not the system's battery");
+    calls_through_are("a scope that cannot be opened: the type read once", fmt("closedir %s", kSupplies),
+                      seq({vk_props(), kOpen, kFstat, kVersion, kInfo, kClose,
+                           fmt("opendir %s", kSupplies) + "|" + line_read(supply("ps-controller-battery-aa:bb", "type"), n, 32) +
+                               "|" +
+                               fmt("fopen %s r (errno %d)", supply("ps-controller-battery-aa:bb", "scope").c_str(), ENODEV) +
+                               "|" + fmt("closedir %s", kSupplies)}));
+
+    // (a controller being added: its type there, its scope not yet, nor its power folder: not the system's battery, its
+    // type not read again)
+    System adding;
+    adding.dirs[kSupplies] = {"ps-controller-battery-aa:bb"};
+    adding.files[supply("ps-controller-battery-aa:bb", "type")] = "Battery";
+    reset(adding);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"),
+          "a controller being added (no scope, no power folder yet): not the system's battery");
+    calls_through_are("a controller being added: its power folder asked, its type read once", fmt("closedir %s", kSupplies),
+                      seq({vk_props(), kOpen, kFstat, kVersion, kInfo, kClose,
+                           fmt("opendir %s", kSupplies) + "|" + line_read(supply("ps-controller-battery-aa:bb", "type"), n, 32) +
+                               "|" + no_file(supply("ps-controller-battery-aa:bb", "scope")) + "|" +
+                               fmt("opendir %s (none)", supply("ps-controller-battery-aa:bb", "power").c_str()) + "|" +
+                               fmt("closedir %s", kSupplies)}));
+
+    // (a controller that finished being added between its scope's first ask and its power folder's: its scope, there
+    // now, asked again and saying Device: not the system's battery)
+    System registered;
+    registered.dirs[kSupplies] = {"ps-controller-battery-aa:bb"};
+    registered.files[supply("ps-controller-battery-aa:bb", "type")] = "Battery";
+    registered.files[supply("ps-controller-battery-aa:bb", "scope")] = "Device";
+    registered.absent_for[supply("ps-controller-battery-aa:bb", "scope")] = 1;
+    registered.dirs[supply("ps-controller-battery-aa:bb", "power")] = {};
+    reset(registered);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"),
+          "a controller added during the check: its scope asked again, not the system's battery");
+    calls_through_are("a controller added during the check: the scope asked again, the type read once", fmt("closedir %s", kSupplies),
+                      seq({vk_props(), kOpen, kFstat, kVersion, kInfo, kClose,
+                           fmt("opendir %s", kSupplies) + "|" + line_read(supply("ps-controller-battery-aa:bb", "type"), n, 32) +
+                               "|" + no_file(supply("ps-controller-battery-aa:bb", "scope")) + "|" +
+                               power_dir("ps-controller-battery-aa:bb") + "|" +
+                               line_read(supply("ps-controller-battery-aa:bb", "scope"), n + 1, 32) + "|" +
+                               fmt("closedir %s", kSupplies)}));
+
+    // (and one whose scope, there on the second ask, cannot be read yet (EAGAIN): not the system's, its type not
+    // read again)
+    System registering = registered;
+    registering.read_errors[supply("ps-controller-battery-aa:bb", "scope")] = EAGAIN;
+    reset(registering);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: no battery") && logged("a battery: no"),
+          "a scope there on the second ask but not readable yet: not the system's battery");
+    calls_through_are("a scope there on the second ask but not readable yet: read once more, the type not again",
+                      fmt("closedir %s", kSupplies),
+                      seq({vk_props(), kOpen, kFstat, kVersion, kInfo, kClose,
+                           fmt("opendir %s", kSupplies) + "|" + line_read(supply("ps-controller-battery-aa:bb", "type"), n, 32) +
+                               "|" + no_file(supply("ps-controller-battery-aa:bb", "scope")) + "|" +
+                               power_dir("ps-controller-battery-aa:bb") + "|" +
+                               line_read(supply("ps-controller-battery-aa:bb", "scope"), n + 1, 32) + "|" +
+                               fmt("closedir %s", kSupplies)}));
+    check(sys.dirs_open == 0, "a scope there on the second ask but not readable yet: no folder left open");
+
+    // (a controller listed before the handheld's battery: the controller's refused, the battery still found)
+    System pad_first = ally;
+    pad_first.dirs[kSupplies] = {".", "..", "ps-controller-battery-aa:bb", "BAT0"};
+    pad_first.files[supply("ps-controller-battery-aa:bb", "type")] = "Battery";
+    pad_first.files[supply("ps-controller-battery-aa:bb", "scope")] = "Device";
+    reset(pad_first);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("off the Steam Deck: a handheld-class AMD APU (") && logged("a battery: yes"),
+          "a controller listed before the battery: the battery still found");
+
+    // (a battery that says scope System: the system's)
+    System system_scope = ally;
+    system_scope.files[supply("BAT0", "scope")] = "System";
+    reset(system_scope);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("off the Steam Deck: a handheld-class AMD APU (") && logged("a battery: yes"),
+          "a battery of scope System: handheld");
+
+    // (the render node opened as descriptor 0: asked and closed as any other)
+    System fd0 = ally;
+    fd0.fd = 0;
+    reset(fd0);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("off the Steam Deck: a handheld-class AMD APU (amdgpu's device info: an APU"),
+          "the node as descriptor 0: its device info read");
+    {
+        const auto info = std::find(calls.begin(), calls.end(), fmt("ioctl 0 %#lx info size=184 query=0x16", kInfoIoctl));
+        check(info != calls.end() && info + 1 != calls.end() && info[1] == "close 0",
+              "the node as descriptor 0: closed right after its device info");
+    }
+    System other = ally;
+    other.driver = "virtio_gpu";
+    reset(other);
+    n = stream();
+    mkwvk::gpu_clock_device_created(true);
+    calls_through_are("another driver's node: closed after its name, no device info asked", fmt("closedir %s", kSupplies),
+                      seq({vk_props(), kOpen, kFstat, kVersion, kClose,
+                           fmt("opendir %s", kSupplies) + "|" + line_read(supply("ADP0", "type"), n, 32) + "|" +
+                               line_read(supply("BAT0", "type"), n + 1, 32) + "|" + no_file(supply("BAT0", "scope")) + "|" +
+                               power_dir("BAT0") + "|" + no_file(supply("BAT0", "scope")) + "|" + line_read(supply("BAT0", "type"), n + 2, 32) + "|" + fmt("closedir %s", kSupplies)}));
+    check(std::find(calls.begin(), calls.end(), kInfo) == calls.end(), "another driver's node: amdgpu's query not asked");
+
+    // (not an APU, a laptop's discrete card: not handheld-class)
+    System dgpu = ally;
+    dgpu.ids_flags = 0x6;   // (PREEMPTION | TMZ: no FUSION)
+    device(0x1002, "AMD Radeon RX 7600S (RADV NAVI33)", false, false, kAdaptive);
+    reset(dgpu);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("not a handheld-class AMD APU: not an APU (amdgpu's FUSION flag unset)"), "a discrete card: not an APU");
+    // (an APU whose flags are FUSION alone: handheld-class all the same)
+    System fusion_only = ally;
+    fusion_only.ids_flags = 0x1;
+    device(0x1002, kPhoenix, true, false, kAdaptive);
+    reset(fusion_only);
+    mkwvk::gpu_clock_device_created(true);
+    check(logged("off the Steam Deck: a handheld-class AMD APU ("), "FUSION alone: an APU");
+
+    // (the Deck itself, Adaptive: no APU check, its own start as before)
+    device(0x1002, kDeck, true, true, kAdaptive);
+    reset(ally);
+    mkwvk::gpu_clock_device_created(true);
+    check(std::find(calls.begin(), calls.end(), kInfo) == calls.end() &&
+              std::find(calls.begin(), calls.end(), fmt("opendir %s", kSupplies)) == calls.end() && !logged("off the Steam Deck"),
+          "the Deck, Adaptive: no APU check");
+    // (a handheld-class APU, Auto: nothing read, as before; the default stays the Deck's)
+    device(0x1002, kPhoenix, true, false, kAuto);
+    reset(ally);
+    mkwvk::gpu_clock_device_created(true);
+    calls_are("a Phoenix handheld, Auto: nothing", {});
+}
+
 void whole_cases() {
     unsetenv("SteamDeck");
     mkwvk::render_thread = false;
@@ -992,7 +1450,9 @@ void whole_cases() {
     reset();
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("the OLED's PCI device under another name, Adaptive: not the Deck", seq({vk_props(), level_read(n, 48)}));
+    calls_are("the OLED's PCI device under another name, Adaptive: not the Deck, checked as an APU",
+              seq({vk_props(), probe(), level_read(n, 48)}));
+    check(logged("not a handheld-class AMD APU: no battery"), "Adaptive, an APU with no battery: not handheld-class, said");
     mkwvk::dev.props.deviceID = 0;
 
     // (the Deck, Auto, a level set elsewhere between the state's request and its read back: said, and no rule's thread,
@@ -1095,7 +1555,8 @@ void whole_cases() {
     reset();
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("SteamDeck=0 on an integrated AMD GPU, Adaptive: not the Deck", seq({vk_props(), level_read(n, 48)}));
+    calls_are("SteamDeck=0 on an integrated AMD GPU, Adaptive: not the Deck, checked as an APU",
+              seq({vk_props(), probe(), level_read(n, 48)}));
     unsetenv("SteamDeck");
 
     // (SteamDeck=1 counts on an integrated GPU alone: a discrete one with Adaptive is not the Deck)
@@ -1104,8 +1565,10 @@ void whole_cases() {
     reset();
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("SteamDeck=1 on a discrete GPU, Adaptive: not the Deck", seq({vk_props(), level_read(n, 48)}));
+    calls_are("SteamDeck=1 on a discrete GPU, Adaptive: not the Deck, checked", seq({vk_props(), probe(), level_read(n, 48)}));
     unsetenv("SteamDeck");
+
+    handheld_cases();
 
     // (no thread to be had for the rule: the peak asked on the start's context where the level is still the standard it
     // set, and nothing else; the peak refused: the standard stays)
@@ -1285,6 +1748,7 @@ int main() {
         std::lock_guard lk(mu);
         check(streams.size() <= (mkwvk::gpu_clock_adapting.load() ? 1u : 0u), "every stream closed (but the rule's thread's)");
     }
+    check(folders_left == 0 && sys.dirs_open == 0, "every case closed each folder it opened");
     if (failures) {
         printf("gpu clock device: %d check(s) failed\n", failures);
         return 1;
