@@ -148,6 +148,25 @@ fn a_click_presses_and_a_click_outside_gives_the_input_back() {
     assert_eq!(u.core.focused().0, None);
 }
 
+/// A window's own padding (WINDOW_PAD) when its style gives none; a style's padding, 0 included, instead (a page
+/// against its title bar and its edges: the Progress window's header).
+#[test]
+fn a_windows_padding_is_its_styles_zero_included() {
+    for (style, pad) in [
+        (json!({"size": {"height": 200}}), crate::layout::WINDOW_PAD),
+        (json!({"size": {"height": 200}, "padding": 0}), 0.0),
+    ] {
+        let mut u = Ui::new();
+        u.commit(json!([["style", 1, style], ["create", 1, "Window", {"style": 1}],
+            ["style", 2, {"size": {"height": 50}}], ["create", 2, "Box", {"style": 2}],
+            ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+        u.tick(&Input::default());
+        let w = u.core.window_frame((1, 1)).unwrap();
+        let b = u.core.layout_of(1, 2).unwrap();
+        assert!((b[0] - w[0] - pad).abs() < 0.5 && (b[1] - w[1] - TITLE_BAR - pad).abs() < 0.5, "{pad}: {w:?} {b:?}");
+    }
+}
+
 #[test]
 fn a_lists_row_clicked_is_selected_and_pressed() {
     let mut u = Ui::new();

@@ -432,7 +432,7 @@ const PLACED: Record<string, readonly string[]> = {
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language", "# general", "game_speed",
     "fast_forward_trigger", "fast_forward_speed", "pause_in_background", "field_of_view", "text_speed", "text_size",
     "skip_title_screen", "save_autosaves", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
-    "restart", "quit",
+    "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_marks", "progress_marks_distance",
   ],
   hud_custom: [
     "hud_health_x", "hud_health_y", "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale",
@@ -853,9 +853,9 @@ export default {
     assert.equal(out.find((d) => d.key === "late")?.section, "accessibility",
       "a section the page has not: the page's end");
     assert.deepEqual(keys("gameplay"), ["area_name_banner", "fps_counter_size", "hud", "hud_custom", "interface",
-      "general", "discord_settings"],
+      "general", "discord_settings", "progress"],
       "an anchor not on the page: none (each link at its section's end: Customize HUD Placement's, after HUD layout; " +
-      "Discord status's, before Bug report)");
+      "Discord status's, before Bug report; the Progress heading after)");
     assert.ok(!out.some((d) => d.key === "lost"), "a page the menu has not: not shown");
     assert.deepEqual(out.filter((d) => d.kind === "tab").map((d) => d.key), TABS.map((t) => t.key), "the tabs first");
   },

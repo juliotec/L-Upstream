@@ -1416,16 +1416,17 @@ fn every_example_passes_its_tests() {
 /// their other tests run in. Such a mod's timed tests (TIMED) are a test of their own, which .config/nextest.toml runs
 /// with the machine to itself; its other tests are split into that many tests, which run beside the rest (the menu's
 /// walk every page and control, minutes in one process). every_system_mod_passes_its_tests leaves these mods out.
-const COST_TIMED: [(&str, usize); 3] = [("menu", 16), ("mod-inspector", 3), ("fps-counter", 4)];
+const COST_TIMED: [(&str, usize); 4] = [("menu", 16), ("mod-inspector", 3), ("fps-counter", 4), ("progress", 1)];
 
 /// The tests of COST_TIMED's mods that time their own script CPU (they read game.cpuScale), by the start of their name:
 /// a test that reads it in a shard fails, naming this list.
-const TIMED: [&str; 5] = [
+const TIMED: [&str; 6] = [
     "cost: ",
     "speed: a tab switched to is drawn whole",
     "a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing",
     "every frame well under the script budget",
     "cost: opened with many mods",
+    "in play, the corner panel always shown and the marks on, a second's work stays far under a callback's 5 ms",
 ];
 
 fn timed(test: &str) -> bool {
@@ -1437,7 +1438,7 @@ fn timed(test: &str) -> bool {
 fn passed_floor(name: &str) -> usize {
     match name {
         "menu" | "mods-tab" | "crt" | "colour-vision" | "area-names" | "mod-inspector" | "fps-counter"
-        | "benchmark" | "controller-speaker" => 5,
+        | "benchmark" | "controller-speaker" | "progress" => 5,
         "skip-title" => 4,
         _ => 1,
     }
@@ -1574,9 +1575,15 @@ fn the_fps_counter_passes_its_timed_tests() {
     system_mod_timed_tests_pass("fps-counter");
 }
 
+/// Progress's cost test (a second's work of the corner panel and the labels), alone.
+#[test]
+fn the_progress_passes_its_timed_tests() {
+    system_mod_timed_tests_pass("progress");
+}
+
 /// COST_TIMED's shards, a test each: the menu's parity with the C++ menu's every row, the mod inspector's window over
 /// stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`), the FPS counter's levels over the fake
-/// renderer's statistics (`game.frameStats`).
+/// renderer's statistics (`game.frameStats`), Progress's window, corner panel and labels over `longshot/progress`.
 macro_rules! shards {
     ($($test:ident: $name:literal, $i:literal;)*) => {$(
         #[test]
@@ -1610,6 +1617,7 @@ shards! {
     the_fps_counter_passes_its_tests_1: "fps-counter", 1;
     the_fps_counter_passes_its_tests_2: "fps-counter", 2;
     the_fps_counter_passes_its_tests_3: "fps-counter", 3;
+    the_progress_passes_its_tests_0: "progress", 0;
 }
 
 /// Every shard of COST_TIMED is a test above: a mod's shards can't grow unseen past its tests.

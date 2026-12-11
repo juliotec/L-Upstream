@@ -154,7 +154,7 @@ game/DESIGN.md, "Styles"; the types say each):
   `border`, `size`, `minSize`, `maxSize`, `aspectRatio`, `alignItems`, `alignSelf`, `justifyItems`, `justifySelf`,
   `alignContent`, `justifyContent`, `gap`, `flexDirection`, `flexWrap`, `flexBasis`, `flexGrow`, `flexShrink`,
   `gridTemplateRows`, `gridTemplateColumns`, `gridAutoFlow`, `gridRow`, `gridColumn`. A `Box` runs its children
-  across (taffy's and CSS's `row`); a `Window`'s and a `Scroll`'s run down unless their style gives `flexDirection`;
+  across (taffy's and CSS's `row`); a `Window`'s and a `Scroll`'s run down unless their style gives `flexDirection`; a `Window` keeps 24 px round its contents unless its style gives `padding` (`0`: its contents against its title bar and its edges);
 - **parley's text** (inherited): `color`, `fontSize`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`,
   `wordSpacing`, `font`, `textAlign`, `textWrapMode`. `font` is which fonts come first: `"ui"`, the UI's own (Atkinson
   Hyperlegible Next, the default), or `"game"`, the game's menu fonts, read from the player's own files (the one
@@ -913,7 +913,8 @@ camera (30) and fades over its last `fade` metres (a fifth of it); it hides behi
 `maxDistance` or with its actor gone. Display only: it never takes input.
 
 **Behind the scene** (`occlude`): `"hide"` (the default) hides it when the scene's depth at its point is in front of
-it, `"fade"` dims it, `"none"` draws it anyway; tested at its point a frame or two late, eased over about 0.1 s.
+it, `"fade"` dims it (a label wholly behind the scene keeps 55% of its alpha, so it still reads; a `gfx.world` shape keeps a
+third), `"none"` draws it anyway; tested at its point a frame or two late, eased over about 0.1 s.
 
 ### In the scene: occlude="depth"
 
