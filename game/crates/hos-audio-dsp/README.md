@@ -105,13 +105,11 @@ features alone.
 ```
 # Correctness (default, fast):
 cargo test -p hos-audio-dsp
-python -I -B tests/test_audio_native_dsp.py [--cc clang] [--cargo cargo] [--march x86-64-v3]
-    [--c-march x86-64-v3] [--rust-cpu x86-64]
+mise run test -- -R audio_native_dsp    # host/tests/audio/native_dsp.c: the mixer, C loops against the kernels
 
 # Opt-in timing benchmarks:
 cargo test -p hos-audio-dsp --release -- --ignored timing --nocapture
-python -I -B tests/test_audio_native_dsp.py --bench [--cc clang] [--cargo cargo]
-    [--c-march x86-64-v3] [--rust-cpu x86-64]
+build/tests/<...>/audio_native_dsp --bench     # the check's executable, run by hand: the C loops and each level timed
 ```
 
 The first holds each kernel to its C loop written out a sample at a time in Rust: steps below, at and above 1 and 40 000
@@ -120,7 +118,7 @@ numbers, denormals, and a ramp and a decoder broken on purpose, which must not p
 
 The second is the mixer itself: `host/nn_audio.c` from its constants to `render_frame`'s end compiled around authored
 voices, run with the switch off, on and flipped every frame, and with the kernels held to each level below the CPU's,
-every PCM sample and the state after every frame compared; ten changes that break it must each fail. Among the voices:
+every PCM sample and the state after every frame compared; ten changes that break it (its cut's mutants) must each fail. Among the voices:
 ADPCM with a header, coefficients and a history no encoder writes (the sum passes 32 bits, and the C's wraps as the
 kernel's does; a build with the sanitizer's traps passes it), through a loop's context; a wave buffer of one frame
 that loops. It counts the calls (no voice asked about a sample at a time, a channel's silence looked for once) and
@@ -128,7 +126,8 @@ reads the log's line. The fixture runs without the shell's `HOS_` switches. With
 64 voices on the C loops and on the kernels at each level the CPU has, in turn, on a monotonic clock, and prints the
 medians and every round.
 
-Each side's CPU level is its own: `--c-march` for the C, `--rust-cpu` for the kernels, `--march` for both. A release
+The numbers below were taken with each side built at a CPU level of its own (the C's `-march`, the kernels'
+`-C target-cpu`; the check builds both at their defaults). A release
 compiles the C for x86-64-v3 and carries its Rust at Rust's baseline (`scripts/longshot_builder.py`), so the pairing
 players run is the first below; a build from the checkout gives the Rust the C's level (the builder's `rust.rs`), the
 second, where "held to the baseline" is a build for v3 too. 2026-12-10, a Ryzen 7 5700X3D (levels 1 to 3), Windows,

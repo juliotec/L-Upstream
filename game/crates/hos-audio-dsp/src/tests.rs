@@ -1,6 +1,6 @@
 //! Each kernel against its C loop written out a sample at a time (the loops of host/nn_audio.c, in Rust), on the
 //! values that go wrong first: zero gains, steps below, at and above 1, clipping, values that are not numbers,
-//! denormals. `tests/test_audio_native_dsp.py` compares with the C itself, in the mixer.
+//! denormals. `host/tests/audio/native_dsp.c` compares with the C itself, in the mixer.
 #![allow(unsafe_code)]
 // (the C's loops are written here as the C writes them: by index)
 #![allow(clippy::needless_range_loop)]
@@ -1039,7 +1039,7 @@ fn plan_and_unit_reject_out_of_range_inputs() {
 /// The run kernel's time against the stepping above: a look, never a failure, and a rough one (the tests' profiles
 /// keep the overflow checks the game's leaves out). Opt-in via
 /// `cargo test -p hos-audio-dsp --release -- --ignored --nocapture`. The C itself, in the mixer, built as the game
-/// is, is timed by `tests/test_audio_native_dsp.py --bench`.
+/// is, is timed by `host/tests/audio/native_dsp.c --bench`.
 #[test]
 #[ignore = "opt-in benchmark: cargo test -p hos-audio-dsp --release -- --ignored --nocapture"]
 fn timing() {

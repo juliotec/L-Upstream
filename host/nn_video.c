@@ -31,7 +31,7 @@
 #include "background_pause.h"   /* (Pause in background: a movie's clock leaves the holds out) */
 /* (longshot) A movie's clock (clock_ns, out_ns): the wall's, less the time the game was held by Pause in background
    (host/background_pause.c), as its sound's is: after a hold the movie goes on from the picture it was at, with nothing
-   skipped to catch up. tests/test_pause_background.py */
+   skipped to catch up. host/tests/pause/decide.c */
 static int64_t movie_now(void) { return hos_now_ns() - hos_background_held_ns(); }
 
 #define RESULT_NO_OUTPUT 0x2a1ca   /* (a failure: "no picture yet"; the library polls again) */

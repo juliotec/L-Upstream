@@ -1,0 +1,77 @@
+# Pieces of the device code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
+# a small header it can include.
+
+[gcn_shared_warp_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "bool shared_warp_wanted("
+
+[driver_choice_load_global]
+source = "gpu/vk/vk_main.cpp"
+block = "bool load_global() {"
+
+[device_load_global]
+source = "gpu/vk/vk_main.cpp"
+block = "bool load_global()"
+
+[maxwell_bc4_hook]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (dev.policy.maxwell_bc4_pass_split"
+
+[[maxwell_bc4_hook.mutant]]
+name = "the pass not ended before the matching draw"
+replace = [
+  ["end_pass(cmd);", ""],
+]
+
+[coopmat_probe]
+source = "gpu/vk/vk_coopmat.cpp"
+parts = [
+  { block = "bool wmma16_result_matches(" },
+  { block = "bool run_shader(" },
+]
+
+[[coopmat_probe.mutant]]
+name = "a dispatch that may still run has its buffer destroyed when the wait gives up"
+replace = [
+  ["if (submitted && !ok) {", "if (false) {"],
+]
+
+[qp_priority]
+source = "gpu/vk/vk_main.cpp"
+between = [
+  "    VkDeviceQueueGlobalPriorityCreateInfoKHR queue_priority[2]",
+  "    // (longshot) Intel XeSS's features",
+]
+
+[qp_made]
+source = "gpu/vk/vk_main.cpp"
+between = ["    VkResult made = vkCreateDevice(", "    if (made != VK_SUCCESS) {"]
+
+[[qp_made.mutant]]
+name = "a refused device not made again without the level"
+replace = [
+  ["for (auto& x : qs) x.pNext = nullptr;", ""],
+]
+
+[gpu_clock_device]   # (the whole file, its renderer headers declared by the check)
+source = "gpu/vk/vk_gpu_clock.cpp"
+whole = true
+replace = [
+  ['#include "settings/settings.h"', ""],
+  ['#include "vk_internal.h"', ""],
+  # (the rule's tick, 500 ms, scaled by 1/20 so the check runs in seconds and can share the machine: the check's kTickMs,
+  # its game's waits scaled alike; the rule's times in ns (settling, hold) stay the code's, the check moves its clock)
+  ["do std::this_thread::sleep_for(std::chrono::milliseconds(500));", "do std::this_thread::sleep_for(std::chrono::milliseconds(25));"],
+]
+
+[[gpu_clock_device.mutant]]
+name = "the rule's thread ticks without its sleep"
+replace = [
+  ["do std::this_thread::sleep_for(std::chrono::milliseconds(25));", "do std::this_thread::yield();"],
+]
+
+[[gpu_clock_device.mutant]]
+name = "the game's waits not sampled once a late read back confirms the standard"
+replace = [
+  ["gpu_clock_adapting.store(true, std::memory_order_relaxed);\n        logf(\"vk: GPU clock: adaptive: the power level reads back", "gpu_clock_adapting.store(false, std::memory_order_relaxed);\n        logf(\"vk: GPU clock: adaptive: the power level reads back"],
+]

@@ -16,10 +16,10 @@ the `busy` sent to a client over the limit).
 | [`scripts/re.py`](../../../scripts/re.py) | The reverse-engineering tools' client: `trace` and `watch` windows over a run folder, their files moved out of the game's ([reverse engineering](reverse-engineering.md)) |
 | [`scripts/memtour.py`](../../../scripts/memtour.py) | A memory tour built on the client (Linux): loads a save, teleports through areas and samples RAM, swap and the renderer's `vk: budget:` line |
 | [`scripts/pipeline_tour.py`](../../../scripts/pipeline_tour.py) | The pipeline tour, another client (its parts in `scripts/tours/`); see [pipeline states](pipeline-states.md#the-pipeline-tour) |
-| `tests/test_control.py`, `tests/control_test.c` | The bridge built with a fake game, driven over sockets (Linux) or pipe instances (Windows) handed to it as the builder hands them |
+| `host/tests/control/control_test.c`, `tests/control_test.c` | The bridge built with a fake game, driven over sockets (Linux) or pipe instances (Windows) handed to it as the builder hands them |
 | `builder/crates/build-core/src/control.rs` (its tests) | The builder's endpoint: the socket's mode and folder, the pipe's name and DACL, `HOS_CONTROL_PEER_SID`'s check |
 | `game/crates/modtool/src/cmd/live.rs` (its tests) | The command line against a fake bridge: each command's request, its printing, a staged shot, and the docs' lists held to its own |
-| `tests/test_longshot_ctl.py` | The run harness and the client library against a fake game, including run folders, readiness and stopping, and the commands handed to a stand-in builder |
+| `tests/py/test_longshot_ctl.py` | The run harness and the client library against a fake game, including run folders, readiness and stopping, and the commands handed to a stand-in builder |
 | `game/crates/game-core/src/state_tap.rs` (its tests) | Snapshots, flag watches and changes against fake guest memory |
 
 ## Turning it on

@@ -824,6 +824,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         //  the least of several samples' most) and compares that with its ceiling times cpuScale, read once after the
         //  samples. cpuScale is cpu_ref's: the reference work's least thread CPU time now over QUIET_NS, at least 1, so
         //  it only ever loosens a ceiling, by as much as this PC is slower now than the dev PC was quiet)
+        //  (refused where the tests run beside others, tests.rs's shards: there a CPU time says nothing of the mod)
+        "cpuScale" if super::cpu_ref::refused() => Err(
+            "game.cpuScale: this test times its CPU beside other tests: name it in tests.rs's TIMED, which runs alone"
+                .into(),
+        ),
         "cpuScale" => Ok(json!(super::cpu_ref::scale())),
         // (an unoptimised build's script engine: its times are not the mod's cost, a ceiling set for the release's
         //  engine means nothing there)

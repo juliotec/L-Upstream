@@ -74,7 +74,7 @@ impl Tier {
 
     /// Holds the calls from here on to `level` at most, and gives the level they take: never one above the CPU's
     /// (a build still runs only where its features are), never one below the baseline. A level at or above the
-    /// CPU's is the CPU's again. The fixture's (`tests/audio_native_dsp_test.c`): the mixer compared and timed at
+    /// CPU's is the CPU's again. The fixture's (`host/tests/audio/native_dsp.c`): the mixer compared and timed at
     /// each level the CPU has; the game never asks.
     pub fn cap(level: u8) -> Tier {
         let level = level.clamp(Tier::BASELINE, detect());

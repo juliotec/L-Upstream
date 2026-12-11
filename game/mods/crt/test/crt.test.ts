@@ -1,7 +1,7 @@
 // The CRT filter's tests, on the fake game (Longshot.exe mod test game/mods/crt; cargo test -p modtool runs them too):
 // the output effect it makes for each filter and raster, what the Rust mod it replaced made (the same passes, formats,
 // inputs and params), its rows in the Insert menu and their lines in longshot_options.ini, and the hints while the
-// game presents its own HDR. The pixels are tests/test_output_fx_parity.py's (the same shaders on a Vulkan device).
+// game presents its own HDR.
 
 import type { FakeGame, Tests } from "longshot/testing";
 import { BYPASSED_HINTS, FILTERS, ORDER, RASTER_LINES, options, wanted } from "../src/crt.ts";

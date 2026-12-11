@@ -43,7 +43,7 @@ std::atomic<bool> gpu_clock_adapting{false};
 namespace {
 
 // The amdgpu context ioctl as the kernel's include/uapi/drm/amdgpu_drm.h has it (union drm_amdgpu_ctx, DRM_IOCTL_AMDGPU_CTX),
-// written out so that the build needs neither libdrm nor the kernel's headers; tests/test_gpu_clock.py compares it with the
+// written out so that the build needs neither libdrm nor the kernel's headers; gpu/vk/tests/device/gpu_clock.cpp compares it with the
 // system's header where there is one
 struct CtxIn {
     uint32_t op, flags, ctx_id;

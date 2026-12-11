@@ -1,7 +1,7 @@
 /* (longshot) The audio renderer's mixing loops on host Rust (game/crates/hos-audio-dsp, in liblongshot_rs.a), which
    host/nn_audio.c runs in place of its own while HOS_NATIVE_AUDIO_DSP is on (unset or 1; 0: its own C loops alone).
    Each gives the C loop's bits exactly, so the switch may be flipped between two frames (HOS_AB) and neither side
-   hears it: tests/test_audio_native_dsp.py runs the mixer both ways on the same voices and compares every sample and
+   hears it: host/tests/audio/native_dsp.c runs the mixer both ways on the same voices and compares every sample and
    the state after each frame.
    Buffers never overlap unless a function says so; a null buffer or a count below 1 does nothing. Every buffer is
    memory that was written before (the mixer's statics, a local it filled), but a voice run's out, which the kernel
@@ -45,7 +45,7 @@ _Static_assert(offsetof(HosAudioVoiceRun, frac) == 32 && offsetof(HosAudioVoiceR
 /* The CPU level the kernels run at: "baseline", "sse4.1" or "avx2" (a string that lasts the program). */
 const char *hos_audio_dsp_tier_name(void);
 /* The kernels held to level at most from here on (1 the baseline, 2 SSE4.1, 3 AVX2), never above the CPU's:
-   the level they take. tests/audio_native_dsp_test.c's, to compare and time each level; the game never asks. */
+   the level they take. host/tests/audio/native_dsp.c's, to compare and time each level; the game never asks. */
 int hos_audio_dsp_tier_cap(int level);
 
 /* The output samples written (first .. first + n - 1 of each channel), the state moved on as the C's own steps would

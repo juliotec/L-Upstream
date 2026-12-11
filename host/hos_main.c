@@ -338,7 +338,7 @@ int hos_camera_trace_enabled(void) {
    discrete card's own memory is not system memory and never counts. The kernel says which card is an APU through the
    amdgpu render node's device-info query (Mesa's `is_apu`), and how much it keeps through sysfs. Anything that can't be
    read counts for nothing: the warning stays. The query is written out here (checked against libdrm's header in
-   tests/test_low_memory_notice.py) so the build needs no libdrm. */
+   host/tests/memory/low_memory.c) so the build needs no libdrm. */
 #ifndef HOS_DRM_SYSFS
 #define HOS_DRM_SYSFS "/sys/class/drm"
 #define HOS_DRM_DEV "/dev/dri"

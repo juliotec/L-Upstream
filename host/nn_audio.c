@@ -2102,7 +2102,7 @@ static void output_frame(const int16_t *pcm) {
     /* HOS_AUDIO_MUTE=1 (test runs): the device opened and fed as for a player, with silence. The samples are muted, never
        the device's volume: Windows keeps a waveOut volume for the program, the Volume mixer does not show it, and a test
        run that set it to 0 left every later launch of the same exe silent. The dump and the log's loudest sample still
-       say what the game sent. tests/test_audio_output_errors.py */
+       say what the game sent. host/tests/audio/output_ring.c */
     static int mute = -1;
     if (mute < 0) mute = env_on("HOS_AUDIO_MUTE");
     int16_t *block = blocks[fill_block] + fill_frames * FRAME * out_channels;
@@ -2325,7 +2325,7 @@ static int64_t audio_mix_deadline(int64_t now, int64_t next, int64_t period) {
 /* ---- the player's volume (system/audio's volume and mute_in_background, from the game's snapshot) --------------- */
 /* The frame's samples (frames x channels, interleaved) scaled from `from`, the gain the last frame ended at, to `want`,
    step by step over the frame, so a change does not click. The gains are 0 to 1: nothing clips. Returns the gain the
-   frame ended at. tests/test_audio_volume.py */
+   frame ended at. host/tests/audio/volume.cpp */
 static float audio_apply_gain(int16_t *pcm, int frames, int channels, float from, float want) {
     if (from == 1.0f && want == 1.0f) return want;
     for (int i = 0; i < frames; i++) {
@@ -2336,7 +2336,7 @@ static float audio_apply_gain(int16_t *pcm, int frames, int channels, float from
 }
 
 /* The same ramp on the controller speaker's mono frame (host/pad_speaker.c), so Volume and Mute in background reach the
-   sounds sent there as they reach the TV's: Controller only and Controller + TV alike. tests/test_audio_volume.py */
+   sounds sent there as they reach the TV's: Controller only and Controller + TV alike. host/tests/audio/volume.cpp */
 static void audio_apply_gain_mono(float *s, int frames, float from, float want) {
     if (from == 1.0f && want == 1.0f) return;
     for (int i = 0; i < frames; i++) s[i] *= from + (want - from) * (float)(i + 1) / (float)frames;
@@ -2345,7 +2345,7 @@ static void audio_apply_gain_mono(float *s, int frames, float from, float want) 
 /* Whether the game's window counts as in front, as host/nn_hid.c's game_in_front decides it: the game's own window does,
    another normal window does not, and an overlay (a tool or no-activate window: Steam's, Discord's, but also a toast or
    a tray flyout) counts as the game's only while the last normal window in front was the game's. *last_normal_was_us
-   keeps that between calls. tests/test_audio_volume.py */
+   keeps that between calls. host/tests/audio/volume.cpp */
 static int audio_front_decide(int ours, int overlay, int *last_normal_was_us) {
     if (ours) return *last_normal_was_us = 1;
     if (overlay && *last_normal_was_us) return 1;

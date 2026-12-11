@@ -7,7 +7,7 @@ game runs. (Some of the game's settings are still carried out host-side, by gene
 `host/nn_vi.c`, the ocarina's note controls in `host/nn_hid.c`, the wide screen's
 sizes in `host/hos_main.c`.)
 
-The line is two headers, one each way. `tests/test_game_boundary.py` checks it.
+The line is two headers, one each way. `tests/repo/tests/game_boundary.rs` checks it.
 
 | Header | What it is | Who includes it |
 |---|---|---|

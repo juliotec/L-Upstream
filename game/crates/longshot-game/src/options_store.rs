@@ -2,7 +2,7 @@
 //! settings (`game/mods/<area>`, [`api::settings::AREA_MODS`]) in it, each by its declaration's [`Codec`].
 //!
 //! The file reads the same as the renderer's did, so a player's file keeps its meaning and its keys
-//! (`tests/test_menu_ini_keys.py`'s FROZEN):
+//! (`game/crates/api/tests/settings_keys.rs`'s FROZEN):
 //!
 //! - **Lines kept in place.** A document is the file's lines in order; a value set changes its own line in place, a
 //!   new one goes at the end, and every line the game does not know (a mod's not loaded, the controls' `pad_` and

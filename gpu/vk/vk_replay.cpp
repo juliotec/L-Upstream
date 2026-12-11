@@ -3102,7 +3102,7 @@ void plan_start(PartPlan& plan, const NvnState& s, const uint8_t* p, const uint8
     plan_st.walks++, plan_st.planned += (int64_t)plan.n;
 }
 /// The members of NvnState the check compares: every one but grid (dispatch() writes it before each dispatch reads it).
-/// tests/test_part_plan.py checks that the list has every member vk_state.h declares
+/// gpu/vk/tests/replay/part_plan.cpp checks that the list has every member vk_state.h declares
 #define PLAN_FIELD(f) {#f, offsetof(NvnState, f), sizeof(NvnState::f)}
 const struct {
     const char* name;

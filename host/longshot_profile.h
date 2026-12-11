@@ -13,7 +13,7 @@
    test's run plays a profile of its own, scripts/longshot_bridge.py). Everything else of the game's stays where it is
    without a profile: the user folder (the recordings, the mouse's sensitivity, the game's cache storage; --user names
    another), the game folder's logs/ and cache/ (longshot-game's layout.rs).
-   Plain C, no system call: tests/test_game_start.py builds it alone. The Mod API's sandbox takes the same paths from
+   Plain C, no system call: host/tests/game/start.cpp builds it alone. The Mod API's sandbox takes the same paths from
    here. */
 #pragma once
 

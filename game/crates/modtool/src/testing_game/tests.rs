@@ -2,7 +2,7 @@
 //! that does not start, the JSON), the fake game's setup (a map, Link, flags, settings, permissions) and the mod's UI
 //! as the test reads it; and every example mod's own tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::cx::OutputMode;
@@ -1412,89 +1412,214 @@ fn every_example_passes_its_tests() {
     assert!(failed.is_empty(), "{passed} passed, {} failed:\n{}", failed.len(), failed.join("\n"));
 }
 
-/// A TypeScript system mod's own tests on the fake game, at least five of them run. A test for each mod, so they run
-/// side by side. `LONGSHOT_COST_REPORT=1`: each cost test's measured ms, its log line, printed passed or not.
-fn system_mod_passes_its_tests(name: &str) {
+/// The system mods whose tests time their own script CPU (cost ceilings times cpuScale, cpu_ref.rs), and the shards
+/// their other tests run in. Such a mod's timed tests (TIMED) are a test of their own, which .config/nextest.toml runs
+/// with the machine to itself; its other tests are split into that many tests, which run beside the rest (the menu's
+/// walk every page and control, minutes in one process). every_system_mod_passes_its_tests leaves these mods out.
+const COST_TIMED: [(&str, usize); 3] = [("menu", 16), ("mod-inspector", 3), ("fps-counter", 4)];
+
+/// The tests of COST_TIMED's mods that time their own script CPU (they read game.cpuScale), by the start of their name:
+/// a test that reads it in a shard fails, naming this list.
+const TIMED: [&str; 5] = [
+    "cost: ",
+    "speed: a tab switched to is drawn whole",
+    "a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing",
+    "every frame well under the script budget",
+    "cost: opened with many mods",
+];
+
+fn timed(test: &str) -> bool {
+    TIMED.iter().any(|t| test.starts_with(t))
+}
+
+/// The fewest tests a system mod must pass (the floors its own test had before they ran side by side); any other mod at
+/// least one, unless every test of it needs the real game (grass's).
+fn passed_floor(name: &str) -> usize {
+    match name {
+        "menu" | "mods-tab" | "crt" | "colour-vision" | "area-names" | "mod-inspector" | "fps-counter"
+        | "benchmark" | "controller-speaker" => 5,
+        "skip-title" => 4,
+        _ => 1,
+    }
+}
+
+/// A system mod's own tests on the fake game: what failed (empty: it passed). `LONGSHOT_COST_REPORT=1`: each cost test's
+/// measured ms, its log line, printed passed or not.
+fn system_mod_failures(dir: &Path) -> Vec<String> {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    system_mod_picked_failures(dir, None, passed_floor(&name))
+}
+
+/// [`system_mod_failures`] of the tests `pick` takes, `floor` of them at least passed.
+fn system_mod_picked_failures(dir: &Path, pick: Option<&dyn Fn(&str) -> bool>, floor: usize) -> Vec<String> {
     let report = std::env::var_os("LONGSHOT_COST_REPORT").is_some_and(|v| v == "1");
     let mut cost = |l: &str| {
         if l.contains("[test info]") && l.contains(" cost: ") {
             println!("{}", l.trim_start());
         }
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods").join(name);
-    let r = run(&dir, None, report, &mut cost).expect("a run");
-    let failed: Vec<String> = r
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let r = match super::run_picked(dir, None, report, &mut cost, pick) {
+        Ok(r) => r,
+        Err(e) => return vec![format!("{name}: {e}")],
+    };
+    let mut failed: Vec<String> = r
         .tests
         .iter()
         .filter(|t| t.status.failed())
         .map(|t| format!("{name}: {}: {}", t.name, t.message.lines().take(12).collect::<Vec<_>>().join(" | ")))
         .collect();
+    if r.tests.is_empty() {
+        failed.push(format!("{name}: no test found"));
+    }
+    // (runner.js skips a test that needs the real game as "real game only": a mod with only those, grass, passes none)
+    let game_only =
+        !r.tests.is_empty() && r.tests.iter().all(|t| t.status == Status::Skipped && t.message == "real game only");
+    if !r.tests.is_empty() && !game_only && r.counts().0 < floor {
+        failed.push(format!("{name}: {} passed, fewer than {floor}: {:?}", r.counts().0, r.counts()));
+    }
+    failed
+}
+
+fn system_mods() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods")
+}
+
+/// A COST_TIMED mod's timed tests (TIMED's), alone: each of them it has must pass.
+fn system_mod_timed_tests_pass(name: &str) {
+    let want = std::cell::Cell::new(0);
+    let pick = |t: &str| {
+        let is = timed(t);
+        want.set(want.get() + usize::from(is));
+        is
+    };
+    let mut failed = system_mod_picked_failures(&system_mods().join(name), Some(&pick), 1);
+    if want.get() == 0 {
+        failed.push(format!("{name}: none of its tests is in TIMED: take it out of COST_TIMED"));
+    }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(r.counts().0 >= 5, "{name}: its tests ran: {:?}", r.counts());
 }
 
-/// The Insert menu (`game/mods/menu`): the menu's parity with the C++ menu's every row.
-#[test]
-fn the_menu_passes_its_tests() {
-    system_mod_passes_its_tests("menu");
-}
-
-/// The Mods tab (`game/mods/mods-tab`): its lines and edits.
-#[test]
-fn the_mods_tab_passes_its_tests() {
-    system_mod_passes_its_tests("mods-tab");
-}
-
-/// The system mods that were Rust: the effects, rows and options lines the Rust mods made.
-#[test]
-fn the_crt_filter_passes_its_tests() {
-    system_mod_passes_its_tests("crt");
-}
-
-#[test]
-fn colour_vision_passes_its_tests() {
-    system_mod_passes_its_tests("colour-vision");
-}
-
-#[test]
-fn area_names_passes_its_tests() {
-    system_mod_passes_its_tests("area-names");
-}
-
-/// The mod inspector: its window over stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`).
-#[test]
-fn the_mod_inspector_passes_its_tests() {
-    system_mod_passes_its_tests("mod-inspector");
-}
-
-/// The FPS counter: its levels over the fake renderer's statistics (`game.frameStats`).
-#[test]
-fn the_fps_counter_passes_its_tests() {
-    system_mod_passes_its_tests("fps-counter");
-}
-
-/// Skip title screen (`game/mods/skip-title`) passes its own tests on the fake game: its rows, the skip asked for only
-/// with the row on, and the row turned off with no save.
-#[test]
-fn skip_title_passes_its_tests() {
-    let r = run(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/skip-title"), None, false, &mut |_| {})
-        .expect("a run");
-    let failed: Vec<String> =
-        r.tests.iter().filter(|t| t.status.failed()).map(|t| format!("{}: {}", t.name, t.message)).collect();
+/// Shard `i` of a COST_TIMED mod's other tests (every `n`th, from the `i`th, of those TIMED leaves), beside the other
+/// tests: a read of cpuScale fails there. Each shard must pass at least one, and the shards together the mod's floor.
+fn system_mod_shard_passes(name: &str, i: usize) {
+    let n = COST_TIMED.iter().find(|(m, _)| *m == name).map(|(_, n)| *n).expect("a COST_TIMED mod");
+    super::cpu_ref::refuse();
+    let j = std::cell::Cell::new(0);
+    let pick = |t: &str| {
+        if timed(t) {
+            return false;
+        }
+        let k = j.get();
+        j.set(k + 1);
+        k % n == i
+    };
+    let failed = system_mod_picked_failures(&system_mods().join(name), Some(&pick), 1);
+    // (the shards' floors together: at least the mod's own, with as many shards as tests at least)
+    let floor = passed_floor(name);
+    let mut failed = failed;
+    if j.get() < floor.max(n) {
+        failed.push(format!("{name}: {} tests besides TIMED's, fewer than {}", j.get(), floor.max(n)));
+    }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(r.counts().0 >= 4, "its tests ran: {:?}", r.counts());
 }
 
-/// The benchmark (`game/mods/benchmark`, #2501): its numbers, its script, its rows' request and the results window.
+/// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side: each must pass (tests
+/// that need the real game are skipped).
 #[test]
-fn the_benchmark_passes_its_tests() {
-    system_mod_passes_its_tests("benchmark");
+fn every_system_mod_passes_its_tests() {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(system_mods())
+        .expect("game/mods")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| api::manifest::file::has(p) && p.join("test").is_dir())
+        .collect();
+    dirs.sort();
+    // (the count of game/mods' folders with a test/ when this was written: a mod's tests can't drop out unseen)
+    assert!(dirs.len() >= 23, "the system mods with tests: {dirs:?}");
+    for (name, _) in COST_TIMED {
+        assert!(dirs.iter().any(|d| d.ends_with(name)), "{name}: no game/mods/{name}/test (COST_TIMED)");
+    }
+    dirs.retain(|d| !COST_TIMED.iter().any(|(n, _)| d.ends_with(n)));
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = dirs
+            .iter()
+            .map(|d| {
+                scope.spawn(move || {
+                    super::cpu_ref::refuse();
+                    system_mod_failures(d)
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().expect("a mod's test thread")).collect()
+    });
+    assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
 }
 
-/// Controller speaker (`game/mods/controller-speaker`) passes its own tests on the fake game.
+/// The Insert menu (`game/mods/menu`): its cost tests, alone.
 #[test]
-fn controller_speaker_passes_its_tests() {
-    system_mod_passes_its_tests("controller-speaker");
+fn the_menu_passes_its_timed_tests() {
+    system_mod_timed_tests_pass("menu");
+}
+
+/// The mod inspector's cost test, alone.
+#[test]
+fn the_mod_inspector_passes_its_timed_tests() {
+    system_mod_timed_tests_pass("mod-inspector");
+}
+
+/// The FPS counter's cost test, alone.
+#[test]
+fn the_fps_counter_passes_its_timed_tests() {
+    system_mod_timed_tests_pass("fps-counter");
+}
+
+/// COST_TIMED's shards, a test each: the menu's parity with the C++ menu's every row, the mod inspector's window over
+/// stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`), the FPS counter's levels over the fake
+/// renderer's statistics (`game.frameStats`).
+macro_rules! shards {
+    ($($test:ident: $name:literal, $i:literal;)*) => {$(
+        #[test]
+        fn $test() {
+            system_mod_shard_passes($name, $i);
+        }
+    )*};
+}
+
+shards! {
+    the_menu_passes_its_tests_0: "menu", 0;
+    the_menu_passes_its_tests_1: "menu", 1;
+    the_menu_passes_its_tests_2: "menu", 2;
+    the_menu_passes_its_tests_3: "menu", 3;
+    the_menu_passes_its_tests_4: "menu", 4;
+    the_menu_passes_its_tests_5: "menu", 5;
+    the_menu_passes_its_tests_6: "menu", 6;
+    the_menu_passes_its_tests_7: "menu", 7;
+    the_menu_passes_its_tests_8: "menu", 8;
+    the_menu_passes_its_tests_9: "menu", 9;
+    the_menu_passes_its_tests_10: "menu", 10;
+    the_menu_passes_its_tests_11: "menu", 11;
+    the_menu_passes_its_tests_12: "menu", 12;
+    the_menu_passes_its_tests_13: "menu", 13;
+    the_menu_passes_its_tests_14: "menu", 14;
+    the_menu_passes_its_tests_15: "menu", 15;
+    the_mod_inspector_passes_its_tests_0: "mod-inspector", 0;
+    the_mod_inspector_passes_its_tests_1: "mod-inspector", 1;
+    the_mod_inspector_passes_its_tests_2: "mod-inspector", 2;
+    the_fps_counter_passes_its_tests_0: "fps-counter", 0;
+    the_fps_counter_passes_its_tests_1: "fps-counter", 1;
+    the_fps_counter_passes_its_tests_2: "fps-counter", 2;
+    the_fps_counter_passes_its_tests_3: "fps-counter", 3;
+}
+
+/// Every shard of COST_TIMED is a test above: a mod's shards can't grow unseen past its tests.
+#[test]
+fn every_shard_is_a_test() {
+    let src = include_str!("tests.rs");
+    for (name, n) in COST_TIMED {
+        let ours = src.matches(&format!(": \"{name}\", ")).count();
+        assert_eq!(ours, n, "{name}: {n} shards in COST_TIMED, {ours} in shards!");
+    }
 }
 
 /// The pause menu button (`game/mods/menu-button`): its text in the game's language (#3735).

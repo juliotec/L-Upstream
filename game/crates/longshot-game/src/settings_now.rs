@@ -2171,18 +2171,18 @@ fog_sky_scattering_percent = 150
         assert!(d.snapshot().generation > a);
     }
 
-    /// The FROZEN keys of `tests/test_menu_ini_keys.py` (each `"key": ...` line of its FROZEN table).
+    /// The FROZEN keys of `game/crates/api/tests/settings_keys.rs` (each `("key", ...` line of its FROZEN table).
     fn frozen() -> Vec<String> {
         ini_keys("FROZEN")
     }
 
-    /// The keys of a table of `tests/test_menu_ini_keys.py` (each `"key": ...` line of it): FROZEN, RETIRED.
+    /// The keys of a table of `game/crates/api/tests/settings_keys.rs` (each `("key", ...` line of it): FROZEN, RETIRED.
     fn ini_keys(table: &str) -> Vec<String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/test_menu_ini_keys.py");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api/tests/settings_keys.rs");
         let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let at = src.find(&format!("\n{table} = {{")).unwrap_or_else(|| panic!("{table}"));
-        let body = &src[at..at + src[at..].find("\n}").unwrap_or_else(|| panic!("{table}'s end"))];
-        body.lines().filter_map(|l| l.trim().strip_prefix('"')?.split_once("\":").map(|(k, _)| k.to_owned())).collect()
+        let at = src.find(&format!("\nconst {table}: ")).unwrap_or_else(|| panic!("{table}"));
+        let body = &src[at..at + src[at..].find("\n];").unwrap_or_else(|| panic!("{table}'s end"))];
+        body.lines().filter_map(|l| l.trim().strip_prefix("(\"")?.split_once('"').map(|(k, _)| k.to_owned())).collect()
     }
 
     #[test]

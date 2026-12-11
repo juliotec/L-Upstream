@@ -77,3 +77,5 @@ CppProperties.json
 game/mods/**/*.glsl.spv
 gpu/vk/shaders/*_spv.h
 gpu/vk/host_shaders/*_spv.h
+# (LLVM coverage output from a test run outside its build folder)
+*.profraw

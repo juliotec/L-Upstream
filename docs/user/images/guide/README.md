@@ -68,7 +68,7 @@ From the Longshot checkout, using only Python's standard library:
 python -I -B scripts/check_guide_screenshots.py
 python -I -B scripts/check_guide_screenshots.py --review-sources
 python -I -B scripts/check_guide_screenshots.py --review-sources --launcher-source /path/to/LongshotLauncher
-python -I -B tests/test_guide_screenshots.py
+python -I -B -m unittest tests/py/test_guide_screenshots.py
 ```
 
 The default check validates PNG signature/header dimensions and SHA-256, manifest fields, and safe local paths.
@@ -89,7 +89,7 @@ reviewing the fixture's effect. Do not copy fresh hashes into the manifest merel
 `.forgejo/workflows/ci.yml`'s `third-party` job ("Third-party parts and guide screenshots") is an offline, read-only check on **every pull request** and each
 push to `main`, plus manual dispatch. Checking every PR avoids path-filter gaps when a recorded dependency moves
 or a shared header changes. It runs source review and the checker's regression tests; it does not build the fixture
-or access game files. The ordinary game-free test runner also discovers `tests/test_guide_screenshots.py`.
+or access game files. The ordinary game-free test runner also discovers `tests/py/test_guide_screenshots.py`.
 
 Whether its status runs on fork PRs and blocks merging depends on the
 repository's runner and branch-protection configuration, which CI does not change.

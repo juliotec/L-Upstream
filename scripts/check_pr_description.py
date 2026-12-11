@@ -336,9 +336,10 @@ def diff_changes(diff):
 
 
 def read_by_tests(files):
-    """The changed source files a check under tests/ names (the tests cut functions out of the source)"""
+    """The changed source files a check cuts or reads (the cuts.toml files beside the checks, tests/README.md)"""
     try:
-        texts = [p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "tests").glob("test_*.py")]
+        texts = [p.read_text(encoding="utf-8", errors="replace")
+                 for top in ("gpu", "host", "game", "builder") for p in (ROOT / top).rglob("cuts.toml")]
     except OSError:
         return set()
     def named(f, t):

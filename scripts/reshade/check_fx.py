@@ -44,8 +44,16 @@ def main():
             command += ["-municode", "-static", "-include", "share.h"]
         for include in (bridge, upstream, args.spirv_headers, root / "third_party" / "stb_image"):
             command += ["-I", str(include)]
-        subprocess.run([*command, "-o", exe, probe_source / "fx_probe.cpp", bridge / "fx_compile.cpp",
-                        bridge / "fx_files.cpp", bridge / "fx_preset.cpp", bridge / "fx_texture.cpp", *sources], check=True)
+        units = [probe_source / "fx_probe.cpp", bridge / "fx_compile.cpp", bridge / "fx_files.cpp", bridge / "fx_preset.cpp",
+                 bridge / "fx_texture.cpp", *sources]
+        # (each source compiled on its own, all at once, then linked: the same flags as one command, in a fraction of the time)
+        objects = [tmp / f"{i}-{unit.stem}.o" for i, unit in enumerate(units)]
+        compiles = [subprocess.Popen([*command, "-c", "-o", obj, unit]) for unit, obj in zip(units, objects)]
+        failed = [unit.name for unit, c in zip(units, compiles) if c.wait()]
+        if failed:
+            raise SystemExit(f"compile failed: {', '.join(failed)}")
+        link = [args.cxx] + (["-municode", "-static"] if windows else [])
+        subprocess.run([*link, "-o", exe, *objects], check=True)
 
         fixtures = {
             "Daltonize.fx": {"technique Daltonize 1", "uniform Type", "bindings 1 1"},

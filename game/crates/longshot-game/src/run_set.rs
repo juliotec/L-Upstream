@@ -514,8 +514,8 @@ mod tests {
         let decls = system_settings();
         for (id, key) in all.keys() {
             assert!(
-                decls.iter().any(|(m, d)| m == id && d.iter().any(|d| d.key.as_ref() == key.trim_end_matches(':')
-                    || d.key.as_ref() == key.as_str())),
+                decls.iter().any(|(m, d)| m == id
+                    && d.iter().any(|d| d.key.as_ref() == key.trim_end_matches(':') || d.key.as_ref() == key.as_str())),
                 "{id}:{key} is no setting"
             );
         }

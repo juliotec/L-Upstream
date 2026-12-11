@@ -954,8 +954,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             let lite = m.join("romfslite/data");
             std::fs::set_permissions(&lite, std::fs::Permissions::from_mode(0o555)).unwrap();
-            let (r, _) = b.run(&["asset", "diff", "--mod", &md]);
+            // (root writes a read-only folder anyway (CI's containers): there nothing would be refused, so no run)
+            let held = std::fs::write(lite.join(".probe"), b"").is_err();
+            let r = if held { b.run(&["asset", "diff", "--mod", &md]).0 } else { Ok(()) };
             std::fs::set_permissions(&lite, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = std::fs::remove_file(lite.join(".probe"));
             if r.is_err() {
                 assert!(m.join("romfs/Data/Table.bin.zs.lspatch").exists(), "moved back");
                 assert!(m.join("romfslite/data/TABLE.bin.zs.LsPatch").exists());

@@ -683,7 +683,7 @@ precision and rounded back, which is exact for an add, subtract, multiply, divid
 at least twice a half's 11 plus 2); its fused forms (FMADD, FMLA, FRECPS ...), estimates and fixed-point conversions
 are not covered, and stop the guest where it reaches one, as an undefined instruction does (the build goes on).
 FPCR.AHP and FZ16 are not modelled. The differences from the architecture this leaves are listed in
-`tests/test_lifter_semantics.py`, which checks every form against Unicorn.
+`tests/py/test_lifter_semantics.py`, which checks every form against Unicorn.
 
 Each arithmetic operation, square root, rounding, min/max, conversion and FRECPS/FRSQRTS has a fast path
 (`crates/sem/src/fpfast.rs`): the host's IEEE operation inline, which under the host's MXCSR (round to nearest, DAZ and
@@ -739,7 +739,7 @@ in, `libstdc++.a` or llvm-mingw's `libc++.a` (`scripts/longshot_builder.py`); CI
 ```
 cargo build --release -p longshot-builder                                   # target/release/longshot-builder
 mise run rust                                                               # rustfmt, clippy, cargo test: CI's rust job
-python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (tests/run_all.py runs it where its tools are)
+python -I tests/py/test_lifter_semantics.py --cargo cargo --cxx clang++
 ```
 
 - `mise run rust` (CI's `rust` job) runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
@@ -754,7 +754,7 @@ python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (t
 - `crates/a64/tests/llvm_mc.rs` checks the decoder against LLVM's disassembler (`llvm-mc -mcpu=cortex-a78c -M
   no-aliases`) word for word: random words in every encoding group, both must agree on whether each is an instruction
   and on its text. `LIFTER_WORDS=<n>` sets the words per group (40000 by default; 400000 has been run).
-- `tests/test_lifter_semantics.py` runs every instruction the semantics cover against Unicorn: random words of every
+- `tests/py/test_lifter_semantics.py` runs every instruction the semantics cover against Unicorn: random words of every
   integer, memory and system group, each lifted as a function of its own (through the passes too), compiled and run
   from random registers, flags and memory, all compared after; then fixed edge states (SDIV of the most negative number
   by -1, signed-edge CMP and CCMP, TBL and EXT at their index edges), and random sequences of covered words lifted as
@@ -767,16 +767,15 @@ python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (t
   `read::read_exefs_of`), the real lift and compile (the game module alone, a test host with the real `host/romfs.c`
   and `builder/rt`); the program run and its result checked; then one instruction changed and the build again, which
   must compile only that unit. Linux only.
-- The site tests (`tests/test_*.py` that run a hook site's callback) run each hook as the lift lowers it, not a copy:
+- The site tests (the checks that run a hook site's callback) run each hook as the lift lowers it, not a copy:
   `longshot-builder dev site-hooks --tables game --build <build id> --out <file.ll> <name>=<site>[@<pc>[:<callee>]][/<ident>] ...`
   lifts each named site of the real tables in a small function of its own (no game code: its instructions are made up),
   through the passes and the IR writer as the whole lift does, and wraps it in `int <name>(Ctx *c)`, whose answer says
   where control goes after the hook (an entry that can return: 1 returns; a branch, jump or allow: 1 is taken; a
   replace: 1 when the callback ran instead of the instruction). `@<pc>` puts the site at the game's address, so a
-  replaced call's X30 is its return address; `:<callee>` is the function a replaced `bl` calls. `tests/sitehooks.py`
-  writes each hook's line in a test's fixture and links the IR clang compiled from it; its docstring says what the
-  fixture defines. Those tests take `--cc {clang} --cargo {cargo}` from `tests/run_all.py`: the IR's TLS is native, so
-  the fixture is compiled with clang on every OS (mingw's gcc emulates TLS and does not link with it).
+  replaced call's X30 is its return address; `:<callee>` is the function a replaced `bl` calls. A C test
+  links the IR clang compiled from it and defines what the hooks refer to (`hos_site_on_<ident>`, `hos_site_fn_<ident>`,
+  `hos_site_callee`). The IR's TLS is native, so the test is compiled with clang on every OS (mingw's gcc emulates TLS and does not link with it).
 - Each crate's own tests (`cargo test -p <crate>`) need no game: the read stage's run on .nup files they make, the
   driver's on stand-in stages (`Stages`), the compile's on small trees.
 

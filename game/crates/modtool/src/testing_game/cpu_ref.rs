@@ -51,6 +51,23 @@ pub fn reference_ns() -> i64 {
     least
 }
 
+thread_local! {
+    /// Whether a read of the scale is refused on this thread: its tests run beside others (tests.rs's shards).
+    static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Refuse every later read of the scale on this thread (a test that runs beside others; the fake game's hooks run on
+/// the thread that runs the mod's tests).
+#[cfg(test)]
+pub fn refuse() {
+    REFUSED.with(|r| r.set(true));
+}
+
+/// Whether [`refuse`] was called on this thread.
+pub fn refused() -> bool {
+    REFUSED.with(std::cell::Cell::get)
+}
+
 /// The scale now (at least 1): measured at each read, beside the samples it scales, so a neighbour busy since the
 /// last read (the other half of the test thread's core) is in it.
 #[must_use]

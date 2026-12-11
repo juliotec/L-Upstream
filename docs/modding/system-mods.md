@@ -344,7 +344,7 @@ switch decides and the line is not looked at.
 | `modsMaySet`, Let mods set my Discord status | off | (new: [other mods](#other-mods-and-the-discord-status)) |
 
 The old lines are not read: a player's texts from before the mod start again at their defaults. The Insert menu's row
-is gone: its key `discord_status` is retired, never reused (`tests/test_menu_ini_keys.py`'s `RETIRED`). It has no menu
+is gone: its key `discord_status` is retired, never reused (`game/crates/api/tests/settings_keys.rs`'s `RETIRED`). It has no menu
 row and no place:
 the Mods tab switches the mod (`game/mods/discord/README.md`). `HOS_SYSTEM_MODS_OFF=discord` keeps the mod off for the run, and
 `LONGSHOT_SET=system/discord:appId=<id>` sets the application id for the run, over the `appId` setting.

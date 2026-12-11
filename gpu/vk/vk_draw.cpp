@@ -149,7 +149,7 @@ namespace {
 // Ryzen 9 3900X in Kokiri Forest (HOS_SAMPLE). Each one is reached through a plain thread_local pointer instead, which needs
 // no init function: TLS_OBJECT(name, type) makes name(), the calling thread's object, made on its first use and deleted when
 // the thread ends. Only the list that owns them has a destructor, and only a thread's first use of each object touches it.
-// A new per-thread object of a type with a constructor or destructor belongs here too (tests/test_tls_objects.py checks).
+// A new per-thread object of a type with a constructor or destructor belongs here too (gpu/vk/tests/draw/tls_objects.cpp checks).
 // (They go when the thread ends, with the list: no other thread_local's destructor may use them.)
 struct TlsOwned {
     void* object;
@@ -2618,7 +2618,7 @@ bool note_sane(PipeNote& n) {
 /// change: a note whose program variant the new translator does not make is passed over by the warm and the load, and play notes
 /// it again. They were stamped with the program cache's stamp and dropped with it at every translator change, and the preparation
 /// after an update then knew nothing of what play had drawn. Stamped now by how a note is laid out: kNotesFormat, raised with any
-/// change to PipeNote, NvnState or the NVN structs NvnState holds (tests/test_notes_format.py holds their fingerprint and fails
+/// change to PipeNote, NvnState or the NVN structs NvnState holds (gpu/vk/tests/pipeline/notes_format.cpp holds their fingerprint and fails
 /// until it is). A file of this translator stamped as before (pipelines_stamp_ok) is read too, and stamped anew when read
 constexpr uint32_t kNotesFormat = 1;
 uint64_t notes_stamp() {

@@ -42,7 +42,7 @@
 // the large ones run alone and the others wait for it. What is available is the system's (MemAvailable on Linux), or less
 // where the process's cgroup sets a limit (memory.max: a systemd slice with MemoryMax, a container), whose OOM killer ends
 // the game whatever the system has (cgroup_room_mb). RX_VK_COMPUTE_AT_ONCE=<n>: at most n at once on any GPU, whatever the
-// memory; 0: no limit, as before. tests/test_compute_gate.py.
+// memory; 0: no limit, as before. gpu/vk/tests/compute/compute_gate.cpp.
 #pragma once
 
 #include <algorithm>

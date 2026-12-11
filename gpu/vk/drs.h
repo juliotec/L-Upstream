@@ -1,6 +1,6 @@
 // (longshot) Continuous framegen-aware host Dynamic Resolution Scaling (DRS) for Render resolution = Auto
 // (opts.resolution == 0; RX_VK_DRS=0 turns it off and restores the game's own dynamic resolution).
-// Pure deterministic controller: no Vulkan, no menu, no file writes. Checked by tests/test_drs.py.
+// Pure deterministic controller: no Vulkan, no menu, no file writes. Checked by gpu/vk/tests/upscale/drs.cpp.
 //
 // Unlike auto_settings::tune() (one-shot hardware profiler for Auto (this PC)), DRS runs continuously whenever
 // Render resolution is Auto (including with Frame Generation and Custom presets) without ever mutating the saved

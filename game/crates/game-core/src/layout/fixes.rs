@@ -355,7 +355,7 @@ pub mod damaged {
     /// Each damaged texture (its path in the RomFS) and its stand-in in the game's Tex folder: the same kind of
     /// texture by the end of its name, then the longest common start. The builder's choice
     /// (builder/crates/game-files, romfs.rs stand_ins), so a game folder looks the same whichever fixed it;
-    /// tests/test_damaged_rom_files.py holds the two to each other.
+    /// host/tests/fs/wiring.toml holds the two to each other.
     pub const STAND_INS: [(&str, &str); 3] = [
         (
             "Tex/CmnTex_Map_Soil_FairyFountain_Floor_D_Nrm.bntx.zs",

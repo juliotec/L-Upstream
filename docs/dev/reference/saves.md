@@ -93,7 +93,7 @@ How it works:
   target's `slot_*` are replaced, and its `account.sav` and `option.sav` when the source has them (`--keep-settings`
   keeps `option.sav`).
 
-`tests/test_longshot_saves.py` covers discovery for every program, the copies, backups and checks on made-up saves,
+`tests/py/test_longshot_saves.py` covers discovery for every program, the copies, backups and checks on made-up saves,
 including the Windows rules run on Linux.
 
 ## Saves in the repository

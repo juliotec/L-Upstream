@@ -540,7 +540,7 @@ pub fn plan(input: &Input) -> (bool, Grants) {
 
 #[cfg(test)]
 mod tests {
-    //! The plan's checks, from tests/test_sandbox_windows.py's C driver (`plan()`), on a launcher's layout with
+    //! The plan's checks, from host/tests/sandbox/win_plan.c's C driver (`plan()`), on a launcher's layout with
     //! made-up folders.
     use super::*;
 
@@ -767,7 +767,7 @@ mod tests {
         assert!(cache_needed(r"AMD\VkCache", &[]), "not known: made");
     }
 
-    /// A launcher profile's folder (tests/test_sandbox_profile.py): its mods\ read, its saves\ save tree written (the
+    /// A launcher profile's folder (host/tests/sandbox/folders_text.cpp): its mods\ read, its saves\ save tree written (the
     /// folder itself listed), its settings\ folder read (the builder writes its file), its profile.json and its trust.json read
     /// alone, and nothing else of it.
     #[test]

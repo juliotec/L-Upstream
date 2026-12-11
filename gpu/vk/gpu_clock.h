@@ -2,7 +2,7 @@
 // asks), and which. On by default on the Steam Deck (choose: Adapt's rule, the standard state and the peak where the game
 // waits for the GPU); RX_VK_GPU_CLOCK=peak holds the peak throughout, as before; RX_VK_GPU_CLOCK=0 leaves the clocks to the
 // driver. The rules
-// alone: no Vulkan, no system calls (tests/test_gpu_clock.cpp).
+// alone: no Vulkan, no system calls (gpu/vk/tests/device/gpu_clock.cpp).
 //
 // The Deck's automatic clocks hold its GPU at about 1040 MHz of its 1600 in play, while the GPU is what the frame waits for:
 // 99% busy, the APU at about 9 W of its 15 W cap (Kokiri Forest, 2026-11-14, docs/user/steam-deck-playbook.md). An amdgpu context may ask
@@ -295,7 +295,7 @@ inline const char* name(unsigned pstate) {
 }
 
 /// The rule's thread, tick by tick (vk_gpu_clock.cpp adapt_start ticks it every half second on a thread of its own with the
-/// device; tests/test_gpu_clock.cpp with a made-up one). Io: now() and waited() (ns: a clock, and the game's waits for the
+/// device; gpu/vk/tests/device/gpu_clock.cpp with a made-up one). Io: now() and waited() (ns: a clock, and the game's waits for the
 /// GPU so far, vk_gpu_clock.h), level(out, n) (the device's power_dpm_force_performance_level, its newline cut; false: not
 /// read), set(state) (amdgpu's stable power state asked on the start's context; false: refused), and what is logged:
 /// unread(held), theirs(level, held), refused(want, held), changed(want, a, changes). The level is read before each change:
@@ -383,7 +383,7 @@ NoWorker no_worker(Io& io, unsigned start) {
 }
 
 /// The start, at the device's creation (vk_gpu_clock.cpp gpu_clock_device_created with the device, DrmStart;
-/// tests/test_gpu_clock.cpp with a made-up one), from the device's facts f: nothing at all where it is not looked at; the
+/// gpu/vk/tests/device/gpu_clock.cpp with a made-up one), from the device's facts f: nothing at all where it is not looked at; the
 /// render node (Io node(): false where it is not known); the level read from it (level(out, n), as Worker's) and the render
 /// thread (render_thread()) known before the choice; a state chosen asked on a context of the node's own file (open(): -1
 /// where it is not the device's render node; context(fd, id): amdgpu's context made on it; state(fd, id, pstate): asked on

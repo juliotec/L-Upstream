@@ -83,6 +83,8 @@ guest = { workspace = true, features = ["fake"] }
 game-sites = { workspace = true, features = ["fake"] }
 # (mod.toml's schema checked by a JSON Schema validator: manifest/schema/tests.rs)
 jsonschema.workspace = true
+# (the mods' settings data against the sources that read it: tests/*.rs)
+regex.workspace = true
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
 //! Structural checks: every instruction the decoder accepts lowers to IR the verifier accepts, or says why not. What
-//! the IR computes is checked against Unicorn (tests/test_lifter_semantics.py).
+//! the IR computes is checked against Unicorn (tests/py/test_lifter_semantics.py).
 
 use super::*;
 use mir::{Function, Term};
@@ -297,7 +297,7 @@ fn each_memory_ordering_class_lowers_with_its_ordering() {
     // only memory op, in its one
     // block, its address the base register, its value computed from the instruction's registers and its result written
     // to them (what they
-    // compute is tests/test_lifter_semantics.py's, against Unicorn, but for the exclusives', which it leaves out), a
+    // compute is tests/py/test_lifter_semantics.py's, against Unicorn, but for the exclusives', which it leaves out), a
     // store's or RMW's mark after it with its size. Each word is named: the decoder must agree, so a mistyped word does
     // not pass as another instruction. The writer's spelling of each is pinned in
     // llvm::tests::each_ordered_op_is_written_with_its_ordering)

@@ -3,7 +3,7 @@
 //!
 //! Each kernel gives its C loop's bits exactly: the same operations on the same values in the same order (the game's
 //! C is built with no contraction, and Rust never contracts), so the switch can be flipped between two frames
-//! (`HOS_AB`) and a run with it off is the sound of a run with it on. `tests/test_audio_native_dsp.py` holds the two
+//! (`HOS_AB`) and a run with it off is the sound of a run with it on. `host/tests/audio/native_dsp.c` holds the two
 //! to each other on the mixer itself, and times them.
 //!
 //! What is here, and why it is faster than the loop it stands for:

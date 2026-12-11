@@ -966,7 +966,7 @@ bool create_device() {
     // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over
     // it), the presents' own queue's (RX_VK_PRESENT_QUEUE=1)
     // RX_VK_PRESENT_QUEUE_PRIORITY's, for a diagnosis: low, medium, high or realtime, unset none. A level the queue's family
-    // does not list is not asked (device_policy.h's queue_priority_listed, tests/test_queue_priority.py), and a device not
+    // does not list is not asked (device_policy.h's queue_priority_listed, gpu/vk/tests/device/queue_priority.cpp), and a device not
     // made with them is made again without them (said refused only for the spec's refusals, its queue_priority_refused); the
     // log says what was asked and what the device was made with, and the policy's level is 0 where none was (the policy's
     // log block, after the device, shows the level the replay's queue has).
@@ -1593,7 +1593,7 @@ namespace {
 HWND main_window = nullptr;
 #ifdef _WIN32
 // (longshot) Windows 11 24H2's advanced colour info (DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 and the names of its numbers in
-// the Windows SDK), written out for headers that lack it or keep it behind NTDDI_VERSION. tests/test_hdr_sdr_why.py holds
+// the Windows SDK), written out for headers that lack it or keep it behind NTDDI_VERSION. gpu/vk/tests/present/hdr_sdr_why.cpp holds
 // the layout and the numbers against the SDK's own
 struct AdvancedColorInfo2 {
     DISPLAYCONFIG_DEVICE_INFO_HEADER header;
@@ -1610,7 +1610,7 @@ enum : UINT32 {
 // (activeColorMode). An older one only tells "advanced colour", which is HDR or the wide colour an SDR display is given:
 // off is off, on without "wide colour enforced" is HDR, and on with it is not told apart here (not known, so the old
 // question and no wrong word). Elsewhere not known (a Linux compositor lists HDR10 when it has HDR on).
-// Asked at each swapchain while HDR is on and the surface SDR: a few hundredths of a millisecond (tests/test_hdr_sdr_why.py
+// Asked at each swapchain while HDR is on and the surface SDR: a few hundredths of a millisecond (gpu/vk/tests/present/hdr_sdr_why.cpp
 // prints it), beside a swapchain's tens, and an answer kept could outlive Windows' setting
 int system_hdr_on(std::string* display) {
 #ifdef _WIN32

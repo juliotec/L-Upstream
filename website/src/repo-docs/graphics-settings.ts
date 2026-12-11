@@ -59,6 +59,7 @@ export const BADGES = [
   { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },
   { test: /\bwith User selected\b/i, label: 'With User selected', shown: true },
   { test: /only in builds with/i, label: 'Depends on GPU and build', shown: true },
+  { test: /\bonly once a benchmark has run\b/i, label: 'After a benchmark has run', shown: true },
   { test: /(?:quality )?preset (?:sets|turns) it/i, label: 'Set by quality presets', both: true },
   { test: /on the Controls page/i, label: 'On the Controls page' },
 ];

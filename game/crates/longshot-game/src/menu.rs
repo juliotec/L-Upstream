@@ -1,7 +1,7 @@
 //! The game's settings as the Insert menu shows them (`game.h`'s `GameSettingRow` and `game_setting*`): every setting
 //! of the native system mods, as the settings service publishes them (`api::settings::MenuHandle`), laid out by their
 //! sections; the renderer draws them in place by key and sets them as the player does. The rows' data is the
-//! settings' own: their keys are the options file's lines (`tests/test_menu_ini_keys.py`'s FROZEN), never changed
+//! settings' own: their keys are the options file's lines (`game/crates/api/tests/settings_keys.rs`'s FROZEN), never changed
 //! here. (They are not #2411's `GameMenuRow`s, `game/menu/rows.c`'s static data: a setting is its mod's, declared by
 //! it and gone with it, so the two kinds of row have names of their own.)
 //!

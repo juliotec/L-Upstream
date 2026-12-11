@@ -8,7 +8,7 @@
    Windows an overlapped ReadFile that waits for its own), so any number of threads read at once with no lock. Paths
    are the RomFS's, '/' or '\' between their parts (runs of them one), case as the game spells them.
 
-   Plain C with no host dependency, so tests/romfs_test.c builds it alone. */
+   Plain C with no host dependency, so builder/crates/game-files/testdata/romfs_test.c builds it alone. */
 #ifndef HOS_ROMFS_INDEX_H
 #define HOS_ROMFS_INDEX_H
 #include <stddef.h>

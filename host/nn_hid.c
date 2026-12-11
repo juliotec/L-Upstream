@@ -41,6 +41,8 @@
 #include "../gpu/vk/vk_api.h"   /* (the controls' names: HOS_SW_*, HOS_PAD_*) */
 #include "hos_motion.h"
 #include "hold_toggle.h"
+#include "stick_filter.h"   /* (stick_max, hos_filter_stick) */
+#include "kmap_down.h"
 #include "input_movie.h"   /* (MoviePad, MovieMotion: input recordings) */
 _Static_assert(sizeof(HosMotionState) == sizeof(((MovieMotion *)0)->v), "a motion reading is 18 floats in a recording");
 #include "hos_atomic_file.h"   /* (the sensitivity is written whole or not at all) */
@@ -420,10 +422,6 @@ static int mouse_stick(int32_t *rx, int32_t *ry, int pointing) {
     return 1;
 }
 
-/* A bound key is down: Enter held with Alt is no button (Alt+Enter is fullscreen, host/display.c and
-   host/posix/display_sdl.c). tests/test_alt_enter.py */
-static int kmap_down(int vk, int (*down)(int)) { return down(vk) && !(vk == VK_RETURN && down(VK_MENU)); }
-
 static int game_in_front(void) {
     DWORD pid = 0;
     HWND w = GetForegroundWindow();
@@ -666,11 +664,6 @@ static void host_taps(void) {
     if (text[0]) parse_presses(text, script_elapsed_ms(hos_now_ns()), 2);
 }
 
-static void stick_max(int32_t stick[4], const int32_t v[4]) {
-    for (int i = 0; i < 4; i++)
-        if ((v[i] < 0 ? -v[i] : v[i]) > (stick[i] < 0 ? -stick[i] : stick[i])) stick[i] = v[i];
-}
-
 /* ---- (longshot) the controls: the gamepad inputs (by position, HOS_PAD_*) and the keys (Windows key codes) that press
    each control (HOS_SW_*, then HOS_KEY_*). They are the game's (game/crates/binds, longshot-game's binds): it loads them
    from the settings, changes them (the Insert menu's Controls page, Sprint's row, the Layout preset) and saves them.
@@ -745,17 +738,6 @@ static volatile LONG pad_raw_now;   /* the gamepads' inputs at the last read, 1 
 static uint64_t pad_after_menu;     /* (the pads' inputs the Insert menu had, 1 << HOS_PAD_*: each waits until let go) */
 static uint64_t pad_raw_game;       /* (pads_read: the last read's inputs without the menu's Back+Start chord) */
 uint32_t hos_pad_raw(void) { return (uint32_t)pad_raw_now; }
-
-/* Apply the Insert menu's Stick dead zone to each stick as a pair, for XInput and SDL.
-   Keep both components outside the circle so the filter does not snap toward an axis. */
-void hos_filter_stick(int16_t x, int16_t y, int zone, int32_t out[2]) {
-    static const int32_t cut[6] = {7849, 1638, 3277, 4915, 6553, 9830};
-    const int32_t a = x < -32767 ? -32767 : x, b = y < -32767 ? -32767 : y;
-    const int32_t t = cut[(unsigned)zone < 6 ? zone : 0];
-    const int active = a * a + b * b > t * t;   /* both components are clamped, so the sum fits in int32_t */
-    out[0] = active ? a : 0;
-    out[1] = active ? b : 0;
-}
 
 /* Apply the Insert menu's Stick range to a pad's two sticks (left x, y, right x, y), for XInput and SDL, once, after the
    dead zone: percent of the pad's own range at which a stick counts as fully tilted, 70 to 100 (100, the default: as the
@@ -930,7 +912,7 @@ static void xinput_read(int64_t now, uint64_t *raw, int32_t s[4], int *pads) {
    and its SDL3 opens them but reads them at rest whichever way it asks (XInput, Windows.Gaming.Input, GameInput), so
    nothing pressed reached the game (#3399: an MSI Claw 8 EX; an Xbox pad the same). The game, in front, gets XInput's
    presses, so pads_read reads XInput beside SDL while it is on. Through its API set, loaded once: a Windows without it is
-   never in Xbox mode. On pads_read's thread, as its own statics. tests/test_xinput_xbox_mode.py */
+   never in Xbox mode. On pads_read's thread, as its own statics. host/tests/input/xinput_xbox_mode.c */
 typedef int(WINAPI *XboxModeFn)(void);
 #define XBOX_MODE_ASK_NS 1000000000LL
 static int xbox_mode_on(int64_t now) {
@@ -1097,7 +1079,7 @@ int hos_fast_forward_percent(void) {
 
 /* (longshot) Whether a pad's motion counts: when its buttons do, with the game's window in front, or behind another
    window when the player asked for the pads there. Otherwise GetSixAxisSensorStates hands out the pad at rest, so a
-   gyro moved while the player is in another window does not turn the camera. tests/test_motion_background.py */
+   gyro moved while the player is in another window does not turn the camera. host/tests/input/motion_background.cpp */
 static int motion_counts(int front, const char *env, int menu) {
     return front || pads_in_background(env, menu);
 }

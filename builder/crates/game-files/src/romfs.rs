@@ -788,8 +788,6 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// host/romfs_index.c, built with the C compiler on the PATH (`cc`, or `CC`), reads the same bytes as the folder an
-    /// extraction makes, from four threads (tests/romfs_index_test.c). Left out where there is no compiler.
     /// `sources` (from the repository) built into `exe` with `-Werror`, with the vendored zstd decoder as it is (no
     /// assembly): whether it built.
     #[cfg(unix)]
@@ -841,7 +839,7 @@ mod tests {
     }
 
     /// host/zs.c streams a .zs file the .nup wraps in a frame of its own without decoding it whole
-    /// (tests/zs_test.c). Left out where there is no compiler.
+    /// (builder/crates/game-files/testdata/zs_test.c). Left out where there is no compiler.
     #[cfg(unix)]
     #[test]
     fn the_host_streams_a_wrapped_zs() {
@@ -863,7 +861,7 @@ mod tests {
             &repo,
             &d,
             &exe,
-            &["tests/zs_test.c", "host/romfs.c", "host/romfs_index.c"],
+            &["builder/crates/game-files/testdata/zs_test.c", "host/romfs.c", "host/romfs_index.c"],
             &["-DHOS_ZS_ALONE"]
         ));
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
@@ -916,7 +914,7 @@ mod tests {
                 &repo,
                 &d,
                 &exe,
-                &["tests/romfs_test.c", "host/zs.c", "host/romfs.c", "host/romfs_index.c"],
+                &["builder/crates/game-files/testdata/romfs_test.c", "host/zs.c", "host/romfs.c", "host/romfs_index.c"],
                 &["-DHOS_ZS_ALONE"]
             ),
             "the C reader builds"

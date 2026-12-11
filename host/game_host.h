@@ -2,7 +2,7 @@
    ffi.rs is made from it (game/tools/ffi-gen: cargo run -p ffi-gen; docs/dev/reference/ffi.md), so every function and
    global the game's Rust calls is declared here, below the "ffi-gen" line, once, with its doc comment; the host's C
    that defines one includes this header, so the compiler holds the definition to it. The other side of the line is
-   game/game.h, what the game gives the host (generated from the Rust). tests/test_game_boundary.py checks the includes:
+   game/game.h, what the game gives the host (generated from the Rust). tests/repo/tests/game_boundary.rs checks the includes:
    game/ reaches nothing else of host/ or gpu/, and host/ and gpu/ reach the game only through game/game.h.
    game/README.md says what belongs on which side.  The headers it re-exports, each the host's own: -
    the game folder's paths (hos_paths.h: first, as it brings windows.h on Windows and host/posix's on Linux); - guest

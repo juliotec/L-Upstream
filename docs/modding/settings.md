@@ -126,7 +126,7 @@ A setting with a `place` is also a row of the Insert menu, in that tab and secti
 `label`, `help`, `hints` and `defaultText`; `shownIf` hides it while another setting is off, `lockedBy` locks it while
 another is on, and `presetExempt` keeps the Quality presets off it. The player's change there is the same change as in the Mods tab: kept where the setting is
 kept, and told to the mod by `changed` (by `"player"`). The row goes when the mod stops. Longshot's own built-in mods
-declare their rows the same way (their keys are in `tests/test_menu_ini_keys.py`).
+declare their rows the same way (their keys are in `game/crates/api/tests/settings_keys.rs`).
 
 Where in the tab the row goes, by its `place` (Longshot's own rows go by the same rule):
 
@@ -149,7 +149,7 @@ tab's) are declared the same way, by Longshot's own **area mods**: `system/graph
 `system/controls`, `system/interface`, `system/gameplay` and `system/developer` (`game/mods/<area>`, Rust system mods
 with no code). The game owns their values as it owns every mod's; the renderer and the host read them as a typed
 snapshot, `LsSettings` (`game/settings_abi.h`, made by `cargo run -p schema-gen` from these files). Their keys are the
-lines players' files hold (`tests/test_menu_ini_keys.py`'s FROZEN, `tests/test_settings_area_keys.py`). Their own fields:
+lines players' files hold (`game/crates/api/tests/settings_keys.rs`'s FROZEN). Their own fields:
 
 | Field | |
 |---|---|

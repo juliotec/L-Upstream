@@ -699,7 +699,7 @@ process it builds is `builds/<build>/longshot-game` (`longshot-game.exe`), a nam
 game (`build_core::game_layout::program_name`). The game process runs only as the builder's child: started without the
 builder's channel (`LONGSHOT_BUILDER_CHANNEL`, below), it says "Start Longshot with Longshot.exe" (a message box on
 Windows; SDL's on Linux, stderr only with `HOS_HEADLESS`) and ends with 1, before anything of the game runs
-(`host/hos_main.c`'s `started_by_builder`, `tests/test_game_start.py`). `--version`, `--help` and `longshot mod` still
+(`host/hos_main.c`'s `started_by_builder`, `host/tests/game/start.cpp`). `--version`, `--help` and `longshot mod` still
 answer. On Windows the builder works the sandbox's plan out itself before it starts the game ([sandbox](sandbox.md#windows)):
 no run of the game's program comes first.
 

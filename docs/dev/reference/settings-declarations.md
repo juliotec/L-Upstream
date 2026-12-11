@@ -64,7 +64,7 @@ recording page's buttons (`api::services::recordings`).
 
 | Field | |
 |---|---|
-| `key` | the setting's key in `settings.toml`, under its mod's table; it never changes (`tests/test_menu_ini_keys.py`'s FROZEN) |
+| `key` | the setting's key in `settings.toml`, under its mod's table; it never changes (`game/crates/api/tests/settings_keys.rs`'s FROZEN) |
 | `page`, `section` | its tab or page, and its heading (`""` the page's top) |
 | `after`, `before`, `order` | its place there ([rows in the Insert menu](../../modding/settings.md#rows-in-the-insert-menu)) |
 | `kind` | `toggle`, `choice`, `slider` (a number too), `button`, `text` (a colour and a keybind too) or `binding` (the TypeScript type has more kinds, which the service never sends) |
@@ -102,7 +102,7 @@ caption. The power menu's Save and Quit presses `quit` only then, and its Save a
 `{ "key": "%d of %d", "vars": [3, 9] }`, each value a number, a string or a text of its own. `settings-host` gives each
 in the menu's language from the calling mod's strings, as its `t(key, vars)` would (`Services::text_for`). The menu's
 `test/text-keys.test.ts` checks every label the area mods and the layout give has a translation in every file, and
-`tests/test_i18n_complete.py` every text a shown row declares (label, help, choices, hints, the `*When` sentences,
+`game/crates/api/tests/i18n_complete.rs` every text a shown row declares (label, help, choices, hints, the `*When` sentences,
 confirm), the menu's and Mods tab's `t()` texts, the permissions' words and the engine's texts (a name, a developer
 tool's row and the cheats' place and item names stay English). What the
 engine draws itself (the menu frame's prompts, the start-up screen, the fallback menu) comes from

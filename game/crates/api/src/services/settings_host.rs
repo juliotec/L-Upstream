@@ -2936,7 +2936,7 @@ mod tests {
         assert_eq!(after["decls"][0]["hi"], 0);
     }
 
-    /// `decls` hands the menu each setting's `wraps` and `stopsAtEnds` (tests/test_menu_slider_ends.py checks which
+    /// `decls` hands the menu each setting's `wraps` and `stopsAtEnds` (game/crates/api/tests/menu_slider_ends.rs checks which
     /// settings declare them): Sharpness goes round, a stopping slider says it stops.
     #[test]
     fn decls_hand_the_menu_wraps_and_stops_at_ends() {
