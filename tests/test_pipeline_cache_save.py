@@ -29,7 +29,14 @@ def save_function(path):
     while depth:
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
-    return source[start:end]
+    function = source[start:end]
+    # The cut function's busy flag is a std::atomic<bool>; the test substitutes it with ClaimBarrierAtomic, whose
+    # load() joins a two-thread barrier on observing false, so the waiters read false in lock-step at the claim
+    # boundary (a stand-in, as the other API spies, for the function alone).
+    flag = 'static std::atomic<bool> busy{false};'
+    if function.count(flag) != 1:
+        raise AssertionError('expected exactly one busy flag in the cut function')
+    return function.replace(flag, 'static ClaimBarrierAtomic busy;')
 
 
 class PipelineCacheSaveTests(unittest.TestCase):
@@ -123,6 +130,12 @@ class PipelineCacheSaveTests(unittest.TestCase):
         # them, at once, and is owed again when a background save is still going.
         self.check_case('between')
         self.check_case('between-busy')
+
+    def test_busy_waiter_claims_atomically(self):
+        # (longshot) A forced save that finds a save under way must not enter while it is still going: on main the
+        # waiter's `busy.load(); busy = true;` is not atomic, so a second forced save can slip between the read and the
+        # set and two saves run at once. The fix claims with `busy.exchange(true)`, so only one waiter enters.
+        self.check_case('claim-contention')
 
     def test_file_not_read_still_lets_play_go(self):
         # The file not read (issue 388, pcache_load.h): nothing of the cache's own fetched or written, at the ordinary save
