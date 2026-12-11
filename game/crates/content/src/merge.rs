@@ -1361,6 +1361,9 @@ impl Step<'_, '_, '_> {
                 key = mix_str(key, &(self.names)(parts.patches[r.file].layer));
             }
         }
+        // (the made bytes too: a newer writer of the same patches, a check it now refuses, makes another file, never
+        // the one an older version left in the cache)
+        key = mix(key, &made);
         self.serve(target, key, &made);
     }
 
