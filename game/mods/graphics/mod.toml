@@ -113,12 +113,16 @@ hints = [
   "A fixed multiplier of made frames between each two of the game's: choose 2x to 8x below.",
 ]
 label = "Frame generation"
-help = "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
+help = "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods."
 store = "options"
 presetExempt = true
 abi = ["renderer"]
 place = { tab = "display", section = "framegen" }
 
+# (framegen.multiplierHint: while MFG Unlocker, a community mod (NVIDIA GPU only), is loaded beside the game, DLSS FG can
+# run and makes the frames, its first line, at the top of the help box, names the multipliers only the mod makes, up to
+# the slider's top: "2x-6x EXPERIMENTAL" on an RTX 20 or 30 (LS_ROW_MFG_UNLOCKER_FROM_2X), "3x-6x" on an RTX 40
+# (_FROM_3X); facts.rs mfg_unlocker_line)
 [[settings]]
 id = "frame_generation_multiplier"
 hintWhen = [
@@ -131,7 +135,7 @@ step = 1
 default = 2
 unit = "x"
 label = "Frame gen. multiplier"
-help = "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
+help = "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods."
 store = "options"
 presetExempt = true
 choiceTop = "dlssFgMost"

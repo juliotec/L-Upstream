@@ -311,7 +311,7 @@
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Jak głośno gra głośnik kontrolera. Po zmianie odtwarzany jest na nim krótki sygnał.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Głośność gry. Ustawienia dźwięku gry i głośność systemu nadal obowiązują.",
  "How loud the headphones in the controller's jack play.": "Jak głośno grają słuchawki w gnieździe kontrolera.",
- "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Łączna liczba klatek wyświetlanych na każdą klatkę gry, gdy Generowanie klatek jest ustawione na Stały. W NVIDIA DLSS Frame Generation ogranicza się do maksimum środowiska NVIDIA na tej GPU: 6x na RTX 50, 2x na RTX 40.",
+ "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Łączna liczba klatek wyświetlanych na każdą klatkę gry, gdy Generowanie klatek jest ustawione na Stały. W NVIDIA DLSS Frame Generation ogranicza się do maksimum środowiska NVIDIA na tej GPU: 6x na RTX 50, 2x na RTX 40 bez modów.",
  "How much of the world you see: 100% is the original view. Higher is wider, lower is closer. Changes apply at once during gameplay. Cutscenes keep their own view.": "Ile świata widzisz: 100% to oryginalny widok. Wyżej jest szerzej, niżej bliżej. Zmiany działają od razu podczas gry. Przerywniki zachowują własny widok.",
  "How slow a turn counts as none, the console's three settings: Standard is its own. High steadies a pad that jitters when held still; Low keeps the smallest movements.": "Jak wolny obrót liczy się jako brak ruchu; trzy ustawienia konsoli: Standardowa to jej własne. Wysoka uspokaja pad, który drga trzymany nieruchomo; Niska zachowuje najmniejsze ruchy.",
  "How strongly the controller vibrates, in percent of what the game asks for. A change gives a short buzz at the new strength.": "Jak mocno wibruje pad, w procentach tego, o co prosi gra. Zmiana daje krótką wibrację z nową siłą.",
@@ -370,7 +370,7 @@
  "Low (6GB)": "Niskie (6GB)",
  "Low health alarm": "Alarm niskiego zdrowia",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "Najniższa rozdzielczość 3D, do której Rozdzielczość dynamiczna może zejść przy dużym obciążeniu GPU.",
- "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Tworzy klatki między klatkami gry dla płynniejszego ruchu, kosztem niewielkiego opóźnienia sterowania. Przy szybkim ruchu lub cięciach kamery mogą pojawić się artefakty. Z NVIDIA DLSS Frame Generation sięga do tego, co tworzy środowisko uruchomieniowe NVIDIA na tym GPU: 6x na RTX 50, 2x na RTX 40.",
+ "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Tworzy klatki między klatkami gry dla płynniejszego ruchu, kosztem niewielkiego opóźnienia sterowania. Przy szybkim ruchu lub cięciach kamery mogą pojawić się artefakty. Z NVIDIA DLSS Frame Generation sięga do tego, co tworzy środowisko uruchomieniowe NVIDIA na tym GPU: 6x na RTX 50, 2x na RTX 40 bez modów.",
  "Mark position": "Zaznacz pozycję",
  "Medium": "Średnie",
  "Menu language": "Język menu",
@@ -1064,5 +1064,7 @@
  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
- "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają."
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
+ "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EKSPERYMENTALNE - Włączone przez MFG Unlocker",
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EKSPERYMENTALNE - Włączone przez MFG Unlocker"
 }

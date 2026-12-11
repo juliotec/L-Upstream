@@ -311,7 +311,7 @@
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "コントローラーのスピーカーの音量です。変更すると短い確認音が鳴ります。",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "ゲームの音量です。ゲーム内の音声設定とシステムの音量も適用されます。",
  "How loud the headphones in the controller's jack play.": "コントローラーに挿したヘッドホンの音量。",
- "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "フレーム生成が固定のときにゲームの1フレームあたり表示する合計フレーム数です。NVIDIA DLSS Frame GenerationではこのGPUのNVIDIAランタイムの上限（RTX 50は6x、RTX 40は2x）までになります。",
+ "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "フレーム生成が固定のときにゲームの1フレームあたり表示する合計フレーム数です。NVIDIA DLSS Frame GenerationではこのGPUのNVIDIAランタイムの上限（RTX 50は6x、MODなしのRTX 40は2x）までになります。",
  "How much of the world you see: 100% is the original view. Higher is wider, lower is closer. Changes apply at once during gameplay. Cutscenes keep their own view.": "ワールドがどれだけ見えるかです。100%が元の視野です。高いほど広く、低いほど近くなります。ゲームプレイ中はすぐに反映されます。ムービーは本来の視野のままです。",
  "How slow a turn counts as none, the console's three settings: Standard is its own. High steadies a pad that jitters when held still; Low keeps the smallest movements.": "どれだけゆっくりした回転を「動きなし」とみなすかです。本体の3段階の設定で、標準が本体と同じです。高は、静止時に揺れるコントローラーを安定させます。低は、ごく小さな動きも拾います。",
  "How strongly the controller vibrates, in percent of what the game asks for. A change gives a short buzz at the new strength.": "コントローラーの振動の強さを、ゲームが求める値に対する割合で決めます。変更すると新しい強さで短く振動します。",
@@ -370,7 +370,7 @@
  "Low (6GB)": "低 (6GB)",
  "Low health alarm": "ハート残量の警告音",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "GPU負荷が高いときに動的解像度が下げられる最小の3D解像度です。",
- "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "ゲームのフレームの間にフレームを生成して、動きを滑らかにします。入力がわずかに遅れます。速い動きやカメラの切り替えでは、映像が乱れることがあります。NVIDIA DLSS Frame Generationでは、このGPUでNVIDIAのランタイムが生成する倍率までです（RTX 50では6x、RTX 40では2x）。",
+ "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "ゲームのフレームの間にフレームを生成して、動きを滑らかにします。入力がわずかに遅れます。速い動きやカメラの切り替えでは、映像が乱れることがあります。NVIDIA DLSS Frame Generationでは、このGPUでNVIDIAのランタイムが生成する倍率までです（RTX 50では6x、MODなしのRTX 40では2x）。",
  "Mark position": "位置を記録",
  "Medium": "中",
  "Menu": "メニュー",
@@ -1074,5 +1074,7 @@
  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
- "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。"
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
+ "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx 実験的 - MFG Unlocker により有効",
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 実験的 - MFG Unlocker により有効"
 }

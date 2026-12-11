@@ -398,6 +398,7 @@ took each one's place).
 | `RX_VK_DLSS=0/1/2`, `RX_VK_FSR4=0/1/2`, `RX_VK_XESS=0/1/2`, `RX_VK_FSR=0/1` | Upscaler: `0` never, `1` the upscaler, `2` its native AA |
 | `RX_VK_FSR4_STANDIN=0` | No FSR 4 on a GPU AMD's library lists no FSR 4 model for (by default the INT8 Lite provider stands in there) |
 | `RX_VK_FRAMEGEN=0`, `RX_VK_DLSS_FG=0/1`, `RX_VK_FSR_FG=0/1`, `RX_VK_DLSSG=0` | Frame generation (`RX_VK_FRAMEGEN=0` keeps it off whatever the menu says; `RX_VK_DLSSG=0` keeps DLSS FG on NGX in a build with NVIDIA Streamline: [upscalers](upscalers.md#dlss-fg-through-streamline)) |
+| `RX_VK_MFG_UNLOCKER_AS=20\|30\|40\|50` | The Frame gen. multiplier's MFG Unlocker line, first in its help, as on that RTX series, on any GPU: "2x-6x EXPERIMENTAL - Enabled by MFG Unlocker" on an RTX 20 or 30, "3x-6x" on an RTX 40, none on an RTX 50 (exactly these four; any other value: the GPU's own). A test, to see the line on another GPU; the mod must be beside the game (the Launcher's `LONGSHOT_LAUNCHER_MFG_ANY_GPU=1` places it there) and DLSS FG able to run |
 | `RX_VK_ASYNC=0/1`, `RX_VK_RECORDER=sync\|defer\|thread` | Threaded rendering: the render thread, the recorder (the parallel replay is gone: [threads.md](threads.md)) |
 | `RX_VK_COMPILE_SHADERS=most\|all` | Compile shaders |
 

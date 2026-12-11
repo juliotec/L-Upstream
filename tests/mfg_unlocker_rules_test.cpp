@@ -51,6 +51,33 @@ int main() {
     CHECK(framegen_with(true, true, false) == kNothing);   // (DLSS FG on its own: an RTX 40 or 50)
     CHECK(framegen_with(true, false, true) == kNothing);   // (FSR 3.1 FG or the built-in one: not NVIDIA's code)
     CHECK(framegen_with(false, true, true) == kNothing);   // (frame generation off)
+
+    // ---- the Frame gen. multiplier's values the menu tags experimental, by GPU ----
+    using mkwvk::GpuArch;
+    CHECK(experimental_from(GpuArch::NvidiaTuring) == 2);    // (an RTX 20: no DLSS FG of its own, every multiplier the mod's)
+    CHECK(experimental_from(GpuArch::NvidiaAmpere) == 2);    // (an RTX 30)
+    CHECK(experimental_from(GpuArch::NvidiaAda) == 3);       // (an RTX 40: 2x its own, 3x and up the mod's)
+    CHECK(experimental_from(GpuArch::NvidiaBlackwell) == 0); // (an RTX 50: all its own)
+    CHECK(experimental_from(GpuArch::NvidiaPascal) == 0);    // (no DLSS)
+    CHECK(experimental_from(GpuArch::Unknown) == 0);
+    CHECK(experimental_from(GpuArch::AmdRdna4) == 0);
+    // (the PCI device IDs gpu_arch.h classifies by: an RTX 2080, 3080, 4090, 5090)
+    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x1E87)) == 2);
+    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x2206)) == 2);
+    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x2684)) == 3);
+    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x2B85)) == 0);
+    // (RX_VK_MFG_UNLOCKER_AS: an RTX series' GPU, a test)
+    CHECK(experimental_from(arch_of_series(20)) == 2);
+    CHECK(experimental_from(arch_of_series(30)) == 2);
+    CHECK(experimental_from(arch_of_series(40)) == 3);
+    CHECK(experimental_from(arch_of_series(50)) == 0);
+    CHECK(arch_of_series(10) == GpuArch::Unknown);
+    CHECK(arch_of_series(0) == GpuArch::Unknown);
+    // (the switch's text: the four series exactly, anything else the GPU's own, 0)
+    CHECK(series_of("20") == 20 && series_of("30") == 30 && series_of("40") == 40 && series_of("50") == 50);
+    CHECK(series_of(nullptr) == 0 && series_of("") == 0);
+    CHECK(series_of("40typo") == 0 && series_of("41") == 0 && series_of("4") == 0 && series_of("040") == 0);
+    CHECK(series_of(" 40") == 0 && series_of("99999999999999999999") == 0 && series_of("60") == 0);
     std::puts("mfg_unlocker_rules: ok");
     return 0;
 }

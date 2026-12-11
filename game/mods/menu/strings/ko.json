@@ -312,7 +312,7 @@
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "컨트롤러 스피커의 음량입니다. 값을 바꾸면 짧은 확인음이 납니다.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "게임의 음량입니다. 게임 자체의 사운드 설정과 시스템 음량도 적용됩니다.",
  "How loud the headphones in the controller's jack play.": "컨트롤러 단자에 꽂은 헤드폰의 음량.",
- "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "프레임 생성이 고정일 때 게임 프레임당 표시되는 총 프레임 수입니다. NVIDIA DLSS Frame Generation에서는 이 GPU의 NVIDIA 런타임 한도(RTX 50은 6x, RTX 40은 2x)까지 설정됩니다.",
+ "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "프레임 생성이 고정일 때 게임 프레임당 표시되는 총 프레임 수입니다. NVIDIA DLSS Frame Generation에서는 이 GPU의 NVIDIA 런타임 한도(RTX 50은 6x, 모드 없는 RTX 40은 2x)까지 설정됩니다.",
  "How much of the world you see: 100% is the original view. Higher is wider, lower is closer. Changes apply at once during gameplay. Cutscenes keep their own view.": "월드가 얼마나 보이는지 정합니다. 100%가 원래 시야입니다. 높을수록 넓어지고 낮을수록 가까워집니다. 게임플레이 중 즉시 적용됩니다. 컷신은 원래 시야를 유지합니다.",
  "How slow a turn counts as none, the console's three settings: Standard is its own. High steadies a pad that jitters when held still; Low keeps the smallest movements.": "어느 정도로 느린 회전을 움직임 없음으로 볼지 정합니다. 콘솔의 세 가지 설정으로, 표준이 콘솔 기본값입니다. 높음은 가만히 들어도 떨리는 패드를 안정시키고, 낮음은 가장 작은 움직임도 유지합니다.",
  "How strongly the controller vibrates, in percent of what the game asks for. A change gives a short buzz at the new strength.": "게임이 요구하는 값 대비 백분율로 나타낸 컨트롤러 진동 세기입니다. 바꾸면 새 세기로 짧게 진동합니다.",
@@ -371,7 +371,7 @@
  "Low (6GB)": "낮음 (6GB)",
  "Low health alarm": "체력 부족 경고음",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "GPU 부하가 높을 때 동적 해상도가 낮출 수 있는 최저 3D 해상도입니다.",
- "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "게임 프레임 사이에 프레임을 만들어 움직임을 부드럽게 하지만, 입력 지연이 약간 생깁니다. 빠른 움직임이나 카메라 전환에서 아티팩트가 보일 수 있습니다. NVIDIA DLSS Frame Generation에서는 이 GPU에서 NVIDIA 런타임이 만드는 배수까지입니다: RTX 50은 6x, RTX 40은 2x.",
+ "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "게임 프레임 사이에 프레임을 만들어 움직임을 부드럽게 하지만, 입력 지연이 약간 생깁니다. 빠른 움직임이나 카메라 전환에서 아티팩트가 보일 수 있습니다. NVIDIA DLSS Frame Generation에서는 이 GPU에서 NVIDIA 런타임이 만드는 배수까지입니다: RTX 50은 6x, 모드 없는 RTX 40은 2x.",
  "Mark position": "위치 표시",
  "Medium": "중간",
  "Menu": "메뉴",
@@ -1077,5 +1077,7 @@
  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다.",
  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다.",
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다.",
- "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다."
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다.",
+ "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx 실험적 - MFG Unlocker로 활성화됨",
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 실험적 - MFG Unlocker로 활성화됨"
 }

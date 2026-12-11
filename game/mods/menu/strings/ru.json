@@ -312,7 +312,7 @@
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Громкость динамика контроллера. При изменении на нём звучит короткий сигнал.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Громкость игры. Звуковые настройки самой игры и системная громкость по-прежнему действуют.",
  "How loud the headphones in the controller's jack play.": "Громкость наушников в разъёме контроллера.",
- "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Сколько всего кадров выводится на каждый кадр игры при фиксированной генерации кадров. Для NVIDIA DLSS Frame Generation предел зависит от среды NVIDIA на этой видеокарте: 6x на RTX 50, 2x на RTX 40.",
+ "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Сколько всего кадров выводится на каждый кадр игры при фиксированной генерации кадров. Для NVIDIA DLSS Frame Generation предел зависит от среды NVIDIA на этой видеокарте: 6x на RTX 50, 2x на RTX 40 без модов.",
  "How much of the world you see: 100% is the original view. Higher is wider, lower is closer. Changes apply at once during gameplay. Cutscenes keep their own view.": "Сколько мира вы видите: 100% — исходный вид. Выше — шире, ниже — ближе. Изменения применяются сразу во время игры. Катсцены сохраняют собственный вид.",
  "How slow a turn counts as none, the console's three settings: Standard is its own. High steadies a pad that jitters when held still; Low keeps the smallest movements.": "Насколько медленный поворот считается отсутствием поворота; три настройки консоли: «Обычная» — её собственная. «Высокая» успокаивает геймпад, который дрожит в покое; «Низкая» сохраняет самые малые движения.",
  "How strongly the controller vibrates, in percent of what the game asks for. A change gives a short buzz at the new strength.": "Насколько сильно вибрирует геймпад, в процентах от того, что просит игра. При изменении он коротко вибрирует с новой силой.",
@@ -371,7 +371,7 @@
  "Low (6GB)": "Низкий (6GB)",
  "Low health alarm": "Сигнал малого здоровья",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "Минимальное 3D-разрешение, до которого Динамическое разрешение может снижаться при нагрузке на GPU.",
- "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Создаёт кадры между кадрами игры для более плавного движения, ценой небольшой задержки ввода. При быстром движении или смене плана камеры возможны артефакты. С NVIDIA DLSS Frame Generation доходит до того, что создаёт среда выполнения NVIDIA на этой видеокарте: 6x на RTX 50, 2x на RTX 40.",
+ "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Создаёт кадры между кадрами игры для более плавного движения, ценой небольшой задержки ввода. При быстром движении или смене плана камеры возможны артефакты. С NVIDIA DLSS Frame Generation доходит до того, что создаёт среда выполнения NVIDIA на этой видеокарте: 6x на RTX 50, 2x на RTX 40 без модов.",
  "Mark position": "Запомнить точку",
  "Medium": "Средний",
  "Menu": "Меню",
@@ -1078,5 +1078,7 @@
  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
- "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, без апскейлера и без генерации кадров. Ваши настройки не меняются."
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
+ "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx ЭКСПЕРИМЕНТАЛЬНО - Включено через MFG Unlocker",
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx ЭКСПЕРИМЕНТАЛЬНО - Включено через MFG Unlocker"
 }
