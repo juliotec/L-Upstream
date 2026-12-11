@@ -6,3 +6,6 @@ their system mods (`game/mods/crt`, `game/mods/colour-vision`): `gpu/vk/shaders/
 fixtures only, never built into the game: `tests/test_output_fx_parity.py` runs them and the mods' shaders on a
 Vulkan device over the same synthetic pictures and compares the pixels. The CRT adapters keep their upstream notices
 (third_party/crt_shaders/PROVENANCE.md).
+
+`previous_lottes.frag` is the shipping `game/mods/crt/effects/lottes.glsl` from `6c059ee1`, before its input
+transfer moved to a separate pass. It compares the two fragment paths without depending on the current shader source.

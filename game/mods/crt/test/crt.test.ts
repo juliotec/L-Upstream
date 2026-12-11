@@ -60,12 +60,20 @@ export default {
         const [e] = all;
         assert.equal(e.hdr ?? false, false, "the SDR picture only: bypassed while the game presents its own HDR");
         assert.equal(e.order, ORDER);
-        const [raster, out] = e.passes ?? [];
+        const passes = e.passes ?? [];
+        const raster = passes[0], out = passes[passes.length - 1];
+        assert.equal(passes.length, filter <= 2 ? 3 : 2);
         assert.equal(raster.shader, "effects/downsample.glsl");
         assert.deepEqual(raster.size, { lines: RASTER_LINES[lines], maxScale: 0.5 }, "half the output's height at most");
         assert.equal(raster.format, "rgba8", "the raster kept as the renderer kept it");
         assert.deepEqual(raster.inputs, [{ from: "picture", filter: "linear", edge: "clamp" }]);
         assert.deepEqual(raster.fills, ["OutputSize"]);
+        if (filter <= 2) {
+          assert.equal(passes[1].shader, "effects/lottes_linear.glsl");
+          assert.deepEqual(passes[1].size, raster.size);
+          assert.equal(passes[1].format, "rgba32f");
+          assert.deepEqual(passes[1].inputs, [{ from: "previous", filter: "linear", edge: "clamp" }]);
+        }
         assert.equal(out.shader, shader);
         assert.equal(out.size, null, "the output's own");
         assert.deepEqual(out.inputs, [{ from: "previous", filter: sampled, edge: "black" }]);

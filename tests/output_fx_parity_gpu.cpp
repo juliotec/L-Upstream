@@ -438,15 +438,27 @@ void crt_case(uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, int lines, int
     Image raster2 = image(rw, rh, VK_FORMAT_R8G8B8A8_UNORM), out2 = image(dw, dh, VK_FORMAT_R8G8B8A8_UNORM);
     float ds[4];
     size4(ds, rw, rh);
-    fragment("fx_vert.spv", "new_downsample.spv", {{&src, linear_clamp}}, ds, 16, raster2);
+    fragment("fx_vert.spv", "new_downsample.spv", {{&src, linear_clamp}}, ds, sizeof ds, raster2);
+    const Diff raster_diff = compare8(download(raster), download(raster2));
     struct { float source[4], output[4]; float style; } np{};
     size4(np.source, rw, rh), size4(np.output, dw, dh), np.style = (float)mode;
+    std::vector<uint32_t> previous;
+    if (mode <= 2) {
+        fragment("fx_vert.spv", "previous_lottes.spv", {{&raster2, filter_sampler}}, &np, 36, out2);
+        previous = download(out2);
+        Image linear = image(rw, rh, VK_FORMAT_R32G32B32A32_SFLOAT);
+        fragment("fx_vert.spv", "new_lottes_linear.spv", {{&raster2, linear_clamp}}, nullptr, 0, linear);
+        drop(raster2);
+        raster2 = linear;
+    }
     fragment("fx_vert.spv", std::string("new_") + names[mode] + ".spv", {{&raster2, filter_sampler}}, &np, 36, out2);
     char what[160];
     std::snprintf(what, sizeof what, "CRT %s style %d, %u lines, %ux%u picture to %ux%u (raster %ux%u)", names[mode], mode,
                   want[lines], sw, sh, dw, dh, rw, rh);
-    report((std::string(what) + ", the raster").c_str(), compare8(download(raster), download(raster2)), 1);
-    report(what, compare8(old_px, download(out2)), 1);
+    report((std::string(what) + ", the raster").c_str(), raster_diff, 1);
+    const auto new_px = download(out2);
+    if (!previous.empty()) report((std::string(what) + ", decode once vs per tap").c_str(), compare8(previous, new_px), 1);
+    report(what, compare8(old_px, new_px), 1);
     drop(src), drop(raster), drop(out), drop(raster2), drop(out2);
 }
 
@@ -571,6 +583,7 @@ int main(int argc, char** argv) {
             crt_case(1920, 1080, 1920, 1080, lines, mode);
         }
     crt_case(2048, 1152, 1600, 900, 1, 2);   // (a picture larger than the window, as the scale pass's)
+    crt_case(1280, 720, 2560, 1440, 2, 2);   // (Lottes at all 720 raster lines, including the curved black border)
     crt_case(640, 360, 3840, 2160, 2, 3);    // (one smaller than the raster)
     // (mode 0: no correction, the nits stage's round trip alone; Native's old pass wrote its codes as they were, so its
     // new one is a decode and an encode through RGBA16F: two codes allowed)
