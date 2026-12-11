@@ -360,6 +360,9 @@ WIRED = {
     # (read at each barrier sleep and each OR's wake; the game's loop looks at its masks again after a wait or a sleep alike,
     # and a wake skipped while off costs a waiter its 1 ms timeout at most)
     "HOS_GAME_BARRIER_WAIT": "game/crates/game-core/src/fixes/barrier.rs",
+    # (read once at the start of each audio frame; each Rust kernel gives its C loop's bits, and the voices', filters'
+    # and limiter's state is the same fields either way: tests/test_audio_native_dsp.py flips it every frame)
+    "HOS_NATIVE_AUDIO_DSP": "host/nn_audio.c",
     # (read at each f_808226e0 call's first entry (x9, the row, 0); the host kernel writes the exact same heightfield
     # tiles and Hi-Z pyramid bits as the lifted loop and keeps no state across calls)
     "HOS_NATIVE_OCC_RASTER": "game/crates/occ-raster/src/lib.rs",
