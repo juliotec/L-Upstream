@@ -12,7 +12,7 @@
 > Mods that replace the game's files work today: see [Using mods](../user/using-mods.md).
 
 <!-- generated:version -->
-This guide describes API **0.1** (schema sha256 `0e9865b5fe04fc8b`).
+This guide describes API **0.1** (schema sha256 `0c55f2ad47a201de`).
 <!-- /generated:version -->
 The tables marked *from the schema* below are written by the API's generator, as are the [reference](reference.md)
 and the [permission table](permissions.md), so they always say what the API really has.

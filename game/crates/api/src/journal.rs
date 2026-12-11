@@ -301,6 +301,19 @@ impl Journal {
         Self::default()
     }
 
+    /// A mod's flag writes kept, (before, after) in order (the tests).
+    #[cfg(test)]
+    pub(crate) fn flag_writes(&self, id: &ModId) -> Vec<(i64, i64)> {
+        self.writes
+            .iter()
+            .filter(|e| e.id == *id)
+            .filter_map(|e| match &e.write {
+                Write::Flag { before, after, .. } => Some((*before, *after)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The counts the Mods tab reads, from any thread.
     #[must_use]
     pub fn counts(&self) -> Arc<Mutex<BTreeMap<ModId, Counts>>> {

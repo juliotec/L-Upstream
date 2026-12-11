@@ -92,7 +92,11 @@ impl Services {
         game_sites::cost_step!("services.memory", self.memory_step(main));
         game_sites::cost_step!("services.actor_writes", self.actor_writes_step(main));
         let t = game_sites::cost::begin();
-        for r in self.journal.get_mut().frame(main, frame, &mut GameUndo { main }) {
+        for r in self.journal.get_mut().frame(
+            main,
+            frame,
+            &mut GameUndo { main, counters: &mut self.writes.get_mut().counters },
+        ) {
             if r.left > 0 || r.waiting > 0 {
                 host_sys::log::info(&format!(
                     "mod runtime: {}: undo: {} undone, {} left, {} waiting",
