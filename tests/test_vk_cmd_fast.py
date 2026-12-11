@@ -5,7 +5,6 @@ python -I -B tests/test_vk_cmd_fast.py [--cxx clang++] [--headers <Vulkan header
 """
 import argparse
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -146,8 +145,11 @@ struct Targets {
     int n = 0;
     bool has_block_images = false;
     uint32_t width = 0, height = 0;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     uint64_t rt_serial = ~0ull;
 };
+
+/* PENDING_CLEARS */
 
 struct Pass {
     bool open = false;
@@ -172,6 +174,7 @@ struct Pass {
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
     uint64_t rt_serial = ~0ull;
+    PendingClears pending;
 };
 
 struct DescWriter {
@@ -252,6 +255,7 @@ static bool writes_sampled_target(uint16_t writes, uint16_t sampled_targets) { r
 /* BUILD_DESC_TEMPLATE_ENTRIES */
 /* PACK_TEMPLATE_DATA */
 /* PUSH_CONSTANTS */
+/* PENDING_TARGETS_MATCH */
 /* BEGIN_PASS */
 /* DRAW_HAZARDS */
 
@@ -500,9 +504,11 @@ def main():
     draw = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
     src = (
         FIXTURE
+        .replace("/* PENDING_CLEARS */", block(draw, "struct PendingClears {") + ";")
         .replace("/* BUILD_DESC_TEMPLATE_ENTRIES */", block(draw, "size_t build_desc_template_entries("))
         .replace("/* PACK_TEMPLATE_DATA */", block(draw, "void pack_template_data("))
         .replace("/* PUSH_CONSTANTS */", block(draw, "void push_constants("))
+        .replace("/* PENDING_TARGETS_MATCH */", block(draw, "bool pending_targets_match("))
         .replace("/* BEGIN_PASS */", block(draw, "void begin_pass("))
         .replace("/* DRAW_HAZARDS */", block(draw, "uint16_t draw_hazards("))
     )

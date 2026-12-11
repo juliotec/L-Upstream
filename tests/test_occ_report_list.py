@@ -467,6 +467,7 @@ int main(int argc, char** argv) {
     else if (what == "default") default_list();
     else if (what == "empty_check") empty_check();
     else if (what == "failed_growth") failed_growth();
+    else if (what == "burst_flush") burst_flush();
     else if (what == "wiring") wiring(false);
     else if (what == "cold_submit") wiring(true);
     else if (what == "far") far_offsets();
@@ -508,7 +509,10 @@ uint64_t burst_value = 0;
 void burst_begin(uint64_t value) { burst_open = true; burst_value = value; }
 void burst_end() { burst_open = false; }
 void rb_span_close() {}
-void finish_recording(uint64_t) {}
+int burst_flushes = 0;   // (vk_draw.cpp's flush_pending_clears: within a burst, run_submit sends waiting clears out)
+void flush_pending_clears(VkCommandBuffer) { burst_flushes++; }
+int finishes = 0;
+void finish_recording(uint64_t) { finishes++; }
 void log_order_stats() {}
 bool dump_pending() { return false; }
 bool dump_on() { return false; }
@@ -651,6 +655,31 @@ void failed_growth() {
     CHECK((calls == std::vector<uint64_t>{0x30}));
     CHECK(occ_ahead_st.walks == 1 && occ_ahead_st.lookups == 0);
     std::puts("failed growth discards the partial index, notes later waits, and replays with a walk");
+}
+
+// (RX_VK_CLEAR_LOAD_OP: a burst piece's waiting clears go out before run_submit returns, and so before it lets
+// replay_mu go, a piece that stops at an event wait too; out of a burst the recording finishes instead.
+// tests/test_clear_load_op.py checks that run_submit takes replay_mu first)
+void burst_flush() {
+    occ_pool_ready.store(true, std::memory_order_release);
+    Writer stopped, whole;
+    report(stopped, 0x10);
+    wait(stopped);
+    report(stopped, 0x20);
+    stopped.put(NOP_END, nullptr, 0);
+    report(whole, 0x30);
+    whole.put(NOP_END, nullptr, 0);
+    const uint64_t hs = handle(stopped), hw = handle(whole);
+    burst_begin(1);
+    burst_flushes = 0, finishes = 0;
+    CHECK(!run_submit(&hs, 1, 1, 11, false, TurfActorSnapshot{}, 0, nullptr, true));
+    CHECK(burst_flushes == 1 && qruns.at(11).waiting);
+    CHECK(run_submit(&hw, 1, 2, 12, false, TurfActorSnapshot{}, 0, nullptr, true));
+    CHECK(burst_flushes == 2 && finishes == 0);   // (the recording goes on across a burst's pieces)
+    burst_end();
+    CHECK(run_submit(&hw, 1, 3, 13, false, TurfActorSnapshot{}, 0, nullptr, true));
+    CHECK(burst_flushes == 2 && finishes == 1);
+    std::puts("a burst piece sends its waiting clears out before run_submit returns, stopped or not; out of a burst, none");
 }
 '''
 
@@ -888,6 +917,20 @@ def main():
         must_pass(exe, "wiring", env)
         must_pass(exe, "wiring", env, "0")
         must_pass(exe, "cold_submit", env)
+        must_pass(exe, "burst_flush", env)
+        flush = "else if (rec_cur) flush_pending_clears(rec_cur->cmd);"
+        stop_return = "    if (stop) return false;\n"
+        if parts["RUN_STOP"].count(flush) != 1 or parts["RUN_STOP"].count(stop_return) != 1:
+            sys.exit("FAIL: run_submit's burst flush or its stop's return is not in the cut once (update the control)")
+        late = parts["RUN_STOP"].replace(flush, "else {}").replace(
+            stop_return, stop_return + "    if (burst_open && rec_cur) flush_pending_clears(rec_cur->cmd);\n")
+        if run(compile_fixture(args.cxx, tmp, "broken", fixture(dict(parts, RUN_STOP=late))), "burst_flush", env).returncode == 0:
+            sys.exit("FAIL: the broken burst flush (after the stop's return) passed")
+        print("PASS: broken, as it must be: the burst flush after the stop's return")
+        ended = parts["RUN_STOP"].replace(flush, flush + "\n    if (burst_open && rec_cur) finish_recording(value);")
+        if run(compile_fixture(args.cxx, tmp, "broken", fixture(dict(parts, RUN_STOP=ended))), "burst_flush", env).returncode == 0:
+            sys.exit("FAIL: the broken burst flush (the recording finished at each piece) passed")
+        print("PASS: broken, as it must be: the recording finished at each burst piece")
         must_pass(exe, "wrong", env, "check")
         must_pass(exe, "wrong", env, "0")
         must_pass(exe, "wrong_missing", env, "check")   # (a missing report the first difference: logged too)

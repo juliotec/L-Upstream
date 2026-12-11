@@ -139,6 +139,7 @@ std::array<std::array<BankCache, kNvnStages>, 2>& bank_cache() { static thread_l
 void make_dummies() {}
 void make_depth_dummies() {}
 void cmd_fast_begin_recording() {}
+void clear_load_op_begin_recording() {}
 void desc_span_fast_begin_recording() {}
 void pipe_fast_begin_recording() {}
 void pipelines_undrawn_tick() {}

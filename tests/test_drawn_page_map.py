@@ -46,6 +46,10 @@ NOTED_BY = {
     "a storage image of a draw": ("gpu/vk/vk_draw.cpp", "build_descriptors, on the recording thread"),
     "a pass's colour target": ("gpu/vk/vk_draw.cpp", "begin_pass, on the recording thread"),
     "a pass's depth target": ("gpu/vk/vk_draw.cpp", "begin_pass: as the colour targets"),
+    "a waiting clear's colour target": ("gpu/vk/vk_draw.cpp", "pending_clears (RX_VK_CLEAR_LOAD_OP): a clear queued for its "
+                                        "pass's begin, by clear_color_target and clear_depth_stencil where they called "
+                                        "begin_pass, on the recording thread"),
+    "a waiting clear's depth target": ("gpu/vk/vk_draw.cpp", "pending_clears: as the colour targets"),
     "a buffer-to-texture copy": ("gpu/vk/vk_xfer.cpp", "copy_b2t: NOP_COPY_B2T and NOP_COPY_T2B (vk_replay.cpp)"),
     "a copy into a BC texture": ("gpu/vk/vk_xfer.cpp", "copy_t2t: NOP_COPY_T2T (vk_replay.cpp)"),
     "a texture-to-texture copy": ("gpu/vk/vk_xfer.cpp", "copy_t2t: NOP_COPY_T2T (vk_replay.cpp)"),

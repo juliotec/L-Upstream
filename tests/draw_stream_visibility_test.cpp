@@ -85,6 +85,7 @@ void tex_desc_memo_begin_recording() {}   // (vk_draw.cpp: the memos a recording
 void pipe_fast_begin_recording() {}
 void pipelines_undrawn_tick() {}
 void cmd_fast_begin_recording() {}
+void clear_load_op_begin_recording() {}
 void desc_span_fast_begin_recording() {}
 void ubo_ssbo_fast_begin_recording() {}
 void span_heat_plain_begin_recording() {}

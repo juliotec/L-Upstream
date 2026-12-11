@@ -3944,6 +3944,8 @@ bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, 
         rec_open_values.push_back(value);
     }
     if (!burst_open) rb_span_close(), finish_recording(value);   // (a burst's: at its end)
+    else if (rec_cur) flush_pending_clears(rec_cur->cmd);   // (a burst's waiting clears out before replay_mu is let go, so a
+                                                            // texture's finalizer cannot race them; an open pass ends as on main)
     if (stop) return false;
     if (pushed.load() < value) pushed = value;
     st_submits++;
@@ -5921,8 +5923,8 @@ void log_frame_stats() {
         const auto now = std::chrono::steady_clock::now();
         const double secs = std::chrono::duration<double>(now - fps_t).count();
         int64_t d = 0, sk = 0, di = 0, pl = 0, tr = 0, fl = 0, passes = 0, mesh = 0, up = 0, astc = 0, upb = 0;
-        int64_t st_clears = 0, masked = 0;
-        clear_stats(&st_clears, &masked);
+        int64_t st_clears = 0, masked = 0, load_op_clears = 0;
+        clear_stats(&st_clears, &masked, &load_op_clears);
         double pms = 0;
         draw_stats(&d, &sk, &di, &pl);
         draw_stats2(&passes, &mesh, &pms);
@@ -5993,6 +5995,10 @@ void log_frame_stats() {
                  waits[gpu_wait_stats::kFence] * scale, waits[gpu_wait_stats::kTimeline] * scale,
                  waits[gpu_wait_stats::kIdle] * scale, waits[gpu_wait_stats::kQuery] * scale);
         }
+        static int64_t l_clears, l_masked, l_load_op;
+        logf("vk: a frame: %.1f clears (%.1f logical clears folded into LOAD_OP_CLEAR, %.1f masked)",
+             (st_clears - l_clears) / 120.0, (load_op_clears - l_load_op) / 120.0, (masked - l_masked) / 120.0);
+        l_clears = st_clears, l_masked = masked, l_load_op = load_op_clears;
         draw_skip_report(120.0);
         {   // (longshot: the full barriers recorded and the ones left out as the second of two in a row, RX_VK_BARRIER_DEDUPE_OFF=1)
             static int64_t l_made, l_left;

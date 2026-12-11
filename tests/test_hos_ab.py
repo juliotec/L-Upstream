@@ -379,6 +379,9 @@ WIRED = {
     # gpu_bind_stamp moves on every submission and lazy slot-version checks still catch stale entries)
     "RX_VK_DESC_SPAN_FAST": "gpu/vk/vk_draw.cpp",
     # (the renderer's, through MkwVkHost.ab_value: read once per recording at draw_begin_recording(); each recording runs
+    # one way whole: end_pass flushes any deferred full-rect clears before recording end)
+    "RX_VK_CLEAR_LOAD_OP": "gpu/vk/vk_draw.cpp",
+    # (the renderer's, through MkwVkHost.ab_value: read once per recording at draw_begin_recording(); each recording runs
     # one way whole: templates, push-constant dedup, pass target serials, and vertex state slice only skip redundant driver
     # work or redundant checks within a single recording and keep identical GPU state across recordings)
     "RX_VK_CMD_FAST": "gpu/vk/vk_draw.cpp",
