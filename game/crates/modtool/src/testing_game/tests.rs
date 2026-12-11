@@ -704,6 +704,44 @@ update.on(() => {
     assert_eq!(status_of(&r, "the mod's own flag by \":Seen\"").status, Status::Passed, "{r:#?}");
 }
 
+/// A counter (an Int flag other than Link's life and magic) written with `flags.set` goes through the game's Int adder
+/// (#3766), so the fake game has one: each write is taken, and the test reads the value back, up, down and by a
+/// difference past the adder's 32 bits (given in parts, in order).
+#[test]
+fn a_counter_written_by_the_mod_is_read_back_by_its_test() {
+    let s = a_mod(
+        "counter",
+        r#"import game, { flags, update } from "longshot/game";
+import log from "longshot/log";
+const steps = new Map([[7, 10], [10, -5], [-5, 2147483647]]);
+const done = new Set();
+update.on(() => {
+  if (game.state().mode !== "play" || !flags.has("Test.Count")) return;
+  const now = flags.get("Test.Count");
+  if (!steps.has(now) || done.has(now)) return;
+  done.add(now);
+  try { flags.set("Test.Count", steps.get(now)); log.info(`set ${now} -> ${steps.get(now)}`); }
+  catch (e) { log.info(`refused ${e.message}`); }
+});"#,
+        r#"export default {
+  "the counter": async (game, assert) => {
+    game.enterMap("test-field").setFlag("Test.Count", 7, { kind: "int" });
+    await game.frames(10);
+    const said = game.logs.map((l) => l.text).filter((t) => t.startsWith("set ") || t.startsWith("refused "));
+    assert.deepEqual(said, ["set 7 -> 10", "set 10 -> -5", "set -5 -> 2147483647"]);
+    assert.equal(game.flag("Test.Count"), 2147483647);
+  },
+};"#,
+    );
+    // (it writes a flag: state.write, and so says who in a session runs it)
+    let manifest = MANIFEST
+        .replace(r#"["state.read","#, r#"["state.read", "state.write","#)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the counter").status, Status::Passed, "{r:#?}");
+}
+
 #[test]
 fn a_list_of_flags_is_told_its_changes_once_a_frame() {
     let s = a_mod(
