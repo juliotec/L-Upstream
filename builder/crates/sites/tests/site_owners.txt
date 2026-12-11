@@ -295,6 +295,7 @@ items.inventoryCloseWidget	core
 items.inventoryFrameWidget	core
 items.inventoryCursorWidget	core
 light.boxAcquired	core
+owned.horseWait	core
 ui.listSetup	system/widescreen
 fog.paletteLinked	system/fog
 layout.build	core

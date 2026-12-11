@@ -1004,6 +1004,21 @@ signature = "d63f0100 9100c280 9429de57 91002260 9429de55"
 guards = [{ offset = 0x5c, signature = "9100c280 9429de5c" }]
 builds.e0f3ccfa = { fn = "f_831eaa90", offset = 0x80 }
 
+# A held owned horse whose copy was torn down is released before the scene load waits on it
+# (game_core::fixes::owned_horse).
+[[site]]
+name = "owned.horseWait"
+engine = "hos_site_owned_horse_wait"
+doc = "The scene load checks whether the owned horse manager's horses are made (x0 the manager)"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager"]
+# e0f3ccfa: SeqExecuteOwnedHorseWaitCreateHorses's check, f_8102dd80 (also f_8102dc70's): the manager kept in x21,
+# its first handle's slot (+208) loaded with writeback, then its state's test.
+signature_offset = 0x18
+signature = "aa0003f5 f84d0ea8 b4001388 b9400109 72003d3f"
+builds.e0f3ccfa = { fn = "f_8102dd80" }
+
 # The texture data heap's compaction asked for once in a while (game_core::fixes::tex_compact, HOS_TEX_COMPACT_MS).
 [[site]]
 name = "texture.compactAsk"
@@ -3694,6 +3709,12 @@ builds.e0f3ccfa = { fn = "f_806d2530" }
 [[location]]
 name = "actors.setPositionDirect" # (the actor's own position set: SeqOneShotSetPlayerPos's, flag 0 directly)
 builds.e0f3ccfa = { fn = "f_80964e70" }
+[[location]]
+name = "actors.handleRelease"     # (an actor handle's slot released: (slot, 1); OwnedHorseMgr's reset's)
+builds.e0f3ccfa = { fn = "f_80b4fa30" }
+[[location]]
+name = "actors.ownedHorseVtable"  # (OwnedHorseMgr's class: owned.horseWait acts on this manager only)
+builds.e0f3ccfa = { data = 0x84bc1b28 }
 [[location]]
 name = "actors.cctChangeRotation"
 builds.e0f3ccfa = { fn = "f_806d8910" }
