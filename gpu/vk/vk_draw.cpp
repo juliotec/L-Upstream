@@ -2236,12 +2236,15 @@ VkResult cached_graphics(const VkGraphicsPipelineCreateInfo* ci, VkPipeline* pl)
 /// (longshot) The driver's compute compiles, as many at once as the memory holds (compute_gate.h): on Mesa's Intel driver each
 /// of the game's large compute programs holds gigabytes while it compiles, and one per preparation worker does not fit in
 /// 32 GB. On RADV with an integrated GPU too: a first start making the mesh fallback's compute pipelines on every CPU runs a
-/// 12 GB PC out of memory. RX_VK_COMPUTE_AT_ONCE=<n>: at most n on any GPU, 0: no limit
+/// 12 GB PC out of memory. On AMD's proprietary driver too: 12 to 24 of its compiles at once froze 16 GB Windows PCs paging,
+/// in the preparation and at the start (#3621, #3692). RX_VK_COMPUTE_AT_ONCE=<n>: at most n on any GPU, 0: no limit
 uint64_t memory_available_mb() {
 #ifdef _WIN32
     MEMORYSTATUSEX m{};
     m.dwLength = sizeof m;
-    return GlobalMemoryStatusEx(&m) ? (uint64_t)(m.ullAvailPhys >> 20) : compute_gate::kUnknownMB;
+    // (the commit left too: it runs out first where the page file is small, #3692)
+    return GlobalMemoryStatusEx(&m) ? compute_gate::windows_available_mb(m.ullAvailPhys >> 20, m.ullAvailPageFile >> 20)
+                                    : compute_gate::kUnknownMB;
 #else
     FILE* f = fopen("/proc/meminfo", "r");
     if (!f) return compute_gate::kUnknownMB;
@@ -2268,7 +2271,7 @@ compute_gate::Gate& compute_compiles() {
         } else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
-            gate.set(0, true, budget);
+            gate.set(0, true, budget, true);
             if (!budget)
                 logf("vk: compute pipelines: one compiled at a time (Mesa's Intel compiler holds a lot for a large one, and %s; "
                      "RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
@@ -2287,7 +2290,7 @@ compute_gate::Gate& compute_compiles() {
             // under 13 GB of it: the Steam Deck and the 16 GB APUs keep the unlimited rule, untested there)
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
-            gate.set(0, true, budget);
+            gate.set(0, true, budget, true);
             if (!budget)
                 logf("vk: compute pipelines: one compiled at a time (RADV, an integrated GPU, and %s; RX_VK_COMPUTE_AT_ONCE=<n> or 0 "
                      "says otherwise)", avail == compute_gate::kUnknownMB ? "the system does not say how much memory is available"
@@ -2300,6 +2303,27 @@ compute_gate::Gate& compute_compiles() {
                      (unsigned long long)compute_gate::kReserveMB, (unsigned long long)compute_gate::kRadvBigMB,
                      compute_gate::kRadvBigPhis, (unsigned long long)compute_gate::kRadvMidMB, compute_gate::kRadvMidPhis,
                      (unsigned long long)compute_gate::kRadvMB, compute_gate::kMost, (unsigned long long)(dev.facts.ram >> 20));
+        } else if (dev.policy.compute_gate_amd) {
+            // (device_policy.h compute_gate_amd: AMD's proprietary driver. #3621, #3692, #3657, #3396: 12 to 24 of its compiles at
+            // once, 1.6 GB or so each, froze 16 GB PCs paging. On any PC: where the memory is there, as many run as before, up to
+            // kMost; the budget is worked out again at each batch's first compile)
+            const uint64_t avail = memory_available_mb();
+            const uint64_t budget = compute_gate::budget_for(avail);
+            gate.set(0, true, budget, true);
+            char now[64];
+            if (avail == compute_gate::kUnknownMB) snprintf(now, sizeof now, "the system does not say what is available");
+            else snprintf(now, sizeof now, "%llu MB available now", (unsigned long long)avail);
+            logf("vk: compute pipelines: as many compiled at once as %llu MB hold (%s, %s; %llu left to the PC), %llu MB for a "
+                 "mesh fallback stage or one held to 32 lanes, %llu MB for another, at most %u; one at a time without the memory "
+                 "(AMD's driver; RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
+                 (unsigned long long)budget, now,
+#ifdef _WIN32
+                 "the least of the free memory and the commit left",
+#else
+                 "MemAvailable or the cgroup's room",
+#endif
+                 (unsigned long long)compute_gate::kReserveMB, (unsigned long long)compute_gate::kAmdHeavyMB,
+                 (unsigned long long)compute_gate::kAmdMB, compute_gate::kMost);
         }
     });
     return gate;
@@ -2406,8 +2430,14 @@ bool compute_refused(const ComputeDescribed& d, bool pinned) {
 /// Intel compiler was measured to take (weight: held to 32 lanes or not, its phis, a mesh fallback stage or not)
 uint64_t compute_weight(const VkComputePipelineCreateInfo& ci) {
     if (dev.facts.radv()) return compute_gate::weight_radv(compute_described.phis);
+    if (dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY) return compute_gate::weight_amd(compute_pinned(ci), compute_described.fallback);
     return compute_gate::weight(compute_pinned(ci), compute_described.phis, compute_described.fallback);
 }
+/// (a thread's own stop for its compiles' wait at the gate, beside prepare_stopped: precompile_at_create's workers point it at
+/// their pass's gone, so one waiting when the pass hands off to play does not start its compile then. compute_turn_cancelled:
+/// the last wait on this thread ended so, and what it was for is not left out for good: fallback_compute_pipelines)
+thread_local const std::atomic<bool>* compute_turn_cancel = nullptr;
+thread_local bool compute_turn_cancelled = false;
 /// A compile's turn at the gate, for as long as it lives. A create call that only asks the caches compiles nothing and takes
 /// none. ok(): false when the preparation was stopped (the window closed) while this one waited, or the program is one the
 /// driver is not given (compute_refused): it is not compiled.
@@ -2417,7 +2447,10 @@ struct ComputeTurn {
         : gate((ci.flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) ? nullptr : &compute_compiles()),
           weight(compute_weight(ci)) {
         if (gate && compute_refused(compute_described, compute_pinned(ci))) gate = nullptr, stopped = true;
-        if (gate && !gate->enter(weight, memory_available_mb, [] { return prepare_stopped(); })) gate = nullptr, stopped = true;
+        if (gate && !gate->enter(weight, memory_available_mb, [] {
+                return prepare_stopped() || (compute_turn_cancel && compute_turn_cancel->load(std::memory_order_relaxed));
+            }))
+            gate = nullptr, stopped = true, compute_turn_cancelled = true;
         began = std::chrono::steady_clock::now();   // (the turn is taken: the compile starts)
         if (gate) {
             std::lock_guard lk(compiling_mu);
@@ -2460,6 +2493,16 @@ VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("cached_compute (pipeline compile)");
 #endif
+    // (where the gate is on, the caches are asked first without compiling: one they hold takes no turn, and does not wait
+    // behind a cold compile of tens of seconds on a warm start)
+    if (!compiles_nothing(ci->flags) && dev.vk13.pipelineCreationCacheControl && compute_compiles().on()) {
+        VkComputePipelineCreateInfo ask = *ci;
+        ask.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        VkPipeline hit = VK_NULL_HANDLE;
+        IntelDriverGate asking(true);   // (Intel's lock tried, never waited for: busy, the ask is left to the turn)
+        if (!asking.busy && create_cached(guarded_compute_held, &ask, &hit) == VK_SUCCESS) return *pl = hit, VK_SUCCESS;
+        if (hit) vkDestroyPipeline(dev.device, hit, nullptr);
+    }
     // (the turn first, Intel's lock inside it: a worker that held the lock while it waited for a turn would block the compiles
     // that have theirs, and those hold the memory it waits for)
     const ComputeTurn turn(*ci);
@@ -10893,7 +10936,13 @@ bool fallback_compute_pipelines(Program& p) {
         ci.layout = p.layout;
         if (dev.task_mesh_fallback || env_on("RX_VK_NOOPT"))
             ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        compute_turn_cancelled = false;
         if (const VkResult r = cached_compute(&ci, &made[i]); r != VK_SUCCESS) {
+            if (compute_turn_cancelled) {   // (stopped while it waited for a turn: not refused, play builds it again)
+                for (VkPipeline m : made)
+                    if (m) vkDestroyPipeline(dev.device, m, nullptr);
+                return false;
+            }
             {
                 std::lock_guard lk(mu);
                 failed.insert({p.key, p.variant});   // (not compiled again at every draw)
@@ -14862,14 +14911,18 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
     const auto taking = [pass] { return !prepare_stopped() && !pass->gone.load(std::memory_order_relaxed); };
     const auto worker = [pass, taking] {
         ub_thread_off();
+        compute_turn_cancel = &pass->gone;   // (a compile still waiting for its turn when the game goes on does not start)
         for (size_t i; taking() && (i = pass->next++) < pass->fallbacks.size();) {
             int none = 0;
             if (pass->fallbacks[i]->compute_state.compare_exchange_strong(none, 1)) {
-                fallback_compute_pipelines(*pass->fallbacks[i]);
-                pass->fallbacks[i]->compute_state.store(2, std::memory_order_release);
+                compute_turn_cancelled = false;
+                const bool made = fallback_compute_pipelines(*pass->fallbacks[i]);
+                // (stopped while it waited: back to not built, so its first draw in play builds it)
+                pass->fallbacks[i]->compute_state.store(!made && compute_turn_cancelled ? 0 : 2, std::memory_order_release);
             }
             pass->done++;
         }
+        compute_turn_cancel = nullptr;
         FILE* in = nullptr;
         const std::unique_ptr<PipeNote> note = std::make_unique<PipeNote>();
         for (size_t i; taking() && (i = pass->next_kept++) < pass->kept.size();) {

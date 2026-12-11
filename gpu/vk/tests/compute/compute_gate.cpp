@@ -7,6 +7,7 @@
 #include "std_all.h"
 #include <cctype>
 using compute_gate::budget_for;
+using compute_gate::kAmdHeavyMB;
 using compute_gate::kFreeMB;
 using compute_gate::kMost;
 using compute_gate::kPinnedMB;
@@ -93,6 +94,26 @@ void rules() {
         expect(!radv_by_memory(true, 15 * 1024) && !radv_by_memory(true, 32 * 1024), "RADV, integrated, 16 GB or more: not gated");
         expect(!radv_by_memory(false, 8 * 1024), "RADV, a discrete card: not gated, whatever the RAM");
         expect(!radv_by_memory(true, 0), "RADV, integrated, the RAM not known: not gated, as on main");
+    }
+    // (AMD's proprietary driver, #3621/#3692: 24 mesh fallback compiles at once, 38.5 GB, on a 16 GB PC. Weighed, the start's
+    // pass on such a PC runs them by what is available, the heavy ones alone where little is)
+    {
+        using compute_gate::kAmdMB;
+        using compute_gate::weight_amd;
+        expect(weight_amd(false, true) == kAmdHeavyMB && weight_amd(true, false) == kAmdHeavyMB && weight_amd(false, false) == kAmdMB &&
+                   kAmdHeavyMB >= 2 * 1600 - 200 && kAmdMB >= 2 * 520 - 50,
+               "AMD: a mesh fallback stage or a pinned compile weighs twice the measured 1.6 GB, another twice 520 MB");
+        const uint64_t avail = 7 * 1024, b = budget_for(avail);   // (a 16 GB PC with the game up)
+        expect(may_start(0, 0, kAmdHeavyMB, 0, true, b, avail) && !may_start(1, kAmdHeavyMB, kAmdHeavyMB, 0, true, b, avail),
+               "AMD, 7 GB available: one mesh fallback compile at a time");
+        unsigned n = 0;
+        uint64_t held = 0;
+        while (may_start(n, held, kAmdHeavyMB, 0, true, budget_for(64 * 1024), 64 * 1024)) n++, held += kAmdHeavyMB;
+        expect(n >= 12 && n <= kMost, "AMD, 64 GB available: a dozen or more at once, as before");
+        using compute_gate::windows_available_mb;
+        expect(windows_available_mb(9000, 1500) == 1500 && windows_available_mb(3000, 20000) == 3000,
+               "Windows: the least of the free memory and the commit left (#3692: 2.4 GB of page file)");
+        expect(budget_for(windows_available_mb(9000, 1500)) == 0, "Windows, the commit nearly gone: one at a time");
     }
     // (a cgroup's limit: what memory.max leaves past memory.current. None set: no bound from it)
     {
@@ -194,6 +215,82 @@ void memory_returns() {
     gate.leave(kPinnedMB);
     gate.leave(kPinnedMB);
 }
+
+/// Until one more caller than before is waiting at the gate (Gate::seen's count of those that waited): the thread under test
+/// has reached its wait, so what the test does next happens while it waits, whatever the scheduling
+void until_waiting(compute_gate::Gate& gate, uint64_t before) {
+    unsigned most = 0;
+    uint64_t waits = 0;
+    for (;;) {
+        gate.seen(&most, &waits);
+        if (waits > before) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+uint64_t waits_of(compute_gate::Gate& gate) {
+    unsigned most = 0;
+    uint64_t waits = 0;
+    gate.seen(&most, &waits);
+    return waits;
+}
+
+void budget_refreshes() {
+    // (#3826 F3: the budget set with little memory at the first compile does not hold a later batch to one at a time once the
+    // memory is back; it is worked out again at each batch's first compile, with none running)
+    compute_gate::Gate gate;
+    std::atomic<uint64_t> avail{kReserveMB};   // (nothing past the reserve: a budget of 0)
+    gate.set(0, true, compute_gate::budget_for(avail.load()), true);
+    expect(gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return false; }), "the first turn, little memory");
+    avail = 64 * 1024;   // (another program closed)
+    std::atomic<int> stops{0};
+    expect(!gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [&] { return stops++ > 0; }),
+           "the batch under way keeps its budget: no second turn beside the first");
+    gate.leave(kAmdHeavyMB);
+    // (stop() true: one not let in at once returns false, so a stale budget fails here rather than hanging the suite)
+    int taken = 0;
+    for (int i = 0; i < 4; i++) taken += gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return true; });
+    expect(taken == 4, "the next batch runs several at once");
+    for (int i = 0; i < taken; i++) gate.leave(kAmdHeavyMB);
+    // (one that waited behind a compile starts the next batch when that one leaves: on the memory available then)
+    avail = kReserveMB;
+    gate.set(0, true, 0, true);
+    expect(gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return false; }), "the first turn, little memory");
+    std::atomic<bool> second{false};
+    const uint64_t before = waits_of(gate);
+    std::thread waiter([&] { second = gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return false; }); });
+    until_waiting(gate, before);
+    avail = 64 * 1024;
+    gate.leave(kAmdHeavyMB);
+    waiter.join();
+    expect(second.load(), "the waiter takes the next turn");
+    const bool beside = gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return true; });   // (not let in: false, no hang)
+    expect(beside, "and the batch it started holds more than one");
+    if (beside) gate.leave(kAmdHeavyMB);
+    gate.leave(kAmdHeavyMB);
+    // (a waiter stopped while it waited does not take the turn a leave() frees)
+    gate.set(0, true, 0, true);
+    avail = kReserveMB;
+    expect(gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return false; }), "the first turn");
+    std::atomic<bool> gone{false}, got{true};
+    const uint64_t queued = waits_of(gate);
+    std::thread stopped([&] { got = gate.enter(kAmdHeavyMB, [&] { return avail.load(); }, [&] { return gone.load(); }); });
+    until_waiting(gate, queued);
+    gone = true;
+    gate.leave(kAmdHeavyMB);
+    stopped.join();
+    expect(!got.load(), "a stopped waiter does not start when a turn frees");
+    // (and without refresh, as set: the budget stays)
+    compute_gate::Gate fixed;
+    avail = kReserveMB;
+    fixed.set(0, true, 0);
+    expect(fixed.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return false; }), "the first turn");
+    fixed.leave(kAmdHeavyMB);
+    avail = 64 * 1024;
+    expect(fixed.enter(kAmdHeavyMB, [&] { return avail.load(); }, [] { return false; }), "the first turn again");
+    stops = 0;
+    expect(!fixed.enter(kAmdHeavyMB, [&] { return avail.load(); }, [&] { return stops++ > 0; }), "a set budget is not worked out again");
+    fixed.leave(kAmdHeavyMB);
+}
 }   // namespace
 
 TEST_CASE("the compute gate: the budget, the rule, the gate under threads, a stop, memory coming back") {
@@ -201,6 +298,7 @@ TEST_CASE("the compute gate: the budget, the rule, the gate under threads, a sto
     gate();
     stopped();
     memory_returns();
+    budget_refreshes();
 }
 #include "source_text.h"
 #include <filesystem>
@@ -221,6 +319,12 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     const std::string cached = fn(draw, "VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {");
     CHECK(src_at(cached, "const ComputeTurn turn(*ci);") < src_at(cached, "create_cached(guarded_compute_held, ci, pl)"));
+    // (#3826 F1: the caches asked before the turn compile nothing, so a warm start's hits do not wait behind a cold compile)
+    {
+        const std::string probe = cached.substr(0, src_at(cached, "const ComputeTurn turn(*ci);"));
+        CHECK_MESSAGE(src_has(probe, "ask.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;"),
+                      "cached_compute asks the caches before its turn without FAIL_ON_PIPELINE_COMPILE_REQUIRED: it would compile beside the gate");
+    }
     CHECK_MESSAGE(src_has(cached, "if (!turn.ok()) return"), "cached_compute compiles after a wait that was stopped");
     // (the driver's compile of a game program is guarded_compute_held: only the three gated callers reach it. guarded_compute
     // itself: through the two wrappers, and the renderer's own shaders with no pipeline cache)
@@ -242,7 +346,9 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     }
     std::sort(held.begin(), held.end());
     std::vector<std::string> want_held = {"return create_cached(guarded_compute_held, ci, pl);", "return guarded_compute_held(cache, ci, out);",
-                                          "if (turn.ok() && guarded_compute_held(pcache, &ci, &pl) == VK_SUCCESS && pl) {"};
+                                          "if (turn.ok() && guarded_compute_held(pcache, &ci, &pl) == VK_SUCCESS && pl) {",
+                                          // (cached_compute's ask of the caches before its turn: compiles nothing)
+                                          "if (!asking.busy && create_cached(guarded_compute_held, &ask, &hit) == VK_SUCCESS) return *pl = hit, VK_SUCCESS;"};
     std::sort(want_held.begin(), want_held.end());
     CHECK(held == want_held);
     const std::vector<std::string> wrapper_lines = {"return entry.end(note_out_of_memory(guarded_compute(cache, ci, pl)));",
@@ -278,7 +384,8 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     const size_t t0 = src_at(draw, "struct ComputeTurn {");
     const std::string turn = draw.substr(t0, src_at(draw, "VkResult cached_compute(") - t0);
     for (const char* needle : {"VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) ? nullptr : &compute_compiles()",
-                               "gate->enter(weight, memory_available_mb, [] { return prepare_stopped(); })", "gate->leave(weight);",
+                               "gate->enter(weight, memory_available_mb, [] {\n                return prepare_stopped() || (compute_turn_cancel && compute_turn_cancel->load(",
+                               "gate = nullptr, stopped = true, compute_turn_cancelled = true;", "gate->leave(weight);",
                                "weight(compute_weight(ci))", "if (compute_gate::trims(gated, held_ms)) malloc_trim(0);",
                                "began = std::chrono::steady_clock::now();   // (the turn is taken: the compile starts)"}) {
         CAPTURE(needle);
@@ -296,7 +403,18 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     const std::string weigh = fn(draw, "uint64_t compute_weight(const VkComputePipelineCreateInfo& ci) {");
     CHECK(src_has(weigh, "if (dev.facts.radv()) return compute_gate::weight_radv(compute_described.phis);"));
     CHECK(src_has(weigh, "return compute_gate::weight(compute_pinned(ci), compute_described.phis, compute_described.fallback);"));
+    CHECK_MESSAGE(src_has(weigh, "if (dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY) return compute_gate::weight_amd("),
+                  "a compile on AMD's proprietary driver is not weighed by weight_amd");
     CHECK(src_has(fn(draw, "uint64_t memory_available_mb() {"), "compute_gate::cgroup_memory().available_mb"));
+    CHECK_MESSAGE(src_has(fn(draw, "uint64_t memory_available_mb() {"),
+                          "compute_gate::windows_available_mb(m.ullAvailPhys >> 20, m.ullAvailPageFile >> 20)"),
+                  "on Windows the memory available is the free memory alone: the commit left is not seen (#3692)");
+    // (#3826 F4: a mesh fallback compile still waiting when the start's pass hands off to play does not start, and its program
+    // is built again in play, not left out)
+    const std::string at_create = fn(draw, "void precompile_at_create(void (*progress)(size_t done, size_t total)) {");
+    CHECK(src_has(at_create, "compute_turn_cancel = &pass->gone;"));
+    CHECK(src_has(at_create, "store(!made && compute_turn_cancelled ? 0 : 2"));
+    CHECK(src_has(fn(draw, "bool fallback_compute_pipelines(Program& p) {"), "if (compute_turn_cancelled) {"));
     const std::string cgroup = read_repo_file("gpu/vk/compute_gate.h");
     for (const char* needle : {"\"/proc/self/cgroup\"", "/memory.max", "/memory.current", "cgroup_room_mb(max, current)"}) {
         CAPTURE(needle);
@@ -306,10 +424,19 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     for (const char* needle : {"settings_start().compute_compiles_at_once", "gate.set(n, false);",
                                "} else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {",
                                "} else if (dev.facts.radv() && compute_gate::radv_by_memory(dev.facts.integrated(), dev.facts.ram >> 20)) {",
-                               "gate.set(0, true, budget);", "compute_gate::budget_for(avail)"}) {
+                               "gate.set(0, true, budget, true);", "compute_gate::budget_for(avail)"}) {
         CAPTURE(needle);
         CHECK(src_has(g, needle));
     }
-    CHECK_MESSAGE(src_count(g, "gate.set(0, true, budget);") == 2, "any other GPU keeps no limit unless RX_VK_COMPUTE_AT_ONCE asks");
-    CHECK(src_count(g, "gate.set(") == 3);
+    // (#3692: AMD's proprietary driver, device_policy.h compute_gate_amd, on the memory's budget, worked out again at each batch)
+    const size_t amd_at = src_at(g, "} else if (dev.policy.compute_gate_amd) {");
+    REQUIRE_MESSAGE(amd_at != std::string::npos, "the gate's default is no longer AMD's proprietary driver's (#3692)");
+    const std::string amd = g.substr(amd_at, g.find("\n        }", amd_at + 1) + 1 - amd_at);
+    for (const char* needle : {"const uint64_t avail = memory_available_mb();", "const uint64_t budget = compute_gate::budget_for(avail);",
+                               "gate.set(0, true, budget, true);"}) {
+        CAPTURE(needle);
+        CHECK(src_has(amd, needle));
+    }
+    CHECK_MESSAGE(src_count(g, "gate.set(0, true, budget, true);") == 3, "any other GPU keeps no limit unless RX_VK_COMPUTE_AT_ONCE asks");
+    CHECK(src_count(g, "gate.set(") == 4);
 }
