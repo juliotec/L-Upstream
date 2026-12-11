@@ -21,6 +21,7 @@ mod cmd;
 mod components;
 pub mod cx;
 mod declarations;
+pub mod download;
 pub mod emulators;
 pub mod error;
 pub mod files;

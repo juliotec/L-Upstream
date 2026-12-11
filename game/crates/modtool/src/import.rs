@@ -346,16 +346,16 @@ mod tests {
         assert!(paths.iter().all(|p| crate::files::ships(p)), "every file ships");
     }
 
-    /// A mod of the player's own disk past `sources::MOD_MAX` (a randomizer's whole game files) converts: its files
+    /// A mod of the player's own disk past the 512 MiB a package was once held to (a randomizer's whole game files) converts: its files
     /// are copied, not read, and have no byte limit. Writing it is refused when the disk has not room for it.
     #[test]
     fn a_large_mod_converts_without_being_read_and_needs_room_to_be_written() {
         let s = Scratch::new("import-large");
         let big = s.write("Big/romfs/a.bin", "");
-        std::fs::File::options().write(true).open(&big).unwrap().set_len(crate::sources::MOD_MAX + 1).unwrap();
+        std::fs::File::options().write(true).open(&big).unwrap().set_len((512 << 20) + 1).unwrap();
         let c = convert(&s.path().join("Big"), None).unwrap();
         assert_eq!(c.files, [("romfs/a.bin".to_owned(), big.clone())]);
-        assert_eq!(c.size, crate::sources::MOD_MAX + 1);
+        assert_eq!(c.size, (512 << 20) + 1);
         // (a disk with less room than its files: refused before anything is written)
         s.write("Small/romfs/a.bin", "abc");
         let c = convert(&s.path().join("Small"), None).unwrap();

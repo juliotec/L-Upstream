@@ -670,6 +670,14 @@ impl Archive {
         Ok(out)
     }
 
+    /// Entry `i`'s bytes (a file), unpacked in order into `write` a part at a time, as [`Self::unpack`] unpacks it:
+    /// never more than its size says, its CRC checked, refused when its first bytes are another archive's. An error
+    /// `write` gives stops it.
+    pub fn extract(&self, i: usize, write: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> Result<(), ArchiveError> {
+        let e = self.entries.get(i).filter(|e| !e.folder).ok_or(ArchiveError::NoSuchFile)?;
+        zip::extract(&self.src, self.length, e, write)
+    }
+
     /// The SHA-256 of the archive's bytes, as 64 lower-case hex digits.
     pub fn sha256(&self) -> Result<String, ArchiveError> {
         let mut s = Sha256::new();
