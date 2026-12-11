@@ -1437,8 +1437,8 @@ fn timed(test: &str) -> bool {
 /// least one, unless every test of it needs the real game (grass's).
 fn passed_floor(name: &str) -> usize {
     match name {
-        "menu" | "mods-tab" | "crt" | "colour-vision" | "area-names" | "mod-inspector" | "fps-counter"
-        | "benchmark" | "controller-speaker" | "progress" => 5,
+        "menu" | "mods-tab" | "crt" | "colour-vision" | "colour-adjust" | "area-names" | "mod-inspector"
+        | "fps-counter" | "benchmark" | "controller-speaker" | "progress" => 5,
         "skip-title" => 4,
         _ => 1,
     }

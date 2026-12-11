@@ -85,6 +85,10 @@ preset.
 | | DLSS FG through | Streamline, NGX: who runs NVIDIA DLSS Frame Generation's frames. Shown only with both NVIDIA Streamline's files (beside `longshot-game.exe`, with NVIDIA's signature) and NGX's DLSS FG runtime (`nvngx_dlssg.dll` in the game folder's `ngx` folder or your own, [advanced](advanced.md#optional-upscalers)), on an NVIDIA GPU that runs DLSS FG, and shown while Frame generation is on by DLSS FG with a temporal Upscaler. Streamline shows the frames at even times, with its own NVIDIA Reflex; NGX makes them as in a game without Streamline. A change applies when the game next starts (named DLSS FG through), which the menu asks for when it closes; until then, the one the game started with makes them, and the row's line says so. Locked, its line saying why, at Frame generation's Auto (Streamline makes a Fixed multiplier's frames only), and with an Upscaler other than NVIDIA DLSS or DLAA (NGX makes the frames then) | Streamline |
 | | CRT filter | Off, Lottes aperture grille, Lottes consumer TV, Hyllian Fast, zfast CRT (changes at once; Native HDR bypasses it) | Off |
 | | CRT lines | 240, 480, 720 virtual lines (shown with a CRT filter on; changes at once; capped at half the destination height) | 240 |
+| | Brightness | -100% to 100%, in steps of 5: the whole picture lighter or darker, up to 1.5 stops either way (0 is the game's own picture; with every Picture row at its default the pass is not made) | 0 |
+| | Contrast | 50% to 150%, in steps of 5, around mid grey | 100% |
+| | Saturation | 0% (black and white) to 200%, in steps of 5 | 100% |
+| | Gamma | 0.50 to 2.00, in steps of 0.05: moves the middle tones and keeps black and white; above 1.00 lifts the shadows, for a screen that shows the game too dark | 1.00 |
 | | Colour vision | Off, Protan (red-green), Deutan (red-green), Tritan (blue-yellow). Changes apply immediately. | Off |
 | | HDR paper white | 80 to 400 nits, in steps of 10 (while HDR is on) | 200 nits |
 | | HDR peak brightness | 400 to 4000 nits, in steps of 100 (while HDR is on) | 1000 nits |
@@ -301,6 +305,16 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 
 ## About some settings
 
+- **Brightness, Contrast, Saturation and Gamma:** in **Display → Picture**, for a screen that shows the game too dark,
+  too flat or too dull. If the game looks too dark, raise **Gamma** first: it lifts the shadows and keeps black and
+  white where they are. They grade the whole picture, the HUD with it, in SDR and in HDR, and are remembered. While all
+  four are at their defaults nothing is drawn. Sharpness is the Graphics tab's **Sharpness** row.
+  When Brightness or Contrast raise the light, the bright tones are squeezed toward SDR white (in HDR, toward the peak
+  brightness) so they stay apart instead of clipping together; SDR white, or the HDR peak, stays where it is. In HDR the
+  paper white can move with these sliders. On Windows with NVIDIA Streamline DLSS Frame Generation, any output effect (this one
+  with a slider moved, the CRT filter, Colour vision) makes the game withhold the picture from before the HUD that
+  Streamline is otherwise given, so the HUD can move with the scene in the generated frames; keep the four at their
+  defaults there if that bothers you.
 - **Colour vision:** in **Display → Accessibility**, choose **Off**, **Protan (red-green)**,
   **Deutan (red-green)** or **Tritan (blue-yellow)**. The setting takes effect immediately and is remembered.
   It shifts colour differences while preserving brightness. The three modes are fixed presets and their

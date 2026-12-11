@@ -1086,5 +1086,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440，不使用超解析度，不使用影格生成。你的設定不會改變。",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160，不使用超解析度，不使用影格生成。你的設定不會改變。",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx 實驗性 - 由 MFG Unlocker 啟用",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 實驗性 - 由 MFG Unlocker 啟用"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 實驗性 - 由 MFG Unlocker 啟用",
+ "Brightness": "亮度",
+ "Contrast": "對比度",
+ "Saturation": "飽和度",
+ "Gamma": "伽瑪",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "讓整個畫面變亮或變暗。0 是遊戲原本的畫面；調高會變亮，調低會變暗。如果遊戲在你的螢幕上顯得太暗，請先試試伽瑪：它會提亮暗部，同時保持黑色和白色不變。",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "以中灰為中心，畫面亮部與暗部之間的差距。100% 是遊戲原本的畫面；調低更平淡，調高更強烈。",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "色彩的濃淡。100% 是遊戲原本的畫面；0% 為黑白，調得越高越鮮豔。",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "調整中間調，同時保持黑色和白色不變。1.00 是遊戲原本的畫面；高於它會提亮暗部和畫面中間調，對過暗的螢幕有幫助。"
 }

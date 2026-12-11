@@ -1069,5 +1069,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EXPERIMENTEEL - Ingeschakeld door MFG Unlocker",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTEEL - Ingeschakeld door MFG Unlocker"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTEEL - Ingeschakeld door MFG Unlocker",
+ "Brightness": "Helderheid",
+ "Contrast": "Contrast",
+ "Saturation": "Verzadiging",
+ "Gamma": "Gamma",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "Maakt het hele beeld lichter of donkerder. 0 is het originele beeld van het spel; hoger maakt het lichter, lager donkerder. Ziet het spel er op jouw scherm te donker uit, probeer dan eerst Gamma: het tilt de schaduwen op en laat zwart en wit waar ze zijn.",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "Hoe ver de lichte en donkere delen van het beeld uit elkaar liggen, rond middengrijs. 100% is het originele beeld van het spel; lager is vlakker, hoger is sterker.",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "Hoe sterk de kleuren zijn. 100% is het originele beeld van het spel; 0% is zwart-wit en hoger is levendiger.",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "Verschuift de middentonen en laat zwart en wit waar ze zijn. 1,00 is het originele beeld van het spel; erboven worden de schaduwen en het midden van het beeld lichter, wat helpt op een te donker scherm."
 }

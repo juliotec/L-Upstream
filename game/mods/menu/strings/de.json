@@ -1076,5 +1076,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, ohne Upscaler und ohne Frame Generation. Deine eigenen Einstellungen bleiben unverändert.",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, ohne Upscaler und ohne Frame Generation. Deine eigenen Einstellungen bleiben unverändert.",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EXPERIMENTELL - Aktiviert durch MFG Unlocker",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTELL - Aktiviert durch MFG Unlocker"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTELL - Aktiviert durch MFG Unlocker",
+ "Brightness": "Helligkeit",
+ "Contrast": "Kontrast",
+ "Saturation": "Sättigung",
+ "Gamma": "Gamma",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "Macht das ganze Bild heller oder dunkler. 0 ist das Originalbild des Spiels; höher hellt es auf, niedriger dunkelt es ab. Wirkt das Spiel auf deinem Bildschirm zu dunkel, probiere zuerst Gamma: Es hellt die Schatten auf und lässt Schwarz und Weiß, wo sie sind.",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "Wie weit die hellen und dunklen Teile des Bildes auseinanderliegen, um das mittlere Grau. 100 % ist das Originalbild des Spiels; niedriger ist flacher, höher ist kräftiger.",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "Wie kräftig die Farben sind. 100 % ist das Originalbild des Spiels; 0 % ist Schwarzweiß, höher ist farbintensiver.",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "Verschiebt die mittleren Töne und lässt Schwarz und Weiß, wo sie sind. 1,00 ist das Originalbild des Spiels; darüber werden die Schatten und die Bildmitte aufgehellt, was auf einem zu dunklen Bildschirm hilft."
 }

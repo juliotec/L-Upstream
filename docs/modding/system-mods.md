@@ -11,7 +11,7 @@ The first one is [`system/mod-inspector`](#the-mod-inspector), a debugger and pr
 (docs/dev/reference/settings-declarations.md): plain UI code that reads the game with `useHost` (`longshot/ui`), again
 when the engine says something it shows changed; the engine compares, caches and slices the rendering, so a system mod
 never polls or counts frames. So are the CRT filter (`system/crt`) and Colour vision
-(`system/colour-vision`), each an output effect of `longshot/gfx` with its shaders in `effects/`, and Area names
+(`system/colour-vision`), and Picture adjustment (`system/colour-adjust`: brightness, contrast, saturation and gamma), each an output effect of `longshot/gfx` with its shaders in `effects/`, and Area names
 (`system/area-names`), a HUD banner over `longshot/game`'s state: their settings keep the Insert menu's keys and rows
 (`store = "options"` and a `"place"`, as any mod's may: [settings](settings.md#the-options-file)). A built-in mod is
 TypeScript unless it truly needs native code ([Built-in Rust mods](#built-in-rust-mods) says which do, and why).

@@ -1089,5 +1089,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다.",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, 업스케일러 없음, 프레임 생성 없음. 내 설정은 바뀌지 않습니다.",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx 실험적 - MFG Unlocker로 활성화됨",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 실험적 - MFG Unlocker로 활성화됨"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 실험적 - MFG Unlocker로 활성화됨",
+ "Brightness": "밝기",
+ "Contrast": "대비",
+ "Saturation": "채도",
+ "Gamma": "감마",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "화면 전체를 더 밝게 하거나 어둡게 합니다. 0은 게임 본래의 화면이며, 높이면 밝아지고 낮추면 어두워집니다. 화면에서 게임이 너무 어둡게 보이면 먼저 감마를 사용해 보세요. 검은색과 흰색은 그대로 두고 어두운 부분을 끌어올립니다.",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "중간 회색을 기준으로 화면의 밝은 부분과 어두운 부분의 차이를 조절합니다. 100%는 게임 본래의 화면이며, 낮추면 평평해지고 높이면 더 강해집니다.",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "색의 선명한 정도입니다. 100%는 게임 본래의 화면이며, 0%는 흑백이고 높일수록 더 선명해집니다.",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "검은색과 흰색은 그대로 두고 중간 톤을 움직입니다. 1.00은 게임 본래의 화면이며, 그보다 높이면 어두운 부분과 화면의 중간 톤이 밝아져 너무 어두운 화면에 도움이 됩니다."
 }

@@ -344,6 +344,7 @@ function SettingLineOf(props: RowProps): UiNode {
       const values = unit === null ? valuesOf(d, CHOICES) : null;
       if (unit === null && !values)
         return <ChoiceRow {...props} />;
+      // (an empty unit is a plain number, Gamma's 1.30: the Slider shows it, so `unit ?? undefined`, not `||`)
       const fog = d.page === "fog_settings";
       const step = Math.max(d.step, 1);
       const gamesValue = fog && s.value === d.default;
@@ -352,7 +353,7 @@ function SettingLineOf(props: RowProps): UiNode {
         <Slider label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
           value={gamesValue ? -step : s.value}
           style={fog ? st.fogSlider : undefined}
-          min={fog ? -step : d.lo} max={d.hi} step={step} unit={fog ? undefined : (unit || undefined)}
+          min={fog ? -step : d.lo} max={d.hi} step={step} unit={fog ? undefined : (unit ?? undefined)}
           displayScale={fog ? undefined : (d.displayScale ?? undefined)} options={values ? textsOf(d, values) : undefined}
           commitOnRelease={d.flags.commitOnRelease || undefined}
           onReset={() => set(d, d.default)}

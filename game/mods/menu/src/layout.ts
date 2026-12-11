@@ -53,6 +53,8 @@ export const TABS: readonly Panel[] = [
     { heading: "output", label: "Output" },
     { heading: "framegen", label: "Frame generation" },
     { heading: "crt", label: "CRT filter" },
+    // (brightness, contrast, saturation and gamma, for a screen that shows the game too dark or too flat)
+    { heading: "picture", label: "Picture" },
     { heading: "accessibility", label: "Accessibility" },
   ] },
   // (how the 3D is drawn: Global's rows for the whole game (the preset, the profile, the frame rate cap, the FPS

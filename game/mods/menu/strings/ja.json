@@ -1086,5 +1086,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx 実験的 - MFG Unlocker により有効",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 実験的 - MFG Unlocker により有効"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx 実験的 - MFG Unlocker により有効",
+ "Brightness": "明るさ",
+ "Contrast": "コントラスト",
+ "Saturation": "彩度",
+ "Gamma": "ガンマ",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "画面全体を明るくしたり暗くしたりします。0はゲーム本来の映像で、上げると明るく、下げると暗くなります。お使いの画面でゲームが暗すぎる場合は、まずガンマを試してください。黒と白はそのままに、暗い部分を持ち上げます。",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "中間のグレーを基準に、映像の明るい部分と暗い部分の差を調整します。100%がゲーム本来の映像で、下げると平坦に、上げると力強くなります。",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "色の鮮やかさです。100%がゲーム本来の映像で、0%は白黒、上げるほど鮮やかになります。",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "黒と白はそのままに、中間調を動かします。1.00がゲーム本来の映像で、それより上げると暗い部分と映像の中間が持ち上がり、暗すぎる画面で役立ちます。"
 }

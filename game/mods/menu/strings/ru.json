@@ -1090,5 +1090,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx ЭКСПЕРИМЕНТАЛЬНО - Включено через MFG Unlocker",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx ЭКСПЕРИМЕНТАЛЬНО - Включено через MFG Unlocker"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx ЭКСПЕРИМЕНТАЛЬНО - Включено через MFG Unlocker",
+ "Brightness": "Яркость",
+ "Contrast": "Контрастность",
+ "Saturation": "Насыщенность",
+ "Gamma": "Гамма",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "Делает всю картинку светлее или темнее. 0 — исходная картинка игры; выше — светлее, ниже — темнее. Если игра кажется слишком тёмной на вашем экране, сначала попробуйте Гамму: она приподнимает тени и оставляет чёрный и белый на месте.",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "Насколько далеко друг от друга светлые и тёмные части картинки, относительно среднего серого. 100% — исходная картинка игры; ниже — площе, выше — резче.",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "Насколько сочные цвета. 100% — исходная картинка игры; 0% — чёрно-белая, выше — ярче.",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "Сдвигает средние тона и оставляет чёрный и белый на месте. 1,00 — исходная картинка игры; выше приподнимает тени и середину картинки, что помогает на слишком тёмном экране."
 }

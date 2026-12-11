@@ -402,6 +402,11 @@ const FROZEN: &[(&str, &str)] = &[
     ("writeback_max_kb", "&env:RX_VK_WB_MAX_KB"), // (a switch that became a hidden setting, 2026-11-30)
     ("writeback_probation", "&env:RX_VK_WB_PROBATION"), // (a switch that became a hidden setting, 2026-11-30)
     ("writeback_shadow_mb", "&env:RX_VK_WB_SHADOW_MB"), // (a switch that became a hidden setting, 2026-11-30)
+    // (new with the Picture adjustment system mod, 2026-12-11)
+    ("picture_brightness", "game:COLOUR_ADJUST"),
+    ("picture_contrast", "game:COLOUR_ADJUST"),
+    ("picture_gamma", "game:COLOUR_ADJUST"),
+    ("picture_saturation", "game:COLOUR_ADJUST"),
 ];
 
 // (the rows that moved into system mods: the value FROZEN names is kept now by the owning mod's setting of the same key,

@@ -1082,5 +1082,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, sin escalador y sin generación de cuadros. Tu configuración no cambia.",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, sin escalador y sin generación de cuadros. Tu configuración no cambia.",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EXPERIMENTAL - Activado por MFG Unlocker",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTAL - Activado por MFG Unlocker"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTAL - Activado por MFG Unlocker",
+ "Brightness": "Brillo",
+ "Contrast": "Contraste",
+ "Saturation": "Saturación",
+ "Gamma": "Gamma",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "Hace toda la imagen más clara u oscura. 0 es la imagen original del juego; más alto la aclara, más bajo la oscurece. Si el juego se ve demasiado oscuro en tu pantalla, prueba primero con Gamma: levanta las sombras y deja el negro y el blanco donde están.",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "Qué tan separadas están las partes claras y oscuras de la imagen, alrededor del gris medio. 100 % es la imagen original del juego; más bajo es más plano, más alto es más marcado.",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "Qué tan intensos son los colores. 100 % es la imagen original del juego; 0 % es blanco y negro, y más alto es más vívido.",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "Mueve los tonos medios y deja el negro y el blanco donde están. 1,00 es la imagen original del juego; por encima de eso levanta las sombras y el centro de la imagen, lo que ayuda en una pantalla demasiado oscura."
 }

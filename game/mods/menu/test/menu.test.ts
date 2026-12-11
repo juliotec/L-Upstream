@@ -402,7 +402,8 @@ const PLACED: Record<string, readonly string[]> = {
     "# screen", "fullscreen", "fullscreen_monitor", "fullscreen_mode", "vsync", "hdr", "> hdr_custom", "# output",
     "ultrawide", "output_res", "custom_output_size", "upscaling", "nvidia_reflex", "amd_anti-lag_2", "# framegen",
     "frame_generation", "frame_generation_multiplier", "frame_generation_target", "frame_generation_by",
-    "dlss_fg_through", "# crt", "crt_filter", "crt_lines", "# accessibility", "colour_vision",
+    "dlss_fg_through", "# crt", "crt_filter", "crt_lines", "# picture", "picture_brightness", "picture_contrast",
+    "picture_saturation", "picture_gamma", "# accessibility", "colour_vision",
   ],
   hdr_custom: [
     "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper",
@@ -846,7 +847,7 @@ export default {
       "controls_page", "menu_shortcut", "controller", "motion", "keyboard_mouse"],
       "before and after a link, each in its order; a loop at the top's end");
     assert.deepEqual(keys("display"), ["quality_preset", "screen", "hdr_custom", "vsync", "crt_filter", "crt_lines",
-      "output", "framegen", "crt", "accessibility", "late"],
+      "output", "framegen", "crt", "picture", "accessibility", "late"],
       "the page's top, its sections' ends in order (the headings are the layout's), a row after a row");
     assert.deepEqual(keys("graphics_post"), ["reshade_preset"], "a section a page holds: its rows on that page");
     assert.equal(out.find((d) => d.key === "crt_lines")?.section, "screen", "an anchored row in its anchor's section");

@@ -1076,5 +1076,13 @@
  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, sem upscaler e sem geração de quadros. Suas configurações não mudam.",
  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, sem upscaler e sem geração de quadros. Suas configurações não mudam.",
  "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx-%dx EXPERIMENTAL - Ativado pelo MFG Unlocker",
- "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTAL - Ativado pelo MFG Unlocker"
+ "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker": "^! %dx EXPERIMENTAL - Ativado pelo MFG Unlocker",
+ "Brightness": "Brilho",
+ "Contrast": "Contraste",
+ "Saturation": "Saturação",
+ "Gamma": "Gama",
+ "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are.": "Deixa toda a imagem mais clara ou mais escura. 0 é a imagem original do jogo; mais alto a clareia, mais baixo a escurece. Se o jogo parecer escuro demais na sua tela, tente primeiro a Gama: ela levanta as sombras e mantém o preto e o branco onde estão.",
+ "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger.": "A distância entre as partes claras e escuras da imagem, em torno do cinza médio. 100% é a imagem original do jogo; mais baixo é mais plano, mais alto é mais forte.",
+ "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid.": "A intensidade das cores. 100% é a imagem original do jogo; 0% é preto e branco, e mais alto é mais vívido.",
+ "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark.": "Move os tons médios e mantém o preto e o branco onde estão. 1,00 é a imagem original do jogo; acima disso, levanta as sombras e o meio da imagem, o que ajuda em uma tela escura demais."
 }
