@@ -496,6 +496,7 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | `RX_VK_SKIP_PROG=<prefix>,...` | Leave out draws of these programs (`-`: none) |
 | `RX_VK_SKIP_CODE=<prefix>,...` | Leave out draws of programs with a stage whose native code key (the log's "its code:") starts with a prefix. For a task + mesh program, its models go with it: to get past a hang in a culling task shader, `RX_VK_MESH_NOCULL` ([below](#mesh-shaders)) keeps them |
 | `RX_VK_NAN_GUARD=0` | No NaN guard on float colour outputs |
+| `RX_VK_INDEX_UINT8=0` | 8-bit index buffers are not asked of the driver, as on a card that lacks them (RADV on GFX6 and GFX7, GCN 1 and 2: Hawaii's R9 290 and 390, for one; a family's name says nothing, as R9 285 and 380 are GCN 3). The draws' 8-bit indices are then widened to 16 bits on the CPU (`u8_indices_widened` in `gpu/vk/vk_draw.cpp`; the log says `vk: 8-bit indices are widened`), as they are on those cards by default, so any GPU can test that path. An indirect draw runs copies of the records the widening read. A draw whose indices or indirect records the GPU writes before it is left out there (`vk: a draw with 8-bit indices left out`), as is one whose indices or records are outside the game's pools |
 
 ### Shaders and pipelines
 
