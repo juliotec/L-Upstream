@@ -1512,7 +1512,7 @@ impl Services {
         if !(0..i64::try_from(n).unwrap_or(0)).contains(&i) {
             return false;
         }
-        self.settings.borrow().menu().set_sampled(&row.mod_id, &row.key, SettingValue::Int(i), sampled);
+        self.settings.borrow().menu().set_sampled(&row.mod_id, &row.key, Some(SettingValue::Int(i)), sampled);
         true
     }
 
@@ -1951,6 +1951,18 @@ impl SettingsHostApi for Services {
             promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
         } else {
             promise.reject(ApiError::settings_host("unknown_row", format!("The menu has no row \"{key}\".")));
+        }
+        Ok(())
+    }
+
+    fn reset(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
+        match self.service_row(key) {
+            Some(row) if !row.locked.is_empty() => promise.reject(locked(&row)),
+            Some(row) if !crate::settings::pack::shared(&row.mod_id) && row.kind != SettingKind::Button => {
+                self.settings.borrow().menu().reset(&row.mod_id, &row.key);
+                promise.resolve(Value::Bool(true));
+            }
+            _ => promise.reject(ApiError::settings_host("unknown_row", format!("No player mod setting named {key}."))),
         }
         Ok(())
     }

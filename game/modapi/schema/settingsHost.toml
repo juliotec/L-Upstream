@@ -317,6 +317,16 @@ params = [
 returns = { type = "bool", async = true, doc = "True once bound." }
 ts = "bind(key: string, slot: number, input: number | string | null, swap: boolean): Promise<boolean> & { readonly call: number }"
 
+[[function]]
+name = "reset"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """Reset a player mod's menu row. Removes its override so it follows the pack preset, including presets added later. A normal set to the same value remains an explicit choice. Rejects unknown or locked rows."""
+params = [{ name = "key", type = "string", doc = "The player mod row's key." }]
+returns = { type = "bool", async = true, doc = "True once taken." }
+ts = "reset(key: string): Promise<boolean> & { readonly call: number }"
+
 [[event]]
 name = "changed"
 since = "0.1"

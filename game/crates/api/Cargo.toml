@@ -25,6 +25,7 @@ profile-mods = { workspace = true, optional = true }
 #  the write in place of a profile's file that puts back what it held when it fails part way)
 launcher-profile = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 # (UI's checks, styles and text measure on the main thread: game/DESIGN.md, "The mods' UI in Rust")
 game-ui = { workspace = true, optional = true }
@@ -57,6 +58,7 @@ runtime = [
     "dep:profile-mods",
     "dep:launcher-profile",
     "dep:serde",
+    "dep:toml",
     "dep:lewton",
     "dep:game-ui",
     "dep:progress",

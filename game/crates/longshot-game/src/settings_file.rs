@@ -364,6 +364,16 @@ pub fn preset_fill(doc: &OptionsDoc) -> BTreeMap<String, String> {
 /// file's own tables), by line key.
 #[must_use]
 pub fn write(doc: &OptionsDoc, schema: &Schema, owners: &BTreeMap<String, String>) -> String {
+    write_preserving(doc, schema, owners, &Table::new())
+}
+
+/// During pack play the parent's other tables pass through untouched. They never enter the active line map.
+pub(crate) fn write_preserving(
+    doc: &OptionsDoc,
+    schema: &Schema,
+    owners: &BTreeMap<String, String>,
+    inactive: &Table,
+) -> String {
     let fill = preset_fill(doc);
     let mut tables: BTreeMap<String, Table> = BTreeMap::new();
     for key in doc.keys() {
@@ -395,6 +405,7 @@ pub fn write(doc: &OptionsDoc, schema: &Schema, owners: &BTreeMap<String, String
     if let Some(t) = lines {
         all.insert(LINES.to_owned(), Value::Table(t));
     }
+    all.extend(inactive.clone());
     let body = toml::to_string(&all).unwrap_or_default();
     format!("{HEADER}{body}")
 }
@@ -430,7 +441,22 @@ fn legacy_value(d: &SettingDecl, old: &str, v: &Value) -> Option<Value> {
 
 /// The file's text read. `Err`: not TOML (the reason), every setting at its default.
 pub fn read(text: &str, schema: &Schema) -> Result<Read, String> {
-    let all: Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    read_profile(text, schema, None)
+}
+
+/// Set aside the tables belonging to the parent's own mods while a pack plays. Filter by table before any
+/// key is interpreted as an engine setting.
+pub(crate) fn read_profile(text: &str, schema: &Schema, inactive: Option<&mut Table>) -> Result<Read, String> {
+    let mut all: Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    if let Some(inactive) = inactive {
+        all.retain(|id, value| {
+            if api::settings::pack::shared(id) {
+                return true;
+            }
+            inactive.insert(id.to_owned(), value.clone());
+            false
+        });
+    }
     let mut out = Read::default();
     let mut lines = String::new();
     for (table, v) in &all {

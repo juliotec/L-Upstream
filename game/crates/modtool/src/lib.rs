@@ -34,6 +34,7 @@ pub mod media;
 mod moddir;
 pub mod modhook;
 mod mods_state;
+pub mod packs;
 mod progress_ops;
 pub use mods_state::{LoadingMod, loading_mods, trust_from};
 mod native;
@@ -189,6 +190,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "doctor" => cmd::doctor::run_doctor(rest, cx, out),
         "allow" => cmd::allow::run(rest, cx, out),
         "vendor" => cmd::vendor::run(rest, cx, out),
+        "modpack" | "fits" | "version-info" => packs::run(command, rest, cx, out),
         "pack" => cmd::pack::run(rest, cx, out),
         "shaders" => cmd::shaders::run(rest, cx, out),
         "anim" => cmd::anim::run(rest, cx, out),

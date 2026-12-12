@@ -996,6 +996,7 @@ TEST_CASE("the profile's saves folder the builder names, or its refusal; HOS_SAV
   const std::string refused = "the profile's saves folder profile/saves is not a whole path (a folder from the root, as a launcher gives it)";
   struct { const char *want, *saves, *why, *other; } cases[] = {
       {"ok", "two/saves", nullptr, nullptr}, {"ok", "three/saves", nullptr, "elsewhere"},
+      {"ok", "four/modpacks/local.test/saves", nullptr, "four/saves"},
       {"none", nullptr, nullptr, "gone"}, {"refused", nullptr, refused.c_str(), nullptr}};
   int i = 0;
   for (auto& k : cases) {

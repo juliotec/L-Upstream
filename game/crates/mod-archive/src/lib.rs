@@ -110,6 +110,8 @@ pub const RATIO_FLOOR: u64 = 1 << 20;
 pub struct Limits {
     /// Entries in the central directory, folders included.
     pub max_entries: u32,
+    /// Only for a local .lsmodpack. A direct mods/*.lsmod member is read as another, ordinary archive.
+    pub mod_pack: bool,
     /// Bytes all entries unpack to together.
     pub max_total: u64,
     /// Bytes one entry unpacks to.
@@ -126,6 +128,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             max_entries: MAX_ENTRIES,
+            mod_pack: false,
             max_total: MAX_TOTAL,
             max_entry: MAX_ENTRY,
             max_ratio: MAX_RATIO,

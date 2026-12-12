@@ -18,6 +18,15 @@ import { BIND, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RE
 import { lay, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
+// A mod row must distinguish Reset from choosing a value equal to today's default.
+// Built-in settings keep their own reset actions, including device and renderer choices.
+function resetRow(d: SettingsHostDecl) {
+  if (d.mod && d.mod !== "lines" && !d.mod.startsWith("system/"))
+    settle(d.key, host.reset(d.key));
+  else
+    set(d, d.default);
+}
+
 /** A binding's Toggle cell's help, by its key (English, the strings' keys): Sprint's says what its toggle does. */
 const TOGGLE_HELP: Readonly<Record<string, string>> = {
   bind_sprint: "Toggle for Sprint: On, a press of its key or button starts Sprint and the next ends it; Off, Link "
@@ -103,7 +112,7 @@ function UpscalerRow({ d, s, style, focus }: RowProps) {
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
         options={upscalerLabels(d, values, textsOf(d, values), t)} value={Math.max(values.indexOf(engine), 0)}
-        onReset={() => set(d, d.default)}
+        onReset={() => resetRow(d)}
         onChange={(i) => {
           const v = values[i];
           if (v === undefined || v === engine)
@@ -158,7 +167,7 @@ function OutputResRow({ d, s, style, focus, custom, customFocus }: RowProps) {
       <Field label={d.label} style={style}>
         <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
           options={shownOrder(d, values, texts)} value={index}
-          onReset={() => { setAskedAt(null); set(d, d.default); }}
+          onReset={() => { setAskedAt(null); resetRow(d); }}
           onChange={(i) => {
             const v = shown[i];
             if (v === undefined)
@@ -209,7 +218,7 @@ function PresetRow({ d, s, style, focus }: RowProps) {
       <Field label={d.label} style={style}>
         <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
           options={[...presets.map((p) => p.label), t("Custom")]} value={custom ? presets.length : at}
-          onReset={() => { setPinned(false); setPickedAt(null); set(d, d.default); }}
+          onReset={() => { setPinned(false); setPickedAt(null); resetRow(d); }}
           onChange={(i) => {
             const preset = presets[i];
             if (!preset) {
@@ -262,7 +271,7 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
-        options={shownOrder(d, values, texts)} value={index} onReset={() => set(d, d.default)}
+        options={shownOrder(d, values, texts)} value={index} onReset={() => resetRow(d)}
         onChange={(i) => { const v = shown[i]; if (v !== undefined) set(d, v); }} />
     </Field>
   );
@@ -371,7 +380,7 @@ function SettingLineOf(props: RowProps): UiNode {
     case "toggle":
       return <Checkbox label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
         value={s.value !== 0}
-        onReset={() => set(d, d.default)}
+        onReset={() => resetRow(d)}
         onChange={(on) => {
           if (on && d.confirm)
             go({ kind: "ask", asking: askingOf(d, { kind: "set", value: 1 }, t) });
@@ -413,7 +422,7 @@ function SettingLineOf(props: RowProps): UiNode {
           min={fog ? -step : d.lo} max={d.hi} step={step} unit={fog ? undefined : (unit ?? undefined)}
           displayScale={fog ? undefined : (d.displayScale ?? undefined)} options={values ? textsOf(d, values) : undefined}
           commitOnRelease={d.flags.commitOnRelease || undefined}
-          onReset={() => set(d, d.default)}
+          onReset={() => resetRow(d)}
           onChange={(v) => set(d, fog && v < 0 ? d.default : Math.round(v))} />
       );
       if (fog) {
@@ -470,7 +479,7 @@ function SettingLineOf(props: RowProps): UiNode {
       return (
         <Field label={d.label}>
           <Keybind label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled} value={s.text}
-            onReset={() => set(d, d.default)}
+            onReset={() => resetRow(d)}
             onChange={(name) => settle(d.key, host.putText(d.key, name))} />
         </Field>
       );

@@ -17,6 +17,15 @@ The Graphics tab's image was removed with the menu's rewrite as a script system 
 helper drew the old menu. A new capture waits for a game-free way to draw the new one. Earlier images and their source
 reviews remain in repository history.
 
+The Mod packs guide uses Slint previews of Installed and Export from `ui/modpacks.slint` with fictional
+packs and save counts. Check the selected pack, buttons, save count, update badge and export field labels
+when refreshing them. The companion launcher guide uses the same two previews.
+
+The seven earlier captures still show the steps for first setup, ordinary saves and adding mods. The pack
+preview adds navigation tabs and changes the Home layout, but the illustrated actions retain their labels
+and purpose. The guides explain how to get to a pack's own saves and mods. The original capture dates
+and versions remain in the manifest.
+
 An entry's `captured_source` records the capture inputs and its `reviewed_source.revision` the Git commit last compared
 with the image. Verify them with `scripts/check_guide_screenshots.py --review-sources`.
 These are real maintained views rendered with synthetic state, not screenshots of a running game or a claim of

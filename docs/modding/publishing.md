@@ -230,12 +230,10 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 - `v` is 1. The file is read strictly: **an unknown key anywhere is refused** (a newer format is a new `v`).
 - A mod's `id` is its manifest's; `name`, `summary`, `description`, `source_code`, `tags`, `icon`, `screenshots` and
   `updated` are optional: what a list shows before the mod is installed (the builder downloads the pictures, capped in
-  size, and the game never fetches anything itself). `description` and `source_code` (an `https://` page where the
-  mod's source can be read) are its newest release's manifest's `description` and `sourceCode`: LongshotMods'
-  `build_index.py` copies them. A mod's own `icon`, `images` and `longDescription` ([its
-  listing](manifest.md#the-mods-listing)) are not in the index: the builder gives them to the launcher from the
-  installed copy ([mod tools](tools.md#the-results-a-launcher-reads)), and the index's `icon` wins where both are. An
-  index with either is refused by a builder older than these two fields.
+  size, and the game never fetches anything itself). The signed index describes the newest live version.
+  The site uses `listing.json` alongside it to show each version's description, Markdown and gallery. The
+  name and icon are shared. For the fields read from a release and how to override them, see
+  [submitting a mod](submitting.md#3-submit-it). The installed files still come from the pinned release.
 - A release has `version` (a manifest version), `api` (the major of the manifest's `api`), `sha256`, `size` (its files'
   bytes), `permissions` (the manifest's), and its files one of two ways (or both):
   - **`files`**: release files, `.lsmod` packages at HTTPS URLs, each holding the same files (mirrors);

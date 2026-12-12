@@ -2005,3 +2005,82 @@ fn a_package_the_profile_reads_otherwise_is_added_as_a_folder() {
     assert_eq!(w.pin("me/extra"), Some(Pin::Manual { path: "mods/me~extra".into() }));
     assert!(!dir.join("mods/me~extra/test").exists(), "what never ships is not written");
 }
+
+#[test]
+fn pack_plan_and_install_can_use_a_pin_published_since_the_last_fetch() {
+    let mut w = World::new("pack-fresh-pin");
+    let index = "https://site.example/longshot-repo.json";
+    let url = "https://site.example/hud.lsmod";
+    let key = w.serve_repo(index, 1, &json!([]));
+    w.add(index);
+    let files = mod_files("o/hud", "1.0.0", "");
+    let content = hash(&files);
+    w.net.serve(url, lsmod(&borrowed(&files)));
+    w.serve_repo(index, 1, &json!([{"id":"o/hud","releases":[release("1.0.0",&content,url)]}]));
+    let text = format!(
+        r#"v=1
+id="o/practice"
+name="Practice"
+version="1.0.0"
+summary=""
+description=""
+longshot=">= 1.0.0"
+[[mods]]
+id="o/hud"
+version="1.0.0"
+sha256="{content}"
+repo="{index}"
+key="{key}"
+"#
+    );
+    let file = w._profiles.write("pack.lsmodpack", lsmod(&[("modpack.toml", text.as_bytes())]));
+    w.b.output = crate::OutputMode::Json;
+    crate::net::with_test(w.net.clone(), || {
+        for op in ["plan", "install"] {
+            let (r, text) = w.b.run(&["modpack", op, file.to_str().unwrap()]);
+            assert!(r.is_ok(), "{text}");
+            let doc: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(doc["result"]["missing"], json!([]));
+            assert_eq!(w.store().open("o/hud", "1.0.0").is_ok(), op == "install");
+        }
+        // Another pack must not replace the installed version's record behind the first pack.
+        let altered = mod_files("o/hud", "1.0.0", "changed");
+        let other = hash(&altered);
+        w.net.serve(url, lsmod(&borrowed(&altered)));
+        w.serve_repo(index, 1, &json!([{"id":"o/hud","releases":[release("1.0.0",&other,url)]}]));
+        let replacement = text.replace(&content, &other);
+        let file = w._profiles.write("different.lsmodpack", lsmod(&[("modpack.toml", replacement.as_bytes())]));
+        let (r, text) = w.b.run(&["modpack", "install", file.to_str().unwrap(), "--copy"]);
+        assert!(r.is_err() && text.contains("different hash"), "{text}");
+        assert!(matches!(w.store().check_pin("o/hud", "1.0.0", &content).unwrap(), mod_store::PinState::Ready(_)));
+    });
+}
+
+#[test]
+fn signed_pack_preview_shows_a_withdrawn_release_without_installing_it() {
+    let mut w = World::new("pack-withdrawn");
+    let index = "https://site.example/longshot-repo.json";
+    let url = "https://site.example/practice.lsmodpack";
+    let key = w.serve_repo(index, 3, &json!([]));
+    w.add(index);
+    let manifest =
+        b"v=1\nid='o/practice'\nname='Practice'\nversion='1.0.0'\nsummary=''\ndescription=''\nlongshot='>= 1.0.0'\n";
+    let files = [("modpack.toml", manifest.as_slice())];
+    w.net.serve(url, lsmod(&files));
+    let release = json!({"version":"1.0.0","sha256":crate::hash::of_files(files),"size":manifest.len(),
+        "mods":[], "longshot":">= 1.0.0", "withdrawn":true,"files":[{"url":url}]});
+    let bytes = serde_json::to_vec(&json!({"v":1,"name":"Example","key":key,"packs":[{
+        "id":"o/practice","name":"Practice","summary":"","description":"","releases":[release]
+    }]}))
+    .unwrap();
+    w.net.serve("https://site.example/longshot-packs.json.sig", sign(&keys(3).0, &bytes));
+    w.net.serve("https://site.example/longshot-packs.json", bytes);
+    w.b.output = crate::OutputMode::Json;
+    crate::net::with_test(w.net.clone(), || {
+        let (r, text) = w.b.run(&["modpack", "plan", "o/practice@1.0.0", "--source", index]);
+        assert!(r.is_ok(), "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["result"]["withdrawn"], true);
+        assert!(w.b.run(&["modpack", "plan", "o/practice", "--source", index]).0.is_err());
+        assert!(!w.b.profile_dir.as_ref().unwrap().join("modpacks").exists());
+    });
+}

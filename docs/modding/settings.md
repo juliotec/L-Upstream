@@ -119,7 +119,39 @@ key of its own, `<id> = <value>`, read and written as Longshot's own settings ar
 a value already there is its value. Its id is the key, so it may hold a `-`, and it never changes once players have
 it. A key belongs to one mod: a mod
 whose options key another mod's setting holds, or one of Longshot's own rows, does not start, and the Mods tab says
-why. `scope` is not given with it: the file is one for the PC.
+why. Omit `scope` for an options setting.
+
+### Settings in a mod pack
+
+A [mod pack](mod-packs.md) has its own settings. Longshot looks up each setting by **mod id and setting id**.
+The game and the builder's `mod settings` command use this order, stopping at the first valid value.
+
+1. The player's choice in this pack, in the setting's usual store.
+2. The installed pack release's `release/settings.toml`, if present.
+3. The Quality preset, for rows it controls.
+4. The mod's declared default.
+
+For example, a pack author could supply these starting values for two settings declared by `me/compass`.
+
+```toml
+["me/compass"]
+show_distance = true
+scale = 1.25
+```
+
+If the player sets `scale` to `1.5`, updating the pack keeps `1.5`. **Reset** removes the player's choice and
+uses the current release's scale. Settings the player never changed follow new presets immediately. Longshot
+checks each preset against the installed mod's declaration. A missing or out-of-range value falls through to the
+mod default. A release cannot supply a secret.
+
+The pack's `settings/settings.toml` holds the player's `store = "options"` overrides. Scoped settings stay in
+the pack's [storage](storage.md#on-the-disk). A run-only value still lasts one run. The parent profile keeps
+Longshot's own `["system/…"]` tables and `[lines]`, including controls and graphics. The pack cannot set those
+tables through presets. The parent's other mods keep their settings for the next time the player starts that
+profile without a pack.
+
+**Reset to pack** clears the pack's options and the settings stored in each scope, including each slot's
+settings. The game saves and the mods' other stored data stay in place.
 
 ### Rows in the Insert menu
 

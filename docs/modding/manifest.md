@@ -179,6 +179,10 @@ longDescription = "DESCRIPTION.md"
   stays as it is for cards. `README.md` is not chosen for it on its own: to use it, name it (`longDescription =
   "README.md"`).
 
+When you [publish on Longshot Mods](submitting.md#3-submit-it), the preview starts with these files.
+Check the shared name and icon before changing them. The short description, Markdown and ordered images
+belong to this version. The first screenshot can show a new feature without changing earlier galleries.
+
 Each picture is at most 4 MiB, each side 16 to 4096 pixels. The manifest is refused for a path that is not inside the
 mod, for a picture listed twice, or for more than 8 `images`; `Longshot.exe mod check` checks the files themselves
 (error `manifest.listing`, naming the key and the file): each is among the files a package ships (not under a folder

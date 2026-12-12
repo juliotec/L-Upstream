@@ -67,7 +67,7 @@ fn prepare_file(path: Option<&str>, text: &str) {
 
 /// `<profile>\<name>` (host/longshot_profile.h `longshot_profile_path`, made whole): `None` without a profile.
 fn profile_part(env: &Env, name: &str, cwd: &Path) -> Option<String> {
-    let p = env.get("LONGSHOT_PROFILE")?;
+    let p = env.get("LONGSHOT_MODPACK").or_else(|| env.get("LONGSHOT_PROFILE"))?;
     let mut n = p.len();
     while n > 1 && matches!(p.as_bytes()[n - 1], b'\\' | b'/') {
         n -= 1;
@@ -137,7 +137,7 @@ fn args_of(args: &[String]) -> Args {
 /// The profile's saves folder made and tried (host/save_dir.h `hos_save_dir_check_from`): `None` when there is no
 /// profile or it cannot be used (the game then refuses to start, and says why).
 fn saves_of(env: &Env) -> Option<String> {
-    let p = env.get("LONGSHOT_PROFILE")?;
+    let p = env.get("LONGSHOT_MODPACK").or_else(|| env.get("LONGSHOT_PROFILE"))?;
     let mut n = p.len();
     while n > 1 && matches!(p.as_bytes()[n - 1], b'\\' | b'/') {
         n -= 1;
@@ -368,6 +368,13 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     // profile.json, the items journal; and the profile's trust.json, which it reads)
     // (settings.toml made empty: the game reads an empty one as none, and an older Longshot's file beside it into it)
     prepare_file(settings.and_then(Path::to_str), "");
+    let modpack = whole(env.get("LONGSHOT_MODPACK"), &cwd);
+    let mut pack_release = None;
+    if let Some(dir) = &modpack {
+        make_dirs(&format!(r"{dir}\settings"));
+        make_dirs(&format!(r"{dir}\modstore"));
+        pack_release = profile_part(&env, "release", &cwd).filter(|d| is_dir(Some(d)));
+    }
     let mods_list = profile_part(&env, "profile.json", &cwd);
     let trust = profile_part(&env, "trust.json", &cwd);
     if let Some(u) = &user {
@@ -381,7 +388,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     // folder's in every run)
     let items_per_save_tree =
         crate::game_layout::has_feature(Path::new(&game), crate::game_layout::ITEMS_PER_SAVE_TREE);
-    if !(items_per_save_tree && (save_dir.is_some() || env.get("LONGSHOT_PROFILE").is_some())) {
+    if modpack.is_none() && !(items_per_save_tree && (save_dir.is_some() || env.get("LONGSHOT_PROFILE").is_some())) {
         prepare_file(plan::items_file(user.as_deref()).as_deref(), "");
     }
     if save_dir.as_deref().is_some_and(|s| share_root(s) > 0) {
@@ -457,6 +464,8 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         items_per_save_tree,
         // (the settings folder read alone: its file is the builder's to write, the channel's settings_write)
         settings_dir,
+        modpack,
+        pack_release,
         mods_list: mods_list.filter(|p| exists(p)),
         mods_trust: trust.filter(|p| exists(p)),
         mods_dir,

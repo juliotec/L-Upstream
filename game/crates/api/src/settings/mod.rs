@@ -7,6 +7,8 @@ pub mod dlss5;
 pub mod facts;
 #[cfg(feature = "runtime")]
 pub mod options;
+#[cfg(feature = "runtime")]
+pub mod pack;
 pub mod ray_tracing;
 pub mod run_entries;
 #[cfg(feature = "runtime")]

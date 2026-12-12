@@ -860,6 +860,25 @@ class Sessions(unittest.TestCase):
             self.start(profile="test", options=str(options), env={"LONGSHOT_PROFILE": str(theirs)})
         self.assertEqual((theirs / "settings" / "settings.toml").read_text(encoding="utf-8"), "[lines]\nmine = 1\n")
 
+    def test_a_pack_run_copies_only_into_the_selected_pack(self):
+        repo = self.root / "checkout"
+        make_repo_save(repo, "kokiri-start")
+        profile = self.root / "profile"
+        pack = profile / "modpacks" / "local.test"
+        pack.mkdir(parents=True)
+        (pack / "modpack.json").write_text('{"v":1,"name":"Test"}', encoding="utf-8")
+        (pack / "profile.json").write_text('{"v":1,"mods":[]}', encoding="utf-8")
+        env = {"LONGSHOT_PROFILE": str(profile), "LONGSHOT_MODPACK": str(pack)}
+        session = self.start(profile="test", repo_save="kokiri-start", repo=str(repo), env=env)
+        self.assertEqual(session.info()["environment"]["LONGSHOT_MODPACK"], str(pack))
+        self.assertTrue((pack / "saves" / "save" / self.m.SAVE_USER / "slot_00").is_dir())
+        self.assertFalse((profile / "saves").exists())
+        with self.assertRaisesRegex(self.m.Failed, "already holds saves"):
+            self.start(profile="test", repo_save="kokiri-start", repo=str(repo), env=env)
+        with self.assertRaisesRegex(self.m.Failed, "LONGSHOT_MODPACK"):
+            self.start(profile="test", repo_save="kokiri-start", repo=str(repo),
+                       env=dict(env, LONGSHOT_PROFILE=str(self.root / "different")))
+
     def test_repo_save_launch(self):
         repo = self.root / "checkout"
         make_repo_save(repo, "kokiri-start")

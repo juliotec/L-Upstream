@@ -960,7 +960,7 @@ pub fn keep_chosen_language(old: Option<&str>, profile: &Path) -> Result<bool> {
 /// settings from before fills (build_core::settings_folder::carry, which takes a file of that line alone for none).
 pub fn settings_path(profile: Option<&Path>, out: &Path) -> PathBuf {
     let dir = match profile {
-        Some(p) => p.join(launcher_profile::SETTINGS_DIR),
+        Some(p) => modtool::packs::parent(p).unwrap_or(p).join(launcher_profile::SETTINGS_DIR),
         None => build_core::settings_folder::game_folder_dir(out, build_core::game_layout::organized(out)),
     };
     let toml = dir.join(launcher_profile::SETTINGS);

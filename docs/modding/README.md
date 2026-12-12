@@ -34,6 +34,8 @@ Most mods are script mods, often with some files of their own.
 
 ## Share your mod
 
+To share several mods, their order and settings in one file, see [making a mod pack](mod-packs.md).
+
 - **In Longshot Mods** (the usual way): the mods repository every player has from the start. Your mod stays in your own
   git repository; you submit a release on [longshot-mods.magicbean.dev](https://longshot-mods.magicbean.dev) or by a
   pull request, and it is checked and published ([submitting a mod](submitting.md)).

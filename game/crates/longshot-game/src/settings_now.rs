@@ -61,6 +61,10 @@ pub struct DocOptions {
     fog_area: Mutex<String>,
     /// Where it is written; `None` (no file for this run) keeps it in memory.
     path: Option<PathBuf>,
+    /// A pack's options and presets, kept out of the system settings and controls.
+    pack: Option<api::settings::pack::PackSettings>,
+    /// The parent's mod tables to preserve on writes while a pack plays.
+    inactive: toml::Table,
     /// The settings the game owns for the native sides ([`options_store::area_decls`]), read once.
     decls: Vec<SettingDecl>,
     /// The optional mods' among them, each key's owner ([`options_store::optional_owners`]): its declared default in
@@ -148,9 +152,20 @@ impl DocOptions {
         decls: Vec<SettingDecl>,
         overrides: &[(String, String)],
     ) -> Self {
+        Self::from_profile(text, path, decls, overrides, false)
+    }
+
+    fn from_profile(
+        text: &str,
+        path: Option<PathBuf>,
+        decls: Vec<SettingDecl>,
+        overrides: &[(String, String)],
+        packed: bool,
+    ) -> Self {
         let schema = settings_file::Schema::native();
         let mut repaired = false;
-        let (mut doc, owners) = match settings_file::read(text, &schema) {
+        let mut inactive = toml::Table::new();
+        let (mut doc, owners) = match settings_file::read_profile(text, &schema, packed.then_some(&mut inactive)) {
             Ok(mut r) => {
                 for d in &r.dropped {
                     host_sys::log::warn(&format!("game: the settings file: {d} (its default this run)"));
@@ -171,7 +186,9 @@ impl DocOptions {
         // first start)
         doc.set("options_version", &OPTIONS_VERSION.to_string());
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
-        Self::with_doc(doc, path, decls, overrides, repaired || fog_replaced, owners)
+        let mut this = Self::with_doc(doc, path, decls, overrides, repaired || fog_replaced, owners);
+        this.inactive = inactive;
+        this
     }
 
     fn with_doc(
@@ -196,6 +213,8 @@ impl DocOptions {
             doc: Mutex::new(doc),
             fog_area: Mutex::new(String::new()),
             path,
+            pack: None,
+            inactive: toml::Table::new(),
             decls,
             optional: options_store::optional_owners(),
             overrides: Mutex::new(held),
@@ -228,7 +247,18 @@ impl DocOptions {
         aspect: Option<f32>,
         overrides: &[(String, String)],
     ) -> Self {
-        let doc = Self::open_file(path, decls, aspect, overrides);
+        Self::open_with_pack(path, decls, aspect, overrides, host_sys::paths::modpack().as_deref())
+    }
+
+    fn open_with_pack(
+        path: Option<PathBuf>,
+        decls: Vec<SettingDecl>,
+        aspect: Option<f32>,
+        overrides: &[(String, String)],
+        pack: Option<&Path>,
+    ) -> Self {
+        let mut doc = Self::open_file(path, decls, aspect, overrides, pack.is_some());
+        doc.pack = pack.map(api::settings::pack::PackSettings::open);
         doc.read_launcher();
         doc.load_binds();
         doc
@@ -286,6 +316,7 @@ impl DocOptions {
         decls: Vec<SettingDecl>,
         aspect: Option<f32>,
         overrides: &[(String, String)],
+        packed: bool,
     ) -> Self {
         // (an empty one, which the sandbox makes before the game starts, is none: the old file beside it is still read)
         match path.as_ref().map(std::fs::read) {
@@ -300,7 +331,9 @@ impl DocOptions {
                 return Self::from_text("", None, decls, aspect, overrides);
             }
             Some(Ok(bytes)) => match String::from_utf8(bytes) {
-                Ok(text) if !text.trim().is_empty() => return Self::from_file(&text, path, decls, overrides),
+                Ok(text) if !text.trim().is_empty() => {
+                    return Self::from_profile(&text, path, decls, overrides, packed);
+                }
                 Ok(_) => {}
                 Err(e) => {
                     keep_unreadable(path.as_deref(), e.as_bytes(), "not UTF-8");
@@ -377,7 +410,7 @@ impl DocOptions {
     /// `settings.toml`'s text as it would be written now (never the run's values).
     #[must_use]
     pub fn file_text(&self) -> String {
-        settings_file::write(&self.doc(), &self.schema, &lock(&self.owners))
+        settings_file::write_preserving(&self.doc(), &self.schema, &lock(&self.owners), &self.inactive)
     }
 
     /// `key`'s line as the file holds it (the environment's layer left out).
@@ -403,8 +436,16 @@ impl DocOptions {
     /// waits for it, then writes the text of the changes since.
     pub fn flush(&self) -> bool {
         let _writing = lock(&self.writing);
+        // The two files have independent changes and retries. Editing a mod alone never rewrites the parent.
+        let pack_written = self.pack.as_ref().is_some_and(|pack| match pack.flush(write_settings) {
+            Ok(changed) => changed,
+            Err(e) => {
+                host_sys::log::warn(&format!("game: the mod pack settings could not be written ({e})"));
+                false
+            }
+        });
         if !self.dirty.swap(false, Ordering::AcqRel) {
-            return false;
+            return pack_written;
         }
         let Some(path) = &self.path else { return false };
         let text = self.file_text();
@@ -412,12 +453,7 @@ impl DocOptions {
         if let Some(f) = lock(&BEFORE_WRITE).as_ref() {
             f(path);
         }
-        // (the profile's file the builder's to write, whole and durably: its settings_write; else the game's own write)
-        #[cfg(not(test))]
-        let written = crate::builder_link::settings_write(path, &text).unwrap_or_else(|| write_whole(path, &text));
-        #[cfg(test)]
-        let written = write_whole(path, &text);
-        match written {
+        match write_settings(path, &text) {
             Ok(()) => {
                 self.unwritten.store(false, Ordering::Release);
                 true
@@ -985,6 +1021,14 @@ impl DocOptions {
 }
 
 impl OptionsFile for DocOptions {
+    fn pack(&self) -> Option<&api::settings::pack::PackSettings> {
+        self.pack.as_ref()
+    }
+
+    fn pack_changed(&self) {
+        writer_wake();
+    }
+
     fn line(&self, key: &str) -> Option<String> {
         {
             let overrides = lock(&self.overrides);
@@ -1021,6 +1065,15 @@ impl OptionsFile for DocOptions {
             self.changed();
         }
     }
+}
+
+/// Each settings file goes through the builder when it serves that start.
+fn write_settings(path: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(not(test))]
+    if let Some(result) = crate::builder_link::settings_write(path, text) {
+        return result;
+    }
+    write_whole(path, text)
 }
 
 /// A settings file the game cannot read (`why`) copied beside itself as `settings.toml.unreadable` (its `bytes`), and the
@@ -1533,6 +1586,37 @@ mod tests {
 
     const SPRINT_LAID_OUT: [i32; 4] = [7, 0x10, -1, 0x56];
     const SPRINT_UNBOUND: [i32; 4] = [-1, 0, 7, 0x10];
+
+    #[test]
+    fn a_pack_leaves_the_parent_mods_settings_intact_and_shares_only_system_settings_and_lines() {
+        let _one = lock(&FAKE_LINK);
+        let dir = scratch("pack");
+        let file = dir.join("settings.toml");
+        let pack = dir.join("modpacks/local.test");
+        std::fs::create_dir_all(pack.join("settings")).unwrap();
+        let private = pack.join("settings/settings.toml");
+        let owned = r#"["system/controls"]
+layout_preset = "Nintendo (Def)"
+[lines]
+pad_a = 3
+["me/hud"]
+zoom = true
+fullscreen = true
+"#;
+        std::fs::write(&file, owned).unwrap();
+        let injected = "[\"system/controls\"]\nlayout_preset = 1\n[lines]\npad_a = 0\n[\"me/hud\"]\nzoom = false\n";
+        std::fs::write(&private, injected).unwrap();
+        let d = DocOptions::open_with_pack(Some(file.clone()), options_store::area_decls(), None, &[], Some(&pack));
+        assert_eq!(d.file_line("zoom"), None, "mod options never enter the global lines");
+        assert_ne!(d.file_line("fullscreen").as_deref(), Some("1"), "a mod cannot shadow an engine key");
+        assert_eq!(d.file_line("pad_a").as_deref(), Some("3"));
+        d.set_line("fullscreen", "1");
+        assert!(d.flush());
+        let kept: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+        assert_eq!(kept["me/hud"], owned.parse::<toml::Table>().unwrap()["me/hud"]);
+        assert_eq!(std::fs::read_to_string(private).unwrap(), injected, "a parent edit never writes pack settings");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_new_profile_confirms_with_its_controllers_primary_face_button() {

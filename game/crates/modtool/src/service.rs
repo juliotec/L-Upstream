@@ -220,7 +220,7 @@ fn sources_list(env: &Env<'_, '_>) -> Result<Value, OpError> {
 
 /// Fetches one source again: its listing replaced; a failure kept in its `error` (the listing before it stays).
 /// A note when an `.lsmod`'s content changed.
-fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<String>, OpError> {
+pub(crate) fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<String>, OpError> {
     let place = env.place();
     let before = place.listing(s);
     let origin = sources::origin(&s.url, s.path.as_deref())?;
@@ -256,7 +256,7 @@ fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<String>, OpEr
     }
 }
 
-fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
+pub(crate) fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
     let place = env.place();
     let mut list = place.read()?;
     let mut notes = Vec::new();
@@ -270,7 +270,7 @@ fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
 
 /// Fetches the sources never fetched (a default repo, added without a fetch), once: a failure is kept in its
 /// `error`, as a refresh's.
-fn fetch_new(env: &Env<'_, '_>) -> Result<(), OpError> {
+pub(crate) fn fetch_new(env: &Env<'_, '_>) -> Result<(), OpError> {
     let place = env.place();
     let mut list = place.read()?;
     if !list.sources.iter().any(|s| s.fetched.is_none() && s.error.is_none()) {
@@ -1089,7 +1089,7 @@ fn store_error(e: &mod_store::Error) -> OpError {
 
 /// The release's files in the store: nothing fetched when the store has them whole with its hash; else fetched,
 /// checked and put. Whether the mod changes code.
-fn into_store(env: &Env<'_, '_>, id: &str, source: &Source, r: &Release) -> Result<bool, OpError> {
+pub(crate) fn into_store(env: &Env<'_, '_>, id: &str, source: &Source, r: &Release) -> Result<bool, OpError> {
     let store = env.store();
     if let Ok(mod_store::PinState::Ready(_)) = store.check_pin(id, &r.version, &r.sha256) {
         let manifest = stored_file(&store, id, &r.version, api::manifest::file::NAME, 1 << 20)

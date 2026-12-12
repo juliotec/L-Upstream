@@ -9,7 +9,7 @@
 #include "romfs.h"
 #include "romfs_index.h"
 #include "save_dir.h"   /* (hos_saves_root: the profile's saves/, else the user folder) */
-#include "longshot_profile.h"   /* (LONGSHOT_PROFILE: the profile's saves/) */
+#include "longshot_profile.h"   /* (the profile or pack's saves/) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,7 +99,7 @@ static BOOL fs_FindNextFile(HANDLE h, WIN32_FIND_DATAA *fd) {
 const char *hos_romfs_dir, *hos_user_dir;
 
 /* (longshot) The run's save folder: the builder's choice, said in its hello (build_core::user_folder saves_of: the
-   profile's saves/, made and tried; "saves_refused" why it cannot be used). Taken once, at the start (hos_main.c) */
+   active mod pack's or profile's saves/, made and tried; "saves_refused" why it cannot be used). Taken once, at the start (hos_main.c) */
 static char save_dir_chosen[SAVE_DIR_MAX];
 static int save_dir_state;   /* (0 not taken yet, 1 taken: save_dir_chosen the folder, or empty for the user folder's; -1 refused) */
 static const char *save_dir_from;

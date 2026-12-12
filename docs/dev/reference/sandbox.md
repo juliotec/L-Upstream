@@ -107,10 +107,24 @@ the same with `\`.
 | the NFC tags (`LONGSHOT_NFC_DIR`; `~/.local/share/longshot/nfc`, `%LOCALAPPDATA%\Longshot\nfc`) | write | |
 | the folders of diagnostic switches (`RX_VK_SHOTS`, `HOS_PROFILE_DIR`, `HOS_SHADER_DUMP`, `RX_VK_DUMP`, `RX_VK_HANG_DUMP`, the test mode's results' `HOS_MOD_TESTS_OUT`, and the folder of a file switch such as `RX_VK_FRAME_LOG`'s: `files_rules` `SWITCH_DIRS`, `SWITCH_FILES`) | write | never the home, the root or a system folder; a player's `longshot_env.txt` names no path |
 
+**Mod pack starts.** The builder selects the installed [pack](mod-packs.md) before it makes the roots on
+Linux and Windows. `LONGSHOT_PROFILE` still names the parent. `LONGSHOT_MODPACK` names the selected pack.
+The builder refuses the latter in either switches file, including `HOS_ENV_FILE`.
+
+| Pack start | Access |
+|---|---|
+| Parent `settings/` | Read engine settings and controls. The builder reads the parent's environment file before launch. |
+| Pack `profile.json`, `trust.json`, `mods/`, `settings/`, and `release/` when installed | Read. Changes to the list, trust and settings go through the builder. |
+| Pack `modstore/` | Write global and profile storage. |
+| Pack `saves/` | List. Write `save/`, `save-work/` and `modstore/` beneath it, including the items journal. |
+
+The pack's roots replace the ordinary profile's list, trust, manual mods and saves. The user folder's
+`save/`, `save-work/`, `modstore/` and items journal get no grants of their own. The plan never adds a
+root for the whole pack or for its siblings. Screenshots and recordings still use the user folder.
+
 No written root is at or above the game folder or holds the program's files, whatever named it (the log says why,
 `sandbox: not written: ...`): the game folder itself is written nowhere. A root inside a written one is none of its own.
-The source mods' store (the builder cache's `mods/`) has no switch naming it yet, so a confined game cannot read a
-source mod there. `host/tests/sandbox/folders_text.cpp` holds the list to the code.
+`LONGSHOT_MOD_STORE` supplies only the source store's `blobs/` and `versions/` roots. `host/tests/sandbox/folders_text.cpp` holds the list to the code.
 
 **What the fence still grants** is what the system's libraries open themselves: the game's code does not open these,
 the libraries it loads do, and no layer of the game's reaches their calls.
@@ -426,6 +440,9 @@ the builder then trusts: each op holds what it is given to its own rule.
   it runs are roots of a file each, nothing made or removed beside them but their stand-in ([Files](#files)): the mods'
   items journal (`longshot_mod_items.txt`, the items service; not for a profile's start of a game whose record has
   `items_per_save_tree`, whose own is in its `saves/modstore/`) and `mouse_sens.txt`, in the user folder.
+  During pack play `settings_write` accepts `pack: true` with the text to select the pack's
+  `settings/settings.toml`. Without the flag it selects the parent's file. The builder chooses both paths and
+  keeps the two write queues separate. The game never sends a path. See [settings in a mod pack](../../modding/settings.md#settings-in-a-mod-pack).
 - **The crash record** is the builder's ([crash window](crash-window.md#how-it-runs)): it hands every game it starts
   (`play` and `game`; not under `game --wait-for-debugger`) a crash
   block (`LONGSHOT_CRASH_BLOCK`: Linux a memory file's descriptor; Windows a mapping and two events, in the confined

@@ -283,6 +283,73 @@ fn settings_are_shown_and_changed_as_the_mods_tab_does() {
 }
 
 #[test]
+fn making_a_pack_from_a_profile_takes_member_settings_without_their_other_data() {
+    let (s, b) = fixture("state-pack-copy");
+    let user = s.path().join("user");
+    let p = s.path().join("profile");
+    let stage = s.path().join("stage");
+    let user_path = user.to_str().unwrap();
+    result(&b, &["settings", "me/good", "--user", user_path, "--set", "speed=7"]);
+    s.write("user/modstore/global/me~good+settings.json", "global");
+    s.write("user/modstore/global/me~good.json", "private");
+    s.write("user/modstore/global/me~other+settings.json", "other");
+    super::pack_settings::copy_from(&user, &p, &stage, ["me/good".to_owned()].into_iter()).unwrap();
+    assert!(stage.join("modstore/profile/default/me~good+settings.json").exists());
+    assert!(stage.join("modstore/global/me~good+settings.json").exists());
+    assert!(!stage.join("modstore/global/me~good.json").exists());
+    assert!(!stage.join("modstore/global/me~other+settings.json").exists());
+}
+
+#[test]
+fn pack_settings_keep_overrides_private_and_reset_to_the_current_release() {
+    let (s, mut b) = fixture("state-pack");
+    let pack = s.path().join("profile/modpacks/local.test");
+    s.write("profile/modpacks/local.test/modpack.json", r#"{"v":1}"#);
+    std::fs::rename(s.path().join("profile/mods"), pack.join("mods")).unwrap();
+    std::fs::copy(s.path().join("profile/profile.json"), pack.join("profile.json")).unwrap();
+    b.profile_dir = Some(pack.clone());
+    let parent = "[\"me/good\"]\nzoom = false\n";
+    s.write("profile/settings/settings.toml", parent);
+    let release = "profile/modpacks/local.test/release/settings.toml";
+    s.write(release, "[\"me/good\"]\nspeed=6\nzoom=true\nmode=\"Wild\"\n[lines]\nzoom=false\n");
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let settings = |args: &[&str]| {
+        let mut all = vec!["settings", "me/good", "--user", user.as_str()];
+        all.extend_from_slice(args);
+        result(&b, &all)["settings"].clone()
+    };
+    let rows = settings(&[]);
+    assert_eq!(rows[0]["value"], 6);
+    assert_eq!(rows[1]["value"], true);
+    assert_eq!(rows[3]["value"], 1);
+    assert!(!pack.join("settings/settings.toml").exists(), "a preset is not a saved override");
+    settings(&["--set", "speed=7", "--set", "zoom=false"]);
+    let private = pack.join("settings/settings.toml");
+    let file: toml::Table = std::fs::read_to_string(&private).unwrap().parse().unwrap();
+    assert_eq!(file["me/good"]["zoom"].as_bool(), Some(false));
+    assert!(pack.join("modstore/profile/default/me~good+settings.json").exists());
+    let m = api::manifest::parse_toml(
+        &std::fs::read(pack.join("mods/good/mod.toml")).unwrap(),
+        api::manifest::Reader::Player,
+    )
+    .unwrap();
+    let export = super::pack_presets(&pack, &[m], file).unwrap();
+    assert_eq!(export["me/good"]["speed"].as_integer(), Some(7), "explicit export includes scoped settings");
+    assert!(export["me/good"].get("zoom").is_none(), "export omits defaults");
+    s.write(release, "[\"me/good\"]\nspeed=8\nzoom=true\nmode=12\n");
+    let rows = settings(&[]);
+    assert_eq!(rows[0]["value"], 7);
+    assert_eq!(rows[1]["value"], false);
+    assert_eq!(rows[3]["value"], 0, "an invalid preset falls through to the mod default");
+    let rows = settings(&["--reset", "speed", "zoom"]);
+    assert_eq!(rows[0]["value"], 8);
+    assert_eq!(rows[1]["value"], true);
+    assert!(!std::fs::read_to_string(private).unwrap().contains("zoom"));
+    assert_eq!(std::fs::read_to_string(s.path().join("profile/settings/settings.toml")).unwrap(), parent);
+    assert!(!s.path().join("user/modstore").exists());
+}
+
+#[test]
 fn settings_refuse_what_the_game_would_not_take() {
     let (s, b) = fixture("state-settings-refused");
     let user = s.path().join("user").to_string_lossy().into_owned();
@@ -483,6 +550,11 @@ fn languages_lists_the_games_then_those_the_mods_on_add() {
     );
     assert_eq!(r["chosen"], "en-US-x-retold");
     assert!(r["left_out"].as_array().unwrap().is_empty());
+    s.write("profile/modpacks/local.test/modpack.json", r#"{"v":1}"#);
+    s.write("profile/modpacks/local.test/profile.json", r#"{"v":1,"mods":[]}"#);
+    s.write("profile/modpacks/local.test/settings/settings.toml", "[\"system/interface\"]\ngame_language=\"it\"\n");
+    b.profile_dir = Some(s.path().join("profile/modpacks/local.test"));
+    assert_eq!(result(&b, &["languages"])["chosen"], "en-US-x-retold", "the parent's language");
 }
 
 #[test]

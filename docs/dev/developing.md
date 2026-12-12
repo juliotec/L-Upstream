@@ -351,9 +351,10 @@ the queue (`--mode shared`, or `--mode timing` for numbers). Ways to drive a run
 - **Switches** in the environment, or in a test's own file named by `HOS_ENV_FILE` (read by the builder for its own
   switches too, [switches](reference/switches.md#how-the-game-gets-them)), with its settings in its own
   profile's `settings/settings.ini` (the control bridge makes one per run: `longshot_ctl.py launch --options FILE`), so the
-  player's files stay as they are. The game takes its settings, saves and start slot from a profile alone
-  ([profiles](reference/profiles.md#playing-a-profile-longshot_profile)): a run of your own plays one of its own. The switches for test runs (headless, window size, build
-  name, fixed time, no sound) are in [switches](reference/switches.md#switches-for-test-runs).
+  player's files stay as they are. The [profile](reference/profiles.md#playing-a-profile-longshot_profile)
+  supplies the settings. A [mod pack run](reference/control-bridge.md#testing-a-mod-pack) uses the pack's own
+  saves and start slot. See [switches for test runs](reference/switches.md#switches-for-test-runs) for headless
+  play, window size, build name, fixed time and sound.
 
 Screenshots and dumps reach gigabytes: look at them on your PC, then delete them.
 

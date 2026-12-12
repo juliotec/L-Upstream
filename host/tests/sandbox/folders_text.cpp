@@ -46,8 +46,9 @@ TEST_CASE("the user folder's written folders are granted on both systems") {
     const std::string win = plan + read_repo_file("builder/crates/build-core/src/sandbox_windows/gather.rs");
     CHECK(src_has(linux, "pub use crate::files_rules::{GAME_SUBDIRS, USER_SUBDIRS};"));
     CHECK(src_has(plan, "pub use crate::files_rules::{GAME_SUBDIRS, USER_SUBDIRS};"));
-    CHECK(std::regex_search(linux, std::regex(R"(for sub in USER_SUBDIRS \{\s*root\(Some\(&u\.join\(sub\)\), Access::Write,)")));
-    CHECK(std::regex_search(plan, std::regex(R"(for sub in USER_SUBDIRS \{\s*p\.add_in\(i, user\.as_deref\(\), sub, Access::Write, true,)")));
+    CHECK(std::regex_search(linux, std::regex(R"(for sub in crate::files_rules::user_subdirs\(i\.modpack\.is_some\(\)\) \{\s*root\(Some\(&u\.join\(sub\)\), Access::Write,)")));
+    CHECK(std::regex_search(plan, std::regex(R"(for sub in crate::files_rules::user_subdirs\(i\.modpack\.is_some\(\)\) \{\s*p\.add_in\(i, user\.as_deref\(\), sub, Access::Write, true,)")));
+    src_has_all(rules, {"USER_SUBDIRS.into_iter()", "!pack || !matches!(*sub, \"save\" | \"save-work\" | \"modstore\")"});
     std::set<std::string> want = saves;   // (a profile's saves/: save/, save-work/ and the mods' modstore/)
     want.insert("modstore");
     CHECK(src_has(read_repo_file("game/crates/longshot-game/src/runtime.rs"), "saves.join(\"modstore\")"));

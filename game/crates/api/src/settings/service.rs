@@ -677,7 +677,7 @@ pub struct MenuRow {
 
 /// A menu edit queued for the game's thread: the mod, the setting's key, its value, and the capabilities that supplied its
 /// displayed device choices.
-type MenuEdit = (String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>);
+type MenuEdit = (String, String, Option<SettingValue>, Option<Arc<host_sys::settings_link::LsCapabilities>>);
 
 #[derive(Default)]
 struct MenuShared {
@@ -700,7 +700,12 @@ impl MenuHandle {
 
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
-        self.set_sampled(mod_id, key, value, None);
+        self.set_sampled(mod_id, key, Some(value), None);
+    }
+
+    /// Remove a player mod override. Selecting the displayed default is still a normal edit.
+    pub(crate) fn reset(&self, mod_id: &str, key: &str) {
+        self.set_sampled(mod_id, key, None, None);
     }
 
     /// Queue a menu edit with the capabilities that supplied its displayed device choices.
@@ -708,7 +713,7 @@ impl MenuHandle {
         &self,
         mod_id: &str,
         key: &str,
-        value: SettingValue,
+        value: Option<SettingValue>,
         caps: Option<Arc<host_sys::settings_link::LsCapabilities>>,
     ) {
         self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((
@@ -909,8 +914,9 @@ impl Settings {
     /// A setting's value now as JSON, and whether something valid is stored: what is kept when it is still one of its
     /// values, else its default.
     fn value_of(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> (J, bool) {
+        let pack = self.options.pack().filter(|_| !super::pack::shared(id));
         let stored = match kept {
-            Kept::Options => options_value(&*self.options, s),
+            Kept::Options => pack.map_or_else(|| options_value(&*self.options, s), |p| p.saved(id, s)),
             Kept::Run => self.run.get(&(id.to_owned(), s.id.clone())).cloned(),
             Kept::Mod => match storage.setting_get(id, ver, s.scope, &s.id) {
                 Ok(Some(text)) => serde_json::from_str::<J>(&text).ok().filter(|v| setting::value_ok(s, v).is_ok()),
@@ -919,7 +925,7 @@ impl Settings {
         };
         match stored {
             Some(v) => (v, true),
-            None => (s.default.clone(), false),
+            None => (pack.and_then(|p| p.preset(id, s)).unwrap_or_else(|| s.default.clone()), false),
         }
     }
 
@@ -977,6 +983,13 @@ impl Settings {
             }
         };
         if kept == Kept::Options {
+            if let Some(pack) = self.options.pack().filter(|_| !super::pack::shared(id)) {
+                if !pack.put(id, s, v.as_ref()) {
+                    return Err(ApiError::argument("could not change the pack's settings file"));
+                }
+                self.options.pack_changed();
+                return Ok(setting::json_of(s, &self.value_of(storage, id, ver, s, kept).0) != before);
+            }
             let v = v.unwrap_or_else(|| s.default.clone());
             let lines = options_lines(s, &v, sampled)
                 .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
@@ -995,7 +1008,7 @@ impl Settings {
             return Ok(changed);
         }
         if kept == Kept::Run {
-            let v = v.unwrap_or_else(|| s.default.clone());
+            let v = v.or_else(|| self.options.pack()?.preset(id, s)).unwrap_or_else(|| s.default.clone());
             let changed = setting::json_of(s, &v) != before;
             self.run.insert((id.to_owned(), s.id.clone()), v);
             return Ok(changed);
@@ -1018,7 +1031,10 @@ impl Settings {
                 format!("setting \"{}\" (a {}): it could not be kept (the scope holds too many keys)", s.id, s.kind.name()),
             )
             .with_field(0, s.scope.name())),
-            Ok(true) => Ok(text.unwrap_or_else(|| s.default_json()) != before),
+            Ok(true) => {
+                let after = v.or_else(|| self.options.pack()?.preset(id, s)).unwrap_or_else(|| s.default.clone());
+                Ok(setting::json_of(s, &after) != before)
+            }
         }
     }
 
@@ -1470,7 +1486,8 @@ impl Settings {
                 continue;
             }
             let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
-            match self.put_sampled(storage, &id, ver, &s, kept, Some(&to_json(&v)), true, sampled.as_deref()) {
+            let edit = v.as_ref().map(to_json);
+            match self.put_sampled(storage, &id, ver, &s, kept, edit.as_ref(), true, sampled.as_deref()) {
                 // (a button has no value to change: each press is told to its mod)
                 Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
                     self.queue(&id, &key, Source::Player);
@@ -1613,7 +1630,11 @@ impl Settings {
                     value: from_json(s, &v),
                     text: row_text(d, s, &v),
                     format: d.format.clone(),
-                    default: d.default.clone(),
+                    default: self
+                        .options
+                        .pack()
+                        .and_then(|p| p.preset(id, s))
+                        .map_or_else(|| d.default.clone(), |v| from_json(s, &v)),
                     shown,
                     locked: self
                         .locked_now
@@ -1819,6 +1840,84 @@ mod tests {
         assert!(s.player_set(&mut st, "system/x", &m, SOUND_VOLUME, Some("50"), true));
         assert!((s.sound_volume(&st, "system/x", m.version) - 0.25).abs() < 1e-9);
         assert!(s.fire(&main, &mut st, &[("system/x".into(), m)]).is_empty(), "the host's rows tell nothing");
+    }
+
+    #[test]
+    fn a_pack_menu_reset_removes_the_override_and_follows_the_release_again() {
+        use crate::settings::pack::PackSettings;
+        struct Options(PackSettings);
+        impl OptionsFile for Options {
+            fn pack(&self) -> Option<&PackSettings> {
+                Some(&self.0)
+            }
+            fn line(&self, _: &str) -> Option<String> {
+                panic!("no profile read")
+            }
+            fn set_line(&self, _: &str, _: &str) {
+                panic!("no profile write")
+            }
+        }
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let dir = std::env::temp_dir().join(format!("ls-pack-menu-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("release")).unwrap();
+        std::fs::write(dir.join("release/settings.toml"), "[\"me/compass\"]\nshow=true\n").unwrap();
+        let opts = Arc::new(Options(PackSettings::open(&dir)));
+        let mut st = storage();
+        let mut settings = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = parse(
+            br#"{"id":"me/compass","name":"Compass","version":"1.0.0","settings":[
+              {"id":"show","type":"toggle","label":"Show","store":"options","place":{"tab":"gameplay","order":5}},
+              {"id":"extra","type":"toggle","label":"Extra","store":"options","place":{"tab":"gameplay","order":6}}]}"#,
+            Reader::Player,
+        )
+        .unwrap();
+        settings.attach(&main, &mut st, "me/compass", &m);
+        settings.publish_menu(&st);
+        let menu = settings.menu();
+        menu.set("me/compass", "extra", SettingValue::Bool(true));
+        settings.fire(&main, &mut st, &[]);
+        menu.set("me/compass", "extra", SettingValue::Bool(false));
+        settings.fire(&main, &mut st, &[]);
+        assert!(
+            opts.0
+                .flush(|_, text| {
+                    assert!(text.contains("extra"), "choosing the default explicitly must keep the override");
+                    Ok(())
+                })
+                .unwrap()
+        );
+        menu.reset("me/compass", "extra");
+        settings.fire(&main, &mut st, &[]);
+        let reset = menu.rows()[0].default.clone();
+        assert_eq!(reset, SettingValue::Bool(true));
+        menu.set("me/compass", "show", SettingValue::Bool(false));
+        settings.fire(&main, &mut st, &[]);
+        assert_eq!(menu.rows()[0].value, SettingValue::Bool(false));
+        menu.set("me/compass", "show", reset);
+        settings.fire(&main, &mut st, &[]);
+        assert!(
+            opts.0
+                .flush(|_, text| {
+                    assert!(text.contains("show"), "explicitly selecting the preset value is still an override");
+                    Ok(())
+                })
+                .unwrap()
+        );
+        menu.reset("me/compass", "show");
+        settings.fire(&main, &mut st, &[]);
+        assert_eq!(menu.rows()[0].value, SettingValue::Bool(true));
+        assert!(opts.0.flush(|_, _| Err(std::io::Error::other("try again"))).is_err());
+        assert!(
+            opts.0
+                .flush(|_, text| {
+                    assert!(!text.contains("show"));
+                    assert!(!text.contains("extra"));
+                    Ok(())
+                })
+                .unwrap()
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
