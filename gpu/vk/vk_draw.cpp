@@ -7662,6 +7662,7 @@ struct DynState {
     uint32_t sref[2], scmp[2], swm[2];
     float bias[3];
     VkBool32 bias_en;
+    VkBool32 bias_unorm;   // (a D24 kept as D32: the bias in D24 units, VK_EXT_depth_bias_control)
     VkCullModeFlags cull;
     VkFrontFace front;
     VkPrimitiveTopology topo;
@@ -7983,6 +7984,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         if (hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b))
             d.bias[0] = b.constant, d.bias[1] = b.clamp, d.bias[2] = b.slope, d.bias_en = b.on;
     }
+    if (!dev.depth_bias_clamp) d.bias[1] = 0.0f;   // (the clamp must be 0 without the depthBiasClamp feature)
     d.cull = sw().no_cull ? VK_CULL_MODE_NONE
            : s.poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT
            : s.poly.cull == NVN_FACE_BACK ? VK_CULL_MODE_BACK_BIT
@@ -8029,6 +8031,11 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
             d.bias_en = bias_on ? VK_TRUE : VK_FALSE;
         }
     }
+    // (A D24 the device keeps as D32, vk_formats.cpp: a float format's bias unit follows the depth's exponent, so the
+    // game's D24 units came out too small away from 0 (shadow acne). Forced to the D24 unit where the device can)
+    d.bias_unorm = dev.depth_bias_control && depth &&
+                   (at.depth->nvn_format == NVN_FORMAT_DEPTH24 || at.depth->nvn_format == NVN_FORMAT_DEPTH24_STENCIL8) &&
+                   (at.depth_format == VK_FORMAT_D32_SFLOAT || at.depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT);
     d.st = stencil && s.ds.st;
     d.sops[0][0] = stencil_op(s.ds.fail_f), d.sops[0][1] = stencil_op(s.ds.zpass_f), d.sops[0][2] = stencil_op(s.ds.zfail_f);
     d.sops[1][0] = stencil_op(s.ds.fail_b), d.sops[1][1] = stencil_op(s.ds.zpass_b), d.sops[1][2] = stencil_op(s.ds.zfail_b);
@@ -8075,7 +8082,16 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_BIT, d.swm[0]);
         vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_BACK_BIT, d.swm[1]);
     }
-    if (DYN_CHANGED(bias)) vkCmdSetDepthBias(cmd, d.bias[0], d.bias[1], d.bias[2]);
+    if (DYN_CHANGED(bias) || DYN_CHANGED(bias_unorm)) {
+        if (d.bias_unorm && dev.depth_bias_control && vkCmdSetDepthBias2EXT) {
+            VkDepthBiasRepresentationInfoEXT rep{VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT};
+            rep.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT;
+            VkDepthBiasInfoEXT bi{VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT, &rep};
+            bi.depthBiasConstantFactor = d.bias[0], bi.depthBiasClamp = d.bias[1], bi.depthBiasSlopeFactor = d.bias[2];
+            vkCmdSetDepthBias2EXT(cmd, &bi);
+        } else
+            vkCmdSetDepthBias(cmd, d.bias[0], d.bias[1], d.bias[2]);
+    }
     if (DYN_CHANGED(bias_en)) vkCmdSetDepthBiasEnable(cmd, d.bias_en);
     if (!cb.dyn_valid) vkCmdSetLineWidth(cmd, 1.0f), vkCmdSetDepthBoundsTestEnable(cmd, VK_FALSE);
     if (DYN_CHANGED(cull)) vkCmdSetCullMode(cmd, d.cull);
