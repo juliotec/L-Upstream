@@ -95,9 +95,13 @@ restart waiting, why an upscaler cannot run here) and `locked`, why it is locked
 (the Output resolution preview's countdown) are in the status (`question`, `previewSeconds`, which the game fills); the menu mod asks
 them in its own words and `answer(yes)` replies.
 
-**Save.** The button `save` asks the game for an autosave (`game_core::save_now`). `status().save` says which request
-it is and how it went; `saved` only once the host committed a `progress.sav` the game began after the request, with its
-caption. The power menu's Save and Quit presses `quit` only then, and its Save and Restart `restart`.
+**Save.** The `save` button requests an autosave through `game_core::save_now`. The power menu tracks the request by `status().save.run`. Save and Quit and Save and Restart proceed only after the host commits both the new `progress.sav` and its caption.
+
+The menu rejects a request before it reaches the game on the title screen (`title`), during loading (`loading`), during a conversation or cutscene (`cutscene`), or while the game's pause menu is open (`paused`). Closing the pause menu won't trigger a save. The reason appears in `status().save.why`.
+
+The menu checks once per frame. If at least two seconds have passed and the host still hasn't seen a new write, the menu reports `failed` with reason `busy` and cancels any pending quit or restart. A later commit cannot change that result. Until the write starts, the menu immediately reports `busy` for retries that pass the screen checks above.
+
+If the host sees a new write, the menu waits for it to commit until ten seconds after the request. While a `progress.sav` writer is open, the menu rejects new requests to preserve the pending mod data for that file. Once the writer closes, the player can retry a failed save even if the write never commits. Only a write that starts after the retry and commits by its deadline can satisfy it. For all other failures, `why` is empty.
 
 **Texts.** A text is a key and its values, never finished words: a literal is its English (`"Off"`), a formatted one
 `{ "key": "%d of %d", "vars": [3, 9] }`, each value a number, a string or a text of its own. `settings-host` gives each

@@ -7,9 +7,10 @@ use crate::mem::Field;
 
 // ---- the screens, by vtable ----
 
-/// The screens whose update means a game menu is up, for Sprint (the pause menu's, the panel's frame, Key Items',
-/// Threads of Time's): the first is the pause menu's.
-pub const SPRINT_MENU_VTABLES: [u64; 4] = [0x84c0_baa8, PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE];
+/// The pause menu's own screen. The panel frame also runs on the Map and the other panel pages.
+pub const PAUSE_SCREEN_VTABLE: u64 = 0x84c0_baa8;
+/// The screens that stop Sprint.
+pub const SPRINT_MENU_VTABLES: [u64; 4] = [PAUSE_SCREEN_VTABLE, PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE];
 /// The R button's item choice (N_SlideList_00: a carousel of the items in a row, shown while R is held in play).
 pub const ITEM_CHOICE_VTABLE: u64 = 0x84c0_d430;
 /// The panel's frame (Key Items, Threads of Time and the Map; it runs under the pause menu too): the Map page has no

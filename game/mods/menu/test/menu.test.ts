@@ -1954,6 +1954,57 @@ export default {
     assert.equal(game.menu.asked.at(-1), "press quit");
   },
 
+  "a delayed save does not restart or quit after the player dismisses the message": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    for (const [index, action] of ["restart", "quit"].entries()) {
+      const run = index + 1;
+      game.ui.click(game.ui.find({ focusKey: "@power" }));
+      await game.frames(2);
+      game.ui.pick(action === "restart" ? 1 : 2);
+      await game.frames(3);
+      await press(game, "@save");
+      game.menu.status({ save: { run, state: "failed", why: "busy" } });
+      await game.frames(3);
+      assert.ok(shows(game, "Saving is delayed. The game may save once Link reaches a safe position."), `a delay cancels ${action}`);
+      await press(game, "@no");
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.deepEqual(game.menu.asked, Array(run).fill("press save"), `a late save must not trigger ${action}`);
+    }
+  },
+
+  "the power menu's Save says why the game could not be saved": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+    ]);
+    const reasons: [string, string][] = [
+      ["cutscene", "You can't save during a conversation or cutscene."],
+      ["loading", "You can't save while the game is loading."],
+      ["title", "You can't save on the title screen."],
+      ["paused", "Close the game's pause menu and try again."],
+      ["busy", "Saving is delayed. The game may save once Link reaches a safe position."],
+      ["", "The game couldn't be saved now."],
+    ];
+    for (const [i, [why, text]] of reasons.entries()) {
+      game.ui.click(game.ui.find({ focusKey: "@power" }));
+      await game.frames(2);
+      game.ui.pick(0);
+      await game.frames(3);
+      game.menu.status({ save: { run: i + 1, state: "failed", why } });
+      await game.frames(3);
+      assert.ok(shows(game, text), `the reason "${why}" shows: ${text}`);
+      if (why)
+        assert.ok(!shows(game, "The game couldn't be saved now."), `the reason "${why}" is not the generic line`);
+      await press(game, "@no");
+    }
+  },
+
   "every tab and page: the keys light a labelled row whole, the pointer only its control": async (game: Game,
     assert: Assert) => {
     await started(game, menuDecls(game));

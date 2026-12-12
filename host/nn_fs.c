@@ -330,13 +330,15 @@ static void free_handle(uint64_t id) {
    caption.sav (what the game needs to load it), each written with no failure and closed well: the next good Commit of
    their save makes the progress.sav's number `done`. A failed write drops its file's part, whatever is restored */
 static SRWLOCK slot_lock = SRWLOCK_INIT;
-static uint32_t progress_begun, progress_done;
+static uint32_t progress_begun, progress_done, progress_writers;
 static int64_t progress_done_ns;
 static struct { uint32_t number; char slot[HOS_FS_PATH]; } part_progress, part_caption;   /* (written, not yet committed) */
-void hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns) {
+int hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns) {
     AcquireSRWLockShared(&slot_lock);
     *begun = progress_begun, *done = progress_done, *done_ns = progress_done_ns;
+    const int writing = progress_writers != 0;
     ReleaseSRWLockShared(&slot_lock);
+    return writing;
 }
 static int named(const char *path, const char *name) {
     const size_t n = strlen(path), k = strlen(name);
@@ -347,6 +349,7 @@ static void slot_opened(Handle *fh, const char *path) {
     if (!named(path, "progress.sav")) return;
     AcquireSRWLockExclusive(&slot_lock);
     fh->progress = ++progress_begun;
+    progress_writers++;
     ReleaseSRWLockExclusive(&slot_lock);
 }
 /* (`file`: its host path among the committed files, NULL when it could not be told) */
@@ -1573,6 +1576,12 @@ static void fs_close_file(Ctx *c, Handle *fh) {
     if (!fh->save && (fh->progress || fh->caption)) {   /* (written in place) */
         char file[HOS_FS_PATH];
         slot_closed(fh, host_path(fh->path, file, sizeof file, NULL) ? file : NULL, closed);
+    }
+    if (fh->progress) {
+        /* A new request can replace the mods' pending snapshot once game_save_note has staged this one. */
+        AcquireSRWLockExclusive(&slot_lock);
+        progress_writers--;
+        ReleaseSRWLockExclusive(&slot_lock);
     }
     if (fh->writable && fs_trace()) hos_log("fs: close %s, written %d, result %d", fh->path, fh->written, closed);
     free_handle(ARG(0));

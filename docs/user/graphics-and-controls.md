@@ -630,9 +630,11 @@ over any gameplay action on the same key or button.
 
 **Save, restart or quit** from the power button at the banner's right end, beside the version: click it, or press
 <kbd>E</kbd> past the last tab (Right on the tab bar's last tab), then <kbd>Enter</kbd>; choose Save, Restart or Quit.
-**Save** saves your progress now, as an autosave (not on the title screen, in a load or in a cutscene). Restart and
-Quit ask first: **Cancel**, **Save and Quit** (or Restart), or **Quit without saving**. After a save, the game closes
-only once the save is written; if it cannot be saved, it stays open and says so.
+**Save** requests an autosave. You can't save on the title screen, while the game is loading, or during a conversation or cutscene. If the game's pause menu is open, close it and try again.
+
+**Restart** and **Quit** let you cancel, save first, or continue without saving. If you choose to save first, the game waits for the save to finish. If saving fails, the menu explains why and cancels the restart or quit.
+
+If saving is delayed, the game may still save once Link reaches a safe position. For example, if he's climbing, try getting off the ladder or vine. A delayed save won't restart or quit the game. Wait for the game to finish saving, then choose **Save and Restart** or **Save and Quit** again.
 
 **Change a binding** on the Controls tab's **Controls** page, then **Keyboard** or **Controller**: each control is a
 row, its name, then its two keys (or its two gamepad inputs), then **Reset**. On the Keyboard page choose a key's box,

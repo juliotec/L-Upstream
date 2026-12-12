@@ -38,7 +38,7 @@ int test_save_lock_event(void);
 void test_hold_save_lock(void);
 void test_release_save_lock(void);
 int test_save_lock_free(void);
-void hos_fs_save_progress(uint32_t* begun, uint32_t* done, int64_t* done_ns);
+int hos_fs_save_progress(uint32_t* begun, uint32_t* done, int64_t* done_ns);
 int hos_fs_save_root(char* out, size_t cap);
 void hos_fs_save_end(void);
 int hos_save_dir_choose(void);
@@ -148,10 +148,10 @@ struct Fs {
     return n;
   }
 };
-static std::pair<uint32_t, uint32_t> saves() {   // (the latest progress.sav begun, and the latest committed)
+static std::pair<uint32_t, uint32_t> saves(bool writing = false) {
   uint32_t b, d;
   int64_t at;
-  hos_fs_save_progress(&b, &d, &at);
+  CHECK(hos_fs_save_progress(&b, &d, &at) == writing);
   return {b, d};
 }
 static fs::path base() {
@@ -425,9 +425,11 @@ TEST_CASE("(save) a save counts once both its files are written and committed; n
     const uint32_t before = saves().second;
     for (const char* name : {"progress.sav", "caption.sav"}) {
       const uint64_t h = f.open(std::string("slot_00/") + name);
+      saves(!strcmp(name, "progress.sav"));
       if (!strcmp(name, spoiled)) CHECK(limited(2, [&] { return f.write(h, std::string(64, 'N')); }) == ERROR);
       else CHECK(f.write(h, "NEW") == 0);
       f.close(h);
+      saves();
     }
     f.commit();
     CHECK(saves().second == before);   // (the old one restored)
