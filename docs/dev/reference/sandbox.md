@@ -596,13 +596,15 @@ edited is asked again.
 The confined game has no session bus at all. What its play needs of it the builder asks itself, as you, for the run
 (`builder/crates/build-core/src/session_bus.rs`, started by `longshot-builder`'s play once the game runs):
 
-- `org.freedesktop.ScreenSaver.Inhibit("Longshot", "Playing")` on the builder's own connection, which holds the screen
-  saver off until that connection closes, at the game's end (in a Flatpak or a Snap, the desktop portal's
-  `org.freedesktop.portal.Inhibit.Inhibit("", 8, {})`, idle, the same way);
+- `org.freedesktop.ScreenSaver.Inhibit("Longshot", "Playing")` on the builder's own connection. When the game exits,
+  the builder waits up to one second for the reply. If it receives a cookie, it sends `UnInhibit` to the service that
+  issued it. Otherwise it relies on the connection closing. KDE can miss that disconnect if the game exits before the
+  screen locker starts watching the connection. In a Flatpak or Snap, the builder asks the desktop portal for
+  `org.freedesktop.portal.Inhibit.Inhibit("", 8, {})` (idle) and closes the connection at exit.
 - `com.feralinteractive.GameMode.RegisterGameByPID(<the builder>, <the game>)`, and `UnregisterGameByPID` at the end, so
   GameMode's settings apply to the game when it is installed.
 
-Neither answer is waited for: no screen saver service or no GameMode is nothing to say. What stays lost to the game: an
+The builder starts play without waiting for either reply. Both services are optional. What stays lost to the game: an
 input method through IBus or Fcitx, the portals' other calls (the file chooser, settings such as the dark theme), the system tray, and
 anything else on the bus. Below Landlock ABI 9 the bus is out of reach only behind [the private
 folders](#the-private-folders); where they could not be made, a game that connects to it on purpose still reaches it
