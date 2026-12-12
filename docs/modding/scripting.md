@@ -12,7 +12,7 @@
 > Mods that replace the game's files work today: see [Using mods](../user/using-mods.md).
 
 <!-- generated:version -->
-This guide describes API **0.1** (schema sha256 `966f465beed9aa30`).
+This guide describes API **0.1** (schema sha256 `1a8396e880eed401`).
 <!-- /generated:version -->
 The tables marked *from the schema* below are written by the API's generator, as are the [reference](reference.md)
 and the [permission table](permissions.md), so they always say what the API really has.
@@ -1063,7 +1063,12 @@ a reload):
 - **Changes already in a save stay.** The game's save (asked, then written) keeps the changes made before it; a save
   loaded drops the changes not in it from the record (the game's state they describe is gone), so nothing of them is
   undone later.
-- Items need play (the pouch): out of play their undo waits for it.
+- Items need play (the pouch): out of play their undo waits for it. An item counts what the game's pouch showed moved
+  (a grant of five bombs with room for one counts one; a gift's item, `rewards.gift`, is the one undone), and its undo
+  counts as done once the pouch shows it, a frame later. Rupees (the wallet) and bottles (their slots) are not undone.
+  A grant with a key whose item an undo took back is given again at the mod's next start, unless a save asked before
+  the undo holds it. A save made from the pause menu holds every change made before it: a mod stopped just before it
+  keeps them, as saved.
 - The mod's page in the Mods tab says what its stop did, on its **Changes** line while it is off: for example
   "Turned off: 12 changes undone, 3 kept (already saved)" (and how many were left as the game has them now, or wait
   for play).

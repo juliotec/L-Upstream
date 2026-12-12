@@ -701,6 +701,11 @@ struct Inner {
     /// When the latest request's note was queued (the host's clock; its snapshot is taken as the note is acted on):
     /// the start of its snapshot's wait. Read only while a snapshot is pending.
     asked_ns: Option<i64>,
+    /// The latest request's save in the undo journal ([`Journal::save_asked`]'s number), while its snapshot waits.
+    asked_save: Option<u32>,
+    /// Each slot closed and not yet committed: its save in the undo journal, whose snapshot its commit saves (a request
+    /// newer than its close marks writes it does not hold).
+    closed_saves: Vec<(i32, u32)>,
     title_was: bool,
     title_seen: bool,
     loaded_pending: bool,
@@ -977,6 +982,7 @@ impl Inner {
     fn request_expired(&mut self, at_ns: i64) {
         if self.asked_ns.is_some_and(|t| at_ns.saturating_sub(t) > REQUEST_WAIT_NS) {
             self.asked_ns = None;
+            self.asked_save = None;
             for s in &mut self.stores {
                 s.pending = None;
             }
@@ -996,14 +1002,15 @@ impl Inner {
             Note::Request => {
                 self.saving = true;
                 self.asked_ns = Some(at_ns);
-                if let Some(j) = journal {
-                    j.save_asked();
-                }
+                let closed: Vec<u32> = self.closed_saves.iter().map(|&(_, n)| n).collect();
+                self.asked_save = journal.map(|j| j.save_asked_keeping(&closed));
                 for s in &mut self.stores {
                     s.pending = Some(s.sc[2].d.clone());
                 }
             }
             Note::Read(slot) => {
+                self.asked_save = None;
+                self.closed_saves.clear();
                 if let Some(j) = journal {
                     j.loaded(slot);
                 }
@@ -1016,8 +1023,14 @@ impl Inner {
                 self.loaded(Some(slot), observed_at);
             }
             Note::Written(slot) => {
+                let closed =
+                    self.closed_saves.iter().position(|&(s, _)| s == slot).map(|i| self.closed_saves.remove(i).1);
                 if let Some(j) = journal {
-                    j.saved(slot);
+                    // (its close's save, else its request's, else (no request waiting, no close seen) the game as it
+                    // is now)
+                    let others: Vec<u32> = self.closed_saves.iter().map(|&(_, n)| n).collect();
+                    let n = closed.or(self.asked_save).unwrap_or_else(|| j.save_asked_keeping(&others));
+                    j.saved_at(slot, n);
                 }
                 for k in 0..self.stores.len() {
                     self.commit(writer, k, slot);
@@ -1033,6 +1046,14 @@ impl Inner {
                 // snapshot still waits for its own save)
             }
             Note::Staged(slot) => {
+                // (the save's snapshot in the undo journal: its request's; with no request waiting (the pause menu's
+                // Save) the game as it is at its file's close, every write made so far marked as a request now would)
+                if let Some(j) = journal {
+                    let closed: Vec<u32> = self.closed_saves.iter().map(|&(_, n)| n).collect();
+                    let n = self.asked_save.unwrap_or_else(|| j.save_asked_keeping(&closed));
+                    self.closed_saves.retain(|&(s, _)| s != slot);
+                    self.closed_saves.push((slot, n));
+                }
                 for k in 0..self.stores.len() {
                     self.stage(k, slot);
                 }
@@ -1200,6 +1221,8 @@ impl Storage {
             cur_slot: None,
             saving: false,
             asked_ns: None,
+            asked_save: None,
+            closed_saves: Vec::new(),
             title_was: false,
             title_seen: false,
             loaded_pending: false,
@@ -1268,6 +1291,8 @@ impl Storage {
                 inner.cur_slot = None;
                 inner.saving = false;
                 inner.asked_ns = None;
+                inner.asked_save = None;
+                inner.closed_saves.clear();
                 inner.loaded(None, game_core::items::observation());
             }
             inner.title_was = title;
@@ -1872,34 +1897,103 @@ mod tests {
         }
     }
 
+    /// F13: the pause menu's Save comes with no request. Past an earlier request's wait (one the save manager held back),
+    /// its file's close marks every write the undo journal has as in that save, as the save holds the game as it is
+    /// then: a stopped mod's grants in it are not undone or given again. With no close seen, its commit does.
+    #[test]
+    fn a_save_with_no_request_holds_the_journals_writes_made_before_it() {
+        use crate::call::ModId;
+        use crate::journal::Write;
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.watch(&main);
+        let a = ModId::new("a/mod");
+        let give = |j: &mut Journal, item: &str, tag| {
+            j.write_item(&main, &a, Write::ItemGiven { item: item.into(), count: 1 }, 0, tag);
+        };
+        let notes = s.notes();
+        notes.note(Note::Read(0));
+        at(&mut s, &main, &mut j, 0);
+        give(&mut j, "Item_Boomerang", 7);
+        notes.note(Note::Request); // (held back by the save manager: no save comes)
+        at(&mut s, &main, &mut j, SECOND);
+        give(&mut j, "Item_Hookshot", 8);
+        host_sys::fake::set_now(20 * SECOND);
+        notes.note(Note::Staged(1)); // (the pause menu's Save)
+        notes.note(Note::Written(1));
+        at(&mut s, &main, &mut j, 20 * SECOND);
+        assert_eq!((j.count(&a).saved, j.count(&a).unsaved), (2, 0), "both in the save");
+        // (a save with no close seen: its commit)
+        give(&mut j, "Item_Bow", 9);
+        host_sys::fake::set_now(40 * SECOND);
+        notes.note(Note::Written(2));
+        at(&mut s, &main, &mut j, 40 * SECOND);
+        assert_eq!((j.count(&a).saved, j.count(&a).unsaved), (3, 0), "the Bow in the second");
+        // (a requested save keeps what was made after its request out of it)
+        give(&mut j, "Item_Slingshot", 10);
+        notes.note(Note::Request);
+        at(&mut s, &main, &mut j, 41 * SECOND);
+        give(&mut j, "Item_Ocarina", 11);
+        host_sys::fake::set_now(42 * SECOND);
+        notes.note(Note::Staged(3));
+        notes.note(Note::Written(3));
+        at(&mut s, &main, &mut j, 42 * SECOND);
+        assert_eq!((j.count(&a).saved, j.count(&a).unsaved), (4, 1), "the Ocarina, after the request, is not");
+        // (F14: a save with no request closes, a grant, then a request before that save's commit: the commit holds
+        // what was made before its close, not the grant the newer request marked)
+        host_sys::fake::set_now(60 * SECOND);
+        notes.note(Note::Staged(4));
+        at(&mut s, &main, &mut j, 60 * SECOND);
+        give(&mut j, "Item_Lens", 12);
+        host_sys::fake::set_now(61 * SECOND);
+        notes.note(Note::Request); // (held back, never written)
+        notes.note(Note::Written(4));
+        at(&mut s, &main, &mut j, 61 * SECOND);
+        assert_eq!((j.count(&a).saved, j.count(&a).unsaved), (5, 1), "the Ocarina in it, the Lens not");
+    }
+
     #[test]
     fn an_older_saves_commit_keeps_a_newer_requests_wait() {
         // (a request while an earlier staged save waits for its Commit: that Commit is the earlier save's, and the
-        // newer request's snapshot still waits for its own save for as long as any other)
+        // newer request's snapshot still waits for its own save for as long as any other; so do the undo journal's
+        // writes (F14): a grant made after A's close stays undoable when A commits)
+        use crate::call::ModId;
+        use crate::journal::Write;
         host_sys::fake::reset();
         let main = MainThread::for_tests();
         let disk = Arc::new(MemDisk::new());
         let mut s = storage(&disk);
         Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
         let mut j = Journal::new();
+        let m = ModId::new("m/mod");
+        let give = |j: &mut Journal, item: &str| {
+            j.write_item(&main, &m, Write::ItemGiven { item: item.into(), count: 1 }, 0, 0);
+        };
         s.attach(&main, "a/b", Version::new(1, 0, 0));
         let notes = s.notes();
         notes.note(Note::Read(4));
         at(&mut s, &main, &mut j, 0);
         s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        give(&mut j, "Item_Boomerang");
         notes.note(Note::Request); // (A)
         notes.note(Note::Staged(5)); // (A's file closed)
         at(&mut s, &main, &mut j, 0);
         s.set(&main, "a/b", Scope::Save, "k", "2").unwrap();
+        give(&mut j, "Item_Hookshot");
         host_sys::fake::set_now(SECOND);
         notes.note(Note::Request); // (B: held back, never written)
         at(&mut s, &main, &mut j, SECOND);
         s.set(&main, "a/b", Scope::Save, "k", "3").unwrap();
+        give(&mut j, "Item_Bow");
         host_sys::fake::set_now(2 * SECOND);
         notes.note(Note::Written(5)); // (A's Commit)
         at(&mut s, &main, &mut j, 2 * SECOND);
         let saved = disk.text("/u/modstore/save/0001/slot_05/a~b.json").unwrap();
         assert!(saved.contains("\"k\":1"), "A's data: {saved}");
+        assert_eq!((j.count(&m).saved, j.count(&m).unsaved), (1, 2), "A holds the Boomerang alone");
         s.set(&main, "a/b", Scope::Save, "k", "4").unwrap(); // (in play)
         host_sys::fake::set_now(60 * SECOND);
         notes.note(Note::Staged(5)); // (the pause menu's Save, a minute later)
@@ -1907,6 +2001,7 @@ mod tests {
         at(&mut s, &main, &mut j, 60 * SECOND);
         let saved = disk.text("/u/modstore/save/0001/slot_05/a~b.json").unwrap();
         assert!(saved.contains("\"k\":4"), "the data as it was at the save, not B's: {saved}");
+        assert_eq!((j.count(&m).saved, j.count(&m).unsaved), (3, 0), "the pause menu's Save holds all three");
     }
 
     #[test]

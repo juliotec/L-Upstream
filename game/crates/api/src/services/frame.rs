@@ -106,6 +106,11 @@ impl Services {
                 ));
             }
         }
+        // (the grants whose gives an undo took back: queued again for their mods' next start)
+        let back = self.journal.get_mut().grants_undone();
+        if !back.is_empty() {
+            self.items.get_mut().undone(&back);
+        }
         game_sites::cost::end("services.journal", t);
         // (the frame's end)
         game_sites::cost_step!("services.rules", self.rules_step(main));

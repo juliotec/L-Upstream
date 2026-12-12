@@ -184,7 +184,7 @@ static bool overlaps(const Ranges* dirty, uint64_t a, uint64_t b) {
 
 // ---- the unswizzle's state (vk_texture.cpp's) ----
 struct UnswizzlePush {
-    uint32_t origin[3], pad0;
+    uint32_t origin[3], band_rows;
     int32_t destination[3];
     uint32_t bytes_per_block_log2, layer_stride, block_size, x_shift, block_height, block_height_mask, native_tiling;
 };
@@ -197,6 +197,15 @@ static uint64_t mix(uint64_t h, uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
     return h * 0xff51afd7ed558ccdull;
 }
+void unswizzle_window(UnswizzlePush& pc, uint32_t first, uint32_t rows, uint32_t layer) {
+    (void)pc; (void)first; (void)rows; (void)layer;
+}
+template<class Dispatch>
+void unswizzle_windows(const LevelGeo& g, uint64_t stride, uint32_t layers, int bpb, const Ranges* dirty, Dispatch dispatch) {
+    (void)stride; (void)bpb; (void)dirty;
+    dispatch(0, g.th, 0, layers);
+}
+
 
 // ---- the guest memory and its views (vk_texture.cpp's) ----
 static bool memory_guest_imported(uint64_t a, uint64_t b) { (void)a; (void)b; return true; }
@@ -255,7 +264,7 @@ int main() {
         tex.d.width = 64; tex.d.height = 64;
         tex.L.layer_size = 1024;
         const int before = g_cmd_calls;
-        assert(!upload_unswizzle_gpu(tex, 16u << 20, nullptr));
+        assert(!upload_unswizzle_gpu(tex, 16u << 20, nullptr, nullptr));
         assert(g_cmd_calls == before);
     }
     // (a non-sparse texture reaches the bind: the guard lets it through, and the descriptors are marked disturbed right after it)
@@ -269,7 +278,7 @@ int main() {
         tex.L.layer_size = 1024;
         const int bind_before = g_bind_calls;
         const int disturbed_before = g_disturbed_calls;
-        const bool ok = upload_unswizzle_gpu(tex, 16u << 20, nullptr);
+        const bool ok = upload_unswizzle_gpu(tex, 16u << 20, nullptr, nullptr);
         (void)ok;
         assert(g_bind_calls == bind_before + 1);
         assert(g_disturbed_calls == disturbed_before + 1);
