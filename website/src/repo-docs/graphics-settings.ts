@@ -54,6 +54,7 @@ export const BADGES = [
   { test: /\bshown while Xbox direct rumble is On\b/i, label: 'While Xbox direct rumble is On', shown: true },
   { test: /\bused with HUD layout set to Custom\b/i, label: 'With HUD layout set to Custom', shown: true },
   { test: /\bshown while HUD layout is Middle 16:9 or Custom\b/i, label: 'While HUD layout is Middle 16:9 or Custom', shown: true },
+  { test: /\bshown while Labels over chests and Skulltulas is On\b/i, label: 'While chest and Skulltula labels are on', shown: true },
   { test: /\bshown while the FPS counter is on\b/i, label: 'While the FPS counter is on', shown: true },
   { test: /while HDR is on/i, label: 'While HDR is on', shown: true },
   { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },

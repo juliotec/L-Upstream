@@ -36,6 +36,7 @@ test('the declarations supply the published menu help, section and restart flag'
   const find = name => groups.flatMap(group => group.settings).find(setting => setting.name === name);
   assert(groups.find(group => group.name === 'HUD')?.settings.some(setting => setting.name === 'Ultrawide menus'));
   assert.match(find('Field of view').summary, /100% is the original view/);
+  assert(find('Label distance').badges.includes('While chest and Skulltula labels are on'));
   assert.equal(find('Skip title screen').restart, true);
 });
 
