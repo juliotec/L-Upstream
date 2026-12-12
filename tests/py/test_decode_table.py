@@ -17,20 +17,22 @@ most comparisons any one field took is below the 283 a full scan takes. The
 linear scan hits 283 on a field that matches no opcode (NOP); the table hits
 at most the size of the biggest group.
 
-    python -I -B tests/test_decode_table.py [--cxx g++]
+    python -I -B tests/py/test_decode_table.py [--cxx g++]
 """
 import argparse
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.py.support import block   # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
-
-ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "frontend" / "maxwell" / "decode.cpp"
 MAXWELL = ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "frontend" / "maxwell"
 
@@ -178,10 +180,7 @@ int main() {
 """
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cxx", default="g++")
-    args = parser.parse_args()
+def run(cxx):
     source = SRC.read_text(encoding="utf-8")
     mask = block(source, "consteval std::pair<u64, u64> MaskValueFromEncoding")
     # The table lives in the anonymous namespace, which only the table branch has;
@@ -198,7 +197,7 @@ def main():
         tmp = Path(tmp)
         cpp, exe = tmp / "fixture.cpp", tmp / "fixture.exe"
         cpp.write_text(fixture, encoding="utf-8")
-        r = subprocess.run([args.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra",
+        r = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra",
                             "-I" + str(vk / "compat"), "-I" + str(vk / "eden"),
                             "-I" + str(MAXWELL), str(cpp), "-o", str(exe)],
                            capture_output=True, text=True, timeout=600)
@@ -214,5 +213,21 @@ def main():
     print("PASS: the decode table decodes every field as the linear scan does, in fewer comparisons")
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cxx", default="g++")
+    args = parser.parse_args(argv)
+    run(args.cxx)
+    return 0
+
+
+class DecodeTable(unittest.TestCase):
+    def test_decode_table_matches_linear_scan(self):
+        cxx = os.environ.get("CXX", "")
+        cxx = cxx if "clang" in os.path.basename(cxx) else shutil.which("clang++")
+        self.assertTrue(cxx, "needs clang++ on PATH (or $CXX)")
+        main(["--cxx", cxx])
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
