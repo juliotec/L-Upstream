@@ -6,22 +6,21 @@ and descriptor sets that use it read a view that was never made (a use-after-fre
 handle). This cuts both functions out of the source and reads them for the check: each vkCreateImageView's result is
 tested, and a failure clears the handle and stops the function.
 
-    python -I -B tests/test_vk_create_image_view.py [--cxx g++]
+    python -I -B tests/py/test_vk_create_image_view.py [--cxx g++]
 """
 import argparse
-from pathlib import Path
 import os
+from pathlib import Path
 import subprocess
 import sys
+import shutil
+import unittest
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from compiler_command import compiler_command, parse_compiler  # noqa: E402
-from srccut import block  # noqa: E402
-
-RUN_ALL_ARGS = ["--cxx", "{cxx_command}"]
-
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.py.support import block   # noqa: E402
 
 HISTORY_BLEND = "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {"
 TYPED_UPSCALE = (
@@ -30,12 +29,26 @@ TYPED_UPSCALE = (
 )
 
 
-def main():
+def cxx_command(name):
+    """A C++ compiler: the named command, else $CXX, else g++, else clang++"""
+    if name:
+        return [name]
+    env = os.environ.get("CXX")
+    if env:
+        return [env]
+    for cand in ("g++", "clang++"):
+        found = shutil.which(cand)
+        if found:
+            return [found]
+    return []
+
+
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", help="the C++ compiler (a command with flags too); default $CXX, else g++, else clang++")
-    a = p.parse_args()
-    cxx = parse_compiler(a.cxx) if a.cxx else compiler_command("CXX", "g++", "clang++")
-    if not cxx or not cxx[0]:
+    a = p.parse_args(argv)
+    cxx = cxx_command(a.cxx)
+    if not cxx:
         raise SystemExit("test_vk_create_image_view: no C++ compiler (--cxx, CXX, g++ or clang++)")
     src = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
     blend = block(src, HISTORY_BLEND)
@@ -70,7 +83,16 @@ def main():
         print(result.stdout, end="")
         if result.returncode:
             raise SystemExit("test_vk_create_image_view: failed")
+    return 0
+
+
+class VkCreateImageView(unittest.TestCase):
+    def test_history_views_checked_and_cleared(self):
+        cxx = cxx_command(os.environ.get("CXX", ""))
+        if not cxx:
+            self.skipTest("needs a C++ compiler (g++ or clang++)")
+        self.assertEqual(main(["--cxx", cxx[0]]), 0)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
