@@ -64,7 +64,7 @@ class PipelineStates(unittest.TestCase):
         formats = (ROOT / "gpu/vk/vk_formats.cpp").read_text(encoding="utf-8")
         nvn_h = (ROOT / "gpu/render/nvn_api.h").read_text(encoding="utf-8")
         nvn = {m.group(1): int(m.group(2), 0) for m in re.finditer(r"(NVN_FORMAT_\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", nvn_h)}
-        to_vk = {nvn[n]: v for n, v in re.findall(r"case (NVN_FORMAT_\w+):\s*return \{(?:\w+\(\) \? )?(VK_FORMAT_\w+)(?:,| :)",
+        to_vk = {nvn[n]: v for n, v in re.findall(r"case (NVN_FORMAT_\w+):\s*return \{(?:\w+\(\) \? |\w+\()?(VK_FORMAT_\w+)(?:,| :|\))",
                                                   formats)}
         headers = vulkan_headers()
         core = (Path(headers) / "vulkan" / "vulkan_core.h").read_text(encoding="utf-8") if headers else None

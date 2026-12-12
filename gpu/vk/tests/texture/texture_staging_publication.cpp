@@ -89,6 +89,8 @@ int64_t step_now() { return 0; }
     return true;
 }
 void cpu_slice(Staging st, uint64_t out_bytes) {
+    [[maybe_unused]] const bool d24s8_as_d32 = false;
+    [[maybe_unused]] const uint64_t s_off = 0, s_bytes = 0;
 #include "cut/tsp_cpu_slice.inc"
     copies.push_back(c);
 }
