@@ -377,7 +377,7 @@ block = "bool r5g5b5a1_sampled()"
 
 [portable_formats]
 source = "gpu/vk/vk_formats.cpp"
-parts = [{block = "VkFormatInfo vk_format(int nvn_format)"}, {block = "bool is_depth_format(VkFormat f)"}, {block = "bool has_stencil(VkFormat f)"}]
+parts = [{block = "VkFormat depth24_or_32(VkFormat d24, VkFormat d32)"}, {block = "VkFormatInfo vk_format(int nvn_format)"}, {block = "bool is_depth_format(VkFormat f)"}, {block = "bool has_stencil(VkFormat f)"}]
 
 [portable_scene_view]
 source = "gpu/vk/vk_texture.h"
