@@ -103,7 +103,10 @@ static void test_target_budgets_and_framegen() {
     EXPECT(approx(drs::target_fps(0, 144, false, false, 0, 90), 90.0f));
     EXPECT(approx(drs::target_fps(0, 144, false, false, 0, 45), 45.0f));
     EXPECT(approx(drs::target_fps(0, 60, false, true, 0, 90), 60.0f));
-    EXPECT(drs::target_fps_for_option(0) == 0 && drs::target_fps_for_option(6) == 60 && drs::target_fps_for_option(15) == 240 && drs::target_fps_for_option(16) == 0);
+    // (the setting is the rate itself: Auto 0, a preset's or the player's own, 20 to 240)
+    EXPECT(drs::target_fps_for_option(0) == 0 && drs::target_fps_for_option(-5) == 0 && drs::target_fps_for_option(60) == 60 &&
+           drs::target_fps_for_option(97) == 97 && drs::target_fps_for_option(240) == 240 &&
+           drs::target_fps_for_option(10) == 20 && drs::target_fps_for_option(999) == 240);
     EXPECT(approx(drs::target_fps(90, 120, false), 90.0f));
     EXPECT(approx(drs::target_fps(120, 120, false), 120.0f));
     EXPECT(approx(drs::target_budget_ms(120, 120, false), 1000.0f / 120.0f));

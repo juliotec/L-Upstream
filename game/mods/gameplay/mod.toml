@@ -20,10 +20,9 @@ place = { tab = "gameplay", section = "general" }
 [[settings]]
 id = "game_speed"
 type = "choice"
-options = ["Per frame", "Real time"]
-hints = [
-  "A step each frame: the game slows down whenever it runs below 60 fps.",
-  "Normal speed down to 15 fps, by taking longer steps.",
+options = [
+  { label = "Per frame", hint = "A step each frame: the game slows down whenever it runs below 60 fps." },
+  { label = "Real time", hint = "Normal speed down to 15 fps, by taking longer steps." },
 ]
 default = 1
 label = "Game speed"

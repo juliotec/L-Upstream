@@ -403,7 +403,13 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
         // (a script mod's line under its id, else under an id it had before, `renamedFrom`: the engine's own are
         // read so by the settings file, game/crates/longshot-game/src/settings_file.rs)
         _ => {
-            let line = options.line(&s.id).or_else(|| s.renamed_from.iter().find_map(|old| options.line(old)))?;
+            let line = options.line(&s.id).or_else(|| s.renamed_from.iter().find_map(|old| options.line(old)));
+            let Some(line) = line else {
+                // (a slider that was a choice: its option's number, from the choice's old line)
+                let (old, was) = n.legacy_choice.as_ref()?;
+                let at = usize::try_from(leading_int(&options.line(old)?)?).ok()?;
+                return Some(J::from(was.get(at)?.1)).filter(|v| setting::value_ok(s, v).is_ok());
+            };
             return line_value(s, &line);
         }
     };

@@ -29,7 +29,7 @@ TEST_CASE("the scaling rows: declared, placed in the picture's order, saved unde
         CHECK(toml_line(setting(key), "label") == std::string("\"") + label + "\"");
         CHECK(toml_line(setting(key), "store") == "\"options\"");
     }
-    CHECK(!toml_line(setting("dlss"), "choiceNeeds").empty());
+    CHECK(setting("dlss").find("needs = \"") != std::string::npos);   // (an option's capability: in its table)
     CHECK(toml_line(setting("dlss_model"), "needs") == "\"dlss\"");
     CHECK(toml_line(setting("nvidia_reflex"), "needs") == "\"reflex\"");
     CHECK(toml_line(setting("amd_anti-lag_2"), "needs") == "\"antiLag\"");

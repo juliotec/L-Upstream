@@ -77,7 +77,7 @@ TEST_CASE("A and B confirm and go back; held keys repeat") {
 
 TEST_CASE("the Menu shortcut row, an older file's moved to Esc too, held keys repeat, presses by their moment") {
     const std::string row = mod_setting(read_repo_file("game/mods/interface/mod.toml"), "menu_shortcut");
-    CHECK(toml_strings(toml_line(row, "options")) == std::vector<std::string>{"Insert or F1", "F1 only", "Insert, F1 or Esc"});
+    CHECK(toml_options(row) == std::vector<std::string>{"Insert or F1", "F1 only", "Insert, F1 or Esc"});
     CHECK(toml_line(row, "default") == "2");
     CHECK(toml_line(row, "presetExempt") == "true");
     CHECK(src_has(toml_line(row, "place"), "tab = \"controls\""));

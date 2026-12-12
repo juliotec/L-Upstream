@@ -35,29 +35,30 @@ why = "the binds never take the stick's ways (HOS_PAD_LS_* in vk_api.h)"
 # ---- (batch 22) the sticks' dead zone is the player's (issue 752) ----
 [[rule]]
 file = "host/nn_hid.c"
-has = ["HOS_SETTING(stick_dead_zone, 0)", "hos_filter_stick(thumb[0], thumb[1], zone, v)", "hos_filter_stick(thumb[2], thumb[3], zone, v + 2)"]
+has = ["HOS_SETTING(stick_dead_zone_percent, 20)", "hos_filter_stick(thumb[0], thumb[1], zone, v)", "hos_filter_stick(thumb[2], thumb[3], zone, v + 2)"]
 why = "XInput filters both sticks with the menu's dead zone"
 
 [[rule]]
 file = "host/pad_sdl.c"
-has = ["HOS_SETTING(stick_dead_zone, 0)", "hos_filter_stick(hos_sdl_pad_axis(gc, AX_LX), hos_sdl_pad_axis(gc, AX_LY), z, v)",
+has = ["HOS_SETTING(stick_dead_zone_percent, 20)", "hos_filter_stick(hos_sdl_pad_axis(gc, AX_LX), hos_sdl_pad_axis(gc, AX_LY), z, v)",
        "hos_filter_stick(hos_sdl_pad_axis(gc, AX_RX), hos_sdl_pad_axis(gc, AX_RY), z, v + 2)"]
 why = "SDL filters both sticks with the menu's dead zone"
 
 [[rule]]
 file = "game/mods/controls/mod.toml"
-has = ["id = \"stick_dead_zone\"\ntype = \"choice\"\noptions = [\"Default (24%)\", \"5%\", \"10%\", \"15%\", \"20%\", \"30%\"]",
+has = ["id = \"stick_dead_zone_percent\"\ntype = \"slider\"\nmin = 0\nmax = 50\nstep = 1\ndefault = 20",
+       "legacyChoice = { id = \"stick_dead_zone\", options = [",
        "store = \"options\"\npresetExempt = true\nabi = [\"host\"]\nplace = { tab = \"controls\", section = \"controller\", order = 20 }"]
-why = "system/controls declares the choice, Default first, kept in the options file, out of the quality preset, read by the host"
+why = "system/controls declares the slider (0 to 50%, 20% by default) and reads the old choice once, kept in the options file, out of the quality preset, read by the host"
 
 [[rule]]
 file = "game/settings_abi.h"
-has = [" stick_dead_zone;"]
-why = "the host reads stick_dead_zone from the game's snapshot"
+has = [" stick_dead_zone_percent;"]
+why = "the host reads stick_dead_zone_percent from the game's snapshot"
 
 [[rule]]
 file = "docs/user/graphics-and-controls.md"
-has = ["| | Stick dead zone | Default (24%), 5%, 10%, 15%, 20%, 30% | Default (24%) |"]
+has = ["| | Stick dead zone | 0% to 50%, in steps of 1 | 20% |"]
 why = "the settings table has its row"
 
 # ---- (batch 31-32) ----

@@ -28,3 +28,19 @@ inline std::vector<std::string> toml_strings(const std::string& value) {
     for (std::sregex_iterator m(value.begin(), value.end(), q), end; m != end; ++m) out.push_back((*m)[1]);
     return out;
 }
+
+// A setting's options, as their labels in the order written: its `options` array (inline or over several lines) of bare
+// strings, or of tables ({ label = "...", ... }: the label of each)
+inline std::vector<std::string> toml_options(const std::string& table) {
+    const size_t at = table.find("\noptions = [");
+    if (at == std::string::npos) return {};
+    const size_t from = at + 12;
+    // (the array's end: the "]" closing the line it opens on, or the line of its own after a multi-line one)
+    const size_t eol = table.find('\n', from);
+    const bool inline_array = table.substr(from, eol - from).find(']') != std::string::npos;
+    const std::string body = table.substr(from, inline_array ? eol - from : table.find("\n]", from) - from);
+    std::vector<std::string> out;
+    static const std::regex tab(R"re(label = "((?:[^"\\]|\\.)*)")re");
+    for (std::sregex_iterator m(body.begin(), body.end(), tab), end; m != end; ++m) out.push_back((*m)[1]);
+    return out.empty() ? toml_strings(body) : out;
+}

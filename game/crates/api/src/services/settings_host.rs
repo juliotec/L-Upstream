@@ -562,6 +562,18 @@ fn numbers_of(r: &MenuRow, n: usize) -> (i64, i64, i64, i64) {
     }
 }
 
+/// A slider's presets as the menu reads them (`"presets"`): each its label's, its value and its hint's text, as `text`
+/// gives a text.
+fn presets_json(r: &MenuRow, text: impl Fn(&str) -> J) -> J {
+    J::Array(
+        r.native
+            .presets
+            .iter()
+            .map(|p| json!({ "label": text(&p.label), "value": p.value, "hint": text(&p.hint) }))
+            .collect(),
+    )
+}
+
 /// A settings service's row as the mod reads its declaration (`caps`: the lists its choices go on with).
 #[must_use]
 pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
@@ -594,6 +606,7 @@ pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
         "mod": r.mod_id, "after": r.section.after, "before": r.section.before, "order": r.section.order,
         "notPickable": not_pickable(r, caps),
         "shownOrder": shown_order(r, caps),
+        "presets": presets_json(r, text_json),
         "flags": {
             "restart": r.restart, "presetExempt": r.preset_exempt, "stopsAtEnds": r.native.stops_at_ends,
             "wraps": r.native.wraps, "commitOnRelease": r.native.commit_on_release, "hints": hints,
@@ -786,6 +799,7 @@ fn service_decl_said(
         ("order", serde_json::to_value(r.section.order).unwrap_or(J::Null)),
         ("notPickable", serde_json::to_value(not_pickable(r, caps)).unwrap_or(J::Null)),
         ("shownOrder", J::Array(shown_order)),
+        ("presets", presets_json(r, |t| J::String(say_lit(t)))),
         ("flags", flags),
     ])
 }
@@ -1687,6 +1701,18 @@ impl Services {
         for f in fields {
             let Some(v) = j.get_mut(*f) else { continue };
             let said = match &*v {
+                // (a slider's presets: each one's label and hint, its value as it is)
+                J::Array(list) if *f == "presets" => J::Array(
+                    list.iter()
+                        .map(|p| {
+                            let mut p = p.clone();
+                            for k in ["label", "hint"] {
+                                p[k] = J::String(self.say(id, &p[k]));
+                            }
+                            p
+                        })
+                        .collect(),
+                ),
                 J::Array(list) => J::Array(list.iter().map(|t| J::String(self.say(id, t))).collect()),
                 J::Null => J::Null,
                 t => J::String(self.say(id, t)),
@@ -1777,7 +1803,7 @@ impl SettingsHostApi for Services {
             sampled.as_deref(),
             |s| self.text_for(cx.mod_id, s, None),
             |j| self.say(cx.mod_id, j),
-            |d| self.said(cx.mod_id, d, &["label", "help", "verb", "confirm", "choices", "choiceHints"]),
+            |d| self.said(cx.mod_id, d, &["label", "help", "verb", "confirm", "choices", "choiceHints", "presets"]),
         );
         // (built as it is: `json!` would copy each declaration again, a third of the call)
         let out = Json::tree(J::Object(serde_json::Map::from_iter([

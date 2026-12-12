@@ -5,10 +5,11 @@
 #include <string.h>
 #include "c_check.h"
 enum { AX_LX, AX_LY, AX_RX, AX_RY };
+static const int PERCENT[6] = {24, 5, 10, 15, 20, 30};   /* (the six old choices' percents, their cuts at the same index) */
 static struct { unsigned rested; signed char held[4]; } pads[2];
-static struct { int stick_dead_zone, invert_camera_x, invert_camera_y; } options;
+static struct { int stick_dead_zone_percent, invert_camera_x, invert_camera_y; } options;
 int setting_value(const char *field, int otherwise) {
-    return !strcmp(field, "stick_dead_zone") ? options.stick_dead_zone : !strcmp(field, "invert_camera_x") ? options.invert_camera_x
+    return !strcmp(field, "stick_dead_zone_percent") ? options.stick_dead_zone_percent : !strcmp(field, "invert_camera_x") ? options.invert_camera_x
          : !strcmp(field, "invert_camera_y") ? options.invert_camera_y : !strcmp(field, "stick_range") ? 100 : otherwise;
 }
 #include "host_settings.h"
@@ -18,7 +19,7 @@ static volatile long pad_left_raw[2];   /* (the filter keeps the left stick's ra
 #include "host/stick_filter.h"
 #include "cut/stick_rest_filter.inc"
 static void step(int i, int32_t v[4]) {   /* (the rest loop alone, at the Default dead zone) */
-    const int z = 0;
+    const int z = 20;
 #include "cut/stick_rest_loop.inc"
 }
 static void poll(int i, int16_t raw[4], int32_t output[4]) {   /* (the whole axis pipeline) */
@@ -53,7 +54,7 @@ int main(void) {
         const int levels[4] = {32767, -32768, cuts[zone] + 1, -cuts[zone] - 1};
         for (unsigned level = 0; level < 4; level++) {
             memset(raw, 0, sizeof raw), memset(pads, 0, sizeof pads), memset(&options, 0, sizeof options);
-            options.stick_dead_zone = zone, raw[axis] = (int16_t)levels[level];
+            options.stick_dead_zone_percent = PERCENT[zone], raw[axis] = (int16_t)levels[level];
             poll(1, neutral, output);   /* (device 0 stuck from connection; device 1 rested) */
             for (int n = 0; n < 12; n++) {
                 options.invert_camera_x = n & 1, options.invert_camera_y = (n >> 1) & 1;
@@ -90,7 +91,7 @@ int main(void) {
         for (int phantom = 0; phantom < 4; phantom++) {   /* (a phantom keeps its partner's drift inside, #1600) */
             const int partner = phantom ^ 1;
             memset(raw, 0, sizeof raw), memset(pads, 0, sizeof pads), memset(&options, 0, sizeof options);
-            options.stick_dead_zone = zone;
+            options.stick_dead_zone_percent = PERCENT[zone];
             raw[phantom] = 32767, raw[partner] = (int16_t)(cuts[zone] / 2);
             poll(0, raw, output);
             CHECK(output[phantom] == 0 && output[partner] == 0);
@@ -104,7 +105,7 @@ int main(void) {
         const int16_t tilts[3] = {23170, 32767, (int16_t)(3 * cuts[zone] / 4)};   /* (diagonals keep both whole) */
         for (int n = 0; n < 3; n++) for (int q = 0; q < 4; q++) {
             memset(raw, 0, sizeof raw), memset(pads, 0, sizeof pads), memset(&options, 0, sizeof options);
-            options.stick_dead_zone = zone;
+            options.stick_dead_zone_percent = PERCENT[zone];
             poll(0, raw, output);
             for (int k = 0; k < 4; k++) raw[k] = (int16_t)(((k & 1) ? q >> 1 : q) & 1 ? -tilts[n] : tilts[n]);
             poll(0, raw, output);

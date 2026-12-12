@@ -167,7 +167,7 @@ TEST_CASE("NVIDIA's driver on Linux: Auto is FIFO (vsync_auto_fifo, #3372)") {
 
 TEST_CASE("the row's declaration and the present's wiring") {
     const std::string r = mod_setting(read_repo_file("game/mods/graphics/mod.toml"), "vsync");
-    CHECK((toml_strings(toml_line(r, "options")) == std::vector<std::string>{"Auto", "On", "Off"}));
+    CHECK((toml_options(r) == std::vector<std::string>{"Auto", "On", "Off"}));
     CHECK(toml_line(r, "presetExempt") == "true");
     CHECK(toml_line(r, "store") == "\"options\"");
     CHECK(toml_line(r, "restart").empty());

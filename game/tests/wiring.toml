@@ -19,7 +19,9 @@ why = "a locked button runs nothing: not the recordings', the renderer's or a mo
 # (test_upscale_label, #2434 f: the upscale row's three names)
 [[rule]]
 file = "game/mods/graphics/mod.toml"
-has = ['id = "upscaling"', 'options = ["Off", "Catmull-Rom", "Lanczos"]']
+has = ['id = "upscaling"', '''{ label = "Off", hint = "The plain copy." },
+  { label = "Catmull-Rom", hint = "Sharper." },
+  { label = "Lanczos", hint = "Sharper still; can ring on edges." },''']
 why = "the renderer's display module holds the row to 0..2: Off, Catmull-Rom, Lanczos"
 
 # (test_menu_size: Small, Medium or Large, Medium by default whatever the input; an old Auto loads as Medium)
@@ -27,8 +29,8 @@ why = "the renderer's display module holds the row to 0..2: Off, Catmull-Rom, La
 file = "game/mods/interface/mod.toml"
 has = ["""id = "menu_size"
 type = "choice"
-options = ["Small", "Medium", "Large"]""", """default = 1
-first = 1
+options = [
+  { label = "Small", value = 1,""", """default = 2
 label = "Menu size\""""]
 why = "the Menu size row: 1 to 3 saved, Medium by default"
 

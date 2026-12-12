@@ -9,7 +9,7 @@
 // questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
 // status), the Microphone level line, the bindings and what goes back to the game.
 
-import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, askingOf, fitHelp, helpOf, hintLeads, isFullScaleUpscaler,
+import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, optionTexts, askingOf, fitHelp, helpOf, hintLeads, isFullScaleUpscaler,
   laidOut, leadOf, pageLines, resolutionChoices, snapRenderResolution, swapOf, tabShown, upscalerEngines,
   upscalerLabels, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
@@ -51,7 +51,7 @@ let system: Decl[] = [];
 let lines = new Map<string, Line[]>();
 function menuDecls(game: Game): Decl[] {
   system = (game.menu.systemSettings() as Decl[])
-    .map((d) => ({ ...d, lo: 0, hi: d.kind === "toggle" ? 1 : d.kind === "slider" ? 2 : 3, step: 1 }));
+    .map((d) => (d.presets ? d : { ...d, lo: 0, hi: d.kind === "toggle" ? 1 : d.kind === "slider" ? 2 : 3, step: 1 }));
   lines = new Map(PANELS.map((p) => [p.key, linesOf(system, p.key)]));
   return system;
 }
@@ -413,7 +413,7 @@ const PLACED: Record<string, readonly string[]> = {
   graphics: [
     "# global", "quality_preset", "handheld_profile", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
-    "dynamic_resolution", "drs_target", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
+    "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "grass_distance", "> sim_turf_settings", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "> graphics_post", "gpu_device", "headset",
@@ -441,7 +441,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   controls: [
     "# general", "> controls_page", "camera_speed", "disable_camera_centering", "sprint", "# controller",
-    "controller_in_background", "stick_dead_zone", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
+    "controller_in_background", "stick_dead_zone_percent", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
     "invert_aim_y", "ocarina_controls", "vibration",
     "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
     "controller_menu_button",
@@ -606,7 +606,8 @@ export default {
           || d.key === "custom_output_size" || d.key === "save" || d.key === "restart" || d.key === "quit")
           continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom)
         const n = input(game, d.key);
-        assert.equal(n.kind, INPUT[d.kind], `${d.key}'s input`);
+        // (a slider with named values (presets) is a Choice of them and Custom)
+        assert.equal(n.kind, d.presets ? "Choice" : INPUT[d.kind], `${d.key}'s input`);
         // (every input names its row: a button with a word of its own (Test microphone: Start test) shows the word, its
         //  label beside it)
         assert.equal(n.props.label, d.label, `${d.key}'s label`);
@@ -2049,6 +2050,55 @@ export default {
     ]);
   },
 
+  "a slider with presets is a Choice of them and Custom, its slider under it while the value is none of them": async (
+    game: Game, assert: Assert) => {
+    const d = menuDecls(game).find((x) => x.key === "drs_target_fps")!;
+    await started(game, [
+      { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
+      { ...d, shownIf: undefined, page: "graphics", section: "", after: null },
+    ]);
+    game.menu.setRow("drs_target_fps", { value: 0 });
+    await drawn(game);
+    await game.frames(6);
+    await showTabOf(game, "graphics");
+    const names = ["Auto", "30", "40", "45", "48", "50", "60", "72", "80", "90", "100", "120", "144", "165", "180", "240", "Custom"];
+    assert.deepEqual(input(game, "drs_target_fps").props.options, names);
+    assert.ok(!game.ui.query({ focusKey: "drs_target_fps:custom" }), "no field while a preset");
+    // (a preset sets its number)
+    game.ui.change(input(game, "drs_target_fps"), 3);
+    await game.frames(2);
+    assert.equal((game.menu.asked as string[]).filter((x) => x.startsWith("set drs_target_fps ")).at(-1), "set drs_target_fps 45");
+    // (Custom shows the slider; a value of the player's own keeps it)
+    game.ui.change(input(game, "drs_target_fps"), 16);
+    await game.frames(2);
+    assert.ok(game.ui.query({ focusKey: "drs_target_fps:custom" }), "Custom: its slider");
+    game.menu.setRow("drs_target_fps", { value: 97 });
+    await drawn(game);
+    await game.frames(6);
+    assert.ok(game.ui.query({ focusKey: "drs_target_fps:custom" }));
+    // (a step of the slider that lands on a preset's number keeps the slider up: Custom 99, then 100, is still being adjusted)
+    game.menu.setRow("drs_target_fps", { value: 99 });
+    await drawn(game);
+    await game.frames(6);
+    game.ui.change(game.ui.find({ focusKey: "drs_target_fps:custom" }), 100);
+    await game.frames(2);
+    assert.equal((game.menu.asked as string[]).filter((x) => x.startsWith("set drs_target_fps ")).at(-1),
+      "set drs_target_fps 100", "the slider's own change handler");
+    game.menu.setRow("drs_target_fps", { value: 100 });
+    await drawn(game);
+    await game.frames(6);
+    assert.ok(game.ui.query({ focusKey: "drs_target_fps:custom" }), "100 is a preset's number: the slider stays up");
+    // (a preset picked from the dropdown ends it)
+    game.ui.change(input(game, "drs_target_fps"), 1);
+    await game.frames(2);
+    game.menu.setRow("drs_target_fps", { value: 30 });
+    await drawn(game);
+    await game.frames(6);
+    assert.ok(!game.ui.query({ focusKey: "drs_target_fps:custom" }), "the field goes");
+    // (a search reads the presets' names and hints as a choice's options)
+    assert.ok(optionTexts(d as never, null).names.includes("Auto"), "a preset's name is searchable");
+  },
+
   "Render resolution lists Auto, then lowest to highest; its values stay the game's, Left and Right step in the shown order":
     async (game: Game, assert: Assert) => {
     const { shownIf: _shownIf, ...d } = menuDecls(game).find((x) => x.key === "resolution")!;
@@ -2415,14 +2465,14 @@ export default {
     const title = () => game.ui.find({ label: "Controller", kind: "Pressable" });
     game.ui.activate(title());
     await game.frames(30);
-    assert.ok(!game.ui.query({ focusKey: "stick_dead_zone" }), "its rows are not there: they cost nothing");
+    assert.ok(!game.ui.query({ focusKey: "stick_dead_zone_percent" }), "its rows are not there: they cost nothing");
     await showTab(game, 0);
     await showTabOf(game, "controls");
     assert.ok(!title().props.selected, "still shut");
     game.ui.activate(title());
     await game.frames(30);
-    assert.ok(title().props.selected && game.ui.query({ focusKey: "stick_dead_zone" }), "open again");
-    assert.ok(game.ui.layout(input(game, "stick_dead_zone")).height > 20, "its rows there");
+    assert.ok(title().props.selected && game.ui.query({ focusKey: "stick_dead_zone_percent" }), "open again");
+    assert.ok(game.ui.layout(input(game, "stick_dead_zone_percent")).height > 20, "its rows there");
   },
 
   "a tab chosen again from one of its pages (a click, or Confirm on its title) goes back to the tab's top": async (

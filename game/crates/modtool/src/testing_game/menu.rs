@@ -148,7 +148,7 @@ fn setting_of(d: &J) -> Result<J, String> {
 }
 
 /// The fields of a row's data (`hintWhen` and the like) a declaration carries as the area mods' do.
-const DATA_FIELDS: [&str; 9] = [
+const DATA_FIELDS: [&str; 10] = [
     "hintWhen",
     "textWhen",
     "noteWhen",
@@ -158,6 +158,7 @@ const DATA_FIELDS: [&str; 9] = [
     "restartWhen",
     "restartLabel",
     "shownOrder",
+    "presets",
 ];
 
 /// `game.menu.declare(decls)`: the test's settings from now on, each at its default (a native mod's, [`TEST_MOD`]); a
@@ -217,6 +218,8 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             continue;
         }
         for s in m.get("settings").and_then(J::as_array).into_iter().flatten() {
+            // (options given as tables, as the lists the game reads them as)
+            let s = &api::manifest::setting::flat_options(s)?;
             // (a hidden setting is no row anywhere, placed or not: the game never hands it to the menu)
             if s.get("hidden").and_then(J::as_bool) == Some(true) {
                 continue;
@@ -250,6 +253,14 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             ] {
                 if let Some(v) = s.get(from) {
                     d[to] = v.clone();
+                }
+            }
+            // (a slider with named values (`presets`) has the range they are values of)
+            if s.get("presets").is_some() {
+                for (from, to) in [("min", "lo"), ("max", "hi"), ("step", "step"), ("default", "default"), ("unit", "unit")] {
+                    if let Some(v) = s.get(from) {
+                        d[to] = v.clone();
+                    }
                 }
             }
             for k in DATA_FIELDS {

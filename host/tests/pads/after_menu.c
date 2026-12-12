@@ -53,7 +53,8 @@ static int menu_open;
 #include "host_settings.h"
 int setting_value(const char *field, int otherwise) {
     return !strcmp(field, "input_held") ? menu_open
-         : !strcmp(field, "stick_dead_zone") || !strcmp(field, "invert_camera_x") || !strcmp(field, "invert_camera_y") ? 0
+         : !strcmp(field, "stick_dead_zone_percent") ? 20
+         : !strcmp(field, "invert_camera_x") || !strcmp(field, "invert_camera_y") ? 0
          : otherwise;
 }
 static uint64_t pads_down;   /* (by position, 1 << HOS_PAD_*: every pad merged) */

@@ -115,7 +115,7 @@ TEST_CASE("the preparation's workers held to the free memory (#1717)") {
 TEST_CASE("the Intel rows: shader compiles (Auto, restart) and quick compute builds (on), Intel graphics only") {
     const std::string toml = read_repo_file("game/mods/developer/mod.toml");
     const std::string compiles = mod_setting(toml, "intel_shader_compiles"), quick = mod_setting(toml, "intel_quick_compute_builds");
-    CHECK(toml_strings(toml_line(compiles, "options")) == std::vector<std::string>{"Auto", "Side by side", "One at a time"});
+    CHECK(toml_options(compiles) == std::vector<std::string>{"Auto", "Side by side", "One at a time"});
     CHECK((toml_line(compiles, "default") == "" || toml_line(compiles, "default") == "0"));
     CHECK(toml_line(compiles, "restart") == "true");
     CHECK(toml_line(compiles, "needs") == "\"intel\"");

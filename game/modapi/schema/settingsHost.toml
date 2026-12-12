@@ -50,6 +50,9 @@ export interface SettingsHostDecl {
   /** A choice's values in the order its list shows them (Render resolution's Auto, then lowest to highest); empty: as
    *  declared. The values keep their numbers: only the list's order changes. */
   readonly shownOrder: readonly number[];
+  /** A slider's named values, in the order the menu lists them (`[]` none): the row is then a dropdown of them and
+   *  Custom, with the slider's field under it while the value is none of them. */
+  readonly presets: readonly { readonly label: string; readonly value: number; readonly hint: string }[];
   /** The texts of `lo` onwards when they never change (a toggle's Off and On); else empty, and `texts` gives each. */
   readonly choices: readonly string[];
   /** A choice's hint for each of its values from `lo` (`""` none), whatever the value is now: what a search reads.
