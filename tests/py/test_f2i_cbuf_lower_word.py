@@ -14,20 +14,21 @@ instruction and checks the IR: the constant buffer must be read twice (the low
 word at offset * 4 and the high word at offset * 4 + 4), and the low word must
 not be a hardcoded 0.
 
-    python -I -B tests/test_f2i_cbuf_lower_word.py [--cxx g++]
+    python -I -B tests/py/test_f2i_cbuf_lower_word.py [--cxx g++]
 """
 import argparse
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import unittest
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
-
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
-
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.py.support import block   # noqa: E402
 SRC = ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "frontend" / "maxwell" / "translate" / "impl" / "floating_point_conversion_integer.cpp"
 
 FIXTURE = r"""
@@ -113,10 +114,10 @@ int main(int argc, char** argv) {
 """
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="g++")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     source = SRC.read_text(encoding="utf-8")
     unpack = block(source, "IR::F64 UnpackCbuf(TranslatorVisitor& v, u64 insn)")
     fixture = FIXTURE.replace("@@UNPACK_CBUF@@", unpack)
@@ -158,7 +159,16 @@ def main():
                              % composite_calls)
         print("two GetCbuf at offsets %s, low word from the buffer" % offsets)
     print("PASS: F2I_cbuf F64 reads both constant buffer words")
+    return 0
+
+
+class F2iCbufLowerWord(unittest.TestCase):
+    def test_f2i_cbuf_f64_reads_both_words(self):
+        cxx = os.environ.get("CXX", "")
+        cxx = cxx if "clang" in os.path.basename(cxx) else shutil.which("clang++")
+        self.assertTrue(cxx, "needs clang++ on PATH (or $CXX)")
+        main(["--cxx", cxx])
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
