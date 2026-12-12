@@ -3056,6 +3056,60 @@ signature_offset = 0x5f0
 signature = "f9401a69 927ef529 b9400123 7100047f 5400000b/ff00001f f85683a8"   # (ldr x9, [x19, #0x30]; and x9, x9, #~3; ldr w3, [x9]; cmp w3, #1; b.lt *; ldur x8, [x29, #-0x98])
 builds.e0f3ccfa = { fn = "f_828d4a70", offset = 0x5fc }
 
+# The game's dungeon adds, which a dungeon's item by Longshot's name holds (docs/dev/reference/items.md, "A dungeon's
+# item by Longshot's name"). Each is the function every way of getting a dungeon item ends in (the event actions
+# OneShotDungeonGet*, the pouch's add of the game's own Item_Dungeon_*): x0 the scene's dungeon part, its flags'
+# struct at +0x268 (none outside a dungeon: the function returns at once), w1 the value. A chest rewarded with
+# Item_Dungeon_SmallKey_ForestTemple makes the game's own small key; the gift site gives the Forest Temple's, and in
+# another dungeon these hold the add to that one.
+[[site]]
+name = "rewards.dungeonSmallKey"
+engine = "hos_site_rewards_dungeon_small_key"
+doc = "The game is about to add w1 small keys to the dungeon the player is in (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:i32:count"]
+signature_offset = 0
+signature = "f9413408 b4000008/ff00001f d503237f a9bd7bfd f9000bf5 a9024ff4 910003fd 90000015/9f00001f"   # (ldr x8, [x0, #0x268]; cbz x8, *; pacibsp; stp x29, x30, [sp, #-0x30]!; str x21, [sp, #0x10]; stp x20, x19, [sp, #0x20]; mov x29, sp; adrp x21, *)
+builds.e0f3ccfa = { fn = "f_832a3160" }
+
+[[site]]
+name = "rewards.dungeonMap"
+engine = "hos_site_rewards_dungeon_map"
+doc = "The game is about to set the map's flag of the dungeon the player is in to w1 bit 0 (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:u32:value"]
+signature_offset = 4
+signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 52971f63 2a0103f3"   # (cbz x8, *; pacibsp; stp x29, x30, [sp, #-0x20]!; str x19, [sp, #0x10]; mov x29, sp; adrp x8, *; mov w3, <IsGetMap's hash, low half>; mov w19, w1), after ldr x8, [x0, #0x268]
+builds.e0f3ccfa = { fn = "f_832a2fe0" }
+
+[[site]]
+name = "rewards.dungeonCompass"
+engine = "hos_site_rewards_dungeon_compass"
+doc = "The game is about to set the compass's flag of the dungeon the player is in to w1 bit 0 (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:u32:value"]
+signature_offset = 4
+signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5285c7e3 2a0103f3"   # (as the map's, with IsGetCompass's hash)
+builds.e0f3ccfa = { fn = "f_832a3060" }
+
+[[site]]
+name = "rewards.dungeonBossKey"
+engine = "hos_site_rewards_dungeon_boss_key"
+doc = "The game is about to set the Boss Key's flag of the dungeon the player is in to w1 bit 0 (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:u32:value"]
+signature_offset = 4
+signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5286c2e3 2a0103f3"   # (as the map's, with IsGetBossKey's hash)
+builds.e0f3ccfa = { fn = "f_832a30e0" }
+
 # The mods' scale rules (docs/dev/reference/actors.md, "Heals and falls"; docs/dev/reference/items.md, "Rupee gains").
 [[site]]
 name = "rules.heal"

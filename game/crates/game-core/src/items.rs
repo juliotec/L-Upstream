@@ -318,6 +318,26 @@ const DUNGEON_KINDS: [(DungeonKind, &str, &str); 4] = [
     (DungeonKind::SmallKey, "SmallKey", "SmallKeyNum"),
 ];
 
+impl DungeonKind {
+    /// The game's own actor of the kind (`Item_Dungeon_SmallKey`): the item a dungeon's chest of the kind makes,
+    /// which names no dungeon. Its give counts for the dungeon the player is in, and outside one for none.
+    #[must_use]
+    pub const fn actor(self) -> &'static str {
+        match self {
+            DungeonKind::Map => "Item_Dungeon_Map",
+            DungeonKind::Compass => "Item_Dungeon_Compass",
+            DungeonKind::BossKey => "Item_Dungeon_BossKey",
+            DungeonKind::SmallKey => "Item_Dungeon_SmallKey",
+        }
+    }
+
+    /// The kind whose game's own actor ([`actor`](Self::actor)) is `name`, `None` for any other name.
+    #[must_use]
+    pub fn of_actor(name: &[u8]) -> Option<Self> {
+        DUNGEON_KINDS.iter().map(|(k, ..)| *k).find(|k| k.actor().as_bytes() == name)
+    }
+}
+
 /// A dungeon item: its kind, its member's flag, and (small keys) the count ever got's flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Dungeon {
@@ -348,6 +368,35 @@ fn dungeon(name: &str) -> Option<Dungeon> {
 #[must_use]
 pub fn dungeon_item(name: &str) -> bool {
     dungeon(name).is_some()
+}
+
+/// The kind of a dungeon item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`), `None` for any other name.
+#[must_use]
+pub fn dungeon_kind(name: &str) -> Option<DungeonKind> {
+    dungeon(name).map(|d| d.kind)
+}
+
+/// Whether the player's game has the flag of a dungeon item by Longshot's name (a name of no dungeon of its, as
+/// `Item_Dungeon_SmallKey_ForestTempl`, has none): `None` for a name that is no dungeon item, or while the game has no
+/// game data to ask.
+#[must_use]
+pub fn dungeon_known(name: &str) -> Option<bool> {
+    let d = dungeon(name)?;
+    let mgr = GameData::current()?;
+    let kind = if d.kind == DungeonKind::SmallKey { FlagKind::Int } else { FlagKind::Bool };
+    Some(mgr.number(kind, d.flag).is_some())
+}
+
+/// Gives Link `count` of a dungeon item by Longshot's name (small keys; a map, compass or Boss Key is one), on a
+/// hook's guest thread (`caller` its context): the item an event gave as the game's own item of its kind, counted for
+/// the dungeon the name says. Reported to the next poll as an event's give. `Ok` with how many changed (0: held
+/// already).
+pub fn give_dungeon(caller: &mut impl Caller, name: &str, count: i32) -> Result<i32, GiveError> {
+    let d = dungeon(name).ok_or(GiveError::Refused)?;
+    if !(1..=layout::COUNT_MAX).contains(&count) {
+        return Err(GiveError::Refused);
+    }
+    dungeon_change(caller, d, name, count, 0, Reason::Event)
 }
 
 // ---- what the sites record (on the game's threads) ----
@@ -1052,8 +1101,16 @@ fn pouch_moved(before: Option<i32>, after: Option<i32>, asked: i32) -> i32 {
     }
 }
 
-/// A dungeon item given (by the game's flag setters) or taken: how many changed.
-fn dungeon_change(d: Dungeon, name: &str, delta: i32, tag: u32) -> Result<i32, GiveError> {
+/// A dungeon item given (by the game's flag setters, called with `caller`) or taken: how many changed. A give is
+/// reported with `reason`.
+fn dungeon_change(
+    caller: &mut impl Caller,
+    d: Dungeon,
+    name: &str,
+    delta: i32,
+    tag: u32,
+    reason: Reason,
+) -> Result<i32, GiveError> {
     let mgr = GameData::current().ok_or(GiveError::NotNow)?;
     let given;
     let ok = if d.kind == DungeonKind::SmallKey {
@@ -1061,19 +1118,25 @@ fn dungeon_change(d: Dungeon, name: &str, delta: i32, tag: u32) -> Result<i32, G
         let n = mgr.number(FlagKind::Int, d.flag).ok_or(GiveError::NotNow)?;
         let now;
         (now, given) = small_keys_moved(n, delta);
-        let ok = mgr.set_int(d.flag, now as i32).is_ok();
+        // (through the game's own Int adder, which queues the live value and the save's copy: a write of the live
+        // value alone is gone after the next save is loaded, #3766)
+        let moved = (now - n) as i32;
+        let ok = moved == 0 || mgr.add_int_queued(caller, d.flag, moved).is_ok();
         // (what the clamp let in: the count ever got, and the grant reported, count only that)
         if ok
-            && given > 0
+            && moved > 0
             && let Some(t) = mgr.number(FlagKind::Int, d.total)
         {
-            let _ = mgr.set_int(d.total, t.saturating_add(i64::from(given)).min(i64::from(i32::MAX)) as i32);
+            let room = (i64::from(i32::MAX) - t).clamp(0, i64::from(given)) as i32;
+            if room > 0 {
+                let _ = mgr.add_int_queued(caller, d.total, room);
+            }
         }
         ok
     } else {
         let had = mgr.bool(d.flag).ok_or(GiveError::NotNow)?;
         given = i32::from(had != (delta > 0));
-        given == 0 || mgr.set_bool_queued(&mut OwnThread, d.flag, delta > 0).is_ok()
+        given == 0 || mgr.set_bool_queued(caller, d.flag, delta > 0).is_ok()
     };
     if !ok {
         return Err(GiveError::NotNow);
@@ -1082,7 +1145,7 @@ fn dungeon_change(d: Dungeon, name: &str, delta: i32, tag: u32) -> Result<i32, G
         // (reported to the next poll as the pouch's adds are: the grant's tag)
         if given > 0 {
             record(
-                Grant { item: name.to_owned(), count: given, reason: Reason::Script, tag, observed_at: observation() },
+                Grant { item: name.to_owned(), count: given, reason, tag, observed_at: observation() },
                 WATCH_EPOCH.load(Ordering::Acquire),
             );
         }
@@ -1111,7 +1174,7 @@ fn give_of(main: &MainThread, songs: &Songs, name: &str, count: i32, tag: u32) -
         return Err(GiveError::Refused);
     }
     if let Some(d) = dungeon(name) {
-        return dungeon_change(d, name, count, tag).map(Given::Taken);
+        return dungeon_change(&mut OwnThread, d, name, count, tag, Reason::Script).map(Given::Taken);
     }
     if let Some(i) = songs.of(name) {
         let mgr = GameData::current().ok_or(GiveError::NotNow)?;
@@ -1174,7 +1237,7 @@ fn take_of(main: &MainThread, songs: &Songs, name: &str, count: i32) -> Result<i
         return Err(GiveError::Refused);
     }
     if let Some(d) = dungeon(name) {
-        return dungeon_change(d, name, -count, 0);
+        return dungeon_change(&mut OwnThread, d, name, -count, 0, Reason::Script);
     }
     if let Some(i) = songs.of(name) {
         let mgr = GameData::current().ok_or(GiveError::NotNow)?;

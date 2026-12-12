@@ -23,9 +23,12 @@ doc = """Adds a reward: the placement at `where.location` gives `give.item` in p
 The first reward takes the claim `items.rewards` for the mod, and the last one removed gives it back. A later reward \
 for the same place wins. The item is the chest's or the drop itself (its model, a chest's get animation and text, and \
 what reaches the pouch with the item's own count); a mod has at most 4,096 rewards at once, the mods together 4,096. \
-A placement's item must be an actor of the game (its actor table) or one a mod's content declared, by its game name: any other is an \
-ArgumentError, as is a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`: \
-give it with `items.grant`), since a chest given an item the game cannot make stays shut."""
+A placement's item must be an actor of the game (its actor table) or one a mod's content declared, by its game name, \
+or a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`): the chest then makes the game's own \
+item of the kind (`Item_Dungeon_SmallKey`), and its give counts for the dungeon the name says, wherever the chest is. \
+Any other is an ArgumentError, since a chest given an item the game cannot make stays shut, and so is a dungeon's \
+item of a dungeon the game has no flags of. An event's give of a dungeon's item by Longshot's name (`where.gives`) \
+must replace the game's own item of its kind, and gives its `count` of small keys."""
 params = [{ name = "rule", type = "RewardRule", doc = "The reward: which place, and what it gives." }]
 returns = { type = "Rule", doc = "The reward, to remove later (`remove()` of `longshot/rules`, or `using`)." }
 throws = ["ArgumentError", "LimitError", "ClaimError"]

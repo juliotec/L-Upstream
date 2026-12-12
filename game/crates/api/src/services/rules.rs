@@ -178,15 +178,25 @@ pub fn placement_id(s: &str) -> Option<u64> {
 
 /// Why a placement's reward of `item` is refused: the game's actor table has no such actor (`known`, the table's
 /// keys in byte order; `None`: no table, nothing refused). A chest given an item the game cannot make has nothing in
-/// it, and stays shut.
+/// it, and stays shut. A dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`) is the game's own
+/// item of its kind to the chest (`Item_Dungeon_SmallKey`), counted for the dungeon it names when given.
 fn reward_item_refused(known: Option<&[Vec<u8>]>, item: &str) -> Option<ApiError> {
-    if known?.binary_search_by(|k| k.as_slice().cmp(item.as_bytes())).is_ok() {
+    let actor = match game_core::items::dungeon_kind(item) {
+        Some(kind) => kind.actor(),
+        None => item,
+    };
+    if known?.binary_search_by(|k| k.as_slice().cmp(actor.as_bytes())).is_ok() {
         return None;
     }
-    let why = if item.starts_with("Item_Dungeon_") {
+    let why = if actor != item {
         format!(
-            "{item:?} is a dungeon's item by Longshot's name, which no chest can make: give it with items.grant (a \
-             chest's reward may be the game's own dungeon item, as Item_Dungeon_SmallKey)"
+            "{item:?} is a dungeon's item, which a chest makes as the game's own {actor}, and this game has no actor of \
+             that name (its actor table, the mods' own items with it)"
+        )
+    } else if item.starts_with("Item_Dungeon_") {
+        format!(
+            "{item:?} is no item of the game's, nor a dungeon's item by Longshot's name \
+             (Item_Dungeon_<Map|Compass|BossKey|SmallKey>_<dungeon>, as Item_Dungeon_SmallKey_ForestTemple)"
         )
     } else {
         format!(
@@ -194,6 +204,16 @@ fn reward_item_refused(known: Option<&[Vec<u8>]>, item: &str) -> Option<ApiError
         )
     };
     Some(arg(why))
+}
+
+/// Why a reward of a dungeon's item by Longshot's name is refused: the player's game has no flag of that dungeon's
+/// (`known`, [`game_core::items::dungeon_known`]; `None`: no such name, or no game data yet to ask, nothing refused).
+fn dungeon_name_refused(item: &str, known: Option<bool>) -> Option<ApiError> {
+    (known == Some(false)).then(|| {
+        arg(format!(
+            "{item:?} names a dungeon this game has no flags of (its DungeonInfo.<dungeon>): no dungeon could count it"
+        ))
+    })
 }
 
 fn item_ok(s: &str) -> bool {
@@ -388,14 +408,18 @@ impl Services {
                         rules.iter().filter_map(|x| if let Rule::Reward(d) = x { Some(*d) } else { None }).collect();
                     let gifts: Vec<Gift> =
                         rules.iter().filter_map(|x| if let Rule::Gift(g) = x { Some(*g) } else { None }).collect();
-                    // (the gifts' table only once a gift was ever added: a mod of drops alone publishes none)
-                    let gifts_ok = if gifts.is_empty() && !r.gifts_published {
+                    // (a dungeon's item by Longshot's name by place: in the gifts' table, apart from the gifts, so the
+                    // place's reward wins over any gift and the gifts' bound never drops it)
+                    let places = game_core::rewards::dungeon_places(&drops);
+                    // (the gifts' table only once a gift was ever made: a mod of other drops alone publishes none)
+                    let any = !gifts.is_empty() || !places.is_empty();
+                    let gifts_ok = if !any && !r.gifts_published {
                         true
                     } else {
-                        game_core::rewards::gifts_set(&gifts).is_ok()
+                        game_core::rewards::gifts_set(&gifts, &places).is_ok()
                     };
                     if gifts_ok {
-                        r.gifts_published = !gifts.is_empty();
+                        r.gifts_published = any;
                     }
                     game_core::rewards::set(&drops).is_ok() && gifts_ok
                 }
@@ -637,10 +661,24 @@ impl RulesRewardsApi for Services {
                 game_core::layout::rewards::ITEM_CAP - 1
             )));
         }
+        // (a dungeon's item by Longshot's name of no dungeon of the player's game: its give would find no flag)
+        if let Some(e) = dungeon_name_refused(item, game_core::items::dungeon_known(item)) {
+            return Err(e);
+        }
         let r = if gift {
             let gives = w.gives.as_deref().unwrap_or_default();
             if !item_ok(gives) {
                 return Err(arg("a reward's where.gives is an item by its actor's name (as Item_Melody_SariaSong)"));
+            }
+            // (an event's action gives by name, and no actor has a dungeon item's Longshot name: given in place of
+            // the game's own item of its kind alone, which the action still gives under its own name)
+            if let Some(kind) = game_core::items::dungeon_kind(item)
+                && gives != kind.actor()
+            {
+                return Err(arg(format!(
+                    "a reward giving {item:?}, a dungeon's item, replaces the game's own {} (where.gives), not {gives:?}",
+                    kind.actor()
+                )));
             }
             let mut g = Gift {
                 giver: 0,
@@ -839,10 +877,10 @@ mod tests {
     }
 
     /// A chest rewarded with an item the game cannot make has nothing to make, and stays shut (PR 3645's run: a
-    /// made-up name, and a dungeon's item by Longshot's own name, in Kokiri Forest's chests). A placement's reward is
-    /// an item of the game's actor table (the player's RomFS, a mod's own items in it): the game's own dungeon key
-    /// is one; a made-up name, and Longshot's dungeon-item names, are not, and are refused; with no actor table to
-    /// read, nothing is refused.
+    /// made-up name in Kokiri Forest's chests). A placement's reward is an item of the game's actor table (the
+    /// player's RomFS, a mod's own items in it), the game's own dungeon key among them, or a dungeon's item by
+    /// Longshot's name, which the chest makes as the game's own item of its kind (when the table has it); a made-up
+    /// name is refused; with no actor table to read, nothing is refused.
     #[test]
     fn a_reward_by_place_is_an_actor_of_the_game() {
         host_sys::fake::reset();
@@ -861,15 +899,30 @@ mod tests {
         let e = add(&mut cx, "Item_NoSuchThing").expect_err("a made-up item");
         assert_eq!(e.class, ErrorClass::Argument);
         assert!(e.message.contains("Item_NoSuchThing"), "{}", e.message);
-        let e = add(&mut cx, "Item_Dungeon_SmallKey_ForestTemple").expect_err("Longshot's name of a dungeon's key");
+        assert!(
+            add(&mut cx, "Item_Dungeon_SmallKey_ForestTemple").is_ok(),
+            "Longshot's name of a dungeon's key: the chest makes the game's own key, counted for the Forest Temple"
+        );
+        let e = add(&mut cx, "Item_Dungeon_Map_ForestTemple").expect_err("the game has no map actor here");
         assert_eq!(e.class, ErrorClass::Argument);
-        assert!(e.message.contains("items.grant"), "{}", e.message);
+        assert!(e.message.contains("Item_Dungeon_Map"), "{}", e.message);
         // (an event's gift is not a chest's: unchanged)
         let gift = RewardRule {
             r#where: Some(crate::bindings::RewardWhere { gives: Some("Item_Bomb".into()), ..Default::default() }),
             give: Some(crate::bindings::RewardGive { item: Some("Item_Boomerang".into()), count: None }),
         };
         assert!(RulesRewardsApi::add(&s, &mut cx, &gift).is_ok());
+        // (a gift of a dungeon's item by Longshot's name replaces the game's own item of its kind alone)
+        let dungeon_gift = |gives: &str| RewardRule {
+            r#where: Some(crate::bindings::RewardWhere { gives: Some(gives.into()), ..Default::default() }),
+            give: Some(crate::bindings::RewardGive {
+                item: Some("Item_Dungeon_SmallKey_ForestTemple".into()),
+                count: None,
+            }),
+        };
+        assert!(RulesRewardsApi::add(&s, &mut cx, &dungeon_gift("Item_Dungeon_SmallKey")).is_ok());
+        let e = RulesRewardsApi::add(&s, &mut cx, &dungeon_gift("Item_Bomb")).expect_err("in place of a bomb");
+        assert!(e.message.contains("Item_Dungeon_SmallKey"), "{}", e.message);
 
         host_sys::fake::reset();
         let s = Services::for_tests(Arc::new(MemDisk::new()));
@@ -878,6 +931,17 @@ mod tests {
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let r = RulesRewardsApi::add(&s, &mut cx, &reward("00a1b2c3d4e5f607", "Item_NoSuchThing"));
         assert!(r.is_ok(), "no actor table to read: nothing refused");
+    }
+
+    /// A dungeon's item by Longshot's name of a dungeon the player's game has no flags of (a typo) is refused, as no
+    /// give could count it; with no game data yet to ask, nothing is (the game's flags: game-core's tests).
+    #[test]
+    fn a_dungeon_item_of_no_dungeon_of_the_game_is_refused() {
+        let e = dungeon_name_refused("Item_Dungeon_SmallKey_ForestTempl", Some(false)).expect("refused");
+        assert_eq!(e.class, ErrorClass::Argument);
+        assert!(e.message.contains("Item_Dungeon_SmallKey_ForestTempl"), "{}", e.message);
+        assert!(dungeon_name_refused("Item_Dungeon_SmallKey_ForestTemple", Some(true)).is_none());
+        assert!(dungeon_name_refused("Item_Dungeon_SmallKey_ForestTempl", None).is_none(), "no game data yet");
     }
 
     /// A mod's own items reach the game as patches made while it loads, not in its RomFS's actor table (PR 3645's run:

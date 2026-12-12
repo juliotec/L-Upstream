@@ -258,6 +258,10 @@ rewards.dropOther	core
 rewards.content	core
 rewards.gift	core
 rewards.giftCount	core
+rewards.dungeonSmallKey	core
+rewards.dungeonMap	core
+rewards.dungeonCompass	core
+rewards.dungeonBossKey	core
 rules.heal	core
 rules.fall	core
 rules.rupees	core
