@@ -5,23 +5,26 @@ its image. A sparse image has no memory in a block until sparse_flush binds it, 
 dropped: those textures must go through the CPU path, which binds their blocks. The function also binds unsw_pipe and pushes
 its descriptors on the upload command buffer, so the draw state is told its compute bindings are gone right after the bind
 (descriptors_disturbed, defensive: the descriptor cache forgets whatever was pushed there), not only at the end.
-This cuts the function out of the source with tests/srccut.py and compiles it against stand-ins that record what it does:
+This cuts the function out of the source with tests/tools/cuts.py and compiles it against stand-ins that record what it does:
 a sparse texture is refused before any command buffer is touched, a non-sparse one reaches the bind, and the descriptors are
 marked disturbed right after it.
 
-python -I -B tests/test_unswizzle_gpu_guards.py [--source <checkout>] [--cxx <compiler>]
+python -I -B tests/py/test_unswizzle_gpu_guards.py [--source <checkout>] [--cxx <compiler>]
 """
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
+import shutil
+import unittest
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tests'))
-from srccut import block  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.py.support import block   # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 HARNESS = r"""
 #include <cassert>
@@ -277,11 +280,11 @@ int main() {
 """
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--cxx", default="c++")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     source = (args.source / 'gpu/vk/vk_texture.cpp').read_text(encoding='utf-8')
     func = block(source, 'bool upload_unswizzle_gpu(')
     text = HARNESS.replace('@FUNC@', func)
@@ -292,7 +295,16 @@ def main():
         subprocess.run([args.cxx, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', cpp, '-o', exe], check=True)
         subprocess.run([exe], check=True)
     print("PASS")
+    return 0
+
+
+class UnswizzleGpuGuards(unittest.TestCase):
+    def test_upload_unswizzle_gpu_sparse_guards(self):
+        cxx = os.environ.get("CXX", "")
+        cxx = cxx if "clang" in os.path.basename(cxx) else shutil.which("clang++")
+        self.assertTrue(cxx, "needs clang++ on PATH (or $CXX)")
+        self.assertEqual(main(["--cxx", cxx]), 0)
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
