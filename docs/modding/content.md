@@ -176,8 +176,20 @@ pack, changed in place: its own ActorParam with the references you change, its c
 Two mods may change one actor: their changes are made one over the other, in the list's order. Two that change **one
 place** (one component's path, one row's field, or a component one takes away and the other changes) are a conflict,
 named in the log and on both mods' Mods tab lines: the one lower in the list is used. Turned off, the game's own actor is
-back at the next start. **Preview**: a game run has shown one changed actor, adult Link (`Player_Adult`) given Dark
-Link's model; no other change of a game actor has been run yet.
+back at the next start. **Preview**: game runs have shown adult Link (`Player_Adult`) given Dark Link's model and two
+songs given ocarinas' models (below); no other change of a game actor has been run yet.
+
+**A song's model.** The game's songs (`Item_Melody_SariaSong` and the other `Item_Melody_*`) are actors whose model is
+a green rupee's (`Obj_Rupee`: their ModelInfo and their `ActorInfo` row name it), so where the game shows a song as an
+item, held up as Link gets it from a chest, it shows a rupee. Give the song another with `changeActor`, and it is still
+the song: learned when given, with its own text.
+
+```ts
+changeActor({ actor: "Item_Melody_SariaSong", model: modelOf("Item_Ocarina_Fairy") });
+```
+
+A new item copied from a song (an `item()` whose `from` is `Item_Melody_ZeldaLullaby`) is not that song: in a game run,
+a chest that gave one showed the copy's model, then its get event hung, and no song was learned.
 
 ## Components
 
@@ -336,7 +348,8 @@ is not added, and the log says which name.
 The copy keeps its own animations and components, and those name bones: the model is checked against them before the
 actor is added ([Assets](assets.md#models)). `modelOf` names the game's own models only, never a mod's (a mod's model is
 `content.model`'s). It is **Preview** with the rest of this page: a game run has drawn a changed game actor with
-another actor's model (adult Link with Dark Link's, `changeActor`) and a copied one (the pot above, with the Octorok's).
+another actor's model (adult Link with Dark Link's and two songs with ocarinas', `changeActor`) and a copied one (the pot
+above, with the Octorok's).
 
 ## Placements
 
