@@ -24,5 +24,7 @@ ls_test(sim_turf_group_limit SOURCES sim_turf_group_limit.cpp CUTS turf_group_li
         FLAGS -Wall -Wextra)
 ls_test(task_mesh_fallback_devices SOURCES task_mesh_fallback_devices.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(turf_budget SOURCES turf_budget.cpp CUTS turf_constants turf_shader_fns turf_actor_struct turf_job turf_submit turf_writer INCLUDES "${REPO}/gpu/vk" FLAGS -O2)
+# (actor turf keeps the one of a patch's two layouts the game's flag picks: Lake Hylia's flashing grass)
+ls_test(turf_layouts SOURCES turf_layouts.cpp CUTS turf_record_loop turf_layout_read FLAGS -Wall -Wextra)
 # (batch 40: simulated turf's adaptive capacity)
 ls_test(sim_turf_capacity SOURCES sim_turf_capacity.cpp)

@@ -95,6 +95,32 @@ source = "gpu/vk/host_shaders/turf_population.comp"
 parts = [{block = "float density_at("}, {block = "uint blade_count("}, {block = "uint footprint_bin("}, {block = "float footprint_density("},
          {block = "void assign_ring_offsets("}]
 
+# (the population's record loop: a tile's atlas records, and the one of a patch's two layouts the game keeps)
+[turf_record_loop]
+source = "gpu/vk/host_shaders/turf_population.comp"
+block = "    for (uint index = gl_LocalInvocationIndex;"
+
+[[turf_record_loop.mutant]]
+name = "both of a patch's layouts populated"
+replace = [["if ((layouts & ~shown) != 0u) continue;", ""]]
+
+[[turf_record_loop.mutant]]
+name = "the layout the game's flag picks swapped"
+replace = [["? 0x40000000u : 0x20000000u", "? 0x20000000u : 0x40000000u"]]
+
+# (and the word that picks it, read by the host from the pool producer's c3)
+[turf_layout_read]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    controls.layout_word = ", ";"]
+
+[[turf_layout_read.mutant]]
+name = "the layout word read from the wrong offset of c3"
+replace = [["3, 0x60)", "3, 0x64)"]]
+
+[[turf_layout_read.mutant]]
+name = "the layout word left at zero"
+replace = [["stage_cbuf_word(s, stage, 3, 0x60)", "0u"]]
+
 [turf_actor_struct]
 source = "gpu/vk/vk_draw.h"
 block = "struct TurfActorSnapshot {"

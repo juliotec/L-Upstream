@@ -9254,8 +9254,9 @@ struct TurfPopulationControls {
     float patch_radius_min, patch_radius_step, inverse_reference_radius;
     uint32_t tiles, terrain_base, quota, budget, list_base, dispatch_base, mode;
     float fade_power = 1.0f;
+    uint32_t layout_word = 0;  // c3+0x60: its 0x20000 picks which of a patch's two layouts the game draws
 };
-static_assert(sizeof(TurfPopulationControls) == 64);
+static_assert(sizeof(TurfPopulationControls) == 68);
 
 struct TurfPopulation {
     BufferRef demand;
@@ -9497,6 +9498,8 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
                                     budget, static_cast<uint32_t>(prefix / 4 + 4),
                                     static_cast<uint32_t>(prefix / 4), 0};
     controls.fade_power = applied_fade_power(population.fade_power);
+    // (the game's blade writers and this pool producer read the same c3; the writers are skipped for actor turf)
+    controls.layout_word = stage_cbuf_word(s, stage, 3, 0x60);
     const VkDescriptorBufferInfo terrain = actor_valid && valid_pitch ? turf_terrain(s, stage, controls)
                                                                      : VkDescriptorBufferInfo{};
     if (actor_valid && !terrain.buffer) {
