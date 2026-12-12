@@ -24,6 +24,7 @@ static VkFormatProperties format_props(VkFormat f) { VkFormatProperties p; vkGet
 struct VkFormatInfo { VkFormat format; bool astc; int block_w, block_h; };
 namespace { bool astc_native() { VkFormatProperties p; vkGetPhysicalDeviceFormatProperties(nullptr, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, &p);
     return p.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT; } }
+static void logf(const char*, ...) {}
 enum class ViewUse { Sample, Attachment, Storage };
 struct Texture { int nvn_format = 0; };
 struct Stage { VkShaderStageFlagBits vk_stage; };
