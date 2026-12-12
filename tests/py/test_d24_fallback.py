@@ -124,7 +124,7 @@ def main(argv=None):
     never = block(tex, "bool upload_never(const Texture& tex) {")
     if "&& !d24s8_kept_as_d32(tex))" not in never:
         raise SystemExit("upload_never still drops a DEPTH24_STENCIL8 kept as D32_SFLOAT_S8_UINT")
-    up = block(tex, "bool upload_inner(Texture& tex, const Ranges* dirty) {")
+    up = block(tex, "bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {")
     for need, what in (
             ("tex.nvn_format == NVN_FORMAT_DEPTH24 && tex.format == VK_FORMAT_D32_SFLOAT", "DEPTH24 as D32_SFLOAT"),
             ("(float)(v & 0xffffffu) / 16777215.0f", "the 24-bit unorm to float conversion"),
