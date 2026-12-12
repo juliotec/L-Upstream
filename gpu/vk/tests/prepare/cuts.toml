@@ -69,10 +69,16 @@ between = ["enum LogLevel", ";"]
 [stall_log]
 source = "gpu/vk/vk_main.cpp"
 parts = [{block = "int64_t steady_ms() {"}, {block = "static void vlogf("}, {block = "void logf(const char* fmt, ...) {"}]
+# (the check's clock runs kClockScale times fast: its seconds-long limits pass in a quarter of the time)
+replace = [["time_since_epoch()).count();", "time_since_epoch()).count() * kClockScale;"]]
 
 [stall_watchdog]
 source = "gpu/vk/vk_main.cpp"
 parts = [{between = ["struct PrepareSeen {", "void prepare_watchdog() {"]}, {block = "void prepare_watchdog() {"}]
+# (the same fast clock: its CPU time and its one-second look scaled as steady_ms, so a busy CPU still reads as busy)
+replace = [["return ms(kernel) + ms(user);", "return (ms(kernel) + ms(user)) * kClockScale;"],
+           ["return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;", "return ((int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000) * kClockScale;"],
+           ["Sleep(1000);", "Sleep(1000 / kClockScale);"]]
 
 # (test_quit_not_crash: the steps' markers as vk_draw.cpp writes them, and the close's files and stop, vk_main.cpp)
 [qnc_precompile]

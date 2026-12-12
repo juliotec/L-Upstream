@@ -241,7 +241,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("sprint", "&opts.sprint"),
     ("stick_dead_zone", "&opts.stick_dead_zone"), // (a choice until it became a slider with presets: RETIRED, read once as stick_dead_zone_percent)
     ("stick_dead_zone_percent", "&opts.stick_dead_zone_percent"), // (the Stick dead zone as a number: any percent, 0 to 50)
-    ("stick_range", "&opts.stick_range"), // (#1349: new, the Stick range row)
+    ("stick_range", "&opts.stick_range"),                         // (#1349: new, the Stick range row)
     ("text_size", "&opts.text_size"),
     ("text_speed", "&opts.text_speed"),
     ("texture_uploads_line", "&opts.fps_dev_show[6]"),

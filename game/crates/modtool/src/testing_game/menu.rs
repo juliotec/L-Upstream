@@ -257,7 +257,9 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             }
             // (a slider with named values (`presets`) has the range they are values of)
             if s.get("presets").is_some() {
-                for (from, to) in [("min", "lo"), ("max", "hi"), ("step", "step"), ("default", "default"), ("unit", "unit")] {
+                for (from, to) in
+                    [("min", "lo"), ("max", "hi"), ("step", "step"), ("default", "default"), ("unit", "unit")]
+                {
                     if let Some(v) = s.get(from) {
                         d[to] = v.clone();
                     }

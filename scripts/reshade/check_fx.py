@@ -1,4 +1,8 @@
-"""Build the development-only ReShade FX probe and exercise real upstream shaders."""
+"""Build the development-only ReShade FX probe and exercise real upstream shaders.
+
+The preprocessor is adapted by build-compile's reshade_preprocessor example, which this runs with cargo (release), or
+by the one LONGSHOT_RESHADE_PREPROCESSOR names, built already from this checkout (CI's tests job builds it once, before
+the checks)."""
 
 import argparse
 import os
@@ -34,8 +38,12 @@ def main():
         tmp = Path(temp)
         # (the preprocessor as the build adapts it: builder/crates/build-compile's reshade_preprocessor)
         adapted = tmp / "effect_preprocessor.cpp"
-        subprocess.run([args.cargo, "run", "-q", "--release", "-p", "build-compile", "--example", "reshade_preprocessor",
-                        "--", str(upstream), str(adapted)], cwd=root / "builder", check=True)
+        built = os.environ.get("LONGSHOT_RESHADE_PREPROCESSOR")
+        if built:
+            subprocess.run([built, str(upstream), str(adapted)], cwd=root / "builder", check=True)
+        else:
+            subprocess.run([args.cargo, "run", "-q", "--release", "-p", "build-compile", "--example", "reshade_preprocessor",
+                            "--", str(upstream), str(adapted)], cwd=root / "builder", check=True)
         sources.append(adapted)
         exe = tmp / ("fx_probe.exe" if windows else "fx_probe")
         # Upstream FX uses filesystem::u8string as a std::string (/Zc:char8_t- with MSVC).

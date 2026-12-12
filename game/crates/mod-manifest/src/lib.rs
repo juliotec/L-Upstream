@@ -77,10 +77,15 @@ pub fn to_json(text: &[u8]) -> Result<Vec<u8>, SyntaxError> {
 /// The manifest's value, as JSON, with each setting's `options` given as tables flattened to the lists the game's
 /// checks read ([`options_of_tables`]): what the repository's checks and tools read a manifest as.
 pub fn to_value(text: &[u8]) -> Result<serde_json::Value, SyntaxError> {
-    let mut v = json_of(toml::Value::Table(toml_table(text)?)).map_err(|message| SyntaxError { line: None, message })?;
+    let mut v =
+        json_of(toml::Value::Table(toml_table(text)?)).map_err(|message| SyntaxError { line: None, message })?;
     if let Some(list) = v.get_mut("settings").and_then(serde_json::Value::as_array_mut) {
         for s in list {
-            let flat = s.as_object().map(options_of_tables).transpose().map_err(|message| SyntaxError { line: None, message })?;
+            let flat = s
+                .as_object()
+                .map(options_of_tables)
+                .transpose()
+                .map_err(|message| SyntaxError { line: None, message })?;
             if let Some(flat) = flat.flatten() {
                 *s = serde_json::Value::Object(flat);
             }
@@ -115,7 +120,9 @@ pub fn options_of_tables(
     }
     let table = |o: &serde_json::Value| -> Result<serde_json::Map<String, serde_json::Value>, String> {
         match o {
-            serde_json::Value::String(label) => Ok(serde_json::Map::from_iter([("label".to_owned(), serde_json::Value::String(label.clone()))])),
+            serde_json::Value::String(label) => {
+                Ok(serde_json::Map::from_iter([("label".to_owned(), serde_json::Value::String(label.clone()))]))
+            }
             serde_json::Value::Object(t) => {
                 if let Some(key) =
                     t.keys().find(|k| !["label", "hint", "value", "needs", "hidden"].contains(&k.as_str()))
@@ -131,11 +138,14 @@ pub fn options_of_tables(
                     ("value", t.get("value").is_none_or(|v| v.as_i64().is_some())),
                 ];
                 if let Some((field, _)) = typed.iter().find(|(_, ok)| !ok) {
-                    return Err(format!("an option's \"{field}\" is {}", match *field {
-                        "hidden" => "true or false",
-                        "value" => "a whole number",
-                        _ => "text",
-                    }));
+                    return Err(format!(
+                        "an option's \"{field}\" is {}",
+                        match *field {
+                            "hidden" => "true or false",
+                            "value" => "a whole number",
+                            _ => "text",
+                        }
+                    ));
                 }
                 Ok(t.clone())
             }
@@ -166,18 +176,27 @@ pub fn options_of_tables(
     let mut out = obj.clone();
     let kept: Vec<&serde_json::Map<String, serde_json::Value>> = order.iter().map(|i| &tables[*i]).collect();
     let field = |key: &str| kept.iter().map(|t| t.get(key).cloned()).collect::<Vec<_>>();
-    let labels: Vec<serde_json::Value> = field("label").into_iter().map(|l| l.unwrap_or(serde_json::Value::Null)).collect();
+    let labels: Vec<serde_json::Value> =
+        field("label").into_iter().map(|l| l.unwrap_or(serde_json::Value::Null)).collect();
     out.insert("options".into(), serde_json::Value::Array(labels));
     let hints = field("hint");
     if hints.iter().any(Option::is_some) {
-        out.insert("hints".into(), serde_json::Value::Array(hints.into_iter().map(|h| h.unwrap_or_else(|| "".into())).collect()));
+        out.insert(
+            "hints".into(),
+            serde_json::Value::Array(hints.into_iter().map(|h| h.unwrap_or_else(|| "".into())).collect()),
+        );
     }
     let needs = field("needs");
     if needs.iter().any(Option::is_some) {
-        out.insert("choiceNeeds".into(), serde_json::Value::Array(needs.into_iter().map(|h| h.unwrap_or_else(|| "".into())).collect()));
+        out.insert(
+            "choiceNeeds".into(),
+            serde_json::Value::Array(needs.into_iter().map(|h| h.unwrap_or_else(|| "".into())).collect()),
+        );
     }
-    let hidden: Vec<serde_json::Value> =
-        (0..n).filter(|i| kept[*i].get("hidden").and_then(serde_json::Value::as_bool) == Some(true)).map(serde_json::Value::from).collect();
+    let hidden: Vec<serde_json::Value> = (0..n)
+        .filter(|i| kept[*i].get("hidden").and_then(serde_json::Value::as_bool) == Some(true))
+        .map(serde_json::Value::from)
+        .collect();
     if !hidden.is_empty() {
         out.insert("notPickable".into(), serde_json::Value::Array(hidden));
     }
@@ -187,7 +206,10 @@ pub fn options_of_tables(
         for (at, i) in order.iter().enumerate() {
             place[*i] = at;
         }
-        out.insert("shownOrder".into(), serde_json::Value::Array(place.into_iter().map(serde_json::Value::from).collect()));
+        out.insert(
+            "shownOrder".into(),
+            serde_json::Value::Array(place.into_iter().map(serde_json::Value::from).collect()),
+        );
     }
     if first != 0 {
         out.insert("first".into(), serde_json::Value::from(first));
@@ -195,12 +217,14 @@ pub fn options_of_tables(
     if given != 0
         && let Some(d) = obj.get("default")
     {
-        let at = d.as_i64().and_then(|d| values.iter().position(|v| *v == d)).and_then(|p| order.iter().position(|o| *o == p));
+        let at = d
+            .as_i64()
+            .and_then(|d| values.iter().position(|v| *v == d))
+            .and_then(|p| order.iter().position(|o| *o == p));
         out.insert("default".into(), serde_json::Value::from(at.ok_or("\"default\" is one of the options' values")?));
     }
     Ok(Some(out))
 }
-
 
 /// TOML's value as JSON's text, each table's keys in the order written (what a reader that keeps the JSON's order,
 /// the schema crate's, sees of a `mod.toml`).

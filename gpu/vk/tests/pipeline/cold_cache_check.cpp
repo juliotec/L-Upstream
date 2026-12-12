@@ -52,7 +52,9 @@ struct PipeNote { uint64_t prog = 0; uint32_t variant = 0; NvnState s; uint32_t 
 struct Program { uint32_t variant = 7; };
 struct BorrowTplGuard { explicit BorrowTplGuard(Program&) {} ~BorrowTplGuard() {} };
 static std::vector<NoteRef> start_note_refs(bool) { return std::vector<NoteRef>(300, NoteRef{0}); }
-static std::string pipe_notes_path() { return __FILE__; }   // (a file that is there: the notes' file is opened and closed)
+static std::string pipe_notes_path() {   // (a file that is there: the notes' file is opened and closed. Not __FILE__: ccache's
+    return repo_path("gpu/vk/tests/pipeline/cold_cache_check.cpp");   // base_dir makes it relative to the build folder)
+}
 static bool pipe_note_at(FILE*, uint64_t, PipeNote* n) { n->prog = 1, n->variant = 7; return true; }
 template <class F> static void program_cache_borrow(uint64_t, F fn) { Program p; fn(p); }
 static void ensure_layout(Program&) {}

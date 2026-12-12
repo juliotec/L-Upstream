@@ -1,17 +1,15 @@
 // What every check includes: doctest (TEST_CASE, SUBCASE, CHECK, REQUIRE ...) and small helpers (tests/README.md).
 #pragma once
 #include "doctest.h"
+#include "ls_paths.h"
 
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
 
-// The checkout's root (the build passes it; ctest also sets LS_REPO).
-inline std::string repo_path(const std::string& rel) {
-  const char* env = std::getenv("LS_REPO");
-  return std::string(env && *env ? env : LS_REPO) + "/" + rel;
-}
+// The checkout's root (LS_REPO, from ctest or tests/test.py: ls_paths.h).
+inline std::string repo_path(const std::string& rel) { return std::string(LS_REPO) + "/" + rel; }
 
 // A file of the checkout as text ("" and a failed CHECK when it can't be read).
 inline std::string read_repo_file(const std::string& rel) {

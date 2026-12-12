@@ -3,6 +3,7 @@
 // dictionary in a SARC, and Sound/Resource/*.bars.zs as zstd frames of raw blocks), one archive in the "game's memory",
 // the archives read again when the routes change (#2725). Each mode a process of its own (the table is the process's).
 #include "c_check.h"
+#include "ls_paths.h"
 #include <cstdarg>
 #include <cstdint>
 #include <filesystem>

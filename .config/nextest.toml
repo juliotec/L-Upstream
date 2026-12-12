@@ -6,7 +6,7 @@
 # (main's run 65521: cpuScale 2.42), and a burst of theirs can land on one frame after cpuScale's read: one try more,
 # which a real slowdown of the mod fails too (nextest names it FLAKY).
 [[profile.default.overrides]]
-filter = 'package(modtool) & test(/^testing_game::tests::the_[a-z_]+_passes_its_timed_tests$/)'
+filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$/)'
 threads-required = "num-cpus"
 retries = 1
 priority = 100
@@ -16,3 +16,17 @@ priority = 100
 [[profile.default.overrides]]
 filter = 'package(modtool) & test(/^testing_game::tests::the_(menu|fps_counter|mod_inspector)_passes_its_tests_[0-9]+$|^testing_game::tests::every_(example|system_mod)_passes_its_tests$/)'
 priority = 50
+
+# (a wall-clock bound in a debug build: beside the other tests on a loaded runner it took 5.5 s of its 5; alone it is
+# a fraction of that)
+[[profile.default.overrides]]
+filter = 'package(crash) & test(=redact::tests::a_hundred_thousand_lines_a_second_are_cheap)'
+threads-required = "num-cpus"
+
+# CI's profile (--profile ci): the default's, with a JUnit report of every test's time (target/nextest/ci/junit.xml),
+# which the Rust job keeps as an artifact and names its slowest tests from
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"

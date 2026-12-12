@@ -2,6 +2,9 @@
 # tests): on Linux under Landlock, through host/hos_file_linux.c and the link's wraps; cross-built with llvm-mingw and run
 # under Wine (or on Windows itself), through host/hos_file_windows.c. The programs are host/tests/sandbox/programs/.
 # A case skips when its tool is missing (clang, ld.lld, cargo, LONGSHOT_MINGW, wine); LS_STRICT=1 makes that a failure.
+# LONGSHOT_BUILD_CORE_EXAMPLES names a cargo target folder where build-core's Linux examples are built already, from this
+# checkout (CI's tests job builds them in one step before the checks): debug/examples/files_serve_linux and
+# libfiles_client_linux.a, game/examples/libfiles_client_linux.a. Unset, the case builds them with cargo.
 import os
 import re
 import shutil
@@ -15,6 +18,7 @@ from tests.py.support import ROOT, tmpdir
 PROGRAMS = ROOT / "host/tests/sandbox/programs"
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target")
 TARGET = TARGET if TARGET.is_absolute() else ROOT / TARGET
+BUILT = os.environ.get("LONGSHOT_BUILD_CORE_EXAMPLES")
 WINDOWS = os.name == "nt"
 
 
@@ -43,7 +47,7 @@ class Linux(unittest.TestCase):
 
     def test_files_under_landlock(self):
         need(self, sys.platform.startswith("linux"), "Linux")
-        for tool in ("clang", "ld.lld", "cargo"):
+        for tool in ("clang", "ld.lld") + (() if BUILT else ("cargo",)):
             need(self, shutil.which(tool), tool)
         text = (ROOT / "builder/crates/build-compile/src/lib.rs").read_text(encoding="utf-8")
         m = re.search(r"pub const LINUX_FILE_WRAPS: \[&str; \d+\] = \[(.*?)\];", text, re.S)
@@ -51,10 +55,14 @@ class Linux(unittest.TestCase):
         names = re.findall(r'"(\w+)"', m.group(1))
         for n in ("open64", "fopen", "opendir", "rename", "mkstemp"):
             self.assertIn(n, names)
-        for example, profile in (("files_serve_linux", "dev"), ("files_client_linux", "dev"), ("files_client_linux", "game")):
-            cargo(self, example, "--profile", profile)
-        server = TARGET / "debug/examples/files_serve_linux"
-        clients = {False: TARGET / "debug/examples/libfiles_client_linux.a", True: TARGET / "game/examples/libfiles_client_linux.a"}
+        target = Path(BUILT) if BUILT else TARGET
+        if not BUILT:
+            for example, profile in (("files_serve_linux", "dev"), ("files_client_linux", "dev"), ("files_client_linux", "game")):
+                cargo(self, example, "--profile", profile)
+        server = target / "debug/examples/files_serve_linux"
+        clients = {False: target / "debug/examples/libfiles_client_linux.a", True: target / "game/examples/libfiles_client_linux.a"}
+        for f in (server, *clients.values()):
+            self.assertTrue(f.is_file(), "%s not built (LONGSHOT_BUILD_CORE_EXAMPLES=%s)" % (f, BUILT or ""))
         # (every file call an archive the game links leaves undefined is wrapped, or known not to need it: what --wrap does
         # not list stays the system's, and Landlock refuses it)
         unwrapped = {"link", "linkat", "symlink", "symlinkat", "tmpfile", "tmpfile64", "mkdtemp", "mkfifo", "mkfifoat"}

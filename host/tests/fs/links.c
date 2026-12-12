@@ -1,6 +1,7 @@
 /* The game's file system stays inside its mounts and never works through links (host/nn_fs.c guest_path_ok, delete_tree
    over host/posix/win32_posix.c): ".." parts, \\ and : refused; deleting a save folder removes links, not their targets;
    a link is a reparse point. Linux. */
+#include "ls_paths.h"
 #include <windows.h>
 #include <dirent.h>
 #include <errno.h>

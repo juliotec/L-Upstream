@@ -1382,7 +1382,6 @@ fn examples() -> PathBuf {
 /// Every example mod's own tests, on the fake game: each must pass.
 #[test]
 fn every_example_passes_its_tests() {
-    let mut failed = Vec::new();
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(examples())
         .expect("the examples")
         .flatten()
@@ -1391,25 +1390,77 @@ fn every_example_passes_its_tests() {
         .collect();
     dirs.sort();
     assert!(dirs.len() >= 30, "the examples: {dirs:?}");
-    let mut passed = 0;
+    // (beside the other tests: an example's tests that time their script CPU are TIMED's, run alone by
+    // every_example_passes_its_timed_tests; a read of cpuScale here fails: each example's thread refuses it. The examples
+    // run side by side, a thread each, as every_system_mod_passes_its_tests runs the system mods: a run's state is its
+    // thread's)
+    let untimed = |t: &str| !timed(t);
+    let results: Vec<(Vec<String>, usize)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = dirs
+            .iter()
+            .map(|d| {
+                scope.spawn(move || {
+                    super::cpu_ref::refuse();
+                    let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let mut failed = Vec::new();
+                    let mut passed = 0;
+                    match super::run_picked(d, None, false, &mut |_| {}, Some(&untimed)) {
+                        Ok(r) => {
+                            for t in r.tests.iter().filter(|t| t.status.failed()) {
+                                failed.push(format!(
+                                    "{name}: {}: {}: {}",
+                                    t.file,
+                                    t.name,
+                                    t.message.lines().take(8).collect::<Vec<_>>().join(" | ")
+                                ));
+                            }
+                            passed += r.counts().0;
+                        }
+                        Err(e) => failed.push(format!("{name}: {e}")),
+                    }
+                    (failed, passed)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("an example's test thread")).collect()
+    });
+    let passed: usize = results.iter().map(|r| r.1).sum();
+    let failed: Vec<String> = results.into_iter().flat_map(|r| r.0).collect();
+    assert!(failed.is_empty(), "{passed} passed, {} failed:\n{}", failed.len(), failed.join("\n"));
+}
+
+/// The examples' timed tests (TIMED's), alone, as a COST_TIMED mod's: each must pass, and at least one is found.
+#[test]
+fn every_example_passes_its_timed_tests() {
+    let found = std::cell::Cell::new(0);
+    let pick = |t: &str| {
+        let is = timed(t);
+        found.set(found.get() + usize::from(is));
+        is
+    };
+    let mut failed = Vec::new();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(examples())
+        .expect("the examples")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| api::manifest::file::has(p) && p.join("test").is_dir())
+        .collect();
+    dirs.sort();
     for d in &dirs {
         let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        match run(d, None, false, &mut |_| {}) {
+        match super::run_picked(d, None, false, &mut |_| {}, Some(&pick)) {
             Ok(r) => {
-                for t in r.tests.iter().filter(|t| t.status.failed()) {
-                    failed.push(format!(
-                        "{name}: {}: {}: {}",
-                        t.file,
-                        t.name,
-                        t.message.lines().take(8).collect::<Vec<_>>().join(" | ")
-                    ));
-                }
-                passed += r.counts().0;
+                failed.extend(r.tests.iter().filter(|t| t.status.failed()).map(|t| {
+                    format!("{name}: {}: {}", t.name, t.message.lines().take(8).collect::<Vec<_>>().join(" | "))
+                }))
             }
             Err(e) => failed.push(format!("{name}: {e}")),
         }
     }
-    assert!(failed.is_empty(), "{passed} passed, {} failed:\n{}", failed.len(), failed.join("\n"));
+    if found.get() == 0 {
+        failed.push("no example test is in TIMED: take its entry out".to_owned());
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// The system mods whose tests time their own script CPU (cost ceilings times cpuScale, cpu_ref.rs), and the shards
@@ -1418,10 +1469,11 @@ fn every_example_passes_its_tests() {
 /// walk every page and control, minutes in one process). every_system_mod_passes_its_tests leaves these mods out.
 const COST_TIMED: [(&str, usize); 4] = [("menu", 16), ("mod-inspector", 3), ("fps-counter", 4), ("progress", 1)];
 
-/// The tests of COST_TIMED's mods that time their own script CPU (they read game.cpuScale), by the start of their name:
-/// a test that reads it in a shard fails, naming this list.
-const TIMED: [&str; 6] = [
+/// The tests of COST_TIMED's mods and of the examples that time their own script CPU (they read game.cpuScale), by the
+/// start of their name: a test that reads it in a shard or beside the other examples fails, naming this list.
+const TIMED: [&str; 7] = [
     "cost: ",
+    "a redraw of 64 bars and the line costs under 0.2 ms of script", // (docs/modding/examples/sparkline)
     "speed: a tab switched to is drawn whole",
     "a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing",
     "every frame well under the script budget",
@@ -1501,28 +1553,106 @@ fn system_mod_timed_tests_pass(name: &str) {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// Shard `i` of a COST_TIMED mod's other tests (every `n`th, from the `i`th, of those TIMED leaves), beside the other
+/// The known slow tests of COST_TIMED's mods (besides TIMED's), by the start of their name, with their rough time in
+/// ms (a dev PC's, Cargo.toml's opt-levels); any other counts SHARD_COST_DEFAULT. The shards are split by these costs,
+/// not by count: a slow test dealt into a shard with its share of the others made that shard the slowest test of all.
+/// A test missing here only unbalances the shards, it never drops out of them.
+const SHARD_COST: [(&str, &str, u32); 14] = [
+    ("menu", "search: finds mods and what they hold", 13_000),
+    ("menu", "every tab and page: the keys light a labelled row whole", 6_000),
+    ("menu", "a section's title clicked toggles it", 3_300),
+    ("menu", "compact: the card is a quarter of the screen wide", 3_300),
+    ("menu", "layout: every tab draws its rows", 2_700),
+    ("menu", "keys and pad reach every control of every tab and page", 1_900),
+    ("menu", "layout: every page a link opens draws its rows", 1_850),
+    ("menu", "the Keyboard and Controller pages", 1_600),
+    ("menu", "each tab and sub-page keeps its own scroll", 1_500),
+    ("menu", "Page Up and Page Down go by sections", 1_350),
+    ("menu", "a tab or page switched to is the page before", 1_200),
+    ("menu", "every page a link opens has the header", 1_150),
+    ("fps-counter", "every text whole in its Canvas", 13_000),
+    ("fps-counter", "the graph's columns by their frames' times", 1_150),
+];
+const SHARD_COST_DEFAULT: u32 = 300;
+
+fn shard_cost(name: &str, test: &str) -> u32 {
+    SHARD_COST.iter().find(|(m, t, _)| *m == name && test.starts_with(t)).map_or(SHARD_COST_DEFAULT, |c| c.2)
+}
+
+/// Each test's shard among `n`, by cost: the costliest first, each into the shard with the least so far (the lowest
+/// such): the same for every shard's run, since it depends on the names alone.
+fn shards_by_cost(name: &str, tests: &[String], n: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tests.len()).collect();
+    order.sort_by_key(|&k| std::cmp::Reverse(shard_cost(name, &tests[k])));
+    let (mut load, mut of) = (vec![0u64; n], vec![0; tests.len()]);
+    for k in order {
+        let s = (0..n).min_by_key(|&s| load[s]).expect("a shard");
+        load[s] += u64::from(shard_cost(name, &tests[k]));
+        of[k] = s;
+    }
+    of
+}
+
+/// Shard `i` of a COST_TIMED mod's other tests (of those TIMED leaves, [`shards_by_cost`]'s `i`th), beside the other
 /// tests: a read of cpuScale fails there. Each shard must pass at least one, and the shards together the mod's floor.
 fn system_mod_shard_passes(name: &str, i: usize) {
     let n = COST_TIMED.iter().find(|(m, _)| *m == name).map(|(_, n)| *n).expect("a COST_TIMED mod");
     super::cpu_ref::refuse();
-    let j = std::cell::Cell::new(0);
-    let pick = |t: &str| {
-        if timed(t) {
-            return false;
+    let dir = system_mods().join(name);
+    // (the names first, in a run that picks none)
+    let names = std::cell::RefCell::new(Vec::new());
+    let list = |t: &str| {
+        if !timed(t) {
+            names.borrow_mut().push(t.to_owned());
         }
-        let k = j.get();
-        j.set(k + 1);
-        k % n == i
+        false
     };
-    let failed = system_mod_picked_failures(&system_mods().join(name), Some(&pick), 1);
+    let listed = super::run_picked(&dir, None, false, &mut |_| {}, Some(&list));
+    let names = names.into_inner();
+    let mine: std::collections::HashSet<&str> =
+        shards_by_cost(name, &names, n).iter().zip(&names).filter(|(s, _)| **s == i).map(|(_, t)| t.as_str()).collect();
+    let pick = |t: &str| mine.contains(t);
+    let mut failed = system_mod_picked_failures(&dir, Some(&pick), 1);
+    if let Err(e) = listed {
+        failed.push(format!("{name}: listing its tests: {e}"));
+    }
     // (the shards' floors together: at least the mod's own, with as many shards as tests at least)
     let floor = passed_floor(name);
-    let mut failed = failed;
-    if j.get() < floor.max(n) {
-        failed.push(format!("{name}: {} tests besides TIMED's, fewer than {}", j.get(), floor.max(n)));
+    if names.len() < floor.max(n) {
+        failed.push(format!("{name}: {} tests besides TIMED's, fewer than {}", names.len(), floor.max(n)));
+    }
+    // (a renamed test's cost line would be stale unseen)
+    for (_, t, _) in SHARD_COST.iter().filter(|c| c.0 == name) {
+        if !names.iter().any(|x| x.starts_with(t)) {
+            failed.push(format!("{name}: no test starts with SHARD_COST's {t:?}: rename or drop it"));
+        }
+    }
+    // (two tests of one name would both be picked by the shard of either)
+    let unique: std::collections::HashSet<&String> = names.iter().collect();
+    if unique.len() != names.len() {
+        failed.push(format!("{name}: two of its tests have one name"));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The cost split deals every test to exactly one shard, none empty, and keeps a slow test apart from the others.
+#[test]
+fn the_shards_by_cost_cover_each_test_once() {
+    for (name, n) in COST_TIMED {
+        let mut tests: Vec<String> = (0..40).map(|k| format!("test {k}")).collect();
+        tests.extend(SHARD_COST.iter().filter(|c| c.0 == name).map(|c| format!("{} (and more)", c.1)));
+        let of = shards_by_cost(name, &tests, n);
+        assert_eq!(of.len(), tests.len());
+        for s in 0..n {
+            assert!(of.contains(&s), "{name}: shard {s} empty");
+        }
+        assert!(of.iter().all(|&s| s < n));
+    }
+    // (the heaviest alone in its shard when the rest fill the others)
+    let tests: Vec<String> =
+        ["search: finds mods and what they hold", "a", "b", "c"].iter().map(|t| (*t).to_owned()).collect();
+    let of = shards_by_cost("menu", &tests, 2);
+    assert!(of[1..].iter().all(|&s| s != of[0]), "{of:?}");
 }
 
 /// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side: each must pass (tests

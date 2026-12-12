@@ -47,26 +47,48 @@ fn every_simd_word_lowers_to_valid_ir() {
         (0xbf00_0000, 0x0d00_0000),
         (0x3a00_0000, 0x2c00_0000),
     ];
-    let (mut lowered, mut mid) = (0, NanMidStats::default());
+    // (the words drawn first, in the same order; then checked on a thread per part, each word as before)
+    let mut words = Vec::with_capacity(groups.len() * 100_000);
     for &(mask, value) in &groups {
         for _ in 0..100_000 {
-            let w = (xorshift(&mut state) & !mask) | value;
-            let Some(insn) = a64::decode(w) else { continue };
-            let mut f = Function::new(0x8000_0000);
-            let b = f.start;
-            if lower(&mut f, b, 0x8000_0000, &insn).is_ok() {
-                lowered += 1;
-                f.terminate(b, Term::Return);
-                if let Err(e) = f.verify() {
-                    panic!("{w:#010x} ({insn}): {e}\n{f}");
-                }
-                // (and with the float slow paths' middle path: its helpers verify too)
-                mid += nan_mid(&mut f);
-                if let Err(e) = f.verify() {
-                    panic!("{w:#010x} ({insn}) with the middle path: {e}\n{f}");
-                }
-            }
+            words.push((xorshift(&mut state) & !mask) | value);
         }
+    }
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let parts: Vec<Result<(usize, NanMidStats), String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = words
+            .chunks(words.len().div_ceil(threads))
+            .map(|part| {
+                scope.spawn(move || {
+                    let (mut lowered, mut mid) = (0, NanMidStats::default());
+                    for &w in part {
+                        let Some(insn) = a64::decode(w) else { continue };
+                        let mut f = Function::new(0x8000_0000);
+                        let b = f.start;
+                        if lower(&mut f, b, 0x8000_0000, &insn).is_ok() {
+                            lowered += 1;
+                            f.terminate(b, Term::Return);
+                            if let Err(e) = f.verify() {
+                                return Err(format!("{w:#010x} ({insn}): {e}\n{f}"));
+                            }
+                            // (and with the float slow paths' middle path: its helpers verify too)
+                            mid += nan_mid(&mut f);
+                            if let Err(e) = f.verify() {
+                                return Err(format!("{w:#010x} ({insn}) with the middle path: {e}\n{f}"));
+                            }
+                        }
+                    }
+                    Ok((lowered, mid))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("a part's thread")).collect()
+    });
+    let (mut lowered, mut mid) = (0, NanMidStats::default());
+    for part in parts {
+        let (l, m) = part.unwrap_or_else(|e| panic!("{e}"));
+        lowered += l;
+        mid += m;
     }
     assert!(lowered > 100_000, "{lowered} lowered");
     assert!(mid.mid > 1000 && mid.mid < mid.checks, "{mid:?}");

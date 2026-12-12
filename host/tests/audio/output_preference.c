@@ -1,6 +1,7 @@
 /* The start's Output device comes from the settings file the builder said (TEST_SAID stands in for its hello), never
    from a second reader beside the game: not HOS_OPTIONS_FILE, not LONGSHOT_PROFILE alone; none said, none read. Each
    case a fresh process (the choice is made once); the files are never changed. */
+#include "ls_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

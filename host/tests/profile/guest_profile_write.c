@@ -1,6 +1,7 @@
 /* host/guest_profile.c's writes from two threads at once (the timer thread's and the one at exit): one at a time, each
    file whole, none failing, and none after the last (at exit). Includes the file as it is (its functions are static). */
 #include "host/guest_profile.c"
+#include "ls_paths.h"
 #include <pthread.h>
 
 /* (host/posix's: the timer thread is never started here, HOS_GUEST_PROFILE unset) */
@@ -23,7 +24,9 @@ int main(void) {
     static char path[1024], err[1024];
     snprintf(path, sizeof path, "%s/tmp/guest_profile.txt", LS_BUILD);
     snprintf(err, sizeof err, "%s.err", path);
-    if (system("mkdir -p " LS_BUILD "/tmp") || !freopen(err, "w", stderr)) return 2;
+    static char mk[1100];
+    snprintf(mk, sizeof mk, "mkdir -p '%s/tmp'", LS_BUILD);
+    if (system(mk) || !freopen(err, "w", stderr)) return 2;
     out = path;
     for (int i = 0; i < 4096; i++) counts[i] = (uint64_t)i + 1;
     lsp_register(counts, 4096, "unit_a");

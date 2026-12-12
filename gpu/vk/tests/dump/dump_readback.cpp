@@ -4,6 +4,7 @@
 #define VK_NO_PROTOTYPES
 #define _CRT_SECURE_NO_WARNINGS
 #include "self_run.h"
+#include "ls_paths.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include <vulkan/vulkan.h>
 #include "std_all.h"

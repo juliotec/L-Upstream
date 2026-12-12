@@ -2,6 +2,7 @@
 # backups, the guards, and the Hookshot import's checks. Temp folders and made-up saves only.
 from tests.py.support import ROOT, load
 import contextlib
+import functools
 import io
 import os
 from pathlib import Path
@@ -756,6 +757,7 @@ class Hookshot(Case):
         self.assertIn("close Hookshot first", err)
         self.assertEqual(tree(self.hs), before)
 
+@functools.lru_cache(maxsize=None)   # (bytes: every test may share one)
 def picture_jpeg(width, height):
     grey = saves.grey_jpeg(width, height)
     head = grey[:grey.index(b"\xff\xda") + 14]

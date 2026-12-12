@@ -1565,7 +1565,11 @@ mod tests {
         assert!(text.contains("stick_dead_zone_percent = 10"), "written under its own key\n{text}");
         assert!(!text.contains("stick_dead_zone ") && !text.contains("drs_target "), "the old lines gone\n{text}");
         let again = next_start(&d);
-        assert_eq!((again.snapshot().stick_dead_zone_percent, again.snapshot().drs_target_fps), (10, 60), "the restart");
+        assert_eq!(
+            (again.snapshot().stick_dead_zone_percent, again.snapshot().drs_target_fps),
+            (10, 60),
+            "the restart"
+        );
         // (the slider's own line wins; an index past the old list is the default)
         let own = doc("stick_dead_zone=2\nstick_dead_zone_percent=33\ndrs_target=99\n", &[]);
         assert_eq!((own.snapshot().stick_dead_zone_percent, own.snapshot().drs_target_fps), (33, 0));
@@ -2104,7 +2108,11 @@ fog_sky_scattering_percent = 150
         assert!(d.flush());
         drop(d);
         let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
-        assert_eq!(d.file_line("stick_dead_zone_percent").as_deref(), Some("30"), "unchanged in the launcher: the game's pick");
+        assert_eq!(
+            d.file_line("stick_dead_zone_percent").as_deref(),
+            Some("30"),
+            "unchanged in the launcher: the game's pick"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

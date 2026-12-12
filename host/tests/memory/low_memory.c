@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "longshot_env.h"
+#include "ls_paths.h"
 #include <stdint.h>
 #include <stddef.h>
 #if defined(__linux__) && !defined(_WIN32)
@@ -52,9 +53,10 @@ static int sysinfo(struct sysinfo *m) {
     return query_failed;
 }
 #endif
-/* A fake /sys/class/drm and /dev/dri (a folder each) and a fake driver query: the production code reads them through these. */
-#define HOS_DRM_SYSFS LS_BUILD "/low_memory_sysfs_" LOW_MEMORY_TAG
-#define HOS_DRM_DEV LS_BUILD "/low_memory_dev_" LOW_MEMORY_TAG
+/* A fake /sys/class/drm and /dev/dri (a folder each) and a fake driver query: the production code reads them through these.
+   (relative to the build folder, which main makes the current one: the production code pastes them into literals) */
+#define HOS_DRM_SYSFS "low_memory_sysfs_" LOW_MEMORY_TAG
+#define HOS_DRM_DEV "low_memory_dev_" LOW_MEMORY_TAG
 #define HOS_DRM_IOCTL fake_ioctl
 #if defined(__linux__) && !defined(_WIN32)
 static int fake_apu, fake_ioctl_fails, ioctls;
@@ -140,6 +142,9 @@ _Static_assert(HOS_AMDGPU_FUSION == AMDGPU_IDS_FLAGS_FUSION, "the APU flag chang
 _Static_assert(HOS_AMDGPU_INFO_REQUEST == DRM_IOCTL_AMDGPU_INFO, "the info ioctl changed");
 #endif
 int main(void) {
+#if defined(__linux__) && !defined(_WIN32)
+    if (chdir(LS_BUILD) != 0) return 2;
+#endif
     static const unsigned long long cases[][2] = {
         {7639, 32767}, {8192, 0}, {8192, 2047}, {8192, 2048},
         {10239, 0}, {10239, 32768}, {10240, 0}, {16384, 0}, {98304, 32768}};

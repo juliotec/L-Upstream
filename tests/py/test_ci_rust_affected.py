@@ -132,17 +132,21 @@ class Workflow(unittest.TestCase):
                   if "ci_source_times.py record" in st or ("cache/save@" in st and re.search(r"key: cargo-", st))]
         self.assertGreaterEqual(len(writes), 8)
         for st in writes:
-            self.assertIn("if: ${{ success() && needs.plan.outputs.save == 'true'", st, st[:200])
+            # (main's, or a pull request's own on a runner that had none of main's: success() either way)
+            if "github.event_name == 'pull_request'" in st:
+                self.assertIn("if: ${{ success() && github.event_name == 'pull_request' && steps.cargo-cache.outputs.cache-matched-key == '' }}", st, st[:200])
+            else:
+                self.assertIn("if: ${{ success() && needs.plan.outputs.save == 'true'", st, st[:200])
 
     def test_the_rust_job(self):
         rust, quick = job("rust"), job("quick")
         for n in ('git diff --name-only --no-renames -z "$merge_base" HEAD', "scripts/ci_merge_base.sh",
                   "AFFECTED: ${{ github.event_name == 'pull_request' && needs.plan.outputs.tier == 'full' }}",
                   "python3 -I scripts/ci_rust_affected.py --files-from", "steps.affected.outputs.cloth == 'true'",
-                  'cargo nextest run --workspace --exclude modtool --locked --no-fail-fast --no-tests=warn -E "$FILTER"',
-                  'if [ "$MODTOOL" = true ]; then cargo nextest run -p modtool'):
+                  'cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast --no-tests=warn -E "$FILTER"',
+                  'if [ "$MODTOOL" = true ]; then cargo nextest run --profile ci -p modtool'):
             self.assertIn(n, rust)
-        self.assertNotIn("cargo nextest run -p ", rust.replace("cargo nextest run -p modtool", ""))
+        self.assertNotIn("cargo nextest run --profile ci -p ", rust.replace("cargo nextest run --profile ci -p modtool", ""))
         self.assertNotIn("cargo clippy", rust)   # (the workspace is checked once a push, by quick)
         self.assertNotIn("cargo check", quick)
         self.assertIn("cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings", quick)

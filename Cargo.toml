@@ -317,6 +317,92 @@ opt-level = 3
 [profile.dev.package.ruzstd]
 opt-level = 3
 
+# (the mod tool's tests again: the TOML, font, text-shaping and layout crates its fake game reads mods and lays out
+# their UI with, the zip and CRC code a package is checked with, and the fake host. Optimised: modtool's tests 77 s ->
+# 29 s on a dev PC, mod-store's large-entry test 23 s -> 2.5 s. An opt-level alone keeps the dev profile's debug
+# assertions and overflow checks in our crates)
+[profile.dev.package.toml]
+opt-level = 2
+
+[profile.dev.package.toml_parser]
+opt-level = 2
+
+[profile.dev.package.toml_edit]
+opt-level = 2
+
+[profile.dev.package.toml_datetime]
+opt-level = 2
+
+[profile.dev.package.winnow]
+opt-level = 2
+
+[profile.dev.package.indexmap]
+opt-level = 2
+
+[profile.dev.package.hashbrown]
+opt-level = 2
+
+[profile.dev.package.fontique]
+opt-level = 2
+
+[profile.dev.package.read-fonts]
+opt-level = 2
+
+[profile.dev.package.skrifa]
+opt-level = 2
+
+[profile.dev.package.harfrust]
+opt-level = 2
+
+[profile.dev.package.parley]
+opt-level = 2
+
+[profile.dev.package.parley_engine]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
+[profile.dev.package.icu_segmenter]
+opt-level = 2
+
+[profile.dev.package.icu_properties]
+opt-level = 2
+
+[profile.dev.package.icu_collections]
+opt-level = 2
+
+[profile.dev.package.icu_normalizer]
+opt-level = 2
+
+[profile.dev.package.zerovec]
+opt-level = 2
+
+[profile.dev.package.zerotrie]
+opt-level = 2
+
+[profile.dev.package.smallvec]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.crc32fast]
+opt-level = 2
+
+[profile.dev.package.adler2]
+opt-level = 2
+
+[profile.dev.package.host-sys]
+opt-level = 2
+
+[profile.dev.package.content]
+opt-level = 2
+
+# (the zip reader and its CRC-32: mod-store's large-entry test unpacks and checks 512 MiB through them)
+[profile.dev.package.mod-archive]
+opt-level = 2
+
 [profile.release]
 debug = "line-tables-only"
 # (an arithmetic overflow on what a .nup or a game folder says stops the build with internal_error, never wraps into

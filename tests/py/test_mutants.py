@@ -94,6 +94,25 @@ class OutputField(unittest.TestCase):
         with self.assertRaises(SystemExit):   # (a build_fails mutant never runs)
             cuts._cmake_output("c", {"name": "m", "output": "x", "build_fails": True, "build_error": "y"})
 
+class LinePaths(unittest.TestCase):
+    """A cut's #line names its source by the path from the build folder, so ccache finds the file there and the cached
+    result fits any checkout's location (review F6); across Windows drives, the absolute path (F9)"""
+    CUT = {"source": "tests/tools/cuts.py", "whole": True}
+
+    def line_path(self, text):
+        return next(line for line in text.splitlines() if line.startswith("#line ")).split('"')[1]
+
+    def test_the_path_is_relative_to_the_build_and_resolves_there(self):
+        build = cuts.ROOT / "build" / "a" / "b"
+        path = self.line_path(cuts.make("c", self.CUT, build=build))
+        self.assertFalse(Path(path).is_absolute(), path)
+        self.assertEqual((build / path).resolve(), (cuts.ROOT / "tests/tools/cuts.py").resolve())
+
+    def test_another_drive_gives_the_absolute_path(self):
+        with mock.patch.object(cuts.os.path, "relpath", side_effect=ValueError("path is on mount 'D:'")):
+            path = self.line_path(cuts.make("c", self.CUT, build=Path("D:/build")))
+        self.assertEqual(path, (cuts.ROOT / "tests/tools/cuts.py").as_posix())
+
 
 if __name__ == "__main__":
     unittest.main()

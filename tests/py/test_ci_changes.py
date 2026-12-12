@@ -468,14 +468,98 @@ class WorkflowCargoCacheTests(unittest.TestCase):
         saves = self.saves(self.text)
         self.assertGreaterEqual(len(saves), 4)   # (clippy, release-builder, dev, rust-release)
         for st in saves:
-            self.assertIn("needs.plan.outputs.save == 'true'", st)
+            # (a pull request writes only its own cargo-dev-pr<N>- entry, which main never restores)
+            if "github.event_name == 'pull_request'" in st:
+                self.assertIn("if: ${{ success() && github.event_name == 'pull_request' && steps.cargo-cache.outputs.cache-matched-key == '' }}", st)
+                self.assertIn("key: cargo-dev-pr${{ github.event.pull_request.number }}-", st)
+            else:
+                self.assertIn("needs.plan.outputs.save == 'true'", st)
+        for restore in re.findall(r"restore-keys: \|\n((?:            .*\n)+)", self.text):
+            self.assertNotRegex(restore.split("cargo-dev-pr")[0], r"cargo-dev-pr", "main's keys come first")
 
     def test_one_cache_of_the_workspaces_dev_builds(self):
         self.assertNotIn("cargo-build-", self.text)
         self.assertNotIn("cargo-rust-${{", self.text)
         self.assertNotIn("cargo-quick-", self.text)
         jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text))
-        for job in ("build", "rust", "windows-compile"):   # (the tests job builds no Rust)
+        for job in ("build", "rust", "windows-compile", "tests"):
             self.assertIn("key: cargo-dev-", jobs[job], job)
         self.assertEqual([j for j, body in jobs.items() if any("key: cargo-dev-" in st for st in self.saves(body))],
                          ["rust"])
+
+
+class WorkflowTestProgramsTests(unittest.TestCase):
+    """The tests job starts with the plan, not after the build job: it builds the checks' programs itself, once, from
+    its own checkout (scripts/ci_test_programs.sh), and main's rust job builds the same for the cargo cache"""
+
+    def setUp(self):
+        self.text = (ROOT / ".forgejo" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text))
+        self.script = (ROOT / "scripts" / "ci_test_programs.sh").read_text(encoding="utf-8")
+
+    def test_tests_needs_only_the_plan(self):
+        tests = self.jobs["tests"]
+        self.assertIn("\n    needs: plan\n", tests)
+        self.assertNotIn("build-${{ github.sha }}", tests)
+        self.assertNotIn("ci_build_artifact.sh", tests)
+        steps = re.findall(r"\n      - name: (.*)", tests)
+        order = [next(i for i, st in enumerate(steps) if st.startswith(n)) for n in
+                 ("Restore the workspace's cargo cache", "The generated shaders", "The checks' programs", "Every check")]
+        self.assertEqual(order, sorted(order), steps)
+        self.assertIn("run: scripts/ci_test_programs.sh --github-env", tests)
+
+    def test_main_caches_what_the_tests_build(self):
+        step = next(st for st in re.split(r"\n      - ", self.jobs["rust"]) if "for the cache" in st)
+        self.assertIn("run: scripts/ci_test_programs.sh\n", step + "\n")
+        self.assertIn("needs.plan.outputs.save == 'true'", step)
+
+    def test_full_still_waits_for_build_and_tests(self):
+        needs = re.search(r"\n    needs: \[(.*)\]", self.jobs["full"]).group(1).split(", ")
+        for job in ("build", "tests", "renderer", "tests-extra"):
+            self.assertIn(job, needs)
+
+    def test_every_variable_is_read_by_its_check(self):
+        readers = {
+            "LONGSHOT_BUILDER": "tests/py/test_lifter_semantics.py",
+            "LONGSHOT_RECORD_CHILD": "host/tests/crash/record.cpp",
+            "LONGSHOT_BUILD_CORE_EXAMPLES": "tests/py/test_builder_integration.py",
+            "LONGSHOT_RESHADE_PREPROCESSOR": "scripts/reshade/check_fx.py",
+        }
+        for var, reader in readers.items():
+            self.assertIn('echo "%s=' % var, self.script, var)
+            self.assertIn(var, (ROOT / reader).read_text(encoding="utf-8"), reader)
+        # (build-core's examples as test_builder_integration builds them itself, every profile it reads)
+        self.assertIn("--example files_serve_linux --example files_client_linux", self.script)
+        self.assertIn("--profile game --example files_client_linux", self.script)
+        self.assertIn("--release --example reshade_preprocessor --target-dir target/checks", self.script)
+
+
+class CiImageTagTests(unittest.TestCase):
+    """An image's tag hashes mise.toml's [tools] table, not the whole file: a task's edit keeps main's image, a pin's
+    change (the Rust's among them) makes a new one"""
+
+    def tag(self, mise):
+        import shutil
+        import subprocess
+        from tests.py.support import tmpdir
+        d = tmpdir(self)
+        inputs = subprocess.run(["bash", str(ROOT / "scripts/linux/ci_image.sh"), "inputs"], capture_output=True, text=True,
+                                check=True).stdout.split()
+        for f in inputs:
+            (d / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / f, d / f)
+        (d / "mise.toml").write_text(mise, encoding="utf-8")
+        return subprocess.run(["bash", str(d / "scripts/linux/ci_image.sh"), "tag", "checks"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+
+    def test_tasks_do_not_change_the_tag(self):
+        mise = (ROOT / "mise.toml").read_text(encoding="utf-8")
+        self.assertIn("\n[tools]\n", mise)
+        base = self.tag(mise)
+        self.assertRegex(base, r"^[0-9a-f]{16}$")
+        self.assertEqual(self.tag(mise.replace("\n[tasks.rust]\n", "\n[tasks.rust]\n# (a comment)\n", 1)), base)
+        self.assertEqual(self.tag(mise + "\n[tasks.new]\nrun = 'true'\n"), base)
+        rust = re.search(r'^rust = \{ version = "([0-9.]+)"', mise, re.M)
+        self.assertTrue(rust)
+        self.assertNotEqual(self.tag(mise.replace(rust.group(0), rust.group(0).replace(rust.group(1), "0.0.1"))), base)
+        self.assertNotEqual(self.tag(mise.replace("\n[tools]\n", "\n[tools]\nnew-tool = \"1\"\n", 1)), base)

@@ -15,6 +15,7 @@ or, with `build_fails = true` (say why in a comment), it must fail to compile wi
 compiler message `build_error` (a regex) names. Standard library only.
 """
 import argparse
+import os
 import re
 import sys
 import tomllib
@@ -211,7 +212,7 @@ def _replace(text, pairs, what):
     return text
 
 
-def make(name, cut, mutant=None):
+def make(name, cut, mutant=None, build=None):
     where = "%s (cut %s)" % (cut["source"], name)
     path = ROOT / cut["source"]
     try:
@@ -229,8 +230,14 @@ def make(name, cut, mutant=None):
             piece, at = src, 0
         else:
             raise CutError("cuts: %s: a part needs block, between or whole" % name)
-        # (compiler messages name the source's own lines)
-        pieces.append('#line %d "%s"\n%s' % (src.count("\n", 0, at) + 1, cut["source"], piece))
+        # (compiler messages name the source's own lines, by its path from the build folder the compiler runs in:
+        # ccache (4.9, CI's) reads each #line's file from there (a path from the checkout made every compile uncached),
+        # and an absolute path would tie the cached result to the checkout's location, CI's runners differing)
+        try:
+            line_path = Path(os.path.relpath(path, build)).as_posix() if build else path.as_posix()
+        except ValueError:   # (Windows: the build on another drive than the source, so no relative path: the absolute one)
+            line_path = path.as_posix()
+        pieces.append('#line %d "%s"\n%s' % (src.count("\n", 0, at) + 1, line_path, piece))
     text = "\n".join(pieces)
     for s in cut.get("strip", []):
         text = STRIPS[s](text)
@@ -302,7 +309,7 @@ def cmake(out, dirs):
     for (toml, source), names in groups.items():
         outs = " ".join('"${LS_GEN}/cut/%s.inc"' % n for n in names)
         lines.append('add_custom_command(OUTPUT %s COMMAND "${Python3_EXECUTABLE}" -I "%s" cuts "${LS_GEN}/cut" %s '
-                     '--dir "%s" DEPENDS "%s" "%s" "%s" VERBATIM)'
+                     '--dir "%s" --build "${CMAKE_BINARY_DIR}" DEPENDS "%s" "%s" "%s" VERBATIM)'
                      % (outs, me, " ".join(names), Path(toml).parent.as_posix(), (ROOT / source).as_posix(),
                         toml.as_posix(), me))
     for name, cut in cuts.items():
@@ -313,7 +320,7 @@ def cmake(out, dirs):
         for i in range(len(cut.get("mutant", []))):
             o = "${LS_GEN}/mutants/%s_%d/cut/%s.inc" % (name, i, name)
             lines.append('add_custom_command(OUTPUT "%s" COMMAND "${Python3_EXECUTABLE}" -I "%s" cut %s "%s" --mutant %d%s '
-                         'DEPENDS "%s" "%s" "%s" VERBATIM)' % (o, me, name, o, i, dirs, dep, cut["_toml"].as_posix(), me))
+                         '--build "${CMAKE_BINARY_DIR}" DEPENDS "%s" "%s" "%s" VERBATIM)' % (o, me, name, o, i, dirs, dep, cut["_toml"].as_posix(), me))
         mutants = cut.get("mutant", [])
         lines.append("set(LS_CUT_MUTANTS_%s %d)" % (name, len(mutants)))
         fields = {"NAMES": lambda m: m["name"].replace(";", ",").replace('"', "'"),
@@ -337,10 +344,12 @@ def main():
     c.add_argument("out")
     c.add_argument("--mutant", type=int)
     c.add_argument("--dir", action="append", default=[])
+    c.add_argument("--build")   # (the build folder, where the compiler runs: #line paths are relative to it)
     g = sub.add_parser("cuts")   # (several cuts, each to <gen>/<name>.inc)
     g.add_argument("gen")
     g.add_argument("names", nargs="+")
     g.add_argument("--dir", action="append", default=[])
+    g.add_argument("--build")
     a = p.parse_args()
     if a.cmd == "cmake":
         return cmake(a.out, a.dirs)
@@ -349,12 +358,12 @@ def main():
         for name in a.names:
             if name not in cuts:
                 raise CutError("cuts: no cut %r in a cuts.toml" % name)
-            write_if_changed(Path(a.gen) / ("%s.inc" % name), make(name, cuts[name]))
+            write_if_changed(Path(a.gen) / ("%s.inc" % name), make(name, cuts[name], build=a.build))
         return 0
     cuts = load(a.dir)
     if a.name not in cuts:
         raise CutError("cuts: no cut %r in a cuts.toml" % a.name)
-    write_if_changed(a.out, make(a.name, cuts[a.name], a.mutant))
+    write_if_changed(a.out, make(a.name, cuts[a.name], a.mutant, a.build))
 
 
 if __name__ == "__main__":

@@ -597,12 +597,13 @@ fn one_value(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<St
         let text = raw.trim_matches('"');
         let picked = if raw.starts_with('"') {
             // (a quoted one: the name, else the place a choice's index read from a string was)
-            was.iter().find(|(label, _)| name_of(label) == text).or_else(|| text.parse::<usize>().ok().and_then(|i| was.get(i)))
+            was.iter()
+                .find(|(label, _)| name_of(label) == text)
+                .or_else(|| text.parse::<usize>().ok().and_then(|i| was.get(i)))
         } else {
-            raw.parse::<usize>().ok().map_or_else(
-                || was.iter().find(|(label, _)| name_of(label) == text),
-                |i| was.get(i),
-            )
+            raw.parse::<usize>()
+                .ok()
+                .map_or_else(|| was.iter().find(|(label, _)| name_of(label) == text), |i| was.get(i))
         };
         return match picked {
             Some((_, number)) => one_value(schema, id, d.key.as_ref(), &number.to_string(), bad),

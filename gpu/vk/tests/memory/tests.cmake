@@ -92,8 +92,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     list(APPEND span_asm "${CMAKE_CURRENT_BINARY_DIR}/span_heat_${plain}.s")
   endforeach()
   add_custom_target(span_heat_asm DEPENDS ${span_asm})
-  ls_test(span_heat_lock SOURCES span_heat_lock.cpp DEFINES "LS_SPAN_ASM_PLAIN=\"${CMAKE_CURRENT_BINARY_DIR}/span_heat_true.s\""
-          "LS_SPAN_ASM_LOCKED=\"${CMAKE_CURRENT_BINARY_DIR}/span_heat_false.s\"")
+  # (the assembly's path from the build folder: an absolute path on the compile line would tie ccache to the checkout's place)
+  file(RELATIVE_PATH span_asm_dir "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+  ls_test(span_heat_lock SOURCES span_heat_lock.cpp DEFINES "LS_SPAN_ASM_PLAIN=\"${span_asm_dir}/span_heat_true.s\""
+          "LS_SPAN_ASM_LOCKED=\"${span_asm_dir}/span_heat_false.s\"")
   add_dependencies(${LS_AREA}.span_heat_lock span_heat_asm)
 endif()
 # (batch 40: a failed import held, issue 218)

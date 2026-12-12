@@ -52,6 +52,8 @@ set(LS_VULKAN_HEADERS "" CACHE PATH "Vulkan headers' include folder")
 set(LS_SPIRV_HEADERS "" CACHE PATH "SPIR-V headers' include folder")
 set(LS_GLSLANG "" CACHE FILEPATH "glslangValidator")
 set(LS_SPIRV_VAL "" CACHE FILEPATH "spirv-val")
+# (every check's environment: tests/support/ls_paths.h reads them; tests/test.py gives the mutants the same)
+set(ls_paths_env "LS_REPO=${REPO}" "LS_BUILD=${CMAKE_BINARY_DIR}" "LS_SPIRV_VAL=${LS_SPIRV_VAL}" "LS_GLSLANG=${LS_GLSLANG}")
 foreach(t vulkan_headers spirv_headers glslang spirv_val)
   string(TOUPPER "LS_${t}" v)
   if(${v})
@@ -387,8 +389,9 @@ function(ls_test id)
     if(LS_VULKAN_HEADERS)
       target_include_directories(${target} SYSTEM PRIVATE "${LS_VULKAN_HEADERS}")
     endif()
-    target_compile_definitions(${target} PRIVATE ${defs} "LS_REPO=\"${REPO}\"" "LS_BUILD=\"${CMAKE_BINARY_DIR}\""
-                               "LS_SPIRV_VAL=\"${LS_SPIRV_VAL}\"" "LS_GLSLANG=\"${LS_GLSLANG}\"")
+    # (the checkout, the build folder and the shader tools reach a check through its environment (ls_paths.h), never its
+    # compile line: an absolute path there kept ccache from hitting in a checkout at another path, CI's other runners)
+    target_compile_definitions(${target} PRIVATE ${defs})
     if(T_WARN)
       target_compile_options(${target} PRIVATE ${test_opt} -Wall -Wextra -Werror "-Wno-#warnings" ${T_FLAGS})
     else()
@@ -441,7 +444,7 @@ function(ls_test id)
       # judges SKIP_REGULAR_EXPRESSION ahead of the exit status and FAIL_REGULAR_EXPRESSION: a SKIP: line hides every
       # failure of the run, so a check that goes on after a partial skip prints NOTE: instead. test.py --strict fails
       # on a skip not labelled may_skip; a gpu check with LS_GPU=1 never skips: it prints UNAVAILABLE: and fails)
-      set_tests_properties(${id} PROPERTIES LABELS "${labels}" ENVIRONMENT "LS_REPO=${REPO};${T_ENV}"
+      set_tests_properties(${id} PROPERTIES LABELS "${labels}" ENVIRONMENT "${ls_paths_env};${T_ENV}"
                            SKIP_REGULAR_EXPRESSION "(^|\n)SKIP:")
       if(T_TIMEOUT)
         set_tests_properties(${id} PROPERTIES TIMEOUT ${T_TIMEOUT})

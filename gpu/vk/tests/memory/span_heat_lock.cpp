@@ -3,7 +3,8 @@
 #include "check.h"
 #include <regex>
 
-static int locks(const char* path) {
+static int locks(const char* rel) {   // (rel: from the build folder)
+    const std::string path = std::string(LS_BUILD) + "/" + rel;
     const std::string s = read_file(path);
     REQUIRE_MESSAGE(!s.empty(), "no assembly at ", path);
     const std::regex lock(R"((^|\n)[ \t]*lock\b)");

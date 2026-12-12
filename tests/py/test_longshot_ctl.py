@@ -16,6 +16,13 @@ from pathlib import Path
 
 CTL = ROOT / "scripts" / "longshot_ctl.py"
 
+def setUpModule():
+    # (the bridge's waits look again every 10 ms instead of 50: the same waits, ended sooner. Set before the bridge is
+    # loaded, and inherited by every run's owner and longshot_ctl.py started from here)
+    env = mock.patch.dict(os.environ, LONGSHOT_BRIDGE_POLL="0.01")
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+
 def load(name, path):
     return support.load(path, name)
 
@@ -257,7 +264,7 @@ def serve(f):
             continue
         elif cmd == "relaunch":
             f.write((json.dumps(dict(r, relaunching=True)) + "\n").encode())
-            time.sleep(0.2)   # (the client has the reply before the stand-in goes, as the game's flush sees to)
+            time.sleep(0.05)   # (the client has the reply before the stand-in goes, as the game's flush sees to)
             if os.environ.get("FAKE_RELAUNCH_EXIT"):   # (a restart not taken: the game only exits, as hos_close.c logs)
                 f.flush_and_exit()
             f.flush_and_relaunch()
@@ -770,13 +777,13 @@ class Sessions(unittest.TestCase):
 
     def test_the_session_goes_on_through_a_relaunch(self):
         session = self.start(profile="test")
-        time.sleep(0.5)   # (the client takes a status for the new game's when its uptime is no longer than the wait: an old one
+        time.sleep(0.15)   # (the client takes a status for the new game's when its uptime is no longer than the wait: an old one
         before = session.info()
         self.assertTrue(self.relaunched(session, 30)["ok"])
         after = session.info()
         self.assertEqual((after["pid"], after["process_start"]), (before["pid"], before["process_start"]))
         self.assertNotIn("relaunch", after, "nothing to follow: the run's process is the same")
-        time.sleep(0.5)
+        time.sleep(0.25)   # (five of the owner's polls: it did not take the relaunch for an exit)
         self.assertEqual(session.info()["state"], "running")
         self.assertEqual(json.loads(ctl("--json", "--run", str(session.folder), "show", check=0).stdout)["pid"], after["pid"])
         self.assertEqual(session.request("status")["state"], "play")
@@ -787,8 +794,8 @@ class Sessions(unittest.TestCase):
 
     def test_a_relaunch_that_does_not_come_back_ends_the_run(self):
         session = self.start(profile="test", env={"FAKE_RELAUNCH_EXIT": "1"})
-        time.sleep(0.5)   # (as above: older than the client's wait)
-        self.assertIsNone(self.relaunched(session, 1), "it did not answer again")
+        time.sleep(0.15)   # (as above: older than the client's wait)
+        self.assertIsNone(self.relaunched(session, 0.5), "it did not answer again")
         deadline = time.monotonic() + 10
         while session.info()["state"] not in ("finished", "failed") and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -897,24 +904,43 @@ class Sessions(unittest.TestCase):
             self.start(profile="test", repo=str(repo))
 
     def test_ready_levels_and_cleanup(self):
-        for level, values in (("bridge", {"FAKE_PRESENT_AFTER": "99", "FAKE_PLAY_AFTER": "99"}),
-                              ("present", {"FAKE_PRESENT_AFTER": "0.15", "FAKE_PLAY_AFTER": "99"}),
-                              ("play", {"FAKE_PRESENT_AFTER": "0.1", "FAKE_PLAY_AFTER": "0.3"})):
+        # (the five runs are independent, each its own folder and game: started together, then checked one by one)
+        import concurrent.futures
+
+        def outcome(start):
+            try:
+                return start(), None
+            except Exception as e:
+                return None, e
+
+        def failing(name, values):
+            env = dict(FAKE_LOG=str(self.root / "requests.jsonl"), FAKE_SESSION="1", **values)
+            return lambda: self.m.start_session(str(self.root), run=str(self.root / name), exe=sys.executable,
+                                                image=str(self.fake), ready="play", timeout=0.3, env=env)
+        levels = (("bridge", {"FAKE_PRESENT_AFTER": "99", "FAKE_PLAY_AFTER": "99"}),
+                  ("present", {"FAKE_PRESENT_AFTER": "0.15", "FAKE_PLAY_AFTER": "99"}),
+                  ("play", {"FAKE_PRESENT_AFTER": "0.1", "FAKE_PLAY_AFTER": "0.3"}))
+        timeouts = (("timeout", {"FAKE_NO_BRIDGE": "1"}, "timed out"),
+                    ("play-timeout", {"FAKE_PLAY_AFTER": "99"}, "timed out"))
+        starts = [lambda level=level, values=values: self.start(ready=level, env=values) for level, values in levels]
+        starts += [failing(name, values) for name, values, _ in timeouts]
+        with concurrent.futures.ThreadPoolExecutor(len(starts)) as pool:
+            outcomes = list(pool.map(outcome, starts))
+        for (level, values), (session, error) in zip(levels, outcomes):
             with self.subTest(level=level):
-                session = self.start(ready=level, env=values)
+                if error:
+                    raise error
                 reply = session.info()["ready_reply"]
                 self.assertTrue(self.m.ready_status(reply, level))
                 if level != "play":
                     self.assertFalse(self.m.ready_status(reply, "play"))
                 session.stop()
-        for name, values, expected in (("timeout", {"FAKE_NO_BRIDGE": "1"}, "timed out"),
-                                       ("play-timeout", {"FAKE_PLAY_AFTER": "99"}, "timed out")):
+        for (name, values, expected), (session, error) in zip(timeouts, outcomes[len(levels):]):
             with self.subTest(name=name):
                 run = self.root / name
-                env = dict(FAKE_LOG=str(self.root / "requests.jsonl"), FAKE_SESSION="1", **values)
                 with self.assertRaisesRegex(self.m.Failed, expected):
-                    self.m.start_session(str(self.root), run=str(run), exe=sys.executable, image=str(self.fake),
-                                         ready="play", timeout=0.3, env=env)
+                    if error:
+                        raise error
                 info = self.m.Session(run).info()
                 self.assertEqual(info["state"], "failed")
                 self.assertIsNotNone(info["exit_code"])

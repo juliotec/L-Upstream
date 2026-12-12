@@ -68,10 +68,18 @@ pub fn refused() -> bool {
     REFUSED.with(std::cell::Cell::get)
 }
 
+/// A debug build's scale: a factor no debug build's slowness reaches, so a ceiling times it never fails.
+pub const DEBUG_SCALE: f64 = 1e6;
+
 /// The scale now (at least 1): measured at each read, beside the samples it scales, so a neighbour busy since the
-/// last read (the other half of the test thread's core) is in it.
+/// last read (the other half of the test thread's core) is in it. A debug build's script runs many times slower than
+/// the release build the ceilings are set for: there the scale is DEBUG_SCALE, so no cost ceiling fails while every
+/// other assertion of a timed test still does (`rust-release` enforces the ceilings).
 #[must_use]
 pub fn scale() -> f64 {
+    if cfg!(debug_assertions) {
+        return DEBUG_SCALE;
+    }
     #[allow(clippy::cast_precision_loss, reason = "ns of a few ms")]
     (reference_ns() as f64 / QUIET_NS as f64).max(1.0)
 }

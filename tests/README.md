@@ -87,8 +87,7 @@ TEST_CASE("a late frame waits less") {
 own `main()`, judged by its exit status). Checks and the libraries they link build at `-O0`, which halves a cold build's
 compile; `OPTIMIZE` builds one at `-O1`, for a check whose run is much slower unoptimised (a second or more) or that
 needs optimisation to link (a dead branch calling another system's API). A check's own `FLAGS -O..` wins over both.
-`LS_PCH=0` builds without precompiled headers, so ccache can keep every compile (CI sets it: its ccache keeps none
-that uses one). On clang the precompiled headers' functions are compiled once into an object the checks link (`-fpch-codegen`), and
+`LS_PCH=0` builds without precompiled headers (a check that must build without them; ccache keeps either kind). On clang the precompiled headers' functions are compiled once into an object the checks link (`-fpch-codegen`), and
 checks link with lld when it is there. doctest itself is compiled once too: `ls_doctest_main` for doctest checks,
 `ls_doctest_impl` for a `NO_DOCTEST` check that runs it from its own main (`self_run.h`); the recompiler libraries
 have precompiled headers of their own (the eden and fmt headers nearly all their files parse). The labels: `alone` runs it by itself, only for a check whose wall-clock bound or CPU-time reading a loaded CPU would break (keep it rare: every other check runs beside it; a check that races threads asserts orderings or generous bounds and runs with the rest); `gpu`

@@ -37,6 +37,17 @@ GAME_EXE = "longshot-game.exe" if WINDOWS else "longshot-game"
 CLIENT_VERSION = "1"
 MANIFEST_VERSION = 1
 LOG_LIMIT = 1024 * 1024
+# (how often a waiting owner or client looks again at a manifest, a log or the game. LONGSHOT_BRIDGE_POLL, seconds:
+# the tests' shorter one, inherited by the run's owner; nothing else sets it)
+def _poll():
+    try:
+        v = float(os.environ.get("LONGSHOT_BRIDGE_POLL") or 0.05)
+    except ValueError:
+        return 0.05
+    return min(max(v, 0.001), 0.05) if math.isfinite(v) else 0.05   # (malformed, nan or inf: the default)
+
+
+POLL = _poll()
 
 
 class Failed(Exception):
@@ -460,7 +471,7 @@ def wait_owners(session, timeout=15):
     while owners_alive(session.info()):
         if time.monotonic() >= deadline:
             raise Failed("game exited, but its owner or wrapper has not exited: %s" % session.folder, 3)
-        time.sleep(0.02)
+        time.sleep(min(0.02, POLL))
 
 
 def write_json(path, value):
@@ -636,7 +647,7 @@ class Session:
                 raise Failed("run owner ended without an exit receipt; inspect the run and use finish", 2)
             if time.monotonic() >= deadline:
                 raise Failed("no stop receipt yet: %s (the run remains owned)" % self.folder, 3)
-            time.sleep(0.05)
+            time.sleep(POLL)
 
     @session_call
     def log(self, lines=100, since=None, limit=65536):
@@ -682,7 +693,7 @@ class Session:
             if time.monotonic() >= deadline:
                 raise Failed("log expect timed out after cursor %d: %s" % (since, text), 3)
             if not part["more"] or not advanced:
-                time.sleep(0.05)
+                time.sleep(POLL)
 
 
 # (a line that says the run is lost: a host FATAL, an unhandled exception; the start's wait ends on it at once instead of
@@ -769,7 +780,7 @@ def wait_ready(session, level, timeout, process, present_timeout=None, log_start
             presented = True
         if reply is not None and ready_status(reply, level):
             return reply
-        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+        time.sleep(min(POLL, max(0, deadline - time.monotonic())))
 
 
 def stop_child(process, info, timeout, terminate):
@@ -869,7 +880,7 @@ def supervise(folder):
                                state="stopping" if result["process_exited"] else "running")
             if (session.folder / "cancel").exists():
                 method = "cancel-" + terminate_child(process)
-            time.sleep(0.05)
+            time.sleep(POLL)
     except BaseException as e:
         error, code = str(e), e.code if isinstance(e, Failed) else 2
         if process is not None:
@@ -1425,7 +1436,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
                 session.update(state="failed", error=error, error_code=2, process_exited=info["pid"] is None,
                                ended_at=utc_now())
                 raise Failed(error, 2)
-            time.sleep(0.05)
+            time.sleep(POLL)
     except BaseException:
         (folder / "cancel").touch()   # (also checked after a queued admission: no game may start later)
         raise

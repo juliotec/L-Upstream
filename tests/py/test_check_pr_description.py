@@ -302,7 +302,7 @@ class Running(unittest.TestCase):
 
     def test_the_workflow(self):
         wf = (ROOT / ".forgejo" / "workflows" / "pr-description.yml").read_text(encoding="utf-8")
-        on = wf.split("\non:")[1].split("\npermissions:")[0]
+        on = wf.split("\non:")[1].split("\n\n")[0]   # (the event block alone: up to its blank line)
         self.assertIn("pull_request_target:", on)
         self.assertIn("types: [opened, edited, synchronize, reopened]", on)   # (edited: the title's WIP: taken off)
         self.assertRegex(wf, r"uses: https://github.com/actions/checkout@[0-9a-f]{40} ")

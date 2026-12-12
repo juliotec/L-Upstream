@@ -1,5 +1,6 @@
 /* - and = set the game's mouse_sensitivity (host/nn_hid.c mouse_sens_keys, cut) to 80% and 125% on its steps of 10 to 500,
    once a press; HOS_MOUSE_SENS wins and keeps <user>/mouse_sens.txt; an old file moves into the game once. A case an arg. */
+#include "ls_paths.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>

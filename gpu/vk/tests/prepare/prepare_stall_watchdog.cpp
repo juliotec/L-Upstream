@@ -12,6 +12,10 @@
 #else
 static void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 #endif
+// (the watchdog's clock, its CPU time and its look run this many times fast (cuts.toml's replace): every limit, sleep and
+// bound below is in the watchdog's seconds, a quarter of real ones)
+static constexpr int64_t kClockScale = 4;
+static void sleep_ms(unsigned ms) { Sleep((unsigned)(ms / kClockScale)); }
 struct MkwVkHost { void (*log)(const char*); void (*log_flush)(void); };
 static void host_log(const char* s) { std::printf("[log] %s\n", s); std::fflush(stdout); }
 static void host_flush() { std::fflush(stdout); }
@@ -36,7 +40,7 @@ std::atomic<int64_t> last_log_ms{0};
 #include "cut/stall_log.inc"
 #include "cut/stall_watchdog.inc"
 
-// (RX_VK_PREPARE_STALL_S=2: parts stop at 2 s, a busy compile at 6 s (24 s on Intel), a risky save at 4 s)
+// (RX_VK_PREPARE_STALL_S=2, in the watchdog's fast seconds: parts stop at 2 s, a busy compile at 6 s (24 s on Intel), a risky save at 4 s)
 static int run_case(const std::string& c) {
     case_name = c;
     if (c == "fault") faults = 1;
@@ -50,26 +54,26 @@ static int run_case(const std::string& c) {
     const auto spin = [&] { volatile uint64_t x = 0; while (!done.load(std::memory_order_relaxed)) x = x + 1; };
     const auto busy = [&](int n) { for (int i = 0; i < n; i++) burn.emplace_back(spin); };
     const auto end = [&](int code) { done = true; for (auto& t : burn) t.join(); return code; };
-    if (c == "stuck" || c == "fault" || c == "stuck-compile") return prepare_moved(1, 5, 10), Sleep(10000), 8;   // (ended first)
+    if (c == "stuck" || c == "fault" || c == "stuck-compile") return prepare_moved(1, 5, 10), sleep_ms(10000), 8;   // (ended first)
     if (c == "moving") {
-        for (size_t i = 1; i <= 12; i++) prepare_moved(0, i, 100), Sleep(250);
+        for (size_t i = 1; i <= 12; i++) prepare_moved(0, i, 100), sleep_ms(250);
         return 0;
     }
     if (c == "compiling") {   // (the count stands, but the driver's compiles end: a compute program's variants, one worker each)
         prepare_moved(0, 5, 100);
-        for (int i = 0; i < 16; i++) prepare_compiled_seen(), Sleep(250);
+        for (int i = 0; i < 16; i++) prepare_compiled_seen(), sleep_ms(250);
         return 0;
     }
-    if (c == "ends-between-reads") return busy(4), prepare_moved(0, 5, 100), Sleep(4000), end(0);
-    if (c == "busy-compile") return busy(4), prepare_moved(0, 5, 100), Sleep(12000), end(8);   // (ended at 6 s first)
-    if (c == "busy-compile-intel") return busy(4), prepare_moved(0, 5, 100), Sleep(7000), end(0);   // (past busy-compile's 6 s)
-    if (c == "save") return prepare_moved(3, 0, 0), Sleep(4000), 0;   // (a long save, nothing left in the driver: never stopped)
-    if (c == "save-left") return prepare_moved(3, 0, 0), Sleep(10000), 8;   // (left in the driver: stopped at twice the limit)
+    if (c == "ends-between-reads") return busy(4), prepare_moved(0, 5, 100), sleep_ms(4000), end(0);
+    if (c == "busy-compile") return busy(4), prepare_moved(0, 5, 100), sleep_ms(12000), end(8);   // (ended at 6 s first)
+    if (c == "busy-compile-intel") return busy(4), prepare_moved(0, 5, 100), sleep_ms(7000), end(0);   // (past busy-compile's 6 s)
+    if (c == "save") return prepare_moved(3, 0, 0), sleep_ms(4000), 0;   // (a long save, nothing left in the driver: never stopped)
+    if (c == "save-left") return prepare_moved(3, 0, 0), sleep_ms(10000), 8;   // (left in the driver: stopped at twice the limit)
     if (c == "end") prepare_end(0);   // (a run that left workers: done, ended at once)
     if (c == "busy-stuck" || c == "busy-moving") {   // (other lines every 200 ms, as the pipeline steps' own progress lines)
-        std::thread([] { for (;;) logf("vk: predicted pipelines: progress line"), Sleep(200); }).detach();
-        if (c == "busy-stuck") return prepare_moved(1, 5, 10), Sleep(10000), 8;   // (what it waits on is still said; it stops)
-        for (size_t i = 1; i <= 12; i++) prepare_moved(1, i, 100), Sleep(250);   // (moving: the steps' own lines say it)
+        std::thread([] { for (;;) logf("vk: predicted pipelines: progress line"), sleep_ms(200); }).detach();
+        if (c == "busy-stuck") return prepare_moved(1, 5, 10), sleep_ms(10000), 8;   // (what it waits on is still said; it stops)
+        for (size_t i = 1; i <= 12; i++) prepare_moved(1, i, 100), sleep_ms(250);   // (moving: the steps' own lines say it)
         std::fflush(stdout);
         std::_Exit(0);
     }
@@ -99,9 +103,9 @@ TEST_CASE("the watchdog: what it says, when it stops") {
     std::vector<std::thread> ts;   // (all at once: each case is its own process, the watchdog reads its own CPU time)
     for (size_t i = 0; i < n; i++)
         ts.emplace_back([&, i] {
-            const auto t0 = std::chrono::steady_clock::now();
+            const int64_t t0 = steady_ms();   // (the watchdog's seconds)
             runs[i] = run_self(cases[i].name);
-            took[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            took[i] = (double)(steady_ms() - t0) / 1000.0;
         });
     for (auto& t : ts) t.join();
     for (size_t i = 0; i < n; i++) {

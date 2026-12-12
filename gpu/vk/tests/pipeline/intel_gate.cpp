@@ -16,7 +16,14 @@ constexpr VkPipelineCreateFlags VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQU
 struct VkGraphicsPipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
 struct VkComputePipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
 static void logf(const char*, ...) {}
-static struct { struct { uint32_t vendorID = 0x8086, deviceID = 0, driverVersion = 0; } props; } dev;
+static struct {
+    struct { uint32_t vendorID = 0x8086, deviceID = 0, driverVersion = 0; } props;
+    struct { bool pipelineCreationCacheControl = false; } vk13;   // (cached_compute's ask first, #3826: off here)
+    void* device = nullptr;
+} dev;
+struct ComputeCompiles { bool on() const { return false; } };   // (#3826's compute compile cap: off, as on Intel)
+static ComputeCompiles& compute_compiles() { static ComputeCompiles c; return c; }
+static void vkDestroyPipeline(void*, VkPipeline, const void*) {}
 struct LsSettings { int intel_shader_compiles = 0; } start_settings;
 static const LsSettings& settings_start() { return start_settings; }
 static VkResult intel_gate_busy() { return VK_PIPELINE_COMPILE_REQUIRED; }
