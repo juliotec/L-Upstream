@@ -2,9 +2,10 @@
 
 gpu/vk/vk_draw.cpp's history_blend and typed_upscale (gfx.programs.blendHistory's helper) make each history image's
 view without checking vkCreateImageView's result: on failure the handle holds the driver's garbage and the barriers
-and descriptor sets that use it read a view that was never made (a use-after-free once the driver reuses the
-handle). This cuts both functions out of the source and reads them for the check: each vkCreateImageView's result is
-tested, and a failure clears the handle and stops the function.
+and descriptor sets that use it read a view that was never made. This cuts both functions out of the source and reads
+them for the check: each vkCreateImageView's result is tested, and a failure clears the handle, invalidates the
+history's size (and, for typed_upscale, its format) cache so the next call re-creates the image, and stops the
+function.
 
     python -I -B tests/py/test_vk_create_image_view.py [--cxx g++]
 """
@@ -62,13 +63,13 @@ def main(argv=None):
     # (history_blend: the history image's view, over the pair's new image)
     need("vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS" in blend,
          "history_blend checks the history image's vkCreateImageView")
-    need("hi.view[i] = VK_NULL_HANDLE; return;" in blend,
-         "history_blend clears the handle and stops when the view was not made")
+    need("hi.view[i] = VK_NULL_HANDLE; hi.w = hi.h = 0; return;" in blend,
+         "history_blend clears the handle, invalidates the size cache and stops")
     # (typed_upscale: the history image's view, over the new image)
     need("vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS" in upscale,
          "typed_upscale checks the history image's vkCreateImageView")
-    need("hist_view = VK_NULL_HANDLE; return false;" in upscale,
-         "typed_upscale clears the handle and stops when the view was not made")
+    need("hist_view = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED; return false;" in upscale,
+         "typed_upscale clears the handle, invalidates the size and format caches and stops")
     for f in fails:
         print("FAIL: " + f)
     if fails:
