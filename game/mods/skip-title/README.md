@@ -13,8 +13,9 @@ by the mod's `system = { titleSkip = "skip_title_screen" }` in `mod.toml` while 
 reads the result (`saves.titleSkip()`) and turns the row off when there was no save to start in:
 
 1. **Candidates** need nonempty `progress.sav` and `caption.sav` files. The game checks its six Normal records.
-   With Save slots it checks the first 13 Normal records (folders 00–05 and even numbers 12–24).
-   Master Quest and later records lack caption heaps and are excluded.
+   With Save slots it checks all 50 Normal records (folders 00–05 and even numbers 12–98).
+   Title skip excludes Master Quest. A Normal candidate can still be unavailable if its record lacks a usable
+   caption when the live list is ready.
 2. **An explicit launcher slot** (`HOS_START_SLOT`) keeps the original title graph. At the title's button wait
    the game selects that card before redirecting Continue to load. If the card cannot be selected the title
    stays interactive (`refused`). The skip never substitutes another save.
@@ -58,11 +59,9 @@ The engine's parts have their own tests: `cargo test -p content ainb::title`, `c
 
 ## Known gaps
 
-- **A failed pick has no way back to the title.** Once the graph is changed the title screen is gone, so a pick that
-  cannot be made (`failed`) leaves the game to load the save its list last held, as on main: the skip never chooses
-  another save itself, but it cannot stop the game's own load. The row is turned off, so the next start
-  shows the title. The files decide before the graph changes, so a slot asked for that the list cannot show is
-  refused there and the title stays; a pick fails only when the list disagrees with the files (its quest, say).
+- **A failed automatic pick has no way back to the title.** If the list has no usable card or never becomes
+  ready, the game can load its previous selection. The row turns off so the next start shows the title.
+  An explicit launcher slot keeps the title interactive if the requested card cannot be selected.
 - **Back to title loads the save again while the row is on.** The game keeps the changed title graph it loaded at the
   start and does not read the file again, so its save branch goes straight to the load once more (as in #2464;
   putting the links back while the title's selector runs takes the picture and the input in play). Turn the row off

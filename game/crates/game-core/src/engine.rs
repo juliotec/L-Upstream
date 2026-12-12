@@ -635,6 +635,8 @@ pub const MOD_OUTCOME_SITES: &[&str] = &[
     "camera.followYaw",
     "save.captionMgrSize",
     "save.captionMgrMade",
+    "save.captionHeap",
+    "save.captionHeapLoad",
     "save.chooseAuto",
     "save.chooseManual",
     "save.captionRefresh",

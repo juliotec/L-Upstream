@@ -55,7 +55,7 @@
  "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.": "AMD的方案，从较小的3D画面放大，可在任何GPU上运行：基于AMD自己的着色器构建。目前自行移动的物体可能会有拖影。",
  "Autosaves to keep": "保留的自动存档数",
  "Fill title screen": "标题画面填满屏幕",
- "How many autosaves the game keeps before it replaces the oldest (it keeps 6). Lowering it keeps the autosaves you have: new ones replace the oldest of them. Normal Quest has 13 usable slots. Keeping 6 autosaves leaves up to 7 manual saves. At least one manual slot is reserved. Save as New is unavailable in Master Quest. Applies after a restart.": "游戏在替换最旧的自动存档之前保留的数量（游戏本身保留 6 个）。调低后现有的自动存档会保留：新的会替换其中最旧的。普通模式有13个栏位。保留6个自动存档时，最多可手动存档7次，始终为手动存档预留至少1个栏位。大师模式无法另存为新存档。重启后生效。",
+ "How many autosaves the game keeps before it replaces the oldest (it keeps 6). Lowering it keeps the autosaves you have: new ones replace the oldest of them. The number of manual saves depends on available memory. Applies after a restart.": "游戏在替换最旧的自动存档之前保留的数量（游戏本身保留 6 个）。调低后现有的自动存档会保留：新的会替换其中最旧的。手动存档数量取决于可用内存。重启后生效。",
  "Anti-aliasing": "抗锯齿",
  "MAKO's lightweight spatial upscaler, from a smaller 3D, on any GPU. Each frame on its own: edges are smoothed only as the Anti-aliasing row says. Sharpness sets how crisp it is.": "MAKO 的轻量空间超分辨率，从较小的 3D 画面放大，任何 GPU 都可用。逐帧独立处理：边缘只按“抗锯齿”一项平滑。清晰程度由锐度决定。",
  "Aiming is inverted left and right, whatever Invert camera X says.": "无论“镜头X轴反转”如何设置，瞄准的左右方向都会反转。",

@@ -306,6 +306,8 @@ fog.paletteLinked	system/fog
 layout.build	core
 save.captionMgrSize	system/save-slots
 save.captionMgrMade	system/save-slots
+save.captionHeap	system/save-slots
+save.captionHeapLoad	system/save-slots
 save.chooseAuto	system/save-slots
 save.chooseManual	system/save-slots
 save.captionRefresh	system/save-slots

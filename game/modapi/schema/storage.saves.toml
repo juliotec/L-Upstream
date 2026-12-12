@@ -63,7 +63,7 @@ contexts = ["mod"]
 doc = """This run's title skip: the game tries to load a save without asking for input \
 while the system mod's `system.titleSkip` toggle is on at the start (Skip title screen's); the launcher's \
 slot (`HOS_START_SLOT`) alone starts none. The game searches the six Normal slots or, with Save slots, \
-the first 13 Normal records (folders 00–05 and even numbers 12–24). Both progress.sav and caption.sav must be \
+all 50 Normal records (folders 00–05 and even numbers 12–98). Both progress.sav and caption.sav must be \
 nonempty. An explicit launcher slot keeps the original title graph until the card is selected. If selection \
 fails the title stays interactive (`refused`). Only automatic start changes the graph before selection. It \
 tries the newest candidate by progress.sav time and can fall back to the newest usable record on the live list. \

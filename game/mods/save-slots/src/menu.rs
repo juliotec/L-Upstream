@@ -63,9 +63,8 @@ pub struct ListRec {
 
 /// The list's entries over `recs` (the caption array in its order, newest first): each usable record that is not an
 /// autosave, with its slot, as `(index into recs, slot)`. The second value is the slot a new save goes into (the
-/// prompt's), or -1: the lowest slot of `0..n` that no usable record holds, while a record with a caption heap is unused
-/// (the place its caption takes). `n` is the records with a caption heap (#3509: the game gives the first ones made a
-/// heap, record i slot i at load; a save past them would be a blank card). Manual saves have no limit but the slots, and
+/// prompt's), or -1: the lowest slot that no usable record holds, while a record with a caption heap is unused (the
+/// place its caption takes: the refresh puts the save there, #3509; a save in a record without one is a blank card). Manual saves have no limit but the slots, and
 /// the run's autosaves' room ([`entries_with`]).
 #[must_use]
 pub fn entries(recs: &[ListRec]) -> (Vec<(usize, i32)>, i32) {
@@ -92,7 +91,9 @@ pub fn entries_with(recs: &[ListRec], auto_limit: i32) -> (Vec<(usize, i32)>, i3
         }
     }
     let manual = recs.iter().filter(|r| r.caption && r.usable && r.autosave != 1).count();
-    let n = i32::try_from(room).unwrap_or(i32::MAX);
+    // (any slot no save holds: the refresh puts the new save into an unused record with a heap, whatever its number,
+    // and the records with one are no run of numbers, #3509)
+    let n = i32::try_from(recs.len()).unwrap_or(i32::MAX);
     let free = (0..n).find(|s| !recs.iter().any(|r| r.usable && r.slot == *s));
     let new_slot = match free {
         Some(s) if empty && slots::keeps_autosave_room(manual, room, recs.len(), auto_limit) => s,
@@ -1048,8 +1049,9 @@ mod tests {
 
     /// #3509: the game makes each caption record's "CaptionData" heap (`+0x20`) out of one parent it sized for its own
     /// 12 records, so with 50 a quest only the first 13 made (normal slots 0 to 12) get one; a save in a record without
-    /// one is drawn as a blank card that cannot be loaded. 50 normal records as the game leaves them at boot (record i
-    /// the slot i), the first 13 with a heap.
+    /// one is drawn as a blank card that cannot be loaded. The tests model the reserve-stopped case (as before the
+    /// fix, or where the reserve stopped the extras): 50 normal records as the game leaves them at boot (record i the
+    /// slot i), the first 13 with a heap.
     #[test]
     fn a_new_save_never_goes_into_a_record_without_a_caption_heap() {
         const MGR: u64 = 0x8500_0000;
@@ -1111,8 +1113,9 @@ mod tests {
         );
     }
 
-    /// #3509's stopgap: Save as New keeps the autosaves' room among the 13 records with a caption heap, and with no
-    /// record with a heap (Master Quest beside 50 normal ones) the list is every manual save, as read.
+    /// #3509's stopgap, the reserve-stopped case (the first 13 records with a caption heap): Save as New keeps the
+    /// autosaves' room among them, and with no record with a heap (Master Quest beside 50 normal ones) the list is
+    /// every manual save, as read.
     #[test]
     fn save_as_new_keeps_room_for_the_autosaves() {
         let rec = |slot: i32, usable: bool, autosave: u8| ListRec { slot, usable, autosave, caption: slot < 13 };
