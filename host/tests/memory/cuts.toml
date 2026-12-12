@@ -19,6 +19,22 @@ replace = [["static void given_back_locked(uint64_t a, uint64_t n, int back) {\n
 name = "a freed region's imported pages zeroed with no mark"
 replace = [["        hos_guest_fill(lo, 0, hi - lo);", "        memset(GP(lo), 0, (size_t)(hi - lo));"]]
 
+[[memory_hos_mem.mutant]]
+name = "a full system region ends the run (sys_alloc_full)"
+replace = [["        return 0;\n    }\n    sys_next = a + size;", "        hos_fatal(NULL, \"system region exhausted\");\n    }\n    sys_next = a + size;"]]
+
+[[memory_hos_mem.mutant]]
+name = "a size that wraps the address fits (sys_alloc_full)"
+replace = [["if (a < sys_next || a > HOS_SYSTEM_END || size > HOS_SYSTEM_END - a) {", "if (a + size > HOS_SYSTEM_END) {"]]
+
+[[memory_hos_mem.mutant]]
+name = "every refusal logged (sys_alloc_full)"
+replace = [["        if (first)\n", "        if (1)\n"]]
+
+[[memory_hos_mem.mutant]]
+name = "the host's own allocation answers 0 on a full region (sys_alloc_full)"
+replace = [["    if (!a) hos_fatal(", "    if (0) hos_fatal("]]
+
 [memory_svc_cases]
 source = "host/hos_svc.c"
 parts = [{between = ["case 0x01:", "case 0x02:"]}, {between = ["case 0x2C:", "case 0x1F:"]}]

@@ -9,8 +9,10 @@ typedef struct { uint64_t x[32]; } Ctx;
 #define HLE(sym) void imp_##sym(Ctx *c)
 #define ARG(n) (c->x[n])
 #define RET(v) (c->x[0] = (uint64_t)(v))
+#ifndef HOS_SYSTEM_BASE   /* (sys_alloc_full puts the system region in the window) */
 #define HOS_SYSTEM_BASE 0x01000000ULL
 #define HOS_SYSTEM_END 0x07000000ULL
+#endif
 #define HOS_HEAP_BASE WIN_BASE
 #define HOS_GUEST_SPACE (1ULL << 39)
 #define HOS_SPACE_END 0x8000000000ULL

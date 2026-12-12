@@ -42,7 +42,7 @@ static int sleeps;
 static void hos_sleep_ns(int64_t ns) { sleeps++, clock_ns += ns; }
 /* the system events (host/nn_os_sync.c): made from the system region, never freed */
 static int event_state[16], events_made, clears, signals;
-static uint64_t hos_sys_alloc(uint64_t size, uint64_t align) { (void)size, (void)align; return (uint64_t)++events_made; }
+static uint64_t hos_sys_xalloc(uint64_t size, uint64_t align) { (void)size, (void)align; return (uint64_t)++events_made; }
 static void hos_system_event_init(uint64_t key, int autoclear) { (void)autoclear; event_state[key] = 0; }
 static void hos_system_event_signal(uint64_t key) { event_state[key] = 1, signals++; }
 static void hos_system_event_clear(uint64_t key) { event_state[key] = 0, clears++; }

@@ -1117,7 +1117,7 @@ static void dec_properties(Ctx *c) {
     RET(0);
 }
 /* (longshot) GetXDecoderSubmissionReadyEvent(decoder): the decoder's own event, signalled while it has room (input_room).
-   It was one event for all, signalled for ever. The events are never freed (hos_sys_alloc), so a decoder that ends
+   It was one event for all, signalled for ever. The events are never freed (hos_sys_xalloc), so a decoder that ends
    gives its event back, signalled, for the next one: a game still holding it sees "ready", as before */
 static SRWLOCK ready_lock = SRWLOCK_INIT;
 static uint64_t ready_spare[8];
@@ -1134,7 +1134,7 @@ static uint64_t ready_event_new(void) {
     uint64_t event = nready_spare ? ready_spare[--nready_spare] : 0;
     ReleaseSRWLockExclusive(&ready_lock);
     if (!event) {
-        event = hos_sys_alloc(0x40, 16);
+        event = hos_sys_xalloc(0x40, 16);
         hos_system_event_init(event, 0);
     }
     hos_system_event_signal(event);

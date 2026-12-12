@@ -2,6 +2,8 @@
 # (batch 31-32: freed pages zeroed in place are marked written; no unmarked bulk write of guest memory)
 ls_test(free_marks_mem SOURCES free_marks_mem.c NO_DOCTEST CUTS memory_guest_writes memory_hos_mem INCLUDES "${CMAKE_CURRENT_LIST_DIR}/free_marks_stub" NEEDS linux)
 ls_test(free_marks_svc SOURCES free_marks_svc.c NO_DOCTEST CUTS memory_guest_writes memory_svc_cases INCLUDES "${CMAKE_CURRENT_LIST_DIR}/free_marks_stub" NEEDS linux)
+# (the system region full: hos_sys_alloc answers 0, as the game side's sys_alloc promises; no fatal)
+ls_test(sys_alloc_full SOURCES sys_alloc_full.c NO_DOCTEST CUTS memory_guest_writes memory_hos_mem INCLUDES "${CMAKE_CURRENT_LIST_DIR}/free_marks_stub" NEEDS linux)
 ls_test(guest_writes OPTIMIZE SOURCES guest_writes.cpp)
 # (batch 29-30: the libc hooks' copies stay in the guest window; the buffers nn::fs and the NV12 reader take)
 ls_test(guest_copies SOURCES guest_copies.c NO_DOCTEST CUTS guest_copies_libc INCLUDES "${CMAKE_CURRENT_LIST_DIR}/stub"

@@ -360,8 +360,10 @@ fn pane_beside(pane: u64, name: &str) -> u64 {
 
 /// `saves.overlayShow` (the overlay's first `n` guides shown, the others hidden), with the third guide's pane among
 /// the ones it shows and hides: the overlay's own array counts the layout's two, so for the call it is given one with
-/// the copy as its third, and its own back after. Without the copy (not made, not found), the overlay's own call.
-fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> bool {
+/// the copy as its third, and its own back after. Without the copy (not found, or no memory for the array), the
+/// overlay's own call, `n` at most its own count. Whether it was shown, and the guides the overlay had for it (3 with
+/// the copy).
+fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> (bool, u64) {
     let count = mem::read::<u32>(screen, l::OVERLAY_GUIDES_N).unwrap_or(0);
     let own = mem::read_ptr(screen, l::OVERLAY_GUIDES).unwrap_or(0);
     let (first, second) = if count == 2 && own != 0 {
@@ -373,7 +375,9 @@ fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> bool {
     let arr = match GUIDE_ARRAY.load(Ordering::Acquire) {
         0 if third != 0 => {
             let Some(a) = host_sys::mem::sys_alloc(32, 16) else {
-                return call::at(g, Location::saves_overlayShow, &[screen, n]).is_ok();
+                log::once("save menu: the system region is full (the guides' array): two guides shown");
+                let n = n.min(u64::from(count));
+                return (call::at(g, Location::saves_overlayShow, &[screen, n]).is_ok(), u64::from(count));
             };
             match GUIDE_ARRAY.compare_exchange(0, a, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => a,
@@ -392,13 +396,14 @@ fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> bool {
     if third == 0 {
         log::once("save menu: the overlay's third guide pane (Pa_Guide_02) not found: two guides shown");
     }
-    let shown = call::at(g, Location::saves_overlayShow, &[screen, n]).is_ok();
+    let have = if swapped { 3 } else { u64::from(count) };
+    let shown = call::at(g, Location::saves_overlayShow, &[screen, n.min(have)]).is_ok();
     if swapped || mem::read_ptr(screen, l::OVERLAY_GUIDES) == Some(arr) {
         // (the count first: a reader between the two sees the array with three, or its own with two)
         let _ = mem::write::<u32>(screen, l::OVERLAY_GUIDES_N, count);
         let _ = mem::write::<u64>(screen, l::OVERLAY_GUIDES, own);
     }
-    shown
+    (shown, have)
 }
 
 /// The title's pane path in guest memory, made at its first use; 0 when the system region is full.
@@ -461,19 +466,28 @@ fn guides(g: &mut GuestCtx<'_>, prompts: Prompts) {
         return;
     }
     GUIDES_CHANGED.store(true, Ordering::Relaxed);
-    let made = show_guides(g, screen, if new { 3 } else { 2 })
+    let (shown, have) = show_guides(g, screen, if new { 3 } else { 2 });
+    // (X's guide only when the overlay had the third: the X press still makes a new save without it)
+    let x_guide = new && have >= 3;
+    let made = shown
         && call::at(g, Location::saves_overlayGuide, &[screen, 0, l::KEY_A, l::LABEL_BACK]).is_ok()
         && call::at(g, Location::saves_overlayGuide, &[screen, 1, l::KEY_B, l::LABEL_BACK]).is_ok()
-        && (!new || call::at(g, Location::saves_overlayGuide, &[screen, 2, l::KEY_X, l::LABEL_RESET]).is_ok());
+        && (!x_guide || call::at(g, Location::saves_overlayGuide, &[screen, 2, l::KEY_X, l::LABEL_RESET]).is_ok());
     let layout = mem::read_ptr(screen, l::OVERLAY_LAYOUT).unwrap_or(0);
     if made && layout != 0 {
         let select = select_text(g, buf);
         let _ = call::at(g, Location::saves_layoutSetText, &[layout, buf + 160, select, 1, 0]);
-        if new {
+        if x_guide {
             let _ = call::at(g, Location::saves_layoutSetText, &[layout, buf, buf + 128, 1, 0]);
         }
         let which = if select == buf + 280 { " (Select in English: the pause menu's message not found)" } else { "" };
-        let x = if new { format!(", X {NEW_SAVE}") } else { " (every slot held: no Save as New)".to_owned() };
+        let x = if x_guide {
+            format!(", X {NEW_SAVE}")
+        } else if new {
+            format!(" (X {NEW_SAVE} without its guide: the overlay has two)")
+        } else {
+            " (every slot held: no Save as New)".to_owned()
+        };
         log::say(format!("save menu: the prompts: A Select, B Back{x}{which}"));
     }
 }
@@ -543,6 +557,10 @@ fn begin(g: &mut GuestCtx<'_>) {
     }
     if list.len() < 2 {
         return; // (none or one manual save: the game's own confirm, the one save overwritten; Save as New adds more)
+    }
+    if !switch::reserve() {
+        log::once("save menu: the system region is full (the confirm's mode word): the game's confirm");
+        return;
     }
     {
         let mut e = entries_lock();
@@ -886,13 +904,14 @@ fn entered(g: &mut GuestCtx<'_>, node: u64, to_confirm: bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_third_guide_pane_is_found_beside_the_overlays_own_by_its_name() {
-        const TABLE: u64 = 0x8460_2000;
+    const TABLE: u64 = 0x8460_2000;
+    const PANES: u64 = 0x8461_0000;
+
+    /// A fake layout's pane table: RootPane, N_Footer_00, Pa_Guide_00, 01 and 02 (the copy), in a fresh fake host.
+    fn guide_panes() {
         const RES: u64 = 0x8460_3000;
         const NAMES: u64 = 0x8460_4000;
         const TEXT: u64 = 0x8460_5000;
-        const PANES: u64 = 0x8461_0000;
         host_sys::fake::reset();
         host_sys::fake::map(0x8460_0000, 0x2_0000);
         let names = ["RootPane", "N_Footer_00", "Pa_Guide_00", "Pa_Guide_01", "Pa_Guide_02"];
@@ -905,12 +924,51 @@ mod tests {
             assert!(mem::write_bytes(TEXT + 64 * i, 0, &b) && mem::write::<u64>(NAMES, 8 * i, TEXT + 64 * i));
             assert!(mem::write::<u64>(PANES + l::PANE_SIZE * i, l::PANE_TABLE, TABLE));
         }
+    }
+
+    #[test]
+    fn the_third_guide_pane_is_found_beside_the_overlays_own_by_its_name() {
+        guide_panes();
         let first = PANES + l::PANE_SIZE * 2;
         assert_eq!(pane_beside(first, l::GUIDE3_PANE), PANES + l::PANE_SIZE * 4);
         assert_eq!(pane_beside(first, "Pa_Guide_03"), 0, "none of that name");
         assert_eq!(pane_beside(first + 8, l::GUIDE3_PANE), 0, "not a pane's start");
         assert!(mem::write::<u16>(TABLE, l::TABLE_COUNT, 4));
         assert_eq!(pane_beside(first, l::GUIDE3_PANE), 0, "past the table's count");
+    }
+
+    #[test]
+    fn the_overlay_is_never_asked_for_a_third_guide_its_array_does_not_hold() {
+        const SCREEN: u64 = 0x8460_0000;
+        const OWN: u64 = 0x8460_1000;
+        const SHOW: u64 = 0x8e50_0000;
+        guide_panes();
+        GUIDE_ARRAY.store(0, Ordering::Release);
+        let (first, second) = (PANES + l::PANE_SIZE * 2, PANES + l::PANE_SIZE * 3);
+        assert!(mem::write::<u64>(OWN, 0, first) && mem::write::<u64>(OWN, 8, second));
+        assert!(mem::write::<u64>(SCREEN, l::OVERLAY_GUIDES, OWN) && mem::write::<u32>(SCREEN, l::OVERLAY_GUIDES_N, 2));
+        // (each call: the n asked for, and the count of the array the overlay held then)
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        game_core::locations::fake::set(Location::saves_overlayShow, SHOW);
+        host_sys::fake::add_function(SHOW, move |args| {
+            let held = u32::from_le_bytes(host_sys::fake::read(args[0] + l::OVERLAY_GUIDES_N, 4).try_into().unwrap());
+            seen.borrow_mut().push((args[1], u64::from(held)));
+            host_sys::call::CallResult::default()
+        });
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = GuestCtx::new(&mut raw);
+
+        // the system region full: no array for the copy, so the overlay's own two, and two asked for
+        host_sys::fake::set_sys_fail(true);
+        assert_eq!(show_guides(&mut g, SCREEN, 3), (true, 2));
+        assert_eq!(GUIDE_ARRAY.load(Ordering::Acquire), 0);
+        // room again: the copy's array for the call, the third shown, and the overlay's own back after
+        host_sys::fake::set_sys_fail(false);
+        assert_eq!(show_guides(&mut g, SCREEN, 3), (true, 3));
+        assert_eq!(*calls.borrow(), [(2, 2), (3, 3)]);
+        assert_eq!(mem::read_ptr(SCREEN, l::OVERLAY_GUIDES), Some(OWN));
+        assert_eq!(mem::read::<u32>(SCREEN, l::OVERLAY_GUIDES_N), Some(2));
     }
 
     fn r(slot: i32, usable: bool, autosave: u8) -> ListRec {

@@ -49,7 +49,7 @@ static uint64_t h2g(const void *p) { return (uint64_t)(uintptr_t)p; }
 static void *allocations[4];
 static unsigned allocation_count;
 static uint64_t allocation_size;
-static uint64_t hos_sys_alloc(uint64_t size, uint64_t alignment) {
+static uint64_t hos_sys_xalloc(uint64_t size, uint64_t alignment) {
     (void)alignment;
     if (!size || size > 1024 * 1024 || allocation_count == 4) exit(2);
     void *p = calloc(1, (size_t)size);

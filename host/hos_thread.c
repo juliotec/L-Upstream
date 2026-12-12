@@ -699,8 +699,8 @@ void a64_on_trap(Ctx *c, uint64_t pc, uint32_t insn, const char *why) {
 }
 
 static void setup_guest(HosThread *t) {
-    t->tls_block = hos_sys_alloc(0x1000, 0x1000);
-    t->tlr = hos_sys_alloc(0x200, 0x200);
+    t->tls_block = hos_sys_xalloc(0x1000, 0x1000);
+    t->tlr = hos_sys_xalloc(0x200, 0x200);
     G64(t->tlr + 0x1F8) = t->guest_tt;
     t->kernel_handle = (uint32_t)InterlockedIncrement(&next_handle);
     G32(t->guest_tt + TT_HANDLE) = t->kernel_handle;
@@ -829,9 +829,9 @@ HosThread *hos_thread_of(uint64_t guest_tt) {
 
 Ctx *hos_boot_main_thread(uint64_t stack_size) {
     HosThread *t = (HosThread *)calloc(1, sizeof *t);
-    t->guest_tt = hos_sys_alloc(0x400, 0x10);      /* a ThreadType for the main thread; the SDK never made one */
+    t->guest_tt = hos_sys_xalloc(0x400, 0x10);      /* a ThreadType for the main thread; the SDK never made one */
     t->stack_size = stack_size;
-    t->stack = hos_sys_alloc(stack_size, 0x1000);
+    t->stack = hos_sys_xalloc(stack_size, 0x1000);
     t->id = InterlockedIncrement64(&next_id);
     t->priority = 44;                              /* main thread priority in TOTK's NPDM range */
     t->ideal_core = 0;
