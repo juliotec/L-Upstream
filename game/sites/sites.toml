@@ -3011,6 +3011,24 @@ signature_offset = 0x260
 signature = "39413048 aa1603e0 aa0203e1 390ac268 94000000/fc000000 f94026c8"   # (ldrb w8, [x2, #0x4c]; mov x0, x22; mov x1, x2; strb w8, [x19, #0x2b0]; bl *; ldr x8, [x22, #0x48])
 builds.e0f3ccfa = { fn = "f_82f162f0", offset = 0x274 }
 
+# A game chest makes the item it holds from its own AI once its map is loaded (OneShotActorHolderTryRequestCreateActor
+# WithActorFileName's execute), not from its drop: a reward by the chest's place is the item it makes.
+[[site]]
+name = "rewards.content"
+doc = "An AI's actor holder is about to make an actor by its file name (x19 the AI's node, its owner the actor whose AI it is; x29 the frame, the name's pointer at [x29+0x18]): the mods' rewards by place apply"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_content"
+value = "rewards.drop"
+args = ["x19:ptr:node", "x29:ptr:frame"]
+signature_offset = 0xac
+signature = "f9401e68 f9400e81 910063a2 aa1f03e3 927ef508 f9400108 f9000fa8 f9400008"   # (ldr x8, [x19, #0x38]; ldr x1, [x20, #0x18]; add x2, x29, #0x18; mov x3, xzr; and x8, x8, #~3; ldr x8, [x8]; str x8, [x29, #0x18]; ldr x8, [x0])
+guards = [
+    { offset = 0x14, signature = "f9400408 aa0003f3 f9400508 f940f908" },   # (ldr x8, [x0, #8]; mov x19, x0; ldr x8, [x8, #8]; ldr x8, [x8, #0x1f0])
+]
+builds.e0f3ccfa = { fn = "f_80d472f0", offset = 0xc8 }   # (ldr x8, [x0]: the name's pointer just stored, before the holder's virtual call)
+
 # The mods' gifts (docs/dev/reference/items.md, "What an event gives").
 [[site]]
 name = "rewards.gift"

@@ -4,8 +4,8 @@
 //! host function `longshot-game` exports ([`drop`], [`gift`], [`gift_count`], [`price`], [`bottle`] here). The lifted C
 //! reads none of a table's fields: only its pointer, which it hands on.
 //!
-//! **What a placement gives** (rewards.drop, rewards.dropOther; for randomizers: a chest's item, by the chest's
-//! placement id). When the game creates an actor that drops something (a chest, a pot, an enemy), it reads the drop's
+//! **What a placement gives** (rewards.drop, rewards.dropOther; for randomizers: a pot's or an enemy's drop, by its
+//! placement id). When the game creates an actor that drops something (a pot, an enemy), it reads the drop's
 //! actor name from the actor's placement (its dynamic parameter `Drop__DropActor`, or `Drop__OverwriteDropActor`) into
 //! the drop's record. The two callers of that reader are the sites, just after the call: a reward whose placement id is
 //! the dropping actor's writes its item's name in place of the game's. So a reward is the item the drop is, its model
@@ -15,7 +15,8 @@
 //!
 //! **What an event gives** (rewards.gift in OneShotAddOrRemovePouchContent): the item an event action is about to give,
 //! by its name, in a map (or any), from a giver's placement (or any), becomes another; rewards.giftCount, later in the
-//! same action, gives the gift's count.
+//! same action, gives the gift's count. The giver is the action's owner (an NPC whose own tree gives), else the actor
+//! that started the event: a game chest, which gives its item through its item-get event, not its drop.
 //!
 //! **What a shop asks** (rules.price, rules.priceOther): after the price reader of a shopkeeper's offers' set-up, the
 //! entry's price from the table, by its item, the host's map and the shopkeeper's placement. Whether the price set up
@@ -146,6 +147,24 @@ fn owner_placement(node: u64) -> u64 {
     owner.and_then(flags::actor_placement_id).unwrap_or(0)
 }
 
+/// The giver of what an event action gives: the node's owner's placement ([`owner_placement`]: an NPC whose own tree
+/// gives, as a shopkeeper), else the placement id of the actor that started the event playing, whether or not the save
+/// keeps the placement by it. A game chest gives so: its item-get event's action runs in the game's PouchSystemActor,
+/// an actor of no place, and the event's starter is the chest, whose record has the saved-by-id bit clear. 0 for none.
+/// Bounded reads: the event's link is the game's own (an id, the handle's the same, an actor not being torn down).
+fn giver_placement(node: u64) -> u64 {
+    match owner_placement(node) {
+        0 => event_starter().and_then(flags::actor_placement_key).unwrap_or(0),
+        id => id,
+    }
+}
+
+/// The actor that started the event playing, `None` with no event (or none the link names now).
+fn event_starter() -> Option<u64> {
+    let event = crate::layout::state::EVENTMGR_EVENT.read_ptr(crate::travel::event_manager()?)?;
+    crate::actors::link_actor(event.checked_add(layout::EVENT_STARTER)?)
+}
+
 // ---- what a placement gives (rewards.drop) ----
 
 /// One reward: the item a placement's drop is instead. The C's `GameReward`.
@@ -171,6 +190,8 @@ pub struct RewardTable {
     _n: u32,
     _pad: u32,
     rewards: Box<[Reward]>,
+    /// Each reward's item as a text in guest memory, for `rewards.content` (0: none; [`RewardTable::with_texts`]).
+    texts: Box<[u64]>,
 }
 
 const _: () = assert!(core::mem::offset_of!(RewardTable, rewards) == 8);
@@ -190,7 +211,33 @@ impl RewardTable {
                 _ => kept.push(r),
             }
         }
-        (!kept.is_empty()).then(|| Self { _n: kept.len() as u32, _pad: 0, rewards: kept.into_boxed_slice() })
+        (!kept.is_empty()).then(|| Self {
+            _n: kept.len() as u32,
+            _pad: 0,
+            texts: vec![0; kept.len()].into_boxed_slice(),
+            rewards: kept.into_boxed_slice(),
+        })
+    }
+
+    /// The table with each reward's item as a text in guest memory, from the run's pool of item names
+    /// ([`NamePool`]), before it is published: `rewards.content` hands the game those texts and never allocates. A
+    /// name the pool cannot keep has none (its placement's actor makes its own item), said once in the log.
+    #[must_use]
+    pub fn with_texts(mut self) -> Self {
+        let mut pool = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut missing = 0usize;
+        for (r, t) in self.rewards.iter().zip(self.texts.iter_mut()) {
+            *t = pool.text(r.item.bytes()).unwrap_or(0);
+            missing += usize::from(*t == 0 && !r.item.is_empty());
+        }
+        core::mem::drop(pool);
+        if missing > 0 && !POOL_FULL_SAID.swap(true, Ordering::Relaxed) {
+            host_sys::log::info(&format!(
+                "rewards: {missing} reward(s) by place have no text for their item (the run keeps at most {NAMES_MAX} \
+                 item names, or the host's memory is full): a chest rewarded so makes its own item"
+            ));
+        }
+        self
     }
 
     /// Its rewards, by id.
@@ -218,7 +265,7 @@ pub fn given() -> u32 {
 /// later rule for the same id wins. Any thread; the table replaced is freed once no site can still hold it.
 pub fn set(rewards: &[Reward]) -> Result<(), RewardsError> {
     let id = table_id("rewards.drop")?;
-    tables::publish(id, RewardTable::new(rewards).map(Box::new));
+    tables::publish(id, RewardTable::new(rewards).map(|t| Box::new(t.with_texts())));
     Ok(())
 }
 
@@ -245,6 +292,114 @@ pub fn drop(table: &RewardTable, drop: u64, info: u64) {
     if write_name(buf, name) {
         GIVEN.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+// ---- what a placement's actor makes (rewards.content) ----
+
+/// (the site's inline C, before an AI's actor holder makes an actor by its file name, while "rewards.drop" is
+/// published: `hos_rewards_content`; `node` the AI's node, `frame` the frame holding the name's pointer)
+///
+/// A reward whose placement id is the AI's owner's (read whether or not the save keeps the placement by it: a game
+/// chest's record has the saved-by-id bit clear) makes the reward's item instead, when the owner is a game chest
+/// ([`is_chest`]: the node is every AI's, and a pot's or an enemy's drop is [`drop`]'s): the holder is asked with the
+/// item's name, a text of the run's pool made when the table was ([`RewardTable::with_texts`]). So a chest holds the
+/// reward, its model, its get animation and text, and what its item-get event gives. The game's own text is never
+/// written, and nothing is allocated here.
+pub fn content(table: &RewardTable, node: u64, frame: u64) {
+    if table.rewards.is_empty() || node == 0 {
+        return;
+    }
+    let owner = layout::NODE_LINK
+        .read_ptr(node)
+        .and_then(|n1| layout::NODE_LINK.read_ptr(n1))
+        .and_then(|n2| layout::NODE_OWNER.read(n2));
+    let Some(owner) = owner.filter(|&o| is_chest(o)) else { return };
+    let Some(id) = flags::actor_placement_key(owner) else { return };
+    let Ok(i) = table.rewards.binary_search_by_key(&id, |r| r.id) else { return };
+    let Some(text) = table.texts.get(i).copied().filter(|&t| t != 0) else { return };
+    let Some(cell) = frame.checked_add(layout::CONTENT_NAME) else { return };
+    // (the frame's cell must hold a pointer now: a frame that is not the holder's is left alone)
+    if mem::read::<u64>(cell, 0).is_none_or(|p| p == 0) {
+        return;
+    }
+    let _ = mem::write::<u64>(cell, 0, text); // (a cell that cannot be written: the game asks with its own name)
+}
+
+/// The first bytes of a game chest's actor file's name: `Obj_TBox_A_01` to `_A_06`, their `_NoBake` kinds and
+/// `Obj_TBox_GlassTruth_A_01`, in every map read (a chest's pedestal, `Obj_TBoxPedestal_A_01`, is not one).
+const CHEST_ACTOR: &[u8] = b"Obj_TBox_";
+
+/// Whether an actor is one of the game's chests, by its actor file's name ([`CHEST_ACTOR`]). Bounded reads.
+fn is_chest(actor: u64) -> bool {
+    let mut name = [0u8; CHEST_ACTOR.len()];
+    crate::layout::rules::ACTOR_FILE.read_ptr(actor).is_some_and(|f| mem::read_bytes(f, 0, &mut name))
+        && name == CHEST_ACTOR
+}
+
+/// Item names the run keeps as texts (one an item: a mod's rewards name a few hundred items at most), each in a slot
+/// of [`layout::ITEM_CAP`] bytes of one block: 64 KiB of the host's guest memory, asked for once.
+const NAMES_MAX: usize = 1024;
+
+/// The run's item names as texts in guest memory ([`NamePool::text`]).
+static POOL: std::sync::Mutex<NamePool> = std::sync::Mutex::new(NamePool::new(NAMES_MAX));
+/// Whether the log said a reward's item had no text.
+static POOL_FULL_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Item names as texts in guest memory the game may keep a pointer to, each written once for the run in its slot of
+/// one block and never freed or written again (the game may read it after the request that named it returns), at most
+/// `cap` names. The block is the host's system memory, asked for whole at the first name, once: the host's allocator
+/// stops the game when its region is full, so the pool asks it nothing more however many rules come and go.
+struct NamePool {
+    names: Vec<Vec<u8>>,
+    cap: usize,
+    /// The block's guest address, 0 before the first name.
+    block: u64,
+}
+
+impl NamePool {
+    const fn new(cap: usize) -> Self {
+        Self { names: Vec::new(), cap, block: 0 }
+    }
+
+    /// The text of the `i`th name: its slot.
+    fn slot(&self, i: usize) -> u64 {
+        self.block + (i * layout::ITEM_CAP) as u64
+    }
+
+    /// The text of `name`: the pool's, else a new one while the pool has room. `None` for an empty name or one too long
+    /// for a slot, a full pool, or the block not had.
+    fn text(&mut self, name: &[u8]) -> Option<u64> {
+        if name.is_empty() || name.len() >= layout::ITEM_CAP {
+            return None;
+        }
+        if let Some(i) = self.names.iter().position(|n| n == name) {
+            let at = self.slot(i);
+            if text_is(at, name) {
+                return Some(at);
+            }
+            // (a slot no longer holding its name: only a fake host's reset in a test, which drops its memory)
+            self.names.clear();
+            self.block = 0;
+        }
+        if self.names.len() >= self.cap {
+            return None;
+        }
+        if self.block == 0 {
+            self.block = host_sys::mem::sys_alloc((self.cap * layout::ITEM_CAP) as u64, 16)?;
+        }
+        let at = self.slot(self.names.len());
+        if !write_name(at, name) {
+            return None;
+        }
+        self.names.push(name.to_vec());
+        Some(at)
+    }
+}
+
+/// Whether the text at `at` is `name`, its NUL included.
+fn text_is(at: u64, name: &[u8]) -> bool {
+    let mut b = vec![0u8; name.len() + 1];
+    mem::read_bytes(at, 0, &mut b) && b[..name.len()] == *name && b[name.len()] == 0
 }
 
 /// Writes a name and its NUL at `at`, and marks the bytes written.
@@ -377,7 +532,7 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
     if name.is_empty() {
         return;
     }
-    let Some(best) = table.best(&name, || owner_placement(node), current_map) else { return };
+    let Some(best) = table.best(&name, || giver_placement(node), current_map) else { return };
     let item = best.item.bytes();
     // (a name too long for the buffer: the game's own, never a cut name)
     if item.is_empty() || item.len() + 1 > cap as usize {
@@ -754,6 +909,183 @@ mod tests {
         fake::write(BASE, b"Item_A\0");
         gift(&t, frame, 0);
         assert_eq!(fake::read(BASE, 7), b"Item_A\0");
+    }
+
+    #[test]
+    fn a_gift_by_giver_reaches_the_chest_that_started_the_event() {
+        // (Willow Woods' report, part 2: a game chest gives its item through its item-get event, whose action runs in a
+        // system actor's tree, an actor of no place; the chest is the actor that started the event playing, and its
+        // placement record has bit 3, the saved-by-id bit, clear. A gift naming the chest as giver is matched.)
+        use crate::layout::{actors as la, flags as lf, state as ls};
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let frame = BASE + 0x800;
+        let text = frame - 0x80;
+        fake::write_u64(frame - layout::GIFT_NAME_BELOW, text);
+        fake::write_u32(frame - layout::GIFT_CAP_BELOW, 32);
+        fake::write(text, b"Item_A\0");
+        // (the node's owner, [[[node + 8] + 8] + 0x1f0]: a system actor, its record's id all ones, bit 3 clear)
+        let (node, n1, n2, owner, owner_record) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x900, BASE + 0xd00);
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), owner);
+        fake::write_u64(owner + lf::ACTOR_PLACEMENT.offset(), owner_record);
+        fake::write_u32(owner_record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0100);
+        fake::write_u64(owner_record + lf::PLACEMENT_ID.offset(), u64::MAX);
+        // (the event manager's event playing, its starter link to the chest through the chest's handle)
+        let (slot, holder, events, event, handle) =
+            (BASE + 0x1000, BASE + 0x1010, BASE + 0x1020, BASE + 0x1100, BASE + 0x1200);
+        crate::locations::fake::set(Location::state_eventMgr, slot);
+        fake::write_u64(slot, holder);
+        fake::write_u64(holder, events);
+        fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), event);
+        let (chest, chest_record) = (BASE + 0x1400, BASE + 0x1800);
+        fake::write_u64(event + layout::EVENT_STARTER + la::LINK_HANDLE.offset(), handle);
+        fake::write_u32(event + layout::EVENT_STARTER + la::LINK_ID.offset(), 0x21);
+        fake::write_u64(handle + la::HANDLE_ACTOR.offset(), chest);
+        fake::write_u32(handle + la::HANDLE_ID.offset(), 0x21);
+        fake::write_u32(chest + la::ID.offset(), 0x21);
+        fake::write_u32(chest + la::STATE.offset(), 4);
+        fake::write_u64(chest + lf::ACTOR_PLACEMENT.offset(), chest_record);
+        // (made-up flags with bit 3 clear, and a made-up id)
+        fake::write_u32(chest_record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        let t = GiftTable::new(&[Gift {
+            gives: ItemName::new("Item_A"),
+            giver: 0x1234_5678_9abc_def0,
+            item: ItemName::new("Item_B"),
+            ..Gift::default()
+        }])
+        .expect("a gift");
+        gift(&t, frame, node);
+        assert_eq!(fake::read(text, 7), b"Item_B\0", "the chest's item is the gift's");
+        // (another chest's event: not matched)
+        fake::write(text, b"Item_A\0");
+        fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), 0x0fed_cba9_8765_4321);
+        gift(&t, frame, node);
+        assert_eq!(fake::read(text, 7), b"Item_A\0", "another giver's");
+        // (no event playing: no giver)
+        fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), 0);
+        gift(&t, frame, node);
+        assert_eq!(fake::read(text, 7), b"Item_A\0", "no event, no giver");
+    }
+
+    #[test]
+    fn a_reward_by_place_is_the_item_a_chest_makes() {
+        // (Willow Woods' report, part 2: a game chest makes the item it holds from its own AI, an actor holder asked to
+        // make an actor by its file name once the map is loaded, not from its drop; its placement record has bit 3,
+        // the saved-by-id bit, clear. A reward by the chest's place names the item it makes, so the game shows and
+        // gives that item.)
+        use crate::layout::flags as lf;
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let (node, n1, n2, chest, record) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x400, BASE + 0x800);
+        let (frame, text, file) = (BASE + 0xc00, BASE + 0xd00, BASE + 0xe00);
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), chest);
+        fake::write_u64(chest + lf::ACTOR_PLACEMENT.offset(), record);
+        fake::write_u64(chest + crate::layout::rules::ACTOR_FILE.offset(), file);
+        fake::write(file, b"Obj_TBox_A_01\0");
+        // (made-up flags with bit 3 clear, and a made-up id)
+        fake::write_u32(record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        fake::write(text, b"Item_A\0");
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        let named = || u64::from_le_bytes(fake::read(frame + layout::CONTENT_NAME, 8).try_into().expect("8 bytes"));
+        let t = RewardTable::new(&[Reward { id: 0x1234_5678_9abc_def0, item: ItemName::new("Item_B") }])
+            .expect("a reward")
+            .with_texts();
+        content(&t, node, frame);
+        assert_eq!(fake::read(named(), 7), b"Item_B\0", "the chest makes the reward's item");
+        assert_eq!(fake::read(text, 7), b"Item_A\0", "the game's own text is left as it is");
+        // (the same item again: the same text, kept for the run)
+        let first = named();
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        content(&t, node, frame);
+        assert_eq!(named(), first);
+        // (another chest's place: what it makes is its own)
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x0fed_cba9_8765_4321);
+        content(&t, node, frame);
+        assert_eq!(named(), text, "another place's");
+        // (an owner of no place, its record's id all ones: nothing)
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), u64::MAX);
+        content(&t, node, frame);
+        assert_eq!(named(), text, "no place");
+    }
+
+    /// Review F2 on PR 3645: the holder node is every AI's, so a reward by place changes only a chest's request (an
+    /// owner whose actor is a game chest, `Obj_TBox_...`): a pot, an enemy or a chest's pedestal rewarded by the same
+    /// place asks for what it always did (their drops are `rewards.drop`'s).
+    #[test]
+    fn a_reward_by_place_changes_only_a_chests_request() {
+        use crate::layout::flags as lf;
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let (node, n1, n2, owner, record) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x400, BASE + 0x800);
+        let (frame, text, file) = (BASE + 0xc00, BASE + 0xd00, BASE + 0xe00);
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), owner);
+        fake::write_u64(owner + lf::ACTOR_PLACEMENT.offset(), record);
+        fake::write_u64(owner + crate::layout::rules::ACTOR_FILE.offset(), file);
+        fake::write_u32(record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        fake::write(text, b"Obj_Fairy\0");
+        let t = RewardTable::new(&[Reward { id: 0x1234_5678_9abc_def0, item: ItemName::new("Item_B") }])
+            .expect("a reward")
+            .with_texts();
+        let named = || u64::from_le_bytes(fake::read(frame + layout::CONTENT_NAME, 8).try_into().expect("8 bytes"));
+        for (actor, chest) in [
+            (&b"Obj_Pot_A_01\0"[..], false),
+            (b"Obj_TBoxPedestal_A_01\0", false),
+            (b"Enemy_Madeup\0", false),
+            (b"Obj_TBox_A_01_NoBake\0", true),
+            (b"Obj_TBox_GlassTruth_A_01\0", true),
+        ] {
+            fake::write(file, &[0u8; 32]);
+            fake::write(file, actor);
+            fake::write_u64(frame + layout::CONTENT_NAME, text);
+            content(&t, node, frame);
+            let what = String::from_utf8_lossy(actor);
+            if chest {
+                assert_eq!(fake::read(named(), 7), b"Item_B\0", "{what}: a chest makes the reward");
+            } else {
+                assert_eq!(named(), text, "{what}: not a chest, its own request");
+            }
+        }
+        // (an owner whose actor file cannot be read: its own request)
+        fake::write_u64(owner + crate::layout::rules::ACTOR_FILE.offset(), 0);
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        content(&t, node, frame);
+        assert_eq!(named(), text, "no actor file");
+    }
+
+    #[test]
+    fn the_name_pool_keeps_each_name_once_and_no_more_than_its_bound() {
+        fake::reset();
+        let mut pool = NamePool::new(2);
+        let a = pool.text(b"Item_A").expect("room");
+        assert_eq!(fake::read(a, 7), b"Item_A\0");
+        assert_eq!(pool.text(b"Item_A"), Some(a), "the same text again");
+        let b = pool.text(b"Item_B").expect("room");
+        assert_eq!(b, a + layout::ITEM_CAP as u64, "the next slot of the one block");
+        assert_eq!(fake::read(a, 7), b"Item_A\0", "a text is never written again");
+        assert_eq!(pool.text(b"Item_C"), None, "full: no new text");
+        assert_eq!(pool.text(b"Item_B"), Some(b), "a kept name still is");
+        assert_eq!(pool.text(b""), None);
+        assert_eq!(pool.text(&[b'x'; layout::ITEM_CAP]), None, "too long for a slot");
+        // (the host's memory full: no text, nothing kept)
+        let mut pool = NamePool::new(2);
+        fake::set_sys_fail(true);
+        assert_eq!(pool.text(b"Item_A"), None);
+        fake::set_sys_fail(false);
+        assert!(pool.names.is_empty());
     }
 
     #[test]

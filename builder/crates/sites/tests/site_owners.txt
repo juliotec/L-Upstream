@@ -255,6 +255,7 @@ actors.answers.isPutAway	core
 actors.lights	core
 rewards.drop	core
 rewards.dropOther	core
+rewards.content	core
 rewards.gift	core
 rewards.giftCount	core
 rules.heal	core

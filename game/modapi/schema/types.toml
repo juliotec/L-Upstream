@@ -811,7 +811,7 @@ fields = [
   { name = "location", type = "string", doc = "The place, as `items.checked` names it: `map/id` (`KokiriForest/00a1b2c3d4e5f607`), or the id alone (16 hex digits). The id names the place; the map is not compared." },
   { name = "gives", type = "string", doc = "An event's give: the item the game would give, by its actor's name (`Item_Melody_SariaSong`, `Item_Bottle_Empty`)." },
   { name = "map", type = "string", doc = "With `gives`: only in this map (`state().map`'s name: `LostWoods`); left out, any." },
-  { name = "giver", type = "string", doc = "With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper. The gifts of an event flow are given by the game's own system actor and match no giver: name those by `map`." },
+  { name = "giver", type = "string", doc = "With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper, else the actor that started the event giving it (a game chest's item-get event; a chest's reward is its `location`'s, which changes the item it shows too). An event whose starter has no placement matches no giver: name it by `map`." },
 ]
 
 [[record]]

@@ -128,7 +128,7 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         _ if member("rules.heals") => &["rules.heal"],
         _ if member("rules.falls") => &["rules.fall"],
         _ if member("rules.rupees") => &["rules.rupees"],
-        _ if member("rules.rewards") => &["rewards.drop", "rewards.dropOther", "rewards.gift"],
+        _ if member("rules.rewards") => &["rewards.drop", "rewards.dropOther", "rewards.content", "rewards.gift"],
         _ if member("rules.prices") => &["rules.price", "rules.priceOther"],
         _ if member("rules.bottles") => &["rules.bottle"],
         "actors.setLife"

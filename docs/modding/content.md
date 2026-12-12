@@ -271,8 +271,10 @@ const rupee = item({
 
 An item is an actor (all of the above) with its row in the pouch's table (`pouch`: paths in its `PouchActorInfo` row,
 a copy of the copied item's) and its texts: `name` (its `_Name`), `description` (its `_Caption` and `_GetCaption`: the
-pause menu's and the get box's description) and `getMessage` (its `_GetMessage`; the name when left out), in the
-`ActorMsg/PouchContent.msbt` of every language.
+pause menu's and the get box's description; the name when left out, else the get message, since a chest's get box
+shows it after the get message) and `getMessage` (its `_GetMessage`; the name when left out), in the
+`ActorMsg/PouchContent.msbt` of every language. An item with none of the three has no texts at all, and a chest that
+gives it may wait for them for ever (not tried in a game run): give it a name.
 
 ### A slot and an icon in the pause menu
 

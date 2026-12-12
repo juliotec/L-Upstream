@@ -143,6 +143,19 @@ pub unsafe extern "C" fn hos_rewards_drop(_c: *mut Ctx, t: *const c_void, drop: 
     }
 }
 
+/// `rewards.content`: what a placement's actor makes (a game chest's item), by the reward of its place.
+///
+/// # Safety
+///
+/// `t` is null or the [`RewardTable`] `game-core` published for this site, kept alive while the site can hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_rewards_content(_c: *mut Ctx, t: *const c_void, node: u64, frame: u64) {
+    // SAFETY: the site hands the published rewards.drop table.
+    if let Some(t) = unsafe { table::<RewardTable>(t) } {
+        game_core::rewards::content(t, node, frame);
+    }
+}
+
 /// `rewards.gift`: what an event gives.
 ///
 /// # Safety
