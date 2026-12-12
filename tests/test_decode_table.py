@@ -94,6 +94,24 @@ Opcode ReferenceDecode(u64 insn) {
     return Opcode::NOP;
 }
 
+
+// An independent oracle: for each 16-bit field, does it match any real encoding,
+// and if so which one (first in X-macro order)? This is separate from
+// ReferenceDecode so the test can tell a valid NOP (a real match) from a decode
+// miss (the no-match fallback), which both return Opcode::NOP.
+struct OracleResult {
+    bool matched;
+    Opcode opcode;
+};
+
+OracleResult OracleMatch(u64 insn) {
+#define INST(name, cute, encode) \
+    if (auto const p = MaskValueFromEncoding(encode); (insn & p.first) == p.second) \
+        return { true, Opcode::name };
+#include "maxwell.inc"
+#undef INST
+    return { false, Opcode::NOP };
+}
 } // namespace Shader::Maxwell
 
 int main() {
@@ -104,15 +122,30 @@ int main() {
 #undef INST
     size_t max_comparisons = 0;
     int mismatches = 0;
+    int nop_by_match = 0;
+    int nop_by_miss = 0;
+    int real_matches = 0;
     for (u32 f = 0; f < 65536; ++f) {
         u64 insn = u64(f) << 48;
         g_comparisons = 0;
         auto a = DecodeCounted(P(insn));
         auto b = ReferenceDecode(insn);
+        auto o = OracleMatch(insn);
         if (a != b) {
             if (mismatches < 8)
                 std::printf("mismatch field %u: cut=%d ref=%d\n", f, int(a), int(b));
             mismatches++;
+        }
+        // F4: distinguish a valid NOP (a real match) from a decode miss (the
+        // no-match fallback). Both return Opcode::NOP, so the a == b check above
+        // cannot tell them apart; the oracle can.
+        if (a == Opcode::NOP) {
+            if (o.matched)
+                nop_by_match++;
+            else
+                nop_by_miss++;
+        } else {
+            real_matches++;
         }
         if (size_t(g_comparisons) > max_comparisons)
             max_comparisons = size_t(g_comparisons);
@@ -121,8 +154,20 @@ int main() {
         std::printf("FAIL: %d of 65536 fields decode differently from the linear scan\n", mismatches);
         return 1;
     }
+    // F4: the real NOP encoding must decode via a match, not the fallback, and
+    // there must be at least one decode miss (the fallback path is exercised).
+    if (nop_by_match == 0) {
+        std::printf("FAIL: no field decoded to NOP via a real match (the real NOP encoding is missing or wrong)\n");
+        return 1;
+    }
+    if (nop_by_miss == 0) {
+        std::printf("FAIL: no field decoded to NOP via the no-match fallback (the fallback path is not exercised)\n");
+        return 1;
+    }
     std::printf("all 65536 fields agree with the linear scan; max comparisons per field: %zu of %zu\n",
                 max_comparisons, total);
+    std::printf("  %d real matches, %d NOP via match, %d NOP via no-match fallback\n",
+                real_matches, nop_by_match, nop_by_miss);
     if (max_comparisons >= total) {
         std::printf("FAIL: the worst field took %zu comparisons, a full scan of all %zu opcodes\n",
                     max_comparisons, total);
