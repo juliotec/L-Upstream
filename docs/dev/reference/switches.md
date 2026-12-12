@@ -149,7 +149,12 @@ Keys whose numbers are not obvious from the row:
 
 | Key | Values |
 |---|---|
-| `grass_distance` | The short decorative blades' reach: 0 Game's (default; radius 22 m, 30 m in Zora's Domain, blades thinned from 12 m to about 20 m), 1 2x, 2 3x, 3 4x. The radius (in both programs that read it: the patch picker and, where that doesn't run, the game's GPU culling) and both fades extend by that factor at once. The grass system mod's setting (`game/mods/grass`, through `gfx.programs.scaleConstant`); `LONGSHOT_SET=system/grass:grass_distance=<0 to 3>` sets it for one run. It does not change the large-scale simulated turf, whose **Simulated turf** page is the same mod's (each area's preset in `sim_turf_settings.ini`) |
+| `view_distance_preset` | system/detail. Auto (0), Performance (1), Original (2), High (3), Very High (4), Ultra (5), Extreme (6). The game resolves inherited choices when publishing settings. |
+| `lod_distance`, `foliage_distance` | system/detail. Model detail 75%, 88%, original, 125%, 150%, 200%, Auto (0–6). Trees and bushes 60%, 75%, original, 125%, 150%, Auto (0–5). |
+| `ground_detail_distance` | system/detail. Auto (0), 100% through 400% by 50% (1–7). Scales the ground decoration fade end and its squared distance. |
+| `grass_distance` | system/grass. Original (0), 2×, 3×, 4× (1–3), Auto (4). Scales decorative blade selection and both fades. |
+| `sim_turf_actor_renderer` | system/graphics. Original (0), Longshot (1), Off (2), Auto (3). Off uses zero density in the renderer snapshot and keeps the saved slider values. |
+| `shadow_distance` | system/shadows. Auto (0), 75%, 100%, 125%, 150% (1–4). Sun cascade far plane only. |
 | `hud_layout` | HUD layout. 0 Screen's edges (default), 1 Middle 16:9, 2 Custom. The widescreen system mod's setting (`game/mods/widescreen`) |
 | `hud_health_x/y/scale`, `hud_buttons_x/y/scale`, `hud_minimap_x/y/scale` | Custom HUD placement, with horizontal and vertical offsets in percent of the picture and scale in percent of the usual size |
 | `key_toggle_hud`, `pad_toggle_hud` | Session HUD shortcut, unbound by default. Uses the Controls page's normal binding format |

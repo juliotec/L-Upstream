@@ -137,6 +137,13 @@ const FROZEN: &[(&str, &str)] = &[
     ("game_language", "&opts.game_lang"),
     ("game_queue_priority", "&opts.game_queue_priority"),
     ("game_speed", "&opts.realtime"),
+    ("view_distance_preset", "game:DETAIL"),
+    ("bloom_resolution", "game:DETAIL"),
+    ("fog_resolution_limit", "game:DETAIL"),
+    ("lod_distance", "game:DETAIL"),
+    ("foliage_distance", "game:DETAIL"),
+    ("ground_detail_distance", "game:DETAIL"),
+    ("shadow_distance", "game:SHADOWS"),
     ("grass_distance", "&opts.grass_distance"),
     ("save_autosaves", "game:SAVE_SLOTS"), // (new with the save slots system mod, 2026-11-29)
     ("sim_turf_actor_blades", "&turf_density"),

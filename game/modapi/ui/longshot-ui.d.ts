@@ -684,7 +684,7 @@ declare module "longshot/ui/kit" {
   }): UiNode;
   /** One of `options` by its index `value` (-1: none): with the keys and the pad Left and Right step through them and A
    *  opens the list; click an arrow to step or the value to open the list. */
-  export function Choice(props: InputProps & { options: readonly string[]; value: number;
+  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string;
     onChange?: (index: number) => void }): UiNode;
   /** A number along a track: its value shown at its end as its own text of the step (options) or the number and its
    *  unit; displayScale shows the number times it. commitOnRelease: onChange once, as a drag ends. */

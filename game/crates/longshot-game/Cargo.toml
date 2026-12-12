@@ -33,6 +33,7 @@ thiserror.workspace = true
 sysmod-camera-centering.workspace = true
 sysmod-cheats.workspace = true
 sysmod-hdr.workspace = true
+sysmod-detail.workspace = true
 sysmod-heart-alert.workspace = true
 sysmod-grass.workspace = true
 sysmod-scene.workspace = true

@@ -3338,6 +3338,7 @@ dependencies = [
  "sysmod-camera-centering",
  "sysmod-cheats",
  "sysmod-controls",
+ "sysmod-detail",
  "sysmod-grass",
  "sysmod-hdr",
  "sysmod-heart-alert",
@@ -6595,6 +6596,17 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+]
+
+[[package]]
+name = "sysmod-detail"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
+ "guest",
+ "host-sys",
 ]
 
 [[package]]
