@@ -5292,9 +5292,9 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
                     logf("vk: bank c%u stage %d word %#x: fill %#x, word path %#x", index, st.nvn_stage, off,
                          *(const uint32_t*)(tmp.data() + off), w);
             }
-        if (c.at != UINT64_MAX && c.size >= n && c.bytes.size() >= n && !std::memcmp(c.bytes.data(), tmp.data(), n) &&
-            c.prog != nullptr) {
+        if (c.at != UINT64_MAX && c.bytes.size() >= n && !std::memcmp(c.bytes.data(), tmp.data(), n) && c.prog != nullptr) {
             c.bind_gen = gen;
+            c.size = n;   // Only the compared prefix belongs to this generation.
             std::memcpy(c.grid, s.grid, sizeof c.grid);
             FINE_N(FC_BANK_SAME, 1);
             return {c.buf, c.at, n};
