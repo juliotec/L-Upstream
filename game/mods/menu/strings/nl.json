@@ -366,6 +366,8 @@
  "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.": "Oogt wazig in zware scènes. Gebruik dit alleen wanneer 42% je doel-FPS nog steeds niet haalt.",
  "Low": "Laag",
  "Low (6GB)": "Laag (6GB)",
+ "Disable low health warning": "Waarschuwing bij weinig gezondheid uitzetten",
+ "Stops the beep and Link's red flash at low health. The hearts still glow.": "Stopt de pieptoon en het rood knipperen van Link bij weinig gezondheid. De hartjes blijven oplichten.",
  "Low health alarm": "Alarm bij weinig levens",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "De laagste 3D-resolutie waarnaar Dynamische resolutie mag zakken wanneer de GPU het druk heeft.",
  "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "Maakt frames tussen die van het spel, voor vloeiendere beweging, met een beetje invoervertraging. Snelle beweging of camerawissels kunnen artefacten tonen. Met NVIDIA DLSS Frame Generation gaat het tot wat de runtime van NVIDIA op deze GPU maakt: 6x op een RTX 50, 2x op een RTX 40 zonder mods.",

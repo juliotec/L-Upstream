@@ -44,6 +44,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("drift_correction", "&opts.input_replay_sync"),
     ("descriptor_reuse", "&opts.descriptor_reuse"),
     ("keyboard", "&opts.keyboard"), // (issue #1563: the Controls Keyboard row, Auto/On/Off)
+    ("disable_low_health_warning", "game:HEART_ALERT"),
     ("disable_camera_centering", "&opts.disable_camera_centering"),
     ("discord_status", "&opts.discord"),
     ("dispatches_line", "&opts.fps_dev_show[3]"),

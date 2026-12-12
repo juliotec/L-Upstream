@@ -371,6 +371,8 @@
  "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.": "부하가 큰 장면에서 화면이 흐려집니다. 42%에서도 목표 FPS를 유지할 수 없을 때만 사용하세요.",
  "Low": "낮음",
  "Low (6GB)": "낮음 (6GB)",
+ "Disable low health warning": "체력 부족 경고 끄기",
+ "Stops the beep and Link's red flash at low health. The hearts still glow.": "체력이 낮을 때 경고음과 링크의 붉은 깜박임을 끕니다. 하트는 계속 빛납니다.",
  "Low health alarm": "체력 부족 경고음",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "GPU 부하가 높을 때 동적 해상도가 낮출 수 있는 최저 3D 해상도입니다.",
  "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "게임 프레임 사이에 프레임을 만들어 움직임을 부드럽게 하지만, 입력 지연이 약간 생깁니다. 빠른 움직임이나 카메라 전환에서 아티팩트가 보일 수 있습니다. NVIDIA DLSS Frame Generation에서는 이 GPU에서 NVIDIA 런타임이 만드는 배수까지입니다: RTX 50은 6x, 모드 없는 RTX 40은 2x.",

@@ -3340,6 +3340,7 @@ dependencies = [
  "sysmod-controls",
  "sysmod-grass",
  "sysmod-hdr",
+ "sysmod-heart-alert",
  "sysmod-prompts",
  "sysmod-save-slots",
  "sysmod-scene",
@@ -6612,6 +6613,16 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+ "host-sys",
+]
+
+[[package]]
+name = "sysmod-heart-alert"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
  "host-sys",
 ]
 

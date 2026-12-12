@@ -370,6 +370,8 @@
  "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.": "重い場面で映像がぼやけます。42%でも目標FPSを維持できない場合にのみ使用してください。",
  "Low": "低",
  "Low (6GB)": "低 (6GB)",
+ "Disable low health warning": "体力低下の警告を無効にする",
+ "Stops the beep and Link's red flash at low health. The hearts still glow.": "体力が少ないときに警告音とリンクの赤い点滅を止めます。ハートは光り続けます。",
  "Low health alarm": "ハート残量の警告音",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "GPU負荷が高いときに動的解像度が下げられる最小の3D解像度です。",
  "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "ゲームのフレームの間にフレームを生成して、動きを滑らかにします。入力がわずかに遅れます。速い動きやカメラの切り替えでは、映像が乱れることがあります。NVIDIA DLSS Frame Generationでは、このGPUでNVIDIAのランタイムが生成する倍率までです（RTX 50では6x、MODなしのRTX 40では2x）。",

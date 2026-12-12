@@ -428,7 +428,7 @@ const PLACED: Record<string, readonly string[]> = {
   gameplay: [
     "# hud", "hud_layout", "> hud_custom", "ultrawide_menus", "fill_title_screen", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language", "# general", "game_speed",
-    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
+    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves", "disable_low_health_warning", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
     "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_marks", "progress_marks_distance",
   ],
   hud_custom: [

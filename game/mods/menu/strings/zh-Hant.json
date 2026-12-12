@@ -370,6 +370,8 @@
  "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.": "在複雜場景中畫面會變模糊。僅在 42% 仍無法維持目標 FPS 時使用。",
  "Low": "低",
  "Low (6GB)": "低 (6GB)",
+ "Disable low health warning": "關閉低體力警告",
+ "Stops the beep and Link's red flash at low health. The hearts still glow.": "體力較低時，停止警報聲和林克身上的紅光閃爍。愛心仍會發光。",
  "Low health alarm": "低體力警報",
  "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy.": "GPU 負載較高時，動態解析度可降至的最低 3D 解析度。",
  "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods.": "在遊戲的畫格之間生成畫格，使動作更流暢，但輸入會稍有延遲。快速移動或鏡頭切換時可能出現瑕疵。使用NVIDIA DLSS Frame Generation時，最高為NVIDIA執行階段在此GPU上生成的倍數：RTX 50為6x，未使用模組的RTX 40為2x。",

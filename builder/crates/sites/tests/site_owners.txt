@@ -112,6 +112,7 @@ frame.wholeScarecrowPlay	core
 frame.wholeScarecrowRecord	core
 frame.wholeScarecrowLast	core
 frame.wholeFloorWeb	core
+player.heartAlert	system/heart-alert
 camera.followYaw	system/camera-centering
 physics.floorCarry	core
 physics.floorCarryOther	core
