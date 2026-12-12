@@ -7976,7 +7976,6 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     for (int f = 0; f < 2; f++)
         d.sref[f] = s.stencil_ref[f] & 0xFF, d.scmp[f] = s.stencil_value_mask[f] & 0xFF, d.swm[f] = s.stencil_mask[f] & 0xFF;
     d.bias[0] = s.poly_offset[1], d.bias[1] = s.poly_offset[2], d.bias[2] = s.poly_offset[0];
-    if (!dev.depth_bias_clamp) d.bias[1] = 0.0f;   // (the clamp must be 0 without the depthBiasClamp feature)
     d.bias_en = s.poly.offset_en != 0;
     // (longshot) the mods' depth bias, by program or by the targets' shape (program_hooks.h): the Shadows system mod's on
     // the characters' and the sun's shadow maps (game/mods/shadows, gfx.programs.overridePipeline)
@@ -7985,6 +7984,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         if (hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b))
             d.bias[0] = b.constant, d.bias[1] = b.clamp, d.bias[2] = b.slope, d.bias_en = b.on;
     }
+    if (!dev.depth_bias_clamp) d.bias[1] = 0.0f;   // (the clamp must be 0 without the depthBiasClamp feature)
     d.cull = sw().no_cull ? VK_CULL_MODE_NONE
            : s.poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT
            : s.poly.cull == NVN_FACE_BACK ? VK_CULL_MODE_BACK_BIT
