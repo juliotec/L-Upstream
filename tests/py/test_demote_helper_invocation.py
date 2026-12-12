@@ -14,25 +14,24 @@ that the closing OpBranch lands in a fresh block. Without it the module is inval
 The fixture cuts the emitter from the real source and models the demote inside an If whose body
 continues with the EndIf's closing OpBranch, then validates the module with spirv-val.
 
-    python -I -B tests/test_demote_helper_invocation.py --headers <SPIRV-Headers/include> [--cxx g++] [--spirv-val spirv-val]
+    python -I -B tests/py/test_demote_helper_invocation.py [--cxx g++] [--headers <SPIRV-Headers/include>] [--spirv-val spirv-val]
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
+import unittest
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
-
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}"]
-
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.py.support import block   # noqa: E402
 VK = ROOT / "gpu" / "vk"
 SPIRV = VK / "eden" / "shader_recompiler" / "backend" / "spirv"
-
 
 FIXTURE = r"""
 #include <cstdint>
@@ -170,12 +169,39 @@ def check(name, ops, native):
     return "one OpKill, no branch, closing label"
 
 
-def main():
+def spirv_headers():
+    """A SPIRV-Headers include dir: $LONGSHOT_SPIRV_HEADERS, else tools.lock's, else the CPM cache."""
+    env = os.environ.get("LONGSHOT_SPIRV_HEADERS")
+    if env:
+        return Path(env)
+    for base in (os.environ.get("LONGSHOT_HEADERS"), ROOT / "tools" / "headers"):
+        d = Path(base or "") / "spirv-headers"
+        if base and d.is_dir():
+            inc = sorted(d.iterdir())[-1] / "include"
+            if (inc / "spirv" / "unified1" / "spirv.h").exists():
+                return inc
+    inc = ROOT / "_deps" / "spirv-headers" / "include"
+    if (inc / "spirv" / "unified1" / "spirv.h").exists():
+        return inc
+    cpm = Path(os.environ.get("CPM_SOURCE_CACHE", "")) / "spirv-headers"
+    if cpm.is_dir():
+        for d in sorted(cpm.iterdir()):
+            inc = d / "include"
+            if (inc / "spirv" / "unified1" / "spirv.h").exists():
+                return inc
+    return None
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--headers", type=Path, required=True)
+    parser.add_argument("--headers", type=Path, default=None)
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--spirv-val", default=None)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.headers is None:
+        args.headers = spirv_headers()
+    if args.headers is None or not (args.headers / "spirv" / "unified1" / "spirv.h").exists():
+        raise SystemExit("FAIL: no SPIRV-Headers include dir (pass --headers)")
     control = (SPIRV / "emit_spirv_control_flow.cpp").read_text(encoding="utf-8")
     demote = block(control, "void EmitDemoteToHelperInvocation(EmitContext& ctx)")
     fixture = FIXTURE.replace("@@DEMOTE@@", "namespace Shader::Backend::SPIRV {\n" + demote + "\n}\n")
@@ -209,7 +235,18 @@ def main():
                     raise SystemExit("FAIL: %s: spirv-val" % name)
             print("%s: %s, %s" % (name, what, "spirv-val ok" if validator else "spirv-val unavailable"))
     print("PASS: the demote fallback discards directly, with no branch on a constant")
+    return 0
+
+
+class DemoteHelperInvocation(unittest.TestCase):
+    def test_demote_fallback_discards_directly(self):
+        cxx = os.environ.get("CXX", "")
+        cxx = cxx if "clang" in os.path.basename(cxx) else shutil.which("clang++")
+        headers = spirv_headers()
+        if not cxx or headers is None:
+            self.skipTest("needs clang++ and a SPIRV-Headers include dir")
+        self.assertEqual(main(["--cxx", cxx, "--headers", str(headers)]), 0)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
