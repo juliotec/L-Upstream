@@ -17,5 +17,6 @@ ls_test(live_shader_stage SOURCES live_shader_stage.cpp NO_DOCTEST CUTS live_rea
 ls_test(shader_profile_caps SOURCES shader_profile_caps.cpp NO_DOCTEST CUTS subgroup_internal subgroup_profiles
         INCLUDES "${REPO}/gpu/vk/eden" "${REPO}/gpu/vk/compat")
 ls_test(subgroup_pin_limit SOURCES subgroup_pin_limit.cpp CUTS subgroup_internal pin_subgroup pin_compute_call)
-ls_test(shader_module_guard SOURCES shader_module_guard.cpp NO_DOCTEST CUTS guarded_shader_module NEEDS windows)
+ls_test(shader_module_guard SOURCES shader_module_guard.cpp NO_DOCTEST CUTS guarded_shader_module NEEDS windows
+        FLAGS -fms-extensions)   # (__try, as the renderer is built for Windows: build-compile toolchain.rs)
 ls_test(translation_pools SOURCES translation_pools.cpp CUTS translation_pools NO_DOCTEST INCLUDES "${REPO}/gpu/vk/eden" FLAGS -O1)

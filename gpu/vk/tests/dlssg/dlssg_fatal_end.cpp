@@ -43,7 +43,7 @@ struct End { unsigned code; std::string out, err; };
 static End run_child(bool streamline) {
     TempDir dir;
     const std::string out = dir / "out.txt", err = dir / "err.txt";
-    const int r = run_command("\"\"" + self + "\" --child " + (streamline ? "1" : "0") + " > \"" + out + "\" 2> \"" + err + "\"\"");
+    const int r = run_command("\"" + self + "\" --child " + (streamline ? "1" : "0") + " > \"" + out + "\" 2> \"" + err + "\"");   // (run_command wraps the line for cmd.exe)
     return {static_cast<unsigned>(r), read_file(out), read_file(err)};
 }
 

@@ -47,9 +47,9 @@ VkResult cached_compute(const VkComputePipelineCreateInfo*ci,VkPipeline*pl){retu
 void actual_arm(Program&program,Pre*pre){std::vector<Program*>computes{&program};size_t i=0;
 #include "cut/guard_arm.inc"
 completed=true;}
-int main(int argc,char**argv){
+static int run_case(const char* name){   // (one case, 0-4, in a process of its own: a fault ends nothing else)
  SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
- EXPECT(argc==2);int which=std::atoi(argv[1]);Program program;Pre pre;
+ int which=std::atoi(name);Program program;Pre pre;
  if(which==4){
   mode=1;VkComputePipelineCreateInfo ci{10};ci.stage={11,12,0x2468,"main"};ci.layout=0x1357;VkPipeline out=0;
   expected_ci=&ci;expected_out=&out;

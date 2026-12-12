@@ -137,8 +137,9 @@ static Bytes navi() {
                {"SE_Dm_Fox_Bed_02", 0xa4a6a6ef, 1, false, 0x6000}, {"SE_Fox_Emote00", 0x62e5b743, 0, false, 0},
                {"SE_Fox_Emote01", 0x5eed2725, 2, true, 0x8000}});
 }
+// (a folder name outside ASCII, made as Unicode: a narrow path is the system's code page on Windows, not UTF-8)
 static fs::path romfs_made(const fs::path& tmp) {
-  const fs::path romfs = tmp / "romfs_\xe9\x9b\xaa";
+  const fs::path romfs = tmp / u8"romfs_雪";
   fs::create_directories(romfs / "Pack"), fs::create_directories(romfs / "Sound/Resource");
   const Bytes n = navi();
   Bytes samples;
@@ -156,8 +157,39 @@ static fs::path romfs_made(const fs::path& tmp) {
   return romfs;
 }
 
-static int run(const std::string& mode, const std::string& dir) {
-  const std::string romfs = dir;
+#ifdef _WIN32
+// (kernel32's and shell32's, declared here: windows.h's names would clash with the stand-ins above)
+extern "C" __declspec(dllimport) const wchar_t* __stdcall GetCommandLineW(void);
+extern "C" __declspec(dllimport) wchar_t** __stdcall CommandLineToArgvW(const wchar_t*, int*);
+extern "C" __declspec(dllimport) void* __stdcall LocalFree(void*);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void*, wchar_t*, unsigned long);
+// (this program's own path, whole: the buffer grown while the name fills it, as a cut name would; empty when it cannot
+// be read)
+static std::wstring self_path() {
+  for (unsigned long size = 260; size <= 32768; size *= 2) {
+    std::wstring w(size, L'\0');
+    const unsigned long n = GetModuleFileNameW(nullptr, w.data(), size);
+    if (!n) return L"";
+    if (n < size) return w.substr(0, n);
+  }
+  return L"";
+}
+#endif
+// (argument i as UTF-8, as the game is given its folder: on Windows from the wide command line, which holds any name;
+// a narrow argv is the system's code page there)
+static std::string utf8_arg(char** argv, int i) {
+#ifdef _WIN32
+  int n = 0;
+  wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n);
+  const std::u8string u = i < n ? fs::path(w[i]).u8string() : std::u8string();
+  LocalFree(w);
+  return std::string(u.begin(), u.end());
+#else
+  return argv[i];
+#endif
+}
+
+static int run(const std::string& mode, const std::string& romfs) {
   hos_romfs_dir = romfs.c_str();
   const Bytes n = navi();   // (the archive as the game holds it, at 0x10040 of its memory)
   memcpy(test_guest + 0x10040, n.data(), n.size());
@@ -218,14 +250,36 @@ static int run(const std::string& mode, const std::string& dir) {
 }
 
 int main(int argc, char** argv) {
-  if (argc == 3) return run(argv[1], argv[2]);
+  if (argc == 3) return run(argv[1], utf8_arg(argv, 2));
+  // (the build folder from the environment, ls_paths.h's LS_BUILD; on Windows read wide, as the environment holds it: a
+  // narrow getenv is the system's code page there)
+  (void)LS_BUILD;   // (it stops the check when the variable is not set)
+#ifdef _WIN32
+  const fs::path tmp = fs::path(_wgetenv(L"LS_BUILD")) / "tmp" / "audio_source_load";
+#else
   const fs::path tmp = fs::path(LS_BUILD) / "tmp" / "audio_source_load";
+#endif
   fs::remove_all(tmp);
   fs::create_directories(tmp / "empty");
   const fs::path romfs = romfs_made(tmp);
   int bad = 0;
-  for (auto& [mode, dir] : {std::pair<std::string, fs::path>{"none", tmp / "empty"}, {"full", romfs}})
+#ifdef _WIN32
+  const std::wstring self = self_path();
+  if (self.empty()) {
+    fprintf(stderr, "FAIL: this program's own path cannot be read (GetModuleFileNameW)\n");
+    return 1;
+  }
+#endif
+  for (auto& [mode, dir] : {std::pair<std::string, fs::path>{"none", tmp / "empty"}, {"full", romfs}}) {
+#ifdef _WIN32
+    // (a wide line, the folder's whole path in it: cmd /c drops the first and the last quote of a line holding more
+    // than two, so the line has a pair more)
+    const std::wstring line = L"\"\"" + self + L"\" " + fs::path(mode).wstring() + L" \"" + dir.wstring() + L"\"\"";
+    bad |= _wsystem(line.c_str()) != 0;
+#else
     bad |= std::system(("\"" + std::string(argv[0]) + "\" " + mode + " \"" + dir.string() + "\"").c_str()) != 0;
+#endif
+  }
   if (!bad) fs::remove_all(tmp);
   return bad;
 }

@@ -20,7 +20,11 @@ inline std::string read_repo_file(const std::string& rel) {
   return s.str();
 }
 
-// Environment for a check that reads switches: set for this scope, restored after.
+// Environment for a check that reads switches: set for this scope, restored after. (Windows: an empty value is set in
+// the process's block, so a program the check starts sees it empty, not unset; the C runtime here still has it unset)
+#ifdef _WIN32
+void ls_env_set_empty(const char* name);   // (env_windows.cpp)
+#endif
 struct ScopedEnv {
   std::string name, old;
   bool had;
@@ -30,6 +34,7 @@ struct ScopedEnv {
     if (had) old = o;
 #ifdef _WIN32
     _putenv_s(n, value ? value : "");
+    if (value && !*value) ls_env_set_empty(n);
 #else
     if (value) setenv(n, value, 1); else unsetenv(n);
 #endif
@@ -37,6 +42,7 @@ struct ScopedEnv {
   ~ScopedEnv() {
 #ifdef _WIN32
     _putenv_s(name.c_str(), had ? old.c_str() : "");
+    if (had && old.empty()) ls_env_set_empty(name.c_str());
 #else
     if (had) setenv(name.c_str(), old.c_str(), 1); else unsetenv(name.c_str());
 #endif
@@ -83,14 +89,27 @@ inline std::string read_file(const std::string& path) {
   return s.str();
 }
 
+// A line std::getline read from a text a program wrote, without the "\r" of its line end (a file opened "w" on Windows
+// ends its lines "\r\n").
+inline std::string& no_cr(std::string& line) {
+  if (!line.empty() && line.back() == '\r') line.pop_back();
+  return line;
+}
+
 inline void write_file(const std::string& path, const void* data, size_t size) {
   std::ofstream f(path, std::ios::binary);
   f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
 }
 
-// Runs a command line; its exit status.
+// Runs a command line; its exit status. (Windows: cmd /c drops the first and the last quote of a line holding more
+// than two, so a line that starts with a quoted program, "glslang" ... > "log", is wrapped in one more pair, as
+// self_run.h's _popen is)
 inline int run_command(const std::string& cmd) {
+#ifdef _WIN32
+  return std::system(("\"" + cmd + "\"").c_str());
+#else
   return std::system(cmd.c_str());
+#endif
 }
 
 // spirv-val on a module file (ls_test NEEDS spirv_val): whether it validates. extra: more flags, such as

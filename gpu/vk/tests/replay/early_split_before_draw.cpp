@@ -158,7 +158,9 @@ static int run_case(const char* m) {
     return fails ? 1 : 0;
 }
 
+#ifndef environ   // (mingw's stdlib.h has it as a macro of its own)
 extern char** environ;
+#endif
 
 TEST_CASE("a writer's part ends at the next plain draw where parts end only there, at once elsewhere") {
     // (none of the run's own RX_VK_ switches: each run says its own)

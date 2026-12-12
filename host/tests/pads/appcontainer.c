@@ -1,5 +1,9 @@
 /* host/pad_sdl.c pads_start: the builder's pads whenever it serves the slot (confined or not, on each system), else SDL's
    own start, its result returned; no WGI hint either way. Built as Windows (TEST_WINDOWS=1) and as not. */
+#include <stdlib.h>
+#include <string.h>
+#include "c_check.h"
+/* (after the system's headers, which on Windows refuse a build without _WIN32) */
 #if TEST_WINDOWS
 #ifndef _WIN32
 #define _WIN32
@@ -7,9 +11,6 @@
 #else
 #undef _WIN32
 #endif
-#include <stdlib.h>
-#include <string.h>
-#include "c_check.h"
 #define HOS_SDL_GAMEPAD 0x2000
 int confined, remote, initialized, wgi, calls, init_ok = 1;
 int hos_sandbox_confined(void) { return confined; }

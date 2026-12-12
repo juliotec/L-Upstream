@@ -350,7 +350,7 @@ TEST_CASE("gpu/vk knows no game's program, tone map or shadow tweak") {
     const std::regex psycho("psycho", std::regex::icase), fit(R"((^|[^\d.])(2\.51f|0\.03f|2\.43f|0\.59f|0\.14f))");
     const std::set<std::string> exts{".cpp", ".h", ".hpp", ".c", ".comp", ".frag", ".vert", ".glsl", ".def", ".inc"};
     for (const auto& e : fs::recursive_directory_iterator(repo_path("gpu/vk"))) {
-        if (!e.is_regular_file() || !exts.count(e.path().extension().string()) || src_has(e.path().string(), "/tests/")) continue;
+        if (!e.is_regular_file() || !exts.count(e.path().extension().string()) || src_has(e.path().generic_string(), "/tests/")) continue;
         std::istringstream in(read_file(e.path().string()));
         for (std::string line; std::getline(in, line);) {
             if (line.rfind("GONE(", 0) == 0) continue;   // (a removed switch keeps its name)

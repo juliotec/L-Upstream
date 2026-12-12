@@ -1,9 +1,9 @@
 # Real Windows named-pipe busy, recovery, timeout and missing-pipe regression.
+from tests.py.support import ROOT
 import ctypes
 from ctypes import wintypes
 import importlib.util
 import os
-from pathlib import Path
 import threading
 import time
 import unittest
@@ -13,7 +13,7 @@ from unittest import mock
 class WindowsPipeBusy(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        spec = importlib.util.spec_from_file_location("ctl_pipe_test", Path(__file__).resolve().parents[1] / "scripts/longshot_bridge.py")
+        spec = importlib.util.spec_from_file_location("ctl_pipe_test", ROOT / "scripts" / "longshot_bridge.py")
         cls.ctl = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.ctl)
         cls.k = ctypes.WinDLL("kernel32", use_last_error=True)

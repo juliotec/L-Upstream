@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "ls_paths.h"   /* (LS_BUILD: this run's folder is made under the build folder, as TempDir's) */
 #else
 #include <errno.h>
 #include <poll.h>
@@ -745,6 +746,22 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
     static char made[] = "/tmp/lsctl-XXXXXX";
     if (!strcmp(argv[1], "-")) CHECK(argv[1] = mkdtemp(made));
+#else
+    static char made[MAX_PATH];
+    if (!strcmp(argv[1], "-")) {   /* (a new folder of this run's own, as mkdtemp's, under the build folder's tmp/ as TempDir's) */
+        char tmp[MAX_PATH];
+        CHECK(snprintf(tmp, sizeof tmp, "%s/tmp", LS_BUILD) < (int)sizeof tmp);
+        CreateDirectoryA(tmp, NULL);
+        int fresh = 0;   /* (one a reused process id left behind is not this run's: the next name) */
+        for (unsigned k = 0; k < 1000 && !fresh; k++) {
+            const int n = snprintf(made, sizeof made, "%s/lsctl-%lu-%u", tmp, (unsigned long)GetCurrentProcessId(), k);
+            CHECK(n > 0 && n < (int)sizeof made);   /* (cut short, the name would not be this run's) */
+            fresh = CreateDirectoryA(made, NULL);
+            if (!fresh && GetLastError() != ERROR_ALREADY_EXISTS) break;
+        }
+        CHECK(fresh);
+        argv[1] = made;
+    }
 #endif
 #ifdef _WIN32
     if (argc > 3 && !strcmp(argv[2], "quitserve")) {   /* (quit_case's child) */

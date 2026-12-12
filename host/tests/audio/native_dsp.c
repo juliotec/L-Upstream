@@ -473,9 +473,7 @@ static void bench(void) {   /* how: 0 the C loops, then the kernels held to leve
 /* The shell's HOS_ switches out of the environment (HOS_NATIVE_AUDIO_DSP, HOS_AB, HOS_AUDIO_*, ...): the mixer reads
    them at its first frame, so it finds its defaults and the check alone says which loops a frame runs on. */
 #ifdef _WIN32
-extern char **_environ;
-int _putenv(const char *);
-#define ENVIRON _environ
+#define ENVIRON _environ   /* (both from stdlib.h: _environ a macro, _putenv a DLL's, in mingw's) */
 #else
 extern char **environ;
 int unsetenv(const char *);

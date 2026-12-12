@@ -1,5 +1,5 @@
 // A variant's texture answers (vk_shader.cpp, cut, over the real Program and Eden descriptors): a UINT image or a float depth
-// sampler accepts what its module reads the same, an instruction-typed slot any dimension; others stay exact. STRICT
+// sampler accepts what its module reads the same, an instruction-typed slot any dimension; others stay exact. ANSWERS_STRICT
 // (RX_VK_CAPTURE=0) keeps every answer raw. One process each: canonical_answer reads the switch once.
 #include "check.h"
 #include <memory>
@@ -42,7 +42,7 @@ static std::unique_ptr<Program> sampled(bool depth, bool integer = false, bool f
 static NvnState s{};
 static void record(Program& p) { record_answers(p, s); }
 
-#ifdef STRICT
+#ifdef ANSWERS_STRICT   // (not STRICT: Windows' headers define that one)
 TEST_CASE("RX_VK_CAPTURE=0: every answer compared and recorded raw") {
     unbind();
     auto p = image(ImageFormat::R32_UINT);

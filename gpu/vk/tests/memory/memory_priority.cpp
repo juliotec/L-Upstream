@@ -112,7 +112,7 @@ TEST_CASE("the switch guards the extension; every pool and allocation through VM
     for (const auto& f : std::filesystem::recursive_directory_iterator(repo_path("gpu/vk"))) {   // (VMA through vk_vma.cpp alone)
         const auto ext = f.path().extension();
         if ((ext != ".cpp" && ext != ".h") || f.path().filename() == "vk_vma.cpp") continue;
-        if (f.path().string().find("/tests/") != std::string::npos) continue;   // (the checks' own models)
+        if (f.path().generic_string().find("/tests/") != std::string::npos) continue;   // (the checks' own models)
         CAPTURE(f.path().string());
         CHECK(!std::regex_search(read_file(f.path().string()), std::regex(R"(\b(vmaCreatePool|vmaCreateImage|vmaCreateBuffer\w*|vmaAllocateMemory\w*)\()")));
     }

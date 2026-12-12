@@ -319,6 +319,8 @@ static void update_blocked() {}
 #undef mutex
 #ifdef RT_FIXTURE_WIN32
 #define _WIN32 1
+#else
+#undef _WIN32   // (elsewhere: the cut code as Linux builds it, on any OS: a Windows compiler's own _WIN32 left out)
 #endif
 #define __rdtsc fx_rdtsc
 #include RT_PIN_CUT(rt_pin_bh)

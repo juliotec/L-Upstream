@@ -311,7 +311,12 @@ static int run(int argc, char **argv) {
 }
 
 #ifdef _WIN32
-static void put(const char *n, const char *v) { _putenv_s(n, v ? v : ""); }
+__declspec(dllimport) int __stdcall SetEnvironmentVariableA(const char *name, const char *value);
+/* (_putenv_s removes a variable given "": the process's block is set to "" too, so the run below sees it set and empty) */
+static void put(const char *n, const char *v) {
+    _putenv_s(n, v ? v : "");
+    if (v && !*v) SetEnvironmentVariableA(n, "");
+}
 #else
 static void put(const char *n, const char *v) { if (v) setenv(n, v, 1); else unsetenv(n); }
 #endif

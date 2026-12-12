@@ -284,7 +284,7 @@ def cli(tour, a):
     assert not (cmd[3:] != want), "the tour's run: %s" % cmd[3:]
     assert not (r.vk_profile is not None or t.vk_profile is not None or vkprofile.PGO_ENV in tour.run_env(r)), "--vk-profile is on by default"
     t.vk_profile = "/prof"
-    assert not (tour.run_command(t, "dungeons", "play-dungeons-1", None, None, True)[-2:] != ["--vk-profile", "/prof"]), "the tour's run is not given --vk-profile"
+    assert not (tour.run_command(t, "dungeons", "play-dungeons-1", None, None, True)[-2:] != ["--vk-profile", os.path.abspath("/prof")]), "the tour's run is not given --vk-profile"
     assert not (p.parse_args(["run", "--game", "g", "--out", "o", "--vk-profile", "d"]).vk_profile != "d"), "run --vk-profile"
     assert not (tour.cpu_list("0-3,12-13,20") != {0, 1, 2, 3, 12, 13, 20}), "cpu_list"
 
@@ -878,7 +878,7 @@ def game_copy(tour):
                 seal = tour.copy_game(game, copy)
             said = said.getvalue()
             assert not ("the reflink copy failed" not in said or "no room" not in said), "the fallback's line does not allow for a full drive: %r" % said
-            assert not (not seal or sorted(seal) != ["Pack/a.pack", "b.bin"]), "the copy's romfs/ stamp is %s" % seal
+            assert not (not seal or sorted(seal) != [os.path.join("Pack", "a.pack"), "b.bin"]), "the copy's romfs/ stamp is %s" % seal
             for rel in ("romfs/Pack/a.pack", "romfs/b.bin"):
                 assert not (os.stat(os.path.join(game, rel)).st_ino != os.stat(os.path.join(copy, rel)).st_ino), "%s is not hard-linked in the copy" % rel
             for rel in ("longshot-game", "cache/longshot_programs.bin", "longshot_options.ini", "image.bin"):
@@ -946,6 +946,9 @@ class PipelineTour(unittest.TestCase):
     def test_list_tools(self):
         list_tools(self.tour, self.states, rec)
 
+    # (the fake bridge is a Unix socket; longshot_bridge.py opens a named pipe on Windows, whatever its Python has)
+    @unittest.skipUnless(os.name != "nt" and hasattr(socket, "AF_UNIX"),
+                         "the bridge is a Unix socket: the tour runs on Linux, checked there")
     def test_bridge_driving(self):
         bridge_driving(self.tour, self.a, self.states, rec)
 

@@ -1,7 +1,9 @@
 // vk_main.cpp system_hdr_on on Windows: not known with no window, the desktop's display named, and its copy of Windows 11
 // 24H2's AdvancedColorInfo2 held against the SDK's layout where the SDK has it.
 #define WIN32_LEAN_AND_MEAN
+#undef _WIN32_WINNT   // (mingw's own headers, in the precompiled header, set an older one already)
 #define _WIN32_WINNT 0x0A00
+#undef NTDDI_VERSION
 #define NTDDI_VERSION 0x0A00000F
 #include <windows.h>
 #include "std_all.h"

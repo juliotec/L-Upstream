@@ -15,8 +15,9 @@ from devtools import build, common, update
 
 EXE = update.GAME_EXE
 
-def git(cwd, *args):
-    return subprocess.run(["git", "-C", cwd] + list(args), check=True, capture_output=True, text=True).stdout.strip()
+def git(cwd, *args):   # (git's output is UTF-8, paths among it: not the locale's code page, Windows' cp1252 here)
+    return subprocess.run(["git", "-C", cwd] + list(args), check=True, capture_output=True, text=True,
+                          encoding="utf-8").stdout.strip()
 
 def args(**kw):
     a = dict(game=None, remote=None, branch=None, check=False, rollback=False, gui=False, build_here=False, force=False,
@@ -57,13 +58,11 @@ class Update(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "checkout")
         for name in ("upstream", "checkout"):
             shutil.copytree(os.path.join(self.template, name), os.path.join(self.tmp, name), symlinks=True)
-        config = os.path.join(self.repo, ".git", "config")   # (the clone's origin: this test's own upstream)
-        with open(config, encoding="utf-8") as f:
-            text = f.read()
-        old = "url = %s\n" % os.path.join(self.template, "upstream")
-        assert text.count(old) == 1, text
-        with open(config, "w", encoding="utf-8") as f:
-            f.write(text.replace(old, "url = %s\n" % self.up))
+        # (the clone's origin: this test's own upstream. Through git config, which reads and writes the file's escapes:
+        # a Windows path's backslashes are doubled there)
+        url = git(self.repo, "config", "remote.origin.url")
+        assert url == os.path.join(self.template, "upstream"), url
+        git(self.repo, "config", "remote.origin.url", self.up)
         p = mock.patch.object(update, "ROOT", self.repo)
         p.start()
         self.addCleanup(p.stop)

@@ -254,14 +254,19 @@ TEST_CASE("Auto (this PC) chooses by the card") {
             { "0", false }, { "off", false }, { "OFF", false }, { "false", false }, { "no", false }, { "", false },
         };
         for (const auto& r : reads) {
-            if (r.value) setenv("RX_AUTO_TUNE_READ_TEST", r.value, 1); else unsetenv("RX_AUTO_TUNE_READ_TEST");
+#ifdef _WIN32
+            if (r.value && !*r.value) {   // (read in this process: Windows' C runtime removes a variable set to "")
+                std::printf("NOTE: a bool switch set to \"\" is not read on Windows (no empty variable in the C runtime)\n");
+                continue;
+            }
+#endif
+            const ScopedEnv set("RX_AUTO_TUNE_READ_TEST", r.value);
             const bool got = env_on_or("RX_AUTO_TUNE_READ_TEST", 1);
             char what[120];
             std::snprintf(what, sizeof what, "a bool switch set to %s: expected %s, read %s",
                           r.value ? r.value : "(unset)", r.on ? "on" : "off", got ? "on" : "off");
             expect(got == r.on, what);
         }
-        unsetenv("RX_AUTO_TUNE_READ_TEST");
     }
 
     std::printf("auto settings: all checks passed\n");

@@ -4,7 +4,12 @@ use std::process::Command;
 
 /// The checkout's root.
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the checkout")
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the checkout");
+    // (Windows' canonical form is a verbatim path, `\\?\C:\...`, which a compiler's -I does not read: the drive's path)
+    match root.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(drive) if drive.as_bytes().get(1) == Some(&b':') => PathBuf::from(drive),
+        _ => root,
+    }
 }
 
 /// Every file git tracks (and new files not ignored), as paths from the root with `/`.

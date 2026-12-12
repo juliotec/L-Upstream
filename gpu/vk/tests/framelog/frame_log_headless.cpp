@@ -25,7 +25,7 @@ TEST_CASE("frame log CSV: header, sequence, elapsed and interval times; nothing 
     REQUIRE_MESSAGE(std::filesystem::exists(csv), "RX_VK_FRAME_LOG set, no file");
     std::vector<std::string> lines;
     std::istringstream in(read_file(csv));
-    for (std::string l; std::getline(in, l);) lines.push_back(l);
+    for (std::string l; std::getline(in, l);) lines.push_back(no_cr(l));
     CAPTURE(read_file(csv));
     REQUIRE(lines.size() == 4);
     CHECK(lines[0] == "frame,time_s,frametime_ms");
