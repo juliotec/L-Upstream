@@ -6,8 +6,9 @@ dropped: those textures must go through the CPU path, which binds their blocks. 
 its descriptors on the upload command buffer, so the draw state is told its compute bindings are gone right after the bind
 (descriptors_disturbed, defensive: the descriptor cache forgets whatever was pushed there), not only at the end.
 This cuts the function out of the source with tests/tools/cuts.py and compiles it against stand-ins that record what it does:
-a sparse texture is refused before any command buffer is touched, a non-sparse one reaches the bind, and the descriptors are
-marked disturbed right after it.
+a sparse texture is refused before any command buffer is touched, a non-sparse one reaches the bind with the descriptors
+marked disturbed right after it and before its first view attempt, and a refused view leaves that invalidation behind
+before the early return.
 
 python -I -B tests/py/test_unswizzle_gpu_guards.py [--source <checkout>] [--cxx <compiler>]
 """
@@ -94,15 +95,16 @@ typedef struct { VkLimits limits; } VkPhysicalDeviceProperties;
 #define VK_FORMAT_R32G32_UINT 4u
 #define VK_FORMAT_R32G32B32A32_UINT 5u
 #define VK_FORMAT_R8G8B8A8_UINT 6u
-// (the function's calls, recorded)
+// (the function's calls, recorded: the counts, and the order of bind, invalidation and view attempt)
 static int g_bind_calls = 0, g_disturbed_calls = 0, g_cmd_calls = 0;
+static std::vector<int> g_events;   // (1 bind, 2 invalidation, 3 view attempt)
 static VkCommandBuffer g_cmd = (VkCommandBuffer)0x1;
-void vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) { (void)c; (void)b; (void)p; g_bind_calls++; }
+void vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) { (void)c; (void)b; (void)p; g_bind_calls++; g_events.push_back(1); }
 void vkCmdPushDescriptorSetKHR(VkCommandBuffer c, VkPipelineBindPoint b, VkPipelineLayout l, uint32_t s, uint32_t n, const VkWriteDescriptorSet* w) { (void)c; (void)b; (void)l; (void)s; (void)n; (void)w; }
 void vkCmdPushConstants(VkCommandBuffer c, VkPipelineLayout l, VkShaderStageFlags s, uint32_t o, uint32_t sz, const void* p) { (void)c; (void)l; (void)s; (void)o; (void)sz; (void)p; }
 void vkCmdDispatch(VkCommandBuffer c, uint32_t x, uint32_t y, uint32_t z) { (void)c; (void)x; (void)y; (void)z; }
 void vkDestroyImageView(VkDevice d, VkImageView v, const void* a) { (void)d; (void)v; (void)a; }
-void descriptors_disturbed() { g_disturbed_calls++; }
+void descriptors_disturbed() { g_disturbed_calls++; g_events.push_back(2); }
 VkCommandBuffer upload_cmd() { g_cmd_calls++; return g_cmd; }
 void full_barrier(VkCommandBuffer c, const char* why = "barrier (other)") { (void)c; (void)why; }
 void checkpoint_mark(VkCommandBuffer c, uint64_t g, char k) { (void)c; (void)g; (void)k; }
@@ -226,6 +228,7 @@ static VkImageView make_view(Texture* tex, VkImageViewType type, VkFormat f, VkI
                              uint32_t nlevels, uint32_t layer0, uint32_t nlayers, const VkComponentMapping& cm,
                              VkImageUsageFlags usage, VkResult* result = nullptr) {
     (void)tex; (void)type; (void)f; (void)aspect; (void)level0; (void)nlevels; (void)layer0; (void)nlayers; (void)cm; (void)usage;
+    g_events.push_back(3);
     if (result) *result = 0;
     return (VkImageView)0x1;
 }
@@ -282,6 +285,25 @@ int main() {
         (void)ok;
         assert(g_bind_calls == bind_before + 1);
         assert(g_disturbed_calls == disturbed_before + 1);
+        // (the invalidation is right after the bind, before the first view attempt)
+        const size_t ev0 = g_events.size() - 3;
+        assert(g_events[ev0] == 1 && g_events[ev0 + 1] == 2 && g_events[ev0 + 2] == 3);
+    }
+    // (a refused view: the upload is refused, but the invalidation is already behind it, before the early return)
+    {
+        Texture tex{};
+        tex.sparse = false;
+        tex.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+        tex.bpb = 4;
+        tex.width = 64; tex.height = 64; tex.layers = 1; tex.levels = 1;
+        tex.d.width = 64; tex.d.height = 64;
+        tex.L.layer_size = 1024;
+        tex.view_failed_frame = frame_no;   // (cached_image_view refuses without calling make_view)
+        const size_t ev0 = g_events.size();
+        const bool ok = upload_unswizzle_gpu(tex, 16u << 20, nullptr, nullptr);
+        assert(!ok);
+        assert(g_events.size() == ev0 + 2);   // (the bind and the invalidation, and no view attempt)
+        assert(g_events[ev0] == 1 && g_events[ev0 + 1] == 2);
     }
     printf("PASS\n");
     return 0;

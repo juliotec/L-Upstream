@@ -4173,6 +4173,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
     VkBuffer buffer = VK_NULL_HANDLE;
     UploadLayoutGuard up_guard;
     uint64_t astc_bad_blocks = 0;   // (illegal ASTC blocks decoded here, over every level and layer)
+    bool sparse_fail = false;   // (a sparse block could not be bound: the upload is retried, not recorded half-bound)
     for (uint32_t level = 0; level < tex.levels; level++) {
         const LevelGeo g = level_geo(tex, level);
         for (uint32_t layer = 0; layer < copy_layers; layer++) {
@@ -4332,6 +4333,12 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
                                     std::memcpy(&v, p + i, 8);
                                     any |= v;
                                 }
+                                if (e - a & 7) {   // (the bytes past the last whole word)
+                                    const uint64_t r = e - (e - a) % 8;
+                                    uint64_t v = 0;
+                                    std::memcpy(&v, p + r, e - r);
+                                    any |= v;
+                                }
                                 h = any != 0;
                             }
                         }
@@ -4342,16 +4349,36 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
                             std::memcpy(&v, out + i, 8);
                             any |= v;
                         }
+                        if (!any && out_bytes & 7) {   // (the bytes past the last whole word)
+                            const uint64_t r = out_bytes - (out_bytes & 7);
+                            uint64_t v = 0;
+                            std::memcpy(&v, out + r, out_bytes - r);
+                            any |= v;
+                        }
                         if (any) hit.assign(hit.size(), 1);
                     }
+                    // (a run that zeroes a block already bound must still copy, or the old texels stay visible; a
+                    // block never bound reads zero unbound, so its zero copy is dropped and left unallocated)
+                    const bool single = tex.sparse_req.formatProperties.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT;
+                    const bool tail_bound =
+                        level >= tex.sparse_req.imageMipTailFirstLod &&
+                        (single ? !tex.tail_bound.empty() && tex.tail_bound[0] : layer < tex.tail_bound.size() && tex.tail_bound[layer]);
+                    const std::vector<uint8_t>* tiles = level < tex.sparse_req.imageMipTailFirstLod ? &tex.tiles[(size_t)layer * tex.levels + level] : nullptr;
+                    const uint32_t ntx_abs = (std::max(1u, tex.width >> level) + gr.width - 1) / gr.width;   // (the level's sparse-block grid, as sparse_queue makes it)
                     bool some = false;
                     for (uint32_t ty = 0; ty < ty1 - ty0 + 1; ty++)
-                        for (uint32_t tx = 0; tx < ntx; tx++)
-                            if (hit[(size_t)ty * ntx + tx]) {
+                        for (uint32_t tx = 0; tx < ntx; tx++) {
+                            const bool bound =
+                                tail_bound ||
+                                (tiles && !tiles->empty() && (size_t)(ty0 + ty) * ntx_abs + tx < tiles->size() &&
+                                 (*tiles)[(size_t)(ty0 + ty) * ntx_abs + tx]);
+                            if (hit[(size_t)ty * ntx + tx] || bound) {
                                 some = true;
-                                texture_resident_queue(&tex, level, layer, tx * gr.width, (ty0 + ty) * gr.height,
-                                                       gr.width, gr.height);
+                                if (!texture_resident_queue(&tex, level, layer, tx * gr.width, (ty0 + ty) * gr.height,
+                                                            gr.width, gr.height))
+                                    sparse_fail = true;
                             }
+                        }
                     if (!some) continue;
                 }
                 flush_mapped_range(st.allocation, st.offset, out_bytes);   // (all CPU conversion workers joined before publication)
@@ -4368,7 +4395,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
     }
     if (astc_bad_blocks) astc_error_blocks_told(tex, astc_bad_blocks);
     if (!copies.empty()) {
-        texture_resident_flush(&tex);
+        if (!texture_resident_flush(&tex)) sparse_fail = true;
         checkpoint_mark(upload_cmd(), tex.gpu, 'u');
         const VkImageLayout up_layout =
             is_depth_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
@@ -4376,7 +4403,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
         vkCmdCopyBufferToImage(upload_cmd(), buffer, tex.image, up_layout, (uint32_t)copies.size(),
                                copies.data());
     }
-    return true;
+    return !sparse_fail;
 }
 
 /// What the CPU wrote of a texture's storage since gen, as byte ranges from its start. A texture in a virtual
@@ -7239,14 +7266,15 @@ bool sparse_queue(Texture* tex, uint32_t level, uint32_t layer, uint32_t x, uint
 } // namespace
 
 /// (the upload's: queued, and bound together before its copies are recorded)
-void texture_resident_queue(Texture* tex, uint32_t level, uint32_t layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+bool texture_resident_queue(Texture* tex, uint32_t level, uint32_t layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (!tex || !tex->sparse) return true;
     std::lock_guard lk(sparse_mu);
-    sparse_queue(tex, level, layer, x, y, w, h);
+    return sparse_queue(tex, level, layer, x, y, w, h);
 }
-void texture_resident_flush(Texture* tex) {
-    if (!tex || !tex->sparse) return;
+bool texture_resident_flush(Texture* tex) {
+    if (!tex || !tex->sparse) return true;
     std::lock_guard lk(sparse_mu);
-    sparse_flush(tex);
+    return sparse_flush(tex);
 }
 
 bool texture_resident(Texture* tex, uint32_t level, uint32_t first, uint32_t count, uint32_t x, uint32_t y, uint32_t w,
