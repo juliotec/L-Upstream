@@ -21,6 +21,7 @@ mod game_types;
 mod gfx;
 mod hooks;
 mod input;
+mod layered;
 mod memory;
 mod menu;
 mod net;

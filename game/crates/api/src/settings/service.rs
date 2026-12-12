@@ -1076,6 +1076,13 @@ impl Settings {
         }
     }
 
+    /// The run ends (the game closes): the values kept for the run alone (`store = "run"`) go with it, so the next
+    /// run's start has their defaults. (The game ends with its process; the fake game of `mod test` calls this at
+    /// `game.fresh()`, its next session.)
+    pub fn run_end(&mut self) {
+        self.run.clear();
+    }
+
     /// A script mod that stopped: its settings are no rows of the menu any more (their values stay where they are kept).
     pub fn detach(&mut self, id: &str) {
         if self.native.get(id).is_some_and(|n| n.script) {
@@ -1137,6 +1144,20 @@ impl Settings {
             self.menu_dirty |= s.place.is_some();
         }
         Ok(())
+    }
+
+    /// Whether [`Self::player_set`] would take `json` (a JSON text) for `key`: a setting of the mod's, the value one of
+    /// its own. Nothing is set (`mod test`'s fake game checks a value it keeps for a later start).
+    pub fn player_value_ok(m: &ModManifest, key: &str, json: &str) -> bool {
+        let Some(s) = row_spec(m, key) else { return false };
+        let Ok(v) = serde_json::from_str::<J>(json) else { return false };
+        if v.is_null() {
+            return true;
+        }
+        if setting::value_ok(&s, &v).is_err() {
+            return false;
+        }
+        Kept::of(s.store) != Kept::Options || options_lines(&s, &v, None).is_ok()
     }
 
     /// The player's value for a row of a mod's page (the Mods tab's edit, made on the main thread): `false` when it

@@ -520,7 +520,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             let key = str_of(&a["id"], "setSetting(id, value): the id")?.to_owned();
             let value = a["value"].to_string();
             let m = g.systems.iter_mut().find(|m| m.name == name).ok_or("systemMod: no such system mod")?;
-            match (started && !m.off, services) {
+            // (after fresh(), before the next frame: the new game's, set at its start, as the player's before it starts)
+            match (started && !g.restart_wanted && !m.off, services) {
                 (true, Some(s)) => {
                     let man = Arc::clone(&m.manifest);
                     let ok = s.settings.borrow_mut().player_set(
@@ -535,14 +536,21 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                         return Err(format!("setSetting(\"{key}\", {value}): not one of the setting's values"));
                     }
                 }
-                _ => m.settings_waiting.push((key, value)),
+                _ => {
+                    // (after fresh(): refused at once, as in play, though set at the new game's start)
+                    if started && !api::settings::Settings::player_value_ok(&m.manifest, &key, &value) {
+                        return Err(format!("setSetting(\"{key}\", {value}): not one of the setting's values"));
+                    }
+                    m.settings_waiting.push((key, value))
+                }
             }
             Ok(J::Null)
         }
         "setSetting" => {
             let id = str_of(&a["id"], "setSetting(id, value): the id")?;
             let value = a["value"].to_string();
-            match (started, services) {
+            // (after fresh(), before the next frame: the new game's, set at its start, as the player's before it starts)
+            match (started && !g.restart_wanted, services) {
                 (true, Some(s)) => {
                     let m = s.manifest(&g.id).ok_or("setSetting: the mod has no manifest")?;
                     let ok = s.settings.borrow_mut().player_set(
@@ -557,7 +565,14 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                         return Err(format!("setSetting(\"{id}\", {value}): not one of the setting's values"));
                     }
                 }
-                _ => g.settings_waiting.push((id.to_owned(), value)),
+                _ => {
+                    // (after fresh(): refused at once, as in play, though set at the new game's start)
+                    let man = services.and_then(|s| s.manifest(&g.id));
+                    if started && man.is_some_and(|m| !api::settings::Settings::player_value_ok(&m, id, &value)) {
+                        return Err(format!("setSetting(\"{id}\", {value}): not one of the setting's values"));
+                    }
+                    g.settings_waiting.push((id.to_owned(), value))
+                }
             }
             Ok(J::Null)
         }

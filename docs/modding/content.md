@@ -912,11 +912,18 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
 In the fake game, `game.contentData({ tables: { ActorInfo: [{ __RowId: "Enemy_Octorok", ... }] }, texts: { USen: {
 "ActorMsg/Enemy.msbt": { Enemy_Octorok_Name: "Octorok" } } }, language: "en-US", components: { Enemy_Octorok: {
 LifeRef: { LifeParameters: { MaxLife: 4 } } } }, placements: { KokiriForest_Child: [{ id: "00a1b2c3d4e5f607", actor:
-"Obj_TreasureBox", params: { Drop__DropActor: "Item_Bomb" } }] }, maps: { GohmaStage: "DreamWorld" } })` gives the game's
-data (`maps`: the `Banc/` folder of a map `read.mapName` asks for, else its placements' folder; a text is written as `text()`
-takes one, its tags as `{tag:...}`); your content module's rows, texts (`patch`'s too),
-component changes, placements (`place`) and changed placements (`change`) are applied over it, as the game's layers do (a new actor's `read.component` is its copied actor's,
-changed).
+"Obj_TreasureBox", file: "Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs", params: { Drop__DropActor:
+"Item_Bomb" } }] }, maps: { GohmaStage: "DreamWorld" } })` gives the game's data (`maps`: the `Banc/` folder of a map
+`read.mapName` asks for, else its placements' folder; a text is written as `text()` takes one, its tags as
+`{tag:...}`). Your content module's texts (`patch`'s too), rows, component changes and changed placements are applied
+over it by the game's own code, as its layers apply them: a `change()` to a placement whose `file` is the change's
+`file` and whose `id` is its placement; a new actor's `read.component` its copied actor's pack, changed, the packs made
+in the game's order. What the game refuses is refused here too: an op on a text, a fraction set into a whole number,
+a row it cannot copy, and a pack any of whose lines fails (a new actor then has no component, a changed game actor its
+own). The game's values have types JSON has not: a whole number is read as an int (past 2^31 an int64), a fraction as
+a 32-bit float, as the game reads a patch's value, so `$mul` clamps to an int's range. Not yet: new placements
+(`place`), a component added from a file of the pack (`add: [{ ref, file }]`: the test's packs have no such file, so
+such a pack is refused), a path through another file a component names, trees and models.
 
 ## Conflicts
 
@@ -935,6 +942,29 @@ export default {
     await game.start();
     assert.equal(game.content.names.Rupee7, "Obj_M37444242_Rupee7");
     assert.deepEqual(game.content.outputs["patches/rows-PouchActorInfo.json"].rows[0].set, { BundleActorNum: 7 });
+  },
+};
+```
+
+Its `settings.get` reads your settings: one the test sets before the start is the player's stored value; at a game's
+start a save's setting and a run's (`store = "run"`) have their defaults, as no save is open yet. `game.fresh()` keeps
+what it made, as the game keeps it, unless a setting marked `restart` changed: then the next game's start runs it again
+with the new values (a setting it reads that is not marked restart does not run it again; nor does `turnOff()` and
+`turnOn()`, the same game). A module that threw, or a start without a permission it requires, keeps nothing: the next
+game's start runs it again. So a test can play the whole round, a restart setting changed (by the player, or by your entry's
+`settings.set`) and the content module declaring the change at the next start:
+
+```js
+// src/content.js: item({ id: `Prize${settings.get("prize")}`, from: "Obj_Rupee_Blue" }), "prize" marked restart
+export default {
+  "a new prize at the next start": async (game, assert) => {
+    game.setSetting("prize", 2);       // stored before the start: the content module reads it
+    await game.start();
+    assert.ok(game.content.names.Prize2);
+    game.setSetting("prize", 3);
+    game.fresh();                      // the game starts again at the next frame
+    await game.frames(1);              // its content module ran again: the setting changed
+    assert.ok(game.content.names.Prize3);
   },
 };
 ```
