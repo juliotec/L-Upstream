@@ -83,6 +83,7 @@ static volatile LONG pad_count_now;
 void hos_stick_range(int percent, int32_t v[4]);
 #include "host/stick_filter.h"
 #include "cut/xinput_pads.inc"
+static void ff_pad_poll(uint64_t raw) { (void)raw; }   /* (nn_hid.c's Fast-forward toggle: a poll's trigger presses; its latch is host/tests/input/fast_forward_toggle.c's) */
 
 int main(void) {
     for (int i = 0; i < HOS_SW_N; i++) pad_bind[i][0] = pad_default[i], pad_bind[i][1] = -1;

@@ -142,8 +142,6 @@ preset.
 | | Game language | The game's 16 languages, each by its own name (after a restart) | The language your version was built in, else English (US) |
 | | Menu language | Auto (the game's language), or English, Português (Brasil), Español (Latinoamérica), Español (España), Français, Deutsch, Italiano, Nederlands, Polski, Русский, 日本語, 한국어, 简体中文, 繁體中文 | Auto |
 | | Game speed | Per frame, Real time | Real time |
-| | Fast-forward trigger | Off, ZL, ZR, ZL + ZR, F2 | Off |
-| | Fast-forward speed | 150% to 400%, in steps of 50% | 200% |
 | | Pause in background | Off, On: the game stops while another window has the focus or its window is minimised (no picture, no sound, the processor and graphics card nearly idle) and goes on where it was when you come back. Turns Mute in background on and Controller in background off, and keeps them so while on | Off |
 | | Field of view | 50% to 150%, in steps of 5; applies immediately during gameplay | 100% (original) |
 | | Text speed | Normal, 2x, 4x, Instant (the sages' last words on the white screen keep the game's pace, for their voice) | Normal |
@@ -227,9 +225,12 @@ preset.
 | | Tap tag | Holds the chosen tag to the game's reader | |
 | | Remove tag | Takes it off the reader | |
 | | Scan tag on controller | Reads a tag you own with the supported console's Pro Controller (USB) and saves it in your NFC folder | |
-| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
+| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Fast-forward trigger, toggle and speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
 | | Autosave | On or Off. Turning Enable cheats on turns it off; turn it on again if you want it. Off skips supported autosaves, including the verified map transitions. You can still save manually. | On |
 | | Player: Damage taken | Half, Normal, Double, Quadruple (on the Cheats page, live, while Enable cheats is on; Half rounds damage up to a quarter heart; Heart protection wins) | Normal |
+| | Player: Fast-forward trigger | Off, ZL, ZR, ZL + ZR, F3: fast-forward while held (on the Cheats page, after Movement speed, while Enable cheats is on; with it off there is no fast-forward; ZL and ZR also Z-target and use items; F2 before, now the Progress window's key: a profile that had F2 here has F3) | Off |
+| | Player: Fast-forward toggle | On: a press of the trigger turns fast-forward on and the next one off, instead of holding it; opening the menu, a mod taking input, switching to another window, changing the trigger or turning Enable cheats off turns it off. Shown once a trigger is chosen | Off |
+| | Player: Fast-forward speed | 150% to 400%, in steps of 50% | 200% |
 | | Developer: Save my pipeline list | Saves a zip of the pipelines your play built into Downloads ([send your pipeline list](reporting-and-contributing.md#send-your-pipeline-list)) | |
 | | Developer: Frame pacing | Off, On | Off; a quality preset turns it on |
 | | Developer: Threaded rendering | Auto, On, Off (after a restart). Auto is On with 4 or more processor cores for the game, the recorder thread alone with fewer or when buffer pools have no mirrors, Off where it is not safe | Auto |

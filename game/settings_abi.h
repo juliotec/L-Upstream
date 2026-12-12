@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xedd5d3f6d697ea64ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x3445f70404fc919aull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -114,6 +114,7 @@ typedef struct LsSettings {
     int32_t fog_sky_emission;                /* fog_sky_emission (fog: renderer) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t fast_forward_trigger;            /* fast_forward_trigger (gameplay: host) */
+    int32_t fast_forward_toggle;             /* fast_forward_toggle (gameplay: host) */
     int32_t fast_forward_speed;              /* fast_forward_speed (gameplay: host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
@@ -416,6 +417,7 @@ typedef struct LsSettings {
     X(fog_sky_emission, "fog_sky_emission") \
     X(game_speed, "game_speed") \
     X(fast_forward_trigger, "fast_forward_trigger") \
+    X(fast_forward_toggle, "fast_forward_toggle") \
     X(fast_forward_speed, "fast_forward_speed") \
     X(pause_in_background, "pause_in_background") \
     X(nfc_tag, "nfc_tag") \

@@ -74,3 +74,5 @@ ls_test(xinput_xbox_mode_no_api SOURCES xinput_xbox_mode.c NO_DOCTEST CUTS input
 ls_test(hold_toggle SOURCES hold_toggle.cpp WARN)
 # (batch 37: the menu's Stick range, issue 88)
 ls_test(stick_range SOURCES stick_range.cpp CUTS stick_range FLAGS -Wno-unused-function WARN)
+# (Fast-forward toggle, #3643: with each trigger a press on, the next off; what clears it; the holds as they were)
+ls_test(fast_forward_toggle SOURCES fast_forward_toggle.c NO_DOCTEST CUTS ff_latch ff_held FLAGS -std=c11 WARN)

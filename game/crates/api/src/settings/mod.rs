@@ -73,5 +73,5 @@ pub use options::{OptionsFile, SET_BY_RUN};
 #[cfg(feature = "runtime")]
 pub use service::{
     Keybind, MenuHandle, MenuRow, NotKeybind, Publish, Published, SettingRow, SettingSwitch, Settings, Source,
-    output_text_line, value_text,
+    hide_rows_behind_hidden, output_text_line, value_text,
 };

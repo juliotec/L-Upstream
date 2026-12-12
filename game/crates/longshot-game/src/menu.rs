@@ -137,12 +137,18 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         let on: Vec<(String, bool)> =
             rows.iter().map(|r| (format!("{}:{}", r.mod_id, r.key), int_of(&r.value) != 0)).collect();
         let decls = crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter());
+        let mut shown_if = Vec::with_capacity(rows.len());
         for (r, d) in rows.iter_mut().zip(decls) {
-            if let Some(other) = d.shown_if.as_deref() {
-                let full = if other.contains(':') { other.to_owned() } else { format!("{}:{other}", r.mod_id) };
-                r.shown = on.iter().find(|(k, _)| *k == full).is_none_or(|(_, v)| *v);
+            let full = d.shown_if.as_deref().map(|other| {
+                if other.contains(':') { other.to_owned() } else { format!("{}:{other}", r.mod_id) }
+            });
+            if let Some(full) = &full {
+                r.shown = on.iter().find(|(k, _)| k == full).is_none_or(|(_, v)| *v);
             }
+            shown_if.push(full);
         }
+        // (and hidden behind a hidden one, as the published rows are)
+        api::settings::hide_rows_behind_hidden(&mut rows, &shown_if);
         Arc::new(rows)
     }))
 }

@@ -28,6 +28,10 @@ static void hos_log(const char *fmt, ...) { (void)fmt; }   /* (the keys' part lo
 /* (host/nn_hid.c's keyboard policy, #152: the keyboard counts here, On) */
 int hos_keyboard_counts(int key) { (void)key; return 1; }
 void hos_keyboard_note_dropped(void) {}
+static int ff_presses;   /* (host/nn_hid.c's Fast-forward toggle: F3's presses the window notes; its latch is
+                            fast_forward_toggle.c's) */
+static void hos_fast_forward_key_down(void) { ff_presses++; }
+static int focus_reported;   /* (display_sdl.c's: SDL has said the window has the focus) */
 
 #include "cut/kpq_keys.inc"
 
@@ -74,5 +78,21 @@ int main(void) {
     CHECK(take(VK_INSERT) == MKW_VK_KEY_PRESS_BRIDGE);
     CHECK(!mkw_vk_key_press_counts(0, 1));
     hos_posix_window[0] = 1;
+    /* Fast-forward toggle's F3 presses: F3's first key-down in the window, never a repeat or Alt+F3; the control
+       bridge's only once SDL has said the window has the focus (focus_reported): pressed unfocused, or while the
+       launcher still has the window hidden at startup (hos_posix_window[0] is 1 from the start), it would turn on with
+       no focus loss to come and turn it off */
+    key_down(60, 0, 0);                         /* F3 */
+    CHECK(ff_presses == 1);
+    key_down(60, 1, 0), key_down(60, 0, 0x100); /* its repeat; Alt+F3 */
+    CHECK(ff_presses == 1);
+    key_event(60, 0, 0, 1);                     /* the bridge's F3 at startup: no focus reported yet */
+    CHECK(ff_presses == 1);
+    focus_reported = 1;
+    key_event(60, 0, 0, 1);                     /* the bridge's F3, the window focused */
+    CHECK(ff_presses == 2);
+    focus_reported = 0;
+    key_event(60, 0, 0, 1);                     /* the bridge's F3 after the focus was lost */
+    CHECK(ff_presses == 2);
     return 0;
 }

@@ -58,6 +58,8 @@ static void fx_release_sh(SRWLOCK* l) { (ReleaseSRWLockShared)(l); fx_locks--; f
 #define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
 static int toggle_clears;
 static void hos_input_clear_toggles(void) { ++toggle_clears; }
+[[maybe_unused]] static void hos_fast_forward_key_down(void) {}   // (nn_hid.c: Fast-forward toggle's presses and focus losses)
+[[maybe_unused]] static void hos_fast_forward_focus_lost(void) {}
 #include <atomic>
 #include <cmath>
 #include <climits>
@@ -236,6 +238,7 @@ namespace sdl {
 [[maybe_unused]] static volatile int32_t bridge_ptr_x, bridge_ptr_y;
 [[maybe_unused]] static volatile uint32_t bridge_ptr_held;
 static int menu_open=1, renderer;
+[[maybe_unused]] static int focus_reported = 1;   // (display_sdl.c's: SDL has said the window has the focus; Fast-forward toggle)
 [[maybe_unused]] static float ptr_ev_x, ptr_ev_y;   // (the point the window's events last gave: display_sdl.c's, for the wheel)
 // (a game screen in front, display_sdl.c's: its state, the cursor's, the game thread's word)
 [[maybe_unused]] static int gm_shown = 1, game_menu_open;

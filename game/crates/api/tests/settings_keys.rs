@@ -88,6 +88,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("xbox_rumble_accents", "&opts.xbox_rumble_accents"),
     ("xbox_trigger_mix", "&opts.xbox_trigger_mix"),
     ("dynamic_resolution", "&dyn_res_ui"),
+    ("fast_forward_toggle", "&opts.fast_forward_toggle"), // (#3643: system/gameplay's Fast-forward toggle, an area mod's setting)
     ("fast_forward_speed", "&opts.fast_forward_speed"), // (#2800: system/gameplay's Fast-forward speed, an area mod's setting)
     ("fast_forward_trigger", "&opts.fast_forward_trigger"), // (#2800: system/gameplay's Fast-forward trigger, an area mod's setting)
     ("field_of_view", "&opts.fov"),
