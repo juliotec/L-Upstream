@@ -49,6 +49,39 @@ between snapshots, and refresh after `items.checksReset`.
 loaded, Link in play, no event, nothing loading) and its mod runs. A pouch content is given through the event action
 `OneShotAddOrRemovePouchContent` with the reason Script, as the Debug tab's Inventory page adds one; a song by its
 `IsGet` flag; a dungeon item by its flags. `remove` takes through the same action with a negative count.
+The pouch's count shows a give or a take only from its next update (a song's or a dungeon item's flag too), so what one
+moved (the undo journal's count, what a stopped mod gives back) is not read straight after the action. The action says
+what it moved at most: a give what the pouch's add was asked to add (its site's count) and the item it added, which is
+a gift's when `rewards.gift` changed the name inside the action; a take what was held, at most what was asked. The
+journal keeps that with the item's count as the game showed it then (`Journal::write_item`), and its next frame's pass
+settles it to what the update shows moved: a pouch with room for one of five bombs counts one, two takes of one item
+before the update (both read the same count) share what went, a take counts what it said as far as the count held
+before allowed (a pickup in the same update changes none of it), a give of the item before the same update the rest
+of what the count shows moved, and a change that moved nothing is dropped (a rupee goes to the wallet, whose count
+is no pouch content's, and makes a full journal forget none of its writes). The count is read in an event too, so what
+the event adds later is not counted. A take, and an undo's give back, move the item named: no `rewards.gift` in its
+place. A bottle's give (the bottles' slots, which the pouch's remove does not empty) is not kept, nor one whose count is
+not known.
+
+A stopped mod's item undo is asked of the game the same way, and counted put back at the next frame when the count
+shows all of it (else left, and logged); a take back takes what it asked, which was held. A game that answers "not
+now" for 30 frames leaves it. Another change of the same item in that frame waits for the next one: an
+older write of the mod's (so a grant and its remove both put back leave the pouch as it was), another mod's undo, or
+a running mod's write still settling (30 frames at most, then the undo is left: a mod that writes the item every frame
+would hold it up for ever). Mods stopped together are undone newest first across them. Takes back go in one frame
+whatever their items; a give back waits for every newer undo, and a take back for newer gives back, so a bag goes back
+before its contents and its contents before the bag is taken back. An undo the game took is counted at the next frame
+even when a save was written in between. The undo that takes back a keyed grant's give queues the grant again for its
+mod's next start (also when that save marked it saved), so a save after the stop never keeps a key as saved without its
+item; unless a save was asked before the undo, which holds the item however late it is written (the game captures
+its save at the request; given again, a load of it would have it twice): its grant is queued again only at the next
+save asked, which captures the pouch without it, if that save never came. A save that comes with no request waiting
+(the pause menu's Save; storage's `REQUEST_WAIT_NS`) holds every write made before its file closed, as a request then
+would: a stop just before it keeps them (saved), and a load of it gives none of their grants again. Each save holds
+only what was made before its own request or close (the journal numbers the saves asked): an earlier save committed
+after a newer request does not hold what that request marked. A full journal
+forgets no write whose count it still waits for.
+A dungeon's small keys taken back are taken from its count ever got too, and given back add none to it.
 
 A grant is queued, then given (the game took it since its last save: a save loaded or the game's next start puts it
 back to queued), then saved (the game saved after it: one with a key is kept so for ever, so the key stays known; one

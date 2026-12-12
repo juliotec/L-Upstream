@@ -649,6 +649,8 @@ thread_local! {
     // (the dungeon's item by Longshot's name rewards.gift found for the game's item of its kind on this thread, given
     // by rewards.giftCount once the action's count says it gives: its frame, the item, its count (0: the action's))
     static DUNGEON_GIFT: Cell<Option<(u64, ItemName, i32)>> = const { Cell::new(None) };
+    // (gifts held off on this thread, [`without_gifts`])
+    static NO_GIFTS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The gifts from now on, with the rewards by place of a dungeon's item by Longshot's name (`places`,
@@ -675,6 +677,20 @@ pub fn gifts_given() -> u32 {
     GIFTS_GIVEN.load(Ordering::Relaxed)
 }
 
+/// Runs `f` with gifts held off on this thread: an action it calls gives the item it names, at its count (the undo
+/// journal's give back of what a take took, and every take: a gift is never what is taken).
+pub fn without_gifts<R>(f: impl FnOnce() -> R) -> R {
+    // (put back however `f` ends, a panic too)
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NO_GIFTS.set(self.0);
+        }
+    }
+    let _restore = Restore(NO_GIFTS.replace(true));
+    f()
+}
+
 /// The map the gifts compare: the game's current map, cut as the C's 64-byte buffer was.
 fn current_map() -> Vec<u8> {
     let mut m = GameData::current().and_then(crate::state::map).unwrap_or_default().into_bytes();
@@ -697,7 +713,10 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
     GIFT_COUNT.set(None);
     DUNGEON_GIFT.set(None);
     dungeon_hold_set(None);
-    if (table.gifts.is_empty() && table.places.is_empty() && !loaded_any()) || frame < layout::GIFT_NAME_BELOW {
+    if NO_GIFTS.get()
+        || (table.gifts.is_empty() && table.places.is_empty() && !loaded_any())
+        || frame < layout::GIFT_NAME_BELOW
+    {
         return;
     }
     let Some(text) = mem::read_ptr(frame - layout::GIFT_NAME_BELOW, 0) else { return };
@@ -1231,6 +1250,36 @@ mod tests {
         fake::write(BASE, b"Item_A\0");
         gift(&t, frame, 0);
         assert_eq!(fake::read(BASE, 7), b"Item_A\0");
+    }
+
+    /// F3: a give the undo journal makes puts back the item it took, whatever gifts the running mods set: while gifts
+    /// are held off, no gift names the action's item, nor gives its count.
+    #[test]
+    fn no_gift_is_written_while_gifts_are_held_off() {
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x1000);
+        let frame = BASE + 0x800;
+        let text = frame - 0x80;
+        fake::write_u64(frame - layout::GIFT_NAME_BELOW, text);
+        fake::write_u32(frame - layout::GIFT_CAP_BELOW, 32);
+        fake::write(text, b"Item_A\0");
+        let t = GiftTable::new(
+            &[Gift { gives: ItemName::new("Item_A"), item: ItemName::new("Item_B"), count: 3, ..Gift::default() }],
+            &[],
+        )
+        .expect("a gift");
+        without_gifts(|| gift(&t, frame, 0));
+        assert_eq!(fake::read(text, 7), b"Item_A\0");
+        assert_eq!(gift_count(frame, 1), 1, "the action's count");
+        gift(&t, frame, 0);
+        assert_eq!(fake::read(text, 7), b"Item_B\0", "gifts again after");
+        // (and after a panic inside)
+        fake::write(text, b"Item_A\0");
+        let _ = gift_count(frame, 1);
+        assert!(std::panic::catch_unwind(|| without_gifts(|| panic!("in the action"))).is_err());
+        gift(&t, frame, 0);
+        assert_eq!(fake::read(text, 7), b"Item_B\0", "gifts again after a panic");
     }
 
     #[test]

@@ -34,7 +34,7 @@ use game_sites::MainThread;
 use crate::bindings::{GameMode, PlayerChanges};
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
-use crate::journal::{FlagKind, NativeChange, NativeWrite, UndoGame, Undone, Write};
+use crate::journal::{Ask, FlagKind, NativeChange, NativeWrite, UndoGame, Undone, Write};
 
 use super::Services;
 use super::game::flag_hash;
@@ -645,14 +645,31 @@ impl UndoGame for GameUndo<'_> {
     fn items_ready(&mut self) -> bool {
         game_core::items::ready()
     }
+    fn items_readable(&mut self) -> bool {
+        game_core::items::readable()
+    }
     fn items_held(&mut self, item: &str) -> u32 {
         game_core::items::held(item).and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
     }
-    fn items_take(&mut self, item: &str, count: u32) -> bool {
-        i32::try_from(count).is_ok_and(|c| game_core::items::take(self.main, item, c).is_ok())
+    fn items_take(&mut self, item: &str, count: u32) -> Ask {
+        use game_core::items::GiveError;
+        let Ok(count) = i32::try_from(count) else { return Ask::No };
+        match game_core::items::take_back(self.main, item, count) {
+            Ok(_) => Ask::Asked,
+            Err(GiveError::NotNow) => Ask::NotNow,
+            Err(GiveError::Refused) => Ask::No,
+        }
     }
-    fn items_give(&mut self, item: &str, count: u32) -> bool {
-        i32::try_from(count).is_ok_and(|c| game_core::items::give(self.main, item, c, 0).is_ok())
+    fn items_give(&mut self, item: &str, count: u32) -> Ask {
+        use game_core::items::{GiveError, Given};
+        let Ok(count) = i32::try_from(count) else { return Ask::No };
+        // (no tag: what it added is still the give's, so a pouch with no room answers `Full`; the item it took, no
+        // gift's in its place)
+        match game_core::items::give_back(self.main, item, count) {
+            Ok(Given::Taken(_)) => Ask::Asked,
+            Ok(Given::Full) | Err(GiveError::Refused) => Ask::No,
+            Err(GiveError::NotNow) => Ask::NotNow,
+        }
     }
     fn placement_value(&mut self, id: u64) -> Option<bool> {
         let mgr = game_core::flags::GameData::current()?;
