@@ -11,7 +11,7 @@ its map and its placement's 64-bit id.
 | The API: `checked`, `granted`, `grant`, `held`, `remove`, the grant queue | `game/crates/api/src/services/items.rs` |
 | The game's half: the pouch's add watched, checks found, give and take | `game/crates/game-core/src/items.rs` |
 | The rules' tables (`rules.rewards`, `prices`, `bottles`, `rupees`) | `game/crates/api/src/services/rules.rs`; the game's side `game/crates/game-core/src/rewards.rs` and `game/crates/game-core/src/rules.rs` |
-| The sites | `items.pouchAdd`, `items.pouchAdded`, `save.load`, `rewards.drop`, `rewards.dropOther`, `rewards.gift`, `rewards.giftCount`, `rules.rupees`, `rules.bottle`, `rules.price`, `rules.priceOther` in `game/sites/sites.toml` |
+| The sites | `items.pouchAdd`, `items.pouchAdded`, `save.load`, `rewards.drop`, `rewards.dropOther`, `rewards.content`, `rewards.gift`, `rewards.giftCount`, `rules.rupees`, `rules.bottle`, `rules.price`, `rules.priceOther` in `game/sites/sites.toml` |
 | The checks | `cargo test -p api`, `cargo test -p game-core` |
 
 ## Items that reach Link
@@ -139,7 +139,7 @@ kind was ever set its sites cost one load.
 
 ### What a placement gives
 
-When the game creates an actor that drops something (a chest, a pot, an enemy), it reads the drop's actor name from the
+When the game creates an actor that drops something (a pot, an enemy), it reads the drop's actor name from the
 actor's placement (its parameter `Drop__DropActor`, or `Drop__OverwriteDropActor`) into the drop's record. The sites
 `rewards.drop` and `rewards.dropOther` sit just after the two callers of that reader: a reward whose placement id is the
 dropping actor's writes its item's name in place of the game's. So the reward is the item the drop is, its model and what
@@ -147,9 +147,101 @@ reaches the pouch. It applies to drops set up after the table is published, that
 created (its map loaded, or the actor coming back in range). A placement whose id cannot be read (no saved key) is never
 matched.
 
+A game chest's item is not its drop: writing the chest's drop record changes nothing. The chest makes the item it holds
+from its own AI as its map is loaded: `OneShotActorHolderTryRequestCreateActorWithActorFileName` asks the chest's actor
+holder to make an actor by the file name the node reads. The site `rewards.content` sits in that node's execute, just
+after it stores the name's pointer in its frame (`CONTENT_NAME`) and before it asks the holder. The node is every
+AI's, so only an owner that is a game chest counts: its actor file's name starts `Obj_TBox_` (`A_01` to `A_06`, their
+`NoBake` kinds and the Lens of Truth's `GlassTruth`, in every dungeon and field map read; `Obj_TBoxPedestal_A_01` is a
+pedestal, and a mod's copy of a chest has its own name, so neither is). A pot's or an enemy's request through the node
+stays its own (their drops are `rewards.drop`'s). A reward whose placement id is that chest's (read whether or not the
+save keeps the placement by its id, as a chest's record has the saved-by-id bit, bit 3 of its flags, clear) points
+that cell at a text of the reward's item in the host's guest
+memory, made when the rewards' table is, from one pool for the run (each name once, at most 1,024 names). The game then makes that item as the chest's own: its model in the chest, the get animation and
+text, and what the item-get event gives. The node was found with a function-hit trace around a map's load: it ran once
+for each chest, and never while idle. Seen in a run on build e0f3ccfa (2026-12-11, Windows): Kokiri Forest's small
+chests in Mido's house and the Kokiri Sword's big chest showed and gave the reward; the unrewarded chest kept its own.
+Inside the Deku Tree (the same day), its chests, a map's and a compass's with their own get events among them, showed and
+gave theirs: an upgrade (the bigger Deku-nut bag, filling the bag as the game's own does), the Giant's Knife, the
+Boomerang. A reward with no item model of its own, a song (`Item_Melody_SariaSong`), was learned (played on an ocarina
+after), its get text the song's, while the chest showed a green rupee's model: the holder's fallback. A chest whose
+reward names no actor of the game (a made-up name) has nothing to make and cannot be opened, so `rewards.add`
+refuses such a placement reward (the rules service reads the game's actor table once, `songs::actor_names`, at the
+first one: 2.5 ms for 8,363 actors in the run), and the chest keeps its own item. A mod's own items are not in that table (its content
+is patched in as the game loads), so an item or actor a mod's content declared is accepted by its game name. The
+game's own dungeon items (`Item_Dungeon_SmallKey`, `Item_Dungeon_Map`, `Item_Dungeon_Compass`) are actors: in a Kokiri
+Forest chest they opened and were given, and the small key added to no dungeon's count there. Inside the Deku Tree,
+a chest rewarded by place with it showed "You found a small key!" and the Deku Tree's count went from 0 to 1, no other
+dungeon's moving: the game's key counts for the dungeon it is opened in.
+
+In Mido's house, a mod's copy of the blue rupee (purple, worth seven) and of the Boomerang came out of chests with their
+own models, get messages and descriptions. The game shows an item's description (`_GetCaption`) after its get message:
+an item made with no description had none, and the chest's get box waited for it for ever, so content.item now gives
+it the item's name. A copy is given as the game gives what it copies: the rupee as seven green rupees, the Boomerang
+copy (no `slot`) as the Boomerang. The game's Boomerang chest opened after it showed the Boomerang and gave a blue rupee,
+the game's own rule for an item Link has: a randomizer that gives one item twice meets it.
+
 **What an event gives**: `rewards.gift`, in `OneShotAddOrRemovePouchContent`, turns the item an event action is about to
 give, by name, map and giver's placement, into another; `rewards.giftCount`, later in the same action, gives the gift's
-count. A giver's reward wins over a map's, a map's over one for any map.
+count. A giver's reward wins over a map's, a map's over one for any map. The giver is the action's owner's placement id
+when the save keeps it by its id (an NPC whose own tree gives, as a shopkeeper), else the placement id of the actor that
+started the event playing (`EVENT_STARTER` in the event manager's event, the event's own actor link, read whether or not
+the save keeps the placement by it). A game chest's item-get event is one: its action runs in the game's
+`PouchSystemActor` (an actor of no place) and its starter is the chest. Such a gift changes only what reaches the pouch;
+the chest's reward by place (above) changes the item itself.
+
+**A dungeon's item by Longshot's name** (`Item_Dungeon_SmallKey_ForestTemple`) as a chest's reward by place: no actor
+has that name, so the chest makes the game's own item of the kind (`Item_Dungeon_<Map|Compass|BossKey|SmallKey>`, which
+names no dungeon; `RewardTable::with_texts`), and the rules service hands the gifts' table those rewards, apart from
+the gifts (`rewards::dungeon_places`: neither the gifts' bound of 1,024 nor their ranks reach them): the game's item,
+given by that chest, is the named one. The game's item reaches its dungeon through one of four functions,
+one a kind, each reading the scene's dungeon part (its flags' struct at +0x268, none outside a dungeon: the function
+returns at once), and every way of getting a dungeon item ends in one: the event actions `OneShotDungeonGet*`, and the
+pouch's add of the game's item. A chest's item-get event gives through the latter (seen on build e0f3ccfa, 2026-12-11:
+Kokiri Forest's chests rewarded with the game's small key, map and compass showed them and their text, the log said
+`granted 1 x Item_Dungeon_SmallKey (event)` and the others, and no dungeon's flags changed). So:
+
+- `rewards.gift`'s rule, given the game's item of a kind by a game chest rewarded with a dungeon's item by Longshot's
+  name of that kind (else the best gift of one for the game's item: a mod's own, with its `count` of small keys),
+  leaves the event's name alone and keeps the item for `rewards.giftCount`'s rule, later in the same action, which has
+  the action's count: when the action gives (a count of 1 or more; a remove is the game's), it gives that dungeon's
+  `DungeonInfo` flags itself (`rewards::gift_count_with`, `items::give_dungeon`, on the hook's own thread: the game's
+  Bool setter, and for small keys its Int adder, both of which queue the save's copy too), the gift's count of keys or
+  the action's (a reward by place one). The action gives the game's item, a name it knows: one it does not know fails
+  the action (its node's state 0xc0000000), and the event waits on it.
+- Inside a dungeon, the game's item would count for that one too. The engine sites `rewards.dungeonSmallKey`,
+  `rewards.dungeonMap`, `rewards.dungeonCompass` and `rewards.dungeonBossKey`, at the entry of each kind's function,
+  hold (return at once) the one give of their kind (a key or more, a flag set) that follows such a give in the same
+  event (its starter the same): the rule marks it, and the hold takes the mark. A key used at a door (-1), a give the
+  rule made no give before (a gift of the game's key in place of another item, a dungeon the game has no flags of),
+  and every other event, are the game's.
+- Some chests' item-get events give the game's dungeon item without naming it (seen: the Deku Tree's big chests,
+  `Obj_TBox_A_02`, its map's and its slingshot's: no pouch give was reported, the dungeon's own flag moved), so
+  `rewards.gift` never sees them. The same sites, given a give of their kind (no mark) by an event whose starter is
+  rewarded by place with a dungeon's item by Longshot's name of that kind, give that item themselves and hold the
+  game's add.
+
+Seen on Windows 11 (2026-12-11): Mido's house's four chests rewarded with the Forest Temple's small key, map, compass
+and Boss Key showed the game's item and its text, and each of the Forest Temple's flags went from 0 to 1, no other
+dungeon's moving; after a save, the game's Restart and the save's load, all four were still 1. Inside the Deku Tree, a
+small chest rewarded with the Forest Temple's small key gave it by name (the pouch's give reported) and took its keys
+from 1 to 2, the Deku Tree's staying at 0. Its big chests gave without a name: before the sites gave by place, its
+map's chest set the Deku Tree's map and its slingshot's chest added a key to the Deku Tree, the Forest Temple getting
+nothing; since, they gave the Forest Temple's map and small key (0 to 1 each), the Deku Tree's staying at 0. The
+compass and the Boss Key inside another dungeon were not run.
+
+A gift of a dungeon's item by Longshot's name a mod adds itself must replace the game's item of its kind; a drop keeps
+its own item. A dungeon's item by Longshot's name of a dungeon the player's game has no `DungeonInfo` flag of (a typo,
+as `Item_Dungeon_SmallKey_ForestTempl`) is refused when it is added (`items::dungeon_known`), once the game's data is
+there to ask; one added before that is checked again when the chest asks for its item (`rewards::content`), and the
+chest keeps its own item. A reward by place of a dungeon's item is a game chest's alone (`Obj_TBox_...`, as the
+chest's request): another placement rewarded so starts its events as the game's. A chest gives the dungeon's item it
+was made with, when its map loaded (`rewards::content` keeps it by the chest's placement, `LOADED`), whatever the rules
+are by the time it is opened: a reward removed or replaced in between changes the chest once it is made again (the map
+loaded again), and a reward added in between leaves it its own item until then. Once a reward by place of a dungeon's
+item has been published in a run, the rewards' and the gifts' tables are never taken down (with no rule, empty, which
+the sites read and leave alone), so a chest made while its rule was being removed, on another thread, is
+still seen and given.
 
 ### What a shop asks
 
@@ -179,7 +271,9 @@ These cases still need in-game verification:
   leaves it saved. Slot deletion, starting a new game in a used slot, and copying a save also need a game run.
 - Grant queues stay separate on Linux and Steam Deck, with and without confinement, and when the Longshot Launcher
   starts a portable profile. A confined profile start of an older game still writes the user folder's queue.
-- A reward changes a chest's item, its model and what reaches the pouch; an event's gift and its count change.
+- A reward changes a pot's or an enemy's drop, its model and what reaches the pouch; an event's gift and its count
+  change. A chest that appears (on a switch or a room cleared) shows and gives its reward by place. A dungeon's
+  compass or Boss Key by Longshot's name in a chest inside another dungeon.
 - A shop's price set is the one shown and the one paid.
 - A cow's milk is replaced by a bottle rule's content.
 - A rupee rule scales gains of its reason, and the wallet's size still holds a scaled gain.

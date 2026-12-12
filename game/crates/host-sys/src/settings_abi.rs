@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x14b76ea3220a3e92;
+pub const LAYOUT: u64 = 0x3445f70404fc919a;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -46,7 +46,7 @@ pub struct LsSettings {
     pub camera_speed: i32,
     pub controller_in_background: i32,
     pub keyboard: i32,
-    pub stick_dead_zone: i32,
+    pub stick_dead_zone_percent: i32,
     pub stick_range: i32,
     pub vibration: i32,
     pub rumble_strength: i32,
@@ -118,6 +118,7 @@ pub struct LsSettings {
     pub fog_sky_emission: i32,
     pub game_speed: i32,
     pub fast_forward_trigger: i32,
+    pub fast_forward_toggle: i32,
     pub fast_forward_speed: i32,
     pub pause_in_background: i32,
     pub nfc_tag: i32,
@@ -155,7 +156,7 @@ pub struct LsSettings {
     pub game_aa: i32,
     pub skip_upscaler_wait: i32,
     pub drs_min_scale: i32,
-    pub drs_target: i32,
+    pub drs_target_fps: i32,
     pub resolution: i32,
     pub sharpness: i32,
     pub dlss5: i32,
@@ -338,7 +339,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 313] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -365,7 +366,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
     ("camera_speed", "int", &["host"], false),
     ("controller_in_background", "int", &["host"], false),
     ("keyboard", "int", &["host"], false),
-    ("stick_dead_zone", "int", &["host"], false),
+    ("stick_dead_zone_percent", "int", &["host"], false),
     ("stick_range", "int", &["host"], false),
     ("vibration", "int", &["renderer", "host"], false),
     ("rumble_strength", "int", &["host"], false),
@@ -437,6 +438,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
     ("fog_sky_emission", "int", &["renderer"], false),
     ("game_speed", "int", &["renderer", "host"], false),
     ("fast_forward_trigger", "int", &["host"], false),
+    ("fast_forward_toggle", "int", &["host"], false),
     ("fast_forward_speed", "int", &["host"], false),
     ("pause_in_background", "int", &["renderer", "host"], false),
     ("nfc_tag", "int", &["renderer", "host"], false),
@@ -471,7 +473,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
     ("game_aa", "int", &["renderer"], false),
     ("skip_upscaler_wait", "int", &["renderer"], false),
     ("drs_min_scale", "int", &["renderer"], false),
-    ("drs_target", "int", &["renderer"], false),
+    ("drs_target_fps", "int", &["renderer"], false),
     ("resolution", "int", &["renderer"], false),
     ("sharpness", "int", &["renderer"], false),
     ("dlss5", "int", &["renderer"], false),
@@ -690,7 +692,7 @@ impl LsSettings {
             camera_speed: 0,
             controller_in_background: 0,
             keyboard: 0,
-            stick_dead_zone: 0,
+            stick_dead_zone_percent: 0,
             stick_range: 0,
             vibration: 0,
             rumble_strength: 0,
@@ -762,6 +764,7 @@ impl LsSettings {
             fog_sky_emission: 0,
             game_speed: 0,
             fast_forward_trigger: 0,
+            fast_forward_toggle: 0,
             fast_forward_speed: 0,
             pause_in_background: 0,
             nfc_tag: 0,
@@ -799,7 +802,7 @@ impl LsSettings {
             game_aa: 0,
             skip_upscaler_wait: 0,
             drs_min_scale: 0,
-            drs_target: 0,
+            drs_target_fps: 0,
             resolution: 0,
             sharpness: 0,
             dlss5: 0,
@@ -1012,7 +1015,7 @@ impl LsSettings {
             "camera_speed" => self.camera_speed = v,
             "controller_in_background" => self.controller_in_background = v,
             "keyboard" => self.keyboard = v,
-            "stick_dead_zone" => self.stick_dead_zone = v,
+            "stick_dead_zone_percent" => self.stick_dead_zone_percent = v,
             "stick_range" => self.stick_range = v,
             "vibration" => self.vibration = v,
             "rumble_strength" => self.rumble_strength = v,
@@ -1084,6 +1087,7 @@ impl LsSettings {
             "fog_sky_emission" => self.fog_sky_emission = v,
             "game_speed" => self.game_speed = v,
             "fast_forward_trigger" => self.fast_forward_trigger = v,
+            "fast_forward_toggle" => self.fast_forward_toggle = v,
             "fast_forward_speed" => self.fast_forward_speed = v,
             "pause_in_background" => self.pause_in_background = v,
             "nfc_tag" => self.nfc_tag = v,
@@ -1117,7 +1121,7 @@ impl LsSettings {
             "game_aa" => self.game_aa = v,
             "skip_upscaler_wait" => self.skip_upscaler_wait = v,
             "drs_min_scale" => self.drs_min_scale = v,
-            "drs_target" => self.drs_target = v,
+            "drs_target_fps" => self.drs_target_fps = v,
             "resolution" => self.resolution = v,
             "sharpness" => self.sharpness = v,
             "dlss5" => self.dlss5 = v,
@@ -1332,7 +1336,7 @@ impl LsSettings {
             "camera_speed" => self.camera_speed,
             "controller_in_background" => self.controller_in_background,
             "keyboard" => self.keyboard,
-            "stick_dead_zone" => self.stick_dead_zone,
+            "stick_dead_zone_percent" => self.stick_dead_zone_percent,
             "stick_range" => self.stick_range,
             "vibration" => self.vibration,
             "rumble_strength" => self.rumble_strength,
@@ -1404,6 +1408,7 @@ impl LsSettings {
             "fog_sky_emission" => self.fog_sky_emission,
             "game_speed" => self.game_speed,
             "fast_forward_trigger" => self.fast_forward_trigger,
+            "fast_forward_toggle" => self.fast_forward_toggle,
             "fast_forward_speed" => self.fast_forward_speed,
             "pause_in_background" => self.pause_in_background,
             "nfc_tag" => self.nfc_tag,
@@ -1437,7 +1442,7 @@ impl LsSettings {
             "game_aa" => self.game_aa,
             "skip_upscaler_wait" => self.skip_upscaler_wait,
             "drs_min_scale" => self.drs_min_scale,
-            "drs_target" => self.drs_target,
+            "drs_target_fps" => self.drs_target_fps,
             "resolution" => self.resolution,
             "sharpness" => self.sharpness,
             "dlss5" => self.dlss5,

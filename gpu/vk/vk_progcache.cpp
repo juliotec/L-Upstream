@@ -1730,7 +1730,7 @@ size_t program_cache_drop_modules() {
 // What stays in memory: a mesh fallback program (its compute pipelines are made before the title: fallback_loaded.h), a
 // compute program, one with a pipeline or modules let go already, and a variant made in this start whose record the list
 // does not name (its head did not read by position, or the cache is off or compressed).
-// tests/test_state_list_give_back.py
+// gpu/vk/tests/pipeline/state_list_give_back.cpp
 namespace {
 /// (shader_mu held) Whether p, a program in memory of key, has its record in the list again (or still): then it can be let go
 bool give_back_record(uint64_t key, const Program& p, FILE* own_in) {

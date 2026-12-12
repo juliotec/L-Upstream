@@ -600,7 +600,7 @@ fn every_sentence_still_has_its_translation() {
 }
 
 /// The Render resolution row's notes: each share's 3D size as the renderer gives it (`LsRendererStatus.render_size`,
-/// `gpu/vk/upscaler_rows.h` render_size, checked by `tests/test_upscaler_rows.cpp`), none at Auto.
+/// `gpu/vk/upscaler_rows.h` render_size, checked by `gpu/vk/tests/upscale/upscaler_rows.cpp`), none at Auto.
 #[test]
 fn render_resolution_says_each_shares_size() {
     let d = declared();

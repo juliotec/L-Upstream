@@ -63,7 +63,7 @@ function own(kind: "tab" | "page" | "heading" | "link" | "line", key: string, pa
   label: string, opens = "", help = "", at?: { after?: string; before?: string; order?: number }): SettingsHostDecl {
   return { key, page, section, kind, label, help, lo: 0, hi: 0, step: 1, default: 0, choices: NONE, opens,
     choiceHints: NONE, verb: "", confirm: "", picks: "", headings: NONE, unit: null, displayScale: null, mod: MENU_OWN, after: at?.after ?? null,
-    before: at?.before ?? null, order: at?.order ?? 0, notPickable: NONE, shownOrder: NONE, flags: OWN_FLAGS };
+    before: at?.before ?? null, order: at?.order ?? 0, notPickable: NONE, shownOrder: NONE, presets: NONE, flags: OWN_FLAGS };
 }
 
 /** The lines of one tab or page: its headings in the layout's order (a section each, after the page's untitled top),
@@ -422,7 +422,7 @@ export function modsPart(entries: readonly ModsEntry[]): SearchPart {
 
 /** What a search reads of a row's values beside its help: its options' names, and their hints with the row's hint now.
  *  The options offered here, and the one it has: not one this PC cannot pick. */
-function optionTexts(d: SettingsHostDecl, now: SettingsHostRow | null): { names: string; hints: string } {
+export function optionTexts(d: SettingsHostDecl, now: SettingsHostRow | null): { names: string; hints: string } {
   const names: string[] = [];
   const hints: string[] = [];
   if (d.kind === "choice")
@@ -433,6 +433,11 @@ function optionTexts(d: SettingsHostDecl, now: SettingsHostRow | null): { names:
       names.push(name);
       hints.push(d.choiceHints[i] ?? "");
     });
+  // (a slider with presets: their names and hints, as a choice's)
+  for (const p of d.presets ?? []) {
+    names.push(p.label);
+    hints.push(p.hint);
+  }
   hints.push(now?.hint ?? "");
   return { names: names.join(" "), hints: hints.join(" ") };
 }

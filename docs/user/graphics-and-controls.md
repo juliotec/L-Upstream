@@ -85,6 +85,13 @@ preset.
 | | DLSS FG through | Streamline, NGX: who runs NVIDIA DLSS Frame Generation's frames. Shown only with both NVIDIA Streamline's files (beside `longshot-game.exe`, with NVIDIA's signature) and NGX's DLSS FG runtime (`nvngx_dlssg.dll` in the game folder's `ngx` folder or your own, [advanced](advanced.md#optional-upscalers)), on an NVIDIA GPU that runs DLSS FG, and shown while Frame generation is on by DLSS FG with a temporal Upscaler. Streamline shows the frames at even times, with its own NVIDIA Reflex; NGX makes them as in a game without Streamline. A change applies when the game next starts (named DLSS FG through), which the menu asks for when it closes; until then, the one the game started with makes them, and the row's line says so. Locked, its line saying why, at Frame generation's Auto (Streamline makes a Fixed multiplier's frames only), and with an Upscaler other than NVIDIA DLSS or DLAA (NGX makes the frames then) | Streamline |
 | | CRT filter | Off, Lottes aperture grille, Lottes consumer TV, Hyllian Fast, zfast CRT (changes at once; Native HDR bypasses it) | Off |
 | | CRT lines | 240, 480, 720 virtual lines (shown with a CRT filter on; changes at once; capped at half the destination height) | 240 |
+| | Brightness | -100% to 100%, in steps of 5: the whole picture lighter or darker, up to 1.5 stops either way (0 is the game's own picture; with every Picture row at its default the pass is not made) | 0 |
+| | Contrast | 50% to 150%, in steps of 5, around mid grey | 100% |
+| | Saturation | 0% (black and white) to 200%, in steps of 5 | 100% |
+| | Gamma | 0.50 to 2.00, in steps of 0.05: moves the middle tones and keeps black and white; above 1.00 lifts the shadows, for a screen that shows the game too dark | 1.00 |
+| | ReShade preset | Applies a built-in or imported preset to the gameplay scene before the HUD. Includes twenty Clarity looks for the game, depth effects and an HDR preset. See [ReShade FX presets](reshade-presets.md). | Off |
+| | User preset file | A ReShade INI from the profile's `reshade/presets` folder (with User selected). | No preset |
+| | Rescan ReShade presets | Refreshes the user preset list and reloads the selected file (with User selected). | — |
 | | Colour vision | Off, Protan (red-green), Deutan (red-green), Tritan (blue-yellow). Changes apply immediately. | Off |
 | | HDR paper white | 80 to 400 nits, in steps of 10 (while HDR is on) | 200 nits |
 | | HDR peak brightness | 400 to 4000 nits, in steps of 100 (while HDR is on) | 1000 nits |
@@ -102,7 +109,7 @@ preset.
 | | DLAA before the bloom | Off, On: where NVIDIA DLAA smooths the picture, after the game's bloom and tone map or before them (shown with DLAA only, that is NVIDIA DLSS at Render resolution 100%; changes at once) | Off |
 | | Anti-aliasing | Game's own, Off: the game's smoothing of jagged edges, after its tone map. Off leaves it out for crisper detail and harder edges; an upscaler's own anti-aliasing is not affected. While NVIDIA DLSS or DLAA draws, it is left out either way, except with DLAA before the bloom, where Game's own keeps it (changes at once) | Game's own |
 | | Dynamic resolution | Off, On: lets the renderer adjust the 3D resolution dynamically between Dynamic res. min. (50% by default) and 100% to hold Dynamic res. target (92% with DLSS, FSR 4 and XeSS: their 100% is their Native AA, a choice of its own) (works with frame generation; shown unless the Upscaler fixes the render size; hides the fixed Render resolution slider while On) | On; a quality preset sets it |
-| | Dynamic res. target | Auto, or 30, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 180 or 240 FPS (the Game frame rate cap's rates): the frame rate Dynamic resolution holds, frame generation's frames not counted, and no higher than the Game frame rate cap. Auto: the Game frame rate cap; with V-Sync on, the display's refresh when that is lower; Uncapped, the display's refresh (shown while Dynamic resolution is On) | Auto |
+| | Dynamic res. target | Auto, or 30, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 180 or 240 FPS (the Game frame rate cap's rates), or Custom: any rate from 20 to 240 FPS: the frame rate Dynamic resolution holds, frame generation's frames not counted, and no higher than the Game frame rate cap. Auto: the Game frame rate cap; with V-Sync on, the display's refresh when that is lower; Uncapped, the display's refresh (shown while Dynamic resolution is On) | Auto |
 | | Dynamic res. min. | 33%, 42%, 50% (default), 58%, 67%, 75%, each with the size the 3D is drawn at for the Output resolution now (58% (2240x1260) at 3840x2160): lowest 3D render scale Dynamic resolution may step down to in heavy scenes; it moves through every share from there to 100% (92% with DLSS, FSR 4 and XeSS) (shown while Dynamic resolution is On; Game's own goes no lower than 50%; 42% is skipped on NVIDIA DLSS) | 50% (default) |
 | | Render resolution | Stepped slider of fixed render scales (shown while Dynamic resolution is Off), ordered from lowest to highest (use Dynamic resolution above for automatic scaling), each share with the size the 3D is drawn at for the Output resolution now (50% (1920x1080) at a 3840x2160 output; the size follows the Output resolution, the Aspect ratio, handheld and the Upscaler). Game's own: 50%, 67%, 75%, 100% (each with its size). With DLSS or FSR 4: Ultra Performance (33%), Performance (50%), Balanced (58%), Quality (67%), 75%, 83%, 92%, 100% (DLAA or FSR 4 Native AA: the 3D at full size). With Intel XeSS the same stops, named by the XeSS mode each runs under: Ultra Performance (33%), Balanced (50%, 58%), Ultra Quality (67%, 75%), Ultra Quality Plus (83%, 92%), 100% (XeSS Native AA). With FSR 3.1: 33% to 92%, 100% (its native AA). With Snapdragon GSR 2, MAKO Scaler and Off: the same stops as FSR 3.1. | Quality (67%) when Dynamic resolution is turned Off; a quality preset sets it |
 | | Sharpness | 0 to 100%, in steps of 10 | 0%; a quality preset sets it |
@@ -120,15 +127,11 @@ preset.
 | | Volumetric Fog | Opens volumetric-fog presets: Game's; Less close Fog; Clear Ground; Clear Sky; Fully clear; Custom. Custom reveals the Ground and Sky controls and can use one global profile or separate profiles for each area. | Game's |
 | | Tree shadow smoothing | 0 to 95%, in steps of 5: evens the tree and grass shadows out over frames, so thin streaks near leaves settle (for this run only; experimental: with it on, the GPU hung once) | 0% (off) |
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
-| | Post-processing | Opens the Post-processing page; the link shows the ReShade preset | — |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
-| | ReShade preset | Applies a built-in or imported preset to the gameplay scene before the HUD. Includes twenty Clarity looks for the game, depth effects and an HDR preset. See [ReShade FX presets](reshade-presets.md). | Off |
-| | User preset file | A ReShade INI from the profile's `reshade/presets` folder (with User selected). | No preset |
-| | Rescan ReShade presets | Refreshes the user preset list and reloads the selected file (with User selected). | — |
 | Gameplay | HUD layout | Screen's edges, Middle 16:9 or Custom | Screen's edges |
 | | Customize HUD Placement | Opens the Customize HUD Placement page: the hearts and magic, the item buttons and the minimap, each moved and sized on its own, and Reset HUD placement (shown while HUD layout is Middle 16:9 or Custom) | — |
 | | Ultrawide menus | Full width; Centred, blurred sides; Centred, black bars; Extended (with the Aspect ratio at the monitor's shape) | Centred, blurred sides |
@@ -139,8 +142,6 @@ preset.
 | | Game language | The game's 16 languages, each by its own name (after a restart) | The language your version was built in, else English (US) |
 | | Menu language | Auto (the game's language), or English, Português (Brasil), Español (Latinoamérica), Español (España), Français, Deutsch, Italiano, Nederlands, Polski, Русский, 日本語, 한국어, 简体中文, 繁體中文 | Auto |
 | | Game speed | Per frame, Real time | Real time |
-| | Fast-forward trigger | Off, ZL, ZR, ZL + ZR, F2 | Off |
-| | Fast-forward speed | 150% to 400%, in steps of 50% | 200% |
 | | Pause in background | Off, On: the game stops while another window has the focus or its window is minimised (no picture, no sound, the processor and graphics card nearly idle) and goes on where it was when you come back. Turns Mute in background on and Controller in background off, and keeps them so while on | Off |
 | | Field of view | 50% to 150%, in steps of 5; applies immediately during gameplay | 100% (original) |
 | | Text speed | Normal, 2x, 4x, Instant (the sages' last words on the white screen keep the game's pace, for their voice) | Normal |
@@ -151,6 +152,10 @@ preset.
 | | Skip opening | Off, On (skips the new-game opening: the story movie and the fairy waking your character; later cutscenes and the title screen stay) | Off |
 | | Discord status | Opens the Discord status page ([Discord status](#discord-status)): Status text, Picture, Picture's text, Discord application id, Let mods set my Discord status (Off, On) | |
 | | Bug report | Saves a report into a new folder in `diagnostics/bug-reports` (`bug-reports` before 4.0) | |
+| | Open the Progress window | Any key: select it, press the key (Delete there clears it: no key; Delete on the row puts F2 back). Opens what the save being played has done and what is left, area by area; Esc, B or its close box closes it. A controller's chord (both stick presses, LS+RS) is rebound on the mod's page of the Mods tab | F2 |
+| | Side panel | Off, On entering an area, Always (at the right of the screen while you play: what you can get now in the area you are in, and the story's next step) | Off |
+| | Labels over chests and Skulltulas | Off, On (a label floating over each chest, Piece of Heart and Gold Skulltula you can get now, near you; paler behind a wall) | Off |
+| | Label distance | 10 to 100 m (how far from the camera those labels show; shown while Labels over chests and Skulltulas is On) | 40 m |
 | | Hearts and magic X | From −15% to +15% of the picture's width (used with HUD layout set to Custom; listed from Middle 16:9 on) | 0% |
 | | Hearts and magic Y | From −15% to +15% of the picture's height (used with HUD layout set to Custom; listed from Middle 16:9 on) | 0% |
 | | Hearts and magic size | From 75% to 125% (used with HUD layout set to Custom; listed from Middle 16:9 on) | 100% |
@@ -180,7 +185,7 @@ preset.
 | | Disable camera centering | Off, On | Off |
 | | Sprint | Off, On (a press of <kbd>Shift</kbd> or the left stick pressed in makes your character run, without rolling, until they stop or do something else; the Keyboard and Controller pages' Sprint: Toggle checkbox, on by default, turns off to sprint only while you hold it; turning Sprint on moves Shift and the left stick's press to Sprint) | Off |
 | | Controller in background | Off, On; off, and locked, while Pause in background (Gameplay) is on | Off |
-| | Stick dead zone | Default (24%), 5%, 10%, 15%, 20%, 30% | Default (24%) |
+| | Stick dead zone | 0% to 50%, in steps of 1 | 20% |
 | | Stick range | 70% to 100%, in steps of 5 | 95% |
 | | Invert camera X | Off, On | Off |
 | | Invert camera Y | Off, On | Off |
@@ -220,9 +225,12 @@ preset.
 | | Tap tag | Holds the chosen tag to the game's reader | |
 | | Remove tag | Takes it off the reader | |
 | | Scan tag on controller | Reads a tag you own with the supported console's Pro Controller (USB) and saves it in your NFC folder | |
-| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
+| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Fast-forward trigger, toggle and speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
 | | Autosave | On or Off. Turning Enable cheats on turns it off; turn it on again if you want it. Off skips supported autosaves, including the verified map transitions. You can still save manually. | On |
 | | Player: Damage taken | Half, Normal, Double, Quadruple (on the Cheats page, live, while Enable cheats is on; Half rounds damage up to a quarter heart; Heart protection wins) | Normal |
+| | Player: Fast-forward trigger | Off, ZL, ZR, ZL + ZR, F3: fast-forward while held (on the Cheats page, after Movement speed, while Enable cheats is on; with it off there is no fast-forward; ZL and ZR also Z-target and use items; F2 before, now the Progress window's key: a profile that had F2 here has F3) | Off |
+| | Player: Fast-forward toggle | On: a press of the trigger turns fast-forward on and the next one off, instead of holding it; opening the menu, a mod taking input, switching to another window, changing the trigger or turning Enable cheats off turns it off. Shown once a trigger is chosen | Off |
+| | Player: Fast-forward speed | 150% to 400%, in steps of 50% | 200% |
 | | Developer: Save my pipeline list | Saves a zip of the pipelines your play built into Downloads ([send your pipeline list](reporting-and-contributing.md#send-your-pipeline-list)) | |
 | | Developer: Frame pacing | Off, On | Off; a quality preset turns it on |
 | | Developer: Threaded rendering | Auto, On, Off (after a restart). Auto is On with 4 or more processor cores for the game, the recorder thread alone with fewer or when buffer pools have no mirrors, Off where it is not safe | Auto |
@@ -241,12 +249,11 @@ preset.
 | | Input recording: Drift correction | Off, Every update, Every second, Every 5 s: how often a replay puts your character and the camera back on the recording while they are within 1 m of it | Every update |
 
 The menu opens on the **Display** tab: the **Screen** (with **HDR**, its tuning on the **Customize HDR** page, shown
-while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Frame generation**, the CRT filter and
-**Accessibility**. The **Graphics** tab starts with **Global**: the Quality preset, the Profile, the frame rate cap and
-the **FPS counter** (its position, size and lines on the **Customize FPS Counter** page, shown while it is on); then
-**Upscaling**, **Neural Rendering** (DLSS 5, only where it runs), **Detail**, and **More graphics settings**: the link to
-the **Post-processing** page, which shows its preset, the graphics card and the **VR Headset**. The **Gameplay** tab starts
-with the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
+while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Frame generation**, the CRT filter,
+**Picture** (including ReShade presets) and **Accessibility**. The **Graphics** tab starts with **Global**: the Quality preset,
+the Profile, the frame rate cap and the **FPS counter** (its position, size and lines on the **Customize FPS Counter** page, shown while it is on); then
+**Upscaling**, **Neural Rendering** (DLSS 5, only where it runs), **Detail**, and **More graphics settings**: the graphics
+card and the **VR Headset**. The **Gameplay** tab starts with the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
 on), then the menu's own size, theme and languages under **Interface**, then the game's own rows under **General**.
 
 ### The Debug tab
@@ -297,6 +304,16 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 
 ## About some settings
 
+- **Brightness, Contrast, Saturation and Gamma:** in **Display → Picture**, for a screen that shows the game too dark,
+  too flat or too dull. If the game looks too dark, raise **Gamma** first: it lifts the shadows and keeps black and
+  white where they are. They grade the whole picture, the HUD with it, in SDR and in HDR, and are remembered. While all
+  four are at their defaults nothing is drawn. Sharpness is the Graphics tab's **Sharpness** row.
+  When Brightness or Contrast raise the light, the bright tones are squeezed toward SDR white (in HDR, toward the peak
+  brightness) so they stay apart instead of clipping together; SDR white, or the HDR peak, stays where it is. In HDR the
+  paper white can move with these sliders. On Windows with NVIDIA Streamline DLSS Frame Generation, any output effect (this one
+  with a slider moved, the CRT filter, Colour vision) makes the game withhold the picture from before the HUD that
+  Streamline is otherwise given, so the HUD can move with the scene in the generated frames; keep the four at their
+  defaults there if that bothers you.
 - **Colour vision:** in **Display → Accessibility**, choose **Off**, **Protan (red-green)**,
   **Deutan (red-green)** or **Tritan (blue-yellow)**. The setting takes effect immediately and is remembered.
   It shifts colour differences while preserving brightness. The three modes are fixed presets and their
@@ -528,7 +545,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   also keeps the aim's direction when you stop aiming, instead of swinging the camera back behind your character.
 - **Camera speed** is how fast the right stick and the camera keys turn the camera, in percent of the game's own.
 - **Stick dead zone:** how far a stick moves before it counts. Lower it for a precise stick, raise it for one that
-  drifts.
+  drifts. Any whole percent from 0% to 50%, 20% by default (it was 24% before: a dead zone you chose keeps its
+  percent, and one you never touched is now 20%).
 - **Stick range:** how far a stick is pushed before the game counts it as fully tilted. Some controllers report a
   little less than the whole way on a full push, and your character rolls only from a full tilt, so they keep running
   instead.
@@ -611,9 +629,11 @@ over any gameplay action on the same key or button.
 
 **Save, restart or quit** from the power button at the banner's right end, beside the version: click it, or press
 <kbd>E</kbd> past the last tab (Right on the tab bar's last tab), then <kbd>Enter</kbd>; choose Save, Restart or Quit.
-**Save** saves your progress now, as an autosave (not on the title screen, in a load or in a cutscene). Restart and
-Quit ask first: **Cancel**, **Save and Quit** (or Restart), or **Quit without saving**. After a save, the game closes
-only once the save is written; if it cannot be saved, it stays open and says so.
+**Save** requests an autosave. You can't save on the title screen, while the game is loading, or during a conversation or cutscene. If the game's pause menu is open, close it and try again.
+
+**Restart** and **Quit** let you cancel, save first, or continue without saving. If you choose to save first, the game waits for the save to finish. If saving fails, the menu explains why and cancels the restart or quit.
+
+If saving is delayed, the game may still save once Link reaches a safe position. For example, if he's climbing, try getting off the ladder or vine. A delayed save won't restart or quit the game. Wait for the game to finish saving, then choose **Save and Restart** or **Save and Quit** again.
 
 **Change a binding** on the Controls tab's **Controls** page, then **Keyboard** or **Controller**: each control is a
 row, its name, then its two keys (or its two gamepad inputs), then **Reset**. On the Keyboard page choose a key's box,

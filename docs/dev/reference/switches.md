@@ -103,10 +103,10 @@ The rules (when, which default, when to remove) are in [standards](../standards.
    with `hidden = true` and `switch = "<name>"` in the area settings mod it belongs to, its reads the snapshot's field,
    and its row `SETTING(<name>, "<mod id>:<key>")`.
 
-`tests/test_switch_table.py` fails on a name read without a row, a row nothing reads, and a removed name still read.
+`tests/repo/tests/switch_table.rs` fails on a name read without a row, a row nothing reads, and a removed name still read.
 
 **Switches the shader translator reads** are part of the program cache's stamp (`translator_stamp` in
-`gpu/vk/vk_shader.cpp`; `tests/test_program_stamp_knobs.py`), so changing one translates every program again. The stamp
+`gpu/vk/vk_shader.cpp`; `gpu/vk/tests/program/stamp_knobs.cpp`), so changing one translates every program again. The stamp
 also covers the translator's sources (`builder/crates/build-compile/src/generated/shader_stamp.rs`:
 `gpu/vk/{eden,sirit,compat}/`, `vk_shader.cpp`, `vk_bank.cpp`, `vk_state.h`, C and C++ by their tokens). A code change there makes every player translate every program at their next start, so code
 the translator doesn't read belongs elsewhere.
@@ -136,7 +136,7 @@ The game writes the whole file a moment after a change (longshot-game `settings_
 `settings_file.rs`); nothing else writes it:
 
 - Each setting under its key, its declaration's id (`frame_generation`, `invert_camera_x`; a choice by its name).
-  Output resolution is `output_res = "<width>x<height>"`. `tests/test_menu_ini_keys.py` keeps the keys players' files
+  Output resolution is `output_res = "<width>x<height>"`. `game/crates/api/tests/settings_keys.rs` keeps the keys players' files
   hold.
 - Also the graphics mod's hidden settings (`memory_budget`, Auto (this PC)'s `auto_for`, `auto_tuned`, `auto_steps`), the
   device choices by id and name (`gpu_device_id`, `audio_output_device_id`, `microphone_device`, `fullscreen_monitor_id`),
@@ -175,12 +175,8 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 
 | Switch | What it does |
 |---|---|
-| `LONGSHOT_CHECK_CACHE=<folder>\|0` | Where `tests/run_all.py` keeps compiled checks, shared across worktrees. Unset: `%LOCALAPPDATA%\Longshot\check-cache` on Windows when available, else `$XDG_CACHE_HOME/longshot-checks` or `~/.cache/longshot-checks`. Set a folder to move it, or `0` to turn it off. |
-| `LONGSHOT_TEST_LIBS=<folder>` | Libraries of `tests/check_libs.py` (the shader recompiler, Sirit) built already, by `tests/run_all.py --build-libs --libs-out <folder>`: `run_all.py` takes each from there when its key (compiler, flags, files) matches, and builds the rest in the compile cache's `libs/`. Unset: built there, or found from an earlier run. |
-| `LONGSHOT_CHECK_JOBS=<n>` | The compilers a check runs at once. `tests/run_all.py` sets it for each check to its share of the CPUs (the CPUs over `--jobs`, at least 1; all of them for a `RUN_ALL_ALONE` check); a check run alone uses every CPU when it is unset. |
-| `LONGSHOT_BUILDER=<path>` | A developer `longshot-builder` built already, for the site-hook checks (`tests/sitehooks.py`) instead of `cargo run` of the checkout's. |
-| `LONGSHOT_BUILDER_RELEASE=<path>` | A release `longshot-builder` built already, for `tests/test_lifter_semantics.py` instead of `cargo build --release`. |
-| `LONGSHOT_RECORD_CHILD=<path>` | The crash crate's `record_child` example built already, for `tests/test_crash_record.py` instead of `cargo build`. |
+| `LONGSHOT_BUILDER_RELEASE=<path>` | A release `longshot-builder` built already, for `tests/py/test_lifter_semantics.py` instead of `cargo build --release` (set, it also turns that slow check on). |
+| `LONGSHOT_RECORD_CHILD=<path>` | The crash crate's `record_child` example built already, for `host/tests/crash/record.cpp` instead of `cargo build`. |
 
 ### Switches for test runs
 

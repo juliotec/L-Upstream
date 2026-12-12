@@ -149,7 +149,7 @@ namespace {
 // Ryzen 9 3900X in Kokiri Forest (HOS_SAMPLE). Each one is reached through a plain thread_local pointer instead, which needs
 // no init function: TLS_OBJECT(name, type) makes name(), the calling thread's object, made on its first use and deleted when
 // the thread ends. Only the list that owns them has a destructor, and only a thread's first use of each object touches it.
-// A new per-thread object of a type with a constructor or destructor belongs here too (tests/test_tls_objects.py checks).
+// A new per-thread object of a type with a constructor or destructor belongs here too (gpu/vk/tests/draw/tls_objects.cpp checks).
 // (They go when the thread ends, with the list: no other thread_local's destructor may use them.)
 struct TlsOwned {
     void* object;
@@ -2236,12 +2236,15 @@ VkResult cached_graphics(const VkGraphicsPipelineCreateInfo* ci, VkPipeline* pl)
 /// (longshot) The driver's compute compiles, as many at once as the memory holds (compute_gate.h): on Mesa's Intel driver each
 /// of the game's large compute programs holds gigabytes while it compiles, and one per preparation worker does not fit in
 /// 32 GB. On RADV with an integrated GPU too: a first start making the mesh fallback's compute pipelines on every CPU runs a
-/// 12 GB PC out of memory. RX_VK_COMPUTE_AT_ONCE=<n>: at most n on any GPU, 0: no limit
+/// 12 GB PC out of memory. On AMD's proprietary driver too: 12 to 24 of its compiles at once froze 16 GB Windows PCs paging,
+/// in the preparation and at the start (#3621, #3692). RX_VK_COMPUTE_AT_ONCE=<n>: at most n on any GPU, 0: no limit
 uint64_t memory_available_mb() {
 #ifdef _WIN32
     MEMORYSTATUSEX m{};
     m.dwLength = sizeof m;
-    return GlobalMemoryStatusEx(&m) ? (uint64_t)(m.ullAvailPhys >> 20) : compute_gate::kUnknownMB;
+    // (the commit left too: it runs out first where the page file is small, #3692)
+    return GlobalMemoryStatusEx(&m) ? compute_gate::windows_available_mb(m.ullAvailPhys >> 20, m.ullAvailPageFile >> 20)
+                                    : compute_gate::kUnknownMB;
 #else
     FILE* f = fopen("/proc/meminfo", "r");
     if (!f) return compute_gate::kUnknownMB;
@@ -2268,7 +2271,7 @@ compute_gate::Gate& compute_compiles() {
         } else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
-            gate.set(0, true, budget);
+            gate.set(0, true, budget, true);
             if (!budget)
                 logf("vk: compute pipelines: one compiled at a time (Mesa's Intel compiler holds a lot for a large one, and %s; "
                      "RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
@@ -2287,7 +2290,7 @@ compute_gate::Gate& compute_compiles() {
             // under 13 GB of it: the Steam Deck and the 16 GB APUs keep the unlimited rule, untested there)
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
-            gate.set(0, true, budget);
+            gate.set(0, true, budget, true);
             if (!budget)
                 logf("vk: compute pipelines: one compiled at a time (RADV, an integrated GPU, and %s; RX_VK_COMPUTE_AT_ONCE=<n> or 0 "
                      "says otherwise)", avail == compute_gate::kUnknownMB ? "the system does not say how much memory is available"
@@ -2300,6 +2303,27 @@ compute_gate::Gate& compute_compiles() {
                      (unsigned long long)compute_gate::kReserveMB, (unsigned long long)compute_gate::kRadvBigMB,
                      compute_gate::kRadvBigPhis, (unsigned long long)compute_gate::kRadvMidMB, compute_gate::kRadvMidPhis,
                      (unsigned long long)compute_gate::kRadvMB, compute_gate::kMost, (unsigned long long)(dev.facts.ram >> 20));
+        } else if (dev.policy.compute_gate_amd) {
+            // (device_policy.h compute_gate_amd: AMD's proprietary driver. #3621, #3692, #3657, #3396: 12 to 24 of its compiles at
+            // once, 1.6 GB or so each, froze 16 GB PCs paging. On any PC: where the memory is there, as many run as before, up to
+            // kMost; the budget is worked out again at each batch's first compile)
+            const uint64_t avail = memory_available_mb();
+            const uint64_t budget = compute_gate::budget_for(avail);
+            gate.set(0, true, budget, true);
+            char now[64];
+            if (avail == compute_gate::kUnknownMB) snprintf(now, sizeof now, "the system does not say what is available");
+            else snprintf(now, sizeof now, "%llu MB available now", (unsigned long long)avail);
+            logf("vk: compute pipelines: as many compiled at once as %llu MB hold (%s, %s; %llu left to the PC), %llu MB for a "
+                 "mesh fallback stage or one held to 32 lanes, %llu MB for another, at most %u; one at a time without the memory "
+                 "(AMD's driver; RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
+                 (unsigned long long)budget, now,
+#ifdef _WIN32
+                 "the least of the free memory and the commit left",
+#else
+                 "MemAvailable or the cgroup's room",
+#endif
+                 (unsigned long long)compute_gate::kReserveMB, (unsigned long long)compute_gate::kAmdHeavyMB,
+                 (unsigned long long)compute_gate::kAmdMB, compute_gate::kMost);
         }
     });
     return gate;
@@ -2406,8 +2430,14 @@ bool compute_refused(const ComputeDescribed& d, bool pinned) {
 /// Intel compiler was measured to take (weight: held to 32 lanes or not, its phis, a mesh fallback stage or not)
 uint64_t compute_weight(const VkComputePipelineCreateInfo& ci) {
     if (dev.facts.radv()) return compute_gate::weight_radv(compute_described.phis);
+    if (dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY) return compute_gate::weight_amd(compute_pinned(ci), compute_described.fallback);
     return compute_gate::weight(compute_pinned(ci), compute_described.phis, compute_described.fallback);
 }
+/// (a thread's own stop for its compiles' wait at the gate, beside prepare_stopped: precompile_at_create's workers point it at
+/// their pass's gone, so one waiting when the pass hands off to play does not start its compile then. compute_turn_cancelled:
+/// the last wait on this thread ended so, and what it was for is not left out for good: fallback_compute_pipelines)
+thread_local const std::atomic<bool>* compute_turn_cancel = nullptr;
+thread_local bool compute_turn_cancelled = false;
 /// A compile's turn at the gate, for as long as it lives. A create call that only asks the caches compiles nothing and takes
 /// none. ok(): false when the preparation was stopped (the window closed) while this one waited, or the program is one the
 /// driver is not given (compute_refused): it is not compiled.
@@ -2417,7 +2447,10 @@ struct ComputeTurn {
         : gate((ci.flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) ? nullptr : &compute_compiles()),
           weight(compute_weight(ci)) {
         if (gate && compute_refused(compute_described, compute_pinned(ci))) gate = nullptr, stopped = true;
-        if (gate && !gate->enter(weight, memory_available_mb, [] { return prepare_stopped(); })) gate = nullptr, stopped = true;
+        if (gate && !gate->enter(weight, memory_available_mb, [] {
+                return prepare_stopped() || (compute_turn_cancel && compute_turn_cancel->load(std::memory_order_relaxed));
+            }))
+            gate = nullptr, stopped = true, compute_turn_cancelled = true;
         began = std::chrono::steady_clock::now();   // (the turn is taken: the compile starts)
         if (gate) {
             std::lock_guard lk(compiling_mu);
@@ -2460,6 +2493,16 @@ VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("cached_compute (pipeline compile)");
 #endif
+    // (where the gate is on, the caches are asked first without compiling: one they hold takes no turn, and does not wait
+    // behind a cold compile of tens of seconds on a warm start)
+    if (!compiles_nothing(ci->flags) && dev.vk13.pipelineCreationCacheControl && compute_compiles().on()) {
+        VkComputePipelineCreateInfo ask = *ci;
+        ask.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        VkPipeline hit = VK_NULL_HANDLE;
+        IntelDriverGate asking(true);   // (Intel's lock tried, never waited for: busy, the ask is left to the turn)
+        if (!asking.busy && create_cached(guarded_compute_held, &ask, &hit) == VK_SUCCESS) return *pl = hit, VK_SUCCESS;
+        if (hit) vkDestroyPipeline(dev.device, hit, nullptr);
+    }
     // (the turn first, Intel's lock inside it: a worker that held the lock while it waited for a turn would block the compiles
     // that have theirs, and those hold the memory it waits for)
     const ComputeTurn turn(*ci);
@@ -2618,7 +2661,7 @@ bool note_sane(PipeNote& n) {
 /// change: a note whose program variant the new translator does not make is passed over by the warm and the load, and play notes
 /// it again. They were stamped with the program cache's stamp and dropped with it at every translator change, and the preparation
 /// after an update then knew nothing of what play had drawn. Stamped now by how a note is laid out: kNotesFormat, raised with any
-/// change to PipeNote, NvnState or the NVN structs NvnState holds (tests/test_notes_format.py holds their fingerprint and fails
+/// change to PipeNote, NvnState or the NVN structs NvnState holds (gpu/vk/tests/pipeline/notes_format.cpp holds their fingerprint and fails
 /// until it is). A file of this translator stamped as before (pipelines_stamp_ok) is read too, and stamped anew when read
 constexpr uint32_t kNotesFormat = 1;
 uint64_t notes_stamp() {
@@ -7309,6 +7352,16 @@ void checkpoints_report() {
 namespace {
 
 // ---- the open render pass ----
+// (its Texture*s never outlive replay_mu: clears come from the replay's op loop alone, run_submit ends every pass/pending clear before releasing replay_mu even inside a burst, and textures are released only between replay_mu sections: texture_frame, texture_released)
+struct PendingClears {
+    bool active = false;              // (the fields below are read only while it is set: pending_clears sets them afresh)
+    Targets at{};                     // (whole: the flush opens the pass with it, begin_pass. Copied once a pending pass, not a clear)
+    uint8_t color_mask = 0;           // bit i: colour target i has a deferred full-rect LOAD_OP_CLEAR
+    VkClearColorValue color_val[8]{};
+    VkImageAspectFlags ds_aspect = 0; // DEPTH_BIT and/or STENCIL_BIT
+    VkClearDepthStencilValue ds_val{};
+    int count = 0;                    // logical clears folded into this pending pass (for pass().clears)
+};
 struct Pass {
     bool open = false;
     VkImageView color[8]{};
@@ -7332,12 +7385,16 @@ struct Pass {
     uint16_t sampled_targets = 0;          // (colour i bit i, depth bit 8: targets earlier draws sampled)
     uint16_t written = 0;                  // (its targets written so far: colour i bit i, depth bit 8)
     uint64_t rt_serial = ~0ull;
+    PendingClears pending;                 // (RX_VK_CLEAR_LOAD_OP: deferred full-rect clears; mutually exclusive with open)
 };
 TLS_OBJECT(pass, Pass)
 /// (vk_replay.cpp maybe_split) whether this thread's command buffer is inside a render pass: a part that ends with none open
 /// ends no pass of the game's early (nothing written out and read back in)
 }   // namespace
-bool draw_pass_open() { return pass().open; }
+bool draw_pass_open() {
+    const Pass& ps = pass();
+    return ps.open || ps.pending.active;
+}
 namespace {
 thread_local bool work_since_barrier = false;   // (GPU work recorded since the last full barrier: a dispatch orders after it)
 // what the command buffer has bound (draws skip what is already there): CmdBound, below, with the types it is made of
@@ -7460,18 +7517,42 @@ VkImageLayout depth_attachment_layout(bool samples_depth, bool writes_depth, boo
     return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 }
 
+/// Whether the clears waiting are for these targets. The depth's layout counts only while a depth or stencil clear waits
+/// (that one needs ATTACHMENT_OPTIMAL): colour clears alone go into the pass in whatever layout its first draw asks for,
+/// so a draw that only reads the depth takes them with no clear-only pass and no layout change there and back.
+bool pending_targets_match(const PendingClears& p, const Targets& b) {
+    const Targets& a = p.at;
+    if (a.depth_view != b.depth_view || a.n != b.n || a.width != b.width || a.height != b.height ||
+        a.samples != b.samples)
+        return false;
+    if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;
+    for (int i = 0; i < a.n; i++)
+        if (a.color_view[i] != b.color_view[i]) return false;
+    return true;
+}
+
 void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth_clear_aspect = 0,
-                VkClearDepthStencilValue depth_clear_val = VkClearDepthStencilValue()) {
+                VkClearDepthStencilValue depth_clear_val = VkClearDepthStencilValue(),
+                uint8_t color_clear_mask = 0, const VkClearColorValue* color_clear_val = nullptr) {
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
     bool same = false;
     if (cmd_fast_on() && ps.open && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial) {
-        same = (!at.depth || ps.depth_layout == at.depth_layout) && !depth_clear_aspect;
+        same = (!at.depth || ps.depth_layout == at.depth_layout) && !depth_clear_aspect && !color_clear_mask;
     } else {
         same = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
-               ps.n == at.n && ps.width == at.width && ps.height == at.height && !depth_clear_aspect;
+               ps.n == at.n && ps.width == at.width && ps.height == at.height && !depth_clear_aspect && !color_clear_mask;
         for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
     }
     if (same) return;
+    int consumed_clears = 0;
+    if (ps.pending.active && !depth_clear_aspect && !color_clear_mask && pending_targets_match(ps.pending, at)) {
+        ps.pending.active = false;   // (read in place, no copy: nothing writes it again before this pass has begun)
+        color_clear_mask = ps.pending.color_mask;
+        color_clear_val = ps.pending.color_val;
+        depth_clear_aspect = ps.pending.ds_aspect;
+        depth_clear_val = ps.pending.ds_val;
+        consumed_clears = ps.pending.count;
+    }
     end_pass(cmd);
     if (at.has_block_images) {
         full_barrier(cmd, "barrier (before BC slice loads)");
@@ -7493,7 +7574,12 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
         ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         ca[i].imageView = at.color_view[i];
         ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        if ((color_clear_mask & (1u << i)) && at.color_view[i] && color_clear_val) {
+            ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            ca[i].clearValue.color = color_clear_val[i];
+        } else {
+            ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        }
         ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         ps.color[i] = at.color_view[i];
         ps.block_image[i] = at.block_image[i];
@@ -7532,11 +7618,39 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     gprof_begin(cmd);
     ps.draws = 0, ps.format0 = at.n ? at.color_format[0] : at.depth_format;
     ps.wm_or = 0, ps.wm_n = 0;
-    ps.clears = 0, ps.first_prog = 0;
+    ps.clears = consumed_clears, ps.first_prog = 0;
     ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0;
+    if (color_clear_mask) ps.written |= (uint16_t)color_clear_mask;
+    if (depth_clear_aspect) ps.written |= 1u << 8;
     vkCmdBeginRendering(cmd, &ri);
     ps.open = true;
     st_passes++;
+}
+
+/// (RX_VK_CLEAR_LOAD_OP) The full-rect clears waiting for these targets' pass, begun here when none wait (after the open
+/// pass, and the clears waiting for other targets). Only the Vulkan commands wait: the targets are told they are written
+/// and rendered into now, as begin_pass told them when a clear opened the pass at once. A draw that samples one right
+/// after builds its descriptors before any pass begins: it must find gpu_written set (else the texture stays out of
+/// gfx_sampled, draw_hazards misses it and the clear folds into the sampling draw's own pass) and a texture pack's
+/// override detached (else the draw binds the override).
+PendingClears& pending_clears(VkCommandBuffer cmd, const Targets& at) {
+    Pass& ps = pass();
+    if (ps.open) end_pass(cmd);
+    if (ps.pending.active && !pending_targets_match(ps.pending, at)) end_pass(cmd);
+    if (!ps.pending.active) {
+        ps.pending.active = true;
+        ps.pending.at = at;
+        ps.pending.color_mask = 0, ps.pending.ds_aspect = 0, ps.pending.ds_val = {}, ps.pending.count = 0;
+        for (int i = 0; i < at.n; i++) {
+            texture_written(at.color[i], "a waiting clear's colour target");
+            texture_rendered(at.color[i]);
+        }
+        if (at.depth) {   // (never read-only here: targets() and clear_depth_stencil both give ATTACHMENT_OPTIMAL)
+            texture_written(at.depth, "a waiting clear's depth target");
+            texture_rendered(at.depth);
+        }
+    }
+    return ps.pending;
 }
 
 /// The dynamic state a draw sets, compared with what the command buffer has (only what changed is set again: most
@@ -7862,7 +7976,6 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     for (int f = 0; f < 2; f++)
         d.sref[f] = s.stencil_ref[f] & 0xFF, d.scmp[f] = s.stencil_value_mask[f] & 0xFF, d.swm[f] = s.stencil_mask[f] & 0xFF;
     d.bias[0] = s.poly_offset[1], d.bias[1] = s.poly_offset[2], d.bias[2] = s.poly_offset[0];
-    if (!dev.depth_bias_clamp) d.bias[1] = 0.0f;   // (the clamp must be 0 without the depthBiasClamp feature)
     d.bias_en = s.poly.offset_en != 0;
     // (longshot) the mods' depth bias, by program or by the targets' shape (program_hooks.h): the Shadows system mod's on
     // the characters' and the sun's shadow maps (game/mods/shadows, gfx.programs.overridePipeline)
@@ -7871,6 +7984,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         if (hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b))
             d.bias[0] = b.constant, d.bias[1] = b.clamp, d.bias[2] = b.slope, d.bias_en = b.on;
     }
+    if (!dev.depth_bias_clamp) d.bias[1] = 0.0f;   // (the clamp must be 0 without the depthBiasClamp feature)
     d.cull = sw().no_cull ? VK_CULL_MODE_NONE
            : s.poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT
            : s.poly.cull == NVN_FACE_BACK ? VK_CULL_MODE_BACK_BIT
@@ -8329,7 +8443,10 @@ int format_kind(VkFormat f) {   // 0 float, 1 unsigned integer, 2 signed integer
     }
 }
 
-int64_t st_clears, st_masked_clears;
+// (st_load_op_clears: the clears a pass's load op made, with no vkCmdClearAttachments. With RX_VK_CLEAR_LOAD_OP=0 those are
+// the depth clears that open a pass, as before the switch; with it on, every full-rect clear not in its targets' open pass)
+int64_t st_clears, st_masked_clears, st_load_op_clears;
+bool clear_load_op_on();
 
 // doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 5: clears after draws get a pass of their own)
 /// A clear after draws of the open pass: in a pass of its own, after a full barrier (begin_pass makes it). In the pass
@@ -8418,7 +8535,14 @@ uint16_t draw_hazards(VkCommandBuffer cmd, const Program& p, const NvnState& s, 
             logf("vk: a draw (program %016llx) samples targets it writes (mask %#x, %ux%u)",
                  (unsigned long long)p.key, (unsigned)feedback, at.width, at.height);
     }
-    if (!ps.open) return writes;
+    if (!ps.open) {
+        if (ps.pending.active && samples && pending_targets_match(ps.pending, at)) {
+            const uint16_t pending_written =
+                (uint16_t)(ps.pending.color_mask | (ps.pending.ds_aspect ? (1u << 8) : 0));
+            if (samples & pending_written & ~writes) end_pass(cmd);
+        }
+        return writes;
+    }
     if (cmd_fast_on() && !samples && !ps.sampled_targets) return writes;
     bool same = false;
     if (cmd_fast_on() && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial) {
@@ -8451,9 +8575,26 @@ void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float
     const Targets at = targets(s);
     if (index < 0 || index >= at.n || !at.color_view[index]) return;
     clear_after_draws(cmd);
-    begin_pass(cmd, at);
     const uint32_t lw = at.width, lh = at.height;
     const VkRect2D rect = clear_rect(s, lw, lh);
+    const bool full_rect = rect.offset.x == 0 && rect.offset.y == 0 &&
+                           rect.extent.width == lw && rect.extent.height == lh;
+    // (a clear clipped to nothing is not queued: it opens the pass and clears nothing, as it always did)
+    if (clear_load_op_on() && mask == 0xF && full_rect && rect.extent.width && rect.extent.height) {
+        Pass& ps = pass();
+        bool same_open = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
+                         ps.n == at.n && ps.width == at.width && ps.height == at.height;
+        for (int i = 0; i < at.n && same_open; i++) same_open = ps.color[i] == at.color_view[i];
+        if (!same_open) {
+            PendingClears& pend = pending_clears(cmd, at);
+            pend.color_mask |= (uint8_t)(1u << index);
+            std::memcpy(&pend.color_val[index], rgba, 16);
+            pend.count++;
+            st_clears++, st_load_op_clears++;
+            return;
+        }
+    }
+    begin_pass(cmd, at);
     if (!rect.extent.width || !rect.extent.height) return;
     st_clears++, pass().clears++;
     if (mask == 0xF) {
@@ -8507,7 +8648,19 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
     const bool full_rect = rect.offset.x == 0 && rect.offset.y == 0 &&
                            rect.extent.width == at.width && rect.extent.height == at.height;
     if (!same_open && full_rect) {
+        if (clear_load_op_on()) {
+            PendingClears& pend = pending_clears(cmd, at);   // (at.depth_layout is ATTACHMENT_OPTIMAL: the match compares it from now on)
+            // (the write-mask rule is colour's: a stencil clear with a partial mask clears the whole aspect, as it does
+            // off this path too (logged above), so it waits here like an unmasked one)
+            pend.ds_aspect |= aspect;
+            if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) pend.ds_val.depth = val.depth;
+            if (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) pend.ds_val.stencil = val.stencil;
+            pend.count++;
+            st_clears++, st_load_op_clears++;
+            return;
+        }
         begin_pass(cmd, at, aspect, val);
+        st_load_op_clears++;   // (RX_VK_CLEAR_LOAD_OP=0: this pass's load op clears it, as on main: counted for what it is)
     } else {
         begin_pass(cmd, at);
         VkClearAttachment ca{};
@@ -8520,8 +8673,9 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
     st_clears++, pass().clears++;
 }
 
-void clear_stats(int64_t* clears, int64_t* masked) {
+void clear_stats(int64_t* clears, int64_t* masked, int64_t* load_op) {
     *clears = st_clears, *masked = st_masked_clears;
+    if (load_op) *load_op = st_load_op_clears;
 }
 void push_constants_disturbed() { bound().push_valid = false; }
 
@@ -8550,6 +8704,20 @@ void cmd_fast_begin_recording() {
     const int v = host && host->ab_value ? host->ab_value("RX_VK_CMD_FAST", env) : env;
     g_cmd_fast = v != 0;
 }
+thread_local bool g_clear_load_op = true;
+void clear_load_op_begin_recording() {
+    static const int env = [] {
+        const int on = env_on_or("RX_VK_CLEAR_LOAD_OP", 1) ? 1 : 0;
+        logf("vk: RX_VK_CLEAR_LOAD_OP=%d: %s (HOS_AB may flip it by recording)", on,
+             on ? "full-rect clears wait for their pass and go out as its LOAD_OP_CLEAR"
+                : "clears go out at once, as before (vkCmdClearAttachments; a depth clear that opens a pass, by its load op)");
+        return on;
+    }();
+    // (HOS_AB=RX_VK_CLEAR_LOAD_OP=<v>: each recording runs one way whole; end_pass flushes pending clears before recording end)
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_CLEAR_LOAD_OP", env) : env;
+    g_clear_load_op = v != 0;
+}
+bool clear_load_op_on() { return g_clear_load_op; }
 } // namespace
 bool cmd_fast_on() { return g_cmd_fast; }
 static void sim_turf_begin_recording(RecordingRes& r) {
@@ -8598,6 +8766,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     rec_cmd = cmd;
     pipelines_undrawn_tick();   // (the pipelines made ahead that no draw took, let go after a while)
     cmd_fast_begin_recording();      // (RX_VK_CMD_FAST read for the recording; HOS_AB flips between recordings)
+    clear_load_op_begin_recording(); // (RX_VK_CLEAR_LOAD_OP read for the recording; HOS_AB flips between recordings)
     mesh_conv_begin_recording();   // (RX_VK_MESH_CONV read for the recording; the last batch let go)
     desc_span_fast_begin_recording();  // (RX_VK_DESC_SPAN_FAST read for the recording; HOS_AB flips between recordings)
     tex_desc_memo_begin_recording();   // (RX_VK_TEX_DESC_MEMO read for the recording; HOS_AB flips between recordings)
@@ -8922,6 +9091,12 @@ TLS_OBJECT(dump_mesh_indirect, std::vector<std::pair<uint64_t, uint64_t>>)   // 
 } // namespace
 void end_pass(VkCommandBuffer cmd) {
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
+    if (ps.pending.active) {
+        ps.pending.active = false;   // (read in place, no copy: begin_pass's own end_pass finds none waiting, and nothing writes it)
+        const PendingClears& pend = ps.pending;
+        begin_pass(cmd, pend.at, pend.ds_aspect, pend.ds_val, pend.color_mask, pend.color_val);
+        ps.clears += pend.count;
+    }
     if (!ps.open) return;
     vkCmdEndRendering(cmd);
     ps.open = false;
@@ -8988,6 +9163,9 @@ void end_pass(VkCommandBuffer cmd) {
         }
     dump_sampled().clear();
     ps.prog = 0;
+}
+void flush_pending_clears(VkCommandBuffer cmd) {
+    if (pass().pending.active) end_pass(cmd);   // (no pass is open while clears wait: end_pass begins theirs and ends it)
 }
 
 // Keep the game's stock record window compatible for a producer or reader variant the IR pass cannot patch, then sample
@@ -9092,8 +9270,9 @@ struct TurfPopulationControls {
     float patch_radius_min, patch_radius_step, inverse_reference_radius;
     uint32_t tiles, terrain_base, quota, budget, list_base, dispatch_base, mode;
     float fade_power = 1.0f;
+    uint32_t layout_word = 0;  // c3+0x60: its 0x20000 picks which of a patch's two layouts the game draws
 };
-static_assert(sizeof(TurfPopulationControls) == 64);
+static_assert(sizeof(TurfPopulationControls) == 68);
 
 struct TurfPopulation {
     BufferRef demand;
@@ -9335,6 +9514,8 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
                                     budget, static_cast<uint32_t>(prefix / 4 + 4),
                                     static_cast<uint32_t>(prefix / 4), 0};
     controls.fade_power = applied_fade_power(population.fade_power);
+    // (the game's blade writers and this pool producer read the same c3; the writers are skipped for actor turf)
+    controls.layout_word = stage_cbuf_word(s, stage, 3, 0x60);
     const VkDescriptorBufferInfo terrain = actor_valid && valid_pitch ? turf_terrain(s, stage, controls)
                                                                      : VkDescriptorBufferInfo{};
     if (actor_valid && !terrain.buffer) {
@@ -10774,7 +10955,13 @@ bool fallback_compute_pipelines(Program& p) {
         ci.layout = p.layout;
         if (dev.task_mesh_fallback || env_on("RX_VK_NOOPT"))
             ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        compute_turn_cancelled = false;
         if (const VkResult r = cached_compute(&ci, &made[i]); r != VK_SUCCESS) {
+            if (compute_turn_cancelled) {   // (stopped while it waited for a turn: not refused, play builds it again)
+                for (VkPipeline m : made)
+                    if (m) vkDestroyPipeline(dev.device, m, nullptr);
+                return false;
+            }
             {
                 std::lock_guard lk(mu);
                 failed.insert({p.key, p.variant});   // (not compiled again at every draw)
@@ -11590,7 +11777,7 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
             VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vc.image = hi.img[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
             vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            if (vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS) { hi.view[i] = VK_NULL_HANDLE; return; }
+            if (vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS) { hi.view[i] = VK_NULL_HANDLE; hi.w = hi.h = 0; return; }
             VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
             ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -12427,10 +12614,23 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
     }
     if (depth_fb || prev_depth_fb) descriptors_disturbed();
+    // (a mesh draw on the compute fallback draws in no pass of its own: fallback_record ends the pass, which would send
+    // clears left waiting out then, after t's layout below, and its dispatch would sample t in ATTACHMENT_OPTIMAL)
+    const bool fallback_mesh = p.fallback && d.mesh;
     for (Texture* t : gfx_depth_sampled()) {
         if (!is_depth_texture(t)) continue;
         const VkImageLayout want = (depth_fb && t == at.depth) ? VK_IMAGE_LAYOUT_GENERAL
                                                                : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        if (ps.pending.active && ps.pending.at.depth == t) {
+            // (the clears waiting go out first: their pass attaches t in ATTACHMENT_OPTIMAL and leaves it so, a depth clear
+            // or not, which the check below must see. But colour clears alone, waiting for this draw's own targets, go
+            // into its pass, which attaches t as `want`: no pass is open, so t changes layout here and they wait on. Not
+            // for a fallback mesh draw, which has no pass for them to go into)
+            if (!ps.pending.ds_aspect && t == at.depth && !fallback_mesh && pending_targets_match(ps.pending, at))
+                texture_transition_layout(cmd, t, want);
+            else
+                end_pass(cmd);
+        }
         if (t->layout != want) end_pass(cmd);
         texture_transition_layout(cmd, t, want);
     }
@@ -13451,7 +13651,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vc.image = hist, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
         vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS) { hist_view = VK_NULL_HANDLE; return false; }
+        if (vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS) { hist_view = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED; return false; }
         VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};   // (UNDEFINED -> GENERAL, once)
         ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
         ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -14730,14 +14930,18 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
     const auto taking = [pass] { return !prepare_stopped() && !pass->gone.load(std::memory_order_relaxed); };
     const auto worker = [pass, taking] {
         ub_thread_off();
+        compute_turn_cancel = &pass->gone;   // (a compile still waiting for its turn when the game goes on does not start)
         for (size_t i; taking() && (i = pass->next++) < pass->fallbacks.size();) {
             int none = 0;
             if (pass->fallbacks[i]->compute_state.compare_exchange_strong(none, 1)) {
-                fallback_compute_pipelines(*pass->fallbacks[i]);
-                pass->fallbacks[i]->compute_state.store(2, std::memory_order_release);
+                compute_turn_cancelled = false;
+                const bool made = fallback_compute_pipelines(*pass->fallbacks[i]);
+                // (stopped while it waited: back to not built, so its first draw in play builds it)
+                pass->fallbacks[i]->compute_state.store(!made && compute_turn_cancelled ? 0 : 2, std::memory_order_release);
             }
             pass->done++;
         }
+        compute_turn_cancel = nullptr;
         FILE* in = nullptr;
         const std::unique_ptr<PipeNote> note = std::make_unique<PipeNote>();
         for (size_t i; taking() && (i = pass->next_kept++) < pass->kept.size();) {

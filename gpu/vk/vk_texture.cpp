@@ -4463,7 +4463,7 @@ bool texture_size_ok(VkImageType type, uint32_t w, uint32_t h, uint32_t z, uint3
 /// One mip level in texels (bw = bh = 1), or whole blocks for a compressed image.
 /// Round each mip extent up separately: even a 1x1 BC/ASTC level occupies one block.
 /// (Counted as texels, an ASTC image the GPU samples itself was 16 bytes a texel, 16 to 144 times its size, and
-/// BC1/BC4 twice theirs: tests/test_native_astc_texture_count.py)
+/// BC1/BC4 twice theirs: gpu/vk/tests/texture/astc_texture_count.cpp)
 uint64_t texture_level_units(uint32_t w, uint32_t h, uint32_t d, uint32_t bw, uint32_t bh) {
     w = std::max(1u, w), h = std::max(1u, h), d = std::max(1u, d), bw = std::max(1u, bw), bh = std::max(1u, bh);
     return (uint64_t)((w + bw - 1) / bw) * ((h + bh - 1) / bh) * d;
@@ -6904,7 +6904,7 @@ void texture_written(Texture* tex, const char* why) {
     // (longshot) A texture in a virtual pool that the GPU writes first is marked uploaded below without the first upload,
     // which notes its pages' mapping (texture_touch): its first check after the game finalized it took all of its storage
     // for remapped, and the whole image was uploaded from guest memory over the GPU's texels (the game's HUD button labels blank
-    // after a zone change). Noted here instead, by the writers that give a reason (tests/test_drawn_page_map.py lists them).
+    // after a zone change). Noted here instead, by the writers that give a reason (gpu/vk/tests/texture/drawn_page_map.cpp lists them).
     // The upscaler's stand-ins give none. A texture clear gives none: resolve() samples its texture first, which notes the map, unless
     // only writers that give none wrote it before (then as before)
     if (why && strcmp(why, "?") != 0 && tex->gpu >= (1ull << 40) && tex->page_map.empty() && tex->guest_size) {

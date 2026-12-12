@@ -5,7 +5,7 @@
 // counter that the DLSS FG it shows runs with it (vk_stats.cpp, LsFrameStats.framegen_with, longshot/stats'
 // frameGenerationWith): it finds it among the program's DLLs by its version resource and its folder, and never calls it.
 // The menu's Frame gen. multiplier help names the multipliers only the mod makes as experimental (experimental_from,
-// caps.cpp's LS_ROW_MFG_UNLOCKER_FROM_*). Tested without Windows: tests/test_mfg_unlocker.py
+// caps.cpp's LS_ROW_MFG_UNLOCKER_FROM_*). Tested without Windows: gpu/vk/tests/fps/mfg_unlocker.cpp
 #pragma once
 #include <cstddef>
 #include <cstdint>
