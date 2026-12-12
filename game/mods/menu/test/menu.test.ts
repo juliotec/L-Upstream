@@ -222,7 +222,7 @@ async function drawn(game: Game) {
 }
 
 /** In the keys' mode, every control in a labelled row (a Box, at most three up, its first child a Text) lights that
- *  row as the focus walks down the page; with the pointer, no row is lit, the hovered control alone. */
+ *  row as the focus walks down the page; with the pointer, no row is lit. */
 async function rowsLight(game: any, assert: any, where: string, surface: string) {
   const byId = () => new Map(game.ui.nodes(surface).map((n: any) => [n.id, n]));
   const labelledRow = (id: number): number | null => {
@@ -358,7 +358,7 @@ const STEADY_FRAMES = 60;
 
 // (the settings page's table, docs/user/graphics-and-controls.md: a line for each row of these tabs and the Controls
 //  page, in the layout's order; the Debug tab's lines end it, unchecked here but for Damage taken)
-const TABLE_PAGES = ["display", "hdr_custom", "graphics", "graphics_post", "gameplay", "hud_custom", "audio", "controls",
+const TABLE_PAGES = ["display", "hdr_custom", "graphics", "gameplay", "hud_custom", "audio", "controls",
   "controls_page", "nfc"];
 // (Save, Restart and Quit are actions with no choice to list; the menu's own lines by their labels)
 const ACTIONS = new Set(["Save", "Restart", "Quit"]);
@@ -403,25 +403,22 @@ const PLACED: Record<string, readonly string[]> = {
     "ultrawide", "output_res", "custom_output_size", "upscaling", "nvidia_reflex", "amd_anti-lag_2", "# framegen",
     "frame_generation", "frame_generation_multiplier", "frame_generation_target", "frame_generation_by",
     "dlss_fg_through", "# crt", "crt_filter", "crt_lines", "# picture", "picture_brightness", "picture_contrast",
-    "picture_saturation", "picture_gamma", "# accessibility", "colour_vision",
+    "picture_saturation", "picture_gamma", "reshade_preset", "reshade_user_pick", "reshade_rescan",
+    "# accessibility", "colour_vision",
   ],
   hdr_custom: [
     "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper",
   ],
   // (Graphics: Global (the preset, the profile, the frame rate cap, the FPS counter), Upscaling, Neural Rendering, then
-  //  Detail as a section, Ray tracing first, and More graphics settings, its page's link first)
+  //  Detail as a section, Ray tracing first, and More graphics settings)
   graphics: [
     "# global", "quality_preset", "handheld_profile", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
     "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "grass_distance", "> sim_turf_settings", "> fog_settings",
-    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "> graphics_post", "gpu_device", "headset",
+    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset",
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
-  ],
-  // (the Graphics tab's other sections, a page each)
-  graphics_post: [
-    "reshade_preset", "reshade_user_pick", "reshade_rescan",
   ],
   audio: [
     "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
@@ -837,7 +834,7 @@ export default {
       row("display", "vsync", { section: "screen" }),
       row("display", "crt_lines", { after: "crt_filter" }),
       row("display", "quality_preset"),
-      row("graphics", "reshade_preset", { section: "post_processing" }),
+      row("debug", "dev_option", { section: "developer" }),
       row("display", "late", { section: "no_such_heading" }),
       row("gameplay", "area_name_banner", { after: "no_such_row" }),
       row("gameplay", "fps_counter_size"),
@@ -850,7 +847,7 @@ export default {
     assert.deepEqual(keys("display"), ["quality_preset", "screen", "hdr_custom", "vsync", "crt_filter", "crt_lines",
       "output", "framegen", "crt", "picture", "accessibility", "late"],
       "the page's top, its sections' ends in order (the headings are the layout's), a row after a row");
-    assert.deepEqual(keys("graphics_post"), ["reshade_preset"], "a section a page holds: its rows on that page");
+    assert.deepEqual(keys("developer"), ["dev_option"], "a section a page holds: its rows on that page");
     assert.equal(out.find((d) => d.key === "crt_lines")?.section, "screen", "an anchored row in its anchor's section");
     assert.equal(out.find((d) => d.key === "late")?.section, "accessibility",
       "a section the page has not: the page's end");
@@ -1185,6 +1182,9 @@ export default {
       }
       const back = game.ui.layout(game.ui.find({ focusKey: "@back" }));
       const title = game.ui.layout(game.ui.findAll({ kind: "Text" }).find((n) => n.text === "DLSS 5 settings")!);
+      const control = input(game, "dlss5_preset");
+      const row = page(game).find((n) => n.children?.some((child: Node) => child.id === control.parent));
+      assert.ok(row && Math.abs(game.ui.layout(row).x - back.x) < 1, "Back aligns with the row edge");
       const gap = (title.x - (back.x + back.width)) / back.width;
       assert.ok(Math.abs(gap - 24 / 44) < 0.03 && Math.abs(title.y + title.height / 2 - (back.y + back.height / 2)) < 2,
         `compact ${compact}: Back, 24 apart, then the title on its line: ${JSON.stringify([back, title])}`);
@@ -3059,6 +3059,21 @@ export default {
     assert.ok(!game.ui.focused().pointer, "a key: the keys' mode again");
   },
 
+  "a full-width action spans its row and presses once": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "display", label: "Display", opens: "" },
+      { page: "display", kind: "toggle", key: "fullscreen", label: "Fullscreen", opens: "" },
+      { page: "display", kind: "button", key: "reshade_rescan", label: "Rescan ReShade presets", opens: "" },
+    ]);
+    const action = input(game, "reshade_rescan");
+    const a = game.ui.layout(action), b = game.ui.layout(input(game, "fullscreen"));
+    assert.equal(a.x, b.x, "same left edge");
+    assert.equal(a.width, b.width, "same width");
+    game.ui.click(action);
+    await drawn(game);
+    assert.deepEqual(game.menu.asked, ["press reshade_rescan"]);
+  },
+
   "a choice clicked opens as a dropdown, and an option clicked is chosen": async (game: Game, assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "display", label: "Display", opens: "" },
@@ -3067,6 +3082,10 @@ export default {
     ]);
     const asked = () => (game.menu.asked as string[]).filter((a) => a.startsWith("set msaa"));
     const c = input(game, "msaa");
+    const [left, value, right] = c.children!;
+    const before = game.ui.layout(value.id);
+    game.ui.hover(c);
+    assert.deepEqual(game.ui.layout(value.id), before, "the value stays centred when the pointer arrives");
     game.ui.click(c);
     const d = game.ui.dropdown();
     assert.ok(d && d.control === c.id, `open: ${JSON.stringify(d)}`);
@@ -3083,6 +3102,12 @@ export default {
     game.ui.nav("back");
     assert.equal(game.ui.dropdown(), null, "Back closes it");
     assert.deepEqual(asked(), ["set msaa 2"], "and chooses nothing");
+    for (const [arrow, expected] of [[left, 1], [right, 2]] as const) {
+      game.ui.click(arrow.id);
+      await drawn(game);
+      assert.equal(game.ui.dropdown(), null, "an arrow leaves the list closed");
+      assert.equal(input(game, "msaa").value, expected, "the arrow steps once");
+    }
   },
 
   "a choice opened with Enter: Down moves, Enter picks; Back cancels": async (game: Game, assert: Assert) => {

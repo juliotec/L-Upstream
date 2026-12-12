@@ -34,7 +34,7 @@ const RESHADE_STATUS = [
 ];
 
 const RESHADE = [
-  "Post-processing", "ReShade preset", "User preset file", "Rescan ReShade presets", "Choose a preset",
+  "ReShade preset", "User preset file", "Rescan ReShade presets", "Choose a preset",
   "Warm", "Cool", "User", "HDR Vibrance", "Depth View", "Depth Haze",
   "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets.",
   "Copy INI files to reshade/presets and FX and FXH files to reshade/shaders, then rescan.",

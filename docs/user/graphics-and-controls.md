@@ -89,6 +89,9 @@ preset.
 | | Contrast | 50% to 150%, in steps of 5, around mid grey | 100% |
 | | Saturation | 0% (black and white) to 200%, in steps of 5 | 100% |
 | | Gamma | 0.50 to 2.00, in steps of 0.05: moves the middle tones and keeps black and white; above 1.00 lifts the shadows, for a screen that shows the game too dark | 1.00 |
+| | ReShade preset | Applies a built-in or imported preset to the gameplay scene before the HUD. Includes twenty Clarity looks for the game, depth effects and an HDR preset. See [ReShade FX presets](reshade-presets.md). | Off |
+| | User preset file | A ReShade INI from the profile's `reshade/presets` folder (with User selected). | No preset |
+| | Rescan ReShade presets | Refreshes the user preset list and reloads the selected file (with User selected). | — |
 | | Colour vision | Off, Protan (red-green), Deutan (red-green), Tritan (blue-yellow). Changes apply immediately. | Off |
 | | HDR paper white | 80 to 400 nits, in steps of 10 (while HDR is on) | 200 nits |
 | | HDR peak brightness | 400 to 4000 nits, in steps of 100 (while HDR is on) | 1000 nits |
@@ -124,15 +127,11 @@ preset.
 | | Volumetric Fog | Opens volumetric-fog presets: Game's; Less close Fog; Clear Ground; Clear Sky; Fully clear; Custom. Custom reveals the Ground and Sky controls and can use one global profile or separate profiles for each area. | Game's |
 | | Tree shadow smoothing | 0 to 95%, in steps of 5: evens the tree and grass shadows out over frames, so thin streaks near leaves settle (for this run only; experimental: with it on, the GPU hung once) | 0% (off) |
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
-| | Post-processing | Opens the Post-processing page; the link shows the ReShade preset | — |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
-| | ReShade preset | Applies a built-in or imported preset to the gameplay scene before the HUD. Includes twenty Clarity looks for the game, depth effects and an HDR preset. See [ReShade FX presets](reshade-presets.md). | Off |
-| | User preset file | A ReShade INI from the profile's `reshade/presets` folder (with User selected). | No preset |
-| | Rescan ReShade presets | Refreshes the user preset list and reloads the selected file (with User selected). | — |
 | Gameplay | HUD layout | Screen's edges, Middle 16:9 or Custom | Screen's edges |
 | | Customize HUD Placement | Opens the Customize HUD Placement page: the hearts and magic, the item buttons and the minimap, each moved and sized on its own, and Reset HUD placement (shown while HUD layout is Middle 16:9 or Custom) | — |
 | | Ultrawide menus | Full width; Centred, blurred sides; Centred, black bars; Extended (with the Aspect ratio at the monitor's shape) | Centred, blurred sides |
@@ -249,12 +248,11 @@ preset.
 | | Input recording: Drift correction | Off, Every update, Every second, Every 5 s: how often a replay puts your character and the camera back on the recording while they are within 1 m of it | Every update |
 
 The menu opens on the **Display** tab: the **Screen** (with **HDR**, its tuning on the **Customize HDR** page, shown
-while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Frame generation**, the CRT filter and
-**Accessibility**. The **Graphics** tab starts with **Global**: the Quality preset, the Profile, the frame rate cap and
-the **FPS counter** (its position, size and lines on the **Customize FPS Counter** page, shown while it is on); then
-**Upscaling**, **Neural Rendering** (DLSS 5, only where it runs), **Detail**, and **More graphics settings**: the link to
-the **Post-processing** page, which shows its preset, the graphics card and the **VR Headset**. The **Gameplay** tab starts
-with the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
+while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Frame generation**, the CRT filter,
+**Picture** (including ReShade presets) and **Accessibility**. The **Graphics** tab starts with **Global**: the Quality preset,
+the Profile, the frame rate cap and the **FPS counter** (its position, size and lines on the **Customize FPS Counter** page, shown while it is on); then
+**Upscaling**, **Neural Rendering** (DLSS 5, only where it runs), **Detail**, and **More graphics settings**: the graphics
+card and the **VR Headset**. The **Gameplay** tab starts with the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
 on), then the menu's own size, theme and languages under **Interface**, then the game's own rows under **General**.
 
 ### The Debug tab

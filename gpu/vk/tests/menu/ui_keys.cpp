@@ -57,3 +57,13 @@ TEST_CASE("keys pressed in play don't move the menu when it opens") {
   CHECK(present(true) == std::vector<uint16_t>{'D'});
   CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_ui.cpp"), "void ui_tick()"), "~DropUntaken() { drop_untaken_keys(); }"));
 }
+
+TEST_CASE("a delayed first cursor sample after a controller reopen is not a move") {
+  menu_pointer_moved(true, 0, 0);
+  CHECK_FALSE(menu_pointer_moved(false, 12, 20));
+  CHECK(menu_pointer_moved(false, 15, 20));
+  // No pointer callback while closed or during the first frames of the new menu.
+  menu_pointer_moved(true, 0, 0);
+  CHECK_FALSE(menu_pointer_moved(false, 500, 200));
+  CHECK(menu_pointer_moved(false, 500, 212));
+}

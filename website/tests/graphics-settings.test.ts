@@ -159,7 +159,7 @@ test('upstream value, label and section-name edits flow through without another 
     .map(heading => heading.label);
   const pages = keys => PAGES.filter(page => keys.includes(page.key)).map(page => page.label);
   assert.deepEqual(groups.filter(group => group.tab === 'Graphics').map(group => group.name),
-    [...headings('graphics'), ...pages(['graphics_post'])]);
+    headings('graphics'));
   assert.deepEqual(groups.filter(group => group.tab === 'Display').map(group => group.name),
     [...headings('display'), ...pages(['hdr_custom'])]);
   assert.deepEqual(groups.filter(group => group.tab === 'Gameplay').map(group => group.name),
@@ -178,6 +178,12 @@ test('missing tables, incomplete cells, added/removed/reordered rows stop public
     /order mismatch at Tree shadow smoothing/);
   assert.throws(() => readGraphicsSettings(page, changed('volume', setting => ({ ...setting, place: { tab: 'sound' } }))),
     /Unrecognized menu row: volume/);
+});
+
+test('ReShade follows Gamma in Display’s Picture section', () => {
+  const picture = readMenuRows(menu).filter(row => row.tab === 'Display' && row.section === 'picture');
+  assert.deepEqual(picture.slice(-4).map(row => row.key),
+    ['picture_gamma', 'reshade_preset', 'reshade_user_pick', 'reshade_rescan']);
 });
 
 test('ReShade actions and user selector are accounted for', () => {

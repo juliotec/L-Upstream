@@ -50,7 +50,7 @@ replace = [["colours.image_tint(vout[v].col)", "colours(vout[v].col)"]]
 # (batch 23-24: the keys UI takes from the window's queue, and what it drops)
 [ui_take_keys]
 source = "gpu/vk/vk_ui.cpp"
-parts = [{block = "static uint32_t nav_of(int vk)"}, {block = "static bool reserved(int vk)"}, {block = "static bool ui_hears(int vk, bool listens)"},
+parts = [{block = "static bool menu_pointer_moved(bool reset, int x, int y)"}, {block = "static uint32_t nav_of(int vk)"}, {block = "static bool reserved(int vk)"}, {block = "static bool ui_hears(int vk, bool listens)"},
          {block = "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk)"},
          {block = "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys)"}, {block = "static void drop_untaken_keys()"}]
 
@@ -112,3 +112,17 @@ parts = [{between = ["enum { POP_MAX = ", "\n"]}, {between = ["typedef struct Po
 [[ui_pop_top.mutant]]
 name = "an older ask's refusal counts against the newer one"
 replace = [["return t->gen == gen ? ++t->tries : 0;", "return ++t->tries;"]]
+
+[ui_round_fill]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{between = ["struct Pt {", "Pt lerp("]}, {block = "int arc_segments("}, {block = "void round_rect("},
+         {between = ["Vec2 iv(", "/// A convex polygon of the texture"]}]
+
+[paint_convex]
+source = "gpu/vk/vk_paint.cpp"
+block = "void List::AddConvexPolyFilled("
+
+[[ui_round_fill.mutant]]
+name = "coincident arc endpoints fold the fill fan"
+replace = [["!same_point(pts.back(), iv(p))", "true"]]
+output = "folded == 0"

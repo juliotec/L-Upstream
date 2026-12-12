@@ -71,7 +71,7 @@ export function readManifests(texts) {
 }
 
 // (the pages the table lists with a tab's rows, each page a section of its own: those that hold a section of a tab
-// (layout.ts `from`: Post-processing), and the Customize pages of HDR and the HUD, which a link of their tab opens
+// (layout.ts `from`), and the Customize pages of HDR and the HUD, which a link of their tab opens
 // (game/mods/menu/test/menu.test.ts TABLE_PAGES); the FPS counter's and DLSS 5's pages ride on their links' lines)
 const CUSTOMIZE_PAGES = ['hdr_custom', 'hud_custom'];
 const linkTab = key => TABS.find(tab => tab.entries.some(entry => typeof entry === 'object' && 'link' in entry && entry.link === key));

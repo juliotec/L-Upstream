@@ -199,7 +199,6 @@ fn the_rows_translations_test_ts_checks_are_the_sources() {
     let menu = menu();
     let texts = [
         "Those of the first controller, from its type and name. XInput alone uses Xbox icons. With no controller, it shows the keyboard's.",
-        "Post-processing",
         "ReShade preset",
         "User preset file",
         "Rescan ReShade presets",

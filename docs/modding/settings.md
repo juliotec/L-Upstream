@@ -137,8 +137,7 @@ Where in the tab the row goes, by its `place` (Longshot's own rows go by the sam
   `order` among the rows there, then as declared; a `section` the tab has not puts it at the tab's end;
 - an anchor that is not on the tab, or anchors that go round in a loop, count as none.
 
-Some of a tab's sections are pages of their own (Graphics' `hdr`, `post_processing`, `detail`, `accessibility` and
-`gpu`, Debug's `developer`): name the tab and the section as before, and the row is on that page.
+A section can have its own page. For example, a row placed in the Debug tab's `developer` section appears on the Developer page.
 
 The ids of Longshot's tabs, pages and headings are in the menu mod's `game/mods/menu/src/layout.ts`, its rows' in its
 system mods' `game/mods/<name>/mod.toml`.

@@ -451,12 +451,10 @@ function SettingLineOf(props: RowProps): UiNode {
         );
       }
       return (
-        <Field>
-          <Button variant="secondary" label={d.label} focusKey={d.key} autoFocus={focus} help={help || undefined}
-            disabled={s.locked !== ""} onPress={() => press(d, go)}>
-            <Text>{d.label}</Text>
-          </Button>
-        </Field>
+        <Button variant="row" label={d.label} focusKey={d.key} autoFocus={focus} help={help || undefined}
+          disabled={s.locked !== ""} onPress={() => press(d, go)}>
+          <Text>{d.label}</Text>
+        </Button>
       );
     case "text":
       return (

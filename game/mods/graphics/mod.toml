@@ -524,7 +524,7 @@ help = "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "post_processing" }
+place = { tab = "display", section = "picture", order = 40 }
 
 [[settings]]
 id = "reshade_user_pick"
@@ -538,7 +538,7 @@ presetExempt = true
 shownIf = "reshade_preset"
 shownIn = [1]
 abi = ["renderer"]
-place = { tab = "graphics", section = "post_processing" }
+place = { tab = "display", section = "picture", order = 50 }
 
 [[settings]]
 id = "reshade_rescan"
@@ -547,7 +547,7 @@ label = "Rescan ReShade presets"
 help = "Refreshes the user preset list and reloads the selected file."
 shownIf = "reshade_preset"
 shownIn = [1]
-place = { tab = "graphics", section = "post_processing" }
+place = { tab = "display", section = "picture", order = 60 }
 
 [[settings]]
 id = "dlss"
