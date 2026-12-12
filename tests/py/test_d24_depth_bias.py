@@ -13,6 +13,7 @@ import argparse
 import os
 import re
 import sys
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -22,10 +23,10 @@ def read(root, rel):
         return f.read()
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", default=os.path.dirname(HERE), help="the repository root to check")
-    a = ap.parse_args()
+    ap.add_argument("--source", default=os.path.dirname(os.path.dirname(HERE)), help="the repository root to check")
+    a = ap.parse_args(argv)
     loader = read(a.source, "gpu/vk/vk_loader.h")
     internal = read(a.source, "gpu/vk/vk_internal.h")
     main_cpp = read(a.source, "gpu/vk/vk_main.cpp")
@@ -79,6 +80,11 @@ def main():
         return 1
     print("all checks passed")
     return 0
+
+
+class D24DepthBias(unittest.TestCase):
+    def test_d24_depth_bias(self):
+        self.assertEqual(main([]), 0)
 
 
 if __name__ == "__main__":
