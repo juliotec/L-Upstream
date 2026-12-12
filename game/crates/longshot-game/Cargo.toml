@@ -37,6 +37,7 @@ sysmod-grass.workspace = true
 sysmod-scene.workspace = true
 sysmod-shadows.workspace = true
 sysmod-prompts.workspace = true
+sysmod-controls.workspace = true
 sysmod-sprint-walk.workspace = true
 sysmod-save-slots.workspace = true
 sysmod-voice-language.workspace = true

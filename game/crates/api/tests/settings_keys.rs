@@ -204,6 +204,8 @@ const FROZEN: &[(&str, &str)] = &[
     ("mouse_item_choice", "&opts.mouse_item_choice"), // (new with the mouse's turns of the item carousel, 2026-12-07)
     ("mouse_aim_sensitivity", "&opts.mouse_aim_sensitivity"), // (new with the native mouse's aims, 2026-12-04)
     ("mouse_camera", "&opts.mouse_native"),
+    ("minimap", "&opts.minimap"),
+    ("minimap_button", "&opts.minimap_button"),
     ("mouse_sensitivity", "&opts.mouse_sens"),
     ("mute_in_background", "&opts.mute_background"),
     ("nfc_tag", "&nfc_choice"),

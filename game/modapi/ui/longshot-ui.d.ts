@@ -523,6 +523,9 @@ declare module "longshot/ui" {
    *  characters, three of a mod's at once and five in all, the oldest making way. A mod's go when it stops. */
   export function notify(text: string, options?: NotifyOptions): void;
   export function hideGameHud(): Handle;
+
+  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud. */
+  export function setHudVisibility(element: "minimap", visible: boolean): Handle;
   /** The Switch's buttons the action ring has a place for: the controls put each where its pad input is. */
   export type ActionButton = "A" | "B" | "X" | "Y";
   /** Shows `command` on the game's action ring, on the Switch button `button`, in place of what the game shows there,

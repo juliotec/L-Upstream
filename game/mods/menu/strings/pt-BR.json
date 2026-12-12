@@ -174,6 +174,8 @@
  "Custom base FPS cap (30-240). Match display or frame-generation divisors (e.g. 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Changes at once.": "Limite base de FPS personalizado (30-240). Ajuste aos divisores da tela ou da geração de quadros (ex.: 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Muda na hora.",
  "Custom frame rate cap": "Limite de FPS próprio",
  "Custom output size": "Tamanho de saída próprio",
+ "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting.": "Segure o direcional para baixo por 0,35 s durante o jogo para mostrar ou ocultar o minimapa. Toque para trocar de botas. O atalho tem prioridade sobre o modo de alternância desse botão. Desativado, segue a configuração de interface do jogo.",
+ "Minimap button": "Botão do minimapa",
  "D-pad down": "Direcional baixo",
  "D-pad left": "Direcional esquerda",
  "D-pad right": "Direcional direita",

@@ -173,6 +173,8 @@
  "Custom base FPS cap (30-240). Match display or frame-generation divisors (e.g. 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Changes at once.": "カスタムの基本フレームレート上限（30～240）。ディスプレイやフレーム生成の約数に合わせられます（例：40 x 3 = 120 Hz、45 x 2 = 90 Hz、48 x 3 = 144 Hz、72 x 2 = 144 Hz）。すぐに反映されます。",
  "Custom frame rate cap": "カスタムフレームレート上限",
  "Custom output size": "カスタム出力サイズ",
+ "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting.": "プレイ中に十字ボタンの下を0.35秒長押しするとミニマップの表示を切り替えます。短く押すとブーツを履き替えます。十字ボタン下のトグル設定より優先されます。オフの場合はゲームの表示設定に従います。",
+ "Minimap button": "ミニマップボタン",
  "D-pad down": "十字キー下",
  "D-pad left": "十字キー左",
  "D-pad right": "十字キー右",

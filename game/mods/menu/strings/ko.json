@@ -174,6 +174,8 @@
  "Custom base FPS cap (30-240). Match display or frame-generation divisors (e.g. 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Changes at once.": "사용자 지정 기본 FPS 제한(30-240). 디스플레이 또는 프레임 생성 약수에 맞출 수 있습니다(예: 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). 즉시 적용됩니다.",
  "Custom frame rate cap": "사용자 지정 프레임 속도 제한",
  "Custom output size": "사용자 지정 출력 크기",
+ "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting.": "플레이 중 십자 버튼 아래쪽을 0.35초 동안 누르면 미니맵을 표시하거나 숨깁니다. 짧게 누르면 부츠를 바꿉니다. 이 버튼의 토글 설정보다 우선합니다. 끄면 게임의 인터페이스 설정을 따릅니다.",
+ "Minimap button": "미니맵 버튼",
  "D-pad down": "방향 버튼 아래",
  "D-pad left": "방향 버튼 왼쪽",
  "D-pad right": "방향 버튼 오른쪽",

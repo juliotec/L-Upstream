@@ -173,6 +173,8 @@
  "Custom base FPS cap (30-240). Match display or frame-generation divisors (e.g. 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Changes at once.": "自訂基礎影格率上限（30-240）。可配合顯示器或影格生成整除倍率（例如 40 x 3 = 120 Hz、45 x 2 = 90 Hz、48 x 3 = 144 Hz、72 x 2 = 144 Hz）。立即生效。",
  "Custom frame rate cap": "自訂影格率上限",
  "Custom output size": "自訂輸出尺寸",
+ "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting.": "遊戲中按住方向鍵下 0.35 秒可顯示或隱藏小地圖。輕按可更換靴子。此功能優先於方向鍵下的切換模式。關閉後依照遊戲的介面設定。",
+ "Minimap button": "小地圖按鍵",
  "D-pad down": "十字鍵下",
  "D-pad left": "十字鍵左",
  "D-pad right": "十字鍵右",

@@ -173,6 +173,8 @@
  "Custom base FPS cap (30-240). Match display or frame-generation divisors (e.g. 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Changes at once.": "Limite FPS di base personalizzato (30-240). Adatta ai divisori di schermo o generazione fotogrammi (es. 40 x 3 = 120 Hz, 45 x 2 = 90 Hz, 48 x 3 = 144 Hz, 72 x 2 = 144 Hz). Si applica subito.",
  "Custom frame rate cap": "Limite FPS personalizzato",
  "Custom output size": "Dimensione uscita pers.",
+ "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting.": "Tieni premuta la croce direzionale verso il basso per 0,35 s durante il gioco per mostrare o nascondere la minimappa. Premi brevemente per cambiare stivali. Ha la precedenza sulla modalità a interruttore del tasto. Se disattivato, vale la scelta dell’interfaccia di gioco.",
+ "Minimap button": "Tasto minimappa",
  "D-pad down": "Croce giù",
  "D-pad left": "Croce sinistra",
  "D-pad right": "Croce destra",

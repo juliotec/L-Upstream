@@ -1679,6 +1679,22 @@ fullscreen = true
     }
 
     #[test]
+    fn minimap_choice_survives_disabling_the_button_and_restarting() {
+        let _one = lock(&FAKE_LINK);
+        let d = doc("", &[]);
+        assert_eq!(d.snapshot().minimap_button, 0);
+        assert_eq!(d.snapshot().minimap, 0);
+        d.set_line("minimap_button", "1");
+        d.set_line("minimap", "2");
+        let again = next_start(&d);
+        assert_eq!(again.snapshot().minimap_button, 1);
+        assert_eq!(again.snapshot().minimap, 2);
+        again.set_line("minimap_button", "0");
+        let off = next_start(&again).snapshot();
+        assert_eq!((off.minimap_button, off.minimap), (0, 2));
+    }
+
+    #[test]
     fn sprint_turned_on_is_saved_with_its_buttons() {
         let _one = lock(&FAKE_LINK);
         let d = doc("", &[]);

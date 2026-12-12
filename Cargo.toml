@@ -73,6 +73,7 @@ members = [
     "game/mods/scene",
     "game/mods/shadows",
     "game/mods/prompts",
+    "game/mods/controls",
     "game/mods/sprint-walk",
     "game/mods/camera-centering",
     "game/mods/save-slots",
@@ -159,6 +160,7 @@ sysmod-grass = { path = "game/mods/grass" }
 sysmod-scene = { path = "game/mods/scene" }
 sysmod-shadows = { path = "game/mods/shadows" }
 sysmod-prompts = { path = "game/mods/prompts" }
+sysmod-controls = { path = "game/mods/controls" }
 sysmod-sprint-walk = { path = "game/mods/sprint-walk" }
 sysmod-save-slots = { path = "game/mods/save-slots" }
 sysmod-voice-language = { path = "game/mods/voice-language" }
