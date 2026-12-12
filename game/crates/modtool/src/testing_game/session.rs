@@ -612,6 +612,9 @@ impl Session {
             self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
         // (the title skip, as game_init arms it: the mod's system.titleSkip toggle as the game starts)
+        // (the built-in mods' loading set, `api::system::set_loading`, is the game's alone and one for the process: a
+        // mod test's skip reads the save slots' folders as off. Setting it here would leak into the next test of the
+        // process, so a test of the title skip with save slots' folders stays for the game.)
         if let Some(key) = manifest.system.as_ref().and_then(|b| b.title_skip.as_deref()) {
             let s = &self.services;
             let on = s.settings.borrow().native_get(&self.main, &s.storage.borrow(), id.as_str(), key).ok();

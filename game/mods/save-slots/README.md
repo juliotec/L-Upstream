@@ -1,6 +1,6 @@
 # Save slots (`system/save-slots`)
 
-As many manual saves as you like and a set number of autosaves, picked or overwritten in the game's own save list. A
+Multiple manual saves and a set number of autosaves, picked or overwritten in the game's own save list. A
 core feature on the mod architecture: a built-in Rust mod ([system mods](../../../docs/modding/system-mods.md#built-in-rust-mods)),
 on for everyone, whose sites change the game's outcome on its worker threads and call the game's own functions, which no
 script may. A player who keeps one save sees nothing change.
@@ -8,11 +8,12 @@ script may. A player who keeps one save sees nothing change.
 ## What the player sees
 
 - **Pause > System tab**: beside the game's prompts, **X Save as New** (Space on the keyboard), shown whenever the tab
-  is open and a slot is free. X saves the game into a new slot through the game's own Save (its confirm, its picture).
-  With all 50 slots of the quest held there is no prompt and X does nothing: Save, with its list, saves over one.
+  is open and a new save has a slot to go into (while some caption records have no heap, below, the slots with one and
+  the autosaves' room kept). X saves the game into a new slot through the game's own Save (its confirm, its picture).
+  With no such slot there is no prompt and X does nothing: Save, with its list, saves over one.
 - **Pause > Save** with none or one manual save is the game's own: the confirm, the one save overwritten. With two or
   more it opens the save list: the manual saves, newest first, the cursor on the newest. Its prompts are the System
-  tab's, in its order: **A Select** on a save, **B Back**, **X Save as New** while a slot is free. A and X open the
+  tab's, in its order: **A Select** on a save, **B Back**, **X Save as New** while a new save has a slot. A and X open the
   game's own confirm in the list's place, as Save does with one save: the card of the game as it is now, its Save and
   Back, the game's own saving; it saves over the picked save (A) or into a new slot (X, titled "Save as New"). Back
   there returns to the list.
@@ -33,6 +34,24 @@ other's folders: normal `slot_12, 14, 16 ... 98`, Master Quest `slot_13, 15, 17 
 developer's [saves reference](../../../docs/dev/reference/saves.md#the-files)). The run is decided as the game boots
 (its caption manager is sized then, before any mod starts): the mod loads in that run, or the game is its own
 (switched off in the Mods tab, Built in > Save slots).
+
+**For now, 13 of them show (#3509).** The game makes each slot's caption heap (its picture and text) out of one parent
+it sized for its own 12 records, so only the first 13 records made have one: normal slots 0 to 12 (`slot_00`-`05`,
+`slot_12`-`24`), and none of Master Quest's. A save in a record without one is drawn as a blank card that cannot be
+loaded. Until the records all get a heap, new saves and autosaves keep to the slots with one, and the log says how
+many there are. Save as New leaves the autosaves as many of them as are kept (one manual save at least: with 6
+autosaves, 7 manual saves; with 12 or more autosaves, one), and the Save's list offers only the saves in them. The
+autosaves in turn leave one of them for a manual save (at most 12 there, whatever the number kept), so a game played on
+autosaves alone still has a slot with a heap for its first Save. Lowering the number of autosaves later does not give
+Save as New their slots back: the autosaves already made stay where they are. Saves made before in the other slots
+show blank under Load. When no slot with a heap fits an autosave the game would write (manual saves made before hold
+them, or the autosaves there are all protected by the game's same-place rule below their number), it goes where it went,
+past them, blank, rather than not at all; when the game's own rules refuse it, none is written, as before. Should
+autosaves hold every slot with a heap, ordinary Save uses a free overflow slot. It leaves hidden saves intact.
+Overflow autosaves count toward the configured limit. When overflow is full and just the reserved manual slot
+is free, only an eligible autosave can be replaced. If all are protected, the autosave is skipped.
+Master Quest has none: no Save as New there, and its Save and autosaves go where they went, their cards blank, so that
+saving never stops.
 
 ## How
 

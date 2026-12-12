@@ -176,7 +176,7 @@ pub fn load(slot: u32) -> bool {
 /// Once a frame on the main thread: the slot asked for selected, the game's code called with the lock let go.
 pub fn step(caller: &mut impl Caller) {
     let Some(slot) = state().load.filter(|l| !l.picked).map(|l| l.slot) else { return };
-    let picked = title::pick(caller, slot);
+    let picked = title::pick(caller, None, slot, 50, false);
     settle(&mut state(), slot, picked);
 }
 
@@ -185,8 +185,9 @@ pub fn step(caller: &mut impl Caller) {
 fn settle(s: &mut State, slot: u32, picked: Pick) {
     let Some(load) = s.load.as_mut().filter(|l| l.slot == slot) else { return };
     match picked {
-        Pick::NotYet => {}
+        Pick::NotYet | Pick::Unready => {}
         Pick::Picked => load.picked = true,
+        Pick::FellBack { .. } => s.load = None,
         Pick::Cannot(why) => {
             host_sys::log::warn(&format!("title menu: save slot {slot} cannot be loaded: {why}"));
             s.load = None;
@@ -316,6 +317,34 @@ fn on_name(cx: &mut SiteCx<'_, '_>) -> i32 {
     cx.next()
 }
 
+/// A title button wait, distinct from the same request on the save list.
+#[must_use]
+pub fn waiting(req: u64) -> bool {
+    title_wait(req).is_some()
+}
+
+/// Answer the current title wait only after the launcher slot was selected.
+/// Obtain Continue from this screen's own list, as no button was pressed.
+pub fn answer_selected(g: &mut GuestCtx<'_>, route: Route, slot: u32) -> bool {
+    use crate::layout::menus;
+    let req = g.x(0);
+    let Some((_, graph)) = title_wait(req) else { return false };
+    let Some(screen) = mem::read_ptr(req, 16).and_then(|owner| owner.checked_sub(184)) else { return false };
+    if mem::read::<u64>(screen, 0) != Some(menus::TITLE_SCREEN_VTABLE) || !has_save() {
+        return false;
+    }
+    let mut part = None;
+    crate::menus::each_entry(screen, 64, |button| {
+        if button != 0 && menus::PANE_NAME.read(button).and_then(|p| text(p, 64)).as_deref() == Some(CONTINUE) {
+            part = Some(button);
+        }
+    });
+    let Some(part) = part else { return false };
+    let mut s = state();
+    restore(&mut s, graph);
+    answer_load(g, &mut s, graph, route, slot, part)
+}
+
 /// `save.listBack` (x0 the request): true when the request was answered for a load, with x0 set.
 pub fn answer(g: &mut GuestCtx<'_>) -> bool {
     {
@@ -337,17 +366,22 @@ pub fn answer(g: &mut GuestCtx<'_>) -> bool {
     let (Some(load), Some(owner)) = (s.load.filter(|l| l.picked), s.owner) else { return false };
     let slot = load.slot;
     (s.pressed, s.load) = (None, None);
-    if let Some((at, new)) = route_at(graph, owner.route)
+    answer_load(g, &mut s, graph, owner.route, slot, press.part)
+}
+
+fn answer_load(g: &mut GuestCtx<'_>, s: &mut State, graph: u64, route: Route, slot: u32, part: u64) -> bool {
+    let req = g.x(0);
+    if let Some((at, new)) = route_at(graph, route)
         && let Some(old) = mem::read::<u32>(at, 0)
         && mem::write::<u32>(at, 0, new)
     {
         s.patched = Some(Patch { graph, at, old, new });
-        if set_name(req, CONTINUE) && mem::write::<u64>(req, REQ_PART, press.part) {
+        if set_name(req, CONTINUE) && mem::write::<u64>(req, REQ_PART, part) {
             host_sys::log::info(&format!("title menu: loading save slot {slot}"));
             g.set_x(0, 1);
             return true;
         }
-        restore(&mut s, graph);
+        restore(s, graph);
     }
     host_sys::log::warn(&format!(
         "title menu: save slot {slot} cannot be loaded: the title's wait could not be answered"

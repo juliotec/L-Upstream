@@ -68,8 +68,8 @@ since = "0.1"
 doc = """This run's title skip (`storage.saves.titleSkip`): where it is, and the save. Frozen."""
 fields = [
   { name = "state", type = "TitleSkipState", doc = "Where the skip is." },
-  { name = "slot", type = "int?", doc = "The save's slot, once one was chosen; else null." },
-  { name = "save", type = "string?", doc = "The save's `progress.sav`, once one was chosen; else null." },
+  { name = "slot", type = "int?", doc = "The candidate folder number, or null if unknown. In picked, the slot actually selected." },
+  { name = "save", type = "string?", doc = "The candidate progress file, or null if unavailable. In picked, the selected save's progress file." },
   { name = "why", type = "string?", doc = "With `refused` or `failed`: why, for the log; else null." },
 ]
 
@@ -79,11 +79,11 @@ since = "0.1"
 doc = "Where a title skip is (`TitleSkip.state`)."
 values = [
   { name = "none", doc = "No skip was asked for this run." },
-  { name = "waiting", doc = "A save is chosen; the game has not read its title graph yet." },
+  { name = "waiting", doc = "A candidate is waiting for the title graph or the title's Continue button." },
   { name = "changed", doc = "The title graph was served changed: the save is picked once the title has started." },
-  { name = "picked", doc = "The save is picked: the game loads it, with no title screen." },
+  { name = "picked", doc = "The save is selected and the game loads it." },
   { name = "refused", doc = "Nothing was changed and the title shows: no save the file list can load, a graph of another shape, or asked too late." },
-  { name = "failed", doc = "The graph was changed but the save could not be picked: the game loads the save its list last held." },
+  { name = "failed", doc = "The automatic skip changed the graph but could not select a save. The game may load its previous selection." },
 ]
 
 [[enum]]

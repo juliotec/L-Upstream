@@ -149,7 +149,7 @@ fn text_at(a: u64, cap: usize) -> String {
 }
 
 /// The screen's list of entries: `f(button)` for each, at most `max`; how many there were.
-fn each_entry(screen: u64, max: usize, mut f: impl FnMut(u64)) -> usize {
+pub(crate) fn each_entry(screen: u64, max: usize, mut f: impl FnMut(u64)) -> usize {
     let head = screen.wrapping_add(layout::SCREEN_LIST_HEAD);
     let off = layout::SCREEN_LIST_OFFSET.read(screen).unwrap_or(0);
     let mut node = layout::SCREEN_LIST_FIRST.read(screen).unwrap_or(0);
