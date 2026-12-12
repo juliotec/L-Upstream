@@ -1414,8 +1414,7 @@ static void save_path_call(Ctx *c, SavePathFn fn) {
     if (away) hos_vcore_back();
 }
 
-/* (oom: set to 1 when the buffer could not be committed, and nothing is read) */
-static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t size, int *oom) {
+static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t size, uint32_t *error) {
     uint64_t done = 0;
     if (!hos_guest_range(buf, size)) return 0;   /* (longshot: the file's bytes go into guest memory only) */
     const int away = hos_vcore_away();
@@ -1438,12 +1437,15 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
     if (size && !hos_commit(buf, size)) {
         ReleaseSRWLockShared(&file_call_lock);
         if (away) hos_vcore_back();
-        *oom = 1;
+        *error = R_OUT_OF_MEMORY;
         return 0;
     }
     if (fh->rom) {   /* (longshot) from the RomFS (romfs.h), at the file's offset: a positional read, no lock */
         const int64_t got = hos_romfs_file_read(fh->rom, (uint64_t)off, GP(buf), size);
-        done = got > 0 ? (uint64_t)got : 0;
+        if (got < 0) {
+            *error = 0x2EE202;
+            hos_log("fs: RomFS read failed for %s at %lld, %llu bytes", fh->path, (long long)off, (unsigned long long)size);
+        } else done = (uint64_t)got;
     }
     if (fh->save) AcquireSRWLockShared(&save_lock);
     while (!fh->rom && done < size) {
@@ -1456,7 +1458,8 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
         done += got;
     }
     if (fh->save) ReleaseSRWLockShared(&save_lock);
-    HOS_WRITTEN(GP(buf), (size_t)done);   /* (into guest memory: the GPU may read it) */
+    /* A failed integrity check can follow a direct read or earlier blocks already written into guest memory. */
+    HOS_WRITTEN(GP(buf), (size_t)(*error ? size : done));
     {   /* HOS_FS_WATCH=<lo hex>:<hi hex> (debugging): reads into that guest range, with the file */
         static int on = -1;
         static unsigned long long wlo, whi;
@@ -1472,20 +1475,20 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
 
 /* ReadFile(FileHandle, long offset, void* buf, unsigned long size) -> Result (must read it all) */
 HLE(_ZN2nn2fs8ReadFileENS0_10FileHandleElPvm) {
-    int oom = 0;
-    uint64_t n = read_at(c, ARG(0), (int64_t)ARG(1), ARG(2), ARG(3), &oom);
-    RET(oom ? R_OUT_OF_MEMORY : n == ARG(3) ? 0 : 0x2EE202);   /* fs::ResultOutOfRange */
+    uint32_t error = 0;
+    uint64_t n = read_at(c, ARG(0), (int64_t)ARG(1), ARG(2), ARG(3), &error);
+    RET(error ? error : n == ARG(3) ? 0 : 0x2EE202);   /* fs::ResultOutOfRange */
 }
 /* ReadFile(unsigned long* read, FileHandle, long offset, void* buf, unsigned long size[, ReadOption const&]) */
 HLE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm) {
-    int oom = 0;
-    G64(ARG(0)) = read_at(c, ARG(1), (int64_t)ARG(2), ARG(3), ARG(4), &oom);
-    RET(oom ? R_OUT_OF_MEMORY : 0);
+    uint32_t error = 0;
+    G64(ARG(0)) = read_at(c, ARG(1), (int64_t)ARG(2), ARG(3), ARG(4), &error);
+    RET(error);
 }
 HLE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE) {
-    int oom = 0;
-    G64(ARG(0)) = read_at(c, ARG(1), (int64_t)ARG(2), ARG(3), ARG(4), &oom);
-    RET(oom ? R_OUT_OF_MEMORY : 0);
+    uint32_t error = 0;
+    G64(ARG(0)) = read_at(c, ARG(1), (int64_t)ARG(2), ARG(3), ARG(4), &error);
+    RET(error);
 }
 /* GetFileSize(long*, FileHandle) */
 HLE(_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE) {

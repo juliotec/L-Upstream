@@ -2023,6 +2023,7 @@ dependencies = [
  "a64",
  "build-core",
  "code-mods",
+ "crc",
  "host-sys",
  "libc",
  "lz4_flex",

@@ -202,6 +202,7 @@ libc = "=0.2.191"
 jsonschema = { version = "=0.29.1", default-features = false }
 # (build-assets: the button prompts' fonts and pictures, the pipeline lists' xz, the icon's JPEG, all pure Rust)
 ab_glyph_rasterizer = "=0.1.10"
+crc = "=3.4.0"
 crc32fast = "=1.5.5"
 flate2 = "=1.1.11"
 # (modtool: a git release fetched as its host's .tar.gz of the commit, so installing it needs no git; no xattrs)

@@ -53,7 +53,7 @@ longshot-builder dev image | index | compile ...                 # one stage at 
 `dev`'s commands also take `--cache <dir>`, `--ngx-sdk <dir>` and `--builder-exe <file>` in place of their variables.
 `dev.py builder -- build --game ... --out ...` puts the `dev` in itself.
 
-`--game` is a .nup, or a folder with `romfs/` and `exefs/` in it (an unpacked dump: a developer's; its romfs is
+`--game` is a .nup, a .nx with an [executable tree](builder.md#the-romfs-read-in-place), or a folder with `romfs/` and `exefs/` in it (an unpacked dump: a developer's; its romfs is
 hard-linked into the game folder, or, where it can't be, as across drives, read from the dump in place, which then has
 to stay where it is: never copied, but from a Windows network share, which the game's sandbox can't read). A game folder built from a .nup reads its romfs from the .nup
 in place: **keep the .nup where it was**, or the game stops with `nup_moved`. The same .nup moved elsewhere is
@@ -1320,7 +1320,8 @@ the build log, `build.log` in the work folder.
 
 | Code | What happened | What to do |
 |---|---|---|
-| `game_not_found`, `game_folder_incomplete`, `not_a_nup` | `--game` is not a .nup, nor a folder with `romfs/` and `exefs/` | Choose the .nup the dumper wrote |
+| `game_not_found`, `game_folder_incomplete`, `not_a_nup` | `--game` is neither a .nup or .nx package nor a folder with `romfs/` and `exefs/` | Choose the .nup the dumper wrote |
+| `nx_unsupported`, `nx_damaged` | Unsupported NX version or layout, or invalid archive metadata or block data | Use a tree made with NXConvert `pack-nup`, verify the archive, or choose the original .nup |
 | `nup_missing`, `nup_incomplete`, `nup_unreadable`, `nup_locked`, `nup_drive_error` | The .nup can't be opened, ends early, is locked by another program (Windows: a backup, sync or virus scan), or its drive failed a read | Close what holds it, copy it again, or build from a copy on another drive |
 | `nup_path_too_long`, `nup_path_not_unicode` | The .nup's path is longer than the game takes (1023 bytes), or not valid Unicode: the game reads the .nup from there | Move the .nup to a folder with a shorter, plain path |
 | `nup_damaged` | The .nup lists its files in a way the game would refuse at its start (a file's data past its end, two files sharing data of other sizes) | Copy the .nup again from the dumper, or dump again |

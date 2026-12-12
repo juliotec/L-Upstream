@@ -327,7 +327,7 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
                     format!(
                         "Longshot isn't set up yet: the profile {} names no game files. Set it up with your launcher \
                          (RecompLauncher's Easy Setup), which builds it from your copy of the game, or build it once \
-                         with longshot-builder build --profile <this profile> --game <your .nup file or dump folder>.",
+                         with longshot-builder build --profile <this profile> --game <your .nup, .nx or dump folder>.",
                         dir.display()
                     ),
                 )

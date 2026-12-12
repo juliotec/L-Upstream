@@ -914,7 +914,7 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Re
         return Err(Error::player(
             "profile_unreadable",
             format!(
-                "{} names no game files: choose your copy of the game (--game <your .nup file or dump folder>).",
+                "{} names no game files: choose your copy of the game (--game <your .nup, .nx or dump folder>).",
                 profile.join(PROFILE_FILE).display()
             ),
         ));

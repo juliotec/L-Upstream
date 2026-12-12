@@ -783,7 +783,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         r.warn(
             "romfs_folder_kept",
             format!(
-                "{} is a romfs folder the builder did not make, and the game reads it before your .nup's files. It was \
+                "{} is a romfs folder the builder did not make, and the game reads it before your package's files. It was \
                  left as it is: move it out of the game folder unless it is meant to be played.",
                 p.out.join("romfs").display()
             ),
@@ -1107,11 +1107,11 @@ pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> R
             game_files::romfs::identity(&build_core::game_layout::data(out).join(game_files::romfs::INDEX_FILE))
     {
         let n = game_files::nup::Nup::open(nup)?;
-        if n.len != len || n.toc_sha256 != toc {
+        if n.indexed_len() != len || n.toc_sha256 != toc {
             return Err(Error::player(
                 "not_the_same_nup",
                 format!(
-                    "{} is not the .nup the game folder {} was built from (its size or its table of contents differ). \
+                    "{} is not the package the game folder {} was built from (its size or its table of contents differ). \
                      Build the game folder again from it instead.",
                     nup.display(),
                     out.display()

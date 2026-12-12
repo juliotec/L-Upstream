@@ -4,7 +4,7 @@
 //! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...]
 //!                  [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]   (ensure_built, then the game: play.rs)
 //! longshot-builder build --profile <id | dir> [the profile's settings]   (the settings written, then ensure_built)
-//! longshot-builder check --game <file.nup | dump folder>
+//! longshot-builder check --game <file.nup | file.nx | dump folder>
 //! longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
 //! longshot-builder steam-art --game <game folder>
 //! longshot-builder doctor [--profile <id | dir>]           (doctor.rs)
@@ -69,12 +69,12 @@ const USAGE: &str =
                             arguments in a version folder, it plays; --benchmark: the game's benchmark, N passes
                             (1 to 10, default 1), --preset 720p|1080p|1440p|4k or your settings, its results printed
                             and, with --benchmark-out, written as JSON)
-       longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
+       longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | file.nx | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
                             [--streamline on|off] [--compile-shaders most|all] [--jobs N]
                             (the settings given written into the profile's profile.json, then its game folder made
                             current: built, built again, its shaders prepared, or nothing when it is)
-       longshot-builder check --game <file.nup | dump folder>
+       longshot-builder check --game <file.nup | file.nx | dump folder>
        longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair] [--jobs N]
                             (the game folder's files checked against what the build put there; --repair, with
                             --profile: put back)
@@ -82,7 +82,7 @@ const USAGE: &str =
                             (make the Steam banner from the game folder's romfs, unless it already exists)
        longshot-builder doctor [--profile <id | dir>]
                             (what on this PC could stop Longshot building or running, each with its fix)
-       longshot-builder extract-romfs --game <file.nup | dump folder> --out <folder>
+       longshot-builder extract-romfs --game <file.nup | file.nx | dump folder> --out <folder>
        longshot-builder perf-report <game folder> [--send | --tick on|off [--keep-sent on|off]]
        longshot-builder sandbox-revoke
                             (Windows: the grants the game's sandbox recorded taken back from its AppContainer, and the
@@ -113,12 +113,12 @@ launcher passes: each build's end sent, with no log)";
 
 /// `dev`'s usage of the build's stages (the rest of `dev`'s is dev/mod.rs's).
 const DEV_USAGE: &str =
-    "usage: longshot-builder dev build --game <file.nup | dump folder> --out <folder> [--work <dir>]
+    "usage: longshot-builder dev build --game <file.nup | file.nx | dump folder> --out <folder> [--work <dir>]
                             [--store <dir>] [--root <tools>] [--jobs N] [--language <code>] [--upscaler ..]
                             [--compile-shaders most|all] [--no-prepare-shaders] [--log <file>]
                             [--accept-licenses ..] [--guest-profile <file> | generate]
                             (a game folder for no profile, as a developer's tools make one)
-       longshot-builder dev runtime <dir> --game <file.nup | dump folder> [--base <game folder>] [dev build's flags]
+       longshot-builder dev runtime <dir> --game <file.nup | file.nx | dump folder> [--base <game folder>] [dev build's flags]
                             (dev build --out <dir>, its files that are the base's hard links of them, its shader
                             caches seeded from the base and the PC's shared shader cache, prepared only when they
                             hold no preparation (or the shader list is not the base's), and published after one)
@@ -133,7 +133,7 @@ const DEV_USAGE: &str =
                             (the caches a run of <dir> made or grew, copied into the base's (of the same
                             translator and program cache format alone) and published)
        longshot-builder dev image --game <...> --work <dir> [--out <folder>] [--root <tools>]
-       longshot-builder dev index --game <file.nup | dump folder> --out <folder>
+       longshot-builder dev index --game <file.nup | file.nx | dump folder> --out <folder>
        longshot-builder dev compile --work <dir> [--root <tools>] [--store <dir>] [--jobs N] [--upscaler ..]
                               [--only renderer|game | --dry-run | --third-party-objects <dir>]
        longshot-builder dev prepare <folder> [--compile-shaders most|all] [--jobs N]

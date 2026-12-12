@@ -144,7 +144,16 @@ class Linux(OnSystem):
             with self.assertRaises(SystemExit):
                 db.game_source({})
             del os.environ["LONGSHOT_DEV_GAME"]
+            nx = os.path.join(games, "game.NX")
+            open(nx, "wb").close()
+            if os.name != "nt":
+                os.symlink("missing", os.path.join(games, "broken.nx"))
+            os.utime(nup, (1, 1))
+            self.assertEqual(db.game_source({}), nup)
+            self.assertEqual(db.game_source({"game": nx}), nx)
             os.remove(nup)
+            self.assertEqual(db.game_source({}), nx)
+            os.remove(nx)
             with self.assertRaises(SystemExit):
                 db.game_source({})
 

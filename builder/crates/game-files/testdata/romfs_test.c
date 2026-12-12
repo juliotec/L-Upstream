@@ -120,6 +120,22 @@ static void pass(const char *mode) {
 
 int main(int argc, char **argv) {
     char why[512];
+    if (argc == 3 && !strcmp(argv[1], "nx-stale")) {
+        HosRomfsIndex *ix = hos_romfs_index_open(argv[2], why, sizeof why);
+        if (ix) hos_romfs_index_close(ix);
+        return ix || strncmp(why, "nup_moved:", 10);
+    }
+    if (argc == 3 && (!strcmp(argv[1], "nx") || !strcmp(argv[1], "nx-bad"))) {
+        hos_romfs_index = hos_romfs_index_open(argv[2], why, sizeof why);
+        if (!hos_romfs_index) { fprintf(stderr, "%s\n", why); return 1; }
+        HosRomfsEntry e;
+        unsigned char data[8];
+        if (hos_romfs_index_find(hos_romfs_index, "big.bin", &e) != 1) return 1;
+        const int64_t got = hos_romfs_index_read(hos_romfs_index, &e, 131068, data, sizeof data);
+        const int ok = !strcmp(argv[1], "nx-bad") ? got == -1 : got == 8 && !memcmp(data, "\7\7\7\7tail", 8);
+        hos_romfs_index_close(hos_romfs_index);
+        return !ok;
+    }
     if (argc == 3 && !strcmp(argv[1], "bad")) {   /* (a damaged index: refused, said as romfs_index_bad) */
         HosRomfsIndex *ix = hos_romfs_index_open(argv[2], why, sizeof why);
         if (ix) hos_romfs_index_close(ix);
