@@ -261,6 +261,24 @@ void d32_to_d24(VkCommandBuffer cmd, const Sub& s, const BufferRef& span, const 
 
 } // namespace
 
+/// A DEPTH24 kept as D32_SFLOAT (vk_formats.cpp depth24_or_32): the guest's 24-bit unorm depth, the low 24 bits of each
+/// 4-byte word, as the float the image holds
+static inline float d24_word_to_float(uint32_t v) {
+    return (float)(v & 0xffffffu) / 16777215.0f;
+}
+/// The float the guest's 24-bit unorm depth word holds (the nearest, clamped)
+static inline uint32_t d24_float_to_word(float f) {
+    if (f <= 0.0f) return 0u;
+    if (f >= 1.0f) return 0xffffffu;
+    return (uint32_t)(f * 16777215.0f + 0.5f) & 0xffffffu;
+}
+/// A DEPTH24 or DEPTH24_STENCIL8 kept as its D32 float twin (vk_formats.cpp depth24_or_32)
+static bool d24_fallback(const Texture* t) {
+    return (t->nvn_format == NVN_FORMAT_DEPTH24 && t->format == VK_FORMAT_D32_SFLOAT) ||
+           (t->nvn_format == NVN_FORMAT_DEPTH24_STENCIL8 && t->format == VK_FORMAT_D32_SFLOAT_S8_UINT);
+}
+
+
 void copy_b2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_bt& p, bool to_image) {
     // (ASTC blocks into a decoded image: into the texture's storage on the CPU, which uploads it again. Other formats are
     // copied on the GPU: the buffer may hold what the GPU wrote this submission (not yet in guest memory), and the image
@@ -322,10 +340,136 @@ void copy_b2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_bt& p, bool to
         warn(4, "copy of a decoded ASTC texture to a buffer: skipped");
         return;
     }
-    if (s.tex->aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT) && to_image) {
-        warn(5, "copy of a buffer into a depth-stencil texture: skipped");
+    const bool d24 = d24_fallback(s.tex);   // (a DEPTH24 or DEPTH24_STENCIL8 kept as its D32 float twin, vk_formats.cpp)
+    if (d24) {
+        // (a fallback depth image: the guest's 24-bit unorm words, not the floats the image holds. The copy is made at
+        // this boundary, the guest's row stride kept: the buffer may hold what the GPU wrote this submission, so the
+        // bytes are read (and written back) here, not in guest memory)
+        const bool has_stencil = s.tex->nvn_format == NVN_FORMAT_DEPTH24_STENCIL8;
+        const uint64_t row = st.copy_stride > 0 ? (uint64_t)st.copy_stride : (uint64_t)s.w * 4;
+        // (the guest's words: one a texel, the last row of each layer ending at its last word: the trailing stride
+        // padding is not accessed, so it is not read or checked)
+        uint64_t rows = 0, body = 0;
+        if (__builtin_mul_overflow((uint64_t)s.h * s.layers, (uint64_t)s.d, &rows) ||
+            __builtin_mul_overflow(row, rows - 1, &body) || __builtin_add_overflow(body, (uint64_t)s.w * 4, &body)) {
+            warn(3, "copy buffer size overflows: skipped");
+            return;
+        }
+        uint64_t avail = 0;
+        uint8_t* src = host->gpu_ptr(p.buf, &avail);
+        if (!src || avail < body) {
+            warn(3, "copy of a buffer into a depth-stencil texture: skipped");
+            return;
+        }
+        const uint64_t npix = (uint64_t)s.w * s.h * s.layers * s.d;
+        const uint64_t out_bytes = npix * 4, s_off = (out_bytes + 15) & ~15ull, s_bytes = has_stencil ? npix : 0;
+        const uint64_t stage = has_stencil ? s_off + ((s_bytes + 15) & ~15ull) : (out_bytes + 15) & ~15ull;
+        if (to_image) {
+            // (buffer -> image: the guest's words, converted to the floats the image holds, staged and copied)
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VmaAllocation allocation = nullptr;
+            void* mapped = nullptr;
+            if (!create_buffer_cached(stage, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, buffer,
+                                      allocation, &mapped, true)) {
+                warn(3, "copy of a buffer into a depth-stencil texture: no staging");
+                return;
+            }
+            uint8_t* out = (uint8_t*)mapped;
+            for (uint32_t ly = 0; ly < s.layers; ly++) {
+                const uint64_t layer_off = (uint64_t)(s.layer + ly) * row * s.h;
+                for (uint32_t dz = 0; dz < s.d; dz++) {
+                    for (uint32_t y = 0; y < s.h; y++) {
+                        const uint8_t* r = src + layer_off + ((uint64_t)dz * s.h + y) * row + (uint64_t)s.x * 4;
+                        uint64_t o = ((uint64_t)(ly * s.d + dz) * s.h + y) * s.w * 4;
+                        for (uint32_t x = 0; x < s.w; x++) {
+                            uint32_t v;
+                            std::memcpy(&v, r + (uint64_t)x * 4, 4);
+                            const float f = d24_word_to_float(v);
+                            std::memcpy(out + o + (uint64_t)x * 4, &f, 4);
+                            if (has_stencil) out[s_off + o / 4 + x] = (uint8_t)(v >> 24);
+                        }
+                    }
+                }
+            }
+            flush_mapped_range(allocation, 0, has_stencil ? s_off + s_bytes : out_bytes);
+            end_pass(cmd);
+            GprofSpan gp(cmd, "xfer copy buffer->texture (with its barriers)");
+            gp.bytes = out_bytes;
+            full_barrier(cmd);
+            const VkImageLayout layout = is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            texture_transition_layout(cmd, s.tex, layout);
+            VkBufferImageCopy c{};
+            c.bufferOffset = 0;
+            c.bufferRowLength = s.w;
+            c.bufferImageHeight = s.h;
+            c.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, s.level, s.layer, s.layers};
+            c.imageOffset = {s.x, s.y, s.z};
+            c.imageExtent = {s.w, s.h, s.d};
+            vkCmdCopyBufferToImage(cmd, buffer, s.tex->image, layout, 1, &c);
+            if (has_stencil) {
+                c.bufferOffset = s_off;
+                c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+                vkCmdCopyBufferToImage(cmd, buffer, s.tex->image, layout, 1, &c);
+            }
+            texture_written(s.tex, "a buffer-to-texture copy");
+            full_barrier(cmd);
+        } else {
+            // (image -> buffer: the image's floats, converted back to the guest's words, written to the guest buffer)
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VmaAllocation allocation = nullptr;
+            void* mapped = nullptr;
+            if (!create_buffer_cached(stage, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, buffer,
+                                      allocation, &mapped, true)) {
+                warn(3, "copy of a texture into a depth-stencil buffer: no staging");
+                return;
+            }
+            end_pass(cmd);
+            GprofSpan gp(cmd, "xfer copy texture->buffer (with its barriers)");
+            gp.bytes = out_bytes;
+            full_barrier(cmd);
+            const VkImageLayout layout = is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            texture_transition_layout(cmd, s.tex, layout);
+            VkBufferImageCopy c{};
+            c.bufferOffset = 0;
+            c.bufferRowLength = s.w;
+            c.bufferImageHeight = s.h;
+            c.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, s.level, s.layer, s.layers};
+            c.imageOffset = {s.x, s.y, s.z};
+            c.imageExtent = {s.w, s.h, s.d};
+            vkCmdCopyImageToBuffer(cmd, s.tex->image, layout, buffer, 1, &c);
+            if (has_stencil) {
+                c.bufferOffset = s_off;
+                c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+                vkCmdCopyImageToBuffer(cmd, s.tex->image, layout, buffer, 1, &c);
+            }
+            full_barrier(cmd);
+            invalidate_mapped(allocation, stage);
+            const uint8_t* in = (const uint8_t*)mapped;
+            std::vector<uint8_t> rowbuf((size_t)s.w * 4u);   // (one guest row, staged before the write-back)
+            for (uint32_t ly = 0; ly < s.layers; ly++) {
+                const uint64_t layer_off = (uint64_t)(s.layer + ly) * row * s.h;
+                for (uint32_t dz = 0; dz < s.d; dz++) {
+                    for (uint32_t y = 0; y < s.h; y++) {
+                        const uint64_t row_off = layer_off + ((uint64_t)dz * s.h + y) * row + (uint64_t)s.x * 4;
+                        uint64_t o = ((uint64_t)(ly * s.d + dz) * s.h + y) * s.w * 4;
+                        for (uint32_t x = 0; x < s.w; x++) {
+                            float f;
+                            std::memcpy(&f, in + o + (uint64_t)x * 4, 4);
+                            uint32_t v = d24_float_to_word(f);
+                            if (has_stencil) v |= (uint32_t)in[s_off + o / 4 + x] << 24;
+                            std::memcpy(rowbuf.data() + (uint64_t)x * 4, &v, 4);
+                        }
+                        host->gpu_write(p.buf + row_off, rowbuf.data(), (uint64_t)s.w * 4);   // (the soft write watch hears of the row)
+                    }
+                }
+            }
+            guest_cpu_wrote(p.buf, body);   // (a CPU write made in pieces: the write-back diff's shadows hear of it)
+            const uint64_t guest = host->gpu_guest(p.buf);
+            if (guest) memory_stamp(guest, body);   // (the image is uploaded again: the CPU wrote its texels)
+        }
         return;
     }
+
     end_pass(cmd);
     GprofSpan gp(cmd, to_image ? "xfer copy buffer->texture (with its barriers)" : "xfer copy texture->buffer (with its barriers)");
     gp.bytes = size;
