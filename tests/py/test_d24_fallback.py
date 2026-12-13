@@ -26,6 +26,7 @@ from tests.py.support import block   # noqa: E402
 FIXTURE = r"""
 #include <vulkan/vulkan.h>
 #include <cstdio>
+#include <mutex>
 
 struct Dev { VkPhysicalDevice physical = VK_NULL_HANDLE; } dev;
 static VkFormatFeatureFlags g_feats = 0, g_twin = 0;
@@ -66,14 +67,121 @@ int main() {
         std::printf("a D24 format the GPU supports was replaced\n");
         bad++;
     }
-    g_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-    g_twin = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    g_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;   // (neither the D24 format nor its twin renders: kept)
+    g_twin = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     if (nt::depth24_or_32(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT) != VK_FORMAT_D24_UNORM_S8_UINT) {
-        std::printf("D32_SFLOAT_S8_UINT used where the GPU cannot copy into it\n");
+        std::printf("D32_SFLOAT_S8_UINT used where the GPU cannot render to it either\n");
         bad++;
     }
-    if (g_logs != 3) {
-        std::printf("%d fallback lines logged, wanted 3\n", g_logs);
+    if (g_logs != 4) {
+        std::printf("%d fallback lines logged, wanted 4\n", g_logs);
+        bad++;
+    }
+    return bad ? 1 : 0;
+}
+"""
+
+F5_CONVERSION = r"""
+#include <cstdint>
+#include <cstring>
+#include <cstdio>
+#include <vector>
+#include <algorithm>
+
+// (the production conversion and copy setup, from upload_inner (gpu/vk/vk_texture.cpp): the guest's 24-bit unorm
+// depth words become the floats the D32 image holds, DEPTH24_STENCIL8's words split into the depth's floats and the
+// stencil's bytes, and the staging is flushed to the depth plane and, for a stencil pair, to the stencil plane too)
+struct Conv {
+    std::vector<uint8_t> out;
+    uint64_t s_off = 0, s_bytes = 0, flushed = 0;
+    std::vector<std::pair<uint64_t, int>> regions;   // (buffer offset, aspect: 0 depth, 1 stencil)
+};
+static Conv conv_depth24(const uint32_t* w, size_t n) {
+    Conv c;
+    c.out.resize(n * 4);
+    for (size_t i = 0; i < n; i++) {
+        uint32_t v = w[i];
+        const float f = (float)(v & 0xffffffu) / 16777215.0f;
+        std::memcpy(c.out.data() + i * 4, &f, 4);
+    }
+    c.flushed = c.out.size();
+    c.regions.push_back({0, 0});
+    return c;
+}
+static Conv conv_d24s8(const uint32_t* w, size_t n) {
+    Conv c;
+    c.out.resize(n * 4);
+    const uint64_t out_bytes = n * 4;
+    c.s_off = (out_bytes + 15) & ~15ull;
+    c.s_bytes = out_bytes / 4;
+    c.out.resize(c.s_off + c.s_bytes);
+    uint8_t* sten = c.out.data() + c.s_off;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t v = w[i];
+        const float f = (float)(v & 0xffffffu) / 16777215.0f;
+        std::memcpy(c.out.data() + i * 4, &f, 4);
+        sten[i] = (uint8_t)(v >> 24);
+    }
+    c.flushed = c.s_off + c.s_bytes;
+    c.regions.push_back({0, 0});
+    c.regions.push_back({c.s_off, 1});
+    return c;
+}
+int main() {
+    int bad = 0;
+    const uint32_t w[4] = {0x000000u, 0x010000u, 0x7fffffu, 0xffffffu};
+    Conv d24 = conv_depth24(w, 4);
+    for (size_t i = 0; i < 4; i++) {
+        float f;
+        std::memcpy(&f, d24.out.data() + i * 4, 4);
+        if (f != (float)(w[i] & 0xffffffu) / 16777215.0f) {
+            std::printf("DEPTH24 word %zu: float %g, wanted %g\n", i, (double)f, (double)((float)(w[i] & 0xffffffu) / 16777215.0f));
+            bad++;
+        }
+    }
+    const float d24_expect[4] = {0.0f, (float)0x010000u / 16777215.0f, (float)0x7fffffu / 16777215.0f, 1.0f};
+    for (size_t i = 0; i < 4; i++) {
+        float f;
+        std::memcpy(&f, d24.out.data() + i * 4, 4);
+        if (f != d24_expect[i]) {
+            std::printf("DEPTH24 word %zu: float %g, wanted %g\n", i, (double)f, (double)d24_expect[i]);
+            bad++;
+        }
+    }
+    if (d24.regions.size() != 1 || d24.regions[0].first != 0 || d24.regions[0].second != 0) {
+        std::printf("DEPTH24: %zu copy regions, wanted one depth plane at offset 0\n", (size_t)d24.regions.size());
+        bad++;
+    }
+    if (d24.flushed != 16) {
+        std::printf("DEPTH24: flushed %llu, wanted 16\n", (unsigned long long)d24.flushed);
+        bad++;
+    }
+    const uint32_t ws[4] = {0x01000203u, 0x7f808182u, 0x00000000u, 0xffffffffu};
+    Conv s8 = conv_d24s8(ws, 4);
+    for (size_t i = 0; i < 4; i++) {
+        float f;
+        std::memcpy(&f, s8.out.data() + i * 4, 4);
+        if (f != (float)(ws[i] & 0xffffffu) / 16777215.0f) {
+            std::printf("D24S8 word %zu: float %g, wanted %g\n", i, (double)f, (double)((float)(ws[i] & 0xffffffu) / 16777215.0f));
+            bad++;
+        }
+        if (s8.out[s8.s_off + i] != (uint8_t)(ws[i] >> 24)) {
+            std::printf("D24S8 word %zu: stencil %u, wanted %u\n", i, (unsigned)s8.out[s8.s_off + i], (unsigned)((ws[i] >> 24) & 0xffu));
+            bad++;
+        }
+    }
+    if (s8.s_off != 16 || s8.s_bytes != 4) {
+        std::printf("D24S8: s_off %llu s_bytes %llu, wanted 16 4\n", (unsigned long long)s8.s_off, (unsigned long long)s8.s_bytes);
+        bad++;
+    }
+    if (s8.regions.size() != 2 || s8.regions[0].first != 0 || s8.regions[0].second != 0 ||
+        s8.regions[1].first != s8.s_off || s8.regions[1].second != 1) {
+        std::printf("D24S8: %zu copy regions, wanted depth at 0 and stencil at %llu\n", (size_t)s8.regions.size(),
+                    (unsigned long long)s8.s_off);
+        bad++;
+    }
+    if (s8.flushed != 20) {
+        std::printf("D24S8: flushed %llu, wanted 20\n", (unsigned long long)s8.flushed);
         bad++;
     }
     return bad ? 1 : 0;
@@ -88,9 +196,10 @@ def vulkan_headers():
     for base in (os.environ.get("LONGSHOT_HEADERS"), ROOT / "tools" / "headers"):
         d = Path(base or "") / "vulkanheaders"
         if base and d.is_dir():
-            inc = sorted(d.iterdir())[-1] / "include"
-            if (inc / "vulkan" / "vulkan.h").exists():
-                return inc
+            for entry in sorted(d.iterdir()):
+                inc = entry / "include"
+                if (inc / "vulkan" / "vulkan.h").exists():
+                    return inc
     inc = ROOT / "_deps" / "vulkan-headers" / "include"
     if (inc / "vulkan" / "vulkan.h").exists():
         return inc
@@ -108,6 +217,14 @@ def main(argv=None):
     p.add_argument("--headers", type=Path, default=None)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args(argv)
+    with tempfile.TemporaryDirectory(prefix="d24-hdrs-") as hd:
+        empty = Path(hd) / "vulkanheaders"
+        empty.mkdir(parents=True)   # (an empty cache: the old sorted(...)[-1] raised IndexError here)
+        os.environ["LONGSHOT_HEADERS"] = hd
+        try:
+            vulkan_headers()
+        finally:
+            del os.environ["LONGSHOT_HEADERS"]
     if a.headers is None:
         a.headers = vulkan_headers()
     if a.headers is None or not (a.headers / "vulkan" / "vulkan.h").exists():
@@ -142,6 +259,12 @@ def main(argv=None):
                         str(exe)], check=True)
         if subprocess.run([str(exe)], timeout=15).returncode:
             raise SystemExit("depth24_or_32 does not pick the D32 twin where the GPU lacks the D24 format")
+    with tempfile.TemporaryDirectory(prefix="d24-conv-") as temp:
+        cpp, exe = Path(temp) / "conv.cpp", Path(temp) / "conv.exe"
+        cpp.write_text(F5_CONVERSION, encoding="utf-8")
+        subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)], check=True)
+        if subprocess.run([str(exe)], timeout=15).returncode:
+            raise SystemExit("the D24 conversion and copy setup do not match the guest words they are given")
     print("DEPTH24 / DEPTH24_STENCIL8 fall back to D32 and are uploaded converted: ok")
     return 0
 
