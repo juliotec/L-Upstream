@@ -155,8 +155,14 @@ fn locked_save(
     slot: u8,
     held_ok: bool,
 ) -> Result<(Option<build_core::lock::SaveLock>, PathBuf), OpError> {
-    // (the lock first: the newest save is picked while nothing can write a newer one)
-    let saves = build_core::lock::SaveLock::take(profile).map_err(|e| failed(e.to_string()))?;
+    // (the lock first: the newest save is picked while nothing can write a newer one. A folder that is not there has
+    // no save: a pack removed since it was found is not made again)
+    let saves = build_core::lock::SaveLock::take_existing(profile).map_err(|e| match e.code() {
+        build_core::lock::SAVE_FOLDER_GONE => {
+            OpError::new("not_found", format!("no save in slot {slot} of {}", profile.display()))
+        }
+        _ => failed(e.to_string()),
+    })?;
     if saves.is_none() && !held_ok {
         return Err(OpError::refused(
             "Close the game first: it is playing this profile, or the launcher is changing its saves.",
@@ -505,6 +511,11 @@ mod tests {
         assert!(pending_journal(&pack));
         s.write("modpacks/test/saves/modstore/active-profile.txt", "../other");
         assert!(save_file(&pack, 0).is_err());
+        // (a Progress read that found the pack before its removal and reads after it: no save, the folder not made
+        // again)
+        fs::remove_dir_all(&pack).unwrap();
+        assert_eq!(save_progress(&pack, &read(0, None)).unwrap_err().code, "not_found");
+        assert!(!pack.exists(), "a removed pack's folder made again");
     }
 
     /// Every flag and enum value the catalogue names, at 0: a save that has a place for whatever a line writes.
@@ -557,9 +568,9 @@ mod tests {
         assert_eq!(lines.len(), CATALOGUE.items.len());
         let cliff = &lines[index(CLIFF)];
         assert_eq!((cliff["id"].as_str(), cliff["state"].as_str()), (Some(CLIFF), Some("done")));
-        assert_eq!(cliff["name"], "Piece of Heart: Cliff Chest", "English by default");
+        assert_eq!(cliff["name"], "Cliff Chest", "English by default");
         let fr = save_progress(s.path(), &read(1, Some("fr"))).unwrap();
-        assert_eq!(fr["lines"][index(CLIFF)]["name"], "Fragment de cœur : le coffre de la falaise");
+        assert_eq!(fr["lines"][index(CLIFF)]["name"], "Le coffre de la falaise");
         assert_eq!(fr["places"]["Story"], "Histoire");
         // the kinds and rewards in their order, named in the language asked
         let keys =

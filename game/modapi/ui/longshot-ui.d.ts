@@ -65,7 +65,9 @@ declare module "longshot/ui" {
       dropShadow?: { color: DrawColor; y: number };
       /** Its digits all one width, as a style's `fontVariantNumeric: "tabular"`. */
       tabular?: boolean }): void;
-    /** A PNG of the mod's folder: in the box x, y, w, h, or of `size` with (x, y) its middle (a marker's). */
+    /** A PNG of the mod's folder, or the game's own map picture (`"map:" + name`) or map icon (`"mapIcon:" + name`, then
+     *  `"/" + frame` for a mapIconFrame, then `"?grey"` for a grey one), as `<Image map>` and `<Icon mapIcon>` show them: in the box x, y, w, h, or of
+     *  `size` with (x, y) its middle (a marker's). */
     image(src: string, o: { x: number; y: number; w?: number; h?: number; size?: number; fit?: Fit; tint?: DrawColor }): void;
     /** What fn draws cut to the rectangle (16 deep at most). */
     clip(o: { x: number; y: number; w: number; h: number }, fn: (d: Draw) => void): void;
@@ -317,7 +319,10 @@ declare module "longshot/ui" {
   }
   /** A box: a flex (or grid) container, its look its style. */
   /** focusRow: it is the row of the control inside it (a settings row): in the keys' and the pad's mode the focus's
-   *  highlight is drawn on it whole, label and control; pointer feedback stays on the clickable part. */
+   *  highlight is drawn on it whole, label and control; pointer feedback stays on the clickable part. focusEnter (with
+   *  focusRow): its controls are one stop of Up and Down. Confirm enters it: the directions then go between them and not
+   *  out of the row, Confirm is the control's, and Back leaves it. Left and Right step no Choice there; a Slider, a
+   *  Compare and a Tabs keep them, and a List keeps Up and Down until its ends. */
   /** onOpen: at a slot filler's root, the slot it fills chosen again by its host (its `epoch` moved on: the Insert
    *  menu's Mods tab chosen again), to go back to its top. */
   /** density: at a HUD root, everything in it at this scale, 0.5 to 1 (as a Window's density). inert: the controls in it
@@ -336,7 +341,7 @@ declare module "longshot/ui" {
    *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
-    focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
+    focusRow?: boolean; focusEnter?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
     part?: "track" | "thumb" | "fill" | "step" | "handle"; builtinTheme?: boolean;
     onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void; reorderSplit?: number;
     /** The label and help of the control the player is at in this root (the focused one, or with the pointer the one
@@ -346,12 +351,17 @@ declare module "longshot/ui" {
   /** Text: its children, strings and numbers. maxLines cuts it with an ellipsis. */
   export function Text(props: NodeProps & { maxLines?: number; part?: "value"; children?: string | number | boolean | null | undefined |
     readonly (string | number | boolean | null | undefined)[] }): UiNode;
-  /** A PNG of the mod's folder, its pixels times tint ("#ffffff": as it is). */
-  export function Image(props: NodeProps & { src: string; fit?: "contain" | "cover" | "fill" | "none"; tint?: Color }): UiNode;
+  /** A PNG of the mod's folder (src), or the game's own map picture of an area (map, the picture read.mapFrame() of
+   *  longshot/content gives), its pixels times tint ("#ffffff": as it is). */
+  export function Image(props: NodeProps & ({ src: string; map?: never } | { map: string; src?: never }) &
+    { fit?: "contain" | "cover" | "fill" | "none"; tint?: Color }): UiNode;
   /** A built-in icon (name), in the text's colour (or tint) and size; or the game's own picture of an item (item, its name
-   *  as items.held() gives it: "Item_Bomb"), in that square, tinted only when tint is given. */
-  export function Icon(props: NodeProps & ({ name: IconName; item?: never } | { item: string; name?: never }) &
-    { tint?: Color }): UiNode;
+   *  as items.held() gives it: "Item_Bomb") or one of its map screen's icons (mapIcon: "MapIconTreasure_00", cut to its
+   *  drawn part, and to mapIconFrame's too when given: "MapIconTreasure_01" framed by "MapIconTreasure_00" lies as it),
+   *  in that square, tinted only when tint is given. A map icon is grey with grey (its luma: a thing not yet in reach). */
+  export function Icon(props: NodeProps & ({ name: IconName; item?: never; mapIcon?: never } |
+    { item: string; name?: never; mapIcon?: never } |
+    { mapIcon: string; mapIconFrame?: string; grey?: boolean; name?: never; item?: never }) & { tint?: Color }): UiNode;
   /** What the focus reaches and the player presses: any children. Its states (hover, focus, press, selected, disabled)
    *  are its styles' and its children's. focusRow: it is a row of its own (a labelled Checkbox's): hover fills the row. Keys and the pad outline it. */
   export function Pressable(props: InputProps & ChildrenProps & {
@@ -683,8 +693,9 @@ declare module "longshot/ui/kit" {
     focusKey?: string; autoFocus?: boolean; onReset?: () => void; style?: StyleRef; labelled?: boolean;
   }): UiNode;
   /** One of `options` by its index `value` (-1: none): with the keys and the pad Left and Right step through them and A
-   *  opens the list; click an arrow to step or the value to open the list. */
-  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string;
+   *  opens the list; click an arrow to step or the value to open the list. arrows: false, with no arrows: a click
+   *  anywhere on it opens the list (in a Field with `enter`, where Left and Right do not step it). */
+  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string; arrows?: boolean;
     onChange?: (index: number) => void }): UiNode;
   /** A number along a track: its value shown at its end as its own text of the step (options) or the number and its
    *  unit; displayScale shows the number times it. commitOnRelease: onChange once, as a drag ends. */
@@ -748,8 +759,10 @@ declare module "longshot/ui/kit" {
    *  has help. */
   export function HelpLine(props: { placeholder?: string; style?: StyleRef }): UiNode;
   /** A label and a control in the menu's row; with no label, the control spans the row (labels' start to controls' end).
-   *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row. */
-  export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; children?: UiNode }): UiNode;
+   *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row.
+   *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter). */
+  export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean;
+    children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }

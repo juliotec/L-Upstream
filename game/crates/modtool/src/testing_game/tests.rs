@@ -321,6 +321,128 @@ export default {
 
 /// `player.setSpeedRate` through the script API: held in play only, 0.25 to 4, one mod's at once (the other's call
 /// is ArgumentError naming the holder), changed by its holder, let go by `clearSpeedRate` and by the holder's stop.
+/// `actors.materials` and `actors.setMaterialVisible` through the script API: the fake game's models (three materials
+/// each, `MATERIALS`) read, one hidden at the actor's next update and held, shown again, and given back when the mod
+/// that hid it stops.
+#[test]
+fn a_material_is_hidden_at_the_actors_update_and_shown_again() {
+    let s = Scratch::new("materials");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/materials", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.write", "state.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import actors from "longshot/actors";
+const shown = (a) => Object.fromEntries((actors.materials(a) ?? []).map((m) => [m.name, m.visible]));
+export default {
+  "hidden, held and shown again": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    await game.frames(1);
+    const k = actors.list({ file: "Npc_Kokiri_Boy" })[0].actor;
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: true, Mt_Face: true });
+    assert.equal(actors.setMaterialVisible(k, "Mt_Hair", false), true);
+    assert.equal(shown(k).Mt_Hair, true, "made at the actor's next update, not at the call");
+    await game.frames(2);
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: false, Mt_Face: true });
+    assert.equal(actors.setMaterialVisible(k, "Mt_None", false), false, "no such material");
+    assert.throws(() => actors.setMaterialVisible(k, "a b", false), /printable ASCII/);
+    assert.equal(actors.setMaterialVisible(k, "Mt_Hair", true), true);
+    await game.frames(2);
+    assert.equal(shown(k).Mt_Hair, true, "shown again, as the game had it");
+    assert.equal(actors.setMaterialVisible(k, "Mt_Hair", true), false, "not hidden by this mod");
+  },
+  "Link's too; outside play, false": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    const link = actors.list({ type: "Player", limit: 1 })[0]?.actor;
+    assert.ok(link, "Link listed");
+    assert.equal(actors.setMaterialVisible(link, "Mt_Face", false), true);
+    await game.frames(2);
+    assert.equal(shown(link).Mt_Face, false);
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(actors.setMaterialVisible(link, "Mt_Body", false), false, "on the title");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "hidden, held and shown again").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "Link's too; outside play, false").status, Status::Passed, "{r:#?}");
+}
+
+/// Hidden materials with mods beside the tested one: a hide asked in the together step (another mod's event) is made at
+/// the same frame's actor update, as one asked at `update` is; two mods hide the same material of a live actor, which
+/// stays hidden when one stops and is given back when the last stops.
+#[test]
+fn a_material_hidden_by_two_mods_is_given_back_when_the_last_stops() {
+    let s = Scratch::new("materials-owners");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.write", "state.read"] }}"#
+        ))
+    };
+    // (the tested mod: Mt_Face hidden when the stand-in's event is heard, in the together step)
+    s.write("t/mod.toml", manifest("local/t"));
+    s.write(
+        "t/src/main.js",
+        r#"import actors from "longshot/actors";
+import log from "longshot/log";
+import { event } from "longshot/mods";
+event("local/fake:hide").on(() => {
+  const k = actors.list({ file: "Npc_Kokiri_Boy" })[0]?.actor;
+  log.info(`hide ${k !== undefined && actors.setMaterialVisible(k, "Mt_Face", false)}`);
+});"#,
+    );
+    // (two mods beside it: each hides Mt_Hair at its update, once the Kokiri is there)
+    let hider = r#"import actors from "longshot/actors";
+import { update } from "longshot/game";
+let done = false;
+update.on(() => {
+  const k = done ? undefined : actors.list({ file: "Npc_Kokiri_Boy" })[0]?.actor;
+  if (k !== undefined)
+    done = actors.setMaterialVisible(k, "Mt_Hair", false);
+});"#;
+    for id in ["a", "b"] {
+        s.write(&format!("{id}/mod.toml"), manifest(&format!("local/{id}")));
+        s.write(&format!("{id}/src/main.js"), hider);
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"import actors from "longshot/actors";
+const shown = (a) => Object.fromEntries((actors.materials(a) ?? []).map((m) => [m.name, m.visible]));
+export default {
+  "two owners, and a hide from the together step": async (game, assert) => {
+    const fake = game.fakeMod("local/fake", {});
+    const a = game.addMod("../a");
+    const b = game.addMod("../b");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    await game.frames(3);
+    const k = actors.list({ file: "Npc_Kokiri_Boy" })[0].actor;
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: false, Mt_Face: true }, "hidden by both");
+    a.stop();
+    await game.frames(2);
+    assert.equal(shown(k).Mt_Hair, false, "still hidden: the other mod holds it");
+    b.stop();
+    await game.frames(2);
+    assert.equal(shown(k).Mt_Hair, true, "given back when the last owner stops, the actor live");
+    fake.emit("hide", {});
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["hide true"]);
+    assert.equal(shown(k).Mt_Face, false, "asked in the together step: made at the same frame's update");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
 #[test]
 fn links_speed_rate_is_held_by_one_mod_until_it_clears_or_stops() {
     let s = Scratch::new("speed-rate");
@@ -1142,6 +1264,91 @@ mount(jsx(Hearts, {}), { surface: "hud", region: "top-left" });"#,
     assert_eq!(status_of(&r, "flags").status, Status::Passed, "{r:#?}");
 }
 
+/// `game.ui.reachable()` goes into a `focusEnter` row to count its controls: a button there that takes no focus (in an
+/// inert Box) is missed though its neighbours are reached, a Slider's value and a List's item are not changed, and the row
+/// is left again.
+#[test]
+fn reachable_counts_the_controls_of_an_enter_row_the_focus_gets_to() {
+    let s = a_mod(
+        "enter-row",
+        r#"import { Box, List, Pressable, Text, Window, mount } from "longshot/ui";
+import { Choice, Field, Slider } from "longshot/ui/kit";
+import { jsx, jsxs } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+const button = (name) => jsx(Pressable, { focusKey: name, onPress: () => log.info(name), children: jsx(Text, { children: name }) });
+const changed = () => log.info("changed");
+mount(jsxs(Window, { title: "W", children: [
+  button("over"),
+  jsx(Field, { label: "Row", enter: true, children: [
+    jsx(Choice, { focusKey: "choice", options: ["a", "b"], value: 0, onChange: changed }),
+    jsx(Slider, { focusKey: "slider", min: 0, max: 10, step: 1, value: 5, onChange: changed }),
+    jsx(List, { focusKey: "list", count: 3, itemSize: 20, selected: 0, onChange: changed, style: { size: { width: 80, height: 60 } },
+      render: (i) => jsx(Text, { children: `item ${i}` }) }),
+    jsx(Box, { inert: true, children: button("inert") }),
+    button("last"),
+  ] }),
+  button("under"),
+] }), { open: true });"#,
+        r#"export default {
+  "the row": async (game, assert) => {
+    await game.frames(3);
+    game.ui.click(game.ui.find({ focusKey: "over" }).id);   // (the window given the focus)
+    await game.frames(2);
+    const before = game.logs.length;
+    const { reached, missed } = game.ui.reachable({ focusKeyOnly: true });
+    const keys = (nodes) => nodes.map((n) => n.props.focusKey).sort();
+    assert.deepEqual([keys(reached), keys(missed)], [["choice", "last", "list", "over", "slider", "under"], ["inert"]]);
+    assert.equal(game.ui.focused().entered, null, "the row left");
+    await game.frames(2);
+    assert.equal(game.logs.length, before, "nothing pressed or changed");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.window\"")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the row").status, Status::Passed, "{r:#?}");
+}
+
+/// The kit's `Link` in a row starts its label where the rows beside it start theirs, in a theme whose spacing is its own
+/// too, and adds no fill to the focused row's.
+#[test]
+fn a_links_label_lines_up_with_the_rows_beside_it_in_any_theme() {
+    let s = a_mod(
+        "link-inset",
+        r#"import { Window, mount } from "longshot/ui";
+import { Choice, Field, Link } from "longshot/ui/kit";
+import { jsx, jsxs } from "longshot/ui/jsx-runtime";
+mount(jsxs(Window, { title: "W", children: [
+  jsx(Link, { label: "A link", focusKey: "link", onPress: () => {} }),
+  jsx(Field, { label: "A choice", children: jsx(Choice, { options: ["a", "b"], value: 0, onChange: () => {} }) }),
+] }), { open: true });"#,
+        r#"export default {
+  "the labels": async (game, assert) => {
+    for (const theme of [0, 1, 2, 3]) {
+      game.ui.theme(theme);
+      await game.frames(40);   // (a theme's colours ease in)
+      const row = game.ui.find({ focusKey: "link" }), link = row.id;
+      const label = game.ui.findAll({ kind: "Text" }, { within: row })[0];
+      assert.equal(game.ui.layout(label.id).x, game.ui.layout("A choice").x, `theme ${theme}: the labels' start`);
+      game.ui.click(link);   // (the window given the focus, then the keys' look)
+      game.ui.nav("up");
+      await game.frames(1);
+      assert.equal(game.ui.focused().control, link, "the link focused");
+      await game.frames(40);
+      assert.equal(game.ui.look(link).background[3], 0, `theme ${theme}: the row's fill alone`);
+    }
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace("\"ui.hud\"", "\"ui.window\"")
+        .replace("\"settings\":", "\"themes\": [\"themes/tight.theme.toml\"], \"settings\":");
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    s.write("themes/tight.theme.toml", "name = \"Tight\"\n[sizes]\nspace = [0, 3, 6, 9, 12, 18, 24, 36, 48]\n");
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the labels").status, Status::Passed, "{r:#?}");
+}
+
 /// `notify()` from a script: drawn in the engine's tree, replaced by its key, gone after its time.
 #[test]
 fn a_scripts_notice_is_drawn_replaced_and_gone() {
@@ -1365,6 +1572,70 @@ mount(jsx(Window, { title: "Dbg", children: jsx(Text, { children: "inside" }) })
     assert_eq!(status_of(&r, "its key toggles the page").status, Status::Passed, "{r:#?}");
 }
 
+/// `game.ui.wheel` turns the mouse wheel as the renderer gives it to the UI: over a node it scrolls the Scroll under
+/// it, a notch's fling gliding about 100 virtual px; a fraction is a touchpad's move, followed at once; with no target it
+/// turns where the pointer was left, and it says why when the pointer is off the picture or the notches are none.
+#[test]
+fn the_wheel_scrolls_the_scroll_under_the_pointer() {
+    let s = a_mod(
+        "wheel",
+        r#"import { Scroll, Text, Window, mount, styles } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const st = styles({ box: { size: { height: 200 } } });
+const lines = Array.from({ length: 60 }, (_, i) => jsx(Text, { children: `Line ${i}` }, i));
+mount(jsx(Window, { title: "W", children: jsx(Scroll, { style: st.box, children: lines }) }), { open: true });"#,
+        r#"export default {
+  "the wheel": async (game, assert) => {
+    await game.frames(2);
+    const box = game.ui.find({ kind: "Scroll" });
+    const at = () => game.ui.scroll(box).offset;
+    assert.equal(at(), 0, "at the top");
+    // (two notches over a line of it, given with the next frame: a fling, which glides 100 px a notch)
+    game.ui.wheel("Line 1", 1);
+    game.ui.wheel(null, 1);   // (the same place before the frame: they add up)
+    assert.equal(at(), 0, "nothing until the next frame's present");
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 200) < 1, `two notches down: ${at()}`);
+    // (half a unit where the pointer is: a touchpad's move, 20 px at once, then its glide reckoned over the frame's
+    //  dt (1/60 s): half of half its speed, 15 px more)
+    game.ui.wheel(null, 0.5);
+    await game.frames(1);
+    assert.ok(Math.abs(at() - 220) < 1, `a touchpad's half unit, with the frame that takes it: ${at()}`);
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 235) < 1, `a touchpad's half unit and its glide: ${at()}`);
+    // (up, the default one notch, over the Scroll itself)
+    game.ui.wheel(box, -1);
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 135) < 1, `a notch up: ${at()}`);
+    game.ui.wheel(box, -100);
+    await game.frames(60);
+    assert.equal(at(), 0, "never past the top");
+    // (what it refuses: no notches, not a number, a fraction the UI takes as whole notches, two places in one frame)
+    assert.throws(() => game.ui.wheel(box, 0), /not 0/);
+    assert.throws(() => game.ui.wheel(box, null), /a number/);
+    assert.throws(() => game.ui.wheel(box, 1.0005), /0\.001/);
+    // (more than 0.001 as given, less once in f32, as the UI gets it)
+    assert.throws(() => game.ui.wheel(box, 64.001001), /0\.001/);
+    // (a turn at another place before the frame is refused and moves nothing: the pointer stays where the first
+    //  one turned, and the wheel there adds to it)
+    game.ui.wheel(box, 1);
+    assert.throws(() => game.ui.wheel("Line 1", 1), /another place/);
+    game.ui.wheel(null, 1);
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 200) < 1, `the two turns over the Scroll, the refused one not: ${at()}`);
+    // (the pointer off the picture: moved off it, or a drag that ended there)
+    game.ui.hover(null);
+    assert.throws(() => game.ui.wheel(null), /off the picture/);
+    game.ui.move(game.ui.window("W"), -3000, 0);
+    assert.throws(() => game.ui.wheel(null), /off the picture/);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.window"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the wheel").status, Status::Passed, "{r:#?}");
+}
+
 #[test]
 fn a_test_file_that_does_not_load_is_one_error() {
     let s = a_mod("no-load", "", "export default { oops: () => {} ");
@@ -1454,9 +1725,19 @@ fn examples() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples")
 }
 
-/// Every example mod's own tests, on the fake game: each must pass.
-#[test]
-fn every_example_passes_its_tests() {
+/// The tests the examples' own tests and the other system mods' are split into, by the mod (the `k`th of the sorted
+/// folders in shard `k % n`): one game runs at a time in a process, so the mods of one test ran one after another, and
+/// that test was the slowest of all.
+const EXAMPLE_SHARDS: usize = 6;
+const SYSTEM_MOD_SHARDS: usize = 6;
+
+/// Of `dirs`, shard `i`'s of `n` (the `k`th in shard `k % n`).
+fn shard_of(dirs: Vec<PathBuf>, i: usize, n: usize) -> Vec<PathBuf> {
+    dirs.into_iter().enumerate().filter(|(k, _)| k % n == i).map(|(_, d)| d).collect()
+}
+
+/// Every example mod's own tests, on the fake game, shard `i` of [`EXAMPLE_SHARDS`] of them: each must pass.
+fn every_example_passes_its_tests(i: usize) {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(examples())
         .expect("the examples")
         .flatten()
@@ -1465,6 +1746,7 @@ fn every_example_passes_its_tests() {
         .collect();
     dirs.sort();
     assert!(dirs.len() >= 30, "the examples: {dirs:?}");
+    let dirs = shard_of(dirs, i, EXAMPLE_SHARDS);
     // (beside the other tests: an example's tests that time their script CPU are TIMED's, run alone by
     // every_example_passes_its_timed_tests; a read of cpuScale here fails: each example's thread refuses it. The examples
     // run side by side, a thread each, as every_system_mod_passes_its_tests runs the system mods: a run's state is its
@@ -1633,7 +1915,7 @@ fn system_mod_timed_tests_pass(name: &str) {
 /// not by count: a slow test dealt into a shard with its share of the others made that shard the slowest test of all.
 /// A test missing here only unbalances the shards, it never drops out of them.
 const SHARD_COST: [(&str, &str, u32); 14] = [
-    ("menu", "search: finds mods and what they hold", 13_000),
+    ("menu", "search: finds mods and what they hold", 2_500),
     ("menu", "every tab and page: the keys light a labelled row whole", 6_000),
     ("menu", "a section's title clicked toggles it", 3_300),
     ("menu", "compact: the card is a quarter of the screen wide", 3_300),
@@ -1730,10 +2012,9 @@ fn the_shards_by_cost_cover_each_test_once() {
     assert!(of[1..].iter().all(|&s| s != of[0]), "{of:?}");
 }
 
-/// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side: each must pass (tests
-/// that need the real game are skipped).
-#[test]
-fn every_system_mod_passes_its_tests() {
+/// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side, shard `i` of
+/// [`SYSTEM_MOD_SHARDS`] of them: each must pass (tests that need the real game are skipped).
+fn every_system_mod_passes_its_tests(i: usize) {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(system_mods())
         .expect("game/mods")
         .flatten()
@@ -1747,6 +2028,7 @@ fn every_system_mod_passes_its_tests() {
         assert!(dirs.iter().any(|d| d.ends_with(name)), "{name}: no game/mods/{name}/test (COST_TIMED)");
     }
     dirs.retain(|d| !COST_TIMED.iter().any(|(n, _)| d.ends_with(n)));
+    let dirs = shard_of(dirs, i, SYSTEM_MOD_SHARDS);
     let failed: Vec<String> = std::thread::scope(|scope| {
         let handles: Vec<_> = dirs
             .iter()
@@ -1825,6 +2107,31 @@ shards! {
     the_progress_passes_its_tests_0: "progress", 0;
 }
 
+/// The examples' and the other system mods' shards, a test each.
+macro_rules! mod_shards {
+    ($($test:ident: $f:ident, $i:literal;)*) => {$(
+        #[test]
+        fn $test() {
+            $f($i);
+        }
+    )*};
+}
+
+mod_shards! {
+    every_example_passes_its_tests_0: every_example_passes_its_tests, 0;
+    every_example_passes_its_tests_1: every_example_passes_its_tests, 1;
+    every_example_passes_its_tests_2: every_example_passes_its_tests, 2;
+    every_example_passes_its_tests_3: every_example_passes_its_tests, 3;
+    every_example_passes_its_tests_4: every_example_passes_its_tests, 4;
+    every_example_passes_its_tests_5: every_example_passes_its_tests, 5;
+    every_system_mod_passes_its_tests_0: every_system_mod_passes_its_tests, 0;
+    every_system_mod_passes_its_tests_1: every_system_mod_passes_its_tests, 1;
+    every_system_mod_passes_its_tests_2: every_system_mod_passes_its_tests, 2;
+    every_system_mod_passes_its_tests_3: every_system_mod_passes_its_tests, 3;
+    every_system_mod_passes_its_tests_4: every_system_mod_passes_its_tests, 4;
+    every_system_mod_passes_its_tests_5: every_system_mod_passes_its_tests, 5;
+}
+
 /// Every shard of COST_TIMED is a test above: a mod's shards can't grow unseen past its tests.
 #[test]
 fn every_shard_is_a_test() {
@@ -1832,6 +2139,17 @@ fn every_shard_is_a_test() {
     for (name, n) in COST_TIMED {
         let ours = src.matches(&format!(": \"{name}\", ")).count();
         assert_eq!(ours, n, "{name}: {n} shards in COST_TIMED, {ours} in shards!");
+    }
+    for (f, n) in
+        [("every_example_passes_its_tests", EXAMPLE_SHARDS), ("every_system_mod_passes_its_tests", SYSTEM_MOD_SHARDS)]
+    {
+        // (each of the shards 0..n registered once: a shard missing or twice drops its mods' tests unseen)
+        let ours = src.matches(&format!(": {f}, ")).count();
+        assert_eq!(ours, n, "{f}: {n} shards, {ours} in mod_shards!");
+        for i in 0..n {
+            let at = src.matches(&format!(": {f}, {i};")).count();
+            assert_eq!(at, 1, "{f}: shard {i} {at} times in mod_shards!");
+        }
     }
 }
 
@@ -2882,6 +3200,81 @@ actor({ id: "Esc", from: "Enemy_Tilde", components: { Life: { "LifeParameters/A~
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// A map's frame is the test's `mapFrames` (an area's floors none; a floor's height null, its places and rooms none,
+/// unless the test gives them), and the pictures it, a dungeon's floors and
+/// `mapIcons` name are shown as the game's would be (made up, the map picture of its frame's proportions); a picture or
+/// an icon the test's data has not fails.
+#[test]
+fn a_maps_frame_picture_and_icons_come_from_the_tests_data() {
+    let s = a_mod(
+        "map-frame",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import { Box, Icon, Image, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+let n = 0;
+update.on(async () => {
+  if (++n !== 2) return;
+  const f = await read.mapFrame("Meadow_Child");
+  log.info(`frame ${JSON.stringify(f)} ${JSON.stringify(await read.mapFrame("Nowhere"))}`);
+  const cave = await read.mapFrame("Cave");
+  // (three lines: one would pass a log line's length)
+  const { drawn, floors, ...rest } = cave;
+  log.info(`drawn ${JSON.stringify(drawn)}`);
+  log.info(`floors ${JSON.stringify(floors)}`);
+  log.info(`cave ${JSON.stringify(rest)}`);
+  mount(jsx(Box, { children: [
+    jsx(Image, { map: f.picture, style: { size: { width: 200, height: 100 } } }),
+    jsx(Image, { map: cave.floors[1].back }),
+    jsx(Image, { map: "Other_00" }),
+    jsx(Icon, { mapIcon: "MapIconChest_00" }),
+    jsx(Icon, { mapIcon: "MapIconChest_01", mapIconFrame: "MapIconChest_00" }),
+    jsx(Icon, { mapIcon: "MapIconChest_00", grey: true }),
+    jsx(Icon, { mapIcon: "MapIconNone_00" }),
+  ] }), { surface: "hud", region: "top-left" });
+});"#,
+        r#"export default {
+  "frames and pictures": async (game, assert) => {
+    const frame = { location: "Meadow", picture: "Meadow_Child_00", left: -100, right: 100, top: -50, bottom: 50 };
+    const b1 = { name: "B1", back: "Cave_B1_Back", main: "Cave_B1_Main", y: 80, places: ["0000000000000010"], rooms: [2] };
+    const floors = [{ name: "1F", back: "Cave_1F_Back", main: null }, b1];
+    const cave = { location: "Cave", picture: null, left: 0, right: 30, top: 0, bottom: 10, floors,
+      drawn: { left: 0.25, top: 0, right: 0.75, bottom: 1 } };
+    game.contentData({ mapFrames: { Meadow_Child: frame, Cave: cave }, mapIcons: ["MapIconChest_00", "MapIconChest_01"] });
+    game.enterMap("test-field");
+    await game.waitFor(() => game.logs.some((l) => l.text.startsWith("cave ")), 60);
+    await game.frames(3);
+    const line = game.logs.find((l) => l.text.startsWith("frame ")).text;
+    assert.equal(line, `frame ${JSON.stringify({ ...frame, floors: [], drawn: { left: 0, top: 0, right: 1, bottom: 1 } })} null`,
+      "an area's floors: none, its picture drawn on whole");
+    const { drawn, floors: _, ...rest } = cave;
+    assert.equal(game.logs.find((l) => l.text.startsWith("cave ")).text, `cave ${JSON.stringify(rest)}`);
+    assert.equal(game.logs.find((l) => l.text.startsWith("drawn ")).text, `drawn ${JSON.stringify(drawn)}`, "its own drawn part");
+    assert.equal(game.logs.find((l) => l.text.startsWith("floors ")).text,
+      `floors ${JSON.stringify([{ ...floors[0], y: null, places: [], rooms: [] }, b1])}`,
+      "a floor's height, places and rooms: the test's, else none");
+    const map = game.ui.image("map:Meadow_Child_00");
+    assert.deepEqual([map.state, map.width, map.height], ["ready", 144, 72], "72 high, its frame's proportions");
+    const floor = game.ui.image("map:Cave_B1_Back");
+    assert.deepEqual([floor.state, floor.width, floor.height], ["ready", 216, 72], "a floor's picture, its frame's");
+    assert.equal(game.ui.image("map:Other_00").state, "failed");
+    const chest = game.ui.image("mapIcon:MapIconChest_00");
+    assert.deepEqual([chest.state, chest.width, chest.height], ["ready", 16, 16]);
+    assert.equal(game.ui.image("mapIcon:MapIconChest_01/MapIconChest_00").state, "ready", "framed by another icon");
+    assert.equal(game.ui.image("mapIcon:MapIconChest_00?grey").state, "ready", "in grey, an image of its own");
+    const none = game.ui.image("mapIcon:MapIconNone_00");
+    assert.equal(none.state, "failed");
+    assert.match(none.why, /no map icon of that name/);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.hud\", \"content.read\"")));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "frames and pictures");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// The two mods of the lib-and-dependent example (each in a folder of its own, beside the other) pass their tests.
 #[test]
 fn the_library_and_its_dependent_pass_their_tests() {
@@ -3414,6 +3807,19 @@ changed.on("warn_at", () => {
   ]));
   if (value === 4) log.info(String(items.clearEquipment("accessory")));
   if (value === 5) log.info(String(items.selectNativeItem("Item_NayruLove")));
+  if (value === 8) log.info(JSON.stringify([
+    items.setEquipment("boots", "Armor_Adult_HeavyBoot"),
+    items.setEquipmentWorn("boots", true),
+  ]));
+  if (value === 9) log.info(JSON.stringify([
+    items.setEquipmentWorn("boots", false),
+    items.setEquipment("boots", "Armor_Adult_HoverBoot"),
+    items.equipmentWorn("boots"),
+    items.equipmentWorn("accessory"),
+  ]));
+  if (value === 10) log.info(JSON.stringify([
+    items.equipmentWorn("boots"), items.equipmentWorn("accessory"),
+  ]));
 });
 "#,
         r#"
@@ -3421,6 +3827,7 @@ const shield = "PlayerStatus.EquipShield";
 const mask = "PlayerStatus.EquipHeadArmor";
 const worn = "PlayerStatus.IsActiveHeadArmor";
 const mp = "PlayerStatus.MP";
+const boots = "PlayerStatus.EquipBoot";
 
 async function enter(game) {
   game.enterMap("test-field", { age: "child" })
@@ -3470,6 +3877,34 @@ export default {
     await game.frames(2);
     assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
     assert.equal(game.flag(worn), 1);
+  },
+  "stopping restores the worn boots and leaves the worn mask alone": async (game, assert) => {
+    await enter(game);
+    game.setState({ age: "adult" });
+    game.setHeld("Armor_Adult_HeavyBoot", 1).setHeld("Armor_Adult_HoverBoot", 1);
+    game.setFlag(worn, true, { kind: "bool" });
+    game.setSetting("warn_at", 8);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [true, true]);
+    assert.equal(game.flag(boots), "Armor_Adult_HeavyBoot");
+    game.saveGame(0);
+    await game.frames(4);
+
+    game.setSetting("warn_at", 9);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [true, true, false, true]);
+    assert.equal(game.flag(boots), "Armor_Adult_HoverBoot");
+    assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
+
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(boots), "Armor_Adult_HeavyBoot");
+    assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
+    assert.equal(game.flag(worn), 1);
+    await game.turnOn();
+    game.setSetting("warn_at", 10);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [true, true]);
   },
   "a later magic spend and player gear pick take precedence": async (game, assert) => {
     await enter(game);
@@ -3569,5 +4004,5 @@ export default {
         .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write", "items.read", "ui.hud"]"#);
     s.write("mod.toml", crate::testing::toml_of(&manifest));
     let r = run_dir(&s, None);
-    assert_eq!(r.counts(), (9, 0, 0), "{r:#?}");
+    assert_eq!(r.counts(), (10, 0, 0), "{r:#?}");
 }

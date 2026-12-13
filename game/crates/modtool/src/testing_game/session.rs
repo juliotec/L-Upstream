@@ -305,6 +305,8 @@ impl Session {
             decode: Some(Arc::new(api::services::ogg::Ogg)),
             streams: Some(Arc::new(api::services::ogg::Ogg)),
             reader: Some(Arc::clone(&reader) as Arc<dyn api::services::host::ContentReader>),
+            // (the game's own pictures as the test's data names them: map pictures and map icons, made up)
+            icons: Some(Arc::clone(&reader) as Arc<dyn api::services::host::ItemIcons>),
             // (the menu's Mods tab, for longshot/mods-host: a test gives it, game.modsTab)
             mods_tab: Some(Arc::new(super::menu::FakeModsTab) as Arc<dyn api::services::host::ModsTabHost>),
             // (the settings a restart applies, as a test gives them: game.menu.status({ restart }))
@@ -349,6 +351,7 @@ impl Session {
         game_core::pause::fake_reset(&main);
         game_core::attach::fake_reset(&main);
         game_core::pose::fake_reset(&main);
+        game_core::materials::fake_reset(&main);
         game_core::anim::fake_reset(&main);
         let grants = default_grants(&manifest);
         let manifest_for_systems = Arc::clone(&manifest);

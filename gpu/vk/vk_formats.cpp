@@ -48,29 +48,44 @@ bool r5g5b5a1_sampled() {
     return known == 1;
 }
 
-/// A 24-bit depth format, or its 32-bit float twin where the GPU cannot render to it or sample it (AMD's GPUs have
-/// neither X8_D24_UNORM_PACK32 nor D24_UNORM_S8_UINT as depth attachments: RDNA 2, 3 and 4). The twin is used only
-/// where the GPU can render to it, sample it and copy into and out of it (D32_SFLOAT_S8_UINT need not be sampled nor
-/// copied: VUID-vkCmdCopyBufferToImage-dstImage-01997); otherwise the D24 format is kept.
+/// A 24-bit depth format, or its 32-bit float twin where the GPU cannot render to it (AMD's GPUs have neither
+/// X8_D24_UNORM_PACK32 nor D24_UNORM_S8_UINT as depth attachments: RDNA 2, 3 and 4). The twin is used where the GPU can
+/// render to it; its optional features (sampling, copying into and out of it) are honored by the image's usage and the
+/// copy paths (vk_texture.cpp, vk_xfer.cpp), so a twin the GPU cannot sample is still a working depth target. The
+/// choice is made once for both D24 formats, from both queries, and published in a single store: the host and the
+/// replay thread reach it on different threads (texture creation notifications, nvn_block_size, texture_get), and no
+/// intermediate value is ever observable.
 VkFormat depth24_or_32(VkFormat d24, VkFormat d32) {
-    static signed char known[2] = {-1, -1};
-    signed char& k = known[d24 == VK_FORMAT_D24_UNORM_S8_UINT ? 1 : 0];
-    if (k < 0) {
-        const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                          VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-        const VkFormatFeatureFlags twin = need | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
-                                          VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
-        VkFormatProperties p{}, q{};
-        vkGetPhysicalDeviceFormatProperties(dev.physical, d24, &p);
-        k = (p.optimalTilingFeatures & need) == need ? 1 : 0;
-        if (!k) {
-            vkGetPhysicalDeviceFormatProperties(dev.physical, d32, &q);
-            k = (q.optimalTilingFeatures & twin) == twin ? 0 : 1;
-            if (k) logf("vk: depth format %d not supported by this GPU, nor its twin %d: kept", (int)d24, (int)d32);
-            else logf("vk: depth format %d not supported by this GPU: %d used instead", (int)d24, (int)d32);
+    static signed char known[2];
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const VkFormatFeatureFlags attach = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        VkFormatProperties p[2]{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_X8_D24_UNORM_PACK32, &p[0]);
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_D24_UNORM_S8_UINT, &p[1]);
+        VkFormatProperties q[2]{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_D32_SFLOAT, &q[0]);
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_D32_SFLOAT_S8_UINT, &q[1]);
+        for (int i = 0; i < 2; i++) {
+            const VkFormatFeatureFlags d24f = p[i].optimalTilingFeatures, d32f = q[i].optimalTilingFeatures;
+            // (a format renders where the GPU makes it a depth-stencil attachment; sampling and transfer stay optional,
+            // honored where the image is made and the copies run)
+            if (d24f & attach)
+                known[i] = 1;
+            else if (d32f & attach) {
+                known[i] = 0;
+                logf("vk: depth format %d not supported by this GPU: %d used instead%s", (int)(i ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_X8_D24_UNORM_PACK32),
+                     (int)(i ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT),
+                     (d32f & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ? "" : " (not sampled)");
+            } else {
+                known[i] = 1;
+                logf("vk: depth format %d not supported by this GPU, nor its twin %d: kept", (int)(i ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_X8_D24_UNORM_PACK32),
+                     (int)(i ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT));
+            }
         }
-    }
-    return k ? d24 : d32;
+    });
+    return known[d24 == VK_FORMAT_D24_UNORM_S8_UINT ? 1 : 0] ? d24 : d32;
+}
 }
 } // namespace
 

@@ -191,6 +191,7 @@ values = [
   { name = "shield", doc = "The shield slot." },
   { name = "tunic", doc = "The tunic slot." },
   { name = "accessory", doc = "The accessory assigned to D-pad Up." },
+  { name = "boots", doc = "The footwear assigned to D-pad Down." },
 ]
 
 [[record]]
@@ -924,6 +925,15 @@ fields = [
   { name = "offset", type = "ActorPoint", doc = "From the bone, in metres in the bone's own space; left out, none." },
   { name = "rotation", type = "ActorAngles", doc = "Turned from the bone, in degrees; left out, none." },
   { name = "mode", type = "AttachMode", doc = "How it follows the bone; left out, `follow`." },
+]
+
+[[record]]
+name = "MaterialState"
+since = "0.1"
+doc = "One material of an actor's model as `materials` reads it."
+fields = [
+  { name = "name", type = "string", doc = "Its name in the game's model." },
+  { name = "visible", type = "bool", doc = "Shown now, by the game and the mods together." },
 ]
 
 [[record]]
