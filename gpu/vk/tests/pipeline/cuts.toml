@@ -304,6 +304,14 @@ replace = [["unlink(temporary_.c_str()) && errno != ENOENT", "false"]]
 source = "gpu/vk/vk_draw.cpp"
 block = "void pipeline_cache_save(bool force) {"
 
+# (pipeline_cache_save, the claim-contention case: the save with its busy flag wrapped in ClaimBarrierAtomic, so the
+# waiters' busy.load() joins a two-thread barrier at the claim boundary. The other cases run the unmodified cut above,
+# which the play-cache check shares, so this one carries the replace alone.)
+[pcache_save_claim]
+source = "gpu/vk/vk_draw.cpp"
+block = "void pipeline_cache_save(bool force) {"
+replace = [["    static std::atomic<bool> busy{false};", "    static ClaimBarrierAtomic busy;"]]
+
 # (pipeline_play_cache: the play caches, the fetch lock as it is, the start's read and pcache_saved_now)
 [play_cache]
 source = "gpu/vk/vk_draw.cpp"
