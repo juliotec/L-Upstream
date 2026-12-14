@@ -12,8 +12,12 @@ too small (shadow acne). The checks:
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -21,6 +25,49 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def read(root, rel):
     with open(os.path.join(root, rel), encoding="utf-8") as f:
         return f.read()
+
+
+def compiled_bias_check(root):
+    """The cut's bias block, compiled and run against command stubs (F3: the text checks alone would pass with the
+    forced-unorm representation unlinked). Returns (skip_reason, fail_reason): one of the two is set."""
+    root = Path(root)
+    cxx = shutil.which("clang++") or shutil.which("g++")
+    if not cxx:
+        return "no C++ compiler", None
+    vh = os.environ.get("LONGSHOT_VULKAN_HEADERS") or os.environ.get("LS_VULKAN_HEADERS")
+    if not vh or not (Path(vh) / "vulkan" / "vulkan_core.h").exists():
+        return "no Vulkan headers", None
+    with tempfile.TemporaryDirectory(prefix="d24bias-") as td:
+        td = Path(td)
+        cut = td / "cut"   # (the fixture #includes "cut/<name>.inc", the build dir on the path)
+        for name in ("d24_bias_tail", "tie_dyn_types"):
+            r = subprocess.run([sys.executable, "-I", str(root / "tests" / "tools" / "cuts.py"),
+                                "cuts", str(cut), name, "--dir", str(root / "gpu" / "vk" / "tests" / "draw"),
+                                "--build", str(td)], capture_output=True, text=True)
+            if r.returncode:
+                return "the cut %s does not generate: %s" % (name, r.stderr.strip().splitlines()[-1:]), None
+        common = ["-std=c++17", "-Wno-everything", "-I" + str(root), "-I" + str(root / "tests" / "support"),
+                  "-I" + str(root / "third_party" / "doctest"), "-I" + str(vh), "-I" + str(td)]
+        objs = []
+        for src, obj in (("gpu/vk/tests/draw/d24_bias_tail.cpp", "main"),
+                         ("tests/support/doctest_main.cpp", "doctest_main"),
+                         ("tests/support/env_windows.cpp", "env")):
+            r = subprocess.run([cxx, "-c"] + common + ["-o", str(td / (obj + ".o")), src],
+                                cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if r.returncode:
+                return None, "the cut's check does not compile: " + " ".join(r.stderr.splitlines()[-6:])
+            objs.append(td / (obj + ".o"))
+        exe = td / ("d24_bias_tail.exe" if os.name == "nt" else "d24_bias_tail")
+        r = subprocess.run([cxx] + [str(o) for o in objs] + ["-o", str(exe)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode:
+            return None, "the cut's check does not link: " + " ".join(r.stderr.splitlines()[-6:])
+        env = dict(os.environ, LS_REPO=str(root), LS_BUILD=str(td))
+        r = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=env, timeout=120)
+        if r.returncode:
+            return None, "the cut's check failed: " + " ".join(r.stdout.splitlines()[-12:])
+    return None, None
 
 
 def main(argv=None):
@@ -74,6 +121,15 @@ def main(argv=None):
     zb = draw.find("if (!dev.depth_bias_clamp) d.bias[1] = 0.0f;")
     check(sb >= 0 and zb > sb and zb < draw.find("if (DYN_CHANGED(bias)"),
           "the game's bias clamp is 0 on a device without depthBiasClamp (00790, 08950)")
+
+    # (F3: the text checks above prove the shape of the code; the cut's check proves it behaves. It compiles the bias
+    # block from the source and runs it against command stubs, so a bias that would reach Vulkan without the
+    # forced-unorm representation fails here, not in the game.)
+    skip, fail = compiled_bias_check(a.source)
+    if skip:
+        print("skip  the cut's bias check: " + skip)
+    elif fail:
+        fails.append(fail)
 
     if fails:
         print("%d check(s) failed" % len(fails))
