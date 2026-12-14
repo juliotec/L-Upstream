@@ -16,6 +16,9 @@ ls_test(jitter_tie_bias_replay SOURCES jitter_tie_bias.cpp NO_DOCTEST CUTS tie_c
         tie_state_head tie_state_tail DEFINES TIE_REPLAY NEEDS vulkan_headers
         FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(mask_history_retire SOURCES mask_history_retire.cpp CUTS mask_retire)
+ls_test(history_view_failure SOURCES history_view_failure.cpp CUTS mask_retire history_blend taau_typed_upscale
+        NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk"
+        FLAGS -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable WARN)
 ls_test(mesh_args_cleanup SOURCES mesh_args_cleanup.cpp NO_DOCTEST CUTS mesh_args FLAGS -O0 WARN)
 ls_test(history_guard SOURCES history_guard.cpp CUTS history_guard FLAGS -Wall -Wextra)
 # (batch 15-16: the pass start's and the game's barriers, vk_work.h's counts; the pass hazard; the last picks' textures)
