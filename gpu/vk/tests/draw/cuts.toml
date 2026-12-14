@@ -220,6 +220,10 @@ between = [
   "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {",
 ]
 
+[history_blend]
+source = "gpu/vk/vk_draw.cpp"
+block = "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {"
+
 [mesh_args]
 source = "gpu/vk/vk_draw.cpp"
 parts = [
