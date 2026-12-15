@@ -42,6 +42,18 @@ consteval std::pair<u64, u64> MaskValueFromEncoding(const char data[20]) noexcep
 
 namespace {
 
+// The number of opcodes, derived from the X-macro list itself, so the table
+// arrays track the list: removing or adding an opcode resizes them, instead
+// of leaving a zero-initialized entry behind.
+constexpr size_t CountOpcodes() {
+    size_t n = 0;
+#define INST(name, cute, encode) ++n;
+#include "maxwell.inc"
+#undef INST
+    return n;
+}
+constexpr size_t const NUM_OPCODES = CountOpcodes();
+
 // The decode table: one entry per opcode, in X-macro order, with its mask and value
 // precomputed at compile time. Every opcode's encoding specifies the top 3 bits of the
 // 16-bit opcode field (bits 63, 62, 61 of the insn), so an insn can only match an opcode
@@ -54,7 +66,7 @@ struct Entry {
     Opcode opcode;
 };
 
-constexpr Entry const ENTRIES[283] = {
+constexpr Entry const ENTRIES[NUM_OPCODES] = {
 #define INST(name, cute, encode) { MaskValueFromEncoding(encode).first, MaskValueFromEncoding(encode).second, Opcode::name },
 #include "maxwell.inc"
 #undef INST
@@ -86,8 +98,8 @@ constexpr std::array<Group, 8> const GROUPS = BuildGroups();
 
 // ENTRIES stable-sorted by group: the entries of group g, in X-macro order, occupy
 // SORTED[GROUPS[g].start .. GROUPS[g].start + GROUPS[g].count).
-constexpr std::array<Entry, 283> BuildSorted() {
-    std::array<Entry, 283> sorted{};
+constexpr std::array<Entry, NUM_OPCODES> BuildSorted() {
+    std::array<Entry, NUM_OPCODES> sorted{};
     size_t pos[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
     for (const auto& e : ENTRIES) {
         auto const g = (e.value >> 61) & 7;
@@ -96,7 +108,21 @@ constexpr std::array<Entry, 283> BuildSorted() {
     return sorted;
 }
 
-constexpr std::array<Entry, 283> const SORTED = BuildSorted();
+constexpr std::array<Entry, NUM_OPCODES> const SORTED = BuildSorted();
+
+// F5: the grouping holds only if every encoding fixes the top 3 bits of the
+// opcode field (bits 63, 62, 61 of the insn) - a wildcard there would let one
+// encoding be reachable from more than one group, which the table cannot
+// represent. Check it at compile time.
+constexpr bool AllMasksFixGroupBits() {
+    for (const auto& e : ENTRIES) {
+        if (((e.mask >> 61) & 7) != 7)
+            return false;
+    }
+    return true;
+}
+static_assert(AllMasksFixGroupBits(),
+              "every opcode's encoding must fix the top 3 bits of the opcode field (the group bits)");
 }   // namespace
 
 Opcode Decode(u64 insn) {
