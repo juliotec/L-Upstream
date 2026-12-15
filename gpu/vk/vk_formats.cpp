@@ -86,7 +86,6 @@ VkFormat depth24_or_32(VkFormat d24, VkFormat d32) {
     });
     return known[d24 == VK_FORMAT_D24_UNORM_S8_UINT ? 1 : 0] ? d24 : d32;
 }
-}
 } // namespace
 
 VkFormatInfo vk_format(int nvn_format) {
