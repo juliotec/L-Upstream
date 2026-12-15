@@ -46,6 +46,7 @@ std::atomic<Fault> fault{NONE};
 std::atomic<int> queries{0}, copies{0}, writes{0}, replacements{0}, save_errors{0}, start_errors{0};
 std::atomic<bool> copy_blocked{false}, allow_copy{false}, allow_entrants{false};
 std::atomic<int> in_flight{0}, max_in_flight{0};
+std::atomic<int> claim_failed{0};   // (F2: a caller's failed initial exchange, acknowledged before the worker is released)
 std::atomic<bool> hold_entrants{false};
 std::atomic<int> entrants_in{0};
 // The claim-contention case wraps the cut function's busy flag in this stand-in, whose load() joins a two-thread
@@ -55,6 +56,7 @@ std::atomic<bool> barrier_armed{false};
 int barrier_count{0};  // 0 = nobody at the barrier; 1 = one waiter holding; 2 = both arrived, release.
 std::mutex barrier_mutex;
 std::condition_variable barrier_cv;
+thread_local bool claimed = false;   // (F2: per-caller, set on its failed initial exchange so the wait loop does not re-count it)
 struct ClaimBarrierAtomic {
     std::atomic<bool> value{false};
     ClaimBarrierAtomic() = default;
@@ -73,11 +75,18 @@ struct ClaimBarrierAtomic {
         }
         return v;
     }
-    bool exchange(bool v) { return value.exchange(v); }
+    bool exchange(bool v) {
+        const bool prev = value.exchange(v);
+        if (prev && !claimed) {   // (F2: the caller's failed initial exchange, acknowledged before the worker is released)
+            claimed = true;
+            ++claim_failed;
+        }
+        return prev;
+    }
     void store(bool v) { value.store(v); }
     void operator=(bool v) { value.store(v); }
     operator bool() const { return value.load(); }
-}
+};
 #define EXPECT(c) do { if (!(c)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
 void logf(const char* fmt, ...) {
@@ -370,32 +379,45 @@ static int run(const std::string& name) {
         // two separate steps. Two forced callers spinning there can both read busy false before either sets it, so both
         // enter while the first save is still going and two save bodies run at once. The fix claims with busy.exchange(true),
         // so only one waiter enters. The busy flag is ClaimBarrierAtomic (the cut substitutes it): its load() joins a
-        // two-thread barrier on observing false, so the waiters read false in lock-step at the claim boundary. The
-        // background save is held in the copy stub (BLOCK_COPY); hold_entrants holds any entrant there, so a double entry
-        // piles up and shows as max_in_flight > 1.
+        // two-thread barrier on observing false, so in the split claim the waiters read false in lock-step and enter
+        // together, while the fix's exchange never joins and lets only one in. The background save is held in the copy
+        // stub (BLOCK_COPY); the copy stub holds the entrants (hold_entrants) and counts the save bodies in flight
+        // (in_flight), so a double entry piles up and shows as max_in_flight > 1.
+        // (F2) Each caller's failed initial exchange is acknowledged by the stand-in before the worker is released, so
+        // both callers have attempted the claim when the worker is released. (F3) The overlap is caught by the
+        // final max_in_flight check: in the split claim both save bodies pile up in the copy stub at once,
+        // so max_in_flight reaches 2; the fix serializes the entrants, so it stays at 1.
         pcache_built_since_save = 32;
         fault = BLOCK_COPY;
         pipeline_cache_save(false);  // Detached worker: holds busy, reaches the copy stub.
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         while (!copy_blocked.load() && std::chrono::steady_clock::now() < end) Sleep(1);
         EXPECT(copy_blocked);
-        cache_size = 96;  // New data: every entrant writes, so its save body reaches the copy stub.
-        hold_entrants = true;
+        cache_size = 96;  // New data: every save body writes, so each reaches the copy stub.
+        hold_entrants = true;  // The entrants pile up in the copy stub while the worker still holds busy.
         barrier_armed = true;
         barrier_count = 0;
+        claim_failed = 0;
         std::atomic<bool> a_finished{false}, b_finished{false};
         std::thread a([&] { pipeline_cache_save(true); a_finished = true; });
         std::thread b([&] { pipeline_cache_save(true); b_finished = true; });
-        allow_copy = true;  // Release the worker: it finishes, and its Done drops busy=false.
-        while (entrants_in.load() < 1 && std::chrono::steady_clock::now() < end) Sleep(1);
-        EXPECT(entrants_in.load() >= 1);
-        const auto settle = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+        // (F2) Wait for both callers to acknowledge their failed initial exchange before releasing the worker.
+        while (claim_failed.load() < 2 && std::chrono::steady_clock::now() < end) Sleep(1);
+        EXPECT(claim_failed.load() >= 2);
+        // (F3) Release the worker: it finishes, and its Done drops busy=false. In the split claim the waiters read false
+        // in lock-step (the barrier) and enter together, piling up in the copy stub (hold_entrants holds them); the
+        // fix lets only one in, so the pile-up never reaches two.
+        allow_copy = true;  // The worker finishes, and its Done drops busy=false.
+        // (F3) In the split claim the waiters read false in lock-step (the barrier) and pile up in the copy
+        // stub (hold_entrants holds them): wait for two bodies in flight. The fix serializes the entrants,
+        // so the wait times out and the pile-up never forms.
+        const auto settle = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (entrants_in.load() < 2 && std::chrono::steady_clock::now() < settle) Sleep(1);
-        allow_entrants = true;
+        allow_entrants = true;  // Release the entrants: they finish the save body.
         a.join();
         b.join();
         EXPECT(a_finished && b_finished);
-        EXPECT(max_in_flight <= 1);  // The save bodies never overlap.
+        EXPECT(max_in_flight <= 1);  // The save bodies never overlap: the split claim is caught here.
         EXPECT(queries >= 3 && replacements >= 1 && new_file());
         EXPECT(save_errors == 0 && start_errors == 0);
     } else {
