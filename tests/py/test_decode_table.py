@@ -12,10 +12,13 @@ The fixture cuts the real Decode (and the table it reads) from the source and
 compiles it against a counting proxy for the insn: every (insn & mask) ==
 value comparison the cut code makes is counted. It then decodes every one of
 the 65536 16-bit fields and checks (a) the cut Decode agrees with a
-self-written linear scan over the real encodings (the reference), and (b) the
-most comparisons any one field took is below the 283 a full scan takes. The
-linear scan hits 283 on a field that matches no opcode (NOP); the table hits
-at most the size of the biggest group.
+self-written linear scan over the real encodings (the reference), (b) the
+decoder's own fallback path lines up with the reference's match path field for
+field (a valid NOP - a real match - is told from a decode miss - the no-match
+fallback - by the flags, not by the returned opcode), and (c) the most
+comparisons any one field took is below the 283 a full scan takes. The linear
+scan hits 283 on a field that matches no opcode (NOP); the table hits at most
+the size of the biggest group.
 
     python -I -B tests/py/test_decode_table.py [--cxx g++]
 """
@@ -63,6 +66,10 @@ enum class Opcode {
 // P2::operator==, which counts. P has no conversion to u64, so the built-in
 // operators never compete with the proxy's.
 int g_comparisons = 0;
+// Set by the cut Decode's no-match fallback (its ASSERT_MSG line), so the
+// fixture can record whether the decoder itself took the fallback path for
+// a field - not just what it returned.
+int g_fallback = 0;
 
 struct P2 {
     u64 v;
@@ -87,13 +94,22 @@ struct P {
 // first match winning, as Decode did before the table. It uses the real
 // consteval MaskValueFromEncoding, so it is the same reference the cut code
 // is measured against.
-Opcode ReferenceDecode(u64 insn) {
+// The reference reports whether it matched, so the fixture can compare the
+// decoder's own fallback flag (g_fallback) against the reference's matched
+// flag for every field (F4): a decoder that takes the fallback on a field the
+// reference matches (a dropped entry) is caught, not just a wrong opcode.
+struct ReferenceResult {
+    bool matched;
+    Opcode opcode;
+};
+
+ReferenceResult ReferenceDecode(u64 insn) {
 #define INST(name, cute, encode) \
     if (auto const p = MaskValueFromEncoding(encode); (insn & p.first) == p.second) \
-        return Opcode::name;
+        return { true, Opcode::name };
 #include "maxwell.inc"
 #undef INST
-    return Opcode::NOP;
+    return { false, Opcode::NOP };
 }
 
 
@@ -124,23 +140,34 @@ int main() {
 #undef INST
     size_t max_comparisons = 0;
     int mismatches = 0;
+    int fallback_on_match = 0;
+    int match_on_fallback = 0;
     int nop_by_match = 0;
     int nop_by_miss = 0;
     int real_matches = 0;
     for (u32 f = 0; f < 65536; ++f) {
         u64 insn = u64(f) << 48;
         g_comparisons = 0;
+        g_fallback = 0;
         auto a = DecodeCounted(P(insn));
         auto b = ReferenceDecode(insn);
         auto o = OracleMatch(insn);
-        if (a != b) {
+        if (a != b.opcode) {
             if (mismatches < 8)
-                std::printf("mismatch field %u: cut=%d ref=%d\n", f, int(a), int(b));
+                std::printf("mismatch field %u: cut=%d ref=%d\n", f, int(a), int(b.opcode));
             mismatches++;
         }
-        // F4: distinguish a valid NOP (a real match) from a decode miss (the
-        // no-match fallback). Both return Opcode::NOP, so the a == b check above
-        // cannot tell them apart; the oracle can.
+        // F4: compare the decoder's own fallback flag against the reference's
+        // matched flag, for every field. The a == b.opcode check above cannot
+        // tell a valid NOP (a real match) from a decode miss (the no-match
+        // fallback) - both return Opcode::NOP - but these flags can: a decoder
+        // that drops the real NOP entry takes the fallback on a field the
+        // reference matches, and a decoder that matches a field the reference
+        // misses would be a table entry the linear scan does not have.
+        if (g_fallback && b.matched)
+            fallback_on_match++;
+        if (!g_fallback && !b.matched)
+            match_on_fallback++;
         if (a == Opcode::NOP) {
             if (o.matched)
                 nop_by_match++;
@@ -154,6 +181,18 @@ int main() {
     }
     if (mismatches) {
         std::printf("FAIL: %d of 65536 fields decode differently from the linear scan\n", mismatches);
+        return 1;
+    }
+    // F4: the decoder's fallback path must line up with the reference's match
+    // path, field for field - a dropped entry (fallback where the reference
+    // matches) or a spurious one (a match where the reference misses) is a
+    // table/scan divergence the opcode equality above would miss.
+    if (fallback_on_match) {
+        std::printf("FAIL: the decoder took the no-match fallback on %d fields the linear scan matches (a dropped table entry)\n", fallback_on_match);
+        return 1;
+    }
+    if (match_on_fallback) {
+        std::printf("FAIL: the decoder matched %d fields the linear scan misses (a spurious table entry)\n", match_on_fallback);
         return 1;
     }
     // F4: the real NOP encoding must decode via a match, not the fallback, and
@@ -191,6 +230,11 @@ def run(cxx):
         table = ""
     decode = block(source, "Opcode Decode(u64 insn)").replace(
         "Opcode Decode(u64 insn)", "Opcode DecodeCounted(P insn)", 1)
+    # Record that the cut Decode took its no-match fallback, so the fixture can
+    # compare it against the reference's matched flag field for field (F4).
+    decode = decode.replace(
+        'ASSERT_MSG(false, "Invalid insn {:#016x}", insn);',
+        'g_fallback = 1;\n    ASSERT_MSG(false, "Invalid insn {:#016x}", insn);', 1)
     fixture = FIXTURE.replace("@@MASK@@", mask).replace("@@TABLE@@", table).replace("@@DECODE@@", decode)
     vk = ROOT / "gpu" / "vk"
     with tempfile.TemporaryDirectory(prefix="decode-table-") as tmp:
