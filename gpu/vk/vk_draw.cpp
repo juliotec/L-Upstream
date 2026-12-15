@@ -7,6 +7,7 @@
 //
 // Pipelines persist in a VkPipelineCache in the game folder's cache/ (longshot_vk_pipelines.bin).
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <iterator>
 #include <tuple>
@@ -40,6 +41,7 @@
 #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
 #include "note_pack.h"
 #include "fallback_overlap.h"
+#include "settings/sim_turf.h"
 #include "sim_turf_capacity.h"
 #include "sim_turf_population.h"
 #include "host_shaders/turf_population_comp_spv.h"
@@ -68,6 +70,7 @@
 #include "reshade/fx_runtime.h"
 #include "vk_sharpen.h"    // (longshot: the Sharpness row over the upscaled scene, sharpen_run)
 #include "vk_effects.h"    // (longshot: script mods' screen effects at the gameplay upscale, fx_run)
+#include "vk_paint.h"        // (hosted pause body, under the native overlay)
 #include "vk_world_layer.h"   // (longshot: script mods' world layer on the gameplay upscale's picture, world_layer_run)
 #include "vk_fsr3fi.h"     // (frames_wanted)
 #include "vk_fsr3.h"          // (AMD FSR 3.1 in the gameplay upscale's place)
@@ -3960,7 +3963,12 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
             // (one let go undrawn: its program's modules may have gone since it was made (load_work), made again here first, as
             // the library link below does on this thread)
             if (released && program_modules_dropped(p)) program_cache_complete_graphics(p);
-            if (const VkPipeline pl = build_graphics(p, s, at, topo, -1, &cold)) {
+            gate_busy = false;
+            VkPipeline pl = build_graphics(p, s, at, topo, -1, &cold);
+            // AMD can key on a disabled blend equation even when the draw sets it dynamically.
+            if (!pl && cold && !gate_busy && dev.eds3_blend && dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY)
+                pl = programs_retry_deferred(p, key, s);
+            if (pl) {
                 e->pipeline = pl;
                 e->ready.store(true, std::memory_order_release);
                 kept_rebuilt += released;
@@ -7211,17 +7219,29 @@ void device_fault_report() {
     std::vector<VkDeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
     VkDeviceFaultInfoEXT info{VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
     info.pAddressInfos = addrs.data(), info.pVendorInfos = vendor.data();
+    const VkDeviceSize binary = counts.vendorBinarySize;
     counts.vendorBinarySize = 0;
-    if (vkGetDeviceFaultInfoEXT(dev.device, &counts, &info) != VK_SUCCESS) return;
-    logf("vk: device fault: %s", info.description);
+    // (VK_INCOMPLETE: there is vendor binary data, which this report does not ask for, or more entries than the first
+    // query counted; what was written is whole. Issue 3927's NVIDIA losses said no line here: most likely this)
+    const VkResult r = vkGetDeviceFaultInfoEXT(dev.device, &counts, &info);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) {
+        logf("vk: device fault: no information (%d, from the second query)", (int)r);
+        return;
+    }
+    addrs.resize(std::min<size_t>(addrs.size(), counts.addressInfoCount));
+    vendor.resize(std::min<size_t>(vendor.size(), counts.vendorInfoCount));
+    const char* part = r != VK_INCOMPLETE ? (binary ? " (its vendor binary data left out)" : "")
+                       : binary          ? " (VK_INCOMPLETE: only part of it read, its vendor binary data left out)"
+                                         : " (VK_INCOMPLETE: only part of it read, entries may be missing)";
+    logf("vk: device fault: %.*s%s", (int)sizeof info.description, info.description, part);   // (a full one has no NUL)
     static const char* kinds[] = {"none", "read invalid", "write invalid", "execute invalid", "instruction pointer unknown",
                                   "instruction pointer invalid", "instruction pointer fault"};
     for (const auto& a : addrs)
         logf("vk:   %s at %#llx (precision %#llx)", (unsigned)a.addressType < 7 ? kinds[a.addressType] : "?",
              (unsigned long long)a.reportedAddress, (unsigned long long)a.addressPrecision);
     for (const auto& v : vendor)
-        logf("vk:   vendor: %s (code %#llx, data %#llx)", v.description, (unsigned long long)v.vendorFaultCode,
-             (unsigned long long)v.vendorFaultData);
+        logf("vk:   vendor: %.*s (code %#llx, data %#llx)", (int)sizeof v.description, v.description,
+             (unsigned long long)v.vendorFaultCode, (unsigned long long)v.vendorFaultData);
 }
 
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind) {
@@ -11926,6 +11946,7 @@ struct HistoryImages {
     VkImageView view[2] = {};
     uint32_t w = 0, h = 0, cur = 0;
     uint64_t frame = 0;
+    uint64_t failed_frame = 0;   // (a history image's view last failed to make on this frame: at most one failing attempt, as the texture views')
 };
 /// (longshot) A mod's history blend (gfx.programs.blendHistory, program_hooks.h's HISTORY hook): after each of a program's
 /// draws, its first colour target (RGBA8, storable) evened out over frames with its own last result, in the hook's
@@ -12005,17 +12026,32 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
     HistoryImages& hi = hists[hk.program];
     end_pass(cmd); // History image transitions must be outside dynamic rendering.
     if (hi.w != w || hi.h != h) {
+        if (hi.failed_frame == texture_frame_no()) return;   // (a failed view is retried at most once per frame, as the texture views')
         for (int i = 0; i < 2; i++) mask_retire(hi.img[i], hi.mem[i], hi.view[i], texture_frame_no());   // (the old size's, given back later)
         for (int i = 0; i < 2; i++) {
             VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
             ic.imageType = VK_IMAGE_TYPE_2D, ic.format = VK_FORMAT_R8G8B8A8_UNORM;
             ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT;
             ic.tiling = VK_IMAGE_TILING_OPTIMAL, ic.usage = VK_IMAGE_USAGE_STORAGE_BIT;
-            if (!create_image(ic, hi.img[i], hi.mem[i])) { hi.w = hi.h = 0; return; }
+            if (!create_image(ic, hi.img[i], hi.mem[i])) {
+                hi.w = hi.h = 0, hi.failed_frame = texture_frame_no();
+                for (int j = 0; j <= i; j++) {
+                    if (hi.view[j]) vkDestroyImageView(dev.device, hi.view[j], nullptr), hi.view[j] = VK_NULL_HANDLE;
+                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]);
+                }
+                return;
+            }
             VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vc.image = hi.img[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
             vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            if (vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS) { hi.view[i] = VK_NULL_HANDLE; hi.w = hi.h = 0; return; }
+            if (vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS) {
+                hi.view[i] = VK_NULL_HANDLE; hi.w = hi.h = 0, hi.failed_frame = texture_frame_no();
+                for (int j = 0; j <= i; j++) {
+                    if (hi.view[j]) vkDestroyImageView(dev.device, hi.view[j], nullptr), hi.view[j] = VK_NULL_HANDLE;
+                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]);
+                }
+                return;
+            }
             VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
             ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -12027,7 +12063,7 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
             di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &ib;
             vkCmdPipelineBarrier2(cmd, &di);
         }
-        hi.w = w, hi.h = h, hi.frame = 0, hi.cur = 0;
+        hi.w = w, hi.h = h, hi.frame = 0, hi.cur = 0, hi.failed_frame = 0;
     }
     const uint64_t now_frame = texture_frame_no();
     const int valid = hi.frame && now_frame - hi.frame <= 3 ? 1 : 0;
@@ -12147,6 +12183,277 @@ static void rt_xfb_capture(VkCommandBuffer cmd, const Program& p, const NvnState
     rt::scene_xfb_end(cmd);
 }
 
+/// (longshot, #1449) The flow-map waters the motion capture knows (vk_temporal.h CaptureFlow): the program, and
+/// as its SPIR-V numbers its bindings, the flow map's, and the constant-buffer binding and word of the game's time (T), the
+/// flow's strength (A) and the value its rate is made of (B: the rate is roundEven(B / A x 0.3)). Read from the program's
+/// fragment stage (2026-12-08, Zora's River, child): ripple UV = UV6 x b11[56] + (flow map(UV8) x 2 - 1) x A x b11[56] x
+/// fract(rate x T), and the same with fract(rate x T + 0.5), the two cross-faded.
+/// Its second layer, a foam mask (the pale streaks on the river; its red channel blends the water toward foam): the mask's
+/// binding, and the words of its strength (A2), of the value its rate is made of (B2: the rate is roundEven(B2 / A2 x
+/// 0.4)) and of its scale (S2): mask UV = UV10 x S2 + (flow map(UV8) x 2 - 1) x A2 x S2 x fract(rate2 x T), and the same
+/// half a cycle on, the two cross-faded by |fract(rate2 x T) - 0.5| x 2 (plus the ripples' normal x 0.01, left out here)
+struct FlowWater {
+    uint64_t key;
+    uint32_t map, time_b, time_w, a_b, a_w, b_b, b_w;
+    uint32_t foam, fa_b, fa_w, fb_b, fb_w, fs_b, fs_w;
+};
+constexpr FlowWater kFlowWaters[] = {
+    {0xffbbbce750243eb1ull, 19, 9, 81, 11, 76, 11, 78, 20, 11, 77, 11, 79, 11, 57},
+    {0xf308ffc6713fa5eaull, 19, 9, 81, 11, 76, 11, 78, 20, 11, 77, 11, 79, 11, 57},   // (its sibling: the other side)
+};
+/// Whether a program is one of them (asked at every draw: a compare each)
+static inline bool flow_water_key(uint64_t key) {
+    for (const auto& x : kFlowWaters)
+        if (x.key == key) return true;
+    return false;
+}
+/// The NVN stage and constant buffer of a program's SPIR-V binding (bindings are numbered in make_layout's order: each
+/// stage's uniform buffers, storage buffers, texel buffers, textures, images). False: another kind of descriptor
+static bool cbuf_of_binding(const Program& p, uint32_t binding, int* ns, uint32_t* cbuf) {
+    uint32_t b = 0;
+    for (const Stage& st : p.stages) {
+        for (const auto& d : st.info.constant_buffer_descriptors)
+            if (b++ == binding) return *ns = st.nvn_stage, *cbuf = d.index, true;
+        b += (uint32_t)(st.info.storage_buffers_descriptors.size() + st.info.texture_buffer_descriptors.size() +
+                        st.info.image_buffer_descriptors.size() + st.info.texture_descriptors.size() +
+                        st.info.image_descriptors.size());
+        if (b > binding) return false;
+    }
+    return false;
+}
+/// A 32-bit word of that constant buffer as the draw reads it (the game's own buffers, c3 and up: NVN binding cbuf - 3)
+static bool cbuf_word(const NvnState& s, const Program& p, uint32_t binding, uint32_t word, float* v) {
+    int ns = 0;
+    uint32_t cbuf = 0;
+    if (!cbuf_of_binding(p, binding, &ns, &cbuf) || cbuf < 3 || cbuf >= 3 + 16) return false;
+    const nvn_p_bind_buf& u = s.ubo[std::clamp(ns, 0, kNvnStages - 1)][cbuf - 3];
+    if (!u.addr || (uint64_t)(word + 1) * 4 > u.size) return false;
+    return ub_read(u.addr + (uint64_t)word * 4, v, 4);
+}
+/// Whether a known water's values are said now: the first time for its program (one line a program, 16 at most)
+static bool capture_values_first(uint64_t key) {
+    static std::mutex mu;
+    static std::unordered_set<uint64_t> said;
+    std::lock_guard lk(mu);
+    return said.size() < 16 && said.insert(key).second;
+}
+/// A known flow-map water's values at its draw: the flow map from the descriptors just built for it, the constants as it
+/// reads them. False: not one, or a value not to be had (said once a program)
+static bool flow_water(const Program& p, const NvnState& s, CaptureFlow& f) {
+    const FlowWater* w = nullptr;
+    for (const auto& x : kFlowWaters)
+        if (x.key == p.key) w = &x;
+    if (!w) return false;
+    const DescWriter& wr = dw();
+    const VkDescriptorImageInfo* map = nullptr;
+    if (wr.prog == &p)
+        for (const auto& x : wr.writes)
+            if (x.dstBinding == w->map && x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && x.pImageInfo) map = x.pImageInfo;
+    float a = 0, b = 0;
+    const char* why = wr.prog != &p ? "the descriptors are not this draw's" : !map || !map->imageView ? "no flow map at its binding"
+                    : !cbuf_word(s, p, w->time_b, w->time_w, &f.time) ? "its time not read"
+                    : !cbuf_word(s, p, w->a_b, w->a_w, &a) || !cbuf_word(s, p, w->b_b, w->b_w, &b) ? "its strength or rate not read"
+                    : !std::isfinite(a) || !std::isfinite(b) || !std::isfinite(f.time) ? "a value of it is not a number"
+                    : a == 0.0f ? "its strength is 0" : nullptr;
+    if (why) {
+        static std::mutex told_mu;
+        static std::unordered_set<uint64_t> told;
+        std::lock_guard lk(told_mu);
+        if (told.size() < 16 && told.insert(p.key ^ p.variant ^ (uint64_t)(uintptr_t)why).second)
+            logf("vk: upscaler: motion capture: flow-map water %016llx: %s; its surface is captured alone", (unsigned long long)p.key, why);
+        return false;
+    }
+    f.face = (s.poly.front == NVN_FRONT_FACE_CCW ? 0u : 1u) |
+             (s.poly.cull == NVN_FACE_FRONT || s.poly.cull == NVN_FACE_FRONT_AND_BACK ? 2u : 0u) |
+             (s.poly.cull == NVN_FACE_BACK || s.poly.cull == NVN_FACE_FRONT_AND_BACK ? 4u : 0u);
+    f.map = *map, f.strength = a, f.rate = std::nearbyint(b / a * 0.3f);   // (round half to even, as the program's RoundEven)
+    // (the foam layer: its mask and its values. One that cannot be had leaves every pixel the ripples' motion)
+    const VkDescriptorImageInfo* foam = nullptr;
+    for (const auto& x : wr.writes)
+        if (x.dstBinding == w->foam && x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && x.pImageInfo) foam = x.pImageInfo;
+    float fa = 0, fb = 0, fs = 0;
+    if (foam && foam->imageView && cbuf_word(s, p, w->fa_b, w->fa_w, &fa) && cbuf_word(s, p, w->fb_b, w->fb_w, &fb) &&
+        cbuf_word(s, p, w->fs_b, w->fs_w, &fs) && std::isfinite(fa) && std::isfinite(fb) && std::isfinite(fs) && fa != 0.0f &&
+        std::isfinite(fb / fa))
+        f.foam = *foam, f.foam_strength = fa, f.foam_rate = std::nearbyint(fb / fa * 0.4f), f.foam_scale = fs;
+    if (capture_values_first(p.key))
+        logf("vk: upscaler: motion capture: flow-map water %016llx: time %.3f, strength %.4f, rate %.0f; its foam: strength %.4f, "
+             "rate %.0f, scale %.4f%s",
+             (unsigned long long)p.key, f.time, f.strength, f.rate, f.foam_strength, f.foam_rate, f.foam_scale,
+             f.foam.imageView ? "" : " (not read: the ripples' motion alone)");
+    return true;
+}
+
+/// (longshot, #1449) The fragment-stage texture scrolls the motion capture knows (vk_temporal.h CaptureScroll): the program,
+/// and as its SPIR-V numbers its bindings, the constant-buffer binding and word of the game's clock (T) and of its two
+/// layers' speeds. Read from the programs' fragment stages (Zora's River, child; every variant in the program cache the
+/// same): their first two lookups are at (UV6.x, UV6.y + T x speed), one layer each, UV6 the vertex stage's output at
+/// Location 6. Their vertices wave too (a lookup in the vertex stage): the capture has that.
+/// 6826f8fcd217aed9: the falls' sheet, three meshes of the lit pass (their depth drawn before by a pre-pass program).
+/// 5bad2b2d41c3107b: the foam on the pool at the falls' base and on the rapids, drawn after the fog. One model
+struct UvScroll {
+    uint64_t key;
+    uint32_t time_b, time_w, a_b, a_w, b_b, b_w;
+};
+constexpr UvScroll kUvScrolls[] = {
+    {0x5bad2b2d41c3107bull, 10, 80, 12, 74, 12, 75},
+    {0x6826f8fcd217aed9ull, 10, 80, 12, 74, 12, 75},
+};
+static const UvScroll* uv_scroll_of(uint64_t key) {
+    for (const auto& k : kUvScrolls)
+        if (k.key == key) return &k;
+    return nullptr;
+}
+/// A known fragment-stage scroll's values at its draw: the clock, and the two layers' mean speed along V (one vector
+/// cannot follow two layers of different speeds: the mean is between them). False: a value not to be had (said once a
+/// program); its draw is then not captured: without its slide and its own gate it has no motion to give
+static bool uv_scroll(const UvScroll& x, const Program& p, const NvnState& s, CaptureScroll& m) {
+    float t = 0, a = 0, b = 0;
+    const char* why = !cbuf_word(s, p, x.time_b, x.time_w, &t) || !std::isfinite(t) ? "its clock not read"
+                    : !cbuf_word(s, p, x.a_b, x.a_w, &a) || !cbuf_word(s, p, x.b_b, x.b_w, &b) || !std::isfinite(a) ||
+                              !std::isfinite(b) ? "its speeds not read"
+                    : std::fabs(a) > 64.0f || std::fabs(b) > 64.0f ? "its speeds are not speeds" : nullptr;
+    if (why) {
+        static std::mutex told_mu;
+        static std::unordered_set<uint64_t> told;
+        std::lock_guard lk(told_mu);
+        if (told.size() < 16 && told.insert(p.key ^ p.variant ^ (uint64_t)(uintptr_t)why).second)
+            logf("vk: upscaler: motion capture: fragment-stage scroll %016llx: %s; its surface is not captured",
+                 (unsigned long long)p.key, why);
+        return false;
+    }
+    m.clock = t, m.speed[0] = 0.0f, m.speed[1] = 0.5f * (a + b);
+    if (capture_values_first(p.key))
+        logf("vk: upscaler: motion capture: fragment-stage scroll %016llx: clock %.4f, speeds %.5f %.5f", (unsigned long long)p.key, t, a, b);
+    return true;
+}
+
+/// (longshot, #1449) The same indexed draw once more for the temporal chain's motion capture (vk_temporal.h
+/// temporal_capture_take): rt_xfb_pipeline's pipeline (the draw's own state, its vertex stage the copy that captures its
+/// position, and with extra 1 its three UVs, with extra 2 its UV), nothing rasterized, into buf at off. Unlike the ray tracing scene's capture the
+/// pass stays open (the positions are read at the upscale); the next draw sets its own pipeline and state again
+static void motion_capture(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+                           const DrawArgs& d, uint32_t first_index, VkBuffer buf, VkDeviceSize off, uint32_t corners, int extra) {
+    VkShaderModule m = rt::scene_xfb_module_of(p.key, p.variant, extra);
+    // (a ray tracing lit variant, made at run time and in no program cache: its vertex stage is its plain program's, whose
+    // capturing copy the program cache can give. Its bits as vk_rt_lit.cpp make() numbered it: the patches it has first)
+    if (!m && (p.rt_gi || p.rt_refl)) {
+        const int own = (p.rt_gi ? 1 : 0) | (p.rt_refl ? 2 : 0);
+        for (const int bits : {own, 3, 1, 2}) {
+            m = rt::scene_xfb_module_of(p.key, p.variant ^ (0x5254000000000000ull | (uint64_t)bits << 48 | 0x4c49), extra);
+            if (m) break;
+        }
+    }
+    const VkPipeline pl = m ? rt_xfb_pipeline(p, s, at, topo, m) : VK_NULL_HANDLE;
+    if (!pl) {
+        static std::mutex told_mu;   // (one line a program and variant, 64 at most)
+        static std::unordered_set<uint64_t> told;
+        bool first = false;
+        {
+            std::lock_guard lk(told_mu);
+            first = told.size() < 64 && told.insert(p.key ^ p.variant ^ (m ? 1ull : 0ull)).second;
+        }
+        if (first)
+            logf("vk: upscaler: motion capture: program %016llx variant %llx not captured: %s", (unsigned long long)p.key,
+                 (unsigned long long)p.variant, m ? "its capture pipeline not made" : "no capturing vertex stage yet");
+        return temporal_capture_drop();
+    }
+    CmdBound& cb = bound();
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl), cb.pipeline = pl;
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_TRUE);
+    cb.dyn_valid = false;   // (the rasterizer's state is not the draws' any more: the next one sets its own)
+    rt::xfb_capture_begin(cmd, buf, off, (VkDeviceSize)corners * (extra == 1 ? 64 : extra == 2 ? 32 : 16));
+    vkCmdDrawIndexed(cmd, (uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index, d.base_vertex, (uint32_t)d.base_instance);
+    rt::xfb_capture_end(cmd);
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_FALSE);
+}
+
+/// (longshot, #1449) After a game's indexed draw, the motion capture: a listed program's triangle list into a scene-sized
+/// depth target, with the scene's colour or none (a mesh's depth-only draw), is captured once more for its motion
+/// (vk_temporal.h temporal_capture_take; a capture into another depth target than the scene's is drawn only for a
+/// scroll). A query begun for the game's draw ends first (occ); none while RX_VK_DRAW_STATS's own query runs (stats).
+/// A function of its own, outside the draw's tail: the tail is cut for a game-free check (tests/draw u8_tail)
+/// The corners a triangle list's capture holds: transform feedback writes whole triangles, for each instance (a count
+/// that is not a multiple of 3 leaves its last corners out, and the next instance's follow at once). 0: none, or more
+/// than a capture's room can ever hold (16 MB at 16 bytes a corner)
+static uint32_t capture_corners(int count, int instances) {
+    const uint64_t corners = (uint64_t)(count > 0 ? count / 3 * 3 : 0) * (uint64_t)std::max(1, instances);
+    return corners <= (1u << 20) ? (uint32_t)corners : 0u;
+}
+
+/// Why a program's stages cannot be captured, or null: the capture draws it again with its vertex stage's copy alone
+/// changed, nothing rasterized. A tessellation or geometry stage would give other positions than that copy captures,
+/// a program with no vertex stage has no copy, and a vertex stage that writes memory would write it twice: a storage
+/// buffer, a texel buffer, an image, or memory by its address (the kinds writes_memory knows). The default list's
+/// programs have none of these; a list given by RX_VK_DLSS_CAPTURE can name any program
+static const char* capture_stages_unfit(const Program& p) {
+    const auto written = [](const auto& ds) {
+        for (const auto& d : ds)
+            if (d.is_written) return true;
+        return false;
+    };
+    bool vertex = false;
+    for (const Stage& st : p.stages) {
+        if (st.nvn_stage >= 2 && st.nvn_stage <= 4) return "a tessellation or geometry stage";
+        if (st.nvn_stage != 0) continue;
+        vertex = true;
+        if (st.info.stores_global_memory) return "its vertex stage writes memory by its address";
+        if (written(st.info.storage_buffers_descriptors)) return "its vertex stage writes a storage buffer";
+        if (written(st.info.image_buffer_descriptors)) return "its vertex stage writes a texel buffer";
+        if (written(st.info.image_descriptors)) return "its vertex stage writes an image";
+    }
+    return vertex ? nullptr : "no vertex stage";
+}
+
+template <class Query>
+static void motion_capture_after(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+                                 const DrawArgs& d, uint32_t first_index, bool stats, Query& occ) {
+    const bool listed = temporal_capture_program(p.key);
+    const uint32_t corners = listed ? capture_corners(d.count, d.instances) : 0u;
+    const char* const unfit = listed ? capture_stages_unfit(p) : nullptr;
+    if (listed) [[unlikely]] {   // (why a listed program's draw is not captured, once each)
+        static std::mutex told_mu;
+        static std::unordered_set<uint64_t> told;   // (program key ^ the reason's address: one line each, 64 at most)
+        const char* why = stats ? "RX_VK_DRAW_STATS" : d.prim != NVN_DRAW_PRIMITIVE_TRIANGLES ? "not a triangle list"
+                        : d.count < 3 ? "under 3 indices" : d.indirect ? "indirect" : !corners ? "too many corners" : unfit ? unfit
+                        : !at.depth ? "no depth target"
+                        : !temporal_scene_size(at.width, at.height) ? "not scene-sized"
+                        : (at.n && at.color[0] && !temporal_scene_format(at.color_format[0])) ? "not the scene's colour format"
+                        : !temporal_capture_on() ? "capture off" : nullptr;
+        bool first = false;
+        if (why) {
+            std::lock_guard lk(told_mu);
+            first = told.size() < 64 && told.insert(p.key ^ (uint64_t)(uintptr_t)why).second;
+        }
+        if (first)
+            logf("vk: upscaler: motion capture: program %016llx not captured: %s (prim %d, %d indices, %ux%u, colour format %d)",
+                 (unsigned long long)p.key, why, (int)d.prim, d.count, at.width, at.height, at.n ? (int)at.color_format[0] : -1);
+    }
+    if (listed && !stats && d.prim == NVN_DRAW_PRIMITIVE_TRIANGLES && d.count >= 3 && corners && !unfit &&
+        !d.indirect && at.depth && temporal_scene_size(at.width, at.height) &&
+        (!at.n || !at.color[0] || temporal_scene_format(at.color_format[0])) && temporal_capture_on()) [[unlikely]] {
+        const uint64_t model = dlss_actor::key(s.vbuf[0].address, d.ibuf, d.count, d.base_vertex, p.key, 0);
+        // (a flow-map water: its three UVs captured too, its flow map, foam mask and constants read here, as the draw had them)
+        CaptureFlow flow{};
+        const bool is_flow = flow_water(p, s, flow);
+        // (the frame's light pictures are of one target: a water drawn into another has no slide)
+        if (is_flow) flow.lit = at.n && at.color[0] && temporal_flow_lit(at.color[0], at.color_level[0], at.color_layer[0]);
+        // (a fragment-stage scroll: its UV at Location 6 captured too, its clock and speeds read here, as the draw had them.
+        // One that cannot be read is not captured)
+        CaptureScroll scroll{};
+        const UvScroll* known = is_flow ? nullptr : uv_scroll_of(p.key);
+        const bool is_scroll = known && uv_scroll(*known, p, s, scroll);
+        VkBuffer buf = VK_NULL_HANDLE;
+        VkDeviceSize off = 0;
+        if ((!known || is_scroll) &&
+            temporal_capture_take(model, corners, at.depth, &buf, &off, is_flow ? 64 : is_scroll ? 32 : 16, is_flow ? &flow : nullptr,
+                                  is_scroll ? &scroll : nullptr)) {
+            occ.end();
+            motion_capture(cmd, p, s, at, topo, d, first_index, buf, off, corners, is_flow ? 1 : is_scroll ? 2 : 0);
+        }
+    }
+}
+
 static bool writes_memory(const Program& p) {
     for (const Stage& st : p.stages) {
         const auto& info = st.info;
@@ -12191,6 +12498,69 @@ static bool fallback_list_held(uint64_t list) {
     return false;
 }
 
+// The painter records its own presents directly. Keep the game's draw and both barriers on this recorder.
+bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, PresentSourceRect picture, uint64_t value,
+                       uint64_t display, bool after_capture) {
+    const auto [ox, oy, w, h] = picture;
+    if (!w || !h) return false;
+    const auto body = ui::pause_binding(format, value, display);
+    if (!body.pipe) return false;
+    const paint::Vec2 uv0 = body.uv0, uv1 = body.uv1;
+    constexpr paint::Col white = 0xffffffffu;
+    const paint::Vertex quad[] = {
+        {{0, 0}, uv0, white}, {{1, 0}, {uv1.x, uv0.y}, white}, {{1, 1}, uv1, white},
+        {{0, 0}, uv0, white}, {{1, 1}, uv1, white}, {{0, 1}, {uv0.x, uv1.y}, white},
+    };
+    const BufferRef data = stream_copy(quad, sizeof quad);
+    if (!data) return false;
+
+    end_pass(cmd);
+    full_barrier(cmd, "before the hosted pause body");
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = view, color.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{(int32_t)ox, (int32_t)oy}, {w, h}};
+    rendering.layerCount = 1, rendering.colorAttachmentCount = 1, rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &rendering);
+    const VkViewport vp{(float)ox, (float)oy, (float)w, (float)h, 0, 1};
+    const float transform[] = {2, 2, -1, -1};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, body.pipe);
+    vkCmdBindVertexBuffers2(cmd, 0, 1, &data.buffer, &data.offset, nullptr, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, body.layout, 0, 1, &body.set, 0, nullptr);
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdPushConstants(cmd, body.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof transform, transform);
+    vkCmdPushConstants(cmd, body.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 16, sizeof body.white, &body.white);
+    auto draw_rect = [&](uint32_t x, uint32_t y, uint32_t end_x, uint32_t end_y) {
+        if (x >= end_x || y >= end_y) return;
+        const VkRect2D scissor{{(int32_t)(ox + x), (int32_t)(oy + y)}, {end_x - x, end_y - y}};
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdDraw(cmd, 6, 1, 0, 0);
+    };
+    const auto& b = body.back;
+    if (after_capture && b.x < b.z && b.y < b.w) {
+        // The native label is already in the clean picture. Restore everything outside its button exactly once.
+        const auto left = (uint32_t)(std::clamp(b.x, 0.0f, 1.0f) * w);
+        const auto top = (uint32_t)(std::clamp(b.y, 0.0f, 1.0f) * h);
+        const auto right = (uint32_t)std::ceil(std::clamp(b.z, 0.0f, 1.0f) * w);
+        const auto bottom = (uint32_t)std::ceil(std::clamp(b.w, 0.0f, 1.0f) * h);
+        draw_rect(0, 0, w, top);
+        draw_rect(0, bottom, w, h);
+        draw_rect(0, top, left, bottom);
+        draw_rect(right, top, w, bottom);
+    } else {
+        draw_rect(0, 0, w, h);
+    }
+    vkCmdEndRendering(cmd);
+    full_barrier(cmd, "after the hosted pause body");
+    draw_state_disturbed();
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true, std::memory_order_relaxed)) {
+        logf("vk: pause body: drawn under the native overlay (%u x %u, format %d)", w, h, (int)format);
+    }
+    return true;
+}
+
 /// (longshot) The scene's takers besides the upscalers, frame generation and ReShade's depth: the mods' world layer and World
 /// roots' depth, their screen effects that sample the depth, the Sharpness row's depth. Each needs this frame's scene
 /// (temporal_note_scene_draw) at a size the upscale's picture comes from (temporal_note_picture), with the game's own
@@ -12231,6 +12601,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                                  (uint64_t)(conv_ret || mesh_conv_buf != VK_NULL_HANDLE));
         }
     }
+    // Reserve the fallback before any early return, including unsupported native targets.
+    const bool insert_pause = d.pause_body && pause_body_in_scene(d.pause_body);
     VkPrimitiveTopology topo = kMeshDrawTopology;
     if (!d.mesh && !topology(d.prim, topo)) {
         static int logged[32];
@@ -12243,6 +12615,11 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     Targets at = bare_targets(s, targets(s));
     if (!at.width || !at.height) SKIP_HERE();
+    if (insert_pause && at.n && at.color[0] && at.color_view[0] && !at.has_block_images && at.samples == VK_SAMPLE_COUNT_1_BIT
+        && record_pause_body(cmd, at.color_view[0], at.color_format[0], {0, 0, at.width, at.height}, rec_value, d.pause_body)) {
+        texture_written(at.color[0]);
+        pause_body_recorded();
+    }
     // (longshot) the scene's camera and depth for the temporal upscalers: NVIDIA DLSS and AMD FSR 4 (vk_temporal.cpp) and AMD
     // FSR 3.1 (vk_fsr3_inputs.cpp). The vertex stage's uniform buffer 3 (NVN's binding 0)
     static const bool kEnvTemporalOrFg =
@@ -12352,6 +12729,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                  (unsigned long long)cp->key);
         end_pass(cmd);
     }
+    if (const auto* hooks = program_hooks_now(); hooks && hooks->skips_draws(cp->key)) return;
     static const bool kHasSkipFile = [] { const char* p = getenv("RX_VK_SKIP_FILE"); return p && *p; }();
     if (lean_mode == 1) {
         if (kHasSkipFile && skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)
@@ -12808,6 +13186,20 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             gfx_depth_sampled().clear();
             for (const auto& ds : dw().depth_samples) gfx_depth_sampled().push_back(ds.tex);
         }
+    }
+    // (longshot, #1449) a flow-map water's light (vk_temporal.h temporal_flow_under): the scene's colour is kept before
+    // the first of its captured draws in a frame, and again before the first other draw after them. Each ends the pass
+    // that is open (twice a frame at most). Before DLAA at the bloom's first draw below: when the water's draws are the
+    // scene's last, that draw is the first other one, and the upscale it starts reads both pictures
+    static std::atomic<bool> flow_over_due{false};
+    if (flow_water_key(p.key)) [[unlikely]] {
+        if (at.n && at.color[0] && at.depth && at.samples == VK_SAMPLE_COUNT_1_BIT && temporal_scene_size(at.width, at.height) &&
+            temporal_scene_format(at.color_format[0]) && temporal_capture_program(p.key) && temporal_capture_on() &&
+            temporal_flow_under(cmd, at.color[0], at.color_level[0], at.color_layer[0]))
+            flow_over_due.store(true, std::memory_order_relaxed);
+    } else if (flow_over_due.load(std::memory_order_relaxed)) [[unlikely]] {
+        flow_over_due.store(false, std::memory_order_relaxed);
+        temporal_flow_over(cmd);
     }
     // (longshot) NVIDIA DLAA before the game's bloom and tone map: the frame's draws into the scene and those that read it, and
     // at the bloom's first draw DLAA on the scene, before this draw reads it (vk_temporal.cpp, pre_bloom.h). Its passes and
@@ -13366,6 +13758,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         occ.issue();
         vkCmdDrawIndexed(cmd, (uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index, d.base_vertex,
                          (uint32_t)d.base_instance);
+        // (longshot, #1449) the motion capture of a listed program's draw (motion_capture_after)
+        motion_capture_after(cmd, p, s, at, topo, d, first_index, !!stats_query.cmd, occ);
         if (rt::on() && rt::scene_xfb_wanted(p)) {
             // (the capture ends the pass: a query begun in it for the game's draw ends first, never across vkCmdEndRendering.
             // RX_VK_DRAW_STATS's own query would straddle it the same way: no capture while it runs)
@@ -13866,6 +14260,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         uint32_t width = 0, height = 0;
         VkFormat format = VK_FORMAT_UNDEFINED;
         uint64_t frame = 0;
+        uint64_t failed_frame = 0;   // (its view last failed to make on this frame: at most one failing attempt, as the texture views')
     };
     static History histories[2];
     History& history = histories[temporal ? 0 : 1];
@@ -13889,6 +14284,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         old_hist.erase(old_hist.begin() + (ptrdiff_t)i);
     }
     if (hist_w != size[0] || hist_h != size[1] || history.format != out->format) {
+        if (history.failed_frame == texture_frame_no()) return false;   // (a failed view is retried at most once per frame, as the texture views')
         // (the one before is kept for the while: work in flight may still use it)
         if (hist) old_hist.push_back({hist, hist_mem, hist_view, texture_frame_no()});
         hist = VK_NULL_HANDLE, hist_view = VK_NULL_HANDLE;
@@ -13896,11 +14292,21 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         ic.imageType = VK_IMAGE_TYPE_2D, ic.format = out->format;
         ic.extent = {size[0], size[1], 1}, ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT;
         ic.tiling = VK_IMAGE_TILING_OPTIMAL, ic.usage = VK_IMAGE_USAGE_STORAGE_BIT;
-        if (!create_image(ic, hist, hist_mem)) { hist = VK_NULL_HANDLE; return false; }
+        if (!create_image(ic, hist, hist_mem)) {
+            hist = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED;
+            history.failed_frame = texture_frame_no();
+            if (hist_mem) destroy_image(VK_NULL_HANDLE, hist_mem);   // (not in a command yet: given back at once)
+            return false;
+        }
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vc.image = hist, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
         vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS) { hist_view = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED; return false; }
+        if (vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS) {
+            hist_view = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED;
+            history.failed_frame = texture_frame_no();
+            destroy_image(hist, hist_mem);   // (not in a command yet: given back at once)
+            return false;
+        }
         VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};   // (UNDEFINED -> GENERAL, once)
         ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
         ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -13911,7 +14317,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &ib;
         vkCmdPipelineBarrier2(cmd, &di);
-        hist_w = size[0], hist_h = size[1], history.format = out->format, hist_frame = 0;
+        hist_w = size[0], hist_h = size[1], history.format = out->format, hist_frame = 0, history.failed_frame = 0;
     }
     // (bounded when the history is last frame's or so: a pause of the TAAU, a menu, starts again unbounded)
     const uint64_t now_frame = texture_frame_no();
@@ -14627,6 +15033,17 @@ size_t warm_computes_apart(const std::function<void(size_t done, size_t total)>&
     return keys_done.load();
 }
 
+bool turf_listed() {
+    const ComputePlan& plan = compute_warm_plan();
+    return !plan.none && !plan.keys.empty() && sim_turf_pools_available();
+}
+bool want_turf(uint64_t key) {
+    return compute_warm_plan().keys.count(key) && !taau_key(key);
+}
+bool want_stock(uint64_t key) {
+    return compute_warm_plan().all ? !taau_key(key) : want_turf(key);
+}
+
 /// Every shader of the game, before its first start (vk_shader.cpp, the seed): translated once for this translator, and the
 /// driver's part made once for this driver (see PreparedFor). True: prepared now, either of them.
 /// background: in play, behind the game: a few workers at idle priority, translation only (the driver's part is left to first use:
@@ -14649,10 +15066,83 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
     if (hash_ms > 0)
         logf("vk: the shader list was hashed (%.0f MB in %.0f ms): written since the last check, or too close to it to go by its time",
              prepared_for.seed_size / 1048576.0, hash_ms);
+    const auto warm_variant = [](Program& p) {
+        ensure_layout(p);
+        // (as a dispatch, a load and the precompile ask for it: the same pin, so the same pipeline in the caches)
+        const VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);
+        VkPipeline pl = VK_NULL_HANDLE;
+        bool built = false;
+        // (into the app's pipeline cache, saved to longshot_vk_pipelines.bin: without it the next start compiled them again in play
+        // where the driver's own cache missed them, AMD's 15 s culling compiles each time)
+        {
+            const ComputeTurn turn(ci);   // (as cached_compute: as many of the driver's compiles at once as the memory holds)
+            IntelDriverGate gate;   // (inside the turn, as cached_compute)
+            if (turn.ok() && guarded_compute_held(pcache, &ci, &pl) == VK_SUCCESS && pl) {
+                vkDestroyPipeline(dev.device, pl, nullptr);
+                built = true;
+                pcache_built_since_save++;
+            }
+        }
+        desc_template_destroy(p);
+        if (p.layout) vkDestroyPipelineLayout(dev.device, p.layout, nullptr), p.layout = VK_NULL_HANDLE;
+        if (p.set_layout) vkDestroyDescriptorSetLayout(dev.device, p.set_layout, nullptr), p.set_layout = VK_NULL_HANDLE;
+        return built;
+    };
     if (why == PrepareWhy::None && !env_on("RX_VK_PREPARE_AGAIN")) {
         // A Builder run can add pipeline states without changing the shader seed.
-        if (env_on("RX_VK_SEED_CHECK")) {
-            if (seed_open() && refresh_states) state_list_prepare(progress);
+        const bool check = env_on("RX_VK_SEED_CHECK");
+        if (check || (refresh_states && turf_listed())) {
+            const size_t count = seed_open();
+            if (count && refresh_states) {
+                // A new list can ask for an actor key that the previous preparation never translated.
+                if (turf_listed()) {
+                    // Even All covers only the variants available at the time. If the warm pass will be
+                    // skipped, warm new variants before saving them. A failed one is retried on refresh.
+                    const bool covered = precompile_covers_notes();
+                    const std::string built = precompile_built_path(), pending = built + ".refresh";
+                    bool started = false, moved = false;
+                    const auto refresh = [&](Program& p) {
+                        if (!covered) return true;
+                        if (!started) {
+                            if (FILE* f = fopen(warming.c_str(), "rb")) {
+                                fclose(f);
+                                return false;
+                            }
+                            crash_markers::begin(warming, 1, crash_markers::none);
+                            started = true;
+                            pcache_init();
+                        }
+                        if (!warm_variant(p)) {
+                            logf("vk: preparation: could not warm grass compute %016llx, left for retry", (unsigned long long)p.key);
+                            return false;
+                        }
+                        // A stop after saving the shader must leave the normal warm pass enabled.
+                        // Set aside the old record before publishing the first new variant.
+                        if (!moved) {
+                            remove(pending.c_str());
+                            if (rename(built.c_str(), pending.c_str())) {
+                                logf("vk: preparation: could not move the pipeline record, left for retry");
+                                return false;
+                            }
+                            moved = true;
+                        }
+                        return true;
+                    };
+                    for (size_t k = 0; k < count && !prepare_stopped(); k++)
+                        if (seed_is_compute(k)) seed_compute(k, 64, {}, want_turf, refresh);
+                    if (moved) {
+                        // New pipelines can replace bytes without growing the driver's cache.
+                        pcache_saved_size = 0;   // invalidate the size shortcut for this save
+                        pipeline_cache_save(true);   // one save for the whole refresh
+                        if (prepare_stopped() || pcache_file_rejected || pcache_save_outcome.what != precompile_save::Outcome::kWritten ||
+                            rename(pending.c_str(), built.c_str()))
+                            remove(pending.c_str());   // the ordinary precompile will rebuild the record
+                    }
+                    if (started) crash_markers::end(warming);
+                }
+                state_list_prepare(progress);
+            }
+            if (!check) seed_close();
         } else if (refresh_states) {
             state_list_prepare(progress, true);
         }
@@ -14733,11 +15223,17 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
     const std::unordered_set<uint64_t> none;
     const ComputePlan* plan = warm_cs ? &compute_warm_plan() : nullptr;
     const auto* only = !plan || plan->all ? nullptr : plan->none ? &none : &plan->keys;
+    // A live switch can use either grass renderer. Prepare only listed alternates the device can run.
+    const bool seed_turf = plan && turf_listed();
     // (longshot) The bar's count, in programs, each at its cost (PrepareWork, vk_progress.h): counted as one each, the compute
-    // programs first, with their driver compiles, would hold it near 0% for as long as they take. Those the plan compiles count at that cost, as many as it
-    // names (the seed's own keys are the translator's, not read here); the rest are translated alone. work: in thirds of a graphics
+    // programs first, with their driver compiles, would hold it near 0% for as long as they take. With listed turf alternates,
+    // count both keys only for producers present in this seed. work: in thirds of a graphics
     // program; warm_credited: what this thread's compute program has counted of its compiles so far, warm_seen: whether it compiled
-    const size_t warmed_computes = only ? std::min(only->size(), computes) : computes;
+    size_t warmed_computes = only ? std::min(only->size(), computes) : computes;
+    if (seed_turf) {
+        warmed_computes = 0;
+        for (size_t i = 0; i < computes; ++i) warmed_computes += seed_compute_warm_count(order[i], want_stock, want_turf);
+    }
     const PrepareWork work_of(programs, warmed_computes, warm_cs);
     std::atomic<uint64_t> work{0};
     static thread_local uint64_t warm_credited = 0;
@@ -14746,24 +15242,7 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
     const auto warm_compute = [&](Program& p) {
         if (!warm_cs || taau_key(p.key) || (apart && !warming_apart)) return;
         if (!apart && only && !only->count(p.key)) return;
-        ensure_layout(p);
-        // (as a dispatch, a load and the precompile ask for it: the same pin, so the same pipeline in the caches)
-        const VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);
-        VkPipeline pl = VK_NULL_HANDLE;
-        // (into the app's pipeline cache, saved to longshot_vk_pipelines.bin: without it the next start compiled them again in play
-        // where the driver's own cache missed them, AMD's 15 s culling compiles each time)
-        {
-            const ComputeTurn turn(ci);   // (as cached_compute: as many of the driver's compiles at once as the memory holds)
-            IntelDriverGate gate;   // (inside the turn, as cached_compute)
-            if (turn.ok() && guarded_compute_held(pcache, &ci, &pl) == VK_SUCCESS && pl) {
-                vkDestroyPipeline(dev.device, pl, nullptr);
-                libs++;
-                pcache_built_since_save++;
-            }
-        }
-        desc_template_destroy(p);
-        if (p.layout) vkDestroyPipelineLayout(dev.device, p.layout, nullptr), p.layout = VK_NULL_HANDLE;
-        if (p.set_layout) vkDestroyDescriptorSetLayout(dev.device, p.set_layout, nullptr), p.set_layout = VK_NULL_HANDLE;
+        if (warm_variant(p)) libs++;
         // (compiled on the worker that translated it: each variant moves the bar, its program's share at most. The pass apart
         // counts its own, below)
         warm_seen = true;
@@ -14787,9 +15266,23 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
                 if (i % 3 == 0) {
                     warm_credited = 0, warm_seen = false;
                     const SeedVariants v = seed_compute(k, 64, warm_compute);
-                    made += v.variants != 0, variants += v.variants, asking += v.variants > 1, capped += v.capped && v.variants;
-                    if (!apart && warm_seen)   // (its compiles, all counted)
-                        work += work_of.warm_each - std::min(warm_credited, work_of.warm_each);
+                    uint64_t credited = warm_credited;
+                    SeedVariants turf;
+                    if (seed_turf && !prepare_stopped()) {
+                        warm_credited = 0;   // the alternate gets its own share
+                        turf = seed_compute(k, 64, warm_compute, want_turf);
+                        credited += warm_credited;
+                    }
+                    if (!apart) {
+                        // A kept key finishes its share too, even though warm_compute never sees it.
+                        const size_t keys = seed_turf ? seed_compute_warm_count(k, want_stock, want_turf) : size_t(warm_seen);
+                        const uint64_t budget = work_of.warm_each * keys;
+                        work += budget - std::min(credited, budget);
+                    }
+                    made += v.variants || turf.variants;
+                    variants += v.variants + turf.variants;
+                    asking += v.variants > 1 || turf.variants > 1;
+                    capped += (v.capped && v.variants) || (turf.capped && turf.variants);
                 }
                 done++, work++, steps.step(i);
                 continue;
@@ -15038,6 +15531,11 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         computes.erase(std::remove_if(computes.begin(), computes.end(),
                                       [&](uint64_t k) { return plan.none || !plan.keys.count(k); }),
                        computes.end());
+    // A compute mesh program is listed as graphics. Its note builds only its graphics pipeline.
+    [[maybe_unused]] const size_t ordinary = computes.size();
+    if (env_on("LONGSHOT_PREPARE_ONLY") && dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && dev.uses_mesh_fallback(true) &&
+        !plan.none && !plan.learned_only)
+        program_cache_add_fallback_keys(computes);
     const size_t all_n = total + computes.size();
     std::atomic<size_t> done{0}, built{0}, failed{0}, no_program{0};
     const std::string notes_path = pipe_notes_path();
@@ -15072,12 +15570,28 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
     });
     // Build the selected compute pipelines into the cache after the graphics notes.
     std::atomic<size_t> computes_done{0}, computes_built{0}, computes_failed{0};
+    std::atomic<size_t> mesh_stages{0}, mesh_failed{0};
     const auto c0 = std::chrono::steady_clock::now();
     warm_bounded::run(done == total && !prepare_stopped() ? computes.size() : 0, threads, [&](size_t i) {
         static thread_local bool off = (ub_thread_off(), true);
         (void)off;
         program_cache_borrow(computes[i], [&](Program& p) {
             const BorrowTplGuard tpl_guard{p};
+            if (i >= ordinary) {
+                if (!p.fallback || prepare_stopped()) return;
+                ensure_layout(p);
+                if (p.failed || !p.layout || !fallback_compute_pipelines(p)) {
+                    mesh_failed++;
+                    return;
+                }
+                for (VkPipeline made : p.fallback_compute)
+                    if (made) {
+                        vkDestroyPipeline(dev.device, made, nullptr);
+                        mesh_stages++;
+                    }
+                p.fallback_compute.clear();
+                return;
+            }
             if (!p.compute || p.failed || p.stages.empty() || !p.stages[0].module || prepare_stopped() || taau_key(p.key)) return;
             ensure_layout(p);
             VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);   // (as a dispatch and a load ask for it)
@@ -15096,6 +15610,9 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         prepare_progress_log("compute pipelines", computes_done.load(), computes.size(), c0, log_at);
         warm_save_tick(save_at);
     });
+    if (computes.size() != ordinary)
+        logf("vk: precompile: %zu mesh fallback compute stages built for %zu keys, %zu variants failed",
+             mesh_stages.load(), computes.size() - ordinary, mesh_failed.load());
     const bool all = done == total && computes_done == computes.size();
     static const bool prepare_only = env_on("LONGSHOT_PREPARE_ONLY");   // (a --prepare-shaders run: vk_main.cpp)
     if (all && !prepare_stopped()) {
@@ -15117,7 +15634,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
     logf("vk: precompile: %zu noted pipelines of %zu programs and %zu compute pipelines of %zu compute programs built into the "
          "pipeline cache and let go (%zu and %zu not made, %zu whose program variant is not kept), on %u threads in %.1f s (the "
          "compute ones %.1f s; the notes' file walked %d times this start so far)%s", built.load(), progs.size(),
-         computes_built.load(), computes.size(), failed.load(), computes_failed.load(), no_program.load(), threads,
+         computes_built.load(), ordinary, failed.load(), computes_failed.load(), no_program.load(), threads,
          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
          std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count(), start_note_refs_kept.walks,
          !all || prepare_stopped() ? "; stopped before the end: the next start goes on"

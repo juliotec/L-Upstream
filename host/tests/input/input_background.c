@@ -8,6 +8,8 @@
 #include <stdarg.h>
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
+#include "cut/hs_source.inc"   /* (headset_pad.h HS_SOURCE_*: read_input's record of where the input came from) */
+;
 #include "cut/input_hid_head.inc"
 #include "cut/input_attr.inc"
 #include "cut/input_api_sw_bind.inc"
@@ -67,11 +69,12 @@ typedef long LONG;   /* (the note layer's words: production gets it from windows
 static int key_bind[HOS_KEY_N][2], pad_raw_now;   /* (the keys-only controls after the Switch's buttons) */
 typedef int SRWLOCK;   /* (host/nn_hid.c guards the pad table with these since #1990) */
 #define SRWLOCK_INIT 0
-static void AcquireSRWLockExclusive(SRWLOCK *p) { (void)p; }   /* (hos_hid_tap's) */
-static void ReleaseSRWLockExclusive(SRWLOCK *p) { (void)p; }
+static int locks_held;
+static void AcquireSRWLockExclusive(SRWLOCK *p) { (void)p; locks_held++; }
+static void ReleaseSRWLockExclusive(SRWLOCK *p) { (void)p; locks_held--; }
 static int pad_bind[HOS_KEY_N][2] = { [HOS_KEY_TOGGLE_HUD] = {-1, -1}, [HOS_KEY_SPRINT] = {-1, -1} };
 static LONG hud_bind_generation;
-static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front, input_snapshot_active;
+static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front, input_snapshot_active, input_source;
 static int sampled_key(int i, int k) { CHECK(input_snapshot_active); return key_bind[i][k]; }   /* (a read keeps the copy it began with) */
 static int sampled_pad(int i, int k) { CHECK(input_snapshot_active); return pad_bind[i][k]; }
 static uint64_t pad_after_menu, pad_raw_game;   /* (pad_raw_now stays 0 here: no pad input waits after the menu) */
@@ -79,6 +82,7 @@ static uint64_t bound_pad_buttons(uint64_t raw) { (void)raw; CHECK(!"a pad input
 static LONG oc_consumed_keys[256];
 static uint64_t oc_consumed_pads;
 volatile uint64_t hos_oc_note_bits;
+volatile uint64_t hos_oc_note_pad_bits;
 static int hos_oc_wait, hos_oc_last_kind;   /* (the game's note wait, as the fixture's game_note_wait answers it) */
 static unsigned char *memory;
 static char last_log[256];
@@ -96,10 +100,19 @@ int hos_control_input(uint64_t *buttons, int32_t stick[4]) {
         if (bridge_stick[i]) stick[i] = bridge_stick[i];
     return bridge_active;
 }
-/* (no recording and no playback here: every read is the player's, and each one is offered to the recording once) */
-static int movie_begins, movie_ends;
-int hos_input_movie_begin(MoviePad *given) { (void)given; movie_begins++; return 0; }
-void hos_input_movie_end(const MoviePad *p) { (void)p; movie_ends++; CHECK(movie_ends == movie_begins); }
+static int movie_begins, movie_ends, movie_read, movie_active;
+static MoviePad movie_pad;
+int hos_input_movie_active(void) {
+    /* A live read must join the same handoff before it decides the movie is off. */
+    CHECK(locks_held > 0);
+    return movie_active;
+}
+int hos_input_movie_begin(MoviePad *given) {
+    if (movie_read) *given = movie_pad;
+    else movie_begins++;
+    return movie_read;
+}
+void hos_input_movie_end(const MoviePad *p) { movie_pad = *p; movie_ends++; CHECK(movie_ends == movie_begins); }
 static void *at(uint64_t address) { CHECK(address <= 512 - 8); return memory + address; }
 #define GP(a) at(a)
 static void *hos_guest_range(uint64_t a, uint64_t n) { return a <= 512 && n <= 512 - a ? memory + a : NULL; }
@@ -147,7 +160,9 @@ short GetAsyncKeyState(int key) {
     key_queries++;
     return (controls_case ? held_keys[key & 255] : key == 'P' || key == 'D') ? (short)-32768 : 0;
 }
-int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
+int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int *r2_pull, int *touch_presses) {
+    if (r2_pull) *r2_pull = 0;
+    if (touch_presses) *touch_presses = 0;
     bootstrap_polls++; *buttons = 1ULL << B_Y; stick[0] = -31000;
     if (deck_builtin_input) *deck_builtin_input = 0;
     return 1;
@@ -241,8 +256,12 @@ int game_note_wait_poll(void) { return hos_oc_wait; }
 int game_note_kind(void) { return hos_oc_last_kind; }
 void hos_gameplay_hud_toggle(void) { CHECK(hud_on_mouse && "unexpected HUD toggle with the shortcut unbound"); hud_toggles++; }
 static void host_stick_read(int32_t stick[4]) { (void)stick; }
-int hos_pad_touch_presses(void) { return 0; }
-int hos_pad_r2_pull(void) { return 0; }
+static int pads_open_seen, pads_r2_seen, pads_touch_seen;   /* (nn_hid.c pads_read's reading: none here) */
+static int hook_source = -1;   /* (the source npad_states gave the Hookshot's assist at the last read) */
+int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell) {
+    hook_source = source, (void)pads, (void)zr_held, *fell = 0;
+    return pad;
+}
 static int32_t pad_aim[2];
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static void aim_invert(uint64_t buttons, int32_t stick[4]) { (void)buttons, (void)stick; }
@@ -261,7 +280,23 @@ static int game_setting_get(const char *key) { (void)key; return 0; }
 static void game_setting_set(const char *key, int value) { (void)key; (void)value; }
 static void hos_pad_hook(int connected, uint64_t *buttons, int32_t stick[4]) { (void)connected; (void)buttons; (void)stick; }
 static void oc_track(uint64_t word) { (void)word; }
-static void game_menu_input(uint64_t buttons) { (void)buttons; }
+static uint64_t menu_consumed;
+static int menu_reads;
+static int menu_cancels;
+static uint64_t menu_direction;
+static int menu_stick, menu_reorder;
+static int game_pause_page_interactive(void) { return menu_stick; }
+typedef struct { uint64_t buttons; int consume_left; } GameMenuInput;
+static GameMenuInput game_menu_input(uint64_t buttons, int playback, int cancel, uint64_t left, int reorder) {
+    CHECK(locks_held > 0);
+    CHECK(playback == (movie_read == MOVIE_PLAY_PAD));
+    CHECK(!cancel || playback);
+    menu_cancels += cancel;
+    menu_reads++;
+    menu_direction = left;
+    menu_reorder = reorder;
+    return (GameMenuInput){buttons & ~menu_consumed, menu_stick};
+}
 #include <math.h>
 #include "host/stick_filter.h"
 #include "host/kmap_down.h"
@@ -277,6 +312,7 @@ static void packet4(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_
     G32(16) = NPAD_NO1;
     memset(memory + 64, 0xa5, 2 * STATE_SIZE + 8);
     npad_states(&context);
+    CHECK(locks_held == 0);
     CHECK(context.x[0] == 2);
     CHECK(!input_snapshot_active);   /* (the report done, the copy is let go) */
     expected_sampling++;
@@ -317,8 +353,115 @@ static void stick_directions_case(void) {
         bridge_buttons = a | 1ULL << dpad[k];
         packet4(bridge_buttons, 0, 32767, 0, 0);
     }
+    /* A hosted pause page consumes Confirm. The state and the reported buttons must both still carry Back. */
+    movie_active = 1;
+    menu_consumed = a;
+    menu_stick = 1;
+    bridge_stick[2] = 12345;
+    bridge_buttons = a | 1ULL << B_B;
+    packet4(1ULL << B_B, 0, 0, 12345, 0);
+    CHECK(menu_direction == (1ULL << B_UP));
+    CHECK(movie_pad.stick[1] == 32767);
+    CHECK(hos_hid_given == (1ULL << B_B));
+    /* A second read in the recording must repeat the first filtered answer even after the menu changes.
+       Playback starts the next frame with the same unfiltered buttons and a fresh routing decision. */
+    CHECK(movie_pad.bits == bridge_buttons);
+    const int first = menu_reads;
+    hos_hid_given = 0;   /* a repeat must use the movie's cached answer */
+    movie_read = MOVIE_REPEAT_PAD;
+    menu_consumed = 0;
+    menu_stick = 0;
+    packet4(1ULL << B_B, 0, 0, 12345, 0);
+    CHECK(hos_hid_given == (1ULL << B_B));
+    CHECK(menu_reads == first);
+    movie_read = MOVIE_PLAY_PAD;
+    movie_pad.pause_cancel = 1;
+    movie_pad.reorder = 1;
+    packet4(bridge_buttons, 0, 32767, 12345, 0);
+    CHECK(menu_reorder);
+    movie_read = MOVIE_REPEAT_PAD;
+    menu_consumed = a;
+    packet4(bridge_buttons, 0, 32767, 12345, 0);
+    CHECK(menu_reads == first + 1);
+    CHECK(menu_cancels == 1);
+    movie_read = MOVIE_PLAY_PAD;
+    movie_pad.pause_cancel = MOVIE_CANCEL_BEFORE;
+    packet4(1ULL << B_B, 0, 32767, 12345, 0);
+    CHECK(menu_cancels == 1 + MOVIE_CANCEL_BEFORE);
+    movie_read = MOVIE_MERGE;
+    movie_active = 0;
+    menu_consumed = 0;
     memset(bridge_stick, 0, sizeof bridge_stick);
     bridge_buttons = 0, bridge_active = 0;
+    key_bind[B_X][1] = 0x20;
+    held_keys[0x11] = held_keys[0x20] = 1;
+    packet(1ULL << B_X, 0, 0, 0);
+    CHECK(!menu_reorder);
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+    movie_active = menu_stick = held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder && movie_pad.reorder);
+    /* A replay that skipped the first frame still samples the held chord. */
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder && movie_pad.reorder);
+    movie_read = MOVIE_PLAY_PAD;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder);
+    movie_read = MOVIE_MERGE;
+    movie_active = 0;
+    held_keys[0x11] = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    held_keys[0x11] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);   /* Space never came up */
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+
+    /* A text field takes the keyboard with both keys held. Giving focus
+       back cannot restart the chord, even before Ctrl comes up. */
+    held_keys[0x11] = held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder);
+    menu_open = 1;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    menu_open = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    menu_open = 1;
+    held_keys[0x11] = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    menu_open = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    held_keys[0x20] = menu_stick = 0;
+    packet(0, 0, 0, 0);
+    held_keys[0x20] = 1;
+    packet(1ULL << B_X, 0, 0, 0);
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+
+    /* A second HUD binding on Space must respect a page's chord even after Ctrl comes up. */
+    hud_on_mouse = 1;
+    key_bind[HOS_KEY_TOGGLE_HUD][1] = 0x20;
+    packet(0, 0, 0, 0);
+    const int toggles = hud_toggles;
+    menu_stick = held_keys[0x11] = held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder && hud_toggles == toggles);
+    held_keys[0x11] = menu_stick = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder && hud_toggles == toggles);
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+    held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(hud_toggles == toggles + 1);
+    held_keys[0x20] = hud_on_mouse = key_bind[HOS_KEY_TOGGLE_HUD][1] = 0;
+    hud_toggles = toggles;
     packet(0, 0, 0, 0);
 }
 
@@ -738,6 +881,24 @@ static void held_input_case(void) {
     physical_buttons = 0; packet(0, 0, 0, 0); CHECK(player_stamps == 4);
 }
 
+/* A DualSense's touchpad as Map and Pause, from the pads' reading (nn_hid.c pads_touch_buttons, review F15): Minus or Plus
+   held where the pads were read for the game, in front or behind as they count there, never over the Insert menu nor into
+   an exclusive source's word. Through the real read_input. */
+static void touch_buttons_case(void) {
+    const uint64_t minus = 1ULL << B_MINUS, plus = 1ULL << B_PLUS;
+    front = controls_case = 1;
+    pads_touch_seen = 2; packet(plus, 0, 0, 0);            /* in front: Pause */
+    pads_touch_seen = 1; packet(minus, 0, 0, 0);           /* Map */
+    pads_touch_seen = 0; packet(0, 0, 0, 0);
+    menu_open = 1, pads_touch_seen = 2; packet(0, 0, 0, 0);   /* the Insert menu open: none */
+    menu_open = 0, pads_touch_seen = 0; packet(0, 0, 0, 0);
+    front = 0, menu_background = 1, pads_touch_seen = 2; packet(plus, 0, 0, 0);   /* behind, the pads counting there */
+    menu_background = 0; packet(0, 0, 0, 0);                                      /* behind, the pads not counting */
+    menu_background = 1, bridge_active = 1; packet(0, 0, 0, 0);                   /* an exclusive bridge: its word alone */
+    bridge_active = 0, pads_touch_seen = 0; packet(0, 0, 0, 0);
+    front = 1, menu_background = 0;
+}
+
 /* With Mouse camera on Native, the camera's angles are the mouse's own, put back at every update, unless the player's
    right stick turns the camera (host/mouse_native.c hos_mouse_native_stick). Behind another window with Controller in
    background on, the pad's right stick reached the game but the native camera was never told, so it put its angles
@@ -780,15 +941,30 @@ static void background_stick_exclusive_case(void) {
     front = 0;
     /* (the script's press holds the right stick's X for its first 200 ms: the early read is the script's alone) */
     packet(0, 0, 0, 32767); CHECK(native_stick == 1);   /* scripted exclusive, the stick tilted */
+    CHECK(hook_source == HS_SOURCE_SCRIPT);            /* (the Hookshot's source: the script's alone) */
     now_ns += 1000000000LL;   /* (1 s: the press over, the run still exclusive for 5 s more) */
     packet(0, 0, 0, 0); CHECK(native_stick == 0);      /* scripted exclusive, centred */
     /* (the control bridge's exclusive input, the script's press over) */
     bridge_active = 1;
     bridge_stick[2] = tilt;
     packet(0, 0, 0, tilt); CHECK(native_stick == 1);   /* the bridge's exclusive stick turns it */
+    CHECK(hook_source == HS_SOURCE_BRIDGE);            /* (handed over from the script: another source, not the same) */
     memset(bridge_stick, 0, sizeof bridge_stick);
     packet(0, 0, 0, 0); CHECK(native_stick == 0);      /* the bridge's exclusive input, centred */
     bridge_active = 0;
+    packet(0, 0, 0, 0);
+    CHECK(hook_source == HS_SOURCE_SCRIPT);            /* (and back to the script, still exclusive) */
+    /* (the script's run over: the player's again, behind with the pads counting, behind with them not, in front) */
+    now_ns += 6000000000LL;
+    packet(0, 0, 0, 0);
+    CHECK(hook_source == HS_SOURCE_BEHIND);
+    menu_background = 0;
+    packet(0, 0, 0, 0);
+    CHECK(hook_source == HS_SOURCE_NONE);
+    front = 1;
+    packet(0, 0, 0, 0);
+    CHECK(hook_source == HS_SOURCE_FRONT);
+    front = 0, menu_background = 1;
 }
 
 /* Walk reads its raw key before the Npad button latch. Neither toggle drives the other. */
@@ -916,7 +1092,7 @@ static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"deck-mouse", deck_mouse_case}, {"item-choice-motion", item_choice_motion_case}, {"deck-motion", deck_motion_case},
     {"stick-directions", stick_directions_case}, {"background-stick", background_stick_case},
     {"background-stick-exclusive", background_stick_exclusive_case}, {"held-input", held_input_case},
-    {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case},
+    {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case}, {"touch-buttons", touch_buttons_case},
 };
 int input_case(const char *name) {
     CHECK(!pads_in_background(NULL, 0));   /* out of the box: the window in front only */
@@ -966,3 +1142,4 @@ int input_case(const char *name) {
     CHECK(oc_consumed_pads == 0);   /* the note wait stays 0: the ocarina note layer took no pad button */
     return 0;
 }
+int hos_headset_live(void) { return 0; }   /* (host/headset_pad.c: no headset) */

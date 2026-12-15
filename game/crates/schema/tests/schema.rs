@@ -338,7 +338,7 @@ fn refusals_name_the_place_and_the_reason() {
     repo.edit("game.toml", "contexts = [\"mod\"]", "contexts = [\"mod\", \"worker\"]");
     assert_eq!(
         repo.refused(),
-        "game.toml [[function]] #1: only longshot, log and files are callable from a worker or the content module (spec 7.4, 6.2)"
+        "game.toml [[function]] #1: only longshot, log, files and content.read are callable from a worker, and only longshot, log, files and settings.get from the content module (spec 7.4, 6.2)"
     );
 
     let repo = Repo::new("refusals-unknown-name");
@@ -490,6 +490,43 @@ fn the_repositorys_schema_loads_and_makes_every_output() {
     let r = emit::rust(&s);
     assert!(r.contains("pub trait GameFlagsApi {"));
     assert!(emit::dts(&s).unwrap().contains("declare module \"longshot/game\" {"));
+}
+
+#[test]
+fn footer_options_distinguish_the_required_label_from_the_optional_shortcut() {
+    let s = Schema::load(&repository()).unwrap();
+    let dts = emit::dts(&s).unwrap();
+    let fields = dts.split_once("interface PauseMenuFooterOptions {").unwrap().1.split_once('}').unwrap().0;
+    assert!(fields.contains("readonly label: string;"));
+    assert!(fields.contains("readonly button?: PauseMenuFooterShortcut;"));
+    assert!(dts.contains(r#"type PauseMenuFooterShortcut = "a" | "x" | "y" | "zl" | "zr";"#));
+    let reference = emit::reference(&s);
+    let record = reference.split_once("### PauseMenuFooterOptions (record)").unwrap().1.split("### ").next().unwrap();
+    assert!(!record.contains("every field may be left out"));
+    assert!(record.contains("`button` (optional)"));
+}
+
+#[test]
+fn pause_placement_excludes_conflicting_anchors_in_both_bindings() {
+    let s = Schema::load(&repository()).unwrap();
+    let dts = emit::dts(&s).unwrap();
+    assert!(dts.contains("readonly before?: PauseMenuStockTab; readonly after?: never"));
+    assert!(dts.contains("readonly before?: never; readonly after?: PauseMenuStockTab"));
+    assert!(emit::rust(&s).contains("accepts at most one field (before, after)"));
+    let repo = Repo::new("exclusive-options");
+    repo.edit("types.toml", "name = \"Vec3\"", "name = \"Vec3\"\nexclusive = true");
+    assert!(repo.refused().contains("exclusive needs at least two fields, all optional"));
+}
+
+#[test]
+fn required_fields_belong_to_options_that_cannot_be_omitted() {
+    let repo = Repo::new("required-options");
+    repo.edit("types.toml", "name = \"x\",", "name = \"x\", required = true,");
+    assert!(repo.refused().contains("required applies only to fields of options records"));
+    repo.edit("types.toml", "name = \"Vec3\"", "name = \"Vec3\"\noptions = true");
+    repo.load().unwrap();
+    repo.edit("game.toml", "name = \"at\",", "name = \"at\", optional = true,");
+    assert!(repo.refused().contains("an optional parameter must accept an empty options record"));
 }
 
 /// A list-of-options-records parameter (`actors.setPose`'s bones): the service gets a slice, the thunk reads the whole

@@ -452,6 +452,8 @@ extern volatile uint64_t hos_hid_given;
 int hos_input_movie_active(void);
 /* 1 while a recording is played (started, not over). */
 int hos_input_movie_playing(void);
+/* Record one Back handled by a pause page's editor or binding listener. */
+void hos_input_movie_pause_cancel(void);
 /* The Debug tools' action to take at Link's update, given the live one (0 none); `*dropped` 1 when a playback took
    the live one away. */
 int hos_input_movie_action(int live, int *dropped);
@@ -463,10 +465,10 @@ int hos_input_movie_link(const float pos[3], float face, const float *vel, float
                          int *exact);
 /* The game clock in 60ths while a recording runs, else -1 (hos.h). */
 double hos_input_movie_clock(void);
-/* Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`). */
+/* Recording: a menu choice (kind 1 a focus change, `button`; 2 an item or pause tab, `key`). */
 void hos_input_movie_menu(int kind, uint64_t screen, uint64_t button, const char *key);
-/* Playing: the next of the recording's menu choices for this screen at this frame (1, `*out`), else 0. */
-int hos_input_movie_menu_take(uint64_t screen, MovieMenu *out);
+/* Playing: the next choice for this screen at this frame (1, `*out`), else 0. Tabs require `pause`, other choices the recorded screen address. */
+int hos_input_movie_menu_take(uint64_t screen, int pause, MovieMenu *out);
 /* Whether the choice taken was given (1) or not met (0). */
 void hos_input_movie_menu_done(int met);
 /* At each player camera update: -1 nothing recorded or played; 0 recording (`c.n` set); 1 playing (`c` the
@@ -546,6 +548,16 @@ int hos_prompts_startup_file(const char *key, char *out, size_t cap);
    when that fits, 0 when no prompts' font is served. */
 uint32_t hos_prompts_font_entry(uint32_t entry);
 
+/* ---- textures the host makes for the game's own 2D UI to bind (host/nvn_native.c, beside its memory pools and
+   textures): a mod's PNG as a map marker's picture (game_core::map) */
+/* Slot `slot`'s texture (256 slots, each one texture at a time) made again of `width` x `height` pixels (each side 1
+   to 256), rows top first: `format` 0 RGBA8 in sRGB (4 bytes a pixel), 1 one channel (R8, 1 byte: a shadow, as the
+   game's own are). Its storage is guest memory of the slot's own, which the renderer reads as any game texture's, and
+   it is registered in the game's texture pool past the game's own descriptors. The texture's id there (the handle the
+   game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
+   memory). A slot made again keeps its id while the game's pool does; its texture before is released. */
+uint32_t hos_ui_texture_make(uint32_t slot, uint32_t format, uint32_t width, uint32_t height, const uint8_t *pixels);
+
 /* The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it. */
 void hos_mouse_item_choice_shown(void);
 /* The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player. */
@@ -583,6 +595,9 @@ extern volatile int hos_dynres_runs;
 extern volatile uint32_t hos_fixed_scale_bits;
 /* The 3D's resolution object (`f_831f3200`'s, whose +0xe5c is the 3D's scale), as `render.fixedScaleFlags` saw it. */
 extern volatile uint64_t hos_res_module;
+
+/* Mark the native pause header's first NVN draw with the page displayed in this guest frame. */
+void hos_nvn_pause_body_before(uint64_t frame, uint64_t page);
 
 /* ---- the present's and the output preview's C site callbacks (`game_host.h`; host/nvn_native.c, which keeps their
    state, and host/hos_thread.c for the poll's sleep), which the core installs as the engine's

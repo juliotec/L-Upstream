@@ -799,7 +799,7 @@
           },
           {
             "const": "ui.pausemenu",
-            "description": "Can add a button to the game's pause menu"
+            "description": "Can add pages and buttons to the game's pause menu"
           },
           {
             "const": "ui.titlemenu",
@@ -932,6 +932,14 @@
           {
             "const": "hooks.call",
             "description": "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+          },
+          {
+            "const": "map.draw",
+            "description": "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor"
+          },
+          {
+            "const": "navi",
+            "description": "Can make Navi say one of her lines"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
@@ -1041,7 +1049,7 @@
           },
           {
             "const": "ui.pausemenu",
-            "description": "Can add a button to the game's pause menu"
+            "description": "Can add pages and buttons to the game's pause menu"
           },
           {
             "const": "ui.titlemenu",
@@ -1174,6 +1182,14 @@
           {
             "const": "hooks.call",
             "description": "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+          },
+          {
+            "const": "map.draw",
+            "description": "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor"
+          },
+          {
+            "const": "navi",
+            "description": "Can make Navi say one of her lines"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",

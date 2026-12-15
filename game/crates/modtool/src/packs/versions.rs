@@ -46,7 +46,14 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
     });
     let features = api::services::features::present(
         true,
-        api::services::host::Drawn { prompts: true, effects: true, world: true, models: true, programs: true },
+        api::services::host::Drawn {
+            prompts: true,
+            effects: true,
+            world: true,
+            models: true,
+            programs: true,
+            map: false,
+        },
     );
     json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features,"system_mods":systems(),"game_build":game_files::checks::SUPPORTED_BUILD})
 }
@@ -96,7 +103,7 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
     let input = Input {
         installed: &installed,
         list,
-        longshot: version.unwrap_or(Version::new(65535, 65535, 65535)),
+        longshot: version.unwrap_or(resolve::UNRELEASED),
         api: (api.0.parse().map_err(failed)?, api.1.parse().map_err(failed)?),
         game_build: info.game_build.as_deref(),
         features: Some(&features),
@@ -137,13 +144,27 @@ pub(super) fn validate(cx: &BuilderCx<'_>, m: &Manifest, mods: &[ModManifest], a
     Ok(())
 }
 
-pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<()> {
+/// `modpack check`'s look at the pack's mods: each pin's manifest found (bundled, under `--mod-dir`, or the builder's
+/// own) and matched, then the set checked as a profile resolves it. Its answer: the GameBanana pins left unchecked
+/// (`--mod-dir` with no `mod.toml` for one: the index can't hold GameBanana's files). Each still stands in the set by
+/// its declared id, version and switch, with no needs of its own, so a mod that depends on it resolves.
+pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<Vec<String>> {
     let mut mods = Vec::new();
+    let mut unchecked = Vec::new();
     for pin in &p.manifest.mods {
         let m = if let Some(m) = p.bundled.get(&pin.id) {
             m.clone()
         } else if let Some(root) = a.value("--mod-dir") {
             let path = Path::new(root).join(&pin.id).join(&pin.version).join("mod.toml");
+            if pin.gamebanana.is_some() && !path.is_file() {
+                unchecked.push(pin.id.clone());
+                // (ids and versions are checked by the pack's format: nothing in them needs quoting)
+                let stand_in = format!("id = \"{0}\"\nname = \"{0}\"\nversion = \"{1}\"\n", pin.id, pin.version);
+                mods.push(
+                    api::manifest::parse_toml(stand_in.as_bytes(), api::manifest::Reader::Player).map_err(failed)?,
+                );
+                continue;
+            }
             api::manifest::parse_toml(&read(&path)?, api::manifest::Reader::Player).map_err(failed)?
         } else {
             let e = Entry::new(&pin.id, &pin.pin(), pin.on);
@@ -159,7 +180,7 @@ pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<()> {
     if mods.len() == p.manifest.mods.len() {
         validate(cx, &p.manifest, &mods, a)?;
     }
-    Ok(())
+    Ok(unchecked)
 }
 
 pub(super) fn fits(cx: &BuilderCx<'_>, dir: &Path, a: &Args, words: &[String]) -> Result<Value> {

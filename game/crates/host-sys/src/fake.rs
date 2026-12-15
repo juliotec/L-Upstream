@@ -98,6 +98,23 @@ struct Host {
     /// Each read of the clock moves it on by this (0: it stands until moved): code that waits on a clock it reads
     /// itself, a script's deadline, ends.
     tick: i64,
+    /// The textures made for the game's UI, by slot ([`crate::textures::ui_texture_make`]).
+    ui_textures: BTreeMap<u32, UiTexture>,
+}
+
+/// A texture made for the game's UI, as the stand-in keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiTexture {
+    /// Its pixels' format.
+    pub format: crate::textures::UiFormat,
+    /// Its size.
+    pub width: u32,
+    /// ...
+    pub height: u32,
+    /// Its pixels, rows top first.
+    pub pixels: Vec<u8>,
+    /// Times its slot was made.
+    pub made: u32,
 }
 
 thread_local! {
@@ -446,9 +463,12 @@ pub fn movie_menus() -> Vec<(u64, crate::movie::MenuChoice)> {
     with(|h| h.movie_menus.clone())
 }
 
-pub(crate) fn movie_menu_take(screen: u64) -> Option<crate::movie::MenuChoice> {
+pub(crate) fn movie_menu_take(screen: u64, pause: bool) -> Option<crate::movie::MenuChoice> {
     with(|h| {
-        let i = h.movie.menus.iter().position(|(s, _)| *s == screen)?;
+        let i = h.movie.menus.iter().position(|(s, choice)| match choice {
+            crate::movie::MenuChoice::ItemKey(key) if key.starts_with("tab:") => pause,
+            _ => *s == screen,
+        })?;
         Some(h.movie.menus.remove(i).1)
     })
 }
@@ -698,6 +718,19 @@ impl Default for Render {
             shot_state: 1,
         }
     }
+}
+
+/// The textures made for the game's UI, by slot.
+#[must_use]
+pub fn ui_textures() -> BTreeMap<u32, UiTexture> {
+    with(|h| h.ui_textures.clone())
+}
+
+pub(crate) fn ui_texture_put(slot: u32, format: crate::textures::UiFormat, width: u32, height: u32, pixels: &[u8]) {
+    with(|h| {
+        let made = h.ui_textures.get(&slot).map_or(0, |t| t.made) + 1;
+        h.ui_textures.insert(slot, UiTexture { format, width, height, pixels: pixels.to_vec(), made });
+    });
 }
 
 /// The renderer's state on the rendering sites now.
@@ -1077,9 +1110,9 @@ mod tests {
             menus: vec![(1, MenuChoice::Focus(0x10)), (2, MenuChoice::ItemKey("Bow".into()))],
             ..MovieState::default()
         });
-        assert_eq!(crate::movie::menu_take(2), Some(MenuChoice::ItemKey("Bow".into())));
-        assert_eq!(crate::movie::menu_take(2), None);
-        assert_eq!(crate::movie::menu_take(1), Some(MenuChoice::Focus(0x10)));
+        assert_eq!(crate::movie::menu_take(2, false), Some(MenuChoice::ItemKey("Bow".into())));
+        assert_eq!(crate::movie::menu_take(2, false), None);
+        assert_eq!(crate::movie::menu_take(1, false), Some(MenuChoice::Focus(0x10)));
         crate::movie::menu(3, &MenuChoice::Focus(4));
         assert_eq!(movie_menus(), [(3, MenuChoice::Focus(4))]);
     }

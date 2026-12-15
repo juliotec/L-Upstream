@@ -993,7 +993,9 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
             p.stages[k].lane_free = fallback_lanes::spirv_lane_free(spirv[k].data(), spirv[k].size());
         }
     descriptor_arrays_note(p);   // (its indexed descriptor arrays counted: every translated program passes here, vk_programs.cpp)
-    if (rt::on()) rt::scene_program_translated(p, spirv);
+    // (it asks itself whether ray tracing is on; and with it off it still keeps a program the motion capture lists,
+    // #1449: translated in this run it is not in the file yet, and its capturing vertex stage is made from this SPIR-V)
+    rt::scene_program_translated(p, spirv);
     disk_init();
     if (!disk_on || spirv.size() != p.stages.size()) return;
     std::vector<uint8_t> o;
@@ -1456,6 +1458,16 @@ std::vector<uint64_t> program_cache_compute_keys() {
     for (const auto& kv : disk_records)
         if (!kv.second.empty() && (kv.second[0].kind & 1)) keys.push_back(kv.first);
     return keys;
+}
+// A graphics note can have taken some variants already. Borrowing one key reads both lists.
+void program_cache_add_fallback_keys(std::vector<uint64_t>& keys) {
+    disk_init();
+    if (!disk_on) return;
+    std::lock_guard lk(disk_mu);
+    std::unordered_set<uint64_t> seen;
+    for (const auto* list : {&disk_records, &disk_taken})
+        for (const auto& [key, variants] : *list)
+            if (!variants.empty() && (variants.front().kind & 4) && seen.insert(key).second) keys.push_back(key);
 }
 size_t program_cache_fallback_steps() {
     disk_init();

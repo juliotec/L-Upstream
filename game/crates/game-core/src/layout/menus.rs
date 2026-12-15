@@ -59,6 +59,12 @@ pub const HUD_FLOORS: u64 = 0x1368;
 
 // ---- a pane and a button ----
 
+/// The tab bars across the top (the pause menu's pages, and the panel's: Key Items, Threads of Time, Map) in the layout's
+/// units, y up from the screen's centre: from here to the top edge (1080), as measured from the menus as drawn. Their
+/// tabs' panes have no box of their own to read (`Pa_Category_*`: parts with no size), so the tabs' clicks and the map's
+/// area (`map::placement`) take this.
+pub const TAB_BAR_FROM_Y: f32 = 900.0;
+
 /// A pane's flags byte: bit 0x20, its owner is one more step away.
 pub const PANE_FLAGS: Field<u8> = Field::new(65);
 /// ... the bit.
@@ -73,9 +79,6 @@ pub const PANE_NAME: Field<u64> = Field::new(0x18);
 pub const OWNER_SCREEN: Field<u64> = Field::new(40);
 /// A page object's name, f_807923a0's: +128, then +248, then +24, its text.
 pub const PAGE_NAME_WALK: [u64; 3] = [128, 248, 24];
-/// The pause menu's pages by their panes' names: 0 Collection, 1 Equipment, 2 Items, 3 System.
-pub const PAGES: [&str; 4] = ["PaCollectMenu_00", "PaEquipmentMenu_00", "PaItemMenu_00", "PaSystemMenu_00"];
-
 /// A button's focus state (0: not focused).
 pub const BUTTON_STATE: Field<u8> = Field::new(56);
 /// A button's boxes (0xb0 apart): the first is its hit box.
@@ -88,6 +91,22 @@ pub const BOX_RECT: u64 = 0x84;
 pub const BOX_LAYOUT: Field<u64> = Field::new(0x18);
 /// A layout's panes, 0xb0 bytes each in its order: the first is its root pane (a slot's: at the slot's centre).
 pub const LAYOUT_PANES: Field<u64> = Field::new(0x100);
+/// A layout's file resource (the UIL header).
+pub const LAYOUT_RES: Field<u64> = Field::new(0xf8);
+/// The resource's layout name (a guest string).
+pub const RES_NAME: Field<u64> = Field::new(0x18);
+/// The resource's pane names: one string pointer a pane, in the panes' order.
+pub const RES_PANE_NAMES: Field<u64> = Field::new(0x20);
+/// A layout's pane count (its low 16 bits).
+pub const LAYOUT_COUNT: Field<u16> = Field::new(0x13c);
+/// One pane's size in the array.
+pub const PANE_SIZE: u64 = 0xb0;
+/// A pane's layout.
+pub const PANE_LAYOUT: Field<u64> = Field::new(0x18);
+/// The translation across.
+pub const PANE_X: Field<f32> = Field::new(0x4c);
+/// The translation up.
+pub const PANE_Y: Field<f32> = Field::new(0x50);
 
 // ---- the overlays' prompts (their button guides: a key icon and a label, bottom right)
 
@@ -97,6 +116,46 @@ pub const SYSTEM_OVERLAY_VTABLE: u64 = 0x84c0_f4a0;
 pub const SYSTEM_OVERLAY_GUIDES: (u64, u64) = (0x2b8, 0x2c0);
 /// The pause menu's overlay (`MenuOverlay_00`).
 pub const PAUSE_OVERLAY_VTABLE: u64 = 0x84c0_8aa0;
+/// The pause menu's body (`PlusMenu_00`).
+pub const PAUSE_BODY_VTABLE: u64 = PAUSE_SCREEN_VTABLE;
+/// The screen canvas's two 4x4 projection matrices, the second flipping the Y axis.
+pub const SCREEN_PROJECTION: u64 = 0x1b8 + 8;
+/// The embedded pane table of the screen's layout (`MenuOverlay_00` for the header, `PlusMenu_00` for the body).
+pub const OVERLAY_TABLE: Field<u64> = Field::new(0x80);
+/// The table's resource.
+pub const OVERLAY_RESOURCE: Field<u64> = Field::new(0xf8);
+/// The table's live pane array.
+pub const OVERLAY_PANES: Field<u64> = Field::new(0x100);
+/// The number of panes in that array, in resource order.
+pub const OVERLAY_PANE_COUNT: Field<u16> = Field::new(0x13c);
+/// The resource's layout name.
+pub const OVERLAY_NAME: Field<u64> = Field::new(0x18);
+/// The resource's pane names, one pointer per pane in the table.
+pub const OVERLAY_PANE_NAMES: Field<u64> = Field::new(0x20);
+/// The stride of the live pane array.
+pub const OVERLAY_PANE_SIZE: u64 = 0xb0;
+/// A pane's local X, before its transform and those of its parents.
+pub const OVERLAY_LOCAL_X: Field<f32> = Field::new(0x6c);
+/// A pane's local Y, before its transform and those of its parents.
+pub const OVERLAY_LOCAL_Y: Field<f32> = Field::new(0x70);
+/// A pane's opacity before its parents' fades are applied.
+pub const OVERLAY_LOCAL_ALPHA: Field<f32> = Field::new(0x74);
+/// The X scale in the pane's global matrix.
+pub const OVERLAY_WORLD_SCALE_X: Field<f32> = Field::new(0x28);
+/// The Y scale in the pane's global matrix.
+pub const OVERLAY_WORLD_SCALE_Y: Field<f32> = Field::new(0x38);
+/// The X translation in the pane's global matrix.
+pub const OVERLAY_WORLD_X: Field<f32> = Field::new(0x4c);
+/// The Y translation in the pane's global matrix.
+pub const OVERLAY_WORLD_Y: Field<f32> = Field::new(0x50);
+/// The first word of the live pane holds its dirty flags.
+pub const OVERLAY_DIRTY: Field<u32> = Field::new(0);
+/// The dirty bit that causes the transform and its children's to be updated.
+pub const OVERLAY_DIRTY_TRANSFORM: u32 = 0x40;
+/// The dirty bit that causes inherited opacity to be recalculated.
+pub const OVERLAY_DIRTY_ALPHA: u32 = 1 << 5;
+/// The live pane's flags byte. Bit 0 allows the native draw walker to visit it.
+pub const OVERLAY_VISIBILITY: Field<u8> = Field::new(0xa8);
 /// ... its guides made (i32) and its guide panes.
 pub const PAUSE_OVERLAY_GUIDES: (u64, u64) = (0x338, 0x340);
 /// A pane's flags (bit 0: shown) and its alpha as drawn.
@@ -150,6 +209,12 @@ pub const FOCUS_SCREEN_REG: usize = 0;
 pub const FOCUS_PANE_REG: usize = 1;
 /// menu.update (entry): the screen.
 pub const UPDATE_SCREEN_REG: usize = 0;
+/// pausePages.turn: the pause screen whose category is being changed.
+pub const TURN_SCREEN_REG: usize = 0;
+/// ... the native category the turn leaves.
+pub const TURN_FROM_REG: usize = 1;
+/// ... the category being set.
+pub const TURN_TARGET_REG: usize = 2;
 
 /// MapMenu_00 in its small form during play, shared with the full pause map.
 pub mod minimap {

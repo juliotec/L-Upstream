@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 16u
+#define MKW_UI_VERSION 18u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -59,6 +59,10 @@
 #define MKW_UI_ROOT_OVER_HOSTED 4u /* an engine screen the host draws over its hosted page (the menu's prompts) */
 #define MKW_UI_ROOT_POPOUT 5u    /* a window popped out: drawn into its own system window (its pixels, its top-left at
                                     0, 0), never over the picture */
+#define MKW_UI_ROOT_PAUSE 6u     /* a mod's pause body, clipped to the template and drawn only while the native menu hosts it */
+#define MKW_UI_ROOT_PAUSE_FOOTER 7u /* shared pause action row */
+#define MKW_UI_ROOT_PAUSE_HEADER 8u /* the native pause header's overflow caption */
+#define MKW_UI_ROOT_PAUSE_BACK 9u   /* fill beneath the native Back label, in rect */
 /* a World root's occlusion */
 #define MKW_UI_OCCLUDE_NONE 0u
 #define MKW_UI_OCCLUDE_HIDE 1u
@@ -77,6 +81,9 @@
 #define MKW_UI_OUT_PAD 512u          /* the last input was the controller: the controller's look (the menu's controller bar) */
 #define MKW_UI_OUT_DROPDOWN 1024u    /* a Choice is open as a dropdown: Up/Down move, Confirm picks, Back closes */
 #define MKW_UI_OUT_LISTENS 2048u     /* a Keybind listens: every key is sent, the modifiers and Caps Lock too */
+#define MKW_UI_OUT_LISTENS_PAD 4096u /* with LISTENS: it is a pad Keybind, which takes the controller's buttons (the game's
+                                        read of them, not the renderer's: longshot-game menu_input.rs) and no key but
+                                        Esc and Delete; the controller's moves are none meanwhile */
 /* the cursor's shape the UI asks for (MkwUiOutput.cursor; input.rs's cursor): what a click under the pointer does */
 #define MKW_UI_CURSOR_DEFAULT 0u      /* the arrow: nothing to click, the keys' or the pad's mode, a disabled control */
 #define MKW_UI_CURSOR_POINTER 1u      /* a hand: a click works (a button, a checkbox, a choice, a slider, a tab...) */
@@ -104,7 +111,7 @@ typedef struct MkwUiQuad {
                                 by (MASK, IMAGE) */
     float border_color[4];   /* SHAPE; a GRADIENT's centre colour */
     float radii[4];          /* top-left, top-right, bottom-right, bottom-left */
-    float border[4];         /* the border's widths inside the box: left, top, right, bottom (SHAPE; 0 none) */
+    float border[4];         /* SHAPE's inset widths, or MASK/IMAGE's optional fade: opaque X [0], transparent X [2] */
     float blur;              /* sigma (SHADOW) */
     uint32_t kind;           /* MKW_UI_QUAD_* */
     uint32_t clip;           /* an index into the clips, 0 the whole target */
@@ -169,7 +176,7 @@ typedef struct MkwUiRoot {
     uint32_t pad;
 } MkwUiRoot;
 
-/* One frame (144 bytes): the renderer's from game_ui_present until its next call */
+/* One frame (152 bytes): the renderer's from game_ui_present until its next call */
 typedef struct MkwUiFrame {
     uint32_t version;         /* MKW_UI_VERSION */
     uint32_t width, height;   /* the target it was laid out for */
@@ -187,9 +194,11 @@ typedef struct MkwUiFrame {
     uint32_t nquads, nvertices, nindices, nclips, nbatches, npages, ndropped_pages, nimages, ndropped_images;
     uint32_t nroots;
     const MkwUiRoot *roots;  /* every batch in one root group, in order */
+    uint64_t pause_display;   /* (version 17) visit owning the pause body and footer, zero if absent or stale */
 } MkwUiFrame;
 
-/* One present's input (144 bytes on 64-bit). (version 14: a pop-out's navigation repeats are separate) */
+/* One present's input (160 bytes on 64-bit). (version 14: a pop-out's navigation repeats are separate; version 18: a
+   pop-out's size as the player resized it, MkwUiPopoutIn.size) */
 typedef struct MkwUiInput {
     uint32_t version;         /* MKW_UI_VERSION */
     uint32_t flags;           /* MKW_UI_IN_* */
@@ -220,14 +229,19 @@ typedef struct MkwUiInput {
     uint64_t serial;          /* (version 16) this present's number, rising: MkwUiOutput.seen says the last one ticked */
 } MkwUiInput;
 
-/* A window the host shows popped out (16 bytes) */
+/* A window the host shows popped out (32 bytes; 16 before version 18) */
 typedef struct MkwUiPopoutIn {
     uint64_t key;             /* its root's (MkwUiRoot.key, MkwUiPopoutAsk.key) */
     float scale;              /* its system window's pixels per virtual px (its monitor's scale; 1 at 96 dpi) */
     uint32_t close;           /* 1: the player closed the system window (it goes back in the picture) */
+    float size[2];            /* (version 18) the system window's size as the player last resized it (the desktop's edge
+                                 or Alt+drag), virtual px; 0, 0 while the player has not: the UI lays the window out at it
+                                 and asks it back (MkwUiPopoutAsk.size), so the host keeps that size */
+    uint32_t size_gen;        /* (version 18) that size's number: one more for every size the player gives it (the same
+                                 size given again counts), 0 none yet; the UI's ask says the one it answers */
 } MkwUiPopoutIn;
 
-/* A window the player popped out, as the UI wants it shown, every present while it is (48 bytes) */
+/* A window the player popped out, as the UI wants it shown, every present while it is (56 bytes; 48 before version 18) */
 typedef struct MkwUiPopoutAsk {
     uint64_t key;             /* its root's: its group is MKW_UI_ROOT_POPOUT once the host shows it */
     float size[2];            /* virtual px: the system window's pixels are these times its scale */
@@ -235,6 +249,8 @@ typedef struct MkwUiPopoutAsk {
     const uint8_t *title;     /* the system window's title, UTF-8, ntitle bytes (lives until the next present) */
     uint32_t ntitle;
     uint32_t flags;           /* (version 15) MKW_UI_POPOUT_*: how the host shows it (a change applies to the one open) */
+    uint32_t size_gen;        /* (version 18) the player's resize this size answers (the newest MkwUiPopoutIn.size_gen the
+                                 UI had): the host sizes the window to an ask answering an older one never, as stale */
 } MkwUiPopoutAsk;
 #define MKW_UI_POPOUT_ON_TOP 1u   /* its mod's popOutOnTop: the system window asked to stay above ordinary windows
                                      (Windows: topmost; SDL: always on top); with a full-screen game, the system decides */
@@ -276,8 +292,9 @@ MKW_UI_ASSERT(sizeof(MkwUiVertex) == 24 && sizeof(MkwUiClip) == 48 && sizeof(Mkw
 MKW_UI_ASSERT(sizeof(MkwUiPage) == 48 && offsetof(MkwUiPage, pixels) == 32 && offsetof(MkwUiPage, fresh) == 40,
                "MkwUiPage: draw.rs's Page");
 MKW_UI_ASSERT(sizeof(MkwUiImage) == 24 && offsetof(MkwUiImage, rgba) == 16, "MkwUiImage: draw.rs's Image");
-MKW_UI_ASSERT(sizeof(MkwUiFrame) == 144 && offsetof(MkwUiFrame, quads) == 24 && offsetof(MkwUiFrame, dropped_images) == 88 &&
-               offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136, "MkwUiFrame: draw.rs's FrameC");
+MKW_UI_ASSERT(sizeof(MkwUiFrame) == 152 && offsetof(MkwUiFrame, quads) == 24 && offsetof(MkwUiFrame, dropped_images) == 88 &&
+               offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136 &&
+               offsetof(MkwUiFrame, pause_display) == 144, "MkwUiFrame: draw.rs's FrameC");
 MKW_UI_ASSERT(sizeof(MkwUiRoot) == 88 && offsetof(MkwUiRoot, key) == 16 && offsetof(MkwUiRoot, pad) == 84,
                "MkwUiRoot: draw.rs's RootGroup");
 MKW_UI_ASSERT(sizeof(MkwUiInput) == 160 && offsetof(MkwUiInput, repeat_keys) == 136 && offsetof(MkwUiInput, wheel_at) == 144 &&
@@ -285,8 +302,9 @@ MKW_UI_ASSERT(sizeof(MkwUiInput) == 160 && offsetof(MkwUiInput, repeat_keys) == 
                offsetof(MkwUiInput, compose_caret) == 84 && offsetof(MkwUiInput, taken) == 88 && offsetof(MkwUiInput, now_ns) == 96 &&
                offsetof(MkwUiInput, popouts) == 104 && offsetof(MkwUiInput, pointer_in) == 120 && offsetof(MkwUiInput, focus_in) == 128 &&
                offsetof(MkwUiInput, nrepeat_keys) == 116 && offsetof(MkwUiInput, repeat_keys) == 136 &&
-               sizeof(MkwUiPopoutIn) == 16 && sizeof(MkwUiPopoutAsk) == 48 && offsetof(MkwUiPopoutAsk, title) == 32 &&
-               offsetof(MkwUiPopoutAsk, flags) == 44,
+               sizeof(MkwUiPopoutIn) == 32 && offsetof(MkwUiPopoutIn, size) == 16 && offsetof(MkwUiPopoutIn, size_gen) == 24 &&
+               sizeof(MkwUiPopoutAsk) == 56 && offsetof(MkwUiPopoutAsk, title) == 32 && offsetof(MkwUiPopoutAsk, flags) == 44 &&
+               offsetof(MkwUiPopoutAsk, size_gen) == 48,
                "MkwUiInput: input.rs's InputC");
 MKW_UI_ASSERT(sizeof(MkwUiOutput) == 104 && offsetof(MkwUiOutput, seen) == 96 && offsetof(MkwUiOutput, popouts) == 72 && offsetof(MkwUiOutput, hits) == 88 && offsetof(MkwUiOutput, ime_rect) == 8 && offsetof(MkwUiOutput, copy) == 24 &&
                offsetof(MkwUiOutput, nlabel) == 48 && offsetof(MkwUiOutput, focus) == 56 &&

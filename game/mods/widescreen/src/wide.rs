@@ -66,15 +66,30 @@ pub fn output_own_shape(w: u32, h: u32) -> bool {
     r > game * 1.01 || r < game * 0.99
 }
 
-/// The screen's ratio as the picture takes it (`hos_wide_clamp`): 5:4 to 48:9 (the rounded value commonly used for
-/// `HOS_ASPECT` is 48:9).
+/// The narrowest picture for a screen: 5:4.
+pub const SCREEN_NARROWEST: f64 = 5.0 / 4.0;
+/// The narrowest picture for a headset: 3:4. A headset's eye is about square, most a little taller than wide, which no
+/// screen's picture is; 3:4 leaves room below the narrowest eyes.
+pub const HEADSET_NARROWEST: f64 = 3.0 / 4.0;
+
+/// Whether a screen of ratio `want` asks for a picture narrower than 16:9 (more than 1% under): wider than 1:1 for a
+/// screen (a square or taller one is not known as a shape: the game's own picture), any ratio for a `headset`
+/// (`hos_wide_shown`'s test).
 #[must_use]
-pub fn wide_clamp(want: f64) -> f64 {
+pub fn narrower(want: f64, headset: bool) -> bool {
+    want < 16.0 / 9.0 * 0.99 && want > if headset { 0.0 } else { 1.0 }
+}
+
+/// The screen's ratio as the picture takes it (`hos_wide_clamp`): 5:4 to 48:9, from 3:4 for a `headset` (the rounded
+/// value commonly used for `HOS_ASPECT` is 48:9).
+#[must_use]
+pub fn wide_clamp(want: f64, headset: bool) -> f64 {
     let surround = 48.0 / 9.0;
+    let narrowest = if headset { HEADSET_NARROWEST } else { SCREEN_NARROWEST };
     if want >= surround - 0.0001 {
         surround
-    } else if want < 5.0 / 4.0 {
-        5.0 / 4.0
+    } else if want < narrowest {
+        narrowest
     } else {
         want
     }
@@ -240,6 +255,37 @@ impl UiShape {
         s.fill_x = if s.qx > 0.0 && s.qx < 1.0 { 1.0 / s.qx } else { 1.0 };
         s.fill_y = if s.qy > 0.0 && s.qy < 1.0 { 1.0 / s.qy } else { 1.0 };
         s
+    }
+
+    /// The HUD area's edges in canvas units from the middle, across and up: `w` x `h` of the picture's width and
+    /// height ([`crate::picture::HudArea`]), never nearer the middle than holds the HUD's panes at their size, those
+    /// reaching `reach` canvas units in from the canvas's edges (across, up) fitting between an area's edge and the
+    /// opposite one; never past the picture's edges.
+    #[must_use]
+    pub fn area_edges(&self, w: f32, h: f32, reach: [f32; 2]) -> (f32, f32) {
+        // (the picture's edges in canvas units, which the projection's scales give)
+        let (qx, qy) = (if self.qx > 0.0 { self.qx } else { 1.0 }, if self.qy > 0.0 { self.qy } else { 1.0 });
+        let (picture_x, picture_y) = (layout::CANVAS_HALF / qx, layout::CANVAS_HALF_Y / qy);
+        ((w * picture_x).max(reach[0] * 0.5).min(picture_x), (h * picture_y).max(reach[1] * 0.5).min(picture_y))
+    }
+
+    /// The shape with the HUD's sides and corners kept inside its area ([`UiShape::area_edges`]): where they would
+    /// reach past its edges (the picture's own, on a narrower picture), they stop at them. The HUD's size, the menus
+    /// and the screens kept whole are the picture's. The whole picture (1 x 1) changes nothing.
+    #[must_use]
+    pub fn in_area(mut self, w: f32, h: f32, reach: [f32; 2]) -> Self {
+        if w == 1.0 && h == 1.0 {
+            return self;
+        }
+        let (half, half_y) = (layout::CANVAS_HALF, layout::CANVAS_HALF_Y);
+        let (edge_x, edge_y) = self.area_edges(w, h, reach);
+        if half + self.ex > edge_x {
+            self.ex = edge_x - half;
+        }
+        if half_y + self.ey > edge_y {
+            self.ey = edge_y - half_y;
+        }
+        self
     }
 
     /// A spanning HUD pane's width factor.
@@ -655,7 +701,7 @@ impl Layout {
     /// How many panes it has (the count's low 16 bits).
     #[must_use]
     pub fn count(self) -> u32 {
-        layout::LAYOUT_COUNT.read(self.0).map_or(0, |c| c & 0xffff)
+        layout::LAYOUT_COUNT.read(self.0).map_or(0, u32::from)
     }
 
     /// Its pane `i`, `None` past the count.
@@ -843,8 +889,12 @@ impl Pane {
 pub struct PictureRecord {
     /// Its size across.
     pub w: f32,
+    /// Its size up and down.
+    pub h: f32,
     /// Its matrix's first column, by rows.
     pub m0: [f32; 3],
+    /// Its matrix's second column, by rows.
+    pub m1: [f32; 3],
     /// Its matrix's translation, by rows.
     pub t: [f32; 3],
     /// Each texture's corner coordinates (top left, top right, bottom left, bottom right; u, v each).
@@ -857,12 +907,26 @@ pub struct PictureRecord {
 const QUAD_LEFT: f32 = -0.5;
 
 impl PictureRecord {
+    /// Centre and signed height on screen, without reading textures for pictures
+    /// that already fit. A vertically flipped picture has negative height.
+    pub(crate) fn vertical_span(rec: u64) -> Option<(f32, f32)> {
+        let row = layout::REC_MTX + 16;
+        let y = mem::read::<f32>(rec, row + 12)?;
+        let scale = mem::read::<f32>(rec, row + 4)?;
+        Some((y, scale * layout::REC_HEIGHT.read(rec)?))
+    }
+
     /// The record at `rec`, `None` when it cannot be read.
     #[must_use]
     pub fn read(rec: u64) -> Option<Self> {
-        let mut o = PictureRecord { w: layout::REC_SIZE.read(rec)?, ..PictureRecord::default() };
+        let mut o = PictureRecord {
+            w: layout::REC_SIZE.read(rec)?,
+            h: layout::REC_HEIGHT.read(rec)?,
+            ..PictureRecord::default()
+        };
         for r in 0..3u64 {
             o.m0[r as usize] = mem::read::<f32>(rec, layout::REC_MTX + 16 * r)?;
+            o.m1[r as usize] = mem::read::<f32>(rec, layout::REC_MTX + 16 * r + 4)?;
             o.t[r as usize] = mem::read::<f32>(rec, layout::REC_MTX + 16 * r + 12)?;
         }
         o.count = (layout::REC_TEXTURES.read(rec)? & 7).min(6) as usize;
@@ -877,20 +941,31 @@ impl PictureRecord {
     /// Writes into the record at `rec` the piece from `t0` to `t1` of the picture's width, drawn `wide` (local units)
     /// and moved `d` across the canvas (`split_piece`).
     pub fn write_piece(&self, rec: u64, t0: f32, t1: f32, wide: f32, d: f32) {
-        let at = QUAD_LEFT * (self.w - wide) + t0 * self.w; // (its left side where t0 was)
+        let bounds = [t0, 0.0, t1, 1.0];
+        self.write_region(rec, bounds, bounds, wide, d);
+    }
+
+    /// Place part of a picture and map independent normalized texture bounds onto it.
+    pub fn write_region(&self, rec: u64, bounds: [f32; 4], sample: [f32; 4], wide: f32, d: f32) {
+        let [left, top, _, bottom] = bounds;
+        let at = QUAD_LEFT * (self.w - wide) + left * self.w; // (its left side where left was)
+        let y = (0.5 - f32::midpoint(top, bottom)) * self.h;
         for r in 0..3usize {
-            let moved = self.t[r] + self.m0[r] * at + if r == 0 { d } else { 0.0 };
+            let moved = self.t[r] + self.m0[r] * at + self.m1[r] * y + if r == 0 { d } else { 0.0 };
             let _ = mem::write::<f32>(rec, layout::REC_MTX + 16 * r as u64 + 12, moved);
         }
         let _ = layout::REC_SIZE.write(rec, wide);
+        let _ = layout::REC_HEIGHT.write(rec, (bottom - top) * self.h);
         for (i, q) in self.uv.iter().enumerate().take(self.count) {
             let base = layout::REC_UV[i];
-            for k in 0..2usize {
-                let (a, b) = (&q[4 * k..4 * k + 2], &q[4 * k + 2..4 * k + 4]);
-                for j in 0..2usize {
-                    let off = base + 16 * k as u64 + 4 * j as u64;
-                    let _ = mem::write::<f32>(rec, off, a[j] + (b[j] - a[j]) * t0);
-                    let _ = mem::write::<f32>(rec, off + 8, a[j] + (b[j] - a[j]) * t1);
+            for (row, t) in [sample[1], sample[3]].into_iter().enumerate() {
+                for (column, u) in [sample[0], sample[2]].into_iter().enumerate() {
+                    for j in 0..2usize {
+                        let upper = q[j] + (q[2 + j] - q[j]) * u;
+                        let lower = q[4 + j] + (q[6 + j] - q[4 + j]) * u;
+                        let offset = base + 16 * row as u64 + 8 * column as u64 + 4 * j as u64;
+                        let _ = mem::write::<f32>(rec, offset, upper + (lower - upper) * t);
+                    }
                 }
             }
         }
@@ -999,16 +1074,16 @@ pub fn is_conversation_hidden_screen(vtable: u64) -> bool {
     layout::CONVERSATION_HIDDEN_VTABLES.contains(&vtable)
 }
 
-/// Whether `screen` is UIMapMenuScreen, which runs both maps.
+/// Whether `screen` is UIMapMenuScreen, which runs both maps (`game_core::map`'s).
 #[must_use]
 pub fn is_map_screen(screen: u64) -> bool {
-    mem::read::<u64>(screen, 0) == Some(layout::MAP_SCREEN_VTABLE)
+    game_core::map::is_map_screen(screen)
 }
 
 /// Whether UIMapMenuScreen draws the minimap now (its IsMiniMap byte is 1).
 #[must_use]
 pub fn is_minimap(screen: u64) -> bool {
-    layout::MAP_IS_MINIMAP.read(screen) == Some(1)
+    game_core::map::is_minimap(screen)
 }
 
 /// The screen's canvas projections' scales collapsed to 0 for a draw that shows nothing (the update also draws):
@@ -1067,6 +1142,9 @@ pub fn has_draw_picture() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No pane measured: the area as asked.
+    const NO_REACH: [f32; 2] = [0.0, 0.0];
     use host_sys::fake;
 
     #[test]
@@ -1081,11 +1159,77 @@ mod tests {
         assert_eq!(output_default(0, 0), (2560, 1440));
         assert!(output_own_shape(2560, 1600));
         assert!(!output_own_shape(2560, 1440));
-        assert_eq!(wide_clamp(5.3333), 48.0 / 9.0);
-        assert_eq!(wide_clamp(1.0), 1.25);
+        assert_eq!(wide_clamp(5.3333, false), 48.0 / 9.0);
+        assert_eq!(wide_clamp(1.0, false), 1.25);
         assert_eq!(wide_max_px(Some("8294400")), 8_294_400.0);
         assert_eq!(wide_max_px(Some("12")), WIDE_MAX_PX, "too small");
         assert_eq!(wide_max_px(None), WIDE_MAX_PX);
+    }
+
+    #[test]
+    fn only_a_headset_takes_a_picture_narrower_than_5_4() {
+        // (a screen: 5:4 at the narrowest, a square or taller one no shape at all)
+        assert_eq!(wide_clamp(1.1, false), 5.0 / 4.0);
+        assert!(narrower(1.1, false) && !narrower(1.0, false) && !narrower(0.9, false));
+        // (a headset: an eye's shape, about square, down to 3:4)
+        assert_eq!(wide_clamp(0.9, true), 0.9);
+        assert_eq!(wide_clamp(1.0, true), 1.0);
+        assert_eq!(wide_clamp(0.5, true), 3.0 / 4.0);
+        assert!(narrower(0.9, true) && narrower(1.0, true) && narrower(0.5, true));
+        assert!(!narrower(0.0, true), "no shape known");
+        // (wider than 5:4 and up to 48:9, both the same)
+        for want in [1.25, 4.0 / 3.0, 1.6, 21.0 / 9.0, 48.0 / 9.0, 6.0] {
+            assert_eq!(wide_clamp(want, true), wide_clamp(want, false), "{want}");
+            assert_eq!(narrower(want, true), narrower(want, false), "{want}");
+        }
+    }
+
+    #[test]
+    fn the_hud_reaches_its_areas_edges_and_no_further() {
+        // (where the HUD's sides and its top and bottom land on the picture, -1 to 1 its edges: the canvas's edge moved
+        // by ex and ey, through the projection's scales qx and qy)
+        let edges = |s: UiShape| {
+            let (qx, qy) = (if s.qx > 0.0 { s.qx } else { 1.0 }, if s.qy > 0.0 { s.qy } else { 1.0 });
+            (
+                (layout::CANVAS_HALF + s.ex) / layout::CANVAS_HALF * qx,
+                (layout::CANVAS_HALF_Y + s.ey) / layout::CANVAS_HALF_Y * qy,
+            )
+        };
+        let close = |(x, y): (f32, f32), (wx, wy): (f32, f32), what: &str| {
+            assert!((x - wx).abs() < 1e-5 && (y - wy).abs() < 1e-5, "{what}: {x} x {y}, not {wx} x {wy}");
+        };
+        // (an eye's picture, 0.9: the HUD reaches its edges, where the lenses blur; in an area of 60% x 50% it stops
+        // at the area's, at the same size: the projection, the menus and the fade are the picture's)
+        let eye = UiShape::of(0.9, true, HUD_MAX, HUD_FULL, false);
+        close(edges(eye), (1.0, 1.0), "the whole picture");
+        let area = eye.in_area(0.6, 0.5, NO_REACH);
+        close(edges(area), (0.6, 0.5), "the area");
+        assert_eq!(
+            (area.qx, area.qy, area.fit, area.fill_x, area.fill_y),
+            (eye.qx, eye.qy, eye.fit, eye.fill_x, eye.fill_y)
+        );
+        // (a 16:9 picture, as a TV's safe area: the corners moved in, the projection the game's)
+        let tv = UiShape::of(GAME, true, HUD_MAX, HUD_FULL, false).in_area(0.9, 0.9, NO_REACH);
+        assert_eq!((tv.qx, tv.qy), (0.0, 0.0));
+        close(edges(tv), (0.9, 0.9), "16:9");
+        // (32:9: the HUD reaches 12:5's edges only; an area wider than that changes nothing, a narrower one stops it)
+        let surround = UiShape::of(32.0 / 9.0, true, HUD_MAX, HUD_FULL, false);
+        let reach = HUD_MAX / (32.0 / 9.0);
+        close(edges(surround), (reach, 1.0), "32:9");
+        assert_eq!(surround.in_area(0.8, 1.0, NO_REACH), surround);
+        close(edges(surround.in_area(0.5, 1.0, NO_REACH)), (0.5, 1.0), "32:9 in half its width");
+        // (the whole picture changes nothing)
+        let s = UiShape::of(21.0 / 9.0, true, HUD_MAX, HUD_FULL, true);
+        assert_eq!(s.in_area(1.0, 1.0, NO_REACH), s);
+        // (an area smaller than a pane: held to what holds it, the pane between an edge and the opposite one. The
+        // minimap reaches 720 units in from the canvas's bottom and right: at 16:9 a 20% area is as wide, 384 units
+        // each way, and a third as tall; at most the picture)
+        let game = UiShape::of(GAME, true, HUD_MAX, HUD_FULL, false);
+        let held = game.in_area(0.2, 0.2, [720.0, 720.0]);
+        close(edges(held), (0.2, 360.0 / layout::CANVAS_HALF_Y), "16:9 held by the minimap");
+        assert_eq!(game.area_edges(0.2, 0.2, [720.0, 720.0]), (384.0, 360.0));
+        assert_eq!(game.in_area(0.5, 0.5, [720.0, 720.0]), game.in_area(0.5, 0.5, NO_REACH), "a half holds it");
+        assert_eq!(game.area_edges(0.2, 0.2, [5000.0, 5000.0]), (layout::CANVAS_HALF, layout::CANVAS_HALF_Y));
     }
 
     #[test]
@@ -1284,7 +1428,9 @@ mod tests {
         fake::map(rec, 0x800);
         let o = PictureRecord {
             w: 100.0,
+            h: 80.0,
             m0: [1.0, 0.0, 0.0],
+            m1: [0.0, 1.0, 0.0],
             t: [10.0, 0.0, 0.0],
             uv: [[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]; 6],
             count: 1,
@@ -1296,5 +1442,11 @@ mod tests {
         assert_eq!(&o.uv[0][..], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
         let uv0 = (0..8u64).map(|k| mem::read::<f32>(rec, layout::REC_UV[0] + 4 * k).unwrap()).collect::<Vec<_>>();
         assert_eq!(uv0, [0.5, 0.0, 1.0, 0.0, 0.5, 1.0, 1.0, 1.0]);
+
+        o.write_region(rec, [0.0, 0.25, 1.0, 0.5], [0.125, 0.25, 0.875, 0.5], 100.0, 0.0);
+        assert_eq!(layout::REC_HEIGHT.read(rec), Some(20.0));
+        assert_eq!(mem::read::<f32>(rec, layout::REC_MTX + 28), Some(10.0));
+        let uv0 = (0..8u64).map(|k| mem::read::<f32>(rec, layout::REC_UV[0] + 4 * k).unwrap()).collect::<Vec<_>>();
+        assert_eq!(uv0, [0.125, 0.25, 0.875, 0.25, 0.125, 0.5, 0.875, 0.5]);
     }
 }

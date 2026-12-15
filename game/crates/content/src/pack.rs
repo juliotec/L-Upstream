@@ -831,14 +831,12 @@ fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), String> 
 }
 
 /// A relative change (`{"$add": x}`, `{"$mul": x}`) made to the number at the op's path: the file's, or its parent's
-/// copied into the file first. The node keeps its type (an integer rounded to the nearest, half away from zero, and
-/// kept inside its type's range).
+/// copied into the file first. The node keeps its type ([`Relative::change`]).
 fn apply_relative(doc: &mut Document, parents: &[Document], op: &PatchOp, rel: &Relative) -> Result<(), String> {
-    let (mul, x) = match *rel {
-        Relative::Add(x) => (false, x),
-        Relative::Mul(x) => (true, x),
+    let word = match rel {
+        Relative::Add(_) => "$add",
+        Relative::Mul(_) => "$mul",
     };
-    let word = if mul { "$mul" } else { "$add" };
     let parts = &op.parts;
     if walk(doc.root.as_ref(), parts).is_none() {
         let Some(inherited) = walk_inherited(doc, parents, parts).cloned() else {
@@ -854,34 +852,7 @@ fn apply_relative(doc: &mut Document, parents: &[Document], op: &PatchOp, rel: &
         }
     }
     let n = walk_mut(doc.root.as_mut(), parts).ok_or_else(|| format!("nothing at {} to change by {word}", op.path))?;
-    let v = match *n {
-        Node::Int(v) => f64::from(v),
-        Node::UInt(v) => f64::from(v),
-        Node::Int64(v) => v as f64,
-        Node::UInt64(v) => v as f64,
-        Node::Float(v) => f64::from(v),
-        Node::Double(v) => v,
-        _ => return Err(format!("{} is not a number, so {word} does not apply", op.path)),
-    };
-    let r = if mul { v * x } else { v + x };
-    if r.is_nan() {
-        return Err(format!("{} would not be a number", op.path));
-    }
-    match n {
-        Node::Float(f) => *f = r as f32,
-        Node::Double(d) => *d = r,
-        _ => {
-            let r = if r < 0.0 { -((-r + 0.5) as i64 as f64) } else { (r + 0.5) as i64 as f64 };
-            match n {
-                Node::Int(i) => *i = r.clamp(-2_147_483_648.0, 2_147_483_647.0) as i32,
-                Node::UInt(u) => *u = r.clamp(0.0, 4_294_967_295.0) as u32,
-                Node::Int64(i) => *i = r.clamp(-9.2e18, 9.2e18) as i64,
-                Node::UInt64(u) => *u = r.clamp(0.0, 9.2e18) as u64,
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+    rel.change(n).map_err(|why| format!("{}: {why}", op.path))
 }
 
 /// `p`'s ops applied to `doc` (the file or reference `what`): an op whose path goes through a Work reference (of the
@@ -911,7 +882,7 @@ fn patch_doc(b: &mut Build<'_>, doc: &mut Document, p: &Patch, what: &str, depth
             }
         }
         let Some((at, target)) = through else {
-            let rel = if matches!(op.op, OpKind::Set) { op.value.as_ref().and_then(patch::relative) } else { None };
+            let rel = op.relative;
             // an add into a list of the file's root that only a parent has (an AnimationParam's AnimationResources):
             // the parent's list copied into the file first, so the add goes into the whole list
             if matches!(op.op, OpKind::Add)
@@ -1507,6 +1478,12 @@ pub fn member_bytes<'p>(pack: &'p [u8], name: &str) -> Option<&'p [u8]> {
 /// `reference` with or without `"Ref"`), merged over that file's own parents, `"$parent"` left out, and the files it
 /// names put in its values, four files down. The document, and the component's member.
 pub fn component(pack: &[u8], actor: &str, reference: &str) -> Result<(Document, String), PackError> {
+    component_with(pack, actor, reference, true)
+}
+
+/// [`component`], with the files it names put in its values only when `inline` (a caller that reads a
+/// reference as a name, like [`bundle_actors`], keeps them as references).
+fn component_with(pack: &[u8], actor: &str, reference: &str, inline: bool) -> Result<(Document, String), PackError> {
     let (m, used) = resolve_ref(pack, actor, reference)
         .ok_or_else(|| PackError::NoSuchComponent { actor: actor.to_owned(), reference: reference.to_owned() })?;
     if m.is_empty() {
@@ -1518,10 +1495,68 @@ pub fn component(pack: &[u8], actor: &str, reference: &str) -> Result<(Document,
         member: m.clone(),
     })?;
     merge_chain(pack, &mut doc);
-    if let Some(root) = doc.root.as_mut() {
+    if inline && let Some(root) = doc.root.as_mut() {
         inline_refs(pack, root, 4);
     }
     Ok((doc, m))
+}
+
+/// The actor a reference names, as `<name>`: `"Work/Actor/<name>.engine__actor__ActorParam.gyml"` and
+/// `"?ActorSystem/ActorName/<name>.engine__actor__ActorName.bgyml"` both read as `<name>` (what `read.item`
+/// looks its `_Name` label and icon up under); a plain name reads as itself.
+fn actor_name_of_ref(v: &str) -> &str {
+    let v = v.strip_prefix('?').unwrap_or(v);
+    for (dir, end) in [
+        ("Work/Actor/", ".engine__actor__ActorParam.gyml"),
+        ("ActorSystem/ActorName/", ".engine__actor__ActorName.bgyml"),
+    ] {
+        if let Some(name) = v.strip_prefix(dir).and_then(|r| r.strip_suffix(end)) {
+            return name;
+        }
+    }
+    v
+}
+
+/// A string of an actor's ActorParam (`key`, as `ActorNameRef`: the game's files keep it inside `Components`;
+/// one at the file's root is read too), its own or the nearest parent's along its `$parent` chain. An actor
+/// named through a reference (see [`actor_name_of_ref`], with or without its `?`) reads as that actor's name.
+/// `None` when no file of the chain has it, or it is empty.
+#[must_use]
+pub fn actor_param_string(pack: &[u8], actor: &str, key: &str) -> Option<String> {
+    let ix = Index::of(pack);
+    let mut m = format!("Actor/{actor}.engine__actor__ActorParam.bgyml");
+    for _ in 0..CHAIN {
+        let doc = ix.get(&m).and_then(|d| Document::read(d).ok())?;
+        let at = root_child(&doc, key).or_else(|| root_child(&doc, "Components").and_then(|c| c.get(key)));
+        if let Some(v) = str_of(at) {
+            let named = actor_name_of_ref(&v);
+            return (!named.is_empty() && named.len() < 300).then(|| named.to_owned());
+        }
+        m = str_of(root_child(&doc, "$parent")).as_deref().and_then(work_member)?;
+    }
+    None
+}
+
+/// The actors an item's pack says it gives with it: its PouchContent component's `BundleActor` (a string, or a list
+/// of them; a reference to an actor reads as that actor's name, as [`actor_param_string`] reads one), empty
+/// strings left out. Empty when it has no such component or names none.
+#[must_use]
+pub fn bundle_actors(pack: &[u8], actor: &str) -> Vec<String> {
+    // Without inlining: a `BundleActor` file in the pack would become its contents, not the name it refs.
+    let Ok((doc, _)) = component_with(pack, actor, "PouchContent", false) else { return Vec::new() };
+    let names = |n: &Node| -> Vec<String> {
+        match n {
+            Node::Array(a) => a.iter().filter_map(|x| x.as_bytes().map(lossy)).collect(),
+            other => other.as_bytes().map(lossy).into_iter().collect(),
+        }
+    };
+    root_child(&doc, "BundleActor")
+        .map(names)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|n| actor_name_of_ref(&n).to_owned())
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
@@ -2464,5 +2499,135 @@ mod tests {
     /// The member Life's Params names in a made pack.
     fn params_copy(made: &[u8]) -> String {
         work_member(read_member(made, LIFE_A).get("Params").and_then(Node::text).unwrap()).unwrap()
+    }
+
+    /// An item's name actor is its ActorParam's `ActorNameRef` along its parents (a reference to another actor's
+    /// ActorParam reads as that actor), and what it bundles its PouchContent's `BundleActor`, a string or a list.
+    #[test]
+    fn an_items_name_actor_and_bundle_are_read_from_its_pack() {
+        let param = file(dict(&[
+            ("$parent", Node::string("Work/Actor/Item_Base.engine__actor__ActorParam.gyml")),
+            ("Components", dict(&[("PouchContentRef", Node::string("?Component/PouchContent/Item_Arrow_10.bgyml"))])),
+        ]));
+        let base =
+            file(dict(&[("ActorNameRef", Node::string("?Work/Actor/Item_Arrow.engine__actor__ActorParam.gyml"))]));
+        let pouch = file(dict(&[("BundleActor", Node::string("Item_Arrow")), ("BundleActorNum", Node::Int(10))]));
+        let listed =
+            file(dict(&[("BundleActor", Node::Array(vec![Node::string("A"), Node::string(""), Node::string("B")]))]));
+        let other = file(dict(&[
+            ("ActorNameRef", Node::string("Item_Bomb")),
+            ("Components", dict(&[("PouchContentRef", Node::string("?Component/PouchContent/Two.bgyml"))])),
+        ]));
+        let pack = sarc::build(&[
+            ("Actor/Item_Arrow_10.engine__actor__ActorParam.bgyml", &param[..]),
+            ("Actor/Item_Base.engine__actor__ActorParam.bgyml", &base[..]),
+            ("Component/PouchContent/Item_Arrow_10.bgyml", &pouch[..]),
+            ("Actor/Item_Two.engine__actor__ActorParam.bgyml", &other[..]),
+            ("Component/PouchContent/Two.bgyml", &listed[..]),
+        ])
+        .unwrap();
+        assert_eq!(actor_param_string(&pack, "Item_Arrow_10", "ActorNameRef").as_deref(), Some("Item_Arrow"));
+        assert_eq!(bundle_actors(&pack, "Item_Arrow_10"), ["Item_Arrow"]);
+        assert_eq!(actor_param_string(&pack, "Item_Two", "ActorNameRef").as_deref(), Some("Item_Bomb"));
+        assert_eq!(bundle_actors(&pack, "Item_Two"), ["A", "B"]);
+        assert_eq!(actor_param_string(&pack, "Nope", "ActorNameRef"), None);
+        assert!(bundle_actors(&base_pack(), "Obj_A").is_empty(), "no PouchContent");
+        assert_eq!(actor_param_string(&base_pack(), "Obj_A", "ActorNameRef"), None);
+    }
+
+    /// A pack shaped like the game's files (#4048): `ActorNameRef` inside `Components`, a reference to an
+    /// `ActorSystem/ActorName/<name>` file (read along the `$parent` chain as `<name>`, the actor `read.item`
+    /// looks its `_Name` label and icon up under), and PouchContent `BundleActor`s holding `Work/Actor/...`
+    /// references: as a string, as a list, and one whose file is a member of the pack.
+    fn game_shaped_items_pack() -> Vec<u8> {
+        let boots = file(dict(&[(
+            "Components",
+            dict(&[(
+                "ActorNameRef",
+                Node::string("?ActorSystem/ActorName/Item_SampleBootsName.engine__actor__ActorName.bgyml"),
+            )]),
+        )]));
+        let child = file(dict(&[
+            ("$parent", Node::string("Work/Actor/Item_ChainBase.engine__actor__ActorParam.gyml")),
+            ("Components", dict(&[("PouchContentRef", Node::string("?Component/PouchContent/Chain.bgyml"))])),
+        ]));
+        let base = file(dict(&[(
+            "Components",
+            dict(&[(
+                "ActorNameRef",
+                Node::string("?ActorSystem/ActorName/Item_ChainBaseName.engine__actor__ActorName.bgyml"),
+            )]),
+        )]));
+        let single =
+            file(dict(&[("BundleActor", Node::string("?Work/Actor/Item_Bomb.engine__actor__ActorParam.gyml"))]));
+        let listed = file(dict(&[(
+            "BundleActor",
+            Node::Array(vec![
+                Node::string("Work/Actor/Item_Arrow.engine__actor__ActorParam.gyml"),
+                Node::string("?Work/Actor/Item_Boomerang.engine__actor__ActorParam.gyml"),
+                Node::string("Item_Bomb"),
+            ]),
+        )]));
+        let in_pack_bundle =
+            file(dict(&[("BundleActor", Node::string("Work/Actor/Item_InPack.engine__actor__ActorParam.gyml"))]));
+        sarc::build(&[
+            ("Actor/Item_SampleBoots.engine__actor__ActorParam.bgyml", &boots[..]),
+            ("Actor/Item_ChainChild.engine__actor__ActorParam.bgyml", &child[..]),
+            ("Actor/Item_ChainBase.engine__actor__ActorParam.bgyml", &base[..]),
+            ("Component/PouchContent/Chain.bgyml", &single[..]),
+            (
+                "Actor/Item_BundleList.engine__actor__ActorParam.bgyml",
+                &file(dict(&[(
+                    "Components",
+                    dict(&[("PouchContentRef", Node::string("?Component/PouchContent/List.bgyml"))]),
+                )]))[..],
+            ),
+            ("Component/PouchContent/List.bgyml", &listed[..]),
+            (
+                "Actor/Item_BundleInPack.engine__actor__ActorParam.bgyml",
+                &file(dict(&[(
+                    "Components",
+                    dict(&[("PouchContentRef", Node::string("?Component/PouchContent/InPack.bgyml"))]),
+                )]))[..],
+            ),
+            ("Component/PouchContent/InPack.bgyml", &in_pack_bundle[..]),
+            ("Actor/Item_InPack.engine__actor__ActorParam.bgyml", &file(dict(&[("Components", dict(&[]))]))[..]),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_components_actor_name_ref_reads_as_the_actor_it_names() {
+        let pack = game_shaped_items_pack();
+        assert_eq!(
+            actor_param_string(&pack, "Item_SampleBoots", "ActorNameRef").as_deref(),
+            Some("Item_SampleBootsName"),
+            "Components.ActorNameRef reads as the actor it names"
+        );
+        assert_eq!(
+            actor_param_string(&pack, "Item_ChainChild", "ActorNameRef").as_deref(),
+            Some("Item_ChainBaseName"),
+            "a parent's Components.ActorNameRef reads along the $parent chain"
+        );
+    }
+
+    #[test]
+    fn bundle_actor_references_read_as_actor_names() {
+        let pack = game_shaped_items_pack();
+        assert_eq!(bundle_actors(&pack, "Item_ChainChild"), ["Item_Bomb"], "a BundleActor reference as a string");
+        assert_eq!(
+            bundle_actors(&pack, "Item_BundleList"),
+            ["Item_Arrow", "Item_Boomerang", "Item_Bomb"],
+            "BundleActor references as a list, a plain name kept"
+        );
+    }
+
+    #[test]
+    fn a_bundle_actor_whose_file_is_in_the_pack_is_not_inlined_away() {
+        assert_eq!(
+            bundle_actors(&game_shaped_items_pack(), "Item_BundleInPack"),
+            ["Item_InPack"],
+            "a BundleActor reference whose file is in the pack reads as the actor it names, not inlined away"
+        );
     }
 }

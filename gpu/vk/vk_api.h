@@ -21,8 +21,10 @@ enum { MKW_VK_KEY_PRESS_OWN = 1, MKW_VK_KEY_PRESS_BRIDGE = 2 };
 /* (MkwVkHost.ui_begin's flags) a window of the game's is in front; a headless run */
 enum { MKW_UI_BEGIN_FRONT = 1, MKW_UI_BEGIN_OFFSCREEN = 2 };
 /* (MkwVkHost.ui_begin's answer) the game's screen has every input (it holds the game's input, and its page is UI's);
-   a debug page of the game's is up in play; a key, or a controller's button, of the game's own was pressed */
-enum { MKW_UI_SHELL_MODAL = 1, MKW_UI_SHELL_DEBUG = 2, MKW_UI_SHELL_KEYS = 4, MKW_UI_SHELL_PAD = 8 };
+   a debug page of the game's is up in play; a key, or a controller's button, of the game's own was pressed.
+   The native pause menu can host a mod page while continuing to own its controls. */
+enum { MKW_UI_SHELL_MODAL = 1, MKW_UI_SHELL_DEBUG = 2, MKW_UI_SHELL_KEYS = 4, MKW_UI_SHELL_PAD = 8,
+       MKW_UI_SHELL_PAUSE = 16, MKW_UI_SHELL_PAUSE_HEADER = 32 };
 static inline int mkw_vk_key_press_counts(int taken, int focused) {
     return taken == MKW_VK_KEY_PRESS_BRIDGE || (taken != 0 && focused);
 }
@@ -30,7 +32,10 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
-#define MKWVK_API_VERSION 105   /* (105, moves last on MkwVkPointer: a still mouse in a window that moved or was resized) (104, nvn_program_bound and nvn_gpu_snapshot last on MkwVkHost: whether a live recording binds a program the game releases, whose code the renderer then keeps, read by a copy that holds the mapping and commits nothing; no 103: #3496 landed as 104) (102, shot_pair last on MkwVkRenderer: paired control bridge captures) (101, no member: game_program_hooks' list tells the world's lighting composite, GAME_HOOK_WORLD, which the ray tracing no longer names) (100, ui_hits last on MkwVkHost: a click or the wheel over a mod's UI window is the UI's, not the game's; released on MkwVkPointer: a button's release latched as its press) (99, MkwVkHost.popouts gives repeats in a separate queue, and ui_present takes separate navigation repeats) (98, display_refresh_mhz last on MkwVkRenderer: the host runs menus at the display's refresh) (97, page_written last on MkwVkHost: the soft write watch's mark of one page, read and left set) (96: the renderer knows no menu: the Insert menu, its devices, the Output resolution's sizes and Save my pipeline list are the game's: ui_begin and output_picture last on MkwVkHost, pipeline_list last on MkwVkRenderer; no mic_*, audio_output_*, monitor_*, nfc_*, input_*, rumble_test, screen_size, mod_keys, mods_state, keyboard_counts, builder_save_download or builder_open on MkwVkHost, no MkwVkInputStatus, no control_state on MkwVkRenderer) (95, game_fog_palette_next last on MkwVkHost: fog palette load notifications) (94, popouts_able, popouts and popout_show last on MkwVkHost: a mod window popped out into a system window of its own, drawn by the renderer, shown by the host) (93, game_texture_replacements_generation last on MkwVkHost, an id on GameTextureReplacement and game_texture_replacement_image takes it: texture packs change while the game runs) (92, nvn_skip_tail_wait last on MkwVkRenderer: the frame limiter's wait up to the frame before's upscale, Skip Upscaler Wait) (91, no bind on MkwVkHost: the game owns the controls' bindings) (90, game_reshade_presets, _release and _generation last on MkwVkHost: the ReShade presets installed, every mod's) (89, game_settings and game_settings_at_start last on MkwVkHost: the settings before mkwvk_init reads any) (88, cursor last on MkwVkHost: UI's cursor shapes, the system cursor over what is under the pointer) (87, frame_samples last on MkwVkRenderer: longshot/stats history's raw frames, on the host's clock) (86, shot_full last on MkwVkRenderer: a mod's gfx.screenshot at the picture's own size) (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
+#define MKWVK_API_VERSION 108   /* (108, size and size_gen last on MkwVkPopout: a pop-out's system window as the player resized it, and that resize's number)
+                                   (107, no member: the program hook list can omit draws with GAME_HOOK_SKIP_DRAWS)
+                                   (106, ui_begin's pause flags, UI frame 17 and the NVN draws marking the pause visit)
+                                   (105, moves last on MkwVkPointer: a still mouse in a window that moved or was resized) (104, nvn_program_bound and nvn_gpu_snapshot last on MkwVkHost: whether a live recording binds a program the game releases, whose code the renderer then keeps, read by a copy that holds the mapping and commits nothing; no 103: #3496 landed as 104) (102, shot_pair last on MkwVkRenderer: paired control bridge captures) (101, no member: game_program_hooks' list tells the world's lighting composite, GAME_HOOK_WORLD, which the ray tracing no longer names) (100, ui_hits last on MkwVkHost: a click or the wheel over a mod's UI window is the UI's, not the game's; released on MkwVkPointer: a button's release latched as its press) (99, MkwVkHost.popouts gives repeats in a separate queue, and ui_present takes separate navigation repeats) (98, display_refresh_mhz last on MkwVkRenderer: the host runs menus at the display's refresh) (97, page_written last on MkwVkHost: the soft write watch's mark of one page, read and left set) (96: the renderer knows no menu: the Insert menu, its devices, the Output resolution's sizes and Save my pipeline list are the game's: ui_begin and output_picture last on MkwVkHost, pipeline_list last on MkwVkRenderer; no mic_*, audio_output_*, monitor_*, nfc_*, input_*, rumble_test, screen_size, mod_keys, mods_state, keyboard_counts, builder_save_download or builder_open on MkwVkHost, no MkwVkInputStatus, no control_state on MkwVkRenderer) (95, game_fog_palette_next last on MkwVkHost: fog palette load notifications) (94, popouts_able, popouts and popout_show last on MkwVkHost: a mod window popped out into a system window of its own, drawn by the renderer, shown by the host) (93, game_texture_replacements_generation last on MkwVkHost, an id on GameTextureReplacement and game_texture_replacement_image takes it: texture packs change while the game runs) (92, nvn_skip_tail_wait last on MkwVkRenderer: the frame limiter's wait up to the frame before's upscale, Skip Upscaler Wait) (91, no bind on MkwVkHost: the game owns the controls' bindings) (90, game_reshade_presets, _release and _generation last on MkwVkHost: the ReShade presets installed, every mod's) (89, game_settings and game_settings_at_start last on MkwVkHost: the settings before mkwvk_init reads any) (88, cursor last on MkwVkHost: UI's cursor shapes, the system cursor over what is under the pointer) (87, frame_samples last on MkwVkRenderer: longshot/stats history's raw frames, on the host's clock) (86, shot_full last on MkwVkRenderer: a mod's gfx.screenshot at the picture's own size) (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
                                   settings, options lines, Debug actions and post-process passes in its place; 50: the Mods
                                   tab's snapshot; 51: the sandbox broker's members; 52: the mods' UI, ui_snapshot and ui_post,
                                   after the mods_* and cheat_* members; 53: GameSettingRow's default_value; 54: texture packs,
@@ -85,8 +90,12 @@ enum { HOS_OPT_DLSS_JITTER_W = 24, HOS_OPT_DLSS_JITTER_H, HOS_OPT_DLSS_JITTER_PH
    answered or set by number, the game owns them): HOS_OPT_BACKGROUND_PAUSED, the game held by Pause in background goes
    on, so the present after it ends no frame (host/background_pause.c, gpu/vk/vk_fps.cpp); HOS_OPT_RESHADE_SPLIT, the ReShade preset's before/after line, the value
    ten-thousandths of the width from the left (0 to 10000; -1 none), for longshot/gfx's gfx.setReShadeSplit
-   (reshade::set_split) */
-enum { HOS_OPT_BACKGROUND_PAUSED = 171, HOS_OPT_RESHADE_SPLIT = 3996 };
+   (reshade::set_split); HOS_OPT_GAME_PAUSED, 1 while the game's own pause is up (the pause menu or game over, not the
+   title, a load or the Insert menu) and 0 when it goes, sent at the present when it changes (host/nn_vi.c
+   hos_vi_game_pause_notice): the time it is up is not counted toward the renderer's long-idle give-back of a
+   mirror (6000 submissions unbound); a mirror already past that when it comes goes as before, and so does one given back
+   for room (issue 3851, gpu/vk/vk_memory.cpp mirror_epoch_advance) */
+enum { HOS_OPT_BACKGROUND_PAUSED = 171, HOS_OPT_GAME_PAUSED = 172, HOS_OPT_RESHADE_SPLIT = 3996 };
 /* (longshot) LsRendererStatus.render_state, the renderer's state now, for longshot/gfx's gfx.renderer(): an HDR10
    swapchain (the Insert menu's HDR presenting), the game's own HDR10 picture presented (Native HDR: present_native_pq),
    the Insert menu open */
@@ -204,6 +213,12 @@ typedef struct MkwVkPopout {
     uint32_t text[MKW_VK_POPOUT_TEXT];
     uint32_t nrepeats;
     uint16_t repeats[MKW_VK_POPOUT_REPEATS];
+    float size[2];                    /* (version 108) its client size as the player last resized it (the desktop's edges,
+                                         Alt+drag), virtual px; 0, 0 until they do. Kept while it is open: the UI lays the
+                                         window out at it and asks it back (MkwUiPopoutAsk.size), and the host sizes it to
+                                         an ask only when the ask changes, never back over the player's resize */
+    uint32_t size_gen;                /* (version 108) that size's number: one more for every size the player gives it, 0
+                                         none yet (MkwUiPopoutIn.size_gen; an ask answering an older one is stale) */
 } MkwVkPopout;
 
 /* what the executable gives the back end */
@@ -532,7 +547,7 @@ typedef struct MkwVkRenderer {
     void (*nvn_submit_q)(const uint64_t *handles, int n, uint64_t queue);
     /* (longshot) a fence of one queue: the value its own last submission signals (nvnQueueFenceSync) */
     uint64_t (*nvn_fence_q)(uint64_t queue);
-    /* (longshot) the host's notices (HOS_OPT_BACKGROUND_PAUSED, _VIBRATION_STATUS, _OPTIONS_SAVE, _RESHADE_SPLIT) */
+    /* (longshot) the host's notices (HOS_OPT_BACKGROUND_PAUSED, _GAME_PAUSED, _VIBRATION_STATUS, _OPTIONS_SAVE, _RESHADE_SPLIT) */
     void (*option_set)(int id, int value);
     /* (version 14) one coherent camera-jitter sample, without per-axis queries */
     void (*jitter_sample)(MkwVkJitter *out);
@@ -624,6 +639,36 @@ typedef const MkwVkRenderer *(*mkwvk_init_fn)(const MkwVkHost *host);
    mkwvk_init needed */
 typedef int (*mkwvk_texture_decode_fn)(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2,
                                        const void *data, uint64_t size, uint8_t *rgba);
+
+/* (longshot) The headset's controllers (gpu/vk/vk_headset_controls.cpp, docs/dev/reference/headset.md#the-controllers), looked up
+   by name as mkwvk_texture_decode is: mkwvk_headset_pad and mkwvk_headset_rumble. A hand's buttons: MKWVK_HAND_* bits, each the
+   button a controller has in that place (headset_controls.h's profiles) */
+enum { MKWVK_HAND_LOWER = 1, MKWVK_HAND_UPPER = 2, MKWVK_HAND_STICK = 4, MKWVK_HAND_MENU = 8 };
+typedef struct MkwVkHeadsetHand {
+    uint32_t active;     /* a controller in this hand, its buttons read */
+    uint32_t aimed;      /* its aim pose located (aim valid) */
+    uint32_t buttons;    /* MKWVK_HAND_* */
+    float trigger, squeeze;   /* 0 to 1 */
+    float stick[2];      /* -1 to 1, y up */
+    float aim[4];        /* the aim pose's turn in the room (x y z w): x right, y up, -z the way it points */
+} MkwVkHeadsetHand;
+typedef struct MkwVkHeadsetPad {
+    uint32_t seq;        /* counts the headset's frames that read them: the same seq, the same reading */
+    uint32_t recentres;  /* counts the runtime's recentres: the poses jumped */
+    int64_t time_ns;     /* when the poses are, on the runtime's clock (ns): two readings' difference is the time between them */
+    MkwVkHeadsetHand hand[2];   /* left, right */
+} MkwVkHeadsetPad;
+/* (a host and a renderer of different builds share it, and MKWVK_API_VERSION does not cover the exports looked up by name:
+   a change of the struct is a new export name, mkwvk_headset_pad2) */
+#ifdef __cplusplus
+static_assert(sizeof(MkwVkHeadsetPad) == 104, "MkwVkHeadsetPad's layout is the export's");
+#else
+_Static_assert(sizeof(MkwVkHeadsetPad) == 104, "MkwVkHeadsetPad's layout is the export's");
+#endif
+/* the controllers now: 1 filled, 0 none (the headset is off this run, or its session not running). Any thread */
+typedef int (*mkwvk_headset_pad_fn)(MkwVkHeadsetPad *out);
+/* each hand's vibration, 0 to 1 (0 stops it), until asked again; it lapses by itself 100 ms after the last ask. Any thread */
+typedef void (*mkwvk_headset_rumble_fn)(float left, float right);
 #ifdef MKWVK_BUILDING
 #ifdef _WIN32
 __declspec(dllexport) const MkwVkRenderer *mkwvk_init(const MkwVkHost *host);

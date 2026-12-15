@@ -304,13 +304,19 @@ replace = [["unlink(temporary_.c_str()) && errno != ENOENT", "false"]]
 source = "gpu/vk/vk_draw.cpp"
 block = "void pipeline_cache_save(bool force) {"
 
-# (pipeline_cache_save, the claim-contention case: the save with its busy flag wrapped in ClaimBarrierAtomic, so the
-# waiters' busy.load() joins a two-thread barrier at the claim boundary. The other cases run the unmodified cut above,
-# which the play-cache check shares, so this one carries the replace alone.)
+# (pipeline_cache_save, the claim-contention case: the save with its busy flag wrapped in ClaimBarrierAtomic, so
+# the waiters' busy.load() joins a two-thread barrier at the claim boundary. Every case in pipeline_cache_save.cpp
+# runs this wrapped cut (only claim-contention arms the barrier); the play-cache check shares the unmodified cut
+# above, so this one carries the replace alone.)
 [pcache_save_claim]
 source = "gpu/vk/vk_draw.cpp"
 block = "void pipeline_cache_save(bool force) {"
 replace = [["    static std::atomic<bool> busy{false};", "    static ClaimBarrierAtomic busy;"]]
+
+[[pcache_save_claim.mutant]]
+name = "the claim is a load and a store, not an exchange"
+replace = [["        while (busy.exchange(true)) Sleep(1);   // (the one under way, then this one)",
+           "        while (busy.load()) Sleep(1);\n        busy = true;"]]
 
 # (pipeline_play_cache: the play caches, the fetch lock as it is, the start's read and pcache_saved_now)
 [play_cache]
@@ -516,6 +522,26 @@ between = ["std::vector<uint64_t> computes = program_cache_compute_keys();", "co
 name = "every kept program warmed whatever the plan"
 replace = [["std::vector<uint64_t> computes = program_cache_compute_keys();", "std::vector<uint64_t> computes = program_cache_compute_keys(); return computes;"]]
 
+[[warm_pick.mutant]]
+name = "builder ignores mesh fallback stages"
+replace = [["program_cache_add_fallback_keys(computes);", "(void)computes;"]]
+
+[warm_fallback_keys]
+source = "gpu/vk/vk_progcache.cpp"
+block = "void program_cache_add_fallback_keys("
+
+[[warm_fallback_keys.mutant]]
+name = "the warm misses borrowed records"
+replace = [["&disk_records, &disk_taken", "&disk_records"]]
+
+[warm_fallback_stage]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (i >= ordinary) {"
+
+[[warm_fallback_stage.mutant]]
+name = "the fallback stages are never created"
+replace = [["!fallback_compute_pipelines(p)", "false"]]
+
 [warm_built]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]
@@ -654,6 +680,9 @@ replace = [["uint8_t dst_w = w1;", "uint8_t dst_w = w0;"]]
 [warm_graphics_pipeline]
 source = "gpu/vk/vk_draw.cpp"
 block = "PipeEntry* graphics_pipeline("
+[[warm_graphics_pipeline.mutant]]
+name = "a deferred dynamic blend miss goes straight to the compiler"
+replace = [["pl = programs_retry_deferred(p, key, s);", "pl = VK_NULL_HANDLE;"]]
 
 [warm_pipeline_cache_play]
 source = "gpu/vk/vk_draw.cpp"
@@ -669,7 +698,16 @@ block = "void programs_frames_note() {"
 
 [warm_programs_index]
 source = "gpu/vk/vk_programs.cpp"
-block = "void programs_index("
+parts = [{block = "void programs_index("}, {block = "VkPipeline programs_retry_deferred("}]
+[[warm_programs_index.mutant]]
+name = "retry a note replaced with another variant"
+replace = [["note->variant != p.variant || ", ""]]
+[[warm_programs_index.mutant]]
+name = "retry a note whose baked state no longer matches its key"
+replace = [[" || !note_key_holds(p, *note)", ""]]
+[[warm_programs_index.mutant]]
+name = "read the index before it is published"
+replace = [["if (!index_ready.load(std::memory_order_acquire)) return VK_NULL_HANDLE;", ""]]
 
 # (test_warm_saves_as_it_goes: when a warm's next save is due)
 [warm_save_due]

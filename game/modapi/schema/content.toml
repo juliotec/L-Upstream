@@ -106,6 +106,9 @@ export type ContentTree = {
   readonly patch?: readonly ContentTreeChange[];
 };
 export type ContentItem = ContentActor & {
+  /** For a copy of an Obj_ actor, use Zed_ in its game name so its rows sort after Pouch_ rows.
+   *  Require content.item.lateName in the manifest. Migrate stored actor names before changing this option. Defaults to false. */
+  readonly lateName?: boolean;
   readonly name?: ContentLocalized;
   /** The pause menu's and the get box's description (its `_Caption` and `_GetCaption`): its name when left out, else
    * its get message. An item with none of the three has no texts, and a chest giving it may wait for them. */
@@ -318,17 +321,40 @@ export type ContentPatch = { readonly target: string; readonly description?: str
   | { readonly flags: readonly ContentPatchFlagOp[] }
   | { readonly rails: readonly ContentPatchRailOp[] }
   | { readonly flow: readonly ContentPatchFlowOp[] });
+/** A set's value as a change of the number there (docs/modding/files.md#deferred-ops-where-and-relative-values): plus
+ *  or times `n`. The number keeps its type (an int rounded); no `type` beside it. */
+export type ContentPatchRelative = { readonly $add: number } | { readonly $mul: number };
 export type ContentPatchKeyOp = {
-  readonly op: "set" | "add" | "remove"; readonly path: string; readonly value?: Value;
+  readonly op: "set" | "add" | "remove"; readonly path: string; readonly value?: Value | ContentPatchRelative;
   readonly type?: "bool" | "int" | "uint" | "float" | "int64" | "uint64" | "double" | "string" | "null";
 };
+/** Which rows a set or remove changes, in place of `key`, found as the patch is applied: each one given matches. */
+export type ContentPatchRowWhere = {
+  /** The row's key, `*` for any run of characters: `"Enemy_*"`. */
+  readonly key?: string;
+  /** A path inside the row it has. */
+  readonly has?: string;
+  /** Paths inside the row and the value each has there. */
+  readonly fields?: { readonly [path: string]: Value };
+};
 export type ContentPatchRowOp = {
-  readonly op: "set" | "add" | "remove"; readonly key: string; readonly path?: string; readonly value?: Value;
-  readonly from?: string; readonly set?: { readonly [path: string]: Value }; readonly type?: ContentPatchKeyOp["type"];
+  readonly op: "set" | "add" | "remove"; readonly key?: string; readonly where?: ContentPatchRowWhere;
+  readonly path?: string; readonly value?: Value | ContentPatchRelative; readonly from?: string;
+  readonly set?: { readonly [path: string]: Value | ContentPatchRelative }; readonly type?: ContentPatchKeyOp["type"];
+};
+/** Which placements a set or remove changes, in place of `hash`, found as the patch is applied: each one given
+ *  matches. */
+export type ContentPatchPlacementWhere = {
+  /** The actor (its `Gyaml`), `*` for any run of characters: `"Obj_Pot*"`. */
+  readonly actor?: string;
+  /** A path inside its `Dynamic` it has: `"Drop__DropActor"`. */
+  readonly has?: string;
+  /** Paths inside its `Dynamic` and the value each has there. */
+  readonly params?: { readonly [path: string]: Value };
 };
 export type ContentPatchPlacementOp = {
-  readonly op: "set" | "add" | "remove"; readonly hash: string; readonly path?: string; readonly value?: Value;
-  readonly type?: ContentPatchKeyOp["type"];
+  readonly op: "set" | "add" | "remove"; readonly hash?: string; readonly where?: ContentPatchPlacementWhere;
+  readonly path?: string; readonly value?: Value | ContentPatchRelative; readonly type?: ContentPatchKeyOp["type"];
   /** On a `set`, in place of `path` and `value`: the hash of a rail of the file the placement follows from now on. */
   readonly rail?: string;
   /** On a `set`, in place of `path` and `value`: the hash of another placement of the file this one is linked to. */
@@ -337,8 +363,17 @@ export type ContentPatchPlacementOp = {
 /** A rail of a map's file (a path its actors follow), by its hash: `add` gives the rail (its `Points`, each with its
  *  own `Hash`), `set` a value inside it, `remove` takes it out (docs/modding/files.md). */
 export type ContentPatchRailOp = {
-  readonly op: "set" | "add" | "remove"; readonly hash: string; readonly path?: string; readonly value?: Value;
-  readonly type?: ContentPatchKeyOp["type"];
+  readonly op: "set" | "add" | "remove"; readonly hash?: string; readonly where?: ContentPatchRailWhere;
+  readonly path?: string; readonly value?: Value | ContentPatchRelative; readonly type?: ContentPatchKeyOp["type"];
+};
+/** Which rails a set or remove changes, in place of `hash`, found as the patch is applied: each one given matches. */
+export type ContentPatchRailWhere = {
+  /** The rail's `Gyaml`, `*` for any run of characters: `"Guide"`. */
+  readonly gyaml?: string;
+  /** A path inside the rail it has. */
+  readonly has?: string;
+  /** Paths inside the rail and the value each has there. */
+  readonly fields?: { readonly [path: string]: Value };
 };
 export type ContentPatchTextOp = { readonly op: "set" | "remove"; readonly label: string; readonly text?: string };
 export type ContentPatchFlagOp = {
@@ -347,20 +382,23 @@ export type ContentPatchFlagOp = {
   /** A bool64 flag's (its `name` the key, "0x" and 16 hex digits), and only its: kept in the save. Needs `save.flags`. */
   readonly saved?: true;
 };
-/** An event flow's new event (docs/modding/files.md#event-flows): `id` the mod's own name for it; events named as the
- *  flow names them ("Event171") or by an earlier op's id. */
+/** An event flow's new event, or new values for an event's params (docs/modding/files.md#event-flows): `id` the mod's
+ *  own name for a new event; events named as the flow names them ("Event171") or by an earlier op's id. */
 export type ContentPatchFlowOp =
   /** An action of an actor the flow has, its params, then `next` (none: its branch ends there). */
   | { readonly op: "action"; readonly id: string; readonly actor: string; readonly action: string;
       readonly params?: { readonly [name: string]: boolean | number | string }; readonly next?: string }
   /** A bool flag checked before `before` (what went to it goes to the check): set, on to `then`; clear, to `before`.
    *  The game's flag by its name, or a content flag by its id (`":Sung"`, `"owner/name:Sung"`). */
-  | { readonly op: "branch"; readonly id: string; readonly before: string; readonly flag: string; readonly then: string };
+  | { readonly op: "branch"; readonly id: string; readonly before: string; readonly flag: string; readonly then: string }
+  /** New values for params `event` has (an action's, a switch's query's, a subflow's), each by its name and of the
+   *  param's own type; its other params kept. */
+  | { readonly op: "params"; readonly event: string; readonly set: { readonly [name: string]: boolean | number | string } };
 """
 
 [[function]]
 name = "item"
-features = ["content.item.independentSlot"]
+features = ["content.item.independentSlot", "content.item.lateName"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -371,7 +409,7 @@ slot's actors, and `icon` is its icon there, a PNG made the game's icon texture 
 yet seen in a game run. `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane \
 (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu)."""
 params = [
-  { name = "def", type = "value", doc = """The item: `{ id, from, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` \
+  { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` \
 (docs/modding/content.md#items)""" },
 ]
 ts = "item(def: ContentItem): string"
@@ -646,7 +684,9 @@ doc = """A typed patch of a file the game reads, as a call: the JSON of a file o
 (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message \
 file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, \
 conflicts and is logged exactly as that file \
-would be. A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; \
+would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by \
+`{ $add: n }` or `{ $mul: n }`, resolved on the player's file as the mods above left it, so a patch need not read the \
+game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; \
 an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the \
 file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the \
 entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope \

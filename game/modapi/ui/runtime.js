@@ -48,7 +48,9 @@
   //  a PermissionError naming it; a slot is drawn in another mod's surface, and takes any of the three)
   // (World is drawn in the scene by the world layer, tested against its depth: gfx.world's, docs/modding/ui.md "World";
   //  a debug page is a page of the mod's the player opens from the Mods tab, as its settings page: ui.settings's)
-  const PERMISSION_OF = { hud: "ui.hud", window: "ui.window", settings: "ui.settings", debug: "ui.settings", world: "gfx.world" };
+  // (a map root is drawn over the game's map screens as a HUD root is over the game: ui.hud's)
+  const PERMISSION_OF = { hud: "ui.hud", window: "ui.window", settings: "ui.settings", debug: "ui.settings",
+    pause: "ui.pausemenu", world: "gfx.world", map: "ui.hud" };
   const UI_PERMISSIONS = ["ui.hud", "ui.window", "ui.settings"];
   const MAX_ID = 2147483647;
   const RENDER_PASSES = 50;   // re-renders of one flush before it is called an update loop
@@ -148,6 +150,7 @@
   let sliceRenders = 0;   // (the components rendered in this slice: SLICE_FIBERS's count)
   let sliceLooked = 0, sliceSpent = false;   // (BY_CPU: the renders at the last look at the frame's CPU, and its answer)
   const roots = new SetC();       // live mounts
+  const pauseBodies = new MapC(); // one root per local page id, including mounts awaiting their first flush
   const mountDirty = new SetC();  // mounts whose surface state changes (open, close)
   const gameWatchers = new SetC(); // useGame hooks: {fiber, hook}
   const frameWatchers = new SetC(); // useFrame hooks
@@ -1598,27 +1601,33 @@
   // ---- mounts ----
 
   const SURFACE_OF = { Window: "window", World: "world" };
-  const SURFACES = ["hud", "window", "settings", "debug", "world", "slot"];
-  const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "mod",
-    "name", "for"];
+  const SURFACES = ["hud", "window", "settings", "debug", "world", "slot", "map", "pause"];
+  const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "stack", "mod",
+    "name", "for", "map"];
+  const MAPS = ["pause", "minimap", "both"];
+  const PAUSE_MOUNT_OPTS = ["surface", "id"];
   const REGIONS = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
 
   function mountOpts(r, f) {
     const o = {};
     // (a HUD root's region is the mount's, its root any element)
     if (r.surface === "hud") {
-      for (const k of ["region", "id", "title", "anchor", "margin"])
+      for (const k of ["region", "id", "title", "anchor", "margin", "stack"])
         if (r.opts[k] !== undefined)
           o[k] = r.opts[k];
       if (r.opts.hideWithGame === false)
         o.hideWithGame = false;
     }
+    if (r.surface === "pause")
+      o.id = r.opts.id;
     if (r.surface === "window" && r.opts.focus !== undefined)
       o.focus = !!r.opts.focus;
     if (r.surface === "slot") {   // (the main thread makes the two one hash)
       o.mod = r.opts.mod;
       o.name = r.opts.name;
     }
+    if (r.surface === "map")
+      o.map = r.opts.map || "pause";
     return o;
   }
 
@@ -1660,7 +1669,10 @@
     if ((surface === "world") !== (f.host === "World"))
       throw uiError(new ErrorC(surface === "world" ? "a World root is a World (it was a " + f.host + ")"
         : "a World is mounted on the world, not on the " + surface), f, "cannot be mounted");
-    needSurface(surface, f.host);
+    // The registry hides a suspended pause body. Its fixed Box stays mounted so updates and
+    // component state survive until regrant. A new mount still needs the permission.
+    if (surface !== "pause" || !r.shown)
+      needSurface(surface, f.host);
     r.surface = surface;
     syncMount(r);
   }
@@ -1699,6 +1711,18 @@
       placeRoot(f.root);
   }
 
+  function forgetRoot(r) {
+    r.dead = true;
+    roots.delete(r);
+    mountDirty.delete(r);
+    if (r.opts.surface === "pause" && pauseBodies.get(r.opts.id) === r) {
+      pauseBodies.delete(r.opts.id);
+      // Free shortcuts immediately, even when another body mounts before effect cleanup.
+      if (r.footer)
+        clearFooter(r, r.footer);
+    }
+  }
+
   /** A root whose rendering threw: what it emitted this time dropped, the tree as the host has it removed, and the
    *  mount gone (the handle says so) */
   function tearDown(r, mark, idMark, id) {
@@ -1714,9 +1738,7 @@
         f.alive = false;
         nodes.delete(nid);
       }
-    r.dead = true;
-    roots.delete(r);
-    mountDirty.delete(r);
+    forgetRoot(r);
     unmount(r.fiber, false);
     if (id)
       ops.push(["remove", id]);
@@ -1724,7 +1746,8 @@
   }
 
   /**
-   * mount(element, opts?): shows element on a surface, which its root says (Hud, Window, SettingsPage, DebugPage, World);
+   * mount(element, opts?): shows element on a surface, which its root says (Hud, Window, SettingsPage, DebugPage,
+   * World), or over the game's map screens ({ surface: "map", map: "pause" | "minimap" | "both" });
    * a slot of another mod (or of this one) is { surface: "slot", mod, name }. A window starts closed unless opts.open;
    * open() and close() show and hide it; it takes the game's input only when opts.focus or the player clicks it. The
    * player closing it hides it at once (the game's), isOpen turns false and its onClose hears it after, as a notice;
@@ -1736,15 +1759,163 @@
   function drop(r) {
     if (r.dead)
       return;
-    r.dead = true;
-    roots.delete(r);
-    mountDirty.delete(r);
+    forgetRoot(r);
     unmount(r.fiber, true);
     r.id = 0;
     request();
   }
 
+  function pauseContent(el) {
+    return h(E.Box, { style: { font: "game", size: { width: "100%", height: "100%" } } }, el);
+  }
+
+  function clearFooter(root, footer) {
+    if (root.footer !== footer)
+      return;
+    root.footer = null;
+    // A failed effect can be retried on the same component. Never reuse a released handle.
+    while (footer.items.length)
+      footer.items.pop().handle.release();
+  }
+
+  // The host appends actions in registration order. Keep the matching prefix (including focus
+  // and held presses) and replace only the suffix whose keys or shortcuts changed.
+  function syncFooter(page, items, actions) {
+    let keep = 0;
+    while (keep < items.length && keep < actions.length &&
+           items[keep].key === actions[keep].key && items[keep].button === actions[keep].button)
+      keep++;
+    while (items.length > keep)
+      items.pop().handle.release();
+    for (let i = 0; i < actions.length; i++) {
+      const { key, label, button, onPress, visible = true, enabled = true } = actions[i];
+      let item = items[i];
+      if (!item) {
+        const handle = page.addFooterButton(button === undefined ? { label } : { label, button });
+        item = { handle, key, label, button, onPress, visible: true, enabled: true };
+        items.push(item);
+        handle.pressed.on((event) => {
+          const press = item.onPress;
+          press(event);
+        });
+      }
+      if (item.label !== label)
+        item.handle.setLabel(label);
+      if (item.visible !== visible)
+        item.handle.setVisible(visible);
+      if (item.enabled !== enabled)
+        item.handle.setEnabled(enabled);
+      item.label = label;
+      item.visible = visible;
+      item.enabled = enabled;
+      item.onPress = onPress;
+    }
+  }
+
+  // A transparent kit component. The enclosing page.mount supplies the registration privately.
+  function PauseMenu({ actions = [], children }) {
+    const root = current && current.root;
+    if (!root || !root.pausePage)
+      throw new TypeErrorC("Render <PauseMenu> inside a page mounted with createPausePage().mount()");
+    if (!isArray(actions))
+      throw new TypeErrorC("PauseMenu actions must be an array");
+    const keys = new SetC();
+    for (const action of actions) {
+      if (!action || typeof action.onPress !== "function")
+        throw new TypeErrorC("Each PauseMenu action needs an onPress function");
+      if (action.key !== undefined) {
+        if ((typeof action.key !== "string" && !finite(action.key)) || keys.has(action.key))
+          throw new TypeErrorC("PauseMenu action keys must be unique strings or numbers");
+        keys.add(action.key);
+      }
+    }
+    const footer = useRef({ items: [] }).current;
+    useEffect(() => () => clearFooter(root, footer), []);
+    useEffect(() => {
+      if (root.footer && root.footer !== footer)
+        throw new TypeErrorC("Use one <PauseMenu> per mounted page");
+      root.footer = footer;
+      function applyActions() {
+        try {
+          syncFooter(root.pausePage, footer.items, actions);
+        } catch (e) {
+          clearFooter(root, footer);
+          throw e;
+        }
+      }
+      // An existing body can still update while its optional permission is suspended. Only
+      // the most recent render should register actions when the page becomes available again.
+      if (P && !P.has(PERMISSION_OF.pause)) {
+        const sub = P.changed.on(({ permission, granted }) => {
+          if (permission === PERMISSION_OF.pause && granted && root.footer === footer && P.has(permission)) {
+            sub.off();
+            applyActions();
+          }
+        });
+        return () => sub.off();
+      }
+      applyActions();
+    });
+    return children;
+  }
+
+  /** The native registration stays private. Both forms of mounting use the same body and the same cleanup. */
+  function createPausePage(options, placement) {
+    if (current)
+      throw new ErrorC("createPausePage() cannot run while a component renders");
+    // Take the id once even for a getter or an options object reused by the mod.
+    const registration = { ...options };
+    const id = registration.id;
+    if (pauseBodies.has(id))
+      throw new L.ArgumentError("A pause body is still mounted for this page id");
+    let page;
+    function live() {
+      if (!page)
+        throw new L.StaleHandleError("This pause page has been released");
+      return page;
+    }
+    const handle = {
+      onEnter: freezeOne({ on(...args) { return live().onEnter.on(...args); } }),
+      onExit: freezeOne({ on(...args) { return live().onExit.on(...args); } }),
+      isActive() { return live().isActive(); },
+      setLabel(label) { live().setLabel(label); },
+      setVisible(visible) { live().setVisible(visible); },
+      mount(element) {
+        live();
+        return mountRoot(element, { surface: "pause", id }, handle);
+      },
+      addFooterButton(options) {
+        return game.pauseMenu.addFooterButton(live(), options);
+      },
+      release() {
+        if (!page)
+          return;
+        const old = page;
+        page = null;
+        try {
+          const body = pauseBodies.get(id);
+          if (body) {
+            body.footer = null; // Release the whole footer with the page in one native operation.
+            drop(body);
+          }
+        } finally {
+          old.release(); // The native page owns its footer actions.
+        }
+      },
+    };
+    if (DISPOSE)
+      define(handle, DISPOSE, { value: handle.release, enumerable: false });
+    freezeOne(handle);
+    // Register last. Nothing that can fail while constructing the controller leaves a tab behind.
+    page = game.pauseMenu.addPage(registration, placement);
+    return handle;
+  }
+
   function mount(el, opts) {
+    return mountRoot(el, opts, null);
+  }
+
+  function mountRoot(el, opts, pausePage) {
     if (current)
       throw new ErrorC(LABEL + " mount(): not while a component renders (mount in an effect, a handler or at the top "
         + "of the module)");
@@ -1753,9 +1924,10 @@
     const o = opts === undefined || opts === null ? {} : opts;
     if (typeof o !== "object")
       throw new TypeErrorC("mount()'s options are an object: { surface, mod, name, open, focus, hideWithGame, for }");
+    const options = o.surface === "pause" ? PAUSE_MOUNT_OPTS : MOUNT_OPTS;
     for (const k of keysOf(o))
-      if (!MOUNT_OPTS.includes(k))
-        throw new TypeErrorC("mount()'s options have no \"" + k + "\" (" + MOUNT_OPTS.join(", ") + ")");
+      if (!options.includes(k))
+        throw new TypeErrorC("mount() has no \"" + k + "\" option for this surface");
     if (o.hideWithGame !== undefined && typeof o.hideWithGame !== "boolean")
       throw new TypeErrorC("mount()'s hideWithGame is true (the default: a HUD root hidden while the game hides its own HUD) "
         + "or false");
@@ -1765,9 +1937,16 @@
     if (o.region !== undefined && (!REGIONS.includes(o.region) || o.surface !== "hud"))
       throw new TypeErrorC("mount()'s region is a HUD root's place: " + REGIONS.map((x) => "\"" + x + "\"").join(", ")
         + ", with surface \"hud\"");
+    if (o.stack !== undefined && (o.surface !== "hud" || typeof o.stack !== "boolean"))
+      throw new TypeErrorC("mount()'s stack is a boolean for a HUD root");
     if (o.for !== undefined && !(finite(o.for) && o.for >= 0 && o.for <= 86400))
       throw new TypeErrorC("mount()'s for is the seconds it shows before it unmounts itself (playing its exit), 0 to "
         + "86400");
+    if (o.map !== undefined && (!MAPS.includes(o.map) || o.surface !== "map"))
+      throw new TypeErrorC("mount()'s map is the map screen a map root shows on: "
+        + MAPS.map((x) => "\"" + x + "\"").join(", ") + ", with surface \"map\"");
+    if (o.surface === "pause" && (typeof o.id !== "string" || !/^[a-z0-9_-]{1,48}$/.test(o.id)))
+      throw new TypeErrorC("a pause mount needs the id of a registered page");
     if (o.surface === "slot" && (typeof o.mod !== "string" || typeof o.name !== "string"))
       throw new TypeErrorC("a slot's mount() names its owner and the slot: { surface: \"slot\", mod: \"owner/mod\", "
         + "name: \"its-slot\" }");
@@ -1776,24 +1955,36 @@
       const host = HOST.get(el.type) || (el.type === World ? "World" : undefined);
       const surface = o.surface === "slot" ? "slot" : o.surface || SURFACE_OF[host];
       if (surface)
-        needSurface(surface, host || { hud: "Hud", window: "Window", settings: "SettingsPage", debug: "DebugPage",
-          world: "World" }[surface]);
+        needSurface(surface, host || { hud: "Hud", window: "Window", settings: "SettingsPage", debug: "DebugPage", pause: "PausePage",
+          world: "World", map: "map root" }[surface]);
     }
     wire();
-    const r = { element: el, opts: { surface: o.surface, mod: o.mod, name: o.name, focus: o.focus, hideWithGame: o.hideWithGame,
-      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, for: o.for },
+    const r = { element: o.surface === "pause" ? pauseContent(el) : el, opts: { surface: o.surface, mod: o.mod, name: o.name, focus: o.focus, hideWithGame: o.hideWithGame,
+      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, stack: o.stack, for: o.for, map: o.map },
       open: !!o.open, id: 0, shown: false, surface: null, dead: false, debugOpen: false };
     r.fiber = newFiber(ROOT_F, null, "", null, null);
     r.fiber.root = r;
+    if (r.opts.surface === "pause") {
+      if (pauseBodies.has(r.opts.id))
+        throw new L.LimitError("This pause page already has a body. Use update() or unmount() first");
+      r.pausePage = pausePage;
+      pauseBodies.set(r.opts.id, r);
+    }
     roots.add(r);
-    markDirty(r.fiber);
+    try {
+      markDirty(r.fiber);
+    } catch (e) {
+      dirty.delete(r.fiber);
+      forgetRoot(r);
+      throw e;
+    }
     const handle = {
       update(next) {
         if (r.dead)
           return;
         if (!isElement(next))
           throw new TypeErrorC("update() takes an element");
-        r.element = next;
+        r.element = r.opts.surface === "pause" ? pauseContent(next) : next;
         markDirty(r.fiber);
       },
       open() {
@@ -1880,8 +2071,8 @@
   function wire() {
     if (wired)
       return;
-    wired = true;
     native.onEvents(onEvents);
+    wired = true;
   }
 
   // (not guarded by `flushing`: a request made while a flush runs, by an effect, is the next frame's at the host; and a
@@ -1889,8 +2080,8 @@
   function request() {
     if (flushRequested)
       return;
-    flushRequested = true;
     native.requestFlush(flush);
+    flushRequested = true;
   }
 
   /**
@@ -2098,7 +2289,8 @@
     "Scroll", "ButtonPrompt", "Window", "Compare"])
     E[name] = hostElement(name);
   const HostTabs = hostElement("Tabs"), HostList = hostElement("List"), HostCanvas = hostElement("Canvas"),
-    HostWorld = hostElement("World"), HostSlot = hostElement("Slot");
+    HostWorld = hostElement("World"), HostSlot = hostElement("Slot"), HostMapAnchor = hostElement("MapAnchor"),
+    HostMapSide = hostElement("MapSide");
 
   const internal = (fn, label) => {
     fn.internal = true;
@@ -2741,6 +2933,76 @@
   }
   internal(World, "World");
 
+  /** MapAnchor: its children over a spot of the map its map root is on, centred on it and moved there by the host each
+   *  frame (the map scrolled, zoomed, its page slid, its floor changed) with no script running; hidden while its spot
+   *  is off the map, on a page not loaded or a floor not shown. at: { page, xz: [x, z] } (the page's map space),
+   *  { page?, pos } (a point of the world: the page it is on, unless page names one), or marker: { layer, id } (a
+   *  marker of the mod's own map layer, followed as the layer changes); floor (none: every floor); offset [x, y]
+   *  virtual px from the spot (docs/modding/ui.md "The map surface") */
+  function MapAnchor(props) {
+    const p = {};
+    for (const k of keysOf(props))
+      if (k !== "at" && k !== "marker" && k !== "floor" && k !== "offset")
+        p[k] = props[k];
+    const at = props.at, marker = props.marker;
+    const none = (v) => v === undefined || v === null;
+    if (none(at) === none(marker))
+      throw new TypeErrorC("<MapAnchor> takes at ({ page, xz } or { page?, pos }) or marker ({ layer, id }): one of "
+        + "them");
+    if (!none(at)) {
+      if (typeof at !== "object" || isArray(at))
+        throw new TypeErrorC("<MapAnchor>'s at is { page, xz: [x, z] } or { page?, pos: { x, y, z } }");
+      if (!none(at.page)) {
+        if (typeof at.page !== "string" || at.page === "")
+          throw new TypeErrorC("<MapAnchor>'s at.page is a map page's name (\"Field\", a dungeon's)");
+        p.mapPage = at.page;
+      }
+      if (!none(at.xz)) {
+        const v = at.xz;
+        if (isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]))
+          p.mapXz = [v[0], v[1]];
+        else if (v !== null && typeof v === "object" && finite(v.x) && finite(v.z))
+          p.mapXz = [v.x, v.z];
+        else
+          throw new TypeErrorC("<MapAnchor>'s at.xz is [x, z] or { x, z }: metres on the map's page");
+        if (p.mapPage === undefined)
+          throw new TypeErrorC("<MapAnchor>'s at.xz is a place on a page: give its page too");
+      } else if (!none(at.pos))
+        p.mapPos = vec3(at.pos, "<MapAnchor>'s at.pos");
+      else
+        throw new TypeErrorC("<MapAnchor>'s at needs xz (a place on the page) or pos (a point of the world)");
+    } else {
+      if (typeof marker !== "object" || typeof marker.layer !== "string" || marker.layer === ""
+          || (typeof marker.id !== "string" && !finite(marker.id)))
+        throw new TypeErrorC("<MapAnchor>'s marker is { layer, id }: a layer of the mod's own and a marker's id in it");
+      p.mapLayer = marker.layer;
+      p.mapMarker = StringC(marker.id);
+    }
+    if (!none(props.floor)) {
+      if (!finite(props.floor) || props.floor % 1 !== 0)
+        throw new TypeErrorC("<MapAnchor>'s floor is a whole number (leave it out: every floor)");
+      p.mapFloor = props.floor;
+    }
+    if (!none(props.offset)) {
+      const o = props.offset;
+      if (isArray(o) && o.length === 2 && finite(o[0]) && finite(o[1]))
+        p.mapOffset = [o[0], o[1]];
+      else if (typeof o === "object" && finite(o.x) && finite(o.y))
+        p.mapOffset = [o.x, o.y];
+      else
+        throw new TypeErrorC("<MapAnchor>'s offset is [x, y] or { x, y }, virtual px");
+    }
+    return element(HostMapAnchor, p, null);
+  }
+  internal(MapAnchor, "MapAnchor");
+
+  /** MapSide: its children docked beside the pause map (side "right", the default, or "left"), gap virtual px from it
+   *  (24), at the map's top, cut to the column beside it; not shown on the minimap (docs/modding/ui.md) */
+  function MapSide(props) {
+    return element(HostMapSide, props, null);
+  }
+  internal(MapSide, "MapSide");
+
   /** project(position): where a point of the world is on the screen this frame, in the 1920x1080 virtual space (a picture
    *  wider than 16:9 is 1080 high and wider than 1920), with visible false behind the camera or off the picture and behind
    *  true behind the camera (x and y then far off the picture, on the side of the camera the point is on); null
@@ -2782,12 +3044,13 @@
 
   // (UI's: docs/modding/ui.md; its kit is longshot/ui/kit, TypeScript over these)
   const ui = {
-    h, Fragment, mount, memo, share: shareValue, styles, measure, settingSpec,
+    h, Fragment, mount, createPausePage, PauseMenu, memo, share: shareValue, styles, measure, settingSpec,
     useState, useReducer, useRef, useMemo, useEffect, useGame, useSetting, useEvent, useHost, useSyncExternalStore, useFrame,
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
-    hideGameHud, setHudVisibility, showActionPrompt, project, screen, notify,
+    MapAnchor, MapSide,
+    hideGameHud, setHudVisibility, dpadIconAnchor: (element) => native.dpadIconAnchor(element), showActionPrompt, project, screen, notify,
   };
   for (const k of keysOf(ui))
     freeze(ui[k]);

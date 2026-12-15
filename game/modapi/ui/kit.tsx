@@ -7,10 +7,13 @@
 // a mod restyles a control by giving its own style after the kit's (style={[mine]} is added after the kit's own).
 
 import {
-  Box, ChoiceBase, Icon, KeybindBase, Pressable, Scroll, SliderBase, TabsBase, Text, TextInputBase, settingSpec, styles,
-  memo, useEffect, useRef, useSetting, useState,
+  Box, ButtonPrompt, ChoiceBase, Icon, KeybindBase, Pressable, Scroll, SliderBase, TabsBase, Text, TextInputBase,
+  settingSpec, styles, memo, useEffect, useRef, useSetting, useState,
 } from "longshot/ui";
 import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
+
+// The runtime binds this component to the enclosing page without exposing its native handle.
+export { PauseMenu } from "longshot/ui";
 
 // Choices and sliders sit directly on their row. Editors and bindings have their own edge.
 const INPUT = {
@@ -24,6 +27,14 @@ const WELL = {
 } as const;
 
 const s = styles({
+  // (HintBar: the menu's controller bar's look, screens/menu_frame.rs's bar_style and its prompts)
+  hintBar: { flexDirection: "row", alignItems: "center", gap: 24, flexShrink: 0, size: { width: "100%", height: 48 },
+    background: "$backdrop", overflow: "hidden" },
+  hint: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
+  hintCap: { fontSize: 16, fontWeight: "bold", color: "$sandInk", background: "$sand", borderRadius: "$radius",
+    size: { height: 30 }, minSize: { width: 30 }, padding: { left: 6, right: 6 }, alignItems: "center",
+    justifyContent: "center" },
+  hintLabel: { fontSize: 19, color: "$sand" },
   row: { flexDirection: "row", alignItems: "center", gap: "$space.3" },
   column: { flexDirection: "column", gap: "$space.3" },
   stack: { position: "relative" },
@@ -479,6 +490,31 @@ export function Page(p: { style?: StyleRef; hints?: readonly Hint[]; children?: 
   return <Box style={withStyle(s.page, p.style)} hints={p.hints}>{p.children}</Box>;
 }
 
+/** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
+ *  48 px tall, each hint its key cap or button glyph on the sand, then its label in sand. For a window's foot, the
+ *  whole width; `inset` its hints' start from the left edge (default 22). A hint's `also`: a second action's glyph
+ *  beside its first, for one label (a map's points, moved up and down and sideways) */
+export function HintBar(p: { hints: readonly (Hint & { also?: Hint["action"] })[]; inset?: number; style?: StyleRef }):
+  UiNode {
+  // ("grab", a reorderable list's: the controller's Y, which is "compact"'s, or Ctrl+Space with the keys, as the menu's
+  //  bar shows it)
+  const cap = (action: Hint["action"], keyName: string | undefined): UiNode => (
+    <ButtonPrompt style={s.hintCap} action={action === "grab" ? "compact" : action}
+      keyName={action === "grab" ? keyName ?? "Ctrl+Space" : keyName} />
+  );
+  return (
+    <Box style={withStyle([s.hintBar, { padding: { left: p.inset ?? 22, right: p.inset ?? 22 } }], p.style)}>
+      {p.hints.map((h) => (
+        <Box key={`${h.action}:${h.also ?? ""}:${h.keyName ?? ""}:${h.label}`} style={s.hint}>
+          {cap(h.action, h.keyName)}
+          {h.also ? cap(h.also, undefined) : null}
+          <Text style={s.hintLabel} maxLines={1}>{h.label}</Text>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 /** A page's rows, down, scrolling in the room left: the focus scrolled into view with a row to spare, the wheel and
  *  the touchpad gliding (the engine's Scroll); hosted, its room is the column from the header's edge to the
  *  controller bar's top, growing as the bar slides out. `page`: its name, by which where it was scrolled and the control
@@ -659,11 +695,11 @@ const SliderFace = memo(function SliderFace(p: { text: boolean }): UiNode {
   );
 });
 
-const KeybindFace = memo(function KeybindFace(p: { name: string }): UiNode {
+const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean }): UiNode {
   return (
     <>
       <Text style={s.keyName} maxLines={1}>{p.name}</Text>
-      <Text style={s.keyWait} maxLines={1}>Press a key</Text>
+      <Text style={s.keyWait} maxLines={1}>{p.pad ? "Press a button" : "Press a key"}</Text>
     </>
   );
 });
@@ -681,10 +717,10 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
 }
 
 /** A key (or with `pad`, a controller's button) the player binds: its name; A or a click waits for the next key
- *  ("Press a key"), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
+ *  ("Press a key", "Press a button"), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
 export function Keybind(p: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode {
   return (
-    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} /></KeybindBase>
+    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
   );
 }
 

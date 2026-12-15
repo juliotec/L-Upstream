@@ -134,7 +134,7 @@
  "Can keep its own data on this PC": "Może przechowywać własne dane na tym PC",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "Może sprawiać, że w grze pojawiają się postacie, wrogowie i rzeczy, oraz usuwać te, które stworzył",
  "Can move the camera, pause the game and hide its HUD": "Może poruszać kamerą, pauzować grę i ukrywać jej HUD",
- "Can add a button to the game's pause menu": "Może dodać przycisk do menu pauzy gry",
+ "Can add pages and buttons to the game's pause menu": "Może dodawać strony i przyciski do menu pauzy gry",
  "Can replace the title screen's Continue and choose which of your saves it loads": "Może zastąpić „Kontynuuj” na ekranie tytułowym i wybrać, który z twoich zapisów zostanie wczytany",
  "Can open its own windows": "Może otwierać własne okna",
  "Can play its own sounds": "Może odtwarzać własne dźwięki",
@@ -176,5 +176,7 @@
  "Next page": "Następna strona",
  "Page {n} of {all}": "Strona {n} z {all}",
  "1 mod did not load. See why in the Mods tab.": "Nie wczytano 1 moda. Powód: karta Mody.",
- "{n} mods did not load. See why in the Mods tab.": "Nie wczytano modów: {n}. Powód: karta Mody."
+ "{n} mods did not load. See why in the Mods tab.": "Nie wczytano modów: {n}. Powód: karta Mody.",
+ "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Może rysować własne znaczniki na mapie i minimapie, pokazywać lub ukrywać ikony mapy gry oraz przesuwać kursor i piętro mapy",
+ "Can make Navi say one of her lines": "Może sprawić, że Navi powie jedną ze swoich kwestii"
 }

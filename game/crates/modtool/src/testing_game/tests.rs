@@ -78,6 +78,150 @@ fn a_passing_and_a_failing_test_each_in_a_game_of_its_own() {
     assert_eq!(r.counts(), (2, 1, 0));
 }
 
+/// `longshot/testing`'s assert is node:assert/strict's: an Error expected by `throws` or `rejects` is matched by its
+/// name and message (a thrown null or undefined is a mismatch, not a TypeError), two Errors are deep-equal only with
+/// the same name and message, and a typed array or DataView compares its own bytes, read past any getter a subclass
+/// shadows, not the whole buffer under it.
+#[test]
+fn assert_compares_errors_and_views_as_node_does() {
+    let s = a_mod(
+        "assert-node",
+        "",
+        r#"const b = new Uint8Array([1, 2, 3, 4]);
+const renamed = (message) => Object.defineProperty(new Error(message), "name", { value: "Other" });
+class Shadowed extends Uint8Array {
+  get byteOffset() { return 100; }
+  get byteLength() { return 100; }
+  get buffer() { return new ArrayBuffer(1); }
+}
+export default {
+  "throws: another error": async (game, assert) => {
+    assert.throws(() => { throw new RangeError("other"); }, new TypeError("want"));
+  },
+  "throws: the same name, another message": async (game, assert) => {
+    assert.throws(() => { throw new TypeError("other"); }, new TypeError("want"));
+  },
+  "throws: the same message, another name": async (game, assert) => {
+    assert.throws(() => { throw renamed("want"); }, new Error("want"));
+  },
+  "throws: the error": async (game, assert) => {
+    assert.throws(() => { throw new TypeError("want"); }, new TypeError("want"));
+    const want = new Error("x");
+    Object.defineProperty(want, "message", { value: /want/g, enumerable: true });
+    assert.throws(() => { throw new Error("want"); }, want, "an own enumerable message is matched once");
+  },
+  "throws: null": async (game, assert) => {
+    assert.throws(() => { throw null; }, new Error("want"));
+  },
+  "throws: a function": async (game, assert) => {
+    const fn = () => {};
+    fn.message = "want";
+    assert.throws(() => { throw fn; }, { message: "want" });
+  },
+  "rejects: undefined": async (game, assert) => {
+    await assert.rejects(Promise.reject(undefined), new Error("want"));
+  },
+  "deepStrictEqual: two errors": async (game, assert) => {
+    assert.deepStrictEqual(new Error("a"), new Error("b"));
+  },
+  "notDeepStrictEqual: two errors": async (game, assert) => {
+    assert.notDeepStrictEqual(new Error("a"), new Error("b"));
+    assert.notDeepStrictEqual(renamed("a"), new Error("a"));
+    assert.deepStrictEqual(new Error("a"), new Error("a"));
+  },
+  "deepStrictEqual: views": async (game, assert) => {
+    assert.notDeepStrictEqual(b.subarray(0, 2), b.subarray(2, 4));
+    assert.deepStrictEqual(b.subarray(0, 2), new Uint8Array([1, 2]));
+    assert.deepStrictEqual(new Uint8Array(b.buffer, 2, 2), new Uint8Array([3, 4]));
+    assert.notDeepStrictEqual(new DataView(b.buffer, 0, 2), new DataView(b.buffer, 2, 2));
+    assert.deepStrictEqual(new Shadowed([1, 2]), new Shadowed([1, 2]));
+    assert.notDeepStrictEqual(new Shadowed([1, 2]), new Shadowed([1, 3]));
+    // a view whose prototype was changed is still a view
+    const bare = (o, n) => Object.setPrototypeOf(new DataView(new Uint8Array([1, 2, 3]).buffer, o, n), null);
+    assert.deepStrictEqual(bare(0, 2), bare(0, 2));
+    assert.notDeepStrictEqual(bare(0, 2), bare(1, 2));
+    const bytes3 = (v) => Object.setPrototypeOf(v, null);
+    assert.notDeepStrictEqual(bytes3(new DataView(new Uint8Array([1, 2]).buffer)), bytes3(new Uint8Array([1, 2])));
+  },
+  "deepStrictEqual: views with other properties": async (game, assert) => {
+    const unit = (u) => Object.assign(new Uint8Array([1, 2]), { unit: u });
+    assert.deepStrictEqual(unit("px"), unit("em"));
+  },
+  "deepStrictEqual: views with the same properties": async (game, assert) => {
+    const tag = Symbol("tag");
+    const unit = (u, t) => Object.assign(new Uint8Array([1, 2]), { unit: u, [tag]: t });
+    assert.deepStrictEqual(unit("px", 1), unit("px", 1));
+    assert.notDeepStrictEqual(unit("px", 1), unit("px", 2));
+    assert.notDeepStrictEqual(unit("px", 1), new Uint8Array([1, 2]));
+  },
+  "deepStrictEqual: buffers with other properties": async (game, assert) => {
+    const buf = (u) => Object.assign(new Uint8Array([1, 2]).buffer, { unit: u });
+    assert.deepStrictEqual(buf("px"), buf("em"));
+  },
+  "deepStrictEqual: buffers with the same properties": async (game, assert) => {
+    const buf = (u) => Object.assign(new Uint8Array([1, 2]).buffer, { unit: u });
+    assert.notDeepStrictEqual(buf("px"), buf("em"));
+    assert.deepStrictEqual(buf("px"), buf("px"));
+  },
+  "deepStrictEqual: DataViews with other numeric properties": async (game, assert) => {
+    const dv = (n) => Object.assign(new DataView(new Uint8Array([1, 2]).buffer), { 0: n });
+    assert.deepStrictEqual(dv(1), dv(2));
+  },
+  "deepStrictEqual: DataViews with the same numeric properties": async (game, assert) => {
+    const dv = (n) => Object.assign(new DataView(new Uint8Array([1, 2]).buffer), { 0: n });
+    assert.deepStrictEqual(dv(1), dv(1));
+    assert.notDeepStrictEqual(dv(1), dv(2));
+  },
+  "deepStrictEqual: a view's enumerable property against a hidden one": async (game, assert) => {
+    const hide = (v, k) => Object.defineProperty(v, k, { value: 1, enumerable: false });
+    const a = Object.assign(new Uint8Array([1]), { x: 1 });
+    const b = Object.assign(hide(new Uint8Array([1]), "x"), { y: 1 });
+    assert.deepStrictEqual(a, b);
+  },
+  "deepStrictEqual: errors with other causes": async (game, assert) => {
+    assert.deepStrictEqual(new Error("a", { cause: 1 }), new Error("a", { cause: 2 }));
+  },
+  "deepStrictEqual: aggregate errors with other errors": async (game, assert) => {
+    assert.deepStrictEqual(new AggregateError([new Error("x")], "a"), new AggregateError([new Error("y")], "a"));
+  },
+  "deepStrictEqual: errors with the same causes": async (game, assert) => {
+    assert.deepStrictEqual(new Error("a", { cause: new Error("c") }), new Error("a", { cause: new Error("c") }));
+    assert.deepStrictEqual(new AggregateError([new Error("x")], "a"), new AggregateError([new Error("x")], "a"));
+    assert.notDeepStrictEqual(new Error("a", { cause: 1 }), new Error("a"));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for (name, want) in [
+        ("throws: another error", Status::Failed),
+        ("throws: the same name, another message", Status::Failed),
+        ("throws: the same message, another name", Status::Failed),
+        ("throws: the error", Status::Passed),
+        ("throws: null", Status::Failed),
+        ("throws: a function", Status::Failed),
+        ("rejects: undefined", Status::Failed),
+        ("deepStrictEqual: two errors", Status::Failed),
+        ("notDeepStrictEqual: two errors", Status::Passed),
+        ("deepStrictEqual: views", Status::Passed),
+        ("deepStrictEqual: views with other properties", Status::Failed),
+        ("deepStrictEqual: views with the same properties", Status::Passed),
+        ("deepStrictEqual: buffers with other properties", Status::Failed),
+        ("deepStrictEqual: buffers with the same properties", Status::Passed),
+        ("deepStrictEqual: DataViews with other numeric properties", Status::Failed),
+        ("deepStrictEqual: DataViews with the same numeric properties", Status::Passed),
+        ("deepStrictEqual: a view's enumerable property against a hidden one", Status::Failed),
+        ("deepStrictEqual: errors with other causes", Status::Failed),
+        ("deepStrictEqual: aggregate errors with other errors", Status::Failed),
+        ("deepStrictEqual: errors with the same causes", Status::Passed),
+    ] {
+        let t = status_of(&r, name);
+        assert_eq!(t.status, want, "{name}: {r:#?}");
+        if want == Status::Failed {
+            assert!(t.message.starts_with("AssertionError"), "{name}: an assertion's failure, not a throw: {t:?}");
+        }
+    }
+}
+
 /// `game.state().savedPlace` is the save caption's place in play, and nothing on the title screen, where the game keeps
 /// the last save's flags (as `map` and `age`).
 #[test]
@@ -689,6 +833,136 @@ export default {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// Willow Woods report, part 4: a grant of a name the game has no pouch content of settles `dropped` when its turn
+/// comes, with a line in the log (the game's add finishes having added nothing, as for a pouch with no room, and the
+/// grant waited for room for ever); a name the game has (its PouchActorInfo row, or a running mod's content item) whose
+/// pouch has no room keeps waiting, and is given once there is room.
+#[test]
+fn a_grant_of_no_pouch_content_is_dropped_and_a_full_one_waits() {
+    let s = Scratch::new("grant-no-such-item");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "content": "src/content.js", "entry": "src/main.js", "permissions": ["content.add", "items.grant"],
+  "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import { item } from "longshot/content";
+item({ id: "Gem", from: "Item_Bomb" });"#,
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant } from "longshot/items";
+import log from "longshot/log";
+for (const name of ["Item_NoSuchThing", "Item_Bomb", ":Gem"])
+  void grant(name).then((r) => log.info(`${name}: ${r}`));"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "dropped and waiting": async (game, assert) => {
+    // (the game's pouch contents: the bomb; the mod's gem is its content's own row)
+    game.contentData({ tables: { PouchActorInfo: [{ __RowId: "Item_Bomb" }] } });
+    await game.start();
+    const gem = game.content.names.Gem;
+    game.setNoRoom("Item_Bomb").setNoRoom(gem);
+    game.enterMap("test-field");
+    const said = (p) => game.logs.map((l) => l.text).filter((t) => t.startsWith(p));
+    const all = () => game.logs.concat(game.hostLogs).map((l) => l.text).join("\n");
+    await game.frames(30);
+    assert.deepEqual(said("Item_NoSuchThing: "), ["Item_NoSuchThing: dropped"], all());
+    assert.equal(game.hostLogs.filter((l) => l.text.includes("no pouch content named Item_NoSuchThing")).length, 1, all());
+    // (past two of a full pouch's retries: the known names wait)
+    await game.frames(700);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Bomb", "queued"], [gem, "queued"]], all());
+    assert.deepEqual(said("Item_Bomb: ").concat(said(":Gem: ")), [], all());
+    game.setNoRoom("Item_Bomb", false).setNoRoom(gem, false);
+    await game.frames(700);
+    assert.deepEqual(said("Item_Bomb: ").concat(said(":Gem: ")), ["Item_Bomb: given", ":Gem: given"], all());
+  },
+  "a content item with no row waits": async (game, assert) => {
+    // (no row of the gem's template, so none of the gem: the table says none of it, its declaration that it is one)
+    game.contentData({ tables: { PouchActorInfo: [{ __RowId: "Item_Arrow" }] } });
+    await game.start();
+    const gem = game.content.names.Gem;
+    game.enterMap("test-field");
+    const all = () => game.logs.concat(game.hostLogs).map((l) => l.text).join("\n");
+    await game.frames(700);
+    assert.ok(game.hostLogs.some((l) => l.text.includes("no pouch content named Item_NoSuchThing")), all());
+    assert.ok(!game.hostLogs.some((l) => l.text.includes(`no pouch content named ${gem}`)), all());
+    assert.deepEqual(game.grants.filter((g) => g.item === gem).map((g) => g.state), ["queued"], all());
+  },
+  "new data asks again": async (game, assert) => {
+    // (the bomb's row read while the pouch had no room; then the test's table without it: the answer kept was of the
+    // data before)
+    game.contentData({ tables: { PouchActorInfo: [{ __RowId: "Item_Bomb" }] } });
+    await game.start();
+    game.setNoRoom("Item_Bomb");
+    game.enterMap("test-field");
+    const said = (p) => game.logs.map((l) => l.text).filter((t) => t.startsWith(p));
+    const all = () => game.logs.concat(game.hostLogs).map((l) => l.text).join("\n");
+    await game.frames(700);
+    assert.deepEqual(said("Item_Bomb: "), [], all());
+    game.contentData({ tables: { PouchActorInfo: [{ __RowId: "Item_Arrow" }] } });
+    game.setNoRoom("Item_Bomb", false);
+    await game.frames(700);
+    assert.deepEqual(said("Item_Bomb: "), ["Item_Bomb: dropped"], all());
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for name in ["dropped and waiting", "a content item with no row waits", "new data asks again"] {
+        let t = status_of(&r, name);
+        assert_eq!(t.status, Status::Passed, "{t:?}");
+    }
+}
+
+/// The answers of whether the game has pouch content of a name are kept for a number of names
+/// ([`api::services::items::POUCH_ASKED_MAX`]): past them, a name not asked before is still asked, and dropped when
+/// the game has none of it (it waited for ever as for a full pouch).
+#[test]
+fn a_grant_past_the_names_asked_is_still_dropped() {
+    let s = Scratch::new("grant-past-asked");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant } from "longshot/items";
+// (200 waiting at once: a mod's Promises are counted)
+let i = 0;
+const next = () => { if (i < 1100) void grant(`Item_No${i++}`).then(next); };
+for (let k = 0; k < 200; k++) next();"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "every unknown name dropped": { timeout: 8000, run: async (game, assert) => {
+    game.contentData({ tables: { PouchActorInfo: [{ __RowId: "Item_Bomb" }] } });
+    await game.start();
+    game.enterMap("test-field");
+    // (each dropped as its turn comes: none left waiting)
+    const dropped = () => game.hostLogs.filter((l) => l.text.includes("no pouch content named Item_No")).length;
+    const all = () => game.hostLogs.map((l) => l.text).filter((t) => !t.includes("no pouch content")).join("\n");
+    // (two gives a name, one a frame: about 2,200 frames)
+    await game.waitFor(() => dropped() === 1100, 6000).catch(() => {});
+    assert.equal(dropped(), 1100, all());
+    assert.deepEqual(game.grants, [], all());
+  } },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "every unknown name dropped");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 #[test]
 fn the_filter_keeps_the_tests_whose_name_holds_it() {
     let s = a_mod(
@@ -899,6 +1173,216 @@ update.on(() => {
     s.write("mod.toml", crate::testing::toml_of(&manifest));
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "the mod's own flag by \":Seen\"").status, Status::Passed, "{r:#?}");
+}
+
+/// `player.set({ maxLife })`: Link's heart containers, whole hearts from 1 to 20. A `life` given with it is bounded by
+/// the new value, and a lower value takes his life down with it.
+#[test]
+fn a_mod_sets_link_s_heart_containers() {
+    let s = a_mod(
+        "heart-containers",
+        r#"import { flags, update } from "longshot/game";
+import player from "longshot/player";
+import actors from "longshot/actors";
+import log from "longshot/log";
+// (a test asks by flags: Test.Go counts the asks, Test.Max and Test.Life are what it asks for, 0 for left out)
+let done = 0;
+let octorok = null;
+actors.spawned.on((a) => { if (a.type === "Enemy_Octorok") octorok = a.actor; });
+update.on(() => {
+  const go = flags.get("Test.Go");
+  if (go === done) return;
+  done = go;
+  if (flags.get("Test.Kill")) {
+    // (Test.Kill: a life of 0, his defeat)
+    try { player.set({ life: 0 }); } catch (e) { log.info(`${e.name}: ${e.message}`); }
+    return;
+  }
+  const changes = {};
+  if (flags.get("Test.Max")) changes.maxLife = flags.get("Test.Max");
+  if (flags.get("Test.Life")) changes.life = flags.get("Test.Life");
+  // (Test.Hits: that many of the mod's actor writes queued first in the same update, hits on the Octorok)
+  for (let i = 0; i < flags.get("Test.Hits"); i++) octorok.damage(1, octorok);
+  try {
+    // (Test.Via: the hearts by their flag, which takes his life down with them as player.set does)
+    // (with Test.Life too: his life by its flag after, in the same frame, bounded by the hearts queued before it)
+    if (flags.get("Test.Via")) {
+      flags.set("PlayerStatus.MaxLife", changes.maxLife);
+      if (changes.life) flags.set("PlayerStatus.Life", changes.life);
+    } else player.set(changes);
+  } catch (e) { log.info(`${e.name}: ${e.message}`); }
+});"#,
+        r#"// (what a mod reads of his hearts and life in each update: the watcher beside it logs both, "seen <max> <life>")
+const watching = (game) => game.addMod("watch");
+const seenBy = (w) =>
+  w.logs.map((l) => l.text).filter((t) => t.startsWith("seen ")).map((t) => t.slice(5).split(" ").map(Number));
+const ask = (game, max, life = 0) =>
+  game.setFlag("Test.Max", max).setFlag("Test.Life", life).setFlag("Test.Go", game.flag("Test.Go") + 1);
+const start = (game, hearts) =>
+  game.enterMap("test-field").setPlayer({ life: hearts, maxLife: hearts }).setFlag("Test.Go", 0).setFlag("Test.Via", 0).setFlag("Test.Kill", 0)
+    .setFlag("Test.Hits", 0);
+export default {
+  "more hearts, filled in the same call: a mod never reads his life above them": async (game, assert) => {
+    const w = watching(game);
+    start(game, 12);
+    await game.frames(1);
+    ask(game, 40, 40);
+    await game.frames(30);
+    const seen = seenBy(w);
+    assert.ok(seen.every(([max, life]) => life <= max), JSON.stringify(seen.slice(0, 5)));
+    assert.deepEqual(seen.at(-1), [40, 40]);
+  },
+  "one heart is the least": async (game, assert) => {
+    start(game, 12);
+    await game.frames(1);
+    ask(game, 4, 4);
+    await game.frames(10);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [4, 4]);
+  },
+  "fewer hearts take his life down with them": async (game, assert) => {
+    start(game, 40);
+    await game.frames(1);
+    ask(game, 16);
+    await game.frames(30);
+    assert.equal(game.flag("PlayerStatus.MaxLife"), 16);
+    assert.equal(game.flag("PlayerStatus.Life"), 16);
+  },
+  "the hearts by their flag take his life down with them too": async (game, assert) => {
+    start(game, 40);
+    game.setFlag("Test.Via", 1);
+    await game.frames(1);
+    ask(game, 16);
+    await game.frames(30);
+    assert.equal(game.flag("PlayerStatus.MaxLife"), 16);
+    assert.equal(game.flag("PlayerStatus.Life"), 16);
+  },
+  "more hearts by their flag, then filled by the life's in the same frame": async (game, assert) => {
+    const w = watching(game);
+    start(game, 12);
+    game.setFlag("Test.Via", 1);
+    await game.frames(1);
+    ask(game, 80, 80);
+    await game.frames(2);
+    assert.deepEqual(seenBy(w).at(-1), [80, 80], "read by a mod the next frame: " + JSON.stringify(seenBy(w).slice(-2)));
+  },
+  "a life of 0 is his defeat, through his life component, and is not undone": async (game, assert) => {
+    start(game, 12);
+    game.setFlag("Test.Kill", 1);
+    await game.frames(1);
+    ask(game, 0);
+    await game.frames(10);
+    assert.deepEqual(game.logs, [], "nothing thrown");
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [12, 0]);
+    await game.turnOff();
+    await game.frames(4);
+    assert.equal(game.flag("PlayerStatus.Life"), 0, "a defeat stays");
+  },
+  "a life written alone is kept by the game's copy of his life component, and undone with the mod": async (game, assert) => {
+    start(game, 40);
+    await game.frames(1);
+    ask(game, 0, 8);
+    await game.frames(30);
+    // (the fake game copies his life component into the flag each frame, as the game does: a flag written alone would
+    //  be put back, so 8 held for 30 frames is the component's)
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [40, 8]);
+    await game.turnOff();
+    await game.frames(4);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [40, 40], "his life as it was");
+  },
+  "the mod off after it lowered the hearts: the hearts back first, his life never above them": async (game, assert) => {
+    const w = watching(game);
+    start(game, 40);
+    await game.frames(1);
+    ask(game, 16);
+    await game.frames(4);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [16, 16]);
+    await game.turnOff();
+    await game.frames(6);
+    const seen = seenBy(w);
+    assert.ok(seen.every(([max, life]) => life <= max), JSON.stringify(seen));
+    assert.deepEqual(seen.at(-1), [40, 40], "both as they were");
+  },
+  "the mod off after the game lowered the hearts it raised: his life put back no higher than them": async (game, assert) => {
+    start(game, 12);
+    await game.frames(1);
+    ask(game, 40, 40);
+    await game.frames(4);
+    game.setPlayer({ maxLife: 8 });
+    await game.frames(1);
+    await game.turnOff();
+    await game.frames(4);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [8, 8],
+      "the game's hearts kept; his life back down to 12, held to them");
+  },
+  "the mod off after the game healed him above the hearts it gave back: his life down first, never above them": async (game, assert) => {
+    start(game, 12);
+    await game.frames(1);
+    ask(game, 40);
+    await game.frames(4);
+    game.setPlayer({ life: 40 });
+    await game.frames(2);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [40, 40], "healed by the game");
+    await game.turnOff();
+    const seen = [[game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")]];
+    for (let i = 0; i < 6; i++) {
+      await game.frames(1);
+      seen.push([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")]);
+    }
+    assert.ok(seen.every(([max, life]) => life <= max), JSON.stringify(seen));
+    assert.deepEqual(seen.at(-1), [12, 12], "the hearts as they were, his life taken down to them");
+  },
+  "refused whole when his life cannot be queued, taken with room for it": async (game, assert) => {
+    // (fewer hearts bring his life down with them: the call needs 2 of the mod's 64 actor writes a frame)
+    start(game, 40);
+    game.setActor("o", { type: "Enemy_Octorok", life: 200, maxLife: 200 });
+    await game.frames(1);
+    game.setFlag("Test.Hits", 63);
+    ask(game, 16);
+    await game.frames(4);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [40, 40], "nothing written");
+    assert.deepEqual(game.writes.map((w) => [w.flag, w.result]), [["PlayerStatus.MaxLife", "WriteRefusedError"]]);
+    game.setFlag("Test.Hits", 62);
+    ask(game, 16);
+    await game.frames(4);
+    assert.deepEqual([game.flag("PlayerStatus.MaxLife"), game.flag("PlayerStatus.Life")], [16, 16], "taken with 62");
+  },
+  "refused, not clamped: part of a heart, below 1, too many, a life over the new hearts": async (game, assert) => {
+    start(game, 12);
+    await game.frames(1);
+    for (const [max, life] of [[14, 0], [-4, 0], [84, 0], [16, 20]]) {
+      ask(game, max, life);
+      await game.frames(2);
+    }
+    assert.equal(game.flag("PlayerStatus.MaxLife"), 12);
+    assert.equal(game.logs.length, 4, JSON.stringify(game.logs));
+    assert.match(game.logs[0].text, /ArgumentError.*whole number of hearts/);
+    assert.deepEqual(game.writes.map((w) => w.result), ["ArgumentError", "ArgumentError", "ArgumentError", "ArgumentError"]);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#"["state.read","#, r#"["state.read", "state.write", "actors.read", "actors.write","#)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    // (the watcher: what a mod reads of his hearts and life in its update, each frame)
+    s.write(
+        "watch/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/watch", "name": "Watch", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"] }"#,
+        ),
+    );
+    s.write(
+        "watch/src/main.js",
+        r#"import { flags, update } from "longshot/game";
+import log from "longshot/log";
+update.on(() => log.info(`seen ${flags.get("PlayerStatus.MaxLife")} ${flags.get("PlayerStatus.Life")}`));"#,
+    );
+    let r = run_dir(&s, None);
+    for t in r.tests.iter() {
+        assert_eq!(t.status, Status::Passed, "{r:#?}");
+    }
+    assert_eq!(r.tests.len(), 12, "{r:#?}");
 }
 
 /// A counter (an Int flag other than Link's life and magic) written with `flags.set` goes through the game's Int adder
@@ -1200,6 +1684,44 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
 }
 
 #[test]
+fn float_flags_by_name() {
+    let s = a_mod(
+        "float",
+        "",
+        r#"import { has } from "longshot";
+import { flags } from "longshot/game";
+export default {
+  "float": async (game, assert) => {
+    const best = "DreamWorld_TimeTrial.Enemy_DungeonBoss_Gohma.BestTimeFrame";
+    game.enterMap("test-field").setFlag(best, 2400.5, { kind: "float" });
+    game.setFlag("PlayerStatus.Life", 12, { kind: "int" });
+    await game.frames(1);
+    assert.ok(has("game.flags.getFloat"));
+    assert.equal(flags.kind(best), "floatingPoint");
+    assert.ok(flags.exists(best));
+    assert.equal(flags.getFloat(best), 2400.5);
+    assert.equal(flags.has(best), false);
+    assert.deepEqual(flags.getMany([best, "PlayerStatus.Life"]), [null, 12]);
+    assert.throws(() => flags.get(best));
+    for (const name of ["PlayerStatus.Life", "MissingFloat"]) {
+      assert.throws(() => flags.getFloat(name), { name: "UnknownNameError", list: "flags", value: name });
+    }
+    game.setFlag(best, 0, { kind: "float" });
+    await game.frames(1);
+    assert.equal(flags.getFloat(best), 0);
+    // A finite JS number outside the f32 range becomes infinity in the game's float slot.
+    game.setFlag(best, 1e39, { kind: "float" });
+    await game.frames(1);
+    assert.ok(flags.exists(best));
+    assert.equal(flags.getFloat(best), null);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "float").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn text_flags_by_name() {
     let s = a_mod(
         "text",
@@ -1223,6 +1745,973 @@ update.on(() => log.info(`mask "${flags.text("PlayerStatus.EquipHeadArmor")}" ${
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "text").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn game_paused_precedes_pause_page_and_footer_events() {
+    let s = a_mod(
+        "pause-page-order",
+        r#"import { paused, pauseMenu } from "longshot/game";
+import log from "longshot/log";
+const page = pauseMenu.addPage({ id: "notes", label: "Notes" });
+const button = pauseMenu.addFooterButton(page, { label: "Read" });
+paused.on(e => log.info("paused " + e.game));
+page.onEnter.on(() => log.info("enter"));
+page.onExit.on(() => log.info("exit"));
+button.pressed.on(() => log.info("press"));"#,
+        r#"export default {
+  "pause order": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" }).pressFooter(0);
+    await game.frames(1);
+    game.menu.closePause();
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["paused true", "enter", "press", "paused false", "exit"]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "pause order").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_permission_change_keeps_the_retained_bodys_geometry() {
+    let s = a_mod(
+        "pause-geometry",
+        r#"import { createPausePage, Box, List, h } from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({ id: "notes", label: "Notes" });
+const style = { size: { width: 300, height: 240 } };
+page.mount(h(Box, { style, onLayout: () => log.info("layout") },
+  h(List, { style, count: 100, itemSize: 24, render: () => h(Box, {}), onRange: () => log.info("range") })));
+"#,
+        r#"export default {
+  "geometry": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    game.revoke("ui.pausemenu");
+    await game.frames(1);
+    game.grant("ui.pausemenu");
+    await game.frames(1);
+    game.menu.selectPage({ id: "notes" });
+    await game.frames(2);
+    assert.deepEqual(game.logs.map(l => l.text).sort(), ["layout", "range"]);
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud", r#"ui.hud"], "optionalPermissions": ["ui.pausemenu"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "geometry").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_hiding_from_exit_restores_the_stock_page_on_a_cached_reopen() {
+    let s = a_mod(
+        "pause-return",
+        "",
+        r#"import { pauseMenu } from "longshot/game";
+export default {
+  "return": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const page = pauseMenu.addPage({ id: "notes", label: "Notes" });
+    page.onExit.on(() => page.setVisible(false));
+    game.menu.openPause("equipment").selectPage(game.menu.pausePages[4]);
+    await game.frames(1);
+    assert.equal(page.isActive(), true);
+    game.setGamePaused(false);
+    await game.frames(1);
+    assert.equal(game.menu.activePage, null);
+    assert.equal(game.menu.pausePages.length, 4);
+    game.setGamePaused(true);
+    await game.frames(1);
+    assert.equal(game.menu.activePage, "equipment");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "return").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_footer_dispatch_stops_when_a_listener_ends_the_visit() {
+    let s = a_mod(
+        "pause-visit",
+        "",
+        r#"import { pauseMenu } from "longshot/game";
+export default {
+  "visit": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const page = pauseMenu.addPage({ id: "notes", label: "Notes" });
+    const first = pauseMenu.addFooterButton(page, { label: "First" });
+    const second = pauseMenu.addFooterButton(page, { label: "Second" });
+    const menu = game.menu, tab = menu.pausePages[4], events = [];
+    let close = false;
+    first.pressed.on(() => {
+      events.push("first");
+      if (close)
+        game.setGamePaused(false); // The game can keep the screen and its selected page cached.
+      else
+        menu.selectPage("items").selectPage(tab);
+    });
+    second.pressed.on(() => events.push("second"));
+    menu.openPause(tab).pressFooter(0).pressFooter(1);
+    await game.frames(1);
+    assert.deepEqual(events, ["first"]);
+    menu.pressFooter(1);
+    await game.frames(1);
+    assert.deepEqual(events, ["first", "second"]);
+    close = true;
+    menu.pressFooter(0).pressFooter(1);
+    await game.frames(1);
+    assert.equal(page.isActive(), false);
+    assert.deepEqual(events, ["first", "second", "first"]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "visit").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_body_dispatch_rechecks_the_visit_between_change_and_submit() {
+    let s = a_mod(
+        "pause-submit",
+        "",
+        r#"import { createPausePage, Pressable, TextInputBase, Window, h, mount } from "longshot/ui";
+export default {
+  "submit": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const page = createPausePage({ id: "notes", label: "Notes" });
+    const menu = game.menu, tab = menu.pausePages[4], events = [];
+    page.mount(h(TextInputBase, {
+      label: "Title", value: "",
+      onChange(text) {
+        events.push(text);
+        if (text === "hide") page.setVisible(false);
+        if (text === "return") menu.selectPage("items").selectPage(tab);
+      },
+      onSubmit: () => events.push("submit")
+    }));
+    mount(h(Window, { title: "Other" }, h(Pressable, { label: "Separate", onPress: () => events.push("window") })),
+      { open: true });
+    menu.openPause(tab);
+    await game.frames(2);
+    const input = game.ui.find({ kind: "TextInput", label: "Title" });
+    const other = game.ui.find({ kind: "Pressable", label: "Separate" });
+    game.ui.submit(input, "hide");
+    game.ui.activate(other);
+    await game.frames(1);
+    assert.deepEqual(events, ["hide", "window"]);
+    page.setVisible(true);
+    menu.selectPage(tab);
+    await game.frames(1);
+    game.ui.submit(input, "return");
+    await game.frames(1);
+    assert.deepEqual(events, ["hide", "window", "return"]);
+    game.ui.submit(input, "stay");
+    await game.frames(1);
+    assert.deepEqual(events, ["hide", "window", "return", "stay", "submit"]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", r#"ui.window", "ui.pausemenu"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "submit").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_runner_can_mount_and_interact_with_its_own_page() {
+    let s = a_mod(
+        "pause-runner-body",
+        "",
+        r#"import { createPausePage, Pressable, h } from "longshot/ui";
+export default {
+  "runner body": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const page = createPausePage({ id: "notes", label: "Notes" });
+    const events = [], style = { size: { width: 180, height: 44 } };
+    page.mount(h(Pressable, { style, label: "Read", onPress: () => events.push("body") }));
+    game.menu.openPause(game.menu.pausePages[4]);
+    await game.frames(2);
+    game.ui.click(game.ui.find({ kind: "Pressable", label: "Read" }));
+    await game.frames(1);
+    assert.deepEqual(events, ["body"]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "runner body").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_permission_withdraws_controls_and_cancels_pending_events() {
+    let s = a_mod(
+        "pause-revoke",
+        r#"import { pauseMenu } from "longshot/game";
+import { createPausePage, Pressable, Window, h, mount, useState } from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({ id: "notes", label: "Notes" });
+let setSuffix;
+function Body({ label }) {
+  const [suffix, change] = useState("");
+  setSuffix = change;
+  return h(Pressable, { label: label + suffix, onPress: () => log.info("body") });
+}
+const body = page.mount(h(Body, { label: "Open" }));
+function refresh() {
+  log.info("window");
+  setSuffix(" again");
+  body.update(h(Body, { label: "Read" }));
+}
+mount(h(Window, { title: "Other" }, h(Pressable, { label: "Separate", onPress: refresh })), { open: true });
+page.onEnter.on(() => log.info("enter " + body.isMounted));
+page.onExit.on(() => log.info("exit"));
+page.addFooterButton({ label: "Read", button: "x" }).pressed.on(() => log.info("press"));
+const hidden = createPausePage({ id: "private", label: "Private" });
+hidden.setVisible(false);
+pauseMenu.addButton({ label: "System action" });"#,
+        r#"export default {
+  "withdraw and restore": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    const body = game.ui.find({ kind: "Pressable", label: "Open" });
+    game.ui.activate(body);
+    game.ui.activate(game.ui.find({ kind: "Pressable", label: "Separate" }));
+    game.menu.pressFooterButton("x");
+    game.revoke("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["enter true", "window"]);
+    assert.deepEqual(game.menu.pausePages, ["collection", "equipment", "items", "system"]);
+    assert.deepEqual(game.menu.pauseButtons, []);
+    assert.deepEqual(game.menu.pauseFooter, []);
+    assert.throws(() => game.menu.selectPage({ id: "notes" }), /no visible pause page/);
+    game.grant("ui.pausemenu");
+    await game.frames(1);
+    assert.equal(game.menu.pausePages.length, 5);
+    assert.deepEqual(game.menu.pauseButtons, ["System action"]);
+    game.menu.selectPage({ id: "notes" });
+    assert.equal(game.ui.find({ kind: "Pressable", label: "Read again" }).id, body.id);
+    game.ui.activate(body);
+    game.menu.pressFooterButton("x");
+    await game.frames(1);
+    const expected = ["enter true", "window", "body", "enter true", "press"];
+    assert.deepEqual(game.logs.map(l => l.text), expected);
+    game.ui.activate(body);
+    game.menu.pressFooter(0);
+    game.revoke("ui.pausemenu").grant("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), expected);
+    assert.deepEqual(game.menu.pauseFooter, []);
+    game.menu.closePause();
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud", r#"ui.window"], "optionalPermissions": ["ui.pausemenu"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "withdraw and restore").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn restoring_a_pause_grant_clears_only_a_previously_delivered_grab() {
+    let s = a_mod(
+        "pause-revoke-grab",
+        r#"import { Box, createPausePage, Pressable, h } from "longshot/ui";
+import log from "longshot/log";
+const row = label => h(Pressable, { label, autoFocus: label === "First", style: { size: { width: 200, height: 40 } } });
+createPausePage({ id: "notes", label: "Notes" }).mount(h(Box, {
+  onGrab: i => log.info("grab " + i),
+  onReorder: () => log.info("move"),
+}, row("First"), row("Second")));"#,
+        r#"export default {
+  "retained grip": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    const grab = () => game.ui.key(0x20, { ctrl: true });
+    const events = () => game.logs.map(l => l.text);
+    grab();
+    await game.frames(1);
+    assert.deepEqual(events(), ["grab 0"]);
+    game.ui.nav("down");
+    game.revoke("ui.pausemenu");
+    await game.frames(3);
+    assert.deepEqual(events(), ["grab 0"], "no callbacks while suspended");
+    game.grant("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(events(), ["grab 0", "grab -1"], "reset even on an empty frame");
+
+    game.menu.selectPage({ id: "notes" });
+    await game.frames(1);
+    grab();
+    await game.frames(1);
+    game.revoke("ui.pausemenu").grant("ui.pausemenu");
+    await game.frames(3);
+    const expected = ["grab 0", "grab -1", "grab 0", "grab -1"];
+    assert.deepEqual(events(), expected, "a late release must not reset twice");
+
+    game.menu.selectPage({ id: "notes" });
+    await game.frames(1);
+    grab();
+    game.revoke("ui.pausemenu").grant("ui.pausemenu");
+    await game.frames(3);
+    assert.deepEqual(events(), expected, "a discarded pickup needs no reset");
+    game.menu.closePause();
+  },
+};"#,
+    );
+    let manifest =
+        MANIFEST.replace(r#""permissions": ["state.read", "ui.hud"]"#, r#""optionalPermissions": ["ui.pausemenu"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "retained grip").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn restarting_the_tested_mod_clears_the_runners_retained_pause_grab() {
+    let s = a_mod(
+        "pause-runner-grab",
+        "",
+        r#"import { Box, createPausePage, Pressable, h } from "longshot/ui";
+export default {
+  "runner grip": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const page = createPausePage({ id: "notes", label: "Notes" });
+    const events = [];
+    const row = label => h(Pressable, { label, autoFocus: label === "First", style: { size: { width: 200, height: 40 } } });
+    page.mount(h(Box, {
+      onGrab: i => events.push(i),
+      onReorder: () => events.push("move"),
+    }, row("First"), row("Second")));
+    const tab = game.menu.pausePages[4];
+    game.menu.openPause(tab);
+    await game.frames(2);
+    game.ui.key(0x20, { ctrl: true });
+    await game.frames(1);
+    assert.deepEqual(events, [0]);
+    game.ui.nav("down");
+    await game.turnOff();
+    await game.frames(3);
+    assert.deepEqual(events, [0], "no callbacks while the runner lacks access");
+    await game.turnOn();
+    await game.frames(2);
+    assert.deepEqual(events, [0, -1], "the retained list returns to idle exactly once");
+    game.menu.selectPage(tab);
+    await game.frames(2);
+    assert.deepEqual(events, [0, -1], "reopening the page cannot replay the move");
+    game.menu.closePause();
+    page.release();
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "runner grip").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_permission_drops_a_press_that_finishes_after_the_grant_returns() {
+    let s = a_mod(
+        "pause-revoke-late",
+        r#"import { createPausePage, Pressable, Window, h, mount } from "longshot/ui";
+import log from "longshot/log";
+const button = label => h(Pressable, { label, onPress: () => log.info(label) });
+createPausePage({ id: "notes", label: "Notes" }).mount(button("Body"));
+mount(h(Window, { title: "Other" }, button("Window")), { open: true });"#,
+        r#"export default {
+  "late input": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    const body = game.ui.find({ kind: "Pressable", label: "Body" });
+    game.ui.activate(body);
+    game.ui.activate(game.ui.find({ kind: "Pressable", label: "Window" }));
+    game.revoke("ui.pausemenu").grant("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(game.logs, [], "the present is still in flight");
+    game.menu.selectPage({ id: "notes" });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["Window"], "only the independent window's input survives");
+    game.ui.activate(body);
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["Window", "Body"]);
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud", r#"ui.window"], "optionalPermissions": ["ui.pausemenu"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    ui::DELAY_NEXT_PRESS.set(true);
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "late input").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_cached_reopen_rejects_late_body_input() {
+    let s = a_mod(
+        "pause-reopen-late",
+        r#"import { createPausePage, Pressable, h } from "longshot/ui";
+import log from "longshot/log";
+createPausePage({ id: "map", label: "Map" });
+const page = createPausePage({ id: "notes", label: "Notes" });
+page.mount(h(Pressable, { label: "Read", onPress: () => log.info("body") }));"#,
+        r#"const delayed = (previous, close) => async (game, assert) => {
+  game.enterMap("test-field");
+  await game.frames(2);
+  game.menu.openPause({ id: previous ?? "notes" });
+  if (previous) await game.frames(1);
+  if (previous === "map") game.menu.selectPage({ id: "notes" });
+  const body = game.ui.find({ kind: "Pressable", label: "Read" });
+  game.ui.activate(body);
+  if (close) game.setGamePaused(false);
+  await game.frames(1);
+  assert.deepEqual(game.logs, []);
+  if (close) game.setGamePaused(true);
+  await game.frames(1);
+  if (close) {
+    assert.deepEqual(game.logs, [], "the press from the earlier visit expired");
+    game.ui.activate(body);
+    await game.frames(1);
+  }
+  assert.deepEqual(game.logs.map(l => l.text), ["body"]);
+};
+export default {
+  "after entry": delayed("notes", true),
+  "before first entry": delayed(null, true),
+  "before next entry": delayed("map", true),
+  "normal handoff": delayed("map", false),
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    for name in ["after entry", "before first entry", "before next entry", "normal handoff"] {
+        ui::DELAY_NEXT_PRESS.set(true);
+        let r = run_dir(&s, Some(name));
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{r:#?}");
+    }
+}
+
+#[test]
+fn a_fake_footer_click_cancels_a_held_row_before_the_next_confirm() {
+    let s = a_mod(
+        "pause-footer-grab",
+        r#"import { Box, createPausePage, Pressable, h } from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({ id: "notes", label: "Notes" });
+const row = label => h(Pressable, { label, autoFocus: label === "First", style: { size: { width: 200, height: 40 } } });
+page.mount(h(Box, {
+  onGrab: i => log.info("grab " + i),
+  onReorder: () => log.info("move"),
+}, row("First"), row("Second")));
+page.addFooterButton({ label: "Read", button: "a" }).pressed.on(() => log.info("read"));"#,
+        r#"export default {
+  "footer releases row": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    game.ui.key(0x20, { ctrl: true });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["grab 0"]);
+    game.ui.nav("down");
+    game.menu.pressFooter(0).pressFooterButton("a");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map(l => l.text).sort(), ["grab -1", "grab 0", "read", "read"]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "footer releases row").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_y_reorders_only_when_the_footer_does_not_claim_it() {
+    let s = a_mod(
+        "pause-footer-y",
+        "",
+        r#"import { Box, createPausePage, Pressable, h } from "longshot/ui";
+export default {
+  "Y priority": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const page = createPausePage({ id: "notes", label: "Notes" });
+    const events = [];
+    const row = label => h(Pressable, { label, autoFocus: label === "First", style: { size: { width: 200, height: 40 } } });
+    page.mount(h(Box, {
+      onGrab: i => events.push(i),
+      onReorder: () => events.push("move"),
+    }, row("First"), row("Second")));
+    const action = page.addFooterButton({ label: "Read", button: "y" });
+    action.pressed.on(() => events.push("read"));
+    game.menu.openPause(game.menu.pausePages[4]);
+    await game.frames(2);
+    game.menu.pressFooterButton("y");
+    await game.frames(2);
+    assert.deepEqual(events, ["read"], "a bound Y belongs to the footer");
+    action.setEnabled(false);
+    game.menu.pressFooterButton("y");
+    await game.frames(2);
+    assert.deepEqual(events, ["read", 0], "a disabled shortcut leaves Y available for pickup");
+    action.release();
+    game.menu.pressFooterButton("y");
+    await game.frames(2);
+    assert.deepEqual(events, ["read", 0, -1], "unbound Y drops the row in place");
+    game.menu.closePause();
+    page.release();
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Y priority").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_dropdown_takes_confirm_before_a_footer_shortcut() {
+    let s = a_mod(
+        "pause-dropdown",
+        r#"import { createPausePage, ChoiceBase, h } from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({ id: "notes", label: "Notes" });
+const style = { size: { width: 300, height: 60 } };
+page.mount(h(ChoiceBase, { style, options: ["One", "Two"], value: 0, onChange: () => log.info("choice") }));
+page.addFooterButton({ label: "Unavailable" }).setEnabled(false);
+page.addFooterButton({ label: "Read", button: "a" }).pressed.on(() => log.info("footer"));"#,
+        r#"export default {
+  "dropdown confirm": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    game.ui.click(game.ui.find({ kind: "Choice" }));
+    assert.ok(game.ui.dropdown());
+    game.ui.nav("down");
+    game.menu.pressFooterButton("a");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map(l => l.text), ["choice"]);
+    assert.equal(game.ui.dropdown(), null);
+    game.menu.pressFooterButton("a");
+    game.menu.pressFooterButton("a");
+    game.ui.click(game.ui.find({ kind: "Choice" }));
+    assert.ok(game.ui.dropdown());
+    game.menu.pressFooter(0).pressFooter(99);
+    assert.ok(game.ui.dropdown(), "disabled and missing targets do nothing");
+    game.menu.pressFooter(1);
+    assert.equal(game.ui.dropdown(), null, "clicking an action closes the dropdown immediately");
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["choice", "footer", "footer", "footer"]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "dropdown confirm").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_fresh_game_starts_without_the_previous_pause_screen() {
+    let s = a_mod(
+        "pause-fresh",
+        "",
+        r#"export default {
+  "fresh pause": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    game.menu.openPause("system");
+    assert.equal(game.menu.activePage, "system");
+    game.fresh().enterMap("test-field");
+    await game.frames(1);
+    game.setGamePaused(true);
+    assert.equal(game.menu.activePage, null);
+    assert.throws(() => game.menu.selectPage("items"), /open the pause menu/);
+    game.menu.openPause("collection");
+    assert.equal(game.menu.activePage, "collection");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "fresh pause").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_body_layout_and_clicks_follow_the_selected_owner() {
+    let s = Scratch::new("pause-host");
+    for owner in ["one", "two"] {
+        let manifest = MANIFEST.replace("ui.hud", "ui.pausemenu").replace("local/t", &format!("local/{owner}"));
+        s.write(&format!("{owner}/mod.toml"), crate::testing::toml_of(&manifest));
+        s.write(
+            &format!("{owner}/src/main.js"),
+            format!(
+                r#"import {{ createPausePage, Pressable, h }} from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({{ id: "notes", label: "{owner}" }});
+const style = {{ size: {{ width: 180, height: 44 }} }};
+page.mount(h(Pressable, {{ label: "{owner}", style, onPress: () => log.info("{owner}") }}));"#
+            ),
+        );
+    }
+    s.write(
+        "one/test/t.test.js",
+        r#"export default {
+  "selected body": async (game, assert) => {
+    const other = game.addMod("../two");
+    game.enterMap("test-field");
+    await game.frames(2);
+    const control = label => game.ui.find({ kind: "Pressable", label });
+    const first = control("one"), second = control("two");
+    const hidden = node => {
+      assert.throws(() => game.ui.layout(node), /not laid out/);
+      assert.throws(() => game.ui.click(node), /not drawn/);
+      assert.throws(() => game.ui.activate(node), /inactive pause page/);
+    };
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    assert.ok(game.ui.layout(first).width > 0, "the first owner's button has space");
+    hidden(second);
+    game.ui.click(first);
+    await game.frames(1);
+    game.ui.click(first); // A press still in flight when the visit ends.
+    game.menu.selectPage({ owner: "local/two", id: "notes" });
+    await game.frames(1);
+    hidden(first);
+    assert.ok(game.ui.layout(second).width > 0, "the second owner's button has space");
+    game.ui.click(second);
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["one"]);
+    assert.deepEqual(other.logs.map(l => l.text), ["two"]);
+    game.menu.closePause();
+    await game.frames(1);
+    hidden(second);
+    game.menu.openPause({ id: "notes" });
+    game.ui.activate(first);
+    game.menu.selectPage({ owner: "local/two", id: "notes" });
+    game.ui.activate(second);
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["one"], "the first visit ended before delivery");
+    assert.deepEqual(other.logs.map(l => l.text), ["two", "two"]);
+  },
+};"#,
+    );
+    passes(&s, "one");
+}
+
+#[test]
+fn pause_permission_changes_also_apply_to_the_test_runners_controls() {
+    let s = a_mod(
+        "pause-runner",
+        "",
+        r#"import { pauseMenu } from "longshot/game";
+import permissions from "longshot/permissions";
+export default {
+  "runner controls": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    const page = pauseMenu.addPage({ id: "runner", label: "Runner" });
+    const action = pauseMenu.addFooterButton(page, { label: "Read", button: "x" });
+    const button = pauseMenu.addButton({ label: "Runner action" });
+    const events = [];
+    action.pressed.on(() => events.push("press"));
+    page.onExit.on(() => events.push("exit"));
+    const menu = game.menu;
+    const tab = menu.pausePages[4];
+    menu.openPause(tab);
+    await game.frames(1);
+    menu.pressFooterButton("x");
+    game.revoke("ui.pausemenu");
+    await game.frames(1);
+    assert.equal(permissions.has("ui.pausemenu"), false);
+    assert.deepEqual(events, []);
+    assert.deepEqual(menu.pausePages, ["collection", "equipment", "items", "system"]);
+    assert.deepEqual(menu.pauseButtons, []);
+    assert.equal(menu.activePage, "items");
+
+    game.grant("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(menu.pausePages[4], tab);
+    assert.deepEqual(menu.pauseButtons, ["Runner action"]);
+    menu.selectPage(tab);
+    await game.frames(1);
+    menu.pressFooter(0);
+    game.revoke("ui.pausemenu").grant("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(events, []);
+    assert.equal(menu.activePage, "items");
+    assert.deepEqual(menu.pauseButtons, ["Runner action"]);
+    menu.selectPage(tab).pressFooterButton("x");
+    await game.frames(1);
+    assert.deepEqual(events, ["press"]);
+    menu.pressFooter(0);
+    await game.turnOff();
+    assert.equal(permissions.has("ui.pausemenu"), false);
+    assert.deepEqual(events, ["press"], "the runner lost access before its press could arrive");
+    assert.deepEqual(menu.pausePages, ["collection", "equipment", "items", "system"]);
+    assert.deepEqual(menu.pauseButtons, []);
+    await game.turnOn();
+    assert.equal(permissions.has("ui.pausemenu"), true);
+    assert.deepEqual(menu.pausePages[4], tab);
+    assert.deepEqual(menu.pauseButtons, ["Runner action"]);
+    menu.selectPage(tab).pressFooterButton("x");
+    await game.frames(1);
+    assert.deepEqual(events, ["press", "press"]);
+    menu.closePause();
+    button.release();
+    page.release();
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud", r#"ui.hud"], "optionalPermissions": ["ui.pausemenu"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "runner controls").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn pause_permission_allows_updating_only_an_existing_body_while_suspended() {
+    let s = a_mod(
+        "pause-suspended",
+        r#"import permissions from "longshot/permissions";
+import { createPausePage, Text, h } from "longshot/ui";
+import log from "longshot/log";
+const notes = createPausePage({ id: "notes", label: "Notes" });
+const empty = createPausePage({ id: "empty", label: "Empty" });
+const body = notes.mount(h(Text, {}, "First"));
+permissions.changed.on(({ granted }) => {
+  if (granted) return;
+  body.update(h(Text, {}, "Latest"));
+  try { empty.mount(h(Text, {}, "Denied")); } catch (e) { log.info(e.name); }
+});
+notes.onEnter.on(() => log.info("mounted " + body.isMounted));"#,
+        r#"export default {
+  "retained body": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    game.revoke("ui.pausemenu");
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["PermissionError"]);
+    assert.deepEqual(game.menu.pausePages, ["collection", "equipment", "items", "system"]);
+    game.grant("ui.pausemenu");
+    await game.frames(1);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map(l => l.text), ["PermissionError", "mounted true"]);
+    assert.equal(game.ui.findAll({ kind: "Text", text: "Latest" }).length, 1);
+    game.menu.closePause();
+  },
+};"#,
+    );
+    let manifest =
+        MANIFEST.replace(r#""permissions": ["state.read", "ui.hud"]"#, r#""optionalPermissions": ["ui.pausemenu"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "retained body").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn jsx_pause_actions_recover_after_a_shortcut_conflict() {
+    let s = a_mod(
+        "pause-retry",
+        r#"import { createPausePage, PauseMenu, h } from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({ id: "retry", label: "Retry" });
+const manual = page.addFooterButton({ label: "Manual", button: "y" });
+const one = { label: "One", button: "x", onPress: () => log.info("one") };
+const two = { label: "Two", button: "y", onPress: () => log.info("two") };
+const body = page.mount(h(PauseMenu, {}));
+page.onEnter.on(() => body.update(h(PauseMenu, { actions: [one, two] })));
+manual.pressed.on(() => body.update(h(PauseMenu, { actions: [one] })));"#,
+        r#"export default {
+  "retry": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const menu = game.menu;
+    menu.openPause({ id: "retry" });
+    await assert.rejects(game.frames(3), /already has a footer button/);
+    assert.deepEqual(menu.pauseFooter.map(a => a.label), ["Manual"]);
+    menu.pressFooterButton("y");
+    await game.frames(2);
+    assert.deepEqual(menu.pauseFooter.map(a => a.label), ["Manual", "One"]);
+    menu.pressFooterButton("x");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map(l => l.text), ["one"]);
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud", "ui.pausemenu");
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "retry").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn jsx_pause_actions_follow_the_latest_render_after_permission_returns() {
+    let s = a_mod(
+        "pause-regrant",
+        r#"import { createPausePage, PauseMenu, h } from "longshot/ui";
+import permissions from "longshot/permissions";
+import log from "longshot/log";
+const page = createPausePage({ id: "notes", label: "Notes" });
+const one = { key: 1, label: "One", button: "x", onPress: () => log.info("one") };
+const two = { key: 2, label: "Two", button: "y", onPress: () => log.info("two") };
+const body = page.mount(h(PauseMenu, { actions: [one, two] }));
+permissions.changed.on(({ granted }) => {
+  if (!granted) body.update(h(PauseMenu, { actions: [two, one] }));
+});"#,
+        r#"export default {
+  "regrant": async (game, assert) => {
+    game.grant("ui.pausemenu").enterMap("test-field");
+    await game.frames(2);
+    game.revoke("ui.pausemenu");
+    await game.frames(2);
+    game.grant("ui.pausemenu");
+    await game.frames(2);
+    const menu = game.menu;
+    menu.openPause({ id: "notes" });
+    await game.frames(1);
+    assert.deepEqual(menu.pauseFooter.map(a => a.label), ["Two", "One"]);
+    menu.pressFooter(0).pressFooterButton("x");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map(l => l.text), ["two", "one"]);
+  },
+};"#,
+    );
+    let manifest =
+        MANIFEST.replace(r#""permissions": ["state.read", "ui.hud"]"#, r#""optionalPermissions": ["ui.pausemenu"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "regrant").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_ui_pause_page_owns_its_mount_and_delegates_to_the_native_page() {
+    let s = a_mod(
+        "pause-page-ui",
+        r#"import { createPausePage, Text, h } from "longshot/ui";
+import log from "longshot/log";
+const options = { id: "journal", label: "Journal" };
+const page = createPausePage(options, { before: "items" });
+options.id = "changed";
+const body = page.mount(h(Text, {}, "First entry"));
+const action = page.addFooterButton({ label: "Read" });
+action.setLabel("Details");
+action.setEnabled(true);
+action.setVisible(true);
+action.pressed.on(() => log.info("pressed"));
+page.setLabel("Log");
+page.setVisible(true);
+page.onEnter.on(() => log.info("enter " + page.isActive()));
+page.onExit.on(() => {
+  log.info("exit " + page.isActive());
+  page.release();
+  log.info("mounted " + body.isMounted);
+  const replacement = createPausePage({ id: "journal", label: "New" });
+  replacement.mount(h(Text, {}, "New entry"));
+  page.release();
+});"#,
+        r#"import { createPausePage, Text, h, mount } from "longshot/ui";
+export default {
+  "body and actions": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.menu.openPause({ id: "journal" });
+    await game.frames(1);
+    assert.equal(game.menu.activePage.label, "Log");
+    assert.equal(game.menu.pauseFooter[0].label, "Details");
+    game.menu.pressFooter(0);
+    await game.frames(1);
+    game.menu.selectPage("items");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map(l => l.text), ["enter true", "pressed", "exit false", "mounted false"]);
+    game.menu.selectPage({ id: "journal" });
+    await game.frames(1);
+    assert.equal(game.menu.activePage.label, "New");
+    assert.deepEqual(game.menu.pauseFooter, []);
+    game.menu.closePause();
+  },
+  "release before first flush": async (game, assert) => {
+    await game.start();
+    const options = { id: "notes", label: "Notes" };
+    const page = createPausePage(options);
+    const text = h(Text, {}, "Hello");
+    assert.throws(() => page.mount(null), /element/);
+    const body = page.mount(text);
+    assert.throws(() => page.mount(text), { name: "LimitError" });
+    assert.throws(() => mount(text, { surface: "pause", id: options.id }), { name: "LimitError" });
+    body.unmount();
+    const next = page.mount(text);
+    const enter = page.onEnter;
+    page[Symbol.dispose]();
+    assert.equal(next.isMounted, false);
+    const fresh = createPausePage(options);
+    const freshBody = fresh.mount(text);
+    page.release();
+    assert.equal(freshBody.isMounted, true);
+    assert.throws(() => page.mount(text), { name: "StaleHandleError" });
+    assert.throws(() => enter.on(() => {}), { name: "StaleHandleError" });
+    assert.throws(() => page.addFooterButton({ label: "Old" }), { name: "StaleHandleError" });
+    fresh.release();
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "body and actions").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "release before first flush").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn releasing_a_pause_page_frees_its_footer_subscriptions() {
+    let s = a_mod(
+        "pause-release",
+        "export {};",
+        &r#"import { createPausePage } from "longshot/ui";
+export default {
+  "release child listeners": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const make = () => createPausePage({ id: "notes", label: "Notes" });
+    const keep = createPausePage({ id: "other", label: "Other" });
+    let presses = 0;
+    keep.addFooterButton({ label: "Still here" }).pressed.on(() => ++presses);
+    // Cross the script host's subscription limit cumulatively, keeping only one batch live.
+    for (let n = 0; n < SUBSCRIPTION_LIMIT; n += 64) {
+      const page = make();
+      for (const label of ["First", "Second"]) {
+        const action = page.addFooterButton({ label });
+        for (let i = 0; i < 32; ++i) action.pressed.on(() => { throw new Error("stale action"); });
+      }
+      page.release();
+      await game.frames(1);
+    }
+    game.menu.openPause(game.menu.pausePages[4]);
+    await game.frames(1);
+    game.menu.pressFooter(0);
+    await game.frames(1);
+    assert.equal(presses, 1);
+    game.menu.closePause();
+    keep.release();
+  },
+};"#
+        .replace("SUBSCRIPTION_LIMIT", &script::limits::SUBSCRIPTIONS.to_string()),
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "release child listeners").status, Status::Passed, "{r:#?}");
 }
 
 #[test]
@@ -1570,6 +3059,92 @@ mount(jsx(Window, { title: "Dbg", children: jsx(Text, { children: "inside" }) })
     s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "its key toggles the page").status, Status::Passed, "{r:#?}");
+}
+
+/// `game.ui.maps()` lists under each map root its own anchors only, a mod's two roots each with theirs; and no map is
+/// read while no root asks for it (the minimap up, no root for it: no view).
+#[test]
+fn each_map_root_lists_its_own_anchors() {
+    let s = a_mod(
+        "map-roots",
+        r#"import { Box, MapAnchor, Text, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const one = (x) => jsx(Box, { children: jsx(MapAnchor, { at: { page: "Field", xz: [x, 0] }, children: jsx(Text, { children: "a" }) }) });
+globalThis.a = mount(one(10), { surface: "map", map: "pause" });
+globalThis.b = mount(one(20), { surface: "map", map: "pause" });"#,
+        r#"export default {
+  "own anchors": async (game, assert) => {
+    game.map.minimap("Field");
+    await game.frames(2);
+    assert.equal(game.ui.maps().minimap, null, "the minimap up, no root for it: not read");
+    game.map.open("Field");
+    await game.frames(2);
+    const m = game.ui.maps();
+    assert.equal(m.roots.length, 2);
+    const xs = m.roots.map((r) => r.anchors.map((a) => Math.round(a.x)));
+    assert.deepEqual(xs.map((x) => x.length), [1, 1], `one each: ${JSON.stringify(m.roots)}`);
+    assert.deepEqual(xs.flat().sort(), [650, 660]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "own anchors").status, Status::Passed, "{r:#?}");
+}
+
+/// A map root (`surface: "map"`) mounts with `ui.hud`, its MapAnchors' props checked as they render, and shows on the
+/// fake game's pause map with its anchors on their spots; `game.ui.maps()` lists it, hidden while no map is up (its anchors placed once the fake game has a map up).
+#[test]
+fn a_map_root_mounts_and_is_listed_hidden_while_no_map_is_up() {
+    let s = a_mod(
+        "map-root",
+        r#"import { Box, MapAnchor, MapSide, Text, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const panel = jsx(Box, { children: [
+  jsx(MapAnchor, { at: { page: "Field", xz: [10, -4] }, floor: 1, children: jsx(Text, { children: "here" }) }, "a"),
+  jsx(MapAnchor, { marker: { layer: "notes", id: 3 }, offset: [0, -24], children: jsx(Text, { children: "note" }) }, "b"),
+  jsx(MapAnchor, { at: { pos: { x: 1, y: 2, z: 3 } }, children: jsx(Text, { children: "Link" }) }, "c"),
+  jsx(MapSide, { side: "left", children: jsx(Text, { children: "side" }) }, "d"),
+] });
+globalThis.handle = mount(panel, { surface: "map", map: "both" });"#,
+        r#"import { MapAnchor, Box, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import { has } from "longshot";
+export default {
+  "the map root": async (game, assert) => {
+    await game.frames(2);
+    const m = game.ui.maps();
+    assert.equal(m.roots.length, 1, "one map root");
+    // (the fake game's map screens are down until a test puts one up)
+    if (!m.pause && !m.minimap) {
+      assert.equal(m.roots[0].on, null, "no map up: hidden");
+      assert.deepEqual(m.roots[0].anchors, [], "and nothing placed");
+    }
+    assert.equal(game.ui.findAll({ kind: "MapAnchor" }).length, 3, "its anchors in the tree");
+    assert.ok(has("ui.surface.map") && has("ui.surface.minimap"), "the fake game draws the map surfaces");
+    // (the pause map up on Field, 1 px a metre from (640, 360): the root on it, its two anchors with a spot placed (the
+    //  marker's layer is none of the mod's), the point of the world on the page pageAt gives)
+    game.map.places({ "*": { page: "Field" } });
+    game.map.open("Field");
+    await game.frames(2);
+    const up = game.ui.maps();
+    assert.ok(up.pause && !up.pause.round, "the pause map up");
+    assert.equal(up.roots[0].on, "pause");
+    const at = up.roots[0].anchors.map((a) => [Math.round(a.x), Math.round(a.y)]).sort();
+    assert.deepEqual(at, [[641, 363], [650, 356]], `each on its spot: ${JSON.stringify(up.roots[0].anchors)}`);
+    game.map.open(null);
+    await game.frames(2);
+    assert.equal(game.ui.maps().roots[0].on, null, "the map closed: hidden");
+    // (what an anchor refuses, as it renders)
+    assert.throws(() => MapAnchor({ at: { page: "Field", xz: [0, 0] }, marker: { layer: "a", id: "b" } }), /one of them/);
+    assert.throws(() => MapAnchor({ at: { xz: [0, 0] } }), /give its page/);
+    assert.throws(() => MapAnchor({ at: { page: "Field", xz: [0, 0] }, floor: 1.5 }), /whole number/);
+    assert.throws(() => mount(jsx(Box, {}), { surface: "hud", map: "pause" }), /surface "map"/);
+    assert.throws(() => mount(jsx(Box, {}), { surface: "map", map: "world" }), /"pause"/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the map root").status, Status::Passed, "{r:#?}");
 }
 
 /// `game.ui.wheel` turns the mouse wheel as the renderer gives it to the UI: over a node it scrolls the Scroll under
@@ -2589,6 +4164,62 @@ save.loaded.on(() => {
     assert_eq!(r.tests.len(), 8, "{r:#?}");
 }
 
+/// The journal must undo the named keys the gift added, not the requested bomb or the generic key the pouch saw.
+#[test]
+fn stopping_before_a_save_takes_back_the_named_keys_a_gift_gave_for_a_grant() {
+    let s = Scratch::new("grant-dungeon-gift");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "state.write"], "multiplayer": "all",
+  "claims": ["items.rewards"], "settings": [{ "id": "go", "type": "text", "label": "Go" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { rewards } from "longshot/rules";
+import { grant } from "longshot/items";
+import settings, { changed } from "longshot/settings";
+changed.on(() => {
+  if (settings.get("go") === "rule")
+    rewards.add({ where: { gives: "Item_Bomb" }, give: { item: "Item_Dungeon_SmallKey_ForestTemple", count: 2 } });
+  else void grant("Item_Bomb", { key: "gift", show: true });
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "two keys for one bomb, stopped before saving": async (game, assert) => {
+    const held = "DungeonInfo.ForestTemple.SmallKeyNum", total = "DungeonInfo.ForestTemple.SmallKeyTotalNum";
+    game.enterMap("test-field");
+    game.setFlag(held, 2, { kind: "int" }).setFlag(total, 4, { kind: "int" });
+    game.setHeld("Item_Bomb", 7);
+    game.saveGame(0);
+    await game.frames(2);
+    game.setSetting("go", "rule");
+    await game.frames(2);
+    game.setSetting("go", "grant");
+    await game.frames(5);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.count, g.state]), [["Item_Bomb", 1, "given"]]);
+    assert.deepEqual([game.flag(held), game.flag(total)], [4, 6], "two keys added");
+    await game.frames(195);
+    const windows = game.pickUpWindows.map((w) => w.item);
+    await game.turnOff();
+    await game.frames(5);
+    assert.deepEqual([game.flag(held), game.flag(total)], [2, 4], "only the gift taken back");
+    assert.deepEqual(game.grants.map((g) => g.state), ["queued"], "the journal returned the grant");
+    assert.deepEqual(windows, [], "a dungeon item has no pickup window");
+  }
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.tests.len(), 1, "{r:#?}");
+    assert_eq!(r.tests[0].status, Status::Passed, "{r:#?}");
+    // Read the thread's pouch while the mod is still off. Turning it on can replay the queued grant.
+    assert_eq!(world::held("Item_Bomb"), 7);
+}
+
 /// `items.grant`'s queue per save slot: a grant made while slot 0 is played waits while slot 1 is, and is given once
 /// slot 0 is loaded again; one made on a new game not saved yet takes the slot of the first save.
 #[test]
@@ -3125,8 +4756,8 @@ export default {
     assert.equal(line("pots"), "a1 Obj_Pot Item_Two", "the actor filter reads the changed actor");
     assert.deepEqual(said("redLife"), { LifeParameters: { MaxLife: 12, Regen: 0, Kind: "strong" } },
       "a new actor's component: its copy's, changed");
-    assert.deepEqual(said("redInfo"), { __RowId: red, ActorName: red, Speed: 7, Weight: { $mul: 2 } },
-      "a new actor's row: its copy's, its ActorName its own, set (a relative value is put in a row as it is)");
+    assert.deepEqual(said("redInfo"), { __RowId: red, ActorName: red, Speed: 7, Weight: 6 },
+      "a new actor's row: its copy's, its ActorName its own, set (a relative value changes the copy's number)");
     assert.deepEqual(said("redGame"), { __RowId: red, Anims: [{ Frame: 1 }, { Frame: 3 }] }, "a path into the row");
     assert.deepEqual(said("keeseLife"), { LifeParameters: { MaxLife: 2 } }, "a changed game actor's component, $mul");
     assert.deepEqual(said("keeseInfo"), { __RowId: "Enemy_Keese", Speed: 5 }, "a changed game actor's row");
@@ -3197,6 +4828,63 @@ actor({ id: "Esc", from: "Enemy_Tilde", components: { Life: { "LifeParameters/A~
     );
     let r = run_dir(&s, None);
     let t = status_of(&r, "layered reads");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The content module's sync reads (`read.rowSync`, `placementsSync`, `mapParamSync`) answer at the call from the
+/// test's `contentData`, as its entry's reads do, and the module declares from them; in the mod's own script they are
+/// a ContextError (docs/modding/content.md, "Reading the game's data").
+#[test]
+fn the_content_modules_sync_reads_answer_from_the_tests_data() {
+    let s = a_mod(
+        "content-sync",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {
+  if (++n !== 1) return;
+  try { read.rowSync("ActorInfo", "Enemy_Octorok"); log.info("entry read"); } catch (e) { log.info(`entry ${e.name}`); }
+});"#,
+        r#"export default {
+  "sync reads": async (game, assert) => {
+    game.contentData({
+      tables: { ActorInfo: [{ __RowId: "Enemy_Octorok", Speed: 4 }] },
+      placements: { Map_A: [
+        { id: "00000000000000a1", actor: "Obj_Chest", params: { Drop__DropActor: "Item_One" } },
+        { id: "00000000000000b1", actor: "Obj_Rock" },
+      ] },
+      mapParams: { Map_A: { TBox: [{ InstanceID: "00000000000000a1" }] } },
+    });
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(game.content.error, null);
+    assert.equal(Object.keys(game.content.names).sort().join(","), "Drops1,NoRow,Page1,Speed4");
+    assert.ok(game.logs.some((l) => l.text === "entry ContextError"), JSON.stringify(game.logs.map((l) => l.text)));
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            &MANIFEST
+                .replace("\"ui.hud\"", "\"content.add\", \"content.read\"")
+                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import { item, read } from "longshot/content";
+const row = read.rowSync("ActorInfo", "Enemy_Octorok");
+item({ id: `Speed${row.Speed}`, from: "Item_Test" });
+const drops = read.placementsSync("Map_A", { param: "Drop__DropActor" }) ?? [];
+item({ id: `Drops${drops.length}`, from: "Item_Test" });
+const page = read.mapParamSync("Map_A");
+item({ id: page === null ? "NoPage" : `Page${page.TBox.length}`, from: "Item_Test" });
+if (read.rowSync("ActorInfo", "Enemy_None") === null) item({ id: "NoRow", from: "Item_Test" });"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "sync reads");
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
@@ -3272,6 +4960,52 @@ update.on(async () => {
     s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.hud\", \"content.read\"")));
     let r = run_dir(&s, None);
     let t = status_of(&r, "frames and pictures");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A map page is the test's `mapParams`, with the maps file the game reads it from and no map screen's place, capture
+/// or dungeon unless the test gives them; a page not given is null; a page that is no map's name is ArgumentError.
+#[test]
+fn a_map_page_comes_from_the_tests_data_with_the_maps_file() {
+    let s = a_mod(
+        "map-param",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+let n = 0;
+update.on(async () => {
+  if (++n !== 2) return;
+  const cave = await read.mapParam("Cave");
+  log.info(`cave ${cave.file} ${cave.Floor[0].TBox[0].InstanceID} ${JSON.stringify(cave.dungeon)}`);
+  const field = await read.mapParam("Field");
+  log.info(`field ${field.page} ${field.file} ${field.TBox.length} ${field.menu}`);
+  log.info(`none ${await read.mapParam("Nowhere")}`);
+  try { await read.mapParam("Huge"); } catch (e) { log.info(`huge ${e.name}`); }
+  try { read.mapParam("Cave/../x"); } catch (e) { log.info(`bad ${e.name}`); }
+});"#,
+        r#"export default {
+  "map pages": async (game, assert) => {
+    const chest = { InstanceID: "00000000000000a1", Trans: [1, 2, 3] };
+    const dungeon = { param: "Cave", name: "Cave", field: false };
+    game.contentData({ mapParams: {
+      Cave: { MinFloor: 0, Floor: [{ name: "1F", TransY: 0, TBox: [chest] }], dungeon },
+      Field: { TBox: [chest, chest] },
+      Huge: { TBox: Array.from({ length: 6000 }, () => chest) },
+    } });
+    game.enterMap("test-field");
+    await game.waitFor(() => game.logs.some((l) => l.text.startsWith("bad ")), 60);
+    const line = (w) => game.logs.find((l) => l.text.startsWith(w + " ")).text;
+    assert.equal(line("cave"), `cave Banc/BancBasedResource/MapParam.byml.zs 00000000000000a1 ${JSON.stringify(dungeon)}`);
+    assert.equal(line("field"), "field Field Banc/BancBasedResource/MapParam.byml.zs 2 null", "menu null unless given");
+    assert.equal(line("none"), "none null", "a page not given");
+    assert.equal(line("huge"), "huge LimitError", "a page past the game's cap, as the game answers it");
+    assert.equal(line("bad"), "bad ArgumentError");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.hud\", \"content.read\"")));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "map pages");
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
@@ -4005,4 +5739,95 @@ export default {
     s.write("mod.toml", crate::testing::toml_of(&manifest));
     let r = run_dir(&s, None);
     assert_eq!(r.counts(), (10, 0, 0), "{r:#?}");
+}
+
+/// `content.read` in a mod's worker (docs/modding/workers.md): the worker reads under the grant its mod held as it
+/// started it, through the same reader as its mod, and each answer settles at the worker's next turn, within the
+/// fake game's frame (a one-frame assertion holds whatever the scheduling).
+#[test]
+fn a_worker_reads_the_game_s_data() {
+    let manifest = r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "content.read"] }"#;
+    let s = Scratch::new("worker-reads");
+    s.write("mod.toml", crate::testing::toml_of(manifest));
+    s.write(
+        "src/main.js",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+import { start } from "longshot/worker";
+const w = start("src/w.js");
+w.message.on((m) => log.info(`got ${JSON.stringify(m)}`));
+w.error.on((e) => log.warn(`worker: ${e.message}`));
+let n = 0;
+update.on(() => { if (++n === 2) w.post({ mine: read.version() }); });"#,
+    );
+    s.write(
+        "src/w.js",
+        r#"import { read } from "longshot/content";
+import { parent } from "longshot/worker";
+parent.message.on(async ({ mine }) => {
+  const row = await read.row("ActorInfo", "Enemy_Octorok");
+  const name = await read.actorName("Enemy_Octorok");
+  const missing = await read.row("ActorInfo", "Enemy_None");
+  parent.post({ speed: row.Speed, name, missing, version: read.version() === mine });
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "the worker's reads come back": async (game, assert) => {
+    game.contentData({
+      tables: { ActorInfo: [{ __RowId: "Enemy_Octorok", Speed: 3 }] },
+      texts: { USen: { "ActorMsg/Enemy.msbt": { Enemy_Octorok_Name: "Octorok" } } },
+      language: "en-US",
+    });
+    game.enterMap("test-field");
+    // (posted at the second frame; the worker's three reads, one after another, and its answer all in the third:
+    //  the frame waits for a worker's reads and the turns they give it)
+    await game.frames(2);
+    assert.deepEqual(game.logs.filter((l) => l.text.startsWith("got ")), []);
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text).filter((t) => t.startsWith("got ") || t.startsWith("worker: ")),
+      ['got {"speed":3,"name":"Octorok","missing":null,"version":true}']);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the worker's reads come back").status, Status::Passed, "{r:#?}");
+}
+
+/// A worker reads under its mod's grant: a mod without `content.read` has a worker that is refused, as it would be.
+#[test]
+fn a_worker_of_a_mod_without_content_read_is_refused() {
+    let manifest = r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"] }"#;
+    let s = Scratch::new("worker-no-read");
+    s.write("mod.toml", crate::testing::toml_of(manifest));
+    s.write(
+        "src/main.js",
+        r#"import log from "longshot/log";
+import { start } from "longshot/worker";
+const w = start("src/w.js");
+w.error.on((e) => log.warn(`worker: ${e.message}`));
+w.post({});"#,
+    );
+    s.write(
+        "src/w.js",
+        r#"import { read } from "longshot/content";
+import { parent } from "longshot/worker";
+parent.message.on(() => { read.version(); });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "refused": async (game, assert) => {
+    await game.waitFor(() => game.logs.some((l) => l.text.startsWith("worker: ")), 60);
+    const line = game.logs.find((l) => l.text.startsWith("worker: ")).text;
+    assert.ok(line.includes("PermissionError") && line.includes("content.read"), line);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "refused").status, Status::Passed, "{r:#?}");
 }

@@ -35,7 +35,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use crate::restbl::{self, Fit, FitError, SizeHost};
 use crate::texts::Texts;
@@ -68,6 +68,39 @@ pub fn key(rel: &str) -> String {
 /// Whether `key` is the folder `dir` (a key) or a path under it.
 fn under_or_at(key: &str, dir: &str) -> bool {
     key.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// [`Layers::fingerprint`] of one table: FNV-1a 64 over what it serves.
+fn table_print(table: &Table) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes.iter().chain(&[0xff]) {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for (key, e) in table.iter() {
+        eat(key.as_bytes());
+        eat(&[u8::from(e.is_dir)]);
+        for c in e.copies() {
+            eat(&(c.layer as u64).to_le_bytes());
+            eat(c.host.as_os_str().as_encoded_bytes());
+            eat(&c.size.to_le_bytes());
+            eat(&c.mtime.to_le_bytes());
+            eat(&[u8::from(c.made)]);
+        }
+        if let Some(m) = e.made() {
+            eat(m.as_os_str().as_encoded_bytes());
+            let meta = std::fs::metadata(m).ok();
+            eat(&meta.as_ref().map_or(0, std::fs::Metadata::len).to_le_bytes());
+            let at = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            eat(&at.to_le_bytes());
+        }
+    }
+    h
 }
 
 /// FNV-1a 64 of a key: the opened paths' hash.
@@ -599,7 +632,9 @@ impl Builder<'_> {
     /// The new table live in the old one's place. The old one is freed once the last open holding it is done.
     pub fn publish(mut self) {
         let table = Arc::new(std::mem::take(&mut self.table));
-        *self.layers.live.write().unwrap_or_else(PoisonError::into_inner) = Some(table);
+        let mut live = self.layers.live.write().unwrap_or_else(PoisonError::into_inner);
+        *live = Some(table);
+        self.layers.published.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -681,6 +716,8 @@ impl Opens {
 pub struct Layers {
     /// The live table (`None`: no mod has any file yet, every open the game's own).
     live: RwLock<Option<Arc<Table>>>,
+    /// Tables made live so far ([`Layers::published`]): changed with `live` under its write lock.
+    published: AtomicU64,
     /// Rebuilds are allowed (dev mode), and opens are noted for the restart note.
     rebuilds: AtomicBool,
     /// A rebuild's [`Builder`] is out.
@@ -689,6 +726,9 @@ pub struct Layers {
     logged: AtomicU32,
     opens: Opens,
     texts: OnceLock<Texts>,
+    /// The live table's [`Layers::fingerprint`], made once a table (its table held weakly: a freed table's
+    /// allocation is never another's while it is held).
+    print: Mutex<Option<(std::sync::Weak<Table>, u64)>>,
 }
 
 impl std::fmt::Debug for Layers {
@@ -733,12 +773,41 @@ impl Layers {
     pub const fn new() -> Layers {
         Layers {
             live: RwLock::new(None),
+            published: AtomicU64::new(0),
             rebuilds: AtomicBool::new(false),
             rebuilding: AtomicBool::new(false),
             logged: AtomicU32::new(0),
             opens: Opens::new(),
             texts: OnceLock::new(),
+            print: Mutex::new(None),
         }
+    }
+
+    /// What the live table serves, as one number: each path's key and, for each layer's copy, its mod's number, its
+    /// file, size and last write, and a made file's (its size and last write read once). It changes when a mod's
+    /// file, a made file (content, an asset patch) or the mods' order changes what is served; made once a table (a
+    /// rebuild's table is another). 0 with no table.
+    #[must_use]
+    pub fn fingerprint(&self) -> u64 {
+        let table = self.live();
+        let mut g = self.print.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((weak, print)) = g.as_ref()
+            && std::sync::Weak::ptr_eq(weak, &Arc::downgrade(&table))
+        {
+            return *print;
+        }
+        let print = table_print(&table);
+        *g = Some((Arc::downgrade(&table), print));
+        print
+    }
+
+    /// How many tables were made live so far (a publish, a swap of layers): read under the live table's lock, so it
+    /// changes with the table, never before or after it. Unlike [`Layers::fingerprint`] it never comes back to an
+    /// earlier value: a reader that finds it the same before and after a read read one table.
+    #[must_use]
+    pub fn published(&self) -> u64 {
+        let _live = self.live.read().unwrap_or_else(PoisonError::into_inner);
+        self.published.load(Ordering::Relaxed)
     }
 
     /// The start's builder: an empty table, published with [`Builder::publish`] before the game's first open.
@@ -795,7 +864,9 @@ impl Layers {
     pub fn swap_layers(&self, a: usize, b: usize) {
         let mut table = (*self.live()).clone();
         table.swap_layers(a, b);
-        *self.live.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(table));
+        let mut live = self.live.write().unwrap_or_else(PoisonError::into_inner);
+        *live = Some(Arc::new(table));
+        self.published.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The texts reworded for the PC, read from the host once.
@@ -961,6 +1032,47 @@ mod tests {
         assert_eq!(layers.resolve("pack/A.pack"), Some(PathBuf::from("/m1/A.PACK")));
         assert_eq!(layers.resolve("Pack/B.pack"), None, "the game's own");
         assert_eq!(layers.file("Pack/A.pack"), Some(PathBuf::from("/m1/A.PACK")));
+    }
+
+    #[test]
+    fn the_fingerprint_is_kept_for_a_table_and_changes_with_what_it_serves() {
+        host_sys::fake::reset();
+        let layers = Box::new(Layers::new());
+        let none = layers.fingerprint();
+        let mut b = layers.builder();
+        add(&mut b, "Pack/A.pack", "/m0/A.pack", 0);
+        b.publish();
+        let one = layers.fingerprint();
+        assert_ne!(one, none);
+        assert_eq!(layers.fingerprint(), one, "the same table");
+        let mut b = layers.builder();
+        add(&mut b, "Pack/A.pack", "/m1/A.pack", 0);
+        b.publish();
+        assert_ne!(layers.fingerprint(), one, "another mod's file served");
+    }
+
+    /// A reader that compares what it read under by the fingerprint can take a table that came and went during its
+    /// read for the one before (A, B, then A again: the same print). The publish count grows with every table made
+    /// live, the same files or not, so a count the same before and after a read is one table read.
+    #[test]
+    fn the_publish_count_grows_with_every_table_made_live() {
+        host_sys::fake::reset();
+        let layers = Box::new(Layers::new());
+        let none = layers.published();
+        let mut b = layers.builder();
+        add(&mut b, "Pack/A.pack", "/m0/A.pack", 0);
+        b.publish();
+        let (one, print) = (layers.published(), layers.fingerprint());
+        assert_ne!(one, none);
+        assert_eq!(layers.published(), one, "the same table");
+        let mut b = layers.builder();
+        add(&mut b, "Pack/A.pack", "/m0/A.pack", 0);
+        b.publish();
+        assert_eq!(layers.fingerprint(), print, "the same files served");
+        assert_ne!(layers.published(), one, "another table");
+        let two = layers.published();
+        layers.swap_layers(0, 0);
+        assert_ne!(layers.published(), two, "a swap's table");
     }
 
     #[test]

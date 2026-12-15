@@ -79,7 +79,8 @@ def main():
     b2t = block(xfer, "void copy_b2t(")
     if "d24_as_d32" not in b2t or "(astc || d24_as_d32)" not in b2t:
         raise SystemExit("copy_b2t copies the game's 24-bit words as they are into a DEPTH24 texture kept as D32_SFLOAT")
-    t2b = b2t[b2t.index("vkCmdCopyImageToBuffer"):]
+    # (the normal path's copy, to span.buffer: d24-fallback's own copies go to a staging buffer, vk_xfer.cpp)
+    t2b = b2t[b2t.index("vkCmdCopyImageToBuffer(cmd, s.tex->image, layout, span.buffer"):]
     if "if (d24_as_d32 || d24s8_as_d32) d32_to_d24(cmd, s, span, c, size);" not in t2b.split("\n", 2)[1]:
         raise SystemExit("copy_b2t leaves floats in the buffer when a DEPTH24 texture kept as D32_SFLOAT is copied out")
     conv = block(xfer, "void d32_to_d24(")

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{Env, perform};
 use crate::net::{FakeNet, FakeRepo};
 use crate::ops::{
-    Caller, DetailsArgs, GcArgs, InstalledArgs, Op, OpError, PathArgs, Pick, RemoveArgs, SearchArgs, SourceAdd,
-    SourceOrder, SourceUrl, SourcesArgs,
+    Caller, DetailsArgs, GcArgs, InstalledArgs, Op, OpError, PathArgs, Pick, RemoveArgs, Replace, SearchArgs,
+    SourceAdd, SourceOrder, SourceUrl, SourcesArgs,
 };
 use crate::profile::{Pin, Profile};
 use crate::repo::tests::{keys, sign};
@@ -177,8 +177,12 @@ impl World {
     }
 }
 
+/// This game's API, `(major, minor)`: a fixture's releases are for it, so they load here.
+const API: (u16, u16) = (api::bindings::API_VERSION_MAJOR, api::bindings::API_VERSION_MINOR);
+
+/// A repo's release of this game's API (one that loads here).
 fn release(version: &str, sha: &str, url: &str) -> Value {
-    json!({"version": version, "api": 1, "sha256": sha, "size": 10, "files": [{"url": url}]})
+    json!({"version": version, "api": API.0, "api_minor": API.1, "sha256": sha, "size": 10, "files": [{"url": url}]})
 }
 
 #[test]
@@ -263,9 +267,9 @@ fn a_repo_whose_key_changed_is_refused_until_accepted() {
     w.net.serve(url, text);
     let list = w.cli(Op::Sources(SourcesArgs { refresh: true }));
     assert!(list[0]["error"].as_str().unwrap().starts_with("signature"), "{list}");
-    // (a new repo with an unknown field is refused)
+    // (a new repo of a format this builder does not read is refused; an unknown field alone is ignored: repo.rs)
     let (sk, pk) = keys(3);
-    let bad = serde_json::to_vec(&json!({"v": 1, "name": "R", "key": pk, "mods": [], "extra": 1})).unwrap();
+    let bad = serde_json::to_vec(&json!({"v": 2, "name": "R", "key": pk, "mods": []})).unwrap();
     w.net.serve("https://bad.example/longshot-repo.json", bad.clone());
     w.net.serve("https://bad.example/longshot-repo.json.sig", sign(&sk, &bad));
     let e = w.op(
@@ -339,9 +343,9 @@ fn installs_from_git_and_from_files_are_checked_by_their_hash() {
     let bad = mod_files("o/bad", "1.0.0", "");
     w.net.serve("https://cdn.example/bad.lsmod", lsmod(&borrowed(&bad)));
     let mods = json!([
-        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&hud), "size": 1,
+        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&hud), "size": 1,
                                        "git": {"url": git, "commit": repo.head}}]},
-        {"id": "o/pkg", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&pkg), "size": 1,
+        {"id": "o/pkg", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&pkg), "size": 1,
             "files": [{"url": "https://mirror.example/gone.lsmod"}, {"url": "https://cdn.example/pkg.lsmod"}]}]},
         {"id": "o/bad", "releases": [release("1.0.0", &"0".repeat(64), "https://cdn.example/bad.lsmod")]},
     ]);
@@ -386,9 +390,9 @@ fn a_git_release_on_a_known_host_installs_from_its_archive_falls_back_to_git_and
     let manifest = lfs.iter().find(|(p, _)| p == "mod.toml").unwrap();
     w.net.serve(&lfs_tar, targz(&[("lfs/mod.toml", Some(&manifest.1))]));
     let mods = json!([
-        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&hud), "size": 1,
+        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&hud), "size": 1,
                                        "git": {"url": "https://github.com/o/hud.git", "commit": hud_commit}}]},
-        {"id": "o/lfs", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&lfs), "size": 1,
+        {"id": "o/lfs", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&lfs), "size": 1,
                                        "git": {"url": lfs_git, "commit": repo.head}}]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
@@ -406,7 +410,7 @@ fn a_git_release_on_a_known_host_installs_from_its_archive_falls_back_to_git_and
     let borrowed_stale: Vec<(&str, Option<&[u8]>)> =
         stale_entries.iter().map(|(p, b)| (p.as_str(), b.as_deref())).collect();
     w.net.serve(&format!("https://github.com/o/stale/archive/{stale_commit}.tar.gz"), targz(&borrowed_stale));
-    let mods2 = json!([{"id": "o/stale", "releases": [{"version": "1.0.0", "api": 1, "sha256": "0".repeat(64),
+    let mods2 = json!([{"id": "o/stale", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": "0".repeat(64),
         "size": 1, "git": {"url": "https://github.com/o/stale.git", "commit": stale_commit}}]}]);
     w.serve_repo("https://other.example/longshot-repo.json", 2, &mods2);
     w.add("https://other.example/longshot-repo.json");
@@ -707,7 +711,7 @@ fn search_leaves_unsafe_mods_out_unless_asked_and_details_say_each_tier() {
     let w = World::new("tier");
     let mods = json!([
         {"id": "a/safe", "releases": [release("1.0.0", &"1".repeat(64), "https://cdn.example/s.lsmod")]},
-        {"id": "a/code", "releases": [{"version": "1.0.0", "api": 1, "sha256": "2".repeat(64), "size": 1,
+        {"id": "a/code", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": "2".repeat(64), "size": 1,
             "permissions": ["exefs"], "replaces_game_files": true, "files": [{"url": "https://cdn.example/c.lsmod"}]}]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
@@ -742,9 +746,9 @@ fn install_plans_and_brings_its_dependencies() {
     let mods = json!([
         {"id": "a/lib", "releases": [release("1.0.0", &"3".repeat(64), "https://cdn.example/old.lsmod"),
                                      release("1.2.0", &hash(&lib), "https://cdn.example/lib.lsmod")]},
-        {"id": "a/app", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&app), "size": 1,
+        {"id": "a/app", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&app), "size": 1,
             "dependencies": ["a/lib>=1.1.0", "?a/extra"], "files": [{"url": "https://cdn.example/app.lsmod"}]}]},
-        {"id": "a/broken", "releases": [{"version": "1.0.0", "api": 1, "sha256": "4".repeat(64), "size": 1,
+        {"id": "a/broken", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": "4".repeat(64), "size": 1,
             "dependencies": ["a/gone"], "files": [{"url": "https://cdn.example/b.lsmod"}]}]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
@@ -870,6 +874,98 @@ fn a_withdrawn_release_is_never_the_newest_and_releases_say_their_licence() {
 }
 
 #[test]
+fn installs_and_updates_take_the_newest_release_that_loads_and_say_why_a_newer_one_is_held_back() {
+    let w = World::new("held");
+    let files = |v: &str| mod_files("a/hud", v, "");
+    let (one, two, three) = (files("1.0.0"), files("1.1.0"), files("1.2.0"));
+    for (n, f) in [(1, &one), (2, &two), (3, &three)] {
+        w.net.serve(&format!("https://cdn.example/{n}.lsmod"), lsmod(&borrowed(f)));
+    }
+    let first = release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod");
+    let mut beta = release("1.1.0", &hash(&two), "https://cdn.example/2.lsmod");
+    beta["prerelease"] = json!(true);
+    let mut later = release("1.2.0", &hash(&three), "https://cdn.example/3.lsmod");
+    later["requires"] = json!(["not.in.this.build"]);
+    let mods = json!([{"id": "a/hud", "releases": [first, beta, later]}]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let held = "1.2.0 needs the API feature not.in.this.build, which this Longshot does not have";
+    // (search and details: the newest that loads, the newer one held back and why; no beta asked)
+    let s = w.cli(Op::Search(SearchArgs::default()));
+    assert_eq!(
+        (s["mods"][0]["latest"]["version"].as_str(), s["mods"][0]["beta"].as_bool()),
+        (Some("1.0.0"), Some(false))
+    );
+    assert_eq!(
+        (s["mods"][0]["held"]["version"].as_str(), s["mods"][0]["held"]["why"].as_str()),
+        (Some("1.2.0"), Some(held))
+    );
+    assert_eq!(s["mods"][0]["held"]["code"], "feature");
+    let d = w.cli(Op::Details(DetailsArgs { id: "a/hud".into(), source: None }));
+    assert_eq!((d["versions"][2]["loads"].as_bool(), d["versions"][2]["why"].as_str()), (Some(false), Some(held)));
+    assert_eq!(d["versions"][0]["loads"], true);
+    w.cli(Op::Install(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(w.pin("a/hud"), Some(Pin::Source { version: "1.0.0".into(), hash: hash(&one) }));
+    // (no update: the beta was not asked for, and 1.2.0 does not load; the held one is said)
+    let inst = w.cli(Op::Installed(InstalledArgs::default()));
+    assert_eq!((hud(&inst)["update"].clone(), hud(&inst)["held"]["version"].as_str()), (Value::Null, Some("1.2.0")));
+    assert_eq!(w.cli(Op::CheckUpdates(SourcesArgs::default())), json!([]));
+    // (betas asked for: the beta is the update, marked so)
+    let b = w.cli(Op::Beta(crate::ops::BetaArgs { id: "a/hud".into(), on: true }));
+    assert_eq!((b["beta"].as_bool(), b["changed"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(
+        w.op(Caller::Game, Op::Beta(crate::ops::BetaArgs { id: "a/hud".into(), on: false })).unwrap_err().code,
+        "refused"
+    );
+    let inst = w.cli(Op::Installed(InstalledArgs::default()));
+    assert_eq!(
+        (hud(&inst)["update"]["version"].as_str(), hud(&inst)["update"]["prerelease"].as_bool()),
+        (Some("1.1.0"), Some(true))
+    );
+    assert_eq!(hud(&inst)["beta"], true);
+    let r = w.cli(Op::Update(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(r["to"], "1.1.0");
+    // (betas off again: nothing offered back down, the installed beta stays)
+    w.cli(Op::Beta(crate::ops::BetaArgs { id: "a/hud".into(), on: false }));
+    let inst = w.cli(Op::Installed(InstalledArgs::default()));
+    assert_eq!((hud(&inst)["version"].as_str(), hud(&inst)["update"].clone()), (Some("1.1.0"), Value::Null));
+    // (nor does a named update move it back to the older stable)
+    let r = w.cli(Op::Update(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(r["to"], "1.1.0");
+    assert_eq!(w.pin("a/hud"), Some(Pin::Source { version: "1.1.0".into(), hash: hash(&two) }));
+}
+
+#[test]
+fn an_install_refuses_when_no_release_loads_here_and_a_dependency_is_never_a_beta() {
+    let w = World::new("none-loads");
+    let mut only = release("2.0.0", &"7".repeat(64), "https://cdn.example/x.lsmod");
+    only["dependencies"] = json!(["longshot < 0.0.1"]);
+    let lib = mod_files("a/lib", "1.1.0", "");
+    w.net.serve("https://cdn.example/lib.lsmod", lsmod(&borrowed(&lib)));
+    let mut lib_beta = release("1.1.0", &hash(&lib), "https://cdn.example/lib.lsmod");
+    lib_beta["prerelease"] = json!(true);
+    let mut app = release("1.0.0", &"8".repeat(64), "https://cdn.example/app.lsmod");
+    app["dependencies"] = json!(["a/lib >= 1.0.0"]);
+    let mods = json!([
+        {"id": "a/old", "releases": [only]},
+        {"id": "a/lib", "releases": [lib_beta]},
+        {"id": "a/app", "releases": [app]},
+    ]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let e = w.op(
+        Caller::Cli,
+        Op::Install(Pick { id: "a/old".into(), source: None, version: None, sha256: None, plan: false }),
+    );
+    let e = e.unwrap_err();
+    assert_eq!(e.code, "not_found");
+    assert!(e.text.contains("no release loads here (2.0.0 needs Longshot < 0.0.1"), "{}", e.text);
+    w.cli(Op::Beta(crate::ops::BetaArgs { id: "a/lib".into(), on: true }));
+    let plan = w.cli(Op::Install(Pick { id: "a/app".into(), source: None, version: None, sha256: None, plan: true }));
+    assert_eq!(plan["missing"][0]["id"], "a/lib", "a dependency never resolves to a beta, betas asked or not");
+}
+
+#[test]
 fn a_pinned_mod_stays_at_its_version() {
     let w = World::new("pins");
     let (one, two) = (mod_files("a/hud", "1.0.0", ""), mod_files("a/hud", "1.1.0", ""));
@@ -930,6 +1026,7 @@ fn adding_over_a_mod_asks_first_and_a_new_one_loses_the_old_grants() {
     let one = mod_files("me/own", "0.1.0", "first");
     let f1 = src.write("one.lsmod", lsmod(&borrowed(&one)));
     let add = |f: &std::path::Path, plan: bool, replace: bool| {
+        let replace = if replace { Replace::Only(vec!["me/own".to_owned()]) } else { Replace::Unset };
         w.op(Caller::Cli, Op::AddFile(PathArgs { path: f.to_string_lossy().into_owned(), plan, replace, name: None }))
     };
     add(&f1, false, false).unwrap();
@@ -968,6 +1065,62 @@ fn adding_over_a_mod_asks_first_and_a_new_one_loses_the_old_grants() {
             .is_empty()
     );
     assert!(Profile::read(&dir).unwrap().entry("me/own").unwrap().granted().is_empty());
+    // (the released launcher's bare --replace, `true`: any mod it meets; a list of another id refuses)
+    let three = src.write("three.lsmod", lsmod(&borrowed(&mod_files("me/own", "0.3.0", "third"))));
+    let path = three.to_string_lossy().into_owned();
+    let other = PathArgs { path: path.clone(), replace: Replace::Only(vec!["me/else".into()]), ..PathArgs::default() };
+    assert_eq!(w.op(Caller::Cli, Op::AddFile(other)).unwrap_err().code, "refused");
+    let any = PathArgs { path, replace: Replace::Any, ..PathArgs::default() };
+    assert_eq!(w.op(Caller::Cli, Op::AddFile(any)).unwrap()["replaced"], true);
+}
+
+#[test]
+fn replace_reads_as_true_false_a_list_or_nothing() {
+    let read = |v: Value| serde_json::from_value::<PathArgs>(json!({"path": "p", "replace": v})).map(|a| a.replace);
+    assert_eq!(read(json!(true)).unwrap(), Replace::Any);
+    assert_eq!(read(json!(false)).unwrap(), Replace::Only(Vec::new()));
+    assert_eq!(read(json!(["a/b"])).unwrap(), Replace::Only(vec!["a/b".into()]));
+    assert_eq!(read(Value::Null).unwrap(), Replace::Unset);
+    assert!(read(json!(1)).is_err());
+    let none: PathArgs = serde_json::from_value(json!({"path": "p"})).unwrap();
+    assert_eq!(none.replace, Replace::Unset);
+    assert_eq!(serde_json::to_value(&none).unwrap(), json!({"path": "p", "plan": false, "name": null}));
+    // (unset: the op's own default; a list: those ids alone)
+    assert!(Replace::Unset.allows("a/b", true) && !Replace::Unset.allows("a/b", false));
+    assert!(Replace::Any.allows("a/b", false));
+    assert!(!Replace::Only(vec!["c/d".into()]).allows("a/b", true));
+}
+
+/// What a mod replaces is checked again under the profile's lock before its files go in: another program's change
+/// since its files were written is `busy`, and nothing of it is put in.
+#[test]
+fn a_mod_changed_while_another_was_written_refuses_it_and_writes_nothing() {
+    let w = World::new("recheck");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("recheck-src");
+    let f1 = src.write("one.lsmod", lsmod(&borrowed(&mod_files("me/own", "0.1.0", "first"))));
+    let f2 = src.write("two.lsmod", lsmod(&borrowed(&mod_files("me/own", "0.2.0", "second"))));
+    let add = |f: &std::path::Path| PathArgs { path: f.to_string_lossy().into_owned(), ..PathArgs::default() };
+    w.cli(Op::AddFile(add(&f1)));
+    let net: Rc<dyn crate::net::Net> = Rc::new(FakeNet::default());
+    w.b.with(|cx| {
+        let env = Env { cx, net, id: 7, events: &|_| {}, cancelled: &|| false };
+        let scratch = Scratch::new("recheck-scratch");
+        let (m, keep) = super::read_add(&f2, &env, scratch.path()).unwrap();
+        let checked = super::replaced_by(&env, &dir, "me/own", None).unwrap();
+        let p = super::prepare_add(&env, &dir, m, keep.as_deref(), checked, None).unwrap();
+        // (the mod removed meanwhile)
+        crate::profile::edit(&dir, |p| {
+            p.remove("me/own").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let e = super::commit(&env, &dir, vec![p]).unwrap_err();
+        assert_eq!(e.code, "busy", "{}", e.text);
+    });
+    assert!(Profile::read(&dir).unwrap().entry("me/own").is_none(), "nothing put in");
+    let left: Vec<_> = std::fs::read_dir(dir.join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, [std::ffi::OsString::from("me~own.lsmod")], "the staged copy is gone");
 }
 
 #[test]
@@ -1053,7 +1206,7 @@ fn a_large_emulator_zip_imports_and_a_zip_bomb_does_not() {
     let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
     let z = src.write("Many.zip", lsmod(&many));
     assert!(content::archive::Archive::open(&z, None).is_err(), "over the default");
-    let a = super::open_import_zip(&z).unwrap();
+    let a = content::archive::Archive::open(&z, Some(&crate::unpack::zip_limits())).unwrap();
     assert_eq!(a.count(), names.len());
     let z = src.write("Randomizer.zip", lsmod(&[("romfs/a.bin", &b"r"[..])]));
     let r = w.cli(Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
@@ -1124,6 +1277,50 @@ fn import_names_one_mod_as_asked() {
     assert_eq!(e.unwrap_err().code, "bad_args", "one name, two mods");
 }
 
+/// `import`'s plan: each mod's id, content hash (the import's), code and permissions, whether it replaces one,
+/// nothing written. A second import of the same id is refused without `replace`, and no empty trust file is left.
+#[test]
+fn import_plans_and_replaces_only_when_asked() {
+    let w = World::new("import-plan");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("import-plan-src");
+    src.write("Grass/romfs/a.bin", "a");
+    src.write("Grass/exefs/main.ips", "PATCH");
+    let path = src.path().join("Grass").to_string_lossy().into_owned();
+    let plan = w.cli(Op::Import(PathArgs { path: path.clone(), plan: true, ..PathArgs::default() }));
+    assert_eq!(plan[0]["id"], "local/grass", "{plan}");
+    assert_eq!(
+        (&plan[0]["kind"], &plan[0]["replaces"], &plan[0]["code"]),
+        (&json!("import"), &json!(false), &json!(true))
+    );
+    assert_eq!(plan[0]["permissions"], json!(["exefs"]));
+    assert!(!dir.join("mods/local~grass").exists(), "a plan writes nothing");
+    let r = w.cli(Op::Import(PathArgs { path: path.clone(), ..PathArgs::default() }));
+    assert_eq!(r[0]["sha256"], plan[0]["sha256"], "the plan's hash is the import's");
+    assert!(!dir.join(crate::profile::TRUST_FILE).exists(), "no empty trust file");
+    let again = w.cli(Op::Import(PathArgs { path: path.clone(), plan: true, ..PathArgs::default() }));
+    assert_eq!((&again[0]["replaces"], &again[0]["same_content"]), (&json!(true), &json!(true)), "{again}");
+    // (a list names the only mods it may replace: an empty one, `false`, none. Not saying replaces any, as `import`
+    // always did: the released launcher imports over a mod after its own question)
+    let none = PathArgs { path: path.clone(), replace: Replace::Only(Vec::new()), ..PathArgs::default() };
+    let e = w.op(Caller::Cli, Op::Import(none)).unwrap_err();
+    assert_eq!(e.code, "refused", "{}", e.text);
+    let named =
+        PathArgs { path: path.clone(), replace: Replace::Only(vec!["local/grass".into()]), ..PathArgs::default() };
+    assert_eq!(w.cli(Op::Import(named))[0]["replaced"], true);
+    let r = w.cli(Op::Import(PathArgs { path: path.clone(), ..PathArgs::default() }));
+    assert_eq!(r[0]["replaced"], true);
+    // (a profile that can't be read stops the import before anything is written, replace or not)
+    let before = std::fs::read(dir.join("mods/local~grass/exefs/main.ips")).unwrap();
+    std::fs::write(dir.join("profile.json"), "{not json").unwrap();
+    src.write("Grass/exefs/main.ips", "OTHER");
+    for replace in [Replace::Unset, Replace::Only(vec!["local/grass".to_owned()])] {
+        let e = w.op(Caller::Cli, Op::Import(PathArgs { path: path.clone(), replace, ..PathArgs::default() }));
+        assert!(e.as_ref().is_err_and(|e| e.code != "refused"), "{e:?}");
+        assert_eq!(std::fs::read(dir.join("mods/local~grass/exefs/main.ips")).unwrap(), before);
+    }
+}
+
 /// A pack with a mod at its root (`romfs/`) and an Atmosphere patch set in it: both are imported, the set as a mod of
 /// its own with its patches in `exefs/`, whether the pack or the folder holding it is given. The root mod's left-out
 /// files do not name the set's.
@@ -1184,8 +1381,18 @@ fn two_sets_of_one_name_are_refused_before_anything_is_written() {
     assert_eq!((b[0]["id"].as_str(), b[0]["replaced"].as_bool()), (Some("local/fps-b"), Some(false)));
     assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-A");
     assert_eq!(std::fs::read(dir.join("mods/local~fps-b/exefs/e0.ips")).unwrap(), b"PATCH-B");
-    // (the same id again: the profile's mod of that id is replaced, and the result says so)
-    let again = one("B/atmosphere/exefs_patches/FPS", None);
+    // (the same id again: refused by a list without it; named, the profile's mod of that id is replaced, and the
+    // result says so)
+    let b_path = path(&src.path().join("B/atmosphere/exefs_patches/FPS"));
+    let none = PathArgs { path: b_path.clone(), replace: Replace::Only(Vec::new()), ..PathArgs::default() };
+    let e = w.op(Caller::Cli, Op::Import(none)).unwrap_err();
+    assert_eq!(e.code, "refused", "{}", e.text);
+    assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-A");
+    let again = w.cli(Op::Import(PathArgs {
+        path: b_path,
+        replace: Replace::Only(vec!["local/fps".into()]),
+        ..PathArgs::default()
+    }));
     assert_eq!((again[0]["id"].as_str(), again[0]["replaced"].as_bool()), (Some("local/fps"), Some(true)));
     assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-B");
 }
@@ -1416,7 +1623,7 @@ fn a_default_repo_is_there_unasked_its_key_built_in_and_a_removal_is_remembered(
     let timer = mod_files("official/timer", "1.0.0", "");
     w.net.serve("https://forge.example/timer.lsmod", lsmod(&borrowed(&timer)));
     let index = |sk: &ed25519_dalek::SigningKey, pk: &str| {
-        let mods = json!([{"id": "official/timer", "releases": [{"version": "1.0.0", "api": 1,
+        let mods = json!([{"id": "official/timer", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1,
             "sha256": hash(&timer), "size": 1, "permissions": ["state.read"],
             "files": [{"url": "https://forge.example/timer.lsmod"}]}]}]);
         let text = serde_json::to_vec(&json!({"v": 1, "name": "Official", "key": pk, "mods": mods})).unwrap();
@@ -1491,7 +1698,7 @@ fn default_index(sk: &ed25519_dalek::SigningKey, pk: &str, mods: &[Listed<'_>]) 
     let mods: Vec<Value> = mods
         .iter()
         .map(|(id, version, files)| {
-            json!({"id": id, "releases": [{"version": version, "api": 1, "sha256": hash(files), "size": 1,
+            json!({"id": id, "releases": [{"version": version, "api": API.0, "api_minor": API.1, "sha256": hash(files), "size": 1,
                 "permissions": [], "files": [{"url": format!("https://forge.example/{version}.lsmod")}]}]})
         })
         .collect();
@@ -1599,7 +1806,7 @@ fn a_moved_source_keeps_its_last_listing_while_the_new_address_fails() {
     let place = crate::sources::Place::new(w.b.cache.path());
     let moved = place.read().unwrap().sources.remove(0);
     // (absent already where hard links aren't, which is the case this covers)
-    match std::fs::remove_file(place.dir_of(&moved).join("listing.json")) {
+    match std::fs::remove_file(place.dir_of(&moved).join("listing-2.json")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{e}"),
         _ => (),
     }
@@ -1651,7 +1858,7 @@ fn a_copied_mod_is_written_down_off_switched_by_enable_and_on_once_imported_or_a
     record();
     assert_eq!(on(&w, "me/hand"), Some(false));
     let path = src.path().to_string_lossy().into_owned();
-    w.cli(Op::AddFile(PathArgs { path, replace: true, ..PathArgs::default() }));
+    w.cli(Op::AddFile(PathArgs { path, replace: Replace::Only(vec!["me/hand".into()]), ..PathArgs::default() }));
     assert_eq!(on(&w, "me/hand"), Some(true));
 }
 
@@ -1733,7 +1940,11 @@ fn a_mod_added_again_from_its_own_folder_keeps_its_files() {
     w.cli(Op::AddFile(PathArgs { path: arg(&src.path().join("own")), ..PathArgs::default() }));
     let own = dir.join("mods/me~own");
     assert!(own.join("mod.toml").is_file());
-    let r = w.cli(Op::AddFile(PathArgs { path: arg(&own), replace: true, ..PathArgs::default() }));
+    let r = w.cli(Op::AddFile(PathArgs {
+        path: arg(&own),
+        replace: Replace::Only(vec!["me/own".into()]),
+        ..PathArgs::default()
+    }));
     assert_eq!(r["sha256"], hash(&mod_files("me/own", "0.1.0", "")));
     assert!(own.join("mod.toml").is_file() && own.join("README.md").is_file(), "its files are still there");
     assert_eq!(w.pin("me/own"), Some(Pin::Manual { path: "mods/me~own".into() }));
@@ -1887,7 +2098,7 @@ fn a_mirror_with_other_files_takes_no_room_from_the_next() {
     let other = mod_files("o/m", "1.0.0", "someone else's");
     w.net.serve("https://bad.example/m.lsmod", lsmod(&borrowed(&other)));
     w.net.serve("https://good.example/m.lsmod", lsmod(&borrowed(&good)));
-    let mods = json!([{"id": "o/m", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&good), "size": 1,
+    let mods = json!([{"id": "o/m", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&good), "size": 1,
         "files": [{"url": "https://bad.example/m.lsmod"}, {"url": "https://good.example/m.lsmod"}]}]}]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");
@@ -2083,4 +2294,61 @@ fn signed_pack_preview_shows_a_withdrawn_release_without_installing_it() {
         assert!(w.b.run(&["modpack", "plan", "o/practice", "--source", index]).0.is_err());
         assert!(!w.b.profile_dir.as_ref().unwrap().join("modpacks").exists());
     });
+}
+
+/// A source marked fetched whose listing is not there (a cache from before this builder's format, or one removed)
+/// is fetched again by the next command that reads the sources.
+#[test]
+fn a_source_without_its_listing_is_fetched_again() {
+    let w = World::new("refetch-listing");
+    let one = mod_files("a/hud", "1.0.0", "");
+    w.net.serve("https://cdn.example/1.lsmod", lsmod(&borrowed(&one)));
+    let url = "https://site.example/longshot-repo.json";
+    let mods = json!([{"id": "a/hud", "releases": [release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod")]}]);
+    w.serve_repo(url, 1, &mods);
+    w.add(url);
+    let place = crate::sources::Place::new(w.b.cache.path());
+    let s = place.read().unwrap().sources.into_iter().find(|s| s.url == url).unwrap();
+    assert!(s.fetched.is_some());
+    std::fs::remove_file(place.dir_of(&s).join("listing-2.json")).unwrap();
+    let found = w.cli(Op::Search(SearchArgs::default()));
+    assert_eq!(found["mods"][0]["id"], "a/hud", "{found}");
+    assert!(place.has_listing(&s));
+}
+
+/// A source whose listing can't be written (a folder in its way) keeps that as its error, and a search goes on with
+/// the other sources; one with a saved error from before and no listing is fetched once more.
+#[test]
+fn a_listing_that_cant_be_written_is_its_sources_error_and_search_goes_on() {
+    let w = World::new("blocked-listing");
+    let (one, two) = (mod_files("a/hud", "1.0.0", ""), mod_files("b/map", "1.0.0", ""));
+    w.net.serve("https://cdn.example/1.lsmod", lsmod(&borrowed(&one)));
+    w.net.serve("https://cdn.example/2.lsmod", lsmod(&borrowed(&two)));
+    let (good, bad) = ("https://good.example/longshot-repo.json", "https://bad.example/longshot-repo.json");
+    w.serve_repo(
+        good,
+        1,
+        &json!([{"id": "a/hud", "releases": [release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod")]}]),
+    );
+    w.serve_repo(
+        bad,
+        2,
+        &json!([{"id": "b/map", "releases": [release("1.0.0", &hash(&two), "https://cdn.example/2.lsmod")]}]),
+    );
+    w.add(good);
+    w.add(bad);
+    let place = crate::sources::Place::new(w.b.cache.path());
+    let mut list = place.read().unwrap();
+    let at = |url: &str| place.dir_of(list.sources.iter().find(|s| s.url == url).unwrap());
+    let (good_dir, bad_dir) = (at(good), at(bad));
+    // (the bad source: its listing gone, a folder in its way, and an error saved from before)
+    std::fs::remove_file(bad_dir.join("listing-2.json")).unwrap();
+    std::fs::create_dir(bad_dir.join("listing-2.json")).unwrap();
+    list.sources.iter_mut().find(|s| s.url == bad).unwrap().error = Some("failed: from before".into());
+    place.write(&list).unwrap();
+    let found = w.cli(Op::Search(SearchArgs { source: Some(good.into()), ..SearchArgs::default() }));
+    assert_eq!(found["mods"][0]["id"], "a/hud", "{found}");
+    let bad_now = place.read().unwrap().sources.into_iter().find(|s| s.url == bad).unwrap();
+    assert!(bad_now.error.is_some_and(|e| e.contains("listing-2.json")), "tried again, its failure kept");
+    assert!(good_dir.join("listing-2.json").is_file());
 }

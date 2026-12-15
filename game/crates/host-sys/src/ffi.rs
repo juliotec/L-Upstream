@@ -377,6 +377,8 @@ unsafe extern "C" {
     pub fn hos_input_movie_active() -> c_int;
     /// 1 while a recording is played (started, not over).
     pub fn hos_input_movie_playing() -> c_int;
+    /// Record one Back handled by a pause page's editor or binding listener.
+    pub fn hos_input_movie_pause_cancel();
     /// The Debug tools' action to take at Link's update, given the live one (0 none); `*dropped` 1 when a playback took
     /// the live one away.
     pub fn hos_input_movie_action(live: c_int, dropped: *mut c_int) -> c_int;
@@ -387,10 +389,10 @@ unsafe extern "C" {
     pub fn hos_input_movie_link(pos: *const f32, face: f32, vel: *const f32, to: *mut f32, to_face: *mut f32, to_vel: *mut f32, exact: *mut c_int) -> c_int;
     /// The game clock in 60ths while a recording runs, else -1 (hos.h).
     pub fn hos_input_movie_clock() -> c_double;
-    /// Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`).
+    /// Recording: a menu choice (kind 1 a focus change, `button`; 2 an item or pause tab, `key`).
     pub fn hos_input_movie_menu(kind: c_int, screen: u64, button: u64, key: *const c_char);
-    /// Playing: the next of the recording's menu choices for this screen at this frame (1, `*out`), else 0.
-    pub fn hos_input_movie_menu_take(screen: u64, out: *mut MovieMenu) -> c_int;
+    /// Playing: the next choice for this screen at this frame (1, `*out`), else 0. Tabs require `pause`, other choices the recorded screen address.
+    pub fn hos_input_movie_menu_take(screen: u64, pause: c_int, out: *mut MovieMenu) -> c_int;
     /// Whether the choice taken was given (1) or not met (0).
     pub fn hos_input_movie_menu_done(met: c_int);
     /// At each player camera update: -1 nothing recorded or played; 0 recording (`c.n` set); 1 playing (`c` the
@@ -468,6 +470,15 @@ unsafe extern "C" {
     /// The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
     /// when that fits, 0 when no prompts' font is served.
     pub fn hos_prompts_font_entry(entry: u32) -> u32;
+
+    // ---- textures the host makes for the game's own 2D UI to bind (host/nvn_native.c, beside its memory pools and textures): a mod's PNG as a map marker's picture (game_core::map) ----
+    /// Slot `slot`'s texture (256 slots, each one texture at a time) made again of `width` x `height` pixels (each side 1
+    /// to 256), rows top first: `format` 0 RGBA8 in sRGB (4 bytes a pixel), 1 one channel (R8, 1 byte: a shadow, as the
+    /// game's own are). Its storage is guest memory of the slot's own, which the renderer reads as any game texture's, and
+    /// it is registered in the game's texture pool past the game's own descriptors. The texture's id there (the handle the
+    /// game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
+    /// memory). A slot made again keeps its id while the game's pool does; its texture before is released.
+    pub fn hos_ui_texture_make(slot: u32, format: u32, width: u32, height: u32, pixels: *const u8) -> u32;
     /// The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it.
     pub fn hos_mouse_item_choice_shown();
     /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.
@@ -506,6 +517,8 @@ unsafe extern "C" {
     pub static hos_fixed_scale_bits: AtomicU32;
     /// The 3D's resolution object (`f_831f3200`'s, whose +0xe5c is the 3D's scale), as `render.fixedScaleFlags` saw it.
     pub static hos_res_module: AtomicU64;
+    /// Mark the native pause header's first NVN draw with the page displayed in this guest frame.
+    pub fn hos_nvn_pause_body_before(frame: u64, page: u64);
 
     // ---- the present's and the output preview's C site callbacks (`game_host.h`; host/nvn_native.c, which keeps their state, and host/hos_thread.c for the poll's sleep), which the core installs as the engine's callbacks on their sites. ----
     /// `present.eventPoll and present.eventPollLoop`, the game's present poll answered at once with the render thread, else

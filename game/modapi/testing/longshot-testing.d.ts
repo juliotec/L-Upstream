@@ -4,7 +4,7 @@
 // mod's types/ folder (types/longshot-testing.d.ts). Types only: a test imports them with `import type`.
 declare module "longshot/testing" {
   import type { ActorInfo, ActorQuery, Age, ErrorName, Feature, GameState, GrantResult, ItemReason, LiftState,
-    PadButton, PadButtons, Permission, PlayerState, Rotation, Song, SongSource, Stick, Value, Vec3,
+    PadButton, PadButtons, PauseMenuStockTab, PauseMenuFooterShortcut, Permission, PlayerState, Rotation, Song, SongSource, Stick, Value, Vec3,
     Version } from "longshot";
 
   /** longshot/stats' StatsDetail. */
@@ -645,6 +645,11 @@ declare module "longshot/testing" {
   export type UiTarget = UiTreeNode | number | string;
   /** longshot/ui as the game runs it, headless: UI's own layout, text and drawing (docs/modding/ui.md, "Testing
    *  it"). The UI shows from the end of the first frame; what the player does reaches the mod at its next frame. */
+  /** A map screen up, as the game placed it this frame: its visible area (target px; round: the ellipse inside it),
+   *  its fade, and whether the built-in map cursor takes the pointer over it. */
+  export interface UiMapView {
+    clip: { x: number; y: number; width: number; height: number }; round: boolean; alpha: number; cursor: boolean;
+  }
   export interface UiWindow {
     mod: number; root: number; title: string; open: boolean; focused: boolean;
     x: number; y: number; width: number; height: number;
@@ -752,6 +757,14 @@ declare module "longshot/testing" {
     /** Each World root and where the game's host placed it this frame (x, y target px; point its world point). */
     worlds(): { mod: number; root: UiTreeNode; visible: boolean; x: number; y: number; fx: number; fy: number;
       depth: number; alpha: number; point: { x: number; y: number; z: number } | null }[];
+    /** The map screens up (clip target px; null while down) and each map root (mount(el, { surface: "map" })): the map
+     *  it shows on now (null: hidden) and its MapAnchors shown, each at its spot's point (target px; one not listed is
+     *  hidden: off the map, another page or floor). */
+    maps(): {
+      pause: UiMapView | null; minimap: UiMapView | null;
+      roots: { mod: number; root: UiTreeNode; on: "pause" | "minimap" | null;
+        anchors: { node: number; x: number; y: number }[] }[];
+    };
     /** A window by its title, open or closed by the player; null none. */
     window(title: string): UiWindow | null;
     /** The player presses its close box. A window with titleBar false has none (an error): focus it and nav("back"),
@@ -806,6 +819,9 @@ declare module "longshot/testing" {
     /** The menus' languages and the pause menu's buttons; for the system mods that draw it, the Insert menu as the
      *  renderer hosts it. */
     readonly menu: FakeMenu;
+    /** The map screens (longshot/map): the pages a test opens, the mods' markers as the game draws them, the cursor,
+     *  Navi's lines. */
+    readonly map: FakeMap;
     /** The controller and the camera. */
     readonly input: FakeInput;
     readonly camera: FakeCamera;
@@ -845,8 +861,9 @@ declare module "longshot/testing" {
     /** The action ring takes a mod's prompt (showActionPrompt) there (the default) or not (false: a game build without
      *  the ring's sites, where showActionPrompt throws NotAvailableError). */
     allowActionPrompt(on?: boolean): this;
-    /** The game's own pause (its pause menu, or the game over screen) held or let go: game.paused tells it at the next
-     *  frame. state().mode is the test's to set (setState). */
+    /** Change the native pause state without building or destroying a menu. game.paused observes it on the next
+     *  frame. After menu.openPause(), use false then true with a frame between to simulate a cached screen
+     *  closing and reopening. state().mode is the test's to set (setState). */
     setGamePaused(on?: boolean): this;
     /** The game shows or hides its own HUD (a cutscene's): HUD roots mounted with hideWithGame (the default) are hidden
      *  while it is hidden (ui.hud() leaves them out). */
@@ -997,8 +1014,17 @@ declare module "longshot/testing" {
           readonly y?: number | null; readonly places?: readonly string[]; readonly rooms?: readonly number[] }[];
         /** the part of its picture the map is drawn on, in fractions of it (left out: all of it) */
         readonly drawn?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } } };
+      /** what read.mapParam(page) answers, by page, by the maps file's own keys (`MapMode`, `Facility`, `TBox`, `Floor`,
+       *  `Room`...: a page not given answers null); `page` and `file` are filled in as the game's are, and `menu`,
+       *  `capture` and `dungeon` are null unless given */
+      mapParams?: { readonly [page: string]: { readonly [key: string]: unknown } };
       /** the map icons `<Icon mapIcon>` shows (made up: one grey, 16 x 16); another name fails */
       mapIcons?: readonly string[];
+      /** what read.item(actor) says of the items with a pack (an actor not given has none: null): the actor its name
+       *  is under (`alias`), the actors it bundles, and the actor whose icon the game has (`icon`; null: none). Its
+       *  name is read from `texts`, under its alias, else its own */
+      items?: { readonly [actor: string]: { readonly alias?: string; readonly bundle?: readonly string[];
+        readonly icon?: string | null } };
     }): this;
     /** What the game cannot do yet, done as a later game would: game.textShown's filters (showText). */
     allowTextShown(): this;
@@ -1121,6 +1147,10 @@ declare module "longshot/testing" {
     checkPlace(id: string, options?: { map?: string; resets?: boolean }): this;
     takeItem(item: string, count?: number, reason?: ItemReason): this;
     setHeld(item: string, count: number): this;
+    /** The pouch has no room for the item (`none` false: room again): its add, a grant's, takes none of it, as the
+     *  game's for a full pouch. (The pouch also takes none of a name the PouchActorInfo `contentData` gives has no row
+     *  of, as the game's has no content of it; without that table it takes every name.) */
+    setNoRoom(item: string, none?: boolean): this;
     /** Before start(): what `version` says for the session. */
     setVersion(partial: Partial<Omit<Version, "api">>): this;
     hasFeature(name: string): boolean;
@@ -1388,18 +1418,98 @@ declare module "longshot/testing" {
     playAnswer?: number;
   }
 
-  /** The fake game's menus (`game.menu`): the fake game's alone. setLang, setGameLang and pauseButtons are for any mod;
-   *  the rest is the Insert menu as the renderer hosts it (`longshot/settings-host`), for the system mods that draw it
-   *  or read it (`settings.host`, docs/modding/system-mods.md). Each call returns the menu, for chaining:
-   *  `game.menu.declare(decls).open()`. */
+  /** A marker as the game draws it (`game.map.markers`). */
+  export interface FakeMapMarker {
+    readonly layer: string;
+    readonly order: number;
+    readonly id: string;
+    readonly page: string;
+    readonly xz: readonly [number, number];
+    readonly floor: number | null;
+    /** `{ game }`, one of the game's map icons; `{ texture }`, a mod's PNG by its UI image's key. */
+    readonly icon: { readonly game: string } | { readonly texture: number };
+    readonly done: { readonly game: string } | { readonly texture: number } | null;
+    readonly state: "todo" | "done" | "hidden";
+    readonly pause: boolean;
+    readonly minimap: boolean;
+    readonly scale: number;
+    /** Its heart badges, as the game draws them. */
+    readonly badges: readonly { readonly done: boolean }[];
+  }
+
+  /** The fake game's map screens. A page's map space is the world's x and z (a world point is at `[x, z]` on any
+   *  page); the pause map draws it from (640, 360) HUD pixels at 1 pixel a metre, the minimap from (1180, 140) at a
+   *  quarter, unless `origin` and `scale` say otherwise. Each change of a screen is `map.changed` at the next frame. */
+  export interface FakeMap {
+    /** The pause map opens on a page (its first floor unless `floor` says; `view` "area" unless "world"); `null`: it
+     *  closes. */
+    open(page: string | null, options?: { floor?: number; view?: "area" | "world";
+      origin?: readonly [number, number]; scale?: number }): this;
+    close(): this;
+    /** The minimap shows a page; `null`: it is hidden. */
+    minimap(page: string | null, options?: { floor?: number; origin?: readonly [number, number]; scale?: number }): this;
+    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said. */
+    page(page: string, options?: { floors?: readonly number[]; icons?: readonly { readonly kind: string;
+      readonly xz: readonly [number, number]; readonly placement?: string; readonly floor?: number;
+      readonly shown?: boolean; readonly done?: boolean }[] }): this;
+    /** What `map.pageAt` answers, by the map asked (`"*"`: any map); null for one not given. */
+    places(places: { readonly [map: string]: { readonly page: string; readonly floor?: number } }): this;
+    /** Every marker the mods' layers handed the game (at the end of each frame), by layer. */
+    readonly markers: readonly FakeMapMarker[];
+    /** The overrides of the game's icons, and the counters' totals. */
+    readonly overrides: { readonly icons: readonly { readonly kind?: string; readonly placement?: string;
+      readonly show: "game" | "always" | "never"; readonly done: boolean | null }[]; readonly totals: boolean };
+    /** The cursor: on while a mod enables it; `at` while the pause map is open on an area page and it was moved. */
+    readonly cursor: { readonly on: boolean; readonly snap: boolean; readonly at: { readonly x: number; readonly y: number } | null };
+    /** The player moves the cursor there (it must be on, the pause map open): `map.focused` at the next frame when
+     *  what it is on (within 24 pixels) changed. */
+    moveCursor(point: { x: number; y: number }): this;
+    /** The player chooses what the cursor is on: `map.chosen` at the next frame. False when it is on nothing. */
+    choose(): boolean;
+    /** Navi's lines from now on (`hey`, `listen`, `look`, `watchOut` until set). */
+    naviLines(lines: readonly string[]): this;
+    /** What Navi was asked to say, in order. */
+    readonly naviSaid: readonly { readonly line: string; readonly ifIdle: boolean }[];
+  }
+
+  /** A stock tab by name or a mod page with its current caption. */
+  export type FakePausePage = PauseMenuStockTab | { readonly owner: string; readonly id: string; readonly label: string };
+  /** Omitting owner selects a page belonging to the mod under test. */
+  export type FakePauseTarget = PauseMenuStockTab | { readonly owner?: string; readonly id: string };
+
+  /** The fake game's menus (`game.menu`). Any mod can set the language and test the pause menu.
+   *  The Insert menu controls are for system mods that draw or read it through `longshot/settings-host`
+   *  (`settings.host`, docs/modding/system-mods.md). Chain actions with `game.menu.declare(decls).open()`. */
   export interface FakeMenu {
     /** The menu's language as a code ("pt-BR"): what longshot/i18n's t looks texts up in ("en" until set). */
     setLang(code: string): this;
     /** The language the game runs in, one of its codes ("fr"): longshot/i18n's tGame and gameLang, and content.read's
      *  own ("en-US" until set). A mod reads it at its start, so set it before the first frame. */
     setGameLang(code: string): this;
-    /** The texts of the buttons the mods put on the pause menu, in the page's order. */
+    /** The mod buttons added to the stock System page with pauseMenu.addButton(), in display order. */
     readonly pauseButtons: readonly string[];
+    /** Visible pause tabs in navigation order. */
+    readonly pausePages: readonly FakePausePage[];
+    /** The selected tab, or null when the pause menu is closed. */
+    readonly activePage: FakePausePage | null;
+    /** Open a fresh pause menu on a tab (default Items). Use await game.frames(1) to deliver events. */
+    openPause(page?: FakePauseTarget): this;
+    /** Select a visible tab on the open menu. The fake game completes the turn immediately. */
+    selectPage(page: FakePauseTarget): this;
+    /** Close the current pause menu and discard pending presses. Advance a frame to deliver onExit. */
+    closePause(): this;
+    /** Visible mod actions on the selected page, starting next to Back. Includes disabled actions.
+     *  Omits Back itself. Empty when closed or on a stock tab. */
+    readonly pauseFooter: readonly {
+      readonly label: string;
+      readonly button: PauseMenuFooterShortcut | null;
+      readonly enabled: boolean;
+    }[];
+    /** Click a visible action by zero-based index in pauseFooter. A click cancels a held row, closes
+     *  the dropdown and finishes editing. An unavailable action has no effect. Advance a frame to deliver pressed. */
+    pressFooter(index: number): this;
+    /** Press and release a footer shortcut on the selected page. */
+    pressFooterButton(button: PauseMenuFooterShortcut): this;
     /** System mods: the test's own settings from now on (a native mod's, `system/menu-test`), each at its default:
      *  the rows the menu reads from settingsHost. */
     declare(decls: readonly FakeMenuDeclaration[]): this;

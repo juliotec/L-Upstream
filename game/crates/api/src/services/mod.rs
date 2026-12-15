@@ -66,6 +66,7 @@ pub mod input;
 pub mod inspect;
 pub mod items;
 pub mod longshot;
+pub mod map;
 pub mod materials;
 pub mod memory;
 pub mod menu_flow;
@@ -87,6 +88,7 @@ pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
 pub mod rules;
+pub mod served;
 pub mod settings_host;
 mod settings_push;
 pub mod shared;
@@ -97,6 +99,7 @@ pub mod time;
 mod title_menu;
 pub mod together;
 pub mod ui;
+pub mod ui_map;
 pub mod world;
 pub mod writes;
 
@@ -179,6 +182,7 @@ pub struct Services {
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
     pause_menu: RefCell<pause_menu::PauseMenuService>,
+    map: RefCell<map::MapService>,
     title_menu: RefCell<title_menu::TitleMenuService>,
     progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
@@ -277,6 +281,7 @@ impl Services {
             world: RefCell::default(),
             nav: RefCell::default(),
             pause_menu: RefCell::default(),
+            map: RefCell::default(),
             title_menu: RefCell::default(),
             progress: RefCell::default(),
             settings_host: RefCell::default(),
@@ -405,6 +410,7 @@ impl Services {
     pub fn mod_starting(&mut self, main: &MainThread, id: &ModId, m: &Arc<ModManifest>, grants: &Grants, system: bool) {
         self.manifests.get_mut().insert(id.clone(), Arc::clone(m));
         self.perms.get_mut().started(id.as_str(), grants.clone());
+        self.pause_menu_followers(id);
         let storage = self.storage.get_mut();
         // (any mod may write the game's state, so the journal follows the saves whatever it holds)
         storage.watch(main);
@@ -434,6 +440,7 @@ impl Services {
         self.journal.get_mut().undo(id);
         self.claims.get_mut().gone(id.as_str());
         self.perms.get_mut().gone(id.as_str());
+        self.pause_menu_followers(id);
         self.settings.get_mut().detach(id.as_str());
         self.running.get_mut().remove(id);
         Rc::make_mut(self.load_order.get_mut()).retain(|o| o != id);
@@ -445,6 +452,7 @@ impl Services {
         self.input_gone(id);
         self.items_gone(id);
         self.actors_gone(id);
+        self.map_gone(id);
         self.world_gone(main, id);
         self.nav_gone(main, id);
         self.reshade_split_drop(id);
@@ -498,6 +506,12 @@ impl Services {
             .into_iter()
             .map(|(id, path, payload)| Outgoing { path, to: Some(ModId::new(id)), payload })
             .collect();
+        // (a keybind changed: the mod's actions on it rebound now, not at its next start)
+        for o in &out {
+            if let (Some(id), "settings.changed", Some(Value::String(key))) = (&o.to, o.path, o.payload.field("id")) {
+                self.actions_rebind(id, key);
+            }
+        }
         let changed = self.perms.get_mut().fire(main);
         // (a mod whose grants changed has its network grant sent again)
         let mut regrant: Vec<ModId> = changed.iter().map(|(id, _)| ModId::new(id.as_str())).collect();

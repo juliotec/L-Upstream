@@ -394,8 +394,17 @@ value model's (the spec's 7.1):
 A record field may name a **feature**, the path of the function returning its record (or of an event carrying it)
 then the field's name (`feature = "player.state.life"`, `"actors.lifted.lifter"`): on a build without it, the field reads `null`, never a made-up 0, and its
 TypeScript type is `Opt<"player.state.life", QuarterHearts>`, which a mod's `types/longshot-env.d.ts`
-(`Longshot.exe mod types`, from its manifest's `requires`) narrows to the plain type. Records may contain records declared before them. An
-`options = true` record is an argument's options: all its fields may be left out, and it may have none yet.
+(`Longshot.exe mod types`, from its manifest's `requires`) narrows to the plain type. Records may contain records declared before them.
+
+An `options = true` record is an argument whose fields are optional by default. It can start empty.
+Set `required = true` on a field the caller must supply. For example, `PauseMenuFooterOptions` requires
+`label` and allows the caller to omit `button`. The generated Rust reader checks presence and the
+TypeScript declaration marks only the optional fields with `?`. A trailing parameter can be
+`optional = true` only if its record accepts `{}`.
+
+Use `exclusive = true` on an options record to allow at most one field. All its fields must be
+optional. For example, `PauseMenuPagePlacement` accepts `before`, `after` or neither. The
+generated TypeScript union excludes conflicting fields and the Rust reader enforces the same rule.
 
 ### Handles, records inside records, and filtered events
 
@@ -415,7 +424,9 @@ and are one grammar ([below](#handles)):
   by field of the same name, before the payload is made into a script object. A filter field that is a
   `list<string>` (`FlagsFilter.flags`) names what the service watches for the listener instead: no payload field
   matches it, the event is `filter_required`, and the service fires it with a payload made for each listener from its
-  filter (`ScriptHost::fire_each`: `game.flagsChanged`, the changes of the listener's own list).
+  filter (`ScriptHost::fire_each`: `game.flagsChanged`, the changes of the listener's own list). Beside such a
+  list, a `string` field the payload has not is the service's to match too (`FlagsFilter.prefix`, the names it
+  stands for).
 - **Lists in records.** A result record's field may be a `list<T>` of scalars, enums or records declared before it
   (`FlagsChange.changes`), and an options record's a `list<string>`; the adapter hands an array inside a record over
   as `Value::List`, at most 4,096 items.
@@ -574,15 +585,13 @@ A filter is a feature (`input.pad.intercept`), as a function is.
 - Parameters are scalars, enums, structured `value`s, `bytes`, records or a trailing variadic `value`; lists and
   optionals as parameters, and a list of anything but `bool`, `int`, `number`, `string` and records as a result, are
   refused until the bindings grow them (the first user extends the argument readers of `schema::emit::rust`).
-- A record parameter is an options record with fields (`options = true`: every field may be left out, none is null),
-  whose fields are scalars, enums or units (`player.set`'s `PlayerChanges`), or a plain record of scalars whose every
-  field must be given (`setPosition`'s `Vec3`: the thunk refuses one short of a field). The adapter hands a plain object's own
-  fields over by name (`Value::Record`; a field holding `undefined` is left out, as TypeScript's optional fields are);
-  the thunk checks each (known, given once, of its type) into the generated struct, an options record's fields each
-  an `Option`, and the service gets a reference to it. `FunctionSpec`'s `record_args` says which arguments are
-  records; the fake game's `values.js` makes the same checks.
-- The last parameter, when it is an options record, may be declared `optional = true` (`items.grant`'s `options`):
-  then the call may leave it out, or pass `undefined` (the adapter drops a trailing `undefined` record), and the thunk
+- A record parameter is an options record with fields such as `PlayerChanges`, or a plain record of scalars
+  such as `Vec3` that requires every field. The adapter passes the object's own fields by name in
+  `Value::Record` and skips fields holding `undefined`. The thunk checks names, duplicates, types and
+  required fields before passing the generated struct by reference. `FunctionSpec`'s `record_args` says
+  which arguments are records.
+- The last parameter can be declared `optional = true` if every field of its options record can be omitted
+  (as in `items.grant`). The caller may omit the argument or pass `undefined`. In either case the thunk
   hands the service a record with no field given (`&R::default()`). TypeScript sees `options?: GrantOptions`.
 - A structured `value` (a parameter that is not variadic, or a result) needs `api.toml`'s `[value]` table: `depth`,
   `bytes` and its `doc`. The adapter turns the script's value into JSON text, refusing what JSON cannot hold as it is
@@ -609,8 +618,9 @@ emitter's own comment (`game/crates/schema/src/emit/rust.rs`).
 
 - **The value model**: `api::Value` (`game/crates/api/src/value.rs`), which an engine converts its own values to and
   from; a service never sees an engine's value. Handles are a type, an id and a generation, never a pointer.
-- **Types**: one Rust `enum` per schema `[[enum]]` and one `struct` per `[[record]]` (an options record's fields each an
-  `Option`), each converted to and from a `Value` with every field checked; `Permission`, `Feature`, `Namespace`,
+- Each schema `[[enum]]` generates a Rust `enum` and each `[[record]]` a `struct`. Optional fields in an options
+  record use `Option<T>`. Conversions to and from a `Value` check each field. The generated types also include
+  `Permission`, `Feature`, `Namespace`,
   `HandleType` and each interface's `<Interface>Binding`, with their names and tables (`ALL`, `name()`, `by_name()`).
 - **Traits**: one `<Namespace>Api` a namespace, one `<Interface>Api` an interface, one `<Handle>Api` a handle type
   with methods of its own; each method takes `&self` and the call's `&mut CallCx`, its arguments typed, and returns
@@ -674,7 +684,9 @@ In the game's test mode, a mod's test runner starts or ends next ([testing.md](t
    pad's filters, and what the game reads until the next frame.
 10. The game's moments ([game-events.md](game-events.md)): `game.mapLoading` and `game.mapLoaded` (20, 21),
     `game.saveWriting` (22), `game.flagChanged` (23), `game.paused` (24), `game.songPlayed` (29) and
-    `game.flagsChanged` (33); then `items.checksReset` (34) and `progress.changed` (35).
+    `game.flagsChanged` (33), then `items.checksReset` (34) and `progress.changed` (35).
+    Title menu button presses (36) precede `map.changed` (37), `map.focused` (38) and `map.chosen` (39),
+    then pause page `onExit` (40), `onEnter` (41) and footer presses (42).
 11. Mods together (`Services::together_step`): the network's events, the workers' messages, calls between mods and
     their answers, mods' events and registries.
 12. The frame's writes (`api::services::writes`), the memory writes, the writes to actors, then a turned-off mod's
@@ -763,6 +775,7 @@ library's `mod.d.ts` with `--lib`, from its exports' isolated declarations (oxc'
 | 9 | `world` (`ray`, `rayAll`) | `state.read` | | A Promise of the first hit (or every hit, nearest first) by kind: the ground, objects, characters and water unless turned off, Link only when turned on, an actor passed through (`ignore`), the hit actor's key for a mod with `actors.read`; cast by the game's physics step after the frame that asked it (at most 64 a frame a mod; null after 4 frames uncast) |
 | 8.6 | `native` (`call`) and native source mods | none (the mod is marked unsafe) | M11 | **Removed**: native C mods are gone; Longshot's own native code is Rust system mods (game/DESIGN.md) |
 | | `behaviour` (`longshot/behaviour`: JavaScript) | `actors.read` | the actor kit | **In** ([behaviour.md](behaviour.md)): scripted components on actor types |
+| | `map` (`longshot/map`, with `map.cursor`), `navi` (`longshot/navi`) | `state.read`, `map.draw`, `navi` | | **In** ([map.md](map.md)), absent where the build places no map site: a marker is a structured `value` (its shape the namespace's `ts_types`), a layer's markers checked and kept on the host and handed to `game_core::map` at the frame's end; a module method making a handle (`add`, `layer.add(marker)`), whose hand-written `ts` loses its first parameter on the handle; the claim `map.game-icons`, which the manifest must name; the services over a `MapGame` the fake game stands in for (`Hosts::map`) |
 | 8.3, 12.4 | `memory`, `romfs`, `hooks` | `memory.read`, `memory.write`, `romfs.read`, `hooks.unsafe` | M11 | **In** ([unsafe.md](unsafe.md)): `bytes` results and parameters; `hooks.listen` by the site's name in the mod's own `sites.toml` (not a namespace a site: a mod's sites are its own, and are known at the build, not to the schema) |
 
 Each later phase (for example one after the job threads join, if plan S1's trace finds it) is a new `[[phase]]` in

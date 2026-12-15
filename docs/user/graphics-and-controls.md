@@ -124,6 +124,8 @@ preset.
 | | Character shadow bias | A depth bias `<units>,<slope>` on the characters' own shadow maps, so characters and ferns do not shadow themselves black in the shade; units 0 or less: the game's own (for this run only) | `250000,0` |
 | | Sun shadow bias | A depth bias `<units>,<slope>` on the sun's shadow cascades; empty: 3,4 past 4096 texels, none below; `0,0`: the game's own (for this run only) | Empty |
 | | View Distance & Vegetation | Scenery, decorative grass, simulated grass and sun shadows | Auto |
+| | Turn off fluid simulation | Off, On. Stops the game's fluid simulation, including the fluid effects on the original simulated turf and ground mist. Can improve performance on lower-end systems. | Off |
+| | Hide ground mist | Off, On. Hides low ground mist while its fluid simulation and simulated turf keep running. | Off |
 | | Volumetric Fog | Opens volumetric-fog presets: Game's; Less close Fog; Clear Ground; Clear Sky; Fully clear; Custom. Custom reveals the Ground and Sky controls and can use one global profile or separate profiles for each area. | Game's |
 | | Tree shadow smoothing | 0 to 95%, in steps of 5: evens the tree and grass shadows out over frames, so thin streaks near leaves settle (for this run only; experimental: with it on, the GPU hung once) | 0% (off) |
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
@@ -202,7 +204,7 @@ preset.
 | | Touchpad opens Map and Pause | Off, On | Off |
 | | Hookshot: squeeze to fire | Off, On | Off |
 | | Hookshot: let go to cancel | Off, On | Off |
-| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard) | |
+| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Aim hand (Off, Left, Right; Right: shown with VR Headset on, [Headset](advanced.md#headset)) | |
 | | DualSense: accent each note | Off, On | On |
 | | Lift weak rumble | 0% to 100%, in steps of 5 | 0% |
 | | Xbox direct rumble | Off, On | Off |
@@ -330,8 +332,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **View Distance & Vegetation** opens the distance controls. Auto follows the graphics quality tier. Minimum uses
   Performance, Low and Balanced use Original, High uses High and Ultra uses Ultra. Extreme is manual only.
   Choosing a distance preset clears individual distance overrides. Changing overall quality keeps them.
-  **Object detail distance** controls model detail, including terrain. **Tree and bush distance** affects trees and
-  undergrowth. **Ground detail distance** extends pebbles and small flowers. **Sun shadow distance** changes coverage
+  **Object detail distance** controls model detail, including terrain; trees keep the game's own.
+  **Tree and bush distance** affects trees and undergrowth. **Ground detail distance** extends pebbles and small flowers. **Sun shadow distance** changes coverage
   independently of resolution. Farther shadows can look softer.
   The table shows the distances each preset applies to rows that still follow Auto.
 
@@ -594,7 +596,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   (and Edge) and the Steam Deck's own controls (Windows, Linux and SteamOS), whose motion Longshot reads beside Steam:
   Steam keeps your layout for the buttons and sticks, and Longshot turns the controller's gyro on even when that layout
   doesn't use it. With several of them on, the one whose buttons or sticks you used last aims. Set the pad down for a
-  second if the aim creeps.
+  second if the aim creeps. With the VR Headset on, **Aim hand** makes a VR controller aim the same way (Right by
+  default; [Headset](advanced.md#headset)).
 - **Walk mode** and **Walk speed:** while the Walk key is held (<kbd>Caps Lock</kbd> unless you change it), the movement
   keys tilt the stick only Walk speed of the way. With Toggle, one press walks and the next runs.
 - **Sprint** (Controls tab, off by default): your character runs the game's own run, the one after a roll, without the

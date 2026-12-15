@@ -18,9 +18,10 @@
 //! under the builder's cache folder:
 //!
 //! - `<cache>/mods/sources.json`: `{"v": 1, "sources": [Source...]}` in the player's order;
-//! - `<cache>/mods/sources/<16 hex of the source's SHA-256>/listing.json`: what the source offered at its last fetch
-//!   (its mods as a repo index lists them, [`Listing`]); a single git mod's releases by commit are kept there too,
-//!   so a refresh fetches only new tags.
+//! - `<cache>/mods/sources/<16 hex of the source's SHA-256>/listing-2.json`: what the source offered at its last
+//!   fetch (its mods as a repo index lists them, [`Listing`]); a single git mod's releases by commit are kept there
+//!   too, so a refresh fetches only new tags. A source without one (its cache from before releases said what they
+//!   need, `listing.json`, is not read) is fetched again.
 //!
 //! - `<cache>/mods/defaults.json`: `{"v": 1, "added": [URL...]}`, the default repos ([`repo::DEFAULT_REPOS`]) added
 //!   already.
@@ -167,6 +168,9 @@ pub struct SourcesFile {
     /// The sources in the player's order.
     pub sources: Vec<Source>,
 }
+
+/// The listing's file ([`Listing`]).
+const LISTING: &str = "listing-2.json";
 
 /// What a source offered at its last fetch.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +462,10 @@ pub struct ModBundle {
     pub size: u64,
     /// Its `dependencies`, as `mod.toml` writes them.
     pub dependencies: Vec<String>,
+    /// Its `requires`: the API features it cannot run without.
+    pub requires: Vec<String>,
+    /// Its `game.builds` (`["*"]`: every build).
+    pub game_builds: Vec<String>,
     /// Its licence.
     pub licence: Option<String>,
     /// Its manifest's `description`.
@@ -533,6 +541,8 @@ impl ModBundle {
             sha256,
             size,
             dependencies,
+            requires: m.requires.clone(),
+            game_builds: m.builds.clone(),
             licence: m.license.clone(),
             description: m.description.clone(),
             source_code: m.source_code.clone(),
@@ -552,6 +562,9 @@ impl ModBundle {
             permissions: self.permissions.clone(),
             replaces_game_files: self.files.iter().any(|(p, _)| crate::tier::replaces_game_file(p)),
             dependencies: self.dependencies.clone(),
+            requires: self.requires.clone(),
+            // (every build is written as none: what an index leaves out)
+            game_builds: if self.game_builds == ["*"] { Vec::new() } else { self.game_builds.clone() },
             licence: self.licence.clone(),
             ..Release::default()
         }
@@ -791,32 +804,23 @@ impl Place {
         Ok(f)
     }
 
-    /// A moved source's cached files (its listing) copied to its new folder, when that has no listing yet. The
-    /// listing goes last and whole (written to a temporary name, then linked in), so an interrupted copy leaves none
-    /// there and the next read copies again, and a listing another builder wrote there meanwhile is never replaced.
+    /// A moved source's listing copied to its new folder, when that has none yet: whole (written to a temporary name,
+    /// then linked in), so an interrupted copy leaves none there and the next read copies again, and a listing another
+    /// builder wrote there meanwhile is never replaced. Nothing else of the folder is carried.
     fn carry_listing(&self, from: &Path, to: &Path) {
-        if to.join("listing.json").exists() {
+        if to.join(LISTING).exists() {
             return;
         }
-        let Ok(listing) = std::fs::read(from.join("listing.json")) else { return };
-        let Ok(entries) = std::fs::read_dir(from) else { return };
-        if std::fs::create_dir_all(to).is_err() {
-            return;
+        let Ok(listing) = std::fs::read(from.join(LISTING)) else { return };
+        put_new(to, &listing);
+    }
+
+    /// The listing `l` put where the source has none, never over one (another builder's, written meanwhile): what a
+    /// fetch that failed leaves a source without one, so it is not fetched again at every command.
+    pub fn write_listing_if_none(&self, s: &Source, l: &Listing) {
+        if let Ok(text) = serde_json::to_vec(l) {
+            put_new(&self.dir_of(s), &text);
         }
-        for e in entries.flatten() {
-            if e.file_name() != "listing.json" && e.file_type().is_ok_and(|t| t.is_file()) {
-                let _ = std::fs::copy(e.path(), to.join(e.file_name()));
-            }
-        }
-        // (never over a listing another builder has written meanwhile, a fresher one from the new address: written
-        // under a temporary name, then linked in, which fails if one is there already)
-        let tmp = build_core::fsx::temporary(&to.join("listing.json"));
-        // (on a drive without hard links nothing is carried: the source is fetched again at its new address, as a
-        // rename could replace a listing written meanwhile)
-        if std::fs::write(&tmp, &listing).is_ok() {
-            let _ = std::fs::hard_link(&tmp, to.join("listing.json"));
-        }
-        let _ = std::fs::remove_file(&tmp);
     }
 
     /// The default repos added already, each by its URL now (a former URL moved), once.
@@ -873,7 +877,7 @@ impl Place {
     #[must_use]
     pub fn listing(&self, s: &Source) -> Listing {
         let read = |dir: PathBuf| -> Option<Listing> {
-            std::fs::read(dir.join("listing.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())
+            std::fs::read(dir.join(LISTING)).ok().and_then(|b| serde_json::from_slice(&b).ok())
         };
         if let Some(l) = read(self.dir_of(s)) {
             return l;
@@ -893,12 +897,38 @@ impl Place {
         Listing::default()
     }
 
+    /// Whether the source has a listing of its own (one fetched by this builder's format).
+    #[must_use]
+    pub fn has_listing(&self, s: &Source) -> bool {
+        self.dir_of(s).join(LISTING).is_file()
+    }
+
     /// A source's listing written.
     pub fn write_listing(&self, s: &Source, l: &Listing) -> Result<(), OpError> {
         let text = serde_json::to_vec(l).map_err(|e| OpError::new("failed", e.to_string()))?;
-        build_core::fsx::write_atomic(&self.dir_of(s).join("listing.json"), &text)
+        build_core::fsx::write_atomic(&self.dir_of(s).join(LISTING), &text)
             .map_err(|e| OpError::new("failed", e.to_string()))
     }
+}
+
+/// `bytes` as the listing in `dir` when it has none: whole under a temporary name, then linked in, which fails if one
+/// is there already (another builder's, written meanwhile, is never replaced). On a drive without hard links nothing
+/// is put: the source is fetched again, as a rename could replace one written meanwhile.
+fn put_new(dir: &Path, bytes: &[u8]) {
+    put_new_with(dir, bytes, |a, b| std::fs::hard_link(a, b));
+}
+
+/// [`put_new`], its link made by `link`, which must refuse a name taken.
+fn put_new_with(dir: &Path, bytes: &[u8], link: impl Fn(&Path, &Path) -> std::io::Result<()>) {
+    let to = dir.join(LISTING);
+    if to.exists() || std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = build_core::fsx::temporary(&to);
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = link(&tmp, &to);
+    }
+    let _ = std::fs::remove_file(&tmp);
 }
 
 /// Now, as RFC 3339 in UTC (`2026-11-24T10:00:00Z`).
@@ -953,18 +983,6 @@ pub fn offered(place: &Place, sources: &[Source]) -> Vec<Offered> {
     out
 }
 
-/// The newest release of a mod, never a withdrawn one (pre-releases only when the source follows the branch, newest first then).
-#[must_use]
-pub fn newest<'a>(m: &'a RepoMod, s: &Source) -> Option<&'a Release> {
-    let parse = |r: &Release| api::manifest::Version::parse(&r.version, false);
-    if s.follow_branch
-        && let Some(r) = m.releases.iter().find(|r| r.prerelease && !r.withdrawn)
-    {
-        return Some(r);
-    }
-    m.releases.iter().filter(|r| !r.prerelease && !r.withdrawn).max_by_key(|r| parse(r))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -992,6 +1010,29 @@ mod tests {
         assert!(origin("file:///x", None).is_err());
         assert!(origin("https://h/o/r?path=../x", None).is_err());
         assert!(origin("https://h/o/r?path=a", Some("b")).is_err());
+    }
+
+    #[test]
+    fn a_listing_put_where_there_is_none_never_replaces_one() {
+        let dir = crate::testing::Scratch::new("sources-put-new");
+        // (a link that refuses a name taken, on any volume: a copy made only where there is none)
+        let link = |a: &Path, b: &Path| -> std::io::Result<()> {
+            use std::io::Write as _;
+            std::fs::OpenOptions::new().write(true).create_new(true).open(b)?.write_all(&std::fs::read(a)?)
+        };
+        let to = dir.path().join(LISTING);
+        put_new_with(dir.path(), b"mine", link);
+        assert_eq!(std::fs::read(&to).unwrap(), b"mine", "put where there was none");
+        // (another builder's written after the check, just before the link: it stays)
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        put_new_with(&other, b"mine", |a, b| {
+            std::fs::write(b, b"theirs")?;
+            link(a, b)
+        });
+        assert_eq!(std::fs::read(other.join(LISTING)).unwrap(), b"theirs");
+        let left: Vec<_> = std::fs::read_dir(&other).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, [std::ffi::OsString::from(LISTING)], "no temporary file left");
     }
 
     #[test]

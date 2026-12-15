@@ -134,7 +134,7 @@
  "Can keep its own data on this PC": "このPCに独自のデータを保存できます",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "キャラクター、敵、物をゲームに出現させ、自分で出したものを消せます",
  "Can move the camera, pause the game and hide its HUD": "カメラを動かし、ゲームを一時停止し、HUDを隠せます",
- "Can add a button to the game's pause menu": "ゲームのポーズメニューにボタンを追加できます",
+ "Can add pages and buttons to the game's pause menu": "ゲームのポーズメニューにページやボタンを追加できます",
  "Can replace the title screen's Continue and choose which of your saves it loads": "タイトル画面の「つづきから」を置き換え、どのセーブデータをロードするか選べます",
  "Can open its own windows": "独自のウィンドウを開けます",
  "Can play its own sounds": "独自の音を鳴らせます",
@@ -176,5 +176,7 @@
  "Next page": "次のページ",
  "Page {n} of {all}": "{n} / {all} ページ",
  "1 mod did not load. See why in the Mods tab.": "1個のMODを読み込めませんでした。理由は「MOD」タブへ。",
- "{n} mods did not load. See why in the Mods tab.": "{n}個のMODを読み込めませんでした。理由は「MOD」タブへ。"
+ "{n} mods did not load. See why in the Mods tab.": "{n}個のMODを読み込めませんでした。理由は「MOD」タブへ。",
+ "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "マップとミニマップに独自のマーカーを描き、ゲームのマップアイコンを表示・非表示にし、マップのカーソルとフロアを動かせます",
+ "Can make Navi say one of her lines": "ナビィにセリフを言わせることができます"
 }

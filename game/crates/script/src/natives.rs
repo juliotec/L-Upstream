@@ -158,6 +158,7 @@ pub static NATIVES: &[NativeSpec] = &[
         rejects: false,
     },
     ui(NativeGroup::Ui, "releaseHudVisibility", 1, release_hud_visibility),
+    ui(NativeGroup::Ui, "dpadIconAnchor", 1, dpad_icon_anchor),
     NativeSpec {
         group: NativeGroup::Ui,
         name: "showActionPrompt",
@@ -171,6 +172,8 @@ pub static NATIVES: &[NativeSpec] = &[
     ui(NativeGroup::Ui, "frameCpuMs", 0, frame_cpu_ms),
     // (the inspector and the loader's switches, a system mod's: api::services::inspect)
     tg("inspect", 0, false, inspect),
+    tg("inspectPause", 0, false, inspect_pause),
+    tg("selectPausePage", 1, false, select_pause_page),
     tg("logs", 1, false, logs),
     tg("restart", 1, false, restart),
     tg("setEnabled", 2, false, set_enabled),
@@ -276,6 +279,14 @@ fn inspect(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Valu
     s.inspect_value(cx)
 }
 
+fn inspect_pause(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
+    s.inspect_pause(cx)
+}
+
+fn select_pause_page(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    s.inspect_select_pause_page(cx, args)
+}
+
 /// `logs(id)`: a mod's last lines.
 fn logs(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
     s.inspect_logs(cx, args)
@@ -379,9 +390,22 @@ fn set_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiR
     };
     let element = match name.as_str() {
         "minimap" => api::services::camera::HudElement::Minimap,
-        _ => return Err(ApiError::argument("unknown HUD element")),
+        name => api::services::camera::DpadHudDirection::parse(name)
+            .map(api::services::camera::HudElement::Dpad)
+            .ok_or_else(|| ApiError::argument("unknown HUD element"))?,
     };
     s.hud_element(cx.main()?, cx.mod_id, element, *visible).map(Value::Handle)
+}
+
+fn dpad_icon_anchor(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    require(s, cx, "ui.hud")?;
+    let name = text_arg(args, 0, "the D-pad HUD element")?;
+    let direction = api::services::camera::DpadHudDirection::parse(name)
+        .ok_or_else(|| ApiError::argument("unknown D-pad HUD element"))?;
+    let Some([x, y]) = api::services::camera::dpad_icon_anchor(direction) else {
+        return Ok(Value::Null);
+    };
+    Ok(Value::Record(vec![("x".into(), Value::Number(f64::from(x))), ("y".into(), Value::Number(f64::from(y)))]))
 }
 
 fn release_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
@@ -830,6 +854,7 @@ mod tests {
             "showGameHud",
             "setHudVisibility",
             "releaseHudVisibility",
+            "dpadIconAnchor",
         ] {
             assert!(ui.contains(&name), "{name}");
         }
@@ -953,6 +978,8 @@ mod tests {
         assert_eq!(ui_commit(&s, &mut cx, &[Value::Int(1)]).map_err(|e| e.class), Err(ErrorClass::Argument));
         // (a player's mod never holds mods.inspect or mods.control)
         assert_eq!(inspect(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
+        assert_eq!(inspect_pause(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
+        assert_eq!(select_pause_page(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
         let id = [Value::String("me/b".into())];
         assert_eq!(restart(&s, &mut cx, &id).map_err(|e| e.class), Err(ErrorClass::Permission));
         assert_eq!(reload(&s, &mut cx, &id).map_err(|e| e.class), Err(ErrorClass::Permission));

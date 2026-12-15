@@ -6,6 +6,8 @@
 declare module "longshot/ui" {
   import type { Event, Frame, Handle, SettingId, SettingValue } from "longshot";
   import type { Actor, ActorEvent, ActorInfo } from "longshot";
+  import type { PauseMenuFooterButton, PauseMenuFooterOptions, PauseMenuPage, PauseMenuPageOptions,
+    PauseMenuPagePlacement, PauseMenuPress } from "longshot";
 
   // ---- what the Canvas, the icons and the world take ----
 
@@ -475,6 +477,27 @@ declare module "longshot/ui" {
     at: WorldPoint | Actor | ActorInfo | ActorEvent | string; offset?: WorldPoint; maxDistance?: number; fade?: number;
     occlude?: "hide" | "fade" | "none" | "depth" | boolean; metres?: number;
   }): UiNode;
+  /** Where a MapAnchor sits: a place on a map page (`xz`, metres in the page's own map space, as
+   *  `content.read.mapFrame` places a page over the world), or a point of the world (`pos`) on the page it is on (or
+   *  on `page` when given). */
+  export type MapAt =
+    | { page: string; xz: readonly [number, number] | { x: number; z: number } }
+    | { page?: string; pos: WorldPoint };
+  /** On a map root (`mount(el, { surface: "map" })`): its children centred over a spot of the map, moved there by the
+   *  game each frame as the map scrolls, zooms, slides its pages and changes floors, with no script running. `at` a
+   *  place or a point, or `marker` a marker of one of the mod's own map layers (`map.layer`), followed as the layer
+   *  changes. `floor`: the floor it is on (left out: every floor). `offset`: virtual px from the spot (`[0, -24]`
+   *  above it). Hidden while its spot is off the map's visible area, on a page not loaded, or on a floor not shown;
+   *  cut to the map (its circle on the minimap). A Pressable in it takes clicks; nothing in it takes the focus. */
+  export function MapAnchor(props: NodeProps & ChildrenProps & (
+    | { at: MapAt; marker?: undefined }
+    | { marker: { layer: string; id: string | number }; at?: undefined }
+  ) & { floor?: number; offset?: readonly [number, number] | { x: number; y: number } }): UiNode;
+  /** On a map root: its children as a panel over the pause map, docked inside its visible area against its right edge
+   *  (`side` "right", the default) or its left ("left"), `gap` virtual px in from the area's edges (24), at its top; cut
+   *  to the area less that gap, so never over the game's own controls round the map (the floor list, the title, the item
+   *  column, the tab bar, the button hints). Not shown on the minimap. The place for what the player's focused icon is. */
+  export function MapSide(props: NodeProps & ChildrenProps & { side?: "right" | "left"; gap?: number }): UiNode;
   /** A place other mods (and this one) fill by its name, with mount(element, { surface: "slot", mod: "<this mod's id>",
    *  name }): as wide as its parent gives it, as tall as what fills it; their controls are in its window's focus. */
   /** epoch: moved on when the host chooses it again (a tab chosen again): the roots filling it hear onOpen. */
@@ -492,17 +515,24 @@ declare module "longshot/ui" {
     ...children: UiNode[]): UiElement<P>;
   export function Fragment(props: { children?: UiNode }): UiNode;
   export interface MountOptions {
-    /** Where it goes: a HUD root (any element), a window or a debug page (a Window), or the settings page. A Window
-     *  root is a window by default; anything else names its surface. */
-    surface?: "hud" | "window" | "settings" | "debug" | "world" | "slot";
-    /** A HUD root's cell of the screen (the player may move it to another, or hide it: the Mods tab's HUD layout). */
+    /** Where it goes: a HUD root (any element), a window or a debug page (a Window), the settings page, or over the
+     *  game's map screens (`"map"`, any element: `ui.hud`). A Window root is a window by default; anything else names
+     *  its surface. */
+    surface?: "hud" | "window" | "settings" | "debug" | "world" | "slot" | "map";
+    /** A map root's map screen: the pause menu's map (the default), the HUD's minimap, or both (the pause map while it
+     *  is up, else the minimap). It shows only while that map is up, faded with it. */
+    map?: "pause" | "minimap" | "both";
+    /** A stacked HUD root's cell. Players can move or hide it in the Mods tab's HUD layout. */
     region?: "top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right";
-    /** A HUD root's name among the mod's (the player's place for it is kept by it), and what the HUD layout calls it. */
+    /** HUD layout saves the player's choice by id. Fallback numbers (#1, #2, ...) count only stacked roots. */
     id?: string;
+    /** The label for this stacked root in HUD layout. */
     title?: string;
-    /** A HUD root's place across its cell (default its column's), and its virtual px from the screen's edges (32). */
+    /** A stacked HUD root's place across its cell (default its column's) and distance from the screen edges (32 virtual px). */
     anchor?: "start" | "center" | "end";
     margin?: number;
+    /** Pass false for a fixed screen origin (0, 0). Ignores region, anchor and margin and skips HUD Layout. */
+    stack?: boolean;
     /** A slot's owner (its mod's id) and name. */
     mod?: string;
     name?: string;
@@ -513,6 +543,43 @@ declare module "longshot/ui" {
      *  its root's exit: the handle's isMounted turns false. */
     for?: number;
   }
+  /** Mount one optional body inside a page registered by this mod (ui.pausemenu). Only surface and id are
+   *  accepted. The game supplies the frame, font, scaling and transitions. Keep Window, World and Slot outside
+   *  the body. See docs/modding/pause-menu.md#adding-a-page. */
+  export interface PauseMountOptions {
+    surface: "pause";
+    /** The same id passed to pauseMenu.addPage before mounting. */
+    id: string;
+  }
+  /** One footer action. Supply a stable key for actions that can move or be replaced. */
+  export interface PauseMenuAction extends PauseMenuFooterOptions {
+    readonly key?: Key;
+    readonly visible?: boolean;
+    readonly enabled?: boolean;
+    readonly onPress: (event: PauseMenuPress) => void;
+  }
+  /** Use once inside page.mount(). Its children fill the existing pane. Removing the component
+   *  releases only its own actions. Back is provided by the game. Also exported by longshot/ui/kit. */
+  export function PauseMenu(props: { actions?: readonly PauseMenuAction[]; children?: UiNode }): UiNode;
+  /** A registered tab that owns its optional body and footer. Keep it across menu closes.
+   *  Use isActive(), onEnter.on(listener) and onExit.on(listener) to follow the selected body.
+   *  setVisible(false) keeps the registration and its state. release() or [Symbol.dispose]() unmounts the body,
+   *  removes the tab and releases its actions. A repeated release is safe. Other calls after release throw
+   *  StaleHandleError. Stopping the mod cleans up the registration, body and actions. */
+  export interface PausePage extends Handle, Pick<PauseMenuPage, "onEnter" | "onExit" | "isActive" | "setLabel" | "setVisible"> {
+    /** Mount once, then use the returned handle's update() to change the contents. unmount() leaves a blank
+     *  body and allows another mount. isMounted and isOpen do not indicate which tab is active. */
+    mount(element: UiElement): Mounted;
+    /** Adds an action beside Back. Subscribe with pressed.on(listener). The handle exposes setLabel(),
+     *  setVisible(), setEnabled() and release(). Hidden and disabled actions keep their shortcut until release. */
+    addFooterButton(options: PauseMenuFooterOptions): PauseMenuFooterButton;
+  }
+  /** Register a tab through game.pauseMenu.addPage with ui.pausemenu. Call once at startup, outside rendering.
+   *  For example, createPausePage({ id: "journal", label: "Journal" }, { before: "items" }).
+   *  Choose before or after a stock tab, or omit placement to append after System. The body starts blank
+   *  with Back in the footer. Mount <PauseMenu actions={...}> for declarative actions or call
+   *  page.addFooterButton(options). Both forms use game.pauseMenu.addFooterButton. */
+  export function createPausePage(options: PauseMenuPageOptions, placement?: PauseMenuPagePlacement): PausePage;
   export interface Mounted {
     update(element: UiElement): void;
     open(): void;
@@ -522,7 +589,10 @@ declare module "longshot/ui" {
     unmount(): void;
     [Symbol.dispose](): void;
   }
-  export function mount(element: UiElement, options?: MountOptions): Mounted;
+  /** Mount a UI tree and keep the handle to update() or unmount() it. A pause body stays mounted across tab
+   *  changes. The selected tab controls visibility. createPausePage handles cleanup on release. When using
+   *  pauseMenu.addPage directly, unmount the body before releasing the page. */
+  export function mount(element: UiElement, options?: MountOptions | PauseMountOptions): Mounted;
   export interface NotifyOptions {
     /** Replaces this mod's notice of the same key that still shows, and starts its time again (at most 64 bytes). */
     key?: string;
@@ -534,8 +604,11 @@ declare module "longshot/ui" {
   export function notify(text: string, options?: NotifyOptions): void;
   export function hideGameHud(): Handle;
 
+  export type DpadHudElement = "dpadUp" | "dpadDown" | "dpadLeft" | "dpadRight";
   /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud. */
-  export function setHudVisibility(element: "minimap", visible: boolean): Handle;
+  export function setHudVisibility(element: "minimap" | DpadHudElement, visible: boolean): Handle;
+  /** A hidden D-pad shortcut's centre in HUD virtual pixels, or null until the game draws its HUD. Requires ui.hud. */
+  export function dpadIconAnchor(element: DpadHudElement): { readonly x: number; readonly y: number } | null;
   /** The Switch's buttons the action ring has a place for: the controls put each where its pad input is. */
   export type ActionButton = "A" | "B" | "X" | "Y";
   /** Shows `command` on the game's action ring, on the Switch button `button`, in place of what the game shows there,
@@ -613,6 +686,7 @@ declare module "longshot/ui/jsx-runtime" {
 }
 
 declare module "longshot/ui/kit" {
+  export { PauseMenu, type PauseMenuAction } from "longshot/ui";
   import type { SettingId } from "longshot";
   import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
   import type { TabsBase } from "longshot/ui";
@@ -648,6 +722,12 @@ declare module "longshot/ui/kit" {
     shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode;
   /** A page: the room its surface gives it, whole, its children down (a Tabs filling it, or a PageBody). */
   export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode;
+  /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
+   *  48 px tall, each hint its key cap or button glyph on the sand, then its label in sand; the whole width. inset: its
+   *  hints' start from the left edge (default 22); a hint's also: a second action's glyph beside its first, for one
+   *  label. "grab" shows as the controller's Y (compact's), or Ctrl+Space with the keys. */
+  export function HintBar(props: { hints: readonly (Hint & { also?: Hint["action"] })[]; inset?: number;
+    style?: StyleRef }): UiNode;
   /** A page's rows, down, scrolling in the room left (the focus kept in view with a row to spare, momentum for the
    *  wheel and the touchpad); hosted, its room ends at the controller bar's top while the bar shows. page: its name, by
    *  which its place (its scroll, the control focused last) is kept while the game runs. */

@@ -24,12 +24,7 @@ sites = [
   "wide.savePicture",
   "ui.calcDirty",
   "ui.paneDirty",
-  "ui.paneNoParent",
-  "ui.paneParent",
-  "ui.panePlaced",
   "ui.paneSize",
-  "ui.pictureConstants",
-  "ui.pictureDraw",
   "ui.layoutBuilt",
   "ui.listSetup",
 ]
@@ -220,5 +215,33 @@ label = "Fill title screen"
 help = "With the Aspect ratio at a monitor's shape wider than 16:9: the title screen's movies (Link riding across Hyrule Field and the scenes after it) zoomed to the screen's width, a little of their top and bottom left out. Ultrawide menus at Centred still draws its sides over them. Off: in the middle 16:9, as the story movies always are. Changes at once."
 default = true
 place = { tab = "gameplay", section = "hud", order = 30 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "hud_area_width"
+type = "slider"
+label = "HUD area width"
+help = "The share of the picture's width, in its middle, that the HUD's sides and corners stay inside. Changes at once."
+min = 20
+max = 100
+step = 1
+default = 100
+unit = "%"
+hidden = true
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "hud_area_height"
+type = "slider"
+label = "HUD area height"
+help = "The share of the picture's height, in its middle, that the HUD's top and bottom stay inside. Changes at once."
+min = 20
+max = 100
+step = 1
+default = 100
+unit = "%"
+hidden = true
 store = "options"
 presetExempt = true

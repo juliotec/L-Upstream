@@ -351,6 +351,12 @@ locations! {
     /// The turf resource's class: a resource is the turf when its first word is this.
     turf_resourceVtable = "turf.resourceVtable",
 
+    // ---- the fluid effects system mod (game/mods/fluid-effects) ----
+    /// The slot of the root holding the game's effects.
+    fluidEffects_root = "fluidEffects.root",
+    /// The fluid manager's class, checked before changing its enabled flag.
+    fluidEffects_managerVtable = "fluidEffects.managerVtable",
+
     // ---- the save slots mod's access (game/mods/save-slots: its README says what each is for) ----
     /// The save manager's slot (as Save_ChooseSlot reads it).
     saves_manager = "saves.manager",
@@ -428,6 +434,33 @@ locations! {
     saves_managerOf = "saves.managerOf",
     /// An autosave asked of the save manager.
     saves_request = "saves.request",
+    // ---- the map screens (crate::map) ----
+    /// Plays one of Navi's voice lines (her voice object, a cell holding the line's name, the mode; x8 a 16-byte
+    /// handle back).
+    navi_voicePlay = "navi.voicePlay",
+    /// A layout part's root pane (the map markers' pictures).
+    map_paneRoot = "map.paneRoot",
+    /// A pane under a pane, by name.
+    map_paneFind = "map.paneFind",
+    /// A picture pane's textures' holder.
+    map_paneTextures = "map.paneTextures",
+    /// A texture bound to a picture pane's textures.
+    map_paneBind = "map.paneBind",
+    /// A pane's scale set.
+    map_paneScale = "map.paneScale",
+    /// A pane shown or hidden.
+    map_paneVisible = "map.paneVisible",
+    /// The pause map's floor change asked (the floor's picture loaded, then the icons, the tabs and the picture moved).
+    map_floorRequest = "map.floorRequest",
+    /// A floor tab of the pause map shown chosen or not.
+    map_floorTab = "map.floorTab",
+    // ---- the HUD's heart gauge (crate::heart_gauge) ----
+    /// The directory's lookup.
+    hud_find = "hud.find",
+    /// The heart gauge's sync with Link's life and heart containers.
+    hud_heartGaugeSync = "hud.heartGaugeSync",
+    /// The enter's second call.
+    hud_heartGaugeShow = "hud.heartGaugeShow",
 }
 
 /// How many named locations there are.

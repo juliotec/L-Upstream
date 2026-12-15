@@ -58,7 +58,11 @@ How to do one thing, each starting with an example:
 - [Translations](i18n.md): a mod's texts in the player's language, `strings/<lang>.json` and `longshot/i18n`.
 - [Storage](storage.md): a mod's own data in three scopes (with the mod, with the mod list, with the save slot).
 - [Input](input.md): actions the player binds, the controller, a filter on what the game reads, rumble, the mouse.
-- [The pause menu](pause-menu.md): a button of the mod's on the game's pause menu.
+- [Pause menu API](pause-menu.md#feature-index) covers [creating a page](pause-menu.md#adding-a-page),
+  changing tabs and actions, [adding a System button](pause-menu.md#adding-a-button),
+  [automated tests](testing.md#pause-pages) and [the F8 inspector](pause-menu.md#checking-a-page-in-the-game).
+- [The map](map.md): the pause map and the minimap, the mod's own markers on them, the game's icons, the map cursor,
+  and Navi's lines.
 - [The title screen](title-menu.md): Continue taken over, for a save list of the mod's own.
 - [Camera](camera.md): the view each frame, an override, and the pause and HUD a photo mode asks for.
 - [Actors](actors.md): the game's live actors, their handles and events, and changing them.

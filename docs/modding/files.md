@@ -175,13 +175,16 @@ them as left out.)
   - `add` puts a new value in: a new key of a dictionary or hash map, or into an array before the index (`-`: at its
     end). Without `type`, a whole number is an int, another number a float, an object a dictionary, an array an array.
   - `remove` takes the value at `path` out.
+  - A `set`'s value `{ "$add": n }` or `{ "$mul": n }` changes the number there instead: plus or times `n`
+    ([relative values](#deferred-ops-where-and-relative-values)).
 - Any other key is an error, except `description` and keys starting with `$`.
 - An op that does not apply (its path is not in the file, its value does not fit) is left out, the others are applied,
   and the log and the Mods tab say so. A file that is not a patch file is named, with the line and what is wrong.
 
 **Order and conflicts.** The patches of one file are applied in the order of the mods in the list, the mod lowest in the
 list last, so its value wins. Two mods that change different keys of one file both apply. Two that set the same key to
-different values are a **conflict**: the log and both mods' lines on the Mods tab name it ("Both 01-life and
+different values are a **conflict** (a [relative value](#deferred-ops-where-and-relative-values) below another's write
+applies on top of it, and is none): the log and both mods' lines on the Mods tab name it ("Both 01-life and
 03-life-too set Octorok's Life: 03-life-too's is used"), with the value used in the end (when the lower mod's op does
 not apply, the other's; when a mod lower still serves the whole file, that file's); move a mod in the list to choose. Two mods adding to the end of
 one array are not a conflict: both are added. A mod lower in the list that ships the whole file (or the whole member,
@@ -227,7 +230,8 @@ lists its placed actors, each named by its 64-bit `Hash`, written as `"0x"` and 
 
 `add` appends the placement with its `Hash` and `Phive`/`Placement`/`ID` set to the hash (a hash the file has already
 does not add), its `Translate`, `Rotate` (radians) and `Scale` numbers as floats and its `SRTHash` as a uint; `set`
-changes a path inside the placement, `remove` takes it out. Choose a hash no other mod will: a content module's
+changes a path inside the placement (a `Translate`, `Rotate` or `Scale` it lacks, left at the game's default, is made
+first), `remove` takes it out. Choose a hash no other mod will: a content module's
 placements get one made of the mod's id.
 
 A `set` with `"rail"` in place of `path` and `value` makes the placement **follow a rail** of the same file (below):
@@ -328,12 +332,67 @@ Conflicts are as for keys: two mods adding one row's key, setting one path of on
 or adding one flag's name, to different values are named, the lower mod's used. Two mods giving one placement different
 rails are one too; two links of one placement to different placements both apply.
 
+### Deferred ops: `where` and relative values
+
+A patch can say **which** rows, placements or rails it changes and **by how much**, rather than list them with the
+values they should have. Longshot works them out at the start, on the player's own file as the mods above in the list
+left it, so the patch follows the player's game and the other mods, and needs no script to read the game's data first.
+One patch file raises every pot of a map by 60:
+
+```json
+{ "target": "Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs",
+  "placements": [
+    { "op": "set", "where": { "actor": "Obj_Pot*" }, "path": "Translate/1", "value": { "$add": 60 } } ] }
+```
+
+**`where`**, in place of `key` (rows) or `hash` (placements, rails), on a `set` or a `remove` (an `add` names its own
+key). Each field given must match; a `*` in a name stands for any run of characters:
+
+| Kind | Name | `has` | Values |
+|---|---|---|---|
+| `placements` | `actor`: the actor (`Gyaml`), `"Obj_Pot*"` | a path inside its `Dynamic` | `params`: paths inside its `Dynamic` and their values |
+| `rows` | `key`: the row's key, `"Enemy_*"` | a path inside the row | `fields`: paths inside the row and their values |
+| `rails` | `gyaml`: the rail's `Gyaml`, `"Guide"` | a path inside the rail | `fields`: paths inside the rail and their values |
+
+```json
+{ "op": "set", "where": { "actor": "Obj_Pot*", "params": { "Drop__DropActor": "Obj_Rupee_Red" } },
+  "path": "Dynamic/Drop__DropActor", "value": "Obj_Rupee_Blue" }
+```
+
+A value matches by its value (`2` matches a float 2.0), text by its text, an array item for item, an object by the keys
+it gives. An int matches the whole number written exactly, however it is written: `9007199254740993.0` matches that
+int64 only, never its neighbour a double rounds it to. The op applies to each match, in the file's order, as if it were
+written out with that row's key or that placement's or rail's hash; the ops before it (of the same patch, and of the
+mods above) are applied already, so it sees a placement an earlier op added. Only what such an op reaches can match: the
+first row of a key, the first placement or rail of a hash (a placement of hash 0 too; a rail's is never 0). Each match
+counts as one op toward the file's 10000: an op whose matches would take the file past that applies to none of them, and
+the log says so. A `set` writes its value to each match, and the `where` ops of one file write at most 16 MiB in all (a
+value's size: its strings' and keys' bytes, and 8 bytes a value inside it, times its matches; a relative value or a
+`remove` writes nothing): an op past that applies to none of its matches either. A `where` that matches nothing is no
+error, nor is one on a map without `Actors` or `Rails`: the log names it (`op 1's "where" matches nothing in <file>`).
+
+**Relative values**: a `set`'s value `{ "$add": n }` or `{ "$mul": n }` (one of them, `n` a number) changes the number
+at the path: plus `n`, or times `n`. It works in `ops`, `rows` (also in a copied row's `"set"`), `placements` and
+`rails`. The number keeps its type: an int is rounded to the nearest (half away from zero) and clamped to its type's
+range, a float stays a float; `type` is not given beside it. An int changed by a whole `n` is changed exactly, by the
+`n` written (`{ "$add": -9007199254740993 }` takes 9007199254740993 to 0), past 2^53 too. A path the file lacks, a value
+there that is not a number, or a float's result past its range (`$mul: 1e300`) does not apply, and the log names it;
+one number of a placement's `Translate`, `Rotate` or `Scale` it lacks (`Scale/1`) is the exception: the change starts
+from the game's default (`[1, 1, 1]` for `Scale`, else zeros), and the array is made, as a `set` of the whole makes
+it, once the change applies.
+
+**Conflicts** are read from what the ops do once a `where` is worked out: a `where` that sets a placement another mod sets
+by its hash is a conflict as two hashes are. A match the op did not apply to (its path is not there, its value not a
+number) wrote nothing, and is no conflict. A relative value applies on top of what the mods above wrote there: two mods'
+`$add` on one path both apply (4, then `$add: 2`, then `$mul: 3`, makes 18), and a `$add` below a mod's `set` adds to its
+value; neither is a conflict. A `set` below a relative value wins, and is named as a conflict.
+
 ### Event flows
 
 The game's cutscenes and the scripted moments around them (a song played, a chest opened, a door's question) are **event
 flows** (`Event/EventFlow/<name>.bfevfl.zs`): graphs of events, each an action of an actor, a switch on a query, a fork, a
-call into another flow. A `"flow"` patch adds events to one and routes around the game's, by the flow's own event names,
-so the mod ships no part of the game's file:
+call into another flow. A `"flow"` patch adds events to one and routes around the game's, and gives the game's events
+new values for their params, by the flow's own event names, so the mod ships no part of the game's file:
 
 ```json
 { "target": "Event/EventFlow/Dm_SY_Ocarina.bfevfl.zs",
@@ -358,9 +417,33 @@ so the mod ships no part of the game's file:
   own, by its name,
   or a mod's [content flag](content.md#flags) by its id, as the runtime takes your content: `":Sung"` is your mod's
   own, `"owner/name:Sung"` another mod's. The mod's script sets it, and the flow reads it as it gets there.
+- **`params`** gives an `event` of the flow new values for params it has: an action's, a switch's query's, a subflow's
+  (the values a call of another flow passes). `set` names 1 to 32 of them, as the event names them, each a value of the
+  param's own type: a bool for a bool, a whole number of 32 bits for an int (`3`, not `3.0`), a number a 32-bit float
+  holds for a float (any number in its range; a whole one past 16777216 only when the float holds it exactly, however
+  it is written: `16777217`, `16777217.0` and `1.6777217e7` alike), text for text. A number the file cannot keep as
+  written (a whole one past 64 bits, or past 2^53 where a double skips it, a nonzero one so small it reads as 0)
+  refuses the patch file as it is read. The event's other params stay as they are. An event the flow does not have, a fork or a join (they have no
+  params), a param the event does not have (the log lists the ones it has), a value of another type or one the param
+  cannot hold, or a param that is none of those four (an argument of the flow, wide text, an array, an actor) is
+  refused, the op whole. The event is named by its name in the flow alone (an `id` of this patch that is the same
+  names this patch's own new event, not the flow's). It may be another mod's new event, by its name in the flow
+  (`"owner/name.Tune"`), but not one of this patch's own (an `action` op gives its params itself), and a check an earlier patch's `branch` added
+  keeps its flag: a `GameDataName` or `Index` set on it is refused, since the loop guard below counted on that flag.
+  Two `params` ops of one event both apply, a later one's value of a param over an earlier one's. With made-up names:
+
+  ```json
+  { "op": "params", "event": "Event40", "set": { "ActorName": "Item_Made", "Count": 3 } }
+  ```
+
+  The event is written again pointing at its new values (the game's own stay in the file, unused by it).
 - An event is named by its name in the flow (`"Event171"`) or by an `id` an op before it in the same patch gave. Each op's
   `id` is the mod's own (a letter, then letters and digits, at most 24); its event's name in the flow is the mod's name,
-  a `.` and the id, so two mods' ids never meet.
+  a `.` and the id, so two mods' ids never meet. The ops apply in order, so an op that names the id of an op after it
+  (a `next` that points down the list) names none of the patch's events yet when it is applied: when the flow has no
+  event of that name, it is left out, so put the op it names first. When the flow has one, the op goes to the flow's
+  event, and moving the later op first would change that. `Longshot.exe mod check` warns of such an op
+  ([tools](tools.md#check)).
 - A `branch` may not route to itself: when `then`, followed by each event's `next` and by every case of a switch or subflow switch and a fork's
   branches (this patch's checks, an earlier patch's, the flow's own), comes to `before`, that link now goes to the check, and the event would loop forever (the game aborts). Such a check is refused, and the log names the event
   that goes back to `before`. The usual slip is an `action` whose `next` is the `before` of the branch that leads to it:
@@ -368,15 +451,18 @@ so the mod ships no part of the game's file:
   that one of the patch's checks read just before (no action between) takes only the case that flag's value takes. A check with too many routes to follow (over 65536 combinations of the
   flags its route reads) is refused too.
 - An op that does not apply (an event the flow does not have, an id used twice, a text param over 65535 bytes, the
-  longest a flow holds, a check that would route to itself) is left out, the rest applied, and the log says why.
+  longest a flow holds, a check that would route to itself, a param the event does not have or of another type, a
+  number its param cannot hold, another patch's check's flag) is left out, the rest applied, and the log says why.
 - A flow patch applies to an event flow alone, by the file's own header: one aimed at another file fails by itself, and
   that file's other patches still apply. A flow whose flowchart or events are not before its relocation table (a
   damaged file, or one in its place) takes no flow patch. The patches of one flow are applied in the order of the mods in the list, each on
-  what the ones before it made. They are never a conflict: each mod's events are its own.
+  what the ones before it made. Their new events are never a conflict: each mod's events are its own. Two mods whose
+  `params` ops set one param of one event to different values are: the log names it, and the later mod's value is used.
+  Each mod's value is the last its patch files and ops set, as they apply.
 
 To see a flow's events and their names, read your own copy of the file with any BFEVFL reader (the
 [evfl](https://github.com/leoetlino/evfl) library prints them). The patched flow is written by Longshot's own writer,
-keeping every byte of the game's file as it is and adding the new events after it
+keeping every byte of the game's file as it is and adding the new events (and an event's new params) after it
 (`game/crates/content/src/evfl.rs` has how).
 
 ## The merged-file cache

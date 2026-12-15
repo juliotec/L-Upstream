@@ -43,6 +43,10 @@ TEST_CASE("each submission replays its own binds") {
         {"release-held", {{"HOS_NVN_HOLD", "1"}}, true, nullptr, nullptr},
         {"release-submitting", {}, true, nullptr, nullptr},
         {"release-pushed", {}, true, nullptr, nullptr},
+        {"release-resolving", {}, true, nullptr, nullptr},
+        {"release-called", {}, true, nullptr, nullptr},
+        {"release-inplace", {{"HOS_NVN_DEFER_COPY", "0"}}, true, "submitted again", nullptr},
+        {"reader-slots", {}, true, nullptr, nullptr},
         {"twice", {}, true, nullptr, nullptr},
         {"unheld", {{"HOS_NVN_DEFER_COPY", "0"}}, true, "submitted again", nullptr},
         {"unheld-twice", {{"HOS_NVN_DEFER_COPY", "0"}}, true, "submitted again", nullptr},
@@ -50,6 +54,7 @@ TEST_CASE("each submission replays its own binds") {
         {"held-inplace-token", {{"HOS_NVN_HOLD", "1"}, {"HOS_NVN_DEFER_COPY", "0"}}, true, "submitted again", nullptr},
         {"inline", {}, true, nullptr, nullptr},
         {"inline", {{"HOS_NVN_PROG_COPY", "0"}}, true, nullptr, nullptr},
+        {"draws", {}, true, nullptr, nullptr},
     };
     for (const Case& c : cases) {
         std::vector<std::unique_ptr<ScopedEnv>> env;

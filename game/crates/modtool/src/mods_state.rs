@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use api::disk::{Disk, DiskError, EditLock, Entry, EntryKind, OsDisk};
 use api::loader::{Loader, LoaderConfig};
-use api::manifest::Version;
 use api::settings::OptionsFile;
 
 use game_files::code_mods;
@@ -64,8 +63,12 @@ impl Places {
         let stamp = profile.as_deref().and_then(|p| code_mods::mods_stamp(p, Some(store.root())));
         let (game_dir, built) = match &cx.version_dir {
             Some(v) => {
-                let want = code_mods::game_folder(v, stamp.as_deref());
-                if want.is_dir() { (want, true) } else { (code_mods::game_folder(v, None), false) }
+                let folder = |stamp: Option<&str>| match &cx.builds_dir {
+                    Some(builds) => builds.join(stamp.unwrap_or(code_mods::DEFAULT_BUILD)),
+                    None => code_mods::game_folder(v, stamp),
+                };
+                let want = folder(stamp.as_deref());
+                if want.is_dir() { (want, true) } else { (folder(None), false) }
             }
             None => (cx.cache_dir.join("no-game-folder"), false),
         };
@@ -230,7 +233,7 @@ fn read_dev(
         dev_mods: dev,
         cache_dir: places.game_dir.join("modcache"),
         // (not known: the highest, so no mod's need of a release refuses it)
-        longshot: Some(release.unwrap_or_else(|| Version::new(65_535, 65_535, 65_535))),
+        longshot: Some(release.unwrap_or(api::loader::resolve::UNRELEASED)),
         api: crate::handle::resolve::api_version(),
         game_build: None,
         features: Vec::new(),

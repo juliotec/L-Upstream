@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use api::services::ui::UiSink;
+use game_core::menus::pause_pages;
 use game_ui::core::{Core, Host, Msg};
 use game_ui::draw::Frame;
 use game_ui::events::{Event, Kind as Ev, Payload};
@@ -21,6 +22,9 @@ pub const SIZE: [u32; 2] = [1920, 1080];
 //  its sink all run)
 thread_local! {
     static INNER: RefCell<Inner> = RefCell::new(Inner::default());
+    // Simulate a present finishing just after the script thread drained its events.
+    #[cfg(test)]
+    pub(super) static DELAY_NEXT_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct Inner {
@@ -45,6 +49,8 @@ struct Inner {
     batches: std::collections::HashMap<String, (u64, J)>,
     /// Each World root's place as the main thread last told it (none: not shown), by its mod's serial and its id.
     worlds: std::collections::HashMap<(u32, u32), Option<game_ui::core::WorldPlace>>,
+    /// The maps and their roots' and anchors' places as the main thread last told them (`game.ui.maps`).
+    map: Arc<game_ui::map::MapFrame>,
     /// Where the test last put the pointer on the picture (a hover, a press, a drag, the wheel; none: off it, or never
     /// put): where `game.ui.wheel(null)` turns the wheel. A frame's own present moves no pointer.
     pointer: Option<[f32; 2]>,
@@ -68,6 +74,7 @@ impl Default for Inner {
             theme_resets: 0,
             batches: std::collections::HashMap::new(),
             worlds: std::collections::HashMap::new(),
+            map: Arc::default(),
             pointer: None,
             wheel: None,
         }
@@ -84,17 +91,9 @@ fn menu_screen(size: [u32; 2], compact: bool) -> Screen {
 /// A settings page's host as the menu hosts one: in its card, its tabs and its power menu in the banner.
 fn menu_host(mod_id: &str, size: [u32; 2], compact: bool) -> Host {
     let m = menu_screen(size, compact);
-    Host {
-        rect: m.page(),
-        mod_id: mod_id.into(),
-        surface: 1,
-        bar: Some(m.tabs()),
-        hint_bar: m.hint_bar(),
-        lift: compact,
-        action: Some(m.action()),
-        density: m.density(),
-        ..Host::default()
-    }
+    let mut host = Host { mod_id: mod_id.into(), surface: 1, ..Host::default() };
+    m.place_page(&mut host, 1.0);
+    host
 }
 
 /// A debug page's place on a 1920 x 1080 target.
@@ -121,12 +120,21 @@ impl UiSink for FakeUi {
             if let Msg::World { mod_serial, id, place } = &m {
                 g.worlds.insert((*mod_serial, *id), *place);
             }
+            if let Msg::Map(f) = &m {
+                g.map = Arc::clone(f);
+            }
             g.core.apply(m);
         });
     }
 
     fn take_events(&self) -> (Vec<Event>, u64) {
-        with(|g| (std::mem::take(&mut g.events), 0))
+        with(|g| {
+            #[cfg(test)]
+            if g.events.iter().any(|e| e.kind == Ev::Press) && DELAY_NEXT_PRESS.replace(false) {
+                return (Vec::new(), 0);
+            }
+            (std::mem::take(&mut g.events), 0)
+        })
     }
 }
 
@@ -136,12 +144,44 @@ fn draw(g: &mut Inner, f: Frame) {
 }
 
 impl FakeUi {
-    fn tick(&self, input: &Input) {
+    pub(super) fn click_pause_footer(&self, visit: u64, key: u64) {
+        // A test can chain openPause().pressFooter() before the first frame hosts the page.
+        self.tick(&Input::default());
+        with(|g| g.core.click_pause_footer(visit, key));
+        self.tick(&Input::default());
+    }
+
+    pub(super) fn tick(&self, input: &Input) {
         with(|g| {
             let mut input = input.clone();
+            // (the controls held: the test's controller (setPad) as the game last read it, as the game fills it)
+            if let host_sys::input::PadRead::Read(p) = host_sys::input::pad_read() {
+                input.pad |= p.buttons & 0xFFFF;
+            }
+            let page =
+                (g.host.is_none() && pause_pages::active_page().is_some()).then(pause_pages::hosted_page).flatten();
+            let visit = page.as_ref().filter(|p| p.interactive).map(|p| p.visit);
+            let presses = pause_pages::OverlayState::Visible.page_press(visit);
             if let Some(h) = &g.host {
                 input.flags |= flag::MENU_OPEN | flag::HOSTED;
                 input.host = Some(h.clone());
+            } else if let Some(page) = page {
+                // The fake has no native panes. Give the active body a fixed viewport at 1920 x 1080.
+                input.flags |= flag::HOSTED;
+                let mut pause_nav = 0;
+                if presses.buttons & (1 << host_sys::input::HID_BITS[0]) != 0 {
+                    pause_nav |= nav::CONFIRM;
+                }
+                if presses.reorder {
+                    pause_nav |= nav::REORDER;
+                }
+                input.host = Some(Host {
+                    rect: [0.0, 108.0, 1920.0, 1012.5],
+                    pause_nav: (pause_nav != 0).then_some(input.nav | pause_nav),
+                    pause_confirm: presses.confirm,
+                    pause_shortcuts: presses.shortcuts,
+                    ..Host::pause(page.owner, &page.id, page.interactive.then_some(page.visit))
+                });
             }
             if input.flags & flag::POINTER_IN != 0 {
                 g.pointer = Some(input.pointer);
@@ -150,13 +190,22 @@ impl FakeUi {
                 draw(g, f);
             }
             // (compact: the setting flipped, the menu's page laid out so from the next present, as the game's)
-            let asks = g.core.output().compacts;
+            let output = g.core.output();
+            pause_pages::set_covered_actions(&output.pause_covered_actions);
+            for &(visit, key) in &output.pause_actions {
+                pause_pages::activate_footer_action(visit, key);
+            }
+            let asks = output.compacts;
+            // (the pause map's pointer, wheel and click no mod's control took: the built-in cursor's, as the game feeds it)
+            if let Some(m) = output.map_cursor {
+                game_core::map::cursor_input(m.mouse, m.wheel, m.click);
+            }
             if asks.wrapping_sub(g.compacts) % 2 == 1 {
                 g.compact = !g.compact;
             }
             g.compacts = asks;
             // (the way back from a mod's theme: Modern dark, as the game sets the Menu theme)
-            let resets = g.core.output().theme_resets;
+            let resets = output.theme_resets;
             if resets != g.theme_resets {
                 g.theme_resets = resets;
                 g.core.apply(Msg::Theme(0));
@@ -168,7 +217,7 @@ impl FakeUi {
             let ev = g.core.take_events();
             g.events.extend(ev);
             // (a focused window takes the player's input from the game, as in the game; passInput leaves it)
-            host_sys::fake::set_ui_focus(g.core.output().flags & game_ui::input::out::FOCUS != 0);
+            host_sys::fake::set_ui_focus(output.flags & game_ui::input::out::FOCUS != 0);
         });
     }
 
@@ -299,7 +348,7 @@ impl FakeUi {
             // (the player presses on one node, drags to another's middle and lets go: { target, onto })
             // (the player moves the item a node is in to another place of its list, drawn or not: { target, to })
             "reorder" => {
-                let key = self.target(&a["target"])?;
+                let key = self.direct_target(&a["target"])?;
                 let to = a["to"].as_u64().and_then(|v| usize::try_from(v).ok());
                 let to = to.ok_or("game.ui.reorder(target, to): a place, from 0")?;
                 if !with(|g| g.core.reorder_now(key, to)) {
@@ -318,7 +367,7 @@ impl FakeUi {
             }
             // (a control given a value by the player at once: { target, value })
             "change" => {
-                let key = self.target(&a["target"])?;
+                let key = self.direct_target(&a["target"])?;
                 let payload = match &a["value"] {
                     J::String(t) => Payload::Text(t.clone()),
                     v => Payload::Number(v.as_f64().ok_or("game.ui.change(target, value): a number or a text")?),
@@ -332,7 +381,7 @@ impl FakeUi {
             // (a control acted on by the player at once: pressed, its text submitted (a change first), its default
             //  asked for)
             "activate" | "submit" | "reset" => {
-                let key = self.target(&a["target"])?;
+                let key = self.direct_target(&a["target"])?;
                 let ok = with(|g| match op {
                     "activate" => g.core.act(key, Ev::Press, Payload::None),
                     "reset" => g.core.act(key, Ev::Reset, Payload::None),
@@ -504,6 +553,55 @@ impl FakeUi {
                     .collect();
                 J::Array(out)
             })),
+            // (the map screens up and the map roots on them, as the main thread placed them this frame: each view's clip
+            //  in target px, each root's view, each anchor's point in target px (the anchors not listed are hidden))
+            "maps" => Ok(with(|g| {
+                let size = [SIZE[0] as f32, SIZE[1] as f32];
+                let view = |i: usize| {
+                    g.map.views[i].map(|v| {
+                        let c = game_ui::map::to_px(v.clip, size);
+                        json!({ "clip": { "x": c[0], "y": c[1], "width": c[2] - c[0], "height": c[3] - c[1] },
+                            "round": v.round, "alpha": v.alpha,
+                            "cursor": v.cursor.map(|c| json!({ "x": c[0] * size[0], "y": c[1] * size[1] })) })
+                    })
+                };
+                let tree = g.core.tree();
+                let roots: Vec<J> = tree
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|r| r["surface"] == "map")
+                    .map(|r| {
+                        let key = (r["mod"].as_u64().unwrap_or(0) as u32, r["root"].as_u64().unwrap_or(0) as u32);
+                        let on = g
+                            .map
+                            .roots
+                            .get(&key)
+                            .map(|v| if *v == game_ui::map::view::PAUSE { "pause" } else { "minimap" });
+                        // (this root's own anchors: the nodes of its tree, not its mod's other roots')
+                        fn ids(n: &J, out: &mut std::collections::BTreeSet<u64>) {
+                            if let Some(id) = n["id"].as_u64() {
+                                out.insert(id);
+                            }
+                            for c in n["children"].as_array().into_iter().flatten() {
+                                ids(c, out);
+                            }
+                        }
+                        let mut mine = std::collections::BTreeSet::new();
+                        ids(&r["node"], &mut mine);
+                        let anchors: Vec<J> = g
+                            .map
+                            .anchors
+                            .range((key.0, 0)..=(key.0, u32::MAX))
+                            .filter(|((_, node), _)| mine.contains(&u64::from(*node)))
+                            .map(|((_, node), p)| json!({ "node": node, "x": p[0] * size[0], "y": p[1] * size[1] }))
+                            .collect();
+                        json!({ "mod": key.0, "root": r["node"], "on": on, "anchors": anchors })
+                    })
+                    .collect();
+                json!({ "pause": view(0), "minimap": view(1), "roots": roots })
+            })),
             // (the player on a window: its close box pressed; its title bar dragged by { dx, dy }; its grip by them)
             "close" | "move" | "resize" => {
                 let key = self.window(&a["target"])?;
@@ -553,7 +651,7 @@ impl FakeUi {
                 let compact = g.compact;
                 let m = Screen { bar: true, ..menu_screen(g.size, compact) };
                 let r = |r: [f32; 4]| json!({ "x": r[0], "y": r[1], "width": r[2], "height": r[3] });
-                let [x0, y0, x1, y1] = m.tabs();
+                let [x0, y0, x1, y1] = m.banner().tabs;
                 json!({ "compact": compact, "density": m.density(), "card": r(m.card()), "help": r(m.help()),
                     "banner": r([0.0, 0.0, m.w, m.banner_h()]), "tabs": r([x0, y0, x1 - x0, y1 - y0]),
                     "hints": r(Screen { bar: true, ..m }.bar()) })
@@ -614,6 +712,19 @@ impl FakeUi {
             }
         };
         found.and_then(key).ok_or_else(|| format!("game.ui: no window {a}"))
+    }
+
+    // Direct test actions can address scrolled-out controls, but only on the active page.
+    // A test may have just selected it without waiting for the next frame to host its visit.
+    fn direct_target(&self, a: &J) -> Result<(u32, u32), String> {
+        let key = self.target(a)?;
+        if let Some(root) = with(|g| g.core.pause_root_of(key)) {
+            self.tick(&Input::default());
+            if with(|g| g.core.hosted()) != Some(root) {
+                return Err("game.ui: control belongs to an inactive pause page".into());
+            }
+        }
+        Ok(key)
     }
 
     fn target(&self, a: &J) -> Result<(u32, u32), String> {

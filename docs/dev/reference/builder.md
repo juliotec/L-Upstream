@@ -18,6 +18,7 @@ and writes the game folder and its assets.
 | `crates/image` | The image: built from the code modules (laid out where Eden loads them, patched, relocated and bound) as `image.bin` and `image.json`, and read back as the lift lays it out |
 | `crates/cfg` | Discovery: the functions and their control flow, and the plan it gives (`cfg::plan`: the functions, tables, stubs) |
 | `crates/sites` | The [hook sites](hooks.md): the tables read, the signatures resolved, each site placed |
+| `crates/re-index` | The [reverse-engineering](reverse-engineering.md) code index: discovery's facts as files (`dev facts`, `dev disasm`) and the queries over them (`Longshot.exe mod re`) |
 | `crates/edits` | Every change Longshot makes to the game's functions as mid IR edits, in Rust data: each site's form, the supported build's patches (the output size, the gameplay HUD's wrapper), the host's entry hooks of the SDK's functions; per function, with a content key |
 | `crates/mir` | The mid IR: a function's blocks of typed SSA values over the guest state's locations, a verifier, a text dump |
 | `crates/sem` | Each instruction's semantics, from the Arm ARM, as mid IR: every integer, memory, atomic, system, floating-point and Advanced SIMD form the game uses |
@@ -360,6 +361,27 @@ it twice gives the same bytes. One instruction of one function changed (as an Ex
 written again, 11 MB. One site's table entry changed: the one unit of its function. A lowering detail changed in the IR
 writer: every unit lifted, only the units whose text changed written.
 
+### Smaller lifted code
+
+`LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write three things
+smaller. What the game sees is the same; the host's diagnostics may see a register stored earlier (below, `sync`):
+
+- `marks`: a page mark tests the bit of its first page alone. A mark spans 4 KB at most, so it ends on that page or the
+  next, and the host sets the bits of each GPU mapping's guest pages, at whatever GPU address, and of the page before
+  (`host/nvdrv.c` `map_add`, `host/mark_bitmap.c`): a mark that ends on a GPU page starts on a page whose bit is set
+  (`host/tests/marks/map_pages.c`). The marks are made in `@lifter.mark`, one internal function of each unit that keeps
+  every register; with `mark_calls` the test is there too.
+- `slow`: an interrupt poll's call goes through `@lifter.poll`, its branch unlikely, and the float slow paths' helpers are
+  called the same way (`preserve_mostcc`): the general registers live there stay in registers. The vectors are the
+  caller's to keep: a helper that kept them too (`preserve_allcc`) would give back the 256-bit registers and then clear
+  their upper halves, as LLVM puts a `vzeroupper` before its return.
+- `sync`: where a location is written on some ways into a block and not on others, and every way on gives it to the
+  context before it is written again, it is stored on the ways that wrote it. Without it the store is made at that later
+  point, and the ways that did not write it load it only to store it back. A host fault between the two points (a crash
+  record's registers, or `HOS_CHAIN`'s link register at a poll) shows the stored value where the plain code shows the one
+  before: the guest never sees it. `sync::check` follows each function's slots and
+  context on their own and finds a stale one; a builder with debug assertions runs it on every function it lifts.
+
 ## Units
 
 Functions go into units in address order, the profile's hot ones into `lifted_hot_*` units of their own, and the
@@ -501,7 +523,10 @@ pack at the end of its file (`builder/crates/build-driver/src/sources.rs`, the p
 `longshot-packager release sources` makes the pack):
 
 - **the tree** it builds from: `host/`, `gpu/`, the `third_party/` and `assets/` the build reads, the release's name
-  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`);
+  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`), and the Rust crates' licence notices
+  (`assets/licenses/rust-crates.txt`, untracked: `scripts/longshot_builder.py game-rust` makes them in the tree with
+  `scripts/rust_notices.py` before the pack, and the release fails when they can't be made; a build copies them into
+  the game folder's `data/licenses/`, and a developer's builder, which carries none, logs that it has none);
 - **the build tools**, `tools.lock`'s for its platform, each at `tools/<name>/` in the tree.
 
 In the pack's tree is **the game's Rust**, `liblongshot_rs.a` built from that tree for the program's platform, at

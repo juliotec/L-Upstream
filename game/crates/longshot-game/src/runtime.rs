@@ -487,15 +487,15 @@ fn services_with_options(options: Arc<dyn api::settings::OptionsFile>) -> Servic
 
 /// The content stage, at `game_init` (the host's main thread, before the guest's first instruction): each loading
 /// mod's content module run in a runtime of its own, on services of the stage's own (`Loader::content_stage`). The
-/// declarations reach the runtime's services through the loader at its start. Nothing is made when no mod has a
-/// content module.
-pub fn content_stage(loader: &mut Loader, rom: &dyn content::merge::Rom, saves: &profiles::Run) {
+/// declarations reach the runtime's services through the loader at its start. The modules' sync reads read the game
+/// through `rom` (`game_init`'s, which the layers are then made from). Nothing is made when no mod has a content module.
+pub fn content_stage(loader: &mut Loader, saves: &profiles::Run, rom: &Arc<content::merge::HostRom>) {
     if !loader.has_content_modules() {
         return;
     }
     let mut services = stage_services(saves);
     let mut runner = script::ContentModules::new(script::NATIVES);
-    let n = loader.content_stage(&mut services, &mut runner, rom);
+    let n = loader.content_stage(&mut services, &mut runner, Arc::clone(rom) as Arc<dyn content::merge::Rom>);
     host_sys::log::info(&format!("game: the content stage ran ({n} mods' content added)"));
 }
 
@@ -517,8 +517,8 @@ fn stage_services(saves: &profiles::Run) -> Services {
 /// its RomFS and size table, and a mod's content stage run again on services of the stage's own.
 #[derive(Debug)]
 pub struct HotLayers {
-    /// The player's game and the host's files, as `game_init` read them.
-    pub rom: content::merge::HostRom,
+    /// The player's game and the host's files, as `game_init` read them (the content stage's too).
+    pub rom: Arc<content::merge::HostRom>,
     /// The run's save profile, as `game_init` chose it.
     pub saves: profiles::Run,
 }
@@ -528,7 +528,10 @@ impl api::loader::LayersHost for HotLayers {
         &content::layers::LAYERS
     }
     fn rom(&self) -> &dyn content::merge::Rom {
-        &self.rom
+        self.rom.as_ref()
+    }
+    fn stage_rom(&self) -> Arc<dyn content::merge::Rom> {
+        Arc::clone(&self.rom) as Arc<dyn content::merge::Rom>
     }
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost> {
         Some(&content::restbl::HostSizes)
@@ -539,7 +542,7 @@ impl api::loader::LayersHost for HotLayers {
     fn stage(&self, loader: &mut Loader, id: &str) -> bool {
         let mut services = stage_services(&self.saves);
         let mut runner = script::ContentModules::new(script::NATIVES);
-        loader.content_stage_one(&mut services, &mut runner, &self.rom, id)
+        loader.content_stage_one(&mut services, &mut runner, Arc::clone(&self.rom) as Arc<dyn content::merge::Rom>, id)
     }
 }
 
@@ -566,9 +569,13 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
     services.set_log_rings(rings.clone());
     let worker_rings = rings.clone();
     let worker_root = paths::modpack().unwrap_or(user).join("modstore");
-    let worker_services: script::worker::WorkerServices = Arc::new(move |id, root| {
-        // (a worker reaches longshot/log and longshot/files only: services of its own over the same places, its mod's
-        // folder read through the game's disk, a store mod's too)
+    // (the workers' content.read: one reader of the RomFS the game is served, for every worker)
+    let worker_reader: Arc<dyn api::services::host::ContentReader> = Arc::new(crate::reader::RomfsReader::default());
+    // (and the mods' own items by id, as their mods' services name them)
+    let worker_share = services.worker_share();
+    let worker_services: script::worker::WorkerServices = Arc::new(move |id, root, grants| {
+        // (a worker reaches longshot/log, longshot/files and content.read only: services of its own over the same
+        // places, its mod's folder read through the game's disk, a store mod's too)
         let mut s = Services::new(ServicesConfig {
             disk: disk(),
             storage_root: worker_root.clone(),
@@ -582,6 +589,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
         });
         s.set_mod_root(id, Some(root.to_path_buf()));
         s.set_log_rings(worker_rings.clone());
+        s.for_worker(id, Some(Arc::clone(&worker_reader)), worker_share.clone(), grants);
         Box::new(s) as Box<dyn api::bindings::ApiServices>
     });
     let scripts = QuickJsHost::new(script::NATIVES, Box::new(script::ServiceHooks), worker_services);
@@ -653,6 +661,11 @@ pub fn frame(main: &MainThread, frame: u64) {
         }
         if fog_moved {
             rt.services.refresh_menu_settings();
+        }
+        // (the maps' places are in the UI's target pixels, `ui.screen()`'s: before the services read the maps)
+        if let Some([w, h]) = game_ui::core::picture() {
+            #[allow(clippy::cast_precision_loss)]
+            game_core::map::set_hud_size([w as f32, h as f32]);
         }
         // (the workers' messages are delivered at the services' together step)
         game_sites::cost_step!("services", rt.services.frame(main, Phase::Acquire, frame, dt, &mut rt.scripts));
