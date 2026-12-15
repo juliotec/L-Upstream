@@ -3,16 +3,18 @@
 An F2I_cbuf instruction with src_format F64 reads a 64-bit value from a constant
 buffer: the low 32-bit word at the buffer's byte offset and the high 32-bit word
 at the next one. UnpackCbuf only ever read the high word (byte offset * 4 + 4)
-and packed a hardcoded 0 as the low word, so every F64 read from a constant
-buffer was wrong (the low word was lost). The fix reads both words, like
+and packed a hardcoded 0 as the low word, so the converted integer was wrong
+whenever the low word changed it (a negative high word, or a value the rounding
+carries across the 2^32 boundary). The fix reads both words, like
 GetDoubleCbuf and GetPackedCbuf do.
 
 The fixture cuts UnpackCbuf from the real source and compiles it against stand-ins
 for the IR layer that record the calls it makes (Imm32, GetCbuf,
-CompositeConstruct, PackDouble2x32). It then translates one F2I_cbuf F64
-instruction and checks the IR: the constant buffer must be read twice (the low
-word at offset * 4 and the high word at offset * 4 + 4), and the low word must
-not be a hardcoded 0.
+CompositeConstruct, PackDouble2x32). It then calls the operand helper directly with a
+crafted instruction (the rounding bits are 0; the fixture never dispatches F2I_cbuf)
+and checks the IR: the constant buffer must be read twice (the low word at offset * 4
+and the high word at offset * 4 + 4), and the low lane must be the word read at the
+lower offset, not a hardcoded 0.
 
     python -I -B tests/py/test_f2i_cbuf_lower_word.py [--cxx g++]
 """
@@ -75,7 +77,7 @@ struct IREmitter {
     U32 GetCbuf(const U32& binding, const U32& byte_offset) const {
         calls.push_back("GetCbuf:binding=" + std::to_string(binding.imm) +
                         ":offset=" + std::to_string(byte_offset.imm));
-        return Value(2, 0);
+        return Value(2, byte_offset.imm);   // (distinct per read: the test checks which word reaches which lane)
     }
     Value CompositeConstruct(const Value& e1, const Value& e2) const {
         calls.push_back("CompositeConstruct:lo=" + std::to_string(e1.kind) +
@@ -133,11 +135,10 @@ def main(argv=None):
         if r.returncode:
             print(r.stdout + r.stderr)
             raise SystemExit("FAIL: the fixture did not build")
-        # UnpackCbuf only reads the offset and binding fields: offset=2 (bit 21),
-        # binding=0. The low word is at byte offset 8 and the high word at byte 12.
-        # rounding=Trunc(3), offset=2 (byte 8), binding=0. offset*4 = 8, the low word
-        # is at byte 8 and the high word at byte 12.
-        insn = "2097152"   # offset=2 (bit 21): byte offset 8, low word at 8, high at 12
+        # The fixture calls UnpackCbuf directly with the offset and binding fields set
+        # (offset=2, binding=1; the rounding bits are 0 and the fixture never dispatches
+        # F2I_cbuf). The low word is at byte offset 8 and the high word at byte 12.
+        insn = "17181966336"   # offset=2 (bit 21), binding=1 (bit 34): byte offset 8, low at 8, high at 12
         r = subprocess.run([str(exe), insn], capture_output=True, text=True, timeout=30)
         if r.returncode:
             print(r.stdout + r.stderr)
@@ -152,11 +153,18 @@ def main(argv=None):
         if offsets != [8, 12]:
             raise SystemExit("FAIL: the two words must be read at byte offsets 8 (low) and 12 "
                              "(high), got %s" % offsets)
+        # A nonzero binding: both reads must carry it, so a regression that dropped
+        # the binding or read it from the wrong field would be caught here.
+        bindings = [c.split("binding=")[1].split(":")[0] for c in cbuf_calls]
+        if bindings != ["1", "1"]:
+            raise SystemExit("FAIL: both GetCbuf reads must use binding 1, got %s" % bindings)
         # The low word must come from the buffer, not be a hardcoded 0.
-        low_zero = any("lo=1:loimm=0" in c for c in composite_calls)
-        if low_zero:
-            raise SystemExit("FAIL: the low word is a hardcoded 0, not read from the buffer: %s"
-                             % composite_calls)
+        # The low lane must be the word read at byte offset 8 and the high lane the word
+        # read at byte offset 12 (the stand-in returns the byte offset as the word's value,
+        # so a swapped CompositeConstruct would put 12 in the low lane and be caught here).
+        if not any("lo=2:loimm=8" in c and "hi=2:hiimm=12" in c for c in composite_calls):
+            raise SystemExit("FAIL: the low lane must be the word from byte offset 8 and the high "
+                             "lane the word from byte offset 12: %s" % composite_calls)
         print("two GetCbuf at offsets %s, low word from the buffer" % offsets)
     print("PASS: F2I_cbuf F64 reads both constant buffer words")
     return 0
