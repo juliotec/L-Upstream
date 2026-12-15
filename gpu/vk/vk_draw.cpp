@@ -11946,6 +11946,7 @@ struct HistoryImages {
     VkImageView view[2] = {};
     uint32_t w = 0, h = 0, cur = 0;
     uint64_t frame = 0;
+    uint64_t failed_frame = 0;   // (a history image's view last failed to make on this frame: at most one failing attempt, as the texture views')
 };
 /// (longshot) A mod's history blend (gfx.programs.blendHistory, program_hooks.h's HISTORY hook): after each of a program's
 /// draws, its first colour target (RGBA8, storable) evened out over frames with its own last result, in the hook's
@@ -12025,17 +12026,32 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
     HistoryImages& hi = hists[hk.program];
     end_pass(cmd); // History image transitions must be outside dynamic rendering.
     if (hi.w != w || hi.h != h) {
+        if (hi.failed_frame == texture_frame_no()) return;   // (a failed view is retried at most once per frame, as the texture views')
         for (int i = 0; i < 2; i++) mask_retire(hi.img[i], hi.mem[i], hi.view[i], texture_frame_no());   // (the old size's, given back later)
         for (int i = 0; i < 2; i++) {
             VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
             ic.imageType = VK_IMAGE_TYPE_2D, ic.format = VK_FORMAT_R8G8B8A8_UNORM;
             ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT;
             ic.tiling = VK_IMAGE_TILING_OPTIMAL, ic.usage = VK_IMAGE_USAGE_STORAGE_BIT;
-            if (!create_image(ic, hi.img[i], hi.mem[i])) { hi.w = hi.h = 0; return; }
+            if (!create_image(ic, hi.img[i], hi.mem[i])) {
+                hi.w = hi.h = 0, hi.failed_frame = texture_frame_no();
+                for (int j = 0; j <= i; j++) {
+                    if (hi.view[j]) vkDestroyImageView(dev.device, hi.view[j], nullptr), hi.view[j] = VK_NULL_HANDLE;
+                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]);
+                }
+                return;
+            }
             VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vc.image = hi.img[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
             vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]);
+            if (vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]) != VK_SUCCESS) {
+                hi.view[i] = VK_NULL_HANDLE; hi.w = hi.h = 0, hi.failed_frame = texture_frame_no();
+                for (int j = 0; j <= i; j++) {
+                    if (hi.view[j]) vkDestroyImageView(dev.device, hi.view[j], nullptr), hi.view[j] = VK_NULL_HANDLE;
+                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]);
+                }
+                return;
+            }
             VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
             ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -12047,7 +12063,7 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
             di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &ib;
             vkCmdPipelineBarrier2(cmd, &di);
         }
-        hi.w = w, hi.h = h, hi.frame = 0, hi.cur = 0;
+        hi.w = w, hi.h = h, hi.frame = 0, hi.cur = 0, hi.failed_frame = 0;
     }
     const uint64_t now_frame = texture_frame_no();
     const int valid = hi.frame && now_frame - hi.frame <= 3 ? 1 : 0;
@@ -14244,6 +14260,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         uint32_t width = 0, height = 0;
         VkFormat format = VK_FORMAT_UNDEFINED;
         uint64_t frame = 0;
+        uint64_t failed_frame = 0;   // (its view last failed to make on this frame: at most one failing attempt, as the texture views')
     };
     static History histories[2];
     History& history = histories[temporal ? 0 : 1];
@@ -14267,6 +14284,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         old_hist.erase(old_hist.begin() + (ptrdiff_t)i);
     }
     if (hist_w != size[0] || hist_h != size[1] || history.format != out->format) {
+        if (history.failed_frame == texture_frame_no()) return false;   // (a failed view is retried at most once per frame, as the texture views')
         // (the one before is kept for the while: work in flight may still use it)
         if (hist) old_hist.push_back({hist, hist_mem, hist_view, texture_frame_no()});
         hist = VK_NULL_HANDLE, hist_view = VK_NULL_HANDLE;
@@ -14274,11 +14292,21 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         ic.imageType = VK_IMAGE_TYPE_2D, ic.format = out->format;
         ic.extent = {size[0], size[1], 1}, ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT;
         ic.tiling = VK_IMAGE_TILING_OPTIMAL, ic.usage = VK_IMAGE_USAGE_STORAGE_BIT;
-        if (!create_image(ic, hist, hist_mem)) { hist = VK_NULL_HANDLE; return false; }
+        if (!create_image(ic, hist, hist_mem)) {
+            hist = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED;
+            history.failed_frame = texture_frame_no();
+            if (hist_mem) destroy_image(VK_NULL_HANDLE, hist_mem);   // (not in a command yet: given back at once)
+            return false;
+        }
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vc.image = hist, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
         vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCreateImageView(dev.device, &vc, nullptr, &hist_view);
+        if (vkCreateImageView(dev.device, &vc, nullptr, &hist_view) != VK_SUCCESS) {
+            hist_view = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED;
+            history.failed_frame = texture_frame_no();
+            destroy_image(hist, hist_mem);   // (not in a command yet: given back at once)
+            return false;
+        }
         VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};   // (UNDEFINED -> GENERAL, once)
         ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
         ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -14289,7 +14317,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &ib;
         vkCmdPipelineBarrier2(cmd, &di);
-        hist_w = size[0], hist_h = size[1], history.format = out->format, hist_frame = 0;
+        hist_w = size[0], hist_h = size[1], history.format = out->format, hist_frame = 0, history.failed_frame = 0;
     }
     // (bounded when the history is last frame's or so: a pause of the TAAU, a menu, starts again unbounded)
     const uint64_t now_frame = texture_frame_no();
