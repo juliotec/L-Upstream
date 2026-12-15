@@ -205,12 +205,24 @@ replace = [
 source = "gpu/vk/vk_draw.cpp"
 parts = [
   { between = ["    d.bias[0] = s.poly_offset[1]", "    // (longshot) the mods' depth bias"] },
-  { between = ["        if (tie) {", "    }\n    d.st = stencil"] },
+  { between = ["        if (tie) {", "    }\n    // (A D24 the device keeps as D32"] },
+  { between = ["    d.bias_unorm = dev.depth_bias_control", "    d.st = stencil && s.ds.st;"] },
   { between = [
-    "    if (DYN_CHANGED(bias)) vkCmdSetDepthBias(",
+    "    if (DYN_CHANGED(bias) || DYN_CHANGED(bias_unorm)) {",
     "    if (!cb.dyn_valid) vkCmdSetLineWidth",
   ] },
   { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "}\n#undef DYN_CHANGED"] },
+]
+
+[d24_bias_tail]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    d.bias[0] = s.poly_offset[1]", "    d.cull = sw().no_cull"] },
+  { between = ["    d.bias_unorm = dev.depth_bias_control", "    d.st = stencil && s.ds.st;"] },
+  { between = [
+    "    if (DYN_CHANGED(bias) || DYN_CHANGED(bias_unorm)) {",
+    "    if (!cb.dyn_valid) vkCmdSetLineWidth",
+  ] },
 ]
 
 [mask_retire]
