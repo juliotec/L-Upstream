@@ -41,6 +41,7 @@ MAXWELL = ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "frontend" / "max
 
 FIXTURE = r"""
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -96,7 +97,7 @@ struct P {
 // is measured against.
 // The reference reports whether it matched, so the fixture can compare the
 // decoder's own fallback flag (g_fallback) against the reference's matched
-// flag for every field (F4): a decoder that takes the fallback on a field the
+// flag for every field: a decoder that takes the fallback on a field the
 // reference matches (a dropped entry) is caught, not just a wrong opcode.
 struct ReferenceResult {
     bool matched;
@@ -112,24 +113,6 @@ ReferenceResult ReferenceDecode(u64 insn) {
     return { false, Opcode::NOP };
 }
 
-
-// An independent oracle: for each 16-bit field, does it match any real encoding,
-// and if so which one (first in X-macro order)? This is separate from
-// ReferenceDecode so the test can tell a valid NOP (a real match) from a decode
-// miss (the no-match fallback), which both return Opcode::NOP.
-struct OracleResult {
-    bool matched;
-    Opcode opcode;
-};
-
-OracleResult OracleMatch(u64 insn) {
-#define INST(name, cute, encode) \
-    if (auto const p = MaskValueFromEncoding(encode); (insn & p.first) == p.second) \
-        return { true, Opcode::name };
-#include "maxwell.inc"
-#undef INST
-    return { false, Opcode::NOP };
-}
 } // namespace Shader::Maxwell
 
 int main() {
@@ -151,13 +134,12 @@ int main() {
         g_fallback = 0;
         auto a = DecodeCounted(P(insn));
         auto b = ReferenceDecode(insn);
-        auto o = OracleMatch(insn);
         if (a != b.opcode) {
             if (mismatches < 8)
                 std::printf("mismatch field %u: cut=%d ref=%d\n", f, int(a), int(b.opcode));
             mismatches++;
         }
-        // F4: compare the decoder's own fallback flag against the reference's
+        // Compare the decoder's own fallback flag against the reference's
         // matched flag, for every field. The a == b.opcode check above cannot
         // tell a valid NOP (a real match) from a decode miss (the no-match
         // fallback) - both return Opcode::NOP - but these flags can: a decoder
@@ -169,7 +151,7 @@ int main() {
         if (!g_fallback && !b.matched)
             match_on_fallback++;
         if (a == Opcode::NOP) {
-            if (o.matched)
+            if (b.matched)
                 nop_by_match++;
             else
                 nop_by_miss++;
@@ -183,7 +165,7 @@ int main() {
         std::printf("FAIL: %d of 65536 fields decode differently from the linear scan\n", mismatches);
         return 1;
     }
-    // F4: the decoder's fallback path must line up with the reference's match
+    // The decoder's fallback path must line up with the reference's match
     // path, field for field - a dropped entry (fallback where the reference
     // matches) or a spurious one (a match where the reference misses) is a
     // table/scan divergence the opcode equality above would miss.
@@ -195,7 +177,7 @@ int main() {
         std::printf("FAIL: the decoder matched %d fields the linear scan misses (a spurious table entry)\n", match_on_fallback);
         return 1;
     }
-    // F4: the real NOP encoding must decode via a match, not the fallback, and
+    // The real NOP encoding must decode via a match, not the fallback, and
     // there must be at least one decode miss (the fallback path is exercised).
     if (nop_by_match == 0) {
         std::printf("FAIL: no field decoded to NOP via a real match (the real NOP encoding is missing or wrong)\n");
@@ -214,6 +196,37 @@ int main() {
                     max_comparisons, total);
         return 1;
     }
+    // A wall-clock timing of Decode, main's linear scan against the table (-O2, several runs):
+    // a count of comparisons is not a time, and a scan of immediates and a table of loads differ
+    // in more than the count. The corpus is the whole 16-bit opcode space (65536 fields), the same
+    // as the equality check above; each side is timed over several runs and the best kept, so a
+    // noisy run does not move the figure.
+    {
+        u64 corpus[65536];
+        for (u32 f = 0; f < 65536; ++f)
+            corpus[f] = u64(f) << 48;
+        constexpr int runs = 8;
+        auto best_scan = std::chrono::nanoseconds::max();
+        auto best_table = std::chrono::nanoseconds::max();
+        for (int r = 0; r < runs; ++r) {
+            auto t0 = std::chrono::steady_clock::now();
+            volatile size_t sink = 0;   // (volatile: -O2 must not fold the loop away)
+            for (u32 f = 0; f < 65536; ++f)
+                sink += (size_t)ReferenceDecode(corpus[f]).opcode;
+            auto t1 = std::chrono::steady_clock::now();
+            if (t1 - t0 < best_scan)
+                best_scan = t1 - t0;
+            t0 = std::chrono::steady_clock::now();
+            for (u32 f = 0; f < 65536; ++f)
+                sink += (size_t)DecodeCounted(P(corpus[f]));
+            t1 = std::chrono::steady_clock::now();
+            if (t1 - t0 < best_table)
+                best_table = t1 - t0;
+            (void)sink;
+        }
+        std::printf("timing over 65536 fields, best of %d runs (-O2): linear scan %lld ns, table %lld ns\n",
+                    runs, (long long)best_scan.count(), (long long)best_table.count());
+    }
     return 0;
 }
 """
@@ -231,7 +244,7 @@ def run(cxx):
     decode = block(source, "Opcode Decode(u64 insn)").replace(
         "Opcode Decode(u64 insn)", "Opcode DecodeCounted(P insn)", 1)
     # Record that the cut Decode took its no-match fallback, so the fixture can
-    # compare it against the reference's matched flag field for field (F4).
+    # compare it against the reference's matched flag field for field.
     decode = decode.replace(
         'ASSERT_MSG(false, "Invalid insn {:#016x}", insn);',
         'g_fallback = 1;\n    ASSERT_MSG(false, "Invalid insn {:#016x}", insn);', 1)
@@ -241,7 +254,7 @@ def run(cxx):
         tmp = Path(tmp)
         cpp, exe = tmp / "fixture.cpp", tmp / "fixture.exe"
         cpp.write_text(fixture, encoding="utf-8")
-        r = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra",
+        r = subprocess.run([cxx, "-std=c++20", "-O2", "-Wall", "-Wextra",
                             "-I" + str(vk / "compat"), "-I" + str(vk / "eden"),
                             "-I" + str(MAXWELL), str(cpp), "-o", str(exe)],
                            capture_output=True, text=True, timeout=600)
