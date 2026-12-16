@@ -173,8 +173,9 @@ def main(argv=None):
 class F2iCbufLowerWord(unittest.TestCase):
     def test_f2i_cbuf_f64_reads_both_words(self):
         cxx = os.environ.get("CXX", "")
-        cxx = cxx if "clang" in os.path.basename(cxx) else shutil.which("clang++")
-        self.assertTrue(cxx, "needs clang++ on PATH (or $CXX)")
+        cxx = cxx if cxx else (shutil.which("clang++") or shutil.which("g++"))
+        if not cxx:
+            self.skipTest("needs a C++ compiler (CXX, clang++ or g++)")
         main(["--cxx", cxx])
 
 
