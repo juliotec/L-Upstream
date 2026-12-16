@@ -6733,7 +6733,18 @@ bool flush_record(Flush& f, VkCommandBuffer cmd = VK_NULL_HANDLE) {
         r.imageExtent = {p.g.w, p.g.h, p.g.d};
         c.push_back(r);
     }
-    vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, f.buf, (uint32_t)c.size(), c.data());
+    if (is_depth_texture(&t)) {
+        // (a depth target is created in, and usually left in, DEPTH_STENCIL_ATTACHMENT_OPTIMAL or READ_ONLY_OPTIMAL; the copy
+        // must name the layout the image is really in: move it to TRANSFER_SRC_OPTIMAL, copy, and move it back, as the
+        // compaction's depth copy does. texture_transition_layout tracks the layout, and rb_cmd is submitted and waited on
+        // before the CPU reads the staging, so the tracked layout is the one in effect when the copy runs.)
+        const VkImageLayout before = t.layout;
+        texture_transition_layout(cmd, &t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.buf, (uint32_t)c.size(), c.data());
+        texture_transition_layout(cmd, &t, before);
+    } else {
+        vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, f.buf, (uint32_t)c.size(), c.data());
+    }
     f.ring = rec::ring_mark();
     return f.ok = true;
 }
