@@ -104,6 +104,7 @@
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
+std::mutex sparse_mu;   // (the sparse binds' lock; at mkwvk scope so every function in the file can hold it)
 namespace {
 
 uint64_t mix(uint64_t h, uint64_t v) {
@@ -4450,7 +4451,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
                                     std::memcpy(&v, p + i, 8);
                                     any |= v;
                                 }
-                                if (e - a & 7) {   // (the bytes past the last whole word)
+                                if ((e - a) & 7) {   // (the bytes past the last whole word)
                                     const uint64_t r = e - (e - a) % 8;
                                     uint64_t v = 0;
                                     std::memcpy(&v, p + r, e - r);
@@ -4477,10 +4478,16 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
                     // (a run that zeroes a block already bound must still copy, or the old texels stay visible; a
                     // block never bound reads zero unbound, so its zero copy is dropped and left unallocated)
                     const bool single = tex.sparse_req.formatProperties.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT;
-                    const bool tail_bound =
-                        level >= tex.sparse_req.imageMipTailFirstLod &&
-                        (single ? !tex.tail_bound.empty() && tex.tail_bound[0] : layer < tex.tail_bound.size() && tex.tail_bound[layer]);
-                    const std::vector<uint8_t>* tiles = level < tex.sparse_req.imageMipTailFirstLod ? &tex.tiles[(size_t)layer * tex.levels + level] : nullptr;
+                    bool tail_bound = false;
+                    const std::vector<uint8_t>* tiles = nullptr;
+                    {   // (sparse_mu: sparse_queue/sparse_unqueue write these under it, and a parallel recording may
+                        // texture_resident the same texture while this upload runs)
+                        std::lock_guard lk(sparse_mu);
+                        tail_bound =
+                            level >= tex.sparse_req.imageMipTailFirstLod &&
+                            (single ? !tex.tail_bound.empty() && tex.tail_bound[0] : layer < tex.tail_bound.size() && tex.tail_bound[layer]);
+                        tiles = level < tex.sparse_req.imageMipTailFirstLod ? &tex.tiles[(size_t)layer * tex.levels + level] : nullptr;
+                    }
                     const uint32_t ntx_abs = (std::max(1u, tex.width >> level) + gr.width - 1) / gr.width;   // (the level's sparse-block grid, as sparse_queue makes it)
                     bool some = false;
                     for (uint32_t ty = 0; ty < ty1 - ty0 + 1; ty++)
@@ -7300,7 +7307,6 @@ void texture_watch_prog(uint64_t prog) {
 }
 
 namespace {
-std::mutex sparse_mu;
 std::vector<VkSparseImageMemoryBind> sparse_binds;   // (what the next flush binds, under sparse_mu)
 std::vector<VkSparseMemoryBind> sparse_opaque;
 VkDeviceSize sparse_added = 0;
