@@ -14821,7 +14821,7 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
                 hi.w = hi.h = 0, hi.failed_frame = texture_frame_no();
                 for (int j = 0; j <= i; j++) {
                     if (hi.view[j]) vkDestroyImageView(dev.device, hi.view[j], nullptr), hi.view[j] = VK_NULL_HANDLE;
-                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]);
+                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]), hi.img[j] = VK_NULL_HANDLE, hi.mem[j] = nullptr;
                 }
                 return;
             }
@@ -14832,17 +14832,21 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
                 hi.view[i] = VK_NULL_HANDLE; hi.w = hi.h = 0, hi.failed_frame = texture_frame_no();
                 for (int j = 0; j <= i; j++) {
                     if (hi.view[j]) vkDestroyImageView(dev.device, hi.view[j], nullptr), hi.view[j] = VK_NULL_HANDLE;
-                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]);
+                    if (hi.img[j]) destroy_image(hi.img[j], hi.mem[j]), hi.img[j] = VK_NULL_HANDLE, hi.mem[j] = nullptr;
                 }
                 return;
             }
+        }
+        // (the barriers go after both views are made: a failure at i == 1 must not
+        // destroy image 0, whose barrier is already recorded in cmd)
+        for (int i = 0; i < 2; i++) {
             VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
             ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             ib.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
             ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
             ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            ib.image = hi.img[i], ib.subresourceRange = vc.subresourceRange;
+            ib.image = hi.img[i], ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &ib;
             vkCmdPipelineBarrier2(cmd, &di);
@@ -17820,7 +17824,6 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
         if (!create_image(ic, hist, hist_mem)) {
             hist = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED;
             history.failed_frame = texture_frame_no();
-            if (hist_mem) destroy_image(VK_NULL_HANDLE, hist_mem);   // (not in a command yet: given back at once)
             return false;
         }
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -17830,6 +17833,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
             hist_view = VK_NULL_HANDLE; hist_w = hist_h = 0, history.format = VK_FORMAT_UNDEFINED;
             history.failed_frame = texture_frame_no();
             destroy_image(hist, hist_mem);   // (not in a command yet: given back at once)
+            hist = VK_NULL_HANDLE, hist_mem = nullptr;
             return false;
         }
         VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};   // (UNDEFINED -> GENERAL, once)

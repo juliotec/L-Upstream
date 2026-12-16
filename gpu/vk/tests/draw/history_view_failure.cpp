@@ -29,8 +29,29 @@ unsigned images = 0, dispatches = 0;
 // (the Nth next vkCreateImageView call fails, 1 the immediate next: the failure's stand-in)
 unsigned fail_view_in = 0;
 unsigned fail_views = 0, null_hist_views = 0, hist_creates = 0, mask_views = 0;
+// (the real destroy_image frees the image and its memory: a handle freed twice is a
+// double free. The stand-in records what was freed and CHECKs a second free, so the
+// history paths that free a handle and then retire it again (the freed handle still
+// set) are caught. Reap after 120 frames, as mask_reap does, so a handle freed and
+// then retired is the one that is freed twice.)
+struct Freed { VkImage image; VmaAllocation mem; uint64_t frame; };
+std::vector<Freed> freed;
+void destroy_image(VkImage image, VmaAllocation mem) {
+  if (image) {
+    for (const auto& f : freed)
+      if (f.image == image) CHECK(false);   // (a second free of the same image)
+    freed.push_back({image, mem, frame});
+  }
+}
+void reap_freed() {
+  for (size_t i = 0; i < freed.size();) {
+    if (frame - freed[i].frame < 120) { i++; continue; }
+    freed.erase(freed.begin() + (ptrdiff_t)i);
+  }
+}
 void reset() {
   images = dispatches = fail_view_in = fail_views = null_hist_views = hist_creates = mask_views = 0;
+  freed.clear();
   frame = 10;
 }
 bool scene_rgba16f() { return tone; }
@@ -63,7 +84,6 @@ VkResult texture_compute_pipeline(const VkComputePipelineCreateInfo&, VkPipeline
 void vkDestroyShaderModule(VkDevice, VkShaderModule, const VkAllocationCallbacks*) {}
 VkResult vkCreateSampler(VkDevice, const VkSamplerCreateInfo*, const VkAllocationCallbacks*, VkSampler* p) { *p = handle<VkSampler>(++next_handle); return VK_SUCCESS; }
 void vkDestroyImageView(VkDevice, VkImageView, const void*) {}
-void destroy_image(VkImage, VmaAllocation) {}
 bool create_image(const VkImageCreateInfo&, VkImage& image, VmaAllocation& mem, bool dedicated = false, bool target = false,
                   bool textures = false, void* need = nullptr) {
   (void)dedicated, (void)target, (void)textures, (void)need;
@@ -148,6 +168,11 @@ TEST_CASE("history_blend: a failed history view invalidates the size cache and t
   ++frame;
   blend();
   CHECK((fail_views == 2 && hist_creates == 6 && null_hist_views == 0 && images == 9));
+  // (120 frames on: the retired handles are reaped. A handle the failure path freed and
+  // then retired again is freed twice here, caught by destroy_image's CHECK)
+  frame += 120;
+  blend();   // (drives mask_reap, which frees the handles retired 120 frames ago)
+  reap_freed();
 }
 
 TEST_CASE("typed_upscale: a failed history view invalidates the size and format caches and the next call re-creates it") {
@@ -166,4 +191,9 @@ TEST_CASE("typed_upscale: a failed history view invalidates the size and format 
   out.width = 64, out.height = 32;
   ++frame;
   CHECK((upscale() && fail_views == 1 && hist_creates == 2 && null_hist_views == 0 && images == 3));
+  // (120 frames on: the retired handles are reaped. A handle the failure path freed and
+  // then retired again is freed twice here, caught by destroy_image's CHECK)
+  frame += 120;
+  upscale();   // (drives the old_hist reap, which frees the handles retired 120 frames ago)
+  reap_freed();
 }
