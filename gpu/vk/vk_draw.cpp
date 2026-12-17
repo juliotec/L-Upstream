@@ -9742,7 +9742,11 @@ int dyn_pack(const NvnState& s, const Targets& at, VkPrimitiveTopology topo, boo
     up[6] = s.stencil_value_mask[0], up[7] = s.stencil_value_mask[1];
     up[8] = s.stencil_mask[0], up[9] = s.stencil_mask[1];
     up[10] = at.width, up[11] = at.height, up[12] = (uint32_t)at.n, up[13] = (uint32_t)at.depth_format;
-    up[14] = at.depth != nullptr;
+    // (the depth's NVN format too: bias_unorm is true only for an NVN D24 kept as D32, and the key must not let a
+    // native D32F draw and a D24-as-D32 draw with the same depth_format share the cached bias unit)
+    const bool d24_as_d32 = at.depth && (at.depth->nvn_format == NVN_FORMAT_DEPTH24 ||
+                                         at.depth->nvn_format == NVN_FORMAT_DEPTH24_STENCIL8);
+    up[14] = (at.depth != nullptr) | (d24_as_d32 ? 2u : 0u);
     up[15] = (uint32_t)s.color.blend_en, up[16] = s.chmask.mask;
     up[17] = (uint32_t)topo, up[18] = mesh ? 1u : 0u;
     up[19] = s.restart ? 1u : 0u, up[20] = s.raster_discard ? 1u : 0u, up[21] = s.depth_clamp ? 1u : 0u, up[22] = s.ms.a2c ? 1u : 0u;

@@ -17,6 +17,8 @@ ls_test(jitter_tie_bias_replay SOURCES jitter_tie_bias.cpp NO_DOCTEST CUTS tie_c
         FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(d24_bias_tail SOURCES d24_bias_tail.cpp CUTS d24_bias_tail tie_dyn_types
         NEEDS vulkan_headers FLAGS -Wno-everything)
+ls_test(d24_bias_key SOURCES d24_bias_key.cpp CUTS d24_bias_key dyn_same
+        NEEDS vulkan_headers FLAGS -Wno-everything)
 ls_test(mask_history_retire SOURCES mask_history_retire.cpp CUTS mask_retire)
 ls_test(mesh_args_cleanup SOURCES mesh_args_cleanup.cpp NO_DOCTEST CUTS mesh_args FLAGS -O0 WARN)
 ls_test(history_guard SOURCES history_guard.cpp CUTS history_guard FLAGS -Wall -Wextra)
