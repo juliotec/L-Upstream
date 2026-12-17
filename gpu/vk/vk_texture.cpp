@@ -241,7 +241,7 @@ namespace {
 /// The class an image format shares images by (see the top of the file)
 uint32_t format_class(VkFormat vf, int nvn_format, int bpb, bool astc_decoded) {
     if (astc_decoded) return 0x30000u | (uint32_t)(nvn_format - 0x79) % 14;
-    if (is_depth_format(vf)) return 0x10000u | (uint32_t)vf | ((uint32_t)nvn_format << 16);   // (the guest's depth format in the key: a DEPTH24 and a DEPTH32F over the same address are different textures where the D24 fallback is active, vk_formats.cpp depth24_or_32)
+    if (is_depth_format(vf)) return 0x10000u | (uint32_t)vf | ((uint32_t)nvn_format << 20);   // (the guest's depth format in the key: a DEPTH24 and a DEPTH32F over the same address are different textures where the D24 fallback is active, vk_formats.cpp depth24_or_32)
     if (is_bc(vf) || is_astc(vf)) return 0x20000u | (uint32_t)linear_twin(vf);
     int from = 0;
     widened(vf, &from);
