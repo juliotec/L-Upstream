@@ -391,6 +391,7 @@ replace = [["bool upload_astc_gpu(", ";\nbool upload_astc_gpu("]]
 [tsp_cpu_slice]
 source = "gpu/vk/vk_texture.cpp"
 between = ["                    if (!some) continue;\n                }\n", "                copies.push_back(c);"]
+end_first = true
 replace = [["                    if (!some) continue;\n                }\n", ""]]
 
 # (batch 23-24: texel buffer views owned by their import buffer, released before it is destroyed)
