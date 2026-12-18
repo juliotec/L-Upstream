@@ -1,6 +1,7 @@
 // vk_draw.cpp pipeline_cache_save (cut) with the driver's data and the file's calls faulted: allocation failures in the
 // caller, the worker and the thread's start, bad API results, short writes; unchanged data not written again, in-play growth,
 // a save between two serial builds, the file not read (issue 388). Each case a fresh child (detached workers).
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "std_all.h"
 #include <condition_variable>
@@ -34,8 +35,12 @@ void operator delete[](void* p, std::size_t) noexcept { ::operator delete(p); }
 
 using VkResult = int;
 constexpr VkResult VK_SUCCESS = 0, VK_ERROR_UNKNOWN = -13;
+#include <shared_mutex>
 struct { int device = 1; } dev;
 int pcache = 2;
+// (vk_draw.cpp: a merge into pcache holds pcache_mu alone, and a save's reads of its data hold it shared where the worker caches
+// are on, MoltenVK's, pcache_use_held; off here, as on every other driver)
+std::shared_lock<std::shared_mutex> pcache_use_held() { return std::shared_lock<std::shared_mutex>(); }
 std::string pcache_path;
 std::atomic<int64_t> pcache_built_since_save{32};
 std::atomic<std::size_t> pcache_saved_size{0};
@@ -46,7 +51,7 @@ std::atomic<Fault> fault{NONE};
 std::atomic<int> queries{0}, copies{0}, writes{0}, replacements{0}, save_errors{0}, start_errors{0};
 std::atomic<bool> copy_blocked{false}, allow_copy{false}, allow_entrants{false};
 std::atomic<int> in_flight{0}, max_in_flight{0};
-std::atomic<int> claim_failed{0};   // (F2: a caller's failed initial exchange, acknowledged before the worker is released)
+std::atomic<int> claim_failed{0};   // (a caller's failed initial exchange, acknowledged before the worker is released)
 std::atomic<bool> hold_entrants{false};
 std::atomic<int> entrants_in{0};
 // The claim-contention case wraps the cut function's busy flag in this stand-in, whose load() joins a two-thread
@@ -56,7 +61,7 @@ std::atomic<bool> barrier_armed{false};
 int barrier_count{0};  // 0 = nobody at the barrier; 1 = one waiter holding; 2 = both arrived, release.
 std::mutex barrier_mutex;
 std::condition_variable barrier_cv;
-thread_local bool claimed = false;   // (F2: per-caller, set on its failed initial exchange so the wait loop does not re-count it)
+thread_local bool claimed = false;   // (per-caller, set on its failed initial exchange so the wait loop does not re-count it)
 struct ClaimBarrierAtomic {
     std::atomic<bool> value{false};
     ClaimBarrierAtomic() = default;
@@ -77,7 +82,7 @@ struct ClaimBarrierAtomic {
     }
     bool exchange(bool v) {
         const bool prev = value.exchange(v);
-        if (prev && !claimed) {   // (F2: the caller's failed initial exchange, acknowledged before the worker is released)
+        if (prev && !claimed) {   // (the caller's failed initial exchange, acknowledged before the worker is released)
             claimed = true;
             ++claim_failed;
         }
@@ -383,8 +388,8 @@ static int run(const std::string& name) {
         // together, while the fix's exchange never joins and lets only one in. The background save is held in the copy
         // stub (BLOCK_COPY); the copy stub holds the entrants (hold_entrants) and counts the save bodies in flight
         // (in_flight), so a double entry piles up and shows as max_in_flight > 1.
-        // (F2) Each caller's failed initial exchange is acknowledged by the stand-in before the worker is released, so
-        // both callers have attempted the claim when the worker is released. (F3) The overlap is caught by the
+        // Each caller's failed initial exchange is acknowledged by the stand-in before the worker is released, so
+        // both callers have attempted the claim when the worker is released. The overlap is caught by the
         // final max_in_flight check: in the split claim both save bodies pile up in the copy stub at once,
         // so max_in_flight reaches 2; the fix serializes the entrants, so it stays at 1.
         pcache_built_since_save = 32;
@@ -401,17 +406,17 @@ static int run(const std::string& name) {
         std::atomic<bool> a_finished{false}, b_finished{false};
         std::thread a([&] { pipeline_cache_save(true); a_finished = true; });
         std::thread b([&] { pipeline_cache_save(true); b_finished = true; });
-        // (F2) Wait for both callers to acknowledge their failed initial exchange before releasing the worker.
+        // Wait for both callers to acknowledge their failed initial exchange before releasing the worker.
         while (claim_failed.load() < 2 && std::chrono::steady_clock::now() < end) Sleep(1);
         EXPECT(claim_failed.load() >= 2);
-        // (F3) Release the worker: it finishes, and its Done drops busy=false. In the split claim the waiters read false
+        // Release the worker: it finishes, and its Done drops busy=false. In the split claim the waiters read false
         // in lock-step (the barrier) and enter together, piling up in the copy stub (hold_entrants holds them); the
         // fix lets only one in, so the pile-up never reaches two.
         allow_copy = true;  // The worker finishes, and its Done drops busy=false.
-        // (F3) In the split claim the waiters read false in lock-step (the barrier) and pile up in the copy
+        // In the split claim the waiters read false in lock-step (the barrier) and pile up in the copy
         // stub (hold_entrants holds them): wait for two bodies in flight. The fix serializes the entrants,
         // so the wait times out and the pile-up never forms.
-        const auto settle = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        const auto settle = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
         while (entrants_in.load() < 2 && std::chrono::steady_clock::now() < settle) Sleep(1);
         allow_entrants = true;  // Release the entrants: they finish the save body.
         a.join();

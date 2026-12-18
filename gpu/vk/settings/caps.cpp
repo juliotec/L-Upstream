@@ -5,12 +5,37 @@
 #include "vk_rt.h"   // (rt::scene_supported: whether the Ray tracing rows are offered)
 #include "rt_offered.h"
 #include "vk_reflex.h"   // (reflex_fg_holds_on: the NVIDIA Reflex row's hint)
+#include "vk_shader.h"   // (program_upscale_flags: cached left-out and software-multiply networks)
+#include "game_upscale_policy.h"   // (shared gameplay upscaling fallback decision)
+#include "shader_recompiler/backend/spirv/mma_layout.h"   // (mma_software, mma_wmma16: Game's own fallback hint)
 
 namespace mkwvk {
 
 namespace {
 /// A name copied into a fixed field, NUL-ended, cut at a character's end (caps_name)
 void put_name(char* out, size_t cap, const std::string& name) { caps_name(out, cap, name.c_str()); }
+/// Gameplay upscaling path for `Game's own` on this GPU (shared with vk_shader.cpp / vk_draw.cpp).
+game_upscale_policy::Path game_upscale_path() {
+    if (!dev.coopmat_ready.load(std::memory_order_acquire)) return game_upscale_policy::Path::Native;
+    const uint64_t key = game_upscale_policy::gameplay_key_for_resolution(effective_resolution_id());
+    static const bool no_f16 = env_on("RX_VK_NO_F16");
+    static const char* const env_network_keep = getenv("RX_VK_NETWORK_KEEP");
+    static const char* const env_taau_keys = getenv("RX_VK_TAAU_KEYS");
+    game_upscale_policy::Inputs in{};
+    in.native_mma = dev.native_mma;
+    in.mma_software = Shader::Backend::SPIRV::mma_software;
+    in.networks_left_out = dev.policy.networks_left_out;
+    in.mma_wmma16 = Shader::Backend::SPIRV::mma_wmma16;
+    const ProgramUpscaleFlags flags = program_upscale_flags(key);
+    in.wmma16_fits = !flags.software;
+    in.cached_left_out = flags.left_out;
+    in.no_f16 = no_f16;
+    in.shader_f16 = dev.vk12.shaderFloat16;
+    in.push_descriptor = dev.push_descriptor && vkCmdPushDescriptorSetKHR != nullptr;
+    in.env_network_keep = env_network_keep;
+    in.env_taau_keys = env_taau_keys;
+    return game_upscale_policy::classify(key, in);
+}
 }  // namespace
 
 namespace {
@@ -65,7 +90,7 @@ int fill_capabilities(LsCapabilities* out) {
     out->framegen_most = 8;   // (Frame generation's 8x: DLSS FG's own most is the row's line, framegen_capped)
     out->auto_tier = (uint8_t)std::clamp(auto_choice.tier, 0, 5);
     out->auto_upscaler = (uint8_t)std::clamp(auto_choice.upscaler, 0, (int)ur::kUpscalers - 1);   // (the game's Auto, #2434)
-    out->auto_resolution = (uint8_t)std::clamp(auto_choice.resolution, 0, ur::kValues - 1);
+    out->auto_resolution = scale_twelfth::is_valid_twelfth(auto_choice.resolution) ? (uint8_t)auto_choice.resolution : 0u;
     std::lock_guard lk(settings_mu);
     // (each list's ids beside its names: the game keeps the chosen device's id, and its name for while it is unplugged;
     // the audio, monitor and NFC lists are the game's own, api services/devices.rs)
@@ -112,7 +137,7 @@ int fill_capabilities(LsCapabilities* out) {
 }
 
 int fill_renderer_status(LsRendererStatus* out) {
-    if (!out) return 0;
+    if (!out || (out->size != 0 && out->size < sizeof(LsRendererStatus))) return 0;
     *out = LsRendererStatus{};
     out->size = sizeof(LsRendererStatus);
     out->layout = LS_CAPS_LAYOUT;
@@ -120,6 +145,7 @@ int fill_renderer_status(LsRendererStatus* out) {
     out->upscaler = family == HOS_UPSCALER_DLSS ? LS_RUNNING_DLSS
                     : family == HOS_UPSCALER_FSR ? LS_RUNNING_FSR
                     : family == HOS_UPSCALER_XESS ? LS_RUNNING_XESS : LS_RUNNING_NONE;
+    out->running_upscaler = (uint8_t)(std::clamp(upscaler(), 0, (int)ur::kUpscalers - 1) + 1);
     out->memory_tier = (uint8_t)std::clamp(memory_tier_now(), 0, 5);
     out->render_thread = (uint8_t)((render_thread_wanted() ? 1 : 0) | (recorder_thread_wanted() ? 2 : 0));
     // (hdr_native, the rest: vk_replay.cpp renderer_status)
@@ -137,12 +163,15 @@ int fill_renderer_status(LsRendererStatus* out) {
         // (MFG Unlocker: only on an RTX 20, 30 or 40 where DLSS FG can run, so no other GPU's DLLs are ever looked at)
         const int mfg_from = mfg_unlocker_experimental_from();
         const bool mfg = mfg_from != 0 && dlss_fg_unavailable() == 0 && mfg_unlocker_loaded();
+        const game_upscale_policy::Path upscale_path = game_upscale_path();
         out->row_bits = (filter_needed() ? 0u : LS_ROW_FILTER_UNNEEDED) |
                         (ur::cnn_for_vram(ur::MODEL_K, device_vram_bytes(), dlss_feature_quality()) ? LS_ROW_DLSS_SMALL_VRAM : 0u) |
                         (auto_hw_handheld.load(std::memory_order_relaxed) ? LS_ROW_HANDHELD : 0u) |
                         (reflex_fg_holds_on() ? LS_ROW_REFLEX_FG : 0u) |
                         (mfg && mfg_from == 2 ? LS_ROW_MFG_UNLOCKER_FROM_2X : 0u) |
-                        (mfg && mfg_from == 3 ? LS_ROW_MFG_UNLOCKER_FROM_3X : 0u);
+                        (mfg && mfg_from == 3 ? LS_ROW_MFG_UNLOCKER_FROM_3X : 0u) |
+                        (upscale_path == game_upscale_policy::Path::Fallback ? LS_ROW_GAME_UPSCALE_FALLBACK : 0u) |
+                        (upscale_path == game_upscale_policy::Path::Software ? LS_ROW_GAME_UPSCALE_SOFTWARE : 0u);
         if (const char* e = dlss_preset_env())
             out->dlss_env_preset = (uint8_t)ur::preset_letter(ur::dlss_preset(opts.dlss_model, e));
         // (NVIDIA Streamline and the Frame generation rows' restarts: settings/framegen.cpp framegen_status_bits)
@@ -153,12 +182,12 @@ int fill_renderer_status(LsRendererStatus* out) {
     // (what Auto (this PC) measured in play, for the game's tuning: auto_tune_measure)
     out->auto_load = auto_load.load(std::memory_order_relaxed);
     out->auto_load_serial = auto_load_serial.load(std::memory_order_acquire);
-    static_assert(LS_RES_VALUES == upscaler_rows::kValues, "LsRendererStatus.render_size: one per Render resolution value");
-    for (int v = 0; v < LS_RES_VALUES; v++) {   // (the Render resolution row's sizes, as the renderer draws them)
+    // (slot 0 holds the picture's whole output size; Rust facts.rs computes fixed twelfth and DRS floor sizes from it)
+    {
         uint32_t w = 0, h = 0;
-        if (v == 0) game_size(1.0f, w, h);   // (Auto has no size of its own: the picture's whole size, Dynamic res. min.'s notes' base)
-        else render_size_of(v, w, h);
-        out->render_size[v][0] = (uint16_t)std::min(w, 65535u), out->render_size[v][1] = (uint16_t)std::min(h, 65535u);
+        game_size(1.0f, w, h);
+        out->render_size[0][0] = (uint16_t)std::min(w, 65535u);
+        out->render_size[0][1] = (uint16_t)std::min(h, 65535u);
     }
     return 1;
 }

@@ -410,14 +410,14 @@
   }
 
   // The FakeGame members the real game refuses (the fake game's, testing_game/fake.js): what only a fake can set up or see
-  const FAKE_ONLY = new Set(["setActor", "removeActor", "setTarget", "setAttention", "damage", "spawnMaxLife", "dropFor", "giftCountFor", "priceFor", "scaleFor", "bottleFor", "allowRay", "contentData",
+  const FAKE_ONLY = new Set(["setActor", "removeActor", "setTarget", "lockOn", "setAttention", "damage", "spawnMaxLife", "dropFor", "giftCountFor", "priceFor", "scaleFor", "bottleFor", "allowRay", "contentData",
     "allowTextShown", "showText", "claimHeldBy", "modStats", "grant", "revoke", "removeFeature", "setState", "enterMap",
-    "toTitle", "setSetting", "setting", "answer", "hotReload", "turnOff", "turnOn", "checkPlace", "takeItem", "setHeld",
+    "toTitle", "setSetting", "setting", "answer", "hotReload", "turnOff", "turnOn", "checkPlace", "takeItem", "setHeld", "setMost",
     "setVersion", "saveGame", "loadSlot", "reload", "copySlot", "deleteSlot", "storedData", "storedFlags", "seedStorage",
-    "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "setGamePaused", "setGameHudShown",
+    "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "allowHideLockOn", "setGamePaused", "setGameHudShown",
     "ui", "input", "camera", "memory", "romfs", "stats", "sites", "audio", "net", "gfx", "content", "writes",
-    "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "rewards", "texts", "grants", "prompts", "controls", "claims",
-    "saveSlot", "reloads", "turnedOff", "paused", "hudHidden", "actionPrompt", "granted", "system", "devMode", "manifest", "modDir"]);
+    "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "setGait", "setEquipment", "lockOnBlocked", "rewards", "texts", "grants", "prompts", "controls", "claims",
+    "saveSlot", "reloads", "turnedOff", "paused", "hudHidden", "actionPrompt", "lockOnHidden", "granted", "system", "devMode", "manifest", "modDir"]);
 
   // ---- the run, in the real game ----
 

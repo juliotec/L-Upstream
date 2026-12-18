@@ -127,7 +127,9 @@ pub enum Codec {
     Mic,
     /// `gpu_device=<n>` and `gpu_device_id=<card>`.
     Gpu,
-    /// The Aspect ratio: `ultrawide=1` for the monitor's own shape, else `0` (the shape itself is `output_res`'s).
+    /// The Aspect ratio: `ultrawide=1` for the monitor's own shape, `0` the game's 16:9, `2` on a shape of the Output
+    /// resolution's sizes (`output::Output::aspect_shapes`), which the host reads as `!= 0`, as it did the list #2822
+    /// offered. An `output_res` of a shape of its own draws that shape whatever the line says, and the row shows it.
     Aspect,
     /// Not kept: a view of another setting (Dynamic resolution of Resolution, the multiplier of Frame generation,
     /// Custom output size of Output resolution).
@@ -147,6 +149,9 @@ pub enum Codec {
     /// The ReShade preset: `key=<id>` (`off`, `user` or `<mod id>:<preset>`, [`crate::reshade`]), the value its place
     /// in the list of presets installed.
     Preset,
+    /// Render resolution: canonical twelfth (`0` Dynamic or `4..=12` = `33%..=100%`) in memory and snapshot, serialized
+    /// as legacy disk integer `1..=9` in `settings.toml` while accepting both `0..=9` and `"auto"` / `"33%"`..`"100%"`.
+    Resolution,
 }
 
 named_enum::named_enum!(Codec {
@@ -163,6 +168,7 @@ named_enum::named_enum!(Codec {
     Theme => "theme",
     Binding => "binding",
     Preset => "preset",
+    Resolution => "resolution",
 });
 
 impl Codec {
@@ -327,7 +333,7 @@ pub struct NativeUse {
     /// The environment switch that sets it for a run (`"switch"`: `RX_VK_...`, `HOS_...`, in the game's process
     /// environment, which the builder makes with `longshot_env.txt` resolved), as `LONGSHOT_SET` would ([`switch_value`]); `gpu/vk/switches.def`'s `SETTING` row names it.
     pub switch: Option<String>,
-    /// A choice's switch value per option (`"switchValues"`, `""` for an option no value gives): with none, a choice
+    /// A choice's switch value per option (`"switchValues"`, `""` for an option no value gives, `a|b` for several spellings, `<empty>` for an empty value, `*` for any value no option names): with none, a choice
     /// of Auto, Off, On takes a switch's off (`0`, `off`, `false`, `no`) as Off and any other value as On, and any
     /// other choice its option's index.
     pub switch_values: Vec<String>,
@@ -355,22 +361,36 @@ pub struct NativeUse {
     pub restart_label: Option<String>,
 }
 
-/// A switch's off value (`0`, `off`, `false`, `no`, or empty).
-#[must_use]
-pub fn switch_off(text: &str) -> bool {
-    matches!(text.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no")
-}
-
 /// The value, as an options-file line writes it, that environment switch text `text` gives setting `d`
-/// ([`NativeUse::switch`]); `Err` says why it gives none.
+/// ([`NativeUse::switch`]); `Err` says why it gives none. A toggle's off and a choice of Auto, Off, On's Off are the
+/// switches' one rule's ([`host_sys::paths::switch_value_off`]).
+#[cfg(feature = "runtime")]
 pub fn switch_value(d: &SettingDecl, text: &str) -> Result<String, String> {
+    use host_sys::paths::switch_value_off as switch_off;
     let t = text.trim();
     let n = &d.native;
     match &d.kind {
         SettingKind::Toggle => Ok(if switch_off(t) { "0" } else { "1" }.to_owned()),
         SettingKind::Choice { choices, .. } => {
             let index = if !n.switch_values.is_empty() {
-                n.switch_values.iter().position(|v| !v.is_empty() && v.eq_ignore_ascii_case(t))
+                // A choice that names `<empty>` is the Intel compatibility alias, read as the host's old parser did (spaces
+                // and tabs off the front, spaces, tabs and line ends off the back; the text `<empty>` itself is no empty
+                // value); every other choice keeps `str::trim`.
+                let legacy = n.switch_values.iter().any(|v| v.split('|').any(|w| w == "<empty>"));
+                let t = if legacy {
+                    text.trim_start_matches([' ', '\t']).trim_end_matches([' ', '\t', '\r', '\n'])
+                } else {
+                    t
+                };
+                let spelled = |v: &String, f: &dyn Fn(&str) -> bool| v.split('|').any(f);
+                n.switch_values
+                    .iter()
+                    .position(|v| {
+                        spelled(v, &|w| {
+                            if t.is_empty() { w == "<empty>" } else { w != "<empty>" && w.eq_ignore_ascii_case(t) }
+                        })
+                    })
+                    .or_else(|| n.switch_values.iter().position(|v| spelled(v, &|w| w == "*")))
             } else if choices.len() == 3 && choices[0] == "Auto" && choices[1] == "Off" && choices[2] == "On" {
                 Some(if switch_off(t) { 1 } else { 2 })
             } else {
@@ -548,12 +568,18 @@ pub fn own_page() -> Section {
     Section { tab: Cow::Borrowed("mods"), heading: Cow::Borrowed(""), order: 0, after: None, before: None }
 }
 
+/// Whether a slider of these bounds and step is one of whole numbers, the menu's slider ([`SettingKind::Slider`]); else
+/// it is a number ([`SettingKind::Number`]).
+#[must_use]
+pub fn whole_slider(min: f64, max: f64, step: f64) -> bool {
+    [min, max, step].iter().all(|v| v.fract() == 0.0 && v.abs() < 9e15)
+}
+
 /// A setting as `mod.toml` declares it (read and checked: [`crate::manifest::setting::read`]), as the settings service
 /// and the menu's rows take it. A slider of whole numbers is the menu's slider; one with a step that is not whole, a
 /// number.
 #[must_use]
 pub fn decl_of(s: &SettingSpec) -> SettingDecl {
-    let whole = |v: f64| v.fract() == 0.0 && v.abs() < 9e15;
     let num = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
     #[allow(clippy::cast_possible_truncation, reason = "whole numbers of at most 9e15, checked")]
     let (kind, default, unit) = match &s.kind {
@@ -566,7 +592,7 @@ pub fn decl_of(s: &SettingSpec) -> SettingDecl {
             SettingValue::Int(num(&s.default) as i64),
             None,
         ),
-        SettingType::Slider { min, max, step, unit } if whole(*min) && whole(*max) && whole(*step) => (
+        SettingType::Slider { min, max, step, unit } if whole_slider(*min, *max, *step) => (
             SettingKind::Slider { lo: *min as i64, hi: *max as i64, step: *step as i64 },
             SettingValue::Int(num(&s.default) as i64),
             unit.as_deref(),
@@ -641,11 +667,13 @@ pub fn choice_name(label: &str) -> String {
 
 impl SettingDecl {
     /// A choice setting's names in the player's settings file ([`choice_name`]), `None` when it keeps a number (its
-    /// list from the PC, or names that are not each one's own: two alike, an empty one, one that reads as a number).
+    /// list from the PC, a number the host reads as it is (the Aspect ratio), or names that are not each one's own: two
+    /// alike, an empty one, one that reads as a number).
     #[must_use]
     pub fn choice_names(&self) -> Option<Vec<String>> {
         let SettingKind::Choice { choices, .. } = &self.kind else { return None };
-        if self.native.choices_from.is_some() {
+        // (the Aspect ratio's value is the host's number, 0 or not: its shapes, 2 on, are the list's of the moment)
+        if self.native.choices_from.is_some() || matches!(self.native.codec, Codec::Aspect) {
             return None;
         }
         let names: Vec<String> = choices.iter().map(|c| choice_name(c)).collect();
@@ -715,5 +743,18 @@ mod tests {
         let fov = Format::percent_with_default("100% (original)");
         assert_eq!(fov.text("100", true), "100% (original)");
         assert_eq!(fov.text("120", false), "120%");
+    }
+
+    #[test]
+    fn every_upscaler_spec_cap_is_in_capabilities() {
+        for spec in host_sys::upscaler_spec::UPSCALER_SPECS {
+            if let Some(cap) = spec.cap {
+                assert!(
+                    CAPABILITIES.contains(&cap),
+                    "upscaler {} cap {cap:?} is missing from decl::CAPABILITIES",
+                    spec.id
+                );
+            }
+        }
     }
 }

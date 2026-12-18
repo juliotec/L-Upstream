@@ -172,18 +172,23 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
 - **Rows**: `RSDB/<table>.Product.<n>.rstbl.byml.zs`, the highest `<n>` the RomFS has. The rows are indexed once by
   their `__RowId`, sorted in byte order, so a lookup is a binary search.
 - **Texts**: `Mals/<code>.Product.<n>.sarc.zs`, the archive of the language asked, else the game's own. An actor's name
-  is the label `<actor>_Name` in the pouch's, the enemies' or the people's message file; a map's name is its label in
-  `LocationMsg/Location.msbt` with `_MQ`, `_Alternative`, `_Child`, `_Adult` taken off, else the label of its `Banc/`
-  folder.
+  is the label `<actor>_Name` in the pouch's, the enemies' or the people's message file, else that of the actor its
+  ActorInfo row names for its name (`ActorName`, read alone in the row: `Table::row_string`, so a row too large to read
+  whole still names it); a map's name is its label in `LocationMsg/Location.msbt` with `_MQ`, `_Alternative`, `_Child`,
+  `_Adult` taken off, else the label of its `Banc/` folder.
 - **Components**: the actor's pack (`Pack/Actor/<actor>.pack.zs`), the component resolved and made a document.
 - **Placements**: the map's `Dynamic` and `Static` files. A map's answer is made in parts and settles in parts; the
   reader waits while more than 8 MiB wait to be handed to the mods, and stops a read whose Promise was let go. The
   content stage's `placementsSync` makes one answer instead (`served::placements`), at most
-  `content::read::PLACEMENTS_JSON` (8 MiB) as JSON, past it `LimitError`.
+  `content::read::PLACEMENTS_JSON` (8 MiB) as JSON, past it `LimitError`. Every other answer is one value, which the
+  service parses as a value (`Json::parse`: at most 256 KiB), so each reader keeps it within that (a row, a
+  component, a map page); the fake game's reader sends placements in parts too, so a test's whole map passes as the
+  game's does.
 - **Map frames** (`mapFrame`): the map screen's two lists, `Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml`
   (each place's maps, `BancName`, and their pictures, `TextureName`) and
   `Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml` (the top-down capture of each place, entry for entry:
-  `CameraPos` the picture's middle, `Height` what it shows along Z), both served as they are (not compressed), and the
+  `CameraPos` the picture's middle, `Height` what it shows along Z (an area's) or across X (a dungeon's)), both served
+  as they are (not compressed), and the
   picture (`UI/CustomTex/Map/Field/<picture>.bntx.zs`): its size from its BRTI, the part of it the map is drawn on from
   its pixels (`content::read::drawn_part`, decoded by the renderer's decoder if it takes them at once, else all of it).
   The picture lies over the world as a top-down view, +Z down it and +X to its right (seen in the game: Castle Town,
@@ -197,19 +202,27 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
   of what its map shows on it (`TBox`, `CollectSign`, `Door`..., each item's `InstanceID` a placement's id), and
   `Room` each room's `Floor` numbers (a placement's room is its `DefaultDungeonRoomIndex`). Its lists place a few
   chests and Gold Skulltulas (five, in four dungeons) a floor lower than their height, so the lists come first.
+  A Master Quest map (`<map>_MQ`) that no place of the menu names has its normal quest's map's place, picture and
+  capture (`content::read::map_menu`, `master_quest_base`), and its floors are read from the maps file that has its
+  page (Master Quest's, below).
 - **Map pages** (`mapParam`): one page of the maps file, `Banc/BancBasedResource/MapParam.byml.zs`, decompressed at
-  each call (`content::read::map_param`; some 120 KiB). The file's root is a dictionary of pages by map; the read
+  each call (`content::read::map_param_in`; some 120 KiB); a page that file lacks from Master Quest's,
+  `AoC1/Banc/BancBasedResource/MapParam.byml.zs` (`MAP_PARAM_MQ_FILE`: the same file with Master Quest's dungeons'
+  pages, `<map>_MQ`, beside the normal quest's; `served::map_param_file` picks the file, and the answer's `file` names
+  it). `mapPages` lists both files' pages (`content::read::map_page_names`: the root's keys whose value is a
+  dictionary and that are a page's name, the normal quest's first, a name the second repeats listed once), each with
+  its file, place and capture (`served::map_pages`, `content::read::map_pages_json`); its log line counts each file's
+  pages and names those with no capture. The file's root is a dictionary of pages by map; the read
   gives a fixed set of its keys, each of one type (`content::read`'s `PAGE_VALUES`, `PAGE_LISTS`, `FLOOR_LISTS`,
-  `ROOM` and the entries' fields), by their own names so a path read is a typed patch's path; a key of another type is
-  left out, and a list's item that is no dictionary is `null`, so indices stay the file's. Its `Door`,
-  `EntranceAnchor`, `StoneTablet`, `PlayerIconAnchor`, `CenterTrans` (a page's areas) and a room's `Entrance` and
-  `AreaAnchor` are not given yet. Beside them: the map screen's place and capture of the page's map (`map_frame`), and
+  `ROOM`, `ROOM_LISTS` and the entries' fields), every key the game's two files have, by their own names so a path
+  read is a typed patch's path; a key of another type is left out, and a list's item that is no dictionary is `null`,
+  so indices stay the file's. Beside them: the map screen's place and capture of the page's map (`map_frame`), and
   its dungeon: its map's game parameters
   (`Banc/GameBancParam/<map>.game__banc__GameBancParam.bgyml`, through `$parent` up to four deep) name a DungeonParam
   (`Scene/Component/DungeonParam/<param>.game__scene__DungeonParam.bgyml`), whose `TargetGameData` is the murmur3 of the
   dungeon's name (`DungeonInfo.<name>`: its map, compass and boss key), the param's name or that name without `_Child` or
-  `_Adult` (`GerudoFortress`); `IsFieldData` marks an area's. A page is at most 256 KiB as JSON (the largest is some
-  24 KiB with every key), written a value at a time into the capped JSON, and its read, the root's lookup with it,
+  `_Adult` (`GerudoFortress`); `IsFieldData` marks an area's. A page is at most 256 KiB as JSON (the largest, the Spirit
+  Temple's, some 18 KiB), written a value at a time into the capped JSON, and its read, the root's lookup with it,
   takes no more than 4 Mi steps (`MAP_STEPS`: first a byte of the key table each, every key's end looked for once;
   then an entry or an item looked at, a byte of a key compared, never a key's whole; a list's items may all point at
   one big entry), past it `MapPageTooLong`; a list, an entry, a value or a key
@@ -224,7 +237,7 @@ the layers, the content stage's [ordered view](#the-ordered-view) its own.
 
 ## The ordered view
 
-The content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read at the call, on the thread the
+The content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`) read at the call, on the thread the
 stage runs on, through the `StageReader` the stage gives the running module (`Services::content_reads`). In the game it
 is `api::loader::view::StageView`: the game's files as the merge would serve them if only the mods above the module in
 the list were on.
@@ -234,8 +247,9 @@ the list were on.
   later ones are never in it, so a module never reads what it declared, and no order between modules is needed beyond
   the list's: the stage already runs them in it.
 - **A file of the view.** The top whole copy among the layers above (a layer's `romfs/` over its `romfslite/` over its
-  stage's `romfs/`, each path in any case; an asset patch where the layer has no whole copy, applied to the game's own
-  file and passed over when it does not apply), else the game's own; then the typed patches of it of that layer and
+  stage's `romfs/`, each path in any case; an asset patch where the layer's own folders have no whole copy, applied to
+  the file its stage made at the path when there is one, an alias's copy, else to the game's own file, and passed over
+  when it does not apply, the stage's file then served as it is), else the game's own; then the typed patches of it of that layer and
   those after it, by layer and then by path, through the merge's applier (`content::merge::apply_patches`, what
   `apply_quiet` applies with). A copy lower in the list wins over the patches above it, as in the merge. Made at the
   read of a path; the last `view::RECENT` made are kept (not every file of the run: a module reading every map would
@@ -292,6 +306,11 @@ the list were on.
 ## What a game run has to confirm
 
 Built from reading the game's files; the feature tests are its only runs in the game. A first run should confirm:
+
+- An alias's copy served at its new path, and changed there. **Seen in a run** (Windows, 2026-12-15): a map's files
+  aliased under a new map's name (92 aliases), its placement and parameter files changed by typed patches of the new
+  paths and its collision and volume stats files by asset patches of them (made against the aliased game files); the
+  new map, entered by an exit pointed at it, loaded and played with the changes (its added collision solid).
 
 - A new item and a new actor copied from the game's appear and behave as the copied one; a changed game actor takes its
   changes. **Seen in a run** (Windows, adult Hyrule Field): `Player_Adult` changed to Dark Link's model (`modelOf`, and

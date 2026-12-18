@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 24u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 26u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -51,7 +51,7 @@ enum {
 #define LS_CAPS_NAMES 8      /* monitors, GPUs, at most */
 #define LS_CAPS_NAME_BYTES 128
 #define LS_CAPS_ID_BYTES 512   /* a device\'s id, its NUL included (LS_SETTINGS_ID_BYTES): a longer one is not listed */
-#define LS_RES_VALUES 10      /* the Render resolution row's values (gpu/vk/upscaler_rows.h kValues) */
+#define LS_RES_VALUES 10      /* legacy Render resolution slot count kept for ABI layout; slot 0 holds the picture's whole output size */
 #define LS_STATUS_TEXT_BYTES 256   /* a status line's text (a device's id or name), its NUL included */
 
 typedef struct LsSize {
@@ -113,13 +113,14 @@ typedef struct LsCapabilities {
                                                   reason codes, their text keys once the game has them */
     LsLocked locked[LS_CAPS_LOCKS];            /* the settings locked now, and why */
     /* the choice lists the rows made alone: the choices' own data, which the game names */
-    uint16_t n_aspects;       /* the Aspect ratio's values, in its order */
-    uint16_t aspect_monitors; /* a bit a value: that aspect is the monitor's own shape */
+    uint16_t n_aspects;       /* the Aspect ratio's values past its own Game's 16:9: the monitor's shape, then the shapes */
+    uint16_t aspect_monitors; /* a bit a value: that aspect is the monitor's own shape (the first's) */
     uint16_t n_menu_langs;    /* the Menu language's languages, after its Auto */
     uint16_t n_game_langs;    /* the Game language's */
     uint16_t n_nfc_tags;      /* the NFC folder's tags, in the NFC tag's order */
     uint16_t reserved5[3];    /* (to the lists' 8: no padding the mirror must guess) */
-    char aspects[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];   /* each a shape ("21:9"), "" the monitor's when its own is not known */
+    char aspects[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];   /* the monitor's shape ("21:9", "" when it is not known), then the
+                                                         Output resolution's other shapes, narrowest first (values 2 on) */
     char menu_langs[LS_CAPS_LANGS][LS_CAPS_NAME_BYTES];   /* each by its own name */
     char game_langs[LS_CAPS_LANGS][LS_CAPS_NAME_BYTES];
     char nfc_tags[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];  /* names as the files have them */
@@ -184,7 +185,8 @@ typedef struct LsRendererStatus {
     uint8_t dlss_why;         /* why DLSS does not run here: vk_dlss.h DlssWhy */
     uint8_t hdr_sdr_why;      /* why the picture stays SDR with HDR on: vk_internal.h HdrSdrWhy, 0 it does not */
     uint8_t nfc_scan;         /* the NFC Scan row's scan: host/nn_nfp.c SCAN_* (0 none ... 6 not read or not written) */
-    uint8_t reserved5;
+    uint8_t gyro_calibration; /* 0 idle, 1 learning, 2 done, 3 no sensor reading, 4 motion disabled, 5 interrupted */
+    uint8_t running_upscaler; /* the exact resolved upscaler that runs now (upscaler() + 1; 0 not known) */
     char nfc_scan_name[LS_STATUS_TEXT_BYTES];   /* the scanned tag's file name (nfc_scan 2: saved), cut */
     uint32_t row_bits;        /* LS_ROW_*: the rows' state the game words (a device not connected, the filter not needed) */
     uint8_t dlss_env_preset;  /* RX_VK_DLSS_PRESET for the DLSS model now: 0 not set, '0' NVIDIA's default, else its letter */
@@ -193,9 +195,8 @@ typedef struct LsRendererStatus {
                                  start's while a change waits for a restart */
     uint8_t fg_through;       /* what the DLSS FG through row shows: gpu/vk/dlssg_rules.h ThroughRow (0 hidden, 1 RX_VK_DLSSG=0,
                                  2 Frame generation's Auto, 3 an Upscaler Streamline is not started with, 4 the choice) */
-    uint16_t render_size[LS_RES_VALUES][2];   /* the 3D's width and height at each Render resolution value under the
-                                 Upscaler now, at the picture shown (gpu/vk/upscaler_rows.h render_size); at Auto (0), the
-                                 picture's whole size, which Dynamic res. min.'s notes cut their shares from */
+    uint16_t render_size[LS_RES_VALUES][2];   /* slot 0 holds the picture's whole output size (gpu/vk/settings/caps.cpp);
+                                 Rust facts.rs derives fixed twelfth and DRS floor 3D sizes from it */
 } LsRendererStatus;
 /* (LsRendererStatus.fg_bits) */
 enum {
@@ -227,7 +228,9 @@ enum {
                                                 game's program while DLSS FG can run on an RTX 20 or 30, whose own DLSS FG
                                                 makes no frames: the Frame gen. multiplier's 2x and up are tagged
                                                 experimental (mfg_unlocker_rules.h experimental_from) */
-    LS_ROW_MFG_UNLOCKER_FROM_3X = 1u << 9    /* the same on an RTX 40, whose own DLSS FG makes 2x: 3x and up are tagged */
+    LS_ROW_MFG_UNLOCKER_FROM_3X = 1u << 9,   /* the same on an RTX 40, whose own DLSS FG makes 2x: 3x and up are tagged */
+    LS_ROW_GAME_UPSCALE_FALLBACK = 1u << 10, /* Game's own upscaler runs fallback upscaling on this GPU (vk_shader.cpp, vk_draw.cpp) */
+    LS_ROW_GAME_UPSCALE_SOFTWARE = 1u << 11  /* Game's own upscaler runs software matrix multiplies on this GPU (vk_coopmat.cpp, vk_shader.cpp) */
 };
 
 /* (LsRendererAction.kind) what the game asks the renderer to do: typed, never a key with a prefix */
@@ -382,9 +385,9 @@ LS_CAPS_ASSERT(sizeof(LsCapabilities) == 33880, "LsCapabilities");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, sizes) == 44, "LsCapabilities.sizes");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, nfc_tags) == 19528, "LsCapabilities.nfc_tags");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, auto_fingerprint) == 21576, "LsCapabilities.auto_fingerprint");
-LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 392, "LsRendererStatus");
+LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 396, "LsRendererStatus");
 LS_CAPS_ASSERT(offsetof(LsRendererStatus, mic_levels) == 48, "LsRendererStatus.mic_levels");
-LS_CAPS_ASSERT(offsetof(LsRendererStatus, nfc_scan_name) == 88, "LsRendererStatus.nfc_scan_name");
+LS_CAPS_ASSERT(offsetof(LsRendererStatus, nfc_scan_name) == 89, "LsRendererStatus.nfc_scan_name");
 LS_CAPS_ASSERT(sizeof(LsRendererAction) == 32, "LsRendererAction (64-bit targets alone)");
 LS_CAPS_ASSERT(offsetof(LsRendererAction, key) == 24, "LsRendererAction.key");
 LS_CAPS_ASSERT(sizeof(LsEffectStatus) == 136, "LsEffectStatus");

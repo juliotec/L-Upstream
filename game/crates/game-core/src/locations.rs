@@ -47,6 +47,9 @@ locations! {
     items_addOrRemove = "items.addOrRemove",
     /// The pouch's count of an item (the manager, a frame, 0, 0).
     items_pouchCount = "items.pouchCount",
+    /// The most of an item Link can hold now, which the pouch's add cuts its count to (the manager, a frame, 0, 0, as
+    /// the count's): his largest bag's for ammunition, 0 with none.
+    items_pouchMax = "items.pouchMax",
     /// The pouch itself.
     items_pouch = "items.pouch",
     /// The pouch's state.
@@ -154,6 +157,9 @@ locations! {
     actors_bodySetTransform = "actors.bodySetTransform",
     /// An actor's damage registration.
     actors_registerDamage = "actors.registerDamage",
+    /// An actor's sound event played by its key (its sound object, a cell holding the key's text, the mode; x8 a 16-byte
+    /// handle back): crate::sounds.
+    actors_soundPlay = "actors.soundPlay",
     /// The shootable state.
     actors_shootableState = "actors.shootableState",
     /// The behaviour-tree node's verb name.
@@ -213,6 +219,10 @@ locations! {
     // ---- the rewards and the rules (crate::rewards, crate::rules) ----
     /// Where a placement's drop is read.
     rewards_dropRead = "rewards.dropRead",
+    /// An item-get message's builder (out, &name): its label made from the name and looked up.
+    rewards_messageLabel = "rewards.messageLabel",
+    /// An item-get caption's builder (out, &name, second): as the message's.
+    rewards_captionLabel = "rewards.captionLabel",
     /// The life component's apply.
     rules_lifeApply = "rules.lifeApply",
     /// The life component's vtable.
@@ -223,6 +233,13 @@ locations! {
     player_lifeInvincible = "player.lifeInvincible",
     /// The variable holding the attention system, whose link names what Link is locked on to (crate::player::target).
     player_attention = "player.attention",
+    /// Empties an attention component's list of candidates under its mutex (crate::player::lock_on_link_update).
+    player_attentionClear = "player.attentionClear",
+    /// The attention component's vtable: tells Link's attention component (crate::player::lock_on_link_update).
+    player_attentionClass = "player.attentionClass",
+    /// The attention system's update, where the site player.lockOnPick is: tells a build that has it
+    /// (crate::player::prefer_target).
+    player_attentionUpdate = "player.attentionUpdate",
     /// The variable holding the object Navi is found from (crate::player::attention).
     player_naviOwner = "player.naviOwner",
     /// Slot 0 of Navi's part's vtable: tells her part (crate::player::attention).
@@ -340,6 +357,14 @@ locations! {
     wide_keepLoadingFade = "wide.keepLoadingFade",
     /// Widescreen: the system overlay kept.
     wide_keepSystemOverlay = "wide.keepSystemOverlay",
+
+    // ---- Custom gyro (host/gyro_aim.c resolves these by name) ----
+    /// The actor manager's slot for finding the controlled Link.
+    camera_gyroActorManager = "camera.gyroActorManager",
+    /// The Link actor's class, checked before reading his aiming state.
+    camera_gyroLinkClass = "camera.gyroLinkClass",
+    /// The engine's frame step: how far this camera update advances.
+    camera_gyroGlobalStep = "camera.gyroGlobalStep",
 
     // ---- the present and the output preview (host/nvn_native.c reads it, by its name) ----
     /// The slot of the game's framework object (its graphics at +0xd8), whose flag the preview's window swap sets.

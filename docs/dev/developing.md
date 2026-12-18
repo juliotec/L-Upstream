@@ -127,13 +127,17 @@ python -I scripts/dev.py packs warm ../base-main --run "<command that plays {run
 
 ### A smoke run
 
-`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window]` is the check every change the game runs gets before
+`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset]` is the check every change the game runs gets before
 its pull request: one game run as a `shared` job of the queue, headless, from a repository save (`kokiri-start`) with
 the title skipped. It waits until the game is in play, lets it present `--frames` frames (900), opens the Insert menu,
 takes a screenshot and quits, then says PASS, or FAIL with why: no play, not playing or stalled after the frames, no menu
 or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not start in the log. The
 replies, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit status 0 PASS, 1
 FAIL, 2 the game did not start.
+
+A change to the headset's code (`gpu/vk/vk_headset*`, `host/headset_pad.c`) also runs `dev.py smoke --headset` (Linux):
+the same run with the VR Headset row on and [the fake headset](reference/fake-headset.md), an OpenXR runtime with no
+headset, which also checks the session, its frames, the controllers' presses as the game's pad and a dump of each eye.
 
 ### Disk: what uses it and what goes
 
@@ -685,6 +689,29 @@ other than to 0 against unset: the renderer takes `HOS_AB`'s bare number, which 
 only there (`RX_VK_PIPE_FAST=3` is mode 1 from the environment, mode 2 from `HOS_AB`). An in-run comparison with no
 frames of a side (`HOS_AB` refused) is refused, not reported.
 
+### Measure temporal shimmer
+
+`dev.py shimmer analyze | compare | capture` scores temporal edge flicker on `RX_VK_SHOTS` PNG sequences (Rec.709 luma,
+optional `--roi x,y,w,h`):
+
+- `luma_mad`: mean absolute frame-to-frame luma difference.
+- `oscillation_index`: mean 3-frame sign-flip magnitude `min(|d1|, |d2|)` where `d1 * d2 < 0`. It rejects monotonic
+  changes at each pixel and can respond to moving edges.
+- `edge_variance`: mean per-pixel temporal variance of the 4-neighbour Laplacian response.
+
+`capture` launches one timing-mode queue job per run with `HOS_PRESENT_TRACE`, sets `RX_VK_SHOT_EVERY=999999` to
+suppress warmup shots, and triggers consecutive frame capture via the `RX_VK_SHOT_GO` file gate after warmup (waiting
+for detached PNG writers to finish publishing before stopping the game and trimming gate-pad frames):
+
+- Pass `--moving` for moving-camera captures; it only validates that host pacing stays enabled (`HOS_NO_PACING` off)
+  and `--fps-cap <= 30` (it sends no camera input). Drive repeatable camera motion separately (for example via a
+  recorded input movie / route or scripted bridge input), and note that matching FPS caps can still produce different
+  frame intervals if one side runs slower than the cap under readback (`presents.csv` step parity flags this).
+- Keep shader/pipeline caches warm and leave `--warmup` (default 60 frames) enabled so initial compilation or scene
+  settling does not enter the capture window.
+- Without NumPy and Pillow, the pure-Python Laplacian on 1280×720 × 60 frames takes minutes; install NumPy+Pillow or
+  pass `--roi` to crop.
+
 ### Benchmark the replay without the game
 
 A change to the replay's per-draw path (`gpu/vk/vk_replay.cpp`, `vk_draw.cpp`, the program pick, descriptors, the
@@ -834,18 +861,30 @@ The zones and how to add one: [profiling](reference/profiling.md#tracy).
 
 ## Record the renderer's play profile
 
-Every build compiles the renderer with `assets/profiles/longshot_vk.profdata.xz`. Record a new one before a minor's
-stable when the renderer changed much, so the nightly testers play has it:
+Every build compiles the renderer with `assets/profiles/longshot_vk.profdata.xz`, one profile for every OS and GPU. It is
+made of the recordings in `assets/profile_recordings/`, one file a PC, and of nothing else; a build only reads the
+finished profile. Record again before a minor's stable when the renderer changed much, so the nightly testers play has it.
+A recording from an OS or a kind of GPU that has none helps the most: the functions' names differ between Windows and
+Linux, and a card without mesh shaders or VRAM mirrors runs other code.
 
 1. Build a counting renderer: `RX_VK_PGO=gen python -I scripts/dev.py rt`. It is slower: never
    measure it.
 2. Record: run the game with `RX_VK_PGO_FILE=<file>`; create `<file>.reset` once the place has loaded and `<file>.dump`
    when done. Or let the pipeline tour play the route: `pipeline_tour.py tour ... --vk-profile <dir>`
-   ([pipeline states](reference/pipeline-states.md#the-pipeline-tour)).
-3. Merge with the same compiler's `llvm-profdata merge`, or `python -I scripts/pipeline_tour.py merge-profile <dir>
-   [--publish]`.
-4. Ship it in a pull request: `assets/profiles/longshot_vk.profdata.xz` (xz -9e) and its note in
-   `assets/profiles/README.md`.
+   ([pipeline states](reference/pipeline-states.md#the-pipeline-tour)). Play with the settings to cover (upscalers, ray
+   tracing, frame generation) more than in many areas: the renderer's code is the same in each.
+3. Put the `.profraw` files in a folder and run `python -I scripts/pipeline_tour.py merge-profile <dir> --publish <name>`,
+   the name the PC's (`steam-deck`, `linux-rx580`). It keeps the recording as
+   `assets/profile_recordings/<name>.profdata.xz`, in place of the one that PC had, and makes the profile again of all of
+   them, so no count of an older recording stays. Without `--publish` it only writes `work/longshot_vk.profdata`, for a
+   test build with `RX_VK_PGO=<file>`. It takes the `llvm-profdata` of the build tools, or another with
+   `--llvm-profdata`: of the same LLVM version as the compiler that counted. llvm-mingw's cannot read a Linux recording
+   (it is built without zlib), so publish one on Linux.
+4. Measure it against main's, and ship it in a pull request: the recording, `SHA256SUMS` beside it, the profile made
+   again, and the recording's note in `assets/profiles/README.md`.
+
+To drop a PC's recording, delete its file and run `merge-profile --remake`. `tests/py/test_pipeline_tour.py` fails when
+the recordings and the profile do not belong together.
 
 A profile holds function names, shape hashes and branch counts of Longshot's own renderer code, nothing of the game.
 
@@ -896,9 +935,11 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 |---|---|
 | `longshot-builder`, `longshot-builder dev` | The builder, and the lifter's own parts ([the build](reference/build.md)) |
 | `scripts/dev.py base`, `rt`, `builder`, `bases`, `game`, `vk`, `env` | Shared bases, runtimes and builds through the queue; `env` prints a player's build environment |
-| `scripts/dev.py smoke` | Does a runtime start and play: one headless run, PASS or FAIL ([a smoke run](#a-smoke-run)) |
+| `scripts/dev.py smoke` | Does a runtime start and play: one headless run, PASS or FAIL ([a smoke run](#a-smoke-run)); `--headset` with the fake headset |
+| `scripts/dev.py fake-headset build`, `env` | The fake OpenXR runtime: the headset's code run with no headset, Linux ([the fake headset](reference/fake-headset.md)) |
 | `scripts/dev.py disk` | What the development data uses on the disk; `--prune` what is safe to remove ([disk](#disk-what-uses-it-and-what-goes)) |
 | `scripts/dev.py ab` | A switch or this checkout's change against main in the game, written up ([measure a change](#measure-a-change)) |
+| `scripts/dev.py shimmer` | Temporal-shimmer metrics (`luma_mad`, `oscillation_index`, `edge_variance`), `presents.csv` parity, and A/A repeatability on `RX_VK_SHOTS` sequences ([measure temporal shimmer](#measure-temporal-shimmer)) |
 | `scripts/dev.py game-tests` | A mod's own tests in the game's test mode, through the queue ([run the game for a test](#run-the-game-for-a-test)) |
 | `scripts/dev.py queue` | The PC's job queue: `run`, `status`, `history`, `cancel` |
 | `scripts/dev.py update` | A game folder you play kept on main's newest commit, `--gui` in a window ([keep a game on main](#keep-a-game-on-main)) |

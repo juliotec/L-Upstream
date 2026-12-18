@@ -18,7 +18,29 @@ between = ["struct SparseFree {", "\n    VkSparseImageMemoryRequirements"]
 
 [sparse_tex_binds]
 source = "gpu/vk/vk_texture.cpp"
-between = ["std::mutex sparse_mu;", "} // namespace"]
+between = ["std::vector<VkSparseImageMemoryBind> sparse_binds;", "} // namespace"]
+end_first = true
+
+# (test_sparse_unswizzle_guards: the function's own guards, cut out and compiled against stand-ins)
+[unswizzle_gpu]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool upload_unswizzle_gpu("
+
+[[unswizzle_gpu.mutant]]
+name = "a sparse texture goes through the GPU unswizzle"
+replace = [["    if (tex.bc || tex.sparse || !(tex.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||",
+             "    if (tex.bc || !(tex.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||"]]
+
+[[unswizzle_gpu.mutant]]
+name = "the descriptors are marked disturbed only at the end"
+replace = [["    descriptors_disturbed();   // (defensive: the cache forgets whatever was pushed here)\n", ""],
+             ["    full_barrier(cmd);\n    return true;",
+              "    full_barrier(cmd);\n    descriptors_disturbed();\n    return true;"]]
+
+# (test_sparse_upload_cpu: the CPU upload's sparse slice, cut out and compiled against stand-ins)
+[upload_sparse_slice]
+source = "gpu/vk/vk_texture.cpp"
+between = ["if (tex.sparse) {", "copies.push_back(c);"]
 end_first = true
 
 [sparse_blocks_pool]

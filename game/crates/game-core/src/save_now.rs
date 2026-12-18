@@ -4,12 +4,13 @@
 //! (Quit, Restart) must never lose progress.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use host_sys::files::SaveProgress;
 
 use crate::call::{self, Caller};
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 use crate::pause::PauseType;
 
@@ -54,7 +55,7 @@ enum At {
     Asked,
     /// `before` is the last save number at request time. Check for a missing write from `hold` onward.
     /// The host must commit by `until`.
-    Waiting { before: u32, until: i64, hold: i64 },
+    Waiting { before: u64, until: i64, hold: i64 },
     /// Committed.
     Saved,
     /// The menu stopped waiting without confirming a save.
@@ -69,7 +70,7 @@ struct Save {
     /// The latest request came while an earlier one's save was being made: it is made after that one.
     again: bool,
     /// Last write number before a request whose write has yet to start.
-    pending_before: Option<u32>,
+    pending_before: Option<u64>,
 }
 
 impl Save {
@@ -108,7 +109,7 @@ impl Save {
                     // The game can combine requests made before the first write starts.
                     At::Failed(Why::Busy)
                 } else if saves.writing {
-                    // Mod storage takes the pending snapshot when progress.sav closes. A new request replaces it.
+                    // The completion counter alone cannot distinguish this write from a new request.
                     At::Failed(Why::Other)
                 } else if request() {
                     self.pending_before = Some(saves.begun);
@@ -161,7 +162,7 @@ static SAVE: Mutex<Save> = Mutex::new(Save { run: 0, at: At::Idle, again: false,
 static STATUS: AtomicU64 = AtomicU64::new(0);
 
 fn save() -> MutexGuard<'static, Save> {
-    SAVE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&SAVE)
 }
 
 fn publish(s: &Save) {
@@ -182,8 +183,7 @@ static SAID: Mutex<Option<(u32, String, String)>> = Mutex::new(None);
 /// Override the request number, state and reason returned by [`status`] in menu tests.
 #[cfg(feature = "fake")]
 pub fn set_for_tests(said: Option<(u32, &str, &str)>) {
-    *SAID.lock().unwrap_or_else(PoisonError::into_inner) =
-        said.map(|(run, state, why)| (run, state.to_owned(), why.to_owned()));
+    *lock(&SAID) = said.map(|(run, state, why)| (run, state.to_owned(), why.to_owned()));
 }
 
 /// The latest request: which, its state (`""` none yet, `"saving"`, `"saved"` or `"failed"`), and when it failed, why
@@ -191,7 +191,7 @@ pub fn set_for_tests(said: Option<(u32, &str, &str)>) {
 #[must_use]
 pub fn status() -> (u32, &'static str, &'static str) {
     #[cfg(feature = "fake")]
-    if let Some((run, state, why)) = SAID.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+    if let Some((run, state, why)) = lock(&SAID).as_ref() {
         let name = |names: &[&'static str], by: &str| names.iter().find(|s| *s == &by).copied().unwrap_or("");
         return (*run, name(&STATES, state), name(&WHYS, why));
     }
@@ -292,11 +292,11 @@ pub fn step(caller: &mut impl Caller) {
 mod tests {
     use super::*;
 
-    fn saves(begun: u32, done: u32, done_ns: i64) -> SaveProgress {
-        SaveProgress { begun, writing: false, done, done_ns }
+    fn saves(begun: u64, done: u64, done_ns: i64) -> SaveProgress {
+        SaveProgress { begun, done, done_ns, ..SaveProgress::default() }
     }
 
-    fn told(s: &mut Save, begun: u32) {
+    fn told(s: &mut Save, begun: u64) {
         s.step(0, saves(begun, 0, 0), || None, || true);
     }
 
@@ -424,12 +424,15 @@ mod tests {
     fn the_title_screen_is_known_before_game_data_exists() {
         use host_sys::fake;
 
+        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         fake::reset();
         crate::locations::fake::reset();
         fake::set_now(1);
+        crate::menus::forget_screens();
         crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
         assert!(crate::flags::GameData::current().is_none());
         assert_eq!(Game::now().refusal(), Some(Why::Title));
+        crate::menus::forget_screens();
     }
 
     #[test]
@@ -437,9 +440,11 @@ mod tests {
         use crate::layout::menus::{KEY_ITEMS_VTABLE, PANEL_FRAME_VTABLE, PAUSE_SCREEN_VTABLE, THREADS_VTABLE};
         use host_sys::fake;
 
+        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         fake::reset();
         crate::locations::fake::reset();
         fake::set_now(1);
+        crate::menus::forget_screens();
         assert!(crate::pause::types().is_none());
         for screen in [PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE, PAUSE_SCREEN_VTABLE] {
             crate::menus::note_screen(screen);
@@ -448,6 +453,7 @@ mod tests {
         }
         fake::advance(200_000_000);
         assert!(!Game::now().paused);
+        crate::menus::forget_screens();
     }
 
     #[test]

@@ -61,6 +61,8 @@ SCENES = {
     "kakariko": ("kokiri-start", "Kakariko Village", "child", None, "Kakariko Village, child"),
     "lost-woods": ("kokiri-start", "Lost Woods", "child", None, "Lost Woods, child (the heaviest cloth: #2036's scene)"),
     "zora-river": ("kokiri-start", "Zora's River", "child", None, "Zora's River, child (the plants: many small mesh draws)"),
+    "hyrule-field-market": ("kokiri-start", "Hyrule Field (Market side)", "child", None, "Hyrule Field by the Market, child"),
+    "goron-city": ("kokiri-start", "Goron City", "child", None, "Goron City, child"),
     "zora-river-adult": ("kokiri-start", "Zora's River", "adult", None, "Zora's River, adult"),
     "lake-hylia": ("kokiri-start", "Lake Hylia", "adult", None, "Lake Hylia, adult (water)"),
     "deku-tree": ("kokiri-start", "Inside the Deku Tree", "child", None, "Inside the Deku Tree, child (a dungeon)"),
@@ -74,7 +76,7 @@ COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE":
 # (the pinned options file's rows set for every run: the title skipped (the Skip title system mod, game/mods/skip-title:
 # straight into the newest save, no title screen), V-Sync Off, frame generation Off)
 SKIP_TITLE, VSYNC_OFF, FRAMEGEN_OFF = ("skip_title_screen", 1), ("vsync", 2), ("frame_generation", 0)
-# (and the Render resolution at 67 %, DLSS's and FSR's Quality share (gpu/vk/upscaler_rows.h kPercent[3]), where the options
+# (and the Render resolution at 67 %, legacy disk ID 3 -> 8/12 in upscaler_legacy_codec.rs, where the options
 # file leaves it at Auto: the game's dynamic resolution sizes the 3D to the GPU's load, so a change that saves GPU time comes
 # out as a larger picture, not as frames, and each run settles at a size of its own. One switch, Hyrule Field at 4K on an
 # RTX 3090, came out +6.0 % and then -6.5 % at Auto, every run of one side past every run of the other both times; at 67 %

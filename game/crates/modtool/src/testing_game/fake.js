@@ -634,6 +634,10 @@
       layout: (target) => call("ui.layout", uiTarget(target)),
       press: (target) => { call("ui.press", uiTarget(target)); },
       click: (target) => { call("ui.click", uiTarget(target)); },
+      /** The pointer's left button pressed over it and held, the frames presenting it held, until up(). */
+      down: (target) => { call("ui.down", uiTarget(target)); },
+      /** The left button held since down() let go where it went down. */
+      up: () => { call("ui.up"); },
       /** The player gives a control a value at once: a Slider's or a Choice's number, a Tabs' tab, a List's row, a
        *  TextInput's text, a Keybind's key. */
       change: (target, value) => { call("ui.change", { target: uiTarget(target), value }); },
@@ -705,8 +709,10 @@
        *  point } (x and y target px; point its world point, offset included; not visible: behind the camera, too far,
        *  off the picture). */
       worlds: () => call("ui.worlds"),
-      /** The map screens up ({ clip, round, alpha, cursor }: clip target px; null while down) and each map root: the
-       *  map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y }, target px). */
+      /** The map screens up ({ clip, round, alpha, cursor }: clip target px, round always false; null while down) and
+       *  each map root: the map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y, box }:
+       *  x and y the spot's point, box { x, y, width, height } where the anchor is drawn, target px) and its sides
+       *  drawn ({ node, box }). */
       maps: () => call("ui.maps"),
       /** A window by its title (open or closed by the player), or null. */
       window: (title) => call("ui.windows").find((w) => w.title === title) ?? null,
@@ -1176,6 +1182,9 @@
         call("setTarget", key ?? null);
         return self();
       },
+      lockOn(keys) {
+        return call("lockOn", keys);
+      },
       setAttention(key, kind) {
         finite(kind, "setAttention: the kind");
         call("setAttention", { key: key ?? null, kind: kind ?? null });
@@ -1205,9 +1214,11 @@
       get hudHidden() { return call("hudHidden"); },
       get markers() { return call("markers"); },
       get actionPrompt() { return call("actionPrompt"); },
+      get lockOnHidden() { return call("lockOnHidden"); },
       allowPause(on = true) { call("allowPause", !!on); return self(); },
       allowHideHud(on = true) { call("allowHideHud", !!on); return self(); },
       allowActionPrompt(on = true) { call("allowActionPrompt", !!on); return self(); },
+      allowHideLockOn(on = true) { call("allowHideLockOn", !!on); return self(); },
       get audio() {
         return {
           get plays() { return call("audio").plays; },
@@ -1240,6 +1251,15 @@
       },
       get rulesPublished() { return call("rulesPublished"); },
       get speedRate() { return call("speedRate"); },
+      setGait(gait) {
+        call("setGait", gait ?? null);
+        return self();
+      },
+      setEquipment(slot, item, { worn = true } = {}) {
+        call("setEquipment", { slot, item: item ?? null, worn });
+        return self();
+      },
+      get lockOnBlocked() { return call("lockOnBlocked"); },
       selectUsable(item, { cancel = false } = {}) {
         if (!cancel) call("selectUsable", item);
         return self();
@@ -1261,10 +1281,17 @@
       get sites() { return sites; },
       /** The mod's attachments as the game has them: { live, ended }, by the test's actor keys */
       get attached() { return call("attached"); },
+      /** Internal to Longshot's own tests (not in longshot-testing.d.ts): the attach slots the game's side holds now (a cleared bind's slot is given back by the frame's sweep) */
+      get attachSlotsBusy() { return call("attachSlotsBusy"); },
       /** The actor's bones (Root, Spine, Head) as the game has them now, and whether its last update was skipped */
       bones(key) { return call("bones", key); },
       /** The actor's animation controller: its nine slots (state name, speed, cross-fade, time played) and the variables set */
       animation(key) { return call("animation", key); },
+      /** The actor's sound user has these sound events, by key, in this order (actors.sounds, actors.playSound) */
+      setSounds(key, keys) {
+        call("setSounds", { key, keys });
+        return this;
+      },
       /** The actor's animation graph also has these states (its face animations begin with `Face`) */
       setFaces(key, names) {
         call("setFaces", { key, names });
@@ -1397,6 +1424,10 @@
       },
       setNoRoom(item, none = true) {
         call("setNoRoom", { item, none });
+        return self();
+      },
+      setMost(item, most = null) {
+        call("setMost", { item, most });
         return self();
       },
       removeActor(key) {

@@ -7,7 +7,8 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["state.read", "ui.window", "ui.hud", "gfx.world", "content.read", "input.read", "storage"]
+permissions = ["state.read", "ui.window", "ui.hud", "ui.pausemenu", "gfx.world", "content.read", "input.read", "storage", "settings.read"]
+reads = ["system/interface:menu_size"]
 requires = ["input.action", "content.read.placements"]
 system = { enabled = "always", required = false }
 
@@ -31,6 +32,38 @@ options = ["Off", "On entering an area", "Always"]
 place = { tab = "gameplay", section = "progress", order = 10 }
 default = 0
 help = "A panel at the right of the screen while you play: what you can get now in the area you are in, and the story's next step."
+
+[[settings]]
+id = "progress_corner_scroll"
+type = "choice"
+label = "Side panel auto-scroll"
+options = ["Off", "Slow", "Fast"]
+place = { tab = "gameplay", section = "progress", order = 11 }
+default = 0
+help = "When the area has more lines than the side panel holds, its pages turn on their own: every 8 seconds (Slow) or 4 (Fast). Off: they turn at the Side panel: next page key."
+
+[[settings]]
+id = "progress_corner_page"
+type = "keybind"
+label = "Side panel: next page"
+place = { tab = "gameplay", section = "progress", order = 12 }
+help = "Shows the side panel's next page while it shows (the area's further lines, then the first again). No key until you choose one."
+
+[[settings]]
+id = "progress_corner_toggle"
+type = "keybind"
+label = "Side panel: show/hide"
+place = { tab = "gameplay", section = "progress", order = 13 }
+help = "Hides the side panel until you press it again or change the Side panel row; pressed while the panel is off or gone, shows it for the area you are in. No key until you choose one."
+
+[[settings]]
+id = "progress_page"
+type = "choice"
+label = "In Select menu"
+options = ["Off", "List", "Counters", "Map", "Full"]
+place = { tab = "gameplay", section = "progress", order = 15 }
+default = 0
+help = "A Progress tab in the Select (Minus) menu, after the Map: R on the Map opens it. List: your area and its kinds of secrets, what is within reach and the story's next step. Counters: found / total for each kind, and the nearest within reach. Map: your area's map with its secrets. Full: everything the Progress window has."
 
 [[settings]]
 id = "progress_marks"

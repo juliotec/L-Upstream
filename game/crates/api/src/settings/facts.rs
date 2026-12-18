@@ -25,6 +25,7 @@ use super::{dlss5, ray_tracing, sim_turf};
 pub const STATUS: &[&str] = &[
     "vibration",
     "pipelineList",
+    "gyroCalibration",
     "fgMaker",
     "fgUnavailable",
     "fgSkip",
@@ -53,7 +54,8 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     ("fg.running", &["status.fgBits", "status.fgRunning", "frame_generation"]),
     // (RX_VK_DLSS_PRESET's letter, a string)
     ("dlss.envPresetLetter", &["status.dlssEnvPreset"]),
-    // (the Aspect ratio's listed shape against 16:9: 1 the monitor's own, 2 wider, 3 narrower, 4 16:9, 0 none)
+    // (the Aspect ratio's monitor's shape (value 1) against 16:9: 2 wider, 3 narrower, 4 16:9, 0 not known or the
+    // game's 16:9)
     ("aspect.compare", &["value"]),
     // (the Output resolution's listed size: 1 Custom, 2 the screen's own, 3 the reduced one, 4 larger than the
     // screen, 5 smaller, 0 none)
@@ -81,15 +83,15 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     // (the Ray tracing preset by its rows, ray_tracing::CUSTOM for none)
     ("rayTracing.preset", &["rt_*"]),
     // (the 3D's width and height at Render resolution value `value` under the Upscaler now, at the picture shown:
-    // the renderer's own size (LsRendererStatus.render_size), 0 at Auto or a value past the row)
-    ("render.w", &["value", "status.renderSize"]),
-    ("render.h", &["value", "status.renderSize"]),
+    // the renderer's own size (LsRendererStatus.render_size[0] + running_upscaler), 0 at Auto or a value past the row)
+    ("render.w", &["value", "status.renderSize", "dlss"]),
+    ("render.h", &["value", "status.renderSize", "dlss"]),
     // (the 3D's size at Dynamic res. min.'s choice `value`: its share (DRS_MIN_TWELFTHS) of the 100% size, as Dynamic
     // resolution draws it under the Upscaler, not snapped to the fixed ladder)
     ("drsMin.w", &["value", "status.renderSize", "dlss"]),
     ("drsMin.h", &["value", "status.renderSize", "dlss"]),
-    // (a text: the row's own line with why DLSS, FSR 4 and XeSS are not offered, each after it)
-    ("upscalers.whyLine", &["value"]),
+    // (a text: the row's own or fallback base line with why DLSS, FSR 4 and XeSS are not offered, each after it)
+    ("upscalers.whyLine", &["value", "status.rowBits", "caps.fsr3", "caps.sgsr2"]),
     // (Visual FPS target's Display Hz (N) choice text from capabilities refresh_mhz)
     ("framegen.displayHzChoice", &[]),
     // (live display-aware framegen UX hint for Frame generation and Visual FPS target)
@@ -195,6 +197,7 @@ fn status_field(s: &LsRendererStatus, f: &str) -> Option<Val> {
     match f {
         "vibration" => i(s.vibration.into()),
         "pipelineList" => i(s.pipeline_list.into()),
+        "gyroCalibration" => i(s.gyro_calibration.into()),
         "fgMaker" => i(s.fg_maker.into()),
         "fgUnavailable" => i(s.fg_unavailable.into()),
         "fgSkip" => i(s.fg_skip.into()),
@@ -213,12 +216,10 @@ fn status_field(s: &LsRendererStatus, f: &str) -> Option<Val> {
     }
 }
 
-/// The Aspect ratio's shape `shape` (`"21:9"`, `own` the monitor's) against 16:9 ([`COMPUTED`]'s `aspect.compare`).
+/// The monitor's shape `shape` (`"21:9"`) against 16:9 ([`COMPUTED`]'s `aspect.compare`): 2 wider, 3 narrower, 4
+/// 16:9, 0 not known.
 #[must_use]
-pub fn aspect_compare(shape: &str, own: bool) -> i64 {
-    if own {
-        return 1;
-    }
+pub fn aspect_compare(shape: &str) -> i64 {
     let Some((w, h)) = shape.split_once(':') else { return 0 };
     let (Ok(w), Ok(h)) = (w.trim().parse::<f64>(), h.trim().parse::<f64>()) else { return 0 };
     if h <= 0.0 {
@@ -252,6 +253,12 @@ pub fn output_compare(z: &host_sys::settings_link::LsSize, native: Option<&host_
 }
 
 impl Ctx<'_> {
+    /// The window's monitor's shape, the Aspect ratio's value 1 (the capabilities' `aspects`, `output.rs`): `""` not
+    /// known.
+    fn monitor_shape(&self) -> String {
+        self.caps.and_then(|c| c.aspects().into_iter().find(|(_, own)| *own)).map(|(s, _)| s).unwrap_or_default()
+    }
+
     fn computed(&self, name: &str) -> Option<Val> {
         let get = |k: &str| (self.setting)(k);
         Some(match name {
@@ -266,12 +273,7 @@ impl Ctx<'_> {
             "dlss.envPresetLetter" => {
                 Val::Str(self.status.map(|s| char::from(s.dlss_env_preset).to_string()).unwrap_or_default())
             }
-            "aspect.compare" => {
-                let shape = self
-                    .caps
-                    .and_then(|c| usize::try_from(self.value - 2).ok().and_then(|i| c.aspects().get(i).cloned()));
-                Val::Int(shape.map_or(0, |(s, own)| aspect_compare(&s, own)))
-            }
+            "aspect.compare" => Val::Int(if self.value == 1 { aspect_compare(&self.monitor_shape()) } else { 0 }),
             "output.compare" => Val::Int(self.caps.map_or(0, |c| {
                 let sizes = c.sizes();
                 let native = sizes.iter().find(|z| z.native != 0);
@@ -307,30 +309,46 @@ impl Ctx<'_> {
             }
             "rayTracing.preset" => Val::Int(ray_tracing::preset_of(&ray_tracing::values(get))),
             "render.w" | "render.h" => {
-                let axis = usize::from(name == "render.h");
-                // (slot 0 is the picture's whole size, not Auto's: Auto has none)
-                let size = usize::try_from(self.value)
-                    .ok()
-                    .filter(|&v| v > 0)
-                    .and_then(|v| self.status.and_then(|s| s.render_size.get(v)));
-                Val::Int(size.map_or(0, |z| i64::from(z[axis])))
-            }
-            "drsMin.w" | "drsMin.h" => {
-                // (Dynamic resolution's stops are not the fixed ladder's: the floor's own share of the picture's whole
-                // size (render_size's slot 0, not 100%'s, which DLSS, FSR 4 and XeSS snap to 92%), as gpu/vk/upscaler_rows.h share_size cuts it; Game's own goes no lower than 50%, DLSS skips 42%)
-                let Some(&k) = usize::try_from(self.value).ok().and_then(|v| DRS_MIN_TWELFTHS.get(v)) else {
-                    return Some(Val::Int(0));
-                };
-                let k = match get("dlss").unwrap_or(0) {
-                    0 => k.max(6),
-                    1 if k == 5 => 6,
-                    _ => k,
-                };
+                // (slot 0 is the picture's whole size; snap to the exact running upscaler as the renderer does)
                 let full = self
                     .status
                     .and_then(|s| s.render_size.first())
                     .map_or([0, 0], |z| [u32::from(z[0]), u32::from(z[1])]);
-                Val::Int(i64::from(if name == "drsMin.h" { full[1] * k / 12 } else { (full[0] * k).div_ceil(12) }))
+                let running = self
+                    .status
+                    .and_then(|s| (s.running_upscaler > 0).then(|| i64::from(s.running_upscaler - 1)))
+                    .or_else(|| get("dlss"))
+                    .unwrap_or(0);
+                let twelfth = if self.value == 0 {
+                    0
+                } else if host_sys::upscaler_spec::is_legacy_native_aa(running) {
+                    if host_sys::scale_twelfth::is_fixed_twelfth(self.value) { 12 } else { 0 }
+                } else {
+                    let spec = host_sys::upscaler_spec::spec_of_legacy(running);
+                    i64::from(host_sys::upscaler_spec::snap_twelfth(spec.manual_twelfths, self.value))
+                };
+                let (w, h) = host_sys::scale_twelfth::size_of_twelfth(full[0], full[1], twelfth);
+                Val::Int(i64::from(if name == "render.h" { h } else { w }))
+            }
+            "drsMin.w" | "drsMin.h" => {
+                // (Dynamic resolution's floor share of the picture's whole size (render_size[0]), rounded up on both
+                // axes matching C++ share_size, clamped by the active running upscaler's spec)
+                let Some(&k) = usize::try_from(self.value).ok().and_then(|v| DRS_MIN_TWELFTHS.get(v)) else {
+                    return Some(Val::Int(0));
+                };
+                let running = self
+                    .status
+                    .and_then(|s| (s.running_upscaler > 0).then(|| i64::from(s.running_upscaler - 1)))
+                    .or_else(|| get("dlss"))
+                    .unwrap_or(0);
+                let spec = host_sys::upscaler_spec::spec_of_legacy(running);
+                let k = host_sys::upscaler_spec::effective_drs_min_twelfth(spec, i64::from(k));
+                let full = self
+                    .status
+                    .and_then(|s| s.render_size.first())
+                    .map_or([0, 0], |z| [u32::from(z[0]), u32::from(z[1])]);
+                let (w, h) = host_sys::scale_twelfth::size_of_twelfth(full[0], full[1], i64::from(k));
+                Val::Int(i64::from(if name == "drsMin.h" { h } else { w }))
             }
             _ => return None,
         })
@@ -375,16 +393,25 @@ impl Names for Ctx<'_> {
 
     fn text(&self, name: &str) -> Option<J> {
         match name {
-            // (the game's own network: why DLSS, FSR 4 and XeSS are not offered, each after its own line)
-            "upscalers.whyLine" => Some(self.caps.map_or_else(
-                || self.hint.clone(),
-                |c| {
-                    c.upscaler_why().iter().filter(|w| !w.is_empty()).fold(
-                        self.hint.clone(),
-                        |line, why| json!({ "key": "%s %s", "vars": [line, { "key": why, "vars": [] }] }),
-                    )
-                },
-            )),
+            // (the game's own network: fallback or software-multiplies base line when set in row_bits, then why DLSS, FSR 4 and XeSS are not offered)
+            "upscalers.whyLine" => {
+                let bits = self.status.map_or(0, |s| s.row_bits);
+                let base = if bits & host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK != 0 {
+                    text_json(game_upscale_fallback_hint(self.caps))
+                } else if bits & host_sys::settings_link::ROW_GAME_UPSCALE_SOFTWARE != 0 {
+                    text_json(game_upscale_software_hint(self.caps))
+                } else {
+                    self.hint.clone()
+                };
+                Some(match self.caps {
+                    Some(c) => c
+                        .upscaler_why()
+                        .iter()
+                        .filter(|w| !w.is_empty())
+                        .fold(base, |line, why| json!({ "key": "%s %s", "vars": [line, { "key": why, "vars": [] }] })),
+                    None => base,
+                })
+            }
             "framegen.displayHzChoice" => self.caps.and_then(|c| display_hz_choice(c.refresh_mhz)),
             "framegen.uxHint" => self.framegen_hint(false, None),
             "framegen.capHint" => self.framegen_hint(true, None),
@@ -424,6 +451,44 @@ fn preset_default(key: &str) -> Option<i64> {
         .map(|r| r.default)
         .or_else(|| sim_turf::ROWS.iter().position(|k| *k == key).map(|i| sim_turf::DEFAULTS[i]))
         .or_else(|| ray_tracing::ROWS.iter().position(|k| *k == key).map(|i| ray_tracing::DEFAULTS[i]))
+}
+
+fn game_upscale_fallback_hint(caps: Option<&LsCapabilities>) -> &'static str {
+    let fsr3 = caps.is_some_and(|c| c.has("fsr3"));
+    let sgsr2 = caps.is_some_and(|c| c.has("sgsr2"));
+    match (fsr3, sgsr2) {
+        (true, true) => {
+            "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); FSR 3.1, GSR 2 or MAKO may look sharper."
+        }
+        (true, false) => {
+            "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); FSR 3.1 or MAKO may look sharper."
+        }
+        (false, true) => {
+            "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); GSR 2 or MAKO may look sharper."
+        }
+        (false, false) => {
+            "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); MAKO may look sharper."
+        }
+    }
+}
+
+fn game_upscale_software_hint(caps: Option<&LsCapabilities>) -> &'static str {
+    let fsr3 = caps.is_some_and(|c| c.has("fsr3"));
+    let sgsr2 = caps.is_some_and(|c| c.has("sgsr2"));
+    match (fsr3, sgsr2) {
+        (true, true) => {
+            "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); FSR 3.1, GSR 2 or MAKO may run faster."
+        }
+        (true, false) => {
+            "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); FSR 3.1 or MAKO may run faster."
+        }
+        (false, true) => {
+            "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); GSR 2 or MAKO may run faster."
+        }
+        (false, false) => {
+            "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); MAKO may run faster."
+        }
+    }
 }
 
 fn text_json(s: &str) -> J {

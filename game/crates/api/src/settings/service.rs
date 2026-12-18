@@ -76,6 +76,22 @@ pub fn options_line(key: &str) -> Option<String> {
     OPTIONS_NOW.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.line(key)
 }
 
+/// Canonical twelfth for a `Codec::Resolution` key from an [`OptionsFile`] (`0` when unset or Dynamic, `4..=12` when fixed).
+#[must_use]
+pub fn resolution_twelfth_from(opts: &dyn OptionsFile, key: &str) -> i64 {
+    let twelfth = opts.line(key).and_then(|t| leading_int(&t)).unwrap_or(0);
+    if host_sys::scale_twelfth::is_valid_twelfth(twelfth) { twelfth } else { 0 }
+}
+
+/// Current canonical twelfth for a `Codec::Resolution` key from the live options file (`Some(0)` when unset or
+/// Dynamic, `Some(4..=12)` when fixed, `None` before the settings service starts).
+#[must_use]
+pub fn resolution_twelfth_now(key: &str) -> Option<i64> {
+    let g = OPTIONS_NOW.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let opts = g.as_ref()?;
+    Some(resolution_twelfth_from(&**opts, key))
+}
+
 /// Changes told in one frame, at most; more wait for the next frames (none is dropped: a setting waits once, so the
 /// queue is never longer than the settings declared).
 pub const CHANGES: usize = 256;
@@ -109,6 +125,13 @@ impl Source {
             Source::Save => "save",
         }
     }
+}
+
+/// The rows of the host's own a mod's page may have, Sound volume and Open debug page, as they are declared: their
+/// words are English here, and the Mods tab gives them in the menu's language from its own strings.
+#[must_use]
+pub fn host_rows() -> [SettingSpec; 2] {
+    [sound_volume(), debug_key()]
 }
 
 fn sound_volume() -> SettingSpec {
@@ -261,6 +284,10 @@ pub fn to_json(v: &SettingValue) -> J {
 pub fn from_json(s: &SettingSpec, v: &J) -> SettingValue {
     match &s.kind {
         SettingType::Toggle | SettingType::Binding { .. } => SettingValue::Bool(v.as_bool().unwrap_or(false)),
+        // (a slider of a step that is not whole is a number, as its declaration's kind: decl::decl_of)
+        SettingType::Slider { min, max, step, .. } if !decl::whole_slider(*min, *max, *step) => {
+            SettingValue::Number(v.as_f64().unwrap_or(0.0))
+        }
         SettingType::Choice { .. } | SettingType::Slider { .. } => SettingValue::Int(v.as_f64().unwrap_or(0.0) as i64),
         SettingType::Number { .. } => SettingValue::Number(v.as_f64().unwrap_or(0.0)),
         SettingType::Text { .. } | SettingType::Color => SettingValue::Text(v.as_str().unwrap_or("").to_owned()),
@@ -277,8 +304,10 @@ pub fn from_json(s: &SettingSpec, v: &J) -> SettingValue {
 pub fn options_text(s: &SettingSpec, v: &J) -> String {
     match &s.kind {
         SettingType::Toggle | SettingType::Binding { .. } => if v.as_bool() == Some(true) { "1" } else { "0" }.into(),
+        // (a number that is not whole in its shortest form, `0.3`, which reads back the same)
         SettingType::Choice { .. } | SettingType::Slider { .. } | SettingType::Number { .. } => {
-            json::number(v.as_f64().unwrap_or(0.0))
+            let n = v.as_f64().unwrap_or(0.0);
+            if n.fract() == 0.0 { json::number(n) } else { n.to_string() }
         }
         SettingType::Text { .. } | SettingType::Color => v.as_str().unwrap_or("").to_owned(),
         SettingType::Keybind => {
@@ -308,7 +337,7 @@ pub fn line_value(s: &SettingSpec, text: &str) -> Option<J> {
         }
         SettingType::Text { .. } | SettingType::Color => J::String(text.to_owned()),
         SettingType::Keybind => {
-            let (k, p) = text.split_once('+').map_or((text, None), |(k, p)| (k, Some(p)));
+            let (k, p) = key_names::split_keybind(text);
             setting::keybind((!k.is_empty()).then_some(k), p.filter(|p| !p.is_empty()))
         }
         SettingType::Button => return None,
@@ -386,7 +415,34 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
             let text = crate::reshade::canonical(&options.line(&s.id)?);
             J::from(crate::reshade::installed().value_of(&text)?)
         }
-        Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
+        // (the Aspect ratio: 0 the game's 16:9, 1 the monitor's shape, as saved; a line past 1 (a shape chosen, or one
+        // of the list #2822 offered) is the monitor's shape, as the host and the widescreen mod read it
+        // (`ultrawide != 0`). An Output resolution of a shape of its own shows that shape, 2 on, whatever the line
+        // says: the picture is that size's (services::output::Output::aspect_value; before the run's Output is made,
+        // as in the fake game, by the capabilities' shapes: caps_aspect_value)
+        Codec::Aspect if choice => {
+            use crate::services::{devices, output};
+            let size = options.line("output_res").map(|t| output::line_size(&t));
+            let shown = size.and_then(|z| {
+                if devices::output_made() {
+                    devices::aspect_value(z)
+                } else {
+                    output::caps_aspect_value(&host_sys::settings_link::capabilities()?, z)
+                }
+            });
+            match shown {
+                Some(shape) => J::from(shape),
+                None => J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?.min(1)),
+            }
+        }
+        Codec::Resolution if choice => {
+            let twelfth = leading_int(&options.line(&s.id)?)?;
+            if twelfth == 0 {
+                return None;
+            }
+            J::from(twelfth.checked_sub(n.first)?)
+        }
+        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
         // (the game's language by its code, its place in the row's list: 0, Auto, none chosen or one no mod on adds)
@@ -418,7 +474,7 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
 
 /// Custom output size's text as `output_res`'s line, as its field took it: empty the game's own (`0x0`); else the
 /// width, an x and the height, each rounded down to a multiple of 8, a size the game can draw (at least 640x360, at
-/// most 7680x2160's pixels, from 5:4 to 48:9 in shape: `host/hos_wide_size.h` `hos_output_size_valid`).
+/// most 7680x2160's pixels, from 5:4 to 48:9 in shape: `wide_size::output_size_valid`, the host's check).
 pub fn output_text_line(text: &str) -> Result<String, String> {
     let t = text.trim();
     if t.is_empty() {
@@ -429,16 +485,21 @@ pub fn output_text_line(text: &str) -> Result<String, String> {
         .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)));
     let Some((w, h)) = parsed else { return Err("Type the width, an x, then the height: 3440x1440.".into()) };
     let (w, h) = (w & !7, h & !7);
-    let pixels = u64::from(w) * u64::from(h);
-    // (5:4 <= w/h <= 48:9, in whole numbers: 4w >= 5h... w*4 >= h*5 and w*9 <= h*48)
-    let shaped = u64::from(w) * 4 >= u64::from(h) * 5 && u64::from(w) * 9 <= u64::from(h) * 48;
-    if w < 640 || h < 360 || pixels > 7680 * 2160 || !shaped {
+    if !wide_size::output_size_valid((w, h)) {
         return Err(
             "Not a size the game can draw: at least 640x360, at most 7680x2160's pixels, from 5:4 to 48:9 in shape."
                 .into(),
         );
     }
     Ok(format!("{w}x{h}"))
+}
+
+/// The Aspect ratio's last value: the game's 16:9 (0), the monitor's shape (1), then the capabilities' `aspects` past
+/// the monitor's (the run's sampled ones, else the host's now).
+fn aspect_last(sampled: Option<&host_sys::settings_link::LsCapabilities>) -> i64 {
+    let caps = sampled.cloned().or_else(host_sys::settings_link::capabilities);
+    let shapes = caps.map_or(0, |c| c.aspects().iter().filter(|(_, own)| !own).count());
+    i64::try_from(shapes).unwrap_or(0) + 1
 }
 
 /// The lines a value is written as (key, text), by its declaration's codec as [`options_value`] reads them; `Err` for a
@@ -502,7 +563,19 @@ fn options_lines(
             let text = crate::reshade::installed().text_of(index()).ok_or("not one of the presets installed")?;
             vec![(s.id.clone(), text)]
         }
-        Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
+        // (the Aspect ratio's value as it is: past 1 a shape (the capabilities' `aspects` past the monitor's), which
+        // moves the Output resolution to a size of it (settings::service pair_follows) and reads as the monitor's
+        // shape to the host, the picture that size's own shape whatever this line says)
+        Codec::Aspect if choice => {
+            if !(0..=aspect_last(sampled)).contains(&index()) {
+                return Err("not one of the Aspect ratio's shapes".into());
+            }
+            vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
+        }
+        Codec::Resolution if choice => {
+            vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
+        }
+        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];
             // (a card or a microphone kept by its id too, so it is found again wherever this PC lists it: gpu_choice.h)
             let caps = || sampled.cloned().or_else(host_sys::settings_link::capabilities);
@@ -635,8 +708,25 @@ pub struct SettingRow {
     pub value: String,
     /// Nothing valid is stored: its default.
     pub is_default: bool,
-    /// The player may change it now (a save's only while a playthrough is open and its mod runs).
+    /// The player may change it now (a save's only while a playthrough is open and its mod runs; never while locked).
     pub editable: bool,
+    /// The line of help of the option shown now, empty for none ([`RowState::hint`]).
+    pub hint: String,
+    /// Why the row is locked now, empty when it is not ([`RowState::locked`]).
+    pub locked: String,
+}
+
+/// What a mod's row says beside its help now, as the Insert menu's rows say it: the Mods tab's rows and the kit's
+/// `<SettingRow>` read it ([`Settings::row_state`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RowState {
+    /// A choice's line of help of the option shown: its mod's `setHints`, else its declaration's; empty for none.
+    pub hint: String,
+    /// Why it is locked: its mod's `setLocked`, else its `lockedBy` while that other setting is on; empty when it is
+    /// not. The player's changes are refused meanwhile.
+    pub locked: String,
+    /// The value it shows while a `lockedBy` with a `value` locks it (its own is kept as it is).
+    pub shown: Option<J>,
 }
 
 /// One row of the game's own settings, as the menu draws it (`game.h`'s menu rows).
@@ -720,13 +810,21 @@ impl MenuHandle {
         Arc::clone(&self.shared.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
+    /// The last edit of a row still queued (made at the next acquire phase), if any: `Some(None)` for a queued reset. Any thread.
+    #[must_use]
+    pub fn pending(&self, mod_id: &str, key: &str) -> Option<Option<SettingValue>> {
+        let edits = self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        edits.iter().rev().find(|(m, k, ..)| m == mod_id && k == key).map(|e| e.2.clone())
+    }
+
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
         self.set_sampled(mod_id, key, Some(value), None);
     }
 
-    /// Remove a player mod override. Selecting the displayed default is still a normal edit.
-    pub(crate) fn reset(&self, mod_id: &str, key: &str) {
+    /// Remove a player mod override (or reset a `Codec::Resolution` setting to Dynamic `0`).
+    /// Selecting the displayed default is still a normal edit.
+    pub fn reset(&self, mod_id: &str, key: &str) {
         self.set_sampled(mod_id, key, None, None);
     }
 
@@ -925,12 +1023,13 @@ impl Settings {
         None
     }
 
+    /// A setting changed, to be told: once a frame, by the last who changed it, at its last change's place (a mod whose
+    /// settings act on each other, Cheats' masks, hears them in the order the player left them).
     fn queue(&mut self, id: &str, key: &str, by: Source) {
-        if let Some(c) = self.changes.iter_mut().find(|c| c.0 == id && c.1 == key) {
-            c.2 = by; // (once a frame: the last who changed it)
-        } else {
-            self.changes.push((id.to_owned(), key.to_owned(), by));
+        if let Some(i) = self.changes.iter().position(|c| c.0 == id && c.1 == key) {
+            self.changes.remove(i);
         }
+        self.changes.push((id.to_owned(), key.to_owned(), by));
     }
 
     /// A setting's value now as JSON, and whether something valid is stored: what is kept when it is still one of its
@@ -951,10 +1050,43 @@ impl Settings {
         }
     }
 
+    /// Effective canonical twelfth (`0` Dynamic, `4..=12` fixed) for a `Codec::Resolution` setting, preferring the
+    /// canonical options line (`--settings` / saved) over a raw `setting_switch` override.
+    fn resolution_twelfth(&self, id: &str, key: &str) -> Option<i64> {
+        self.options.line(key).and_then(|t| leading_int(&t)).or_else(|| {
+            (self.setting_switch)(id, key)
+                .and_then(|sw| host_sys::upscaler_legacy_codec::parse_resolution_override(&sw).ok())
+                .map(i64::from)
+        })
+    }
+
+    /// Map a canonical twelfth (`0` Dynamic, `4..=12` fixed) to the declared choice index for `Codec::Resolution`.
+    /// Dynamic (`0`) returns `s.default` (index 4 = 67%), matching the fixed-mode slider default.
+    fn resolution_choice_of(s: &SettingSpec, twelfth: i64) -> Option<J> {
+        if twelfth == 0 {
+            return Some(s.default.clone());
+        }
+        let idx = twelfth.checked_sub(s.native.first)?;
+        let v = J::from(idx);
+        setting::value_ok(s, &v).ok().map(|()| v)
+    }
+
     /// The value this run: a system mod's setting switch when it is set to one of its values, else [`Self::value_of`].
     fn run_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
+        if kept == Kept::Options
+            && s.native.codec == Codec::Resolution
+            && let Some(v) = self.resolution_twelfth(id, &s.id).and_then(|t| Self::resolution_choice_of(s, t))
+        {
+            return v;
+        }
         if let Some(sw) = (self.setting_switch)(id, &s.id) {
-            if let Some(v) = line_value(s, &sw) {
+            if s.native.codec == Codec::Resolution {
+                if let Ok(twelfth) = host_sys::upscaler_legacy_codec::parse_resolution_override(&sw)
+                    && let Some(v) = Self::resolution_choice_of(s, i64::from(twelfth))
+                {
+                    return v;
+                }
+            } else if let Some(v) = line_value(s, &sw) {
                 return v;
             }
             host_sys::log::warn(&format!(
@@ -1012,16 +1144,22 @@ impl Settings {
                 self.options.pack_changed();
                 return Ok(setting::json_of(s, &self.value_of(storage, id, ver, s, kept).0) != before);
             }
-            let v = v.unwrap_or_else(|| s.default.clone());
-            let lines = options_lines(s, &v, sampled)
-                .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
-            // A live index can still be the same after a device list changes while its saved id is different.
-            let changed = if sampled.is_some() {
+            let reset_dynamic = v.is_none() && s.native.codec == Codec::Resolution;
+            let val = v.unwrap_or_else(|| s.default.clone());
+            let lines = if reset_dynamic {
+                vec![(s.id.clone(), "0".to_owned())]
+            } else {
+                options_lines(s, &val, sampled)
+                    .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?
+            };
+            // A live index can still be the same after a device list changes while its saved id is different;
+            // Codec::Resolution can also move between Dynamic ("0") and the manifest default ("8", 67%).
+            let changed = if sampled.is_some() || s.native.codec == Codec::Resolution {
                 lines
                     .iter()
                     .any(|(key, text)| self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str()))
             } else {
-                setting::json_of(s, &v) != before
+                setting::json_of(s, &val) != before
             };
             // Reselecting the same distance preset can clear other mods' overrides.
             let distances = || super::view_distance::ROWS.map(|(k, _)| self.options.line(k));
@@ -1085,6 +1223,7 @@ impl Settings {
     /// `game.fresh()`, its next session.)
     pub fn run_end(&mut self) {
         self.run.clear();
+        self.menu_dirty = true;
     }
 
     /// A script mod that stopped: its settings are no rows of the menu any more (their values stay where they are kept).
@@ -1116,6 +1255,17 @@ impl Settings {
         Ok(setting::json_of(s, &self.run_value(storage, id, m.version, s, Kept::of(s.store))))
     }
 
+    /// Value as external mods see it (`settings.get("<mod>:<id>")`, `settings.readChanged`):
+    /// translates `Codec::Resolution` from canonical twelfths (`0` Dynamic, `4..=12`) to legacy resolution IDs
+    /// (`0` = Auto/Dynamic, `1..=9` = fixed scales) so mods keep full compatibility with `main`.
+    fn mod_api_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
+        if kept == Kept::Options && s.native.codec == Codec::Resolution {
+            let twelfth = self.resolution_twelfth(id, &s.id).unwrap_or(0);
+            return J::from(host_sys::upscaler_legacy_codec::legacy_resolution_from_twelfth(twelfth));
+        }
+        self.run_value(storage, id, ver, s, kept)
+    }
+
     /// Another mod's setting as JSON text, for a mod whose `reads` lists it (`settings.get("<mod>:<id>")`): `m` that
     /// mod's manifest while it runs. `None` while it does not run, or declares no such setting: a native mod's from
     /// its registration, a script mod's from its manifest.
@@ -1124,7 +1274,7 @@ impl Settings {
         let m = m?;
         if let Some((i, n)) = self.native_spec(id, key).filter(|(_, n)| !n.script) {
             let s = &n.specs[i];
-            return Some(setting::json_of(s, &self.run_value(storage, id, n.ver, s, Kept::of(n.decls[i].store))));
+            return Some(setting::json_of(s, &self.mod_api_value(storage, id, n.ver, s, Kept::of(n.decls[i].store))));
         }
         self.value(storage, id, m, key).ok()
     }
@@ -1165,8 +1315,24 @@ impl Settings {
     }
 
     /// The player's value for a row of a mod's page (the Mods tab's edit, made on the main thread): `false` when it
-    /// is not one of its values, or not editable now.
+    /// is not one of its values, or not editable now (a locked row takes no change of the player's, as the Insert
+    /// menu's takes none).
     pub fn player_set(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        m: &ModManifest,
+        key: &str,
+        json: Option<&str>,
+        editable: bool,
+    ) -> bool {
+        let locked = row_spec(m, key).is_some() && !self.row_state(storage, id, key).locked.is_empty();
+        !locked && self.player_kept(storage, id, m, key, json, editable)
+    }
+
+    /// As [`Self::player_set`], for a value the player stored before the game started (a test's start settings, as
+    /// the profile's own): kept whatever locks its row as the game starts, as a lock leaves the row's own value.
+    pub fn player_kept(
         &mut self,
         storage: &mut Storage,
         id: &str,
@@ -1250,12 +1416,48 @@ impl Settings {
         save_open: bool,
     ) -> SettingRow {
         let (v, stored) = self.value_of(storage, id, ver, &s, Kept::of(s.store));
+        // (the hint of the value the row shows: its kept one, as the tab shows it)
+        let RowState { hint, locked, shown } = self.row_state_of(storage, id, &s.id, Some(&v));
         SettingRow {
-            value: setting::json_of(&s, &v),
+            value: setting::json_of(&s, shown.as_ref().unwrap_or(&v)),
             is_default: !stored,
-            editable: s.scope != SettingScope::Save || (running && save_open),
+            editable: (s.scope != SettingScope::Save || (running && save_open)) && locked.is_empty(),
+            hint,
+            locked,
             spec: s,
         }
+    }
+
+    /// What mod `id`'s row `key` says beside its help now ([`RowState`]): nothing for a setting not declared (a mod
+    /// that does not run, a host's row).
+    #[must_use]
+    pub fn row_state(&self, storage: &Storage, id: &str, key: &str) -> RowState {
+        self.row_state_of(storage, id, key, None)
+    }
+
+    /// [`Self::row_state`], its hint of `value` (the run's when `None`: a system mod's setting switch's, else the kept
+    /// one) unless a lock shows a value of its own.
+    fn row_state_of(&self, storage: &Storage, id: &str, key: &str, value: Option<&J>) -> RowState {
+        let Some((i, n)) = self.native_spec(id, key) else { return RowState::default() };
+        let (d, s) = (&n.decls[i], &n.specs[i]);
+        let k = (id.to_owned(), key.to_owned());
+        let declared = self.declared_lock(storage, id, d);
+        let shown = declared.and_then(|l| l.value.clone());
+        let locked = self.locked_now.get(&k).cloned().or_else(|| declared.map(|l| l.why.clone())).unwrap_or_default();
+        let hint = match &d.kind {
+            SettingKind::Choice { hints, .. } => {
+                // (the option shown: the lock's while it shows one)
+                let v = shown
+                    .clone()
+                    .or_else(|| value.cloned())
+                    .unwrap_or_else(|| self.run_value(storage, id, n.ver, s, Kept::of(d.store)));
+                let at = usize::try_from(i64::of_value(&from_json(s, &v))).ok();
+                let hints = self.hints_now.get(&k).unwrap_or(hints);
+                at.and_then(|at| hints.get(at)).copied().unwrap_or("").to_owned()
+            }
+            _ => String::new(),
+        };
+        RowState { hint, locked, shown }
     }
 
     /// A mod's HUD layout as its store keeps it (JSON text: `services::shared::hud_layout_of` reads it).
@@ -1359,7 +1561,8 @@ impl Settings {
     }
 
     /// `settings.setHints`: a choice's hints (a line an option, shown under its row in the menu) in place of its
-    /// declaration's until set again; `None` puts the declaration's back. As [`Self::native_set_hints`].
+    /// declaration's until set again; `None` puts the declaration's back. As [`Self::native_set_hints`]; each hint is
+    /// checked as mod.toml's (its line breaks kept, a `\r\n` one), and one that is not is an ArgumentError.
     pub fn script_set_hints(
         &mut self,
         id: &str,
@@ -1367,9 +1570,26 @@ impl Settings {
         key: &str,
         hints: Option<&[String]>,
     ) -> ApiResult<()> {
+        // (as mod.toml's hints: its line breaks kept, a \r\n one; another control character refused)
+        let hints = hints
+            .map(|h| {
+                h.iter()
+                    .map(|t| {
+                        setting::para_text(t, setting::HELP_MAX).ok_or_else(|| {
+                            ApiError::argument(format!(
+                                "setHints(\"{key}\"): a hint is text of at most {} bytes, with no control \
+                                 character but line breaks",
+                                setting::HELP_MAX
+                            ))
+                        })
+                    })
+                    .collect::<ApiResult<Vec<_>>>()
+            })
+            .transpose()?;
         if m.setting(key).is_none() {
             return Err(unknown(key));
         }
+        // (interned only once the setting is the mod's: they last as long as the game)
         self.set_hints(id, key, hints.map(|h| Cow::Owned(h.iter().map(|t| decl::interned(t)).collect())))
     }
 
@@ -1400,8 +1620,8 @@ impl Settings {
 
     /// A native mod's row locked: shown, but the player cannot change it, `why` saying so under its help (`"Visit an
     /// area to tune its simulated turf."`); `None` unlocks it. The mod itself still sets it. Not kept: a start shows
-    /// it unlocked. An unknown key, or a reason that is empty, too long or holds a control character, is an
-    /// ArgumentError.
+    /// it unlocked. Its line breaks are kept (a `\r\n` one). An unknown key, or a reason that is empty, too long or holds
+    /// another control character, is an ArgumentError.
     pub fn native_set_locked(&mut self, id: &str, key: &str, why: Option<&str>) -> ApiResult<()> {
         self.set_locked(id, key, why)
     }
@@ -1417,19 +1637,19 @@ impl Settings {
     fn set_locked(&mut self, id: &str, key: &str, why: Option<&str>) -> ApiResult<()> {
         self.native_spec(id, key).ok_or_else(|| unknown(key))?;
         let k = (id.to_owned(), key.to_owned());
+        // (shown under the row's help, as a lockedBy's why: its line breaks kept)
+        let why = why.map(|w| crate::manifest::setting::para_text(w, crate::manifest::setting::HELP_MAX));
         match why {
-            Some(w)
-                if !crate::manifest::setting::setting_text_ok(w, crate::manifest::setting::HELP_MAX)
-                    || w.is_empty() =>
-            {
+            Some(w) if w.as_deref().is_none_or(str::is_empty) => {
                 return Err(ApiError::argument(format!(
-                    "{key}: a lock's reason is text of 1 to {} bytes, with no control character",
+                    "{key}: a lock's reason is text of 1 to {} bytes, with no control character but line breaks",
                     crate::manifest::setting::HELP_MAX
                 )));
             }
             Some(w) => {
-                if self.locked_now.get(&k).map(String::as_str) != Some(w) {
-                    self.locked_now.insert(k, w.to_owned());
+                let w = w.unwrap_or_default();
+                if self.locked_now.get(&k) != Some(&w) {
+                    self.locked_now.insert(k, w);
                     self.menu_dirty = true;
                 }
             }
@@ -1512,6 +1732,92 @@ impl Settings {
         self.fire_with(main, storage, || running.to_vec())
     }
 
+    /// The Profile saved is Handheld (`handheld_profile`'s line, as the next start reads it).
+    fn handheld_saved(&self) -> bool {
+        self.options.line("handheld_profile").and_then(|t| leading_int(&t)).unwrap_or(0) != 0
+    }
+
+    /// The Aspect ratio and the Output resolution kept one picture (`services::output`): the player's change of one
+    /// (`key`, from the menu, its Reset or the control bridge alike) moves the other, as the player's change too. The
+    /// Aspect ratio moves the Output resolution to the same height at its shape (the game's 16:9, the monitor's, or
+    /// another: 4:3 from 1920x1080 is 1440x1080; typed as Custom's where the list has no such size; the game's own
+    /// 2048x1152 back by its own value; a shape with no size the game takes there sets the Aspect ratio back to the
+    /// picture the Output resolution draws); an Output resolution chosen sets the Aspect ratio to the shape it draws (a
+    /// shape of its own shows as itself: `options_value`). Not under the Handheld profile (saved), whose Output
+    /// resolution is docked only and stays as it is (a shape past the monitor's saves as the monitor's: `fire_with`),
+    /// nor under `HOS_ASPECT`, which chooses the picture itself, nor into a row the run sets or its mod locked.
+    fn pair_follows(&mut self, storage: &mut Storage, id: &str, key: &str) {
+        use crate::services::{devices, output};
+        let line = |k: &str| self.options.line(k);
+        if key != "ultrawide" {
+            // (the player's own Output resolution: the way back no longer returns a size they moved from)
+            devices::forget_move();
+        }
+        let handheld = line("handheld_profile").and_then(|t| leading_int(&t)).unwrap_or(0) != 0;
+        if handheld || host_sys::paths::switch("HOS_ASPECT").is_some() {
+            return;
+        }
+        let Some(size) = line("output_res").map(|t| output::line_size(&t)) else { return };
+        let mut moved = None;
+        let (other, value, said) = if key == "ultrawide" {
+            let value = line("ultrawide").and_then(|t| leading_int(&t)).unwrap_or(1);
+            if let Some(to) = devices::aspect_output(size, value) {
+                let said = format!("the Output resolution {}x{} -> {}x{}", size.0, size.1, to.0, to.1);
+                moved = Some((size, to));
+                if to == output::GAME {
+                    ("output_res", J::from(0), said)
+                } else {
+                    ("custom_output_size", J::String(format!("{}x{}", to.0, to.1)), said)
+                }
+            } else {
+                // (no size of that shape the game takes from this one: the Aspect ratio back to the picture drawn,
+                //  the pair as it was)
+                let Some(back) = devices::aspect_kept(size, value) else { return };
+                let said = format!("no size of that shape from {}x{}: the Aspect ratio back to {back}", size.0, size.1);
+                ("ultrawide", J::from(back), said)
+            }
+        } else {
+            // (a 16:9 size on a 16:9 monitor, or one not known, after a shape (`ultrawide=2` on): the line back to the
+            // monitor's shape, the default the row shows, the same picture as the game's 16:9 there)
+            let saved = line("ultrawide").and_then(|t| leading_int(&t)).unwrap_or(1);
+            let Some(monitor) =
+                devices::output_aspect(size).or((saved >= 2 && !output::own_shape(size)).then_some(true))
+            else {
+                return;
+            };
+            let said = format!(
+                "the Aspect ratio -> {}, the picture {}x{} draws",
+                if monitor { "the monitor's shape" } else { "the game's 16:9" },
+                size.0,
+                size.1
+            );
+            ("ultrawide", J::from(i64::from(monitor)), said)
+        };
+        // (Custom's text writes the Output resolution's line: a run's or a mod's lock on that row holds it too, as does
+        // a row's declared "lockedBy")
+        let held = |k: &str| {
+            self.locked_now.contains_key(&(id.to_owned(), k.to_owned()))
+                || self.native_spec(id, k).is_some_and(|(i, n)| self.declared_lock(storage, id, &n.decls[i]).is_some())
+        };
+        if held(other) || (other == "custom_output_size" && held("output_res")) {
+            return;
+        }
+        let Some((i, n)) = self.native_spec(id, other) else { return };
+        let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
+        match self.put_sampled(storage, id, ver, &s, kept, Some(&value), true, None) {
+            Ok(true) => {
+                self.queue(id, other, Source::Player);
+                host_sys::log::info(&format!("menu: the {key} change moves the pair to one picture: {said}"));
+                // (kept only once applied: a held row or a refused change moved nothing to come back from)
+                if let Some((from, to)) = moved {
+                    devices::keep_move(from, to);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => host_sys::log::warn(&format!("menu: {other} could not follow {key}: {}", e.message)),
+        }
+    }
+
     /// [`Settings::fire`], `running` asked for only when there is something to tell (a save's change, a change
     /// queued): a frame with nothing to tell makes no list.
     pub fn fire_with(
@@ -1531,6 +1837,21 @@ impl Settings {
             {
                 continue;
             }
+            // (the Handheld profile (saved) draws the game's 16:9 or the monitor's shape: a shape past the monitor's
+            // (from the docked list while a change to Handheld waits for the restart, or the control bridge's) is the
+            // monitor's shape before it is compared or written, the one already shown too; a value past the list is
+            // left for the codec to refuse)
+            let v = match v {
+                Some(SettingValue::Int(shape))
+                    if id == "system/graphics"
+                        && key == "ultrawide"
+                        && self.handheld_saved()
+                        && (2..=aspect_last(sampled.as_deref())).contains(&shape) =>
+                {
+                    Some(SettingValue::Int(1))
+                }
+                v => v,
+            };
             let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
             let edit = v.as_ref().map(to_json);
             match self.put_sampled(storage, &id, ver, &s, kept, edit.as_ref(), true, sampled.as_deref()) {
@@ -1538,6 +1859,9 @@ impl Settings {
                 Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
                     self.queue(&id, &key, Source::Player);
                     self.menu_dirty = true;
+                    if changed && matches!(key.as_str(), "ultrawide" | "output_res" | "custom_output_size") {
+                        self.pair_follows(storage, &id, &key);
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -1581,8 +1905,9 @@ impl Settings {
                 let owner = running.iter().find(|(r, _)| *r == id).map(|(_, m)| m.as_ref());
                 // (a native mod's, from its registration, running or not listed)
                 let native = || {
-                    self.native.get(&id).filter(|n| !n.script)?;
-                    self.native_get_any(storage, &id, &key).ok().map(|v| to_json(&v).to_string())
+                    let (i, n) = self.native_spec(&id, &key).filter(|(_, n)| !n.script)?;
+                    let s = &n.specs[i];
+                    Some(setting::json_of(s, &self.mod_api_value(storage, &id, n.ver, s, Kept::of(n.decls[i].store))))
                 };
                 let value = self
                     .other_value(storage, &id, owner, &key)
@@ -1768,6 +2093,19 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    /// A keybind's line and its value, both ways: Num+'s name ends in the `+` its chord follows.
+    #[test]
+    fn a_keybinds_line_is_its_value_num_plus_too() {
+        let s = debug_key();
+        for (line, key, pad) in
+            [("Num+", Some("Num+"), None), ("Num++l", Some("Num+"), Some("l")), ("F6+l+r", Some("F6"), Some("l+r"))]
+        {
+            let v = line_value(&s, line).unwrap_or_else(|| panic!("{line:?}"));
+            assert_eq!(v, setting::keybind(key, pad), "{line:?}");
+            assert_eq!(options_text(&s, &v), line);
+        }
     }
 
     #[test]
@@ -1974,6 +2312,218 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A saved Aspect ratio past the monitor's shape (`ultrawide=2` and on: a shape chosen, or one of the list #2822
+    /// offered, which the host and the widescreen mod read as `!= 0`) reads as the monitor's shape, the picture it
+    /// drew, unless the Output resolution is of a shape of its own: then that shape, the picture drawn.
+    #[test]
+    fn a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape() {
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
+        for (line, value) in [("0", 0), ("1", 1), ("2", 1), ("4", 1), ("9", 1)] {
+            let opts = MemOptions::with(&[("ultrawide", line)]);
+            assert_eq!(options_value(&opts, spec), Some(J::from(value)), "ultrawide={line}");
+        }
+        // (kept as the host's number in the settings file, as before, not by its two names)
+        assert_eq!(crate::settings::decl::decl_of(spec).choice_names(), None);
+
+        // (the shapes past the two, from the capabilities (the run's Output not made, as here): an Output resolution
+        // of one shows it whatever the line says, 2 on; a 16:9 one or the monitor's shape the line's)
+        let mut caps = host_sys::settings_link::LsCapabilities::default();
+        for (field, name) in caps.aspects.iter_mut().zip(["21:9", "4:3", "16:10"]) {
+            field[..name.len()].copy_from_slice(name.as_bytes());
+        }
+        (caps.n_aspects, caps.aspect_monitors) = (3, 1);
+        host_sys::settings_link::fake_set(Some(caps.clone()), None);
+        for (size, line, value) in [
+            ("1440x1080", "0", 2),
+            ("1024x768", "1", 2),
+            ("1728x1080", "9", 3),
+            ("2560x1080", "0", 0),
+            ("2560x1080", "3", 1),
+            ("1920x1080", "2", 1),
+        ] {
+            let opts = MemOptions::with(&[("ultrawide", line), ("output_res", size)]);
+            assert_eq!(options_value(&opts, spec), Some(J::from(value)), "{size}, ultrawide={line}");
+        }
+        // (written as it is, up to the last shape the capabilities list)
+        for (v, ok) in [(0, true), (1, true), (2, true), (3, true), (4, false), (-1, false)] {
+            assert_eq!(options_lines(spec, &J::from(v), Some(&caps)).is_ok(), ok, "{v}");
+        }
+        assert_eq!(
+            options_lines(spec, &J::from(3), Some(&caps)).ok(),
+            Some(vec![("ultrawide".to_owned(), "3".to_owned())])
+        );
+        host_sys::settings_link::fake_set(None, None);
+    }
+
+    /// The Aspect ratio and the Output resolution move each other through the menu (`pair_follows`), at a 16:9
+    /// monitor: a shape moves the size to it at the same height and the way back returns it; the monitor's shape picked
+    /// while the line already says so, at a 4:3 size the row shows as 4:3, still moves (the change is the shown
+    /// value's); and a 16:9 size typed after a shape puts the line back to the monitor's shape.
+    #[test]
+    fn the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu() {
+        use crate::services::{devices, output};
+        host_sys::fake::reset();
+        let screen = (1920, 1080);
+        let modes = vec![screen, (1440, 1080), (2560, 1080), (1920, 1200), (1280, 1024)];
+        let o = output::Output::new(
+            output::Start { ultrawide: true, ..output::Start::default() },
+            output::Screens { modes, window: Some(screen), main: Some(screen) },
+        );
+        let four_three = 2 + i64::try_from(o.aspect_shapes().iter().position(|s| s == "4:3").expect("4:3")).unwrap();
+        // (the capabilities the host hands the game from it: the row's values to check a write against)
+        let mut caps = host_sys::settings_link::LsCapabilities::default();
+        o.capabilities(&mut caps);
+        host_sys::settings_link::fake_set(Some(caps), None);
+        devices::set_output_for_tests(Some(o));
+        devices::forget_move();
+
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[("output_res", "1920x1080"), ("ultrawide", "1")]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
+        s.fire(&main, &mut st, &[]);
+        let mut pick = |key: &str, v: SettingValue| {
+            s.menu().set("system/graphics", key, v);
+            s.fire(&main, &mut st, &[]);
+            (opts.line("output_res").unwrap_or_default(), opts.line("ultrawide").unwrap_or_default())
+        };
+
+        // (4:3 from 1920x1080: 1440x1080, and back with the monitor's shape)
+        assert_eq!(pick("ultrawide", SettingValue::Int(four_three)), ("1440x1080".into(), four_three.to_string()));
+        assert_eq!(pick("ultrawide", SettingValue::Int(1)), ("1920x1080".into(), "1".into()));
+        // (the way back is the size the move came from, kept by the move: 1600x896, not 1592x896, the 16:9 size at
+        // 1192x896's height)
+        opts.set_line("output_res", "1600x896");
+        assert_eq!(pick("ultrawide", SettingValue::Int(four_three)), ("1192x896".into(), four_three.to_string()));
+        assert_eq!(pick("ultrawide", SettingValue::Int(1)), ("1600x896".into(), "1".into()));
+        // (a 4:3 size with the line at 1: the row shows 4:3, so the monitor's shape picked is a change, and moves it)
+        opts.set_line("output_res", "1440x1080");
+        devices::forget_move();
+        assert_eq!(pick("ultrawide", SettingValue::Int(1)), ("1920x1080".into(), "1".into()));
+        // (a shape, then a 16:9 size typed: the line back to the monitor's shape, the row's default here)
+        assert_eq!(pick("ultrawide", SettingValue::Int(four_three)).1, four_three.to_string());
+        assert_eq!(
+            pick("custom_output_size", SettingValue::Text("2560x1440".into())),
+            ("2560x1440".into(), "1".into())
+        );
+        devices::set_output_for_tests(None);
+        host_sys::settings_link::fake_set(None, None);
+    }
+
+    /// Under the Handheld profile the Aspect ratio is the game's 16:9 or the monitor's shape, drawn at the handheld
+    /// size whatever the Output resolution (docked only): a saved shape (`ultrawide=2` on, which the host reads as
+    /// `!= 0`) and an Output resolution of a shape of its own show the line, 1 at most; a value past the two is
+    /// refused; and a choice leaves the saved Output resolution as it is.
+    #[test]
+    fn under_the_handheld_profile_the_aspect_ratio_is_two_pictures_and_leaves_the_output_resolution() {
+        use crate::services::{devices, output};
+        host_sys::fake::reset();
+        let screen = (3440, 1440);
+        let modes = vec![screen, (1440, 1080), (2560, 1080), (1920, 1080), (5120, 1440)];
+        let o = output::Output::new(
+            output::Start { handheld: true, ultrawide: true, size: (1440, 1080), ..output::Start::default() },
+            output::Screens { modes, window: Some(screen), main: Some(screen) },
+        );
+        let mut caps = host_sys::settings_link::LsCapabilities::default();
+        o.capabilities(&mut caps);
+        host_sys::settings_link::fake_set(Some(caps.clone()), None);
+        devices::set_output_for_tests(Some(o));
+        devices::forget_move();
+
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
+        for (size, line, value) in [
+            ("1440x1080", "0", 0),
+            ("1440x1080", "1", 1),
+            ("1440x1080", "3", 1),
+            ("5120x1440", "2", 1),
+            ("1920x1080", "4", 1),
+            ("2560x1080", "0", 0),
+        ] {
+            let opts = MemOptions::with(&[("ultrawide", line), ("output_res", size), ("handheld_profile", "1")]);
+            assert_eq!(options_value(&opts, spec), Some(J::from(value)), "{size}, ultrawide={line}");
+        }
+        for (v, ok) in [(0, true), (1, true), (2, false)] {
+            assert_eq!(options_lines(spec, &J::from(v), Some(&caps)).is_ok(), ok, "{v}");
+        }
+
+        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts =
+            Arc::new(MemOptions::with(&[("output_res", "1440x1080"), ("ultrawide", "0"), ("handheld_profile", "1")]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
+        s.fire(&main, &mut st, &[]);
+        let mut pick = |v: i64| {
+            s.menu().set("system/graphics", "ultrawide", SettingValue::Int(v));
+            s.fire(&main, &mut st, &[]);
+            (opts.line("output_res").unwrap_or_default(), opts.line("ultrawide").unwrap_or_default())
+        };
+        assert_eq!(pick(1), ("1440x1080".into(), "1".into()), "the monitor's shape: the docked size stays");
+        assert_eq!(pick(0), ("1440x1080".into(), "0".into()), "the game's 16:9: the docked size stays");
+        devices::set_output_for_tests(None);
+        host_sys::settings_link::fake_set(None, None);
+    }
+
+    /// A docked run with the Profile changed to Handheld, waiting for its restart, still lists the docked shapes: one
+    /// picked saves as the monitor's shape, the picture the Handheld profile draws, and the docked Output resolution
+    /// stays as it is (no `ultrawide=3` left for the next docked run to widen 1920x1080 by), the shape already shown
+    /// too.
+    #[test]
+    fn a_shape_picked_while_the_handheld_profile_waits_for_the_restart_saves_as_the_monitors_shape() {
+        use crate::services::{devices, output};
+        host_sys::fake::reset();
+        let screen = (3440, 1440);
+        let modes = vec![screen, (1440, 1080), (2560, 1080), (1920, 1080), (5120, 1440)];
+        let o = output::Output::new(
+            output::Start { ultrawide: true, size: (1920, 1080), ..output::Start::default() },
+            output::Screens { modes, window: Some(screen), main: Some(screen) },
+        );
+        let four_three = 2 + i64::try_from(o.aspect_shapes().iter().position(|s| s == "4:3").expect("4:3")).unwrap();
+        let mut caps = host_sys::settings_link::LsCapabilities::default();
+        o.capabilities(&mut caps);
+        host_sys::settings_link::fake_set(Some(caps), None);
+        devices::set_output_for_tests(Some(o));
+        devices::forget_move();
+
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts =
+            Arc::new(MemOptions::with(&[("output_res", "1920x1080"), ("ultrawide", "1"), ("handheld_profile", "1")]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
+        s.fire(&main, &mut st, &[]);
+        let mut pick = |v: i64| {
+            s.menu().set("system/graphics", "ultrawide", SettingValue::Int(v));
+            s.fire(&main, &mut st, &[]);
+            (opts.line("output_res").unwrap_or_default(), opts.line("ultrawide").unwrap_or_default())
+        };
+        assert_eq!(pick(3), ("1920x1080".into(), "1".into()), "a shape: the monitor's, the docked size stays");
+        assert_eq!(pick(0), ("1920x1080".into(), "0".into()), "the game's 16:9: the docked size stays");
+        assert_eq!(pick(999), ("1920x1080".into(), "0".into()), "a value past the list: refused, nothing changes");
+        // (1440x1080 shows its own 4:3: picking the 4:3 already shown saves the monitor's shape too)
+        opts.set_line("output_res", "1440x1080");
+        opts.set_line("ultrawide", "1");
+        assert_eq!(pick(four_three), ("1440x1080".into(), "1".into()), "the shape already shown: the monitor's");
+        devices::set_output_for_tests(None);
+        host_sys::settings_link::fake_set(None, None);
+    }
+
     #[test]
     fn a_script_mods_setting_kept_in_the_options_file_is_a_row_of_the_menu() {
         host_sys::fake::reset();
@@ -2004,6 +2554,15 @@ mod tests {
         let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
         assert_eq!(keys, ["hearts_on", "hearts-style"], "the rows with a place alone");
         assert!(rows[0].preset_exempt && rows[1].shown);
+        // (a hint's line breaks kept as mod.toml's, a \r\n one; any other control character refused)
+        s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x\r\nz".to_owned(), "y".to_owned()])).unwrap();
+        s.fire(&main, &mut st, &running);
+        assert!(
+            matches!(&s.menu().rows()[1].kind, SettingKind::Choice { hints, .. } if hints.as_ref() == ["x\nz", "y"])
+        );
+        assert!(
+            s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x\ty".to_owned(), "y".to_owned()])).is_err()
+        );
         s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x".to_owned(), "y".to_owned()])).unwrap();
         assert!(s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x".to_owned()])).is_err());
         assert!(s.script_set_hints("mooki/hearts", &m, "hearts_on", None).is_err(), "not a choice");
@@ -2103,6 +2662,56 @@ mod tests {
     }
 
     #[test]
+    fn a_mods_tab_row_says_its_hint_and_why_it_is_locked_and_takes_no_change_while_locked() {
+        // (settings with no place: rows of the mod's page in the Mods tab alone, as the tab reads them)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"mooki/marks","name":"M","version":"1.0.0","settings":[
+                  {"id":"show","type":"toggle","label":"Show","help":"Marks pots."},
+                  {"id":"extra","type":"toggle","label":"Extra","help":"Marks crates.",
+                   "lockedBy":{"setting":"show","why":"On while Show is on.","value":true}},
+                  {"id":"style","type":"choice","label":"Style","help":"How a mark looks.",
+                   "options":[{"label":"Dot","hint":"A small dot."},{"label":"Ring","hint":"A ring round it."}]}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        s.attach(&main, &mut st, "mooki/marks", &m);
+        let row = |s: &Settings, st: &Storage, key: &str| {
+            let rows = s.rows("mooki/marks", &m, true, true, st);
+            crate::services::mods_host::setting_json(rows.iter().find(|r| r.spec.id == key).unwrap())
+        };
+        let style = row(&s, &st, "style");
+        assert_eq!((style["help"].as_str(), style["hint"].as_str()), (Some("How a mark looks."), Some("A small dot.")));
+        s.set(&main, &mut st, "mooki/marks", &m, "style", &J::from(1)).unwrap();
+        assert_eq!(row(&s, &st, "style")["hint"], "A ring round it.", "the option chosen's");
+        s.script_set_hints("mooki/marks", &m, "style", Some(&["Now a dot.".into(), "Now a ring.".into()])).unwrap();
+        assert_eq!(row(&s, &st, "style")["hint"], "Now a ring.", "its mod's hints now");
+        let extra = row(&s, &st, "extra");
+        assert_eq!((extra["locked"].as_str(), extra["editable"].as_bool()), (Some(""), Some(true)), "unlocked");
+        assert_eq!(extra["hint"], "", "a toggle has none");
+        // (locked by its other setting: why, the value it shows meanwhile, and the player's change refused)
+        s.set(&main, &mut st, "mooki/marks", &m, "show", &J::from(true)).unwrap();
+        let extra = row(&s, &st, "extra");
+        assert_eq!(extra["locked"], "On while Show is on.");
+        assert_eq!((extra["value"].as_bool(), extra["editable"].as_bool()), (Some(true), Some(false)));
+        assert!(!s.player_set(&mut st, "mooki/marks", &m, "extra", Some("false"), true), "refused while locked");
+        assert_eq!(s.value(&st, "mooki/marks", &m, "extra").unwrap(), "false", "its own value kept as it was");
+        // (locked by its mod: the same)
+        s.set(&main, &mut st, "mooki/marks", &m, "show", &J::from(false)).unwrap();
+        s.script_set_locked("mooki/marks", &m, "style", Some("Set by the run.")).unwrap();
+        let style = row(&s, &st, "style");
+        assert_eq!((style["locked"].as_str(), style["editable"].as_bool()), (Some("Set by the run."), Some(false)));
+        assert!(!s.player_set(&mut st, "mooki/marks", &m, "style", Some("0"), true), "refused while locked");
+        assert!(s.player_set(&mut st, "mooki/marks", &m, "extra", Some("true"), true), "unlocked: the player's again");
+    }
+
+    #[test]
     fn a_locked_row_shows_why_and_takes_no_change_of_the_players() {
         host_sys::fake::reset();
         let main = MainThread::for_tests();
@@ -2128,6 +2737,9 @@ mod tests {
         s.script_set_locked("mooki/turf", &m, "turf_mult", Some("Visit an area.")).unwrap();
         assert!(s.script_set_locked("mooki/turf", &m, "turf_mult", Some("")).is_err(), "a reason says why");
         assert!(s.script_set_locked("mooki/turf", &m, "turf_mult", Some("a\u{7}b")).is_err());
+        s.script_set_locked("mooki/turf", &m, "turf_mult", Some("Visit\r\nan area.")).unwrap();
+        assert_eq!(s.locked("mooki/turf", "turf_mult"), Some("Visit\nan area."), "its line breaks kept, a \\r\\n one");
+        s.script_set_locked("mooki/turf", &m, "turf_mult", Some("Visit an area.")).unwrap();
         assert_eq!(s.script_set_locked("mooki/turf", &m, "nope", None).unwrap_err().class, ErrorClass::UnknownName);
         s.fire(&main, &mut st, &running);
         assert_eq!(s.menu().rows()[0].locked, "Visit an area.");
@@ -2250,6 +2862,36 @@ mod tests {
     }
 
     #[test]
+    fn settings_changed_in_one_frame_are_told_in_the_order_of_their_last_changes() {
+        // (Cheats' Debug tab, its masks: one mask given returns the other, so the one checked last must reach the game
+        // last. Keaton checked, Truth checked, then Keaton cleared and checked again, all before the next frame: Keaton
+        // was told first, at its first change's place, and Truth was given last.)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let rows: Vec<SettingDecl> = ["keaton", "truth"]
+            .into_iter()
+            .map(|key| {
+                let mut row = decls().remove(0);
+                row.key = key.into();
+                row.legacy_id = None;
+                row
+            })
+            .collect();
+        s.declare_native("system/cheats", Version::new(1, 0, 0), &rows);
+        s.fire(&main, &mut st, &[]);
+        let id = crate::call::ModId::new("system/cheats");
+        let _ = s.take_native_changes(&id);
+        for (key, on) in [("keaton", true), ("truth", true), ("keaton", false), ("keaton", true)] {
+            s.menu().set("system/cheats", key, SettingValue::Bool(on));
+        }
+        s.fire(&main, &mut st, &[]);
+        assert_eq!(s.take_native_changes(&id), ["truth", "keaton"]);
+    }
+
+    #[test]
     fn a_row_behind_a_hidden_row_is_hidden_too() {
         // (Fast-forward toggle: shown with a trigger chosen, whose row shows only with Enable cheats on; here a row shown
         // with Sprint speed past 0, which shows only while Sprint is on)
@@ -2360,5 +3002,130 @@ mod tests {
         s.fire(&main, &mut st, &[]);
         assert_eq!(opts.line("game_language").as_deref(), Some(""));
         assert_eq!(get(&s, &st), SettingValue::Int(0));
+    }
+
+    static RESOLUTION_OPTIONS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn resolution_mod_api_translates_between_canonical_twelfths_and_legacy_ids() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let parsed = crate::manifest::native::parse(&toml).expect("its manifest");
+        let m = parsed.manifest;
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        let reader = Arc::new(
+            parse(
+                br#"{"id":"local/reader","name":"Reader","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["settings.read"],"reads":["system/graphics:resolution"]}"#,
+                Reader::Player,
+            )
+            .expect("reader manifest"),
+        );
+
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        let running = vec![("local/reader".to_owned(), Arc::clone(&reader))];
+        s.fire(&main, &mut st, &running);
+
+        // Unset (Dynamic default) reads as legacy 0, never the fixed manifest default index 4 (67%).
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(), Some("0"));
+        assert_eq!(resolution_twelfth_from(&*opts, "resolution"), 0);
+
+        // Explicit Dynamic ("0") also reads as legacy 0.
+        opts.set_line("resolution", "0");
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(), Some("0"));
+
+        // Every fixed twelfth 4..=12 maps to its exact main legacy resolution ID 1..=9.
+        for (twelfth, want_legacy) in
+            [(12, "1"), (9, "2"), (8, "3"), (6, "4"), (7, "5"), (4, "6"), (5, "7"), (10, "8"), (11, "9")]
+        {
+            opts.set_line("resolution", &twelfth.to_string());
+            assert_eq!(
+                s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(),
+                Some(want_legacy),
+                "twelfth {twelfth} -> legacy {want_legacy}"
+            );
+        }
+
+        // Switching Dynamic ("0") -> 67% (index 4 -> twelfth 8) fires settings.readChanged with legacy 3,
+        // and MenuHandle::reset returns to Dynamic ("0") firing settings.readChanged with legacy 0.
+        opts.set_line("resolution", "0");
+        s.menu().set("system/graphics", "resolution", SettingValue::Int(4));
+        let evs = s.fire(&main, &mut st, &running);
+        assert_eq!(opts.line("resolution").as_deref(), Some("8"));
+        assert!(
+            evs.iter().any(|(target, ev, payload)| {
+                target == "local/reader"
+                    && *ev == "settings.readChanged"
+                    && matches!(payload, Value::Record(fields) if fields.iter().any(|(k, v)| k == "value" && *v == Value::Json(Json::parse("3").unwrap())))
+            }),
+            "Dynamic -> 67% must notify readers with legacy 3: {evs:?}"
+        );
+
+        s.menu().reset("system/graphics", "resolution");
+        let evs = s.fire(&main, &mut st, &running);
+        assert_eq!(opts.line("resolution").as_deref(), Some("0"));
+        assert!(
+            evs.iter().any(|(target, ev, payload)| {
+                target == "local/reader"
+                    && *ev == "settings.readChanged"
+                    && matches!(payload, Value::Record(fields) if fields.iter().any(|(k, v)| k == "value" && *v == Value::Json(Json::parse("0").unwrap())))
+            }),
+            "reset to Dynamic must notify readers with legacy 0: {evs:?}"
+        );
+    }
+
+    #[test]
+    fn run_value_decodes_resolution_overrides_via_codec() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+
+        for (raw, want_idx) in [("1", 8), ("3", 4), ("0", 4), ("67%", 4), ("auto", 4), ("9", 7)] {
+            let opts = Arc::new(MemOptions::default());
+            let raw_owned = raw.to_owned();
+            let mut s = Settings::new(
+                Arc::clone(&opts) as Arc<dyn OptionsFile>,
+                Box::new(move |id, key| (id == "system/graphics" && key == "resolution").then(|| raw_owned.clone())),
+            );
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+            assert_eq!(
+                s.native_get(&main, &st, "system/graphics", "resolution").unwrap(),
+                SettingValue::Int(want_idx),
+                "resolution override {raw:?} -> choice index {want_idx}"
+            );
+        }
+
+        // Effective canonical options line (--settings) takes precedence over raw LONGSHOT_SET in both run_value and mod_api_value.
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        let opts = Arc::new(MemOptions::with(&[("resolution", "8")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "resolution").then(|| "1".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        assert_eq!(s.native_get(&main, &st, "system/graphics", "resolution").unwrap(), SettingValue::Int(4));
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(), Some("3"));
+
+        // Invalid override falls back to the stored file value (50% -> index 2).
+        let opts = Arc::new(MemOptions::with(&[("resolution", "6")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "resolution").then(|| "99".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        assert_eq!(s.native_get(&main, &st, "system/graphics", "resolution").unwrap(), SettingValue::Int(2));
     }
 }

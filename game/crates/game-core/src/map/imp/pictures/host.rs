@@ -3,29 +3,31 @@
 //! the game's texture pool), then bound on the place icon's panes as a game texture is.
 //!
 //! The services hand a PNG's pixels over once they are decoded ([`set`], the main thread's frame end), and let it go
-//! when no layer names it; a mod has at most [`MAX_PICTURES_PER_MOD`] at once (a key's high half is its mod's). They
-//! are made square, at most [`SIDE`] pixels (the game's own icons are 192), with a shadow of their own (the picture's
-//! outline blurred and darkened, one channel, as the game's shadows are: `MapIconTreasureSh_00`) and a done copy (a
-//! tick drawn over its lower right corner, as the game's checked icons have: a done marker with no done picture of its
-//! own), on a thread of their own ([`prepare`] is a blur: never on the main thread nor the game's). Each texture is
-//! made at the first icon update that binds it once prepared ([`found`], the game's thread), in one of the host's
-//! slots kept until the picture is let go; a slot let go is made again for the next picture. A texture the host could
-//! not make is tried again [`RETRY_NS`] later.
+//! when its mod needs the room for another or stops; a mod has at most [`MAX_PICTURES_PER_MOD`] at once (a key's high
+//! half is its mod's). They are made square, at most [`SIDE`] pixels (the game's own icons are 192), with a shadow of
+//! their own (the picture's outline blurred and darkened, one channel, as the game's shadows are:
+//! `MapIconTreasureSh_00`) and a done copy (a tick drawn over its lower right corner, as the game's checked icons have:
+//! a done marker with no done picture of its own), on a thread of their own ([`prepare`] is a blur: never on the main
+//! thread nor the game's). Each texture is made at the first icon update that binds it once prepared ([`found`], the
+//! game's thread), in one of the host's slots kept until the picture is let go or rests (no layer names it: [`rest`],
+//! its pixels kept and its textures made again when a marker names it); a slot let go is made again for the next
+//! picture. A texture the host could not make is tried again [`RETRY_NS`] later.
 //!
 //! A look names a PNG by its key ([`look`], [`done_look`]): names no texture of the game's has (theirs are letters,
 //! digits and `_`), so the pictures' bind finds them here and the game's own by its find.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use host_sys::textures::{self as tx, UiFormat};
 
 use super::{Found, Look};
+use crate::lock;
 
 /// A picture's side at most, in pixels: a larger PNG is made smaller to fit.
 pub const SIDE: u32 = tx::UI_TEXTURE_SIDE;
-/// The PNGs a mod's markers have at once (each three of the host's textures): past them, [`set`] refuses the next and
-/// its markers show the game's place icon.
+/// The PNGs a mod has at once, its markers' and those the services hold for it (each three of the host's textures):
+/// past them, [`set`] refuses the next and its markers show the game's place icon.
 pub const MAX_PICTURES_PER_MOD: usize = 16;
 /// A texture the host could not make is tried again this long after (ns).
 pub const RETRY_NS: i64 = 2_000_000_000;
@@ -75,6 +77,21 @@ pub fn look(key: u64) -> Look {
 #[must_use]
 pub fn done_look(key: u64) -> Look {
     Look { picture: name(key, Kind::Done), shadows: vec![name(key, Kind::Shadow)] }
+}
+
+/// The tick's own picture's key: the owner past every mod's ([`set`]'s count of a mod's pictures never reaches it).
+pub const TICK_KEY: u64 = 0xffff_ffff_0000_0000;
+/// The tick's picture's side, in pixels (a clear square; its done copy is the tick alone).
+const TICK_SIDE: u32 = 128;
+
+/// The look of a done badge over a marker whose picture is the game's with no checked picture of its own: the tick
+/// alone (the done copy of a clear square: the PNG's done copy's tick, the same size and place), no shadow. Its
+/// pixels handed to [`set`] the first time one is asked for.
+#[must_use]
+pub fn tick_look() -> Look {
+    static MADE: std::sync::Once = std::sync::Once::new();
+    MADE.call_once(|| set(TICK_KEY, Some((TICK_SIDE, TICK_SIDE, &vec![0u8; (TICK_SIDE * TICK_SIDE * 4) as usize]))));
+    Look { picture: name(TICK_KEY, Kind::Done), shadows: Vec::new() }
 }
 
 /// A look's name as a PNG's: its key and which texture. `None`: a game texture's name.
@@ -292,7 +309,7 @@ pub fn available() -> bool {
 /// Pixels given again for a key are made again. They are prepared on a thread of their own; until then (or past its
 /// mod's [`MAX_PICTURES_PER_MOD`]) its markers show the game's place icon.
 pub fn set(key: u64, pixels: Option<(u32, u32, &[u8])>) {
-    let mut g = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut g = lock(&STORE);
     let s = g.get_or_insert_with(Store::default);
     let slots = s.entries.remove(&key).map_or([None; 3], |e| e.slots);
     let Some((w, h, px)) = pixels else {
@@ -317,7 +334,7 @@ pub fn set(key: u64, pixels: Option<(u32, u32, &[u8])>) {
         if pic.is_none() {
             host_sys::log::warn(&format!("map: a mod's picture {key:#x} has no pixels ({w}x{h}, {} bytes)", px.len()));
         }
-        let mut g = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut g = lock(&STORE);
         let s = g.get_or_insert_with(Store::default);
         match (s.entries.get_mut(&key), pic) {
             (Some(e), Some(pic)) if e.serial == serial => e.pic = Some(Arc::new(pic)),
@@ -333,12 +350,23 @@ pub fn set(key: u64, pixels: Option<(u32, u32, &[u8])>) {
     }
 }
 
+/// A picture no layer names now, held for the next naming: its textures' slots let go for other pictures, its pixels
+/// kept, so a marker naming it again has its textures made from them at once ([`found`]).
+pub fn rest(key: u64) {
+    let mut g = lock(&STORE);
+    let s = g.get_or_insert_with(Store::default);
+    let Some(e) = s.entries.get_mut(&key) else { return };
+    let slots = std::mem::take(&mut e.slots);
+    (e.made, e.failed_at) = ([None; 3], [None; 3]);
+    s.free.extend(slots.into_iter().flatten());
+}
+
 /// A look's name: a PNG's texture (made now when it is not yet), `Some(None)` when it cannot be; `None` when the name
 /// is a game texture's. The game's thread, at an icon update.
 pub(super) fn found(name: &str) -> Option<Option<Found>> {
     let (key, kind) = parse(name)?;
     let k = kind as usize;
-    let mut g = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut g = lock(&STORE);
     let s = g.get_or_insert_with(Store::default);
     let Some(e) = s.entries.get(&key) else { return Some(None) };
     if let Some(made) = e.made[k] {
@@ -381,7 +409,7 @@ pub(super) fn found(name: &str) -> Option<Option<Found>> {
 /// Every picture let go (the tests').
 #[cfg(test)]
 pub(super) fn clear() {
-    *STORE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *lock(&STORE) = None;
 }
 
 #[cfg(test)]
@@ -479,6 +507,15 @@ mod tests {
         set(other, Some((1, 1, &[9, 9, 9, 255])));
         let again = found(&look(other).picture).flatten().expect("made");
         assert!([pic.handle, sh.handle, done.handle].contains(&again.handle), "a slot let go is made again");
+
+        // (a picture at rest: its slot taken by another mod's, its own made again from its pixels at its next bind)
+        rest(other);
+        let third = 0x0000_0002_0000_0001;
+        set(third, Some((1, 1, &[7, 7, 7, 255])));
+        let theirs = found(&look(third).picture).flatten().expect("made");
+        assert_eq!(theirs.handle, again.handle, "the rested picture's slot taken");
+        let woken = found(&look(other).picture).flatten().expect("made again, no pixels handed");
+        assert_ne!(woken.handle, theirs.handle);
         clear();
     }
 

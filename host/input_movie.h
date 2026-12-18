@@ -27,10 +27,12 @@
          the word (NpadButton bits, as the game reads them) and the sticks (-32767..32767) for N frames from frame F;
          `buttons` is only for people (playback reads `bits`). With the flight or free camera cheat on, also "fl" and "fc"
          (the cheats' packed axes, hex) and "fh" (the free camera's height)
-     {"f":F,"cmd":"cam","n":M,"i":I,"native":1,"free":1,"held":0,"dyaw":Y,"dpitch":P}
+     {"f":F,"cmd":"cam","n":M,"i":I,"native":1,"free":1,"held":0,"last":1,"dyaw":Y,"dpitch":P}
          the native mouse camera at the camera's M-th update, its I-th in frame F: whether it was on, whether the game
          left the camera free, whether a stick turned it (its angles then the mouse's new start), and the degrees the mouse
-         turned it by (only when it did). Written when one of the three changed or the mouse moved; a replay takes the last
+         turned it by (only when it did). "last":1: the mouse's angles are put back only while the mouse turned a camera
+         last; a recording without it is from before, and its are put back but for the stick's turns, as it was made.
+         Written when one of the three changed or the mouse moved; a replay takes the last
          line at or before its own (F, I), and the turn only at that (F, I)
      {"f":F,"cmd":"gyro","c":C,"i":I,"live":L,"top":T,"upto":U}
          the C-th motion read, the I-th of frame F: L live readings, the newest numbered T (then T-1, ...), among the
@@ -273,6 +275,7 @@ typedef struct {
     uint32_t i;           /* (the camera's update within frame f) */
     uint32_t put;         /* (playing: the recording's view was written into the block at this update, so the mouse
                              camera takes the block's angles as its own (game_core::camera::mouse), not the ones it held) */
+    uint32_t last;        /* (the mouse's angles put back only while it turned a camera last; 0: a recording from before) */
 } MovieCam;
 
 typedef struct {
@@ -287,8 +290,8 @@ static inline int movie_cam_rec(MovieCamRec *r, const MovieCam *c, char *out, si
     r->last = *c, r->have = 1;
     char turn[64] = "";
     if (c->moved) snprintf(turn, sizeof turn, ",\"dyaw\":%.9g,\"dpitch\":%.9g", (double)c->dyaw, (double)c->dpitch);
-    const int n = snprintf(out, cap, "{\"f\":%u,\"cmd\":\"cam\",\"n\":%u,\"i\":%u,\"native\":%d,\"free\":%d,\"held\":%d%s}\n",
-                           c->f, c->n, c->i, c->native, c->free, c->held, turn);
+    const int n = snprintf(out, cap, "{\"f\":%u,\"cmd\":\"cam\",\"n\":%u,\"i\":%u,\"native\":%d,\"free\":%d,\"held\":%d%s%s}\n",
+                           c->f, c->n, c->i, c->native, c->free, c->held, c->last ? ",\"last\":1" : "", turn);
     *len = n > 0 && (size_t)n < cap ? n : 0;
     return 1;
 }
@@ -602,7 +605,7 @@ static inline const char *movie_json_at(const char *line, const char *key) {
     return p;
 }
 
-/* Optional pad flags are whole tokens. strtoll alone also accepts the 1 in 1.5. */
+/* Optional flags (a pad's, a camera line's rule) are whole tokens. strtoll alone also accepts the 1 in 1.5. */
 static inline int movie_pad_flag(const char *line, const char *key, int32_t *value) {
     const char *p = movie_json_at(line, key);
     if (!p) return 1;
@@ -738,12 +741,14 @@ static inline int movie_parse_line(MovieTape *t, const char *line) {
     }
     if (!strcmp(text, "cam")) {
         long long n, native, free, held;
+        int32_t last = 0;
         MovieCam c;
         memset(&c, 0, sizeof c);
         if (!movie_long_in(line, "n", 0, 0x7fffffff, &n) || !movie_long_in(line, "native", 0, 1, &native) ||
             !movie_long_in(line, "free", 0, 1, &free) || !movie_long_in(line, "held", 0, 1, &held))
             return -1;
-        c.n = (uint32_t)n, c.f = (uint32_t)f, c.native = (uint8_t)native, c.free = (uint8_t)free, c.held = (uint8_t)held;
+        if (!movie_pad_flag(line, "last", &last)) return -1;   /* (0 or 1; none: a recording from before it) */
+        c.n = (uint32_t)n, c.f = (uint32_t)f, c.native = (uint8_t)native, c.free = (uint8_t)free, c.held = (uint8_t)held, c.last = (uint32_t)last;
         const int yaw = movie_json_float(line, "dyaw", &c.dyaw), pitch = movie_json_float(line, "dpitch", &c.dpitch);
         if (yaw != pitch || movie_call_of(line, &c.i)) return -1;
         c.moved = (uint8_t)yaw;
@@ -984,6 +989,38 @@ static inline int movie_tape_pos_at(const MovieTape *t, double ft, float out[3])
     return 1;
 }
 
+/* Link's facing (radians, atan2 of x and z) the recording has at time t, interpolated the short way round across +-pi
+   as movie_tape_view_at does for the camera's yaw. Before the first mark, use its facing if present; 0 when no mark
+   or no facing. */
+static inline int movie_tape_face_at(const MovieTape *t, double ft, float *face) {
+    if (!t->nm) return 0;
+    const uint32_t f = ft > 0 ? (uint32_t)ft : 0;
+    const MovieMark *a = movie_tape_mark(t, f, UINT32_MAX);
+    if (!a) {
+        size_t i = 0;
+        while (i + 1 < t->nm && t->m[i + 1].f == t->m[0].f) i++;
+        if (!t->m[i].has_face) return 0;
+        *face = t->m[i].face;
+        return 1;
+    }
+    if (!a->has_face) return 0;
+    *face = a->face;
+    size_t n = (size_t)(a - t->m) + 1;
+    if (n < t->nm) {
+        /* (recordings above 60 fps can carry several marks on one frame; interpolate to that frame's last mark so
+           time approaching b->f meets the exact sample movie_tape_mark(t, b->f, UINT32_MAX) returns at b->f) */
+        while (n + 1 < t->nm && t->m[n + 1].f == t->m[n].f) n++;
+        const MovieMark *b = &t->m[n];
+        const double from = b->f ? (double)b->f - 1.0 : 0.0;
+        if (ft > from && b->has_face) {
+            const float u = (float)(ft - from > 1.0 ? 1.0 : ft - from);
+            *face = (float)remainder((double)(a->face + movie_face_apart(b->face, a->face) * u),
+                                     2.0 * 3.14159265358979323846);
+        }
+    }
+    return 1;
+}
+
 /* (two angles in degrees apart, in [-180, 180]) */
 static inline float movie_deg_apart(float a, float b) {
     return (float)remainder((double)a - (double)b, 360.0);
@@ -1022,7 +1059,7 @@ static inline int movie_tape_cam(const MovieTape *t, uint32_t f, uint32_t i, Mov
     out->f = f, out->i = i;
     if (!lo) return 0;
     const MovieCam *c = &t->cam[lo - 1];
-    out->native = c->native, out->free = c->free, out->held = c->held;
+    out->native = c->native, out->free = c->free, out->held = c->held, out->last = c->last;
     if (movie_key(c->f, c->i) == key && c->moved) out->moved = 1, out->dyaw = c->dyaw, out->dpitch = c->dpitch;
     return 1;
 }

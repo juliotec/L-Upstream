@@ -71,7 +71,8 @@ pub fn benchmark_every_run() -> BTreeMap<(String, String), String> {
         ("system/fps-counter", "fps_counter", "5"),
         ("system/controls", "mouse_camera", "2"),
         ("system/developer", "skip_cinematics", "1"),
-        ("system/gameplay", "fast_forward_trigger", "0"),
+        // (the Fast-forward keybind: no key and no chord)
+        ("system/gameplay", "fast_forward_trigger", ""),
     ]
     .into_iter()
     .map(|(id, key, v)| ((id.to_owned(), key.to_owned()), v.to_owned()))
@@ -244,6 +245,7 @@ fn standard_values(id: &str, decls: &[api::settings::decl::SettingDecl]) -> BTre
         let value = match &d.default {
             _ if key == "view_distance_preset" => "2".to_owned(),
             _ if key == "quality_preset" => "0".to_owned(),
+            _ if d.native.codec == api::settings::Codec::Resolution => "0".to_owned(),
             SettingValue::Bool(b) => u8::from(*b).to_string(),
             SettingValue::Int(n) => n.to_string(),
             SettingValue::Number(n) => n.to_string(),
@@ -352,8 +354,10 @@ mod tests {
         // (each switch alone, with a value its setting takes: that setting, and only it, set for the run)
         for d in crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter()) {
             let Some(name) = d.native.switch.clone() else { continue };
-            let tries =
-                ["1", "0", "2", "on"].into_iter().map(str::to_owned).chain(d.native.switch_values.iter().cloned());
+            let tries = ["1", "0", "2", "on"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(d.native.switch_values.iter().flat_map(|v| v.split('|').map(str::to_owned)));
             let Some(text) = tries.into_iter().find(|t| api::settings::decl::switch_value(d, t).is_ok()) else {
                 panic!("{name}: no value of 1, 0, 2, on or its switchValues sets {}", d.key);
             };
@@ -427,6 +431,54 @@ mod tests {
     }
 
     #[test]
+    fn the_old_intel_serial_switch_sets_the_intel_shader_compiles_row() {
+        // (#3423: a Launcher or longshot_env.txt that still sets RX_VK_NO_INTEL_SERIAL: =1 side by side, =0 one at a time)
+        let key = ("system/developer".to_owned(), "intel_shader_compiles".to_owned());
+        let d = crate::registry::NATIVE_MODS
+            .iter()
+            .flat_map(|m| m.manifest().settings.iter())
+            .find(|d| d.key == "intel_shader_compiles")
+            .expect("the row");
+        let run = |text: &'static str| switches(|n| (n == "RX_VK_NO_INTEL_SERIAL").then(|| text.to_owned()));
+        assert_eq!(run("1").get(&key), Some(&d.native.saved(1).to_string()), "=1: Side by side");
+        assert_eq!(run("0").get(&key), Some(&d.native.saved(2).to_string()), "=0: One at a time");
+        for on in ["on", "ON", "true", "yes"] {
+            assert_eq!(run(on).get(&key), Some(&d.native.saved(1).to_string()), "={on}: Side by side");
+        }
+        for other in ["2", "maybe", "serial"] {
+            assert_eq!(
+                run(other).get(&key),
+                Some(&d.native.saved(1).to_string()),
+                "={other}: any other value is Side by side, as before"
+            );
+        }
+        assert_eq!(run("").get(&key), Some(&d.native.saved(2).to_string()), "empty: One at a time, as before");
+        for side in ["<empty>", "\n0", "\r0", "<EMPTY>"] {
+            assert_eq!(
+                run(side).get(&key),
+                Some(&d.native.saved(1).to_string()),
+                "={side:?}: Side by side, as the old parser read it"
+            );
+        }
+        for off in [" 0", "\t0 \r\n", "off", "false", "no"] {
+            assert_eq!(run(off).get(&key), Some(&d.native.saved(2).to_string()), "={off}: One at a time");
+        }
+    }
+
+    #[test]
+    fn other_choice_switches_keep_trimming_all_white_space() {
+        // (#3423 review: only the Intel alias reads as the old parser did; RX_VK_GPU_CLOCK="\n0" is still Off)
+        let d = crate::registry::NATIVE_MODS
+            .iter()
+            .flat_map(|m| m.manifest().settings.iter())
+            .find(|d| d.key == "gpu_clock")
+            .expect("the row");
+        for off in ["0", "\n0", " 0\r\n", "\t0"] {
+            assert_eq!(api::settings::decl::switch_value(d, off), Ok(d.native.saved(1).to_string()), "={off:?}: Off");
+        }
+    }
+
+    #[test]
     fn a_benchmark_preset_fixes_the_graphics_tab() {
         let vars = |from: &'static str, preset: &'static str| {
             move |k: &str| match k {
@@ -442,6 +494,7 @@ mod tests {
         let set = benchmark_standard(vars("menu", "1080p"));
         let get = |id: &str, key: &str| set.get(&(id.to_owned(), key.to_owned())).cloned();
         assert_eq!(get("system/graphics", "quality_preset").as_deref(), Some("0"));
+        assert_eq!(get("system/graphics", "resolution").as_deref(), Some("0"), "resolution defaults to Dynamic (0)");
         assert!(get("system/graphics", "anisotropic_filtering").is_some());
         assert_eq!(get("system/grass", "grass_distance").as_deref(), Some("4"));
         for key in ["view_distance_preset", "fog_resolution_limit", "bloom_resolution"] {
@@ -509,9 +562,9 @@ mod tests {
         let get = |id: &str, key: &str| all.get(&(id.to_owned(), key.to_owned())).map(String::as_str);
         assert_eq!(get("system/graphics", "vsync"), Some("2"), "V-Sync Off");
         assert_eq!(get("system/graphics", "frame_rate_cap"), Some("8"), "Uncapped");
-        assert_eq!(get("system/gameplay", "fast_forward_trigger"), Some("0"), "fast-forward Off");
+        assert_eq!(get("system/gameplay", "fast_forward_trigger"), Some(""), "no fast-forward key or chord");
         // (a player's --set of V-Sync in a run with no preset is beaten, not forwarded: the result says so)
-        let (cli, _) = parse("system/graphics:vsync=1,system/gameplay:fast_forward_trigger=4");
+        let (cli, _) = parse("system/graphics:vsync=1,system/gameplay:fast_forward_trigger=F3");
         let beaten: Vec<_> = cli.iter().filter(|(k, v)| all.get(*k).is_some_and(|w| w != *v)).collect();
         assert_eq!(beaten.len(), 2);
         // (every key exists in its mod: the builder's EVERY_RUN and this table name the same settings)

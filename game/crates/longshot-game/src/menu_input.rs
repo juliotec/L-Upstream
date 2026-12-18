@@ -45,20 +45,6 @@ fn confirm_back_inputs(t: &binds::Table) -> (i32, i32) {
     (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0))
 }
 
-/// The Switch's controls the pads' inputs `raw` (`hos_pad_raw`, a bit a `HOS_PAD_*`) press by the player's bindings `t`
-/// (either slot), a bit each in `PadButton`'s order: the game's read, which `input.action` matches a pad Keybind's chord
-/// against. An input that is the HUD shortcut's presses no control, as in play (`host/nn_hid.c` `bound_pad_buttons`).
-fn controls_held(t: &binds::Table, raw: u32) -> u32 {
-    use binds::{SWITCH_N, Set, control::HUD};
-    let bit = |p: i32| u32::try_from(p).ok().filter(|&p| p < 32).map_or(0, |p| 1u32 << p);
-    let raw = raw & !(bit(t.binding(Set::Pad, HUD, 0)) | bit(t.binding(Set::Pad, HUD, 1)));
-    let pressed = |p: i32| raw & bit(p) != 0;
-    let hid = (0..SWITCH_N)
-        .filter(|&c| pressed(t.binding(Set::Pad, c, 0)) || pressed(t.binding(Set::Pad, c, 1)))
-        .fold(0, |all, c| all | 1 << c);
-    host_sys::input::api_from_hid(hid)
-}
-
 // A headless renderer without overlays never calls game_ui_begin. A stall between
 // presents on a renderer that does tick the UI must not change who handles Back.
 static FIRST_UI_TICK: OnceLock<std::time::Instant> = OnceLock::new();
@@ -84,8 +70,13 @@ fn begin(flags: u32) -> Shell {
         list_keys,
         offscreen: flags & BEGIN_OFFSCREEN != 0,
         now_ns: clock_ns(),
-        shortcut: settings.as_ref().map_or(0, |s| s.menu_shortcut),
-        menu_button: settings.as_ref().map_or(0, |s| s.controller_menu_button),
+        // (the shortcuts' keybinds: each its key's code and its chord, the controller's own inputs; none without a
+        // snapshot but Esc, as the menu's own default)
+        menu_key: settings.map_or(0, |s| s.menu_shortcut),
+        menu_pad: settings.map_or(0, |s| s.menu_shortcut_pad.cast_unsigned()),
+        menu_esc: settings.is_none_or(|s| s.menu_esc != 0),
+        palette_key: settings.map_or(0, |s| s.command_palette_key),
+        palette_pad: settings.map_or(0, |s| s.command_palette_key_pad.cast_unsigned()),
         prompt: crate::mods_host::prompt_serial(),
         pad: host::pad_raw(),
         bound: bound(),
@@ -135,15 +126,15 @@ pub unsafe extern "C" fn game_ui_begin(flags: u32, reserved: *mut u32) -> u32 {
 pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32) {
     let settings = link::now();
     let raw = host::pad_raw();
-    // (one read of the bindings: Confirm and Back, and with a button held the controls it presses, what a pad Keybind
-    // takes)
-    let (bound, controls) = crate::options::early_doc()
-        .with_binds(|t| (confirm_back_inputs(t), if raw != 0 { controls_held(t, raw) } else { 0 }));
+    // (one read of the bindings: Confirm and Back, and where the game's faces are, which a pad Keybind names by their
+    // letters; the inputs it takes are the controller's own, binds::chord)
+    let (bound, faces) = crate::options::early_doc().with_binds(|t| (confirm_back_inputs(t), t.faces()));
     let read = MenuInput {
         keys: &inp.keys,
         typed: !inp.text.is_empty(),
         pressed: inp.pressed,
-        compact_key: settings.as_ref().map_or(0, |s| s.compact_menu_key),
+        compact_key: settings.map_or(0, |s| s.compact_menu_key),
+        compact_pad: settings.map_or(0, |s| s.compact_menu_key_pad.cast_unsigned()),
         pad: raw,
         bound,
         nintendo: host::prompts_face() == PROMPT_SWITCH,
@@ -152,11 +143,12 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
     let compact = menu::compact_button(read.nintendo, confirm, back);
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
     if p.pad_held {
-        inp.pad = controls;
+        inp.pad = raw & binds::chord::INPUTS;
+        inp.pad_faces = Some(faces);
     }
     inp.pad_lost = p.pad_lost;
     inp.set_playstation_action_buttons(confirm, back, compact);
-    let size = apply(inp, &p, width, height, settings.as_ref().map_or(0, |s| s.menu_size));
+    let size = apply(inp, &p, width, height, settings.map_or(0, |s| s.menu_size));
     let letterbox = crate::sysmods::pause_letterbox();
     let overlay = if inp.host.is_some() || p.menu_open {
         OverlayState::Hidden
@@ -204,7 +196,7 @@ fn apply_pause(inp: &mut Input, width: u32, height: u32, overlay: OverlayState, 
     }
     if let Some(page) = page {
         let row_split = footer.as_ref().map(|footer| footer.band[1]);
-        let (rect, viewport) = pause_body_rects(canvas, page.slide, page.y, pause_pages::header_y(), row_split);
+        let (rect, viewport, paint) = pause_body_rects(canvas, page.slide, page.y, pause_pages::header_y(), row_split);
         inp.flags |= flag::HOSTED;
         // A fading page has no input visit yet, but live pointer filtering still applies.
         let playback = if page.interactive { page_presses.playback } else { host_sys::movie::playing() };
@@ -235,6 +227,7 @@ fn apply_pause(inp: &mut Input, width: u32, height: u32, overlay: OverlayState, 
             pause_stalled: stalled,
             pause_alpha: Some(page.opacity),
             pause_viewport: Some(viewport),
+            pause_paint: Some(paint),
             density: canvas.widget_scale() / game_ui::core::screen_for(width, height).0,
             pause_footer: footer,
             ..Host::pause(page.owner, &page.id, page.interactive.then_some(page.visit))
@@ -357,14 +350,15 @@ fn pause_footer(page: &HostedPage, canvas: Canvas) -> Option<Spec> {
     })
 }
 
-/// Keep the center pane inside the fitted menu canvas and bring it to the bottom footer row's top edge.
+/// Keep the center pane inside the fitted menu canvas and bring it to the bottom footer row's top edge; and where a page
+/// mounted `underFrame` paints: the menu canvas from the header's top (as it drops in) to its foot.
 fn pause_body_rects(
     canvas: Canvas,
     slide: f32,
     rise: f32,
     header_y: Option<f32>,
     row_split: Option<f32>,
-) -> ([f32; 4], [f32; 4]) {
+) -> ([f32; 4], [f32; 4], [f32; 4]) {
     let [left, canvas_top, right, canvas_bottom] = canvas.bounds();
     let height = canvas_bottom - canvas_top;
     let top = canvas_top + height * BODY_TOP;
@@ -376,7 +370,8 @@ fn pause_body_rects(
     // Measure the parchment's travel from the fitted menu top so the letterbox inset isn't counted twice.
     let drop = header_y.map_or(0.0, |y| (canvas.y(y) - canvas_top).max(0.0));
     let header_bottom = (top + drop).min(bottom);
-    ([left + x, top - y, right + x, bottom - y], [left, header_bottom, right, bottom])
+    let paint = [left, (canvas_top + drop).min(bottom), right, canvas_bottom];
+    ([left + x, top - y, right + x, bottom - y], [left, header_bottom, right, bottom], paint)
 }
 
 #[allow(clippy::cast_precision_loss, reason = "a window's size")]
@@ -686,21 +681,23 @@ mod tests {
 
     #[test]
     fn the_pause_template_leaves_room_for_native_chrome_when_the_picture_is_letterboxed() {
-        let (full, _) = pause_body_rects(Canvas::current(1200.0, 675.0), 0.0, 0.0, None, None);
-        let (tall, viewport) = pause_body_rects(Canvas::current(1200.0, 900.0), 0.0, 0.0, Some(1080.0), None);
+        let (full, _, _) = pause_body_rects(Canvas::current(1200.0, 675.0), 0.0, 0.0, None, None);
+        let (tall, viewport, paint) = pause_body_rects(Canvas::current(1200.0, 900.0), 0.0, 0.0, Some(1080.0), None);
         assert_eq!([full[0], full[2]], [0.0, 1200.0]);
         assert_eq!([tall[0], tall[2]], [0.0, 1200.0]);
         for i in [1, 3] {
             assert!((tall[i] - full[i] - 112.0).abs() < 0.001);
         }
         assert_eq!(viewport, [0.0, tall[1], 1200.0, tall[3]]);
-        let (_, wide) = pause_body_rects(Canvas::current(1600.0, 675.0), 0.5, 0.0, None, None);
+        // (an underFrame page paints from the header's top, which drops with it, to the letterboxed canvas's foot)
+        assert_eq!(paint, [0.0, viewport[1] - 675.0 * 0.10, 1200.0, Canvas::current(1200.0, 900.0).bounds()[3]]);
+        let (_, wide, _) = pause_body_rects(Canvas::current(1600.0, 675.0), 0.5, 0.0, None, None);
         assert_eq!(wide, [200.0, full[1], 1400.0, full[3]]);
         let tabs_bottom = 112.5 + 675.0 * 180.0 / 2160.0;
         let footer_top = 112.5 + 675.0 * 0.94;
         assert!(tall[1] > tabs_bottom);
         assert!(tall[3] < footer_top);
-        let (moving, protected) =
+        let (moving, protected, _) =
             pause_body_rects(Canvas::current(1200.0, 675.0), 0.0, 0.0, Some(1080.0 - 128.0), None);
         assert_eq!(moving, full);
         assert_eq!(protected[1], full[1] + 40.0);
@@ -710,27 +707,15 @@ mod tests {
     fn the_center_pane_reaches_the_footer_row_split_and_moves_with_it() {
         let canvas = Canvas::current(1280.0, 720.0);
         let split = 679.0;
-        let (rest, viewport) = pause_body_rects(canvas, 0.0, 0.0, None, Some(split));
+        let (rest, viewport, paint) = pause_body_rects(canvas, 0.0, 0.0, None, Some(split));
+        assert_eq!([paint[1], paint[3]], [0.0, 720.0], "under the frame: past the footer row's split");
         assert_eq!(rest[3], split);
         assert_eq!(viewport[3], split);
 
         let rise = 30.0;
         let shift = canvas.vertical(rise);
-        let (moving, _) = pause_body_rects(canvas, 0.0, rise, None, Some(split - shift));
+        let (moving, _, _) = pause_body_rects(canvas, 0.0, rise, None, Some(split - shift));
         assert_eq!(moving[3], split - shift);
         assert_eq!(moving[3] - moving[1], rest[3] - rest[1]);
-    }
-
-    #[test]
-    fn the_hud_shortcut_s_button_names_no_control_as_in_play() {
-        use binds::{Set, Table, control};
-        let mut t = Table::default();
-        let a = t.binding(Set::Pad, control::A, 0);
-        let raw = 1u32 << a;
-        assert_eq!(controls_held(&t, raw), 1, "A's input: PadButton a");
-        // (the Toggle HUD shortcut on that input: it owns it, the game reads no A from it)
-        t.set(Set::Pad, control::HUD, 0, a);
-        assert_eq!(t.binding(Set::Pad, control::A, 0), a, "A keeps it in the table");
-        assert_eq!(controls_held(&t, raw), 0);
     }
 }

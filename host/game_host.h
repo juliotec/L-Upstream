@@ -10,8 +10,9 @@
    game's own functions (game_call.h: game_call, game_call_more); - the RomFS and its file readers (romfs.h), the
    resource size tables (restbl.h); - the settings file's path (options_path.h); - the switches' one rule (env_on:
    gpu/vk/compat/longshot_env.h); - the widescreen picture's size (hos_wide_size.h), the sun shadows' size
-   (shadow_res.h); - the input recording's clock and its menu choices (input_movie.h), the control bridge's watches
-   (control.h); - the walks hot reload makes of the mods' folders (mod_watch.h: mod_watch_hash, mod_watch_file_sig).
+   (shadow_res.h); - the input recording's clock, its menu choices and its status (input_movie.h), the control bridge's
+   watches (control.h); - the walks hot reload makes of the mods' folders (mod_watch.h: mod_watch_hash,
+   mod_watch_file_sig); - the System page's Guide (prompt_guides.h: PgStartupPlacement).
    The hook sites' flags and slots and the frame's phases (game/phases.h) are the game's own (game/crates/game-sites); the replace
    sites' callee is the host's thread-local, which the lifted code writes (host/game_call.c). */
 #ifndef LONGSHOT_GAME_HOST_H
@@ -28,6 +29,7 @@
 #include "input_movie.h"
 #include "control.h"
 #include "mod_watch.h"
+#include "prompt_guides.h"
 #include "../gpu/vk/vk_api.h"
 #ifndef LONGSHOT_ENV_H
 #include "../gpu/vk/compat/longshot_env.h"
@@ -39,6 +41,7 @@ extern "C" {
 /* ---- the host's own, which host/'s files share through this header and the game side does not bind */
 extern volatile uint32_t hos_frame_seconds_bits;   /* the frame's seconds, a float's bits */
 extern volatile uint64_t hos_step_probe;
+extern volatile uint32_t hos_hud_lock_on_hidden;   /* (host/game_host.c: a mod hides the lock-on cursor, the value hud.lockOnHidden) */
 extern volatile int hos_fps_timing;
 extern volatile uint64_t hos_wide_scene;   /* (host/hos_main.c: the wide screen's scene size; hos_wide_out below) */
 extern volatile float hos_wide_ratio, hos_wide_squeeze, hos_wide_margin;
@@ -111,6 +114,13 @@ uint64_t hos_guest_tls_get(uint32_t slot);
 void hos_guest_tls_set(uint32_t slot, uint64_t value);
 /* Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers). */
 void hos_free(void *p);
+/* The end of the game side's wait for memory at the commit limit (host/mkw_glue.c): the out-of-memory line and notice
+   (waited for), then the game stops with a FATAL line that says out of memory. `n` is the bytes asked for (0: not known),
+   `what` names the allocations. Does not return. */
+void hos_alloc_gave_up(size_t n, const char *what);
+/* hos_alloc_gave_up for the game's Rust allocations (game/crates/host-sys/src/alloc.rs): on Windows the same; on Linux the
+   line and the FATAL with no notice, as Linux's notice is shown through the game's Rust (host/mkw_glue.c). Does not return. */
+void hos_alloc_gave_up_rust(size_t n, const char *what);
 /* The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
    -1 not a usable pair. */
 int bc_take(long long *rd, long long *wr);
@@ -135,6 +145,11 @@ Ctx *hos_ctx(void);
 uint64_t hos_site_callee_get(void);
 /* Sets the thread's `hos_site_callee`. */
 void hos_site_callee_set(uint64_t callee);
+/* The guest address of a host call named `name` (host/hos_hostcall.c): made on the first request, the same address
+   after; a guest call to it runs `fn` with the caller's context and `user`. */
+uint64_t hos_hostcall(const char *name, void (*fn)(Ctx *c, void *user), void *user);
+/* The game module's indirect call (`rt/a64_rt.c`'s a64_icall, through the module's table: host/game_module.c). */
+void hos_game_icall(Ctx *c, uint64_t target);
 
 /* ---- the lift's exact float helpers (a64.h, builder/rt/a64_fp.c) */
 /* `addend + a * b` rounded once, single precision, as the lifted code computes it (FPCR's FZ and DN read from `c`,
@@ -192,6 +207,12 @@ uint32_t hos_output_size(int height);
 uint64_t hos_rt_pool_size(uint64_t game);
 
 /* ---- the host's C site callbacks (a site's `Handler::C`): 1 when it made the call or took the branch, 0 not */
+/* Adds the controller's turn to the processed camera stick before its first store. */
+int hos_gyro_aim_camera(Ctx *c);
+/* Clears the camera's idle bit after a custom gyro turn. */
+int hos_gyro_aim_activity(Ctx *c);
+/* Lets the mouse target adopt the actual angles after a gyro stick turn. */
+int hos_gyro_aim_take_camera_turn(void);
 /* host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call). */
 int hos_zstd_stream(Ctx *c);
 /* host/hos_zstd.c: `zstd.frames`' whole-buffer decode. */
@@ -222,6 +243,18 @@ extern volatile int hos_chain_on;
 void hos_chain_note(int kind, uint64_t key, uint64_t lr);
 /* A guest sleep the host did not make itself, for the FPS counter's Breakdown. */
 void hos_note_slept(int64_t ns);
+/* The calling thread's spin before a wait sleeps, in nanoseconds (HOS_SPIN_US, HOS_SPIN_OTHER_US; host/hos_thread.c). */
+int64_t hos_spin_ns(void);
+/* A lock of the guest mutex `key` has waited 10 s: the log line naming the waiter and the holder `owner`
+   (host/nn_os_sync_native_hle.h). `owner` is any number: the host names it only when it is one of its live threads'
+   (hos_thread_name_live), and reads nothing through it until then. */
+void hos_sync_native_stuck(uint64_t key, uint64_t owner, uint32_t waiters);
+/* The mutex's number `id` stored in its guest word `word` and the word's page marked written
+   (host/nn_os_sync_native_hle.h). `word` is the pointer the host gave the lookup for this call. */
+void hos_sync_native_store_word(uint32_t *word, uint32_t id);
+/* An object was made here at the guest address `key`: host/nn_os_sync.c's own object there, a queue, a timer, a
+   multi-wait or a holder the game left without a Finalize, is ended (it takes that file's table lock). */
+void hos_sync_native_drop_c(uint64_t key);
 
 /* ---- the A/B within a run (host/hos_ab.c) and the control bridge (host/control.c) */
 /* The A/B's side now: -1 none (or its warm-up), 0 the switches' normal values, 1 the A/B's. */
@@ -268,10 +301,13 @@ int hos_zs_write(const char *path, const uint8_t *data, size_t n);
 int hos_fs_save_root(char *out, size_t cap);
 /* host/nn_fs.c: lets go of what `hos_fs_save_root` held. */
 void hos_fs_save_end(void);
-/* host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
-   committed with its caption (0 none), and when that was (hos_now_ns). Returns 1 while a progress.sav writer is open
-   or the host is processing its close, else 0. */
-int hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns);
+/* host/nn_fs.c: the 32-character UID of the last writable account save mount, available during shutdown. */
+int hos_fs_save_user(char *out, size_t cap);
+/* host/nn_fs.c: the serial of the last writable account save mount, or zero before one is established. */
+uint64_t hos_fs_save_mount(void);
+/* host/nn_fs.c: the newest progress writer and the highest published write ID, with their physical slots and the
+   publication time (hos_now_ns). Zero means no write ID yet. Returns 1 while a progress writer is open or closing. */
+int hos_fs_save_progress(uint64_t *begun, int32_t *begun_slot, uint64_t *done, int32_t *done_slot, int64_t *done_ns);
 /* host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
    3 the heap, 4 an address region), 0 when it is not wholly mapped. */
 int hos_mem_region(uint64_t addr, uint64_t size);
@@ -343,6 +379,9 @@ int rx_pipeline_list(LsPipelineList *out);
 void rx_clipboard_put(const char *utf8, size_t len);
 /* The Output resolution's live preview, the game's op (version 76, `LS_PREVIEW_*`). */
 int rx_output_preview(int op, uint32_t width, uint32_t height);
+/* The game's window asked to show the 1024x576 output from the 1280x720 one before the player keeps it
+   (host/nvn_native.c), taken at the guest's next applet poll: 1 taken, 0 not (one under way, or another size). */
+int nvn_output_preview_request(uint32_t width, uint32_t height);
 /* The start-up screen as the renderer has it now (version 78): 1 filled. */
 int rx_startup_view(LsStartupView *out);
 /* The frame statistics a mod reads (version 79), measured from now at `detail` (`LS_STATS_*`): 1 filled. */
@@ -417,6 +456,10 @@ int hos_window_menu_mouse(int free, int esc_opened);
 int hos_vk_take_key_press(int key);
 /* The pads' and the controls' buttons now, by position (HOS_PAD_*). */
 uint32_t hos_pad_raw(void);
+/* What the mods' chords read, as the game's input took it at the last read: `*kind` 1, the pads' inputs (`HOS_PAD_*`)
+   while they were the game's input; 2, a replay's word given to the game (`HOS_SW_*` buttons); 0, none (an exclusive
+   source, or the pads not counting): the mods' controller read has the buttons then. */
+uint32_t hos_pad_raw_player(int *kind);
 /* 1 when the Keyboard row (Auto, On, Off) lets this key count. */
 int hos_keyboard_counts(int vk);
 /* The face of the prompts in use (HOS_PROMPT_*). */
@@ -476,6 +519,25 @@ void hos_input_movie_menu_done(int met);
 int hos_input_movie_cam_begin(MovieCam *c, uint32_t *block, uint32_t *inputs);
 /* The camera update's decisions, recorded (after a `hos_input_movie_cam_begin` that gave 0 or 1). */
 void hos_input_movie_cam_end(const MovieCam *c);
+/* What is recorded or played now, `*out` filled whole: the Insert menu's rows and the control bridge's status. */
+void hos_input_movie_status(HosInputMovieStatus *out);
+/* The `i`th newest file of the player's recordings folder, its path written into `out` (`cap` bytes): 1, or 0 past
+   the last. */
+int hos_input_recording_at(int i, char *out, size_t cap);
+/* A recording from Link's next update, to `path` (null: the folder's new file); `route`: no guest words. 1 started, 0
+   something is recorded or played already. */
+int hos_input_record_start(const char *path, int route);
+/* The recording stopped (nothing when none is recorded). */
+void hos_input_record_stop(void);
+/* A playback of `path` (null: the last recording made) from Link's next update, put back at every `sync`th update
+   while within `sync_max` metres (`sync` 0: never). 1 started; 0 something is recorded or played already; -1 no such
+   file, or not a recording; -2 the recording starts on a map no teleport goes to. */
+int hos_input_play_start(const char *path, int sync, float sync_max);
+/* A playback of `path` in Follow, whatever HOS_INPUT_VERIFY says (the benchmark's route); as `hos_input_play_start`
+   otherwise. */
+int hos_input_play_follow(const char *path);
+/* The playback stopped (nothing when none plays). */
+void hos_input_play_stop(void);
 
 /* ---- the RomFS the host indexes (host/romfs.c, host/zs.c) */
 /* 1 once the host's RomFS index is read. */
@@ -547,6 +609,13 @@ int hos_prompts_startup_file(const char *key, char *out, size_t cap);
 /* The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
    when that fits, 0 when no prompts' font is served. */
 uint32_t hos_prompts_font_entry(uint32_t entry);
+/* The System page's Guide for this launch (host/prompt_guides.c), laid out from the controls' `geometry` (`size` bytes)
+   and their 16 bindings (`bind`, HOS_SW_* order): its placement written to `result` and its pictures drawn into the
+   five `textures` (`lengths` bytes each; `gobs` their blocks' heights in GOBs). 1 when a page was made; the solver
+   keeps none of the pointers. */
+int pg_prepare_startup(const uint8_t *geometry, size_t size, const int *bind, PgStartupPlacement *result,
+                       uint8_t *const textures[PG_GUIDE_TEXTURES], const size_t lengths[PG_GUIDE_TEXTURES],
+                       const int gobs[PG_GUIDE_TEXTURES]);
 
 /* ---- textures the host makes for the game's own 2D UI to bind (host/nvn_native.c, beside its memory pools and
    textures): a mod's PNG as a map marker's picture (game_core::map) */
@@ -655,9 +724,16 @@ int hos_pad_motion(float accel[3], float gyro[3]);
 /* (host/pad_sdl.c, any thread) Whether a controller with a gyroscope is connected, for the Motion controls row:
    2 one is, 1 the connected one has none, 0 no controller, -1 not known. */
 int hos_sdl_gyro_status(void);
+/* (host/pad_sdl.c, any thread) Ask the pad thread to relearn its resting rate. */
+void hos_sdl_gyro_recalibrate(void);
+/* (host/pad_sdl.c, any thread) 0 idle, 1 learning, 2 done, 3 no sensor reading, 4 motion disabled, 5 interrupted. */
+int hos_sdl_gyro_calibration(void);
 /* (host/prompts.c, any thread) The kind of controller the player plays with, `HOS_PROMPT_*`: 0 Switch, 1 Xbox,
    2 PlayStation 4, 3 PlayStation 5, 4 Steam Deck, 5 keyboard. */
 int hos_pad_device(void);
+/* (host/pad_sdl.c, any thread) 1 when the controller used last is a Switch 2 Pro Controller: the Controls page names
+   the back buttons for it. */
+int hos_sdl_pad_used_is_switch2_pro(void);
 
 /* ---- the run's switches, the quit and background threads, and the mods' network and local IPC (`host/game_host.h`:
    `host/game_host.c`, `host/hos_close.c`, `host/hos_thread.c`, `host/net_link.c`). */

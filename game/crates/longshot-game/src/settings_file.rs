@@ -197,6 +197,11 @@ pub fn encode(d: &SettingDecl, text: &str) -> Value {
         let (w, h) = options_store::parse_size(text);
         return Value::String(format!("{w}x{h}"));
     }
+    if d.native.codec == Codec::Resolution {
+        return Value::Integer(host_sys::upscaler_legacy_codec::legacy_resolution_from_twelfth(options_store::atoi(
+            text,
+        )));
+    }
     if d.native.codec == Codec::Preset {
         return Value::String(api::reshade::canonical(text));
     }
@@ -228,6 +233,15 @@ pub fn decode(d: &SettingDecl, v: &Value) -> Result<String, String> {
         };
     }
     let toggle = matches!(d.kind, SettingKind::Toggle) || d.native.codec == Codec::Binding;
+    if d.native.codec == Codec::Resolution {
+        return match v {
+            Value::Integer(n) => {
+                host_sys::upscaler_legacy_codec::parse_resolution_override(&n.to_string()).map(|t| t.to_string())
+            }
+            Value::String(s) => host_sys::upscaler_legacy_codec::parse_resolution_override(s).map(|t| t.to_string()),
+            _ => Err("not a resolution (auto, 33%..100%, or legacy 0..9)".to_owned()),
+        };
+    }
     if d.native.codec == Codec::Preset {
         // (an id or a name; a number or a name from before presets were files)
         return match v {
@@ -280,7 +294,8 @@ pub fn decode(d: &SettingDecl, v: &Value) -> Result<String, String> {
 }
 
 /// A choice's or a slider's line value `n` as its text, `Err` when it is past the choices (the setting's first and
-/// one a choice; a choice whose options the PC fills in has no end known here) or the slider's ends.
+/// one a choice; a choice whose options the PC fills in has no end known here; the Aspect ratio's shapes, 2 on, are the
+/// monitor's shape to the host) or the slider's ends.
 fn in_range(d: &SettingDecl, n: i64) -> Result<String, String> {
     if matches!(d.kind, SettingKind::Slider { .. })
         && let Some(field) = crate::fog_profiles::get(&d.key)
@@ -296,6 +311,9 @@ fn in_range(d: &SettingDecl, n: i64) -> Result<String, String> {
         SettingKind::Choice { choices, .. } => {
             let count = i64::try_from(choices.len()).unwrap_or(i64::MAX);
             let first = d.native.first;
+            // (the Aspect ratio: a shape, 2 or more, is the monitor's shape to the host, which reads `!= 0`; the
+            // Output resolution of its own shape draws it)
+            let n = if d.native.codec == Codec::Aspect && n > first { first + 1 } else { n };
             // (its own options are the list's start alone when it goes on with the PC's: the Menu language's is "Auto")
             let ends = count > 0 && d.native.choices_from.is_none();
             if n < first || (ends && n - first >= count) {
@@ -392,7 +410,8 @@ pub(crate) fn write_preserving(
                 // preset from the value underneath a run-only override on the next launch.
                 let keep_auto = key == api::settings::sim_turf::PRESET
                     && api::settings::sim_turf::ROWS.iter().any(|row| doc.value_text(row).is_some());
-                if !keep_auto && is_default(key, d, text) {
+                // (keep an explicit default when the active preset would otherwise fill in a non-default value on reload)
+                if !keep_auto && !fill.contains_key(key) && is_default(key, d, text) {
                     continue;
                 }
                 (mod_id.clone(), encode(d, text))
@@ -433,6 +452,9 @@ pub struct Read {
     /// The key an older file's Compact menu key chose, where this one holds its number ([`old_choice`]): for the
     /// profile's own file to take. The lines hold the number, which in a file of the run's own is the digit key.
     pub old_compact_menu_key: Option<&'static str>,
+    /// The menu shortcuts an older Longshot kept as choices (`options_store::OLD_SHORTCUTS`), for the profile's own
+    /// file to take as the keybinds they were (`OldShortcuts::apply`); their lines left out of `doc`.
+    pub old_shortcuts: options_store::OldShortcuts,
 }
 
 /// The number a slider that was a choice (`legacyChoice`) holds for its old line `old`'s value `v`: the option's name the
@@ -473,6 +495,10 @@ pub(crate) fn read_profile(text: &str, schema: &Schema, inactive: Option<&mut Ta
             continue;
         };
         for (key, v) in t {
+            // (a menu shortcut an older Longshot kept as a choice, its number or its option's name: the keybind it was)
+            if out.old_shortcuts.take(key, v.as_integer(), v.as_str()) {
+                continue;
+            }
             // (a setting's value under its id before a rename, and none under its id now: read as its own once, and
             // written back under its id)
             let renamed = schema.owner(key).is_none().then(|| schema.renamed(table, key)).flatten();
@@ -634,8 +660,9 @@ fn one_value(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<St
     let v = match (&v, &d.kind) {
         // (a number for a toggle: 1 on, 0 off)
         (Value::Integer(n), SettingKind::Toggle) => Value::Boolean(*n != 0),
-        // (a choice's index, as LONGSHOT_SET has always taken it: its line is the setting's first plus it)
-        (Value::Integer(n), SettingKind::Choice { .. }) => {
+        // (a choice's index, as LONGSHOT_SET has always taken it: its line is the setting's first plus it;
+        // Codec::Resolution bypasses first so legacy integers 0..=9 and "67%" both decode via decode())
+        (Value::Integer(n), SettingKind::Choice { .. }) if d.native.codec != Codec::Resolution => {
             return match in_range(d, d.native.first.saturating_add(*n)) {
                 Ok(t) => Some((line.to_owned(), t)),
                 Err(why) => {
@@ -665,10 +692,11 @@ pub fn list(schema: &Schema) -> String {
         let default_text = match values.get(d.key.as_ref()) {
             Some(options_store::Saved::Int(n)) => encode(d, &n.to_string()).to_string(),
             Some(options_store::Saved::Size(w, h)) => format!("\"{w}x{h}\""),
-            Some(options_store::Saved::Key(vk)) => format!("\"{}\"", key_names::name(*vk).unwrap_or_default()),
+            Some(options_store::Saved::Key(vk, pad)) => format!("\"{}\"", options_store::keybind_line(*vk, pad)),
             _ => String::from("-"),
         };
         let kinds = match (&d.kind, choice_names(d)) {
+            _ if d.native.codec == Codec::Resolution => "auto | 33%..100% | legacy 0..9".to_owned(),
             _ if d.native.codec == Codec::Preset => "off, user or <mod id>:<preset>".to_owned(),
             _ if d.native.codec == Codec::Theme => "modern-dark | classic | modern-blue | <mod>:<theme>".to_owned(),
             (_, Some(names)) => names.join(" | "),

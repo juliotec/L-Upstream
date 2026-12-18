@@ -421,6 +421,90 @@ fn the_games_upscaler_says_why_xess_is_not_offered() {
 }
 
 #[test]
+fn the_games_upscaler_says_when_it_falls_back_on_this_gpu() {
+    let d = declared();
+    let mut a = At::new();
+    let own = t("The game's own network.");
+    let cap_bit = |name: &str| {
+        1u32 << host_sys::settings_link::CAP_NAMES.iter().position(|n| *n == name).expect("capability name")
+    };
+    let fsr3_bit = cap_bit("fsr3");
+    let sgsr2_bit = cap_bit("sgsr2");
+    let fb_both = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); FSR 3.1, GSR 2 or MAKO may look sharper.",
+    );
+    let fb_fsr3 = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); FSR 3.1 or MAKO may look sharper.",
+    );
+    let fb_sgsr2 = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); GSR 2 or MAKO may look sharper.",
+    );
+    let fb_mako = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); MAKO may look sharper.",
+    );
+    let sw_both = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); FSR 3.1, GSR 2 or MAKO may run faster.",
+    );
+    let sw_fsr3 = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); FSR 3.1 or MAKO may run faster.",
+    );
+    let sw_sgsr2 = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); GSR 2 or MAKO may run faster.",
+    );
+    let sw_mako = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); MAKO may run faster.",
+    );
+    a.hint = own.clone();
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_mako.clone()), "before caps arrive, only always-available MAKO is named");
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_SOFTWARE;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(sw_mako.clone()), "before caps arrive, software hint names MAKO only");
+    a.s.row_bits = 0;
+    a.caps = Some(LsCapabilities { has: fsr3_bit | sgsr2_bit, ..LsCapabilities::default() });
+    assert_eq!(a.hint(&d, "dlss", 0), Some(own.clone()), "native coopmat/WMMA16 GPU keeps default line");
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_both.clone()), "fallback GPU with fsr3 + sgsr2 names all three");
+    a.caps.as_mut().unwrap().has = fsr3_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_fsr3), "fallback GPU with fsr3 only omits GSR 2");
+    a.caps.as_mut().unwrap().has = sgsr2_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_sgsr2), "fallback GPU with sgsr2 only omits FSR 3.1");
+    a.caps.as_mut().unwrap().has = 0;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_mako), "fallback GPU without push descriptors names MAKO only");
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_SOFTWARE;
+    a.caps.as_mut().unwrap().has = fsr3_bit | sgsr2_bit;
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(sw_both.clone()),
+        "software-multiplies path with fsr3 + sgsr2 names all three"
+    );
+    a.caps.as_mut().unwrap().has = fsr3_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(sw_fsr3), "software-multiplies path with fsr3 only omits GSR 2");
+    a.caps.as_mut().unwrap().has = sgsr2_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(sw_sgsr2), "software-multiplies path with sgsr2 only omits FSR 3.1");
+    a.caps.as_mut().unwrap().has = 0;
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(sw_mako),
+        "software-multiplies path without push descriptors names MAKO only"
+    );
+    a.caps.as_mut().unwrap().has = fsr3_bit | sgsr2_bit;
+    let xess = b"Intel XeSS: off for this run (RX_VK_XESS=0).";
+    a.caps.as_mut().unwrap().upscaler_why[2][..xess.len()].copy_from_slice(xess);
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(with("%s %s", vec![sw_both, t("Intel XeSS: off for this run (RX_VK_XESS=0).")])),
+        "unavailable-upscaler reasons still append to the software-multiplies base line"
+    );
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK;
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(with("%s %s", vec![fb_both, t("Intel XeSS: off for this run (RX_VK_XESS=0).")])),
+        "unavailable-upscaler reasons still append to the fallback base line"
+    );
+    assert_eq!(a.hint(&d, "dlss", 1), None, "other upscalers keep their own line");
+}
+
+#[test]
 fn the_rows_lines_by_value_are_the_old_renderers() {
     let d = declared();
     let mut a = At::new();
@@ -454,13 +538,13 @@ fn the_rows_lines_by_value_are_the_old_renderers() {
     assert_eq!(mult2["vars"][1], json!("[Real]  +  [Real]"));
     a.settings.insert("dlss", 3);
     assert_eq!(
-        a.hint(&d, "resolution", 3),
+        a.hint(&d, "resolution", 8),
         Some(t("FSR's Quality mode, 1.5x: the sharpest of AMD's upscaling modes."))
     );
-    assert_eq!(a.hint(&d, "resolution", 7), None, "42% is no FSR step");
+    assert_eq!(a.hint(&d, "resolution", 5), None, "42% is no FSR step");
     a.settings.insert("dlss", 6);
     assert_eq!(
-        a.hint(&d, "resolution", 2),
+        a.hint(&d, "resolution", 9),
         Some(t("A steady size, stretched to the output: lower is faster, and blurrier."))
     );
     a.settings.insert("microphone", 1);
@@ -482,14 +566,15 @@ fn a_list_choices_line_compares_it() {
             Some(Val::Int(if k == "value" { self.0 } else { self.1 }))
         }
     }
-    let shape = |s: &str, own: bool| Rule::first(&d["ultrawide"].hint_when, &V(2, aspect_compare(s, own)));
+    // (the monitor's shape, the row's value 1)
+    let shape = |s: &str| Rule::first(&d["ultrawide"].hint_when, &V(1, aspect_compare(s)));
     assert_eq!(
-        shape("21:9", false),
+        shape("21:9"),
         Some(t("Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9."))
     );
-    assert!(shape("4:3", false).unwrap()["key"].as_str().unwrap().starts_with("Narrower than 16:9"));
-    assert!(shape("32:9", true).unwrap()["key"].as_str().unwrap().starts_with("Your monitor's own shape"));
-    assert_eq!(shape("", false), None);
+    assert!(shape("4:3").unwrap()["key"].as_str().unwrap().starts_with("Narrower than 16:9"));
+    assert_eq!(shape(""), None, "not known: Monitor's shape's own hint");
+    assert_eq!(Rule::first(&d["ultrawide"].hint_when, &V(0, aspect_compare("21:9"))), None, "the game's 16:9: its own");
     let size = |z: &LsSize, n: Option<&LsSize>| Rule::first(&d["output_res"].hint_when, &V(1, output_compare(z, n)));
     let native = LsSize { w: 2560, h: 1440, native: 1, ..LsSize::default() };
     assert!(size(&native, Some(&native)).unwrap()["key"].as_str().unwrap().starts_with("Your screen's own size"));
@@ -506,6 +591,17 @@ fn a_list_choices_line_compares_it() {
 fn the_rows_state_the_game_is_given_words_them() {
     let d = declared();
     let mut a = At::new();
+    for (status, label) in [
+        (0, "Start"),
+        (1, "Set it down"),
+        (2, "Done"),
+        (3, "No motion controller"),
+        (4, "Motion controls are off"),
+        (5, "Calibration interrupted"),
+    ] {
+        a.s.gyro_calibration = status;
+        assert_eq!(a.text(&d, "recalibrate_gyro", 0), Some(t(label)));
+    }
     a.gyro = 2;
     assert_eq!(a.text(&d, "motion_controls", 1), Some(t("On (gyro found)")));
     a.gyro = 1;
@@ -577,6 +673,66 @@ fn unavailable_turf_shows_the_original_fallback_and_locks_the_choice() {
     assert!(a.ctx(2, |c| Rule::first(&row.locked_when, c)).is_some());
 }
 
+/// The Aspect ratio is locked only where something else chooses the picture (`HOS_ASPECT`). An Output resolution of any
+/// shape, on any monitor (a 16:9 one too), leaves the choice to the player: the two rows move each other (a third
+/// shape's size shows that shape, `settings::service`'s `options_value`). The Handheld profile takes it too, as v4.1.0
+/// did: the game's 16:9 or the monitor's shape at the handheld size.
+#[test]
+fn the_aspect_ratio_is_locked_only_where_something_else_chooses_the_picture() {
+    use crate::services::output::{Output, Screens, Start};
+    let d = declared();
+    let row = &d["ultrawide"];
+    let caps = |screen: (u32, u32)| {
+        let start = Start { ultrawide: true, size: (2560, 1440), ..Start::default() };
+        let modes = vec![(3440, 1440), (2560, 1080), (2560, 1440), (1920, 1080), (1024, 768), screen];
+        let o = Output::new(start, Screens { modes, window: Some(screen), main: Some(screen) });
+        let mut c = LsCapabilities::default();
+        o.capabilities(&mut c);
+        c
+    };
+    // (the Output resolution's value of a size: the game's own 0, then the list's)
+    let value_of = |c: &LsCapabilities, size: (u16, u16)| {
+        let at = c.sizes().iter().position(|z| (z.w, z.h) == size).expect("listed");
+        i64::try_from(at).expect("small") + 1
+    };
+    let mut a = At::new();
+    let locked = |a: &At| a.ctx(1, |c| Rule::first(&row.locked_when, c));
+    let shown = |a: &At| a.ctx(1, |c| Rule::first(&row.text_when, c));
+    let wide = caps((3440, 1440));
+    a.settings.insert("output_res", value_of(&wide, (2560, 1440)));
+    a.settings.insert("handheld_profile", 0);
+    a.caps = Some(wide);
+    assert_eq!((locked(&a), shown(&a)), (None, None), "21:9 monitor, 16:9 output: the player's choice");
+    // (the game's own 2048x1152, and a size of the monitor's shape: the rows move each other)
+    for size in [None, Some((2560, 1080)), Some((3440, 1440))] {
+        a.settings.insert("output_res", size.map_or(0, |z| value_of(a.caps.as_ref().expect("caps"), z)));
+        assert_eq!((locked(&a), shown(&a)), (None, None), "{size:?}: the player's choice");
+    }
+    // (a 16:9 size past the widening budget at the monitor's shape: the picture the host draws for it, 5120x2144)
+    a.settings.insert("output_res", value_of(a.caps.as_ref().expect("caps"), (5120, 2880)));
+    assert_eq!(locked(&a), None, "5120x2880 at 21:9 is drawn 5120x2144");
+    a.settings.insert("output_res", value_of(a.caps.as_ref().expect("caps"), (3840, 2160)));
+    assert_eq!(locked(&a), None, "3840x2160 at 21:9 is drawn 5120x2144");
+
+    a.settings.insert("handheld_profile", 1);
+    for value in [0, 1] {
+        let at = |c: &Ctx<'_>| (Rule::first(&row.locked_when, c), Rule::first(&row.text_when, c));
+        assert_eq!(a.ctx(value, at), (None, None), "the Handheld profile at {value}: the player's choice");
+    }
+    a.settings.insert("handheld_profile", 0);
+
+    // (a size of a third shape: the row shows it as its own value and moves the size back, never locked)
+    let four_three = value_of(a.caps.as_ref().expect("caps"), (1024, 768));
+    a.settings.insert("output_res", four_three);
+    assert_eq!((locked(&a), shown(&a)), (None, None), "a 4:3 Output resolution: the player's choice");
+
+    // (a 16:9 monitor: the other shapes are still the player's)
+    let sixteen_nine = caps((1920, 1080));
+    a.settings.insert("output_res", value_of(&sixteen_nine, (1920, 1080)));
+    a.caps = Some(sixteen_nine);
+    assert_eq!((locked(&a), shown(&a)), (None, None), "a 16:9 monitor: the player's choice");
+}
+
 /// Texts of the rows' data no strings file has yet (English until translated): every other sentence the data says is
 /// a key of the menu's strings, so a sentence moved into the data letter for letter keeps its translations.
 const UNTRANSLATED: &[&str] = &[
@@ -609,21 +765,24 @@ fn every_sentence_still_has_its_translation() {
     assert!(gone.is_empty(), "off UNTRANSLATED (said no more, or translated now): {gone:?}");
 }
 
-/// The Render resolution row's notes: each share's 3D size as the renderer gives it (`LsRendererStatus.render_size`,
-/// `gpu/vk/upscaler_rows.h` render_size, checked by `gpu/vk/tests/upscale/upscaler_rows.cpp`), none at Auto.
+/// The Render resolution row's notes: each twelfth's 3D size computed from `LsRendererStatus.render_size[0]`, none at Auto.
 #[test]
 fn render_resolution_says_each_shares_size() {
     let d = declared();
     let mut a = At::new();
-    // (a 3840x2160 16:9 output under the game's own network, as gpu/vk/settings/ fill_renderer_status fills it)
-    for (v, p) in [(1, 12), (2, 9), (3, 8), (4, 6), (5, 7), (6, 4), (7, 5), (8, 10), (9, 11)] {
-        a.s.render_size[v] = [u16::try_from((3840 * p + 11) / 12).unwrap(), u16::try_from(2160 * p / 12).unwrap()];
-    }
-    assert_eq!(a.note(&d, "resolution", 4), Some(with("%dx%d", vec![json!(1920), json!(1080)])), "4K 16:9 at 50%");
-    assert_eq!(a.note(&d, "resolution", 1), Some(with("%dx%d", vec![json!(3840), json!(2160)])), "100%");
-    a.s.render_size[0] = [3840, 2160]; // (the picture's whole size: not Auto's)
+    a.s.render_size[0] = [3840, 2160];
+    assert_eq!(a.note(&d, "resolution", 6), Some(with("%dx%d", vec![json!(1920), json!(1080)])), "4K 16:9 at 50%");
+    assert_eq!(a.note(&d, "resolution", 12), Some(with("%dx%d", vec![json!(3840), json!(2160)])), "100%");
     assert_eq!(a.note(&d, "resolution", 0), None, "Auto: its size moves as it runs");
-    assert_eq!(a.note(&d, "resolution", 10), None, "past the row");
+    assert_eq!(a.note(&d, "resolution", 13), None, "past the row");
+    // (saved DLSS on a GPU without DLSS: renderer reports running_upscaler = GAME (1), which snaps 33% (4/12) to 50% (6/12))
+    a.settings.insert("dlss", 1);
+    a.s.running_upscaler = 1; // GAME + 1
+    assert_eq!(
+        a.note(&d, "resolution", 4),
+        Some(with("%dx%d", vec![json!(1920), json!(1080)])),
+        "DLSS fallback to Game's own snaps 33% to 50% (1920x1080)"
+    );
 }
 
 /// Dynamic res. min.'s notes: each floor's 3D size, the Render resolution value of its share (33% to 75%).
@@ -713,5 +872,33 @@ fn framegen_rows_wire_live_ux_and_display_hz_hints() {
     assert_eq!(
         a.hint(&d, "frame_rate_cap", 0),
         Some(t("> 90 Hz handheld: 30, 45, or 90 FPS divides evenly for smooth pacing."))
+    );
+}
+
+#[test]
+fn drs_min_rounds_height_up_and_resolution_options_are_ascending() {
+    let d = declared();
+    let mut a = At::new();
+    a.s.render_size[0] = [4416, 1864];
+    a.settings.insert("dlss", 3); // AMD FSR 3.1
+    assert_eq!(
+        a.note(&d, "drs_min_scale", 0),
+        Some(with("%dx%d", vec![json!(1472), json!(622)])),
+        "4416x1864 at 4/12 rounds both axes up, matching C++ share_size"
+    );
+
+    use crate::manifest::{Reader, SettingType, parse_toml};
+    let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+    let man = parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+    let res = man.settings.iter().find(|s| s.id == "resolution").expect("resolution");
+    assert!(res.native.shown_order.is_empty(), "ascending options need no shownOrder");
+    assert_eq!(
+        res.kind,
+        SettingType::Choice {
+            options: vec!["33%", "42%", "50%", "58%", "67%", "75%", "83%", "92%", "100%"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        }
     );
 }

@@ -174,6 +174,7 @@ enum { HOS_SDL_SENSOR_ACCEL = 1, HOS_SDL_SENSOR_GYRO = 2 };
 int hos_sdl_pad_has_sensor(void *pad, int type);
 int hos_sdl_pad_sensor_enable(void *pad, int type, int on);   /* 1 when done */
 int hos_sdl_pad_sensor(void *pad, int type, float *data, int n);   /* 1 when read */
+int hos_sdl_pad_touched(void *pad);   /* 1 while a finger rests on its touchpad (0 without one) */
 /* Steam's stand-in pads (host/steam_pads.h): whether the SDL tells them apart (vendor, Steam handle and hint priority
    calls); a pad's USB vendor (0 unknown); its Steam Input handle (0 for a real pad) */
 int hos_sdl_knows_steam_pads(void);
@@ -196,4 +197,8 @@ void *hos_sdl_hid_open(const char *path);
 /* the bytes written, -1 on failure; 0 for a Switch pad's rumble (0x10) through the builder while its last write is under way */
 int hos_sdl_hid_write(void *hid, const void *data, int size);
 void hos_sdl_hid_close(void *hid);
+/* (longshot) the Steam Deck's own trackpad haptics for the pad that is its built-in controls, played by the builder
+   (build_core::deck_haptics): values each side's {amp_low, freq_low, amp_high, freq_high}, left then right; percent the
+   Vibration strength. 1 played on the Deck's controls, 0 none found (yet), -1 refused or not the builder's pads */
+int hos_sdl_pad_deck_haptics(void *pad, const float values[8], int percent);
 int hos_sdl_pad_headphones(void *pad);   /* (longshot) a DualSense's jack: 1 headphones in, 0 out, -1 when it cannot say */

@@ -3,30 +3,21 @@ use core::ffi::c_int;
 /// A C site callback of the host's.
 pub type CSiteFn = unsafe extern "C" fn(*mut crate::Ctx) -> c_int;
 
-/// The stand-in host's callback for every site: nothing done.
-#[cfg(feature = "fake")]
-unsafe extern "C" fn none(_: *mut crate::Ctx) -> c_int {
-    0
-}
-
 macro_rules! site_fns {
     ($($(#[$m:meta])* $name:ident => $c:ident;)*) => {$(
         $(#[$m])*
         #[must_use]
         pub fn $name() -> CSiteFn {
-            #[cfg(not(feature = "fake"))]
-            {
-                crate::ffi::$c
-            }
-            #[cfg(feature = "fake")]
-            {
-                none
-            }
+            crate::host::$c
         }
     )*};
 }
 
 site_fns! {
+    /// `camera.gyroStick`: add the custom gyro's turn to the processed stick.
+    gyro_stick => hos_gyro_aim_camera;
+    /// `camera.gyroActivity`: clear the idle bit when the custom gyro moved.
+    gyro_activity => hos_gyro_aim_activity;
     /// `zstd.stream`: the decode on the host's libzstd (host/hos_zstd.c).
     zstd_stream => hos_zstd_stream;
     /// `zstd.frames`: the whole-buffer decode (host/hos_zstd.c).

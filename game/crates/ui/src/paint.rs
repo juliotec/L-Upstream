@@ -145,6 +145,9 @@ pub struct Painted {
     pub banner: Option<BannerTabs>,
     /// Each Tabs' titles' scroll as painted (its id, virtual px), kept for the next paint ([`tab_cells`]).
     pub tab_offs: Vec<(u32, f32)>,
+    /// Each `MapAnchor` and `MapSide` drawn: its id and its box where the map put it, target px (left, top, right,
+    /// bottom).
+    pub map_boxes: Vec<(u32, [f32; 4])>,
 }
 
 /// What painting reads.
@@ -209,10 +212,8 @@ pub struct PaintCx<'a> {
 /// A map root's map as painting reads it: everything in target px.
 #[derive(Debug, Clone, Copy)]
 pub struct MapPaint<'a> {
-    /// The map's visible area: what the root draws is cut to it, its rounded corners `radii`.
+    /// The map's visible area: what the root draws is cut to it.
     pub clip: [f32; 4],
-    /// [`crate::map::clip_radii`].
-    pub radii: [f32; 4],
     /// Each `MapAnchor` shown, by its id: its spot's point. One not here is hidden.
     pub anchors: &'a HashMap<u32, [f32; 2]>,
     /// The screen's size, for a `MapSide`'s room.
@@ -283,6 +284,17 @@ impl P<'_, '_> {
     fn cut_away(&self, clip: u32) -> bool {
         clip != 0
             && self.out.list.clips.get(clip as usize).is_some_and(|c| c.rect[2] <= c.rect[0] || c.rect[3] <= c.rect[1])
+    }
+
+    /// `r` (target px), grown by `grow` above and below, lies wholly above or below clip `clip`'s rect.
+    fn above_or_below_clip(&self, clip: u32, r: [f32; 4], grow: f32) -> bool {
+        clip != 0
+            && self
+                .out
+                .list
+                .clips
+                .get(clip as usize)
+                .is_some_and(|c| r[3] + grow <= c.rect[1] || r[1] - grow >= c.rect[3])
     }
 
     /// A rounded rect: its fill, and its border (`border.0` the widths, left, top, right, bottom) inside its edge.
@@ -651,7 +663,14 @@ impl P<'_, '_> {
             clip
         };
         let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
-        let Some(t) = self.transform(n, shift, look) else {
+        let t = self.transform(n, shift, look);
+        if matches!(n.kind, Kind::MapAnchor | Kind::MapSide) {
+            let (s, o, v) = (self.cx.scale, self.cx.origin, n.rect);
+            let (x0, y0) = (o[0] + (v[0] - shift[0]) * s, o[1] + (v[1] - shift[1]) * s);
+            let laid = [x0, y0, x0 + v[2] * s, y0 + v[3] * s];
+            self.out.map_boxes.push((n.id, t.as_ref().map_or(laid, |t| t.rect(laid))));
+        }
+        let Some(t) = t else {
             self.body(i, shift, alpha, clip, scrollers, look);
             return;
         };
@@ -879,12 +898,19 @@ impl P<'_, '_> {
         }
         match kind {
             Kind::Text => {
-                if let Some(e) = self.cx.texts.get(&(self.doc.serial, id)).filter(|_| !self.cut_away(clip)) {
-                    let padx = padding[0] * s;
-                    let pady = padding[2] * s;
+                let entry = self.cx.texts.get(&(self.doc.serial, id));
+                let padx = padding[0] * s;
+                let pady = padding[2] * s;
+                // (its lines, from where they are drawn as tall as they are laid out (past its box when it is too short
+                //  for them), wholly above or below its clip's view, an em of a glyph's overhang allowed: not a glyph
+                //  of it looked up. Across, a line that does not wrap may run past its box: not culled that way)
+                let top = (inside[1] + pady).round();
+                let lines = [r[0], top, r[2], top + entry.map_or(0.0, |e| e.layout.size().1) * s];
+                let away = self.cut_away(clip) || self.above_or_below_clip(clip, lines, inh.font_size * s);
+                if let Some(e) = entry.filter(|_| !away) {
                     text::paint(
                         &e.layout,
-                        [inside[0] + padx, (inside[1] + pady).round()],
+                        [inside[0] + padx, top],
                         inside[2] - inside[0] - (padding[0] + padding[1]) * s,
                         ink,
                         clip,
@@ -1132,13 +1158,14 @@ impl P<'_, '_> {
                     Some((c, _)) => c,
                     None => {
                         let prev = self.cx.widgets.tab_off.get(&key).copied().unwrap_or(0.0);
+                        let span = tab_span(&props, [inside[0], inside[2]], s, self.cx.glyphs);
                         let (cells, off) = tab_cells(
                             self.cx.fonts,
                             &props.options,
                             sel,
-                            [inside[0], inside[2]],
+                            span,
                             s,
-                            false,
+                            if props.titles_end { 1.0 } else { 0.0 },
                             rtl,
                             prev,
                             theme.text_scale(),
@@ -1147,8 +1174,34 @@ impl P<'_, '_> {
                         cells
                     }
                 };
+                // (a window's Tabs with `prompts`: the tab keys' caps either side of its titles, as the banner's)
+                let span = if bar.is_none() {
+                    tab_span(&props, [inside[0], inside[2]], s, self.cx.glyphs)
+                } else {
+                    [inside[0], inside[2]]
+                };
+                if bar.is_none() && props.prompts && !cells.is_empty() {
+                    let x0 = cells.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).max(span[0]);
+                    let x1 = cells.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).min(span[1]);
+                    let (caps, _) = tab_keys(self.cx.glyphs);
+                    let h = TAB_CAP_H * s;
+                    let w = tab_cap_width(self.cx.glyphs) * s;
+                    let my = inside[1] + strip * 0.5;
+                    for (i, cap) in caps.into_iter().enumerate() {
+                        let x = if i == 0 { x0 - TAB_CAP_GAP * s - w } else { x1 + TAB_CAP_GAP * s };
+                        let r = rect(x, my - h * 0.5, x + w, my + h * 0.5);
+                        self.shape(
+                            r,
+                            col(ColorToken::SurfaceSunken),
+                            [6.0 * s; 4],
+                            ([1.0f32.max(s); 4], col(ColorToken::Border)),
+                            clip,
+                        );
+                        self.label(cap, r, 16.0, 700.0, ink, TextAlign::Center, clip);
+                    }
+                }
                 // (cut to their strip: a group wider than it scrolls, the selected title in view)
-                let clip = self.out.list.clip(clip, rect(inside[0], inside[1], inside[2], inside[1] + strip), [0.0; 4]);
+                let clip = self.out.list.clip(clip, rect(span[0], inside[1], span[1], inside[1] + strip), [0.0; 4]);
                 let rr = [theme.size(crate::style::SizeToken::RadiusTab) * s; 4];
                 // A wheel turn can move the titles under a still pointer during this paint.
                 let hovered =
@@ -1169,7 +1222,10 @@ impl P<'_, '_> {
                     //  give each a fill, so each reads as a button: the selected one the lighter, raised one, the others
                     //  the surface's; the banner's stay bare but the selected one)
                     let panel = bar.is_none();
-                    let fill = if on && panel {
+                    let own = props.prompts || props.titles_end;
+                    let fill = if on && panel && own {
+                        col(ColorToken::Active) // (a page's own tabs: the fill of what is chosen on it)
+                    } else if on && panel {
                         col(ColorToken::SurfaceRaised)
                     } else if on {
                         col(ColorToken::Tab)
@@ -1182,6 +1238,11 @@ impl P<'_, '_> {
                     };
                     let ring = if on && focused { 4.0 * s } else { 0.0 };
                     self.shape(cell, fill, rr, ([ring; 4], col(ColorToken::Focus)), clip);
+                    if on && panel && own {
+                        // (its mark, as the launcher's tabs': a line under the title)
+                        let line = rect(cell[0] + 8.0 * s, cell[3] - 3.0 * s, cell[2] - 8.0 * s, cell[3]);
+                        self.shape(line, col(ColorToken::Selected), [1.5 * s; 4], ([0.0; 4], [0.0; 4]), clip);
+                    }
                     let tc = col(if on { ColorToken::Ink } else { ColorToken::Sand });
                     self.label_in(
                         t,
@@ -1410,7 +1471,7 @@ pub(crate) fn playstation_button(a: Action, glyphs: u32) -> Option<crate::icons:
 /// Both the tab header's pair of caps and the combined Tabs hint.
 fn tab_keys(glyphs: u32) -> ([&'static str; 2], &'static str) {
     match glyphs & 0xff {
-        0 => (["Q", "E"], "Q E"),
+        0 => (["Q", "R"], "Q R"),
         2 => (["L1", "R1"], "L1 R1"),
         _ => (["LB", "RB"], "LB RB"),
     }
@@ -1690,6 +1751,23 @@ fn tab_text_widths(fonts: &mut Fonts, titles: &[Arc<str>], s: f32, scale: f32) -
         .collect()
 }
 
+/// A window's Tabs' caps of the tab keys (`prompts`): how high, how wide one of two letters is, and the gap to the titles.
+const TAB_CAP_H: f32 = 28.0;
+const TAB_CAP_W: f32 = 40.0;
+const TAB_CAP_GAP: f32 = 10.0;
+
+/// How wide one of the caps is: a key's letter in a square, two letters (LB, ZR) in a wider one.
+fn tab_cap_width(glyphs: u32) -> f32 {
+    if tab_keys(glyphs).0[0].chars().count() == 1 { TAB_CAP_H } else { TAB_CAP_W }
+}
+
+/// Where a Tabs' titles go along its strip `span` (target px): all of it, less the caps' room either side with `prompts`.
+#[must_use]
+pub fn tab_span(props: &NodeProps, span: [f32; 2], s: f32, glyphs: u32) -> [f32; 2] {
+    let side = if props.prompts { (tab_cap_width(glyphs) + TAB_CAP_GAP) * s } else { 0.0 };
+    [span[0] + side, (span[1] - side).max(span[0] + side)]
+}
+
 fn pad_tabs(texts: &mut [f32], span: [f32; 2], s: f32) {
     let room = (span[1] - span[0]).max(0.0);
     let text: f32 = texts.iter().sum();
@@ -1715,7 +1793,7 @@ fn place_tabs(widths: &[f32], span: [f32; 2], rtl: bool, start: f32) -> Vec<[f32
 
 /// Each tab title's cell along `span` (target px, x0..x1), and the group's scroll (virtual px): its text's width (bold,
 /// as it shows selected, so a cell keeps its width) and even room either side, less room (down to [`TAB_PAD_MIN`])
-/// when they would pass the strip. The group centred when `centre` and it fits, else from the strip's start; when it
+/// when they would pass the strip. The group at `at` of the room it leaves when it fits (0 its start, 0.5 its middle, 1 its end); when it
 /// still passes the strip, scrolled by `prev` (the last paint's) while the `selected` title shows whole there, else as
 /// little more as shows it whole: no title moves as the tab changes, unless it must. Right to left: from the end.
 #[allow(clippy::too_many_arguments)] // (the titles, their strip and its place: one call for the paint and the pointer)
@@ -1725,7 +1803,7 @@ pub fn tab_cells(
     selected: usize,
     span: [f32; 2],
     s: f32,
-    centre: bool,
+    at: f32,
     rtl: bool,
     prev: f32,
     scale: f32,
@@ -1736,7 +1814,7 @@ pub fn tab_cells(
     let total: f32 = widths.iter().sum();
     let mut off = 0.0;
     let start = if total <= room + 0.01 {
-        if centre { ((room - total) * 0.5).max(0.0) } else { 0.0 }
+        ((room - total) * at).max(0.0)
     } else {
         let before: f32 = widths.iter().take(selected).sum();
         let end = before + widths.get(selected).copied().unwrap_or(0.0);
@@ -1770,7 +1848,7 @@ pub fn paint_root(lay: &RootLayout, doc: &ModDoc, cx: &mut PaintCx<'_>) -> Paint
     };
     // (a map root: everything it draws cut to the map, its sides apart)
     if let Some(m) = p.cx.map {
-        p.map_clip = p.out.list.clip(0, m.clip, m.radii);
+        p.map_clip = p.out.list.clip(0, m.clip, [0.0; 4]);
     }
     if !lay.nodes.is_empty() {
         let clip = p.map_clip;

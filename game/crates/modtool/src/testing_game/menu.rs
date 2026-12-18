@@ -63,21 +63,28 @@ fn setting_of(d: &J) -> Result<J, String> {
             x["default"] = json!(int(d, "default", 0) != 0);
         }
         "choice" => {
+            let first = int(d, "lo", 0);
             let given: Vec<String> = d
                 .get("choices")
                 .and_then(J::as_array)
                 .map(|c| c.iter().map(|v| said(&json!({ "t": v }), "t")).collect())
                 .unwrap_or_default();
-            let options =
-                if given.is_empty() { (0..=int(d, "hi", 3).max(0)).map(|v| v.to_string()).collect() } else { given };
+            let options = if given.is_empty() {
+                (first..=int(d, "hi", first + 3).max(first)).map(|v| v.to_string()).collect()
+            } else {
+                given
+            };
             x["type"] = json!("choice");
+            if first != 0 {
+                x["first"] = json!(first);
+            }
             // (their hints, when the test gives one for each)
             let hints = d.get("choiceHints").and_then(J::as_array).filter(|h| h.len() == options.len());
             if let Some(h) = hints {
                 x["hints"] = json!(h.iter().map(|v| said(&json!({ "t": v }), "t")).collect::<Vec<_>>());
             }
             x["options"] = json!(options);
-            x["default"] = json!(int(d, "default", 0));
+            x["default"] = json!(int(d, "default", first) - first);
         }
         "slider" => {
             x["type"] = json!("slider");
@@ -406,9 +413,10 @@ pub fn preview(a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...] })`: what this PC can run, as
-/// the renderer's capabilities say it: each output size, the picture it makes, and whether it is the monitor's own or
-/// Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet).
+/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...], aspect?: "21:9",
+/// shapes?: ["4:3", ...] })`: what this PC can run, as the renderer's capabilities say it: each output size, the
+/// picture it makes, and whether it is the monitor's own or Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet);
+/// the monitor's shape, the Aspect ratio's value 1 (`""` not known), and the other shapes it offers, 2 on.
 pub fn caps(a: &J) -> Result<J, String> {
     bump();
     let mut c = host_sys::settings_link::LsCapabilities::default();
@@ -425,6 +433,16 @@ pub fn caps(a: &J) -> Result<J, String> {
             ..Default::default()
         };
         c.n_sizes = u16::try_from(i + 1).unwrap_or(u16::MAX);
+    }
+    if let Some(shape) = a.get("aspect").and_then(J::as_str) {
+        let shapes = a.get("shapes").and_then(J::as_array).into_iter().flatten().filter_map(J::as_str);
+        let mut n = 0;
+        for (field, name) in c.aspects.iter_mut().zip(std::iter::once(shape).chain(shapes)) {
+            let at = name.len().min(field.len() - 1);
+            field[..at].copy_from_slice(&name.as_bytes()[..at]);
+            n += 1;
+        }
+        (c.n_aspects, c.aspect_monitors) = (n, 1);
     }
     host_sys::settings_link::fake_set(Some(c), host_sys::settings_link::status());
     Ok(J::Null)
@@ -549,8 +567,27 @@ fn take_actions(sets: &mut Vec<String>) {
             PAGES.lock().unwrap_or_else(PoisonError::into_inner).push(k.to_owned());
         } else if a == "Close" {
             sets.push("close".to_owned());
+        } else if a.starts_with("Effect {") {
+            // (the Mods tab's screen effect switch: `Effect { mod_id: "a/b", index: 0, on: false }`)
+            let at = |k: &str| a.split(k).nth(1).and_then(|v| v.split([',', ' ', '"']).find(|w| !w.is_empty()));
+            let (id, index) = (a.split('"').nth(1).unwrap_or(""), at("index: ").unwrap_or("?"));
+            EFFECT_EDITS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(format!("effect {id} {index} {}", if a.contains("on: true") { "on" } else { "off" }));
         }
     }
+}
+
+/// The Mods tab's screen effect switches the renderer was told, not yet in the tab's edits.
+static EFFECT_EDITS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Moves the effect switches the renderer was told into the tab's edits, so they stay in the order the mod asked them
+/// among its other edits: called before each of those is added, and before `edits()` lists them.
+fn drain_effect_edits() {
+    take_actions(&mut SETS.lock().unwrap_or_else(PoisonError::into_inner));
+    let fx = std::mem::take(&mut *EFFECT_EDITS.lock().unwrap_or_else(PoisonError::into_inner));
+    with(|t| t.edits.extend(fx));
 }
 
 /// `game.menu.pagesTold`: the pages the renderer was told the menu shows, in order (it runs the microphone test while
@@ -636,6 +673,8 @@ pub fn reset() {
     game_core::save_now::set_for_tests(None);
     host_sys::settings_link::fake_set(None, None);
     let _ = host_sys::settings_link::fake_take_actions();
+    host_sys::settings_link::fake_set_effects(Vec::new());
+    EFFECT_EDITS.lock().unwrap_or_else(PoisonError::into_inner).clear();
     RESTART.lock().unwrap_or_else(PoisonError::into_inner).clear();
     LANG.lock().unwrap_or_else(PoisonError::into_inner).clear();
     ANSWERS.lock().unwrap_or_else(PoisonError::into_inner).clear();
@@ -666,6 +705,7 @@ impl ModsTabHost for FakeModsTab {
     }
 
     fn edit(&self, e: Edit) {
+        drain_effect_edits();
         let s = match e {
             Edit::Switch { id, on } => format!("switch {id} {}", if on { "on" } else { "off" }),
             Edit::Move { id, up } => format!("move {id} {}", if up { "up" } else { "down" }),
@@ -685,6 +725,7 @@ impl ModsTabHost for FakeModsTab {
     }
 
     fn restart(&self) {
+        drain_effect_edits();
         with(|t| t.edits.push("restartToApply".to_owned()));
     }
 
@@ -693,6 +734,7 @@ impl ModsTabHost for FakeModsTab {
     }
 
     fn cheat_set(&self, index: usize, on: bool) {
+        drain_effect_edits();
         with(|t| {
             t.edits.push(format!("cheat {index} {}", if on { "on" } else { "off" }));
             if let Some(c) = t.cheats.get_mut(index) {
@@ -718,8 +760,9 @@ fn status_of(name: &str) -> PageStatus {
 
 /// `game.modsTab.put(tab)`: the tab from now on. Each mod `{ id, name?, enabled?, system?, required?, live?, detail?,
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
-/// changes? } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
-/// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
+/// changes?, debugKey? (its Open debug page key, last of its settings while debugPage), debugPage? (it has a debug page
+/// mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
+/// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting?, clashes? }]`,
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
 /// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
@@ -752,7 +795,19 @@ pub fn put(a: &J) -> Result<J, String> {
                     live,
                     can_restart: b(&p, "canRestart").unwrap_or(false),
                     settings: page_settings(&p)?,
-                    debug_key: None,
+                    // (its Open debug page key, the host's row, at its default)
+                    debug_key: b(&p, "debugKey").unwrap_or(false).then(|| {
+                        let [_, spec] = api::settings::service::host_rows();
+                        api::settings::SettingRow {
+                            value: spec.default.to_string(),
+                            is_default: true,
+                            editable: true,
+                            hint: String::new(),
+                            locked: String::new(),
+                            spec,
+                        }
+                    }),
+                    debug_page: b(&p, "debugPage").unwrap_or(false),
                     // (each { name, granted?, optional?, names? }: its words and risk the schema's)
                     permissions: p
                         .get("permissions")
@@ -822,7 +877,14 @@ pub fn put(a: &J) -> Result<J, String> {
                     key: k.get("key").and_then(J::as_str).map(str::to_owned),
                     pad: k.get("pad").and_then(J::as_str).map(str::to_owned),
                     setting: b(k, "setting").unwrap_or(false),
-                    clashes: Vec::new(),
+                    // (the others it shares an input with, by their place in the list, as the game finds them)
+                    clashes: k
+                        .get("clashes")
+                        .and_then(J::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|n| usize::try_from(n.as_u64()?).ok())
+                        .collect(),
                 })
                 .collect(),
             commands: a
@@ -868,6 +930,19 @@ pub fn put(a: &J) -> Result<J, String> {
             on: b(c, "on").unwrap_or(false),
         })
         .collect();
+    // (a page's `effects: [{ on?, playerOn? }]` (both on by default): the renderer's screen effects of that mod, as it runs them)
+    let mut fx = Vec::new();
+    for m in a.get("mods").and_then(J::as_array).into_iter().flatten() {
+        for e in m.pointer("/page/effects").and_then(J::as_array).into_iter().flatten() {
+            // (`on`: the mod's own switch; `playerOn`: the player's: independent, and it runs only with both)
+            let on = u8::from(b(e, "on").unwrap_or(true));
+            let player_on = u8::from(b(e, "playerOn").unwrap_or(true));
+            let state = if on & player_on == 1 { 1 } else { 0 };
+            let st = host_sys::settings_link::LsEffectStatus { on, player_on, state, ..Default::default() };
+            fx.push((text(m, "id"), st));
+        }
+    }
+    host_sys::settings_link::fake_set_effects(fx);
     with(|t| {
         t.snap = Arc::new(snap);
         t.builder = b(a, "builder").unwrap_or(false);
@@ -884,10 +959,15 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
         let mut x = setting_of(d)?;
         x.as_object_mut().map(|o| o.remove("place"));
         let spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        // (`hint`, `locked`: what the row says beside its help, as the settings service gives them; a locked row is
+        // not editable)
+        let locked = said(d, "locked");
         out.push(api::settings::SettingRow {
             value: spec.default.to_string(),
             is_default: true,
-            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true),
+            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true) && locked.is_empty(),
+            hint: said(d, "hint"),
+            locked,
             spec,
         });
     }
@@ -897,7 +977,10 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
 /// What the mod asked of the tab, in order, since the last look.
 #[must_use]
 pub fn edits() -> J {
-    json!(with(|t| std::mem::take(&mut t.edits)))
+    drain_effect_edits();
+    take_actions(&mut SETS.lock().unwrap_or_else(PoisonError::into_inner));
+    let out = with(|t| std::mem::take(&mut t.edits));
+    json!(out)
 }
 
 /// `game.frameStats(s)`: the renderer's frame statistics as longshot/stats reads them (null: none, no renderer). `s` as

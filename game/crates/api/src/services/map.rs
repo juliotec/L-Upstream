@@ -53,6 +53,9 @@ const LAYER_SLOTS: usize = 4096;
 const MARKER_SLOTS: usize = 1 << 16;
 /// A mod's PNGs its layers name at once, all its layers together: the game side's, which refuses a mod's 17th picture.
 pub const MAX_PICTURES: usize = gm::MAX_PICTURES_PER_MOD;
+/// A mod's PNGs as the game side holds them ([`MapService::held_named`]): the keys of those it holds that a layer
+/// names, the files of those it has not, and the keys of those it holds that no layer names.
+type Named = (HashMap<String, u64>, BTreeSet<String>, Vec<u64>);
 /// How often, in frames, the mods' UI is asked whether some mod has a map root (a walk of every mod's mounts).
 const UI_ROOTS_EVERY: i64 = 15;
 
@@ -112,6 +115,11 @@ pub trait MapGame: Send + Sync {
     /// let go. Given once a key, when decoded (a stand-in draws none: nothing to do).
     fn set_picture(&self, key: u64, pixels: Option<(u32, u32, &[u8])>) {
         let _ = (key, pixels);
+    }
+    /// A PNG given (`set_picture`) that no layer names now, held for its next naming: its textures let go for other
+    /// pictures, its pixels kept (a stand-in draws none: nothing to do).
+    fn rest_picture(&self, key: u64) {
+        let _ = key;
     }
     /// Where a screen's map is drawn this frame, while it is open (`game_core::map::placement`): the UI's map surface.
     /// None by default: a stand-in with no map surface.
@@ -220,6 +228,9 @@ impl MapGame for GameMap {
     fn set_picture(&self, key: u64, pixels: Option<(u32, u32, &[u8])>) {
         gm::set_picture(key, pixels);
     }
+    fn rest_picture(&self, key: u64) {
+        gm::rest_picture(key);
+    }
     fn placement(&self, kind: GKind) -> Option<gm::Placement> {
         gm::placement(kind)
     }
@@ -265,6 +276,8 @@ struct Mark {
     scale: f64,
     /// Its heart badges (at most [`gm::MAX_BADGES`]).
     badges: Vec<gm::Badge>,
+    /// Drawn with its picture's shadow.
+    shadow: bool,
     /// The mod's `data`, as given (`None`: none).
     data: Option<serde_json::Value>,
     /// The marker as the mod gave it last (its fields merged by a marker's `set`).
@@ -308,13 +321,19 @@ pub(crate) struct MapService {
     navi_at: HashMap<ModId, i64>,
     /// The PNGs' texture keys whose pixels the game side has.
     pictures: BTreeSet<u64>,
+    /// Each mod's PNGs whose pixels the game side has, by file, the most recently named first: held once no layer
+    /// names them, so a layer naming one again shows it at once; at most [`MAX_PICTURES`] with those named and not
+    /// handed over yet, the least recently named let go first; all at the mod's stop.
+    held: BTreeMap<ModId, Vec<(String, u64)>>,
+    /// [`held`](Self::held) changed since the game side was last told (a picture held, let go, or a mod's gone).
+    held_changed: bool,
     /// The marker room and the consumers as last told the game side (`None`: not yet).
     room: Option<bool>,
     consumers: Option<bool>,
     /// Some mod has a map root on its UI, as last asked ([`UI_ROOTS_EVERY`]).
     ui_roots: bool,
-    /// Each mod's PNGs as last handed to its UI's image set (`ui_map_images`): an empty set handed too, so the images
-    /// of a layer cleared or disposed are let go.
+    /// Each mod's PNGs as last handed to its UI's image set (`ui_map_images`: those its layers name that are not
+    /// [`held`](Self::held)): an empty set handed too, so the images of a layer cleared or disposed are let go.
     image_sets: BTreeMap<ModId, BTreeSet<String>>,
     /// The pages' frames read from the maps' files ([`PageFrames`]).
     frames: PageFrames,
@@ -358,6 +377,8 @@ impl Default for MapService {
             gone: Vec::new(),
             navi_at: HashMap::new(),
             pictures: BTreeSet::new(),
+            held: BTreeMap::new(),
+            held_changed: false,
             room: None,
             consumers: None,
             ui_roots: false,
@@ -405,6 +426,22 @@ impl MapService {
             .flatten()
             .filter_map(|p| if let Pic::File(f) = p { Some(f.clone()) } else { None })
             .collect()
+    }
+
+    /// `files`, the PNGs `id`'s layers name now, as the game side holds them: the keys of those it holds (made the
+    /// most recently named), the others (for the mod's UI to make), and the keys of those it holds that no layer names
+    /// (to rest). The held ones past the room the others leave are let go, the least recently named first.
+    fn held_named(&mut self, id: &ModId, files: &BTreeSet<String>) -> Named {
+        let Some(held) = self.held.get_mut(id) else { return (HashMap::new(), files.clone(), Vec::new()) };
+        held.sort_by_key(|(f, _)| !files.contains(f));
+        let keys: HashMap<String, u64> = held.iter().filter(|(f, _)| files.contains(f)).cloned().collect();
+        let resting: Vec<u64> = held.iter().filter(|(f, _)| !files.contains(f)).map(|(_, k)| *k).collect();
+        let fresh: BTreeSet<String> = files.iter().filter(|f| !keys.contains_key(*f)).cloned().collect();
+        let room = MAX_PICTURES.saturating_sub(fresh.len());
+        let over = held.len() > room;
+        held.truncate(room);
+        self.held_changed |= over;
+        (keys, fresh, resting)
     }
 
     /// The marker handles of a layer's markers not in `keep` let go.
@@ -505,7 +542,8 @@ fn pic_of(v: &serde_json::Value, what: &str) -> ApiResult<Pic> {
 
 /// A marker checked from the fields the mod gave.
 fn mark_of(game: &dyn MapGame, spec: serde_json::Map<String, serde_json::Value>) -> ApiResult<Mark> {
-    const KEYS: [&str; 10] = ["id", "at", "floor", "icon", "done", "state", "show", "scale", "badges", "data"];
+    const KEYS: [&str; 11] =
+        ["id", "at", "floor", "icon", "done", "state", "show", "scale", "badges", "shadow", "data"];
     if let Some(k) = spec.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(arg(format!("a marker has no field {k:?} (it has {})", KEYS.join(", "))));
     }
@@ -544,13 +582,17 @@ fn mark_of(game: &dyn MapGame, spec: serde_json::Map<String, serde_json::Value>)
         None => Vec::new(),
         Some(v) => badges_of(v)?,
     };
+    let shadow = match spec.get("shadow") {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| arg("a marker's shadow is true or false"))?,
+    };
     let data = spec.get("data").filter(|d| !d.is_null()).cloned();
     if let Some(d) = &data
         && d.to_string().len() > DATA_MAX
     {
         return Err(arg(format!("a marker's data is at most {DATA_MAX} bytes as JSON")));
     }
-    Ok(Mark { id: id.to_owned(), spot, icon, done, state, pause, minimap, scale, badges, data, spec })
+    Ok(Mark { id: id.to_owned(), spot, icon, done, state, pause, minimap, scale, badges, shadow, data, spec })
 }
 
 /// A marker's `badges`: a list of at most [`gm::MAX_BADGES`] `{ done }`, the game's heart badges.
@@ -654,13 +696,13 @@ fn placement_id(s: &str) -> ApiResult<String> {
 }
 
 /// What the game draws of an override of a kind's icons ([`MapApi::override`]'s table), or an ArgumentError naming
-/// it: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a tablet's show; nothing of a
-/// facility's or another icon's; a tablet's by its kind only. A placement's icon is checked by its kind when a page
+/// it: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a tablet's show; a facility's
+/// show `never` (or `game`), the game draws them all; nothing of another icon's; a tablet's by its kind only. A placement's icon is checked by its kind when a page
 /// the game loaded this session has it ([`Services::map_placement_kind`]), else taken as it is.
-fn honoured(kind: gm::GameIconKind, done: bool, placement: bool) -> ApiResult<()> {
+fn honoured(kind: gm::GameIconKind, done: bool, placement: bool, show: Option<MapShow>) -> ApiResult<()> {
     use gm::GameIconKind as K;
-    const TABLE: &str = "chest: show and done; skull, heart, boss: show; tablet: show, by kind only; facility, other: \
-                         nothing";
+    const TABLE: &str = "chest: show and done; skull, heart, boss: show; tablet: show, by kind only; facility: \
+                         show never or game; other: nothing";
     match kind {
         K::Chest => Ok(()),
         K::Tablet if placement => {
@@ -670,7 +712,11 @@ fn honoured(kind: gm::GameIconKind, done: bool, placement: bool) -> ApiResult<()
         K::Skull | K::Heart | K::Boss | K::Tablet => {
             Err(arg(format!("the game draws no done look of its own for this kind of icon ({TABLE})")))
         }
-        K::Facility | K::Other => Err(arg(format!("the game's icons of this kind cannot be overridden ({TABLE})"))),
+        K::Facility if !done && !matches!(show, Some(MapShow::Always)) => Ok(()),
+        K::Facility => {
+            Err(arg(format!("the game draws every place: a place's override hides it or lets it go ({TABLE})")))
+        }
+        K::Other => Err(arg(format!("the game's icons of this kind cannot be overridden ({TABLE})"))),
     }
 }
 
@@ -839,19 +885,20 @@ impl Services {
         Ok(())
     }
 
-    /// The frame's end: the layers that changed handed to the game side (their PNGs made the mod's UI images first),
+    /// The frame's end: the PNGs decoded since handed to the game side and held (before a layer's change can let their
+    /// images go), then the layers that changed handed to the game side (their PNGs made the mod's UI images first),
     /// and those taken away dropped.
     pub(crate) fn map_frame_end(&self, main: &MainThread) {
         let game = self.map_game();
+        self.map_pictures(game.as_ref());
         let gone = std::mem::take(&mut self.map.borrow_mut().gone);
         let dirty: Vec<(Handle, ModId)> =
             self.map.borrow().layers.iter().filter(|(_, _, l)| l.dirty).map(|(h, o, _)| (h, o.clone())).collect();
         if gone.is_empty() && dirty.is_empty() {
-            self.map_pictures(game.as_ref());
             return;
         }
         // (the image set of each mod whose layers changed or went, whatever is left of them: the UI keeps the PNGs
-        //  its layers name, and lets go of those they no longer do, an empty set's too)
+        //  its layers name that the game side does not hold, and lets go of the others, an empty set's too)
         let mut owners: BTreeSet<ModId> = dirty.iter().map(|(_, id)| id.clone()).collect();
         {
             let m = self.map.borrow();
@@ -864,13 +911,17 @@ impl Services {
         let mut keys: HashMap<ModId, HashMap<String, u64>> = HashMap::new();
         for id in owners {
             let files = self.map.borrow().files_of(&id, None);
-            let had = self.map.borrow().image_sets.get(&id).is_some_and(|f| !f.is_empty());
-            if files.is_empty() && !had {
-                continue;
+            let (mut named, fresh, resting) = self.map.borrow_mut().held_named(&id, &files);
+            for k in resting {
+                game.rest_picture(k);
             }
-            let srcs: BTreeSet<Arc<str>> = files.iter().map(|f| Arc::from(f.as_str())).collect();
-            keys.insert(id.clone(), self.ui_map_images(main, &id, srcs));
-            self.map.borrow_mut().image_sets.insert(id, files);
+            let had = self.map.borrow().image_sets.get(&id).is_some_and(|f| !f.is_empty());
+            if !fresh.is_empty() || had {
+                let srcs: BTreeSet<Arc<str>> = fresh.iter().map(|f| Arc::from(f.as_str())).collect();
+                named.extend(self.ui_map_images(main, &id, srcs));
+                self.map.borrow_mut().image_sets.insert(id.clone(), fresh);
+            }
+            keys.insert(id, named);
         }
         // (every layer that changed, as one batch: checked by the result, so changes that pass through a page over
         //  its room one at a time are taken; the old keys of layers whose order changed dropped with those gone)
@@ -902,6 +953,7 @@ impl Services {
                             on_minimap: x.minimap,
                             scale: f32_of(x.scale),
                             badges: x.badges.clone(),
+                            shadow: x.shadow,
                         })
                     })
                     .collect();
@@ -940,22 +992,28 @@ impl Services {
                 }
             }
         }
-        self.map_pictures(game.as_ref());
     }
 
     /// The PNGs the layers name handed to the game side once decoded (a marker names its key at once, and shows the
-    /// game's icon until then), and those no layer names any more let go.
+    /// game's icon until then) and [`held`](MapService::held) from then on, and those no longer held let go.
     fn map_pictures(&self, game: &dyn MapGame) {
         let ready = self.ui_map_pixels();
         let mut m = self.map.borrow_mut();
-        if ready.is_empty() && m.pictures.is_empty() {
+        if ready.is_empty() && !m.held_changed {
             return;
         }
-        let now: BTreeSet<u64> = ready.iter().map(|r| r.0).collect();
+        m.held_changed = false;
+        for (id, src, k, ..) in &ready {
+            let held = m.held.entry(id.clone()).or_default();
+            if !held.iter().any(|(_, key)| key == k) {
+                held.insert(0, (src.to_string(), *k));
+            }
+        }
+        let now: BTreeSet<u64> = m.held.values().flatten().map(|(_, k)| *k).collect();
         for k in m.pictures.difference(&now) {
             game.set_picture(*k, None);
         }
-        for (k, w, h, px) in &ready {
+        for (_, _, k, w, h, px) in &ready {
             if !m.pictures.contains(k) {
                 game.set_picture(*k, Some((*w, *h, px)));
             }
@@ -1146,7 +1204,8 @@ impl Services {
         !self.map.borrow().cursor.is_empty() && self.map_game().cursor_shown()
     }
 
-    /// A mod stopped: its layers, marker handles, overrides (and its claim's), cursor and owner on the game side.
+    /// A mod stopped: its layers, marker handles, PNGs held, overrides (and its claim's), cursor and owner on the game
+    /// side.
     pub(crate) fn map_gone(&mut self, id: &ModId) {
         let game = self.map_game();
         let m = self.map.get_mut();
@@ -1164,6 +1223,7 @@ impl Services {
         let cursor = m.cursor.remove(id);
         m.navi_at.remove(id);
         m.image_sets.remove(id);
+        m.held_changed |= m.held.remove(id).is_some();
         let owner = m.owners.get(id).copied();
         if had {
             game.set_overrides(Vec::new(), false);
@@ -1303,17 +1363,17 @@ impl MapApi for Services {
             }
             _ => return Err(arg("an override selects a kind, { placement: \"<16 hex digits>\" }, or \"counters\"")),
         };
-        if what.is_none() && (options.show.is_some() || options.done.is_some()) {
+        if what.is_none() && (options.show.is_some() || options.done.is_some() || options.screen.is_some()) {
             return Err(arg("the counters' override takes `totals` alone"));
         }
         if what.is_some() && options.totals.is_some() {
             return Err(arg("`totals` is the counters' (override(\"counters\", { totals }))"));
         }
         match &what {
-            Some(gm::IconSelector::Kind(k)) => honoured(*k, options.done.is_some(), false)?,
+            Some(gm::IconSelector::Kind(k)) => honoured(*k, options.done.is_some(), false, options.show)?,
             Some(gm::IconSelector::Placement(p)) => {
                 if let Some(k) = self.map_placement_kind(p) {
-                    honoured(k, options.done.is_some(), true)?;
+                    honoured(k, options.done.is_some(), true, options.show)?;
                 }
             }
             None => {}
@@ -1329,14 +1389,19 @@ impl MapApi for Services {
             match what {
                 None => *totals = options.totals == Some(true),
                 Some(select) => {
-                    list.retain(|o| o.select != select);
+                    // (one for both replaces the selection's every one; one for a screen, that screen's, and stands
+                    //  over one for both there: the list is applied in order)
+                    let on = options.screen.map(kind_g);
+                    list.retain(|o| o.select != select || (on.is_some() && o.on != on));
                     let show = match options.show {
                         None | Some(MapShow::Game) => gm::Show::Game,
                         Some(MapShow::Always) => gm::Show::Always,
                         Some(MapShow::Never) => gm::Show::Never,
                     };
-                    if show != gm::Show::Game || options.done.is_some() {
-                        list.push(gm::Override { select, show, done: options.done });
+                    // (let go on one screen while one for both stands: kept, as the game's own there)
+                    let over_both = on.is_some() && list.iter().any(|o| o.select == select && o.on.is_none());
+                    if show != gm::Show::Game || options.done.is_some() || over_both {
+                        list.push(gm::Override { select, show, done: options.done, on });
                     }
                 }
             }

@@ -6,7 +6,7 @@
 use build_compile::{Built as Compiled, Failure, Outcome, Stopped};
 use build_core::report::{Format, Reporter};
 use build_core::{Error, Result};
-use build_driver::stages::{Check, Compile, Disk, GameFiles, GameRead, Patches, PendingAssets, RomfsPlaced};
+use build_driver::stages::{AssetPlaces, Assets, Check, Compile, Disk, GameFiles, GameRead, Patches, RomfsPlaced};
 use build_driver::{BuildOptions, GameSource, Places, Stages, build, layout};
 use game_files::patches::{Kind, PatchFile};
 use std::collections::BTreeSet;
@@ -201,7 +201,7 @@ impl GameFiles for FakeGame {
         npdm[0xE] = 44;
         npdm[0x1C..0x20].copy_from_slice(&0x10_0000u32.to_le_bytes());
         std::fs::create_dir_all(exefs).unwrap();
-        build_core::fsx::write_if_changed(&exefs.join("main.npdm"), &npdm)?;
+        build_base::fsx::write_if_changed(&exefs.join("main.npdm"), &npdm)?;
         Ok(GameRead { build_id: "00ff".into(), title: None })
     }
     fn patches(&self, _: &Path, _: Option<&Path>, _: &Path, _: &Reporter) -> Result<Patches> {
@@ -250,6 +250,29 @@ impl Compile for FakeCompile {
         let vk = o.build_dir.join("longshot_vk.so");
         std::fs::write(&vk, b"vk").unwrap();
         Ok(Outcome::Built(Compiled { units: units.len(), game: Some(exe), renderer: Some(vk), ..Compiled::default() }))
+    }
+}
+
+/// The OpenXR loader's file for the build's system.
+fn loader_name(windows: bool) -> &'static str {
+    if windows { build_compile::OPENXR_LOADER_DLL } else { build_compile::OPENXR_LOADER_SO }
+}
+
+/// [`FakeCompile`], with the OpenXR loader in the build folder as `place_loader` leaves it: tools.lock's, or none.
+struct LoaderCompile {
+    loader: AtomicBool,
+}
+
+impl Compile for LoaderCompile {
+    fn compile(&self, o: &build_compile::Options, r: &Reporter) -> Result<Outcome> {
+        let out = FakeCompile { fail: AtomicBool::new(false) }.compile(o, r)?;
+        let at = o.build_dir.join(loader_name(o.settings.windows));
+        if self.loader.load(Ordering::SeqCst) {
+            std::fs::write(&at, b"the loader").unwrap();
+        } else {
+            let _ = std::fs::remove_file(&at);
+        }
+        Ok(out)
     }
 }
 
@@ -441,6 +464,44 @@ fn a_build_seeds_the_profile_s_language_when_it_has_none() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A game folder built with tools.lock's openxr, then by a builder without it: the loader the first build put there is
+/// taken out (the game would still open it), and a player's own copy stays.
+#[cfg(not(target_os = "macos"))] // (a macOS game has no loader: MACOS_BESIDE)
+#[test]
+fn a_build_without_the_openxr_tool_takes_out_the_loader_an_earlier_one_installed() {
+    let d = scratch("openxr-loader");
+    let root = tree(&d);
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let out = d.join("Longshot");
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    o.prepare_shaders = false;
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = LoaderCompile { loader: AtomicBool::new(true) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let p = Places::of(&o).unwrap();
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+    let name = loader_name(build_compile::Settings::from_env().windows);
+    let loader = out.join(name);
+    let noted = || build_driver::folder::installed(&out).contains(&name.to_string());
+
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(std::fs::read(&loader).unwrap(), b"the loader", "the tool's, beside the game");
+    assert!(noted(), "the builder's own, in the folder's note");
+
+    compile.loader.store(false, Ordering::SeqCst);
+    build::build(&o, &p, &st, &r).unwrap();
+    assert!(!loader.exists(), "an earlier build's loader taken out");
+    assert!(!noted());
+
+    std::fs::write(&loader, b"the player's own").unwrap();
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(std::fs::read(&loader).unwrap(), b"the player's own", "a loader the builder never put there stays");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn a_build_an_update_and_a_failed_link() {
     let d = scratch("build");
@@ -590,7 +651,7 @@ fn a_build_into_the_dump_or_with_its_work_folder_in_it_is_refused_before_anythin
         assert_eq!(std::fs::read(dump.join(f)).unwrap(), b"the player's", "{f}");
     }
     assert!(!game.romfs_done.load(Ordering::SeqCst));
-    assert_eq!(build_core::fsx::files_under(&dump).unwrap().len(), 2, "nothing written into the dump");
+    assert_eq!(build_base::fsx::files_under(&dump).unwrap().len(), 2, "nothing written into the dump");
 }
 
 #[test]
@@ -602,7 +663,7 @@ fn a_second_build_into_the_same_game_folder_from_another_work_folder_is_refused(
     let lift = build_driver::stages::LiftStage;
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
     let out = d.join("Longshot");
-    let held = build_core::lock::GameLock::take(&out).unwrap(); // (the other build, in its own work folder)
+    let held = build_base::lock::GameLock::take(&out).unwrap(); // (the other build, in its own work folder)
     let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), &out);
     (o.root, o.work, o.store, o.prepare_shaders) = (Some(root), Some(d.join("work2")), Some(d.join("store")), false);
     let p = Places::of(&o).unwrap();
@@ -667,29 +728,57 @@ fn index_takes_the_same_nup_moved_and_names_it_in_the_record() {
     }
 }
 
+/// Assets that are never made: each says so, as a warning of the build.
+struct PendingAssets;
+
+fn pending(what: &str) -> Error {
+    Error::player("stage_not_ready", format!("This test cannot {what}."))
+}
+
+impl Assets for PendingAssets {
+    fn texts(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("reword the game's texts"))
+    }
+    fn prompts(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("draw the button prompts"))
+    }
+    fn shader_list(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("list the game's shaders"))
+    }
+    fn pipelines(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("ship the pipeline lists"))
+    }
+    fn window_icon(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("make the window's icon"))
+    }
+    fn game_banner(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("draw the game's own banner"))
+    }
+}
+
 /// Assets standing in: the texts as `TEXT` says, written where the finish's assets go.
 struct TextAssets(Mutex<&'static str>);
 
-impl build_driver::stages::Assets for TextAssets {
-    fn texts(&self, at: &build_driver::stages::AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+impl Assets for TextAssets {
+    fn texts(&self, at: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
         let f = at.into.join("texts/msg.sarc");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, *self.0.lock().unwrap()).unwrap();
         Ok(())
     }
-    fn prompts(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+    fn prompts(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.prompts(at, r)
     }
-    fn shader_list(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+    fn shader_list(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.shader_list(at, r)
     }
-    fn pipelines(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+    fn pipelines(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.pipelines(at, r)
     }
-    fn window_icon(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+    fn window_icon(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.window_icon(at, r)
     }
-    fn game_banner(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+    fn game_banner(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.game_banner(at, r)
     }
 }
@@ -777,7 +866,7 @@ impl GameFiles for SwitchedGame {
     }
     fn read_exefs(&self, game: &GameSource, exefs: &Path, staging: &Path, r: &Reporter) -> Result<GameRead> {
         let read = self.game.read_exefs(game, exefs, staging, r)?;
-        build_core::fsx::write_if_changed(&exefs.join("main"), &nso(&memory(&[])))?;
+        build_base::fsx::write_if_changed(&exefs.join("main"), &nso(&memory(&[])))?;
         Ok(read)
     }
     fn patches(&self, exefs: &Path, _: Option<&Path>, _: &Path, _: &Reporter) -> Result<Patches> {

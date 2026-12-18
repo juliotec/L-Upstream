@@ -163,11 +163,12 @@ pub use game_core::layout::menus::{
 };
 /// A pane's dirty bits (its first word).
 pub const PANE_DIRTY: Field<u32> = Field::new(0);
-/// A pane's final 3x4 transform, by rows (+0x28 ... +0x54): 12 floats; the translation is each row's last.
+/// A pane's final 3x4 transform (+0x28 ... +0x54): 12 floats, four columns of three: the across axis, the up axis, the
+/// depth axis, then the translation (floats 9 to 11, [`PANE_X`] and [`PANE_Y`] its first two).
 pub const PANE_TRANSFORM: u64 = 0x28;
-/// The transform's across scale (row 0, column 0).
+/// The transform's across scale (float 0: the across axis's first).
 pub const PANE_XX: Field<f32> = Field::new(0x28);
-/// The transform's up scale (row 1, column 1).
+/// The transform's up scale (float 4: the up axis's second).
 pub const PANE_YY: Field<f32> = Field::new(0x38);
 /// The pane's own width.
 pub const PANE_W: Field<f32> = Field::new(0x58);
@@ -231,13 +232,18 @@ pub const PLAYER_STATUS_VTABLE: u64 = 0x84c0_b710;
 /// by the player as the pause menu) and UISystemWindowScreen are left alone.
 pub const MOD_HIDDEN_VTABLES: [u64; 7] =
     [0x84c0_91f8, 0x84c0_56b8, 0x84c0_9678, 0x84c0_8e60, 0x84c0_42e8, 0x84c0_ffb0, 0x84c0_a4f8];
+/// UIAttentionLockOnScreen, the lock-on cursor's 2D screen, by vtable as [`MOD_HIDDEN_VTABLES`]: undrawn while a mod
+/// hides the lock-on cursor (`setHudVisibility("lockOn", false)`, `game_core::hud::lock_on`), the cursor's arrows by the
+/// core's site `hud.lockOnHidden`.
+pub const LOCK_ON_VTABLE: u64 = 0x84c0_3f50;
+
 /// The HUD's other screens a mod's `hideGameHud` hides while a conversation has the 2D layer let go for its log (as
 /// the layer hides them otherwise, those drawn on it), by vtable as [`MOD_HIDDEN_VTABLES`]: UIAttentionLockOnScreen,
 /// UINumDisplayScreen, UINumDisplayMiniGameScreen, UIPlayerStatusMiniGameScreen, UITimerScreen, UIPickUpScreen,
 /// UIActionGuideTipsScreen, UIActionGuideTutorialScreen, UIEventSkipScreen, UIPointerScreen, UIEnemyInfoScreen. Menus,
 /// fades and the system's screens are left alone.
 pub const CONVERSATION_HIDDEN_VTABLES: [u64; 11] = [
-    0x84c0_3f50,
+    LOCK_ON_VTABLE,
     0x84c0_a140,
     0x84c0_9da8,
     0x84c0_b378,

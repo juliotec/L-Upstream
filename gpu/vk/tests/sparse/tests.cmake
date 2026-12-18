@@ -7,4 +7,8 @@ ls_test(sparse_bind_failure SOURCES sparse_bind_failure.cpp CUTS sparse_free_dec
         FLAGS -O1 -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable WARN)
 ls_test(sparse_blocks_pool SOURCES sparse_blocks_pool.cpp NO_DOCTEST CUTS sparse_blocks_pool INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(sparse_bc_usage SOURCES sparse_bc_usage.cpp CUTS sparse_bc_create sparse_bc_view_gate FLAGS -Wno-unused-variable)
+ls_test(sparse_unswizzle_guards SOURCES sparse_unswizzle_guards.cpp NO_DOCTEST CUTS unswizzle_gpu NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers WARN)
+ls_test(sparse_upload_cpu SOURCES sparse_upload_cpu.cpp NO_DOCTEST CUTS upload_sparse_slice NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(sparse_staging_failure SOURCES sparse_staging_failure.cpp)

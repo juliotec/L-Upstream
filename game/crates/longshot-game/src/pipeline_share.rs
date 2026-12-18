@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use host_sys::settings_link::{LsPipelineList, c_text};
+use host_sys::upscaler_spec::{ModeNaming, spec_of_legacy};
 
 mod platform;
 
@@ -34,22 +35,6 @@ const FIELDS: [&str; 8] = [
     "Where you played (areas, dungeons, age, night/rain, ...)",
     "Pipelines",
 ];
-/// By the engine an Upscaler value runs (`gpu/vk/upscaler_rows.h`'s numbers).
-const UPSCALERS: [&str; 11] = [
-    "Game's own",
-    "NVIDIA DLSS",
-    "NVIDIA DLAA",
-    "AMD FSR 3.1",
-    "AMD FSR 4",
-    "AMD FSR 4 Native AA",
-    "Off (no upscaling)",
-    "Intel XeSS",
-    "Intel XeSS Native AA",
-    "Snapdragon GSR 2",
-    "MAKO Scaler",
-];
-/// The Render resolution value's share of the output, in percent (`gpu/vk/upscaler_rows.h` `kPercent`).
-const PERCENT: [u32; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 
 /// The row's state (`LsRendererStatus.pipeline_list`): none this run, saving, saved, not saved.
 const NONE: u8 = 0;
@@ -151,7 +136,7 @@ fn report_text(lines: &str) -> String {
 }
 
 /// The Output resolution line: the size, then in brackets the Handheld profile or the game's own size, and Ultrawide
-/// (docked only).
+/// ([`ultrawide_on`]).
 fn output_text(w: u32, h: u32, handheld: bool, game_own: bool, ultrawide: bool) -> String {
     let mut extra = if handheld {
         "Handheld profile".to_owned()
@@ -160,7 +145,7 @@ fn output_text(w: u32, h: u32, handheld: bool, game_own: bool, ultrawide: bool) 
     } else {
         String::new()
     };
-    if ultrawide && !handheld {
+    if ultrawide {
         if !extra.is_empty() {
             extra.push_str(", ");
         }
@@ -169,40 +154,44 @@ fn output_text(w: u32, h: u32, handheld: bool, game_own: bool, ultrawide: bool) 
     if extra.is_empty() { format!("{w}x{h}") } else { format!("{w}x{h} ({extra})") }
 }
 
+/// Whether the report says Ultrawide on: the Aspect ratio is the screen's shape, as the Insert menu shows it. Docked,
+/// by the Output resolution's picture (`follows`, `api::services::devices::follows_screen`), never at the game's own
+/// size, which keeps its 16:9 (host/hos_main.c); under the Handheld profile by the picture the run started with
+/// (`started`, `host_sys::info::wide_out`: the saved line's or `HOS_ASPECT`'s shape, whatever the Output resolution,
+/// which is docked only).
+fn ultrawide_on(
+    handheld: bool,
+    game_own: bool,
+    started: impl FnOnce() -> bool,
+    follows: impl FnOnce() -> bool,
+) -> bool {
+    if handheld { started() } else { !game_own && follows() }
+}
+
 /// The upscaler and the 3D's size, in the report's English.
 fn upscaler_text(upscaler: i32, resolution: i32, render: (u32, u32)) -> String {
-    // (gpu/vk/upscaler_rows.h: DLSS 1, DLAA 2, FSR 3 3, FSR 4 4 and 5, XeSS 7 and 8, SGSR 2 9, MAKO 10)
     let (up, (w, h)) = (upscaler, render);
-    let engine = match up {
-        2 => 1,
-        5 => 4,
-        8 => 7,
-        u => u,
-    };
-    let name = UPSCALERS[usize::try_from(engine).unwrap_or(0).min(UPSCALERS.len() - 1)];
-    if let Some(native) = match up {
-        2 => Some("DLAA"),
-        5 => Some("FSR 4"),
-        8 => Some("XeSS"),
-        _ => None,
-    } {
+    let spec = spec_of_legacy(i64::from(up));
+    let name = spec.label;
+    if spec.legacy_native_aa_ini_id.is_some_and(|id| i32::from(id) == up) {
+        let native = if up == 2 { "DLAA" } else { spec.short_name };
         return format!("{name}, Native ({native}, {w}x{h})");
     }
     let v = crate::engine_rules::snap_render(i64::from(up), i64::from(resolution));
     if w == 0 || h == 0 {
         return format!("{name}, Auto (dynamic)");
     }
-    let percent = usize::try_from(v).ok().and_then(|v| PERCENT.get(v)).copied().unwrap_or(0);
-    // (the vendors' mode names: Intel XeSS's, and DLSS's for the upscalers that scale by mode)
-    let mode = match (up, percent) {
-        (7, 92 | 83) => Some("Ultra Quality Plus"),
-        (7, 75 | 67) => Some("Ultra Quality"),
-        (7, 58 | 50) => Some("Balanced"),
-        (7, 42 | 33) => Some("Ultra Performance"),
-        (1 | 3 | 4 | 9, 67) => Some("Quality"),
-        (1 | 3 | 4 | 9, 58) => Some("Balanced"),
-        (1 | 3 | 4 | 9, 50) => Some("Performance"),
-        (1 | 3 | 4 | 9, 33) => Some("Ultra Performance"),
+    let percent = u32::try_from(host_sys::scale_twelfth::percent_of_twelfth(v)).unwrap_or(0);
+    // (the vendors' mode names: Intel XeSS's, and Standard for temporal upscalers that scale by mode)
+    let mode = match (spec.mode_naming, spec.temporal, percent) {
+        (ModeNaming::Xess, _, 92 | 83) => Some("Ultra Quality Plus"),
+        (ModeNaming::Xess, _, 75 | 67) => Some("Ultra Quality"),
+        (ModeNaming::Xess, _, 58 | 50) => Some("Balanced"),
+        (ModeNaming::Xess, _, 42 | 33) => Some("Ultra Performance"),
+        (ModeNaming::Standard, true, 67) => Some("Quality"),
+        (ModeNaming::Standard, true, 58) => Some("Balanced"),
+        (ModeNaming::Standard, true, 50) => Some("Performance"),
+        (ModeNaming::Standard, true, 33) => Some("Ultra Performance"),
         _ => None,
     };
     match mode {
@@ -330,13 +319,18 @@ fn write_zip(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// What this run's template says, in its lines' order.
 fn values(facts: &LsPipelineList, list: &[u8], pipelines: u64) -> [String; 8] {
     let start = crate::settings_now::at_start();
-    let (chosen_w, chosen_h, handheld, saved_ultrawide) = start
-        .map_or((0, 0, false, false), |s| (s.output_res_w, s.output_res_h, s.handheld_profile != 0, s.ultrawide > 0));
-    // (Ultrawide on: the Aspect ratio is the screen's shape, as the Insert menu shows it)
-    let side = |v: i32| u32::try_from(v).unwrap_or(0);
-    let ultrawide = api::services::devices::follows_screen((side(chosen_w), side(chosen_h)), saved_ultrawide);
+    let (handheld, saved_ultrawide) = start.map_or((false, false), |s| (s.handheld_profile != 0, s.ultrawide > 0));
+    // (the size the run started at: a new install's handed back, a file's pair moved, else the start's)
+    let (chosen_w, chosen_h) = crate::settings_now::started_output_size();
     // (the size chosen, 0 the game's own)
     let game_own = chosen_w <= 0 || (chosen_w, chosen_h) == (2048, 1152);
+    let side = |v: i32| u32::try_from(v).unwrap_or(0);
+    let ultrawide = ultrawide_on(
+        handheld,
+        game_own,
+        || host_sys::info::wide_out() != (0, 0),
+        || api::services::devices::follows_screen((side(chosen_w), side(chosen_h)), saved_ultrawide),
+    );
     let mut mods = Vec::new();
     if let Some(dir) = host_sys::paths::dir(host_sys::paths::Dir::Mods) {
         find_mods(&dir, "", 0, &mut mods);

@@ -22,9 +22,9 @@
 //! **A text** (`Mals/<code>.Product.<n>.sarc.zs`, decompressed: a SARC of message files): the label's text as plain
 //! UTF-8, the game's control tags left out, up to its terminator; or with its tags as a text with tags.
 
-use std::fmt::Write as _;
-
 use crate::bin::utf8_at;
+use crate::byml;
+use crate::json::{self, fmt_g};
 use crate::text::{Encoding, Msbt, MsbtError, Tags, tags};
 
 /// Containers inside each other, at most, in a value made JSON.
@@ -114,36 +114,6 @@ fn doc_too_large(limited: &bool) -> &'static str {
     if *limited { "it is too large as JSON" } else { "it is over 256 KiB as JSON" }
 }
 
-impl ReadError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            ReadError::NotByml => "read.not_byml",
-            ReadError::Version => "read.version",
-            ReadError::Tables => "read.tables",
-            ReadError::NotRows => "read.not_rows",
-            ReadError::RowsDoNotFit => "read.rows_do_not_fit",
-            ReadError::RowTooLarge => "read.row_too_large",
-            ReadError::RowBroken => "read.row_broken",
-            ReadError::NoContainer => "read.no_container",
-            ReadError::DocTooLarge { .. } => "read.doc_too_large",
-            ReadError::DocBroken => "read.doc_broken",
-            ReadError::NoActors => "read.no_actors",
-            ReadError::ActorsBroken => "read.actors_broken",
-            ReadError::PlacementBroken => "read.placement_broken",
-            ReadError::PlacementTooLarge => "read.placement_too_large",
-            ReadError::PlacementsTooLarge => "read.placements_too_large",
-            ReadError::NoMapList => "read.no_map_list",
-            ReadError::NoMapPages => "read.no_map_pages",
-            ReadError::MapPageTooLong => "read.map_page_too_long",
-            ReadError::NotSarc => "read.not_sarc",
-            ReadError::ArchiveBroken => "read.archive_broken",
-            ReadError::Msbt(e) => e.code(),
-        }
-    }
-}
-
 // ---- a BYML document's bytes, read in place
 
 /// Where a document's tables are.
@@ -165,44 +135,24 @@ struct Doc<'a> {
 impl<'a> Doc<'a> {
     /// The document over `d`, and its root's offset (0: none).
     fn open(d: &'a [u8]) -> Result<(Doc<'a>, u32), ReadError> {
-        if d.len() < 16 || !(d.starts_with(b"BY") || d.starts_with(b"YB")) {
-            return Err(ReadError::NotByml);
-        }
-        let mut x = Doc { d, h: Header { be: d[0] == b'B', keys: 0, strs: 0, nkeys: 0, nstrs: 0 } };
-        let version = x.rd(2, 2);
-        if !(2..=7).contains(&version) {
+        let byml::Head { be, version, keys, strs, root } = byml::Head::of(d).ok_or(ReadError::NotByml)?;
+        if !byml::Head::VERSIONS.contains(&version) {
             return Err(ReadError::Version);
         }
-        let (keys, strs, root) = (x.rd(4, 4), x.rd(8, 4), x.rd(12, 4));
-        let nkeys = x.table_count(keys).ok_or(ReadError::Tables)?;
-        let nstrs = x.table_count(strs).ok_or(ReadError::Tables)?;
-        x.h = Header { keys, strs, nkeys, nstrs, ..x.h };
-        Ok((x, root))
+        let nkeys = byml::table_count(d, be, keys).map_err(|_| ReadError::Tables)?;
+        let nstrs = byml::table_count(d, be, strs).map_err(|_| ReadError::Tables)?;
+        Ok((Doc { d, h: Header { be, keys, strs, nkeys, nstrs } }, root))
     }
 
     /// `bytes` bytes at `o` in the document's byte order (the caller checked they are inside).
     fn rd(&self, o: usize, bytes: usize) -> u32 {
-        (0..bytes).fold(0u32, |v, i| v | u32::from(self.d[o + if self.h.be { bytes - 1 - i } else { i }]) << (8 * i))
+        byml::uint(self.d, self.h.be, o, bytes)
     }
     fn rd64(&self, o: usize) -> u64 {
-        let (lo, hi) = (u64::from(self.rd(o, 4)), u64::from(self.rd(o + 4, 4)));
-        if self.h.be { lo << 32 | hi } else { hi << 32 | lo }
+        byml::uint64(self.d, self.h.be, o)
     }
     fn fits(&self, o: usize, len: usize) -> bool {
         o <= self.d.len() && len <= self.d.len() - o
-    }
-
-    /// A string table's (type 0xC2) count, `None` when `off` is no table.
-    fn table_count(&self, off: u32) -> Option<u32> {
-        if off == 0 {
-            return Some(0);
-        }
-        let off = off as usize;
-        if !self.fits(off, 4) || self.d[off] != 0xC2 {
-            return None;
-        }
-        let c = self.rd(off + 1, 3);
-        self.fits(off + 4, (c as usize + 1) * 4).then_some(c)
     }
 
     /// Where string `i` of the table at `off` lies in the document, without looking for its end: its start and the
@@ -361,44 +311,7 @@ pub fn item_json(name: Option<&str>, icon: Option<&str>, alias: Option<&str>, bu
 /// sequence as the escape `\ufffd` (the C's `put_str`), everything else as it is.
 #[must_use]
 pub fn json_string(s: &[u8]) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    let mut i = 0;
-    while i < s.len() {
-        let c = s[i];
-        if c == b'"' || c == b'\\' {
-            out.push('\\');
-            out.push(c as char);
-            i += 1;
-        } else if c < 0x20 {
-            let _ = write!(out, "\\u{c:04x}");
-            i += 1;
-        } else if let Some((k, cp)) = utf8_at(&s[i..]) {
-            out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
-            i += k;
-        } else {
-            out.push_str("\\ufffd");
-            i += 1;
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// A number as C's `%.<digits>g` writes it: `digits` significant digits, trailing zeros dropped, the exponent form
-/// (`e+05`, at least two digits) when the exponent is below -4 or at least `digits`. `v` is finite.
-fn fmt_g(v: f64, digits: usize) -> String {
-    let e = format!("{:.*e}", digits - 1, v);
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let x: i32 = exp.parse().unwrap_or(0);
-    let trim = |s: &str| -> String {
-        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s.to_owned() }
-    };
-    if x < -4 || x >= digits as i32 {
-        format!("{}e{}{:02}", trim(mant), if x < 0 { '-' } else { '+' }, x.unsigned_abs())
-    } else {
-        trim(&format!("{:.*}", (digits as i32 - 1 - x) as usize, v))
-    }
+    json::string(s, json::Escapes::Unicode)
 }
 
 const TWO53: f64 = 9_007_199_254_740_992.0;
@@ -619,6 +532,19 @@ impl Table {
         }
     }
 
+    /// The string `field` of the row of `key`, read in place: `None` when the table has no such row or the row no
+    /// such string. A row too large for [`Table::row`] still gives it; bytes that are no UTF-8 read as U+FFFD, as in
+    /// its JSON.
+    #[must_use]
+    pub fn row_string(&self, key: &[u8], field: &[u8]) -> Option<String> {
+        let i = self.rows.binary_search_by(|r| self.key_of(r).cmp(key)).ok()?;
+        let x = self.doc();
+        match x.dict_get(self.rows[i].off, field)? {
+            (0xA0, v) => x.string(v).map(|s| String::from_utf8_lossy(s).into_owned()),
+            _ => None,
+        }
+    }
+
     /// Whether the table has a row of `key` (its value not read).
     #[must_use]
     pub fn has(&self, key: &[u8]) -> bool {
@@ -690,6 +616,9 @@ pub struct PlacementQuery<'q> {
 pub enum PartEnd {
     /// There are more: go on from the entry it says.
     More,
+    /// The part is full: the next placement would take it past a value's [`JSON`] bytes (its brackets counted), so
+    /// it starts the next part. Send this one and go on from the entry it says.
+    Full,
     /// The file is done.
     Done,
 }
@@ -816,6 +745,7 @@ pub fn placements_part(
     let mut o = Out::new(if part > 0 { part + JSON + 1024 } else { PLACEMENTS_JSON });
     o.b = std::mem::take(json);
     let mut i = *next as usize;
+    let mut full = false;
     while i < na && o.failed.is_none() && !(part > 0 && o.b.len() >= part) {
         let at = i;
         i += 1;
@@ -892,9 +822,18 @@ pub fn placements_part(
             None => o.put("{}"),
         }
         o.put("}");
-        // (one placement: at most a row's size)
-        if part > 0 && o.failed.is_none() && o.b.len() - start > JSON {
+        // (one placement: at most a value's size in a part of its own, its brackets counted; measured only when it
+        // was written whole, its comma aside)
+        if part > 0 && o.failed.is_none() && o.b.len() - start - usize::from(*count > 0) + 2 > JSON {
             o.failed = Some(Fail::TooLarge);
+        }
+        // (#4048: a part with others in it never goes past a value's bytes, its brackets counted: this placement
+        // starts the next part instead)
+        if part > 0 && o.failed.is_none() && *count > 0 && o.b.len() + 2 > JSON {
+            o.b.truncate(start);
+            i = at;
+            full = true;
+            break;
         }
         *count += 1;
     }
@@ -904,6 +843,7 @@ pub fn placements_part(
         Some(Fail::Broken) => Err(ReadError::PlacementBroken),
         Some(Fail::TooLarge) if part > 0 => Err(ReadError::PlacementTooLarge),
         Some(Fail::TooLarge) => Err(ReadError::PlacementsTooLarge),
+        None if full => Ok(PartEnd::Full),
         None if i < na => Ok(PartEnd::More),
         None => Ok(PartEnd::Done),
     }
@@ -929,7 +869,8 @@ pub fn placements_json(
 pub const MAP_MENU_FILE: &str = "Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml";
 /// The top-down captures the map screen's pictures were made by (not compressed): its root's `MapCaptureParamArray`,
 /// entry for entry the places of [`MAP_MENU_FILE`], each with `CameraPos` (`{ X, Y, Z }`, the picture's middle in the
-/// world) and `Height` (what the picture shows along Z, metres), `IsDungeon` for a dungeon's.
+/// world) and `Height` (what the picture shows, metres: along Z an area's, across X a dungeon's), `IsDungeon` for a
+/// dungeon's.
 pub const MAP_CAPTURE_FILE: &str = "Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml";
 
 /// The files the map picture `name` (a [`MapFrame`]'s `picture`, a [`MapFloor`]'s, `<Image map>`'s name) may be, as
@@ -998,6 +939,11 @@ pub fn dungeon_floors(dungeon: &str, has: impl Fn(&str) -> bool) -> (Option<Stri
 /// its map shows on it (`TBox`, `CollectSign`, `Door`..., each item's `InstanceID` a placement's id), and `Room` its
 /// rooms, each one's `Floor` the numbers of the floors it is on.
 pub const MAP_PARAM_FILE: &str = "Banc/BancBasedResource/MapParam.byml.zs";
+/// Master Quest's maps file, the game's add-on content's (`AoC1/`): the same file as [`MAP_PARAM_FILE`] with Master
+/// Quest's dungeons' pages beside the normal quest's, each named as its map is (`InsideTheDekuTree_MQ`).
+pub const MAP_PARAM_MQ_FILE: &str = "AoC1/Banc/BancBasedResource/MapParam.byml.zs";
+/// The maps files a page is looked for in, in order: a page of both is the normal quest's ([`MAP_PARAM_FILE`]).
+pub const MAP_PARAM_FILES: [&str; 2] = [MAP_PARAM_FILE, MAP_PARAM_MQ_FILE];
 
 /// The floor the maps file numbers `n` (its `MinFloor` plus the floor's index), as the map screen names it: 0 is `1F`,
 /// 8 `9F`, -1 `B1`, -9 `B9`; `None` past them.
@@ -1086,7 +1032,8 @@ pub struct MapFrame {
     pub x: f64,
     /// Its middle in the world, Z.
     pub z: f64,
-    /// What it shows along Z (the capture's `Height`), metres: the picture's height.
+    /// What it shows (the capture's `Height`), metres: along Z for an area's picture (its height), across X for a
+    /// dungeon's (its width).
     pub depth: f64,
     /// A dungeon's (the capture's `IsDungeon`): its pictures are its floors'.
     pub dungeon: bool,
@@ -1095,8 +1042,9 @@ pub struct MapFrame {
 impl MapFrame {
     /// As `content.read.mapFrame` gives it, the picture being `w` x `h` pixels: `{"location", "picture", "left",
     /// "right", "top", "bottom", "floors"}`, the world's X at the picture's left and right edges and its Z at the
-    /// picture's top and bottom edges (metres; the width shown is `depth * w / h`, the picture's pixels square): a
-    /// top-down view, the world's -Z at its top and -X at its left, as the game's map screen shows it. An area's
+    /// picture's top and bottom edges (metres; the picture's pixels square, so an area's picture is `depth` along Z,
+    /// its height, and `depth * w / h` across X, a dungeon's `depth` across X, its width, and `depth * h / w` along
+    /// Z): a top-down view, the world's -Z at its top and -X at its left, as the game's map screen shows it. An area's
     /// `picture` is its own and its `floors` empty; a dungeon's `picture` is `all`, the whole dungeon's (null when it
     /// has none), and `floors` each `{"name", "back", "main", "y", "places", "rooms"}` (a picture or a height missing:
     /// null; `places` the ids as `placements` writes them). `drawn` is the part of the picture the map is drawn on
@@ -1114,8 +1062,12 @@ impl MapFrame {
         if w == 0 || h == 0 {
             return None;
         }
-        let sx = self.depth * f64::from(w) / f64::from(h) / 2.0;
-        let sz = self.depth / 2.0;
+        let (sx, sz) = if self.dungeon {
+            // (a dungeon's capture: its Height is its picture's width, the X extent, the Z one by its ratio)
+            (self.depth / 2.0, self.depth * f64::from(h) / f64::from(w) / 2.0)
+        } else {
+            (self.depth * f64::from(w) / f64::from(h) / 2.0, self.depth / 2.0)
+        };
         let mut o = Out::new(JSON);
         let name = |o: &mut Out, s: Option<&str>| match s {
             Some(s) => o.str(s.as_bytes()),
@@ -1200,11 +1152,28 @@ pub struct MapMenu {
     pub rank: usize,
 }
 
-/// `map`'s place on the map screen, from its menu file's bytes ([`MAP_MENU_FILE`]'s): the first place whose
-/// `BancName` names the map (an `_Alternative` its `ChangeBancInfo` lists: the map it stands for, its name without
-/// `_Alternative`) and the `TextureName` of the same rank. `None` when no place names the map or its picture's name is
-/// empty.
+/// The normal quest's map a Master Quest map stands for (`InsideTheDekuTree_MQ`: `InsideTheDekuTree`): its name
+/// without its `_MQ` tail, `None` for a map without one.
+#[must_use]
+pub fn master_quest_base(map: &str) -> Option<&str> {
+    map.strip_suffix("_MQ").filter(|base| !base.is_empty())
+}
+
+/// `map`'s place on the map screen, from its menu file's bytes ([`MAP_MENU_FILE`]'s): the place whose `BancName`
+/// names the map and whose `LocationName` is the map itself, else the first place that names it (an `_Alternative`
+/// its `ChangeBancInfo` lists: the map it stands for, its name without `_Alternative`), and the `TextureName` of the
+/// same rank. A Master Quest map that no place names
+/// ([`master_quest_base`]) has its normal quest's map's place: the same rooms, drawn by the same pictures. `None`
+/// when no place names the map or its picture's name is empty.
 pub fn map_menu(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> {
+    match map_menu_named(menu, map)? {
+        None => master_quest_base(map).map_or(Ok(None), |base| map_menu_named(menu, base)),
+        found => Ok(found),
+    }
+}
+
+/// [`map_menu`] of the place that names `map` itself.
+fn map_menu_named(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> {
     let (m, places) = map_list(menu, b"MapMenuParamArray")?;
     let named = |s: Option<&[u8]>| s == Some(map.as_bytes());
     let mut found = None;
@@ -1224,8 +1193,15 @@ pub fn map_menu(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> {
             maps.iter().position(|b| *b == Some(base.as_bytes()))
         });
         if let Some(at) = at {
-            found = Some((rank, place, at));
-            break;
+            // (the place named as the map wins over an earlier one that lists it, as HyruleCastle's lists
+            // GanonCastle; with none named so, the first that lists it)
+            let own = matches!(m.dict_get(place, b"LocationName"), Some((0xA0, s)) if named(m.string(s)));
+            if own || found.is_none() {
+                found = Some((rank, place, at));
+            }
+            if own {
+                break;
+            }
         }
     }
     let Some((rank, place, at)) = found else { return Ok(None) };
@@ -1316,9 +1292,43 @@ const COLLECT_HEART: &[(&str, Kind)] = &[
     ("Type", Kind::Int),
     ("IsInvisible", Kind::Bool),
 ];
+/// An entrance the map screen shows an icon of (`EntranceAnchor`, a `MapIconEntranceAnchor`): the icon, which way it
+/// turns, the place it leads to and whether it shows.
+const ENTRANCE_ANCHOR: &[(&str, Kind)] = &[
+    ("InstanceID", Kind::Hex),
+    ("IconType", Kind::Int),
+    ("IconRotate", Kind::Int),
+    ("Location", Kind::Str),
+    ("Trans", Kind::Vec3),
+    ("IsVisible", Kind::Bool),
+];
+/// Where the map shows Link after a warp (`PlayerIconAnchor`, a `PlayerIconMapWarpPosAnchor`), and which way he faces.
+const PLAYER_ICON_ANCHOR: &[(&str, Kind)] = &[("InstanceID", Kind::Hex), ("Trans", Kind::Vec3), ("Rotate", Kind::Vec3)];
+/// An area of a page (a page's `CenterTrans`): its id, its room, its middle and its minimap's scale.
+const PAGE_AREA: &[(&str, Kind)] =
+    &[("AreaID", Kind::Int), ("RoomNo", Kind::Int), ("Trans", Kind::Vec3), ("ZoomScale", Kind::Num)];
+/// A dungeon's door or shutter (`Door`): where it is, which way it turns, whether it opens on the boss's room and its
+/// chains.
+const DOOR: &[(&str, Kind)] = &[
+    ("InstanceID", Kind::Hex),
+    ("Trans", Kind::Vec3),
+    ("Rotate", Kind::Vec3),
+    ("IsBossRoom", Kind::Bool),
+    ("IsChainLocked", Kind::Bool),
+    ("ChainLockHash", Kind::Hex),
+];
+/// A tablet that changes the water's level (`StoneTablet`), to which level.
+const STONE_TABLET: &[(&str, Kind)] =
+    &[("InstanceID", Kind::Hex), ("Trans", Kind::Vec3), ("WaterLevelChange", Kind::Int)];
 /// A room of a dungeon (`Room`), by its index: the floors it is on, its middle and its minimap's scale.
 const ROOM: &[(&str, Kind)] =
     &[("Floor", Kind::Ints), ("CenterTrans", Kind::Vec3), ("ZoomScale", Kind::Num), ("IsInvisibleMiniMap", Kind::Bool)];
+/// A way into a room (a room's `Entrance`, a `DungeonRoomArea`): its placement and where it is.
+const ROOM_ENTRANCE: &[(&str, Kind)] = &[("InstanceID", Kind::Hex), ("Trans", Kind::Vec3)];
+/// An area of a room (`AreaAnchor`): its id, its middle and its minimap's scale.
+const ROOM_AREA: &[(&str, Kind)] = &[("AreaID", Kind::Int), ("Trans", Kind::Vec3), ("ZoomScale", Kind::Num)];
+/// A room's lists.
+const ROOM_LISTS: &[(&str, &[(&str, Kind)])] = &[("Entrance", ROOM_ENTRANCE), ("AreaAnchor", ROOM_AREA)];
 /// A page's own values.
 const PAGE_VALUES: &[(&str, Kind)] =
     &[("MapMode", Kind::Int), ("MinFloor", Kind::Int), ("FloorNum", Kind::Int), ("BossRoomId", Kind::Int)];
@@ -1330,10 +1340,21 @@ const PAGE_LISTS: &[(&str, &[(&str, Kind)])] = &[
     ("CollectHeart", COLLECT_HEART),
     ("CollectHeartAll", COLLECT_HEART),
     ("TBox", TBOX),
+    ("EntranceAnchor", ENTRANCE_ANCHOR),
+    ("PlayerIconAnchor", PLAYER_ICON_ANCHOR),
+    ("CenterTrans", PAGE_AREA),
 ];
 /// A floor's lists.
-const FLOOR_LISTS: &[(&str, &[(&str, Kind)])] =
-    &[("Facility", FACILITY), ("CollectSign", COLLECT_SIGN), ("CollectHeart", COLLECT_HEART), ("TBox", TBOX)];
+const FLOOR_LISTS: &[(&str, &[(&str, Kind)])] = &[
+    ("Facility", FACILITY),
+    ("CollectSign", COLLECT_SIGN),
+    ("CollectHeart", COLLECT_HEART),
+    ("TBox", TBOX),
+    ("Door", DOOR),
+    ("EntranceAnchor", ENTRANCE_ANCHOR),
+    ("PlayerIconAnchor", PLAYER_ICON_ANCHOR),
+    ("StoneTablet", STONE_TABLET),
+];
 
 /// The array at `off` without reading its items: where its types and its values start, and how many; `None` when no
 /// array fits there.
@@ -1512,8 +1533,9 @@ fn put_field(x: &Doc<'_>, o: &mut Out, (t, v): (u8, u32), kind: Kind) {
 }
 
 /// The keys of `fields` the dictionary at `off` (one that fits) has, each `,"<key>":<value>` (`first`: the first
-/// without its comma), in their order (a key it lacks, or one of another type, left out).
-fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut first: bool) {
+/// without its comma), in their order (a key it lacks, or one of another type, left out); whether it put none and
+/// `first` was set.
+fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut first: bool) -> bool {
     for &(k, kind) in fields {
         let Some(tv) = find(x, o, off, k.as_bytes()) else { continue };
         match field_is(x, o, tv, kind) {
@@ -1521,7 +1543,7 @@ fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut f
             Ok(false) => continue,
             Err(f) => {
                 o.failed.get_or_insert(f);
-                return;
+                return first;
             }
         }
         o.put(if first { "\"" } else { ",\"" });
@@ -1530,29 +1552,42 @@ fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut f
         put_field(x, o, tv, kind);
         first = false;
     }
+    first
 }
 
-/// The dictionary at `off` as an object of the keys of `fields` it has ([`put_fields`]); a dictionary that does not
-/// fit there is broken.
-fn put_entry(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)]) {
+/// The dictionary at `off` as an object of the keys of `fields` it has ([`put_fields`]), then its lists `lists`
+/// ([`put_lists`]); a dictionary that does not fit there is broken.
+fn put_entry(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], lists: &[(&str, &[(&str, Kind)])]) {
     if !dict_fits(x, off) {
         return o.fail();
     }
     o.put("{");
-    put_fields(x, o, off, fields, true);
+    let first = put_fields(x, o, off, fields, true);
+    put_lists(x, o, off, lists, first);
     o.put("}");
 }
 
 /// The list `key` of the dictionary at `off` (one that fits), an item at a time (each spent, [`spend`]):
-/// `,"<key>":[` then each item by `each` (an item that is no dictionary `null`, so an item's index is the file's),
-/// then `]`. A list the dictionary lacks, or one that is no array, is left out; one that does not fit is broken.
-fn put_list(x: &Doc<'_>, o: &mut Out, off: u32, key: &str, each: &mut dyn FnMut(&mut Out, usize, u32)) {
-    let Some((0xC0, a)) = find(x, o, off, key.as_bytes()) else { return };
-    let Some(a) = Items::at(x, a) else { return o.fail() };
-    o.put(&format!(",\"{key}\":["));
+/// `,"<key>":[` (`first`: without its comma) then each item by `each` (an item that is no dictionary `null`, so an
+/// item's index is the file's), then `]`. A list the dictionary lacks, or one that is no array, is left out; one that
+/// does not fit is broken. Whether it put nothing and `first` was set.
+fn put_list(
+    x: &Doc<'_>,
+    o: &mut Out,
+    off: u32,
+    key: &str,
+    first: bool,
+    each: &mut dyn FnMut(&mut Out, usize, u32),
+) -> bool {
+    let Some((0xC0, a)) = find(x, o, off, key.as_bytes()) else { return first };
+    let Some(a) = Items::at(x, a) else {
+        o.fail();
+        return first;
+    };
+    o.put(&format!("{}\"{key}\":[", if first { "" } else { "," }));
     for i in 0..a.n {
         if o.failed.is_some() || !spend(o, 1) {
-            return;
+            return false;
         }
         o.put(if i > 0 { "," } else { "" });
         match a.get(x, i) {
@@ -1561,12 +1596,14 @@ fn put_list(x: &Doc<'_>, o: &mut Out, off: u32, key: &str, each: &mut dyn FnMut(
         }
     }
     o.put("]");
+    false
 }
 
-/// The lists `lists` of the dictionary at `off` ([`put_list`]), each item an object of its fields.
-fn put_lists(x: &Doc<'_>, o: &mut Out, off: u32, lists: &[(&str, &[(&str, Kind)])]) {
+/// The lists `lists` of the dictionary at `off` ([`put_list`]; `first`: the first without its comma), each item an
+/// object of its fields.
+fn put_lists(x: &Doc<'_>, o: &mut Out, off: u32, lists: &[(&str, &[(&str, Kind)])], mut first: bool) {
     for &(k, fields) in lists {
-        put_list(x, o, off, k, &mut |o, _, item| put_entry(x, o, item, fields));
+        first = put_list(x, o, off, k, first, &mut |o, _, item| put_entry(x, o, item, fields, &[]));
     }
 }
 
@@ -1634,19 +1671,25 @@ pub fn has_map_page(data: &[u8], page: &str) -> Result<bool, ReadError> {
     map_page(data, page).map(|(_, p, _)| p.is_some())
 }
 
-/// One page of the maps file (`data`, [`MAP_PARAM_FILE`]'s: its root a dictionary by page, the map's name), as
-/// `content.read.mapParam` gives it: `{"page", "file"}` (`file` the maps file, a typed patch's target), then the
-/// page's own values (`MapMode`, `MinFloor`, `FloorNum`, `BossRoomId`) and lists (`Facility`, `CollectSign`,
-/// `CollectSignAll`, `CollectHeart`, `CollectHeartAll`, `TBox`), its `Floor`s (each with `name`, the floor as the map
-/// screen names it, null past `B9` to `9F`; its `TransY` and its lists `Facility`, `CollectSign`, `CollectHeart`,
-/// `TBox`) and its `Room`s, by the file's own keys so a path here is a typed patch's path; then `menu` (`{"location",
-/// "picture"}`), `capture` (`{"x", "z", "height", "dungeon"}`) and `dungeon` (`{"param", "name", "field"}`), each null
-/// when `at` has none. A key the page lacks, or of another type, is left out; an item of a list that is no dictionary
-/// is null. `None` when the file has no such page; [`ReadError::DocTooLarge`] past [`JSON`] bytes (made a value at a
-/// time, so no more than that is made), [`ReadError::MapPageTooLong`] past [`MAP_STEPS`] (the root's lookup with
-/// it), [`ReadError::DocBroken`] when a list, an entry, a value or a key it reads points outside the file, and
-/// [`ReadError::NoMapPages`] when the root is no dictionary.
+/// A page of the normal quest's maps file ([`MAP_PARAM_FILE`]), as [`map_param_in`] gives it.
 pub fn map_param(data: &[u8], page: &str, at: &MapPage<'_>) -> Result<Option<String>, ReadError> {
+    map_param_in(data, MAP_PARAM_FILE, page, at)
+}
+
+/// One page of a maps file (`data`, the file `file` names: [`MAP_PARAM_FILE`] or Master Quest's
+/// [`MAP_PARAM_MQ_FILE`]; its root a dictionary by page, the map's name), as `content.read.mapParam` gives it:
+/// `{"page", "file"}` (`file` the maps file, a typed patch's target), then the
+/// page's own values ([`PAGE_VALUES`]) and lists ([`PAGE_LISTS`]), its `Floor`s (each with `name`, the floor as the
+/// map screen names it, null past `B9` to `9F`; its `TransY` and its lists, [`FLOOR_LISTS`]) and its `Room`s (each
+/// its values, [`ROOM`], then its lists, [`ROOM_LISTS`]), by the file's own keys so a path here is a typed patch's
+/// path; then `menu` (`{"location", "picture"}`), `capture` (`{"x", "z", "height", "dungeon"}`) and `dungeon`
+/// (`{"param", "name", "field"}`), each null when `at` has none. A key the page lacks, or of another type, is left
+/// out; an item of a list that is no dictionary is null. `None` when the file has no such page;
+/// [`ReadError::DocTooLarge`] past [`JSON`] bytes (made a value at a time, so no more than that is made),
+/// [`ReadError::MapPageTooLong`] past [`MAP_STEPS`] (the root's lookup with it), [`ReadError::DocBroken`] when a
+/// list, an entry, a value or a key it reads points outside the file, and [`ReadError::NoMapPages`] when the root
+/// is no dictionary.
+pub fn map_param_in(data: &[u8], file: &str, page: &str, at: &MapPage<'_>) -> Result<Option<String>, ReadError> {
     let (x, p, steps) = match map_page(data, page)? {
         (x, Some(p), steps) => (x, p, steps),
         (_, None, _) => return Ok(None),
@@ -1657,11 +1700,11 @@ pub fn map_param(data: &[u8], page: &str, at: &MapPage<'_>) -> Result<Option<Str
     o.put("{\"page\":");
     o.str(page.as_bytes());
     o.put(",\"file\":");
-    o.str(MAP_PARAM_FILE.as_bytes());
+    o.str(file.as_bytes());
     put_fields(&x, &mut o, p, PAGE_VALUES, false);
-    put_lists(&x, &mut o, p, PAGE_LISTS);
+    put_lists(&x, &mut o, p, PAGE_LISTS, false);
     let lowest = find(&x, &mut o, p, b"MinFloor").and_then(|(t, v)| number(&x, t, v)).unwrap_or(0.0) as i64;
-    put_list(&x, &mut o, p, "Floor", &mut |o, i, f| {
+    put_list(&x, &mut o, p, "Floor", false, &mut |o, i, f| {
         if !dict_fits(&x, f) {
             return o.fail();
         }
@@ -1671,32 +1714,14 @@ pub fn map_param(data: &[u8], page: &str, at: &MapPage<'_>) -> Result<Option<Str
             None => o.put("null"),
         }
         put_fields(&x, o, f, &[("TransY", Kind::Num)], false);
-        put_lists(&x, o, f, FLOOR_LISTS);
+        put_lists(&x, o, f, FLOOR_LISTS, false);
         o.put("}");
     });
-    put_list(&x, &mut o, p, "Room", &mut |o, _, r| put_entry(&x, o, r, ROOM));
-    match at.menu {
-        Some(m) => {
-            o.put(",\"menu\":{\"location\":");
-            o.str(m.location.as_bytes());
-            o.put(",\"picture\":");
-            o.str(m.picture.as_bytes());
-            o.put("}");
-        }
-        None => o.put(",\"menu\":null"),
-    }
-    match at.frame {
-        Some(f) => {
-            o.put(",\"capture\":{");
-            for (i, (k, v)) in [("x", f.x), ("z", f.z), ("height", f.depth)].into_iter().enumerate() {
-                o.put(&format!("{}\"{k}\":", if i == 0 { "" } else { "," }));
-                // (17 digits: a double's whole, and a float's read back as itself)
-                put_double(&mut o, v, 17);
-            }
-            o.put(if f.dungeon { ",\"dungeon\":true}" } else { ",\"dungeon\":false}" });
-        }
-        None => o.put(",\"capture\":null"),
-    }
+    put_list(&x, &mut o, p, "Room", false, &mut |o, _, r| put_entry(&x, o, r, ROOM, ROOM_LISTS));
+    o.put(",\"menu\":");
+    put_menu(&mut o, at.menu);
+    o.put(",\"capture\":");
+    put_capture(&mut o, at.frame);
     match at.dungeon {
         Some(d) => {
             o.put(",\"dungeon\":{\"param\":");
@@ -1716,6 +1741,100 @@ pub fn map_param(data: &[u8], page: &str, at: &MapPage<'_>) -> Result<Option<Str
         Some(Fail::TooLarge) if o.overrun => Err(ReadError::MapPageTooLong),
         Some(Fail::TooLarge) => Err(ReadError::DocTooLarge { limited: false }),
         Some(Fail::Broken) => Err(ReadError::DocBroken),
+    }
+}
+
+/// A page's place on the map screen as `menu` ([`map_param_in`], [`map_pages_json`]): `{"location", "picture"}`,
+/// null for none.
+fn put_menu(o: &mut Out, menu: Option<&MapMenu>) {
+    let Some(m) = menu else { return o.put("null") };
+    o.put("{\"location\":");
+    o.str(m.location.as_bytes());
+    o.put(",\"picture\":");
+    o.str(m.picture.as_bytes());
+    o.put("}");
+}
+
+/// A page's capture as `capture` ([`map_param_in`], [`map_pages_json`]): `{"x", "z", "height", "dungeon"}`, null for
+/// none.
+fn put_capture(o: &mut Out, frame: Option<&MapFrame>) {
+    let Some(f) = frame else { return o.put("null") };
+    o.put("{");
+    for (i, (k, v)) in [("x", f.x), ("z", f.z), ("height", f.depth)].into_iter().enumerate() {
+        o.put(&format!("{}\"{k}\":", if i == 0 { "" } else { "," }));
+        // (17 digits: a double's whole, and a float's read back as itself)
+        put_double(o, v, 17);
+    }
+    o.put(if f.dungeon { ",\"dungeon\":true}" } else { ",\"dungeon\":false}" });
+}
+
+/// The longest page name `content.read.mapParam` takes, in bytes.
+const PAGE_NAME: usize = 63;
+
+/// The pages of a maps file (`data`, [`MAP_PARAM_FILE`]'s or [`MAP_PARAM_MQ_FILE`]'s), in the file's order: each key
+/// of its root whose value is a dictionary (a page [`map_param_in`] gives) and that `content.read.mapParam` takes as a
+/// page's name (1 to 63 letters, digits and `_`; another key is left out, as no page that can be asked for). Each
+/// key's bytes are looked at no further than such a name's end, so a file of long keys is read in time linear in
+/// its root. A root that is no dictionary, or does not fit, is [`ReadError::NoMapPages`]; a root entry whose key is
+/// not in the key table, or a page that does not fit, [`ReadError::DocBroken`].
+pub fn map_page_names(data: &[u8]) -> Result<Vec<String>, ReadError> {
+    let (x, root) = Doc::open(data)?;
+    if !dict_fits(&x, root) {
+        return Err(ReadError::NoMapPages);
+    }
+    let mut pages = Vec::new();
+    for i in 0..x.rd(root as usize + 1, 3) as usize {
+        let e = root as usize + 4 + 8 * i;
+        let (at, span) = x.table_raw(x.h.keys, x.h.nkeys, x.rd(e, 3)).ok_or(ReadError::DocBroken)?;
+        match (x.d[e + 3], x.rd(e + 4, 4)) {
+            (0xC1, p) if dict_fits(&x, p) => {}
+            (0xC1, _) => return Err(ReadError::DocBroken),
+            _ => continue,
+        }
+        // (a name and its NUL, at most: a longer key, or one with no end there, is no page's name)
+        let head = &x.d[at..at + span.min(PAGE_NAME + 1)];
+        let Some(n) = head.iter().position(|&c| c == 0) else { continue };
+        let name = &head[..n];
+        if !name.is_empty() && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+            pages.push(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    Ok(pages)
+}
+
+/// A page as `content.read.mapPages` lists it ([`map_pages_json`]).
+#[derive(Debug, Clone, Copy)]
+pub struct MapPageEntry<'a> {
+    /// The page, a map's name.
+    pub page: &'a str,
+    /// The maps file it is read from (one of [`MAP_PARAM_FILES`]).
+    pub file: &'a str,
+    /// Its place on the map screen ([`map_menu`]), `None` when the map screen names none.
+    pub menu: Option<&'a MapMenu>,
+    /// The capture its picture was made by ([`map_frame`]), `None` when there is none.
+    pub frame: Option<&'a MapFrame>,
+}
+
+/// What `content.read.mapPages` answers: `[{"page", "file", "menu", "capture"}]` in the order given, `menu` and
+/// `capture` as [`map_param_in`] writes them (null for none). [`ReadError::DocTooLarge`] past [`JSON`] bytes.
+pub fn map_pages_json(pages: &[MapPageEntry<'_>]) -> Result<String, ReadError> {
+    let mut o = Out::new(JSON);
+    o.put("[");
+    for (i, p) in pages.iter().enumerate() {
+        o.put(if i == 0 { "{\"page\":" } else { ",{\"page\":" });
+        o.str(p.page.as_bytes());
+        o.put(",\"file\":");
+        o.str(p.file.as_bytes());
+        o.put(",\"menu\":");
+        put_menu(&mut o, p.menu);
+        o.put(",\"capture\":");
+        put_capture(&mut o, p.frame);
+        o.put("}");
+    }
+    o.put("]");
+    match o.failed {
+        None => Ok(o.b),
+        Some(_) => Err(ReadError::DocTooLarge { limited: false }),
     }
 }
 
@@ -2014,6 +2133,20 @@ mod tests {
     }
 
     #[test]
+    fn a_rows_string_is_read_in_place_whatever_the_rows_size() {
+        let mut big = Dict::new();
+        big.insert("__RowId", Node::string("Big"));
+        big.insert("ActorName", Node::string("Small"));
+        big.insert("Notes", Node::string(&"x".repeat(JSON + 1)));
+        let t = Table::new(doc(Node::Array(vec![Node::Dict(big), row("Obj_A", 1)]))).unwrap();
+        assert_eq!(t.row(b"Big"), Err(ReadError::RowTooLarge));
+        assert_eq!(t.row_string(b"Big", b"ActorName").as_deref(), Some("Small"));
+        assert_eq!(t.row_string(b"Obj_A", b"Life"), None, "no string");
+        assert_eq!(t.row_string(b"Obj_A", b"ActorName"), None, "no such field");
+        assert_eq!(t.row_string(b"Obj_C", b"ActorName"), None, "no such row");
+    }
+
+    #[test]
     fn values_as_json() {
         let mut d = Dict::new();
         d.insert("b", Node::Bool(true));
@@ -2094,6 +2227,57 @@ mod tests {
         assert_eq!((count, next), (1, 1));
         assert_eq!(placements_part(&data, &q, &mut next, json.len() + 1, &mut json, &mut count), Ok(PartEnd::Done));
         assert_eq!(count, 2);
+        // (#4048) a part never past a value's bytes: a big placement after a part's first starts the next part
+        let named = |hash: u64, bytes: usize| {
+            let mut a = placement("Obj_N", hash, None, None);
+            if let Node::Dict(d) = &mut a {
+                d.insert("Name", Node::string(&"n".repeat(bytes)));
+            }
+            a
+        };
+        let mut big = Dict::new();
+        big.insert("Actors", Node::Array(vec![named(0x31, 60 << 10), named(0x32, 210 << 10)]));
+        let big = doc(Node::Dict(big));
+        let (mut json, mut count, mut next) = (String::new(), 0, 0);
+        assert_eq!(placements_part(&big, &q, &mut next, 64 << 10, &mut json, &mut count), Ok(PartEnd::Full));
+        assert_eq!((count, next), (1, 1));
+        assert!(json.len() + 2 <= JSON);
+        let (mut json, mut count) = (String::new(), 0);
+        assert_eq!(placements_part(&big, &q, &mut next, 64 << 10, &mut json, &mut count), Ok(PartEnd::Done));
+        assert_eq!(count, 1);
+        assert!(json.len() + 2 <= JSON && json.len() > 200 << 10);
+        // (#4048) and one placement alone whose part, its brackets counted, would pass a value's bytes is too large
+        let edge = |bytes: usize| {
+            let mut root = Dict::new();
+            root.insert("Actors", Node::Array(vec![named(0x41, 0)]));
+            let len = {
+                let (mut json, mut count, mut next) = (String::new(), 0, 0);
+                placements_part(&doc(Node::Dict(root)), &q, &mut next, 64 << 10, &mut json, &mut count).unwrap();
+                json.len()
+            };
+            let mut root = Dict::new();
+            root.insert("Actors", Node::Array(vec![named(0x41, bytes - len)]));
+            let (mut json, mut count, mut next) = (String::new(), 0, 0);
+            let r = placements_part(&doc(Node::Dict(root)), &q, &mut next, 64 << 10, &mut json, &mut count);
+            (r, json.len())
+        };
+        assert_eq!(edge(JSON - 2), (Ok(PartEnd::Done), JSON - 2));
+        assert_eq!(edge(JSON - 1).0, Err(ReadError::PlacementTooLarge));
+        // (#4105 F24) a whole read whose next placement cannot write its start is too large, not a panic
+        let mut root = Dict::new();
+        root.insert("Actors", Node::Array(vec![named(0x51, 0)]));
+        let first = {
+            let (mut json, mut count) = (String::new(), 0);
+            placements_json(&doc(Node::Dict(root)), &q, &mut json, &mut count).unwrap();
+            json.len()
+        };
+        let mut root = Dict::new();
+        root.insert("Actors", Node::Array(vec![named(0x51, PLACEMENTS_JSON - first - 4), named(0x52, 0)]));
+        let (mut json, mut count) = (String::new(), 0);
+        assert_eq!(
+            placements_json(&doc(Node::Dict(root)), &q, &mut json, &mut count),
+            Err(ReadError::PlacementsTooLarge)
+        );
         // only those with the param, or of the actor
         let only = PlacementQuery { param: Some("Count"), ..q };
         let (mut json, mut count) = (String::new(), 0);
@@ -2201,7 +2385,7 @@ mod tests {
                 place("Hill", &["Hill_Child", "Shared"], &["Hill_Child_00", "Hill_Shared_00", ""], None),
                 place("Shared", &["Shared", "Shared"], &["Shared_00", "Shared_00", ""], None),
                 place("Bare", &["Bare_Child"], &[""], None),
-                place("Late", &["Late_Child"], &["Late_Child_00"], None),
+                place("Late", &["Late_Child", "Hill_Child"], &["Late_Child_00", "Late_Hill_00", ""], None),
             ]),
         );
         let mut cap = Dict::new();
@@ -2235,8 +2419,18 @@ mod tests {
         assert_eq!(frame("Meadow_Adult_Alternative"), Some(meadow("Meadow_Adult_00")), "an alternative: its base's");
         assert_eq!(frame("Meadow_Child_Alternative"), None, "an alternative the place does not list");
         let shared = frame("Shared").unwrap();
-        assert_eq!((shared.location.as_str(), shared.picture.as_str()), ("Hill", "Hill_Shared_00"), "the first place");
-        assert_eq!((shared.x, shared.z, shared.depth), (1.0, 2.0, 30.0));
+        assert_eq!(
+            (shared.location.as_str(), shared.picture.as_str()),
+            ("Shared", "Shared_00"),
+            "the place named as the map is, over an earlier place that lists it"
+        );
+        assert_eq!((shared.x, shared.z, shared.depth), (7.0, 8.0, 40.0));
+        let hill = frame("Hill_Child").unwrap();
+        assert_eq!(
+            (hill.location.as_str(), hill.picture.as_str(), hill.x, hill.z),
+            ("Hill", "Hill_Child_00", 1.0, 2.0),
+            "no place named as the map is: the first place that lists it"
+        );
         let cave =
             MapFrame { location: "Cave".into(), picture: "Cave".into(), x: 0.0, z: 0.0, depth: 50.0, dungeon: true };
         assert_eq!(frame("Cave"), Some(cave), "a dungeon's: its pictures' stem");
@@ -2272,8 +2466,10 @@ mod tests {
                 .contains(r#""drawn":{"left":0.25,"top":0.1,"right":0.75,"bottom":0.9}"#)
         );
         assert_eq!(f.json(0, 100, None, None, &[]), None);
-        // (a dungeon's: its whole's picture, and its floors)
+        // (a dungeon's: its capture's Height is its picture's width, 200 m, so it shows 100 m along Z)
         f.dungeon = true;
+        let (l, r, t, b) = (-39.5, 60.5, -45, 5);
+        let edges = format!(r#""left":{l},"right":{r},"top":{t},"bottom":{b}"#);
         let floor = |name: &str, back: Option<&str>, main: Option<&str>| MapFloor {
             name: name.into(),
             back: back.map(Into::into),
@@ -2438,8 +2634,9 @@ mod tests {
         assert_eq!(floor_params(b"nope", "Cave", &mut floors), Err(ReadError::NotByml));
     }
 
-    /// A made-up maps file: `Cave`'s page (floors B1 and 1F, two rooms, an icon and a Gold Skulltula of its whole, keys
-    /// of other types and keys the read does not give among them) and `Field`'s (a bare area's).
+    /// A made-up maps file: `Cave`'s page (floors B1 and 1F, four rooms, an icon, a Gold Skulltula, an entrance, the
+    /// player's icon and an area of its whole, a door, an entrance and a stone tablet of a floor, a room's entrance and
+    /// area, keys of other types and keys the read does not give among them) and `Field`'s (a bare area's).
     fn maps_file() -> Vec<u8> {
         let vec3 = |a: f32, b: f32, c: f32| Node::Array(vec![Node::Float(a), Node::Float(b), Node::Float(c)]);
         let dict = |pairs: Vec<(&str, Node)>| {
@@ -2450,11 +2647,42 @@ mod tests {
             Node::Dict(d)
         };
         let chest = |id: u64, x: f32| dict(vec![("InstanceID", Node::UInt64(id)), ("Trans", vec3(x, 0.5, -2.0))]);
+        let entrance = |id: u64, location: &str| {
+            dict(vec![
+                ("InstanceID", Node::UInt64(id)),
+                ("IconType", Node::Int(2)),
+                ("IconRotate", Node::Int(180)),
+                ("Location", Node::string(location)),
+                ("Trans", vec3(0.0, 106.0, 49.25)),
+                ("IsVisible", Node::Bool(true)),
+            ])
+        };
         let b1 = dict(vec![
             ("TransY", Node::Float(-12.5)),
             ("TBox", Node::Array(vec![chest(0xfedc_ba98_7654_3210, 1.0), Node::Int(7), chest(0x11, 2.25)])),
-            ("Door", Node::Array(vec![chest(0x99, 0.0)])),
+            ("Torch", Node::Array(vec![chest(0x99, 0.0)])),
             ("CollectHeart", Node::Array(Vec::new())),
+            (
+                "Door",
+                Node::Array(vec![dict(vec![
+                    ("InstanceID", Node::UInt64(0x5a8c_fa72_09e9_d54c)),
+                    ("Trans", vec3(-17.25, 88.0, -7.5)),
+                    ("Rotate", vec3(0.0, -1.5, 0.0)),
+                    ("IsBossRoom", Node::Bool(true)),
+                    ("IsChainLocked", Node::Bool(false)),
+                    ("ChainLockHash", Node::UInt64(0)),
+                ])]),
+            ),
+            ("EntranceAnchor", Node::Array(vec![entrance(0x3745_2559_82b2_b5ad, "KakarikoVillage")])),
+            ("PlayerIconAnchor", Node::Array(Vec::new())),
+            (
+                "StoneTablet",
+                Node::Array(vec![dict(vec![
+                    ("InstanceID", Node::UInt64(0xc29a_8885_a52e_e860)),
+                    ("Trans", vec3(-6.0, 107.5, -4.5)),
+                    ("WaterLevelChange", Node::Int(1)),
+                ])]),
+            ),
         ]);
         let page = dict(vec![
             ("MapMode", Node::Int(2)),
@@ -2482,6 +2710,24 @@ mod tests {
                     ("IsInBox", Node::Int(1)),
                 ])]),
             ),
+            ("EntranceAnchor", Node::Array(vec![entrance(0x0904_c323_b97d_56e1, "")])),
+            (
+                "PlayerIconAnchor",
+                Node::Array(vec![dict(vec![
+                    ("InstanceID", Node::UInt64(0x5b77_4eb0_8599_8581)),
+                    ("Trans", vec3(-4.0, 103.0, -10.0)),
+                    ("Rotate", vec3(3.0, -0.75, 3.0)),
+                ])]),
+            ),
+            (
+                "CenterTrans",
+                Node::Array(vec![dict(vec![
+                    ("AreaID", Node::Int(1)),
+                    ("RoomNo", Node::Int(-1)),
+                    ("Trans", vec3(10.0, 100.5, -60.0)),
+                    ("ZoomScale", Node::Float(2.5)),
+                ])]),
+            ),
             ("Floor", Node::Array(vec![b1, Node::Null])),
             (
                 "Room",
@@ -2491,10 +2737,19 @@ mod tests {
                         ("CenterTrans", vec3(0.0, -5.0, 4.5)),
                         ("ZoomScale", Node::Float(1.5)),
                         ("IsInvisibleMiniMap", Node::Bool(false)),
-                        ("Entrance", Node::Array(Vec::new())),
+                        ("Entrance", Node::Array(vec![chest(0x3f9c_ac38_80c4_f1cc, 16.5)])),
+                        (
+                            "AreaAnchor",
+                            Node::Array(vec![dict(vec![
+                                ("AreaID", Node::Int(2)),
+                                ("Trans", vec3(0.0, 102.0, -20.0)),
+                                ("ZoomScale", Node::Float(0.75)),
+                            ])]),
+                        ),
                     ]),
                     dict(vec![("Floor", Node::Array(vec![Node::Float(0.5)])), ("ZoomScale", Node::UInt(u32::MAX))]),
                     dict(vec![("ZoomScale", Node::Double(0.1))]),
+                    dict(vec![("Floor", Node::string("no floors")), ("Entrance", Node::Array(vec![Node::Int(3)]))]),
                 ]),
             ),
         ]);
@@ -2516,11 +2771,23 @@ mod tests {
             r#""Facility":[{"InstanceID":"0123456789abcdef","IconType":5,"GameDataHashName":"IsGet.Fairy","#,
             r#""Trans":[10,20,30],"HeartPieceHash0":"0000000000000000","HeartPieceHash1":"ffffffffffffffff"}],"#,
             r#""CollectSign":[{"InstanceID":"0000000000000042","Trans":[1,2,3],"IsUseOriginTrans":true}],"#,
+            r#""EntranceAnchor":[{"InstanceID":"0904c323b97d56e1","IconType":2,"IconRotate":180,"Location":"","#,
+            r#""Trans":[0,106,49.25],"IsVisible":true}],"#,
+            r#""PlayerIconAnchor":[{"InstanceID":"5b774eb085998581","Trans":[-4,103,-10],"Rotate":[3,-0.75,3]}],"#,
+            r#""CenterTrans":[{"AreaID":1,"RoomNo":-1,"Trans":[10,100.5,-60],"ZoomScale":2.5}],"#,
             r#""Floor":[{"name":"B1","TransY":-12.5,"CollectHeart":[],"#,
             r#""TBox":[{"InstanceID":"fedcba9876543210","Trans":[1,0.5,-2]},null,"#,
-            r#"{"InstanceID":"0000000000000011","Trans":[2.25,0.5,-2]}]},null],"#,
-            r#""Room":[{"Floor":[-1,0],"CenterTrans":[0,-5,4.5],"ZoomScale":1.5,"IsInvisibleMiniMap":false},"#,
-            r#"{"ZoomScale":4294967295},{"ZoomScale":0.10000000000000001}],"#,
+            r#"{"InstanceID":"0000000000000011","Trans":[2.25,0.5,-2]}],"#,
+            r#""Door":[{"InstanceID":"5a8cfa7209e9d54c","Trans":[-17.25,88,-7.5],"Rotate":[0,-1.5,0],"#,
+            r#""IsBossRoom":true,"IsChainLocked":false,"ChainLockHash":"0000000000000000"}],"#,
+            r#""EntranceAnchor":[{"InstanceID":"3745255982b2b5ad","IconType":2,"IconRotate":180,"#,
+            r#""Location":"KakarikoVillage","Trans":[0,106,49.25],"IsVisible":true}],"PlayerIconAnchor":[],"#,
+            r#""StoneTablet":[{"InstanceID":"c29a8885a52ee860","Trans":[-6,107.5,-4.5],"WaterLevelChange":1}]},"#,
+            r#"null],"#,
+            r#""Room":[{"Floor":[-1,0],"CenterTrans":[0,-5,4.5],"ZoomScale":1.5,"IsInvisibleMiniMap":false,"#,
+            r#""Entrance":[{"InstanceID":"3f9cac3880c4f1cc","Trans":[16.5,0.5,-2]}],"#,
+            r#""AreaAnchor":[{"AreaID":2,"Trans":[0,102,-20],"ZoomScale":0.75}]},"#,
+            r#"{"ZoomScale":4294967295},{"ZoomScale":0.10000000000000001},{"Entrance":[null]}],"#,
             r#""menu":{"location":"Cave","picture":"Cave"},"#,
             r#""capture":{"x":0.10000000000000001,"z":-2,"height":80,"dungeon":true},"#,
             r#""dungeon":{"param":"Cave","name":"Cave","field":false}}"#
@@ -2528,6 +2795,12 @@ mod tests {
         assert_eq!(json, expected);
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["Floor"][0]["TBox"][2]["InstanceID"], "0000000000000011", "an item's index is the file's");
+        assert_eq!(v["Room"][0]["Entrance"][0]["InstanceID"], "3f9cac3880c4f1cc", "a room's entrance, its placement");
+        assert_eq!(
+            v["Room"][3],
+            serde_json::json!({ "Entrance": [null] }),
+            "a room with none of its values, its lists"
+        );
         assert_eq!(v["Room"][1]["ZoomScale"].as_u64(), Some(u64::from(u32::MAX)), "a uint read back whole");
         assert_eq!(v["Room"][2]["ZoomScale"].as_f64(), Some(0.1), "a double read back whole");
         assert_eq!(v["capture"]["x"].as_f64(), Some(0.1));
@@ -2656,7 +2929,6 @@ mod tests {
             file[a.vals + 4 * i..a.vals + 4 * i + 4].copy_from_slice(&big.to_le_bytes());
         }
         assert_eq!(map_param(&file, "Cave", &at), Err(ReadError::MapPageTooLong));
-        assert_eq!(ReadError::MapPageTooLong.code(), "read.map_page_too_long");
     }
 
     /// Where the entry of `key` in the dictionary at `dict` of `data` is.
@@ -2670,6 +2942,98 @@ mod tests {
     fn set_value(data: &mut [u8], dict: u32, key: &[u8], to: u32) {
         let e = entry_of(data, dict, key);
         data[e + 4..e + 8].copy_from_slice(&to.to_le_bytes());
+    }
+
+    /// A Master Quest map (`<map>_MQ`) that no place names has its normal quest's map's place and capture (the mod
+    /// that asked, #4048, matched them so); one a place names is its own; a map without the tail, or the tail alone,
+    /// is not.
+    #[test]
+    fn a_master_quest_maps_place_is_its_normal_quests() {
+        let (menu, cap) = map_screen();
+        assert_eq!(master_quest_base("Cave_MQ"), Some("Cave"));
+        assert_eq!(
+            [master_quest_base("Cave"), master_quest_base("_MQ"), master_quest_base("Cave_MQ_Child")],
+            [None; 3]
+        );
+        assert_eq!(map_frame(&menu, &cap, "Cave_MQ").unwrap(), map_frame(&menu, &cap, "Cave").unwrap());
+        assert!(map_frame(&menu, &cap, "Cave_MQ").unwrap().is_some());
+        assert_eq!(map_menu(&menu, "Meadow_Child_MQ").unwrap().map(|m| m.picture), Some("Meadow_Child_00".into()));
+        assert_eq!(map_menu(&menu, "Nowhere_MQ"), Ok(None));
+        assert_eq!(map_menu(&menu, "_MQ"), Ok(None));
+        // (a place that names the Master Quest map itself: its own)
+        let strs = |v: &[&str]| Node::Array(v.iter().map(|s| Node::string(s)).collect());
+        let mut own = Dict::new();
+        own.insert("LocationName", Node::string("CaveMaster"));
+        own.insert("BancName", strs(&["Cave_MQ"]));
+        own.insert("TextureName", strs(&["Cave_MQ_Pic"]));
+        let mut root = Dict::new();
+        root.insert("MapMenuParamArray", Node::Array(vec![Node::Dict(own)]));
+        let named = map_menu(&doc(Node::Dict(root)), "Cave_MQ").unwrap().unwrap();
+        assert_eq!((named.location.as_str(), named.picture.as_str()), ("CaveMaster", "Cave_MQ_Pic"));
+    }
+
+    /// A page read from Master Quest's maps file names that file, a typed patch's target.
+    #[test]
+    fn a_map_page_names_the_file_it_was_read_from() {
+        let at = MapPage { menu: None, frame: None, dungeon: None };
+        let json = map_param_in(&maps_file(), MAP_PARAM_MQ_FILE, "Field", &at).unwrap().unwrap();
+        assert_eq!(
+            json,
+            r#"{"page":"Field","file":"AoC1/Banc/BancBasedResource/MapParam.byml.zs","MapMode":0,"menu":null,"capture":null,"dungeon":null}"#
+        );
+        assert_eq!(
+            map_param(&maps_file(), "Field", &at).unwrap().unwrap().replace(MAP_PARAM_FILE, MAP_PARAM_MQ_FILE),
+            json
+        );
+    }
+
+    /// Every page of a maps file, in the file's order: a key whose value is no dictionary, or that is no page's name
+    /// (`mapParam` takes 1 to 63 letters, digits and `_`), is left out; a root that is no dictionary, or a page that
+    /// does not fit, is an error.
+    #[test]
+    fn a_maps_files_pages_are_its_roots_dictionaries_by_name() {
+        assert_eq!(map_page_names(&maps_file()), Ok(vec!["Cave".to_owned(), "Field".to_owned()]));
+        let (l63, l64) = ("L".repeat(63), "L".repeat(64));
+        let mut root = Dict::new();
+        for k in ["Zed_MQ", "Alpha", "Not/A/Page", "", l63.as_str(), l64.as_str()] {
+            root.insert(k, Node::Dict(Dict::new()));
+        }
+        root.insert("Number", Node::Int(3));
+        let names = map_page_names(&doc(Node::Dict(root))).unwrap();
+        let mut want = vec!["Zed_MQ".to_owned(), "Alpha".to_owned(), "L".repeat(63)];
+        // (the writer's order is the dictionary's: the names compared as a set, the order checked on maps_file)
+        want.sort();
+        let mut got = names.clone();
+        got.sort();
+        assert_eq!(got, want, "{names:?}");
+        assert_eq!(map_page_names(b"nope"), Err(ReadError::NotByml));
+        assert_eq!(map_page_names(&doc(Node::Array(Vec::new()))), Err(ReadError::NoMapPages));
+    }
+
+    /// What `content.read.mapPages` answers: each page's name, file, place and capture.
+    #[test]
+    fn the_map_pages_list_gives_each_pages_file_place_and_capture() {
+        let menu = MapMenu { location: "Cave".into(), picture: "Cave".into(), rank: 1 };
+        let frame =
+            MapFrame { location: "Cave".into(), picture: "Cave".into(), x: 0.5, z: -2.0, depth: 80.0, dungeon: true };
+        let pages = [
+            MapPageEntry { page: "Field", file: MAP_PARAM_FILE, menu: None, frame: None },
+            MapPageEntry { page: "Cave_MQ", file: MAP_PARAM_MQ_FILE, menu: Some(&menu), frame: Some(&frame) },
+        ];
+        assert_eq!(
+            map_pages_json(&pages).unwrap(),
+            concat!(
+                r#"[{"page":"Field","file":"Banc/BancBasedResource/MapParam.byml.zs","menu":null,"capture":null},"#,
+                r#"{"page":"Cave_MQ","file":"AoC1/Banc/BancBasedResource/MapParam.byml.zs","#,
+                r#""menu":{"location":"Cave","picture":"Cave"},"capture":{"x":0.5,"z":-2,"height":80,"dungeon":true}}]"#
+            )
+        );
+        assert_eq!(map_pages_json(&[]).unwrap(), "[]");
+        let long = "P".repeat(63);
+        let many: Vec<MapPageEntry<'_>> = (0..JSON / 64)
+            .map(|_| MapPageEntry { page: &long, file: MAP_PARAM_FILE, menu: None, frame: None })
+            .collect();
+        assert_eq!(map_pages_json(&many), Err(ReadError::DocTooLarge { limited: false }));
     }
 
     #[test]
@@ -2693,6 +3057,7 @@ mod tests {
         assert_eq!(broken(b1, b"TBox"), Err(ReadError::DocBroken), "a floor's list");
         assert_eq!(broken(room, b"Floor"), Err(ReadError::DocBroken), "a value's array");
         assert_eq!(broken(room, b"CenterTrans"), Err(ReadError::DocBroken), "a value's array");
+        assert_eq!(broken(room, b"Entrance"), Err(ReadError::DocBroken), "a room's list");
         let mut f = file.clone();
         set_value(&mut f, root, b"Cave", past);
         assert_eq!(has_map_page(&f, "Cave"), Err(ReadError::DocBroken));

@@ -312,7 +312,8 @@ A mod's setting the menu has no row of (a script system mod's, such as the CRT f
 the mod starts) is found among the game side's settings, every mod's as its settings service lists them: a toggle, a
 slider or a choice, listed once after the menu's rows. `option_set` sets it as the player does, made at the game's next
 frame (`value` cut to its range; `option` holds the value asked for) and kept where the setting keeps it (its line of
-`settings.toml` for `"store": "options"`).
+`settings.toml` for `"store": "options"`). A slider of fractional steps is listed in whole numbers of them, as the menu
+sets it: 0 to 1 by 0.1 is `min` 0, `max` 10, `step` 1, and 0.3 is `value` 3 with `text` `0.3`.
 
 For a Grass distance farm run (the grass system mod's setting), leave `LONGSHOT_SET` without `system/grass:grass_distance`
 so it does not hold the row. With `CTL` and `HOS_CONTROL` set as in the client example below, use `$CTL option set grass_distance 1` for 2x or
@@ -437,7 +438,7 @@ ticks the menu only with `RX_VK_SHOT_MENU=1` (which also draws it into `RX_VK_SH
 It goes straight to the renderer's key presses as a bridge press (`host/rx_backend.c` `hos_vk_note_bridge_key_press`,
 read by `MkwVkHost.take_key_press`), as `RX_VK_MENU_SCRIPT` drives the menu, but when the test asks rather than at a
 time from the first present. Keys (`host/control_menu_key.h`): `insert`, `f1`, `up`, `down`, `left`, `right`,
-`confirm` (`enter`), `back` (`esc`), `tab_prev`, `tab_next` (Q and E), `tab`, `page_up`, `page_down`, `home`, `end`,
+`confirm` (`enter`), `back` (`esc`), `tab_prev`, `tab_next` (Q and R), `tab`, `page_up`, `page_down`, `home`, `end`,
 `delete`, `backspace`, `f10`, and the menu script's `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR`. The menu takes each key
 once a frame: wait a frame or two between two presses of one key. Only the menu's keys: the game and the mods never see
 them (use `key` or `press` for those).

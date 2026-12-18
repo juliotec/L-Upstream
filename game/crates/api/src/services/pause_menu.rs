@@ -8,9 +8,10 @@ use game_core::pause_buttons;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EventId, GameMode, GamePauseMenuApi, HandleType, PadButton, PauseMenuButtonApi, PauseMenuButtonOptions,
-    PauseMenuFooterButtonApi, PauseMenuFooterOptions, PauseMenuFooterShortcut, PauseMenuPageApi, PauseMenuPageEvent,
-    PauseMenuPageOptions, PauseMenuPagePlacement, PauseMenuPress, PauseMenuStockTab, Permission,
+    EventId, GameMode, GamePauseMenuApi, HandleType, PadButton, PauseMenuAfterTab, PauseMenuButtonApi,
+    PauseMenuButtonOptions, PauseMenuFooterButtonApi, PauseMenuFooterOptions, PauseMenuFooterShortcut,
+    PauseMenuPageApi, PauseMenuPageEvent, PauseMenuPageOptions, PauseMenuPagePlacement, PauseMenuPress,
+    PauseMenuStockTab, Permission,
 };
 use crate::call::{CallCx, HeapCharge, ModId};
 use crate::error::{ApiError, ApiResult};
@@ -244,12 +245,19 @@ impl GamePauseMenuApi for Services {
             PauseMenuStockTab::Items => PageId::Items,
             PauseMenuStockTab::System => PageId::System,
         };
+        let after_page = |tab| match tab {
+            PauseMenuAfterTab::Collection => Some(PageId::Collection),
+            PauseMenuAfterTab::Equipment => Some(PageId::Equipment),
+            PauseMenuAfterTab::Items => Some(PageId::Items),
+            PauseMenuAfterTab::System => Some(PageId::System),
+            PauseMenuAfterTab::Map => None,
+        };
         let placement = match (placement.before, placement.after) {
             (Some(_), Some(_)) => {
                 return Err(ApiError::argument("a pause page placement takes either before or after"));
             }
             (Some(tab), None) => PagePlacement::Before(stock_page(tab)),
-            (None, Some(tab)) => PagePlacement::After(stock_page(tab)),
+            (None, Some(tab)) => after_page(tab).map_or(PagePlacement::AfterMap, PagePlacement::After),
             (None, None) => PagePlacement::After(PageId::System),
         };
         let owner = cx.mod_id.clone();
@@ -274,6 +282,7 @@ impl GamePauseMenuApi for Services {
         let label = &options.label;
         label_ok(label)?;
         let id = cx.mod_id.clone();
+        let live = self.live_key();
         let h = {
             let mut p = self.pause_menu.borrow_mut();
             if p.buttons.count_of(&id) != 0 {
@@ -285,7 +294,7 @@ impl GamePauseMenuApi for Services {
                     pause_buttons::SLOTS
                 ))
             };
-            let h = p.buttons.insert(&id, LiveKey::default()).ok_or_else(full)?;
+            let h = p.buttons.insert(&id, live).ok_or_else(full)?;
             if !pause_buttons::add(key_of(h), label) {
                 p.buttons.remove(&id, h);
                 return Err(full());
@@ -293,12 +302,9 @@ impl GamePauseMenuApi for Services {
             h
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, "a button on the pause menu (game.pauseMenu)".into(), move |s, _| {
+        self.live_hold(main, &id, live, "a button on the pause menu (game.pauseMenu)".into(), move |s, _| {
             s.pause_button_give(&owner, h);
         });
-        if let Some(k) = self.pause_menu.borrow_mut().buttons.get_mut(&id, h) {
-            *k = live;
-        }
         Ok(h)
     }
 
@@ -369,9 +375,7 @@ impl PauseMenuButtonApi for Services {
 
     fn release(&self, cx: &mut CallCx<'_>, button: Handle) -> ApiResult<()> {
         cx.main()?;
-        if let Some(live) = self.pause_button_give(cx.mod_id, button) {
-            self.live_end(live);
-        }
+        self.live_end(self.pause_button_give(cx.mod_id, button));
         Ok(())
     }
 }
@@ -498,6 +502,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_button_ends_given_back_or_with_its_mod() {
+        let _guard = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        Services::for_tests(Arc::new(crate::disk::MemDisk::new())).live_handle_ends(
+            |s, cx| GamePauseMenuApi::add_button(s, cx, &PauseMenuButtonOptions { label: "Map".into() }).unwrap(),
+            |s, cx, h| PauseMenuButtonApi::release(s, cx, h).unwrap(),
+            |s, id| s.pause_menu.borrow().buttons.count_of(id),
+        );
+    }
+
+    #[test]
     fn stopping_a_mod_drops_its_pause_pages_and_large_footer_together() {
         let _guard = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
         let main = MainThread::for_tests();
@@ -570,7 +584,7 @@ mod tests {
         let after = ("after".into(), Value::String("equipment".into()));
         assert_eq!(read(vec![]).unwrap(), PauseMenuPagePlacement::default());
         assert_eq!(read(vec![before.clone()]).unwrap().before, Some(PauseMenuStockTab::Items));
-        assert_eq!(read(vec![after.clone()]).unwrap().after, Some(PauseMenuStockTab::Equipment));
+        assert_eq!(read(vec![after.clone()]).unwrap().after, Some(PauseMenuAfterTab::Equipment));
         assert!(read(vec![before, after]).is_err());
     }
 

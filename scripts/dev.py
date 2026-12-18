@@ -25,9 +25,13 @@ A mod's own tests in the real game, through the queue (scripts/devtools/gametest
                                             game's test mode from a repository save, headless unless --window, the
                                             results printed and kept (a mod's tests in the real game)
 Does a runtime still start and play? One headless run through the queue (scripts/devtools/smoke.py):
-    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--dry-run]
+    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset] [--dry-run]
                                             in play from the save, the frames presented, the Insert menu opened, a
-                                            screenshot, the log free of FATAL lines: PASS or FAIL, kept in runs/smoke/
+                                            screenshot, the log free of FATAL lines: PASS or FAIL, kept in runs/smoke/;
+                                            --headset: with the fake headset, its session, presses and dumps too
+The headset's code with no headset: Longshot's fake OpenXR runtime, Linux (scripts/devtools/fakeheadset.py):
+    dev.py fake-headset build [--force]     compiled into the development folder's fake-headset/, when it changed
+    dev.py fake-headset env                 the environment a game run of your own needs to use it
 Your own in-game check groups, built only as far as the change needs (scripts/devtools/checks.py):
     dev.py check --checks DIR|FILE [GROUP...] [--only-failed] [--build auto|none|ts|pack|full] [--dry-run | --status]
                                             what changed since the last good build decides: nothing, TypeScript system
@@ -54,6 +58,9 @@ A base folder you name, without the queue: what base and rt --empty run, and wha
 A game folder you play, kept on the newest commit of main (scripts/devtools/update.py):
     dev.py update [--game DIR] [--check | --rollback | --gui] [--force]
                                             built from main's newest commit as soon as it lands, backed up first
+Temporal-shimmer & upscaler visual-regression harness (scripts/devtools/shimmer.py):
+    dev.py shimmer analyze | compare | capture ...
+                                            ROI luma MAD, 3-frame oscillation, Laplacian edge variance, A/A & step parity
 This PC's development folder (scripts/devtools/home.py):
     dev.py paths [NAME]                     where it is and what it holds (~/.local/share/longshot-dev,
                                             %LOCALAPPDATA%\\longshot-dev, or LONGSHOT_DEV_HOME)
@@ -70,13 +77,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (python -I leaves the script's folder off the path)
-from devtools import ab, build, checks, disk, gametests, home, jobqueue, packs, routes, smoke, testchanged, update  # noqa: E402
+from devtools import ab, build, checks, disk, fakeheadset, gametests, home, jobqueue, packs, routes, shimmer, smoke, testchanged, update  # noqa: E402
 
 
 def parser():
     p = argparse.ArgumentParser(prog="dev.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="group", required=True, metavar="COMMAND")
-    for m in (build, ab, gametests, smoke, checks, testchanged, routes, jobqueue, packs, home, disk, update):
+    for m in (build, ab, gametests, smoke, fakeheadset, checks, testchanged, routes, jobqueue, packs, home, disk, update, shimmer):
         m.add_commands(sub)
     return p
 

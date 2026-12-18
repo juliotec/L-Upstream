@@ -1,6 +1,6 @@
 //! recomplauncher.json, RecompLauncher's profile of Longshot: it parses, every settings key is a row of the in-game menu
 //! (a mod's declaration, its values ones the setting takes), its steps are longshot-builder's (the release's one
-//! program, Longshot.exe or Longshot, builds builds/default for the profile {config}/Longshot with RecompLauncher's
+//! program, Longshot.exe or Longshot, builds builds/default for the profile {install}/profile with RecompLauncher's
 //! output, and is what players start), the game reads the player's .nup where it is, and the saves are the save
 //! folders. (That longshot-builder takes the step's command line: its recomplauncher_s_build_step_is_a_command_line_it_takes.)
 use serde_json::{Value, json};
@@ -76,6 +76,11 @@ fn settings_are_menu_rows() {
             return;
         }
         let n: i64 = text.parse().unwrap_or_else(|_| panic!("{key}: {text}"));
+        if codec(d).as_deref() == Some("resolution") {
+            // (launcher.ini keeps legacy resolution ids 0..=9: 0 Dynamic, 1=100%, 2=75%, 3=67%, 4=50%, 5=58%, 6=33%, 7=42%, 8=83%, 9=92%)
+            assert!((0..10).contains(&n), "{key}");
+            return;
+        }
         match d["type"].as_str().unwrap() {
             "toggle" => assert!(n == 0 || n == 1, "{key}"),
             "choice" if d.get("choicesFrom").is_none() => {
@@ -96,7 +101,14 @@ fn settings_are_menu_rows() {
         }
         for (key, text) in setting.get("defaults").and_then(Value::as_object).into_iter().flatten() {
             let d = decls.get(key).unwrap_or_else(|| panic!("{}: {key}", setting["id"]));
-            if codec(d).as_deref() != Some("size") {
+            if codec(d).as_deref() == Some("resolution") {
+                // (the launcher's default is legacy Dynamic (0), as the graphics mod's Dynamic resolution default)
+                assert_eq!(
+                    text.as_str().unwrap().parse::<i64>().unwrap(),
+                    0,
+                    "{key}: the launcher's default must be legacy Dynamic (0)"
+                );
+            } else if codec(d).as_deref() != Some("size") {
                 // (Python's int() of the declaration's default: a number, a bool or a number's text)
                 let default = d.get("default").map_or(0, |v| {
                     v.as_integer()
@@ -131,7 +143,7 @@ fn settings_are_written_where_the_game_reads_them() {
     let manifest = manifest();
     assert_eq!(
         manifest["config"],
-        json!([{"id": "main", "format": "ini", "file": [{"path": "{config}/Longshot/settings/launcher.ini"}]}])
+        json!([{"id": "main", "format": "ini", "file": [{"path": "{install}/profile/settings/launcher.ini"}]}])
     );
     assert!(manifest["settings"].as_array().unwrap().iter().all(|s| s.get("in").is_none_or(|i| i == "main")));
     assert!(read("builder/crates/launcher-profile/src/lib.rs").contains(r#"SETTINGS_LAUNCHER: &str = "launcher.ini""#));
@@ -147,9 +159,9 @@ fn builds_into_the_launcher_s_game_folder() {
     // to. The install folder is the version folder: the program and the game folder builds/default it plays, beside it)
     let manifest = manifest();
     let prepare = strs(&manifest["prepare"]["args"]);
-    assert_eq!(index_after(&prepare, "--profile"), "{config}/Longshot");
+    assert_eq!(index_after(&prepare, "--profile"), "{install}/profile");
     assert!(!prepare.contains(&"--out"));
-    let (out, profile) = ("{install}/builds/default", "{config}/Longshot");
+    let (out, profile) = ("{install}/builds/default", "{install}/profile");
     let play = read("builder/crates/build-driver/src/play.rs");
     let krate = read("builder/crates/launcher-profile/src/lib.rs");
     // (the folders' names are game_files::code_mods', the one rule the play and the tools take; play.rs uses them)
@@ -163,7 +175,7 @@ fn builds_into_the_launcher_s_game_folder() {
     }
     // (Play starts the release's program for the same profile, which updates that folder and starts the game it holds)
     assert_eq!(manifest["start"]["program"], json!(["Longshot.exe", "Longshot"]));
-    assert_eq!(manifest["start"]["args"], json!(["--profile", "{config}/Longshot"]));
+    assert_eq!(manifest["start"]["args"], json!(["--profile", "{install}/profile"]));
     assert_eq!(manifest["folders"]["game"][0]["path"], out);
     assert!(strs(&manifest["saves"]).contains(&format!("{profile}/saves/save").as_str()));
     assert!(!manifest.to_string().contains("{home}/Games"));
@@ -175,11 +187,12 @@ fn saves_are_the_save_folders_on_both_systems() {
     // game started by itself kept its saves and its mouse's sensitivity; never the whole data folder, which also holds
     // the builder, the launcher, NVIDIA's DLSS files, the NFC tags and the save backups)
     let manifest = manifest();
-    let (profile, linux, roaming) = ("{config}/Longshot/saves", "{local}/longshot", "{config}/Longshot");
+    let (profile, linux, roaming) = ("{install}/profile/saves", "{local}/longshot", "{config}/Longshot");
     assert_eq!(
         manifest["saves"],
         json!([
             format!("{profile}/save"),
+            "{config}/Longshot/saves/save".to_string(),
             format!("{linux}/save"),
             format!("{linux}/mouse_sens.txt"),
             format!("{roaming}/save"),
@@ -206,13 +219,19 @@ fn old_save_copies_go_back_where_they_came_from() {
 fn the_saves_button_opens_the_save_folder_there_is() {
     let manifest = manifest();
     let places = manifest["folders"]["saves"].as_array().unwrap();
-    let ifs: Vec<&Value> = places[..3].iter().map(|p| &p["if"]).collect();
-    let paths: Vec<&Value> = places[..3].iter().map(|p| &p["path"]).collect();
+    let ifs: Vec<&Value> = places[..4].iter().map(|p| &p["if"]).collect();
+    let paths: Vec<&Value> = places[..4].iter().map(|p| &p["path"]).collect();
     assert_eq!(ifs, paths);
     let all: Vec<&str> = places.iter().map(|p| p["path"].as_str().unwrap()).collect();
     assert_eq!(
         all,
-        ["{config}/Longshot/saves/save", "{local}/longshot/save", "{config}/Longshot/save", "{config}/Longshot/saves"]
+        [
+            "{install}/profile/saves/save",
+            "{config}/Longshot/saves/save",
+            "{local}/longshot/save",
+            "{config}/Longshot/save",
+            "{config}/Longshot/saves"
+        ]
     );
 }
 
@@ -223,7 +242,7 @@ fn longshot_builder_builds_it() {
     assert_eq!(prepare["program"], json!(["Longshot.exe", "Longshot"]));
     let args = strs(&prepare["args"]);
     assert_eq!(args[0], "build");
-    assert_eq!(index_after(&args, "--profile"), "{config}/Longshot");
+    assert_eq!(index_after(&args, "--profile"), "{install}/profile");
     assert_eq!(index_after(&args, "--output"), "recomplauncher");
     assert_eq!(index_after(&args, "--game"), "{input:game}");
     let main = read("builder/crates/longshot-builder/src/main.rs");

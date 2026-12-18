@@ -25,7 +25,7 @@ use crate::layout::{CANVAS_HALF, CANVAS_HALF_Y};
 use crate::wide::{HUD_FULL, HUD_MAX, UiShape};
 
 use crate::hud::{DEFAULT_PLACEMENT, HudTransform, IDENTITY, PLACE_MARGIN, hud_transform, placement_scale};
-use crate::names::{Class, Group, LayoutKind, Rule};
+use crate::names::{Class, Edge, Group, LayoutKind, Rule};
 use crate::panes::PaneMem;
 use crate::picture::{KEEP_COMMON, KEEP_LOADING_FADE, KEEP_SYSTEM_OVERLAY};
 
@@ -212,6 +212,10 @@ pub struct Shape {
     /// The share of the width the middle 16:9 is while the system overlay is kept whole and the menus are not
     /// ("Centred" on a wider picture): its [`Rule::Squeeze`] panes drawn at that across; 1 otherwise.
     pub whole_squeeze: f32,
+    /// The share of the height the middle 16:9 is while the system overlay is kept whole on a narrower picture: its
+    /// [`Rule::Squeeze`] panes drawn at that up, toward the canvas's edge its rule holds it at (the header the top,
+    /// the prompt bar the bottom); 1 otherwise.
+    pub whole_squeeze_up: f32,
     /// The loading fade's screen is not kept whole: its spanning pane is drawn over the whole picture.
     pub fade_planned: bool,
     /// ... and on a narrower screen its icon is placed as the HUD's.
@@ -249,6 +253,7 @@ impl Default for Shape {
             menus: false,
             overlay: false,
             whole_squeeze: 1.0,
+            whole_squeeze_up: 1.0,
             title_ex: 0.0,
             fade_planned: false,
             fade_icon_planned: false,
@@ -374,12 +379,13 @@ pub struct Ui {
     pub(crate) group_plan: [HudTransform; 3],
     /// The minimap's placement, packed.
     pub(crate) minimap_placement: i32,
-    last: Option<[u32; 19]>,
+    last: Option<[u32; 20]>,
     /// How far the HUD's own side panes reach in from the canvas's edges, across and up, as the last plan measured them
     /// (within half a unit): its area is never smaller than holds them ([`UiShape::area_edges`]).
     hud_reach: [f32; 2],
-    /// The [`Rule::Squeeze`] panes of the layouts built, with their layout's address (noted at the build).
-    pub(crate) squeezed: Vec<(u64, u64)>,
+    /// The [`Rule::Squeeze`] panes of the layouts built, with their layout's address and the canvas edge its rule
+    /// holds it at (noted at the build).
+    pub(crate) squeezed: Vec<(u64, u64, Edge)>,
     /// The lists kept at the screen's width whose engines were set up at [`Shape::list_wx`] ([`Ui::list_setup`]).
     pub(crate) kept: Vec<crate::panes::Kept>,
     last_map_placement: i32,
@@ -424,6 +430,14 @@ impl Ui {
     #[must_use]
     pub fn shape(&self) -> &Shape {
         &self.shape
+    }
+
+    /// Whether the pane sites (`ui.panePlaced`, `ui.paneSize`) have anything to do: the plan runs, or a list's width
+    /// is still to be put back as the game made it. Neither starts while the plan is off, so the answer at a present
+    /// holds until the next one, or turns false before it.
+    #[must_use]
+    pub fn panes_planned(&self) -> bool {
+        self.shape.on || self.nodes.iter().any(|n| n.size_set != 0.0)
     }
 
     /// The node of a pane, by its address: a dead one too.
@@ -519,8 +533,11 @@ impl Ui {
         let overlay = ui.menus && keep_mask & KEEP_SYSTEM_OVERLAY == 0;
         let fade_free = keep_mask & KEEP_LOADING_FADE == 0;
         let overlay_whole = keep_mask & KEEP_SYSTEM_OVERLAY != 0 && !overlay;
-        let whole_squeeze =
-            if r > GAME * 1.001 && overlay_whole && keep_mask & KEEP_COMMON == 0 { GAME / r } else { 1.0 };
+        let squeezes = overlay_whole && keep_mask & KEEP_COMMON == 0;
+        let whole_squeeze = if r > GAME * 1.001 && squeezes { GAME / r } else { 1.0 };
+        // (... and on a narrower picture, stretched up and down over it: its header and prompt bar kept at their own
+        // shape at its width, as the menus are, #4078)
+        let whole_squeeze_up = if r > 0.0 && r < GAME * 0.999 && squeezes { r / GAME } else { 1.0 };
         let title_ex = if moves { title_reach(r, ui.ex) } else { 0.0 };
         if custom {
             // (the groups placed are the HUD's: kept inside its area)
@@ -559,6 +576,7 @@ impl Ui {
             flag(overlay),
             title_ex,
             whole_squeeze,
+            whole_squeeze_up,
             hud.ex,
             hud.ey,
             area.w,
@@ -566,8 +584,13 @@ impl Ui {
         ]
         .map(f32::to_bits);
         // (the menus' prompt clicks: the system overlay's units span the whole picture while it is kept whole)
-        let overlay_units = if r > 0.0 && keep_mask & KEEP_SYSTEM_OVERLAY != 0 && !overlay { GAME / r } else { 1.0 };
+        let kept = r > 0.0 && overlay_whole;
+        let overlay_units = if r > GAME * 1.001 && kept { GAME / r } else { 1.0 };
         game_core::menus::set_system_overlay_units(overlay_units);
+        // (... and below 16:9 the kept-whole overlay spreads over the whole height: up is ratio/(16:9) there)
+        game_core::menus::set_system_overlay_up(if kept && r < GAME * 0.999 { r / GAME } else { 1.0 });
+        // (... and the prompt bar's squeeze, which a forced keep mask can skip: the Back fallback follows it)
+        game_core::menus::set_system_overlay_footer_squeeze(if kept { whole_squeeze_up } else { 1.0 });
         // (... and the tabs' clicks: the tab bars spread as the plan spreads them, Extended)
         game_core::menus::set_tab_spread(if ui.menus { ui.mwx() } else { 1.0 });
         let mut line = None;
@@ -593,6 +616,7 @@ impl Ui {
                 menus: ui.menus,
                 overlay,
                 whole_squeeze,
+                whole_squeeze_up,
                 fade_planned: fade_free,
                 fade_icon_planned: fade_free && r > 0.0 && r < GAME * 0.999,
                 title_ex,

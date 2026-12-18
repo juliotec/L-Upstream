@@ -30,6 +30,15 @@ pub enum LayoutKind {
     Canvas,
 }
 
+/// The canvas's edge a [`Rule::Squeeze`] pane is held at on a narrower picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    /// The top (the header).
+    Top,
+    /// The bottom (the prompt bar).
+    Bottom,
+}
+
 /// What the plan does with one pane, by its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Rule {
@@ -67,8 +76,9 @@ pub enum Rule {
     KeepTab,
     /// In a layout drawn over the whole picture while the menus are in the middle 16:9 (the system overlay, kept whole
     /// for the item wheel's background): drawn at its own shape in the middle 16:9, its across axis and its place
-    /// across times the middle's share of the width (the overlay's header and its prompt bar).
-    Squeeze,
+    /// across times the middle's share of the width (the overlay's header and its prompt bar). On a narrower picture,
+    /// at its own shape at the picture's width, held at the canvas's edge it names (#4078).
+    Squeeze(Edge),
     /// A strip of pause menu pages.
     Strip,
     /// A pane in a strip whose children are its pages' too.
@@ -130,6 +140,8 @@ pub struct Class {
     /// It is the dungeon's map on the map page: made as a root of its own but drawn in the page's root pane, whose fit
     /// it takes there.
     pub fitted_inside: bool,
+    /// Its layout's root is not fitted on a narrower screen (`UNFITTED_LAYOUTS`).
+    pub unfitted: bool,
 }
 
 /// The names a pane is classed by: its layout's and its own.
@@ -180,12 +192,17 @@ pub const HUD_LAYOUTS: [&str; 8] = [
 ];
 /// Layouts kept the size of a picture over the whole screen: the loading fade.
 pub const FULL_LAYOUTS: [&str; 1] = ["LoadingFade_00"];
+/// Layouts whose root is not fitted on a narrower screen: the Game Over, whose text and fire are captures the game
+/// takes at its own place and draws back at the root's (fitted, each capture drew them smaller again, the fire off the
+/// text, Longshot #4078). It is drawn at the game's size instead: its title and buttons stay inside the width, only its
+/// blurred backdrop at the canvas's edges runs past the sides.
+pub const UNFITTED_LAYOUTS: [&str; 1] = ["GameOver_00"];
 
 /// The panes treated by name: layout, pane, rule.
 pub const RULES: &[(&str, &str, Rule)] = &[
     // (the system overlay, kept whole: its header and its prompts as the menus are, not stretched)
-    ("SystemOverlay_00", "N_Header_00", Rule::Squeeze),
-    ("SystemOverlay_00", "N_Footer_00", Rule::Squeeze),
+    ("SystemOverlay_00", "N_Header_00", Rule::Squeeze(Edge::Top)),
+    ("SystemOverlay_00", "N_Footer_00", Rule::Squeeze(Edge::Bottom)),
     // (the HUD: the left gauges are moved by name, their group stays where the pause menu places part of it)
     ("PlayerStatus_00", "N_ScaleL_00", Rule::KeepLook),
     ("PlayerStatus_00", "N_ScaleL_01", Rule::KeepLook),
@@ -316,6 +333,7 @@ impl Class {
             // siblings)
             minimap_group: map_layout && (n.pane_is(lmp::IN_OUT) || n.pane_is(lmp::KEY_SMALL)),
             fitted_inside: map_layout && n.pane_is(lmp::DUNGEON_MAP),
+            unfitted: any(n, &UNFITTED_LAYOUTS),
         }
     }
 }

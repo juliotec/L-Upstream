@@ -34,7 +34,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("compact_menu", "&opts.compact_menu"),       // (new with the compact menu's row, 2026-12-02)
     ("compact_menu_key", "&opts.compact_menu_key"),
     ("controller_in_background", "&opts.pad_background"),
-    ("controller_menu_button", "&opts.pad_menu"),
+    ("controller_menu_button", "&opts.pad_menu"), // (RETIRED: the Open menu keybind's chord, menu_shortcut's, since 2026-12)
     ("cpu_and_gpu_lines", "&opts.fps_dev_show[11]"),
     ("render_lines", "&opts.fps_dev_show[12]"),
     ("crt_filter", "&opts.crt_filter"),
@@ -163,7 +163,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("hdr_tone_mapper", "&opts.hdr_tonemap"),
     ("headset", "&opts.headset"),
     ("headset_aim_hand", "&opts.headset_aim_hand"), // (new with the VR controllers' Aim hand, 2026-12-14)
-    ("hud_area_height", "game:WIDESCREEN"), // (new with the widescreen system mod's hidden HUD area)
+    ("hud_area_height", "game:WIDESCREEN"),         // (new with the widescreen system mod's hidden HUD area)
     ("hud_area_width", "game:WIDESCREEN"),
     ("hud_buttons_scale", "&opts.hud_buttons_scale"),
     ("hud_buttons_x", "&opts.hud_buttons_x"),
@@ -188,12 +188,21 @@ const FROZEN: &[(&str, &str)] = &[
     ("ocarina_controls", "&opts.ocarina_controls"), // (new with the Ocarina controls row, kingo's #1303: an area mod's)
     ("layout_preset", "&opts.pad_layout"),
     ("menu_language", "&opts.menu_lang"),
+    ("menu_esc", "&opts.menu_esc"), // (new with the Open menu keybind, 2026-12: the Menu shortcut's Esc, a row of its own)
     ("menu_shortcut", "&opts.menu_shortcut"),
     ("menu_size", "&opts.menu_size"),
     ("menu_theme", "&opts.menu_theme"),
     ("microphone", "&opts.mic"),
     ("microphone_gain", "&opts.microphone_gain"),
     ("motion_controls", "&opts.gyro"),
+    ("motion_style", "&opts.motion_style"),
+    ("gyro_active", "&opts.gyro_active"),
+    ("gyro_space", "&opts.gyro_space"),
+    ("horizontal_sensitivity", "&opts.horizontal_sensitivity"),
+    ("vertical_sensitivity", "&opts.vertical_sensitivity"),
+    ("gyro_dead_zone", "&opts.gyro_dead_zone"),
+    ("gyro_tightening", "&opts.gyro_tightening"),
+    ("touchpad_pauses_gyro", "&opts.touchpad_pauses_gyro"),
     ("motion_deadzone", "&opts.gyro_deadzone"),
     ("motion_sensitivity_x", "&opts.gyro_sens_x"),
     ("motion_sensitivity_y", "&opts.gyro_sens_y"),
@@ -409,15 +418,16 @@ const FROZEN: &[(&str, &str)] = &[
     ("sparse_spare_mb", "&env:RX_VK_SPARSE_SPARE_MB"), // (a switch that became a hidden setting, 2026-11-30)
     ("target_pool_idle_presents", "&env:RX_VK_POOL_IDLE"), // (a switch that became a hidden setting, 2026-11-30)
     ("target_pool_hold", "&env:RX_VK_TARGET_POOL_HOLD"), // (main's #2843, a hidden setting from the start, 2026-11-30)
+    ("target_pool_floor_mb", "&env:RX_VK_TARGET_POOL_FLOOR_MB"),
     ("target_pool_mb", "&env:RX_VK_TARGET_POOL_MB"), // (a switch that became a hidden setting, 2026-11-30)
     ("target_reuse_memory", "&env:RX_VK_TARGET_REUSE_MEMORY"), // (a switch that became a hidden setting, 2026-11-30)
-    ("task_mesh_cap", "&env:RX_VK_TASK_CAP"),  // (a switch that became a hidden setting, 2026-11-30)
+    ("task_mesh_cap", "&env:RX_VK_TASK_CAP"),        // (a switch that became a hidden setting, 2026-11-30)
     ("task_mesh_fallback", "&env:RX_VK_TASK_MESH_FALLBACK"), // (a switch that became a hidden setting, 2026-11-30)
     ("texture_ahead_us", "&env:RX_VK_TEX_AHEAD_MS"), // (a switch that became a hidden setting, 2026-11-30)
-    ("texture_budget_mb", "&env:RX_VK_VRAM_MB"), // (a switch that became a hidden setting, 2026-11-30)
+    ("texture_budget_mb", "&env:RX_VK_VRAM_MB"),     // (a switch that became a hidden setting, 2026-11-30)
     ("timestamp_scale_milli", "&env:RX_VK_TS_SCALE"), // (a switch that became a hidden setting, 2026-11-30)
     ("upload_budget_us", "&env:RX_VK_UPLOAD_BUDGET_MS"), // (a switch that became a hidden setting, 2026-11-30)
-    ("writeback_max_kb", "&env:RX_VK_WB_MAX_KB"), // (a switch that became a hidden setting, 2026-11-30)
+    ("writeback_max_kb", "&env:RX_VK_WB_MAX_KB"),    // (a switch that became a hidden setting, 2026-11-30)
     ("writeback_probation", "&env:RX_VK_WB_PROBATION"), // (a switch that became a hidden setting, 2026-11-30)
     ("writeback_shadow_mb", "&env:RX_VK_WB_SHADOW_MB"), // (a switch that became a hidden setting, 2026-11-30)
     // (new with the Picture adjustment system mod, 2026-12-11)
@@ -511,6 +521,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("stick_dead_zone", "&opts.stick_dead_zone"),
     // likewise Dynamic res. target (drs_target_fps)
     ("drs_target", "&opts.drs_target"),
+    // the Controller menu button, a choice, until the menu shortcuts became keybinds (its button is menu_shortcut's chord
+    // now: longshot-game options_store::OldShortcuts reads the old line once)
+    ("controller_menu_button", "&opts.pad_menu"),
 ];
 // (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 // settings.rs PER_RUN), and the HUD's Reset button; the Debug tools' actions, the cheats mod's rows for the run:
@@ -665,8 +678,21 @@ const BINDINGS: [&str; 32] = [
     "toggle_hud",
     "sprint",
 ];
-const CODECS: [&str; 12] =
-    ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme"];
+const CODECS: [&str; 13] = [
+    "int",
+    "size",
+    "device",
+    "monitor",
+    "mic",
+    "gpu",
+    "aspect",
+    "view",
+    "language",
+    "outputText",
+    "preset",
+    "theme",
+    "resolution",
+];
 /// (keys of FROZEN that are views of another row's value, never a line of their own: kept as the run's)
 const VIEWS: [&str; 1] = ["dynamic_resolution"]; // (frame_generation_multiplier is a line of its own since OPTIONS_VERSION 9)
 
@@ -737,6 +763,16 @@ fn the_area_mods_keep_the_renderer_s_keys() {
         let codec = str_of(s, "codec").unwrap_or("int");
         assert!(CODECS.contains(&codec), "{key}: \"codec\" {codec:?}");
         assert!(s.get("first").is_none() || str_of(s, "type") == Some("choice"), "{key}: \"first\" is for a choice");
+        if codec == "resolution" {
+            assert!(
+                s.get("first").is_none(),
+                "{key}: \"codec\" \"resolution\" implies offset 4 and must omit \"first\" in mod.toml"
+            );
+            assert!(
+                s.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().all(Value::is_string)),
+                "{key}: \"codec\" \"resolution\" must keep plain string options (no per-option values)"
+            );
+        }
         if str_of(s, "type") == Some("button") {
             assert!(s.get("abi").is_none() && s.get("store").is_none(), "{key}: a button has no value");
         }

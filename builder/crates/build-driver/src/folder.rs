@@ -7,7 +7,7 @@
 //! more where an antivirus reads each new exe.
 
 use crate::options::{CompileShaders, GameSource, LANGUAGES, Upscaler};
-use build_core::{Error, Result, fsx};
+use build_base::{Error, Result, fsx};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -131,7 +131,7 @@ fn is_sha256(h: &str) -> bool {
 }
 
 /// What says a file in the game folder is still the one the finish put there: nothing but a write that keeps its size
-/// and time, in place, changes all three. The id: the inode on Unix, Windows' file id ([`build_core::fsx::file_key`],
+/// and time, in place, changes all three. The id: the inode on Unix, Windows' file id ([`build_base::fsx::file_key`],
 /// 0 where the file system gives none), so another file with the same size and time (a copy keeps the time on
 /// Windows) is not taken for it.
 pub(crate) fn stat_of(path: &Path) -> Option<(u64, u128, u64)> {
@@ -140,7 +140,7 @@ pub(crate) fn stat_of(path: &Path) -> Option<(u64, u128, u64)> {
     #[cfg(unix)]
     let id = std::os::unix::fs::MetadataExt::ino(&m);
     #[cfg(windows)]
-    let id = build_core::fsx::file_key(path).unwrap_or(0);
+    let id = build_base::fsx::file_key(path).unwrap_or(0);
     #[cfg(not(any(unix, windows)))]
     let id = 0;
     Some((m.len(), t, id))
@@ -600,7 +600,7 @@ pub fn note_written(out: &Path, rels: &[&str]) -> std::result::Result<(), String
 
 /// The file `rel` of the game folder put back from `src` (a copy of the bytes the note lists for it), whole: copied
 /// in beside it as `<rel>.new`, then renamed over it, and its stat noted so the next finish keeps it. The caller holds
-/// the game folder ([`build_core::lock::GameLock`]) and has checked `src`'s bytes.
+/// the game folder ([`build_base::lock::GameLock`]) and has checked `src`'s bytes.
 pub fn put_back(out: &Path, rel: &str, src: &Path) -> Result<()> {
     if !fsx::relative_ok(rel) {
         return Err(Error::format(rel, "not a name inside the game folder"));
@@ -612,7 +612,7 @@ pub fn put_back(out: &Path, rel: &str, src: &Path) -> Result<()> {
         let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(&new)?;
         let mut from = std::fs::File::open(src)?;
         std::io::copy(&mut from, &mut to)?;
-        to.set_permissions(writable(from.metadata()?.permissions()))
+        to.set_permissions(fsx::owner_writable(from.metadata()?.permissions()))
     });
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&new);
@@ -673,11 +673,7 @@ fn sha256_file(path: &Path) -> Option<String> {
 /// The SHA-256 of a file, lower-case hex.
 fn sha256_of(path: &Path) -> Result<String> {
     use build_core::IoContext;
-    use sha2::Digest;
-    let mut f = std::fs::File::open(path).at(path)?;
-    let mut h = sha2::Sha256::new();
-    std::io::copy(&mut f, &mut h).at(path)?;
-    Ok(build_core::key::to_hex(&h.finalize()))
+    Ok(build_base::key::sha256_file(path).at(path)?.0)
 }
 
 fn locked(dst: &Path, e: &std::io::Error) -> Error {
@@ -775,7 +771,7 @@ pub fn install_with<T>(
                 std::io::copy(&mut from, &mut to)?;
                 // (the source's permissions as fs::copy kept them, the game's executable executable, but writable by
                 // the player: a read-only source, a Nix store or a packaged install, gave read-only files)
-                to.set_permissions(writable(from.metadata()?.permissions()))
+                to.set_permissions(fsx::owner_writable(from.metadata()?.permissions()))
             });
             if let Err(e) = copied {
                 unstage(&staged);
@@ -882,19 +878,6 @@ pub fn install_with<T>(
     }
     count.note_unwritten = write_note(out, &note).err();
     Ok((count, held))
-}
-
-/// `p`, writable by its owner (and no one more).
-fn writable(mut p: std::fs::Permissions) -> std::fs::Permissions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        p.set_mode(p.mode() | 0o200);
-    }
-    #[cfg(not(unix))]
-    #[allow(clippy::permissions_set_readonly_false)] // (Windows: the read-only attribute, not a mode)
-    p.set_readonly(false);
-    p
 }
 
 // ---- the folder's own files

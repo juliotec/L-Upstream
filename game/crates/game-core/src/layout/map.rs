@@ -71,6 +71,11 @@ pub const PANE_TRANSFORM: u64 = 0x28;
 pub const PANE_TRANSFORM_FLOATS: usize = 12;
 /// A pane's own width and height (two floats).
 pub const PANE_SIZE: u64 = 0x58;
+/// A pane's own scale, across and up: every map layer divides an icon's spot by its parent pane's before that pane
+/// draws it.
+pub const PANE_SCALE_X: Field<f32> = Field::new(0x60);
+/// ... up.
+pub const PANE_SCALE_Y: Field<f32> = Field::new(0x64);
 /// The most panes a layout's table is read for.
 pub const PANES_MAX: u16 = 1024;
 /// The longest pane name read.
@@ -116,12 +121,11 @@ pub mod panes {
     pub const CLIP_ICONS: &str = "S_MapIcon_00";
     /// The minimap's field's clip.
     pub const CLIP_FIELD_MINI: &str = "S_FieldMini_00";
-    /// The minimap's picture's clip.
-    pub const CLIP_PICTURE: &str = "S_MapTex_00";
 }
 
-/// The panes that clip the minimap's map, intersected: its icons, its field and its picture.
-pub const MINIMAP_CLIPS: [&str; 3] = [panes::CLIP_ICONS, panes::CLIP_FIELD_MINI, panes::CLIP_PICTURE];
+/// The panes that clip the minimap's map, intersected: its icons' (a dungeon's square) and its field's. Not the
+/// dungeon picture's (`S_MapTex_00`), which on a field can keep a dungeon's size while the field's icons are past it.
+pub const MINIMAP_CLIPS: [&str; 2] = [panes::CLIP_ICONS, panes::CLIP_FIELD_MINI];
 /// The panes that clip the pause map's: its icons' area (as large as the screen: [`PAUSE_AREA`] narrows it).
 pub const PAUSE_CLIPS: [&str; 1] = [panes::CLIP_ICONS];
 /// The pause map's parchment, where it shows the map (the area the mods' map UI and the cursor keep to), when the

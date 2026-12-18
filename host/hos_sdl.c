@@ -3,6 +3,9 @@
    out differently (both read here at their offsets: SDL_Event is 128 bytes in SDL3, 56 in SDL2). */
 #include "hos.h"
 #include "hos_sdl.h"
+#if defined(__APPLE__)
+#include "posix/darwin_vulkan.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +53,7 @@ static struct {
     void *PadOpen, *PadClose, *PadConnected, *PadsUpdate, *PadButton, *PadAxis, *PadName, *PadRumble;
     void *PadType, *PadEffect;   /* (optional: HD rumble, host/pad_sdl.c) */
     void *PadHasSensor, *PadSensorEnable, *PadSensorData;   /* (motion: optional, NULL in an SDL without them) */
+    void *PadTouchFingers, *PadTouchFinger;   /* (a finger on the touchpad: optional, host/gyro_aim.c's touch hold) */
     void *PadVendor, *PadProduct, *PadSteamHandle, *SetHintPriority;   /* (Steam's stand-in pads: optional, host/steam_pads.h; PadProduct also for vibration.h's Steam Controller (2026)) */
     void *JoystickGUID, *PadMapping;   /* (optional connection diagnostics: no serial number or device path) */
     void *JoystickVirtual;   /* SDL3, or SDL2 by device index at open */
@@ -115,6 +119,11 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.PadHasSensor = GetProcAddress(m, three ? "SDL_GamepadHasSensor" : "SDL_GameControllerHasSensor");
     *(FARPROC *)&f.PadSensorEnable = GetProcAddress(m, three ? "SDL_SetGamepadSensorEnabled" : "SDL_GameControllerSetSensorEnabled");
     *(FARPROC *)&f.PadSensorData = GetProcAddress(m, three ? "SDL_GetGamepadSensorData" : "SDL_GameControllerGetSensorData");
+    /* (touchpad fingers: SDL 2.0.14 on and every SDL3; without them the gyro's touch hold never holds) */
+    *(FARPROC *)&f.PadTouchFingers =
+        GetProcAddress(m, three ? "SDL_GetNumGamepadTouchpadFingers" : "SDL_GameControllerGetNumTouchpadFingers");
+    *(FARPROC *)&f.PadTouchFinger =
+        GetProcAddress(m, three ? "SDL_GetGamepadTouchpadFinger" : "SDL_GameControllerGetTouchpadFinger");
     /* (Steam's stand-in pads told apart from the real ones: SDL 2.30 on and SDL3 3.2 on; without them Steam's
        controller ignore list stays as Steam set it) */
     *(FARPROC *)&f.PadVendor = GetProcAddress(m, three ? "SDL_GetGamepadVendor" : "SDL_GameControllerGetVendor");
@@ -198,6 +207,9 @@ int hos_sdl_load(void) {
         HMODULE m = want && atoi(want) == 2 ? NULL : load_one("SDL3.dll");
         if (m && get_all(m, 1)) version = 3;
         else if ((m = load_one("SDL2.dll")) && get_all(m, 0)) version = 2;
+#if defined(__APPLE__)
+        if (version) hos_darwin_vulkan_sdl(m, version);
+#endif
         hos_log(version ? "sdl: SDL%d" : "sdl: no SDL3 or SDL2 found: no window, sound or SDL controllers", version);
         /* (no window: nothing reads SDL's quit event, and SDL's own SIGINT/SIGTERM handlers turned a timeout's or a service
            manager's SIGTERM into it: the run went on until SIGKILL. SDL installs them when its first subsystem starts
@@ -271,6 +283,9 @@ const char *hos_sdl_error(void) { return version ? CALL(const char *(*)(void), G
 /* ---- the window ---- */
 enum { WIN_HIDDEN = 0x8, WIN_RESIZABLE = 0x20, WIN_HIGH_DENSITY = 0x2000, WIN_VULKAN = 0x10000000, CENTRED = 0x2FFF0000 };
 void *hos_sdl_window(const char *title, int width, int height, int hidden) {
+#if defined(__APPLE__)
+    if (!hos_darwin_vulkan_prepare()) return NULL;
+#endif
     const uint32_t flags = WIN_RESIZABLE | WIN_HIGH_DENSITY | WIN_VULKAN | (hidden ? WIN_HIDDEN : 0);
     if (version == 2)
         return CALL(void *(*)(const char *, int, int, int, int, uint32_t), CreateWindow)(
@@ -1120,6 +1135,7 @@ static void pull2(void *p, uint8_t *out, int len) {   /* (SDL2: a device callbac
     s->pull(s->user, out, len);
 }
 static SRWLOCK audio_open_lock = SRWLOCK_INIT;
+__attribute__((visibility("default")))   /* (the renderer's waveOut finds it in the executable: win32_posix.c) */
 void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int frames,
                         void (*pull)(void *user, uint8_t *out, int len), void *user) {
     uint32_t physical = 0xFFFFFFFFu;
@@ -1181,6 +1197,7 @@ void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int f
     p->device = dev;
     return p;
 }
+__attribute__((visibility("default")))   /* (the renderer's waveOut finds it in the executable: win32_posix.c) */
 void hos_sdl_audio_close(void *audio) {
     Pull *p = (Pull *)audio;
     if (!p) return;
@@ -1189,6 +1206,7 @@ void hos_sdl_audio_close(void *audio) {
     else ((void (*)(uint32_t))playback.Close)(p->device);
     free(p);
 }
+__attribute__((visibility("default")))   /* (the renderer's waveOut finds it in the executable: win32_posix.c) */
 int hos_sdl_audio_alive(void *audio) {
     Pull *p = (Pull *)audio;
     if (!p) return 0;
@@ -1210,6 +1228,7 @@ int hos_sdl_audio_alive(void *audio) {
         ((int (*)(uint32_t))playback.Status)(p->device) == 0) p->alive = 0;   /* SDL_AUDIO_STOPPED */
     return p->alive;
 }
+
 /* SDL3's format of the default device; SDL2's default audio info (2.24 on: the bundled 2.32 has it). Looked up here,
    not at load: an SDL without it still plays, in stereo. */
 int hos_sdl_audio_channels(void) {
@@ -1555,6 +1574,26 @@ int hos_sdl_pad_sensor(void *pad, int type, float *data, int n) {
     return version == 3 ? CALL(_Bool (*)(void *, int, float *, int), PadSensorData)(pad, type, data, n)
                         : CALL(int (*)(void *, int, float *, int), PadSensorData)(pad, type, data, n) == 0;
 }
+/* whether a finger rests on the pad's first touchpad (a DualSense's, a DualShock 4's): 0 without one */
+int hos_sdl_pad_touched(void *pad) {
+    PAD_REMOTE(game_builder_pad_touch(pad) >= 0);
+    if (!f.PadTouchFingers || !f.PadTouchFinger) return 0;
+    const int fingers = CALL(int (*)(void *, int), PadTouchFingers)(pad, 0);
+    for (int i = 0; i < fingers && i < 4; i++) {
+        if (version == 3) {
+            _Bool down = 0;
+            if (CALL(_Bool (*)(void *, int, int, _Bool *, float *, float *, float *), PadTouchFinger)(pad, 0, i, &down, NULL,
+                                                                                                    NULL, NULL) && down)
+                return 1;
+        } else {
+            uint8_t state = 0;
+            if (CALL(int (*)(void *, int, int, uint8_t *, float *, float *, float *), PadTouchFinger)(pad, 0, i, &state, NULL,
+                                                                                                    NULL, NULL) == 0 && state)
+                return 1;
+        }
+    }
+    return 0;
+}
 /* (Steam's stand-in pads, host/steam_pads.h) whether the SDL tells them apart; a pad's USB vendor and product (0
    unknown); its Steam Input handle, not 0 for a Steam stand-in pad */
 int hos_sdl_knows_steam_pads(void) { return f.PadVendor && f.PadSteamHandle && f.SetHintPriority; }
@@ -1616,6 +1655,11 @@ void *hos_sdl_hid_open(const char *path) {
 int hos_sdl_hid_write(void *hid, const void *data, int size) {
     PAD_REMOTE(hid ? game_builder_pad_hid_write(hid, data, size) : -1);
     return hid && f.HidWrite ? CALL(int (*)(void *, const unsigned char *, size_t), HidWrite)(hid, data, (size_t)size) : -1;
+}
+int hos_sdl_pad_deck_haptics(void *pad, const float values[8], int percent) {
+    PAD_REMOTE(pad && values ? game_builder_pad_deck_haptics(pad, values, percent) : -1);
+    (void)pad, (void)values, (void)percent;
+    return -1;   /* (the game's own SDL: the Deck's node is the builder's to write) */
 }
 void hos_sdl_hid_close(void *hid) {
     PAD_REMOTE_VOID(if (hid) game_builder_pad_hid_close(hid));

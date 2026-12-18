@@ -16,9 +16,9 @@ use crate::stages::{self, LiftAsk, Stages};
 use crate::times::{self, BuildTime};
 use crate::tools::ToolVars;
 use crate::{env, runtimes, shaders};
+use build_base::{Error, IoContext, Result, fsx};
 use build_compile::{Failure, Outcome, Stopped};
 use build_core::report::{Event, Format, Reporter, Stage};
-use build_core::{Error, IoContext, Result, fsx};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -274,6 +274,19 @@ fn make_assets(
     made
 }
 
+/// A macOS game's runtime libraries beside it, and under the loader each packaged driver's ICD manifest (the build
+/// writes one only for a driver it packaged, and the loader finds the driver through it: host/posix/darwin_vulkan.c).
+/// Builder-owned: one an earlier build installed and this one did not make goes from the game folder.
+const MACOS_BESIDE: &[&str] = &[
+    "libSDL2-2.0.0.dylib",
+    "libMoltenVK.dylib",
+    "libSDL3.0.dylib",
+    "libvulkan.1.dylib",
+    "libvulkan_kosmickrisp.dylib",
+    "vulkan_moltenvk_icd.json",
+    "vulkan_kosmickrisp_icd.json",
+];
+
 /// The game folder's new files from the build: (source, destination), and the game's executable's place.
 fn finished_files(
     p: &Places,
@@ -295,9 +308,16 @@ fn finished_files(
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
-    // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it)
-    let beside: &[&str] =
-        if windows { &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER] } else { &["libSDL2-2.0.so.0"] };
+    // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it. The
+    // OpenXR loader, the headset's, on Windows and Linux alone: the compile put tools.lock's beside the game)
+    let macos = cfg!(target_os = "macos") && !windows;
+    let beside: &[&str] = if windows {
+        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER, build_compile::OPENXR_LOADER_DLL]
+    } else if macos {
+        MACOS_BESIDE
+    } else {
+        &["libSDL2-2.0.so.0", build_compile::OPENXR_LOADER_SO]
+    };
     let mut names: Vec<String> = beside.iter().map(|s| s.to_string()).collect();
     if windows {
         // (a shared FFmpeg's DLLs, which the compile put beside the game)
@@ -317,12 +337,14 @@ fn finished_files(
     files.push((p.work.image.join("image.bin"), p.out.join("data/image.bin")));
     // (shaderc's: linked into the game's Rust, for the mods' screen effects)
     let shaderc = ["LICENSE.shaderc", "LICENSE.glslang", "LICENSE.spirv-tools", "LICENSE.spirv-headers"];
-    // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c)
+    // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c. OpenXR's: its headers compiled into every
+    // renderer, and on Windows and Linux the loader beside the game, with the JsonCpp it includes)
     for (vendor, licences) in [
         ("reshade_fx", &["LICENSE.md"][..]),
         ("stb_image", &["LICENSE"][..]),
         ("shaderc", &shaderc[..]),
         ("renhdrum", &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"][..]),
+        ("openxr", &["Apache-2.0.txt", "src/external/jsoncpp/LICENSE"][..]),
     ] {
         for name in licences.iter().copied().chain(["PROVENANCE.md"]) {
             let src = p.root.join("third_party").join(vendor).join(name);
@@ -471,8 +493,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     // (the tree's host compiled against this builder's lift: one game module ABI)
     stages::check_tree_module_abi(&p.root)?;
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
-    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
-    let _game_lock = build_core::lock::GameLock::take(&p.out)?;
+    let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
+    let _game_lock = build_base::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
     // (`dev runtime`: its caches seeded before anything reads them, the early preparation's choice among them)
     let seeded = o.runtime.as_ref().map(|rt| rt.seed(&p.out, &p.root, o.profile.as_deref(), r));
@@ -746,7 +768,19 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             let library = rel == "renhdrum.so" || rel == "renhdrum.dll";
             // (the name of a dump read in place, which the game reads before anything else: out in the swap itself)
             let noted = rel == build_core::game_layout::ROMFS_NOTE;
-            made || noted || library || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
+            // (a macOS driver, loader or manifest an earlier build installed and this one did not make)
+            let runtime = cfg!(target_os = "macos") && !windows && MACOS_BESIDE.contains(&rel);
+            // (the OpenXR loader an earlier build put there, when this one has none: a builder without tools.lock's
+            // openxr. The game would still open it; a player's own copy stays, as every removal's. Neither name is a
+            // macOS file)
+            let loader = !(cfg!(target_os = "macos") && !windows)
+                && (rel == build_compile::OPENXR_LOADER_SO || rel == build_compile::OPENXR_LOADER_DLL);
+            made || noted
+                || library
+                || runtime
+                || loader
+                || crate::sdk::is_tools(rel)
+                || rel.starts_with(&format!("{SYSTEM_MODS}/"))
         })
         .map(|rel| p.out.join(rel))
         .filter(|dst| !files.iter().any(|f| &f.1 == dst))
@@ -1033,24 +1067,14 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     Ok(Built { folder: p.out.clone(), exe, seconds: (total, compile_seconds, previous) })
 }
 
-/// The options of an update of game folder `out`: its record's game and upscalers.
-pub fn update_options(out: &Path) -> Result<BuildOptions> {
-    let out = layout::game_folder(out);
-    let rec = Record::read(&out)?;
-    let mut o = BuildOptions::new(rec.game, &out);
-    o.upscalers = rec.upscalers;
-    o.update = true;
-    Ok(o)
-}
-
 /// A built folder's shaders prepared again, and nothing else (BuildOptions::shaders_only: the fast check's
 /// RebuildReason::Shaders, a new driver or another GPU), under the work folder's and the game folder's locks as a
 /// build is. Its `done` event, as a build's.
 fn shaders_again(o: &BuildOptions, p: &Places, r: &Reporter) -> Result<Built> {
     let t = Instant::now();
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
-    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
-    let _game_lock = build_core::lock::GameLock::take(&p.out)?;
+    let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
+    let _game_lock = build_base::lock::GameLock::take(&p.out)?;
     let exe = crate::play::game_program(&p.out);
     let windows = exe.extension().is_some_and(|e| e == "exe");
     let level = o.compile_shaders.or_else(|| folder::folder_compile_shaders(&p.out)).unwrap_or(CompileShaders::Most);
@@ -1091,8 +1115,8 @@ pub fn read_only(
     r: &Reporter,
 ) -> Result<()> {
     folder::check_places(out, &work.dir, &[("work folder", &work.dir)], game)?;
-    let _lock = build_core::lock::WorkLock::take(&work.dir)?;
-    let _game_lock = build_core::lock::GameLock::take(out)?;
+    let _lock = build_base::lock::WorkLock::take(&work.dir)?;
+    let _game_lock = build_base::lock::GameLock::take(out)?;
     r.stage(Stage::Read, "Reading your game files");
     std::fs::create_dir_all(out).at(out)?;
     st.game.read_exefs(game, &work.exefs, &work.finish(), r)?;
@@ -1108,7 +1132,7 @@ pub fn read_only(
 /// folder's record names it, so `update` builds from it.
 pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> Result<()> {
     folder::check_places(out, out, &[], game)?;
-    let _game_lock = build_core::lock::GameLock::take(out)?;
+    let _game_lock = build_base::lock::GameLock::take(out)?;
     r.stage(Stage::Read, "Indexing the game's romfs");
     std::fs::create_dir_all(out).at(out)?;
     if let GameSource::Nup(nup) = game
@@ -1182,19 +1206,6 @@ fn game_name(game: &GameSource) -> String {
     }
 }
 
-/// The lift alone, in work folder `work` (its image read before).
-pub fn lift_only(
-    root: &Path,
-    work: &Work,
-    stores: &Stores,
-    jobs: usize,
-    st: &Stages,
-    r: &Reporter,
-) -> Result<stages::Lifted> {
-    let _lock = build_core::lock::WorkLock::take(&work.dir)?;
-    st.lift.lift(&alone_ask(root, work, stores, jobs), r)
-}
-
 /// The lift a stage run alone asks for (the tree's guest profile).
 fn alone_ask(root: &Path, work: &Work, stores: &Stores, jobs: usize) -> LiftAsk {
     LiftAsk {
@@ -1221,7 +1232,7 @@ pub fn compile_only(
     st: &Stages,
     r: &Reporter,
 ) -> Result<build_compile::Built> {
-    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
+    let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
     r.stage(Stage::Compile, "Compiling the game");
     let mut c = compile_options(p, upscalers, None)?;
     c.settings.release = env("RX_RELEASE").as_deref() == Some("1");
@@ -1334,6 +1345,51 @@ echo '@@done shaders'
         assert_eq!((s.ngx_sdk, s.sl_sdk), (None, None));
         let mut s = build_compile::Settings::from_lookup(vars(false));
         assert!(matches!(asked_sdks(&mut s, &[Upscaler::Dlss]), Err(Error::Player { code: "dlss_sdk_missing", .. })));
+    }
+
+    #[test]
+    fn the_openxr_loader_goes_beside_the_game_with_its_notices() {
+        let root = crate::scratch("openxr-loader");
+        let places = Places {
+            root: root.join("tree"),
+            out: root.join("game"),
+            work: Work::at(root.join("work")),
+            stores: Stores { root: root.join("stores") },
+            jobs: 1,
+        };
+        let notices = places.root.join("third_party/openxr");
+        std::fs::create_dir_all(notices.join("src/external/jsoncpp")).unwrap();
+        for f in ["Apache-2.0.txt", "src/external/jsoncpp/LICENSE", "PROVENANCE.md"] {
+            std::fs::write(notices.join(f), f).unwrap();
+        }
+        std::fs::create_dir_all(&places.work.build).unwrap();
+        for (windows, loader) in [(true, build_compile::OPENXR_LOADER_DLL), (false, build_compile::OPENXR_LOADER_SO)] {
+            let exe = places.work.build.join(build_core::game_layout::program_name(windows));
+            std::fs::write(&exe, b"the game").unwrap();
+            let built = build_compile::Built { game: Some(exe), ..build_compile::Built::default() };
+            let into = |files: &[(PathBuf, PathBuf)]| -> Vec<PathBuf> {
+                files.iter().map(|(_, to)| to.strip_prefix(&places.out).unwrap().to_path_buf()).collect()
+            };
+            // (a builder without tools.lock's openxr: the compile put none in the build folder, and none is installed)
+            let _ = std::fs::remove_file(places.work.build.join(loader));
+            let (files, _) = finished_files(&places, &built, windows).unwrap();
+            assert!(!into(&files).contains(&PathBuf::from(loader)), "{windows}: no loader made, none installed");
+            std::fs::write(places.work.build.join(loader), b"the loader").unwrap();
+            let (files, _) = finished_files(&places, &built, windows).unwrap();
+            let placed = into(&files);
+            // (a macOS build, the same call on a Mac: MACOS_BESIDE, no loader)
+            let ships = windows || !cfg!(target_os = "macos");
+            assert_eq!(placed.contains(&PathBuf::from(loader)), ships, "{windows}: beside the executable, {placed:?}");
+            for f in ["Apache-2.0.txt", "src/external/jsoncpp/LICENSE", "PROVENANCE.md"] {
+                let at = Path::new("data/licenses/openxr").join(f);
+                assert!(placed.contains(&at), "{windows}: {}", at.display());
+            }
+            let other = if windows { build_compile::OPENXR_LOADER_SO } else { build_compile::OPENXR_LOADER_DLL };
+            std::fs::write(places.work.build.join(other), b"the other system's").unwrap();
+            let (files, _) = finished_files(&places, &built, windows).unwrap();
+            assert!(!into(&files).contains(&PathBuf::from(other)), "{windows}: the other system's loader is not taken");
+            std::fs::remove_file(places.work.build.join(other)).unwrap();
+        }
     }
 
     #[test]

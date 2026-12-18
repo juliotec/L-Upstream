@@ -1,6 +1,9 @@
 // The programs a start reads in to note the state lists' pipelines are let go once noted, their records back in the program
 // cache's list (vk_draw.cpp state_list_prepare, vk_progcache.cpp program_cache_give_back, cut, on a real cache file): a first
 // start on a Steam Machine held 4.7 GB of their modules and made their pipelines in play. RX_VK_STATE_GIVE_BACK=0 keeps them.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
+#include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
+#include "gpu/vk/private_memory.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include <array>
 #include "std_all.h"
@@ -67,7 +70,9 @@ namespace mkwvk {
 
 struct Dev {
     uintptr_t device = 1;
+    struct { bool set_for_lengths = false; } policy;   // (device_policy.h: no array lengths here)
 } dev;
+inline uint32_t program_cache_format() { return 6; }   // (vk_progcache.cpp: MoltenVK's format, so every field is written and read)
 
 struct UseCounters {
     int64_t loads = 0, load_ns = 0;
@@ -104,6 +109,7 @@ void vkDestroyShaderModule(uintptr_t, VkShaderModule m, const void*) {
     --active_modules;
 }
 
+struct SegSig { uint64_t hash = 0; };   // (Program::seg: no segmented variant here)
 #include "cut/seed_types.inc"
 ;
 #include "cut/give_back_given.inc"
@@ -139,10 +145,14 @@ void disk_init() {}
 void programs_load_wait(uint64_t) {}
 void module_id_learned(uint64_t, uint64_t, VkShaderModule) {}
 void descriptor_arrays_note(const Program&) {}   // (the census of indexed descriptor arrays, vk_programs.cpp: none here)
+void program_note_loaded(const Program&) {}      // (cached compute WMMA16 fit check, vk_shader.cpp: none here)
 namespace rt {   // (the ray tracing rows, vk_rt.h: off here)
 bool on() { return false; }
 void scene_program_translated(const Program&, const std::vector<std::vector<uint32_t>>&) {}
 }   // namespace rt
+// (longshot, #1449: the mesh capture's kept SPIR-V, vk_temporal.h: no program is listed here)
+bool temporal_meshcap_program(uint64_t) { return false; }
+void temporal_meshcap_translated(uint64_t, uint64_t, const std::vector<std::vector<uint32_t>>&) {}
 bool env_on(const char*) { return false; }
 #define PROF_EXACT() ((void)0)
 

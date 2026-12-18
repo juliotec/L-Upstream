@@ -13,9 +13,8 @@ instance is made, so a change takes a restart. A run with no window starts the h
 
 ## The start
 
-1. Before the instance: the OpenXR loader (`openxr_loader.dll` in the executable's folder or the game folder,
-   `libopenxr_loader.so.1` of the system: [the player's](../../user/advanced.md#headset), never shipped) is opened by name,
-   then the active runtime, then its headset. The instance extensions it asks for are added.
+1. Before the instance: the OpenXR loader is opened ([the loader](#the-loader)), then the active runtime, then its
+   headset. The instance extensions it asks for are added.
 2. Before the device: the GPU it drives must be the game's, and the device has every extension it asks for. With more than
    one GPU the player chooses the headset's in **GPU device**: the game does not move to it by itself.
 3. `start`: the session on the replay's own device, on a queue of its own, then the thread.
@@ -26,6 +25,27 @@ and, for Monado and WiVRn, its socket; another runtime spoken to through a socke
 confined) may not be reached with it on, and then looks like no runtime. With the sandbox on, quit and start the game
 after turning the row on: a restart from the Insert menu keeps the sandbox's rules of the run before. On Windows the
 sandbox gives a headset nothing yet: leave it off (the default).
+
+## The loader
+
+A build whose builder carries the tool (every release's) puts Khronos' OpenXR loader, of the version of `third_party/openxr`'s headers, beside the game's executable:
+tools.lock's `openxr` (`openxr_loader.dll`, Khronos' own x64 build; `libopenxr_loader.so.1`, built from OpenXR-SDK by
+`builder/tools/linux-x64/openxr.sh`), which the compile copies from `LONGSHOT_OPENXR` ([the build](build.md#build-switches))
+and the finish installs with its notices in `data/licenses/openxr/` (`third_party/openxr/PROVENANCE.md` says where each
+comes from). A builder without the tool, a developer's own, puts none there, and takes out one an earlier build put there
+(a player's own copy stays).
+
+The game looks for it only when the row is on, in `headset_rules.h`'s `loader_places` order, and takes the first that
+opens and gives `xrGetInstanceProcAddr` (`first_loader`: a library of that name without it is closed and the search goes
+on):
+
+- **Windows:** `openxr_loader.dll` by the system's search, which starts in the executable's folder (the one the build put
+  there), then the game folder's.
+- **Linux:** `libopenxr_loader.so.1` by the system's search first (a distribution's package, the loader the runtimes
+  there are set up with: Monado, WiVRn, SteamVR's), then the game folder's, only when the system has none that works. The
+  [sandbox](sandbox.md) maps a shared object beside the executable, so it opens confined too.
+
+The log's `vk: headset: the OpenXR loader <file>` line names the file it took.
 
 ## The picture
 
@@ -55,7 +75,7 @@ runtime binds the one in the player's hands; the log names it (`vk: headset: con
 thread reads them at each frame it runs and keeps a copy; with no frame for 200 ms (the headset taken off) there are none.
 
 `host/headset_pad.c` takes that copy as a pad's (`mkwvk_headset_pad`, looked up by name, `host/rx_backend.c`), in
-`host/nn_hid.c pads_read`, before the player's Button mapping, so its page binds them as any pad's:
+`host/nn_hid.c pads_read`, before the player's bindings, so its page binds them as any pad's:
 
 | Controller | Pad | The game, by default |
 |---|---|---|
@@ -67,7 +87,7 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 | Left Menu | Start | Plus |
 
 The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. They give no Back
-(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Button mapping page puts the game's Minus
+(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Bindings page puts the game's Minus
 or D-pad on one of their buttons, and the menu opens from the keyboard. While they are there the pads count with the
 game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
 ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a
@@ -155,3 +175,8 @@ The thread records into a command buffer of its own, outside the recorder (`gpu/
 | The game closes | The session is asked to stop, the thread joined; 2 s at most. A close while the start makes the session lets it go, and no thread starts after a close. A copy the GPU has not finished by then is left with the session, its swapchain and the copy's pool for the process's exit, never destroyed under it (`gpu/vk/tests/headset/headset_close_gpu.cpp`) |
 | The GPU lost | As without a headset |
 | The runtime stalls in a call that may use the queue | On the session's own queue, its screen in the headset stops and the replay's submits go on (the line above names a call made through `held()`). The controllers are read at each frame, so after 200 ms they are gone as a pad (`hid: VR controllers gone`, their buttons let go) until the frames come again |
+
+## Without a headset
+
+[The fake headset](fake-headset.md) is an OpenXR runtime for tests: `dev.py smoke --headset` runs the game headless with it
+and checks the session, its frames, the controllers' presses as the game's pad and what each eye sees (Linux).

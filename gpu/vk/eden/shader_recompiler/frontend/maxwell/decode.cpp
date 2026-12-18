@@ -110,7 +110,7 @@ constexpr std::array<Entry, NUM_OPCODES> BuildSorted() {
 
 constexpr std::array<Entry, NUM_OPCODES> const SORTED = BuildSorted();
 
-// F5: the grouping holds only if every encoding fixes the top 3 bits of the
+// The grouping holds only if every encoding fixes the top 3 bits of the
 // opcode field (bits 63, 62, 61 of the insn) - a wildcard there would let one
 // encoding be reachable from more than one group, which the table cannot
 // represent. Check it at compile time.

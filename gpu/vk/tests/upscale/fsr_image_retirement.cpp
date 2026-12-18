@@ -2,6 +2,7 @@
 // only once the GPU completed their last use: not by CPU frames, issued or batched signals, or out-of-order retirement.
 // The real submission code of vk_replay.cpp over a queue that runs only on advance(). One process per case.
 #define _CRT_SECURE_NO_WARNINGS
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "settings_stand_in.h"
 #include <vulkan/vulkan.h>
@@ -54,6 +55,7 @@ std::condition_variable rec_map_cv;
 std::atomic<bool> pend_held{false};
 std::map<uint64_t,uint64_t> value_rec;
 std::vector<uint64_t> rec_open_values;
+std::set<uint64_t> value_whole;   // (the submissions recorded whole: the render thread's waits, vk_replay.cpp)
 struct { std::vector<VkCommandBufferSubmitInfo> cbs; uint64_t signal = 0, rec = 0; bool any_signal = false; uint64_t reflex = 0; } pend;
 uint64_t reflex_frame() { return 0; }   // (vk_reflex.cpp: no Reflex here)
 const void* reflex_submit_id(const void* next, uint64_t = ~0ull) { return next; }   // (vk_reflex.cpp: no tag without Reflex)
@@ -73,6 +75,12 @@ void gprof_submitted(int slot, bool) {
     flushed_slot = -1;
 }
 void gpu_time_end(Recording&) {}
+void perf_part_submit(int) {}   // (PerfInstr T1: the part's submit on the CPU's clock; RX_VK_GPU_TIMELINE off here)
+void perf_part_held(int) {}
+void perf_batch_sent() {}
+struct Texture;
+Texture* bench_hash_tex = nullptr;   // (PerfInstr B1: no bench here)
+bool perf_bench_copy(Texture*, VkCommandBuffer) { return false; }
 void end_pass(VkCommandBuffer) {}
 void flush_ub_updates(VkCommandBuffer) {}
 void memory_end_submission(VkCommandBuffer, uint64_t) {}

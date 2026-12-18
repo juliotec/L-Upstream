@@ -59,7 +59,7 @@ makes them again as they are drawn (from the driver's pipeline cache once it has
 | push descriptors | AO and sun shadows, GI, reflections |
 | null descriptors | reflections |
 | `VK_EXT_opacity_micromap` (optional; `RX_VK_RT_OMM=0` turns it off) | alpha-tested models, foliage cards and the ground's holes cut by their alpha in the structure; without it they are whole triangles |
-| `VK_KHR_ray_tracing_position_fetch` (optional; `RX_VK_RT_FETCH=0`) | the geometric normal of a hit, for GI's and the reflections' off-screen hits |
+| `VK_KHR_ray_tracing_position_fetch` (optional; `RX_VK_RT_FETCH=0`; off by default on AMD's Windows driver with the proprietary shader compiler, `=1` forces it) | the geometric normal of a hit, for GI's and the reflections' off-screen hits |
 
 The extensions are asked for whenever the device has them (`RX_VK_RT=0` asks for none): the rows change while the game
 runs, and a device's extensions are chosen once. The log says what was found: `vk: rt: this device has no <extension>:
@@ -244,10 +244,11 @@ copy made on a thread). `rt_scene_mesh.comp` turns the positions into world tria
 every 4th frame like the mesh draws. Its instances are `0x80`: the sun and the reflections take them,
 AO does not. On by default (`RX_VK_RT_XFB=0` turns it off): it was off for a day after the device was lost in the Market on a run's
 first capture of two particle draws. Found since: with threaded rendering the capture's three calls reached the command
-buffer at once from the replay thread, ahead of the queued pass and pipeline they belong to; they now wait for the
-recorder thread first (`boundary(B_DIRECT)`, as the structure builds do), and a capture asked for belongs to the thread
-that asked. A core-validation run with it on (Kokiri -> Market) then showed none of the lost run's messages and lost
-nothing, as did a stress run Kokiri -> Market -> drawbridge -> Hyrule Field with the falling leaves' capture. The extension is asked for whenever the device lists it and `RX_VK_RT` is not 0, as the others are (the rows change
+buffer at once from the replay thread, ahead of the queued pass and pipeline they belong to. They were first made to wait
+for the recorder thread (`boundary(B_DIRECT)`, as the structure builds do) and now go through the recorder themselves, in
+their place among the pass's commands (`xfb_capture_begin`, `xfb_capture_end`); a capture asked for belongs to the thread
+that asked. With the waits, a core-validation run with it on (Kokiri -> Market) showed none of the lost run's messages
+and lost nothing, as did a stress run Kokiri -> Market -> drawbridge -> Hyrule Field with the falling leaves' capture. The extension is asked for whenever the device lists it and `RX_VK_RT` is not 0, as the others are (the rows change
 while the game runs); `RX_VK_RT_XFB=0` turns the capture off, not the extension. In the
 Lost Woods the status line's count of cascade draws left out went from 5.5 a frame to none. The same leaf seen by two
 cascades is in twice, at the same place. The capturing vertex stage is made from the program's SPIR-V: a program translated in this run
@@ -772,6 +773,7 @@ command buffer's recording order, and the passes after need them at once).
 | `RX_VK_RT_REMEMBER=0` | static models out of the camera's view not kept as casters (interiors lose their roofs) |
 | `RX_VK_RT_ALPHA=0` | on a device with no opacity micromaps, the cut-outs' opacity is not baked into a buffer (the micromaps' bake, level 4 or 5) and tested in the rays' candidate loop: fences, plant cards and leaves then stay whole triangles. On by default. Terrain holes stay whole triangles: [Cut-outs without micromaps](#cut-outs-without-micromaps) |
 | `RX_VK_RT_OMM=0`, `RX_VK_RT_FETCH=0` | no micromaps (cut-outs are whole triangles, or baked bits), no position fetch |
+| `RX_VK_RT_FETCH=1` | position fetch on where it is off by default (AMD's Windows driver with the proprietary shader compiler: forcing it can lose the device on a capable card, as GI's and the reflections' fetch shaders did on the reported RX 6900 XT, #3625) |
 | `RX_VK_RT_BLAS_MB=<n>`, `RX_VK_RT_SCRATCH_MB=<n>` | the memory the card decides: the bottom levels kept (an eighth of the video memory, 768 to 4096 MB), the acceleration structure builds' scratch (64 MB with mesh shaders, 192 without) |
 
 Every other number of the ray tracing (the AO's radius and rays, the sun's softness and gate, the history and filter lengths, GI's strength and

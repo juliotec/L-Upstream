@@ -65,7 +65,9 @@ std::deque<RecordingRes> res;
 thread_local RecordingRes* cur=nullptr;
 const uint64_t kStream=1024;
 constexpr VkBufferUsageFlags kStreamUse=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+VkBufferUsageFlags stream_usage(){return kStreamUse;}   // (DrawIdDirect: vk_draw.cpp adds the indirect usage on MoltenVK only; not this device)
 std::atomic<uint64_t> stream_extra{0},stream_grown{0},stream_peak{0},pools_extra{0};
+bool stream_grow_off() { return false; }
 #include "cut/dw_buffer_ref.inc"
 ;
 #include "cut/fsr_uo_uniform_upload.inc"
@@ -96,10 +98,14 @@ bool work_since_barrier=false;
 struct CmdBound { void reset() {} };   // (vk_draw.cpp's: what the command buffer has bound, forgotten by a new recording)
 CmdBound& bound() { static CmdBound b; return b; }
 void descriptors_disturbed() {}
+void mesh_batch_recording_begun(RecordingRes&) {}   // (MeshBatch: the slot's secondary command buffers back to their pool)
 std::unordered_map<int,int>& handle_hits() { static std::unordered_map<int,int> h;return h; }
 struct BankCache { uint64_t at=0; };
 std::array<std::array<BankCache,2>,2>& bank_cache() { static std::array<std::array<BankCache,2>,2> b;return b; }
 void make_dummies() {}
+std::atomic<uint64_t> seg_arena_made{0};   // (SegBind's arena bytes and null_storage: the arena is never taken here)
+void null_storage_make() {}
+void make_stand_ins() {}
 void make_depth_dummies() {}
 #include "cut/dsv_begin.inc"
 struct Use { BufferRef ref;std::vector<uint8_t> expected; };
@@ -128,6 +134,7 @@ void gprof_begin_recording(int,VkCommandBuffer,VkCommandBuffer){}
 void texture_complete_writes(uint64_t){}   // (vk_texture.cpp: the finished writes' bookkeeping)
 namespace fps_stats { enum RenderPart { kRtWork, kRtGpu, kRtIdle }; }
 struct FpsRtWait { explicit FpsRtWait(int) {} ~FpsRtWait() {} };   // (vk_fps.h: the FPS counter's render lane, a scope)
+void perf_part_begin(int,VkCommandBuffer){}   // (PerfInstr T1: the recording's part on the GPU timeline; RX_VK_GPU_TIMELINE off here)
 uint64_t completed(){return 0;}
 void memory_recording_value(uint64_t,uint64_t){} void memory_recording_part(uint64_t){} void texture_begin_recording(VkCommandBuffer,uint64_t){}
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){read_pending();pending.clear();return VK_SUCCESS;}

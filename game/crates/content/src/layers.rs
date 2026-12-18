@@ -72,13 +72,8 @@ fn under_or_at(key: &str, dir: &str) -> bool {
 
 /// [`Layers::fingerprint`] of one table: FNV-1a 64 over what it serves.
 fn table_print(table: &Table) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut eat = |bytes: &[u8]| {
-        for b in bytes.iter().chain(&[0xff]) {
-            h ^= u64::from(*b);
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
+    let mut h = crate::fnv::SEED;
+    let mut eat = |bytes: &[u8]| h = crate::fnv::mix(crate::fnv::mix(h, bytes), &[0xff]);
     for (key, e) in table.iter() {
         eat(key.as_bytes());
         eat(&[u8::from(e.is_dir)]);
@@ -105,7 +100,7 @@ fn table_print(table: &Table) -> u64 {
 
 /// FNV-1a 64 of a key: the opened paths' hash.
 fn key_hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
+    crate::fnv::hash(s.as_bytes())
 }
 
 /// One layer's copy of a path.
@@ -132,6 +127,9 @@ pub struct Entry {
     is_dir: bool,
     copies: Vec<LayerCopy>,
     made: Option<PathBuf>,
+    /// The copies a made file took the place of ([`Builder::take_copy`]: the file an asset patch applied onto, an
+    /// alias's), served again when the made file is dropped ([`Builder::drop_gone`]) and they are still there.
+    under: Vec<LayerCopy>,
     /// Its first open is logged: claimed atomically, by the thread that writes the line.
     logged: AtomicBool,
 }
@@ -143,6 +141,7 @@ impl Clone for Entry {
             is_dir: self.is_dir,
             copies: self.copies.clone(),
             made: self.made.clone(),
+            under: self.under.clone(),
             logged: AtomicBool::new(self.logged.load(Ordering::Relaxed)),
         }
     }
@@ -150,7 +149,14 @@ impl Clone for Entry {
 
 impl Entry {
     fn new(rel: &str) -> Entry {
-        Entry { rel: rel.to_owned(), is_dir: false, copies: Vec::new(), made: None, logged: AtomicBool::new(false) }
+        Entry {
+            rel: rel.to_owned(),
+            is_dir: false,
+            copies: Vec::new(),
+            made: None,
+            under: Vec::new(),
+            logged: AtomicBool::new(false),
+        }
     }
     /// The path as the last layer spells it.
     #[must_use]
@@ -259,17 +265,6 @@ pub enum LayersError {
     /// Another rebuild is under way.
     #[error("a rebuild of the layers is under way")]
     RebuildUnderWay,
-}
-
-impl LayersError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            LayersError::RebuildsOff => "layers.rebuilds_off",
-            LayersError::RebuildUnderWay => "layers.rebuild_under_way",
-        }
-    }
 }
 
 impl Table {
@@ -395,8 +390,30 @@ impl Builder<'_> {
         }
         let p = self.table.paths.entry(key.to_owned()).or_insert_with(|| Entry::new(rel));
         p.copies.clear();
+        p.under.clear();
         p.is_dir = false;
         p.made = Some(absent.to_owned());
+    }
+
+    /// Layer `layer`'s copy of `key` at `host` taken out (the file an asset patch applies onto, replaced by the made
+    /// one: `crate::merge`), and kept under it, to be served again if the made file is dropped. Whether it was there.
+    pub fn take_copy(&mut self, key: &str, layer: usize, host: &Path) -> bool {
+        let Some(p) = self.table.paths.get_mut(key) else { return false };
+        let Some(i) = p.copies.iter().position(|c| c.layer == layer && c.host == host) else { return false };
+        let c = p.copies.remove(i);
+        p.under.push(c);
+        true
+    }
+
+    /// Undoes [`Builder::take_copy`]: layer `layer`'s copy of `key` at `host`, kept under it, put back in its place in
+    /// the layers' order (a made file that could not be added). Whether it was there.
+    pub fn put_back_copy(&mut self, key: &str, layer: usize, host: &Path) -> bool {
+        let Some(p) = self.table.paths.get_mut(key) else { return false };
+        let Some(i) = p.under.iter().position(|c| c.layer == layer && c.host == host) else { return false };
+        let c = p.under.remove(i);
+        let at = p.copies.iter().position(|c| c.layer > layer).unwrap_or(p.copies.len());
+        p.copies.insert(at, c);
+        true
     }
 
     /// Layer `layer`'s copy of a file made in `modcache/` for it (an asset patch applied, `crate::merge`), put in
@@ -580,11 +597,13 @@ impl Builder<'_> {
         let p = self.table.paths.entry(key.to_owned()).or_insert_with(|| Entry::new(key));
         p.copies.clear();
         p.made = None;
+        p.under.clear();
         p.is_dir = false;
         // (none before: the game's own file, as a path with no copy and nothing made is)
         if let Some(was) = was {
             p.copies = was.copies;
             p.made = was.made;
+            p.under = was.under;
             p.is_dir = was.is_dir;
             p.rel = was.rel;
         }
@@ -595,6 +614,7 @@ impl Builder<'_> {
     pub fn drop_to_game(&mut self, key: &str) {
         if let Some(p) = self.table.paths.get_mut(key) {
             p.copies.clear();
+            p.under.clear();
             p.made = None;
             p.is_dir = false;
         }
@@ -621,7 +641,20 @@ impl Builder<'_> {
             if (made_lost && (p.made.is_some() || p.copies.iter().any(|c| c.made)))
                 || p.made.as_deref().or(p.copies.last().map(|c| c.host.as_path())).is_some_and(&gone)
             {
-                p.copies.clear();
+                // (a copy a made file took the place of, still there, is served again in its layer's place: an alias's
+                // copy whose asset patch was removed is served as it is, not lost until the next start. The files the
+                // mods ship whole that are still there stay beside it, so a higher one that was served stays served)
+                if p.under.is_empty() {
+                    p.copies.clear();
+                } else {
+                    let mut kept: Vec<LayerCopy> =
+                        std::mem::take(&mut p.copies).into_iter().filter(|c| !c.made && !gone(&c.host)).collect();
+                    for c in std::mem::take(&mut p.under).into_iter().filter(|c| !gone(&c.host)) {
+                        let at = kept.iter().position(|k| k.layer > c.layer).unwrap_or(kept.len());
+                        kept.insert(at, c);
+                    }
+                    p.copies = kept;
+                }
                 p.made = None;
                 p.is_dir = false;
             }
@@ -1013,6 +1046,15 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_and_the_fingerprint_hash_stay_fnv_1a() {
+        assert_eq!(key_hash("pack/actor/a.pack.zs"), 0x7e11_4e4b_a603_abb6);
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        add(&mut b, "x", "/m/x", 1);
+        assert_eq!(table_print(b.table()), 0x9de1_79f4_b6e6_12f1);
+    }
+
+    #[test]
     fn keys_are_lower_case_with_slashes() {
         assert_eq!(key("UI\\Tex/A.ZS"), "ui/tex/a.zs");
     }
@@ -1032,6 +1074,28 @@ mod tests {
         assert_eq!(layers.resolve("pack/A.pack"), Some(PathBuf::from("/m1/A.PACK")));
         assert_eq!(layers.resolve("Pack/B.pack"), None, "the game's own");
         assert_eq!(layers.file("Pack/A.pack"), Some(PathBuf::from("/m1/A.PACK")));
+    }
+
+    /// A copy taken out for a made file (`take_copy`) and put back (`put_back_copy`, when the made file is not added)
+    /// is in its place in the layers' order again, and served as before.
+    #[test]
+    fn a_copy_put_back_is_in_its_place_again() {
+        host_sys::fake::reset();
+        let layers = Box::new(Layers::new());
+        let mut b = layers.builder();
+        for layer in 0..3 {
+            add(&mut b, "Made/A.bin", &format!("/m{layer}/A.bin"), layer);
+        }
+        let layers_of =
+            |b: &Builder<'_>| b.find("made/a.bin").unwrap().copies().iter().map(|c| c.layer).collect::<Vec<_>>();
+        assert!(b.take_copy("made/a.bin", 1, Path::new("/m1/A.bin")));
+        assert_eq!(layers_of(&b), [0, 2]);
+        assert!(!b.put_back_copy("made/a.bin", 1, Path::new("/m0/A.bin")), "not the copy taken");
+        assert!(b.put_back_copy("made/a.bin", 1, Path::new("/m1/A.bin")));
+        assert_eq!(layers_of(&b), [0, 1, 2]);
+        assert!(!b.put_back_copy("made/a.bin", 1, Path::new("/m1/A.bin")), "once");
+        b.publish();
+        assert_eq!(layers.resolve("Made/A.bin"), Some(PathBuf::from("/m2/A.bin")));
     }
 
     #[test]

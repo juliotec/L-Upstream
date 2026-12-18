@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{
     Arc, LazyLock, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use crate::fixes::high_fps::MovieTime;
@@ -29,6 +29,8 @@ const Y: u64 = 1 << host_sys::input::HID_BITS[3];
 const DIRECTIONS: u64 = 0xf << 12;
 const UI_INPUT: u64 = 1 | DIRECTIONS;
 const PAGE_INPUT: u64 = L | R | UI_INPUT | (1 << 2) | Y;
+/// Plus and Minus, which close the Minus menu's panel as Back does.
+const PLUS_MINUS: u64 = 1 << 10 | 1 << 11;
 
 #[derive(Clone, Debug)]
 pub(super) struct Page {
@@ -52,13 +54,19 @@ pub enum PagePlacement {
     Before(PageId),
     /// Place the tab after the given stock tab.
     After(PageId),
+    /// Place the tab in the Minus menu's panel, after its Map (its last page), in registration order.
+    AfterMap,
 }
+
+/// The gap of the pages placed in the Minus menu's panel: outside the pause menu's order.
+const PANEL_GAP: usize = usize::MAX;
 
 impl PagePlacement {
     fn gap(self) -> usize {
         match self {
             Self::Before(page) => index(page),
             Self::After(page) => index(page) + 1,
+            Self::AfterMap => PANEL_GAP,
         }
     }
 }
@@ -288,6 +296,8 @@ struct Scene {
     input_closed: bool,
     // A recent native draw can outlive a close observed on the script thread.
     manager_closed: bool,
+    // Native updates in the new visit, independent of whether Link updated between visits.
+    reopen_updates: u8,
     // Stock-only caption clicks wait for the native slide before requesting a turn.
     stock_click: Option<(PageId, i64)>,
     selected: Option<u64>,
@@ -428,6 +438,15 @@ impl Scene {
         self.consumed_input = Default::default();
     }
 
+    // The first update can still show the previous category. With no opening
+    // animation to sample, wait for the next update of this visit.
+    fn reopening_body_ready(&self) -> bool {
+        match self.body_animation {
+            Some((alpha, _)) => self.reopen_updates > 0 && alpha > 0.0,
+            None => self.reopen_updates >= 2,
+        }
+    }
+
     fn reopen_input(&mut self) {
         if self.input_closed {
             self.begin_visit();
@@ -531,11 +550,112 @@ struct Controls {
     reorder: bool,
 }
 
+/// The overlay's page (its `+0x354`) on the Minus menu's panel's Map.
+pub(in crate::menus) const PANEL_MAP: u32 = 3;
+/// The panel's pages (its `+0x354`): Key Items, Threads of Time and the Map. The pause menu's are others (Collection 7,
+/// Equipment 4, Items 5, System 8), so the field alone tells the two menus apart.
+pub(in crate::menus) const PANEL_PAGES: [u32; 3] = [10, 0, PANEL_MAP];
+/// The panel is open while its overlay updated within this; once Back, Plus or Minus has gone to the game, which
+/// closes it, or with no mod page shown.
+const PANEL_SEEN_NS: i64 = 100_000_000;
+/// With a mod page shown, a longer gap is a hitch, not the panel closing, while the game's pause manager holds its menu's
+/// pause (a window hidden by the desktop can draw under a frame a second): the page stays and keeps the controller. Up to
+/// this with the manager not known.
+const PANEL_HOLD_NS: i64 = 1_000_000_000;
+
+/// Whether a mod page still shows `gap` after the overlay's last update, `menu` the pause manager's word.
+fn panel_held(gap: i64, menu: impl FnOnce() -> Option<bool>) -> bool {
+    match menu() {
+        Some(open) => open,
+        None => gap < PANEL_HOLD_NS,
+    }
+}
+
+/// The Minus menu's panel (Key Items, Threads of Time, Map) and the pages placed after its Map. The game ignores R on
+/// the Map, its last page, so that press opens the first of them; L and R step through them, and L from the first
+/// returns to the Map, which stays the game's page underneath, hidden while a mod page shows. No native turn is asked.
+#[derive(Default)]
+struct Panel {
+    /// The overlay's page at its last update while the panel, not the pause menu, ran.
+    native: Option<u32>,
+    /// When that update ran (wall clock).
+    seen: i64,
+    /// The mod page shown, its input visit (a new one when a native window or the shell covers it) and its body's
+    /// identity (kept through a cover).
+    selected: Option<u64>,
+    visit: u64,
+    display: u64,
+    /// The page covered (the Insert menu, a native window): no input until a visible present returns it.
+    covered: bool,
+    /// The presses' source: a recording's while it plays.
+    playback: bool,
+    /// The left stick, which the page held, kept from the game until it is back to neutral.
+    left: bool,
+    presses: VecDeque<PagePress>,
+    footer_presses: Vec<u64>,
+    /// The footer actions the UI covers (a dropdown over them): their buttons do nothing.
+    covered_actions: Vec<u64>,
+    /// A turn's sound to play (right: toward the end).
+    cue: Option<bool>,
+    /// A mod page clicked on another page, and when: shown once the game is on its Map, within a second.
+    want: Option<(u64, i64)>,
+    /// The mod page shown as the panel closed: the next opening comes back to it.
+    last: Option<u64>,
+    /// That page, and when the panel opened again: shown once the game is on its Map, within a second.
+    resume: Option<(u64, i64)>,
+    /// The panel opened with the last update: its row, if the header still holds the last opening's, is not drawn yet.
+    opened: bool,
+    /// Buttons whose press the panel took, kept from the game until they are released.
+    consumed: u64,
+    /// The page's Back, given to the game when the page leaves it unused (as the pause menu's `native_back`).
+    back: Option<BackPulse>,
+    /// Back, Plus or Minus went to the game, which closes the panel.
+    closing: bool,
+}
+
+impl Panel {
+    fn clear_input(&mut self) {
+        self.presses.clear();
+        self.footer_presses.clear();
+        self.covered_actions.clear();
+        self.back = None;
+    }
+
+    /// As the pause menu's page: a cover retires the visit, so nothing queued before it reaches the page behind it.
+    fn cover(&mut self) {
+        if self.visit != 0 && !self.covered {
+            self.covered = true;
+            self.visit = next_input_key();
+            self.clear_input();
+        }
+    }
+
+    /// Starting playback supersedes pending live commands, as on the pause menu's page.
+    fn sync_playback(&mut self, playback: bool) {
+        if playback && !self.playback {
+            self.clear_input();
+        }
+        self.playback = playback;
+    }
+}
+
+/// The mod page the panel shows (0: none) and when its overlay last ran, for the draw hooks, without the registry.
+static PANEL_PAGE: AtomicU64 = AtomicU64::new(0);
+static PANEL_SEEN: AtomicU64 = AtomicU64::new(0);
+/// The header drew the panel's row with its mod tabs (its caption panes bound in this layout): R may open a page.
+static PANEL_ROW: AtomicBool = AtomicBool::new(false);
+
 struct Registry {
     pages: Arc<Vec<Page>>,
     order: Arc<Vec<Entry>>,
     caption_revision: u64,
     scene: Scene,
+    panel: Panel,
+    /// The panel's tab row: its three pages (as the pause menu's first three, whose caption panes they share), then
+    /// the pages after its Map; kept while it is the same, so the header sees no change.
+    panel_order: Arc<Vec<Entry>>,
+    /// Those pages' keys, in that order.
+    panel_keys: Vec<u64>,
     session: u64,
     held: Controls,
     recorded_held: Option<Controls>,
@@ -548,6 +668,9 @@ impl Default for Registry {
             order: Arc::clone(&STOCK_ORDER),
             caption_revision: 0,
             scene: Scene::default(),
+            panel: Panel::default(),
+            panel_order: Arc::default(),
+            panel_keys: Vec::new(),
             session: 0,
             held: Controls::default(),
             recorded_held: None,
@@ -556,6 +679,53 @@ impl Default for Registry {
 }
 
 impl Registry {
+    /// The pages placed after the panel's Map, in their order.
+    fn panel_pages(&self) -> impl Iterator<Item = u64> + '_ {
+        self.pages.iter().filter(|p| p.gap == PANEL_GAP && p.granted && p.visible).map(|p| p.key)
+    }
+
+    fn panel_has(&self, key: u64) -> bool {
+        self.pages.iter().any(|p| p.key == key && p.gap == PANEL_GAP && p.granted && p.visible)
+    }
+
+    /// Whether the panel is open at `wall`: its overlay seen lately (a hitch's longer gap kept for a mod page shown).
+    fn panel_open(&self, wall: i64) -> bool {
+        let gap = wall - self.panel.seen;
+        let held = self.panel.selected.is_some() && !self.panel.closing;
+        self.panel.native.is_some() && (gap < PANEL_SEEN_NS || held && panel_held(gap, manager_open))
+    }
+
+    /// The panel's mod page shown now: none once the panel has closed or the page has gone.
+    fn panel_page(&mut self, wall: i64) -> Option<u64> {
+        let open = self.panel_open(wall);
+        let page = self.panel.selected.filter(|&key| open && self.panel_has(key));
+        if !open {
+            self.panel.want = None;
+            self.panel.resume = None;
+            if self.panel.selected.is_some() {
+                self.panel.last = self.panel.selected;
+            }
+        }
+        if page != self.panel.selected {
+            self.panel_select(None);
+        }
+        page
+    }
+
+    fn panel_select(&mut self, to: Option<u64>) {
+        if self.panel.selected != to {
+            self.panel.selected = to;
+            self.panel.visit = to.map_or(0, |_| next_input_key());
+            self.panel.display = self.panel.visit;
+            self.panel.covered = false;
+            self.panel.clear_input();
+            PANEL_PAGE.store(to.unwrap_or(0), Ordering::Relaxed);
+            if crate::menus::trace() {
+                host_sys::log::info(&format!("menu: Minus menu panel page {to:?}"));
+            }
+        }
+    }
+
     fn strip_ready(&self) -> bool {
         self.scene.body_bound && self.scene.header_ready && self.order.len() > STOCK_PAGES.len()
     }
@@ -598,7 +768,10 @@ impl Registry {
         let page = self.pages.iter().find(|p| p.key == page)?;
         page.footer
             .iter()
-            .find(|a| matches(a) && a.available() && !self.scene.covered_actions.contains(&a.input_key))
+            .find(|a| {
+                let covered = [&self.scene.covered_actions, &self.panel.covered_actions];
+                matches(a) && a.available() && !covered.iter().any(|c| c.contains(&a.input_key))
+            })
             .map(|a| a.id)
     }
 
@@ -838,6 +1011,7 @@ pub fn change_footer_action(page: u64, id: u64, change: FooterChange<'_>) {
         && page.change_action(id, change)
     {
         r.scene.footer_presses.retain(|&press| press != id);
+        r.panel.footer_presses.retain(|&press| press != id);
     }
 }
 
@@ -849,16 +1023,27 @@ pub fn remove_footer_action(page: u64, id: u64) {
         page.rebuild_shortcuts();
     }
     r.scene.footer_presses.retain(|&press| press != id);
+    r.panel.footer_presses.retain(|&press| press != id);
 }
 
 /// Take page footer actions and the visit that produced them under the same lock.
 pub fn take_footer_presses() -> (u64, Vec<u64>) {
     let mut r = lock(&REGISTRY);
+    if r.panel_page(host_sys::time::now_ns()).is_some() {
+        return (r.panel.visit, std::mem::take(&mut r.panel.footer_presses));
+    }
     (r.scene.visit, std::mem::take(&mut r.scene.footer_presses))
 }
 
 /// An earlier callback may have disabled the action or left and reopened the same page.
 pub fn footer_action_available(visit: u64, page: u64, id: u64) -> bool {
+    {
+        let mut r = lock(&REGISTRY);
+        if visit != 0 && visit == r.panel.visit {
+            return r.panel_page(host_sys::time::now_ns()) == Some(page)
+                && r.live_action(page, |a| a.id == id).is_some();
+        }
+    }
     // The game can keep the selected tab cached after a listener closes the menu.
     if visit == 0 || !menu_open() || crate::menus::pause_page_covered() {
         return false;
@@ -871,6 +1056,17 @@ pub fn footer_action_available(visit: u64, page: u64, id: u64) -> bool {
 /// Queue a click or focused confirmation from the shared footer. Delayed input from an
 /// outgoing or released page is discarded.
 pub fn activate_footer_action(visit: u64, input_key: u64) {
+    {
+        let mut r = lock(&REGISTRY);
+        if visit != 0 && visit == r.panel.visit {
+            if let Some(page) = r.panel_page(host_sys::time::now_ns())
+                && let Some(id) = r.live_action(page, |a| a.input_key == input_key)
+            {
+                r.panel.footer_presses.push(id);
+            }
+            return;
+        }
+    }
     if crate::menus::pause_page_covered() || !menu_open() {
         return;
     }
@@ -891,6 +1087,12 @@ fn activate_open_footer(visit: u64, input_key: u64) {
 /// Each covered pair identifies the visit and the displayed action's current input key.
 pub fn set_covered_actions(covered: &[(u64, u64)]) {
     let mut r = lock(&REGISTRY);
+    let panel = &mut r.panel;
+    let live = panel.selected.is_some() && panel.visit != 0;
+    panel.covered_actions.clear();
+    if live {
+        panel.covered_actions.extend(covered.iter().filter_map(|&(visit, key)| (visit == panel.visit).then_some(key)));
+    }
     let scene = &mut r.scene;
     let live = scene.selected.is_some() && scene.visit != 0;
     scene.covered_actions.clear();
@@ -917,6 +1119,52 @@ pub(super) fn tabs() -> Tabs {
     }
 }
 
+/// The panel's stock pages in its tab row: Key Items, Threads of Time and the Map, on the caption panes of the pause
+/// menu's first three tabs.
+pub(super) const PANEL_STOCK: usize = 3;
+
+/// The Minus menu panel's tabs while it is open with mod pages after its Map, and the caption its game page has
+/// (0 Key Items, 1 Threads of Time, 2 the Map).
+pub(super) fn panel_tabs() -> Option<(Tabs, usize)> {
+    let mut r = lock(&REGISTRY);
+    let wall = host_sys::time::now_ns();
+    let native = match r.panel.native.filter(|_| r.panel_open(wall))? {
+        10 => 0,
+        PANEL_MAP => 2,
+        _ => 1,
+    };
+    let order: Vec<Entry> = STOCK_PAGES[..PANEL_STOCK]
+        .iter()
+        .map(|page| Entry::Stock(page.id))
+        .chain(
+            r.pages
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.gap == PANEL_GAP && p.granted && p.visible)
+                .map(|(i, _)| Entry::Custom(i)),
+        )
+        .collect();
+    if order.len() == PANEL_STOCK {
+        return None;
+    }
+    // (its pages by key too: one added again after a reload takes the index of the one before it)
+    let keys: Vec<u64> = r.panel_pages().collect();
+    if *r.panel_order != order || r.panel_keys != keys {
+        r.panel_order = Arc::new(order);
+        r.panel_keys = keys;
+    }
+    let custom = r.panel_page(wall);
+    Some((
+        Tabs {
+            pages: Arc::clone(&r.pages),
+            order: Arc::clone(&r.panel_order),
+            custom,
+            caption_revision: r.caption_revision,
+        },
+        native,
+    ))
+}
+
 pub(in crate::menus) fn started(screen: u64) {
     let mut r = lock(&REGISTRY);
     // The game can reuse the same screen address on the next opening.
@@ -936,7 +1184,8 @@ pub(in crate::menus) fn header_ready(ready: bool) {
 }
 
 pub(in crate::menus) fn take_cue() -> Option<bool> {
-    lock(&REGISTRY).scene.cue.take()
+    let mut r = lock(&REGISTRY);
+    r.panel.cue.take().or_else(|| r.scene.cue.take())
 }
 
 /// A replacement body can keep stock focus and turns without the panes that advance
@@ -952,12 +1201,28 @@ pub(super) fn unbound(screen: u64, destination: Option<PageId>) {
     s.last_native_turn = None;
     if s.body_bound {
         s.body_bound = false;
+        s.reopen_updates = 0;
         s.header_ready = false;
         s.settled = false;
         s.body_animation = None;
         s.jump.take_if(|jump| jump.custom.is_some());
         s.return_to = None;
         s.release_body();
+    }
+}
+
+/// The game replaced the parked category without a turn. Retire the old visit
+/// before placing the new body, without starting a second animation or sound.
+pub(super) fn refocus(screen: u64, page: PageId) {
+    let mut r = lock(&REGISTRY);
+    let scene = &mut r.scene;
+    if scene.screen == screen {
+        scene.native = Some(page);
+        scene.return_to = None;
+        scene.last_native_turn = None;
+        scene.jump = None;
+        scene.stock_click = None;
+        scene.release_body();
     }
 }
 
@@ -976,6 +1241,10 @@ pub(in crate::menus) fn native(
     s.body_bound = true;
     s.native = selected;
     s.body_animation = animation;
+    if s.manager_closed {
+        // Closing frames can still paint the old category after the manager lets go.
+        s.reopen_updates = if manager_open() == Some(false) { 0 } else { s.reopen_updates.saturating_add(1) };
+    }
     s.settled = settled.is_some();
     if s.motion.as_ref().is_some_and(|m| m.progress(now) >= 1.0) {
         s.motion = None;
@@ -1091,11 +1360,30 @@ pub fn wheel_turn(visit: u64, right: bool) {
 
 /// Use the game's regular Back after the UI has checked foreground windows.
 pub fn pointer_back(visit: u64) {
+    if panel_back(visit) {
+        return;
+    }
     with_pointer_visit(visit, |_, _| host_sys::input::tap(crate::menus::BACK_TAP));
+}
+
+/// Back for the Minus menu's panel's mod page (`visit`), which the page left unused: the game's, which closes the
+/// panel. False when `visit` is not the panel's.
+fn panel_back(visit: u64) -> bool {
+    let mut r = lock(&REGISTRY);
+    if visit == 0 || visit != r.panel.visit {
+        return false;
+    }
+    if r.panel_page(host_sys::time::now_ns()).is_some() && !crate::menus::pause_page_covered() {
+        r.panel.back = Some(BackPulse::Pending);
+    }
+    true
 }
 
 /// Return Back to the game only after the UI has handled all earlier presses.
 pub fn controller_back(visit: u64) {
+    if panel_back(visit) {
+        return;
+    }
     // filter_for_screen checks visibility again on each read, including the first
     // one after a drawing stall when the overlay may not have been refreshed yet.
     if manager_open() == Some(false) || crate::menus::pause_page_covered() {
@@ -1146,6 +1434,9 @@ fn route_read(input: Controls, visible: bool, wall_ns: i64, playback: bool, canc
         r.scene.consumed_input[1] = ConsumedInput::default();
         std::mem::replace(&mut r.held, input)
     };
+    if let Some(routed) = route_panel(&mut r, input, previous, wall_ns, playback, cancel, hosted) {
+        return routed;
+    }
     if !visible || r.scene.manager_closed {
         r.scene.close_input();
         return (input.buttons, false);
@@ -1158,6 +1449,151 @@ fn route_read(input: Controls, visible: bool, wall_ns: i64, playback: bool, canc
     let consumed = &mut r.scene.consumed_input[usize::from(playback)];
     consumed.left = input.left != 0 && (mask_left || consumed.left);
     (buttons, mask_left || consumed.left)
+}
+
+/// A controller read while the Minus menu's panel is open (None: it is not). R on the Map opens the first mod page; on
+/// a mod page L and R step through them (L from the first back to the Map), Plus and Minus close the panel as the game
+/// does, and the page takes the rest, Back included (it gives Back to the game when it leaves it unused, as on the
+/// pause menu), the game seeing none of it; the left stick it held stays from the game until it is back to neutral.
+fn route_panel(
+    r: &mut Registry,
+    input: Controls,
+    previous: Controls,
+    wall: i64,
+    playback: bool,
+    cancel: i32,
+    hosted: bool,
+) -> Option<(u64, bool)> {
+    let mut page = r.panel_page(wall);
+    if !r.panel_open(wall) {
+        r.panel.consumed = 0;
+        r.panel.closing = false;
+        r.panel.left = false;
+        return None;
+    }
+    r.panel.sync_playback(playback);
+    // (with no UI tick a page would be neither drawn nor given its presses: the panel stays the game's)
+    if !hosted && page.take().is_some() {
+        r.panel_select(None);
+    }
+    let (buttons, mask_left) = if hosted || r.panel.consumed != 0 {
+        route_panel_buttons(r, page, input, previous, wall, cancel, hosted)
+    } else {
+        (input.buttons, false)
+    };
+    r.panel.left = input.left != 0 && (mask_left || r.panel.left);
+    Some((buttons, mask_left || r.panel.left))
+}
+
+fn route_panel_buttons(
+    r: &mut Registry,
+    page: Option<u64>,
+    input: Controls,
+    previous: Controls,
+    wall: i64,
+    cancel: i32,
+    hosted: bool,
+) -> (u64, bool) {
+    let pressed = input.buttons & !previous.buttons;
+    r.panel.consumed &= input.buttons;
+    let held = input.buttons & !r.panel.consumed;
+    // (a native window over the page, a pickup's: the game's controls, as on the pause menu)
+    if page.is_some() && crate::menus::pause_page_covered() {
+        r.panel.cover();
+        return (held, false);
+    }
+    // (the page's mask on a read that turns too: the game sees Plus and Minus only, which close the panel)
+    let page_read = |r: &mut Registry| {
+        r.panel.consumed |= held & !PLUS_MINUS;
+        let to_game = held & PLUS_MINUS;
+        if to_game != 0 {
+            r.panel.closing = true;
+        }
+        (to_game, true)
+    };
+    let at = page.and_then(|key| r.panel_pages().position(|p| p == key));
+    if pressed & (L | R) != 0 {
+        r.panel.resume = None;
+    }
+    let Some(at) = at else {
+        // (R on the Map opens a page only once the header drew the row with its tabs)
+        let first = r.panel_pages().next();
+        if r.panel.native == Some(PANEL_MAP)
+            && pressed & R != 0
+            && hosted
+            && PANEL_ROW.load(Ordering::Relaxed)
+            && let Some(first) = first
+        {
+            r.panel_select(Some(first));
+            r.panel.cue = Some(true);
+            return page_read(r);
+        }
+        return (held, false);
+    };
+    if pressed & (L | R) != 0 {
+        let right = pressed & R != 0;
+        let to = if right {
+            Some(r.panel_pages().nth(at + 1).unwrap_or_else(|| page.unwrap_or_default()))
+        } else {
+            at.checked_sub(1).and_then(|i| r.panel_pages().nth(i))
+        };
+        if to != page {
+            r.panel.cue = Some(right);
+        }
+        r.panel_select(to);
+        return page_read(r);
+    }
+    let deliver = !r.panel.covered;
+    let playback = r.panel.playback;
+    if deliver && playback && cancel & CANCEL_BEFORE != 0 {
+        r.panel.presses.push_back(PagePress { playback, cancel: true, ..PagePress::default() });
+    }
+    // (as on the pause menu's pages: one deflection of the stick is one direction's edge, the D-pad's own first; a
+    // footer action's button is its shortcut, Confirm's when it has one, unless the UI covers it)
+    let direction = if held & DIRECTIONS == 0 { input.left & !previous.left & DIRECTIONS } else { 0 };
+    let mut sample = PagePress { buttons: (pressed | direction) & (UI_INPUT | BACK), playback, ..PagePress::default() };
+    let mut bound = 0;
+    if let Some(page) = page.and_then(|key| r.pages.iter().find(|p| p.key == key)) {
+        for (button, index) in page.shortcuts.iter().enumerate() {
+            let Some(action) = index.and_then(|i| page.footer.get(i)).filter(|a| a.available()) else { continue };
+            let bit = 1 << host_sys::input::HID_BITS[button];
+            bound |= bit;
+            if pressed & bit == 0 {
+                continue;
+            }
+            let covered = r.panel.covered_actions.contains(&action.input_key);
+            if button == 0 {
+                // (a covered binding still reserves Confirm; zero is never a live input key)
+                sample.confirm = Some(if covered { 0 } else { action.input_key });
+            } else if !covered {
+                sample.shortcuts.push(action.input_key);
+            }
+        }
+    }
+    sample.reorder = input.reorder && !previous.reorder || pressed & Y != 0 && bound & Y == 0;
+    if deliver && (sample.buttons != 0 || sample.reorder || sample.confirm.is_some() || !sample.shortcuts.is_empty()) {
+        r.panel.presses.push_back(sample);
+    }
+    // (an editor this very sample opened: its recorded cancel comes after the press)
+    if deliver && playback && cancel & CANCEL_AFTER != 0 {
+        r.panel.presses.push_back(PagePress { playback, cancel: true, ..PagePress::default() });
+    }
+    let back = match r.panel.back {
+        Some(BackPulse::Pending) => {
+            r.panel.back = Some(BackPulse::Until(wall.saturating_add(80_000_000)));
+            BACK
+        }
+        Some(BackPulse::Until(until)) if wall < until => BACK,
+        _ => {
+            r.panel.back = None;
+            0
+        }
+    };
+    let (to_game, mask_left) = page_read(r);
+    if back != 0 {
+        r.panel.closing = true;
+    }
+    (to_game | back, mask_left)
 }
 
 fn route_open_read(
@@ -1247,6 +1683,7 @@ impl super::OverlayState {
         let mut r = lock(&REGISTRY);
         if self == Self::Visible {
             r.scene.covered = false;
+            r.panel.covered = false;
         }
         page_snapshot(&mut r)
     }
@@ -1255,6 +1692,14 @@ impl super::OverlayState {
     /// and the input source of its first command until the same visit is visible.
     pub fn page_press(self, visit: Option<u64>) -> PagePress {
         let mut r = lock(&REGISTRY);
+        if self == Self::Hidden {
+            r.panel.cover();
+        } else if r.panel.visit != 0 && visit == Some(r.panel.visit) {
+            // (an empty read keeps the source, so a recording's page takes no live input between its presses)
+            let playback = host_sys::movie::playing();
+            r.panel.sync_playback(playback);
+            return r.panel.presses.pop_front().unwrap_or(PagePress { playback, ..PagePress::default() });
+        }
         let scene = &mut r.scene;
         if self == Self::Hidden {
             scene.cover_input();
@@ -1277,9 +1722,142 @@ impl super::OverlayState {
     }
 }
 
+/// Which menu the shared overlay is, by its page field: one of the panel's while the pause menu's body is not up, or just
+/// turned to from one of the pause menu's, whose body still counts as up a moment after it closed.
+#[derive(Default)]
+pub(in crate::menus) struct OverlayOwner {
+    page: Option<u32>,
+    /// When the field last went from a page of the pause menu's to one of the panel's.
+    turned: Option<i64>,
+}
+
+impl OverlayOwner {
+    /// The panel's page, `None` for the pause menu: `up` its body ran lately, `coming` it is being opened.
+    pub(in crate::menus) fn panel(&mut self, page: Option<u32>, up: bool, coming: bool, now: i64) -> Option<u32> {
+        let of_panel = |page: Option<u32>| page.filter(|page| PANEL_PAGES.contains(page));
+        if page != self.page {
+            let from_pause = self.page.is_some() && of_panel(self.page).is_none();
+            if of_panel(page).is_none() || from_pause {
+                self.turned = (from_pause && of_panel(page).is_some()).then_some(now);
+            }
+            self.page = page;
+        }
+        // (the pause menu opening: its first updates come before the field turns, however lately it turned to the panel)
+        if coming {
+            self.turned = None;
+        }
+        let just_turned = self.turned.is_some_and(|at| now - at < PANEL_HOLD_NS);
+        of_panel(page).filter(|_| !coming && (just_turned || !up))
+    }
+}
+
+/// The overlay's update: its page (`+0x354`) while the Minus menu's panel, not the pause menu, runs, else None. A
+/// mod page is left when the game shows another page (a click on a stock tab).
+pub(in crate::menus) fn panel_update(native: Option<u32>, wall: i64) {
+    let mut r = lock(&REGISTRY);
+    // (a panel that closed since: its page left, and kept for this opening)
+    r.panel_page(wall);
+    let opened = !r.panel_open(wall);
+    if native.is_none() && r.panel.selected.is_some() {
+        r.panel.last = r.panel.selected;
+    }
+    r.panel.native = native;
+    if native.is_some() {
+        if opened {
+            r.panel.opened = true;
+            r.panel.resume = r.panel.last.take().map(|key| (key, wall));
+        }
+        r.panel.seen = wall;
+        PANEL_SEEN.store(wall.cast_unsigned(), Ordering::Relaxed);
+    }
+    if native != Some(PANEL_MAP) {
+        r.panel_select(None);
+    } else if let Some((key, at)) = r.panel.want.take()
+        && wall - at < PANEL_HOLD_NS
+        && r.panel_has(key)
+        && PANEL_ROW.load(Ordering::Relaxed)
+    {
+        r.panel_select(Some(key));
+        r.panel.cue = Some(true);
+        r.panel.resume = None;
+    } else if let Some((key, at)) = r.panel.resume {
+        // (the Map the game opens on is the page's own, under it: back to the page, with no turn's sound)
+        // (at once, so the Map does not flash first: the header, run next, takes it back if this layout has no row for it)
+        r.panel.resume = None;
+        if wall - at < PANEL_HOLD_NS && r.panel_has(key) {
+            r.panel_select(Some(key));
+        }
+    }
+}
+
+/// Whether the panel has been closed for a while: its overlay, which may outlive it, has not updated.
+pub(in crate::menus) fn panel_at_rest(wall: i64) -> bool {
+    wall - PANEL_SEEN.load(Ordering::Relaxed).cast_signed() > PANEL_HOLD_NS
+}
+
+/// A click on one of the panel's tabs: a mod page's (`Some`), shown now on the Map or once the game has turned to it;
+/// else one of the game's, the mod page left for the Map the game still shows.
+pub(in crate::menus) fn panel_click(key: Option<u64>) {
+    let mut r = lock(&REGISTRY);
+    r.panel.want = None;
+    r.panel.resume = None;
+    match key {
+        Some(key) if r.panel.native == Some(PANEL_MAP) => {
+            if r.panel.selected != Some(key) {
+                let right = r.panel.selected.is_none_or(|from| {
+                    r.panel_pages().position(|p| p == key) > r.panel_pages().position(|p| p == from)
+                });
+                r.panel_select(Some(key));
+                r.panel.cue = Some(right);
+            }
+        }
+        Some(key) => r.panel.want = Some((key, host_sys::time::now_ns())),
+        None => {
+            if r.panel.selected.is_some() {
+                r.panel_select(None);
+                r.panel.cue = Some(false);
+            }
+        }
+    }
+}
+
+/// The header drew the Minus menu's panel's row with its mod tabs (`ready`), or not: only then does R on the Map open
+/// a page, so a layout the row cannot be bound in keeps the game's own controls.
+pub(in crate::menus) fn panel_row_ready(ready: bool) {
+    PANEL_ROW.store(ready, Ordering::Relaxed);
+}
+
+/// Whether the panel opened since the header last asked.
+pub(super) fn take_panel_opened() -> bool {
+    std::mem::take(&mut lock(&REGISTRY).panel.opened)
+}
+
+/// The header could not bind the panel's row in the layout on screen now: the Map again, for a mod page opened with the
+/// panel (before the header ran) or shown as the layout was replaced, which would have no tab to leave it by.
+pub(in crate::menus) fn panel_unhosted() {
+    let mut r = lock(&REGISTRY);
+    r.panel.want = None;
+    r.panel.resume = None;
+    r.panel.cue = None;
+    r.panel_select(None);
+}
+
+/// Whether the Minus menu's panel shows a mod page, for the draw hooks (no lock).
+#[must_use]
+pub fn panel_page_shown() -> bool {
+    if PANEL_PAGE.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    let seen = PANEL_SEEN.load(Ordering::Relaxed).cast_signed();
+    // (a frame slower than that between the overlay's update and its draw: the page's still, not the Map's)
+    host_sys::time::now_ns() - seen < PANEL_SEEN_NS || manager_open() == Some(true)
+}
+
 /// A native screen or the shell can cover the page before the next renderer present.
 pub fn cover_input() {
-    lock(&REGISTRY).scene.cover_input();
+    let mut r = lock(&REGISTRY);
+    r.scene.cover_input();
+    r.panel.cover();
 }
 
 // The game can keep both the screen and its selected tab alive across a close.
@@ -1301,6 +1879,12 @@ fn menu_open() -> bool {
 pub fn active_page() -> Option<(u64, u64)> {
     let active = {
         let mut r = lock(&REGISTRY);
+        if let Some(key) = r.panel_page(host_sys::time::now_ns()) {
+            return Some((r.session, key));
+        }
+        if r.scene.manager_closed {
+            return None;
+        }
         let now = r.scene.now();
         r.active_page(now)?
     };
@@ -1312,8 +1896,11 @@ pub fn active_page() -> Option<(u64, u64)> {
 /// A cached screen can close and reopen entirely between controller reads.
 #[must_use]
 pub fn step_page() -> Option<(u64, u64)> {
-    let (active, owner, on_open, on_close) = {
+    let (active, owner, on_open, on_close, reopening) = {
         let mut r = lock(&REGISTRY);
+        if let Some(key) = r.panel_page(host_sys::time::now_ns()) {
+            return Some((r.session, key));
+        }
         if r.scene.screen == 0 {
             return None;
         }
@@ -1327,9 +1914,17 @@ pub fn step_page() -> Option<(u64, u64)> {
         }
         let owner = (r.session, scene.selected, scene.visit);
         let on_open = scene.manager_closed || scene.input_closed || restore;
-        (active, owner, on_open, !scene.manager_closed || pending)
+        // A reopen can be cancelled before the cached page becomes visible.
+        let on_close = !scene.manager_closed || pending || scene.reopen_updates != 0;
+        // A renderer-free menu has no native body to wait for.
+        let reopening = (scene.manager_closed && active.is_some() && scene.painted_native.is_some())
+            .then_some((scene.screen, scene.reopening_body_ready()));
+        (active, owner, on_open, on_close, reopening)
     };
     let open = menu_open();
+    if open && reopening.is_some_and(|(screen, ready)| !ready || !super::header::body_visible(screen)) {
+        return None;
+    }
     if (open && on_open) || (!open && on_close) {
         // The input thread may have moved on while the registry was unlocked.
         let mut r = lock(&REGISTRY);
@@ -1340,6 +1935,7 @@ pub fn step_page() -> Option<(u64, u64)> {
                 let now = r.scene.now();
                 r.scene.restore_stock(now);
             } else {
+                r.scene.reopen_updates = 0;
                 r.scene.close_input();
             }
         }
@@ -1350,6 +1946,12 @@ pub fn step_page() -> Option<(u64, u64)> {
 /// Only an interactive, uncovered visit can receive a delayed widget callback.
 #[must_use]
 pub fn active_visit() -> Option<u64> {
+    {
+        let mut r = lock(&REGISTRY);
+        if r.panel_page(host_sys::time::now_ns()).is_some() {
+            return (!r.panel.covered).then_some(r.panel.visit);
+        }
+    }
     if !menu_open() || crate::menus::pause_page_covered() {
         return None;
     }
@@ -1364,6 +1966,9 @@ pub fn active_visit() -> Option<u64> {
 pub fn displayed_page() -> u64 {
     // Draw hooks follow the pose even during the native open and close animations.
     let mut r = lock(&REGISTRY);
+    if r.panel_page(host_sys::time::now_ns()).is_some() {
+        return r.panel.display;
+    }
     let now = r.scene.now();
     r.scene.pose(now).display
 }
@@ -1412,6 +2017,21 @@ pub fn hosted_page() -> Option<HostedPage> {
 }
 
 fn page_snapshot(r: &mut Registry) -> Option<HostedPage> {
+    if let Some(key) = r.panel_page(host_sys::time::now_ns()) {
+        let page = r.pages.iter().find(|p| p.key == key)?;
+        return Some(HostedPage {
+            key,
+            display: r.panel.display,
+            visit: r.panel.visit,
+            footer: Arc::clone(&page.footer),
+            interactive: !r.panel.covered,
+            owner: page.owner.clone(),
+            id: page.id.clone(),
+            slide: 0.0,
+            y: 0.0,
+            opacity: 1.0,
+        });
+    }
     let now = r.scene.now();
     let pose = r.scene.pose(now);
     let key = pose.page?;
@@ -1466,6 +2086,285 @@ mod tests {
             footer: Arc::default(),
             shortcuts: [None; 8],
         }
+    }
+
+    /// A controller read while the Minus menu's panel shows `native` (its Map: 3), at `wall`: what the game gets.
+    fn panel_read(native: u32, buttons: u64, wall: i64) -> u64 {
+        panel_update(Some(native), wall);
+        route_read(Controls { buttons, ..Controls::default() }, false, wall, false, 0, true).0
+    }
+
+    #[test]
+    fn the_minus_menu_pages_follow_its_map_and_give_the_game_back_its_own_controls() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        assert!(add_page(141, "test", "first", "First", 100.0, PagePlacement::AfterMap));
+        assert!(add_page(142, "test", "second", "Second", 100.0, PagePlacement::AfterMap));
+        panel_row_ready(true);
+        let shown = || lock(&REGISTRY).panel.selected;
+        let t = std::cell::Cell::new(0);
+        let read = |native, buttons| {
+            t.set(t.get() + 1_000_000);
+            panel_read(native, buttons, t.get())
+        };
+        // (Threads of Time: R is the game's turn to the Map)
+        read(0, 0);
+        assert_eq!(read(0, R), R);
+        read(3, 0);
+        assert_eq!(read(3, R), 0, "R on the Map opens the first page, the game never sees it");
+        assert_eq!(shown(), Some(141));
+        assert!(panel_page_shown());
+        assert_eq!(read(3, R), 0, "held, it is not a second press");
+        read(3, 0);
+        assert_eq!(read(3, R), 0);
+        assert_eq!(shown(), Some(142));
+        read(3, 0);
+        assert_eq!(read(3, R), 0, "the last page stays");
+        assert_eq!(shown(), Some(142));
+        read(3, 0);
+        // (the page takes the pad and Back, the game keeps Plus and Minus to close the panel)
+        let a = 1 << host_sys::input::HID_BITS[0];
+        assert_eq!(read(3, a), 0);
+        let visit = lock(&REGISTRY).panel.visit;
+        assert_eq!(next_page_press(Some(visit)).buttons, a);
+        read(3, 0);
+        assert_eq!(read(3, BACK), 0, "Back is the page's first");
+        assert_eq!(next_page_press(Some(visit)).buttons, BACK);
+        read(3, 0);
+        // (a hitch: the page and the controller stay the panel's)
+        t.set(t.get() + PANEL_SEEN_NS * 3);
+        assert_eq!(route_read(Controls { buttons: a, ..Controls::default() }, false, t.get(), false, 0, true).0, 0);
+        assert_eq!(shown(), Some(142), "a hitch is not the panel closing");
+        read(3, 0);
+        for _ in 0..2 {
+            assert_eq!(read(3, L), 0);
+            assert_eq!(read(3, L), 0, "held, the game sees none of it, on the Map too");
+            read(3, 0);
+        }
+        assert_eq!(shown(), None, "L from the first page is the Map again");
+        assert_eq!(read(3, L), L, "and from the Map the game's own turn");
+        // (another page of the game's, or the panel closed: no page)
+        read(3, 0);
+        read(3, R);
+        assert_eq!(shown(), Some(141));
+        read(10, 0);
+        assert_eq!(shown(), None);
+        read(3, 0);
+        read(3, R);
+        assert_eq!(shown(), Some(141));
+        // (Back the page leaves unused is the game's, which closes the panel: gone once its overlay stops)
+        read(3, 0);
+        assert_eq!(read(3, BACK), 0);
+        let visit = lock(&REGISTRY).panel.visit;
+        controller_back(visit);
+        assert_eq!(read(3, 0), BACK);
+        assert_eq!(shown(), Some(141));
+        let closed = t.get() + PANEL_SEEN_NS;
+        assert_eq!(route_read(Controls::default(), false, closed, false, 0, true).0, 0);
+        assert_eq!(shown(), None, "closed when the game stops showing it");
+        assert!(!panel_page_shown());
+        panel_update(Some(3), closed + 1);
+        assert_eq!(read(3, R), 0);
+        assert_eq!(lock(&REGISTRY).panel_page(t.get() + PANEL_HOLD_NS), None, "a page left a second without the panel");
+        remove_page(141);
+        remove_page(142);
+        panel_update(None, 0);
+    }
+
+    #[test]
+    fn the_shared_overlay_is_the_minus_menus_from_the_frame_its_page_turns() {
+        let mut owner = OverlayOwner::default();
+        let s = PANEL_HOLD_NS;
+        assert_eq!(owner.panel(Some(3), false, false, 0), Some(3), "no pause body");
+        assert_eq!(
+            owner.panel(Some(3), true, true, 1),
+            None,
+            "the pause menu opening, the page still the panel's last"
+        );
+        assert_eq!(owner.panel(Some(3), true, false, 2), None, "its body up, the page not turned yet");
+        assert_eq!(owner.panel(Some(5), true, false, 3), None);
+        assert_eq!(owner.panel(Some(3), true, false, 4), Some(3), "turned from Items to the Map: the panel, at once");
+        assert_eq!(owner.panel(Some(0), true, false, 5), Some(0), "and its other pages");
+        assert_eq!(owner.panel(Some(0), true, true, 6), None, "the pause menu opening again");
+        assert_eq!(owner.panel(Some(0), true, false, 7), None, "its body up, the page not turned yet, soon after");
+        assert_eq!(owner.panel(Some(0), true, false, 4 + s), None, "a body up long after the turn is the pause menu's");
+        assert_eq!(owner.panel(None, false, false, 5 + s), None);
+    }
+
+    #[test]
+    fn the_minus_menu_opens_again_on_the_mod_page_it_closed_on() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        assert!(add_page(143, "test", "kept", "Kept", 100.0, PagePlacement::AfterMap));
+        panel_update(None, 0);
+        lock(&REGISTRY).panel = Panel::default();
+        panel_row_ready(true);
+        let shown = || lock(&REGISTRY).panel.selected;
+        let close = |at| assert_eq!(lock(&REGISTRY).panel_page(at), None);
+        let s = PANEL_HOLD_NS;
+        // (open, on the page, closed with Minus)
+        panel_read(3, 0, s);
+        assert_eq!(shown(), None, "the first opening: the Map");
+        panel_read(3, R, s + 1);
+        assert_eq!(shown(), Some(143));
+        close(s * 3);
+        // (opened again on the Map the game kept under it: from its first update, the header's row not drawn yet)
+        panel_row_ready(false);
+        panel_read(3, 0, s * 5);
+        panel_row_ready(true);
+        assert_eq!(shown(), Some(143), "back on the page");
+        // (left for the Map, then closed: the Map)
+        panel_read(3, L, s * 5 + 2);
+        assert_eq!(shown(), None);
+        close(s * 7);
+        panel_read(3, 0, s * 9);
+        panel_read(3, 0, s * 9 + 1);
+        assert_eq!(shown(), None, "closed on the Map, opened on the Map");
+        // (a page gone while the menu was closed)
+        panel_read(3, R, s * 9 + 2);
+        close(s * 11);
+        remove_page(143);
+        panel_read(3, 0, s * 13);
+        assert_eq!(shown(), None);
+        panel_update(None, 0);
+    }
+
+    #[test]
+    fn a_page_added_again_is_the_rows_own_and_none_opens_with_no_ui() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        host_sys::fake::reset();
+        let t = host_sys::time::now_ns();
+        panel_row_ready(true);
+        assert!(add_page(146, "test", "page", "Page", 100.0, PagePlacement::AfterMap));
+        panel_update(Some(PANEL_MAP), t);
+        let before = panel_tabs().expect("a row").0.order;
+        assert!(Arc::ptr_eq(&before, &panel_tabs().expect("a row").0.order), "kept while nothing changes");
+        remove_pages(|p| p.key == 146);
+        assert!(add_page(147, "test", "page", "Page", 100.0, PagePlacement::AfterMap));
+        assert!(!Arc::ptr_eq(&before, &panel_tabs().expect("a row").0.order), "another page at the same index");
+        let right =
+            |t, hosted| route_read(Controls { buttons: R, ..Controls::default() }, false, t, false, 0, hosted).0;
+        route_read(Controls::default(), false, t, false, 0, false);
+        assert_eq!(right(t + 1, false), R, "the game's: nobody would draw the page");
+        assert_eq!(lock(&REGISTRY).panel.selected, None);
+        remove_pages(|p| p.key == 147);
+        panel_update(None, t + 2);
+    }
+
+    #[test]
+    fn a_minus_menu_page_outlives_a_long_stall_while_the_games_menu_is_open() {
+        assert!(panel_held(PANEL_HOLD_NS - 1, || None), "a hitch");
+        assert!(
+            !panel_held(PANEL_SEEN_NS, || Some(false)),
+            "the menu closed under the page: play has its controls at once"
+        );
+        assert!(panel_held(PANEL_HOLD_NS * 5, || Some(true)), "a stall with the menu open keeps the page");
+        assert!(!panel_held(PANEL_HOLD_NS, || Some(false)), "the menu closed: gone");
+        assert!(!panel_held(PANEL_HOLD_NS, || None), "not known: gone, as before");
+    }
+
+    #[test]
+    fn a_minus_menu_page_keeps_the_map_out_of_its_input_through_turns_covers_and_recordings() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        host_sys::fake::reset();
+        assert!(add_page(144, "test", "first", "First", 100.0, PagePlacement::AfterMap));
+        assert!(add_page(145, "test", "second", "Second", 100.0, PagePlacement::AfterMap));
+        add_footer_action(144, 21, None, "Read").unwrap();
+        let shown = || lock(&REGISTRY).panel.selected;
+        let t = std::cell::Cell::new(host_sys::time::now_ns());
+        let route = |input: Controls, playback: bool, cancel: i32| {
+            t.set(t.get() + 1_000_000);
+            panel_update(Some(PANEL_MAP), t.get());
+            route_read(input, false, t.get(), playback, cancel, true)
+        };
+        let read = |buttons| route(Controls { buttons, ..Controls::default() }, false, 0).0;
+        let a = 1 << host_sys::input::HID_BITS[0];
+        // (a layout the header could not bind the row in: R on the Map stays the game's)
+        panel_row_ready(false);
+        read(0);
+        assert_eq!(read(R), R);
+        assert_eq!(shown(), None, "no tab row, no page");
+        panel_row_ready(true);
+        read(0);
+        // (the read that turns is the page's: Y with R is not the Map's view switch, A with R not the Map's)
+        assert_eq!(read(R | Y), 0);
+        assert_eq!(shown(), Some(144));
+        assert_eq!(read(R | Y), 0, "held, still the page's");
+        read(0);
+        assert_eq!(read(R | a), 0);
+        assert_eq!(shown(), Some(145));
+        read(0);
+        read(L);
+        read(0);
+        // (the stick the page held stays from the Map until it is back to neutral)
+        let up = 1 << 12;
+        assert_eq!(route(Controls { buttons: L, left: up, ..Controls::default() }, false, 0), (0, true));
+        assert_eq!(shown(), None);
+        assert_eq!(route(Controls { left: up, ..Controls::default() }, false, 0), (0, true), "still tilted");
+        assert_eq!(route(Controls::default(), false, 0), (0, false));
+        assert_eq!(route(Controls { left: up, ..Controls::default() }, false, 0), (0, false), "the Map's again");
+        route(Controls::default(), false, 0);
+        // (a cover retires the visit: a footer action or Back queued before it never reaches the page behind it)
+        read(R);
+        read(0);
+        assert_eq!(shown(), Some(144));
+        let before = hosted_page().unwrap();
+        let key = before.footer[0].input_key;
+        assert_eq!(active_visit(), Some(before.visit));
+        activate_footer_action(before.visit, key);
+        assert_eq!(lock(&REGISTRY).panel.footer_presses, [21], "queued on the Minus page");
+        OverlayState::Hidden.page_press(None);
+        assert_eq!(active_visit(), None);
+        assert!(take_footer_presses().1.is_empty());
+        assert!(!footer_action_available(before.visit, 144, 21));
+        assert!(!hosted_page().unwrap().interactive);
+        let after = OverlayState::Visible.hosted_page().unwrap();
+        assert!(after.interactive);
+        assert_eq!(before.display, after.display, "the same body");
+        assert_ne!(before.visit, after.visit);
+        activate_footer_action(before.visit, key);
+        assert!(take_footer_presses().1.is_empty(), "the old visit's action is gone");
+        // (a recording's cancels around its press, and the keyboard's reorder chord, reach the page)
+        let pressed = |presses: &[PagePress]| presses.iter().map(|p| (p.buttons, p.cancel)).collect::<Vec<_>>();
+        route(Controls { buttons: a, ..Controls::default() }, true, CANCEL_BEFORE | CANCEL_AFTER);
+        let presses: Vec<_> = (0..3).map(|_| next_page_press(Some(after.visit))).collect();
+        assert_eq!(pressed(&presses), [(0, true), (a, false), (0, true)]);
+        route(Controls::default(), false, 0);
+        route(Controls { reorder: true, ..Controls::default() }, false, 0);
+        assert!(next_page_press(Some(after.visit)).reorder);
+        // (the page hidden while shown, its setting turned off: the Map again)
+        route(Controls::default(), false, 0);
+        set_page_visible(144, false);
+        read(0);
+        assert_eq!(shown(), None);
+        assert!(!panel_page_shown());
+        remove_page(144);
+        remove_page(145);
+        panel_update(None, 0);
+    }
+
+    #[test]
+    fn a_click_on_a_minus_menu_tab_shows_its_page_once_the_game_is_on_the_map() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        assert!(add_page(143, "test", "clicked", "Clicked", 100.0, PagePlacement::AfterMap));
+        panel_row_ready(true);
+        let shown = || lock(&REGISTRY).panel.selected;
+        panel_update(Some(3), 1);
+        panel_click(Some(143));
+        assert_eq!(shown(), Some(143), "on the Map, at once");
+        panel_click(None);
+        assert_eq!(shown(), None, "a tab of the game's leaves it");
+        panel_update(Some(0), 2);
+        panel_click(Some(143));
+        assert_eq!(shown(), None, "not over Threads of Time");
+        panel_update(Some(0), 3);
+        panel_update(Some(3), 4);
+        assert_eq!(shown(), Some(143), "the game's turn to the Map ends on it");
+        panel_update(Some(0), 5);
+        panel_click(Some(143));
+        panel_click(None);
+        panel_update(Some(3), 6);
+        assert_eq!(shown(), None, "a later click on a tab of the game's drops it");
+        remove_page(143);
+        panel_update(None, 0);
     }
 
     #[test]
@@ -2269,6 +3168,93 @@ mod tests {
         header::scene_gone(screen);
         gone(screen);
         assert_eq!((word, destination, custom), (0, System, None));
+    }
+
+    #[test]
+    fn a_pickup_can_open_a_cached_mod_page_on_its_own_stock_category() {
+        use super::super::carousel;
+        use host_sys::fake;
+
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        let screen = 0x8000_0200;
+        for page in [Items, Collection] {
+            fake::reset();
+            fake::map(0x8000_0000, 0x4000);
+            carousel::tests::mount_body(screen, System);
+            crate::menus::pause_scene_started(screen);
+            assert!(carousel::initial_focus(screen, System));
+            carousel::update(screen, 0);
+            header_ready(true);
+            assert!(add_page(135, "test", "notes", "Notes", 100.0, After(page)));
+            assert!(choose(screen, Tab::Custom(135), 0));
+            fake::advance(SLIDE_END_NS);
+            carousel::update(screen, SLIDE_END_NS);
+            assert_eq!(hosted_page().unwrap().key, 135);
+            filter_for_screen(0, false, SLIDE_END_NS);
+
+            // The game opens directly on the new item's category without a shoulder turn.
+            fake::advance(SLIDE_END_NS);
+            let now = host_sys::time::now_ns();
+            carousel::tests::centre_body(page);
+            carousel::initial_focus(screen, page);
+            carousel::update(screen, now);
+            filter_for_screen(0, true, now);
+            assert_eq!(carousel::mouse_selection(screen), (Some(page), Some(page)));
+            assert!(hosted_page().is_none());
+            assert!(!custom_controls_active());
+            assert_eq!(filter_for_screen(R, true, now), 0);
+            assert_eq!(filter_for_screen(0, true, now), R);
+            assert_eq!(native_turn(screen, page, if page == Items { System } else { Equipment }, now), System);
+            assert_eq!(tabs().custom, Some(135), "the first shoulder turn visits the neighbouring mod tab");
+            crate::menus::pause_scene_gone(screen);
+            remove_page(135);
+        }
+        fake::reset();
+    }
+
+    #[test]
+    fn a_cached_page_enters_only_when_the_reopening_body_is_visible() {
+        use super::super::header;
+        use crate::layout::menus::PAUSE_BODY_VTABLE;
+
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        for (animated, pickup) in [(true, false), (false, false), (false, true)] {
+            host_sys::fake::reset();
+            let screen = 7;
+            crate::menus::pause_scene_started(screen);
+            header_ready(true);
+            native(screen, Some(System), Some(System), None, 0);
+            assert!(add_page(136, "test", "journal", "Journal", 100.0, After(Items)));
+            assert!(choose(screen, Tab::Custom(136), 0));
+            host_sys::fake::advance(crate::player::seen_ns().unwrap_or_default() + SLIDE_END_NS);
+            let before = host_sys::time::now_ns();
+            update_body_pose(System, 1.0, before);
+            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, before);
+            assert_eq!(step_page().map(|(_, key)| key), Some(136));
+
+            // Close without a player update. The old body must not count towards the reopen.
+            host_sys::fake::advance(crate::menus::MENU_UP_NS);
+            let now = host_sys::time::now_ns();
+            assert_eq!(step_page(), None, "closed");
+
+            // The first update still has the previous category. The next may replace it.
+            native(screen, Some(System), Some(System), animated.then_some((0.0, 0.0)), now);
+            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, now);
+            assert_eq!(step_page(), None);
+            assert_eq!(active_page(), None);
+            let next = if pickup { Collection } else { System };
+            if pickup {
+                refocus(screen, next);
+            }
+            update_body_pose(next, 1.0, now + 1);
+            native(screen, Some(next), Some(next), animated.then_some((0.1, 0.0)), now + 1);
+            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, now + 1);
+            assert_eq!(step_page().map(|(_, key)| key), (!pickup).then_some(136));
+            assert_eq!(active_page(), step_page());
+            crate::menus::pause_scene_gone(screen);
+            remove_page(136);
+            host_sys::fake::reset();
+        }
     }
 
     #[test]

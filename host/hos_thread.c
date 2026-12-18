@@ -34,7 +34,12 @@
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION   /* (older Windows SDKs lack it: Windows 10 1803 and later take it) */
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
+#if defined(__x86_64__) || defined(_M_X64)
 #include <emmintrin.h>
+#endif
+#if defined(__APPLE__)
+#include "posix/darwin_prof.h"
+#endif
 #ifdef __EMSCRIPTEN__
 #include <sched.h>
 #include <stdatomic.h>
@@ -169,6 +174,11 @@ static void pin_by_core(HosThread *t) {
     static int on = -1;
     if (on < 0) on = env_on("HOS_PIN_BY_CORE");
     if (on && t->handle) SetThreadAffinityMask(t->handle, (DWORD_PTR)1 << (2 * hos_thread_core(t)));
+#elif defined(__APPLE__)
+    (void)t;
+    static volatile LONG noted;
+    if (env_on("HOS_PIN_BY_CORE") && !InterlockedCompareExchange(&noted, 1, 0))
+        hos_log("threads: HOS_PIN_BY_CORE is unavailable on Darwin: the OS does not expose CPU-binding masks");
 #else
     (void)t;
 #endif
@@ -223,7 +233,7 @@ static int hos_thread_wrapper_mask(HosThread *t, uint32_t *out) {
     return 1;
 }
 void hos_thread_boost(int level) {
-#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#if (defined(_WIN32) || defined(__APPLE__)) && !defined(__EMSCRIPTEN__)
     static int off = -1;
     if (off < 0) off = env_on("HOS_NO_PRIORITIES");
     if (!off) SetThreadPriority(GetCurrentThread(), level >= 2 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_ABOVE_NORMAL);
@@ -732,6 +742,23 @@ int hos_thread_handles(HANDLE *out, const char **names, int max) {
     return n;
 }
 
+#if defined(__APPLE__)
+int hos_darwin_guest_thread_name(uint64_t id, char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    int found = 0;
+    out[0] = 0;
+    AcquireSRWLockShared(&threads_lock);
+    for (int i = 0; i < nthreads; i++) {
+        if (!threads[i]->handle || darwin_thread_id(threads[i]->handle) != id) continue;
+        snprintf(out, cap, "%s", threads[i]->name);
+        found = 1;
+        break;
+    }
+    ReleaseSRWLockShared(&threads_lock);
+    return found;
+}
+#endif
+
 /* (mkw-recomp) Every guest thread's name and guest registers as of its last call out of lifted code, with its
    frame chain from x29: what each thread of a stalled game waits in (mkw_glue.c, HOS_STATS_AFTER). */
 void hos_thread_dump(void) {
@@ -865,6 +892,13 @@ static DWORD WINAPI thread_main(void *p) {
     cur = t;
 #ifdef TRACY_ENABLE
     HT_THREAD_NAME(t->name);   /* (the guest thread's whole name: the system's keeps 15 characters on Linux) */
+#endif
+#if defined(__APPLE__)
+    wchar_t label[48];
+    AcquireSRWLockShared(&threads_lock);
+    MultiByteToWideChar(CP_UTF8, 0, t->name, -1, label, 48);
+    ReleaseSRWLockShared(&threads_lock);
+    SetThreadDescription(GetCurrentThread(), label);   /* Darwin's kernel name can only be set by the target pthread. */
 #endif
     Ctx *c = &t->ctx;
     c->x[0] = t->arg;
@@ -1389,6 +1423,12 @@ static uint64_t last_fastest_core(int *cores) {
 }
 #endif
 uint64_t hos_reserved_cpus(void) {
+#if defined(__APPLE__)
+    static volatile LONG noted;
+    if (!InterlockedCompareExchange(&noted, 1, 0))
+        hos_log("vk: Darwin has no supported logical-CPU binding mask: no physical core is reserved (HOS_RESERVE_CORE/MASK unavailable)");
+    return 0;
+#else
     static uint64_t mask = ~0ull;
     if (mask != ~0ull) return mask;
     mask = 0;
@@ -1460,6 +1500,7 @@ uint64_t hos_reserved_cpus(void) {
     if (logical >= 8) mask = last;
     hos_log("vk: reserved core mask (fallback): %#llx", (unsigned long long)mask);
     return mask;
+#endif
 }
 
 void hos_thread_pin(void *h, const char *name) {
@@ -1486,7 +1527,14 @@ void hos_thread_pin(void *h, const char *name) {
     }
     ReleaseSRWLockExclusive(&lk);
     const NameSpec *p = match_name_spec(pins, npins, name);
-    if (p && p->value) SetThreadAffinityMask(h, (DWORD_PTR)p->value);
+    if (p && p->value) {
+        const DWORD_PTR previous = SetThreadAffinityMask(h, (DWORD_PTR)p->value);
+#if defined(__APPLE__)
+        if (!previous) hos_log("threads: cannot apply HOS_PIN for %s on Darwin (error %lu)", name, (unsigned long)GetLastError());
+#else
+        (void)previous;
+#endif
+    }
     static const int levels[5] = {THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
                                   THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
     if ((p = match_name_spec(prios, nprios, name)) && p->value >= -2 && p->value <= 2)
@@ -2024,16 +2072,49 @@ int hos_site_present_poll_sleep(Ctx *A64_NOESC c) {
     }
     return 0;
 }
+/* (longshot, PerfInstr) The present poll's sleeps in progress: how many, and the sum of their starts, beside hos_poll_slept_ns
+   (the ones ended). The three change together under poll_seq (odd while a writer changes them; writers take turns on it), so a
+   reader's snapshot (a readback wait's start and end, PerfInstr L5) sees a sleep either in progress or ended, never both or
+   neither: a wait that starts and ends inside one sleep is counted inside it, and one that straddles a wake only from its start */
+static volatile int64_t poll_seq, poll_active, poll_since_sum;
+static void poll_write(int64_t active, int64_t since, int64_t slept) {
+    for (;;) {
+        int64_t q = __atomic_load_n(&poll_seq, __ATOMIC_RELAXED);
+        if (!(q & 1) && __atomic_compare_exchange_n(&poll_seq, &q, q + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) break;
+    }
+    __atomic_thread_fence(__ATOMIC_RELEASE);   /* (the odd seq seen before any of the stores below: a seqlock's write side) */
+    __atomic_store_n(&poll_active, poll_active + active, __ATOMIC_RELAXED);
+    __atomic_store_n(&poll_since_sum, poll_since_sum + since, __ATOMIC_RELAXED);
+    __atomic_store_n(&hos_poll_slept_ns, hos_poll_slept_ns + slept, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&poll_seq, 1, __ATOMIC_RELEASE);
+}
+/* (host/rx_backend.c host_slept_ns) the present poll's sleeps so far, the elapsed part of those still asleep included */
+int64_t hos_poll_asleep_ns(void) {
+    for (;;) {
+        const int64_t q = __atomic_load_n(&poll_seq, __ATOMIC_ACQUIRE);
+        if (q & 1) continue;
+        const int64_t slept = __atomic_load_n(&hos_poll_slept_ns, __ATOMIC_RELAXED);
+        const int64_t active = __atomic_load_n(&poll_active, __ATOMIC_RELAXED);
+        const int64_t since = __atomic_load_n(&poll_since_sum, __ATOMIC_RELAXED);
+        const int64_t now = active ? hos_now_ns() : 0;   /* (inside the window: the sleeps were still in progress at now) */
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&poll_seq, __ATOMIC_RELAXED) != q) continue;
+        if (!active) return slept;
+        const int64_t in = active * now - since;
+        return slept + (in > 0 ? in : 0);
+    }
+}
 static void slept_since(int present_poll, int64_t t0) {
     if (!t0) return;
     const int64_t d = hos_now_ns() - t0;
-    if (present_poll) InterlockedAdd64(&hos_poll_slept_ns, d);
+    if (present_poll) poll_write(-1, -t0, d);
     else hos_slept_ns[1] += d;
 }
 HLE(_ZN2nn2os11SleepThreadENS_8TimeSpanE) {
     const int64_t t0 = hos_fps_timing ? hos_now_ns() : 0;
     const int present_poll = present_poll_next;   /* (present.pollSleep's mark, taken) */
     present_poll_next = 0;
+    if (present_poll && t0) poll_write(1, t0, 0);   /* (asleep from here: hos_poll_asleep_ns counts it as it goes) */
     hos_sleep_logged((int64_t)ARG(0), c->x[30]);
     slept_since(present_poll, t0);
 }

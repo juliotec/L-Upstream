@@ -17,6 +17,8 @@ ls_test(jitter_tie_bias_replay SOURCES jitter_tie_bias.cpp NO_DOCTEST CUTS tie_c
         FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(d24_bias_tail SOURCES d24_bias_tail.cpp CUTS d24_bias_tail tie_dyn_types
         NEEDS vulkan_headers FLAGS -Wno-everything)
+ls_test(d24_bias_key SOURCES d24_bias_key.cpp CUTS d24_bias_key dyn_same
+        NEEDS vulkan_headers FLAGS -Wno-everything)
 ls_test(mask_history_retire SOURCES mask_history_retire.cpp CUTS mask_retire)
 ls_test(history_view_failure SOURCES history_view_failure.cpp CUTS mask_retire history_blend taau_typed_upscale
         NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk"
@@ -41,6 +43,8 @@ ls_test(cmd_fast SOURCES cmd_fast.cpp CUTS cmdfast_tpl cmdfast_push cmdfast_pass
 ls_test(draw_overhead_lean SOURCES draw_overhead_lean.cpp CUTS dol_header dol_pushed dol_words dol_push_words dol_bind
         NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" FLAGS -O2 -Wno-missing-field-initializers -Wno-unused-parameter
         -Wno-unused-but-set-variable -Wno-unused-function WARN)
+ls_test(draw_pass_step SOURCES draw_pass_step.cpp CUTS draw_pass_keeps draw_pass_step NEEDS vulkan_headers
+        INCLUDES "${REPO}/gpu/vk" WARN)
 # (batch 23-24: the table tracker's limit; the file's thread_locals light)
 ls_test(tls_objects OPTIMIZE SOURCES tls_objects.cpp)
 ls_test(uint8_quads SOURCES uint8_quads.cpp CUTS uint8_quads u8_restart FLAGS -Wno-unused-variable)
@@ -55,7 +59,7 @@ foreach(mode IN ITEMS rebase bind)
   else()
     set(rebase_value 1)
   endif()
-  ls_test(u8_draw_${mode} SOURCES u8_draw.cpp NO_DOCTEST CUTS u8_tail u8_helpers ARGS ${mode} ENV RX_VK_INDEX_REBASE=${rebase_value}
+  ls_test(u8_draw_${mode} SOURCES u8_draw.cpp NO_DOCTEST CUTS u8_tail u8_helpers u8_count_zero ARGS ${mode} ENV RX_VK_INDEX_REBASE=${rebase_value}
           FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable)
 endforeach()
 ls_test(u8_notes SOURCES u8_notes.cpp NO_DOCTEST CUTS u8_notes)

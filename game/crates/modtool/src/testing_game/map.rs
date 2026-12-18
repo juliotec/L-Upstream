@@ -7,7 +7,8 @@
 //! **Its coordinates.** A page's map space is the world's x and z (a world point is at `[x, z]` on any page); a screen
 //! draws it at `origin + xz * scale` HUD pixels: the pause map from (640, 360) at 1 pixel a metre, the minimap from
 //! (1180, 140) at a quarter, unless the test says otherwise (`open(page, { origin, scale })`). The UI's map surface sees
-//! the pause map's area as the 960 x 540 rectangle round (640, 360) and the minimap as a 200 px circle round (1180, 140).
+//! the pause map's area as the 960 x 540 rectangle round (640, 360) and the minimap as a 200 px square round
+//! (1180, 140).
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
@@ -79,16 +80,29 @@ impl State {
     /// The game's icons of a page after the overrides.
     fn icons(&self, page: &str) -> Vec<GameIcon> {
         let Some((_, icons)) = self.pages.get(page) else { return Vec::new() };
+        // (as the screen showing the page draws it, an open one first, the pause map's before the minimap's, as the
+        //  game: an override for one screen counts on that one, the last of a selection's over those before)
+        let showing = |open_only: bool| {
+            [MapKind::Pause, MapKind::Minimap]
+                .into_iter()
+                .find(|k| self.shown(*k).is_some_and(|s| s.screen.page == page && (s.screen.open || !open_only)))
+        };
+        let screen = showing(true).or_else(|| showing(false)).unwrap_or(MapKind::Pause);
+        let on = |o: &&Override| o.on.is_none_or(|k| k == screen);
         icons
             .iter()
             .map(|i| {
                 let mut i = i.clone();
-                let by_kind = self.overrides.0.iter().find(|o| o.select == IconSelector::Kind(i.kind));
-                let by_place = i
-                    .placement
-                    .as_ref()
-                    .and_then(|p| self.overrides.0.iter().find(|o| o.select == IconSelector::Placement(p.clone())));
-                for o in [by_kind, by_place].into_iter().flatten() {
+                // (the minimap draws no tick of the game's but those an override shows always)
+                if screen == MapKind::Minimap && matches!(i.kind, GameIconKind::Skull | GameIconKind::Heart) {
+                    i.shown = false;
+                }
+                // (one rule an icon, as the game's: its placement's, else its kind's)
+                let by_kind = || self.overrides.0.iter().filter(on).rfind(|o| o.select == IconSelector::Kind(i.kind));
+                let by_place = i.placement.as_ref().and_then(|p| {
+                    self.overrides.0.iter().filter(on).rfind(|o| o.select == IconSelector::Placement(p.clone()))
+                });
+                if let Some(o) = by_place.or_else(by_kind) {
                     match o.show {
                         Show::Always => i.shown = true,
                         Show::Never => i.shown = false,
@@ -272,13 +286,14 @@ impl FakeMap {
                     "minimap": m.on_minimap,
                     "scale": m.scale,
                     "badges": m.badges.iter().map(|b| json!({ "done": b.done })).collect::<Vec<_>>(),
+                    "shadow": m.shadow,
                 }));
             }
         }
         J::Array(out)
     }
 
-    /// `game.map.overrides`: `{ icons: [{ kind | placement, show, done }], totals }`.
+    /// `game.map.overrides`: `{ icons: [{ kind | placement, show, done, screen }], totals }`.
     pub fn overrides(&self) -> J {
         let st = self.lock();
         let icons: Vec<J> = st
@@ -296,6 +311,7 @@ impl FakeMap {
                     Show::Never => "never",
                 });
                 v["done"] = json!(o.done);
+                v["screen"] = json!(o.on.map(|k| if k == MapKind::Pause { "pause" } else { "minimap" }));
                 v
             })
             .collect();
@@ -440,18 +456,12 @@ impl MapGame for FakeMap {
     fn placement(&self, kind: MapKind) -> Option<Placement> {
         let st = self.lock();
         let s = st.shown(kind).filter(|s| s.screen.open)?;
-        // (the pause map's area: 960 x 540 round its origin's default; the minimap: a 200 px circle round its own)
+        // (the pause map's area: 960 x 540 round its origin's default; the minimap: a 200 px square round its own)
         let clip = match kind {
             MapKind::Pause => Rect { x: 160.0, y: 90.0, w: 960.0, h: 540.0 },
             MapKind::Minimap => Rect { x: 1080.0, y: 40.0, w: 200.0, h: 200.0 },
         };
-        Some(Placement {
-            clip,
-            round: kind == MapKind::Minimap,
-            origin: s.origin,
-            scale: [s.scale, s.scale],
-            alpha: 1.0,
-        })
+        Some(Placement { clip, origin: s.origin, scale: [s.scale, s.scale], alpha: 1.0 })
     }
     fn marker_spot(&self, owner: u32, layer: &str, id: &str) -> Option<Spot> {
         let st = self.lock();

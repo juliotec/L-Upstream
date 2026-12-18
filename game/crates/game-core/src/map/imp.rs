@@ -25,8 +25,8 @@ pub use pictures::host::MAX_PICTURES_PER_MOD;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use game_sites::{SiteCx, SiteFn};
 use guest::CallOpts;
@@ -34,6 +34,7 @@ use guest::CallOpts;
 use super::*;
 use crate::layout::map as lm;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 // ---- sizes ----
@@ -120,6 +121,11 @@ struct Rec {
     /// The overrides' generation the ticks were last made for, and whether the game's own were hidden (the minimap's
     /// ticks drawn for an override's sake).
     ticks_for: Option<(u64, bool)>,
+    /// The game's own places an override hides, put away ([`PUT_AWAY`]) in the place list: by address, where the game
+    /// had them (put back when the override goes).
+    places_hidden: HashMap<u64, [f32; 2]>,
+    /// The overrides' generation the places were last put away for.
+    places_for: Option<u64>,
     /// The pictures the markers in the place list are drawn with, bound at each icon update.
     pics: Arc<Vec<pictures::Job>>,
     /// The markers the place list holds (written: within the screen's room, on its floor), by layer and id, and
@@ -159,7 +165,7 @@ fn key(k: MapKind) -> u8 {
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 
 fn engine() -> MutexGuard<'static, Option<Engine>> {
-    ENGINE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&ENGINE)
 }
 
 fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
@@ -170,13 +176,35 @@ fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
 /// The icon update has work: a mod's markers or an override.
 static NEED: AtomicBool = AtomicBool::new(false);
 
-/// Each known screen's icons and the present it was last drawn at, lock-free for the icon update.
+/// Each known screen's icons, the present it was last drawn at and which screen it is ([`kind_code`]), lock-free for
+/// the icon update and the overrides' sites.
 struct Seen {
     icons: AtomicU64,
     present: AtomicI64,
+    kind: AtomicU8,
 }
 static SEEN: [Seen; SCREENS] =
-    [const { Seen { icons: AtomicU64::new(0), present: AtomicI64::new(i64::MIN) } }; SCREENS];
+    [const { Seen { icons: AtomicU64::new(0), present: AtomicI64::new(i64::MIN), kind: AtomicU8::new(0) } }; SCREENS];
+
+/// A screen's kind kept in [`Seen`]: 0 not known, 1 the pause map, 2 the minimap.
+fn kind_code(k: Option<MapKind>) -> u8 {
+    match k {
+        None => 0,
+        Some(MapKind::Pause) => 1,
+        Some(MapKind::Minimap) => 2,
+    }
+}
+
+/// The screen whose icons object `icons` is, as [`seen_set`] kept it; else the one this thread's icon update draws
+/// ([`DRAWING`]): which table an override's site reads (#4048).
+fn drawing(icons: u64) -> MapKind {
+    let kept = SEEN.iter().find(|s| icons != 0 && s.icons.load(Ordering::Relaxed) == icons);
+    match kept.map(|s| s.kind.load(Ordering::Relaxed)) {
+        Some(1) => MapKind::Pause,
+        Some(2) => MapKind::Minimap,
+        _ => DRAWING.get(),
+    }
+}
 
 fn note_drawn(icons: u64) {
     let now = host_sys::time::present_count();
@@ -198,20 +226,24 @@ fn drawn_at(icons: u64) -> Option<i64> {
 /// The screens' icons objects kept in [`SEEN`], each in the entry it had (its drawn present kept): an entry
 /// whose icons went is let go, and new icons take a free one.
 fn seen_set(screens: &[Rec]) {
-    let want: Vec<u64> = screens.iter().map(|r| r.icons).filter(|&i| i != 0).collect();
+    let want: Vec<(u64, u8)> =
+        screens.iter().filter(|r| r.icons != 0).map(|r| (r.icons, kind_code(game::kind(r.screen)))).collect();
     for s in &SEEN {
         let i = s.icons.load(Ordering::Relaxed);
-        if i != 0 && !want.contains(&i) {
+        if i != 0 && !want.iter().any(|w| w.0 == i) {
             s.icons.store(0, Ordering::Relaxed);
             s.present.store(i64::MIN, Ordering::Relaxed);
+            s.kind.store(0, Ordering::Relaxed);
         }
     }
-    for icons in want {
-        if SEEN.iter().any(|s| s.icons.load(Ordering::Relaxed) == icons) {
+    for (icons, kind) in want {
+        if let Some(s) = SEEN.iter().find(|s| s.icons.load(Ordering::Relaxed) == icons) {
+            s.kind.store(kind, Ordering::Relaxed);
             continue;
         }
         if let Some(s) = SEEN.iter().find(|s| s.icons.load(Ordering::Relaxed) == 0) {
             s.present.store(i64::MIN, Ordering::Relaxed);
+            s.kind.store(kind, Ordering::Relaxed);
             s.icons.store(icons, Ordering::Relaxed);
         }
     }
@@ -272,6 +304,11 @@ pub fn set_picture(key: u64, pixels: Option<(u32, u32, &[u8])>) {
     pictures::host::set(key, pixels);
 }
 
+/// A mod's PNG no layer names now, held: its textures let go for other pictures, its pixels kept for its next naming.
+pub fn rest_picture(key: u64) {
+    pictures::host::rest(key);
+}
+
 /// Whether the markers' room (the grown pools) is placed: markers are drawn only with it.
 #[must_use]
 pub fn markers_available() -> bool {
@@ -321,6 +358,25 @@ impl Engine {
             .max_by_key(|r| drawn_at(r.icons).unwrap_or(i64::MIN))
     }
 
+    /// The record a question about `page` reads ([`screen_showing`]), of the screens as [`Engine::of`] takes them: a
+    /// map screen whose icons now are the record's (#4048: a pause map's record kept after it closed, its screen still
+    /// a map's, is not one).
+    fn showing(&self, page: &str, on: Option<MapKind>) -> Option<usize> {
+        let now = host_sys::time::present_count();
+        let showing = self
+            .screens
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.page == page
+                    && r.icons != 0
+                    && game::is_map_screen(r.screen)
+                    && game::icons(r.screen) == Some(r.icons)
+            })
+            .map(|(i, r)| (i, game::kind(r.screen), drawn_at(r.icons).is_some_and(|p| now - p <= OPEN_PRESENTS)));
+        screen_showing(showing, on)
+    }
+
     fn screen(&self, kind: MapKind) -> Option<Screen> {
         let r = self.of(kind)?;
         let open = drawn_at(r.icons).is_some_and(|p| host_sys::time::present_count() - p <= OPEN_PRESENTS);
@@ -336,10 +392,9 @@ impl Engine {
     /// The icon update's work: a mod's markers or overrides, or what a screen still holds of them (markers in its
     /// place list, ticks to give back) until its next update has taken them away.
     fn need(&self) {
-        let held = |r: &Rec| r.filled.is_some_and(|f| f.3 > 0) || !r.ticks.is_empty();
         let on = !self.store.is_empty()
             || !self.overrides.is_empty()
-            || self.screens.iter().any(|r| held(r) && game::is_map_screen(r.screen));
+            || self.screens.iter().any(|r| r.holds_game_state() && game::is_map_screen(r.screen));
         NEED.store(on, Ordering::Relaxed);
     }
 
@@ -385,13 +440,7 @@ impl Engine {
             None => Some(full),
         }?;
         let clip = if kind == MapKind::Pause { self.pause_area(screen, hud, clip).0 } else { clip };
-        Some(Placement {
-            clip,
-            round: kind == MapKind::Minimap,
-            origin: [m.tx, m.ty],
-            scale: [m.a, m.d],
-            alpha: game::alpha(screen),
-        })
+        Some(Placement { clip, origin: [m.tx, m.ty], scale: [m.a, m.d], alpha: game::alpha(screen) })
     }
 
     /// The pause map's area: `clip` (its icons' clip, the whole screen) narrowed to its parchment ([`lm::PAUSE_AREA`])
@@ -599,27 +648,32 @@ impl Engine {
         let floor = game::floor(icons);
         let placed = self.screens.iter().find(|r| r.icons == icons).map(|r| r.placed.clone()).unwrap_or_default();
         let icons: Vec<GameIcon> = self
-            .game_icons(&page)
+            .game_icons(&page, Some(MapKind::Pause))
             .into_iter()
             .filter(|g| g.shown && (g.spot.floor.is_none() || floor.is_none() || g.spot.floor == floor))
             .collect();
         visible_targets(&placed, icons, &m, clip)
     }
 
-    fn game_icons(&self, page: &str) -> Vec<GameIcon> {
+    fn game_icons(&self, page: &str, on: Option<MapKind>) -> Vec<GameIcon> {
         let Some(raw) = self.loaded.get(page).cloned() else { return Vec::new() };
         // (the live icons of a screen showing the page, for the map and the compass held)
-        let live = self.screens.iter().find(|r| r.page == page && game::is_map_screen(r.screen)).map(|r| r.icons);
+        let rec = self.showing(page, on).map(|i| &self.screens[i]);
+        let live = rec.map(|r| r.icons);
+        // (as the screen showing it draws it)
+        let screen = on.or_else(|| rec.and_then(|r| game::kind(r.screen))).unwrap_or(MapKind::Pause);
         let flags = crate::flags::GameData::current();
         raw.iter()
             .map(|i| {
                 // (only what a site makes the game draw: [`Overrides::honoured`])
-                let (show, forced_done) = self.overrides.honoured(i.kind, i.id);
+                let (show, forced_done) = self.overrides.honoured(screen, i.kind, i.id);
                 let game_shown = match i.kind {
                     GameIconKind::Chest | GameIconKind::Boss | GameIconKind::Tablet => live.is_none_or(|icons| {
                         lm::ICONS_MAP_HELD.read(icons).unwrap_or(0) != 0
                             && lm::ICONS_COMPASS.read(icons).unwrap_or(0) != 0
                     }),
+                    // (the minimap draws no tick of the game's but those an override shows always: `map.minimapTicks`)
+                    GameIconKind::Skull | GameIconKind::Heart if screen == MapKind::Minimap => false,
                     GameIconKind::Heart => !i.game_hidden,
                     _ => true,
                 };
@@ -660,6 +714,15 @@ impl Engine {
         if stale && markers_available() {
             let room = game::place_room(icons).saturating_sub(r.game_places) as usize;
             let list = pages.get(&r.page).map(|l| layers::shown(l, kind, floor, room)).unwrap_or_default();
+            // (a done badge for each done marker of a game picture, after them all, in the room left: the tick over it)
+            let badged: Vec<usize> = if pictures::host::available() {
+                (0..list.len())
+                    .filter(|&n| pictures::wants_badge(&list[n].marker))
+                    .take(room.saturating_sub(list.len()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let had = r.filled.map_or(0, |f| f.3);
             let mut wrote = 0;
             if !list.is_empty() || r.used > 0 {
@@ -673,6 +736,15 @@ impl Engine {
                         kind: MARKER_TYPE,
                     })
                     .collect();
+                for &n in &badged {
+                    let m = &list[n].marker;
+                    fills.push(game::Fill {
+                        id: MARKER_ID | fills.len() as u64,
+                        xz: m.spot.xz,
+                        floor: m.spot.floor.or(floor).unwrap_or(0),
+                        kind: MARKER_TYPE,
+                    });
+                }
                 for n in fills.len()..r.used {
                     fills.push(game::Fill {
                         id: MARKER_ID | n as u64,
@@ -684,7 +756,11 @@ impl Engine {
                 if game::write_places(icons, r.game_places, &fills) {
                     wrote = list.len();
                     r.used = fills.len();
-                    r.pics = Arc::new(pictures::jobs(r.game_places, &list));
+                    let mut jobs = pictures::jobs(r.game_places, &list);
+                    let of: Vec<(u64, f32)> =
+                        badged.iter().map(|&n| (r.game_places + n as u64, list[n].marker.scale)).collect();
+                    jobs.extend(pictures::badge_jobs(r.game_places + list.len() as u64, &of));
+                    r.pics = Arc::new(jobs);
                     r.placed = Arc::new(
                         list.iter().map(|p| ((*p.layer).clone(), p.marker.id.clone(), p.marker.spot.xz)).collect(),
                     );
@@ -705,6 +781,26 @@ impl Engine {
             }
             r.filled = Some((generation, kind, floor, wrote));
         }
+        // ---- the game's places (shops, facilities): one an override hides put away, as an unused marker's entry ----
+        if r.places_for != Some(over_gen) {
+            r.places_for = Some(over_gen);
+            let raw = r.raw.clone();
+            for i in raw.iter().filter(|i| i.kind == GameIconKind::Facility) {
+                let hide = overrides.decide(kind, i.kind, i.id).0 == Show::Never;
+                match (hide, r.places_hidden.get(&i.at).copied()) {
+                    (true, None) => {
+                        if lm::SPOT_X.write(i.at, PUT_AWAY[0]) && lm::SPOT_Z.write(i.at, PUT_AWAY[1]) {
+                            r.places_hidden.insert(i.at, i.xz);
+                        }
+                    }
+                    (false, Some(xz)) => {
+                        let _ = lm::SPOT_X.write(i.at, xz[0]) && lm::SPOT_Z.write(i.at, xz[1]);
+                        r.places_hidden.remove(&i.at);
+                    }
+                    _ => {}
+                }
+            }
+        }
         // ---- the ticks ----
         // (the minimap draws no tick of the game's: while an override draws some there, the others are hidden)
         let hide_game = kind == MapKind::Minimap && overrides.tick_always;
@@ -712,7 +808,7 @@ impl Engine {
             r.ticks_for = Some((over_gen, hide_game));
             let raw = r.raw.clone();
             for t in raw.iter().filter(|t| matches!(t.kind, GameIconKind::Skull | GameIconKind::Heart)) {
-                let show = match overrides.decide(t.kind, t.id).0 {
+                let show = match overrides.decide(kind, t.kind, t.id).0 {
                     Show::Game if hide_game => Show::Never,
                     s => s,
                 };
@@ -762,7 +858,7 @@ fn visible_targets(
         let at = m.apply(g.spot.xz);
         (Target::Game(g), at)
     }));
-    out.retain(|(_, at)| geom::inside(clip, false, *at));
+    out.retain(|(_, at)| geom::inside(clip, *at));
     out
 }
 
@@ -970,12 +1066,21 @@ pub fn remove_owner(owner: u32) {
 
 // ---- the game's own icons ----
 
-/// The overrides, as the sites read them.
+/// One map screen's overrides.
 #[derive(Debug, Default, PartialEq)]
-struct Overrides {
+struct Table {
     kinds: HashMap<u8, (Show, Option<bool>)>,
     placements: HashMap<u64, (Show, Option<bool>)>,
-    /// Some tick may be drawn always (a tick kind's override, or any placement's): the minimap's ticks are drawn
+}
+
+/// The overrides, as the sites read them: a table for each screen (an override for both is in both), so a mod whose
+/// rule differs between the pause map and the minimap has each drawn from the frame that screen opens (#4048: one table
+/// for both, changed at `map.changed`, drew the other screen's rule for that frame).
+#[derive(Debug, Default, PartialEq)]
+struct Overrides {
+    /// The pause map's, the minimap's ([`screen_at`]).
+    screens: [Table; 2],
+    /// Some tick may be drawn always on the minimap (a tick kind's override, or any placement's): its ticks are drawn
     /// then, the others hidden.
     tick_always: bool,
 }
@@ -984,13 +1089,28 @@ fn kind_key(k: GameIconKind) -> u8 {
     k as u8
 }
 
+/// A screen's table in [`Overrides::screens`].
+fn screen_at(k: MapKind) -> usize {
+    match k {
+        MapKind::Pause => 0,
+        MapKind::Minimap => 1,
+    }
+}
+
+thread_local! {
+    /// The screen whose icons this thread updates now (set at `map.iconUpdate`, the sites of the overrides run inside
+    /// the update): which table they read. The pause map's before any.
+    static DRAWING: Cell<MapKind> = const { Cell::new(MapKind::Pause) };
+}
+
 impl Overrides {
     fn is_empty(&self) -> bool {
-        self.kinds.is_empty() && self.placements.is_empty()
+        self.screens.iter().all(|t| t.kinds.is_empty() && t.placements.is_empty())
     }
-    /// How an icon shows, and its done look forced (a placement's override over its kind's).
-    fn decide(&self, kind: GameIconKind, id: u64) -> (Show, Option<bool>) {
-        self.placements.get(&id).or_else(|| self.kinds.get(&kind_key(kind))).copied().unwrap_or((Show::Game, None))
+    /// How an icon shows on `screen`, and its done look forced (a placement's override over its kind's).
+    fn decide(&self, screen: MapKind, kind: GameIconKind, id: u64) -> (Show, Option<bool>) {
+        let t = &self.screens[screen_at(screen)];
+        t.placements.get(&id).or_else(|| t.kinds.get(&kind_key(kind))).copied().unwrap_or((Show::Game, None))
     }
 
     /// What of [`Self::decide`] the game is made to draw (the rest is the game's own):
@@ -1001,13 +1121,21 @@ impl Overrides {
     /// | skull, heart (ticks) | yes | yes | no: a tick is the game's done mark itself |
     /// | boss | yes | yes (a page has one) | no |
     /// | tablet | yes | no: one switch draws all of a page's | no |
-    /// | facility, other | no | no | no |
-    fn honoured(&self, kind: GameIconKind, id: u64) -> (Show, Option<bool>) {
+    /// | facility | never only | never only | no |
+    /// | other | no | no | no |
+    fn honoured(&self, screen: MapKind, kind: GameIconKind, id: u64) -> (Show, Option<bool>) {
         match kind {
-            GameIconKind::Chest => self.decide(kind, id),
-            GameIconKind::Skull | GameIconKind::Heart | GameIconKind::Boss => (self.decide(kind, id).0, None),
-            GameIconKind::Tablet => (self.kinds.get(&kind_key(kind)).map_or(Show::Game, |o| o.0), None),
-            GameIconKind::Facility | GameIconKind::Other => (Show::Game, None),
+            GameIconKind::Chest => self.decide(screen, kind, id),
+            GameIconKind::Skull | GameIconKind::Heart | GameIconKind::Boss => (self.decide(screen, kind, id).0, None),
+            GameIconKind::Tablet => {
+                (self.screens[screen_at(screen)].kinds.get(&kind_key(kind)).map_or(Show::Game, |o| o.0), None)
+            }
+            // (a place hidden by putting its entry away: never, or the game's; the game draws them all)
+            GameIconKind::Facility => match self.decide(screen, kind, id).0 {
+                Show::Never => (Show::Never, None),
+                _ => (Show::Game, None),
+            },
+            GameIconKind::Other => (Show::Game, None),
         }
     }
 }
@@ -1037,7 +1165,7 @@ fn overrides() -> Option<Arc<Overrides>> {
     OVERRIDES_SEEN.with(|seen| {
         let mut seen = seen.borrow_mut();
         if seen.0 != generation {
-            *seen = (generation, OVERRIDES.lock().unwrap_or_else(PoisonError::into_inner).clone());
+            *seen = (generation, lock(&OVERRIDES).clone());
         }
         seen.1.clone()
     })
@@ -1046,34 +1174,68 @@ fn overrides() -> Option<Arc<Overrides>> {
 /// The game's own icons on a page, as last loaded (empty until the page has been loaded once).
 #[must_use]
 pub fn game_icons(page: &str) -> Vec<GameIcon> {
-    with(|e| e.game_icons(page))
+    with(|e| e.game_icons(page, None))
+}
+
+impl Rec {
+    /// What the icon update changed in the game's own lists and has to put back once nothing asks for it (#4048: a
+    /// facility hidden by the last override, removed): markers written, ticks changed, places put away.
+    fn holds_game_state(&self) -> bool {
+        self.filled.is_some_and(|f| f.3 > 0) || !self.ticks.is_empty() || !self.places_hidden.is_empty()
+    }
+}
+
+/// Of the screen records showing a page (index, kind, drawn in the last presents), the one a question about `on`
+/// reads: `on`'s; else the one on screen now, the pause map's before the minimap's, whichever record was made first
+/// (#4048: the minimap's record, made first, answered for the pause map; a pause map's record kept after it closed
+/// answered while only the minimap showed); else the pause map's before the minimap's.
+fn screen_showing(showing: impl Iterator<Item = (usize, Option<MapKind>, bool)>, on: Option<MapKind>) -> Option<usize> {
+    let showing: Vec<_> = showing.collect();
+    let of = |k: MapKind, open_only: bool| {
+        showing.iter().find(|(_, s, open)| *s == Some(k) && (*open || !open_only)).map(|(i, ..)| *i)
+    };
+    match on {
+        Some(k) => of(k, false),
+        None => of(MapKind::Pause, true)
+            .or_else(|| of(MapKind::Minimap, true))
+            .or_else(|| of(MapKind::Pause, false))
+            .or_else(|| of(MapKind::Minimap, false)),
+    }
 }
 
 /// Set the overrides (replaces the previous set). The counters' totals switch rides along.
 pub fn set_overrides(overrides: Vec<Override>, totals: bool) {
     let mut o = Overrides::default();
     for v in overrides {
-        match v.select {
-            IconSelector::Kind(k) => {
-                o.kinds.insert(kind_key(k), (v.show, v.done));
-            }
-            IconSelector::Placement(p) => {
-                if let Ok(id) = u64::from_str_radix(&p, 16) {
-                    o.placements.insert(id, (v.show, v.done));
+        let screens: &[usize] = match v.on {
+            None => &[0, 1],
+            Some(k) => &[screen_at(k)],
+        };
+        for &s in screens {
+            let t = &mut o.screens[s];
+            match &v.select {
+                IconSelector::Kind(k) => {
+                    t.kinds.insert(kind_key(*k), (v.show, v.done));
+                }
+                IconSelector::Placement(p) => {
+                    if let Ok(id) = u64::from_str_radix(p, 16) {
+                        t.placements.insert(id, (v.show, v.done));
+                    }
                 }
             }
         }
     }
     let ticks = [GameIconKind::Skull, GameIconKind::Heart];
-    o.tick_always = ticks.iter().any(|k| o.kinds.get(&kind_key(*k)).is_some_and(|v| v.0 == Show::Always))
-        || o.placements.values().any(|v| v.0 == Show::Always);
+    let mini = &o.screens[screen_at(MapKind::Minimap)];
+    o.tick_always = ticks.iter().any(|k| mini.kinds.get(&kind_key(*k)).is_some_and(|v| v.0 == Show::Always))
+        || mini.placements.values().any(|v| v.0 == Show::Always);
     TOTALS.store(totals, Ordering::Relaxed);
     with(|e| {
         if *e.overrides == o {
             return;
         }
         let o = Arc::new(o);
-        *OVERRIDES.lock().unwrap_or_else(PoisonError::into_inner) = Some(o.clone());
+        *lock(&OVERRIDES) = Some(o.clone());
         OVERRIDES_GEN.fetch_add(1, Ordering::Release);
         OVERRIDDEN.store(!o.is_empty(), Ordering::Relaxed);
         e.overrides = o;
@@ -1135,9 +1297,9 @@ pub fn to_screen(kind: MapKind, spot: &Spot) -> Option<[f32; 2]> {
         }
         let (m, _, _) = e.to_hud(kind)?;
         let at = m.apply(spot.xz);
-        // (only on the map's visible area and shape, as the anchors are placed)
+        // (only on the map's visible area, as the anchors are placed)
         let p = e.placement(kind)?;
-        geom::inside(p.clip, p.round, at).then_some(at)
+        geom::inside(p.clip, at).then_some(at)
     })
 }
 
@@ -1150,7 +1312,7 @@ pub fn from_screen(point: [f32; 2]) -> Option<Spot> {
     with(|e| {
         let s = e.screen(MapKind::Pause).filter(|s| s.open && !s.page.is_empty())?;
         let p = e.placement(MapKind::Pause)?;
-        if !geom::inside(p.clip, p.round, point) {
+        if !geom::inside(p.clip, point) {
             // (the tab bar, the floor list, the controls: not the map)
             return None;
         }
@@ -1204,7 +1366,7 @@ static CURSOR_INPUT: Mutex<(Option<[f32; 2]>, i32, bool)> = Mutex::new((None, 0,
 /// Feed the cursor from the UI's input routing (mouse position in the UI's target pixels, wheel steps, a click). Any
 /// thread (the renderer's present thread feeds it): queued, and taken at the next step on the game side.
 pub fn cursor_input(mouse: Option<[f32; 2]>, wheel: i32, click: bool) {
-    let mut q = CURSOR_INPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut q = lock(&CURSOR_INPUT);
     if mouse.is_some() {
         q.0 = mouse;
     }
@@ -1216,8 +1378,16 @@ pub fn cursor_input(mouse: Option<[f32; 2]>, wheel: i32, click: bool) {
 /// services' input step may take those from the game then, as an action's `consume`).
 #[must_use]
 pub fn cursor_shown() -> bool {
+    #[cfg(test)]
+    if CURSOR_SHOWN_IN_TEST.load(Ordering::Relaxed) {
+        return true;
+    }
     CURSOR_ON.load(Ordering::Relaxed) && with(|e| e.cursor.pos().is_some())
 }
+
+/// The cursor shown, for another module's tests (the menus' wheel), with no pause map to show it on.
+#[cfg(test)]
+pub(crate) static CURSOR_SHOWN_IN_TEST: AtomicBool = AtomicBool::new(false);
 
 /// Cursor events since the last call.
 pub fn take_cursor_events() -> Vec<CursorEvent> {
@@ -1230,7 +1400,7 @@ fn cursor_step(e: &mut Engine) {
     #[allow(clippy::cast_precision_loss)]
     let dt = if e.stepped_ns == 0 { 1.0 / 60.0 } else { ((now - e.stepped_ns) as f32 / 1e9).clamp(0.0, 0.1) };
     e.stepped_ns = now;
-    let (mouse, wheel, click) = std::mem::take(&mut *CURSOR_INPUT.lock().unwrap_or_else(PoisonError::into_inner));
+    let (mouse, wheel, click) = std::mem::take(&mut *lock(&CURSOR_INPUT));
     if !e.cursor.on() {
         return;
     }
@@ -1510,7 +1680,17 @@ fn on_icon_update(cx: &mut SiteCx<'_, '_>) -> i32 {
         return 0;
     }
     // (the lock let go before the game is called: the floor change, the pictures' binds)
-    let done = if need { engine().as_mut().and_then(|e| e.update(icons)) } else { None };
+    let done = if need {
+        engine().as_mut().and_then(|e| {
+            // (the overrides' sites inside this update read this screen's table)
+            if let Some(k) = e.screens.iter().find(|r| r.icons == icons).and_then(|r| game::kind(r.screen)) {
+                DRAWING.set(k);
+            }
+            e.update(icons)
+        })
+    } else {
+        None
+    };
     if floor != NO_FLOOR {
         request_floor(cx.guest(), icons, floor);
     }
@@ -1609,7 +1789,7 @@ fn on_chest_shown(cx: &mut SiteCx<'_, '_>) -> i32 {
         .filter(|_| index < u64::from(lm::ICONS_CHEST_CAP.read(icons).unwrap_or(0)))
         .and_then(|a| lm::SPOT_ID.read(a + index * lm::SPOT_STRIDE))
         .unwrap_or(0);
-    match o.honoured(GameIconKind::Chest, id).0 {
+    match o.honoured(drawing(icons), GameIconKind::Chest, id).0 {
         Show::Game => {}
         Show::Always => {
             g.set_w(lm::CHEST_MAP_REG, 1);
@@ -1625,15 +1805,15 @@ fn on_chest_done(cx: &mut SiteCx<'_, '_>) -> i32 {
     let Some(o) = overrides() else { return 0 };
     let entry = cx.guest().x(lm::CHEST_DONE_ENTRY_REG);
     let Some(id) = lm::SPOT_ID.read(entry) else { return 0 };
-    if let (_, Some(done)) = o.honoured(GameIconKind::Chest, id) {
+    if let (_, Some(done)) = o.honoured(DRAWING.get(), GameIconKind::Chest, id) {
         let _ = lm::CHEST_OPENED.write(entry, u8::from(done));
     }
     0
 }
 
-/// One register an icon's override decides (1 shown, 0 hidden).
-fn shown_by(cx: &mut SiteCx<'_, '_>, o: &Overrides, kind: GameIconKind, id: u64, reg: usize) {
-    match o.honoured(kind, id).0 {
+/// One register an icon's override decides (1 shown, 0 hidden), on the screen whose icons object `icons` is.
+fn shown_by(cx: &mut SiteCx<'_, '_>, o: &Overrides, icons: u64, kind: GameIconKind, id: u64, reg: usize) {
+    match o.honoured(drawing(icons), kind, id).0 {
         Show::Game => {}
         Show::Always => cx.guest().set_w(reg, 1),
         Show::Never => cx.guest().set_w(reg, 0),
@@ -1645,14 +1825,15 @@ fn on_boss_shown(cx: &mut SiteCx<'_, '_>) -> i32 {
     let Some(o) = overrides() else { return 0 };
     let icons = cx.guest().x(lm::BOSS_ICONS_REG);
     let id = lm::SPOT_ID.read(icons + lm::ICONS_BOSS).unwrap_or(0);
-    shown_by(cx, &o, GameIconKind::Boss, id, lm::BOSS_COMPASS_REG);
+    shown_by(cx, &o, icons, GameIconKind::Boss, id, lm::BOSS_COMPASS_REG);
     0
 }
 
 /// `map.tabletsShown`: the tablets' icons as their kind's override says (one switch draws them all).
 fn on_tablets_shown(cx: &mut SiteCx<'_, '_>) -> i32 {
     let Some(o) = overrides() else { return 0 };
-    shown_by(cx, &o, GameIconKind::Tablet, 0, lm::TABLETS_COMPASS_REG);
+    let icons = cx.guest().x(lm::TABLETS_ICONS_REG);
+    shown_by(cx, &o, icons, GameIconKind::Tablet, 0, lm::TABLETS_COMPASS_REG);
     0
 }
 
@@ -1741,25 +1922,250 @@ mod tests {
     #[test]
     fn an_override_of_a_placement_wins_over_its_kind() {
         let mut o = Overrides::default();
-        o.kinds.insert(kind_key(GameIconKind::Chest), (Show::Never, None));
-        o.placements.insert(0x12, (Show::Always, Some(true)));
-        assert_eq!(o.decide(GameIconKind::Chest, 0x12), (Show::Always, Some(true)));
-        assert_eq!(o.decide(GameIconKind::Chest, 0x13), (Show::Never, None));
-        assert_eq!(o.decide(GameIconKind::Skull, 0x13), (Show::Game, None));
+        o.screens[0].kinds.insert(kind_key(GameIconKind::Chest), (Show::Never, None));
+        o.screens[0].placements.insert(0x12, (Show::Always, Some(true)));
+        let p = MapKind::Pause;
+        assert_eq!(o.decide(p, GameIconKind::Chest, 0x12), (Show::Always, Some(true)));
+        assert_eq!(o.decide(p, GameIconKind::Chest, 0x13), (Show::Never, None));
+        assert_eq!(o.decide(p, GameIconKind::Skull, 0x13), (Show::Game, None));
+        assert_eq!(o.decide(MapKind::Minimap, GameIconKind::Chest, 0x12), (Show::Game, None), "the pause map's only");
     }
 
     #[test]
     fn only_what_a_site_draws_is_said_overridden() {
         let mut o = Overrides::default();
         for k in [GameIconKind::Tablet, GameIconKind::Facility, GameIconKind::Skull, GameIconKind::Boss] {
-            o.kinds.insert(kind_key(k), (Show::Never, Some(true)));
+            o.screens[0].kinds.insert(kind_key(k), (Show::Never, Some(true)));
         }
-        o.placements.insert(0x7, (Show::Always, Some(false)));
-        assert_eq!(o.honoured(GameIconKind::Chest, 0x7), (Show::Always, Some(false)), "a chest's done is drawn");
-        assert_eq!(o.honoured(GameIconKind::Skull, 0x8), (Show::Never, None), "a tick has no done look");
-        assert_eq!(o.honoured(GameIconKind::Boss, 0x7), (Show::Always, None), "the boss by its placement");
-        assert_eq!(o.honoured(GameIconKind::Tablet, 0x7), (Show::Never, None), "a tablet by its kind only");
-        assert_eq!(o.honoured(GameIconKind::Facility, 0x9), (Show::Game, None), "no site draws a facility");
+        o.screens[0].placements.insert(0x7, (Show::Always, Some(false)));
+        let p = MapKind::Pause;
+        assert_eq!(o.honoured(p, GameIconKind::Chest, 0x7), (Show::Always, Some(false)), "a chest's done is drawn");
+        assert_eq!(o.honoured(p, GameIconKind::Skull, 0x8), (Show::Never, None), "a tick has no done look");
+        assert_eq!(o.honoured(p, GameIconKind::Boss, 0x7), (Show::Always, None), "the boss by its placement");
+        assert_eq!(o.honoured(p, GameIconKind::Tablet, 0x7), (Show::Never, None), "a tablet by its kind only");
+        assert_eq!(o.honoured(p, GameIconKind::Facility, 0x9), (Show::Never, None), "a place put away");
+        o.screens[0].kinds.insert(kind_key(GameIconKind::Facility), (Show::Always, None));
+        assert_eq!(o.honoured(p, GameIconKind::Facility, 0x9), (Show::Game, None), "the game draws them all");
+    }
+
+    /// An override for one screen is drawn on that screen only; one for both, on each (#4048).
+    #[test]
+    fn a_place_put_away_keeps_the_icon_update_on_until_it_is_back() {
+        let mut r = Rec::default();
+        assert!(!r.holds_game_state());
+        r.places_hidden.insert(0x40, [1.0, 2.0]);
+        assert!(r.holds_game_state(), "the last override gone: the update runs once more to put it back");
+    }
+
+    /// A map screen in the stand-in's memory: of `kind`, its icons now `icons`.
+    fn fake_screen(at: u64, kind: MapKind, icons: u64) {
+        crate::locations::fake::set(Location::minimap_class, MAP_CLASS);
+        host_sys::fake::map(at, 0x3000);
+        host_sys::fake::write_u64(at, MAP_CLASS);
+        let _ = lm::SCREEN_ICONS.write(at, icons);
+        let _ = lm::SCREEN_IS_MINIMAP.write(at, u8::from(kind == MapKind::Minimap));
+    }
+
+    const MAP_CLASS: u64 = 0x8f00_0000;
+
+    /// An engine with a minimap in the stand-in's memory, on a 3840 x 2160 picture: its icons placed by a pane of
+    /// scale 1, and its layout's panes `clips`, each a name, its scale and the HUD rect it is drawn at with a scale of
+    /// 1 (left, top, width, height).
+    fn fake_minimap(clips: &[(&str, f32, [f32; 4])]) -> Engine {
+        const SCREEN: u64 = 0x8e10_0000;
+        const ICONS: u64 = 0x8e20_0000;
+        const PARENT: u64 = 0x8e30_0000;
+        const LAYOUT: u64 = 0x8e40_0000;
+        const TABLE: u64 = 0x8e50_0000;
+        const RES: u64 = 0x8e60_0000;
+        const NAMES: u64 = 0x8e70_0000;
+        const PANES: u64 = 0x8e80_0000;
+        host_sys::fake::reset();
+        set_hud_size(lm::CANVAS);
+        fake_screen(SCREEN, MapKind::Minimap, ICONS);
+        for (at, size) in [
+            (ICONS, 0x500),
+            (PARENT, 0x100),
+            (LAYOUT, 0x100),
+            (TABLE, 0x200),
+            (RES, 0x100),
+            (NAMES, 0x1000),
+            (PANES, 0x1000),
+        ] {
+            host_sys::fake::map(at, size);
+        }
+        for (field, v) in
+            [(lm::ICONS_SCALE, 300.0), (lm::ICONS_ACROSS, 960.0), (lm::ICONS_UP, 1.0), (lm::ICONS_ZOOM, 1.0)]
+        {
+            let _ = field.write(ICONS, v);
+        }
+        let _ = lm::ICONS_PLACE_PARENT.write(ICONS, PARENT);
+        let _ = lm::PANE_SCALE_X.write(PARENT, 1.0);
+        let _ = lm::PANE_SCALE_Y.write(PARENT, 1.0);
+        let pane = |at: u64, scale: f32, centre: [f32; 2], size: [f32; 2]| {
+            let mut f = [0.0f32; lm::PANE_TRANSFORM_FLOATS + 2];
+            (f[0], f[4], f[9], f[10]) = (scale, scale, centre[0], centre[1]);
+            (f[lm::PANE_TRANSFORM_FLOATS], f[lm::PANE_TRANSFORM_FLOATS + 1]) = (size[0], size[1]);
+            let bytes: Vec<u8> = f.iter().flat_map(|v| v.to_le_bytes()).collect();
+            host_sys::fake::write(at + lm::PANE_TRANSFORM, &bytes);
+        };
+        pane(PARENT, 1.0, [0.0, 0.0], [0.0, 0.0]);
+        let _ = lm::SCREEN_LAYOUT.write(SCREEN, LAYOUT);
+        let _ = lm::LAYOUT_TABLE.write(LAYOUT, TABLE);
+        let _ = lm::TABLE_RES.write(TABLE, RES);
+        let _ = lm::TABLE_FIRST_PANE.write(TABLE, PANES);
+        let _ = lm::TABLE_COUNT.write(TABLE, u16::try_from(clips.len()).expect("a few panes"));
+        let _ = lm::RES_PANE_NAMES.write(RES, NAMES);
+        for (i, (name, scale, [x, y, w, h])) in (0u64..).zip(clips) {
+            let text = NAMES + 0x100 + 0x40 * i;
+            host_sys::fake::write(text, format!("{name}\0").as_bytes());
+            host_sys::fake::write_u64(NAMES + 8 * i, text);
+            let centre = [x + w / 2.0 - lm::CANVAS[0] / 2.0, lm::CANVAS[1] / 2.0 - (y + h / 2.0)];
+            pane(PANES + lm::PANE_STRIDE * i, *scale, centre, [*w, *h]);
+        }
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: SCREEN, icons: ICONS, ..Rec::default() });
+        e
+    }
+
+    /// A dungeon's minimap is the square its icons are clipped to, drawn by the game to its corners: a spot in a
+    /// corner is on it.
+    #[test]
+    fn a_spot_in_a_dungeon_minimaps_corner_is_on_it() {
+        let mut e = fake_minimap(&[
+            ("S_MapIcon_00", 1.0, [3181.0, 1495.0, 550.0, 550.0]),
+            ("S_FieldMini_00", 0.0, [2832.0, 1374.0, 960.0, 960.0]),
+            ("S_MapTex_00", 1.0, [3180.0, 1494.0, 552.0, 552.0]),
+        ]);
+        let p = e.placement(MapKind::Minimap).expect("the minimap placed");
+        assert_eq!(p.clip, Rect { x: 3181.0, y: 1495.0, w: 550.0, h: 550.0 });
+        assert!(geom::inside(p.clip, [3186.0, 1500.0]), "its top-left corner");
+        assert!(geom::inside(p.clip, [3726.0, 2040.0]), "its bottom-right corner");
+    }
+
+    /// A field's minimap is its field's area (`S_FieldMini_00`, cut by the picture's bottom), the game drawing the
+    /// field's icons to its corners: the picture pane `S_MapTex_00`, which can keep a dungeon's size on a field after
+    /// one, narrows nothing.
+    #[test]
+    fn a_field_minimap_is_its_fields_area_to_its_corners() {
+        let mut e = fake_minimap(&[
+            ("S_MapIcon_00", 1.0, [1392.0, -66.0, 3840.0, 3840.0]),
+            ("S_FieldMini_00", 1.0, [2832.0, 1374.0, 960.0, 960.0]),
+            ("S_MapTex_00", 1.0, [3180.0, 1494.0, 552.0, 552.0]),
+        ]);
+        let p = e.placement(MapKind::Minimap).expect("the minimap placed");
+        assert_eq!(p.clip, Rect { x: 2832.0, y: 1374.0, w: 960.0, h: 786.0 });
+        assert!(geom::inside(p.clip, [2846.0, 1388.0]), "its top-left corner");
+        assert!(geom::inside(p.clip, [3778.0, 2146.0]), "its bottom-right corner, at the picture's edge");
+    }
+
+    /// #4048 F1: a facility put away by an override is put back once the last override is removed: the icon update
+    /// stays needed until the screen's update has put it back.
+    #[test]
+    fn removing_the_last_override_keeps_the_update_on_until_the_facility_is_back() {
+        host_sys::fake::reset();
+        const SCREEN: u64 = 0x8f10_0000;
+        fake_screen(SCREEN, MapKind::Pause, 0x8f20_0000);
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: SCREEN, icons: 0x8f20_0000, ..Rec::default() });
+        let mut o = Overrides::default();
+        o.screens[screen_at(MapKind::Pause)].placements.insert(0x40, (Show::Never, None));
+        e.overrides = Arc::new(o);
+        e.need();
+        assert!(NEED.load(Ordering::Relaxed));
+        // (the update put the facility away; then the mod removed its last override)
+        e.screens[0].places_hidden.insert(0x40, [1.0, 2.0]);
+        e.overrides = Arc::new(Overrides::default());
+        e.need();
+        assert!(NEED.load(Ordering::Relaxed), "the update runs once more, to put it back");
+        // (the update put it back)
+        e.screens[0].places_hidden.clear();
+        e.need();
+        assert!(!NEED.load(Ordering::Relaxed));
+    }
+
+    /// #4048 F9: a pause map's record kept after it closed, its screen still a map's but its icons another's now, does
+    /// not answer for the page: the minimap's does.
+    #[test]
+    fn a_kept_pause_record_whose_screen_moved_on_does_not_answer_for_the_page() {
+        host_sys::fake::reset();
+        const PAUSE: u64 = 0x8f30_0000;
+        const MINI: u64 = 0x8f40_0000;
+        fake_screen(PAUSE, MapKind::Pause, 0x8f50_0000);
+        fake_screen(MINI, MapKind::Minimap, 0x8f60_0000);
+        let mut e = Engine::default();
+        let rec = |screen, icons| Rec { screen, icons, page: "Field".to_owned(), ..Rec::default() };
+        e.screens.push(rec(PAUSE, 0x8f70_0000));
+        e.screens.push(rec(MINI, 0x8f60_0000));
+        assert_eq!(e.showing("Field", None), Some(1));
+        assert_eq!(e.showing("Field", Some(MapKind::Pause)), None);
+        // (the pause map's screen with its record's icons again: it answers, the pause map's first)
+        let _ = lm::SCREEN_ICONS.write(PAUSE, 0x8f70_0000);
+        assert_eq!(e.showing("Field", None), Some(0));
+        assert_eq!(e.showing("Other", None), None);
+    }
+
+    /// The minimap draws none of the game's ticks but those an override shows always (`map.minimapTicks`): the
+    /// minimap's answer says so, the pause map's is the game's own.
+    #[test]
+    fn the_minimap_shows_none_of_the_games_ticks_but_those_shown_always() {
+        host_sys::fake::reset();
+        const MINI: u64 = 0x8f80_0000;
+        const ICONS: u64 = 0x8f90_0000;
+        fake_screen(MINI, MapKind::Minimap, ICONS);
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: MINI, icons: ICONS, page: "Field".to_owned(), ..Rec::default() });
+        let tick = |kind, id| game::RawIcon { kind, id, xz: [0.0, 0.0], floor: None, at: 0, game_hidden: false };
+        e.loaded.insert(
+            "Field".to_owned(),
+            Arc::new(vec![tick(GameIconKind::Skull, 0x13), tick(GameIconKind::Heart, 0x14)]),
+        );
+        let shown = |e: &Engine, on| e.game_icons("Field", on).iter().map(|i| i.shown).collect::<Vec<_>>();
+        assert_eq!(shown(&e, None), [false, false], "the minimap shows the page: no tick of the game's");
+        assert_eq!(shown(&e, Some(MapKind::Pause)), [true, true]);
+        let mut o = Overrides::default();
+        o.screens[screen_at(MapKind::Minimap)].kinds.insert(kind_key(GameIconKind::Skull), (Show::Always, None));
+        e.overrides = Arc::new(o);
+        assert_eq!(shown(&e, None), [true, false], "the Skulltulas' shown always");
+    }
+
+    #[test]
+    fn a_question_of_the_pause_map_reads_its_record_whichever_was_made_first() {
+        let both = |pause_open| [(0, Some(MapKind::Minimap), true), (1, Some(MapKind::Pause), pause_open)].into_iter();
+        assert_eq!(screen_showing(both(true), None), Some(1));
+        assert_eq!(screen_showing(both(true), Some(MapKind::Pause)), Some(1));
+        assert_eq!(screen_showing(both(true), Some(MapKind::Minimap)), Some(0));
+        // (the pause map closed, its record kept: the minimap on screen answers)
+        assert_eq!(screen_showing(both(false), None), Some(0));
+        assert_eq!(screen_showing(both(false), Some(MapKind::Pause)), Some(1));
+        // (neither drawn lately: the pause map's)
+        let closed = [(0, Some(MapKind::Minimap), false), (1, Some(MapKind::Pause), false)];
+        assert_eq!(screen_showing(closed.into_iter(), None), Some(1));
+        assert_eq!(screen_showing([(0, Some(MapKind::Minimap), true)].into_iter(), Some(MapKind::Pause)), None);
+    }
+
+    #[test]
+    fn an_override_on_one_screen_is_that_screens_alone() {
+        let ov = |select, show, on| Override { select, show, done: None, on };
+        set_overrides(
+            vec![
+                ov(IconSelector::Kind(GameIconKind::Chest), Show::Always, Some(MapKind::Minimap)),
+                ov(IconSelector::Kind(GameIconKind::Boss), Show::Never, None),
+                ov(IconSelector::Placement("00000000000000a1".into()), Show::Always, Some(MapKind::Pause)),
+            ],
+            false,
+        );
+        let o = overrides().expect("set");
+        let (p, m) = (MapKind::Pause, MapKind::Minimap);
+        assert_eq!(o.honoured(m, GameIconKind::Chest, 1).0, Show::Always);
+        assert_eq!(o.honoured(p, GameIconKind::Chest, 1).0, Show::Game, "the minimap's rule only");
+        assert_eq!(
+            (o.honoured(p, GameIconKind::Boss, 2).0, o.honoured(m, GameIconKind::Boss, 2).0),
+            (Show::Never, Show::Never)
+        );
+        assert_eq!(o.honoured(p, GameIconKind::Heart, 0xa1).0, Show::Always);
+        assert!(!o.tick_always, "a tick shown always on the pause map draws no minimap ticks");
+        set_overrides(Vec::new(), false);
     }
 
     #[test]
@@ -1797,6 +2203,13 @@ mod tests {
         assert_eq!(drawn_at(0x200), Some(7));
         assert_eq!(drawn_at(0x100), None);
         assert!(SEEN.iter().any(|s| s.icons.load(Ordering::Relaxed) == 0x300));
+        // (an override's site reads the screen its icons are: the minimap's kept; one not known, this thread's)
+        SEEN.iter().find(|s| s.icons.load(Ordering::Relaxed) == 0x300).unwrap().kind.store(2, Ordering::Relaxed);
+        assert_eq!(drawing(0x300), MapKind::Minimap);
+        DRAWING.set(MapKind::Minimap);
+        assert_eq!(drawing(0x200), MapKind::Minimap);
+        DRAWING.set(MapKind::Pause);
+        assert_eq!(drawing(0x999), MapKind::Pause);
         seen_set(&[]);
     }
 

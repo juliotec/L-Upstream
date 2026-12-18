@@ -77,7 +77,6 @@ fn missing<'a>(want: &str, ids: impl Iterator<Item = &'a str>, unique: bool) -> 
 #[derive(Debug, Default)]
 struct Devices {
     started: bool,
-    generation: u64,
     frames: u32,
     menu_was_open: bool,
     /// The page the menu shows ([`Action::Page`]).
@@ -95,7 +94,8 @@ struct Devices {
     monitors: Vec<Monitor>,
     monitor_want: String,
     nfc: Vec<String>,
-    nfc_choice: usize,
+    /// The NFC tag setting: 0 None, then `nfc`'s place plus one (the row lists None, then the tags).
+    nfc_tag: i32,
     /// The Vibration strength as the frame before had it.
     rumble: Option<i32>,
 }
@@ -148,9 +148,7 @@ impl Devices {
     }
 
     fn refresh_nfc(&mut self) {
-        let was = self.nfc.get(self.nfc_choice).cloned();
         self.nfc = host::nfc_tags(NFC_MOST);
-        self.nfc_choice = was.and_then(|w| self.nfc.iter().position(|n| *n == w)).unwrap_or(0);
     }
 
     /// The settings' choices told to the host where they moved. `start`: the run's first, every choice told.
@@ -181,10 +179,8 @@ impl Devices {
             host::select_monitor(&self.monitor_want);
             self.refresh_monitors();
         }
-        if start || s.generation != self.generation {
-            self.generation = s.generation;
-            self.nfc_choice = usize::try_from(s.nfc_tag).unwrap_or(0).min(self.nfc.len().saturating_sub(1));
-        }
+        // (read as the tag is tapped, from the list the row shows: the folder is listed as the menu opens)
+        self.nfc_tag = s.nfc_tag;
     }
 
     /// A game frame: the choices told, the lists made again as the menu opens, and the microphone test run: on only
@@ -225,6 +221,15 @@ impl Devices {
         self.monitors.iter().find(|m| m.flags & MONITOR_CURRENT != 0).map(|m| m.id.as_str())
     }
 
+    /// The tag the NFC tag row's `value` shows held: the row lists None, then the first CAPS_LIST tags, and a value past
+    /// them is no tag it shows.
+    fn tap_tag(&self, value: i32) {
+        let listed = self.nfc.len().min(link::CAPS_LIST);
+        if let Some(at) = usize::try_from(value.saturating_sub(1)).ok().filter(|&i| i < listed) {
+            host::nfc_tap(Some(at));
+        }
+    }
+
     /// A button of the devices': `true` when `key` is one.
     fn press(&mut self, key: &str) -> bool {
         match key {
@@ -233,16 +238,13 @@ impl Devices {
                     self.mic_testing = !self.mic_testing;
                 }
             }
-            "tap_tag" => {
-                if !self.nfc.is_empty() {
-                    host::nfc_tap(Some(self.nfc_choice));
-                }
-            }
+            "tap_tag" => self.tap_tag(self.nfc_tag),
             "remove_tag" => host::nfc_tap(None),
             "scan_tag" => {
                 host::nfc_scan(true);
             }
             "test_vibration" => host::rumble_test(),
+            "recalibrate_gyro" => host::gyro_recalibrate(),
             "save_pipeline_list" => match SHARE.get() {
                 Some(share) => (share.press)(),
                 None => return false,
@@ -339,11 +341,10 @@ fn output_start(at_start: &LsSettings) -> output::Start {
         ultrawide: at_start.ultrawide > 0,
         size: (side(at_start.output_res_w), side(at_start.output_res_h)),
         forced_modes: std::env::var("HOS_DISPLAY_MODES").ok(),
-        // (host/hos_wide_size.h hos_wide_max_px: only a budget of at least 640x360's pixels counts)
-        max_pixels: std::env::var("HOS_WIDE_MAX_PX")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .filter(|&v| v >= 640 * 360),
+        // (read as the start reads it, `wide_size::max_switch`: only a budget of at least 640x360's pixels counts, held
+        // within the pictures the game draws)
+        max_pixels: wide_size::max_switch(host_sys::paths::switch("HOS_WIDE_MAX_PX").as_deref()),
+        aspect_set: host_sys::paths::switch("HOS_ASPECT").is_some(),
     }
 }
 
@@ -385,10 +386,74 @@ fn follow_screen(monitor: Option<String>) {
     });
 }
 
-/// Whether the Aspect ratio is the main screen's shape, with the Output resolution `size` and `ultrawide=` saved.
+/// Whether the Aspect ratio is the shape of the monitor the run widened to, with the Output resolution `size` and
+/// `ultrawide=` saved.
 #[must_use]
 pub fn follows_screen(size: output::Size, ultrawide: bool) -> bool {
     with_output(|o| o.as_ref().is_some_and(|o| o.follows_screen(size, ultrawide)))
+}
+
+/// The picture a 16:9 Output resolution draws with the Aspect ratio at the monitor's shape (`output::Output::widened_picture`);
+/// `None` where it draws itself, or before the Output is made.
+#[must_use]
+pub fn widened_picture(size: output::Size) -> Option<output::Size> {
+    with_output(|o| o.as_ref()?.widened_picture(size))
+}
+
+/// The shape of the monitor the run widened to (`output::Output::widened_ratio`), `Ratio::NONE` not known yet.
+#[must_use]
+pub fn widened_ratio() -> output::Ratio {
+    with_output(|o| o.as_ref().map_or(output::Ratio::NONE, output::Output::widened_ratio))
+}
+
+/// The Output resolution the Aspect ratio set to `value` moves `size` to (`output::Output::aspect_output`).
+#[must_use]
+pub fn aspect_output(size: output::Size, value: i64) -> Option<output::Size> {
+    with_output(|o| o.as_ref()?.aspect_output(size, value))
+}
+
+/// The Aspect ratio's value back to the picture `size` draws, where `value` names a shape it moves `size` to none
+/// (`output::Output::aspect_kept`).
+#[must_use]
+pub fn aspect_kept(size: output::Size, value: i64) -> Option<i64> {
+    with_output(|o| o.as_ref()?.aspect_kept(size, value))
+}
+
+/// The Aspect ratio's value an Output resolution of `size` shows, a shape of its own's (`output::Output::aspect_value`).
+#[must_use]
+pub fn aspect_value(size: output::Size) -> Option<i64> {
+    with_output(|o| o.as_ref()?.aspect_value(size))
+}
+
+/// The Aspect ratio moved the Output resolution from `from` to `to`, applied: the way back returns it
+/// (`output::Output::keep_move`).
+pub fn keep_move(from: output::Size, to: output::Size) {
+    with_output(|o| {
+        if let Some(o) = o.as_mut() {
+            o.keep_move(from, to);
+        }
+    });
+}
+
+/// The player chose the Output resolution (`output::Output::forget_move`).
+pub fn forget_move() {
+    with_output(|o| {
+        if let Some(o) = o.as_mut() {
+            o.forget_move();
+        }
+    });
+}
+
+/// Whether the Output is made (the first snapshot handed to the renderer): the monitor it widens to known.
+#[must_use]
+pub fn output_made() -> bool {
+    with_output(|o| o.is_some())
+}
+
+/// The Aspect ratio an Output resolution of `size` draws (`output::Output::output_aspect`).
+#[must_use]
+pub fn output_aspect(size: output::Size) -> Option<bool> {
+    with_output(|o| o.as_ref()?.output_aspect(size))
 }
 
 /// The output sizes and shapes: made with the first snapshot (the size the run started with among them).
@@ -396,6 +461,12 @@ static OUTPUT: Mutex<Option<output::Output>> = Mutex::new(None);
 
 fn with_output<R>(f: impl FnOnce(&mut Option<output::Output>) -> R) -> R {
     f(&mut OUTPUT.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// (a test) The run's Output, as the first snapshot makes it (process-wide: nextest runs each test in its own process).
+#[cfg(test)]
+pub(crate) fn set_output_for_tests(o: Option<output::Output>) {
+    with_output(|now| *now = o);
 }
 
 /// A snapshot handed to the renderer: the output sizes made with the first, a size chosen since added to the shapes.
@@ -445,6 +516,17 @@ pub fn frame(s: &LsSettings) {
     }
 }
 
+/// Tap tag held on the NFC tag row's `value` as it stands now (a queued edit applied, not the frame's cached copy).
+pub fn tap_tag_at(value: i32) {
+    with(|d| d.tap_tag(value));
+}
+
+/// The NFC folder listed now, as the menu's opening does.
+#[cfg(test)]
+pub(crate) fn list_nfc_for_tests() {
+    with(Devices::refresh_nfc);
+}
+
 fn capabilities_part(c: &mut LsCapabilities) {
     super::renderer_reasons::capabilities(c);
     with(|d| d.capabilities(c));
@@ -465,6 +547,7 @@ fn status_part(s: &mut LsRendererStatus) {
         s.close_asked = u8::from(m.close_asked());
     });
     // (the scan's and the vibration's state as the host has them now)
+    s.gyro_calibration = host::gyro_calibration();
     let scan = host::nfc_scan(false);
     s.nfc_scan = u8::try_from(scan.clamp(0, 255)).unwrap_or(0);
     put(&mut s.nfc_scan_name, &if scan == 2 { host::nfc_scan_name() } else { String::new() });

@@ -19,6 +19,21 @@ fn parent_made(path: &Path) -> Result<()> {
     }
 }
 
+/// `p`, writable by its owner (and no one more): Unix, the owner's write bit; Windows, the read-only attribute cleared.
+/// For a copy, which keeps its source's permissions (a read-only one's too: a package store's, Homebrew's 0444 dylibs).
+#[must_use]
+pub fn owner_writable(mut p: fs::Permissions) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.set_mode(p.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)] // (Windows: the read-only attribute, not a mode)
+    p.set_readonly(false);
+    p
+}
+
 /// The temporary name `path` is written to before it takes its place: beside it, so the rename stays on one drive;
 /// this process's and this call's own, so two writers (two builds, two threads) never share one.
 pub fn temporary(path: &Path) -> PathBuf {
@@ -266,13 +281,9 @@ pub fn link_tree(from: &Path, to: &Path) -> Result<Placed> {
     Ok(how)
 }
 
-/// [`link_tree`] with no copy: every file of `from` hard-linked under `to`, or, at the first link refused, why (the
-/// files before it stay linked). For a tree too large to copy unasked: a dump's romfs.
-pub fn link_tree_only(from: &Path, to: &Path) -> Result<Option<std::io::Error>> {
-    link_tree_with(from, to, &|from, to| fs::hard_link(from, to))
-}
-
-/// [`link_tree_only`] with the call that makes a link given: a test's refuses one, whatever drives it has.
+/// [`link_tree`] with no copy, through `link`: every file of `from` linked under `to` by it, or, at the first link
+/// refused, why (the files before it stay linked). For a tree too large to copy unasked: a dump's romfs; a test's
+/// `link` refuses one, whatever drives it has.
 pub fn link_tree_with(
     from: &Path,
     to: &Path,

@@ -108,6 +108,8 @@ pub struct Marker {
     pub scale: f32,
     /// Its heart badges, as the game draws on a place with prize hearts (at most [`MAX_BADGES`]; none, none drawn).
     pub badges: Vec<Badge>,
+    /// Drawn with its picture's shadow (the place icon's shadow pane); `false`, the pane hidden.
+    pub shadow: bool,
 }
 
 /// One heart badge on a marker, as the game draws for a place's prize heart.
@@ -199,6 +201,8 @@ pub struct Override {
     pub show: Show,
     /// Force the done look on or off; `None` leaves it to the game.
     pub done: Option<bool>,
+    /// The screen it is drawn on; `None`, both.
+    pub on: Option<MapKind>,
 }
 
 /// What the map cursor is on.
@@ -240,10 +244,8 @@ pub struct Rect {
 /// Where a map screen's map is drawn this frame, for the UI's map surface: its clip and the page→screen transform.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
-    /// The map's visible area (the minimap's circle is the ellipse inside it when `round`).
+    /// The map's visible area.
     pub clip: Rect,
-    /// The minimap's round map.
-    pub round: bool,
     /// screen = origin + xz * scale (the map is never rotated).
     pub origin: [f32; 2],
     /// Pixels a metre, in x and in z.

@@ -207,12 +207,10 @@ int h_gpu_pools(uint64_t (*out)[2], int max) {
 }
 uint32_t h_generation() { return 1; }
 int64_t h_collect_written_in(const uint64_t (*ranges)[2], int n, uint32_t** pages) { return take_written(ranges, n, pages); }
-#if MKWVK_API_VERSION >= 97
 int h_page_written(uint64_t page) {   // (the watch's mark, left as it is: set until the setup's pages are collected)
     const std::lock_guard<std::mutex> lock(g_written_mu);
     return std::find(g_written.begin(), g_written.end(), static_cast<uint32_t>(page)) != g_written.end();
 }
-#endif
 
 // ---- the census: the renderer's vkCmd* calls, through the Vulkan resolver this host hands it ----
 PFN_vkGetInstanceProcAddr real_gipa = nullptr;
@@ -392,6 +390,12 @@ template <> struct Data<I_vkCmdBindVertexBuffers2> {
                          const VkDeviceSize* size, const VkDeviceSize* stride) {
         for (uint32_t i = 0; b && i < n; i++)
             mix_u(h, handle_id(b[i])), mix_u(h, o ? o[i] : 0), mix_u(h, size ? size[i] : ~0ull), mix_u(h, stride ? stride[i] : ~0ull);
+    }
+};
+template <> struct Data<I_vkCmdBindTransformFeedbackBuffersEXT> {
+    static void mix_data(uint64_t& h, VkCommandBuffer, uint32_t, uint32_t n, const VkBuffer* b, const VkDeviceSize* o,
+                         const VkDeviceSize* size) {
+        for (uint32_t i = 0; b && i < n; i++) mix_u(h, handle_id(b[i])), mix_u(h, o ? o[i] : 0), mix_u(h, size ? size[i] : ~0ull);
     }
 };
 // (descriptor update templates: their entries, kept as each was made, say what a push or an update with one carries;
@@ -1773,9 +1777,7 @@ int main(int argc, char** argv) {
     host.tex_linear_stride = nvn_tex_linear_stride, host.depth_minus_w = h_depth_minus_w;
     host.gpu_pools = h_gpu_pools, host.maps_generation = h_generation, host.vmap_generation = h_generation;
     host.collect_written_in = h_collect_written_in;
-#if MKWVK_API_VERSION >= 97
     host.page_written = h_page_written;
-#endif
     host.vulkan_loader_proc = h_vulkan_loader_proc;
 
 #ifdef _WIN32
@@ -1792,7 +1794,7 @@ int main(int argc, char** argv) {
     if (!init) die("%s has no mkwvk_init", o.dll.c_str());
     const MkwVkRenderer* r = init(&host);
     if (!r) die("mkwvk_init returned NULL (replay_bench.log says why)");
-    if (r->version != MKWVK_API_VERSION) die("renderer API %u, this bench %u: build both from one checkout", r->version, MKWVK_API_VERSION);
+    if (r->version != MKWVK_API_VERSION) die("renderer API %08x, this bench %08x: build both from one checkout's gpu/vk/vk_api.h", r->version, MKWVK_API_VERSION);
     if (!r->start(nullptr)) die("the renderer did not start (replay_bench.log says why)");
 
     census_sets = o.census;

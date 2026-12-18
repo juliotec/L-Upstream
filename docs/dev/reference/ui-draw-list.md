@@ -39,9 +39,13 @@ const struct MkwUiFrame *game_ui_present(const struct MkwUiInput *in, uint32_t w
 
 - **Once a present, one call at a time.** The thread may change from one present to the next (the renderer presents
   the start-up screen from a paint thread of its own, then the game's frames from others, under one lock). It hands this present's input (copied before it returns) and
-  the target's size to the game side's UI thread, and returns the newest frame that thread has finished: usually laid
-  out from the last present's input (the UI thread works beside the renderer, a present behind at most), or NULL when
-  there is nothing to draw (the switch off, no mod has mounted anything).
+  the target's size to the game side's UI thread, and returns the newest frame that thread has finished, or NULL when
+  there is nothing to draw (the switch off, no mod has mounted anything). The UI thread works beside the renderer, a
+  present behind at most; while the UI is in use and its ticks are quick, the call waits for this present's own tick,
+  at most 1 ms, so the frame answers this present's input (a scroll's step, a hover shown at once). In use is judged
+  from the last frame finished (its focus, or the pointer over a window) and from this present's input (the game's
+  controls routed to the hosted pause page): the pointer's first move onto a window from outside it is not waited for,
+  and a HUD's animation alone never is.
 - **The frame is the renderer's until its next call**, then goes back to the game side. Everything it points to lives as
   long and never changes. Nothing is to be freed by the renderer.
 - `*out` says what the UI asks of the renderer, as of that frame (below, [Input](#input-and-what-the-ui-asks)).
@@ -362,9 +366,18 @@ full-screen game is the system's (the window manager's under X11; the driver's w
 ## Idle frames
 
 A tree that does not change costs about nothing on both sides: the UI thread does no work, and the frame it returns is
-the last one with `same` 1, no dirty rect, no fresh image and nothing dropped. The Vulkan renderer then uploads nothing
-and records the batches again from the buffers it filled last (a ring of `kPresentSlotsMax + 2` places, the one written
-next never one a present in flight reads).
+the last one with `same` 1, no dirty rect, no fresh image and nothing dropped. The Vulkan renderer then uploads no
+texture, and tessellates no quad again of the groups it keeps while the frame's `serial`, the textures it took and the
+target's size stay the same. Its drawer (`gpu/vk/vk_ui.cpp`, `Runs`) keeps what it drew of each run of root groups drawn
+one after the other with nothing of its own between them (the groups between two World roots, and the game's page) as a
+list of its own, found again by its groups however the runs before it changed, and appends that list to the overlays'
+as it is while those three and the run's groups are the ones it was drawn from; a run a present no longer draws is let
+go. Not kept, so drawn each present: World roots (moved and faded each present) and the pause groups. A pop-out's list is
+drawn again only when the frame or its window's size changed. A capture fitted to another size (`ui_draw_capture`)
+keeps nothing and uses nothing kept; a headless run's shots of the window (`record_overlays_image`) draw the overlays as
+a present does, kept runs included. The painter then copies the overlays' whole list into the next buffer
+of its ring (`kPresentSlotsMax + 1` places, the one written never one a present in flight reads), each colour made the
+target's (sRGB, HDR10, the Colour vision mode), and records its draws.
 
 A frame's texture changes (fresh pages and images, dirty rects, drops) are handed over until the renderer says, by
 the input's `taken`, that it took them: a present with no draw (headless, where only the shots draw) loses none. A frame

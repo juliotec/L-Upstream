@@ -163,6 +163,9 @@ pub mod cursor {
     pub const MOVE: u32 = 7;
     /// A cross: aiming, drawing (a Canvas's).
     pub const CROSSHAIR: u32 = 8;
+    /// None: the pointer hidden, over the pause map while the built-in map cursor is on (its reticle is the pointer
+    /// there). The UI's own, not a `cursor` prop's.
+    pub const NONE: u32 = 9;
     /// Each shape by its name in a `cursor` prop (CSS's names).
     pub const NAMES: [(&str, u32); 9] = [
         ("default", DEFAULT),
@@ -565,10 +568,13 @@ pub struct Input {
     pub now_ns: i64,
     /// The controller's glyphs.
     pub glyphs: u32,
-    /// The Switch's controls held now, after the player's bindings, a bit each in `PadButton`'s order (`a` bit 0 ...
-    /// `dpadDown` bit 15): what a pad Keybind takes. Not the renderer's: the game fills it (`longshot-game`
+    /// The controllers' inputs held now, the buttons themselves whatever the game's controls are bound to (a bit a
+    /// `HOS_PAD_*`, `hos_pad_raw`'s): what a pad Keybind takes. Not the renderer's: the game fills it (`longshot-game`
     /// `menu_input.rs`).
     pub pad: u32,
+    /// Where the game's A, B, X and Y are now (`binds::chord::Faces`; `None`: the Switch's own layout): a pad Keybind
+    /// names those inputs by their letters.
+    pub pad_faces: Option<binds::chord::Faces>,
     /// The controls held in the earlier presents the UI did not take yet ([`Input::absorb`]), oldest first: so presses
     /// and let-gos between two ticks keep their order ([`Input::pad`] is the last present's).
     pub pad_trail: PadTrail,
@@ -663,7 +669,20 @@ impl Input {
         self.pause_visit() == earlier.pause_visit() && self.pause_playback() == earlier.pause_playback()
     }
 
-    fn has_pause_navigation(&self) -> bool {
+    /// Whether the player acted in this input (a key, a button, the wheel, the pointer moved from `pointer_was`): what
+    /// it changes is what the player waits to see ([`crate::thread`]'s wait for its tick).
+    pub(crate) fn acts(&self, pointer_was: [f32; 2]) -> bool {
+        self.pressed != 0
+            || self.released != 0
+            || self.has_keys()
+            || self.has_pause_navigation()
+            || self.wheel != [0.0, 0.0]
+            || self.pointer != pointer_was
+    }
+
+    /// The game's own controls routed to the hosted pause page (its tab turns, a Down, Back): the player is in its
+    /// menu, though the UI reports `PASS_INPUT` rather than its focus then.
+    pub(crate) fn has_pause_navigation(&self) -> bool {
         self.host.as_ref().is_some_and(|host| {
             host.pause_cancel || host.pause_nav.unwrap_or(0) != 0 || !host.pause_shortcuts.is_empty()
         })
@@ -835,28 +854,6 @@ impl Input {
     #[must_use]
     pub fn wheels_apart(&self, earlier: &Input) -> bool {
         self.wheel != [0.0, 0.0] && earlier.wheel != [0.0, 0.0] && self.wheel_point() != earlier.wheel_point()
-    }
-
-    /// Nothing at all happened: no tick is needed for it.
-    #[must_use]
-    pub fn is_idle(&self, last: &Input) -> bool {
-        self.pressed == 0
-            && self.released == 0
-            && !self.has_keys()
-            && !self.has_pause_navigation()
-            && self.wheel == [0.0, 0.0]
-            && self.compose == last.compose
-            && self.pointer == last.pointer
-            && self.buttons == last.buttons
-            && self.pad == last.pad
-            && self.pad_trail.is_empty()
-            && self.pad_lost == last.pad_lost
-            && self.flags == last.flags
-            && self.host == last.host
-            && self.pause_overlay == last.pause_overlay
-            && self.popouts == last.popouts
-            && self.pointer_in == last.pointer_in
-            && self.focus_in == last.focus_in
     }
 
     /// Held: a [`flag`].

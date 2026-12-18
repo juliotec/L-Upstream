@@ -65,7 +65,9 @@ namespace mkwvk {
 
 struct Dev {
     uintptr_t device = 1;
+    struct { bool set_for_lengths = false; } policy;   // (device_policy.h: no array lengths here)
 } dev;
+inline uint32_t program_cache_format() { return 6; }   // (vk_progcache.cpp: MoltenVK's format, so every field is written and read)
 
 struct UseCounters {
     int64_t loads = 0, load_ns = 0;
@@ -96,6 +98,7 @@ void vkDestroyShaderModule(uintptr_t, VkShaderModule m, const void*) {
 namespace program_hooks { struct Curve; }
 #include "cut/pc_stage.inc"
 ;
+struct SegSig { uint64_t hash = 0; };   // (Program::seg: no segmented variant here)
 #include "cut/pc_program.inc"
 ;
 #include "cut/pc_disk_record.inc"
@@ -129,6 +132,7 @@ void disk_init() {}
 void programs_load_wait(uint64_t) {}
 void module_id_learned(uint64_t, uint64_t, VkShaderModule) {}
 void descriptor_arrays_note(const Program&) {}   // (the census of indexed descriptor arrays, vk_programs.cpp: none here)
+void program_note_loaded(const Program&) {}      // (cached compute WMMA16 fit check, vk_shader.cpp: none here)
 bool env_on(const char*) { return false; }
 #define PROF_EXACT() ((void)0)
 namespace rt {   // (the ray tracing hooks the cache functions call: off here)
@@ -139,6 +143,9 @@ template <class P, class S> inline void scene_program_translated(const P&, const
 inline bool gi_patch_fragment(std::vector<uint32_t>&) { return false; }
 inline uint32_t refl_patch_fragment(std::vector<uint32_t>&, bool) { return 0; }
 }
+// (longshot, #1449: the mesh capture's kept SPIR-V, vk_temporal.h: no program is listed here)
+inline bool temporal_meshcap_program(uint64_t) { return false; }
+inline void temporal_meshcap_translated(uint64_t, uint64_t, const std::vector<std::vector<uint32_t>>&) {}
 
 size_t ZSTD_compressBound(size_t src_size) { return src_size + 32; }
 size_t ZSTD_compress(void* dst, size_t dst_cap, const void* src, size_t src_size, int) {

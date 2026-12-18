@@ -17,7 +17,7 @@ type = "choice"
 options = ["Game's", "2x", "4x", "8x", "16x"]
 default = 4
 label = "Anisotropic filtering"
-help = "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own (1x or 2x)."
+help = "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own. Above Game's, a few effects can look grainy: Game's draws them as the console does."
 store = "options"
 presetExempt = true
 abi = ["renderer"]
@@ -392,21 +392,34 @@ place = { tab = "graphics", section = "more", after = "gpu_device" }
 [[settings]]
 id = "ultrawide"
 hintWhen = [
-  { when = "value >= 2 && aspect.compare == 1", text = "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle." },
-  { when = "value >= 2 && aspect.compare == 2", text = "Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9." },
-  { when = "value >= 2 && aspect.compare == 3", text = "Narrower than 16:9: the camera sees more above and below. The HUD fills the width." },
-  { when = "value >= 2 && aspect.compare == 4", text = "The game's own shape." },
+  { when = "value == 1 && aspect.compare == 2", text = "Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9." },
+  { when = "value == 1 && aspect.compare == 3", text = "Narrower than 16:9: the camera sees more above and below. The HUD fills the width." },
+  { when = "value >= 2", text = "This shape at the same height: the Output resolution moves to a size of it, the picture that size's shape." },
+]
+# (the monitor's shape names Monitor's shape where it is known, "21:9 (monitor's)": settings_host.rs choices_of_in;
+# the other shapes of the Output resolution's sizes follow it, 2 on (choicesFrom "aspects", api services/output.rs
+# aspect_shapes). It and the Output resolution move each other, one picture: game/crates/api/src/settings/service.rs
+# pair_follows; an Output resolution of a shape of its own shows that shape (service.rs options_value). Under the
+# Handheld profile as the run started, only the game's 16:9 and the monitor's shape, at its own size whatever the Output
+# resolution: no other shapes, a saved one shown as the monitor's (output.rs aspect_shapes), the Output resolution left
+# as it is (pair_follows, by the saved Profile). Locked where something else chooses: the environment; textWhen shows
+# the picture drawn, the menu's rows.tsx valueText)
+lockedWhen = [
+  { when = "env.HOS_ASPECT", text = "%s is set: it chooses for this run.", vars = ["'HOS_ASPECT'"] },
+]
+textWhen = [
+  { when = "env.HOS_ASPECT" },
 ]
 type = "choice"
 options = [
   { label = "Game's 16:9", hint = "The game's own shape." },
   { label = "Monitor's shape", hint = "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle." },
 ]
-default = 1
 choicesFrom = "aspects"
+default = 1
 codec = "aspect"
 label = "Aspect ratio"
-help = "The picture's shape: your monitor's own (the default: wider on an ultrawide, narrower on 4:3 or 16:10), the game's 16:9, or another your screen has. The Output resolution lists that shape's sizes. Applies after a restart."
+help = "The picture's shape: your monitor's own (the default: wider on an ultrawide, narrower on 4:3 or 16:10), the game's 16:9, or another shape of the Output resolution's sizes. Docked, each moves the Output resolution to a size of that shape at the same height (4:3 from 1920x1080: 1440x1080). The Handheld profile draws the game's 16:9 or your monitor's shape at the handheld size and leaves the Output resolution as it is. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
@@ -425,12 +438,12 @@ hintWhen = [
 ]
 type = "choice"
 options = [
-  { label = "2048x1152 (Original)", hint = "The game's own reduced size, 80% of its 2560x1440: lighter on the GPU." },
+  { label = "2048x1152 (16:9)", hint = "The game's own reduced size, 80% of its 2560x1440: lighter on the GPU." },
 ]
 choicesFrom = "outputSizes"
 codec = "size"
 label = "Output resolution"
-help = "The game's whole frame, HUD included, before it is scaled to the window. Docked only. On supported Windows setups, 1024x576 can be previewed from 1280x720. Other changes apply after a restart."
+help = "The game's whole frame, HUD included, before it is scaled to the window, each size with its picture's shape. A size that is not 16:9 draws its own shape, whatever the Aspect ratio. Docked only. On supported Windows setups, 1024x576 can be previewed from 1280x720. Other changes apply after a restart."
 store = "options"
 restart = true
 presetExempt = true
@@ -774,68 +787,52 @@ place = { tab = "graphics", section = "resolution", order = 36 }
 [[settings]]
 id = "resolution"
 hintWhen = [
-  { when = "value < 0 || value > 9" },
-  { when = "dlss == 1 && (value == 0)", text = "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 50–80%." },
-  { when = "dlss == 1 && (value == 1)" },
-  { when = "dlss == 1 && (value == 2 || value == 8 || value == 9)", text = "Between Native and Quality: sharper than Quality, a little slower." },
-  { when = "dlss == 1 && (value == 3)", text = "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 50–80%." },
-  { when = "dlss == 1 && (value == 4)", text = "Faster, and softer. Set Sharpness to around 50–80%." },
-  { when = "dlss == 1 && (value == 5)", text = "Between Quality and Performance. Set Sharpness to around 50–80%." },
-  { when = "dlss == 1 && (value == 6)", text = "DLSS's fastest mode, and its softest. Set Sharpness to around 50–80%." },
-  { when = "dlss == 1 && (value == 7)", text = "Between Performance and Ultra Performance." },
+  { when = "value < 4 || value > 12" },
+  { when = "dlss == 1 && (value == 12)" },
+  { when = "dlss == 1 && (value >= 9 && value <= 11)", text = "Between Native and Quality: sharper than Quality, a little slower." },
+  { when = "dlss == 1 && (value == 8)", text = "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 6)", text = "Faster, and softer. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 7)", text = "Between Quality and Performance. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 4)", text = "DLSS's fastest mode, and its softest. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 5)", text = "Between Performance and Ultra Performance." },
   { when = "dlss == 2", text = "DLAA: the 3D at the picture's full size, anti-aliased by DLSS. The sharpest, and the heaviest." },
-  { when = "dlss == 3 && (value == 0)", text = "The game lowers it when the GPU is busy, and FSR follows." },
-  { when = "dlss == 3 && (value == 1)", text = "FSR 3.1's native AA: the 3D at the picture's full size, anti-aliased by FSR. The sharpest, and the heaviest." },
-  { when = "dlss == 3 && (value == 2 || value == 8 || value == 9)", text = "Between native AA and Quality: sharper than Quality, a little slower." },
-  { when = "dlss == 3 && (value == 3)", text = "FSR's Quality mode, 1.5x: the sharpest of AMD's upscaling modes." },
-  { when = "dlss == 3 && (value == 4)", text = "FSR's Performance mode, 2x: faster, and softer." },
-  { when = "dlss == 3 && (value == 5)", text = "FSR's Balanced mode, 1.7x." },
-  { when = "dlss == 3 && (value == 6)", text = "FSR's Ultra Performance mode, 3x: its fastest, and its softest." },
-  { when = "dlss == 3 && (value == 7)" },
-  { when = "dlss == 4 && (value == 0)", text = "The game lowers it when the GPU is busy, and FSR follows." },
-  { when = "dlss == 4 && (value == 1)", text = "FSR 4's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
-  { when = "dlss == 4 && (value == 2 || value == 8 || value == 9)", text = "Between native AA and Quality: sharper than Quality, a little slower." },
-  { when = "dlss == 4 && (value == 3)", text = "FSR's Quality mode, 1.5x: the sharpest of AMD's upscaling modes." },
-  { when = "dlss == 4 && (value == 4)", text = "FSR's Performance mode, 2x: faster, and softer." },
-  { when = "dlss == 4 && (value == 5)", text = "FSR's Balanced mode, 1.7x." },
-  { when = "dlss == 4 && (value == 6)", text = "FSR's Ultra Performance mode, 3x: its fastest, and its softest." },
-  { when = "dlss == 4 && (value == 7)" },
+  { when = "dlss == 3 && (value == 12)", text = "FSR 3.1's native AA: the 3D at the picture's full size, anti-aliased by FSR. The sharpest, and the heaviest." },
+  { when = "dlss == 3 && (value >= 9 && value <= 11)", text = "Between native AA and Quality: sharper than Quality, a little slower." },
+  { when = "dlss == 3 && (value == 8)", text = "FSR's Quality mode, 1.5x: the sharpest of AMD's upscaling modes." },
+  { when = "dlss == 3 && (value == 6)", text = "FSR's Performance mode, 2x: faster, and softer." },
+  { when = "dlss == 3 && (value == 7)", text = "FSR's Balanced mode, 1.7x." },
+  { when = "dlss == 3 && (value == 4)", text = "FSR's Ultra Performance mode, 3x: its fastest, and its softest." },
+  { when = "dlss == 3 && (value == 5)" },
+  { when = "dlss == 4 && (value == 12)", text = "FSR 4's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
+  { when = "dlss == 4 && (value >= 9 && value <= 11)", text = "Between native AA and Quality: sharper than Quality, a little slower." },
+  { when = "dlss == 4 && (value == 8)", text = "FSR's Quality mode, 1.5x: the sharpest of AMD's upscaling modes." },
+  { when = "dlss == 4 && (value == 6)", text = "FSR's Performance mode, 2x: faster, and softer." },
+  { when = "dlss == 4 && (value == 7)", text = "FSR's Balanced mode, 1.7x." },
+  { when = "dlss == 4 && (value == 4)", text = "FSR's Ultra Performance mode, 3x: its fastest, and its softest." },
+  { when = "dlss == 4 && (value == 5)" },
   { when = "dlss == 5", text = "FSR 4's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
-  { when = "dlss == 6 && (value == 0)", text = "The game lowers it when the GPU is busy; the 3D is stretched from whatever size it draws." },
-  { when = "dlss == 6 && (value == 1)", text = "The 3D at the output's full size, not stretched: the sharpest, its edges smoothed only as the Anti-aliasing row says." },
-  { when = "dlss == 6 && (value == 2 || value == 3 || value == 4 || value == 5 || value == 6 || value == 7 || value == 8 || value == 9)", text = "A steady size, stretched to the output: lower is faster, and blurrier." },
-  { when = "dlss == 7 && (value == 0)", text = "The game lowers it when the GPU is busy, and XeSS follows." },
-  { when = "dlss == 7 && (value == 1 || value == 7)" },
-  { when = "dlss == 7 && (value == 2)", text = "Between Ultra Quality Plus and Ultra Quality, under XeSS's Ultra Quality mode." },
-  { when = "dlss == 7 && (value == 3)", text = "XeSS's Ultra Quality mode, 1.5x." },
-  { when = "dlss == 7 && (value == 4)", text = "XeSS's Balanced mode, 2x: faster, and softer." },
-  { when = "dlss == 7 && (value == 5)", text = "Between XeSS's Quality and Balanced, under its Balanced mode." },
-  { when = "dlss == 7 && (value == 6)", text = "XeSS's Ultra Performance mode, 3x: its fastest, and its softest." },
-  { when = "dlss == 7 && (value == 8 || value == 9)", text = "XeSS's Ultra Quality Plus mode, 1.3x: sharper than Ultra Quality, a little slower." },
+  { when = "dlss == 6 && (value == 12)", text = "The 3D at the output's full size, not stretched: the sharpest, its edges smoothed only as the Anti-aliasing row says." },
+  { when = "dlss == 6 && (value >= 4 && value <= 11)", text = "A steady size, stretched to the output: lower is faster, and blurrier." },
+  { when = "dlss == 7 && (value == 12 || value == 5)" },
+  { when = "dlss == 7 && (value == 9)", text = "Between Ultra Quality Plus and Ultra Quality, under XeSS's Ultra Quality mode." },
+  { when = "dlss == 7 && (value == 8)", text = "XeSS's Ultra Quality mode, 1.5x." },
+  { when = "dlss == 7 && (value == 6)", text = "XeSS's Balanced mode, 2x: faster, and softer." },
+  { when = "dlss == 7 && (value == 7)", text = "Between XeSS's Quality and Balanced, under its Balanced mode." },
+  { when = "dlss == 7 && (value == 4)", text = "XeSS's Ultra Performance mode, 3x: its fastest, and its softest." },
+  { when = "dlss == 7 && (value == 10 || value == 11)", text = "XeSS's Ultra Quality Plus mode, 1.3x: sharper than Ultra Quality, a little slower." },
   { when = "dlss == 8", text = "XeSS's Native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
-  { when = "dlss == 9 && (value == 1)", text = "GSR 2's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
-  { when = "dlss == 10 && (value == 1)", text = "The 3D at the output's full size: MAKO only sharpens it, its edges smoothed only as the Anti-aliasing row says." },
-  { when = "value == 0", text = "The game lowers it when the GPU is busy." },
-  { when = "value == 1", text = "The 3D at the output's full size: the sharpest, and the slowest." },
-  { when = "value == 2 || value == 3 || value == 4 || value == 5 || value == 6 || value == 7 || value == 8 || value == 9", text = "A steady size: lower is faster, and softer." },
+  { when = "dlss == 9 && (value == 12)", text = "GSR 2's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
+  { when = "dlss == 10 && (value == 12)", text = "The 3D at the output's full size: MAKO only sharpens it, its edges smoothed only as the Anti-aliasing row says." },
+  { when = "value == 12", text = "The 3D at the output's full size: the sharpest, and the slowest." },
+  { when = "value >= 4 && value <= 11", text = "A steady size: lower is faster, and softer." },
 ]
 type = "choice"
-options = [
-  { label = "Auto (dynamic)", value = 0 },
-  { label = "33%", value = 6 },
-  { label = "42%", value = 7 },
-  { label = "50%", value = 4 },
-  { label = "58%", value = 5 },
-  { label = "67%", value = 3 },
-  { label = "75%", value = 2 },
-  { label = "83%", value = 8 },
-  { label = "92%", value = 9 },
-  { label = "100%", value = 1 },
-]
-# (the list: Auto, then lowest to highest; the values keep their numbers, which the options file, the hints and the
-# renderer's steps name)
-# (each share's 3D size as the renderer draws it at the Output resolution now: 50% at 3840x2160 is 1920x1080; Auto's
-# size moves as it runs, so it has none)
+# (codec = "resolution" implies canonical twelfth offset 4 in api; omit `first` so raw manifest readers such as
+# Beanstalk's SettingNumbers do not offset legacy 0..=9 control-bridge IDs by +4/-4)
+codec = "resolution"
+default = 4
+options = ["33%", "42%", "50%", "58%", "67%", "75%", "83%", "92%", "100%"]
+# (each share's 3D size as the renderer draws it at the Output resolution now: 50% at 3840x2160 is 1920x1080)
 noteWhen = [
   { when = "render.w > 0", text = "%dx%d", vars = ["render.w", "render.h"] },
 ]

@@ -8,8 +8,19 @@ are paced and presented is in [architecture](architecture.md#frame-generations-p
 
 ## The engines
 
-The Upscaler row's values are in [`upscaler_rows.h`](../../../gpu/vk/upscaler_rows.h). Saved values never change meaning,
-so new engines are added at the end.
+The declarative upscaler table lives in [`game/upscalers.toml`](../../../game/upscalers.toml), and `schema-gen` generates the
+runtime C++, Rust, and TypeScript tables (`gpu/vk/upscaler_spec.h`, `game/crates/host-sys/src/upscaler_spec.rs`, and
+`game/mods/menu/src/upscaler_spec.ts`). The Upscaler row's legacy IDs are in [`upscaler_rows.h`](../../../gpu/vk/upscaler_rows.h)
+and never change meaning, so new engines are added at the end.
+
+In memory and across the host–renderer contract ([`vk_api.h`](../../../gpu/vk/vk_api.h)), render resolution is
+represented in monotonic twelfths (`0` = Dynamic/Auto, `4..=12` = `33%..=100%`; see `gpu/vk/scale_twelfth.h` and
+`game/crates/host-sys/src/scale_twelfth.rs`). `LsSettings.resolution` and `LsCapabilities.auto_resolution` carry twelfths,
+`LsRendererStatus.render_size[0]` carries the output picture size, and `LsRendererStatus.running_upscaler` carries the exact
+active upscaler (`upscaler() + 1`, `0` when unknown) so menu size notes match renderer snapping and fallback. On disk,
+[`upscaler_legacy_codec.rs`](../../../game/crates/host-sys/src/upscaler_legacy_codec.rs) keeps legacy `0..=9` integers: the
+migration reads them from `longshot_options.ini` and `launcher.ini` into twelfths, and the settings writer encodes twelfths back
+to them in `settings.toml`, so a downgrade still reads the file.
 
 | Value | Upscaler | Code | Needs |
 |---|---|---|---|
@@ -134,13 +145,18 @@ players turn them on is in [advanced setup](../../user/advanced.md#optional-upsc
 
 ## Where a fixed share's network is left out
 
-The game's own upscaler has a network for each fixed Render resolution: 67%, 58%, 50% and 33% (`fixed_share_network` in
+The fallback recognizes gameplay networks at 67%, 58%, 50%, 42% and 33% (`fixed_share_network` in
 `vk_draw.cpp`). They need cooperative matrices, so `vk_shader.cpp` leaves them out on a GPU that is not NVIDIA's (unless
 its 16x16x16 tiles run them), on software multiplies and without f16 shaders. `upscale_stub` then draws their output with
-`fixed_share_upscale` (`shaders/fixed_share_upscale.comp`): AMD's FSR 1 EASU to the output's size, up to 2x a side. 33%
-is 3x: it is stretched linearly, as is any other program in that fallback. There is no edge smoothing of its own: the
-game runs its own morphological anti-aliasing before the upscale (programs `26fe0c70`, `685adb41` and `6637ac1d`, after
-the tone map), so the input is already smoothed.
+`fixed_share_upscale` (`shaders/fixed_share_upscale.comp`): AMD's FSR 1 EASU to the output's size, up to 2x a side. 42%
+(2.4x) and 33% (3x) are beyond 2x: they are stretched linearly, as is any other program in that fallback. At 83%
+(`1600x900 -> 1920x1080`), the game dispatches `9dc98871eb7fc101` (the full-size gameplay network, `gameplay_full = true`
+in `upscale_stub`); when `9dc98871eb7fc101` is left out or forced to stub, `upscale_stub` bypasses `fixed_share_upscale`
+(FSR 1 EASU) and uses `typed_upscale` (bilinear stretch, logging `the full-size network 9dc98871eb7fc101 is drawn by the
+typed fallback`) for packed formats when linear sampling and a usable storage view are available, or falls back to the
+ordinary blit otherwise, matching `gpu/vk/tests/upscale/upscale_fallback.cpp` (`9dc`, `9dc-same`, `9dc-same-no-storage`).
+There is no edge smoothing of its own: the game runs its own morphological anti-aliasing before the upscale (programs
+`26fe0c70`, `685adb41` and `6637ac1d`, after the tone map), so the input is already smoothed.
 
 EASU takes the packed formats the game's scene uses. With the RGBA16F scene (Native HDR with PsychoV35) a fixed share
 does not reach it and is blitted, as before.
@@ -157,7 +173,7 @@ is this frame's scene). It checks the scene's camera, depth, formats and size, t
 |---|---|
 | `color` | RGBA16F at the render size. Tone-mapped and square-root encoded (LDR), or linear light past 1 when the engine's `hdr()` says it takes native HDR |
 | `depth` | R32F, 0..1. Reversed (`1 - d`) for an engine with `fsr_depth` (FSR 3.1) when the projection puts the near plane at 0; `depth_reversed` says so. Anything else reading this depth must check that flag |
-| `motion` | RG16F in render pixels, towards the previous frame, jitter removed. Camera reprojection, with skinned draws drawn again with their previous bones (actor motion) |
+| `motion` | RG16F in render pixels, towards the previous frame, jitter removed. Camera reprojection, with skinned draws drawn again with their previous bones (actor motion), and the simulated turf's blades drawn again with the direction each had the frame before, a blade found again by its root, within 20 units of the camera (`gpu/vk/dlss_turf.h`; `RX_VK_DLSS_TURF=0` leaves them the camera's motion, `=all` takes every blade), and the decorative short blades' corners of a patched copy of their mesh program drawn with this frame's and the frame before's constants (`gpu/vk/dlss_meshcap.h`; `RX_VK_DLSS_MESHCAP=0`) |
 | `output` | RGBA16F at the output size (at the render size for DLAA and the native AA modes, scaled afterwards) |
 | `jitter`, `jitter_phases` | This frame's sub-pixel offset in render pixels, and the sequence length (`dlss_jitter_phases`: 8 to 64 by scale) |
 | `projection`, `near_z`, `far_z`, `fov_y` | The scene's projection without the jitter |

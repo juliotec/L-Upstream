@@ -16,9 +16,9 @@
    mouse does not move the stick, so the game's follow kept easing the view back toward Link's: after a while of playing,
    the camera drifted to where Link faced. So the angles the mouse chose are the mouse look's own (game_core::camera::mouse's target
    angles), put back into the camera every frame: the camera's update still runs inside the frame -- its easing, its
-   follow, its collision -- but what it does to the angles never adds up over the frames. The game's own right stick is
-   let through: while the camera's keys or a pad turn it (nn_hid.c, hos_mouse_native_stick), its angles become the mouse's
-   new start.
+   follow, its collision -- but what it does to the angles never adds up over the frames. That is while the mouse
+   turned the camera last: once the camera's keys or a pad have (nn_hid.c, hos_mouse_native_stick), it is the game's own
+   camera again, its follow too, until the mouse moves.
 
    The motion is added before the camera reads its input, so the game's own collision, lock-on and scripted cameras still
    follow. The camera is the mouse's only while the game gives it free control: the hook ran within the last 150 ms, the
@@ -155,7 +155,10 @@ int hos_mouse_cam_ran(int32_t state) {
 
 /* Whether the game gives the camera free control now (free_look), and whether the player's own stick turns it */
 int hos_mouse_cam_free(void) { return free_look(); }
-int hos_mouse_cam_held(void) { return stick_held != 0; }
+int hos_mouse_cam_held(void) {
+    const int gyro_moved = hos_gyro_aim_take_camera_turn();
+    return stick_held != 0 || gyro_moved;
+}
 
 /* The mouse's motion since the last take, with a test script's (MX=, MY=): 1 when the mouse is captured; 0 and nothing
    taken while a mod's pointer capture holds it (the motion is the mod's) */

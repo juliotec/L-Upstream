@@ -105,8 +105,9 @@ def main(argv=None):
     record = block(tex, "bool flush_record(Flush& f, VkCommandBuffer cmd")
     if "t.aspect == VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT" not in record:
         raise SystemExit("flush_record copies the colour aspect of a depth image")
-    if "vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, f.buf" not in record:
-        raise SystemExit("flush_record does not copy the depth image in VK_IMAGE_LAYOUT_GENERAL (the layout the renderer leaves it in)")
+    if "texture_transition_layout(cmd, &t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)" not in record or \
+            "vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.buf" not in record:
+        raise SystemExit("flush_record copies the depth image in its tracked layout instead of moving it to TRANSFER_SRC_OPTIMAL")
     finish = block(tex, "bool flush_finish(Flush& f, bool gpu_ok) {")
     if GUARD not in finish:
         raise SystemExit("flush_finish writes a DEPTH24 kept as D32_SFLOAT back as floats")

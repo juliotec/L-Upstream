@@ -238,7 +238,7 @@ actor({
   `<actor>_<file>` for the others. A name is taken by another copy, by a
   file your actor's other changes and adds put in, or by a file your actor already has; one too long for the pack (255
   bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
-  (`pack.made_twice`), never merged. A path the file lacks but its parent file has is added to the copy.
+  ("would be made twice"), never merged. A path the file lacks but its parent file has is added to the copy.
 - **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
   integer stays one, rounded and clamped to its type's range; a float past its range is refused): your change follows
   the player's game and the other mods' changes of it.
@@ -512,7 +512,7 @@ played. The game counts a wait in frames, 30 to a second.
 
 **Not every character can run.** A run plays the actor's own run animation, and many of the game's people have
 none: of the five Hylian bodies looked at (`ML`, `MN`, `MO`, `WN`, `WX`) only `MN` has one; the dogs and cuccos do.
-A `gait: "run"` for an actor without one is refused when the game starts (`plan.patrol`: "has no run"), since the
+A `gait: "run"` for an actor without one is refused when the game starts ("has no run"), since the
 character would stand where it is instead. An actor of your own that brings animations is not checked: its run is
 yours to bring.
 
@@ -798,7 +798,7 @@ alias({
 | Field | What |
 |---|---|
 | `from` | the game's file: its RomFS path, at most 255 bytes, `/` between its parts, no leading `/`, no `.` or `..` part, no `\` or `:` |
-| `to` | the path it is served at too, the same rules, and a path every system can write: at most 24 parts, each a name Windows holds too (no device name such as `CON`, no `.` or space at its end, none of `<>:"\|?*`), no folder ending in `.zs` (the layers read such a folder as an archive's members), and no part ending in `.new`; it ends in `.zs` when `from` does, and not when it does not (in any case) |
+| `to` | the path it is served at too, the same rules, and a path every system can write: at most 24 parts, each a name Windows holds too (no device name such as `CON`, no `.` or space at its end, none of `<>:"\|?*`), no folder ending in `.zs` (the layers read such a folder as an archive's members), no part ending in `.new`, and not ending in `.lspatch` (the layers read such a file as an asset patch of another, [Asset patches](files.md#asset-patches)); it ends in `.zs` when `from` does, and not when it does not (in any case) |
 
 A `from` the game does not have, or cannot read (over 256 MiB, or not decoded), is not served: the log says which
 (`mods: <id>: content: romfs/<to> is not made: ...`), and the copy is tried again at the next start, as it is after a
@@ -806,6 +806,25 @@ write that failed (a full disk). A `to` the game has already is served the copy 
 `romfs/` would be, and two mods' files at one path follow the list's order ([files](files.md)). A `to` one of your
 mod's own declarations makes already (a `sound`'s stream, an item's icon) is that declaration's: the alias is left
 out. One alias a path in a mod.
+
+To change the copy, ship your changes rather than the changed file: an [asset patch](files.md#asset-patches) at
+`romfs/<to>.lspatch` applies onto the copy (in place of the game's file at `to`, when the game has one), and a
+[typed patch](files.md#typed-patches-changing-keys-not-whole-files) of `to` applies to it as to any file of your mod.
+The asset tools work on game paths, so make the patch against `from` and move it:
+
+1. `Longshot.exe mod asset extract <from>`, edit `extracted-assets/<from>`, then `Longshot.exe mod asset diff <from>`.
+   This writes `romfs/<from>.lspatch`.
+2. Rename it to `romfs/<to>.lspatch` (with `.zs` when `to` has it). Do not leave it at `<from>`: there it would
+   change the game's own file.
+
+`mod asset status` looks for a game file at `<to>`, so it says `no game file` for this patch, though the
+game applies it. Check it in the log of a start instead: the line `mods: <id>: N RomFS files (M of them asset patches)`
+counts it, and a patch that is not applied gets its own line, `mods: <id>: romfs/<to>.lspatch: not applied: <why>`
+(after a game update that changed `from`, for one). A file the PC build rewords (a text archive whose button names
+it changes) is copied as the player's game serves it, reworded, while `extract` gives the game's original: a patch
+made that way names other bytes and is not applied. For such a file, make the patch against the copy itself: the
+file `romfs/<to>` in one of the folders of the game folder's `modcache/content/` (one for each mod's content stage),
+written at the first start with the alias.
 
 ## Flags
 
@@ -931,7 +950,10 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   does not fit there is `LimitError` too, its values let go. A
   placement whose `Translate` is not three numbers, or whose id is 0, is left out.
 - **`actorName(actor, { language })`**: what the game calls an actor: its `_Name` label in `ActorMsg/PouchContent.msbt`,
-  `ActorMsg/Enemy.msbt` or `ActorMsg/Npc.msbt`, or `null` (most objects have none).
+  `ActorMsg/Enemy.msbt` or `ActorMsg/Npc.msbt`, else that of the actor its `ActorInfo` row names for its name
+  (`ActorName`: `Npc_Kokiri_Fado_Adult` has none of its own and is named as `Npc_Kokiri_Fado_Child`), or `null` (most
+  objects have none). A label of its own comes first even where its row names another actor: a mod's copy of such an
+  actor keeps the name its content module gave it, though the game may show the other actor's there.
 - **`item(actor, { language })`**: what the game shows of an item, from its pack: `{ name, icon, alias, bundle }`.
   `alias` is the actor the pack's ActorParam names for its name (`ActorNameRef`, along its parents), when it names
   another actor (a bundle of arrows is named as the arrow), else `null`; `name` its `_Name` label in
@@ -950,20 +972,22 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   `picture` is the picture's name, which `<Image map={picture}>` shows ([pictures and icons](ui.md#pictures-and-icons));
   `left` and `right` are the world's X at the picture's left and right edges, `top` and `bottom` its Z at its top and
   bottom edges, in the units of the placements' positions. A point `[x, y, z]` is at `(x - left) / (right - left)`
-  across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies. `location` is the place
-  as the map screen names it (`KokiriForest`). The child's map has the child's picture and the adult's the adult's; an
-  `_Alternative` map the place lists has the picture of the map it stands for. A dungeon's map is drawn floor by floor:
-  `floors` lists them top to bottom, each `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it,
-  `3F`, `B1`; `back` the floor's ground and `main` its rooms over it, pictures `<Image map>` shows, `null` when the game
-  has none), and `picture` is the whole dungeon's (`null` when it has none), every picture over the same edges; an
-  area's `floors` is empty. Which floor a point is on, from the game's dungeon maps file: `places` are the ids of the
-  placements the map screen shows on that floor (its chests, its Gold Skulltulas, its doors), `rooms` the dungeon's
-  rooms on it (a placement's room is its `params.DefaultDungeonRoomIndex`; a room on several floors is on each), and
-  `y` the height the floor starts at, `null` (and no places or rooms) when the file says nothing of it. Some places lie
-  above the height of the floor over the one the map screen shows them on: by its `places` first. `drawn` is
-  the part of the picture the map is drawn on, its opaque pixels' box (a small area's map fills only its middle),
-  `{ left, top, right, bottom }` as fractions of the picture's width and height (all of it, 0 to 1, when its pixels
-  cannot be read): to scale that part up to a box. `null` when the map screen shows no picture of that map of its own.
+  across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies. Its pixels are square:
+  the game's capture gives an area's picture's height in metres and a dungeon's width, the other edge by the picture's
+  ratio. `location` is the place as the map screen names it (`KokiriForest`). The child's map has the child's picture
+  and the adult's the adult's; an `_Alternative` map the place lists has the picture of the map it stands for. A
+  dungeon's map is drawn floor by floor: `floors` lists them top to bottom, each
+  `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it, `3F`, `B1`; `back` the floor's ground and
+  `main` its rooms over it, pictures `<Image map>` shows, `null` when the game has none), and `picture` is the whole
+  dungeon's (`null` when it has none), every picture over the same edges; an area's `floors` is empty. Which floor a
+  point is on, from the game's dungeon maps file: `places` are the ids of the placements the map screen shows on that
+  floor (its chests, its Gold Skulltulas, its doors), `rooms` the dungeon's rooms on it (a placement's room is its
+  `params.DefaultDungeonRoomIndex`; a room on several floors is on each), and `y` the height the floor starts at, `null`
+  (and no places or rooms) when the file says nothing of it. Some places lie above the height of the floor over the one
+  the map screen shows them on: by its `places` first. `drawn` is the part of the picture the map is drawn on, its
+  opaque pixels' box (a small area's map fills only its middle), `{ left, top, right, bottom }` as fractions of the
+  picture's width and height (all of it, 0 to 1, when its pixels cannot be read): to scale that part up to a box. `null`
+  when the map screen shows no picture of that map of its own.
 
   ```tsx
   const frame = await read.mapFrame("KokiriForest_Child");
@@ -973,7 +997,10 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   ```
 - **`mapParam(page)`**: one page of the game's maps file (`Banc/BancBasedResource/MapParam`): what its map screen and
   minimap show of an area or a dungeon, as the file has it after every mod's changes. A page is a map's name as
-  `state().map` gives it (`KokiriForest_Child`, `InsideTheDekuTree`).
+  `state().map` and the map's `screen().page` ([the map](map.md)) give it (`KokiriForest_Child`, `InsideTheDekuTree`).
+  A Master Quest dungeon's page (`InsideTheDekuTree_MQ`) is read from Master Quest's maps file
+  (`AoC1/Banc/BancBasedResource/MapParam`), which has it where the normal quest's has none: `file` says which file a
+  page came from.
 
   The keys are the file's own, so a path you read is the path a [typed patch](#typed-patches) of the file changes:
 
@@ -983,8 +1010,15 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   | `CollectSign[i]`, `CollectSignAll[i]` | a Gold Skulltula: `InstanceID`, `Trans`, `OriginTrans`, `IsUseOriginTrans`, `IsInBox` | `<page>/CollectSign/<i>`, `<page>/CollectSignAll/<i>` |
   | `CollectHeart[i]`, `CollectHeartAll[i]` | a Piece of Heart: `InstanceID`, `ActorHash`, `GameDataHashName`, `Trans`, `Type`, `IsInvisible` | `<page>/CollectHeart/<i>`, `<page>/CollectHeartAll/<i>` |
   | `TBox[i]` | a chest: `InstanceID`, `Trans` | `<page>/TBox/<i>` |
-  | `Floor[f]` | a dungeon's floor, the lowest first: `TransY` (the height it starts at), its own `Facility`, `CollectSign`, `CollectHeart`, `TBox` | `<page>/Floor/<f>/TBox/-` |
+  | `EntranceAnchor[i]` | an entrance the map shows an icon of: `InstanceID`, `IconType`, `IconRotate`, `Location` (the place it leads to), `Trans`, `IsVisible` | `<page>/EntranceAnchor/<i>` |
+  | `PlayerIconAnchor[i]` | where the map shows Link after a warp: `InstanceID`, `Trans`, `Rotate` | `<page>/PlayerIconAnchor/<i>` |
+  | `CenterTrans[i]` | an area of the page (a few areas have them): `AreaID`, `RoomNo`, `Trans`, `ZoomScale` | `<page>/CenterTrans/<i>` |
+  | `Floor[f]` | a dungeon's floor, the lowest first: `TransY` (the height it starts at), its own `Facility`, `CollectSign`, `CollectHeart`, `TBox`, `EntranceAnchor`, `PlayerIconAnchor` | `<page>/Floor/<f>/TBox/-` |
+  | `Floor[f].Door[i]` | a door or shutter on the floor: `InstanceID`, `Trans`, `Rotate`, `IsBossRoom`, `IsChainLocked`, `ChainLockHash` | `<page>/Floor/<f>/Door/<i>` |
+  | `Floor[f].StoneTablet[i]` | a tablet that changes the water's level: `InstanceID`, `Trans`, `WaterLevelChange` | `<page>/Floor/<f>/StoneTablet/<i>` |
   | `Room[r]` | a dungeon's room `r` (a placement's `params.DefaultDungeonRoomIndex`): `Floor` (the floors it is on, `MinFloor` the first), `CenterTrans`, `ZoomScale`, `IsInvisibleMiniMap` | `<page>/Room/<r>/ZoomScale` |
+  | `Room[r].Entrance[i]` | a way into the room (a `DungeonRoomArea` placement): `InstanceID`, `Trans` | `<page>/Room/<r>/Entrance/<i>` |
+  | `Room[r].AreaAnchor[i]` | an area of the room: `AreaID`, `Trans`, `ZoomScale` | `<page>/Room/<r>/AreaAnchor/<i>` |
   | `MapMode`, `MinFloor`, `FloorNum`, `BossRoomId` | the page's own numbers | `<page>/MinFloor` |
 
   `InstanceID` is the placement's id, 16 lower-case hex digits as [`placements`](#reading-the-games-data) gives it, and
@@ -993,15 +1027,21 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   always the file's. Beside the file's keys: `page`; `file`, the maps file it was read from (a patch's `target`); a
   floor's `name` as the map screen shows it (`B1`, `1F`); `menu` and `capture`, the map screen's place
   (`{ location, picture }`) and the top-down capture its picture was made by (`{ x, z, height, dungeon }`: its middle
-  and how much of Z it shows, the files `mapFrame` reads); and `dungeon`, `{ param, name, field }`: the dungeon its map
+  and how much it shows, `height`: along Z an area's, across X a dungeon's, the files `mapFrame` reads); and `dungeon`,
+  `{ param, name, field }`: the dungeon its map
   belongs to, `name` the one whose `DungeonInfo.<name>` flags hold its map, compass and boss key (`flags.get(
   "DungeonInfo.InsideTheDekuTree.IsGetCompass")`), `null` when it names none (an area's: `field` is true) or one
   of another name: only the DungeonParam's own name (`param`) and that name without `_Child` or `_Adult` are tried, so
   a mod's DungeonParam whose target is a dungeon of another name reads `null` too. Each is `null` when the game has
-  none, `menu` and `capture` each on its own (a place with no capture still has its `menu`). `null` when the file has
-  no such page; a page past 256 KiB as JSON, or one that takes more than 4 Mi steps to read (a byte of the file's
-  key table, an entry or an item looked at, a byte of a key compared: a mod's page whose lists point at one big entry
-  many times, or a file whose keys pass 4 MiB, for any page), is `LimitError`,
+  none, `menu` and `capture` each on its own (a place with no capture still has its `menu`). A Master Quest page that
+  no place of the map screen names has its normal quest's map's `menu` and `capture`: the same rooms, drawn by the
+  same pictures. The page's **scale** is its capture's: its picture shows `capture.height` metres of the world, from
+  top to bottom for an area and from left to right for a dungeon, so a picture drawn `h` pixels high draws
+  `h / capture.height` pixels a metre (a dungeon's, `w` pixels wide, `w / capture.height`; on a map screen that is
+  open, `toScreen` places a point for you). `null` when no maps file has such a page; a page past 256 KiB as JSON, or
+  one that takes more than 4 Mi steps to read (a byte of the file's key table, an entry or an item looked at, a byte
+  of a key compared: a mod's page whose lists point at one big entry many times, or a file whose keys pass 4 MiB, for
+  any page), is `LimitError`,
   a file that cannot be read or is broken (a list, an entry or a key the page names outside the file, a key
   without its end) `HostError`. Each call reads the file again (some 120 KiB, on Longshot's reader thread): read the
   pages you need once and keep them.
@@ -1015,6 +1055,16 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
 
   A typed patch takes a 64-bit value (an `InstanceID`) as a JSON number, which a script holds exactly only up to 2^53;
   a path to an entry the game already has needs no id.
+- **`mapPages()`**: every page `mapParam` takes, `{ page, file, menu, capture }[]`: the normal quest's maps file's
+  pages in its order, then those only Master Quest's has, each with the file `mapParam` reads it from and its `menu`
+  and `capture` as `mapParam` gives them (so each page's scale without reading the page). A key of a file that is no
+  page, or no name `mapParam` takes, is not listed; empty when the game serves no maps file. Past 256 KiB as JSON it
+  is `LimitError`, a file that cannot be read or is broken `HostError`.
+
+  ```ts
+  for (const { page, capture } of await read.mapPages())
+    if (capture) log.info(`${page}: ${capture.height} m ${capture.dungeon ? "left to right" : "top to bottom"}`);
+  ```
 - **The language**: the game's own (the Insert menu's Game language) unless you give one: an archive's
   code (`USen`, `EUen`, `EUfr`, `USfr`, `JPja`...) or a language (`en`, `en-GB`, `fr`, `fr-CA`, `es-419`, `pt-BR`,
   `zh-Hans`...). One the game has no archive of is `ArgumentError`.
@@ -1060,7 +1110,10 @@ top: -50, bottom: 50, floors: [] } }` is what `read.mapFrame` answers (a floor's
 mapIcon>` shows (made up: one grey, 16 x 16). A picture or an icon not given fails, as one the game has not.
 `mapParams: { InsideTheDekuTree: { MinFloor: -1, Floor: [{ name: "B1", TransY: 0, TBox: [{ InstanceID:
 "00000000000000a1", Trans: [1, 2, 3] }] }] } }` is what `read.mapParam` answers for a page, as written,
-with `page` and `file` filled in as the game's and `menu`, `capture` and `dungeon` `null` unless given. `items: {
+with `page` and `file` filled in as the game's (a Master Quest page, `<map>_MQ`, Master Quest's file) and `menu`,
+`capture` and `dungeon` `null` unless given; `read.mapPages` lists them, the normal quest's then Master Quest's, each
+by name. `placements` are handed over in parts as the game's are, so a whole map is given whole, however large (one
+placement past 256 KiB as JSON is `LimitError`, as in the game). `items: {
 Item_Arrow_10: { alias: "Item_Arrow", bundle: ["Item_Arrow"], icon: "Item_Arrow" } }` is what the packs say of the
 items `read.item` asks for (an actor not given has no pack: `null`), its `name` read from `texts` as the game reads
 it. Your content module's texts (`patch`'s too), rows, component changes and changed placements are applied
@@ -1076,8 +1129,9 @@ such a pack is refused), a path through another file a component names, trees an
 ### In the content module: ordered reads
 
 Your content module reads the game's data at the call with **`read.placementsSync(map, { param, actor })`**,
-**`read.rowSync(table, key)`** and **`read.mapParamSync(page)`**. They take the same arguments, give the same values
-and have the same limits as `placements`, `row` and `mapParam` (but `placementsSync` gives one answer: see below), and
+**`read.rowSync(table, key)`**, **`read.mapParamSync(page)`** and **`read.mapPagesSync()`**. They take the same
+arguments, give the same values and have the same limits as `placements`, `row`, `mapParam` and `mapPages` (but
+`placementsSync` gives one answer: see below), and
 need `content.read` too. A change made from the
 player's own game, at the first start, with nothing kept from an earlier session:
 
@@ -1129,9 +1183,10 @@ for (const p of read.placementsSync("KokiriForest_Child", { param: "Drop__DropAc
   files (a map's two, the maps file some 120 KiB) each time they are read, the last few kept, before the game starts,
   and counted in your module's time (1 s of CPU). A start that keeps the plan reads no game file, only the sizes of the
   files read, the listings of the folders looked through and the patch files of the mods above yours.
-- **Only these three.** Texts, actors' names, components, map names and map frames have no sync form yet: read them
+- **Only these four.** Texts, actors' names, components, map names and map frames have no sync form yet: read them
   from your entry.
-- In your entry the sync forms are `ContextError`: there `placements`, `row` and `mapParam` answer with a Promise,
+- In your entry the sync forms are `ContextError`: there `placements`, `row`, `mapParam` and `mapPages` answer with a
+  Promise,
   with every mod's changes, your own too.
 
 In the fake game the sync forms answer from `game.contentData`, as the entry's reads do: it has no mods above yours.

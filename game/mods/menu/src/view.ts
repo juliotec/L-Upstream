@@ -7,6 +7,9 @@ import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { OWN, PAGES, PICK_VALUES, TABS } from "./layout.ts";
 import type { Panel } from "./layout.ts";
 import type { ModsEntry, ModsPlace } from "./mods.ts";
+import { UPSCALER, snapTwelfth, twelfthsOf, upscalerSpec } from "./upscaler_spec.ts";
+
+export { UPSCALER };
 
 /** The `mod` of a declaration the menu makes itself (a tab, a page, a heading, a link, one of its own lines). */
 export const MENU_OWN = "@menu";
@@ -311,6 +314,14 @@ export const CHOICE_OPTIONS = 1024;
 /** The most values the row of `d` shows as a Choice: a choice's every option, a range's CHOICES. */
 export const choiceMost = (d: { readonly kind: string }): number => d.kind === "choice" ? CHOICE_OPTIONS : CHOICES;
 
+/** The shortcuts a press in the game's window fires, from its key presses (Open menu, the Command palette and
+ *  Fast-forward's toggle): no mouse button comes there, so none is their key. */
+const KEYS_ONLY = new Set(["menu_shortcut", "command_palette_key", "fast_forward_trigger"]);
+
+/** Whether a keybind row takes the key a Keybind captured (`""`: none, always): a mouse button is none of the shortcuts
+ *  in KEYS_ONLY. */
+export const takesKey = (row: string, name: string): boolean => !(KEYS_ONLY.has(row) && name.startsWith("Mouse"));
+
 /** A binding's slots and values (settings_host bind: host-sys bindings::slot). */
 export const BIND = { pad: [0, 1], keys: [2, 3], toggle: 4 } as const;
 /** The value that binds code to slot (null clears it), as the renderer's texts name an input. */
@@ -363,14 +374,25 @@ export function pickOf(id: string): { readonly page: string; readonly button: st
   return kind === "pick" && page && button ? { page, button } : null;
 }
 
-/** The Keyboard and Controller pages: the Controls page's bindings, each page its inputs. */
-export const BIND_PAGES: Readonly<Record<string, "keys" | "pad">> = { controls_keys: "keys", controls_pad: "pad" };
+/** A binding's own page, its … button's on the Bindings page: `binding:<row key>` (a game control's or a shortcut's),
+ *  or `binding:@mod:<mod id>:<setting>` (a mod's keybind); what follows `binding:`, null for another page. */
+export function bindingOf(id: string): string | null {
+  return id.startsWith("binding:") ? id.slice("binding:".length) : null;
+}
 
-/** The tabs' and pages' declarations a search reads: each tab's and page's own, once (the Keyboard and Controller
- *  pages' are the Controls page's; a page of a tab's section is its tab's). Not the Mods tab's, which has none: what
- *  the search finds there is mods.ts's. */
+/** A mod's keybind's own page's binding (bindingOf): its mod's id and its setting's, null for a row's. */
+export function modBindingOf(binding: string): { readonly modId: string; readonly action: string } | null {
+  if (!binding.startsWith("@mod:"))
+    return null;
+  const rest = binding.slice("@mod:".length);
+  const at = rest.lastIndexOf(":");
+  return at > 0 ? { modId: rest.slice(0, at), action: rest.slice(at + 1) } : null;
+}
+
+/** The tabs' and pages' declarations a search reads: each tab's and page's own, once (a page of a tab's section is its
+ *  tab's). Not the Mods tab's, which has none: what the search finds there is mods.ts's. */
 export const SEARCHED: readonly string[] = [...new Set([...TABS, ...PAGES]
-  .filter((p) => p.key !== "mods" && !BIND_PAGES[p.key]).map((p) => p.from?.tab ?? p.key))];
+  .filter((p) => p.key !== "mods").map((p) => p.from?.tab ?? p.key))];
 
 /** A setting a search can find, and the tab's or page's it is on (searchIndex says where that is), or a thing of the
  *  Mods tab's (`mods`; its panel, heading and focus ""). */
@@ -463,13 +485,11 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
         links.push({ opens: row.opens, panel: panel.key, label: row.label });
       if (row.kind === "line" || skip.includes(row.key))
         continue;
-      // (a binding is on the Keyboard page, listed from the Controls page's)
-      const binds = row.kind === "binding" || row.key === "bindings_reset";
+      // (a binding's and a keybind's focus key is its key's cell's, BindingRow's)
       const options = optionTexts(row, stateOf(row.key));
       entries.push({ id: row.key, label: row.label, help: `${row.help} ${options.hints}`, tip: row.help,
         keywords: `${`${row.key} ${row.opens}`.replace(/[_:-]+/g, " ")} ${options.names}`,
-        panel: binds ? "controls_keys" : panel.key,
-        heading: binds ? "" : heading, focus: row.kind === "binding" ? `${row.key}:key${BIND.keys[0]}` : row.key });
+        panel: panel.key, heading, focus: row.key });
     }
   }
   return { entries, links,
@@ -621,51 +641,24 @@ export function fitHelp(first: string, kept: readonly string[], lead = ""): stri
   return cutTo([lead, head, tail].filter((t) => t !== "").join("\n\n"), HELP_BYTES);
 }
 
-/** Upscaler (`dlss`) values matching `gpu/vk/upscaler_rows.h` and `engine_rules.rs`. */
-export const UPSCALER = {
-  GAME: 0,
-  DLSS: 1,
-  DLAA: 2,
-  FSR3: 3,
-  FSR4: 4,
-  FSR4_AA: 5,
-  OFF: 6,
-  XESS: 7,
-  XESS_AA: 8,
-  SGSR2: 9,
-  MAKO: 10,
-} as const;
-
-/** Fixed Render resolution stop percents by INI value 0..9 (`gpu/vk/upscaler_rows.h kPercent`). */
-export const RESOLUTION_PERCENT: readonly number[] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
-
-/** Ascending fixed Render resolution stops per upscaler, matching `upscaler_rows.h` `snap_render`. */
-const GAME_STOPS: readonly number[] = [4, 3, 2, 1];                  // 50%, 67%, 75%, 100%
-const FSR3_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9, 1];      // 33%, 50%, 58%, 67%, 75%, 83%, 92%, 100%
-const SLIDER_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9];       // 33%, 50%, 58%, 67%, 75%, 83%, 92%
-const SLIDER_DESC: readonly number[] = [9, 8, 2, 3, 5, 4, 6];        // descending kSlider tie-break order
+/** Exact rounded display percent for a canonical twelfth (`4..=12` -> `33..=100`; `0` otherwise). */
+export function percentOfTwelfth(twelfth: number): number {
+  return twelfth >= 4 && twelfth <= 12 ? Math.floor((twelfth * 100 + 6) / 12) : 0;
+}
 
 /** Base upscaler engine for `u` (DLAA -> DLSS, FSR 4 Native AA -> FSR 4, XeSS Native AA -> XeSS). */
 export function upscalerEngine(u: number): number {
-  return u === UPSCALER.DLAA ? UPSCALER.DLSS
-    : u === UPSCALER.FSR4_AA ? UPSCALER.FSR4
-    : u === UPSCALER.XESS_AA ? UPSCALER.XESS
-    : u;
+  return upscalerSpec(u).legacyIniId;
 }
 
 /** Full-scale Native AA upscaler value for `u`, or `null` when the engine has none. */
 export function nativeUpscalerOf(u: number): number | null {
-  switch (upscalerEngine(u)) {
-    case UPSCALER.DLSS: return UPSCALER.DLAA;
-    case UPSCALER.FSR4: return UPSCALER.FSR4_AA;
-    case UPSCALER.XESS: return UPSCALER.XESS_AA;
-    default: return null;
-  }
+  return upscalerSpec(u).legacyNativeAaIniId;
 }
 
 /** Whether `u` is a full-scale Native AA mode (DLAA, FSR 4 Native AA, XeSS Native AA). */
 export function isFullScaleUpscaler(u: number): boolean {
-  return u === UPSCALER.DLAA || u === UPSCALER.FSR4_AA || u === UPSCALER.XESS_AA;
+  return upscalerSpec(u).legacyNativeAaIniId === u;
 }
 
 /** Whether engine `v` of the Upscaler row runs here: itself, or its native AA alone. */
@@ -698,52 +691,20 @@ export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
   return [...out.filter((v) => v === UPSCALER.OFF), ...out.filter((v) => v !== UPSCALER.OFF)];
 }
 
-/** Supported fixed `resolution` INI stop values for `upscaler` in strictly ascending scale order. */
+/** Supported fixed `resolution` stop twelfths for `upscaler` in strictly ascending scale order. */
 export function resolutionStops(upscaler: number): readonly number[] {
-  if (nativeUpscalerOf(upscaler) !== null)
-    return SLIDER_STOPS;
-  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2 || upscaler === UPSCALER.MAKO || upscaler === UPSCALER.OFF)
-    return FSR3_STOPS;
-  return GAME_STOPS;
+  return twelfthsOf(upscalerSpec(upscaler).manualTwelfths);
 }
 
-/** Nearest supported fixed `resolution` stop for `upscaler`, matching `upscaler_rows.h` `snap_render`. */
-export function snapRenderResolution(upscaler: number, v: number): number {
-  const pct = RESOLUTION_PERCENT[v] ?? 0;
-  if (pct === 0)
-    return 0;
-  if (nativeUpscalerOf(upscaler) !== null) {
-    let best = SLIDER_DESC[0]!;
-    let bestD = 1000;
-    for (const s of SLIDER_DESC) {
-      const d = Math.abs((RESOLUTION_PERCENT[s] ?? 0) - pct);
-      if (d < bestD) {
-        best = s;
-        bestD = d;
-      }
-    }
-    return best;
-  }
-  const stops = resolutionStops(upscaler);
-  if (stops.includes(v))
-    return v;
-  let best = v;
-  let bestD = 1000;
-  for (const s of stops) {
-    const sp = RESOLUTION_PERCENT[s] ?? 0;
-    const d = Math.abs(sp - pct);
-    if (d < bestD || (d === bestD && sp > (RESOLUTION_PERCENT[best] ?? 0))) {
-      best = s;
-      bestD = d;
-    }
-  }
-  return best;
+/** Nearest supported fixed `resolution` twelfth for `upscaler`, matching `upscaler_rows.h` `snap_render`. */
+export function snapRenderResolution(upscaler: number, twelfth: number): number {
+  return snapTwelfth(upscalerSpec(upscaler).manualTwelfths, twelfth);
 }
 
-/** Fixed Render resolution default when Dynamic resolution is Off (`engine_rules.rs::QUALITY`: 67%). */
-export const FIXED_RESOLUTION_DEFAULT = 3;
+/** Fixed Render resolution default twelfth when Dynamic resolution is Off (`engine_rules.rs`: 8/12 = 67%). */
+export const FIXED_RESOLUTION_DEFAULT = 8;
 
-/** Pickable fixed `resolution` INI stop values for `upscaler` in ascending order, respecting `d.notPickable`. */
+/** Pickable fixed `resolution` stop twelfths for `upscaler` in ascending order, respecting `d.notPickable`. */
 export function resolutionStopValues(d: SettingsHostDecl, upscaler: number, now?: number): number[] {
   const fullScale = isFullScaleUpscaler(upscaler);
   const snappedNow = now !== undefined && !fullScale ? snapRenderResolution(upscaler, now) : undefined;
@@ -787,7 +748,7 @@ export function resolutionChoices(
     const stops = resolutionStopValues(d, upscaler, now);
     for (let i = 0; i < stops.length; i++) {
       const v = stops[i]!;
-      const pct = RESOLUTION_PERCENT[v] ?? 0;
+      const pct = percentOfTwelfth(v);
       choices.push({
         label: stopLabels?.[i] ?? d.choices[v - d.lo] ?? `${pct}%`,
         resolution: v,
@@ -797,12 +758,10 @@ export function resolutionChoices(
     }
   }
   if (native !== null && (fullScale || allowNativeSwitch)) {
-    const suffix = native === UPSCALER.DLAA ? "DLAA"
-      : native === UPSCALER.FSR4_AA ? "FSR 4 Native AA"
-      : "XeSS Native AA";
+    const suffix = upscalerSpec(upscaler).nativeAaLabel ?? "";
     choices.push({
       // (the 100% stop, as the row names it: the engine's Native, the 3D at full size)
-      label: `${d.choices[1 - d.lo] ?? tr("100%")} (${suffix})`,
+      label: `${d.choices[12 - d.lo] ?? tr("100%")} (${suffix})`,
       resolution: null,
       upscaler: native,
       percent: 100,
@@ -820,7 +779,7 @@ export function resolutionChoices(
 
 /** A row's values from lo to hi in its steps, at most `most` (null past that). */
 export function valuesOf(d: SettingsHostDecl, most: number, now?: number, upscaler?: number): number[] | null {
-  if (d.key === "resolution" && d.lo === 0 && d.hi === 9 && upscaler !== undefined) {
+  if (d.key === "resolution" && d.lo === 4 && d.hi === 12 && upscaler !== undefined) {
     const out: number[] = [];
     for (const v of resolutionStops(upscaler)) {
       if (out.length === most)

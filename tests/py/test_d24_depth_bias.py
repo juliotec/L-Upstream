@@ -106,6 +106,12 @@ def main(argv=None):
                                   "VK_FORMAT_D32_SFLOAT", "VK_FORMAT_D32_SFLOAT_S8_UINT")),
           "bias_unorm only for an NVN D24 kept as D32, on a device with the extension")
     check("if (DYN_CHANGED(bias) || DYN_CHANGED(bias_unorm))" in draw, "the bias is set again when its unit changes")
+    # (F1: the key the fast path compares must carry the depth's NVN format, or a native D32F draw and a D24-as-D32 draw
+    # with the same depth_format share the cached bias unit)
+    kp = re.search(r"const bool d24_as_d32 = at\.depth && \(at\.depth->nvn_format == NVN_FORMAT_DEPTH24 \|\|\s*"
+                   r"at\.depth->nvn_format == NVN_FORMAT_DEPTH24_STENCIL8\);", draw)
+    check(kp is not None and "up[14] = (at.depth != nullptr) | (d24_as_d32 ? 2u : 0u);" in draw,
+          "the dynamic-state key packs the depth's NVN format (a D24-as-D32 and a native D32F do not compare equal)")
     blk = re.search(r"if \(DYN_CHANGED\(bias\) \|\| DYN_CHANGED\(bias_unorm\)\) \{(.*?)\n    \}\n", draw, re.S)
     b = blk.group(1) if blk else ""
     check("if (d.bias_unorm && dev.depth_bias_control && vkCmdSetDepthBias2EXT)" in b and "vkCmdSetDepthBias2EXT(cmd, &bi);" in b,
