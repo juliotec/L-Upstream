@@ -70,6 +70,8 @@ bool upload_sparse_run(Texture& tex, const LevelGeo& g, uint32_t level, uint32_t
                        uint32_t px_h, uint64_t out_bytes, int out_bpb, VkImageAspectFlags aspect, uint8_t* out,
                        const Staging& st, std::vector<VkBufferImageCopy>& copies, bool& sparse_fail) {
     for (int _run = 0; _run < 1; _run++) {
+        [[maybe_unused]] const bool d24s8_as_d32 = false;
+        [[maybe_unused]] const uint64_t s_off = 0, s_bytes = 0;
 #include "cut/upload_sparse_slice.inc"
         copies.push_back(c);
     }
