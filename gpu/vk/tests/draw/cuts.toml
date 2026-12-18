@@ -205,13 +205,40 @@ replace = [
 source = "gpu/vk/vk_draw.cpp"
 parts = [
   { between = ["    d.bias[0] = s.poly_offset[1]", "    // (longshot) the mods' depth bias"] },
-  { between = ["        if (tie) {", "    }\n    d.st = stencil"] },
+  { between = ["        if (tie) {", "    }\n    // (A D24 the device keeps as D32"] },
+  { between = ["    d.bias_unorm = dev.depth_bias_control", "    d.st = stencil && s.ds.st;"] },
   { between = [
-    "    if (DYN_CHANGED(bias)) vkCmdSetDepthBias(",
+    "    if (DYN_CHANGED(bias) || DYN_CHANGED(bias_unorm)) {",
     "    if (!cb.dyn_valid) vkCmdSetLineWidth",
   ] },
   { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "}\n#undef DYN_CHANGED"] },
 ]
+
+[d24_bias_tail]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    d.bias[0] = s.poly_offset[1]", "    d.cull = sw().no_cull"] },
+  { between = ["    d.bias_unorm = dev.depth_bias_control", "    d.st = stencil && s.ds.st;"] },
+  { between = [
+    "    if (DYN_CHANGED(bias) || DYN_CHANGED(bias_unorm)) {",
+    "    if (!cb.dyn_valid) vkCmdSetLineWidth",
+  ] },
+]
+
+[d24_bias_key]
+source = "gpu/vk/vk_draw.cpp"
+block = "int dyn_pack(const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool mesh, uint64_t wm_sig, float* fp, uint32_t* up,"
+
+[[d24_bias_key.mutant]]
+name = "the key drops the depth's NVN format"
+replace = [
+  ["    const bool d24_as_d32 = at.depth && (at.depth->nvn_format == NVN_FORMAT_DEPTH24 ||", "    const bool d24_as_d32 = false;   // (mutant)"],
+  ["     at.depth->nvn_format == NVN_FORMAT_DEPTH24_STENCIL8);", ""],
+]
+
+[dyn_same]
+source = "gpu/vk/draw_key.h"
+block = "inline bool dyn_same("
 
 [mask_retire]
 source = "gpu/vk/vk_draw.cpp"

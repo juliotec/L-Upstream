@@ -9,7 +9,7 @@
 #include "gpu/vk/jitter_tie_bias.h"
 typedef struct MkwVkJitter { uint32_t width, height, phases; } MkwVkJitter;
 namespace mkwvk {
-struct Texture { uint32_t id = 7; };
+struct Texture { uint32_t id = 7; int nvn_format = 0; };
 struct nvn_blend_st { uint8_t src_rgb, dst_rgb, eq_rgb, src_a, dst_a, eq_a; };
 struct NvnState {
     struct { uint32_t dt, dw, df; } ds{};
@@ -69,7 +69,7 @@ namespace fsr3_inputs { bool scene_depth_jittered(const Texture* d) { return d &
 #include "cut/tie_fns.inc"
 #endif
 #ifdef TIE_REPLAY
-struct DynState { float bias[3]; VkBool32 bias_en; int n; VkColorComponentFlags wm[8]; };
+struct DynState { float bias[3]; VkBool32 bias_en, bias_unorm; int n; VkColorComponentFlags wm[8]; };
 #include "cut/tie_dyn_types.inc"
 struct CmdBound { DynState dyn{}; bool dyn_valid = false; DynFast dyn_fast; } cb;
 struct { uint32_t wm_or = 0, wm_n = 0; } ps;
@@ -79,6 +79,10 @@ float bias_set[3] = {0, 0, 0};
 VkBool32 enable_set = 0;
 void vkCmdSetDepthBias(int, float c, float k, float sl) { bias_calls++, bias_set[0] = c, bias_set[1] = k, bias_set[2] = sl; }
 void vkCmdSetDepthBiasEnable(int, VkBool32 v) { enable_set = v; }
+// (the device's two depth-bias switches, off: the cut's 2EXT branch never fires)
+struct { bool depth_bias_control = false, depth_bias_clamp = false; struct { float equal_depth_bias = 0.0f; } policy; } dev;
+using PFN_vkCmdSetDepthBias2EXT = void (*)(int, const VkDepthBiasInfoEXT*);
+PFN_vkCmdSetDepthBias2EXT vkCmdSetDepthBias2EXT = nullptr;   // (the loader's pointer: null without the extension)
 void draw(const NvnState& s, const Targets& at) {   // (the same packed state each time)
     const int cmd = 1;
     const Program p;
@@ -89,6 +93,7 @@ void draw(const NvnState& s, const Targets& at) {   // (the same packed state ea
     const program_hooks::Table* hooks = nullptr;
     const bool pipeline_hooks = false;
     const uint64_t hooks_gen = 0;
+    const bool depth = at.depth && depth_aspect(at.depth_format);   // (the cut's D24 test)
 #include "cut/tie_state_head.inc"
     DynState d;
     std::memset(&d, 0, sizeof d);

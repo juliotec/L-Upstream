@@ -591,6 +591,18 @@ template <> struct Data<I_vkCmdClearDepthStencilImage> {
 template <> struct Data<I_vkCmdSetBlendConstants> {
     static void mix_data(uint64_t& h, VkCommandBuffer, const float* c) { mix_n(h, c, 4); }
 };
+template <> struct Data<I_vkCmdSetDepthBias2EXT> {
+    static void mix_data(uint64_t& h, VkCommandBuffer, const VkDepthBiasInfoEXT* i) {
+        if (i) {
+            mix_n(h, &i->depthBiasConstantFactor, 3);   // (the three factors, contiguous)
+            if (i->pNext) {   // (the representation, one hop: the only pNext the renderer links)
+                const auto* r = reinterpret_cast<const VkDepthBiasRepresentationInfoEXT*>(i->pNext);
+                if (r->sType == VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT)
+                    mix_u(h, r->depthBiasRepresentation), mix_u(h, r->depthBiasExact);
+            }
+        }
+    }
+};
 template <> struct Data<I_vkCmdSetColorBlendEnableEXT> {
     static void mix_data(uint64_t& h, VkCommandBuffer, uint32_t, uint32_t n, const VkBool32* e) { mix_n(h, e, n); }
 };
@@ -1544,6 +1556,24 @@ int selftest() {
             const uint64_t r8 = pass();
             check(r4 != r5 && r6 == r7 && r7 != r8,
                   "a clearing pass's clear value is in the hash, a depth attachment's depth value too, its stencil value not");
+        }
+        {   // (the depth bias: its three factors and its representation are in the hash, not where they lie)
+            VkDepthBiasRepresentationInfoEXT rep{};
+            rep.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT;
+            rep.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT;
+            VkDepthBiasInfoEXT bi{};
+            bi.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT;
+            bi.pNext = &rep;
+            bi.depthBiasConstantFactor = 1.0f, bi.depthBiasClamp = 0.5f, bi.depthBiasSlopeFactor = 0.25f;
+            const VkCommandBuffer nc = nullptr;
+            handle_ids.clear();
+            const uint64_t db1 = call_hash<I_vkCmdSetDepthBias2EXT>(nc, &bi);
+            bi.depthBiasClamp = 0.75f;
+            const uint64_t db2 = call_hash<I_vkCmdSetDepthBias2EXT>(nc, &bi);
+            bi.depthBiasClamp = 0.5f;
+            rep.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORMAT_EXT;
+            const uint64_t db3 = call_hash<I_vkCmdSetDepthBias2EXT>(nc, &bi);
+            check(db1 != db2 && db1 != db3, "a depth bias's factors and its representation are in the hash");
         }
         {   // (the calls' order: their buffers' at the submit, whichever was recorded first)
             kinds.assign(I_COUNT, Kind{});
