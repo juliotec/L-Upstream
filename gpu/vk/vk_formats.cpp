@@ -47,6 +47,45 @@ bool r5g5b5a1_sampled() {
     }
     return known == 1;
 }
+
+/// A 24-bit depth format, or its 32-bit float twin where the GPU cannot render to it (AMD's GPUs have neither
+/// X8_D24_UNORM_PACK32 nor D24_UNORM_S8_UINT as depth attachments: RDNA 2, 3 and 4). The twin is used where the GPU can
+/// render to it; its optional features (sampling, copying into and out of it) are honored by the image's usage and the
+/// copy paths (vk_texture.cpp, vk_xfer.cpp), so a twin the GPU cannot sample is still a working depth target. The
+/// choice is made once for both D24 formats, from both queries, and published in a single store: the host and the
+/// replay thread reach it on different threads (texture creation notifications, nvn_block_size, texture_get), and no
+/// intermediate value is ever observable.
+VkFormat depth24_or_32(VkFormat d24, VkFormat d32) {
+    static signed char known[2];
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const VkFormatFeatureFlags attach = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        VkFormatProperties p[2]{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_X8_D24_UNORM_PACK32, &p[0]);
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_D24_UNORM_S8_UINT, &p[1]);
+        VkFormatProperties q[2]{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_D32_SFLOAT, &q[0]);
+        vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_D32_SFLOAT_S8_UINT, &q[1]);
+        for (int i = 0; i < 2; i++) {
+            const VkFormatFeatureFlags d24f = p[i].optimalTilingFeatures, d32f = q[i].optimalTilingFeatures;
+            // (a format renders where the GPU makes it a depth-stencil attachment; sampling and transfer stay optional,
+            // honored where the image is made and the copies run)
+            if (d24f & attach)
+                known[i] = 1;
+            else if (d32f & attach) {
+                known[i] = 0;
+                logf("vk: depth format %d not supported by this GPU: %d used instead%s", (int)(i ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_X8_D24_UNORM_PACK32),
+                     (int)(i ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT),
+                     (d32f & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ? "" : " (not sampled)");
+            } else {
+                known[i] = 1;
+                logf("vk: depth format %d not supported by this GPU, nor its twin %d: kept", (int)(i ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_X8_D24_UNORM_PACK32),
+                     (int)(i ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT));
+            }
+        }
+    });
+    return known[d24 == VK_FORMAT_D24_UNORM_S8_UINT ? 1 : 0] ? d24 : d32;
+}
 } // namespace
 
 VkFormatInfo vk_format(int nvn_format) {
@@ -122,9 +161,9 @@ VkFormatInfo vk_format(int nvn_format) {
     case NVN_FORMAT_RGBA32I: return {VK_FORMAT_R32G32B32A32_SINT, false, 1, 1};
     case NVN_FORMAT_STENCIL8: return {VK_FORMAT_S8_UINT, false, 1, 1};
     case NVN_FORMAT_DEPTH16: return {VK_FORMAT_D16_UNORM, false, 1, 1};
-    case NVN_FORMAT_DEPTH24: return {VK_FORMAT_X8_D24_UNORM_PACK32, false, 1, 1};
+    case NVN_FORMAT_DEPTH24: return {depth24_or_32(VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D32_SFLOAT), false, 1, 1};
     case NVN_FORMAT_DEPTH32F: return {VK_FORMAT_D32_SFLOAT, false, 1, 1};
-    case NVN_FORMAT_DEPTH24_STENCIL8: return {VK_FORMAT_D24_UNORM_S8_UINT, false, 1, 1};
+    case NVN_FORMAT_DEPTH24_STENCIL8: return {depth24_or_32(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT), false, 1, 1};
     case NVN_FORMAT_DEPTH32F_STENCIL8: return {VK_FORMAT_D32_SFLOAT_S8_UINT, false, 1, 1};
     case NVN_FORMAT_RGBA4: return {VK_FORMAT_A4B4G4R4_UNORM_PACK16, false, 1, 1};
     // (RGB5A1 and RGB5 have R in the low bits: the sampled view swaps R and B, and reads RGB5's alpha as one, vk_texture.cpp)

@@ -1,0 +1,47 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_NV_explicit_typecast : require
+// (longshot, D24 fallback: a DEPTH24 or DEPTH24_STENCIL8 kept as its D32 float twin, vk_formats.cpp depth24_or_32)
+// The guest's 24-bit unorm depth words are not the floats the D32 image holds, so a buffer<->texture copy of such an image
+// converts at this boundary, on the GPU (a compute pass, not a CPU read of the buffer, which may hold what the GPU wrote this
+// submission): the words' low 24 bits as a float in [0,1] (the depth), and for a stencil pair the word's high 8 bits (the
+// stencil byte). One thread per texel; the guest's row stride and the region's origin are in the push constants. The depth
+// and the stencil are two separate planes in the staging buffer (the depth at word 0, the stencil at byte s_off_word*4, both
+// in texel order), so the stencil's texel index is the same as the depth's.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src_words[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uint dst_words[]; };
+layout(std430, binding = 2) buffer Stencil { uint8_t st_bytes[]; };
+layout(push_constant) uniform P {
+    uint src_word;     // (the region's first texel, as a word of the source)
+    uint row_words;    // (the guest's row stride, in words)
+    uint w, h, d;      // (the region, in texels)
+    uint layers;       // (the layers copied)
+    uint has_stencil;  // (1: a DEPTH24_STENCIL8 kept as D32_SFLOAT_S8_UINT)
+    uint to_image;     // (1: buffer->image, words->floats; 0: image->buffer, floats->words)
+    uint s_off_word;   // (the staging's stencil plane's first byte, in words, 0 where there is no stencil)
+} pc;
+const float kInv = 1.0 / 16777215.0;
+void main() {
+    uint i = gl_GlobalInvocationID.x;   // (the texel, in (layer, z, y, x) order)
+    uint x = i % pc.w;
+    uint y = (i / pc.w) % pc.h;
+    uint dz = i / (pc.w * pc.h);
+    uint row = y + dz * pc.h;
+    uint word = pc.src_word + row * pc.row_words + x;
+    uint out_word = i;
+    if (pc.to_image != 0) {
+        uint v = src_words[word];
+        float f = float(v & 0xffffffu) * kInv;
+        dst_words[out_word] = floatBitsToUint(f);
+        if (pc.has_stencil != 0) st_bytes[pc.s_off_word * 4 + i] = (uint8_t)(v >> 24);
+    } else {
+        float f = uintBitsToFloat(src_words[word]);
+        uint v;
+        if (f <= 0.0) v = 0u;
+        else if (f >= 1.0) v = 0xffffffu;
+        else v = uint(f * 16777215.0 + 0.5) & 0xffffffu;
+        if (pc.has_stencil != 0) v |= (uint)st_bytes[pc.s_off_word * 4 + i] << 24;
+        dst_words[out_word] = v;
+    }
+}
