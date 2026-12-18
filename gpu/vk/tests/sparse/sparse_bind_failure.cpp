@@ -43,6 +43,8 @@ VkResult memory_sparse_bind(const VkBindSparseInfo&, bool, uint64_t* signaled) {
     return VK_SUCCESS;
 }
 
+std::mutex sparse_mu;   // (the cut's sparse_queue/sparse_flush hold it)
+
 #include "cut/sparse_tex_binds.inc"
 
 static void run(const char* test) {
