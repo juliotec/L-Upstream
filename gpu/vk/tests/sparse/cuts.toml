@@ -41,6 +41,7 @@ replace = [["    descriptors_disturbed();   // (defensive: the cache forgets wha
 [upload_sparse_slice]
 source = "gpu/vk/vk_texture.cpp"
 between = ["if (tex.sparse) {", "copies.push_back(c);"]
+end_first = true
 
 [sparse_blocks_pool]
 source = "gpu/vk/vk_vma.cpp"
