@@ -1439,6 +1439,7 @@ the build log, `build.log` in the work folder.
 | `not_built_here` | `verify` of a folder this builder did not build (no `longshot_build.json`) | `build` into it once |
 | `profile_unreadable` | A profile's `profile.json` that is not a JSON object or is of a newer format, or a profile with no copy where `--profile` needs one | Set the game up again from the launcher, update Longshot, or give `--game` |
 | `tools_incomplete` | The program carries no pack (a developer's build) and is not in a checkout, or a build tool is missing | `--root <checkout>`, or a release's `longshot-builder` |
+| `tools_damaged` | The compile failed, and files of the unpacked sources or tools in the cache are no longer what the builder carries (a power cut soon after they were unpacked, an antivirus, a failing drive); `build.log` names each and what is wrong with it | Build again: they are unpacked again first (once no other build runs, which the message says). If it comes back, look at the antivirus, the drive and the memory |
 | `tool_failed` | A tool the build ran failed | Read `build.log` |
 | `license_not_accepted`, `bad_license` | An upscaler's vendor files are needed without its license in `--accept-licenses`, or a name there is not `nvidia`, `amd` or `intel` | Accept the license, or build without that upscaler |
 | `download_failed` | A vendor's runtime could not be downloaded, or its SHA-256 did not match | Check the connection and build again |

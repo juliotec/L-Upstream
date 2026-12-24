@@ -17,8 +17,9 @@
 //! Each folder is unpacked once, its members' and every file's SHA-256 checked, into a folder of its own, put in place
 //! whole (a rename) once it is complete, its [`COMPLETE`] note written last. A command that finds its folders there
 //! reads the pack's table alone (the tree's hash is of the members' recorded hashes): nothing of the pack's hundreds
-//! of MB is hashed again. Each use marks its folders ([`USED`]): the cache's budget (crate::storage) lets the least
-//! recently used go, never while a build runs.
+//! of MB is hashed again. A build whose compile failed reads the unpacked files again ([`damaged`]) and has those that
+//! changed unpacked anew ([`unpack_again`]). Each use marks its folders ([`USED`]): the cache's budget (crate::storage)
+//! lets the least recently used go, never while a build runs.
 //!
 //! ```text
 //! the pack:    PACK_MAGIC, u32 members (LE), then for each: u16 name length, name, u64 offset, u64 length (from the
@@ -600,9 +601,17 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
         if !pack.is_empty() && std::ptr::eq(pack.as_ptr(), embedded().as_ptr()) {
             check_carried()?;
         }
+        // (a tree with no note was found damaged ([`unpack_again`]): never replaced under a build that reads it)
+        if dir.is_dir() && crate::storage::building(cache) {
+            return Err(Error::player(
+                "tools_damaged",
+                "What Longshot builds the game with was damaged on this PC and has to be unpacked again, but another build \
+                 is using it. Build again once that build has ended.",
+            ));
+        }
         for m in &tool_members {
             let name = &m.name["tools/".len()..];
-            let at = cache.join("tools").join(format!("{name}-{}", &m.sha[..16]));
+            let at = tool_cache(cache, m);
             fresh += usize::from(place(&[*m], &m.sha, &at, &[])?.0);
             cached.insert(name.to_string(), at);
         }
@@ -615,12 +624,125 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
     // (this release's folders marked used: the cache's budget keeps them by it, crate::storage)
     let mut current = vec![dir.clone()];
     for m in &tool_members {
-        current.push(cache.join("tools").join(format!("{}-{}", &m.name["tools/".len()..], &m.sha[..16])));
+        current.push(tool_cache(cache, m));
     }
     for d in &current {
         crate::storage::mark_used(d);
     }
     Ok(Unpacked { dir, hash, files, tools, fresh })
+}
+
+/// A file of the unpacked tree that is not what the pack holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Damaged {
+    /// Its path in the tree, `/` separated (a tool's: `tools/<name>/...`).
+    pub path: String,
+    /// What is wrong with it (`missing`, `empty, not 1234 bytes`).
+    pub why: String,
+}
+
+/// The files of the tree unpacked from `pack` in `dir`, its tools' among them, that are not what the pack holds. An
+/// unpack checks each file as it writes it and [`COMPLETE`] vouches for the folder ever after, but a file can lose its
+/// contents later: a power cut before the system wrote them to the drive (the note is flushed, the thousands of files
+/// are not), a failing drive, another program. Every member is decompressed and every file read: seconds, for a build
+/// that failed, never at a start.
+pub fn damaged(pack: &[u8], dir: &Path) -> Result<Vec<Damaged>> {
+    let all = members(pack)?;
+    let of = |m: &Member<'_>| -> Result<Vec<Damaged>> {
+        // (a tree member's paths are the tree's own, a tool's are its folder's)
+        let folder = if m.name.starts_with("tools/") { format!("{}/", m.name) } else { String::new() };
+        let mut out = Vec::new();
+        for f in recorded(m)? {
+            let path = format!("{folder}{}", f.path);
+            if let Some(why) = f.wrong_at(&dir.join(&path)) {
+                out.push(Damaged { path, why });
+            }
+        }
+        Ok(out)
+    };
+    let found: Vec<Result<Vec<Damaged>>> = std::thread::scope(|s| {
+        let running: Vec<_> = all.iter().map(|m| s.spawn(|| of(m))).collect();
+        // (a panic there ends the process, as any of the builder's: join returns its result)
+        running.into_iter().map(|t| t.join().expect("the check returns or the process ends")).collect()
+    });
+    Ok(found.into_iter().collect::<Result<Vec<_>>>()?.concat())
+}
+
+/// The next [`unpack`] of `pack` into `cache` makes the tree in `dir` anew, and each tool with a file in `damaged`: their
+/// notes ([`COMPLETE`]) go, the tree's last, so a stop between leaves a tree still found damaged. The other tools stay.
+pub fn unpack_again(pack: &[u8], dir: &Path, cache: &Path, damaged: &[Damaged]) -> Result<()> {
+    for m in members(pack)?.iter().filter(|m| m.name.starts_with("tools/")) {
+        let folder = format!("{}/", m.name);
+        if damaged.iter().any(|d| d.path.starts_with(&folder)) {
+            fsx::remove_file(&tool_cache(cache, m).join(COMPLETE))?;
+        }
+    }
+    fsx::remove_file(&dir.join(COMPLETE))
+}
+
+/// The cache's folder of the tool in member `m` (`tools/<name>`), which the trees that carry it link.
+fn tool_cache(cache: &Path, m: &Member<'_>) -> PathBuf {
+    cache.join("tools").join(format!("{}-{}", &m.name["tools/".len()..], &m.sha[..16]))
+}
+
+/// A member's file as the pack records it.
+struct Recorded {
+    path: String,
+    /// [`Entry::mode`].
+    mode: u8,
+    size: u64,
+    sha: String,
+}
+
+impl Recorded {
+    /// What is wrong with the file at `at`, which should be this one; `None` when it is.
+    fn wrong_at(&self, at: &Path) -> Option<String> {
+        let found = if self.mode == 2 {
+            std::fs::read_link(at)
+                .map(|t| t.to_string_lossy().into_owned())
+                .map(|t| (build_base::key::sha256_hex(t.as_bytes()), t.len() as u64))
+        } else {
+            build_base::key::sha256_file(at)
+        };
+        match found {
+            Ok((sha, _)) if sha == self.sha => None,
+            Ok((_, 0)) => Some(format!("empty, not {} bytes", self.size)),
+            Ok((_, n)) if n != self.size => Some(format!("{n} bytes, not {}", self.size)),
+            Ok(_) => Some("other contents of the same size".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("missing".into()),
+            Err(e) => Some(format!("unreadable: {e}")),
+        }
+    }
+}
+
+/// The files member `m` records, their contents passed over.
+fn recorded(m: &Member<'_>) -> Result<Vec<Recorded>> {
+    let rel_err = |e: String| bad(format!("{}: {e}", m.name));
+    if hex(&Sha256::digest(m.bytes)) != m.sha {
+        return Err(rel_err("damaged".into()));
+    }
+    let mut z = ruzstd::decoding::StreamingDecoder::new(m.bytes).map_err(|e| rel_err(e.to_string()))?;
+    if read_exact(&mut z, MAGIC.len())? != MAGIC {
+        return Err(rel_err("not a member of this format".into()));
+    }
+    let mut out = Vec::new();
+    loop {
+        let len = u16::from_le_bytes(read_exact(&mut z, 2)?.try_into().unwrap_or_default()) as usize;
+        if len == 0 {
+            return Ok(out);
+        }
+        let path =
+            String::from_utf8(read_exact(&mut z, len)?).map_err(|_| rel_err("a path that is not UTF-8".into()))?;
+        let mode = read_exact(&mut z, 1)?[0];
+        let size = le_u64(&read_exact(&mut z, 8)?);
+        let sha = hex(&read_exact(&mut z, 32)?);
+        let passed = std::io::copy(&mut z.by_ref().take(size), &mut std::io::sink())
+            .map_err(|e| rel_err(format!("{path}: {e}")))?;
+        if passed != size {
+            return Err(rel_err(format!("{path}: the member ends early")));
+        }
+        out.push(Recorded { path, mode, size, sha });
+    }
 }
 
 /// The files of folder `from` placed at `to` (made when missing), but its own notes ([`COMPLETE`], [`USED`]), each
@@ -1472,6 +1594,103 @@ mod tests {
         assert_eq!(unpack(&one, &cache).unwrap().fresh, 0, "the folder there: the pack's table alone read");
         let _ = std::fs::remove_dir_all(&cache);
         assert!(unpack(&one, &cache).is_err(), "unpacked anew: its bytes checked");
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn damaged_files_are_named_and_their_folders_alone_unpacked_again() {
+        let _one = serial();
+        let cache = scratch("damaged");
+        let p = pack(&[
+            ("tree/host", member(&[("host/a.c", b"int a;")])),
+            ("tools/clang", member(&[("bin/clang", b"#!clang"), ("a.h", b"int a;"), ("b.h", b"int b;")])),
+            ("tools/sdl", member(&[("SDL.h", b"int sdl;"), ("empty.h", b"")])),
+        ]);
+        let u = unpack(&p, &cache).unwrap();
+        let found =
+            || -> Vec<(String, String)> { damaged(&p, &u.dir).unwrap().into_iter().map(|d| (d.path, d.why)).collect() };
+        let named = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+            all.iter().map(|(p, w)| (p.to_string(), w.to_string())).collect()
+        };
+        assert_eq!(found(), [], "as unpacked");
+        std::fs::write(u.dir.join("host/more.o"), b"a build's").unwrap();
+        assert_eq!(found(), [], "a file the pack does not hold is not its damage");
+
+        // (written where they are: the cache's copy of a tool is the same file, or damaged too)
+        let cached = |name: &str| {
+            let mut all = std::fs::read_dir(cache.join("tools")).unwrap().flatten().map(|e| e.path());
+            all.find(|d| d.file_name().unwrap().to_string_lossy().starts_with(name)).unwrap()
+        };
+        let clang = [u.tools["clang"].clone(), cached("clang-")];
+        for at in &clang {
+            std::fs::write(at.join("bin/clang"), b"").unwrap();
+            std::fs::write(at.join("a.h"), b"int").unwrap();
+            std::fs::write(at.join("b.h"), [0; 6]).unwrap();
+        }
+        std::fs::remove_file(u.dir.join("host/a.c")).unwrap();
+        let want = named(&[
+            ("host/a.c", "missing"),
+            ("tools/clang/bin/clang", "empty, not 7 bytes"),
+            ("tools/clang/a.h", "3 bytes, not 6"),
+            ("tools/clang/b.h", "other contents of the same size"),
+        ]);
+        assert_eq!(found(), want);
+        assert_eq!(unpack(&p, &cache).unwrap().fresh, 0, "the notes alone vouch for the folders");
+
+        unpack_again(&p, &u.dir, &cache, &damaged(&p, &u.dir).unwrap()).unwrap();
+        assert!(cached("sdl-").join(COMPLETE).is_file(), "a whole tool stays");
+        assert_eq!(unpack(&p, &cache).unwrap().fresh, 2, "the tree and that tool");
+        assert_eq!(found(), []);
+        for at in &clang {
+            assert_eq!(std::fs::read(at.join("b.h")).unwrap(), b"int b;");
+        }
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_damaged_tree_is_not_replaced_while_another_build_runs() {
+        let _one = serial();
+        let cache = scratch("damaged-in-use");
+        let p =
+            pack(&[("tree/host", member(&[("host/a.c", b"int a;")])), ("tools/sdl", member(&[("SDL.h", b"int s;")]))]);
+        // (a first unpack takes nothing from a build: it may run beside one)
+        let running = build_base::lock::WorkLock::take(&cache.join("work/other")).unwrap();
+        let u = unpack(&p, &cache).unwrap();
+        std::fs::write(u.dir.join("host/a.c"), b"").unwrap();
+        unpack_again(&p, &u.dir, &cache, &damaged(&p, &u.dir).unwrap()).unwrap();
+        let e = unpack(&p, &cache).unwrap_err();
+        assert!(e.code() == "tools_damaged" && e.to_string().contains("another build"), "{e}");
+        assert!(u.dir.join("tools/sdl/SDL.h").is_file(), "the other build keeps its files");
+        drop(running);
+        assert_eq!(unpack(&p, &cache).unwrap().fresh, 1);
+        assert_eq!(damaged(&p, &u.dir).unwrap(), []);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    /// A file another program holds (an antivirus): it can't be read, nor its folder replaced until it is let go, and the
+    /// unpack that was refused leaves nothing taken for whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_is_unpacked_again_once_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _one = serial();
+        let cache = scratch("held");
+        let p = pack(&[
+            ("tree/host", member(&[("host/a.c", b"int a;")])),
+            ("tools/clang", member(&[("a.h", b"int a;"), ("b.h", b"int b;")])),
+        ]);
+        let u = unpack(&p, &cache).unwrap();
+        let header = u.tools["clang"].join("a.h");
+        let held = std::fs::File::options().read(true).share_mode(0).open(&header).unwrap();
+        let found = damaged(&p, &u.dir).unwrap();
+        assert_eq!(found.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["tools/clang/a.h"]);
+        assert!(found[0].why.starts_with("unreadable: "), "{}", found[0].why);
+        unpack_again(&p, &u.dir, &cache, &found).unwrap();
+        assert!(unpack(&p, &cache).is_err(), "held: its folder can't go");
+        assert!(unpack(&p, &cache).is_err(), "and what is left of it is not taken for whole");
+        drop(held);
+        let u = unpack(&p, &cache).unwrap();
+        assert_eq!(damaged(&p, &u.dir).unwrap(), []);
         let _ = std::fs::remove_dir_all(&cache);
     }
 

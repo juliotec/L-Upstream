@@ -1539,3 +1539,109 @@ fn a_switched_mod_off_whose_patch_calls_where_no_code_is_built_in_off() {
     let logs: Vec<&str> = ev.iter().filter(|e| e["type"] == "log").filter_map(|e| e["text"].as_str()).collect();
     assert!(logs.iter().any(|l| l.contains("local/stray") && l.contains("80000200")), "{logs:#?}");
 }
+
+/// A compile of a tree whose one tool, `cc`, has one header: no unit of it compiles without the header's text.
+struct HeaderCompile;
+
+const HEADER: &str = "typedef __builtin_va_list va_list;\n";
+const HEADER_AT: &str = "include/stdarg.h";
+
+impl Compile for HeaderCompile {
+    fn compile(&self, o: &build_compile::Options, r: &Reporter) -> Result<Outcome> {
+        let fail = std::env::var_os("LONGSHOT_TEST_SOURCE_FAILS").is_some();
+        let header = std::fs::read_to_string(o.root.join("tools/cc").join(HEADER_AT)).unwrap_or_default();
+        if !fail && header == HEADER {
+            return FakeCompile { fail: AtomicBool::new(false) }.compile(o, r);
+        }
+        let unit = build_compile::FailedUnit {
+            name: "a.c".into(),
+            from_lift: false,
+            text: "a.c:1:1: error: unknown type name 'va_list'".into(),
+            changed_by_pc: false,
+        };
+        let text = String::new();
+        Ok(Outcome::Failed(Failure { stopped: Stopped::Compile, units: vec![unit], text, objects: vec![] }))
+    }
+}
+
+/// A build by a program that carries its tree and its tool, as a player's does, into `d`: what came of it.
+fn carried_build(d: &Path) -> String {
+    build_driver::sources::load_carried().unwrap();
+    let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), d.join("Longshot"));
+    (o.work, o.store, o.jobs, o.prepare_shaders) = (Some(d.join("work")), Some(d.join("store")), Some(2), false);
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &HeaderCompile, assets: &PendingAssets };
+    let r = Reporter::to(Format::Text, Box::new(std::io::sink()));
+    match build::build(&o, &places(&o), &st, &r) {
+        Ok(_) => "built".into(),
+        Err(e) => format!("{}: {e}", e.code()),
+    }
+}
+
+/// A player's report (#3630): headers of the unpacked compiler lost their contents on the PC, and every build after
+/// failed the same way, since a folder once unpacked was never looked at again. The build that fails on it says which
+/// file it is, and the one after it has the tools whole.
+#[test]
+fn a_build_that_fails_on_a_damaged_tool_says_so_and_the_next_one_has_it_whole() {
+    use build_driver::sources::{self, Body, Entry};
+    const DIR: &str = "LONGSHOT_TEST_CARRIED_BUILD";
+    // (each build is a run of this test's own program with the pack attached to it: the only way to carry one)
+    if let Some(d) = std::env::var_os(DIR).map(PathBuf::from) {
+        std::fs::write(d.join("said"), carried_build(&d)).unwrap();
+        return;
+    }
+    let d = scratch("damaged-tool");
+    let root = tree(&d);
+    let entry = |rel: PathBuf| {
+        let path = rel.to_string_lossy().replace('\\', "/");
+        Entry { path, mode: 0, body: Body::File(root.join(&rel)) }
+    };
+    let entries: Vec<Entry> = build_base::fsx::files_under(&root).unwrap().into_iter().map(entry).collect();
+    let cc = d.join("cc");
+    std::fs::create_dir_all(cc.join("include")).unwrap();
+    std::fs::write(cc.join(HEADER_AT), HEADER).unwrap();
+    let level = ruzstd::encoding::CompressionLevel::Fastest;
+    let zstd = |_: &str, raw: &[u8]| Ok(ruzstd::encoding::compress_to_vec(raw, level));
+    let pack = d.join("pack");
+    sources::write(&pack, &entries, &[("cc".into(), cc)], &zstd).unwrap();
+    let me = std::env::current_exe().unwrap();
+    let program = d.join(format!("builder{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(&me, &program).unwrap(); // (its permissions with it)
+    let carrying = sources::attach(&std::fs::read(&me).unwrap(), &std::fs::read(&pack).unwrap()).unwrap();
+    std::fs::write(&program, carrying).unwrap();
+
+    let test = "a_build_that_fails_on_a_damaged_tool_says_so_and_the_next_one_has_it_whole";
+    let (cache, said) = (d.join("cache"), d.join("said"));
+    let run = |source_fails: bool| {
+        let _ = std::fs::remove_file(&said);
+        let mut c = std::process::Command::new(&program);
+        c.args(["--exact", test, "--nocapture"]).env(DIR, &d).env("LONGSHOT_CACHE", &cache);
+        c.env_remove("LONGSHOT_ROOT").env_remove("LONGSHOT_TEST_SOURCE_FAILS");
+        if source_fails {
+            c.env("LONGSHOT_TEST_SOURCE_FAILS", "1");
+        }
+        let out = c.output().unwrap();
+        std::fs::read_to_string(&said).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)))
+    };
+    // (the header in the tree's tools and in the cache's: one file of two names, or two)
+    let one = |dir: &str| std::fs::read_dir(cache.join(dir)).unwrap().next().unwrap().unwrap().path();
+    let headers = || [one("sources").join("tools/cc").join(HEADER_AT), one("tools").join(HEADER_AT)];
+    assert_eq!(run(false), "built");
+
+    for h in headers() {
+        std::fs::write(h, "").unwrap();
+    }
+    let (failed, next) = (run(false), run(false));
+    assert_eq!(next, "built", "the build after the one that failed ({failed})");
+    assert!(failed.starts_with("tools_damaged: ") && failed.contains("tools/cc/include/stdarg.h"), "{failed}");
+    for h in headers() {
+        assert_eq!(std::fs::read_to_string(h).unwrap(), HEADER);
+    }
+
+    // (a compile that fails with every file whole is the compiler's to explain, and nothing is unpacked again)
+    let failed = run(true);
+    assert!(failed.starts_with("compile_failed: ") && failed.contains("va_list"), "{failed}");
+    assert!(one("sources").join(sources::COMPLETE).is_file() && one("tools").join(sources::COMPLETE).is_file());
+    std::fs::remove_dir_all(&d).unwrap();
+}

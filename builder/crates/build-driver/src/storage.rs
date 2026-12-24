@@ -362,7 +362,7 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether a build holds any work folder of the cache now: then the tools, sources and runtimes it reads are held.
-fn building(cache: &Path) -> bool {
+pub fn building(cache: &Path) -> bool {
     children(&cache.join("work")).iter().any(|w| locked(&w.join(build_base::lock::FILE)))
 }
 

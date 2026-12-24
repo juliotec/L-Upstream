@@ -647,6 +647,13 @@ file checked against its SHA-256 and the folder renamed into place once whole; e
 about 2 s. `longshot-builder dev sources` unpacks it now and prints the folders (a launcher can do it ahead of the first
 build).
 
+A start knows an unpacked folder by its note (`.complete`) alone and reads none of its files. When a build's compile or
+link fails, the builder reads every unpacked file against the pack (about 1 s on a desktop PC's SSD, longer on a hard
+drive): if any changed, is empty or is gone, the build stops with `tools_damaged` instead of the compiler's words,
+`build.log` names the files, and the tree and the tools they belong to lose their note, so the next build unpacks them
+again (never while another build runs: it is refused, and says so). A tree named with `--root` or `LONGSHOT_ROOT` is not
+checked.
+
 The pack is appended to the linked program, not compiled into it: `longshot-packager release attach <program>
 <pack> --out <file>` writes the program's bytes, then the pack's, then a 64-byte trailer (a magic, its version, the
 pack's offset and length, its SHA-256), and reads the result back to check it. So the program is compiled once per

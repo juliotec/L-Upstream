@@ -42,8 +42,9 @@ A false alarm on unsigned programs: Longshot isn't code-signed yet.
 
 1. **Get the files back and exclude Longshot's folders:** the [antivirus guide](https://longshot.magicbean.dev/help/antivirus/)
    shows how to restore them and which folders to exclude, and how to check first that the download is genuine.
-2. **Build again.** If the build then says a build tool is missing, remove the build files (**Settings → Storage**):
-   the builder unpacks its tools again, checking every file.
+2. **Build again.** If the build says that what it builds with was damaged on this PC, build once more: it unpacks its
+   tools again first. If it says a build tool is missing, remove the build files (**Settings → Storage**): the builder
+   unpacks its tools again, checking every file.
 
 [Search antivirus reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=antivirus)
 

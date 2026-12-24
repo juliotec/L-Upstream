@@ -261,6 +261,55 @@ fn after_failure(f: &Failure, p: &Places, r: &Reporter) {
     }
 }
 
+/// How many damaged files the log names, one a line.
+const DAMAGED_NAMED: usize = 200;
+
+/// Why a compile or a link failed when it is this PC's copy of what the builder carries: files of the unpacked tree and
+/// tools that are no longer what was unpacked ([`crate::sources::damaged`]), which fail every build after, as a start
+/// reads their folder's note alone. The next build unpacks them again. `None`: all are whole, or the tree is not the one
+/// this program unpacked for itself (a checkout; one named with `--root`, whose files a developer may have changed).
+fn damaged_tools(p: &Places, r: &Reporter) -> Option<Error> {
+    use crate::sources;
+    if sources::carried_tree() != Some(p.root.as_path()) {
+        return None;
+    }
+    let (pack, t) = (sources::embedded(), Instant::now());
+    let damaged = match sources::damaged(pack, &p.root) {
+        Ok(damaged) => damaged,
+        Err(e) => {
+            r.log(format!("the unpacked sources and tools could not be checked: {e}"));
+            return None;
+        }
+    };
+    let secs = t.elapsed().as_secs_f64();
+    let Some(first) = damaged.first() else {
+        r.log(format!("the unpacked sources and tools are whole (checked in {secs:.1} s)"));
+        return None;
+    };
+    r.log(format!("damaged since they were unpacked: {} file(s) (checked in {secs:.1} s)", damaged.len()));
+    for d in damaged.iter().take(DAMAGED_NAMED) {
+        r.log(format!("  {}: {}", d.path, d.why));
+    }
+    let next = match sources::unpack_again(pack, &p.root, &p.cache, &damaged) {
+        Ok(()) => "Build again: they are unpacked again first.".to_string(),
+        Err(e) => {
+            r.log(format!("the damaged folders could not be marked: {e}"));
+            format!("Delete the folders sources and tools in {}, then build again.", p.cache.display())
+        }
+    };
+    Some(Error::player(
+        "tools_damaged",
+        format!(
+            "What Longshot builds the game with was damaged on this PC after it was unpacked: {} file(s), {} first ({}). \
+             {next} If this comes back, see whether an antivirus blocks them, check the drive for errors and test the \
+             memory.",
+            damaged.len(),
+            first.path,
+            first.why
+        ),
+    ))
+}
+
 /// The finish's assets, each with what it is and how its making came out (optional in the game: a failure is a
 /// warning at the finish).
 fn make_assets(
@@ -727,13 +776,15 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             compile_opts.ir_text = lifted.ir_source();
             let outcome = st.compile.compile(&compile_opts, r);
             lifted.note_texts(r, matches!(outcome, Ok(Outcome::Built(_))));
-            let compiled = match outcome? {
-                Outcome::Built(b) => b,
-                Outcome::Failed(f) => {
+            let compiled = match outcome {
+                Ok(Outcome::Built(b)) => b,
+                Ok(Outcome::Failed(f)) => {
                     after_failure(&f, p, r);
-                    return Err(f.error());
+                    return Err(damaged_tools(p, r).unwrap_or_else(|| f.error()));
                 }
-                other => return Err(Error::format("the compile", format!("not a game build: {other:?}"))),
+                Ok(other) => return Err(Error::format("the compile", format!("not a game build: {other:?}"))),
+                // (no compile at all: a compiler that is gone or does not start)
+                Err(e) => return Err(damaged_tools(p, r).unwrap_or(e)),
             };
             clock.done("compile");
             Ok(((patches, mod_list), lifted, compiled))
