@@ -921,17 +921,18 @@ development folder's `store/`):
   `tests/mod_vectors`, `tools.lock`, `gen/shaders/` and every file its `STAMP` names), the toolchain
   (`rustc -vV`, `cargo -V`), the target, the C compilers cargo is given, and the variables that change a Rust build
   (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_PROFILE_*`, `CARGO_TARGET_*` but `CARGO_TARGET_DIR`, `LONGSHOT_GLSLANG`,
-  `LONGSHOT_REQUIRE_SHADERS`), and the Rust store's own format (`longshot-rs store v2`, not the object store's
+  `LONGSHOT_REQUIRE_SHADERS`), and the Rust store's own format (`longshot-rs store v3`, not the object store's
   `compile/v1/`). It names no folder: any checkout, any commit, whose Rust is the same links the stored library, and no
   cargo runs (`the game's Rust: from the store, <key>` in the log).
-- **A miss** copies the inputs into `work/<tl>/src/` (`<tl>`: one for each toolchain, Cargo.lock and format), only the
-  files whose bytes changed (an unchanged file keeps its time), each written with the time of the copy, removes what an
-  earlier copy put there that the tree no longer has, and runs `cargo build --profile game -p longshot-rs` there under
-  the lock, with `--remap-path-prefix=<src>=/longshot`. (Format v1's copy kept the source's time on Windows: a change
-  older than the last build there looked unchanged to cargo, which kept the previous sources' crate, and the library was
-  stored under sources it lacked. A builder with that copy still uses v1's keys and folders, apart from v2's. They go
-  with the size cap; or, once all builders using the store (including v2 builders) have stopped, delete
-  `<store>/compile/v1/rust/` whole. This also clears v2 libraries and work folders, so the next build runs cargo once.)
+- **A miss** takes the lock of `work/<tl>/` (`<tl>`: one for each toolchain, Cargo.lock and format), removes from its
+  `src/` all that is not the tree's, copies the inputs in, only the files whose bytes changed (an unchanged file keeps
+  its time), each written with the time of the copy, and runs `cargo build --profile game -p longshot-rs` there, with
+  `--remap-path-prefix=<src>=/longshot`. Another build may hold the lock for minutes: this one reads the tree again when
+  it has it, and the library's key is of what was copied, so a file saved meanwhile is built as it is by then and stored
+  as that. (Formats v1 and v2 could store a library under sources it lacked; `FORMAT` in `rust_store.rs` says how. A
+  builder with either still uses its own format's keys and folders, apart from v3's. They go with the size cap; or, once
+  all builders using the store (including v3 builders) have stopped, delete `<store>/compile/v1/rust/` whole. This also
+  clears v3 libraries and work folders, so the next build runs cargo once.)
   Every checkout then looks the same to cargo: the ~190 crates from crates.io
   compile once for the PC, and a change builds only its crate and those that depend on it. Builds of two
   checkouts never share a stale build script's output, as one target folder shared between checkouts did. A second

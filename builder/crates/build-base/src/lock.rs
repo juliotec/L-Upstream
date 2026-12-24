@@ -183,7 +183,7 @@ impl SaveLock {
 }
 
 /// A link (a symbolic link, or any reparse point on Windows: a junction too), as the launcher tells one.
-fn is_link(meta: &std::fs::Metadata) -> bool {
+pub fn is_link(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

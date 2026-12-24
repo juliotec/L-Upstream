@@ -18,12 +18,14 @@
 //! Cargo.lock): its files are copied in when their bytes changed, so an unchanged file keeps its time and cargo builds
 //! again only the crates that changed (and their dependents); the ~190 crates from crates.io compile once for
 //! the PC. No other checkout's target folder holds a stale build script's output, as a target folder shared between
-//! checkouts did. `--remap-path-prefix` names `src/` `/longshot` in what it builds.
+//! checkouts did. `--remap-path-prefix` names `src/` `/longshot` in what it builds. A build may wait minutes for the
+//! folder: it reads the tree again when it has it, and the library's key is of what was copied.
 //!
 //! The store's Rust is kept to [`DEFAULT_MB`] (`LONGSHOT_RUST_STORE_MB`): after each cargo build, the least recently
 //! used libraries and target folders go until it fits (never the one just used). It is apart from the cache's budget
 //! (build_driver::storage): one warm target folder would be most of its 12 GB, and it would let it go each build.
 
+use build_base::lock::is_link;
 use build_core::{Error, IoContext, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -37,9 +39,12 @@ pub const DEFAULT_MB: u64 = 30 * 1024;
 
 /// The key's format: a new one makes every key and every work folder's name new. v2: v1's [`sync`] copied a file with
 /// its source's time on Windows, so a work folder could keep crates from earlier sources and a library be stored under
-/// sources it lacked. A builder with that copy still syncs v1's folders, and in one shared with this one it would leave
-/// such crates again: the names stay apart. Keep them apart while builders with v1's copy are in use.
-const FORMAT: &str = "longshot-rs store v2";
+/// sources it lacked. v3: v2 named a file saved while its build waited by what it had been, in the key and in the work
+/// folder; it left there, unnamed, what a copy cut short had put in, a mod of another checkout for one; and it lost a
+/// file renamed by its case alone on Windows and macOS. A builder with either still syncs its own format's folders, and
+/// in one shared with this one it would leave such crates again: the names stay apart. Keep them apart while builders
+/// with v1's or v2's are in use.
+const FORMAT: &str = "longshot-rs store v3";
 
 /// What the library's build reads besides the crates (theirs: [`closure`]), from the tree's root: the folders and files
 /// the game's build scripts and `include_*!` name. A file missing from it fails cargo's build, never a wrong library.
@@ -92,7 +97,8 @@ pub struct Inputs {
     /// The workspace's Cargo.toml as cargo is given it: its members only the crates the library needs.
     pub manifest: String,
     /// Each of those crates' Cargo.toml as cargo is given it (by its path from the root): without its dev
-    /// dependencies ([`without_dev`]). Its SHA-256 in [`Inputs::files`] is this text's.
+    /// dependencies ([`without_dev`]). Its SHA-256 in [`Inputs::files`] is this text's. And Cargo.lock's text, when its
+    /// SHA-256 there is of what it locks ([`locked`]).
     pub members: BTreeMap<String, String>,
 }
 
@@ -180,6 +186,7 @@ pub fn gather(root: &Path) -> Result<Inputs> {
         && let Some(locked) = locked(&text, &ws, &texts)
     {
         files.insert("Cargo.lock".into(), (lock_path, build_base::key::sha256_hex(locked.as_bytes())));
+        texts.insert("Cargo.lock".into(), text);
     }
     Ok(Inputs { files, manifest: trimmed_manifest(&mut ws, &crates), members: texts })
 }
@@ -437,6 +444,21 @@ pub fn toolchain(cargo: &Path, cwd: &Path) -> Result<String> {
     Ok(format!("{}{}", run(&rustc, "-vV")?, run(cargo, "-V")?))
 }
 
+/// Check each component the builder owns before entering it. A missing path is safe to create. Checking only the
+/// last component would follow a junction in a parent before we even see it. The caller supplies paths built from
+/// fixed names and hashes under root. This checks existing links, not concurrent changes by another program.
+pub(crate) fn check_path(root: &Path, path: &Path) -> Result<()> {
+    if path != root {
+        check_path(root, path.parent().expect("a path in the Rust store"))?;
+    }
+    match fs::symlink_metadata(path) {
+        Ok(m) if is_link(&m) => Err(Error::format(path.display().to_string(), "a link in the Rust store")),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(path, e)),
+    }
+}
+
 /// The store's Rust: its folder (`<store>/rust`) and its size cap.
 #[derive(Clone, Debug)]
 pub struct RustStore {
@@ -450,6 +472,11 @@ impl RustStore {
     /// The Rust of the object store at `store_root` (crate::store::Store::root), kept to `mb` MB (else [`DEFAULT_MB`]).
     pub fn new(store_root: &Path, mb: Option<u64>) -> RustStore {
         RustStore { dir: store_root.join("rust"), cap: mb.unwrap_or(DEFAULT_MB).saturating_mul(1 << 20) }
+    }
+
+    /// The object store (compile/) may be a link to another disk. Check from the layout folder down.
+    pub(crate) fn check(&self, path: &Path) -> Result<()> {
+        check_path(self.dir.parent().unwrap_or(&self.dir), path)
     }
 
     /// The folder of the library of `key`.
@@ -466,9 +493,11 @@ impl RustStore {
     /// whole (another build that made it first wins: the same library).
     pub fn put(&self, key: &str, file: &str, built: &Path, key_text: &str) -> Result<PathBuf> {
         let dir = self.lib_dir(key);
+        self.check(&dir.join(file))?;
         if !dir.join(file).is_file() {
             let tmp = build_base::fsx::temporary(&dir);
-            fs::create_dir_all(&tmp).at(&tmp)?;
+            fs::create_dir_all(dir.parent().unwrap()).at(&dir)?;
+            fs::create_dir(&tmp).at(&tmp)?;
             fs::copy(built, tmp.join(file)).at(built)?;
             fs::write(tmp.join("key.txt"), key_text).at(&tmp)?;
             if build_base::fsx::rename(&tmp, &dir).is_err() {
@@ -484,9 +513,13 @@ impl RustStore {
     pub fn evict(&self, keep: &Path, keep_lib: &Path) -> Vec<(PathBuf, u64)> {
         let mut parts: Vec<(SystemTime, PathBuf, u64)> = Vec::new();
         for kind in ["libs", "work"] {
-            for e in fs::read_dir(self.dir.join(kind)).into_iter().flatten().flatten() {
+            let parent = self.dir.join(kind);
+            if self.check(&parent).is_err() {
+                continue;
+            }
+            for e in fs::read_dir(parent).into_iter().flatten().flatten() {
                 let p = e.path();
-                if !p.is_dir() {
+                if !e.metadata().is_ok_and(|m| m.is_dir() && !is_link(&m)) {
                     continue;
                 }
                 parts.push((used(&p), p.clone(), bytes(&p)));
@@ -502,8 +535,11 @@ impl RustStore {
             if p == keep || p == keep_lib {
                 continue;
             }
-            // (a work folder another build holds now stays)
-            if p.parent().is_some_and(|d| d.ends_with("work")) && held(&p.with_extension("lock")) {
+            // (a work folder goes under its lock: one a build holds now stays, and a build that comes for it meanwhile
+            // waits until this is over. In one half gone, cargo could build a library without a mod)
+            let work = p.parent().is_some_and(|d| d.ends_with("work"));
+            let lock = if work { WorkLock::take_free(&p) } else { None };
+            if work && lock.is_none() {
                 continue;
             }
             if build_base::fsx::remove_tree(&p).is_ok() {
@@ -520,7 +556,10 @@ const USED: &str = ".used";
 
 /// `dir`'s use marked now.
 pub fn mark(dir: &Path) {
-    if let Ok(f) = fs::File::options().create(true).truncate(true).write(true).open(dir.join(USED)) {
+    let stamp = dir.join(USED);
+    if check_path(&stamp, &stamp).is_ok()
+        && let Ok(f) = fs::File::options().create(true).truncate(true).write(true).open(stamp)
+    {
         let _ = f.set_modified(SystemTime::now());
     }
 }
@@ -534,14 +573,18 @@ fn used(dir: &Path) -> SystemTime {
 
 fn bytes(p: &Path) -> u64 {
     let Ok(m) = fs::symlink_metadata(p) else { return 0 };
-    if !m.is_dir() {
+    if !m.is_dir() || is_link(&m) {
         return m.len();
     }
     fs::read_dir(p).into_iter().flatten().flatten().map(|e| bytes(&e.path())).sum()
 }
 
-fn held(lock: &Path) -> bool {
-    fs::File::open(lock).is_ok_and(|f| matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)))
+fn lock_file(path: &Path) -> Result<fs::File> {
+    check_path(path, path)?;
+    if let Some(d) = path.parent() {
+        fs::create_dir_all(d).at(d)?;
+    }
+    fs::File::options().create(true).truncate(false).write(true).open(path).at(path)
 }
 
 /// The lock of a shared build's work folder, held while it lives.
@@ -551,25 +594,33 @@ impl WorkLock {
     /// The lock of `work` taken, waiting for another build that holds it.
     pub fn take(work: &Path) -> Result<WorkLock> {
         let path = work.with_extension("lock");
-        if let Some(d) = path.parent() {
-            fs::create_dir_all(d).at(d)?;
-        }
-        let f = fs::File::options().create(true).truncate(false).write(true).open(&path).at(&path)?;
+        let f = lock_file(&path)?;
         f.lock().at(&path)?;
         Ok(WorkLock(f))
+    }
+
+    /// The lock of `work` taken, unless another build holds it.
+    fn take_free(work: &Path) -> Option<WorkLock> {
+        let f = lock_file(&work.with_extension("lock")).ok()?;
+        f.try_lock().is_ok().then_some(WorkLock(f))
     }
 }
 
 /// The record in `src/` of what [`sync`] put there: `<sha256> <size> <mtime ns> <path>` a line.
 const SYNCED: &str = ".longshot-synced";
 
-/// `src` made the inputs' copy: each file written in, with the time of the sync, when its bytes are not the ones
-/// there (an unchanged file keeps its time, so cargo builds it again only when it changed), the workspace's Cargo.toml
-/// as cargo is given it, and what an earlier sync put there and these inputs have not, removed. What the build wrote
-/// there (a lock cargo trimmed, its own outputs) is left, but a file of the inputs it changed is put back. How many
-/// files were copied.
-pub fn sync(inputs: &Inputs, src: &Path) -> Result<usize> {
+/// `src` made the inputs' copy, and nothing else: what is not theirs is removed ([`clear`]), then each file is written
+/// in, with the time of the sync, when its bytes are not the ones there (an unchanged file keeps its time, so cargo
+/// builds it again only when it changed), the workspace's Cargo.toml as cargo is given it. A file saved since it was
+/// hashed is copied as it is now, and `inputs` name it so from here on: a key taken after this is of what `src` holds.
+/// How many files were copied.
+pub fn sync(inputs: &mut Inputs, src: &Path) -> Result<usize> {
+    let Inputs { files, manifest, members } = inputs;
+    check_path(src, src)?;
     fs::create_dir_all(src).at(src)?;
+    // (before the copy: a file renamed by its case alone is one file on Windows and macOS, and a folder can take a
+    // file's place)
+    clear(src, "", &|rel| files.contains_key(rel) || rel == "Cargo.toml" || rel == SYNCED)?;
     let record = src.join(SYNCED);
     let had: BTreeMap<String, (String, u64, u128)> = fs::read_to_string(&record)
         .unwrap_or_default()
@@ -580,10 +631,10 @@ pub fn sync(inputs: &Inputs, src: &Path) -> Result<usize> {
             Some((rel.to_string(), (sha.to_string(), size.parse().ok()?, t.parse().ok()?)))
         })
         .collect();
-    let manifest_sha = build_base::key::sha256_hex(inputs.manifest.as_bytes());
-    let mut want: Vec<(&str, &str, Option<&Path>)> =
-        inputs.files.iter().map(|(rel, (p, sha))| (rel.as_str(), sha.as_str(), Some(p.as_path()))).collect();
-    want.push(("Cargo.toml", manifest_sha.as_str(), None));
+    let mut manifest_sha = build_base::key::sha256_hex(manifest.as_bytes());
+    let mut want: Vec<(&str, &mut String, Option<&Path>)> =
+        files.iter_mut().map(|(rel, (p, sha))| (rel.as_str(), sha, Some(p.as_path()))).collect();
+    want.push(("Cargo.toml", &mut manifest_sha, None));
     let mut copied = 0;
     let mut now = String::new();
     for (rel, sha, from) in want {
@@ -593,23 +644,49 @@ pub fn sync(inputs: &Inputs, src: &Path) -> Result<usize> {
             // (written, not fs::copy'd: a copy keeps its source's time on Windows, and a change made before the last
             // build here, another checkout's, would look older than it to cargo, which would keep the previous sources'
             // crate. write_replace removes its temporary file when the write or the rename fails)
-            match (inputs.members.get(rel), from) {
+            match (members.get(rel), from) {
                 (Some(text), _) => build_base::fsx::write_replace(&to, text.as_bytes())?,
-                (None, Some(f)) => build_base::fsx::write_replace(&to, &fs::read(f).at(f)?)?,
-                (None, None) => build_base::fsx::write_replace(&to, inputs.manifest.as_bytes())?,
+                (None, Some(f)) => {
+                    let bytes = fs::read(f).at(f)?;
+                    *sha = build_base::key::sha256_hex(&bytes);
+                    build_base::fsx::write_replace(&to, &bytes)?;
+                }
+                (None, None) => build_base::fsx::write_replace(&to, manifest.as_bytes())?,
             }
             copied += 1;
         }
         let (size, t) = stat(&to).unwrap_or((0, 0));
         now.push_str(&format!("{sha} {size} {t} {rel}\n"));
     }
-    for rel in had.keys() {
-        if rel != "Cargo.toml" && !inputs.files.contains_key(rel) {
-            let _ = fs::remove_file(rel.split('/').fold(src.to_path_buf(), |p, part| p.join(part)));
-        }
-    }
     build_base::fsx::write_replace(&record, now.as_bytes())?;
     Ok(copied)
+}
+
+/// What is under `dir` (`at` from `src/`) and not to `keep`, removed, with the folders that leaves empty; whether
+/// anything stays. It goes by what is there, not by the record, which cannot name everything: what a copy cut short put
+/// in, what a folder half let go still has. Cargo would build it into the library (api takes a mod by its folder), so
+/// what will not go is an error.
+fn clear(dir: &Path, at: &str, keep: &dyn Fn(&str) -> bool) -> Result<bool> {
+    let mut stays = false;
+    let entries: Vec<fs::DirEntry> = fs::read_dir(dir).at(dir)?.collect::<std::io::Result<_>>().at(dir)?;
+    for e in entries {
+        let (p, rel) = (e.path(), format!("{at}{}", e.file_name().to_string_lossy()));
+        let ty = e.file_type().at(&p)?;
+        if ty.is_dir() {
+            #[cfg(windows)]
+            check_path(&p, &p)?;
+            if clear(&p, &format!("{rel}/"), keep)? {
+                stays = true;
+            } else {
+                fs::remove_dir(&p).at(&p)?;
+            }
+        } else if ty.is_file() && keep(&rel) {
+            stays = true;
+        } else {
+            build_base::fsx::remove_file(&p)?;
+        }
+    }
+    Ok(stays)
 }
 
 fn stat(p: &Path) -> Option<(u64, u128)> {
@@ -622,6 +699,20 @@ fn stat(p: &Path) -> Option<(u64, u128)> {
 pub fn work_name(toolchain: &str, inputs: &Inputs) -> String {
     let lock = inputs.files.get("Cargo.lock").map(|(_, s)| s.as_str()).unwrap_or("");
     build_base::key::sha256_hex(format!("{FORMAT}\n{toolchain}\n{lock}").as_bytes())[..16].to_string()
+}
+
+#[cfg(test)]
+pub(crate) fn link_dir(to: &Path, link: &Path) {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    {
+        // (cmd takes a path's / for a switch)
+        let [name, to] = [link, to].map(|p| p.to_str().unwrap().replace('/', "\\"));
+        let made = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/J", &name, &to]).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
 }
 
 #[cfg(test)]
@@ -701,7 +792,7 @@ mod tests {
         write(&b, "builder/crates/lift/src/lib.rs", "pub fn changed() {}");
         assert_eq!(key(&a), key(&b), "a dev dependency's source changed: the same key");
         let src = b.join("store/src");
-        sync(&gather(&b).unwrap(), &src).unwrap();
+        sync(&mut gather(&b).unwrap(), &src).unwrap();
         let copied = fs::read_to_string(src.join("game/crates/g/Cargo.toml")).unwrap();
         assert!(!copied.contains("dev-dependencies") && !src.join("builder/crates/lift").exists(), "{copied}");
         write(
@@ -805,15 +896,15 @@ mod tests {
     fn a_sync_copies_only_what_changed_and_removes_what_went() {
         let d = tree("rust-store-sync");
         let src = d.join("store/src");
-        assert!(sync(&gather(&d).unwrap(), &src).unwrap() > 5);
+        assert!(sync(&mut gather(&d).unwrap(), &src).unwrap() > 5);
         assert!(src.join("Cargo.toml").is_file() && src.join("game/crates/g/src/lib.rs").is_file());
-        assert_eq!(sync(&gather(&d).unwrap(), &src).unwrap(), 0, "nothing changed: nothing copied");
+        assert_eq!(sync(&mut gather(&d).unwrap(), &src).unwrap(), 0, "nothing changed: nothing copied");
         write(&d, "game/crates/g/src/lib.rs", "pub fn g() { }");
         fs::remove_file(d.join("gpu/vk/shaders/a.vert")).unwrap();
         write(&d, "gen/shaders/STAMP", "glslang 16\nout  gpu/vk/shaders/a_spv.h\n");
         // (what the build changed in src/ is put back)
         fs::write(src.join("Cargo.lock"), "trimmed").unwrap();
-        assert_eq!(sync(&gather(&d).unwrap(), &src).unwrap(), 3);
+        assert_eq!(sync(&mut gather(&d).unwrap(), &src).unwrap(), 3);
         assert_eq!(fs::read_to_string(src.join("game/crates/g/src/lib.rs")).unwrap(), "pub fn g() { }");
         assert_eq!(fs::read_to_string(src.join("Cargo.lock")).unwrap(), "lock\n");
         assert!(!src.join("gpu/vk/shaders/a.vert").exists(), "an input gone from the tree goes from src/");
@@ -826,7 +917,7 @@ mod tests {
         // cargo kept the previous sources' crate, and the library was stored under the new sources' key without it)
         let d = tree("rust-store-sync-time");
         let src = d.join("store/src");
-        sync(&gather(&d).unwrap(), &src).unwrap();
+        sync(&mut gather(&d).unwrap(), &src).unwrap();
         // (the last build there, safely after the source's time and before the sync's time)
         let marker = fs::File::create(d.join("store/built")).unwrap();
         let last_build = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_650_000_000);
@@ -836,10 +927,174 @@ mod tests {
         write(&d, lib, "pub fn g() { }");
         let made = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
         fs::File::options().write(true).open(d.join(lib)).unwrap().set_modified(made).unwrap();
-        assert_eq!(sync(&gather(&d).unwrap(), &src).unwrap(), 1);
+        assert_eq!(sync(&mut gather(&d).unwrap(), &src).unwrap(), 1);
         let t = fs::metadata(src.join(lib)).unwrap().modified().unwrap();
         assert!(t > built, "the copy in src/ is not newer than the last build there (its source's time): {t:?}");
-        assert_eq!(sync(&gather(&d).unwrap(), &src).unwrap(), 0, "and the next sync takes it as unchanged");
+        assert_eq!(sync(&mut gather(&d).unwrap(), &src).unwrap(), 0, "and the next sync takes it as unchanged");
+    }
+
+    /// A file saved after it was hashed and before it is copied: the inputs then name the copy, so the key is of what
+    /// cargo builds, and the next sync does not take that copy for the file as it was.
+    #[test]
+    fn a_file_saved_after_it_was_hashed_is_named_as_it_was_copied() {
+        let d = tree("rust-store-saved");
+        // (a lock as cargo writes one: it is named by what it locks for the library, not by its bytes)
+        let package = |name: &str, deps: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"0.0.0\"\ndependencies = [{deps}]\n")
+        };
+        let lock = [("longshot-rs", "\"g\""), ("g", "\"core\", \"lift\""), ("core", ""), ("lift", "")];
+        let lock: String = lock.iter().map(|(name, deps)| package(name, deps)).collect();
+        write(&d, "Cargo.lock", &lock);
+        let (src, lib) = (d.join("store/src"), "game/crates/g/src/lib.rs");
+        let there = |rel: &str| fs::read_to_string(src.join(rel)).unwrap();
+        let key = |i: &Inputs| i.key("rustc 1", "t", &[], &[]);
+        let was = key(&gather(&d).unwrap());
+
+        let mut i = gather(&d).unwrap();
+        write(&d, lib, "pub fn saved() {}");
+        sync(&mut i, &src).unwrap();
+        assert_eq!(there(lib), "pub fn saved() {}");
+        assert_eq!(key(&i), key(&gather(&d).unwrap()), "the key names the file that was copied");
+        write(&d, lib, "pub fn g() {}");
+        let mut i = gather(&d).unwrap();
+        assert_eq!(sync(&mut i, &src).unwrap(), 1, "the save undone: the file as it was, copied again");
+        assert_eq!((there(lib).as_str(), key(&i)), ("pub fn g() {}", was.clone()));
+
+        // (what is copied from its text is the text that was hashed)
+        let mut i = gather(&d).unwrap();
+        write(&d, "Cargo.lock", &lock.replace("0.0.0", "0.0.1"));
+        fs::remove_file(src.join("Cargo.lock")).unwrap();
+        sync(&mut i, &src).unwrap();
+        assert_eq!((there("Cargo.lock"), key(&i)), (lock, was));
+    }
+
+    /// `src` made `d`'s copy, which must be all there is in it: each file there and none of another tree, by its name's
+    /// very case.
+    fn sync_whole(d: &Path, src: &Path) {
+        let mut inputs = gather(d).unwrap();
+        sync(&mut inputs, src).unwrap();
+        let there = build_base::fsx::files_under(src).unwrap();
+        let there: BTreeSet<String> = there.iter().map(|p| p.to_str().unwrap().replace('\\', "/")).collect();
+        let want: BTreeSet<String> = inputs.files.into_keys().chain(["Cargo.toml", SYNCED].map(String::from)).collect();
+        let (more, less): (Vec<_>, Vec<_>) = (there.difference(&want).collect(), want.difference(&there).collect());
+        assert!(more.is_empty() && less.is_empty(), "cargo is given {more:?}, not this tree's, and not {less:?}");
+    }
+
+    /// What is not the tree's leaves the shared folder, whatever left it there: cargo would build it into the library
+    /// (a mod, by its folder), and its key would not tell.
+    #[test]
+    fn what_is_not_the_trees_leaves_the_shared_folder() {
+        let d = tree("rust-store-left");
+        let (src, new) = (d.join("store/src"), "game/mods/new/mod.toml");
+        sync_whole(&d, &src);
+        // (the copy of a checkout with a new mod, cut short by a file gone since it was hashed)
+        write(&d, new, "name = \"New\"");
+        write(&d, "game/mods/newer", "");
+        let mut inputs = gather(&d).unwrap();
+        fs::remove_file(d.join("game/mods/newer")).unwrap();
+        assert!(sync(&mut inputs, &src).is_err());
+        assert!(src.join(new).is_file(), "copied before that");
+        fs::remove_dir_all(d.join("game/mods/new")).unwrap();
+        sync_whole(&d, &src);
+        assert!(!src.join("game/mods/new").exists(), "an empty folder, where a file may come");
+        // (the builder stopped as it wrote a file; a folder let go in part, its record first)
+        fs::write(build_base::fsx::temporary(&src.join("longshot-rs/src/lib.rs")), "half").unwrap();
+        sync_whole(&d, &src);
+        write(&src, "game/mods/old/deep/mod.toml", "");
+        fs::remove_file(src.join(SYNCED)).unwrap();
+        sync_whole(&d, &src);
+        // (what will not go stops the build, and the next one tries again)
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let left = "game/crates/g/src/left.rs"; // (in a folder that stays: removing that one says nothing)
+            write(&src, left, "");
+            let open = fs::File::options().read(true).share_mode(1).open(src.join(left)).unwrap();
+            assert!(sync(&mut gather(&d).unwrap(), &src).is_err(), "cargo is given a file this tree has not");
+            drop(open);
+            sync_whole(&d, &src);
+        }
+        // (a link to another folder, at a name of its own, then in place of one of the tree's: what it leads to stays,
+        // and is not looked into. The link goes; a junction, which Windows does not remove as a file, stops the build)
+        let theirs = d.join("theirs/lib.rs");
+        for at in ["game/link", "game/crates/g/src"] {
+            write(&d, "theirs/lib.rs", "theirs");
+            let link = src.join(at);
+            let _ = fs::remove_dir_all(&link);
+            link_dir(theirs.parent().unwrap(), &link);
+            #[cfg(windows)]
+            {
+                let e = sync(&mut gather(&d).unwrap(), &src).expect_err("says nothing").to_string();
+                assert!(e.contains(link.file_name().unwrap().to_str().unwrap()), "not named: {e}");
+                assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+                fs::remove_dir(&link).unwrap();
+            }
+            sync_whole(&d, &src);
+            assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs", "written or removed through {at}");
+            assert!(fs::symlink_metadata(&link).map_or(true, |m| m.is_dir()), "{at} is still a link");
+        }
+    }
+
+    /// What goes is removed before what comes is copied. After, a file whose name changed by its case alone would be
+    /// written, then removed (one file on Windows and macOS), and a folder could not take a file's place, nor a file a
+    /// folder's.
+    #[test]
+    fn what_goes_from_the_shared_folder_goes_before_what_comes() {
+        let d = tree("rust-store-order");
+        let (src, m) = (d.join("store/src"), d.join("game/mods/m"));
+        let rename = |from: &str, to: &str| build_base::fsx::rename(&m.join(from), &m.join(to)).unwrap();
+        write(&m, "src/Main.ts", "main");
+        write(&m, "a", "a file");
+        write(&m, "b/c", "a file in a folder");
+        sync_whole(&d, &src);
+        rename("src/Main.ts", "src/main.ts");
+        sync_whole(&d, &src);
+        rename("src", "Src");
+        sync_whole(&d, &src);
+        rename("a", "d");
+        rename("b", "a");
+        rename("d", "b");
+        sync_whole(&d, &src);
+        assert_eq!(fs::read_to_string(src.join("game/mods/m/a/c")).unwrap(), "a file in a folder");
+        assert_eq!(fs::read_to_string(src.join("game/mods/m/b")).unwrap(), "a file");
+    }
+
+    #[test]
+    fn a_link_at_the_source_root_keeps_its_target_intact() {
+        let d = tree("rust-linked-src");
+        let src = d.join("work/src");
+        write(&d, "outside/witness", "theirs");
+        link_dir(&d.join("outside"), &src);
+        let result = sync(&mut gather(&d).unwrap(), &src);
+        assert_eq!(fs::read_to_string(d.join("outside/witness")).as_deref().ok(), Some("theirs"));
+        assert!(!d.join("outside/Cargo.toml").exists());
+        assert!(result.unwrap_err().to_string().contains("src"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_lock_is_never_opened_even_for_eviction() {
+        let d = crate::testdir("rust-linked-lock");
+        let store = RustStore::new(&d, Some(0));
+        let old = store.work("old");
+        write(&old, "file", "old");
+        let outside = d.join("outside");
+        std::os::unix::fs::symlink(&outside, old.with_extension("lock")).unwrap();
+        assert!(WorkLock::take(&old).is_err());
+        store.evict(&store.work("new"), &store.lib_dir("new"));
+        assert!(!outside.exists() && old.is_dir());
+    }
+
+    #[test]
+    fn eviction_never_lists_a_linked_store_folder() {
+        for kind in ["libs", "work"] {
+            let d = crate::testdir(kind);
+            let store = RustStore::new(&d.join("store"), Some(0));
+            write(&d, "outside/old/witness", "theirs");
+            link_dir(&d.join("outside"), &store.dir.join(kind));
+            store.evict(&store.work("new"), &store.lib_dir("new"));
+            assert_eq!(fs::read_to_string(d.join("outside/old/witness")).as_deref().ok(), Some("theirs"));
+        }
     }
 
     #[test]
@@ -859,5 +1114,29 @@ mod tests {
         assert_eq!(gone.len(), 1);
         assert_eq!(gone[0].0, d.join("libs/old"));
         assert!(d.join("work/w").is_dir() && d.join("libs/new").is_dir());
+    }
+
+    /// A build that comes for a work folder the store is letting go waits until it is gone: of one half gone, cargo
+    /// could build a library without a mod, which its key would not tell.
+    #[test]
+    fn a_work_folder_let_go_is_held_until_it_is_gone() {
+        let d = crate::testdir("rust-store-going");
+        let (old, s) = (d.join("work/old"), RustStore { dir: d.clone(), cap: 0 });
+        (0..500).for_each(|i| write(&old, &format!("src/{i}"), "a source"));
+        let left = || fs::read_dir(old.join("src")).map_or(0, |files| files.count());
+        std::thread::scope(|t| {
+            t.spawn(|| s.evict(&d.join("work/new"), &d.join("libs/new")));
+            let since = std::time::Instant::now();
+            while left() == 500 {
+                assert!(since.elapsed().as_secs() < 60, "nothing goes");
+            }
+            let _lock = WorkLock::take(&old).unwrap();
+            assert!(!old.exists(), "a build is given a folder with {} of its 500 files", left());
+        });
+        // (one a build holds stays)
+        write(&old, "src/0", "a source");
+        let lock = WorkLock::take(&old).unwrap();
+        assert!(s.evict(&d.join("work/new"), &d.join("libs/new")).is_empty() && left() == 1);
+        drop(lock);
     }
 }
