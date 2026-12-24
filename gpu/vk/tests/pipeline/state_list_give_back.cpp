@@ -100,6 +100,8 @@ void vkDestroyDescriptorSetLayout(uintptr_t, VkDescriptorSetLayout l, const void
     REQ(l != 0);
     ++set_layouts_destroyed;
 }
+static std::atomic<size_t> told{0};
+void prepare_compiled() { ++told; }   // (the preparation's watchdog told that something ended: vk_main.cpp)
 unsigned usable_cpus() { return 1; }   // (program_cache_load_some reads on this thread alone)
 
 void vkDestroyShaderModule(uintptr_t, VkShaderModule m, const void*) {
@@ -276,9 +278,12 @@ void test_give_back(const std::string& dir) {
     // (a start the marker took whose loads outgrew the RAM's room before the first record, vk_draw.cpp precompile_run: nothing
     // read, every record back in the list where it was and none left among those taken, the review of #3370)
     REQ(program_cache_load_some(keys, [&](Program&) { layouts++; }, false, false, [] { return true; }) == 0 && layouts == 0);
+    REQ(told == 0);
     REQ(places(disk_records, kTwo) == two_before && places(disk_records, kOne) == one_before);
     REQ(disk_records.count(kFallback) == 1 && disk_records.count(kLetGo) == 1 && disk_taken.empty() && active_modules == 0);
     REQ(program_cache_load_some(keys, [&](Program& p) { p.layout = 7, p.set_layout = 9, layouts++; }, false, false, {}) == 5);
+    // (#3440: read back from a slow disk they took longer than the watchdog's 300 s, and nothing said that any had been read)
+    REQ(told == 4);   // (each program's records: two, one, the fallback, the one let go)
     REQ(layouts == 5 && active_modules == 11);   // (four graphics variants' two modules each, the fallback's three)
     REQ(disk_records.count(kTwo) == 0 && disk_records.count(kOne) == 0 && places(disk_taken, kTwo) == two_before);
     REQ(disk_records.count(kCompute) == 1 && disk_records.count(kNotAsked) == 1);

@@ -68,6 +68,7 @@ size_t journal_left_out_for_now() { return 0; }   // (vk_draw.cpp: the programs 
 void pcache_init() {}
 void driver_env_note() {}   // (vk_draw.cpp: a completed build records its driver environment; nothing to record here)
 void pipeline_cache_save(bool) {}
+void prepare_compiled() {}   // (vk_main.cpp: the preparation's watchdog, which has none to tell here)
 std::atomic<bool> prepare_saving_now{false};   // (vk_draw.cpp, main's #721: precompile_warm says its pipeline cache save is under way)
 thread_local precompile_save::Outcome pcache_save_outcome;   // (vk_draw.cpp: what the last save on this thread did)
 struct NoteRef {};

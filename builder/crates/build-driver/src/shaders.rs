@@ -3319,6 +3319,12 @@ mod tests {
         // (no driver id on this system: nothing to key it by, and it is coming as before)
         assert_eq!(would_prepare(&d, None, false, CompileShaders::Most, none), driver_id(none).is_none());
         assert!(would_prepare(&d, None, false, CompileShaders::All, none), "another level: tried again");
+        // (#3440: a player whose preparation was stopped gets it back with the next update, which brings another renderer)
+        let renderer = d.join("longshot_vk.so");
+        let before = std::fs::read(&renderer).unwrap();
+        std::fs::write(&renderer, b"the renderer of an update").unwrap();
+        assert!(would_prepare(&d, None, false, CompileShaders::Most, none), "another renderer: tried again");
+        std::fs::write(&renderer, before).unwrap();
         remember(&d, None, false, CompileShaders::Most, none);
         assert!(!d.join(FAILED_KEY).exists(), "prepared: the failure's note gone");
     }

@@ -134,6 +134,30 @@ name = "stopped well past the limit it says"
 replace = [["!saving ? still >= part_stall_s :", "!saving ? still >= part_stall_s + 5 :"]]
 output = "CHECK\\( stopped <= c\\.stop \\+ 4 \\)"
 
+[[stall_watchdog.mutant]]
+name = "the save the noted pipelines' step makes itself stopped as a stuck step (#3440)"
+replace = [["at.part == 3 || saving_now", "at.part == 3"]]
+
+[[stall_watchdog.mutant]]
+name = "a part that moves without a line, the shader programs alone said"
+replace = [["} else if (quiet) {", "} else if (at.part == 0 && quiet) {"]]
+
+[state_list_report_done]
+source = "gpu/vk/vk_draw.cpp"
+block = "const auto report_done = [&] {"
+
+[[state_list_report_done.mutant]]
+name = "the state list, run with no progress, not told to the watchdog (#3440)"
+replace = [["prepare_compiled();", ""]]
+
+[journal_entry_end]
+source = "gpu/vk/vk_draw.cpp"
+block = "VkResult end(VkResult r) {"
+
+[[journal_entry_end.mutant]]
+name = "a driver call that ended not told to the watchdog (#3440)"
+replace = [["if (journal_wanted()) prepare_compiled();", ""]]
+
 # (test_quit_not_crash: the steps' markers as vk_draw.cpp writes them, and the close's files and stop, vk_main.cpp)
 [qnc_precompile]
 source = "gpu/vk/vk_draw.cpp"

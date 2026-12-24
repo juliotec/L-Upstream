@@ -27,6 +27,7 @@ static const MkwVkHost host_v{host_log, host_flush};
 const MkwVkHost* host = &host_v;
 static int faults;
 static bool left, compiling, long_compiles, ends_when_asked;
+static std::atomic<bool> saving{false};
 int driver_faults() { return faults; }
 bool prepare_left_workers() { return left; }
 void prepare_compiled_seen();
@@ -36,6 +37,7 @@ bool prepare_compiling() {
     return compiling;
 }
 bool prepare_long_compiles() { return long_compiles; }
+bool prepare_saving() { return saving; }
 static std::string case_name;
 std::string skipped_path() { return std::string(std::getenv("FIXTURE_SKIPPED")) + "-" + case_name; }
 #include "cut/stall_level.inc"
@@ -43,6 +45,25 @@ std::string skipped_path() { return std::string(std::getenv("FIXTURE_SKIPPED")) 
 std::atomic<int64_t> last_log_ms{0};
 #include "cut/stall_log.inc"
 #include "cut/stall_watchdog.inc"
+void prepare_compiled() { prepare_compiled_seen(); }
+
+/// The state list as prepare_run runs it, state_list_prepare(nullptr): no progress to count on, and its programs still end
+static void state_list_programs(int n) {
+    void (*progress)(size_t done, size_t total) = nullptr;
+    size_t done = 0, total = (size_t)n;
+    std::mutex progress_mu;
+#include "cut/state_list_report_done.inc"
+    ;
+    for (int i = 0; i < n; i++) report_done(), sleep_ms(250);
+}
+
+/// A driver call of the preparation (vk_draw.cpp JournalEntry), its end the renderer's
+using VkResult = int;
+static bool journal_wanted() { return true; }
+struct DriverCall {
+    static void close(int) {}
+#include "cut/journal_entry_end.inc"
+};
 
 // (RX_VK_PREPARE_STALL_S=2, in the watchdog's fast seconds: parts stop at 2 s, a busy compile at 6 s (24 s on Intel), a risky save at 4 s)
 static int run_case(const std::string& c) {
@@ -68,10 +89,24 @@ static int run_case(const std::string& c) {
         for (int i = 0; i < 16; i++) prepare_compiled_seen(), sleep_ms(250);
         return 0;
     }
+    if (c == "reads-quietly") {   // (the prediction reads every kept program before its first count and first line)
+        prepare_moved(1, 0, 0);
+        for (int i = 0; i < 16; i++) prepare_compiled(), sleep_ms(250);
+        return 0;
+    }
+    if (c == "driver-calls") {   // (a compute program's variants translated again after a stop: a shader module each, the count standing)
+        prepare_moved(0, 38808, 38809);
+        for (int i = 0; i < 16; i++) DriverCall{}.end(0), sleep_ms(250);
+        return 0;
+    }
+    if (c == "state-list") return prepare_moved(0, 38801, 38809), state_list_programs(16), 0;   // (#3440: 4 s, the count standing)
+    if (c == "state-list-stuck") return prepare_moved(0, 38801, 38809), state_list_programs(4), sleep_ms(10000), 8;   // (ended first)
     if (c == "ends-between-reads") return busy(4), prepare_moved(0, 5, 100), sleep_ms(4000), end(0);
     if (c == "busy-compile") return busy(4), prepare_moved(0, 5, 100), sleep_ms(12000), end(8);   // (ended at 6 s first)
     if (c == "busy-compile-intel") return busy(4), prepare_moved(0, 5, 100), sleep_ms(7000), end(0);   // (past busy-compile's 6 s)
     if (c == "save") return prepare_moved(3, 0, 0), sleep_ms(4000), 0;   // (a long save, nothing left in the driver: never stopped)
+    // (the noted pipelines' step writes the pipeline cache itself, its count standing at its end: precompile_warm)
+    if (c == "save-in-step") return prepare_moved(2, 10, 10), saving = true, sleep_ms(4000), prepare_compiled(), saving = false, 0;
     if (c == "save-left") return prepare_moved(3, 0, 0), sleep_ms(10000), 8;   // (left in the driver: stopped at twice the limit)
     if (c == "end") prepare_end(0);   // (a run that left workers: done, ended at once)
     if (c == "busy-stuck" || c == "busy-moving") {   // (other lines every 200 ms, as the pipeline steps' own progress lines)
@@ -91,11 +126,16 @@ TEST_CASE("the watchdog: what it says, when it stops") {
         {"fault", 4, 2, {"faulted 1 time so far", "waiting on the GPU driver, which faulted (above)", "after it faulted (above)", "STOPPED: nothing moved for 2 s"}, {}},
         {"moving", 0, 0, {"still working on the shader programs"}, {"STOPPED", "waiting:"}},
         {"compiling", 0, 0, {}, {"STOPPED", "waiting:"}},
+        {"reads-quietly", 0, 0, {"still working on the predicted pipelines"}, {"STOPPED", "waiting:"}},
+        {"driver-calls", 0, 0, {}, {"STOPPED", "waiting:"}},
+        {"state-list", 0, 0, {}, {"STOPPED", "waiting:"}},
+        {"state-list-stuck", 4, 2, {"STOPPED: nothing moved for 2 s in the shader programs (38801 of 38809)"}, {}},   // (its programs stop ending)
         {"stuck-compile", 4, 2, {"Stopped at 2 s", "STOPPED: nothing moved for 2 s"}, {"a CPU busy", "Stopped at 6 s"}},   // (no CPU at work)
         {"busy-compile", 4, 6, {"Stopped at 6 s", "which is compiling (a CPU busy)", "STOPPED: nothing moved for 6 s"}, {"Stopped at 24 s"}},
         {"busy-compile-intel", 0, 0, {"Stopped at 24 s", "which is compiling (a CPU busy)"}, {"STOPPED"}},
         {"ends-between-reads", 0, 0, {"which is compiling (a CPU busy)"}, {"STOPPED"}},
         {"save", 0, 0, {"still writing the pipeline cache's save", "this is the disk"}, {"STOPPED", "(3 s)", "(4 s)"}},
+        {"save-in-step", 0, 0, {"still writing the pipeline cache's save", "this is the disk"}, {"STOPPED", "waiting:"}},
         {"save-left", 4, 4, {"which still has pipelines it did not finish", "(2 s)", "Stopped at 4 s", "STOPPED: the pipeline cache's save waited 4 s"}, {}},
         {"end", 0, 0, {"@@done shaders"}, {"STOPPED"}},
         {"busy-stuck", 4, 2, {"waiting: nothing in the predicted pipelines has finished", "STOPPED: nothing moved for 2 s"}, {}},
@@ -155,6 +195,17 @@ TEST_CASE("the run's watchdog, its parts' progress and its ends in the source") 
     const std::string watchdog = src_block(main, "void prepare_watchdog() {");
     CHECK((src_has(watchdog, "prepare_end(4);") && src_has(watchdog, "prepare_cpu_busy.store(cpu_busy")));
     CHECK(src_count(draw, "note_driver_fault();") >= 4);
+    // (#3440: the steps with no count of their own, or one that stands for long, tell the watchdog of each item that ends)
+    const std::string list = src_block(draw, "void state_list_prepare(");
+    const size_t noting = src_at(list, "for (size_t i = 0; i < recs.size(); i++) {\n        prepare_compiled();");
+    CHECK(noting > src_at(list, "threads.emplace_back(variant_worker);"));
+    const std::string warm = src_block(draw, "void precompile_warm(");
+    for (const char* call : {"VkResult guarded_graphics_held(", "VkResult guarded_compute_held(", "VkResult extern_guarded_shader_module("})
+        CHECK_MESSAGE(src_has(src_block(draw, call), "return entry.end(") + src_has(src_block(draw, call), "= entry.end("), call);
+    const size_t wrote = src_at(warm, "pipeline_cache_save(true);");
+    CHECK(src_at(warm, "prepare_compiled();", wrote) < src_at(warm, "prepare_saving_now.store(false", wrote));
+    const std::string each = src_block(read_repo_file("gpu/vk/vk_progcache.cpp"), "void program_cache_each(");
+    CHECK(src_at(each, "prepare_compiled();") < src_at(each, "if (in) fclose(in);"));
     const std::string precompile = src_block(draw, "void precompile_run(");
     CHECK(src_count(precompile, "prepare_left_workers_note();") == 1);
     std::string flat;   // (whitespace folded)

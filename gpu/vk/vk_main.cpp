@@ -2249,7 +2249,8 @@ void prepare_moved(int part, size_t done, size_t total) {
 /// (longshot) A driver compile that ended (vk_draw.cpp ComputeTurn): the driver answers, so the watchdog's clock starts again though
 /// the part's count has not moved. The compute warm's count moves when a program's variants are all done, up to 64 of them,
 /// not as each one ends: on an Iris Xe one held to 32 lanes can take minutes, and the watchdog stopped a preparation whose
-/// driver was compiling all along
+/// driver was compiling all along. And whatever else ends in a step with no count of its own (#3440): the state list's programs,
+/// variants and records, the programs read back from the cache. On a slow disk or CPU those took longer than the limit
 void prepare_compiled_seen() {
     std::lock_guard lk(prepare_seen_mu);
     if (prepare_seen.moved_ms) prepare_seen.moved_ms = steady_ms();
@@ -2314,17 +2315,20 @@ void prepare_watchdog() {
             // Read the other way round, a compile that ended between them left an old time and no compile under way, and a
             // healthy run was stopped at the short limit)
             const bool under_way = prepare_compiling();
+            const bool saving_now = prepare_saving();   // (before the progress too: a save that ends moves its time, then clears this)
             PrepareSeen at;
             {
                 std::lock_guard lk(prepare_seen_mu);
                 at = prepare_seen;
             }
+            // (the save after the parts, or the one the noted pipelines' step makes itself, its count standing at its end)
+            const bool saving = at.part == 3 || saving_now;
+            if (saving) at.part = 3;
             const char* what = at.part >= 0 && at.part < (int)std::size(parts) ? parts[at.part] : "the preparation";
             const int64_t still = (now - at.moved_ms) / 1000;
             const int faults = driver_faults();
             const bool left = prepare_left_workers();
             const bool risky = faults > 0 || left;   // (the driver may be stuck: the save too can wait for ever)
-            const bool saving = at.part == 3;
             const bool compiling = !saving && cpu_busy && under_way;   // (a compile at work; one with no CPU is stuck)
             const int64_t part_stall_s = !compiling ? stall_s : prepare_long_compiles() ? long_compile_stall_s : compile_stall_s;
             // (what it waits on: after a fault in the driver, most likely the driver; else the driver or the disk, a slow one
@@ -2350,7 +2354,8 @@ void prepare_watchdog() {
             }
             // (its own lines, at most one every quiet_s: while nothing has moved, what it waits on, whatever else the log says (the
             // pipeline steps' own lines, vk_draw.cpp prepare_progress_log, come every 10 s and repeat their count while it is
-            // stuck); while the shader programs move, their count when the log has been quiet (the pipeline steps log theirs);
+            // stuck); while a part moves, its count when the log has been quiet (the pipeline steps log theirs while they build, but the
+            // prediction's reads before that said nothing, and longshot-builder stops a run after 15 minutes with no line);
             // the save, below)
             static int64_t said_ms = 0;
             if (now - said_ms < quiet_s * 1000) continue;
@@ -2372,7 +2377,7 @@ void prepare_watchdog() {
                 else
                     logf("vk: preparation: waiting: nothing in %s has finished for %lld s (%zu of %zu), %s", what,
                          (long long)still, at.done, at.total, waiting_on);
-            } else if (at.part == 0 && quiet) {
+            } else if (quiet) {
                 logf("vk: preparation: still working on %s: %zu of %zu", what, at.done, at.total);
             } else {
                 continue;

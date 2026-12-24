@@ -197,7 +197,7 @@ The supervisor's arguments reach the renderer as switches (`host/prepare_args.h`
 |---|---|
 | 0 | Prepared |
 | 3 | No usable Vulkan on this PC |
-| 4 | Nothing moved in the whole run for `RX_VK_PREPARE_STALL_S` (300 s): the run left `longshot_prepare_skipped` and gave up (`prepare_watchdog`). Unchanged |
+| 4 | Nothing moved in the whole run for `RX_VK_PREPARE_STALL_S` (300 s): the run left `longshot_prepare_skipped` and gave up (`prepare_watchdog`). What starts that time again: a count that moves, any driver call of the run that returns, and in the steps with no count of their own each program, variant or record of the state list and each program read back from the program cache. The pipeline cache's save is not held to it |
 | 6 | One journalled entry passed its limit; the journal's `t` line names it (`prepare_entry_watch`) |
 | 7 | The journal or its marker could not be written or flushed; no program is attributed to this run |
 | anything else | The process died: a signal on Linux, an exception code on Windows |

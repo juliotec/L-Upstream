@@ -1096,7 +1096,9 @@ void prepare_guess(size_t out[3]);   // (the three parts' counts from the files,
 /// what is done kept (the program cache, the driver's) and not counted as a start that ended inside them
 void prepare_stop();
 bool prepare_stopped();
-void prepare_compiled();   // (longshot, vk_main.cpp) a driver compile ended: the preparation's watchdog sees the driver answer
+/// (longshot, vk_main.cpp) Something of the preparation ended that its count does not show: a driver compile, a program or record of
+/// the state list, a program read back from the cache. Its watchdog's clock starts again (nothing in a game start, which has none)
+void prepare_compiled();
 bool prepare_compiling();   // (longshot, vk_draw.cpp) a driver compile is under way: a slow one gets longer before a stop
 /// (longshot, vk_main.cpp) The preparation's watchdog saw the process keep half a CPU or more busy: a compile under way is at
 /// work, not stuck on a lock. False in a game start, which has no watchdog
