@@ -42,6 +42,12 @@ class Index(unittest.TestCase):
         cls.ix.db.close()
         cls.tmp.cleanup()
 
+    def test_an_index_is_written_in_two_transactions(self):
+        # (SQLite's own count of them, in its file's header. Each waits for the disk: at 21 an index, these tests took
+        # minutes on a busy one)
+        head = (Path(self.tmp.name) / "index.sqlite").read_bytes()[:28]
+        self.assertEqual(int.from_bytes(head[24:], "big"), 2)
+
     def test_a_function_is_named_by_its_entry_or_its_export(self):
         for name in ("f_80001000", "0x80001000", "80001000", "nnMain"):
             self.assertEqual(self.ix.function(name), MAIN)

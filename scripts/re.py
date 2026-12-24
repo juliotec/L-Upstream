@@ -114,13 +114,14 @@ def load(facts, db_path, meta):
         tmp = Path(own) / db_path.name
         db = sqlite3.connect(tmp)
         try:
-            db.executescript(SCHEMA)
+            # (two transactions, the rows' and the indexes', not one a statement: each one waits for the disk)
+            db.executescript("BEGIN;" + SCHEMA)
             for table, kinds in FILES.items():
                 n = len(kinds)
                 marks = ",".join("?" * n)
                 db.executemany(f"INSERT INTO {table} VALUES ({marks})", rows(Path(facts) / f"{table}.tsv", kinds))
             db.executemany("INSERT INTO meta VALUES (?, ?)", sorted(meta.items()))
-            db.executescript(INDEXES)
+            db.executescript("BEGIN;" + INDEXES)   # (which commits the rows first)
             db.commit()
         finally:
             db.close()
