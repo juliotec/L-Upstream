@@ -1181,6 +1181,9 @@ declare module "longshot/testing" {
     /** A flag's value now (after the mod's writes), or undefined when the fake game has no such flag or it is an array
      *  flag (read those with flags.getArray or flags.enumArray). */
     flag(name: string | number): number | undefined;
+    /** The player turns Debug > Skip cinematics on (`false`: off), as `game.skipsCutscenes` reads it: off when a game
+     *  starts. */
+    skipCutscenes(on?: boolean): this;
     /** The ocarina recognises a song, played on the note buttons (the default) or heard on the microphone: the running
      *  mods' content flags bound to "ocarina.sung" are set at once (true heard, false on the buttons), and songPlayed is
      *  told at the next frame, as in the game. */

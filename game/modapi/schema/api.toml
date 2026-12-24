@@ -230,6 +230,28 @@ or `attach()` for the game's), run from the actors' events and the frame's snaps
 each actor with a state of its own. JavaScript Longshot ships, over `longshot/actors` and `longshot/game`."""
 
 [[module]]
+name = "longshot/cinematics"
+js = "modapi/cinematics/index.ts"
+types = "modapi/cinematics/longshot-cinematics.d.ts"
+guide = "cinematics.md"
+permissions = [
+  "state.read", "state.write", "camera.write", "input.write", "actors.read", "actors.write", "actors.animate",
+  "items.read", "gfx.world", "audio", "storage",
+]
+doc = """A mod's own cutscenes: scenes in files (shots, or a cinematic made in Blender), each \
+played as what starts it comes (a flag, a map, a death, a hit, an item, a chest, a song), or by `scenes.play`. A scene \
+needs the permissions of what it does. TypeScript Longshot ships, compiled by the game at its first import."""
+
+[[module]]
+name = "longshot/cinematics/content"
+js = "modapi/cinematics/content.ts"
+types = "modapi/cinematics/longshot-cinematics.d.ts"
+guide = "cinematics.md"
+permissions = ["content.add", "content.patch"]
+doc = """What a mod's scenes declare from its content module (`declareEnds`: the game's cutscenes they end early), and \
+the readers of their files. TypeScript Longshot ships, compiled by the game at its first import."""
+
+[[module]]
 name = "longshot/settings-host"
 doc = """The Insert menu's settings as the renderer declares them, and the player's changes to them: for Longshot's own \
 menu, a system mod (`settings.host`, which a player's mod cannot hold)."""

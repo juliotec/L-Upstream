@@ -53,6 +53,9 @@ game/modapi/                             the modding API's definition, apart fro
   behaviour/runtime.js, *.d.ts           longshot/behaviour (scripted components), in JavaScript (behaviour.md)
   together/runtime.js, *.d.ts            longshot/mods, longshot/net, longshot/ipc and longshot/worker in JavaScript, and
                                          their types
+  cinematics/index.ts, content.ts, *.d.ts  longshot/cinematics and longshot/cinematics/content (TypeScript the game
+                                         compiles), and their types; its tests are the mod in cinematics/test
+                                         (cinematics.md)
   testing/runner.js                      the test runner of the game's test mode (testing.md): no module of the API
 game/crates/schema/                      the schema read and checked (src/load.rs, model.rs, ty.rs), and every output
                                          made from it (src/emit/: rust.rs, dts.rs, schema_json.rs, markdown.rs, system.rs)

@@ -1,5 +1,5 @@
 //! Modules: the API's by name, the JavaScript Longshot ships (`longshot/ui`, `longshot/behaviour`,
-//! the together source's `longshot/mods`, `/net`, `/ipc`, `/worker`) and the TypeScript it ships (`longshot/ui/kit`),
+//! the together source's `longshot/mods`, `/net`, `/ipc`, `/worker`) and the TypeScript it ships (`longshot/ui/kit`, `longshot/cinematics`),
 //! the mod's own files by relative path, compiled from source (never bytecode), and JSON files imported `with { type:
 //! "json" }` (spec 7.2). `import()` is refused (crate::qjs).
 
@@ -20,7 +20,15 @@ fn worker_module(name: &str) -> bool {
 
 /// Whether the content module may import that API module (spec 6.2).
 pub fn content_module(name: &str) -> bool {
-    matches!(name, "longshot" | "longshot/log" | "longshot/content" | "longshot/settings" | "longshot/files")
+    matches!(
+        name,
+        "longshot"
+            | "longshot/log"
+            | "longshot/content"
+            | "longshot/settings"
+            | "longshot/files"
+            | "longshot/cinematics/content"
+    )
 }
 
 /// Whether a module is one the game compiles from TypeScript: `.ts`, `.tsx` or `.mts`, not a `.d.ts`.
@@ -74,8 +82,8 @@ pub(crate) fn normalize(m: &ModState, base: &str, name: &str) -> JsResult<String
         if m.place == Place::Content && !content_module(name) {
             return Err(cx.throw_reference(&format!(
                 "import \"{name}\" in the content module: it runs before the game, with no game API; it imports \
-                 \"longshot\", \"longshot/log\", \"longshot/content\", \"longshot/settings\", \"longshot/files\" and \
-                 its mod's own files (spec 6.2)"
+                 \"longshot\", \"longshot/log\", \"longshot/content\", \"longshot/settings\", \"longshot/files\", \
+                 \"longshot/cinematics/content\" and its mod's own files (spec 6.2)"
             )));
         }
         return match t.module(name) {

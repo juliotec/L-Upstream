@@ -432,6 +432,12 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                     format!("imports \"{spec}\", which API {} does not have", b::API_VERSION),
                 );
             }
+            // (what a scene does, or ends early, is in its file, not in the code: any of them may be what a declared
+            // permission is for)
+            if spec == "longshot/cinematics" || spec == "longshot/cinematics/content" {
+                possibly_used
+                    .extend(b::MODULES.iter().filter(|m| m.name == spec).flat_map(|m| m.permissions).map(|p| p.name()));
+            }
             if let Some(id) = spec.strip_prefix("mod:") {
                 match deps.get(id) {
                     None => report.at(
@@ -806,6 +812,32 @@ selectPausePage(inspectPause().pages[0].key);"#,
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples/pause-page");
         let findings = lint_of(&dir);
         assert!(!findings.iter().any(|f| f.starts_with("error") || f.contains("does not seem to use")), "{findings:?}");
+    }
+
+    #[test]
+    fn the_cutscene_example_uses_its_declared_permissions() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples/cutscene");
+        let findings = lint_of(&dir);
+        assert!(!findings.iter().any(|f| f.starts_with("error") || f.contains("does not seem to use")), "{findings:?}");
+    }
+
+    /// What a scene ends early is in its file: a content module that only declares it uses what the manifest asks for.
+    #[test]
+    fn a_content_module_that_only_declares_scenes_ends_uses_its_permissions() {
+        let s = test_mod(
+            "lint-scene-ends",
+            json!({"content": "content.js", "permissions": ["content.add", "content.patch"]}),
+            &[
+                (
+                    "content.js",
+                    "import { declareEnds } from \"longshot/cinematics/content\";\n\
+                     declareEnds(\"data/scenes/gate/scene.json\");\n",
+                ),
+                ("main.js", ""),
+            ],
+        );
+        let findings = lint_of(s.path());
+        assert!(!findings.iter().any(|f| f.contains("does not seem to use")), "{findings:?}");
     }
 
     #[test]

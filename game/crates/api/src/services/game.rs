@@ -648,6 +648,11 @@ impl GameApi for Services {
         Ok(self.game_state_now())
     }
 
+    fn skips_cutscenes(&self, _cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        // (what the event.skip site reads: game_core::session)
+        Ok(host_sys::settings_link::now().is_some_and(|s| s.skip_cinematics != 0))
+    }
+
     fn after(&self, cx: &mut CallCx<'_>, seconds: f64, r#fn: CallbackId) -> ApiResult<()> {
         self.timer_add(cx, seconds, r#fn, true, false)
     }

@@ -2545,6 +2545,8 @@ fn a_register_lives_through_a_hook_whatever_its_stub_jumps_to() {
         .arg(&rt)
         .args(["harness.c", "table.c", "imports.c", "rt/a64_rt.c", "rt/a64_fp.c"].map(|f| gen_dir.join(f)))
         .args(units)
+        // (a64_fp.c calls fmaf, which the C library of a Linux PC has in libm)
+        .args(cfg!(unix).then_some("-lm"))
         .arg("-o")
         .arg(&exe)
         .output()

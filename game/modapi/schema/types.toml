@@ -1152,6 +1152,15 @@ fields = [
 ]
 
 [[record]]
+name = "AnimationRuleOptions"
+since = "0.1"
+options = true
+doc = "Which of the mod's sets of animation rules `setAnimationRules` and `clearAnimationRules` mean."
+fields = [
+  { name = "set", type = "string", doc = "The set's name, the mod's own choice, 1 to 64 bytes; left out, the mod's unnamed set." },
+]
+
+[[record]]
 name = "AnimationRule"
 since = "0.1"
 options = true

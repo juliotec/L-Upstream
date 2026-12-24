@@ -683,6 +683,7 @@ pub fn reset() {
     bump();
     game_core::save_now::set_for_tests(None);
     host_sys::settings_link::fake_set(None, None);
+    host_sys::settings_link::fake_skip_cinematics(false);
     let _ = host_sys::settings_link::fake_take_actions();
     host_sys::settings_link::fake_set_effects(Vec::new());
     // (the renderer's statistics as a new game's: none measured, no detail asked. The ask is forgotten only when a

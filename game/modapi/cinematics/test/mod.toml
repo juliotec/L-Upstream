@@ -1,0 +1,18 @@
+# The mod longshot/cinematics' own tests run in (game/crates/modtool/src/testing_game/tests.rs runs them): never shipped.
+id = "test/scenes"
+name = "Cinematics test"
+version = "1.0.0"
+api = "0.1"
+authors = ["Longshot"]
+description = "Runs longshot/cinematics' tests."
+runtime = "js"
+entry = "src/main.ts"
+content = "src/content.ts"
+multiplayer = "all"
+permissions = [
+  "state.read", "state.write", "camera.write", "input.write", "actors.read", "actors.write", "actors.animate",
+  "gfx.world", "audio", "items.read", "storage", "content.add", "content.patch",
+]
+
+[game]
+builds = ["*"]

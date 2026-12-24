@@ -518,6 +518,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 Some(FlagValue::Text(t)) => json!(t),
             })
         }
+        "skipCutscenes" => {
+            // (the player's Debug > Skip cinematics, as game.skipsCutscenes reads it)
+            host_sys::settings_link::fake_skip_cinematics(a.as_bool() == Some(true));
+            Ok(J::Null)
+        }
         "playSong" => {
             // (as the ocarina's site tells a recognised song: the bound flags set at once, songPlayed at the next frame)
             let name = str_of(&a["song"], "playSong(song): the song")?;

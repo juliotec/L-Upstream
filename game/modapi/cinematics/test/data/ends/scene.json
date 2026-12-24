@@ -1,0 +1,11 @@
+{
+  "format": "scene/1",
+  "id": "gate-shut",
+  "map": "TestField",
+  "starts": { "enter": true },
+  "shots": [{ "for": 0.5, "eye": [0, 2, -4], "look": [0, 1, 0], "sets": ":GateDone" }],
+  "ends": [
+    { "flow": "Gate", "before": "Event3", "while": ":GateDone" },
+    { "flow": "Gate", "before": "Event7", "while": "Event.GateSeen" }
+  ]
+}

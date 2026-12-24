@@ -1,0 +1,11 @@
+{
+  "format": "scene/1",
+  "id": "lookout",
+  "map": "KokiriForest_Child",
+  "starts": { "enter": true },
+  "shots": [
+    { "for": 3, "eye": [-33, 121.5, 6], "look": [0, 111, 0] },
+    { "for": 4, "eye": [-28, 119, -4], "look": [0, 111, 0], "glide": true },
+    { "for": 1.5, "eye": [-12, 113.5, -8], "look": [0, 112, -18] }
+  ]
+}

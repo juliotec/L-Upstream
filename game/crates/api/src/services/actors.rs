@@ -20,9 +20,10 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
-    AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
-    BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, Gait, GameMode,
-    GuardReaction, HandleType, LiftState, MaterialState, Permission, PlayerAttention, PositionOptions, Rotation, Vec3,
+    AnimRateOptions, AnimSlots, AnimationRule, AnimationRuleOptions, AnimationSlot, AnswerFilter, AttachMode,
+    AttachOptions, BehaviourQuery, BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind,
+    EventId, Gait, GameMode, GuardReaction, HandleType, LiftState, MaterialState, Permission, PlayerAttention,
+    PositionOptions, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -1931,12 +1932,17 @@ impl ActorsApi for Services {
         self.anim_set_var(cx, actor, name, value)
     }
 
-    fn set_animation_rules(&self, cx: &mut CallCx<'_>, rules: &[AnimationRule]) -> ApiResult<bool> {
-        self.anim_set_rules(cx, rules)
+    fn set_animation_rules(
+        &self,
+        cx: &mut CallCx<'_>,
+        rules: &[AnimationRule],
+        options: &AnimationRuleOptions,
+    ) -> ApiResult<bool> {
+        self.anim_set_rules(cx, rules, options)
     }
 
-    fn clear_animation_rules(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
-        self.anim_clear_rules(cx)
+    fn clear_animation_rules(&self, cx: &mut CallCx<'_>, options: &AnimationRuleOptions) -> ApiResult<bool> {
+        self.anim_clear_rules(cx, options)
     }
 
     fn answer(

@@ -142,6 +142,13 @@ fn report(c: &Content, id: &ModId, root: &Path, actors: Option<&[String]>) -> J 
         {
             problems.push(J::String(format!("{}: {name} copies {from}, which the game has no pack of", id.as_str())));
         }
+        // (a patch the mod wrote whole, content.patch's, as the game's merge reads it: refused, it changes nothing there)
+        if let OutputFile::Bytes(b) = &o.file
+            && o.path.starts_with("patches/patch-")
+            && let Err(e) = content::patch::Patch::parse(b)
+        {
+            problems.push(J::String(format!("{}: {}: {e}", id.as_str(), o.path)));
+        }
         let v = match o.file {
             OutputFile::Copy { from } => json!({ "from": from }),
             OutputFile::Bytes(b) => {

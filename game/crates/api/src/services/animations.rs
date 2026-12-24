@@ -7,8 +7,8 @@
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActorAnimation, AnimPlayOptions, AnimRateOptions, AnimSlots, AnimationResult, AnimationRule, AnimationSlot,
-    GameMode, Permission,
+    ActorAnimation, AnimPlayOptions, AnimRateOptions, AnimSlots, AnimationResult, AnimationRule, AnimationRuleOptions,
+    AnimationSlot, GameMode, Permission,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult};
@@ -36,9 +36,10 @@ pub(crate) struct RateHold {
     live: LiveKey,
 }
 
-/// One mod's rules.
+/// One of a mod's sets of rules (`set` "": its unnamed one).
 pub(crate) struct RuleSet {
     owner: ModId,
+    set: String,
     asks: Vec<game_core::anim::Ask>,
     live: LiveKey,
 }
@@ -404,10 +405,16 @@ impl Services {
         Ok(any)
     }
 
-    pub(crate) fn anim_set_rules(&self, cx: &mut CallCx<'_>, rules: &[AnimationRule]) -> ApiResult<bool> {
+    pub(crate) fn anim_set_rules(
+        &self,
+        cx: &mut CallCx<'_>,
+        rules: &[AnimationRule],
+        options: &AnimationRuleOptions,
+    ) -> ApiResult<bool> {
         if rules.is_empty() {
-            return self.anim_clear_rules(cx);
+            return self.anim_clear_rules(cx, options);
         }
+        let set = Self::anim_set_name(options)?;
         if rules.len() > RULES_PER_MOD {
             return Err(ApiError::limit(format!("a mod sets at most {RULES_PER_MOD} animation rules")));
         }
@@ -415,7 +422,15 @@ impl Services {
         let id = cx.mod_id.clone();
         {
             let s = self.actors.borrow();
-            let others: usize = s.anims.rule_sets.iter().filter(|x| x.owner != id).map(|x| x.asks.len()).sum();
+            let count = |keep: &dyn Fn(&RuleSet) -> bool| -> usize {
+                s.anims.rule_sets.iter().filter(|x| keep(x)).map(|x| x.asks.len()).sum()
+            };
+            if count(&|x| x.owner == id && x.set != set) + rules.len() > RULES_PER_MOD {
+                return Err(ApiError::limit(format!(
+                    "a mod sets at most {RULES_PER_MOD} animation rules, its sets together"
+                )));
+            }
+            let others = count(&|x| x.owner != id || x.set != set);
             if others + rules.len() > game_core::anim::RULES_MAX {
                 return Err(ApiError::limit(format!(
                     "the mods together set at most {} animation rules",
@@ -434,19 +449,27 @@ impl Services {
         for r in rules {
             asks.push(self.anim_ask(main, &id, r)?);
         }
-        let had = self.actors.borrow().anims.rule_sets.iter().position(|x| x.owner == id);
+        let had = self.actors.borrow().anims.rule_sets.iter().position(|x| x.owner == id && x.set == set);
         match had {
             Some(i) => self.actors.borrow_mut().anims.rule_sets[i].asks = asks,
             None => {
-                let owner = id.clone();
+                let (owner, named) = (id.clone(), set.clone());
                 let live = self.live_add(main, &id, "animation rules".to_owned(), move |s, main| {
-                    s.anim_rules_drop(main, &owner);
+                    s.anim_rules_drop(main, &owner, &named);
                 });
-                self.actors.borrow_mut().anims.rule_sets.push(RuleSet { owner: id, asks, live });
+                self.actors.borrow_mut().anims.rule_sets.push(RuleSet { owner: id, set, asks, live });
             }
         }
         self.anim_push_rules(main);
         Ok(true)
+    }
+
+    /// The set an options record names: "" for the mod's unnamed one.
+    fn anim_set_name(options: &AnimationRuleOptions) -> ApiResult<String> {
+        match &options.set {
+            Some(s) if s.is_empty() || s.len() > 64 => Err(ApiError::argument("options.set is 1 to 64 bytes")),
+            other => Ok(other.clone().unwrap_or_default()),
+        }
     }
 
     /// A rule's fields checked, nothing kept.
@@ -515,7 +538,7 @@ impl Services {
         let s = self.actors.borrow();
         let mut all = Vec::new();
         for id in order.iter() {
-            if let Some(x) = s.anims.rule_sets.iter().find(|x| &x.owner == id) {
+            for x in s.anims.rule_sets.iter().filter(|x| &x.owner == id) {
                 all.extend(x.asks.iter().cloned());
             }
         }
@@ -526,20 +549,21 @@ impl Services {
         game_core::anim::set_rules(main, all);
     }
 
-    /// This mod's rules ended: their live effect's key, `None` when it had none.
-    fn anim_rules_drop(&self, main: &MainThread, id: &ModId) -> Option<LiveKey> {
+    /// The rules of this mod's set `set` ended: their live effect's key, `None` when it had none.
+    fn anim_rules_drop(&self, main: &MainThread, id: &ModId, set: &str) -> Option<LiveKey> {
         let key = {
             let mut s = self.actors.borrow_mut();
-            let i = s.anims.rule_sets.iter().position(|x| &x.owner == id)?;
+            let i = s.anims.rule_sets.iter().position(|x| &x.owner == id && x.set == set)?;
             s.anims.rule_sets.remove(i).live
         };
         self.anim_push_rules(main);
         Some(key)
     }
 
-    pub(crate) fn anim_clear_rules(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+    pub(crate) fn anim_clear_rules(&self, cx: &mut CallCx<'_>, options: &AnimationRuleOptions) -> ApiResult<bool> {
+        let set = Self::anim_set_name(options)?;
         let main = cx.main()?;
-        Ok(self.live_end(self.anim_rules_drop(main, cx.mod_id)))
+        Ok(self.live_end(self.anim_rules_drop(main, cx.mod_id, &set)))
     }
 
     /// The list removed the actor: every speed held on it ends, and its states are forgotten.

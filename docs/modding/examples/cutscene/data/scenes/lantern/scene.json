@@ -1,0 +1,8 @@
+{
+  "format": "scene/1",
+  "id": "lantern",
+  "map": "KokiriForest_Child",
+  "starts": { "death": "Enemy_Dekubaba_Withered", "hide": true },
+  "cinematic": "cinematic.json",
+  "origin": "enemy"
+}

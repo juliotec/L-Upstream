@@ -724,6 +724,10 @@ clearAnimRate(link.actor);
   `blend` or `rate`). The first rule that matches a play applies, a mod's before the next mod's (load order); a rule for an
   actor type or file knows the actor from the frame after it appeared. At most 16 rules a mod, 64 in all.
   `clearAnimationRules()` ends them; they end when the mod stops.
+  A mod with rules of two kinds keeps them apart by a name: `setAnimationRules(rules, { set: "statues" })` replaces the
+  rules of that set alone, and `clearAnimationRules({ set: "statues" })` ends them. With no `set`, they are the mod's own
+  set, which has no name. The 16 rules are a mod's over its sets together; [`longshot/cinematics`](cinematics.md) keeps the
+  bodies its scenes hold in a set of its own.
 - **`animated`** (an event, `actors.read`) tells each play the game asked since the last frame, at most 256 a frame:
   the actor, `slot`, `label` (Link's slot names), `name`, `blend` (null: the game's), `rate`, `flags` (the play's
   three flag arguments, bit 0 to 2), and what the rules did (`result`: `played`, `changed`, `cancelled`). A mod hears

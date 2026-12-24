@@ -1,0 +1,22 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/cutscene"
+name = "Cutscene"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+permissions = [
+  "state.read", "storage", "camera.write", "input.write", "actors.read", "actors.write", "gfx.world", "audio",
+]
+requires = ["actors.died", "input.action"]
+multiplayer = "all"
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "again"
+type = "keybind"
+label = "Play the lantern again"
+default = "F7"

@@ -1192,6 +1192,18 @@ pub fn fake_applied() -> Option<LsSettings> {
     fake::lock(&fake::APPLIED).cloned()
 }
 
+/// (the stand-in renderer) The player's Debug > Skip cinematics, as [`now`] reads it: on, or no settings at all.
+#[cfg(feature = "fake")]
+pub fn fake_skip_cinematics(on: bool) {
+    static ON: std::sync::LazyLock<LsSettings> = std::sync::LazyLock::new(|| LsSettings {
+        skip_cinematics: 1,
+        // (what a reader with no settings takes: Home)
+        menu_shortcut_pad: 1 << 5,
+        ..LsSettings::new(0)
+    });
+    *fake::lock(&fake::APPLIED) = on.then(|| &*ON);
+}
+
 #[cfg(feature = "fake")]
 pub(crate) mod fake {
     use std::sync::{Mutex, MutexGuard, PoisonError};

@@ -1139,6 +1139,10 @@
         const v = call("flag", name);
         return v === null ? undefined : v;
       },
+      skipCutscenes(on = true) {
+        call("skipCutscenes", on === true);
+        return self();
+      },
       playSong(song, { source } = {}) {
         call("playSong", { song, source: source ?? "buttons" });
         return self();

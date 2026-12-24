@@ -53,6 +53,8 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/ipc](#longshotipc)
 - [longshot/worker](#longshotworker)
 - [longshot/behaviour](#longshotbehaviour)
+- [longshot/cinematics](#longshotcinematics)
+- [longshot/cinematics/content](#longshotcinematicscontent)
 - [longshot/settings-host](#longshotsettings-host)
 - [longshot/settings-host/store](#longshotsettings-hoststore)
 - [longshot/mods-host](#longshotmods-host)
@@ -126,7 +128,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `after`, `pause`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `pause`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -144,6 +146,23 @@ What the game is doing now: the mode, the map, Link's age and the time of day. T
 | Feature | `game.state` |
 | Returns | [GameState](#gamestate-record): The game's state in this frame. |
 | Result | frozen; the same object for every call within one game frame |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### skipsCutscenes()
+
+```
+skipsCutscenes() -> bool
+```
+
+Whether the player has the game's cutscenes skipped: Debug > Skip cinematics, off by default, as it is now. The game ends its own (`Dm_*`) 750 ms after each begins; a mod that shows a cutscene of its own ends it the same way (`longshot/cinematics` does).
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.skipsCutscenes` |
+| Returns | `bool`: True while they are skipped. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### after()
@@ -3328,10 +3347,10 @@ Sets one named variable of the actor's animation controller (the graph's own bla
 ### setAnimationRules()
 
 ```
-setAnimationRules(rules: list<AnimationRule>) -> bool
+setAnimationRules(rules: list<AnimationRule>, options?: AnimationRuleOptions) -> bool
 ```
 
-Sets this mod's rules over the game's animation plays, in place of the ones it set before: each rule says which plays it is for (the actors, the slot, the animation state) and what it does to them (cancel, another animation, a cross-fade, a speed). The rules run on the game's own threads, as the play is asked, in the order given across all mods (the first rule that matches a play is the one that applies to it, a mod's before the next mod's); the `animated` event tells what was asked and what was done. A rule for an actor type or file knows the actor from the frame after it appeared. At most 16 rules a mod, 64 in all. An empty list is `clearAnimationRules`. **Preview**: docs/dev/reference/actors.md#animations.
+Sets this mod's rules over the game's animation plays, in place of the ones it set before: each rule says which plays it is for (the actors, the slot, the animation state) and what it does to them (cancel, another animation, a cross-fade, a speed). The rules run on the game's own threads, as the play is asked, in the order given across all mods (the first rule that matches a play is the one that applies to it, a mod's before the next mod's); the `animated` event tells what was asked and what was done. A rule for an actor type or file knows the actor from the frame after it appeared. A module or a part of the mod that keeps rules of its own names its set (`{ set: "duel" }`): each set is replaced and cleared alone, and the mod's sets apply in the order they were first set. At most 16 rules a mod, its sets together, 64 in all. An empty list is `clearAnimationRules`. **Preview**: docs/dev/reference/actors.md#animations.
 
 | | |
 |---|---|
@@ -3340,25 +3359,27 @@ Sets this mod's rules over the game's animation plays, in place of the ones it s
 | Since | 0.1 |
 | Feature | `actors.setAnimationRules` |
 | `rules` | list<[AnimationRule](#animationrule-record)>: The rules. |
+| `options` | [AnimationRuleOptions](#animationruleoptions-record): Which of the mod's sets these are; left out, its unnamed one. |
 | Returns | `bool`: True when the rules are in place; false when the game has no hook for them. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### clearAnimationRules()
 
 ```
-clearAnimationRules() -> bool
+clearAnimationRules(options?: AnimationRuleOptions) -> bool
 ```
 
-Ends every rule this mod set (`setAnimationRules`).
+Ends the rules of one of this mod's sets (`setAnimationRules`): the unnamed one, or the set `options` names. It needs no permission: a mod whose `actors.animate` the player takes back gives the game its animations back.
 
 | | |
 |---|---|
-| Permission | `actors.animate` |
+| Permission | `none` |
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `actors.clearAnimationRules` |
+| `options` | [AnimationRuleOptions](#animationruleoptions-record): Which of the mod's sets; left out, its unnamed one. |
 | Returns | `bool`: True when it had any. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
 
 ### answer()
 
@@ -5460,6 +5481,24 @@ JavaScript Longshot ships (`modapi/behaviour/runtime.js`), not schema functions:
 [behaviour.md](behaviour.md), and their types in `modapi/behaviour/longshot-behaviour.d.ts`, included in the API's `longshot.d.ts`.
 
 Permissions its members check: `actors.read`.
+
+## longshot/cinematics
+
+A mod's own cutscenes: scenes in files (shots, or a cinematic made in Blender), each played as what starts it comes (a flag, a map, a death, a hit, an item, a chest, a song), or by `scenes.play`. A scene needs the permissions of what it does. TypeScript Longshot ships, compiled by the game at its first import.
+
+JavaScript Longshot ships (`modapi/cinematics/index.ts`), not schema functions: its exports and their rules are in
+[cinematics.md](cinematics.md), and their types in `modapi/cinematics/longshot-cinematics.d.ts`, included in the API's `longshot.d.ts`.
+
+Permissions its members check: `state.read`, `state.write`, `camera.write`, `input.write`, `actors.read`, `actors.write`, `actors.animate`, `items.read`, `gfx.world`, `audio`, `storage`.
+
+## longshot/cinematics/content
+
+What a mod's scenes declare from its content module (`declareEnds`: the game's cutscenes they end early), and the readers of their files. TypeScript Longshot ships, compiled by the game at its first import.
+
+JavaScript Longshot ships (`modapi/cinematics/content.ts`), not schema functions: its exports and their rules are in
+[cinematics.md](cinematics.md), and their types in `modapi/cinematics/longshot-cinematics.d.ts`, included in the API's `longshot.d.ts`.
+
+Permissions its members check: `content.add`, `content.patch`.
 
 ## longshot/settings-host
 
@@ -9804,6 +9843,14 @@ An options record: every field may be left out. Which slot `clearAnimRate` ends 
 |---|---|---|---|
 | `slot` | `int` | The slot; left out, every slot this mod set a speed for on the actor. |  |
 
+### AnimationRuleOptions (record)
+
+An options record: every field may be left out. Which of the mod's sets of animation rules `setAnimationRules` and `clearAnimationRules` mean. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `set` | `string` | The set's name, the mod's own choice, 1 to 64 bytes; left out, the mod's unnamed set. |  |
+
 ### AnimationRule (record)
 
 An options record: every field may be left out. One rule of `setAnimationRules`: which of the game's animation plays it applies to (every field given must match; one left out matches every play) and what it does to them: `cancel` the play, or change its animation (`replace`), its `blend` or its `rate`. A cancel wins over the changes. Since 0.1.
@@ -11125,6 +11172,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.pauseMenu.addPage` | function |
 | `game.paused` | event |
 | `game.saveWriting` | event |
+| `game.skipsCutscenes` | function |
 | `game.songPlayed` | event |
 | `game.state` | function |
 | `game.state.timeOfDay` | field |

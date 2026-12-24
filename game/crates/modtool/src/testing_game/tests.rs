@@ -5176,6 +5176,21 @@ fn every_example_passes_its_tests(i: usize) {
     assert!(failed.is_empty(), "{passed} passed, {} failed:\n{}", failed.len(), failed.join("\n"));
 }
 
+/// longshot/cinematics' own tests (game/modapi/cinematics/test, a mod that imports it): each must pass.
+#[test]
+fn the_cinematics_module_passes_its_tests() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modapi/cinematics/test");
+    let r = super::run(&dir, None, false, &mut |_| {}).expect("a run");
+    let failed: Vec<String> = r
+        .tests
+        .iter()
+        .filter(|t| t.status.failed())
+        .map(|t| format!("{}: {}: {}", t.file, t.name, t.message.lines().take(8).collect::<Vec<_>>().join(" | ")))
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(r.counts().0 >= 50, "the tests found: {:?}", r.counts());
+}
+
 /// The examples' timed tests (TIMED's), alone, as a COST_TIMED mod's: each must pass, and at least one is found.
 #[test]
 fn every_example_passes_its_timed_tests() {

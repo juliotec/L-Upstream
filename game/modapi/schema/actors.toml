@@ -597,19 +597,28 @@ plays it is for (the actors, the slot, the animation state) and what it does to 
 cross-fade, a speed). The rules run on the game's own threads, as the play is asked, in the order given across all mods \
 (the first rule that matches a play is the one that applies to it, a mod's before the next mod's); the `animated` event \
 tells what was asked and what was done. A rule for an actor type or file knows the actor from the frame after it \
-appeared. At most 16 rules a mod, 64 in all. An empty list is `clearAnimationRules`. **Preview**: \
-docs/dev/reference/actors.md#animations."""
-params = [{ name = "rules", type = "list<AnimationRule>", doc = "The rules." }]
+appeared. A module or a part of the mod that keeps rules of its own names its set (`{ set: "duel" }`): each set is \
+replaced and cleared alone, and the mod's sets apply in the order they were first set. At most 16 rules a mod, its sets \
+together, 64 in all. An empty list is `clearAnimationRules`. **Preview**: docs/dev/reference/actors.md#animations."""
+params = [
+  { name = "rules", type = "list<AnimationRule>", doc = "The rules." },
+  { name = "options", type = "AnimationRuleOptions", optional = true, doc = "Which of the mod's sets these are; left out, its unnamed one." },
+]
 returns = { type = "bool", doc = "True when the rules are in place; false when the game has no hook for them." }
 throws = ["ArgumentError", "LimitError"]
 
 [[function]]
 name = "clearAnimationRules"
 since = "0.1"
-permission = "actors.animate"
+permission = "none"
 contexts = ["mod"]
-doc = "Ends every rule this mod set (`setAnimationRules`)."
+doc = """Ends the rules of one of this mod's sets (`setAnimationRules`): the unnamed one, or the set `options` names. \
+It needs no permission: a mod whose `actors.animate` the player takes back gives the game its animations back."""
+params = [
+  { name = "options", type = "AnimationRuleOptions", optional = true, doc = "Which of the mod's sets; left out, its unnamed one." },
+]
 returns = { type = "bool", doc = "True when it had any." }
+throws = ["ArgumentError"]
 
 [[function]]
 name = "answer"

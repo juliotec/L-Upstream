@@ -65,6 +65,8 @@ How to do one thing, each starting with an example:
   and Navi's lines.
 - [The title screen](title-menu.md): Continue taken over, for a save list of the mod's own.
 - [Camera](camera.md): the view each frame, an override, and the pause and HUD a photo mode asks for.
+- [Cutscenes](cinematics.md): scenes of the mod's own, written as files, and what starts them (a flag, a map, an enemy's
+  death, a hit, an item, a chest, a song).
 - [Actors](actors.md): the game's live actors, their handles and events, and changing them.
 - [Behaviour](behaviour.md): scripted components (a behaviour of your own for a type of actor) and behaviour trees.
 - [Items](items.md): checks, items reaching the inventory, and giving items.
