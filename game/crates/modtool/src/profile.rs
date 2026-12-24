@@ -945,7 +945,16 @@ impl Trust {
         trust::entry(&self.list, id, from).and_then(|e| e.raw("granted")).map(trust::names).unwrap_or_default()
     }
 
-    /// `key` of `id`'s copy `from` set (`"accepted"`: a code hash; `"granted"`: a JSON array of unsafe permissions),
+    /// The network permissions the player confirmed for `id`'s copy `from` (`trust::net_confirmed`).
+    #[must_use]
+    pub fn net(&self, id: &str, from: &str) -> Vec<String> {
+        let mut net =
+            trust::entry(&self.list, id, from).and_then(|e| e.raw("net")).map(trust::names).unwrap_or_default();
+        net.retain(|n| trust::is_net(n));
+        net
+    }
+
+    /// `key` of `id`'s copy `from` set (`"accepted"`: a code hash; `"granted"`, `"net"`: a JSON array of permissions),
     /// as `api::loader::trust::edit` checks and writes it (another copy's entry of the id started again).
     pub fn set(&mut self, id: &str, from: &str, key: &str, value: &str) -> Result<()> {
         let out = trust::edit(self.text.as_deref(), id, from, key, value)

@@ -112,23 +112,29 @@ fn build_json(r: &Row) -> Value {
     })
 }
 
-/// A row's trust: `{accepted, asks, observe_only, unsafe: {required, granted, missing}}`. `accepted`: its code (when it
-/// has any) is what the player accepted, or it has none, or needs no acceptance; `asks`: the game holds it until the
-/// player accepts its warning; `observe_only`: its code is its `sites.toml` alone under `hooks.observe` alone
-/// (`mods_stamp::observe_only`), taken with no acceptance and no warning, never asked again when it changes. A system
-/// mod is Longshot's own: accepted, granted what it lists.
+/// A row's trust: `{accepted, asks, observe_only, unsafe: {required, granted, missing}, net: {required, confirmed,
+/// missing}}` (`net`: the network permissions, whose `missing` the builder asks about in a confined game).
+/// `accepted`: its code (when it has any) is what the player accepted, or it has none, or needs no acceptance; `asks`:
+/// the game holds it until the player accepts its warning; `observe_only`: its code is its `sites.toml` alone under
+/// `hooks.observe` alone (`mods_stamp::observe_only`), taken with no acceptance and no warning, never asked again when
+/// it changes. A system mod is Longshot's own: accepted, granted what it lists.
 fn trust_json(r: &Row, m: Option<&ModManifest>, trust: Option<&Trust>, from: Option<&str>) -> Value {
+    let kept = |required: &[String], read: fn(&Trust, &str, &str) -> Vec<String>| {
+        if r.system { required.to_vec() } else { trust.zip(from).map(|(t, f)| read(t, &r.id, f)).unwrap_or_default() }
+    };
     let required: Vec<String> = m
         .map(|m| m.permissions.iter().map(ToString::to_string).filter(|p| api::loader::trust::is_unsafe(p)).collect())
         .unwrap_or_default();
-    let granted =
-        if r.system { required.clone() } else { trust.zip(from).map(|(t, f)| t.granted(&r.id, f)).unwrap_or_default() };
+    let net = m.map(ModManifest::network).unwrap_or_default();
+    let (granted, confirmed) = (kept(&required, Trust::granted), kept(&net, Trust::net));
     let missing: Vec<&String> = required.iter().filter(|p| !granted.contains(p)).collect();
+    let net_missing: Vec<&String> = net.iter().filter(|p| !confirmed.contains(p)).collect();
     json!({
         "accepted": r.system || !r.asks,
         "asks": r.asks,
         "observe_only": r.observe_only,
         "unsafe": {"required": required, "granted": granted, "missing": missing},
+        "net": {"required": net, "confirmed": confirmed, "missing": net_missing},
     })
 }
 
@@ -352,7 +358,8 @@ fn unbuilt_script_mods(st: &ModsState, entries: &[Value]) -> Vec<Value> {
                 "id": id, "name": e.name, "version": null, "kind": "system", "system": true, "native": false,
                 "required": e.required, "on": on, "live": false, "folder": null, "manifest": null,
                 "manifest_problem": null, "code_hash": null,
-                "trust": {"accepted": true, "asks": false, "unsafe": {"required": [], "granted": [], "missing": []}},
+                "trust": {"accepted": true, "asks": false, "unsafe": {"required": [], "granted": [], "missing": []},
+                    "net": {"required": [], "confirmed": [], "missing": []}},
                 "warning": null,
                 "build": {"code": "system", "held": null, "needs_build": false, "exefs": null, "modules": []},
                 "content": {"romfs_files": 0, "romfs_more": false, "cheats": 0, "exefs_patches": 0, "modules": 0},

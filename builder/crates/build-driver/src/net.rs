@@ -8,7 +8,7 @@
 //! ([`modtool::loading_mods`]: installed, switched on in the builder's own copy of `profile.json`, taken when the
 //! game started and changed only by the builder's `set_mods`; not held, its code accepted in `trust.json`; the
 //! development mods `LONGSHOT_DEV_MODS` names too), by the manifest of the one copy the loader chose, and only as far
-//! as the player confirmed its network in the builder's own window (the trust file's `"net"`,
+//! as the player confirmed its network in the builder's own window or a launcher's question (the trust file's `"net"`,
 //! `api::loader::trust::net_confirmed`, which the game cannot write). A grant for a mod whose network is not confirmed
 //! yet has the builder ask ([`Bounds::on_unconfirmed`]), however it was switched on (the game's Mods tab, the
 //! launcher, `longshot-builder mods enable`, an older profile). A development mod (`LONGSHOT_DEV_MODS`, the real

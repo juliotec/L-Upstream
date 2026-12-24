@@ -16,8 +16,9 @@
 //!
 //! `"accepted"` is the hash of the mod's code the player accepted, `"granted"` the permissions of the unsafe tier
 //! the player granted it ([`UNSAFE`]), and `"net"` the network permissions (`net:*`, `net.lan`, `net:<origin>`) the
-//! player confirmed in the builder's own window ([`is_net`]): a mod's network is held to them, whatever the game says. `profile.json`, which the confined game writes, keeps the order, the switches
-//! and the other grants; an `"accepted"` or an unsafe `"granted"` there counts for nothing. Its shape is the list's
+//! player confirmed in the builder's own window or a launcher's question ([`is_net`]): a mod's network is held to them,
+//! whatever the game says. `profile.json`, which the confined game writes, keeps the order, the switches and the other
+//! grants; an `"accepted"` or an unsafe `"granted"` there counts for nothing. Its shape is the list's
 //! ([`ModsList`]) without the switches. Written in place (never a new file moved over it), so the sandbox's read rule,
 //! made on the file at the start, holds for the whole run.
 //!

@@ -1,13 +1,16 @@
-//! `request_trust` `{id, permissions?}`: the builder's own confirmation window asks the player to trust a mod of the profile, and
-//! the answer is the player's alone. The game, the launcher and the command line ask this way; none records trust
-//! itself.
+//! `request_trust` `{id, permissions?}`: the builder's own confirmation window asks the player to trust a mod of the
+//! profile, and the answer is the player's alone. The game, the launcher and the command line ask this way; none records
+//! trust itself.
 //!
 //! What trust is, exactly as the game's loader reads it (api::loader::trust):
 //!
 //! - its code accepted: `trust.json`'s `"accepted"` set to `api::loader::code_hash` of its code files (its
 //!   `sites.toml`, and with `exefs` its ExeFS patches and code modules: `api::loader::folder_code_files`);
 //! - the unsafe tier's permissions its `mod.toml` requires (`memory.read`, `memory.write`, `hooks.unsafe`, `hooks.call`,
-//!   `native`, `exefs`) granted: `trust.json`'s `"granted"`, the ones it had kept. Optional ones stay the game's prompt's.
+//!   `native`, `exefs`) granted: `trust.json`'s `"granted"`, the ones it had kept. Optional ones stay the game's prompt's;
+//! - of the network permissions `permissions` names, those its `mod.toml` requires confirmed: `trust.json`'s `"net"`,
+//!   the builder's own question in a confined game (`build_driver::net`), so one yes answers both. Never when the game
+//!   asks: it has that question alone, once a run for each mod, whose no holds.
 //!
 //! The safe tier's grants (the entry's `"granted"` in `profile.json`) are written only when `permissions` names them
 //! (the Mods tab's permission page, with a channel). The game is untrusted, so the list is checked before anything is
@@ -21,14 +24,15 @@
 //!
 //! A launcher that has shown the player its own prompt says so (`confirmed`, `mod allow --yes`, never the game's):
 //! no window, the same checks and the same writes, and only when the files are still the `sha256` it showed
-//! (`content_changed` otherwise).
+//! (`content_changed` otherwise). It grants the unsafe permissions it names alone (its prompt said those), and `exefs`
+//! with the code it goes with; one the mod requires and it left out stays asked for, and is the reply's `missing`.
 
 use api::manifest::ManifestPermission;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
-use api::loader::trust::is_unsafe;
+use api::loader::trust::{is_net, is_unsafe};
 
 use crate::cx::{BuilderCx, Confirmation};
 use crate::modhook::Task;
@@ -66,20 +70,37 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &TrustArgs) -> Resu
     let trust = Trust::read(&dir)?;
     let code_hash = asked.info.code_hash();
     let wanted = checked(&asked, &args.permissions)?;
-    let mut unsafe_asked: Vec<String> =
-        asked.info.manifest.permissions.iter().map(ToString::to_string).filter(|p| is_unsafe(p)).collect();
+    let required: Vec<String> = asked.info.manifest.permissions.iter().map(ToString::to_string).collect();
+    // (confirmed: only what the asker says it showed; the builder's own window shows each)
+    let (mut unsafe_asked, left): (Vec<String>, Vec<String>) = required
+        .iter()
+        .filter(|p| is_unsafe(p))
+        .cloned()
+        .partition(|p| !args.confirmed || wanted.contains(p) || (p == "exefs" && code_hash.is_some()));
     let more: Vec<String> = wanted.iter().filter(|p| is_unsafe(p) && !unsafe_asked.contains(p)).cloned().collect();
     unsafe_asked.extend(more);
     let unsafe_had = trust.granted(id, &asked.from);
     let to_grant: Vec<String> = unsafe_asked.iter().filter(|p| !unsafe_had.contains(p)).cloned().collect();
     let safe_had = asked.entry.granted();
     let safe_grant: Vec<String> = wanted.iter().filter(|p| !is_unsafe(p) && !safe_had.contains(p)).cloned().collect();
+    let net_had = trust.net(id, &asked.from);
+    let mut net_grant = asked.info.manifest.network();
+    net_grant.retain(|p| task.caller != crate::ops::Caller::Game && wanted.contains(p) && !net_had.contains(p));
+    let missing: Vec<&String> = left.iter().filter(|p| !unsafe_had.contains(p)).collect();
+    let accepted = || {
+        let mut r = json!({ "accepted": true });
+        if !missing.is_empty() {
+            r["missing"] = json!(missing);
+        }
+        r
+    };
     let code_accepted = code_hash.as_ref().is_none_or(|h| trust.accepted(id, &asked.from).as_ref() == Some(h));
-    if code_accepted && to_grant.is_empty() && safe_grant.is_empty() {
-        return Ok(json!({ "accepted": true }));
+    if code_accepted && to_grant.is_empty() && safe_grant.is_empty() && net_grant.is_empty() {
+        return Ok(accepted());
     }
     task.check()?;
-    let all_grant: Vec<String> = to_grant.iter().chain(&safe_grant).cloned().collect();
+    let mut all_grant: Vec<String> = to_grant.iter().chain(&safe_grant).cloned().collect();
+    all_grant.extend(net_grant.iter().filter(|p| !safe_grant.contains(p)).cloned());
     let window = confirmation(&asked, code_hash.as_deref(), &unsafe_had, &all_grant);
     if !args.confirmed && !(cx.confirm)(&window) {
         return Ok(json!({ "accepted": false }));
@@ -99,14 +120,18 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &TrustArgs) -> Resu
         if let Some(h) = &code_hash {
             trust.set(id, &asked.from, "accepted", h)?;
         }
-        if !to_grant.is_empty() {
-            let mut all = trust.granted(id, &asked.from);
-            for p in &to_grant {
+        for (key, more, mut all) in
+            [("granted", &to_grant, trust.granted(id, &asked.from)), ("net", &net_grant, trust.net(id, &asked.from))]
+        {
+            if more.is_empty() {
+                continue;
+            }
+            for p in more {
                 if !all.contains(p) {
                     all.push(p.clone());
                 }
             }
-            trust.set(id, &asked.from, "granted", &serde_json::to_string(&all).unwrap_or_else(|_| "[]".into()))?;
+            trust.set(id, &asked.from, key, &serde_json::to_string(&all).unwrap_or_else(|_| "[]".into()))?;
         }
         trust.write()?;
         if !safe_grant.is_empty() {
@@ -120,11 +145,12 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &TrustArgs) -> Resu
         }
     }
     task.profile_changed(code_hash.is_some() || !to_grant.is_empty());
-    Ok(json!({ "accepted": true }))
+    Ok(accepted())
 }
 
 /// The permissions a request names, checked (the game is untrusted): at most [`TRUST_PERMISSIONS_MAX`], each known
-/// (`bad_args`) and declared by the mod (`refused`), each once.
+/// (`bad_args`) and declared by the mod (`refused`), each once, as its manifest writes it (`https://a:443` is
+/// `https://a`), which is how the profile and the trust file keep it.
 fn checked(asked: &Asked, names: &[String]) -> Result<Vec<String>, OpError> {
     if names.len() > TRUST_PERMISSIONS_MAX {
         return Err(OpError::new("bad_args", format!("at most {TRUST_PERMISSIONS_MAX} permissions")));
@@ -135,13 +161,14 @@ fn checked(asked: &Asked, names: &[String]) -> Result<Vec<String>, OpError> {
     let m = &asked.info.manifest;
     let mut out: Vec<String> = Vec::new();
     for n in names {
-        if !ManifestPermission::parse(n)
-            .is_some_and(|p| m.permissions.contains(&p) || m.optional_permissions.contains(&p))
-        {
+        let Some(p) = ManifestPermission::parse(n)
+            .filter(|p| m.permissions.contains(p) || m.optional_permissions.contains(p))
+            .map(|p| p.to_string())
+        else {
             return Err(OpError::refused(format!("{}: its mod.toml does not declare {n}", m.id)));
-        }
-        if !out.contains(n) {
-            out.push(n.clone());
+        };
+        if !out.contains(&p) {
+            out.push(p);
         }
     }
     Ok(out)
@@ -195,6 +222,9 @@ fn confirmation(asked: &Asked, code_hash: Option<&str>, unsafe_had: &[String], t
     // (granted on Accept: safe permissions too, which this is not said of)
     if to_grant.iter().any(|p| is_unsafe(p)) {
         body.push_str(" It needs permissions of the unsafe tier, which reach past what a mod is normally allowed.");
+    }
+    if to_grant.iter().any(|p| is_net(p)) {
+        body.push_str(" It asks for the network: what it may reach is listed below.");
     }
     body.push_str(" The game asked for this; the answer is yours, in Longshot's own window.");
     Confirmation {

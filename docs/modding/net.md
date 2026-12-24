@@ -44,7 +44,8 @@ optionalPermissions = ["net:https://api.example.org"]
   network", with the mod and the permissions. A yes is kept in the profile's `trust.json` as the mod's `"net"`
   (`"net": ["net:*", "net.lan"]`), a file the confined game can read and never write; until then the mod gets no
   network at all, this start or the next, whatever the game's own prompt said. The questions come one at a time; each
-  mod is asked about at most once a run, and a "no" holds until the game starts again. A window left unanswered (behind
+  mod is asked about at most once a run (never when the player allowed it in the launcher already: `mod allow` keeps
+  that yes in the same place), and a "no" holds until the game starts again. A window left unanswered (behind
   a fullscreen game) lets the next question come after 2 minutes, and an answer given in it later still counts. A
   development mod (`LONGSHOT_DEV_MODS`) is never asked: the developer chose it, so its required network is taken as
   confirmed, and the builder's log says so (the game's own grant still applies: it starts once its network is

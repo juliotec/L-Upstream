@@ -122,7 +122,7 @@ local paths. The game draws them as opaque images and never fetches anything its
 | `order` | `id`, one of *`up`*, *`down`*, *`to`* (a place from 1) | `{id, from, to, order}`; a system mod: `system_mod` | no |
 | `remove` | `id` (or a folder of `mods/` no entry names), *`all_profiles`* (bool; not from the game), *`keep_files`* (bool) | `{id, profiles, deleted}`: a mod of the profile's own folder has its files deleted unless `keep_files`; a folder: `{id: null, path, profiles: [], deleted}` | yes |
 | `set_mods` | `mods`: `[{id, on}]`, the profile's mods in their new order | the profile's mods | yes |
-| `request_trust` | `id`, *`permissions`* (names to grant), *`confirmed`* (bool: the asker's own prompt was accepted; never the game's), *`sha256`* (the content hash shown; needed with `confirmed`) | `{accepted}`; `content_changed` when the files are not `sha256` | yes |
+| `request_trust` | `id`, *`permissions`* (names to grant), *`confirmed`* (bool: the asker's own prompt was accepted; never the game's), *`sha256`* (the content hash shown; needed with `confirmed`) | `{accepted}`, and with `confirmed` `missing` (the unsafe permissions it requires that `permissions` left out); `content_changed` when the files are not `sha256` | yes |
 | `add_file` | `path`: a local `.lsmod`, `.zip`, RAR, 7z or mod folder (a RAR or 7z with `mod.toml` at its root or in its one top folder), *`plan`* (bool), *`replace`* (which mods it may replace, below) | `{id, version, sha256, replaced, grants_dropped, code, restart}`: copied into the profile's `mods/`; over a mod of the same id `refused` unless `replace` lets it, and a replace with other content drops its grants (`profile.json`'s `granted`, `trust.json`'s entry). With `plan`, only `{id, version, sha256, replaces, same_content, code, permissions}` | no |
 | `import` | `path`: a folder (emulator mods up to four folders deep) or a `.zip`, RAR or 7z, *`name`* (the one mod's name), *`plan`* (bool), *`replace`* (which mods it may replace, below) | `[{id, sha256, left_out, code, restart, replaced, grants_dropped}]`: each converted once into a manifest mod `local/<name>` in the profile's `mods/`. Two of one id are `refused` before anything is written, and so is one over the profile's mod of the same id that `replace` does not let it replace, all of them checked together and each named (as `add_file`: a mod only written down as copied in, or the very folder imported in its place, is none); with `replace` it takes its place (`replaced`), and one with other content drops its grants. With `plan`, nothing written: `[{id, kind: "import", sha256, replaces, same_content, code, permissions, left_out}]`, `sha256` the content hash the import would give it | no |
 | `store_gc` | *`dry_run`* (bool) | `{removed: [{id, version, hash}], in_grace: [{id, version, hash}], blobs: [sha256], freed}`: versions no profile pins and the blobs only they named ([the collection's rules](mod-store.md#the-collection-store_gc)); `freed` in bytes | no |
@@ -242,13 +242,18 @@ guard) with the mod's id and name, its source, its content hash and its permissi
 trust, on Decline nothing. Every front end asks this way: the game, the launcher and the command line never record
 trust themselves, and `set_mods` never changes a mod's `granted` list or the trust file.
 
-`permissions` names what to grant on Accept (the Mods tab's permission page). The game is untrusted, so before
-anything is shown: at most as many names as the schema has permissions (`TRUST_PERMISSIONS_MAX`), each a permission
-the schema knows (else `bad_args`) and one the mod's `mod.toml` declares, in `permissions` or `optionalPermissions`
-(else `refused`): nothing it did not declare is ever granted. Each grant is a fact of the window ("Granted on
-Accept"); only Accept writes it, an unsafe one into `trust.json`'s `granted`, a safe one into the profile entry's
-`granted`. What it writes into `trust.json` is bound to the copy of the mod the player was shown (the entry's `"from"`,
-[the trust file](sandbox.md#the-trust-file)), checked again under the lock; another copy of the id holds none of it.
+`permissions` names what to grant on Accept (the Mods tab's permission page). The game is untrusted, so before anything
+is shown: at most as many names as the schema has permissions and a mod has origins (`TRUST_PERMISSIONS_MAX`), each a
+permission the schema knows (else `bad_args`) and one the mod's `mod.toml` declares, in `permissions` or
+`optionalPermissions` (else `refused`): nothing it did not declare is ever granted. Each grant is a fact of the window
+("Granted on Accept"); only Accept writes it, an unsafe one into `trust.json`'s `granted`, a safe one into the profile
+entry's `granted`. A network permission named (`net:*`, `net.lan`, `net:<origin>`) that the mod requires is also kept in
+`trust.json`'s `net`, the builder's own confirmation for a confined game ([net.md](../../modding/net.md)), so the player
+is asked once; never when the game asks, which has the builder's network question alone. With `confirmed` the asker's
+own prompt said what is granted: the unsafe tier's permissions it names are, and `exefs` with the code it goes with; one
+it left out is not, and is the reply's `missing`. What it writes into `trust.json` is bound to the copy of the mod the
+player was shown (the entry's `"from"`, [the trust file](sandbox.md#the-trust-file)), checked again under the lock;
+another copy of the id holds none of it.
 
 ### A save's progress
 

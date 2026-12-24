@@ -388,7 +388,8 @@ the builder then trusts: each op holds what it is given to its own rule.
   a folder or a package) requires (an optional permission is never in the bound: its yes is
   `profile.json`'s). The bound is the manifest of the copy the game's loader would load, for a mod switched on in
   the builder's own copy of `profile.json` (taken at the start, changed only by its `set_mods`; `modtool::loading_mods`),
-  and only the network permissions the player confirmed in the builder's own window, kept in `trust.json`'s `"net"`
+  and only the network permissions the player confirmed in the builder's own window or a launcher's question
+  (`mod allow`), kept in `trust.json`'s `"net"`
   ([net.md](../../modding/net.md); asked at the game's `set_mods` and at the first grant of a loaded mod not confirmed
   yet, one question at a time, each mod once a run, `build_driver::net_ask`; a `LONGSHOT_DEV_MODS` mod confirmed by the
   developer's environment): a disabled, held or unconfirmed mod, or an id two copies claim, gets nothing, and a

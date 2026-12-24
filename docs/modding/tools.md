@@ -789,7 +789,9 @@ and `manifest` `null`. Only `build-state` needs the game: on a profile not set u
     `null` when its `mod.toml` is refused, and `manifest_problem` is then `{"field", "text"}`, `field` the top-level key
     at fault (`""` the file itself).
   - `code_hash`: the hash of its own code (its `sites.toml`, and with `exefs` its ExeFS patches), `null` without.
-    `trust`: `{"accepted", "asks", "observe_only", "unsafe": {"required", "granted", "missing"}}`: `accepted` its code
+    `trust`: `{"accepted", "asks", "observe_only", "unsafe": {"required", "granted", "missing"}, "net": {"required",
+    "confirmed", "missing"}}` (`net`: its network permissions, whose `missing` the builder's own window asks about when the
+    game runs in the sandbox): `accepted` its code
     is what the player accepted (or it has none, or needs no acceptance); `asks` the game holds it until the player
     accepts `warning`, the text the Mods tab shows (`null` when it asks nothing); `observe_only` its code is its
     `sites.toml` alone under `hooks.observe` alone, taken with no acceptance and no warning
@@ -934,6 +936,11 @@ source, content and code hashes, code files and permissions), and **only the pla
 code is accepted and the unsafe tier its `mod.toml` requires granted; each `--grant` is one more permission it
 declares, granted on Accept too. A coding agent cannot answer the window. Exit 1 when the player declines. Result:
 `{"accepted"}`.
+
+A launcher that asked the player in its own prompt passes `--yes --sha256 <content hash shown>` and names every
+permission it showed (`--permissions a,b`): no window, and of the unsafe tier only the ones named are granted (`exefs` with
+the code it goes with). One the mod requires and the launcher left out is the result's `"missing"`, and the game still asks
+for it. A network permission the mod requires, once named, is confirmed for a game in the sandbox too.
 
 ## What the builder's tools do not do yet
 

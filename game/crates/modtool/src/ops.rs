@@ -546,12 +546,12 @@ pub struct TrustArgs {
     /// The mod's id (installed in the profile).
     pub id: String,
     /// Permissions to grant on Accept (the Mods tab's permission page): each one the mod's `mod.toml` declares
-    /// (`permissions` or `optionalPermissions`), at most [`TRUST_PERMISSIONS_MAX`]. Empty: its code and the unsafe
-    /// tier it requires, as before.
+    /// (`permissions` or `optionalPermissions`), at most [`TRUST_PERMISSIONS_MAX`]. Empty: its code, and in the builder's
+    /// window the unsafe tier it requires.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<String>,
     /// The asker has shown the player its own prompt and the player accepted (a launcher's `mod allow --yes`): no
-    /// window. Never from the game; needs `sha256`.
+    /// window, and of the unsafe tier only what `permissions` names. Never from the game; needs `sha256`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirmed: bool,
     /// The content hash the player was shown (`details`' or `installed`'s): refused when the files are not it now.
@@ -559,8 +559,8 @@ pub struct TrustArgs {
     pub sha256: Option<String>,
 }
 
-/// The most permissions one `request_trust` names: every permission the schema has.
-pub const TRUST_PERMISSIONS_MAX: usize = api::bindings::Permission::ALL.len();
+/// The most permissions one `request_trust` names: every one the schema has, and a mod's origins (`net:<origin>`).
+pub const TRUST_PERMISSIONS_MAX: usize = api::bindings::Permission::ALL.len() + api::manifest::NET_MAX;
 
 /// `resolve`'s arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -142,6 +142,27 @@ fn request_trust_declined_writes_nothing() {
     assert_eq!(fact("Granted on Accept"), "memory.read");
 }
 
+/// The game's own request never confirms a mod's network for the builder, whatever it names and the player accepts:
+/// that has the builder's question, once a run for each mod (`build_driver::net_ask`), whose no holds.
+#[test]
+fn a_games_request_never_confirms_the_network() {
+    const ORIGIN: &str = "net:https://a.example.org";
+    let s = Scratch::new("trust-game-net");
+    let manifest = json!({"id": "me/net", "name": "Net", "version": "1.0.0", "api": "0.3", "runtime": "js",
+        "entry": "main.js", "permissions": [ORIGIN]});
+    s.write("mods/net/mod.toml", crate::testing::toml_of(&manifest.to_string()));
+    s.write("mods/net/main.js", "");
+    s.write("profile.json", r#"{"v": 1, "mods": [{"id": "me/net", "path": "mods/net", "on": true}]}"#);
+    let mut b = FakeBuilder::new("trust-game-net");
+    b.profile_dir = Some(s.path().to_path_buf());
+    b.accept = true;
+    let (r, _) = game(&b, "request_trust", json!({"id": "me/net", "permissions": [ORIGIN]}));
+    assert_eq!(r.expect("answered")["accepted"], true);
+    let from = crate::profile::from_in(s.path(), "me/net");
+    let text = std::fs::read(s.path().join(crate::profile::TRUST_FILE)).ok();
+    assert_eq!(api::loader::trust::net_confirmed(text.as_deref(), "me/net", &from), Vec::<String>::new());
+}
+
 #[test]
 fn request_trust_accepted_is_what_the_loader_reads() {
     let s = profile("ops-accept");
