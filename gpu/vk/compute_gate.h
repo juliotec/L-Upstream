@@ -13,7 +13,8 @@
 // while the weights of all of them fit in what was available past kReserveMB when the first one started, and the system
 // still has its weight available past kReserveMB now (for whatever else took the memory meanwhile). One always starts
 // when none runs; never more than kMost. A worker whose compile has to wait, waits: its program is compiled when its
-// turn comes, never left out. The pinned programs of 2,000 phis or more (SPIR-V's OpPhi: Stage::phis) are the ones that
+// turn comes, never left out. (The renderer's own small pipelines, which a frame waits for, take theirs at once:
+// Gate::enter_now.) The pinned programs of 2,000 phis or more (SPIR-V's OpPhi: Stage::phis) are the ones that
 // took minutes and gigabytes: 7a548525c239b91b (2,534 phis) 7.6 GB and 531 s, abccf81b45c5eb50 (2,190, in the shipped
 // list) past 5.6 GB and not done after 15 minutes; others there took 24-34 s and 1-2.2 GB, and nothing below 2,000 took more
 // than 2.2 GB. So a pinned compile of kHeavyPhis or more weighs kHeavyMB: beside it only what still fits. The preparation's
@@ -262,9 +263,19 @@ public:
             // (a look every 250 ms as well as at each leave(): memory comes back without one, and stop() is only asked here)
             cv.wait_for(lk, std::chrono::milliseconds(250));
         }
-        running_++, running_mb_ += weight_mb;
-        most_ = std::max(most_, running_);
+        start(weight_mb);
         return true;
+    }
+    /// A turn at once, whatever runs, for one of the renderer's own small pipelines (vk_draw.cpp shared_compute_pipeline): the
+    /// thread that replays the frame makes it, and the picture stands still meanwhile. In line, one waited 9 minutes for a mesh
+    /// fallback compile the start had left in the driver (Mesa's Intel driver, 16 GB: Longshot #3313). That one thread makes
+    /// them all, so the compiles go past the limit or the budget by one of these at most, less than kReserveMB keeps free. It
+    /// counts as any other while it runs, so nothing more starts because of it. leave(weight_mb) gives the turn back
+    template <class Avail>
+    void enter_now(uint64_t weight_mb, Avail&& avail) {
+        std::lock_guard lk(mu);
+        if (by_memory_ && refresh_ && !running_) budget_mb_ = budget_for(avail());   // (a batch starts, as in enter)
+        start(weight_mb);
     }
     void leave(uint64_t weight_mb) {
         {
@@ -280,6 +291,10 @@ public:
     }
 
 private:
+    void start(uint64_t weight_mb) {   // (mu held)
+        running_++, running_mb_ += weight_mb;
+        most_ = std::max(most_, running_);
+    }
     std::mutex mu;
     std::condition_variable cv;
     unsigned limit_ = 0, running_ = 0, most_ = 0;

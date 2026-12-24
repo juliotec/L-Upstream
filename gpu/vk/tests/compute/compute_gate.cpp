@@ -291,14 +291,54 @@ void budget_refreshes() {
     expect(!fixed.enter(kAmdHeavyMB, [&] { return avail.load(); }, [&] { return stops++ > 0; }), "a set budget is not worked out again");
     fixed.leave(kAmdHeavyMB);
 }
+void own_past_the_line() {
+    // (#3313: about 3 GB past the reserve, one mesh fallback compile of 8 GB by its weight in the driver)
+    using compute_gate::kHeavyMB;
+    const auto avail = [] { return kReserveMB + 3000; };
+    const auto now = [] { return true; };   // (enter: false where it would wait)
+    compute_gate::Gate gate;
+    gate.set(0, true, 0, true);
+    expect(gate.enter(kHeavyMB, avail, now), "the large compile starts: none runs");
+    expect(!gate.enter(kFreeMB, avail, now), "a game program's compile waits behind it");
+    unsigned most = 0;
+    uint64_t waits = 0, waits_before = 0;
+    gate.seen(&most, &waits_before);
+    gate.enter_now(kFreeMB, avail);
+    gate.seen(&most, &waits);
+    expect(most == 2 && waits == waits_before, "the renderer's own starts beside it, with no wait");
+    gate.leave(kHeavyMB);
+    expect(!gate.enter(kHeavyMB, avail, now), "it counts: the next large compile waits while it runs");
+    expect(gate.enter(kFreeMB, avail, now), "a small one fits beside it");
+    gate.leave(kFreeMB);
+    gate.leave(kFreeMB);
+    expect(gate.enter(kHeavyMB, avail, now), "and the large one starts once both left: the counts are back to none");
+    gate.leave(kHeavyMB);
+    // (the first of a batch: the budget worked out for it, as enter does)
+    std::atomic<uint64_t> room{0};
+    compute_gate::Gate first;
+    first.set(0, true, 0, true);
+    room = kReserveMB + 2 * kFreeMB;
+    first.enter_now(kFreeMB, [&] { return room.load(); });
+    expect(first.enter(kFreeMB, [&] { return room.load(); }, now), "one more fits beside the renderer's own, by the memory it found");
+    // (an asked limit: past it by one, and it still holds for the others until the running are under it again)
+    compute_gate::Gate asked;
+    asked.set(2, false);
+    expect(asked.enter(kFreeMB, avail, now) && asked.enter(kFreeMB, avail, now), "the two asked for");
+    asked.enter_now(kFreeMB, avail);
+    asked.leave(kFreeMB);
+    expect(!asked.enter(kFreeMB, avail, now), "one of the two left: the renderer's own has its place");
+    asked.leave(kFreeMB);
+    expect(asked.enter(kFreeMB, avail, now), "under the limit again");
+}
 }   // namespace
 
-TEST_CASE("the compute gate: the budget, the rule, the gate under threads, a stop, memory coming back") {
+TEST_CASE("the compute gate: the budget, the rule, the gate under threads, a stop, memory coming back, the renderer's own past the line") {
     rules();
     gate();
     stopped();
     memory_returns();
     budget_refreshes();
+    own_past_the_line();
 }
 #include "source_text.h"
 #include <filesystem>
@@ -317,11 +357,11 @@ static std::string trim(const std::string& s) {
 
 TEST_CASE("every compile of a game compute program takes its turn at the gate first") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
-    const std::string cached = fn(draw, "VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {");
-    CHECK(src_at(cached, "const ComputeTurn turn(*ci);") < src_at(cached, "create_cached(guarded_compute_held, ci, pl)"));
+    const std::string cached = fn(draw, "VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl, bool own = false) {");
+    CHECK(src_at(cached, "const ComputeTurn turn(*ci, own);") < src_at(cached, "create_cached(guarded_compute_held, ci, pl)"));
     // (#3826 F1: the caches asked before the turn compile nothing, so a warm start's hits do not wait behind a cold compile)
     {
-        const std::string probe = cached.substr(0, src_at(cached, "const ComputeTurn turn(*ci);"));
+        const std::string probe = cached.substr(0, src_at(cached, "const ComputeTurn turn(*ci, own);"));
         CHECK_MESSAGE(src_has(probe, "ask.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;"),
                       "cached_compute asks the caches before its turn without FAIL_ON_PIPELINE_COMPILE_REQUIRED: it would compile beside the gate");
     }
@@ -401,7 +441,10 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     CHECK(src_has(own_fn, "if (!turn.ok()) return"));
     CHECK(src_at(own_fn, "compute_described = {};") < src_at(own_fn, "const ComputeTurn turn(*ci);"));
     const std::string shared = fn(draw, "VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out) {");
-    CHECK(src_at(shared, "compute_described = {};") < src_at(shared, "cached_compute(ci, out)"));
+    CHECK(src_at(shared, "compute_described = {};") < src_at(shared, "cached_compute(ci, out, true)"));
+    // (#3313: that one alone passes the line; every compile of a game program's waits in it)
+    CHECK_MESSAGE(src_count(draw, "cached_compute(ci, out, true)") == 1, "another caller of cached_compute passes the gate's line");
+    CHECK(src_count(draw, "gate->enter_now(") == 1);
     CHECK_MESSAGE(src_at(turn, "prepare_compiled();") < src_at(turn, "compiling.erase(mine);"), "the watchdog can race the completion");
     CHECK_MESSAGE(src_at(turn, "gate->leave(weight);") < src_at(turn, "malloc_trim(0);"), "the memory handed back before the turn");
     const std::string weigh = fn(draw, "uint64_t compute_weight(const VkComputePipelineCreateInfo& ci) {");

@@ -3179,7 +3179,8 @@ VkResult cached_graphics(const VkGraphicsPipelineCreateInfo* ci, VkPipeline* pl)
 /// of the game's large compute programs holds gigabytes while it compiles, and one per preparation worker does not fit in
 /// 32 GB. On RADV with an integrated GPU too: a first start making the mesh fallback's compute pipelines on every CPU runs a
 /// 12 GB PC out of memory. On AMD's proprietary driver too: 12 to 24 of its compiles at once froze 16 GB Windows PCs paging,
-/// in the preparation and at the start (#3621, #3692). RX_VK_COMPUTE_AT_ONCE=<n>: at most n on any GPU, 0: no limit
+/// in the preparation and at the start (#3621, #3692). RX_VK_COMPUTE_AT_ONCE=<n>: at most n on any GPU, 0: no limit.
+/// The game's programs: one of the renderer's own small pipelines may run beside them (Gate::enter_now)
 uint64_t memory_available_mb() {
 #ifdef _WIN32
     MEMORYSTATUSEX m{};
@@ -3208,19 +3209,19 @@ compute_gate::Gate& compute_compiles() {
         if (const int set = settings_start().compute_compiles_at_once; set > 0) {
             const unsigned n = (unsigned)std::clamp(set - 1, 0, 64);
             gate.set(n, false);
-            if (n) logf("vk: compute pipelines: at most %u compiled at once (compute_compiles_at_once)", n);
-            else logf("vk: compute pipelines: no limit on how many are compiled at once (compute_compiles_at_once=1)");
+            if (n) logf("vk: the game's compute pipelines: at most %u compiled at once (compute_compiles_at_once)", n);
+            else logf("vk: the game's compute pipelines: no limit on how many are compiled at once (compute_compiles_at_once=1)");
         } else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
             gate.set(0, true, budget, true);
             if (!budget)
-                logf("vk: compute pipelines: one compiled at a time (Mesa's Intel compiler holds a lot for a large one, and %s; "
+                logf("vk: the game's compute pipelines: one compiled at a time (Mesa's Intel compiler holds a lot for a large one, and %s; "
                      "RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
                      avail == compute_gate::kUnknownMB ? "the system does not say how much memory is available"
                                                        : "little memory is available");
             else
-                logf("vk: compute pipelines: as many compiled at once as %llu MB hold (%llu MB available now, %llu left to the PC), "
+                logf("vk: the game's compute pipelines: as many compiled at once as %llu MB hold (%llu MB available now, %llu left to the PC), "
                      "%llu MB for one held to 32 lanes (%llu MB with %u phis or more, %llu MB for a mesh fallback stage) and %llu MB for "
                      "another, at most %u (Mesa's Intel compiler; RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
                      (unsigned long long)budget, (unsigned long long)avail, (unsigned long long)compute_gate::kReserveMB,
@@ -3234,11 +3235,11 @@ compute_gate::Gate& compute_compiles() {
             const uint64_t budget = compute_gate::budget_for(avail);
             gate.set(0, true, budget, true);
             if (!budget)
-                logf("vk: compute pipelines: one compiled at a time (RADV, an integrated GPU, and %s; RX_VK_COMPUTE_AT_ONCE=<n> or 0 "
+                logf("vk: the game's compute pipelines: one compiled at a time (RADV, an integrated GPU, and %s; RX_VK_COMPUTE_AT_ONCE=<n> or 0 "
                      "says otherwise)", avail == compute_gate::kUnknownMB ? "the system does not say how much memory is available"
                                                                           : "little memory is available");
             else
-                logf("vk: compute pipelines: as many compiled at once as %llu MB hold (%llu MB available now, %llu left to the PC), "
+                logf("vk: the game's compute pipelines: as many compiled at once as %llu MB hold (%llu MB available now, %llu left to the PC), "
                      "%llu MB for one of %u phis or more, %llu MB of %u or more, %llu MB for another, at most %u; one at a time without "
                      "the memory (RADV, an integrated GPU, %llu MB of RAM; RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
                      (unsigned long long)budget, (unsigned long long)(avail == compute_gate::kUnknownMB ? 0 : avail),
@@ -3255,7 +3256,7 @@ compute_gate::Gate& compute_compiles() {
             char now[64];
             if (avail == compute_gate::kUnknownMB) snprintf(now, sizeof now, "the system does not say what is available");
             else snprintf(now, sizeof now, "%llu MB available now", (unsigned long long)avail);
-            logf("vk: compute pipelines: as many compiled at once as %llu MB hold (%s, %s; %llu left to the PC), %llu MB for a "
+            logf("vk: the game's compute pipelines: as many compiled at once as %llu MB hold (%s, %s; %llu left to the PC), %llu MB for a "
                  "mesh fallback stage or one held to 32 lanes, %llu MB for another, at most %u; one at a time without the memory "
                  "(AMD's driver; RX_VK_COMPUTE_AT_ONCE=<n> or 0 says otherwise)",
                  (unsigned long long)budget, now,
@@ -3382,14 +3383,16 @@ thread_local const std::atomic<bool>* compute_turn_cancel = nullptr;
 thread_local bool compute_turn_cancelled = false;
 /// A compile's turn at the gate, for as long as it lives. A create call that only asks the caches compiles nothing and takes
 /// none. ok(): false when the preparation was stopped (the window closed) while this one waited, or the program is one the
-/// driver is not given (compute_refused): it is not compiled.
+/// driver is not given (compute_refused): it is not compiled. own: one of the renderer's own small pipelines, which takes its
+/// turn at once (compute_gate.h enter_now).
 /// A long compile hands the memory it freed back to the system as it leaves (compute_gate.h trims)
 struct ComputeTurn {
-    explicit ComputeTurn(const VkComputePipelineCreateInfo& ci)
+    explicit ComputeTurn(const VkComputePipelineCreateInfo& ci, bool own = false)
         : gate((ci.flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) ? nullptr : &compute_compiles()),
           weight(compute_weight(ci)) {
         if (gate && compute_refused(compute_described, compute_pinned(ci))) gate = nullptr, stopped = true;
-        if (gate && !gate->enter(weight, memory_available_mb, [] {
+        if (gate && own) gate->enter_now(weight, memory_available_mb);
+        else if (gate && !gate->enter(weight, memory_available_mb, [] {
                 return prepare_stopped() || (compute_turn_cancel && compute_turn_cancel->load(std::memory_order_relaxed));
             }))
             gate = nullptr, stopped = true, compute_turn_cancelled = true;
@@ -3431,7 +3434,8 @@ private:
     std::chrono::steady_clock::time_point began;
     std::list<ComputeCompiling>::iterator mine;
 };
-VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {
+/// (own: one of the renderer's own, as ComputeTurn takes it)
+VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl, bool own = false) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("cached_compute (pipeline compile)");
 #endif
@@ -3447,7 +3451,7 @@ VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {
     }
     // (the turn first, Intel's lock inside it: a worker that held the lock while it waited for a turn would block the compiles
     // that have theirs, and those hold the memory it waits for)
-    const ComputeTurn turn(*ci);
+    const ComputeTurn turn(*ci, own);
     if (!turn.ok()) return *pl = VK_NULL_HANDLE, VK_ERROR_OUT_OF_HOST_MEMORY;   // (stopped while it waited, or refused: not compiled)
     IntelDriverGate gate(compiles_nothing(ci->flags));
     if (gate.busy) return intel_gate_busy();
@@ -8102,7 +8106,8 @@ bool uniform_snapshot_on() {   // (vk_internal.h: ub_snapshot_wanted's answer fo
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out) {
     // (not a game program: ComputeTurn must not weigh, refuse or name it as the game program this thread described last)
     compute_described = {};
-    return cached_compute(ci, out);
+    // (made on the thread that replays the frame, or before the game: never in line behind the workers' compiles, #3313)
+    return cached_compute(ci, out, true);
 }
 /// (longshot) A pipeline cache of the caller's own in the game folder's cache/ (vk_fsr4.cpp: AMD FSR 4's unrolled layers). Apart
 /// from the translator's files, which pcache_drop_stale drops when the translator changes (most updates): what goes in it is not

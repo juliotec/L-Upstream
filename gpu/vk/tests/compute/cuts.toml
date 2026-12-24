@@ -4,3 +4,17 @@
 [warm_computes_apart]
 source = "gpu/vk/vk_draw.cpp"
 block = "size_t warm_computes_apart(const std::function<void(size_t done, size_t total)>& progress, const std::function<void(Program&)>& warm,\n"
+
+# (compute_own_turn: a compile's turn at the gate, and the renderer's own pipelines through it, #3313)
+[compute_turn]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct ComputeTurn {", "/// (longshot) What a compute program's pipeline is made from: its one stage"]
+
+[[compute_turn.mutant]]
+name = "the renderer's own pipeline waits in line"
+replace = [["if (gate && own) gate->enter_now(weight, memory_available_mb);\n        else if (gate &&", "if (gate &&"]]
+output = "before its own small pipeline"
+
+[compute_shared_pipeline]
+source = "gpu/vk/vk_draw.cpp"
+block = "VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out) {"

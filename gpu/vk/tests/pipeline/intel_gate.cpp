@@ -28,7 +28,7 @@ struct LsSettings { int intel_shader_compiles = 0; } start_settings;
 static const LsSettings& settings_start() { return start_settings; }
 static VkResult intel_gate_busy() { return VK_PIPELINE_COMPILE_REQUIRED; }
 struct ComputeTurn {
-    explicit ComputeTurn(const VkComputePipelineCreateInfo&) {}
+    explicit ComputeTurn(const VkComputePipelineCreateInfo&, bool = false) {}
     bool ok() const { return true; }
 };
 // (the driver: a build waits up to 150 ms for a second to come in beside it, so side by side shows as 2)

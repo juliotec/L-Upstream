@@ -188,7 +188,7 @@ parts = [{block = "bool intel_compiles_side_by_side() {"}, {block = "bool intel_
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool compiles_nothing(VkPipelineCreateFlags flags) {"},
          {block = "VkResult cached_graphics(const VkGraphicsPipelineCreateInfo* ci, VkPipeline* pl) {"},
-         {block = "VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {"}]
+         {block = "VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl, bool own = false) {"}]
 
 # (gpl_libraries: gpl_part and gpl_build_cold, the stage libraries a draw asks for)
 [gpl_cold]
