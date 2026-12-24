@@ -251,6 +251,10 @@
   "does": "A guest indirect call (BLR): the site's remembered target, or site_call.",
   "source": "read"
  },
+ "a64_ijump_cut": {
+  "does": "A guest indirect jump that may go to the rest of a function or to a whole one (a mod's patch): looks up which registers its target gives the caller, then jumps.",
+  "source": "read"
+ },
  "a64_ijump_site": {
   "does": "A guest indirect jump (BR) that is not a jump table: the site's remembered target, or site_call.",
   "source": "read"

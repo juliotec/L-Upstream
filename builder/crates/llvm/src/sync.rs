@@ -72,6 +72,13 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// Those of [`own`]'s that are in the context when it returns as it means its caller to have them. Any other holds
+    /// there what the last store left, and is its caller's still. (A [`Shape::cut`] function goes on to code that does
+    /// either, and puts the second kind back: `a64_ijump_cut`.)
+    pub fn gives(&self) -> u128 {
+        if self.cut { own() } else { own() & self.changes & self.returns }
+    }
+
     /// A [`Shape::cut`] function's.
     fn cut() -> Summary {
         Summary { reads: every(), returns: every(), changes: own(), cut: true }
@@ -140,6 +147,8 @@ pub struct Shape {
     used: u128,
     /// Its summary says every location ([`Shape::cut`]).
     cut: bool,
+    /// Its caller may be one that reads what it changes ([`Shape::jumped_to`]).
+    jumped_to: bool,
 }
 
 /// A stretch of a block, backwards: reads and writes between two calls (what is read before it is `read`, or what is
@@ -274,13 +283,20 @@ impl Shape {
         // memory is there for other code to load, and so is one to a place whose address it gives away, or that it
         // loads into something else)
         let used = f.blocks().flat_map(|(_, b)| used(f, b, |v| wide.contains(&v))).fold(0, |acc, v| acc | locs(&v));
-        Shape { blocks, starts: entries, used, cut: false }
+        Shape { blocks, starts: entries, used, cut: false, jumped_to: false }
     }
 
     /// This one, of a function another entry cuts in two, where code not known here jumps from one part to the other
     /// with what the first left in any register: each may read any and change any ([`summarize_all`]).
     pub fn cut(mut self) -> Shape {
         self.cut = true;
+        self
+    }
+
+    /// This one, of a function that a [`Shape::cut`] one may jump on to for a caller that reads what it changes of
+    /// [`own`]'s: it stores those where it returns, whoever its direct callers are.
+    pub fn jumped_to(mut self) -> Shape {
+        self.jumped_to = true;
         self
     }
 
@@ -297,6 +313,7 @@ impl Shape {
         self.starts.extend(other.starts.iter().map(|b| b + n));
         self.used |= other.used;
         self.cut |= other.cut;
+        self.jumped_to |= other.jumped_to;
         let blocks = other.blocks.into_iter();
         self.blocks.extend(blocks.map(|(items, outs)| (items, outs.into_iter().map(moved).collect())));
         self
@@ -499,6 +516,10 @@ pub fn summarize_all(shapes: &BTreeMap<u64, Shape>, host: &BTreeMap<u64, Option<
         if let Some(s) = sums.get_mut(&t) {
             s.returns = every();
         }
+    }
+    for e in shapes.iter().filter(|(_, sh)| sh.jumped_to).map(|(e, _)| e) {
+        let s = sums.get_mut(e).expect("a shape's");
+        s.returns |= s.changes;
     }
     settle(&shapes, |e| {
         let after = shapes[&e].after_calls(&sums, sums[&e].returns);
@@ -790,8 +811,9 @@ fn leaves(f: &Function, b: usize, sums: &Summaries) -> u128 {
 }
 
 /// Those of [`own`]'s that a caller reads after `f`, where block `b` goes on to code not known here: that gives them
-/// back, but leaves anything in their places in the context. (After one that is [`Shape::cut`], that code may be the
-/// rest of `f`, which leaves there what the caller had, and `f` its own.)
+/// back, but leaves anything in their places in the context. (One that is [`Shape::cut`] may go on to the rest of
+/// itself, which leaves there what the caller had, and `f` its own: its jump tells them apart as it runs, by where it
+/// goes, `a64_ijump_cut`.)
 fn after_jump(f: &Function, b: usize, sums: Option<&Summaries>) -> u128 {
     match f.block(BlockId(b as u32)).term {
         Some(Term::IndirectJump(_) | Term::Switch { .. }) => {

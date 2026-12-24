@@ -99,7 +99,11 @@ fn build_ptrhash(fns: &[u32]) -> Option<(u32, u32, Vec<u8>, Vec<u32>)> {
 /// `table.c`: every function's entry and code, ascending (a64_rt.c's `a64_lookup` searches it), a build-time
 /// PtrHash table for O(1) indirect call resolution, and each hooked address's `f_<address>`, a call of its host
 /// function with the context itself.
-pub fn table_c(plan: &Plan) -> String {
+///
+/// With the program's summaries, where one is of a function cut in two ([`llvm::Shape::cut`]), also `a64_ijump_cut`,
+/// the jumps of those functions, and which registers each function gives such a jump's caller
+/// ([`llvm::Summary::gives`]).
+pub fn table_c(plan: &Plan, sums: Option<&llvm::Summaries>) -> String {
     let fns: BTreeSet<u64> = plan.functions.keys().chain(plan.hooks.keys()).copied().collect();
     let fns32: Vec<u32> = fns.iter().filter_map(|&a| u32::try_from(a).ok().filter(|&x| x != 0)).collect();
     let mut s = String::with_capacity(fns.len() * 96);
@@ -161,8 +165,78 @@ pub fn table_c(plan: &Plan) -> String {
     for (a, n) in &plan.hooks {
         let _ = writeln!(s, "void f_{a:08x}(A64CtxBiased *A64_NOESC c) {{ {n}(a64_ctx_unbias(c)); }}");
     }
+    if let Some(sums) = sums.filter(|sums| sums.values().any(|x| x.cut)) {
+        s.push_str(&ijump_cut_c(plan, sums));
+    }
     s
 }
+
+/// The bits of `cut_gives` in [`IJUMP_CUT`]: X19 to X28, then V8 to V15.
+fn own_bits(set: u128) -> u32 {
+    let own = (19..=28).map(mir::Loc::X).chain((8..=15).map(mir::Loc::V));
+    (0..).zip(own).filter(|(_, l)| set & l.bit() != 0).fold(0, |bits, (i, _)| bits | 1 << i)
+}
+
+/// `a64_ijump_cut` and its tables.
+fn ijump_cut_c(plan: &Plan, sums: &llvm::Summaries) -> String {
+    let gives = |&e: &u64| Some((u32::try_from(e).ok()?, own_bits(sums.get(&e)?.gives()))).filter(|g| g.1 != 0);
+    let rows: Vec<(u32, u32)> = plan.functions.keys().filter_map(gives).collect();
+    let list = |of: fn(&(u32, u32)) -> u32| rows.iter().map(|r| format!("{:#x},\n", of(r))).collect::<String>();
+    format!(
+        "static const uint32_t cut_addr[] = {{\n{}}};\nstatic const uint32_t cut_gives[] = {{\n{}}};\n{IJUMP_CUT}",
+        list(|r| r.0),
+        list(|r| r.1)
+    )
+}
+
+/// The jump of a function cut in two, which stored every register before it. What it goes on to may be the rest of a
+/// function, or one that gives a register to its caller: those are in the context when it returns. Any other of X19 to
+/// X28 and V8 to V15 an ordinary function has in its own slots, and leaves anything there: put back.
+const IJUMP_CUT: &str = r#"#define CUT_ALL ((1u << 18) - 1)
+/* The function the site's first word has for this target, as the lifted code tries it inline at any other site; or NULL */
+A64_INLINE A64Fn cut_cached(uint64_t target, const uint64_t *site) {
+    const uint64_t e = __atomic_load_n(&site[0], __ATOMIC_RELAXED);
+    return e && e >> 32 == target ? (A64Fn)((intptr_t)&a64_lookup + (int32_t)(uint32_t)e) : NULL;
+}
+static __attribute__((noinline)) void cut_put_back(A64CtxBiased *A64_NOESC c, uint64_t target, uint64_t *site,
+                                                   uint32_t gives) {
+    Ctx *const u = a64_ctx_unbias(c);
+    uint64_t x[10], v[8][2];
+    memcpy(x, &u->x[19], sizeof x);
+    memcpy(v, &u->vreg[8], sizeof v);
+    const A64Fn f = cut_cached(target, site);
+    if (f) f(c);
+    else a64_ijump_site(c, target, site);
+    for (int i = 0; i < 10; i++)
+        if (!(gives >> i & 1)) u->x[19 + i] = x[i];
+    for (int i = 0; i < 8; i++)
+        if (!(gives >> (10 + i) & 1)) memcpy(u->vreg[8 + i], v[i], sizeof v[i]);
+}
+/* `site`: a64_ijump_site's two words, then the last target (the top 32 bits) with what it gives */
+void a64_ijump_cut(A64CtxBiased *A64_NOESC c, uint64_t target, uint64_t *site) {
+    uint64_t e = __atomic_load_n(&site[2], __ATOMIC_RELAXED);
+    if (e >> 32 != target) {
+        uint32_t lo = 0, n = sizeof cut_addr / sizeof *cut_addr;
+        while (n > 1) {
+            const uint32_t half = n / 2;
+            if (cut_addr[lo + half] <= target) lo += half;
+            n -= half;
+        }
+        e = target << 32 | (cut_addr[lo] == target ? cut_gives[lo] : 0);
+        __atomic_store_n(&site[2], e, __ATOMIC_RELAXED);
+    }
+    if ((uint32_t)e != CUT_ALL) {
+        cut_put_back(c, target, site, (uint32_t)e);
+        return;
+    }
+    const A64Fn f = cut_cached(target, site);
+    if (f) {   /* (a jump too, as in a64_ijump_site: musttail wants the same arguments) */
+        f(c);
+        return;
+    }
+    __attribute__((musttail)) return a64_ijump_site(c, target, site);
+}
+"#;
 
 /// `imports.c`: a stub for each hooked symbol the host does not define (it logs its first call and returns 0), and
 /// each NVN function routed to the host's driver (host/nvn_native.c `nvn2_dispatch`). Also the counts of each.

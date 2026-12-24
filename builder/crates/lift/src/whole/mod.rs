@@ -763,12 +763,29 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
         Some(sh)
     };
     let mut shapes = per_function(&entries, jobs, shape);
-    let cut = cut_functions(s, &modules, &spans, &starts, &shapes);
+    let back = cfg::entries::mod_jump_targets(&s.image, &modules);
+    let cut = cut_functions(s, &modules, &spans, &starts, &shapes, &back);
     if !cut.is_empty() {
         r.log(format!("lift: {} functions keep every register: a jump may go into the middle of one", cut.len()));
     }
     for &e in &cut {
         shapes.entry(e).and_modify(|sh| *sh = std::mem::take(sh).cut());
+    }
+    if !cut.is_empty() {
+        // (what a cut function's jump may go to for a caller that counts on what it changes: a mod's code, and code of
+        // main's that is no whole function to the compiler, or that a mod jumps to. Not an import stub: it leads to
+        // a whole function, which gives them back. Beside a mod's module the stub has the changes of the function its slot
+        // held at the build, and with them here that one and those it calls would store them for no one)
+        let part = |e: u64| {
+            modules.iter().find(|m| m.text.contains(&e)).is_some_and(|m| {
+                cfg::entries::is_mod_module(&m.name)
+                    || back.contains(&e)
+                    || m.name == "main" && !starts.contains(&e) && !s.plan.plt.contains_key(&e)
+            })
+        };
+        for (_, sh) in shapes.iter_mut().filter(|(e, _)| part(**e)) {
+            *sh = std::mem::take(sh).jumped_to();
+        }
     }
     let named = |(&a, n): (&u64, &String)| HOST.iter().find(|h| h.0 == n).map(|h| (a, h.1.map(|l| l.bit())));
     let sums = llvm::summarize_all(&shapes, &s.plan.hooks.iter().filter_map(named).collect());
@@ -797,14 +814,15 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
 /// ([`llvm::Shape::cut`]): the calling convention, which the summaries take such a jump to keep, says nothing there.
 /// Those of an unwind span with an entry inside it, not a span's start, and a BR with no table (a label whose address
 /// data holds, so that the span's own code jumps to it). And where a mod's module jumps back into a game function
-/// ([`cfg::entries::mod_jump_targets`], but for an unwind span's start): the code it jumps to, the module's functions
-/// that jump, and main's that do and no unwind table has, the patches' stubs that lead to the module.
+/// (`back`, [`cfg::entries::mod_jump_targets`], but for an unwind span's start): the code it jumps to, the module's
+/// functions that jump, and main's that do and no unwind table has, the patches' stubs that lead to the module.
 fn cut_functions(
     s: &Session,
     modules: &[cfg::module::ModuleInfo],
     spans: &[Range<u64>],
     starts: &BTreeSet<u64>,
     shapes: &BTreeMap<u64, llvm::Shape>,
+    back: &BTreeSet<u64>,
 ) -> BTreeSet<u64> {
     // (the innermost span around an address: they may nest. `ends`: the latest end up to each, where the search stops)
     let mut most = 0;
@@ -828,9 +846,8 @@ fn cut_functions(
     let jumps = |e: &u64| shapes[e].jumps();
     let labels = |p: &&Vec<u64>| p.len() > 1 && p.iter().any(|e| !starts.contains(e));
     cut.extend(parts.values().filter(labels).filter(|p| p.iter().any(jumps)).flatten());
-    let mut back = cfg::entries::mod_jump_targets(&s.image, modules);
-    back.retain(|e| !starts.contains(e));
-    if !back.is_empty() {
+    let mut back = back.difference(starts).peekable();
+    if back.peek().is_some() {
         let within = |e: u64, of: fn(&str) -> bool| modules.iter().any(|m| of(&m.name) && m.text.contains(&e));
         cut.extend(back);
         // (an import stub jumps through its slot, never to a part of a function cut in two)
@@ -1554,7 +1571,7 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
     let functions_text = files::functions_txt(&s.plan, &|e| unit_of.get(&e).map(|s| s.to_string()));
     let (imports, stubs, nvn) = files::imports_c(&s.image, &host);
     let mut out: Vec<(String, String)> = vec![
-        ("table.c".into(), files::table_c(&s.plan)),
+        ("table.c".into(), files::table_c(&s.plan, s.summaries.as_ref().map(|(sums, _)| &**sums))),
         ("imports.c".into(), imports),
         ("locations.c".into(), sites::locations_c(&named)),
         ("functions.txt".into(), functions_text),

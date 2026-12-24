@@ -352,6 +352,7 @@ const RUNTIME: &[(&str, &str)] = &[
     ("a64_trap", "declare void @a64_trap(ptr nocapture, i64, i32)"),
     ("a64_icall_site", "declare void @a64_icall_site(ptr nocapture, i64, ptr)"),
     ("a64_ijump_site", "declare void @a64_ijump_site(ptr nocapture, i64, ptr)"),
+    ("a64_ijump_cut", "declare void @a64_ijump_cut(ptr nocapture, i64, ptr)"),
     ("a64_lookup", "declare ptr @a64_lookup(i64)"),
     ("a64_poll_cur", "declare void @a64_poll_cur()"),
     ("recomp_ldxr", "declare i64 @recomp_ldxr(ptr nocapture, i64, i32)"),
@@ -2525,7 +2526,16 @@ impl<'m, 'f> FnWriter<'m, 'f> {
             self.poll();
         }
         self.spill_exit();
-        self.site_call(target, "a64_ijump_site");
+        // (one that may go to the rest of a function or to a whole one: gen/table.c's, which knows which)
+        if self.m.summaries.as_ref().and_then(|sums| sums.get(&self.f.entry)).is_some_and(|s| s.cut) {
+            self.sites += 1;
+            let site = format!("@s.{}.{}", self.f.name(), self.sites);
+            let _ = writeln!(self.m.globals, "{site} = internal global [3 x i64] zeroinitializer, align 8");
+            self.m.runtime.insert("a64_ijump_cut");
+            self.line(format!("call void @a64_ijump_cut(ptr %c, i64 {target}, ptr {site})"));
+        } else {
+            self.site_call(target, "a64_ijump_site");
+        }
         let after = self.sync.after[self.cur].clone();
         self.spill(&after);
         self.line("ret void");

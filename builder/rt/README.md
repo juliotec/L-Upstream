@@ -13,7 +13,8 @@ into the game (at `-O2` by default), and the host's C (`host/`, `gpu/`) includes
   `recomp_load*` / `recomp_store*`, `A64_ICALL` / `A64_IJUMP`, how C calls a lifted function (`A64Fn`, `a64_enter`), and
   the runtime's entry points.
 - [`a64_rt.c`](a64_rt.c): the function lookup (`a64_lookup`, over gen/table.c), the indirect calls and jumps with their
-  per-site caches (`a64_icall_site`, `a64_ijump_site`), traps, the exclusive monitor (`recomp_ldxr` ...
+  per-site caches (`a64_icall_site`, `a64_ijump_site`, which gen/table.c's `a64_ijump_cut` calls too), traps, the
+  exclusive monitor (`recomp_ldxr` ...
   `recomp_clrex`), the counter (`recomp_cntpct`), the setjmp calls, and the game module's data: the page marks
   (`a64_dirty`), the GPU page bitmap (`a64_gpu_pages`, which `host/mark_bitmap.c` sets), the replace sites' callee
   (`hos_site_callee`, a thread-local the runtime reaches through `hos_site_callee_get` and `_set`). A host function more

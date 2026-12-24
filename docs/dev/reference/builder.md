@@ -437,6 +437,15 @@ smaller. What the game sees is the same; the host's diagnostics may see a regist
   (builder/crates/lift/src/whole/mod.rs); and the host keeps them over its own calls of guest code (host/hos.h
   `hos_own`). A host function in a guest function's place returns with them in the context as it found them: a function
   may jump on to it, and that function's callers then read from the context the ones a function before the jump changed.
+  A jump through a register may also go into the middle of a function: a label whose address data holds, or a mod's hook
+  that goes back into the function it patched. The functions that may jump so, and those they may jump into, are cut in
+  two (`cut_functions` in whole/mod.rs, `Shape::cut`): each stores every register before it leaves, and its callers read
+  X19 to X28 and V8 to V15 from the context after it. Which of the two a jump does is known only as it runs, since one
+  patch's stub looks like another's. So a cut function jumps through `a64_ijump_cut`, which the lift writes into
+  gen/table.c with a table of the registers each function gives its caller there (`Summary::gives`: the rest of a function
+  all of them, a hook or a function's cold part those it changes, an ordinary function none). It puts the others back as
+  they were before the jump: an ordinary function has them in its own variables, and leaves anything in the context. A
+  build without a cut function has neither the table nor the call.
   A function's saves are left out also where it hands the address of another place of its frame to other code, which is
   trusted to stay in what it was given: one that looked past it would load what the stack held before in place of the
   caller's register (a store there changes nothing: the caller keeps its register whatever the function loads back).
@@ -540,7 +549,7 @@ and only when its bytes change.
 |---|---|---|
 | `lifted_<entry>.ll`, `lifted_hot_<entry>.ll`, `lifted_cold_<entry>.ll` | (`LONGSHOT_KEEP_IR=1`, `longshot-builder dev lift`, an instrumented lift) The lifted functions, LLVM IR, `f_<entry>(ptr)` each (and beside a function the mods' switches change, a version for each other state of its switches, `f_<entry>__s<state>`: [switching a code mod](#switching-a-code-mod)); else not written, [made as the compile needs them](#the-units-texts) | each one object; hot ones at the hot code's level, cold ones at the cold code's |
 | `units.txt` | A line per unit, most costly first: `<file> <compile cost> <bytes> <key> <content sha1> <functions>` (the cost in bytes of IR, a function's size plus its square over 1.4 MB; `-` for the content key of a unit whose text is not made yet, its cost and size estimated) | read by the compile: its order, and the start of each object's key |
-| `table.c` | `a64_fn_count`, `a64_fn_addr[]`, `a64_fn_ptr[]`: every function and hooked address, ascending (what `a64_lookup` searches); each hooked address's `f_<address>`, which calls its host function with the context itself | one object |
+| `table.c` | `a64_fn_count`, `a64_fn_addr[]`, `a64_fn_ptr[]`: every function and hooked address, ascending (what `a64_lookup` searches); each hooked address's `f_<address>`, which calls its host function with the context itself; with a function cut in two ([`summaries`](#options)), `a64_ijump_cut` and the registers each function gives its caller there (`cut_addr[]`, `cut_gives[]`) | one object |
 | `imports.c` | A stub for each hooked symbol `host/` does not define (it logs its first call and returns 0), and each NVN function routed to `nvn2_dispatch` | one object |
 | `image.c` | The boot constants `host/hos_main.c` reads (`a64_image`, an `A64Image`: the image's span, each module's segments as `svcQueryMemory` reports them, the modules' DT_INIT, the entry points, the main thread's stack, priority and core from `main.npdm`, and the thread hooks) | one object |
 | `locations.c` | `a64_locations_resolved` (the runtime's `hos_locations_resolved` asks it through the module's table): the build's named locations (`game/sites/sites.toml`'s `[[location]]` tables, each one's entry for the build), names in name order with their addresses; none (NULL) for a build whose tables name none ([named locations](hooks.md#named-locations)) | one object |

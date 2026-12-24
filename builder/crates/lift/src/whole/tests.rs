@@ -166,6 +166,7 @@ fn writes_every_file_and_they_compile() {
     assert!(table.contains("const uint32_t a64_fn_count = 5;"), "{table}");
     let hook = format!("void f_{HOOK:08x}(A64CtxBiased *A64_NOESC c) {{ imp_hosted(a64_ctx_unbias(c)); }}");
     assert!(table.contains(&hook), "{table}");
+    assert!(!table.contains("cut_"), "no function is cut in two: {table}");
     let imports = std::fs::read_to_string(gen_dir.join("imports.c")).unwrap();
     assert!(imports.contains("nvn2_dispatch(c, \"nvnFoo\", k)") && imports.contains("\"_ZN2nn3svc3BarEv\", &seen"));
     assert!(!imports.contains("imp_hosted"));
@@ -2032,18 +2033,32 @@ fn cut_units(
     spans: &[std::ops::Range<u64>],
     label: u64,
 ) -> impl Fn(u64) -> String + use<> {
+    let dir = cut_program(name, code, spans, &[label]);
+    move |at| std::fs::read_to_string(dir.join(format!("lifted_{at:08x}.ll"))).unwrap()
+}
+
+/// The folder of the lift of [`cut_units`]' program, which has these `entries`.
+fn cut_program(name: &str, code: &[(u64, u32)], spans: &[std::ops::Range<u64>], entries: &[u64]) -> PathBuf {
     let dir = scratch(name);
     let mut o = options(&dir);
     o.codegen.slim = llvm::Slim::ON;
     let json = o.image.join("image.json");
     let module = format!(
         r#"}}, {{"name": "mod0.subsdk9", "base": {0}, "size": 1024, "build_id": "", "init": 0,
-            "segments": [{{"name": ".text", "addr": {1}, "size": 64}}]}}],
-            "entries": [{label}], "hooks"#,
+            "segments": [{{"name": ".text", "addr": {1}, "size": 256}}]}}],
+            "entries": {entries:?}, "hooks"#,
         BASE + 0x800,
         BASE + 0x810,
     );
     let text = std::fs::read_to_string(&json).unwrap();
+    // (main's read-only data has room for the unwind table)
+    let rodata = format!(r#""addr": {}, "size": "#, BASE + 0x200);
+    assert!(text.contains(&format!("{rodata}256")));
+    let text = text.replace(&format!("{rodata}256"), &format!("{rodata}512"));
+    // (and its code up to there)
+    let code_at = format!(r#""addr": {}, "size": "#, BASE + 0x10);
+    assert!(text.contains(&format!("{code_at}256")));
+    let text = text.replace(&format!("{code_at}256"), &format!("{code_at}496"));
     let (head, tail) = text.split_once("\"hooks").unwrap();
     let head = head.trim_end().trim_end_matches("}],");
     std::fs::write(&json, format!("{head}{module}{tail}")).unwrap();
@@ -2052,7 +2067,8 @@ fn cut_units(
     for &(pc, w) in code {
         put(&mut mem, pc, &w.to_le_bytes());
     }
-    // (the module's MOD0 at 0xa00, its empty dynamic section 0x20 after; main's .eh_frame_hdr at 0x280, its FDEs from 0x2c0)
+    // (the module's MOD0 at 0xa00, its empty dynamic section 0x20 after; main's .eh_frame_hdr at 0x280, its FDEs from
+    // 0x300)
     put(&mut mem, BASE + 0x804, &0x200u32.to_le_bytes());
     put(&mut mem, BASE + 0xa00, b"MOD0");
     put(&mut mem, BASE + 0xa04, &0x20u32.to_le_bytes());
@@ -2062,16 +2078,17 @@ fn cut_units(
         }
     };
     let count = spans.len() as u32;
+    assert!(count <= 14, "the table's end is the FDEs' start");
     words(0x210, &[0x80, 0x8c + 8 * count]);
     words(0x280, &[0x3B03_1B01, 0, count]);
     for (i, span) in (0u32..).zip(spans) {
-        let (start, size, fde) = ((span.start - BASE) as u32, (span.end - span.start) as u32, 0x2c0 + 16 * i);
+        let (start, size, fde) = ((span.start - BASE) as u32, (span.end - span.start) as u32, 0x300 + 16 * i);
         words(0x28c + 8 * u64::from(i), &[start.wrapping_sub(0x280), fde - 0x280]);
         words(fde.into(), &[12, 1, start.wrapping_sub(fde + 8), size]);
     }
     std::fs::write(&bin, mem).unwrap();
     run(&o, &quiet()).unwrap();
-    move |at| std::fs::read_to_string(o.gen_dir.join(format!("lifted_{at:08x}.ll"))).unwrap()
+    o.gen_dir
 }
 
 /// The B at `from` to `to`, which is after it.
@@ -2247,6 +2264,294 @@ fn a_mod_that_jumps_back_into_a_function_leaves_every_register_there() {
         let unit = cut_units(name, &code, &one(span), module);
         assert!(unit(F0).contains(&place(9)), "{name}: x9 is not stored for the code at x: {}", unit(F0));
     }
+}
+
+/// A made-up game and a mod with both kinds of hook: ordinary ones, which return, and ones that jump back into the
+/// middle of the function they patched. By offset, the mod's from 0x810.
+const HOOKED_PROGRAM: &[(u64, u32)] = &[
+    // hooked: a game function whose call a mod patched: x0 = the hook's answer, x1 and x2 its own x19 and d8 after it
+    (0x40, 0xa9be_7bf3), // stp x19, x30, [sp, #-0x20]!
+    (0x44, 0xfd00_0be8), // str d8, [sp, #0x10]
+    (0x48, 0xd280_00b3), // mov x19, #0x5
+    (0x4c, 0x9e67_0268), // fmov d8, x19
+    (0x50, 0x9400_0008), // bl 0x70
+    (0x54, 0xaa13_03e1), // mov x1, x19
+    (0x58, 0x9e66_0102), // fmov x2, d8
+    (0x5c, 0xfd40_0be8), // ldr d8, [sp, #0x10]
+    (0x60, 0xa8c2_7bf3), // ldp x19, x30, [sp], #0x20
+    (0x64, 0xd65f_03c0), // ret
+    // the patch's stub: to a hook
+    (0x70, 0xd61f_00a0), // br x5
+    // patched: a jump out in its middle, through a second stub
+    (0x74, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0x78, 0xd280_0073), // mov x19, #0x3
+    (0x7c, 0x1400_0004), // b 0x8c
+    // (where a hook jumps back to)
+    (0x80, 0x9100_0660), // add x0, x19, #0x1
+    // (and where another does)
+    (0x84, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0x88, 0xd65f_03c0), // ret
+    // the second stub
+    (0x8c, 0xd61f_00c0), // br x6
+    // whole: an ordinary function, whose helper reads its x19
+    (0x90, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0x94, 0xd280_0173), // mov x19, #0xb
+    (0x98, 0x9400_0003), // bl 0xa4
+    (0x9c, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0xa0, 0xd65f_03c0), // ret
+    (0xa4, 0x9100_0660), // add x0, x19, #0x1
+    (0xa8, 0xd65f_03c0), // ret
+    // private: gives its caller x19
+    (0xac, 0xaa00_03f3), // mov x19, x0
+    (0xb0, 0xd65f_03c0), // ret
+    // (its caller)
+    (0xb4, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0xb8, 0x97ff_fffd), // bl 0xac
+    (0xbc, 0xaa13_03e0), // mov x0, x19
+    (0xc0, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0xc4, 0xd65f_03c0), // ret
+    // tail: its last jump patched, to the first stub
+    (0xc8, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0xcc, 0xd280_0073), // mov x19, #0x3
+    (0xd0, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0xd4, 0x17ff_ffe7), // b 0x70
+    // direct: calls `patched` and `tail`; x1 = its own x19 after them
+    (0xd8, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0xdc, 0xd280_00b3), // mov x19, #0x5
+    (0xe0, 0x97ff_ffe5), // bl 0x74
+    (0xe4, 0x97ff_fff9), // bl 0xc8
+    (0xe8, 0xaa13_03e1), // mov x1, x19
+    (0xec, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0xf0, 0xd65f_03c0), // ret
+    // moved: an instruction of `patched`, then the rest of it
+    (0xf4, 0x9100_0673), // add x19, x19, #0x1
+    (0xf8, 0x17ff_ffe2), // b 0x80
+    // cold: the end of `patched`, with a span of its own
+    (0xfc, 0xd280_00c0),  // mov x0, #0x6
+    (0x100, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0x104, 0xd65f_03c0), // ret
+    // maybe: an ordinary function too, but one way out of it, not taken here, does not load x19 back
+    (0x108, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0x10c, 0xd280_0173), // mov x19, #0xb
+    (0x110, 0xb400_0080), // cbz x0, 0x120
+    (0x114, 0x97ff_ffe4), // bl 0xa4
+    (0x118, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0x11c, 0xd65f_03c0), // ret
+    (0x120, 0x9100_43ff), // add sp, sp, #0x10
+    (0x124, 0xd65f_03c0), // ret
+    // ordinary: a hook whose helper reads its x19 and d8
+    (0x810, 0xa9be_7bf3), // stp x19, x30, [sp, #-0x20]!
+    (0x814, 0xfd00_0be8), // str d8, [sp, #0x10]
+    (0x818, 0xd280_00f3), // mov x19, #0x7
+    (0x81c, 0x9e67_0268), // fmov d8, x19
+    (0x820, 0x9400_0004), // bl 0x830
+    (0x824, 0xfd40_0be8), // ldr d8, [sp, #0x10]
+    (0x828, 0xa8c2_7bf3), // ldp x19, x30, [sp], #0x20
+    (0x82c, 0xd65f_03c0), // ret
+    (0x830, 0x9100_0660), // add x0, x19, #0x1
+    (0x834, 0x9e66_0103), // fmov x3, d8
+    (0x838, 0xd65f_03c0), // ret
+    // keeps: a hook that changes x19 for its caller
+    (0x83c, 0xaa00_03f3), // mov x19, x0
+    (0x840, 0xd65f_03c0), // ret
+    // on: a hook that goes on to a game function
+    (0x844, 0xd280_0020), // mov x0, #0x1
+    (0x848, 0xd61f_00e0), // br x7
+    // to_mid: a hook that goes back into the middle of `patched`
+    (0x84c, 0x5280_1002), // mov w2, #0x80
+    (0x850, 0x72a0_0002), // movk w2, #0x0, lsl #16
+    (0x854, 0x8b02_0083), // add x3, x4, x2
+    (0x858, 0xd61f_0060), // br x3
+    // to_end: back to its end
+    (0x85c, 0xd280_0120), // mov x0, #0x9
+    (0x860, 0x5280_1082), // mov w2, #0x84
+    (0x864, 0x72a0_0002), // movk w2, #0x0, lsl #16
+    (0x868, 0x8b02_0083), // add x3, x4, x2
+    (0x86c, 0xd61f_0060), // br x3
+    // to_moved: back through `moved`
+    (0x870, 0xd61f_0120), // br x9
+    // to_cold: on to `cold`
+    (0x874, 0x5280_1f82), // mov w2, #0xfc
+    (0x878, 0x72a0_0002), // movk w2, #0x0, lsl #16
+    (0x87c, 0x8b02_0083), // add x3, x4, x2
+    (0x880, 0xd61f_0060), // br x3
+    // wide: a function of the mod that calls the first stub: x1 to x4 = its own x20, x28, d9 and d15 after it
+    (0x890, 0xa9bd_7bf4), // stp x20, x30, [sp, #-0x30]!
+    (0x894, 0xf900_0bfc), // str x28, [sp, #0x10]
+    (0x898, 0x6d02_3fe9), // stp d9, d15, [sp, #0x20]
+    (0x89c, 0xd280_0294), // mov x20, #0x14
+    (0x8a0, 0xd280_039c), // mov x28, #0x1c
+    (0x8a4, 0x9e67_0289), // fmov d9, x20
+    (0x8a8, 0x9e67_038f), // fmov d15, x28
+    (0x8ac, 0x97ff_fdf1), // bl 0x70
+    (0x8b0, 0xaa14_03e1), // mov x1, x20
+    (0x8b4, 0xaa1c_03e2), // mov x2, x28
+    (0x8b8, 0x9e66_0123), // fmov x3, d9
+    (0x8bc, 0x9e66_01e4), // fmov x4, d15
+    (0x8c0, 0x6d42_3fe9), // ldp d9, d15, [sp, #0x20]
+    (0x8c4, 0xf940_0bfc), // ldr x28, [sp, #0x10]
+    (0x8c8, 0xa8c3_7bf4), // ldp x20, x30, [sp], #0x30
+    (0x8cc, 0xd65f_03c0), // ret
+    // keeps_more: a hook that changes x28 and d9 for its caller
+    (0x8d0, 0xaa00_03fc), // mov x28, x0
+    (0x8d4, 0x9e67_0009), // fmov d9, x0
+    (0x8d8, 0xd65f_03c0), // ret
+    // ordinary_more: a hook whose helper reads its x28 and d15
+    (0x8dc, 0xa9be_7bfc), // stp x28, x30, [sp, #-0x20]!
+    (0x8e0, 0xfd00_0bef), // str d15, [sp, #0x10]
+    (0x8e4, 0xd280_00fc), // mov x28, #0x7
+    (0x8e8, 0x9e67_038f), // fmov d15, x28
+    (0x8ec, 0x9400_0004), // bl 0x8fc
+    (0x8f0, 0xfd40_0bef), // ldr d15, [sp, #0x10]
+    (0x8f4, 0xa8c2_7bfc), // ldp x28, x30, [sp], #0x20
+    (0x8f8, 0xd65f_03c0), // ret
+    (0x8fc, 0x9100_0780), // add x0, x28, #0x1
+    (0x900, 0x9e66_01e3), // fmov x3, d15
+    (0x904, 0xd65f_03c0), // ret
+];
+
+#[test]
+fn a_cut_functions_jump_knows_what_each_function_gives_its_caller() {
+    let gen_dir = hooked_program("cut-gives");
+    let files = std::fs::read_dir(&gen_dir).unwrap().map(|e| e.unwrap().path());
+    let units = files.filter(|p| p.extension().is_some_and(|x| x == "ll"));
+    let units: String = units.map(|p| std::fs::read_to_string(p).unwrap()).collect();
+    let jumps = |at: u64| {
+        let (_, body) = units.split_once(&format!("define void @f_{:08x}(", BASE + at)).expect("the function");
+        body.split_once("\n}").unwrap().0.contains("call void @a64_ijump_cut(ptr %c, ")
+    };
+    // (both stubs and the hooks that jump; not the ordinary hook)
+    let at = [0x70, 0x8c, 0x844, 0x84c, 0x870, 0x810];
+    assert_eq!(at.map(jumps), [true, true, true, true, true, false]);
+    let table = std::fs::read_to_string(gen_dir.join("table.c")).unwrap();
+    let list = |name: &str| -> Vec<u64> {
+        let (_, rows) = table.split_once(&format!("static const uint32_t {name}[] = {{\n")).expect("the table");
+        let rows = rows.split_once("};").unwrap().0.split(",\n").filter(|r| !r.is_empty());
+        rows.map(|r| u64::from_str_radix(r.trim_start_matches("0x"), 16).unwrap()).collect()
+    };
+    let gives: std::collections::BTreeMap<u64, u64> = list("cut_addr").into_iter().zip(list("cut_gives")).collect();
+    assert!(list("cut_addr").is_sorted(), "searched by halves: {table}");
+    // (X19 is the first bit: `private` and `keeps` change it, `cold` and `moved` leave the caller's or `patched`'s own)
+    let of = |at: u64| gives.get(&(BASE + at)).copied().unwrap_or(0);
+    let x19 = [0x90, 0xac, 0xf4, 0xfc, 0x810, 0x83c].map(|at| (at, of(at) & 1));
+    assert_eq!(x19, [(0x90, 0), (0xac, 1), (0xf4, 1), (0xfc, 1), (0x810, 0), (0x83c, 1)]);
+    let all = [0x70, 0x80, 0x84, 0x8c, 0x84c].map(of);
+    assert_eq!(all, [0x3ffff; 5], "one that is cut leaves every register there");
+    // (X28 the tenth bit, D8 and D9 the two after it; `maybe` changes X19, but keeps no caller's in mind)
+    assert_eq!([0x8d0, 0x8dc, 0x108].map(of), [1 << 9 | 1 << 11, 0, 0]);
+}
+
+/// The folder of [`HOOKED_PROGRAM`]'s lift.
+fn hooked_program(name: &str) -> PathBuf {
+    let code: Vec<(u64, u32)> = HOOKED_PROGRAM.iter().map(|&(at, w)| (BASE + at, w)).collect();
+    let spans =
+        [0x40..0x68, 0x74..0x8c, 0x90..0xa4, 0xac..0xb4, 0xb4..0xc8, 0xc8..0xd8, 0xd8..0xf4, 0xfc..0x108, 0x108..0x128];
+    let spans = spans.map(|r: std::ops::Range<u64>| BASE + r.start..BASE + r.end);
+    let entries =
+        [0x8c, 0xf4, 0x810, 0x83c, 0x844, 0x84c, 0x85c, 0x870, 0x874, 0x890, 0x8d0, 0x8dc].map(|at| BASE + at);
+    cut_program(name, &code, &spans, &entries)
+}
+
+/// The C program of [`a_register_lives_through_a_hook_whatever_its_stub_jumps_to`]: each case, twice (the jumps' caches
+/// empty, then filled).
+const HOOKED_HARNESS: &str = r#"
+#include "a64.h"
+#include <stdio.h>
+void imp_hosted(Ctx *c) { (void)c; }
+void nvn2_dispatch(Ctx *c, const char *name, void **cache) { (void)c; (void)name; (void)cache; }
+void a64_poll_cur(void) {}
+static int asked;   /* (what a longjmp needs: a jump whose cache holds its target does not ask, it takes a lock) */
+void a64_ijump_hook(Ctx *c, uint64_t target) { (void)c; (void)target; asked++; }
+#define MAIN 0x80000000ull
+enum { HOOKED = 0x40, PATCHED = 0x74, WHOLE = 0x90, PRIVATE = 0xac, MAYBE = 0x108, DIRECT = 0xd8, MOVED = 0xf4, ORDINARY = 0x810,
+       KEEPS = 0x83c, ON = 0x844, TO_MID = 0x84c, TO_END = 0x85c, TO_MOVED = 0x870, TO_COLD = 0x874,
+       WIDE = 0x890, KEEPS_MORE = 0x8d0, ORDINARY_MORE = 0x8dc };
+static const struct { const char *what; uint32_t entry, first, second; uint64_t x0, x19; } cases[] = {
+    {"an ordinary hook", HOOKED, ORDINARY, 0, 8, 5},
+    {"a hook that changes x19 for its caller", HOOKED, KEEPS, 0, 77, 77},
+    {"a hook that goes on to a game function", HOOKED, ON, 0, 12, 5},
+    {"a game function that gives its caller x19", HOOKED, PRIVATE, 0, 77, 77},
+    {"a game function that may change x19, for no caller", HOOKED, MAYBE, 0, 12, 5},
+    {"back into the middle", HOOKED, PATCHED, TO_MID, 4, 5},
+    {"back to the end", HOOKED, PATCHED, TO_END, 9, 5},
+    {"back through a moved instruction", HOOKED, PATCHED, TO_MOVED, 5, 5},
+    {"on to the cold part", HOOKED, PATCHED, TO_COLD, 6, 5},
+    {"called directly, back into the middle; and a patched last jump", DIRECT, ORDINARY, TO_MID, 8, 5},
+    {"called directly, back through a moved instruction; and a patched last jump", DIRECT, ORDINARY, TO_MOVED, 8, 5},
+    {"called directly, on to the cold part; and a patched last jump", DIRECT, ORDINARY, TO_COLD, 8, 5},
+};
+int main(void) {
+    static Ctx c;
+    static _Alignas(16) uint64_t stack[512];
+    const uint64_t sp = (uintptr_t)(stack + 512) - A64_HOST_BASE;
+    int bad = 0;
+    for (int round = 0; round < 2; round++)
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+            c = (Ctx){0};
+            c.x[31] = sp;
+            c.x[0] = 77;
+            c.x[4] = MAIN;
+            c.x[5] = MAIN + cases[i].first;
+            c.x[6] = MAIN + cases[i].second;
+            c.x[7] = MAIN + WHOLE;
+            c.x[9] = MAIN + MOVED;
+            const int before = asked;
+            a64_icall(&c, MAIN + cases[i].entry);
+            /* (the second time: a stub's first target is in its cache; a stub that saw two others before asks each time) */
+            const int middle = cases[i].entry == HOOKED && cases[i].second == TO_MID;
+            if (round == 1 && (i == 0 || middle) && asked != before + middle) {
+                printf("%s: its stub's cache is not used\n", cases[i].what);
+                bad = 1;
+            }
+            const uint64_t d8 = cases[i].entry == HOOKED ? c.x[2] : 5;
+            if (c.halted || c.x[31] != sp || c.x[0] != cases[i].x0 || c.x[1] != cases[i].x19 || d8 != 5) {
+                printf("%s: x0 %llu, x19 %llu, d8 %llu; not %llu, %llu, 5\n", cases[i].what, (unsigned long long)c.x[0],
+                       (unsigned long long)c.x[1], (unsigned long long)d8, (unsigned long long)cases[i].x0,
+                       (unsigned long long)cases[i].x19);
+                bad = 1;
+            }
+        }
+    static const struct { uint32_t hook; uint64_t x0, x20, x28, d9, d15; } wide[] = {
+        {KEEPS_MORE, 77, 20, 77, 77, 28}, {ORDINARY_MORE, 8, 20, 28, 20, 28}, {KEEPS_MORE, 77, 20, 77, 77, 28}};
+    for (size_t i = 0; i < sizeof wide / sizeof *wide; i++) {
+        c = (Ctx){0};
+        c.x[31] = sp;
+        c.x[0] = 77;
+        c.x[5] = MAIN + wide[i].hook;
+        a64_icall(&c, MAIN + WIDE);
+        if (c.halted || c.x[31] != sp || c.x[0] != wide[i].x0 || c.x[1] != wide[i].x20 || c.x[2] != wide[i].x28 ||
+            c.x[3] != wide[i].d9 || c.x[4] != wide[i].d15) {
+            printf("hook %x: x0 %llu, x20 %llu, x28 %llu, d9 %llu, d15 %llu\n", wide[i].hook, (unsigned long long)c.x[0],
+                   (unsigned long long)c.x[1], (unsigned long long)c.x[2], (unsigned long long)c.x[3],
+                   (unsigned long long)c.x[4]);
+            bad = 1;
+        }
+    }
+    return bad;
+}
+"#;
+
+#[test]
+fn a_register_lives_through_a_hook_whatever_its_stub_jumps_to() {
+    let Some(cc) = clang() else { return };
+    let gen_dir = hooked_program("cut-runs");
+    let rt = gen_dir.join("rt");
+    std::fs::write(gen_dir.join("harness.c"), HOOKED_HARNESS).unwrap();
+    let files = std::fs::read_dir(&gen_dir).unwrap().map(|e| e.unwrap().path());
+    let units = files.filter(|p| p.extension().is_some_and(|x| x == "ll"));
+    let exe = gen_dir.join("harness.exe");
+    let r = Command::new(&cc)
+        .args(["-O1", "-Wno-override-module", "-mcx16", "-I"])
+        .arg(&rt)
+        .args(["harness.c", "table.c", "imports.c", "rt/a64_rt.c", "rt/a64_fp.c"].map(|f| gen_dir.join(f)))
+        .args(units)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let ran = Command::new(&exe).output().unwrap();
+    assert!(ran.status.success(), "{}:\n{}", ran.status, String::from_utf8_lossy(&ran.stdout));
 }
 
 #[test]
