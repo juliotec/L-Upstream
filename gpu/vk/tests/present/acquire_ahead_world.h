@@ -12,8 +12,13 @@ void framelog_collect(int) {}
 int64_t now_ns = 0;   // (the model's clock: only the waits move it, and the frames' work)
 int64_t fps_clock() { return now_ns; }
 thread_local int64_t present_shown_at = 0, present_shown_wait = 0;   // (do_present's: the game's present, for the pacer)
+thread_local int64_t present_shown_signal = 0;   // (the part of present_shown_wait for the main thread's signal)
 int64_t cap_period = 0;   // (the frame rate cap's period: none in this model but in 6b)
 int64_t pace_cap_period() { return cap_period; }   // (the pacer's period at the hand-over)
+present_pace::Line pace_line;   // (the presenter's pacer, on what the hand-over gave it: 6c reads whether it lets go)
+template<class... Rest> void pace_present(int64_t game_at, int64_t game_wait, int64_t period, Rest... rest) {
+  present_pace::due(pace_line, now_ns, game_at, game_wait, period, rest...);
+}
 thread_local int64_t present_drain_wait = 0;   // (present_image's drain of the presenter: its wait, without Threaded rendering)
 bool render_thread = true;   // (Threaded rendering: the pacer's game_wait is the job's, present_shown_wait; off: the drain's)
 bool async_on() { return render_thread; }
@@ -209,6 +214,7 @@ void presenter_run() {   // (the presenter thread's turn: the present handed ove
   (void)trial;
   presenter_presented = false;
   const bool copied = true;
+#include "cut/aa_loop_pace.inc"
   VkResult res = model_present(index, sc);
   now_ns += presenter_takes_ns;
   if (!gate_signalled) gate_signal();   // (presenter_loop's, right after its present: the present gate, #3298)
@@ -476,6 +482,36 @@ int run() {
       presenter_run();
     }
     present_shown_at = present_shown_wait = 0, presenter_takes_ns = 0, cap_period = 0, render_thread = true;
+    step(10 * kMs);
+  }
+  // 6c. the pacer with Threaded rendering, from the job's wait at the hand-over to its line (#4283): a game that holds its
+  //   60 cap while its main thread writes each frame's data 6 ms after the present (the job's wait is that signal's) is paced.
+  //   It is let go where the renderer holds it: below its cap, waiting for room in the render thread's queue (a movie held at
+  //   the cap, #73), or with its frames ready over a period after its present, the presenter's time for the one before in it
+  {
+    presenter_takes_ns = 7 * kMs, cap_period = 16666666;
+    struct Case { int mode; int64_t apart, signal, room; bool held; const char* what; };
+    const Case cases[] = {
+      {0, cap_period, 6 * kMs, 0, false, "a game at its cap whose main thread finishes 6 ms after its present is let go, not paced"},
+      {0, 20 * kMs, 6 * kMs, 0, true, "a game below its cap, waiting for its main thread, is paced"},
+      {0, cap_period, 0, 6 * kMs, true, "a game at its cap held by the render thread's queue is paced"},
+      {1, cap_period, 6 * kMs, 0, true, "a game at its cap is paced though its frames are ready over a period after its present"},
+    };
+    for (const Case& c : cases) {
+      presenter_mode = c.mode, pace_line = {};
+      for (int i = 0; i < 40; i++) {
+        const int64_t start = now_ns;
+        present_shown_at = now_ns, present_shown_signal = c.signal, present_shown_wait = c.signal + c.room;
+        now_ns += present_shown_wait;
+        present(fr);
+        if (presenter_mode == 0) presenter_run();
+        now_ns = start + c.apart;
+      }
+      if (pace_line.held != c.held) problem(c.what);
+      presenter_mode = 0;
+      presenter_run();
+    }
+    present_shown_at = present_shown_wait = present_shown_signal = 0, presenter_takes_ns = 0, cap_period = 0, pace_line = {};
     step(10 * kMs);
   }
   // 7. the presenter stuck past a drain's limit: the drain gives up, and no image is asked for ahead after it

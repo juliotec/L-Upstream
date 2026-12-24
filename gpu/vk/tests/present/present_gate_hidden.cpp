@@ -107,7 +107,7 @@ struct OutputTrialFrame {
 static void acknowledge_output_trial_frame(const OutputTrialFrame&) {}
 static bool fps_breakdown_on() { return false; }
 static int64_t fps_clock() { return 0; }
-static void pace_present(int64_t, int64_t, int64_t) {}
+static void pace_present(int64_t, int64_t, int64_t, int64_t) {}
 static VkResult exclusive_lost_as_out_of_date(VkResult r, const char*) { return r; }
 static void reflex_present_end(uint64_t) {}
 constexpr uint64_t kAntiLagThisFrame = ~0ull;   // (vk_antilag.h, which needs the whole renderer)

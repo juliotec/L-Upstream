@@ -207,6 +207,10 @@ replace = [["presenter.cv.wait_for(lk, std::chrono::milliseconds(limit_ms), idle
 source = "gpu/vk/vk_replay.cpp"
 between = ["        const uint32_t index = presenter.index;", "        lk.unlock();\n        const auto t0 = std::chrono::steady_clock::now();"]
 
+[aa_loop_pace]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        if (copied) pace_present(", "\n"]
+
 [aa_loop_end]
 source = "gpu/vk/vk_replay.cpp"
 between = ["        if (copied) present_finish(res, true);", "    }\n}"]
@@ -246,6 +250,18 @@ replace = [["present_pace::own_thread_wait(present_drain_wait, ", "present_pace:
 [[aa_presenter.mutant]]
 name = "the drain's wait handed to the pacer where the game holds its cap (#3464's review)"
 replace = [["presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at, game_last, presenter.pace_period);", "presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at + presenter.pace_period, game_last, presenter.pace_period);"]]
+
+[[aa_presenter.mutant]]
+name = "the main thread's signal counted as the renderer's hold at a held cap (#4283)"
+replace = [["presenter.main_wait = present_shown_signal;", "presenter.main_wait = 0;"]]
+
+[[aa_presenter.mutant]]
+name = "the wait for the render thread's queue left out with the main thread's signal (#73)"
+replace = [["presenter.main_wait = present_shown_signal;", "presenter.main_wait = present_shown_wait;"]]
+
+[[aa_loop_pace.mutant]]
+name = "the main thread's part of the wait not handed to the pacer (#4283)"
+replace = [["pace_period, main_wait);", "pace_period);"]]
 
 [[aa_acquire.mutant]]
 name = "the pacer's game_wait timed at the hand-over, after the drain (#3464 at 9086fee6)"

@@ -31,7 +31,7 @@ ls_test(present_copy_refused SOURCES present_copy_refused.cpp CUTS copy_wait fre
 ls_test(present_held_image SOURCES present_held_image.cpp CUTS held_acquire free_submit held_helpers
         FLAGS -O1 -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers WARN)
 ls_test(present_acquire_ahead SOURCES present_acquire_ahead.cpp NO_DOCTEST
-        CUTS aa_acquire free_submit aa_tail aa_helpers aa_ahead aa_presenter aa_loop_head aa_loop_end
+        CUTS aa_acquire free_submit aa_tail aa_helpers aa_ahead aa_presenter aa_loop_head aa_loop_pace aa_loop_end
         FLAGS -O1 -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers WARN TIMEOUT 300)
 ls_test(present_gate_hidden SOURCES present_gate_hidden.cpp NO_DOCTEST CUTS gate_hidden_gate gate_hidden_presenter gate_hidden_loop
         INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers FLAGS -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-variable)

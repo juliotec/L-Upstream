@@ -25,6 +25,7 @@ struct QueueLock { void lock() {} void unlock() {} };
 int64_t present_game_at = 0;
 int64_t present_perf_host = 0;   // (PerfInstr T1: carried with the present, as game_at)
 int64_t present_game_wait = 0;
+int64_t present_signal_wait = 0;   // (the present pacer's part of it)
 #include "cut/hold_decls.inc"
 static long long recorded = 0;   // (stands in for framegen_record's reads)
 void present_image_with_trial([[maybe_unused]] VkImage src) {
