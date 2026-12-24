@@ -708,6 +708,8 @@ break the order, which is the layout's.
   it scrolls steadily. A wheel notch flings it (its speed decaying with friction: a quick flick goes further); a
   touchpad's or a high-resolution wheel's fine deltas move it 1:1, then it glides. It never goes past an end: a
   glide stops there at once. Each step is the motion's exact solution over the present's real time, the same at 30 and 240 fps.
+  The wheel is the innermost `Scroll`'s or `List`'s under the pointer, at its ends too. One with nothing to scroll leaves
+  it to the next one round it that has: a mod's `PageBody` in the Mods tab is as tall as its rows, so the menu scrolls.
   The tunables are named constants in game/crates/ui/src/scroll.rs; there is no reduced-motion setting yet.
 
 ### Button prompts

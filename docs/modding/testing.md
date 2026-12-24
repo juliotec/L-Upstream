@@ -223,12 +223,12 @@ What the real game refuses: the fake game's own helpers (`setActor`, `damage`, `
 pointer, the keys and the pad, read back as trees, boxes and pictures ([the full list](ui.md#testing-it-gameui)). The
 mouse wheel is `game.ui.wheel(target, notches)`: the pointer moved onto `target` (a node, its id or a text shown; `null`
 turns it where the last `hover`, `press`, `click` or `drag` left the pointer) and the wheel turned there. The UI gets
-it with the next frame, as the game's input comes, and scrolls the `Scroll` or `List` under that place. `notches` count
-down (1 when left out; up is negative). A whole number is a mouse's notches: each flings the list, which glides about
-100 virtual px over the frames after, so step a few frames before you read `game.ui.scroll(target)`. A fraction is the
-fake game's alone, since the game's renderer gives the UI whole notches today: it drives the UI's touchpad path, which
-moves the list 40 virtual px a unit at once and then glides on a little. Like `game.ui` itself, a test of the wheel
-runs in the fake game only (`fake: true`):
+it with the next frame, as the game's input comes, and scrolls the `Scroll` or `List` under that place, or the one round
+it when that one has nothing to scroll. `notches` count down (1 when left out; up is negative). A whole number is a
+mouse's notches: each flings the list, which glides about 100 virtual px over the frames after, so step a few frames
+before you read `game.ui.scroll(target)`. A fraction is the fake game's alone, since the game's renderer gives the UI
+whole notches today: it drives the UI's touchpad path, which moves the list 40 virtual px a unit at once and then glides
+on a little. Like `game.ui` itself, a test of the wheel runs in the fake game only (`fake: true`):
 
 ```ts
 "the wheel scrolls the list": { fake: true, run: async (game, assert) => {

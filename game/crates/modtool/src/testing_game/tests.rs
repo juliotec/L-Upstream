@@ -4154,6 +4154,74 @@ mount(jsx(Show, {}), { surface: "hud", region: "top-left" });"#,
     assert_eq!(status_of(&r, "useHost").status, Status::Passed, "{r:#?}");
 }
 
+/// The mouse wheel and a touchpad over a row of another mod's page, as the Mods tab shows one (#4520): its PageBody is as
+/// tall as its rows, so the page round it scrolls.
+#[test]
+fn the_wheel_over_another_mods_page_scrolls_the_page_round_it() {
+    let s = Scratch::new("wheel-mod-page");
+    for (dir, id, main) in [
+        (
+            "t",
+            "local/t",
+            r#"import { ModPage, mount } from "longshot/ui";
+import { Page, PageBody, Section } from "longshot/ui/kit";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(Page, { children: jsx(PageBody, { page: "outer", children:
+  jsx(Section, { title: "Its page", children: jsx(ModPage, { of: "local/far" }) }) }) }), { surface: "settings" });"#,
+        ),
+        (
+            "far",
+            "local/far",
+            r#"import { mount } from "longshot/ui";
+import { Link, PageBody } from "longshot/ui/kit";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(PageBody, { page: "own", children: Array.from({ length: 40 }, (_, i) =>
+  jsx(Link, { label: "row " + i, focusKey: "d" + i, onPress: () => undefined }, "d" + i)) }), { surface: "settings" });"#,
+        ),
+    ] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "Page", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["ui.settings"] }}"#
+            )),
+        );
+        s.write(&format!("{dir}/src/main.js"), main);
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "the wheel": async (game, assert) => {
+    game.addMod("../far");
+    game.ui.host("local/t");
+    await game.frames(20);
+    const offset = (page) =>
+      game.ui.scroll(game.ui.nodes().find((n) => n.kind === "Scroll" && n.props?.page === page)).offset;
+    const at = (key) => game.ui.nodes().find((n) => n.props?.focusKey === key);
+    const turn = async (target, notches) => {
+      game.ui.wheel(target, notches);
+      await game.frames(30);
+      return offset("outer");
+    };
+    // (the first turn after the page is hosted scrolls nothing here, wherever it is; the next one over the page's own
+    //  title does)
+    await turn(at("@section:Its page"), 1);
+    const start = await turn(at("@section:Its page"), 1);
+    assert.ok(start > 50, `over the title: ${start}`);
+    for (const notches of [2, 0.5]) {
+      const from = offset("outer");
+      const to = await turn(at("d5"), notches);
+      assert.ok(to > from + 15, `${notches} down over a row: ${from} to ${to}`);
+      const back = await turn(null, -notches);
+      assert.ok(back < to - 15, `${notches} up: ${to} to ${back}`);
+      assert.equal(offset("own"), 0);
+    }
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
 /// Another mod's page in the kit's Section, as the Mods tab shows one (#4481): the Section is as tall as the page in the
 /// frame that shows it, so Back from a sub-page opened far down it finds the page where it was at once, though the
 /// Section's own script hears of the height later. Shut and opened, it still eases, and follows the page again.

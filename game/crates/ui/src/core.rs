@@ -5637,6 +5637,15 @@ impl Core {
         })
     }
 
+    /// The Scroll or List the wheel over `k` scrolls: `k`, or the innermost round it that has something to scroll (a mod's
+    /// PageBody in the Mods tab is as tall as its rows: the menu's own). `k` again when none has, so what lies behind it
+    /// never gets the wheel. A pixel is nothing to scroll: the layout's rounding can leave one.
+    fn wheel_view(&self, k: Key) -> Key {
+        let own = self.hit(k).map_or_else(Vec::new, |h| h.scrollers.to_vec());
+        let mut views = std::iter::once(k).chain(own).chain(self.slot_scrollers(k));
+        views.find(|v| self.scroll_most(*v) > 1.0).unwrap_or(k)
+    }
+
     /// The scrollbar under `p` in window `w`: its Scroll, thumb and track.
     fn scrollbar_at(&self, w: Key, p: [f32; 2]) -> Option<(Key, [f32; 4], [f32; 4])> {
         self.scroll_at(w, p, |k, _| {
@@ -6217,6 +6226,7 @@ impl Core {
             // A fitting view on a pause page leaves the wheel to its parent or the tab strip.
             wheel_window
                 .and_then(|w| self.scroll_at(w, wp, |k, pause| (!pause || self.scroll_most(k) > 0.0).then_some(k)))
+                .map(|k| self.wheel_view(k))
         } else {
             None
         };

@@ -8169,6 +8169,17 @@ impl ModPage {
         self.u.tick(&Input { flags, pointer, pressed, released, buttons, dt: 0.016, host, ..Input::default() });
     }
 
+    /// The wheel turned `by` (up positive; a fraction as a touchpad) over control `k` where it shows, and what scrolls at
+    /// rest after it.
+    fn wheel_over(&mut self, k: Key, by: f32) {
+        let hits = self.u.core.hits_of((1, 1));
+        let pointer = middle(hits.iter().find(|h| (h.serial, h.id) == k).expect("a control of the page").visible);
+        let flags = flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN;
+        let host = Some(Self::host());
+        self.u.tick(&Input { flags, pointer, wheel: [0.0, by], dt: 0.016, host, ..Input::default() });
+        self.still();
+    }
+
     /// The controls a click at `p` presses.
     fn click(&mut self, p: [f32; 2]) -> Vec<Key> {
         self.events();
@@ -10428,6 +10439,97 @@ fn back_to_a_row_taller_than_the_view_leaves_the_page_where_it_was() {
     back.extend(page(92, 300));
     m.turn(back);
     assert_eq!((m.focus(), m.menu()), (Some((3, 300)), 700.0));
+}
+
+/// #4520: a mod's page in the Mods tab is a Scroll as tall as its rows (the kit's PageBody), in the menu's own. The wheel
+/// and a touchpad over one of its rows scroll the menu, both ways; so over a view of the mod's own with nothing to
+/// scroll, or no more than the pixel the layout's rounding can leave.
+#[test]
+fn the_wheel_over_a_mods_page_with_nothing_to_scroll_scrolls_the_menu() {
+    let own = |kind: &str, props: Value| {
+        let mut page = ModPage::named(90, Some("own"), 100..130);
+        page.push(json!(["create", 60, kind, props]));
+        page.push(json!(["insert", 90, 60, 100]));
+        page
+    };
+    let tall = |h: u32| json!({"flexDirection": "column", "size": {"width": "100%", "height": h}, "flexShrink": 0});
+    let mut pixel = own("Scroll", json!({"style": 4}));
+    pixel.insert(0, json!(["style", 4, tall(149)]));
+    pixel.extend(ModPage::rows(60, 140..143));
+    let mut list = own("List", json!({"style": 4, "itemSize": 40, "count": 3}));
+    list.insert(0, json!(["style", 4, tall(150)]));
+    let cases = [
+        ("a row", ModPage::named(90, Some("own"), 100..130), (3, 102), 0.0),
+        ("a view a pixel short", pixel, LIST, 1.0),
+        ("a list that fits", list, LIST, 0.0),
+    ];
+    for (what, page, over, most) in cases {
+        let mut m = ModPage::new(page);
+        assert!(m.u.core.scroll_most(MENU) > 500.0, "{what}: the menu's page scrolls");
+        assert_eq!(m.u.core.scroll_most((3, 90)), 0.0, "{what}: the mod's page does not");
+        if over == LIST {
+            assert_eq!(m.u.core.scroll_most(LIST), most, "{what}");
+        }
+        for turn in [1.0, 0.5] {
+            assert_eq!(m.menu(), 0.0, "{what}");
+            m.wheel_over(over, -turn);
+            let down = m.menu();
+            assert!(down > 10.0, "{what}: {turn} down scrolls the menu: {down}");
+            m.wheel_over(over, 2.0 * turn);
+            assert!(m.menu() < down, "{what}: up scrolls it back: {} from {down}", m.menu());
+            m.u.core.ease_scroll(MENU, 0.0);
+            m.still();
+        }
+    }
+}
+
+/// A list of the mod's own that does scroll keeps the wheel over it, at its ends too: the menu round it stays.
+#[test]
+fn the_wheel_over_a_mods_list_that_scrolls_is_the_lists_at_its_end_too() {
+    let mut m = list_past_the_menus_view(300, false, None, true);
+    m.scrolled(400.0, 0.0, (3, 107));
+    let (at, most) = (m.menu(), m.u.core.scroll_most(LIST));
+    for turn in [-1.0, -0.5] {
+        m.wheel_over(LIST, turn);
+        assert!(m.u.core.scroll_now(LIST) > 10.0, "{turn}: the list scrolls");
+        for _ in 0..12 {
+            m.wheel_over(LIST, -1.0);
+        }
+        assert_eq!((m.u.core.scroll_now(LIST), m.menu()), (most, at), "{turn}: at its end, the menu where it was");
+        for _ in 0..12 {
+            m.wheel_over(LIST, 1.0);
+        }
+        assert_eq!((m.u.core.scroll_now(LIST), m.menu()), (0.0, at), "{turn}: and at its top");
+    }
+}
+
+/// The wheel goes from a view with nothing to scroll to those round it, never to one it only lies over.
+#[test]
+fn the_wheel_over_a_fitting_list_does_not_reach_a_list_it_covers() {
+    let mut u = Ui::new();
+    let over =
+        json!({"position": "absolute", "inset": {"left": 40, "top": 120}, "size": {"width": 200, "height": 100}});
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 400, "height": 300}}], ["style", 2, over],
+        ["create", 1, "Window", {"x": 100, "y": 100}],
+        ["create", 2, "List", {"style": 1, "itemSize": 40, "count": 50}],
+        ["create", 3, "List", {"style": 2, "itemSize": 40, "count": 2}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", null]
+    ]));
+    u.tick(&Input::default());
+    let (under, top) = ((1, 2), (1, 3));
+    assert_eq!(u.core.scroll_most(top), 0.0);
+    let pointer = middle(u.core.hit(top).unwrap().visible);
+    let below = u.core.hit(under).unwrap().visible;
+    assert!(inside(below, pointer), "it lies over the other: {pointer:?} in {below:?}");
+    let at = Input { pointer, flags: flag::POINTER_IN, dt: 0.05, ..Input::default() };
+    u.tick(&Input { wheel: [0.0, -1.0], ..at.clone() });
+    u.tick(&at);
+    assert_eq!(u.core.scroll_of(under), (0.0, 0.0), "the covered list stays");
+    let beside = Input { pointer: [450.0, 350.0], ..at };
+    u.tick(&Input { wheel: [0.0, -1.0], ..beside.clone() });
+    u.tick(&beside);
+    assert!(u.core.scroll_of(under).1 > 0.0, "and scrolls from where it shows");
 }
 
 /// With the pointer a mod's page come back to stays where the wheel left it, though the row focused last is out of view
