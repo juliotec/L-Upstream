@@ -187,5 +187,7 @@
  "Can make Navi say one of her lines": "可以让娜薇说出她的一句台词",
  "Can make the game's characters and objects play their own sounds": "可以让游戏中的角色和物体播放它们自己的声音",
  "Can change your save's story progress, chests and collectibles": "可以更改你存档的剧情进度、宝箱和收集品",
- "{option} (changed)": "{option} (已更改)"
+ "{option} (changed)": "{option} (已更改)",
+ "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "在你允许之前，此模组的任何内容都不会进入游戏。允许后，它会在下次启动时加载。",
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "此模组使用自己的存档。在它加载之前，游戏使用你的存档。"
 }

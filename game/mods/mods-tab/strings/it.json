@@ -187,5 +187,7 @@
  "Can make Navi say one of her lines": "Può far dire a Navi una delle sue frasi",
  "Can make the game's characters and objects play their own sounds": "Può far riprodurre ai personaggi e agli oggetti del gioco i loro suoni",
  "Can change your save's story progress, chests and collectibles": "Può cambiare i progressi della storia, gli scrigni e i collezionabili del tuo salvataggio",
- "{option} (changed)": "{option} (modificato)"
+ "{option} (changed)": "{option} (modificato)",
+ "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Nulla di questa mod è nel gioco finché non la consenti. Una volta consentita, si carica al prossimo avvio.",
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "Questa mod ha i propri salvataggi. Finché non si carica, il gioco usa i tuoi."
 }

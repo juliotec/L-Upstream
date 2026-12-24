@@ -187,5 +187,7 @@
  "Can make Navi say one of her lines": "Может заставить Нави произнести одну из её фраз",
  "Can make the game's characters and objects play their own sounds": "Может заставлять персонажей и объекты игры воспроизводить их собственные звуки",
  "Can change your save's story progress, chests and collectibles": "Может изменять сюжетный прогресс, сундуки и коллекционные предметы вашего сохранения",
- "{option} (changed)": "{option} (изменено)"
+ "{option} (changed)": "{option} (изменено)",
+ "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Ничего из этого мода нет в игре, пока вы не разрешите. После разрешения он загрузится при следующем запуске.",
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "У этого мода свои сохранения. Пока он не загружен, игра использует ваши."
 }

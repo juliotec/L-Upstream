@@ -458,7 +458,7 @@ pub fn tab_json(s: &TabSnapshot, builder: bool, safe_start: u8, sandbox: &str, c
             .map(|a| json!({ "name": a.name, "told": a.told, "risk": a.risk, "names": a.names }))
             .collect();
         json!({ "serial": p.serial, "kind": kind, "modId": p.mod_id, "modName": p.mod_name, "version": p.version,
-            "asked": asked })
+            "asked": asked, "nextStart": p.next_start, "ownSaves": p.own_saves })
     });
     json!({
         "mods": s.rows.iter().map(row_json).collect::<Vec<_>>(),

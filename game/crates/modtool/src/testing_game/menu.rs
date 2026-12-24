@@ -780,7 +780,7 @@ fn status_of(name: &str) -> PageStatus {
 /// mounted), settingsPage? ("headed" or "bare": its own settings page, mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
 /// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting?, clashes? }]`,
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place),
-/// `prompt: { modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod on
+/// `prompt: { serial?, modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod on
 /// asks) and `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless
 /// false, its words as declared unless `translated: { label?, options? }` gives them as the mod's strings translate
@@ -943,7 +943,9 @@ pub fn put(a: &J) -> Result<J, String> {
             ..Default::default()
         },
         prompt: a.get("prompt").filter(|p| p.is_object()).map(|p| api::perms::PromptView {
-            serial: 1,
+            serial: p.get("serial").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
+            next_start: p.get("nextStart").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            own_saves: p.get("ownSaves").and_then(serde_json::Value::as_bool).unwrap_or(false),
             kind: api::perms::PromptKind::Enable,
             mod_id: text(p, "modId"),
             mod_name: text(p, "modName"),

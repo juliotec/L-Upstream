@@ -213,12 +213,19 @@ impl HeldAlone {
 
 /// The menu opened for a mod's permission prompt (the Mods tab draws it): once for each prompt, when its serial comes,
 /// never again while it waits, so the player's close stands (the prompt waits in the Mods tab). It opened the menu
-/// itself and the prompt is answered with the menu still open: the menu closes again.
+/// itself and the prompt is answered with the menu still open: the menu closes again, [`PROMPT_CLOSE_NS`] later when
+/// no other prompt came.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PromptOpens {
     seen: u32,
     opened: bool,
+    /// When it closes the menu, on [`Begin::now_ns`]'s clock.
+    closes_at: Option<u64>,
 }
+
+/// The time between the last prompt's answer and the menu's close, ns: the game takes the answer a frame before it holds
+/// the close for its restart question ([`Menu::hold_close`]), and presents come in between, however many.
+const PROMPT_CLOSE_NS: u64 = 250_000_000;
 
 /// What [`PromptOpens::tick`] asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,12 +240,14 @@ pub enum Prompt {
 
 impl PromptOpens {
     /// One present: `serial` the prompt waiting (0 none), `open` whether the menu is open.
-    pub fn tick(&mut self, serial: u32, open: bool) -> Prompt {
+    pub fn tick(&mut self, serial: u32, open: bool, now_ns: u64) -> Prompt {
         if !open {
             self.opened = false;
+            self.closes_at = None;
         }
         if serial != 0 && serial != self.seen {
             self.seen = serial;
+            self.closes_at = None;
             if open {
                 return Prompt::Leave;
             }
@@ -247,9 +256,13 @@ impl PromptOpens {
         }
         if serial == 0 && self.seen != 0 {
             self.seen = 0;
-            let close = self.opened && open;
+            if self.opened {
+                self.closes_at = Some(now_ns.saturating_add(PROMPT_CLOSE_NS));
+            }
+        } else if self.closes_at.is_some_and(|at| now_ns >= at) {
+            self.closes_at = None;
             self.opened = false;
-            return if close { Prompt::Close } else { Prompt::Leave };
+            return Prompt::Close;
         }
         Prompt::Leave
     }
@@ -732,7 +745,7 @@ impl Menu {
             self.debug_keys(mod_keys, take);
         }
 
-        match self.prompt.tick(i.prompt, self.open) {
+        match self.prompt.tick(i.prompt, self.open, i.now_ns) {
             Prompt::Open => {
                 self.open = true;
                 host_sys::log::info(&format!(
@@ -740,7 +753,7 @@ impl Menu {
                     i.prompt
                 ));
             }
-            Prompt::Close => self.shut(),
+            Prompt::Close => self.player_close(),
             Prompt::Leave => {
                 if i.prompt != 0 && !self.open && self.prompt_told != i.prompt {
                     self.prompt_told = i.prompt;

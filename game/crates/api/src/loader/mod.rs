@@ -47,6 +47,7 @@ pub mod tab;
 mod themes;
 pub mod trust;
 mod view;
+mod waiting;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -229,6 +230,16 @@ pub enum State {
     Held,
 }
 
+/// Why no part of a mod that is on is in the run ([`Loader::keep_out`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptOut {
+    /// It lacks a grant its start needs.
+    Grants,
+    /// It waits for nothing of its own: it lacked none and needs a mod kept out, or the player allowed it and it joins
+    /// the running game with the mods it needs.
+    Follows,
+}
+
 /// What a row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
@@ -289,6 +300,8 @@ pub struct Row {
     pub start_enabled: bool,
     /// On, but its files are not served in this run, and why ([`Loader::hot_files`]). The next start applies it.
     pub deferred: Option<hot::Wait>,
+    /// On, and held whole for the player's permission.
+    pub kept_out: Option<KeptOut>,
     /// A system mod: first in the list, never moved.
     pub system: bool,
     /// A development mod (`LONGSHOT_DEV_MODS`, the test mode's): on, and never written into the profile's list.
@@ -401,6 +414,7 @@ impl Row {
             enabled,
             start_enabled: enabled,
             deferred: None,
+            kept_out: None,
             system: false,
             dev: false,
             required: false,
@@ -464,7 +478,9 @@ impl Row {
     }
 
     fn active(&self) -> bool {
-        self.chosen.is_some() && !matches!(self.state, State::Off | State::Broken | State::NotLoaded)
+        self.chosen.is_some()
+            && self.kept_out.is_none()
+            && !matches!(self.state, State::Off | State::Broken | State::NotLoaded)
     }
 }
 
@@ -578,6 +594,8 @@ pub struct Loader {
     swept: Vec<(String, bool)>,
     /// The paths the last rebuild of the layers held back to the next start, each with the file it would have served.
     held: Vec<hot::Held>,
+    /// What the next start loads as the mods are on now, once one was held for a permission ([`Loader::look_next`]).
+    next: Option<(Vec<usize>, Resolution)>,
     /// The paths of those served as the game's own, the file served before having left.
     reverted: Vec<String>,
     /// The archives the layers serve as one of several mods' copies: what the Mods tab's archive sentences count.
@@ -1301,6 +1319,7 @@ impl Loader {
             scanned: false,
             start_rows: Vec::new(),
             removed_later: Vec::new(),
+            next: None,
             pins_missing: Vec::new(),
             content_kept: Vec::new(),
             view_pass: None,
@@ -1397,7 +1416,7 @@ impl Loader {
         self.row(id).is_some_and(|i| {
             let r = &self.rows[i];
             let taken = r.is_manifest() || (r.code_hash.is_some() && !r.asks);
-            taken && r.start_enabled && r.held.is_none()
+            taken && r.start_enabled && r.held.is_none() && r.kept_out.is_none()
         })
     }
 
@@ -1417,7 +1436,7 @@ impl Loader {
     }
 
     /// Whether a mod loads (its files are served, its content module and script run): chosen by the resolver, and not
-    /// off, broken, not loaded or held.
+    /// off, broken, not loaded, held or kept out for the player's permission.
     #[must_use]
     pub fn loads(&self, id: &str) -> bool {
         self.row(id).is_some_and(|i| self.row_loads(&self.rows[i]))
@@ -1426,7 +1445,7 @@ impl Loader {
     /// [`Self::loads`] of a row in hand (no look-up by id).
     #[must_use]
     pub fn row_loads(&self, r: &Row) -> bool {
-        if r.deferred.is_some() {
+        if r.deferred.is_some() || r.kept_out.is_some() {
             return false;
         }
         if !r.is_manifest() {
@@ -2089,6 +2108,7 @@ impl Loader {
             services.content_added(id, c.clone());
         }
         services.content_not_added(self.not_added.clone());
+        self.ask_held(services);
         let mut pending: Vec<usize> = (0..self.rows.len())
             .filter(|&i| self.rows[i].state == State::Pending && self.rows[i].chosen.is_some())
             .collect();
@@ -3083,9 +3103,12 @@ impl Loader {
             result: out.clone(),
         };
         drop(entries);
+        let (idx, out) = self.keep_out(&list, idx, out);
         for o in &out.off {
             if let Some(i) = self.row(&o.id) {
-                let why = off_why(o.reason, o.other.as_deref());
+                let root = self.rows[i].kept_out.is_some().then(|| self.kept_root(&out, &o.id)).flatten();
+                let why =
+                    root.map_or_else(|| off_why(o.reason, o.other.as_deref()), |root| waiting::needs_answer(&root));
                 warn(&format!("mods: {}: not loaded: {why}", o.id));
                 let r = &mut self.rows[i];
                 r.reason = Some(o.reason);
@@ -3199,15 +3222,8 @@ impl Loader {
             self.rows[i].set(State::Cannot, "mod.toml names no \"entry\" module");
             return false;
         }
-        // (a mod of low-risk permissions with no way off the PC is never asked: given now, kept as given unasked; one
-        // the player took back is missing, and asked for)
-        if !r.system
-            && !m.all_permissions().any(|(p, _)| p.schema().system())
-            && let Some(json) = services.perms.get_mut().grant_quiet(&m)
-        {
-            let id = r.id.clone();
-            let extras = services.perms.borrow().extras_json(&id);
-            self.grants_save(&id, &json, extras);
+        if !r.system {
+            self.give_quiet(services, &m);
         }
         let r = &self.rows[i];
         // (one given unasked is missing once the mod is not quiet: its prompt lists it with the rest)
@@ -3217,15 +3233,36 @@ impl Loader {
                 self.rows[i].start_grants = grants;
                 true
             }
-            Err(NoStart::SystemOnly(name)) => {
-                warn(&format!(
-                    "mods: {} asks for {name}, a permission only Longshot's built-in mods (system_mods/, installed by its build) may hold: it does not start",
-                    r.id
-                ));
-                self.rows[i].set(State::Cannot, NoStart::SystemOnly(name).to_string());
+            Err(no) => {
+                self.refuse(services, i, no);
                 false
             }
-            Err(no @ NoStart::Waits(_)) => {
+        }
+    }
+
+    /// A player's mod of low-risk permissions with no way off the PC is never asked: they are given now, kept as given
+    /// unasked. One the player took back is missing, and asked for.
+    fn give_quiet(&mut self, services: &mut Services, m: &ModManifest) {
+        if !m.all_permissions().any(|(p, _)| p.schema().system())
+            && let Some(json) = services.perms.get_mut().grant_quiet(m)
+        {
+            let extras = services.perms.borrow().extras_json(&m.id);
+            self.grants_save(&m.id, &json, extras);
+        }
+    }
+
+    /// Row `i`'s script may not start, `no` why: its state, with where its grants are given.
+    fn refuse(&mut self, services: &Services, i: usize, no: NoStart) {
+        match no {
+            NoStart::SystemOnly(name) => {
+                warn(&format!(
+                    "mods: {} asks for {name}, a permission only Longshot's built-in mods (system_mods/, installed by its build) may hold: it does not start",
+                    self.rows[i].id
+                ));
+                self.rows[i].set(State::Cannot, NoStart::SystemOnly(name).to_string());
+            }
+            NoStart::Waits(_) => {
+                let m = self.manifest_of(i);
                 let asks = if services.perms.borrow().prompts_drawn() {
                     "The game asks; they can be granted in profile.json too"
                 } else {
@@ -3235,7 +3272,6 @@ impl Loader {
                     m.all_permissions().filter(|(_, optional)| !optional).map(|(p, _)| format!("\"{p}\"")).collect();
                 let why = format!("{no}. {asks}, in the mod's entry: \"granted\": [{}]", listed.join(", "));
                 self.rows[i].set(State::Waits, why);
-                false
             }
         }
     }
@@ -3424,7 +3460,12 @@ impl Loader {
                 && self.rows[i].state == State::Waits
                 && self.rows[i].chosen.is_some()
             {
-                self.prepare(main, services, i);
+                if self.rows[i].kept_out.is_some() {
+                    self.held_now(services, i);
+                    self.look_again();
+                } else {
+                    self.prepare(main, services, i);
+                }
                 self.tab_dirty = true;
             }
         }
@@ -3508,6 +3549,7 @@ impl Loader {
             && !r.copied
             && !r.asks
             && !r.waits_build
+            && !self.waits_for_player(r)
             && r.exefs.as_ref().is_none_or(|e| e.waiting == 0)
             && matches!(r.state, State::Broken | State::NotLoaded | State::Held | State::Cannot | State::Failed)
             && (self.found_of(i).is_some() || r.held.is_some())
@@ -3820,7 +3862,7 @@ impl Loader {
     /// its own): the profile's list read again. A switch it changed is the row's now (a live one at once); a pin added, moved to another
     /// version or taken out is noted, and the tab offers the restart that loads it (the order and the switches'
     /// question, [`Loader::changed`]). Nothing is written back.
-    pub fn profile_changed(&mut self) {
+    pub fn profile_changed(&mut self, services: &mut Services) {
         let Some(path) = self.cfg.list_path() else { return };
         let Ok(text) = self.cfg.disk.read(&path, list::LIST_MAX - 1) else { return };
         let Ok(now) = ModsList::parse(&text) else { return };
@@ -3843,6 +3885,7 @@ impl Loader {
                 && self.rows[i].enabled != e.enabled
             {
                 self.rows[i].enabled = e.enabled;
+                self.held_switched(services, i);
                 // (a live switch takes effect at once, as the tab's own does)
                 if self.rows[i].live {
                     self.rows[i].switch_on = e.enabled;
@@ -4076,6 +4119,7 @@ impl Loader {
             return;
         }
         self.rows[i].enabled = true;
+        self.held_switched(services, i);
         let live = self.rows[i].live;
         log(&format!(
             "mods: {id} switched on, its permissions granted ({})",
@@ -4086,7 +4130,7 @@ impl Loader {
             self.rows[i].switch_on = true;
             self.switch_dirty = true;
         }
-        let _ = (main, services);
+        let _ = main;
     }
 
     // ---- the Mods tab's edits (made here, on the main thread) ----
@@ -4140,7 +4184,7 @@ impl Loader {
                 }
             }
             Edit::ProfileChanged => {
-                self.profile_changed();
+                self.profile_changed(services);
                 self.sync_mods(services);
             }
             Edit::Restart { id } => {
@@ -4211,6 +4255,7 @@ impl Loader {
             && !r.system
             && let Some(m) = self.manifest(&r.id)
             && m.runtime.is_some()
+            && !self.asked_elsewhere(r, &m)
             && services.perms.get_mut().prompt_enable(&m)
         {
             log(&format!("mods: {}: the game asks for its permissions before it is switched on", r.id));
@@ -4223,6 +4268,7 @@ impl Loader {
                     return;
                 }
                 self.rows[i].enabled = on;
+                self.held_switched(services, i);
                 if !on {
                     self.rows[i].auto_restart_at = None;
                     self.rows[i].restart_deferred = false;
@@ -4484,11 +4530,19 @@ impl Loader {
             }
         }
         let mut note = match r.state {
+            _ if self.loads_later(r) && r.kept_out == Some(KeptOut::Grants) => {
+                "Allowed: it loads at the next start.".into()
+            }
+            _ if self.loads_later(r) => "It loads at the next start.".into(),
+            State::Waits if r.kept_out.is_some() => format!("Not loaded: {}.", r.why),
+            State::NotLoaded if self.has_its_place(r) => self
+                .left_out_again(r)
+                .map_or_else(|| "It loads at the next start.".into(), |why| format!("Not loaded: {why}.")),
             State::Broken | State::NotLoaded | State::Held => format!("Not loaded: {}.", r.why),
             State::Waits | State::Cannot => format!("Not started: {}.", r.why),
             State::Pending => "Starts at the first frame.".into(),
             State::Off if r.live && r.switch_on => self.on_soon(r).into(),
-            State::Off => String::new(),
+            State::Off => self.left_out_again(r).map_or_else(String::new, |why| format!("Not loaded: {why}.")),
             State::Content if r.content_note.is_empty() => self.files_note(r).into(),
             State::Content => "On.".into(),
             State::Running => {
@@ -4516,6 +4570,10 @@ impl Loader {
         {
             note.push(' ');
             note.push_str(&r.content_note);
+        }
+        if self.own_saves_kept(r) {
+            note.push(' ');
+            note.push_str(waiting::OWN_SAVES);
         }
         all.push_str(if removed {
             REMOVED
@@ -4619,7 +4677,13 @@ impl Loader {
     /// scan publishes one without them.
     fn publish_rows(&mut self, services: Option<&Services>) {
         let rows = (0..self.rows.len()).map(|i| tab::row_of(self, i, services)).collect();
-        let prompt = services.and_then(|s| s.perms.borrow().prompt_view(|id| self.manifest(id)));
+        let mut prompt = services.and_then(|s| s.perms.borrow().prompt_view(|id| self.manifest(id)));
+        if let Some(p) = &mut prompt
+            && let Some(r) = self.row(&p.mod_id).map(|i| &self.rows[i])
+        {
+            p.next_start = self.only_at_a_start(r);
+            p.own_saves = self.own_saves_kept(r);
+        }
         let shared = services.map(Services::shared_view).unwrap_or_default();
         self.tab.publish(TabSnapshot {
             shared,
@@ -4638,12 +4702,14 @@ impl Loader {
     }
 
     /// A row's switch as the restart question sees it. A live row's takes effect at once, so it counts as neither on
-    /// nor off. A row whose code waits for a build ([`waits_for_build`]) counts apart, so accepting a mod's code asks
-    /// for the restart too (the one that builds it in).
+    /// nor off. One kept out for a permission is as at the start, whatever its switch: nothing of it is in the run. One
+    /// off at the start and on now that the next would leave out for a permission still counts as off. A row whose code waits for a
+    /// build ([`waits_for_build`]) counts apart, so accepting a mod's code asks for the restart too (the one that
+    /// builds it in).
     fn row_key(&self, r: &Row) -> u16 {
         let switch = if r.live {
             0x102
-        } else if r.enabled {
+        } else if r.kept_out.is_some() || r.enabled && (r.start_enabled || self.left_out_again(r).is_none()) {
             0x101
         } else {
             0x100
@@ -4690,8 +4756,12 @@ impl Loader {
     #[must_use]
     pub fn changed(&self) -> u64 {
         let waiting = self.profile_moved.iter().chain(&self.removed_later).chain(&self.pins_missing);
-        // (a mod on whose files wait for the next start offers it)
-        let key = |r: &Row| if r.deferred.is_some() { 0x103 } else { self.row_key(r) };
+        // (a mod on whose files wait for the next start offers it, and so do one allowed that cannot join this run and
+        // one that a held mod, off now, kept out)
+        let later = |r: &Row| {
+            r.deferred.is_some() || self.loads_later(r) || self.has_its_place(r) && self.left_out_again(r).is_none()
+        };
+        let key = |r: &Row| if later(r) { 0x103 } else { self.row_key(r) };
         // (and what the layers serve that they should not, or no longer can)
         let waiting = waiting.chain(&self.stale_files).chain(&self.reverted).chain(&self.content_waits);
         let k = Self::key_of(waiting, self.rows.iter().map(|r| (r.id.as_str(), key(r))));

@@ -126,6 +126,11 @@ type, and no host code runs from a mod.
 - **The trust file.** The profile's `trust.json` is the only one ([the sandbox](sandbox.md#the-trust-file)): the code
   a player accepted and the unsafe tier's grants, each entry counting only for the copy of the mod its `"from"` names
   ([the trust file](sandbox.md#the-trust-file)). A run without a profile has none.
+- **A mod that waits for a permission** is held whole (`loader/waiting.rs`): the player's script mods lacking a grant
+  their `permissions` require are taken out as the list is resolved, before anything of them is read, with the mods that
+  need them, and the rest is resolved again. A mod that a held one keeps out (an incompatible one) stays out. The check
+  before every script's start stays behind it. With nothing to ask for, the list is resolved once, as before
+  ([what the player sees](../../modding/scripting.md#the-permission-prompt)).
 - **Lookup.** Paths are matched with `/` and lower case. Two files in one mod that differ only by case: which wins is
   not defined.
 - **Links.** Inside a mod, links to folders (including a linked `romfs`) are not followed; links to files are. Finding

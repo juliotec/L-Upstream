@@ -714,14 +714,7 @@ impl Loader {
 
     /// What a content module may use: its mod's [`super::start_grants`].
     fn stage_grants(&self, services: &Services, i: usize, m: &ModManifest) -> Result<Grants, String> {
-        let perms = services.perms.borrow();
-        // (a mod of low-risk permissions with no way off the PC is never asked: what it requires is its own here, and
-        // the start's grant keeps it in profile.json, crate::perms::Perms::grant_quiet; but one the player took back,
-        // which it waits for as for any)
-        let mut have = perms.granted_for(m);
-        for p in m.permissions.iter().filter(|p| perms.gives_unasked(m, p)) {
-            have.insert(p.clone());
-        }
+        let have = services.perms.borrow().starts_with(m);
         super::start_grants(m, self.rows[i].system, &have).map_err(|e| e.to_string())
     }
 

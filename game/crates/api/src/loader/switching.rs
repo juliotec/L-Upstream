@@ -3,13 +3,13 @@
 use game_sites::MainThread;
 
 use super::resolve::{ListEntry, Resolution};
-use super::{Loader, RowKind, State, log, off_why, warn};
+use super::{KeptOut, Loader, RowKind, State, log, off_why, warn};
 use crate::call::ModId;
 use crate::script::ScriptHost;
 use crate::services::Services;
 
 impl Loader {
-    fn resolve_rows(&self, on: &[bool]) -> (Vec<usize>, Resolution) {
+    pub(super) fn resolve_rows(&self, on: &[bool]) -> (Vec<usize>, Resolution) {
         let entries: Vec<ListEntry<'_>> = (0..self.rows.len())
             .filter(|&i| on[i] && self.rows[i].is_manifest())
             .map(|i| ListEntry { id: &self.rows[i].id, enabled: true, version: self.rows[i].version.as_deref() })
@@ -17,12 +17,15 @@ impl Loader {
         self.resolve_with(&entries, false)
     }
 
-    fn order_has(&self, idx: &[usize], out: &Resolution, id: &str) -> bool {
+    pub(super) fn order_has(&self, idx: &[usize], out: &Resolution, id: &str) -> bool {
         out.order.iter().any(|&o| self.found[idx[o]].id == id)
     }
 
     /// Why a row turned on does not load beside the mods that run.
     fn not_loaded_why(&mut self, i: usize, out: &Resolution, was: &[bool]) -> String {
+        if let Some(why) = self.needs_one(&self.rows[i]) {
+            return why;
+        }
         if let Some(off) = out.off_of(&self.rows[i].id) {
             self.rows[i].reason = Some(off.reason);
             return off_why(off.reason, off.other.as_deref());
@@ -58,11 +61,11 @@ impl Loader {
             }
         }
         let n = self.rows.len();
-        // 1. what stays: every row that is not live as the start made it, the live ones that are on and loaded
+        // 1. what stays: every row that is not live and that the start loaded, the live ones that are on and loaded
         let mut keep: Vec<bool> = (0..n)
             .map(|i| {
                 let r = &self.rows[i];
-                r.state != State::Broken && if r.live { r.switch_on && r.active() } else { r.start_enabled }
+                r.state != State::Broken && if r.live { r.switch_on && r.active() } else { self.row_loads(r) }
             })
             .collect();
         let (idx, out) = self.resolve_rows(&keep);
@@ -141,6 +144,7 @@ impl Loader {
                 log(&format!("mods: {id}: {}", if on { "not loaded now" } else { "turned off in the Mods tab" }));
             }
         }
+        self.look_next();
         // 2. what starts: each live row turned on that is not loaded, when the resolver loads it beside every mod that
         // stays (again until none is added: a mod and the one it needs, turned on in either order)
         let mut was = was;
@@ -150,6 +154,9 @@ impl Loader {
             for i in 0..n {
                 let r = &self.rows[i];
                 if !r.live || !r.is_manifest() || keep[i] || r.turning_off || !r.switch_on || r.active() {
+                    continue;
+                }
+                if !self.joins(r) {
                     continue;
                 }
                 let runs = self.manifest(&r.id).is_some_and(|m| m.has_script() || m.content.is_some());
@@ -170,6 +177,15 @@ impl Loader {
                     why[i] = self.not_loaded_why(i, &out, &was);
                     keep[i] = false;
                     continue;
+                }
+                // (and beside the held ones, so an answer brings what the next start would)
+                if let Some(all) = self.with_held(&keep) {
+                    let (idx, all) = self.resolve_rows(&all);
+                    if !self.order_has(&idx, &all, &self.rows[i].id) {
+                        why[i] = self.not_loaded_why(i, &all, &was);
+                        keep[i] = false;
+                        continue;
+                    }
                 }
                 // (a declarer while other mods share its claim, the copy the resolver picked: kept off, tried again
                 // once the claim is given back)
@@ -194,6 +210,7 @@ impl Loader {
                 }
                 was[i] = true;
                 added = true;
+                self.rows[i].kept_out = None;
                 why[i].clear();
                 let Some(c) = self.rows[i].chosen else { continue };
                 let man = self.found[c].manifest.clone().expect("chosen");
@@ -210,7 +227,7 @@ impl Loader {
             }
         }
         for (r, reason) in self.rows.iter_mut().zip(&why) {
-            if !r.live || !r.is_manifest() || r.turning_off || r.active() {
+            if !r.live || !r.is_manifest() || r.turning_off || r.active() || r.kept_out == Some(KeptOut::Grants) {
                 continue;
             }
             if !r.switch_on {
@@ -223,5 +240,6 @@ impl Loader {
                 r.set(State::NotLoaded, reason.clone());
             }
         }
+        self.needs_follow();
     }
 }

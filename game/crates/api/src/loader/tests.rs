@@ -305,6 +305,709 @@ fn a_mod_without_its_grant_waits_and_the_prompt_asks() {
     assert_eq!(granted_in_file(&disk, "a/hud"), ["input.write", "storage"]);
 }
 
+/// A script mod with a file of its own that the game would be served.
+fn script_and_files(disk: &MemDisk, id: &str, perms: &str, more: &str) {
+    disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, perms) + more);
+    disk.put(format!("/p/mods/{id}/main.js"), "");
+    disk.put(format!("/p/mods/{id}/romfs/{id}.bin"), id);
+}
+
+/// Which of the mods `ids` ([`script_and_files`]) have their file served.
+fn files_served(l: &mut Loader, disk: &MemDisk, ids: &[&str]) -> Vec<String> {
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, None, None);
+    ids.iter().filter(|id| served(&layers, disk, &format!("{id}.bin")).is_some()).map(|id| (*id).to_owned()).collect()
+}
+
+/// A mod that waits for a permission is held whole: none of its files are served while its script waits, and neither
+/// it nor a mod that needs it loads. The prompt asks; the others load; the count of failed starts leaves both out.
+#[test]
+fn a_mod_that_waits_for_a_permission_has_no_part_of_it_in_the_game() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "");
+    script_and_files(&disk, "a/needs", "", "dependencies = [\"a/waits\"]\n");
+    script_and_files(&disk, "a/further", "", "dependencies = [\"a/needs\"]\n");
+    script_and_files(&disk, "a/other", "", "");
+    let ids = ["a/waits", "a/needs", "a/further", "a/other"];
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"a/waits\",\"on\":true},{\"id\":\"a/needs\",\"on\":true},\
+         {\"id\":\"a/further\",\"on\":true},{\"id\":\"a/other\",\"on\":true}]}",
+    );
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(ids.map(|id| l.loads(id)), [false, false, false, true]);
+    assert_eq!(ids.map(|id| l.switch_on(id)), [false, false, false, true], "nor is its code's switch on");
+    assert_eq!(files_served(&mut l, &disk, &ids), ["a/other"]);
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    for _ in 0..5 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started, ["a/other"]);
+    let row = |id: &str| &l.rows()[l.row(id).unwrap()];
+    assert_eq!(row("a/waits").state, State::Waits, "{}", row("a/waits").why);
+    for id in ["a/needs", "a/further"] {
+        assert_eq!(row(id).state, State::NotLoaded, "{id}: {}", row(id).why);
+        assert_eq!(row(id).why, "it needs a/waits, which waits for your permission", "{id}");
+    }
+    let snap = l.tab().snapshot(false);
+    assert_eq!(snap.prompt.as_ref().map(|p| p.mod_id.as_str()), Some("a/waits"));
+    assert_eq!(snap.startup_failed, Some(0), "the player has something to answer, nothing failed");
+    assert_eq!(ids.map(|id| l.loads(id)), [false, false, false, true], "while it waits, as at the start");
+    assert_eq!(files_served(&mut l, &disk, &ids), ["a/other"]);
+}
+
+/// Allow for a held mod whose files the start serves: nothing of it joins the running game, the restart is offered, and
+/// the next start has it whole, with the mod that needs it.
+#[test]
+fn a_held_mod_with_files_that_is_allowed_loads_whole_at_the_next_start() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "");
+    script_and_files(&disk, "a/needs", "", "dependencies = [\"a/waits\"]\n");
+    let ids = ["a/waits", "a/needs"];
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/waits\",\"on\":true},{\"id\":\"a/needs\",\"on\":true}]}");
+    let main = MainThread::for_tests();
+    let start = |disk: &Arc<MemDisk>| {
+        let mut services = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+        prompting(&services);
+        let mut l = Loader::new(config(disk, &[]));
+        l.scan();
+        let files = files_served(&mut l, disk, &ids);
+        l.start(&main, &mut services);
+        (l, services, files)
+    };
+    let (mut l, mut services, files) = start(&disk);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(l.changed(), 0, "nothing to restart for before the answer");
+    let prompt = l.tab().snapshot(false).prompt.clone().expect("the game asks");
+    services.perms.borrow().answer(prompt.serial, true);
+    let mut s = Scripts::default();
+    for _ in 0..5 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert!(s.started.is_empty(), "its script never runs without its files: {:?}", s.started);
+    assert_ne!(l.changed(), 0, "the restart is offered");
+    let i = l.row("a/waits").unwrap();
+    assert!(l.rows()[i].why.contains("next start"), "{}", l.rows()[i].why);
+    assert!(!l.loads("a/waits"));
+    let (mut l, mut services, files) = start(&disk);
+    assert_eq!(files, ids);
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started, ids);
+    assert_eq!(l.changed(), 0);
+}
+
+/// Allow for a held mod of scripts alone: it starts in this run, and after it the mods that need it.
+#[test]
+fn a_held_script_that_is_allowed_starts_now_and_what_needs_it_after_it() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/needs/mod.toml", script_mod("a/needs", "") + "dependencies = [\"a/waits\"]\n");
+    disk.put("/p/mods/a/needs/main.js", "");
+    disk.put("/p/mods/a/waits/mod.toml", script_mod("a/waits", "\"input.write\""));
+    disk.put("/p/mods/a/waits/main.js", "");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/needs\",\"on\":true},{\"id\":\"a/waits\",\"on\":true}]}");
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert!(s.started.is_empty(), "{:?}", s.started);
+    let prompt = l.tab().snapshot(false).prompt.clone().expect("the game asks");
+    services.perms.borrow().answer(prompt.serial, true);
+    for _ in 0..5 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started, ["a/waits", "a/needs"]);
+    assert_eq!(l.changed(), 0, "no restart is needed");
+}
+
+/// Not now: nothing of the mod joins for the session, whatever else is switched, and it is not asked again by itself.
+/// Switched off and on, it asks again.
+#[test]
+fn a_held_mod_that_is_refused_stays_out_until_it_is_switched_on_again() {
+    let disk = Arc::new(MemDisk::new());
+    for (id, perms) in [("a/waits", "\"input.write\""), ("a/other", "")] {
+        disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, perms));
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/waits\",\"on\":true},{\"id\":\"a/other\",\"on\":true}]}");
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    let prompt = l.tab().snapshot(false).prompt.clone().expect("the game asks");
+    services.perms.borrow().answer(prompt.serial, false);
+    let mut frames = |l: &mut Loader, services: &mut Services, edit: Option<(&str, bool)>| {
+        if let Some((id, on)) = edit {
+            l.tab().edit(Edit::Switch { id: id.into(), on });
+        }
+        let _ = l.tab().snapshot(true);
+        for _ in 0..4 {
+            l.frame(&main, services, &mut s);
+        }
+        // (the tab open: its rows and prompt are made again each frame)
+        (s.started.clone(), l.tab().snapshot(true).prompt.is_some())
+    };
+    assert_eq!(frames(&mut l, &mut services, None), (vec!["a/other".to_owned()], false));
+    assert_eq!(frames(&mut l, &mut services, Some(("a/other", false))), (vec!["a/other".to_owned()], false));
+    assert_eq!(l.rows()[l.row("a/waits").unwrap()].state, State::Waits);
+    assert_eq!(frames(&mut l, &mut services, Some(("a/waits", false))), (vec!["a/other".to_owned()], false));
+    assert_eq!(frames(&mut l, &mut services, Some(("a/waits", true))), (vec!["a/other".to_owned()], true));
+}
+
+/// A held mod with saves of its own: this run plays the player's own saves, and its question and its row say so.
+#[test]
+fn a_held_mod_with_its_own_saves_says_whose_saves_this_run_uses() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "saves = \"separate\"\n");
+    script_and_files(&disk, "a/plain", "\"input.write\"", "");
+    // (one that keeps what it changes in the save plays in a folder of its own too: it never joins the player's)
+    disk.put("/p/mods/a/flags/mod.toml", script_mod("a/flags", "\"save.flags\""));
+    disk.put("/p/mods/a/flags/main.js", "");
+    profile(&disk, &[("a/waits", true), ("a/plain", true), ("a/flags", true)]);
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut says = Vec::new();
+    for _ in 0..3 {
+        let snap = l.tab().snapshot(false);
+        let p = snap.prompt.clone().expect("the game asks");
+        let row = snap.rows.iter().find(|r| r.id == p.mod_id).expect("its row");
+        says.push((p.mod_id.clone(), p.next_start, p.own_saves, row.note.contains("your own saves")));
+        services.perms.borrow().answer(p.serial, true);
+        l.frame(&main, &mut services, &mut Scripts::default());
+    }
+    let said = |id: &str, own: bool| (id.to_owned(), true, own, own);
+    assert_eq!(says, [said("a/waits", true), said("a/plain", false), said("a/flags", true)]);
+}
+
+/// A confined game cannot keep a yes to an unsafe permission past the run: a mod that would only load at the next start
+/// is not asked about here, nor when it is switched off and on, and says where it is allowed. One of scripts alone is
+/// asked about, and runs for this run.
+#[test]
+fn a_confined_game_asks_for_an_unsafe_permission_only_where_the_yes_is_of_use() {
+    let at = |files: bool| {
+        let disk = Arc::new(MemDisk::new());
+        disk.put("/p/mods/a/peek/mod.toml", script_mod("a/peek", "\"memory.read\""));
+        disk.put("/p/mods/a/peek/main.js", "");
+        if files {
+            disk.put("/p/mods/a/peek/romfs/x.bin", "x");
+        }
+        disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/peek\",\"on\":true}]}");
+        let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        prompting(&services);
+        let mut l = Loader::new(LoaderConfig { sandboxed: confined, ..config(&disk, &[]) });
+        l.start(&MainThread::for_tests(), &mut services);
+        (l, services)
+    };
+    let main = MainThread::for_tests();
+    let mut s = Scripts::default();
+    let (mut l, mut services) = at(true);
+    for on in [false, true] {
+        assert!(l.tab().snapshot(false).prompt.is_none());
+        assert_eq!(l.changed(), 0, "a restart would only ask again");
+        l.tab().edit(Edit::Switch { id: "a/peek".into(), on });
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert!(l.tab().snapshot(false).prompt.is_none());
+    assert_eq!(l.rows()[0].state, State::Waits);
+    assert!(l.rows()[0].why.contains("allow it in the launcher"), "{}", l.rows()[0].why);
+    let (mut l, mut services) = at(false);
+    let p = l.tab().snapshot(false).prompt.clone().expect("the game asks");
+    services.perms.borrow().answer(p.serial, true);
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started, ["a/peek"]);
+    // (off at the start and turned on: the same, where the run cannot take it in)
+    let (mut l, mut services, _) = off_at_the_start(confined);
+    l.tab().edit(Edit::Switch { id: "a/peek".into(), on: true });
+    l.frame(&main, &mut services, &mut s);
+    let snap = l.tab().snapshot(true);
+    assert!(snap.prompt.is_none(), "the next start would only ask again");
+    assert!(snap.rows[0].note.contains("allow it in the launcher"), "{}", snap.rows[0].note);
+    assert_eq!(l.changed(), 0, "a restart would leave it out again");
+}
+
+/// A script that needs a mod only a start loads is itself only loaded by one: its question says so, and a confined game
+/// does not ask it for an unsafe permission, whose yes would be gone by then.
+#[test]
+fn a_script_is_asked_about_as_the_mods_it_needs_can_be_loaded() {
+    for sandboxed in [not_sandboxed as fn() -> bool, confined] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/files", "\"input.write\"", "");
+        disk.put("/p/mods/a/peek/mod.toml", script_mod("a/peek", "\"memory.read\"") + "dependencies = [\"a/files\"]\n");
+        disk.put("/p/mods/a/peek/main.js", "");
+        profile(&disk, &[("a/files", true), ("a/peek", true)]);
+        let (mut l, mut services) = started_with(&disk, sandboxed);
+        let mut s = Scripts::default();
+        assert_eq!(answered(&mut l, &mut services, &mut s, true), "a/files");
+        let prompt = l.tab().snapshot(true).prompt.clone();
+        if sandboxed() {
+            assert!(prompt.is_none(), "the next start would only ask again");
+            let why = &l.rows()[l.row("a/peek").unwrap()].why;
+            assert!(why.contains("allow it in the launcher"), "{why}");
+        } else {
+            let prompt = prompt.expect("the game asks");
+            assert_eq!((prompt.mod_id.as_str(), prompt.next_start), ("a/peek", true));
+        }
+    }
+}
+
+/// A mod turned on that needs one still waiting for the player says so, and offers no restart: the next start would
+/// leave both out again.
+#[test]
+fn a_mod_turned_on_that_needs_a_waiting_one_offers_no_restart() {
+    for sandboxed in [not_sandboxed as fn() -> bool, confined] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/peek", "\"memory.read\"", "");
+        script_and_files(&disk, "a/needs", "", "dependencies = [\"a/peek\"]\n");
+        profile(&disk, &[("a/peek", true), ("a/needs", false)]);
+        let (mut l, mut services) = started_with(&disk, sandboxed);
+        let mut s = Scripts::default();
+        switched(&mut l, &mut services, &mut s, "a/needs", true);
+        let note = l.tab().snapshot(true).rows[l.row("a/needs").unwrap()].note.clone();
+        assert!(note.contains("a/peek, which waits for your permission"), "{note}");
+        assert_eq!(l.changed(), 0, "a restart would leave it out again");
+        if !sandboxed() {
+            // (allowed: the next start loads both)
+            answered(&mut l, &mut services, &mut s, true);
+            let note = l.tab().snapshot(true).rows[l.row("a/needs").unwrap()].note.clone();
+            assert!(!note.contains("a/peek"), "{note}");
+            assert_ne!(l.changed(), 0, "the restart is offered");
+        }
+    }
+    // (one that needs a mod no answer brings: no restart either)
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/refused", "\"mods.host\"", "");
+    script_and_files(&disk, "a/needs", "", "dependencies = [\"a/refused\"]\n");
+    profile(&disk, &[("a/refused", true), ("a/needs", false)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    frames(&mut l, &mut services, &mut s);
+    switched(&mut l, &mut services, &mut s, "a/needs", true);
+    assert_eq!(l.changed(), 0, "a restart would leave it out again");
+}
+
+/// A mod on at the start and left out for a reason of its own offers no restart, whatever a mod it needs waits for.
+#[test]
+fn a_mod_left_out_at_the_start_offers_no_restart_for_one_it_needs() {
+    for sandboxed in [not_sandboxed as fn() -> bool, confined] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/waits", "\"input.write\"", "");
+        script_and_files(&disk, "a/newer", "", "dependencies = [\"a/waits >= 2\"]\n");
+        profile(&disk, &[("a/waits", true), ("a/newer", true)]);
+        let (l, _) = started_with(&disk, sandboxed);
+        assert!(l.tab().snapshot(false).prompt.is_some());
+        assert_eq!(l.changed(), 0, "nothing changed since the start");
+    }
+}
+
+/// In a confined game a mod that comes free by a switch, but lacks an unsafe permission of its own or needs one that
+/// does, offers no restart: the next start would hold it.
+#[test]
+fn a_mod_the_next_start_would_hold_offers_no_restart_as_it_comes_free() {
+    let mut s = Scripts::default();
+    // (one it needs, off at the start, is turned on; also beside a held one)
+    for held in [false, true] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/peek", "\"memory.read\"", "");
+        script_and_files(&disk, "a/needs", "", "dependencies = [\"a/peek\"]\n");
+        script_and_files(&disk, "a/waits", "\"input.write\"", "");
+        profile(&disk, &[("a/peek", false), ("a/needs", true), ("a/waits", held)]);
+        let (mut l, mut services) = started_with(&disk, confined);
+        switched(&mut l, &mut services, &mut s, "a/peek", true);
+        assert_eq!(l.changed(), 0, "a restart would leave both out again");
+    }
+    // (the one it conflicts with is turned off)
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "");
+    script_and_files(&disk, "a/rival", "\"memory.read\"", "dependencies = [\"! a/waits\"]\n");
+    profile(&disk, &[("a/rival", true), ("a/waits", true)]);
+    let (mut l, mut services) = started_with(&disk, confined);
+    switched(&mut l, &mut services, &mut s, "a/waits", false);
+    let note = l.tab().snapshot(true).rows[l.row("a/rival").unwrap()].note.clone();
+    assert!(note.contains("allow it in the launcher"), "{note}");
+    assert_eq!(l.changed(), 0, "a restart would hold it");
+}
+
+/// A mod off at the start that the player allows and turns on in the launcher while the confined game runs: the restart
+/// that loads it is offered, and its line no longer sends the player there.
+#[test]
+fn a_mod_allowed_in_the_launcher_while_the_game_runs_offers_the_restart() {
+    // (told by the builder, or found in the watched profile, which switches it as the tab does)
+    for told in [true, false] {
+        let (mut l, mut services, disk) = off_at_the_start(confined);
+        let from = disk_from(&*disk, "/p/mods/a/peek");
+        disk.put(
+            "/p/trust.json",
+            format!("{{\"mods\":[{{\"id\":\"a/peek\",\"from\":\"{from}\",\"granted\":[\"memory.read\"]}}]}}"),
+        );
+        profile(&disk, &[("a/peek", true)]);
+        let mut s = Scripts::default();
+        if told {
+            l.tab().edit(Edit::ProfileChanged);
+            frames(&mut l, &mut services, &mut s);
+        } else {
+            switched(&mut l, &mut services, &mut s, "a/peek", true);
+        }
+        let snap = l.tab().snapshot(true);
+        assert!(snap.prompt.is_none(), "not asked again");
+        assert!(!snap.rows[0].note.contains("launcher"), "{}", snap.rows[0].note);
+        assert_ne!(l.changed(), 0, "the restart is offered");
+    }
+}
+
+/// The mods of `disk` started with the prompt drawn.
+fn started_with(disk: &Arc<MemDisk>, sandboxed: fn() -> bool) -> (Loader, Services) {
+    let mut services = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(LoaderConfig { sandboxed, ..config(disk, &[]) });
+    l.start(&MainThread::for_tests(), &mut services);
+    (l, services)
+}
+
+/// a/peek, off at the start: a mod with files of its own that requires an unsafe permission.
+fn off_at_the_start(sandboxed: fn() -> bool) -> (Loader, Services, Arc<MemDisk>) {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/peek", "\"memory.read\"", "");
+    profile(&disk, &[("a/peek", false)]);
+    let (l, services) = started_with(&disk, sandboxed);
+    (l, services, disk)
+}
+
+/// A mod turned on while the game runs that only a start can load is asked about with that said, as one held is.
+#[test]
+fn a_mod_turned_on_that_only_a_start_loads_says_so_as_it_is_asked_about() {
+    let (mut l, mut services, _) = off_at_the_start(not_sandboxed);
+    l.tab().edit(Edit::Switch { id: "a/peek".into(), on: true });
+    l.frame(&MainThread::for_tests(), &mut services, &mut Scripts::default());
+    assert!(l.tab().snapshot(true).prompt.as_ref().expect("the game asks").next_start);
+}
+
+/// The mods of `disk` started with the prompt drawn, and a frame of the game with the tab open.
+fn held_run(disk: &Arc<MemDisk>) -> (Loader, Services, Scripts) {
+    let mut services = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(disk, &[]));
+    l.start(&MainThread::for_tests(), &mut services);
+    (l, services, Scripts::default())
+}
+
+fn frames(l: &mut Loader, services: &mut Services, s: &mut Scripts) {
+    let _ = l.tab().snapshot(true);
+    for _ in 0..4 {
+        l.frame(&MainThread::for_tests(), services, s);
+    }
+}
+
+/// The question shown answered: the mod it was about.
+fn answered(l: &mut Loader, services: &mut Services, s: &mut Scripts, allow: bool) -> String {
+    let p = l.tab().snapshot(true).prompt.clone().expect("the game asks");
+    services.perms.borrow().answer(p.serial, allow);
+    frames(l, services, s);
+    p.mod_id
+}
+
+/// The launcher switches a held mod while the game runs (the builder says the profile changed): off, its question goes;
+/// on again, it is asked about, refused before or not, as with the Mods tab's own switch.
+#[test]
+fn a_held_mod_switched_by_the_launcher_is_as_if_by_the_mods_tab() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "");
+    profile(&disk, &[("a/waits", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    let mut switched = |l: &mut Loader, services: &mut Services, on: bool| {
+        profile(&disk, &[("a/waits", on)]);
+        let _ = l.tab().snapshot(true);
+        changed_now(l, &MainThread::for_tests(), services, &mut s);
+        (l.rows()[0].state, l.tab().snapshot(true).prompt.is_some())
+    };
+    assert_eq!(switched(&mut l, &mut services, false), (State::Off, false));
+    assert_eq!(switched(&mut l, &mut services, true), (State::Waits, true));
+    answered(&mut l, &mut services, &mut Scripts::default(), false);
+    assert_eq!(switched(&mut l, &mut services, false), (State::Off, false));
+    assert_eq!(switched(&mut l, &mut services, true), (State::Waits, true), "asked again");
+}
+
+/// An allowed mod whose needed one is still refused does not load at the next start: no restart is offered, and its
+/// line names that one, whichever of several it is.
+#[test]
+fn an_allowed_mod_waits_for_every_mod_it_needs() {
+    let disk = Arc::new(MemDisk::new());
+    for id in ["a/one", "a/two"] {
+        script_and_files(&disk, id, "\"input.write\"", "");
+    }
+    script_and_files(&disk, "a/mod", "\"input.write\"", "dependencies = [\"a/one\", \"a/two\"]\n");
+    script_and_files(&disk, "a/plain", "", "dependencies = [\"a/one\", \"a/two\"]\n");
+    profile(&disk, &[("a/one", true), ("a/two", true), ("a/mod", true), ("a/plain", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    assert_eq!(answered(&mut l, &mut services, &mut s, true), "a/one");
+    let changed = l.changed();
+    assert_eq!(answered(&mut l, &mut services, &mut s, false), "a/two");
+    assert_eq!(answered(&mut l, &mut services, &mut s, true), "a/mod");
+    assert_eq!(l.changed(), changed, "nothing more would load");
+    for id in ["a/mod", "a/plain"] {
+        let row = &l.rows()[l.row(id).unwrap()];
+        assert_eq!(row.why, "it needs a/two, which waits for your permission", "{id}");
+    }
+    for on in [false, true] {
+        l.tab().edit(Edit::Switch { id: "a/two".into(), on });
+        frames(&mut l, &mut services, &mut s);
+    }
+    assert_eq!(answered(&mut l, &mut services, &mut s, true), "a/two");
+    assert_ne!(l.changed(), changed, "all of them would");
+    for id in ["a/mod", "a/plain"] {
+        let why = &l.rows()[l.row(id).unwrap()].why;
+        assert!(why.contains("next start"), "{id}: {why}");
+    }
+}
+
+/// A mod that a held one keeps out stays out while that one waits, whatever is switched: the player's answer starts the
+/// mods the next start would load.
+#[test]
+fn a_mod_that_a_held_one_keeps_out_does_not_take_its_place() {
+    let disk = Arc::new(MemDisk::new());
+    add_script(&disk, "a/rival", "dependencies = [\"! a/waits\"]\n");
+    disk.put("/p/mods/a/waits/mod.toml", script_mod("a/waits", "\"input.write\""));
+    disk.put("/p/mods/a/waits/main.js", "");
+    add_script(&disk, "a/other", "");
+    profile(&disk, &[("a/rival", true), ("a/waits", true), ("a/other", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    frames(&mut l, &mut services, &mut s);
+    l.tab().edit(Edit::Switch { id: "a/other".into(), on: false });
+    frames(&mut l, &mut services, &mut s);
+    assert_eq!(s.started, ["a/other"], "nor by a switch");
+    assert_eq!(answered(&mut l, &mut services, &mut s, true), "a/waits");
+    assert_eq!(s.started, ["a/other", "a/waits"]);
+}
+
+/// One held for the mod it needs keeps its rival out too, before the answer and as both join after it.
+#[test]
+fn a_mod_held_for_another_keeps_its_place_too() {
+    let disk = Arc::new(MemDisk::new());
+    add_script(&disk, "a/rival", "dependencies = [\"! a/needs\"]\n");
+    disk.put("/p/mods/a/waits/mod.toml", script_mod("a/waits", "\"input.write\""));
+    disk.put("/p/mods/a/waits/main.js", "");
+    add_script(&disk, "a/needs", "dependencies = [\"a/waits\"]\n");
+    add_script(&disk, "a/other", "");
+    profile(&disk, &[("a/rival", true), ("a/needs", true), ("a/waits", true), ("a/other", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    frames(&mut l, &mut services, &mut s);
+    switched(&mut l, &mut services, &mut s, "a/other", false);
+    assert_eq!(s.started, ["a/other"]);
+    answered(&mut l, &mut services, &mut s, true);
+    assert_eq!(s.started, ["a/other", "a/waits", "a/needs"]);
+}
+
+fn switched(l: &mut Loader, services: &mut Services, s: &mut Scripts, id: &str, on: bool) {
+    l.tab().edit(Edit::Switch { id: id.into(), on });
+    frames(l, services, s);
+}
+
+/// A mod that a refused one keeps out says so when it is switched off and on (off at the start too), and has its place
+/// once that one is switched off: at once when a run takes it in, else at the next start, which is offered.
+#[test]
+fn a_mod_kept_out_by_a_refused_one_says_so_and_comes_once_that_one_is_off() {
+    for (files, on) in [(false, true), (false, false), (true, true)] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/waits", "\"input.write\"", "");
+        add_script(&disk, "a/rival", "dependencies = [\"! a/waits\"]\n");
+        if files {
+            disk.put("/p/mods/a/rival/romfs/x.bin", "x");
+        }
+        profile(&disk, &[("a/rival", on), ("a/waits", true)]);
+        let (mut l, mut services, mut s) = held_run(&disk);
+        answered(&mut l, &mut services, &mut s, false);
+        let note = |l: &Loader| l.tab().snapshot(true).rows.iter().find(|r| r.id == "a/rival").unwrap().note.clone();
+        if !files {
+            switched(&mut l, &mut services, &mut s, "a/rival", false);
+            switched(&mut l, &mut services, &mut s, "a/rival", true);
+        }
+        assert!(note(&l).starts_with("Not loaded: ") && note(&l).contains("a/waits"), "{}", note(&l));
+        assert!(s.started.is_empty());
+        assert_eq!(l.changed(), 0);
+        switched(&mut l, &mut services, &mut s, "a/waits", false);
+        assert_eq!(s.started.len(), usize::from(!files));
+        assert_eq!(l.changed() != 0, files, "the restart that loads it is offered");
+    }
+}
+
+/// An allowed mod of scripts alone that needs one with files says what that one waits for, and never that it is off.
+#[test]
+fn an_allowed_script_says_what_the_mod_it_needs_waits_for() {
+    for allow in [true, false] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/files", "\"input.write\"", "");
+        disk.put(
+            "/p/mods/a/script/mod.toml",
+            script_mod("a/script", "\"input.write\"") + "dependencies = [\"a/files\"]\n",
+        );
+        disk.put("/p/mods/a/script/main.js", "");
+        profile(&disk, &[("a/files", true), ("a/script", true)]);
+        let (mut l, mut services, mut s) = held_run(&disk);
+        assert_eq!(answered(&mut l, &mut services, &mut s, allow), "a/files");
+        assert_eq!(answered(&mut l, &mut services, &mut s, true), "a/script");
+        assert!(s.started.is_empty());
+        let why = l.rows()[l.row("a/script").unwrap()].why.clone();
+        let says =
+            if allow { "it loads at the next start" } else { "it needs a/files, which waits for your permission" };
+        assert_eq!(why, says);
+        // (the one it needs switched off after all)
+        switched(&mut l, &mut services, &mut s, "a/files", false);
+        let why = l.rows()[l.row("a/script").unwrap()].why.clone();
+        assert!(why.contains("a/files") && !why.contains("next start") && !why.contains("permission"), "{why}");
+    }
+}
+
+/// An allowed mod says so no more once a mod it needs, one that never waited, is switched off.
+#[test]
+fn an_allowed_mod_follows_the_switch_of_one_it_needs() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/lib", "", "");
+    script_and_files(&disk, "a/waits", "\"input.write\"", "dependencies = [\"a/lib\"]\n");
+    profile(&disk, &[("a/lib", true), ("a/waits", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    answered(&mut l, &mut services, &mut s, true);
+    let why = |l: &Loader| l.rows()[l.row("a/waits").unwrap()].why.clone();
+    assert!(why(&l).contains("next start"), "{}", why(&l));
+    switched(&mut l, &mut services, &mut s, "a/lib", false);
+    assert!(why(&l).contains("a/lib") && !why(&l).contains("next start"), "{}", why(&l));
+}
+
+/// A held mod whose folder is deleted holds nothing any more: the one it kept out joins, or the restart that loads it is
+/// offered.
+#[test]
+fn a_held_mod_that_is_removed_gives_its_place() {
+    for files in [false, true] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/waits", "\"input.write\"", "");
+        add_script(&disk, "a/rival", "dependencies = [\"! a/waits\"]\n");
+        if files {
+            disk.put("/p/mods/a/rival/romfs/x.bin", "x");
+        }
+        profile(&disk, &[("a/rival", true), ("a/waits", true)]);
+        let (mut l, mut services, mut s) = held_run(&disk);
+        frames(&mut l, &mut services, &mut s);
+        assert!(s.started.is_empty());
+        remove_tree(&disk, Path::new("/p/mods/a/waits"));
+        changed_now(&mut l, &MainThread::for_tests(), &mut services, &mut s);
+        frames(&mut l, &mut services, &mut s);
+        assert_eq!(s.started.len(), usize::from(!files));
+        assert_eq!(l.changed() != 0, files);
+    }
+}
+
+/// An allowed mod that one turned on meanwhile keeps out at the next start too says so, and offers no restart.
+#[test]
+fn an_allowed_mod_that_the_next_start_leaves_out_offers_no_restart() {
+    for off_first in [false, true] {
+        let disk = Arc::new(MemDisk::new());
+        script_and_files(&disk, "a/waits", "\"input.write\"", "dependencies = [\"! a/rival\"]\n");
+        add_script(&disk, "a/rival", "");
+        profile(&disk, &[("a/rival", false), ("a/waits", true)]);
+        let (mut l, mut services, mut s) = held_run(&disk);
+        frames(&mut l, &mut services, &mut s);
+        if off_first {
+            switched(&mut l, &mut services, &mut s, "a/waits", false);
+        }
+        switched(&mut l, &mut services, &mut s, "a/rival", true);
+        assert_eq!(s.started, ["a/rival"]);
+        if off_first {
+            switched(&mut l, &mut services, &mut s, "a/waits", true);
+        }
+        answered(&mut l, &mut services, &mut s, true);
+        let why = |l: &Loader| l.rows()[l.row("a/waits").unwrap()].why.clone();
+        assert!(why(&l).contains("a/rival"), "{}", why(&l));
+        assert_eq!(l.changed(), 0);
+        // (the one in its way off again: the next start loads it)
+        switched(&mut l, &mut services, &mut s, "a/rival", false);
+        assert!(why(&l).contains("next start"), "{}", why(&l));
+        assert_ne!(l.changed(), 0);
+    }
+}
+
+/// A mod held for its code is in no start until its code is accepted: what the next start loads is told without it.
+#[test]
+fn a_mod_held_for_its_code_counts_for_nothing_at_the_next_start() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/code/mod.toml", script_mod("a/code", "\"exefs\""));
+    disk.put("/p/mods/a/code/main.js", "");
+    disk.put("/p/mods/a/code/exefs/patch.ips", "x");
+    script_and_files(&disk, "a/files", "", "dependencies = [\"a/code\"]\n");
+    script_and_files(&disk, "a/waits", "\"input.write\"", "dependencies = [\"! a/code\"]\n");
+    profile(&disk, &[("a/code", true), ("a/files", true), ("a/waits", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    frames(&mut l, &mut services, &mut s);
+    assert_eq!(l.rows()[l.row("a/code").unwrap()].state, State::Held);
+    assert_eq!(l.changed(), 0, "the next start is as this one");
+    answered(&mut l, &mut services, &mut s, true);
+    let why = l.rows()[l.row("a/waits").unwrap()].why.clone();
+    assert!(why.contains("next start"), "{why}");
+    assert_ne!(l.changed(), 0);
+}
+
+/// A mod that needs one no answer brings (it asks for a permission of Longshot's own) does not wait for the player.
+#[test]
+fn a_mod_that_needs_a_refused_one_waits_for_no_answer() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/refused", "\"mods.host\"", "");
+    add_script(&disk, "a/needs", "dependencies = [\"a/refused\"]\n");
+    profile(&disk, &[("a/refused", true), ("a/needs", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    frames(&mut l, &mut services, &mut s);
+    let row = |id: &str| &l.rows()[l.row(id).unwrap()];
+    assert_eq!(row("a/refused").state, State::Cannot);
+    assert!(row("a/needs").why.contains("does not load"), "{}", row("a/needs").why);
+}
+
+/// A switch while a held mod waits does not take it for loaded and start a script that needs it.
+#[test]
+fn a_switch_never_starts_a_script_that_needs_a_waiting_mod() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "");
+    add_script(&disk, "a/needs", "dependencies = [\"a/waits\"]\n");
+    add_script(&disk, "a/other", "");
+    profile(&disk, &[("a/waits", true), ("a/needs", true), ("a/other", true)]);
+    let (mut l, mut services, mut s) = held_run(&disk);
+    frames(&mut l, &mut services, &mut s);
+    l.tab().edit(Edit::Switch { id: "a/other".into(), on: false });
+    frames(&mut l, &mut services, &mut s);
+    assert_eq!(s.started, ["a/other"]);
+}
+
+/// Switched off while its question is open, a held mod is asked about no more, and nothing is left for a restart.
+#[test]
+fn a_held_mod_switched_off_takes_its_question_with_it() {
+    let disk = Arc::new(MemDisk::new());
+    script_and_files(&disk, "a/waits", "\"input.write\"", "");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/waits\",\"on\":true}]}");
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    assert!(l.tab().snapshot(false).prompt.is_some());
+    l.tab().edit(Edit::Switch { id: "a/waits".into(), on: false });
+    l.frame(&main, &mut services, &mut Scripts::default());
+    assert!(l.tab().snapshot(false).prompt.is_none());
+    assert_eq!(l.rows()[0].state, State::Off);
+    assert_eq!(l.changed(), 0, "nothing of it was in the run");
+}
+
 /// The names `profile.json` grants the mod `id` (its `"granted"`).
 fn granted_in_file(disk: &MemDisk, id: &str) -> Vec<String> {
     let text = disk.text("/p/profile.json").expect("profile.json");
@@ -811,6 +1514,40 @@ fn a_switch_while_the_game_runs_never_starts_a_mod_that_waits_for_its_permission
         "a/one never started: {:?}",
         s.calls
     );
+}
+
+/// A mod held for its code (its warning not accepted) is not in the run: a switch made while the game runs does not take
+/// it for loaded and start a mod that needs it.
+#[test]
+fn a_switch_while_the_game_runs_never_starts_a_mod_that_needs_a_held_one() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/code/mod.toml", script_mod("a/code", "\"exefs\""));
+    disk.put("/p/mods/a/code/main.js", "");
+    disk.put("/p/mods/a/code/exefs/patch.ips", "x");
+    disk.put("/p/mods/a/needs/mod.toml", script_mod("a/needs", "") + "dependencies = [\"a/code\"]\n");
+    disk.put("/p/mods/a/needs/main.js", "");
+    disk.put("/p/mods/a/other/mod.toml", script_mod("a/other", ""));
+    disk.put("/p/mods/a/other/main.js", "");
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"a/code\",\"on\":true},{\"id\":\"a/needs\",\"on\":true},{\"id\":\"a/other\",\"on\":true}]}",
+    );
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    let state = |l: &Loader, id: &str| l.rows()[l.row(id).unwrap()].state;
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!((state(&l, "a/code"), state(&l, "a/needs")), (State::Held, State::NotLoaded));
+    l.tab().edit(Edit::Switch { id: "a/other".into(), on: false });
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(state(&l, "a/needs"), State::NotLoaded, "what it needs is held still");
+    assert_eq!(s.started, ["a/other"]);
 }
 
 /// In a game the sandbox did not confine, a switch's pass starts no player's script: two listed mods held by the

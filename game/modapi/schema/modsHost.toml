@@ -152,6 +152,10 @@ export interface ModsHostPrompt {
   readonly version: string;
   readonly asked: readonly { readonly name: string; readonly told: string; readonly risk: string;
     readonly names: readonly string[] }[];
+  /** Allow loads the mod at the next start: nothing of it can join the running game. */
+  readonly nextStart: boolean;
+  /** The mod has saves of its own; until it loads, the game uses the player's. */
+  readonly ownSaves: boolean;
 }
 /** The Mods tab, whole. */
 export interface ModsHostTab {

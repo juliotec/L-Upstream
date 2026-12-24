@@ -40,6 +40,14 @@ impl Rig {
         self.frame(0, false);
         self.m.is_open()
     }
+
+    /// Half a second of presents: past an answered prompt's close.
+    fn settle(&mut self) {
+        for _ in 0..10 {
+            self.at.now_ns += 50_000_000;
+            self.tick();
+        }
+    }
 }
 
 #[test]
@@ -522,7 +530,8 @@ fn a_permission_prompt_opens_it_once() {
     assert!(r.tick(), "opened for it");
     assert!(r.tick());
     r.at.prompt = 0;
-    assert!(!r.tick(), "answered: closed again");
+    r.settle();
+    assert!(!r.m.is_open(), "answered: closed again");
 
     r.at.prompt = 8;
     assert!(r.tick());
@@ -533,7 +542,27 @@ fn a_permission_prompt_opens_it_once() {
     r.press(vk::F1);
     r.tick();
     r.at.prompt = 0;
-    assert!(r.tick(), "the player's own open is not closed by an answer");
+    r.settle();
+    assert!(r.m.is_open(), "the player's own open is not closed by an answer");
+}
+
+/// The last prompt's answer can ask for a restart (a mod allowed that loads at the next start): the menu that a prompt
+/// opened closes as the player closes it, the game's question first, which the game raises after the answer.
+#[test]
+fn a_prompts_answer_that_needs_a_restart_asks_before_the_menu_closes() {
+    let mut r = Rig::new();
+    r.at.prompt = 7;
+    r.tick();
+    r.at.prompt = 0;
+    assert!(r.tick(), "the game's question may still come");
+    r.at.prompt = 8;
+    r.settle();
+    assert!(r.m.is_open() && !r.m.close_asked(), "the next mod's prompt keeps it open");
+    r.at.prompt = 0;
+    r.tick();
+    r.m.hold_close(true);
+    r.settle();
+    assert!(r.m.is_open() && r.m.close_asked(), "the game's question first");
 }
 
 #[test]

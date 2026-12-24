@@ -320,6 +320,10 @@ pub struct PromptView {
     pub version: String,
     /// What it asks for.
     pub asked: Vec<Asked>,
+    /// Allow loads the mod at the next start: nothing of it can join the running game (the loader's to say).
+    pub next_start: bool,
+    /// The mod has saves of its own, and this run, without it, uses the player's (the loader's to say).
+    pub own_saves: bool,
 }
 
 /// One permission of a mod's page.
@@ -552,6 +556,18 @@ impl Perms {
             Some(g) => g.auto(m, p),
             None => quiet(m) && unasked(p),
         }
+    }
+
+    /// What a mod of this manifest starts with: [`Perms::granted_for`], and what it requires that its start gives it
+    /// without asking ([`Perms::gives_unasked`]; [`Perms::grant_quiet`] keeps it in `profile.json` then). One the player
+    /// took back is missing, and waited for as any.
+    #[must_use]
+    pub fn starts_with(&self, m: &ModManifest) -> Grants {
+        let mut have = self.granted_for(m);
+        for p in m.permissions.iter().filter(|p| self.gives_unasked(m, p)) {
+            have.insert(p.clone());
+        }
+        have
     }
 
     /// Whether a running mod's data stays on the PC for the rest of its run (#4048): it started holding a grant given
@@ -946,6 +962,8 @@ impl Perms {
             version: m.as_ref().map(|m| m.version.to_string()).unwrap_or_default(),
             mod_id: id,
             asked,
+            next_start: false,
+            own_saves: false,
         })
     }
 

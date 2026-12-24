@@ -187,5 +187,7 @@
  "Can make Navi say one of her lines": "ナビィにセリフを言わせることができます",
  "Can make the game's characters and objects play their own sounds": "ゲームのキャラクターやオブジェクトに自身の音を鳴らさせることができます",
  "Can change your save's story progress, chests and collectibles": "セーブデータのストーリー進行、宝箱、収集品を変更できます",
- "{option} (changed)": "{option} (変更済み)"
+ "{option} (changed)": "{option} (変更済み)",
+ "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "許可するまで、このModの内容は一切ゲームに入りません。許可すると、次回の起動時に読み込まれます。",
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "このModには専用のセーブデータがあります。読み込まれるまで、ゲームはあなたのセーブデータを使います。"
 }

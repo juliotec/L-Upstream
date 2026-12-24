@@ -668,6 +668,8 @@ function Prompt({ tab }: { tab: ModsHostTab }) {
       {/* (its id beside its name: a name is the mod's own to choose, and may be another's, "Longshot" even) */}
       <Section id={fitKey(title, "@section:")} title={title}>
         <Note>{t(says, { name: `${p.modName} (${p.modId})` })}</Note>
+        {p.nextStart ? <Note>{t("Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.")}</Note> : null}
+        {p.ownSaves ? <Note>{t("This mod keeps its own saves. Until it loads, the game uses yours.")}</Note> : null}
         {p.asked.map((a) => (
           <Column key={a.name} gap="$space.1">
             <Row style={look.line}><Text style={look.grow}>{toldOf(a)}</Text><Text style={a.risk === "low" ? look.muted : look.danger}>
@@ -740,8 +742,9 @@ function ModsTab() {
   cur.set = set;
   cur.tab = tab;
   const cx: Cx = { tab, st, set, writable: state.channel, lang: langNow() };
+  // (a key of its own: the next question's buttons are new, so it starts on Deny, not on the Allow just pressed)
   if (tab.prompt)
-    return <Prompt tab={tab} />;
+    return <Prompt key={tab.prompt.serial} tab={tab} />;
   const at = keyOf(st.page);
   pages.current.set(at, st.page);
   // (the menu's Mods tab chosen again (its slot's epoch moved on): back to the list, as a tab chosen again does)

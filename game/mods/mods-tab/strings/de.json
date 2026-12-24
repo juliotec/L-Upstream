@@ -187,5 +187,7 @@
  "Can make Navi say one of her lines": "Kann Navi einen ihrer Sätze sagen lassen",
  "Can make the game's characters and objects play their own sounds": "Kann die Figuren und Objekte des Spiels ihre eigenen Geräusche abspielen lassen",
  "Can change your save's story progress, chests and collectibles": "Kann den Story-Fortschritt, die Truhen und Sammelobjekte deines Spielstands ändern",
- "{option} (changed)": "{option} (geändert)"
+ "{option} (changed)": "{option} (geändert)",
+ "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Nichts von diesem Mod ist im Spiel, bis du ihn erlaubst. Danach lädt er beim nächsten Start.",
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "Dieser Mod hat eigene Spielstände. Bis er lädt, nutzt das Spiel deine."
 }

@@ -187,5 +187,7 @@
  "Can make Navi say one of her lines": "나비가 대사 중 하나를 말하게 할 수 있습니다",
  "Can make the game's characters and objects play their own sounds": "게임의 캐릭터와 오브젝트가 자신의 소리를 내게 할 수 있습니다",
  "Can change your save's story progress, chests and collectibles": "세이브의 스토리 진행, 상자, 수집품을 바꿀 수 있습니다",
- "{option} (changed)": "{option} (변경됨)"
+ "{option} (changed)": "{option} (변경됨)",
+ "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "허용하기 전까지 이 모드의 어떤 것도 게임에 적용되지 않습니다. 허용하면 다음 시작 때 불러옵니다.",
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "이 모드는 자체 세이브를 사용합니다. 불러오기 전까지 게임은 내 세이브를 사용합니다."
 }

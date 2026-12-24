@@ -739,10 +739,28 @@ then nothing until every key, button and mouse button is up, and a move and a co
 what the player was doing in the game as it appeared cannot answer it. It asks:
 
 - when the player turns the mod on in the Mods tab: Not now leaves it off;
-- when a mod that is on (from the launcher, or an older list) has not been granted its `permissions`: it waits, off,
-  until the player answers;
-- when a new version asks for more than the player granted the old one: it waits for those;
+- when a mod that is on (from the launcher, or an older list) has not been granted its `permissions`: it waits, whole,
+  until the player answers (below);
+- when a new version asks for more than the player granted the old one: it waits for those, the same way;
 - when the mod asks for an optional permission while it runs (below).
+
+**A mod that waits is not in the game at all.** Until the player allows what its `permissions` require, nothing of it
+loads: not its script, and not its files, patches, textures, themes, languages, content module or own save folder
+either. A mod that depends on it waits too, and its line in the Mods tab names the mod it waits for. After **Allow**:
+
+- a mod that can join a running game (a script with no files the game reads at its start, no saves of its own and no
+  game language) starts at once, and then the mods that need it;
+- any other loads at the next start: the prompt says so before the answer, and the game offers the restart as the menu
+  closes.
+
+After **Deny** it stays out for this run, and the next start asks again; so does its switch, turned off and on. A mod
+with [saves of its own](manifest.md) says in the prompt that this run uses the player's own saves. Three things differ:
+
+- A development mod ([`mod run`](tools.md#run)) keeps its files in the game while its script waits.
+- Code patches built into the game that have no switch of their own stay in it while the question is open.
+- A game in the [sandbox](../dev/reference/sandbox.md) cannot keep a yes to an unsafe permission past the run. A mod
+  that would only load at the next start is therefore not asked about in the game: its line says to allow it in the
+  launcher.
 
 **A mod of low-risk permissions is never asked.** When every permission in its `permissions` is of the low risk and
 nothing in its manifest is a way off the PC (`net`, a `net:` permission, `net.lan`, `ipc`, `discord.status`, required or

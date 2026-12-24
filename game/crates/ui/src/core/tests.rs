@@ -1015,6 +1015,77 @@ fn fillers_autofocus(filler: &str, takes: bool) {
     assert_eq!(u.core.focused().1, Some((2, 6)), "shown again: its control's ask is new again");
 }
 
+/// A window with no control of its own but a tab bar's titles (the menu as a mod's permission question opens in it)
+/// leaves the focus on the filler's control: its own ask is answered, and the window laid out again takes nothing back.
+#[test]
+fn a_window_of_tab_titles_leaves_the_focus_to_its_fillers_control() {
+    // (the filler's part of the last step laid out before the window's, and with it)
+    for apart in [true, false] {
+        window_of_tab_titles(apart);
+    }
+}
+
+fn window_of_tab_titles(apart: bool) {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["create", 2, "Tabs", {"titles": ["A", "B"], "selected": 0, "onChange": true}],
+        ["create", 3, "Slot", {"name": "body"}], ["create", 4, "Box", null], ["style", 12, {"flexDirection": "column"}], ["create", 10, "Box", {"style": 12}],
+        ["insert", 10, 2, 0], ["insert", 10, 3, 0], ["insert", 1, 10, 0], ["insert", 1, 4, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    let hash = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let mut other = Shadow::default();
+    let b = json!([["style", 1, {"size": {"height": 30}}], ["style", 2, {"flexDirection": "column"}],
+        ["create", 5, "Box", {"style": 2}],
+        ["create", 6, "Pressable", {"onPress": true, "autoFocus": true, "style": 1}],
+        ["create", 7, "Pressable", {"onPress": true, "style": 1}],
+        ["insert", 5, 6, 0], ["insert", 5, 7, 0], ["mount", 5, "slot", {"hash": hash}]]);
+    let changes = other.commit(&b, ALL, &|_| Ok(())).unwrap();
+    u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from("system/other"), name: Arc::from("Other"), changes });
+    for _ in 0..3 {
+        u.tick(&Input::default());
+    }
+    assert_eq!(u.core.focused().1, Some((2, 6)), "the filler's control asked for it");
+    for n in 1..4 {
+        u.commit(json!([["style", n, {"size": {"height": n}}], ["set", 4, {"style": n}]]));
+        u.tick(&Input::default());
+        assert_eq!(u.core.focused().1, Some((2, 6)), "the window laid out again");
+    }
+    u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    assert!(u.core.take_events().iter().any(|e| e.mod_serial == 2 && e.node == 7 && e.kind == Ev::Press));
+    // (the player goes back up to the titles: theirs to choose, however often the window is laid out)
+    u.tick(&Input { nav: navb::UP, ..Input::default() });
+    u.tick(&Input { nav: navb::UP, ..Input::default() });
+    let titles = u.core.focused().1;
+    assert!(titles.is_some_and(|f| f.0 == 1), "{titles:?}");
+    u.commit(json!([["style", 8, {"size": {"height": 8}}], ["set", 4, {"style": 8}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.focused().1, titles);
+    // (a question of the window's own over the hidden page, as the menu's restart question comes up once a permission
+    //  question is answered: its default takes the focus the filler's control had)
+    u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+    assert_eq!(u.core.focused().1.map(|f| f.0), Some(2), "back on the filler's");
+    let answered = other.commit(&json!([["remove", 6], ["remove", 7]]), ALL, &|_| Ok(())).unwrap();
+    u.core.apply(Msg::Batch {
+        mod_serial: 2,
+        id: Arc::from("system/other"),
+        name: Arc::from("Other"),
+        changes: answered,
+    });
+    if apart {
+        u.tick(&Input::default());
+    }
+    u.commit(
+        json!([["style", 11, {"display": "none"}], ["set", 10, {"style": 11}], ["style", 9, {"size": {"height": 30}}],
+        ["create", 20, "Pressable", {"onPress": true, "style": 9}],
+        ["create", 21, "Pressable", {"onPress": true, "autoFocus": true, "style": 9}],
+        ["insert", 1, 20, 0], ["insert", 1, 21, 0]]),
+    );
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    assert_eq!(u.core.focused().1, Some((1, 21)), "the question's default");
+}
+
 /// A slot's epoch moved on (its host chose it again: a tab chosen again) tells each root filling it, onOpen at its root.
 #[test]
 fn a_slots_epoch_moved_on_opens_its_filler_again() {

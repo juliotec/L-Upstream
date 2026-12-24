@@ -41,7 +41,7 @@ impl Loader {
             || ["exefs", "native", "cheats"].into_iter().any(has)
         {
             Some("it brings code for the game")
-        } else if m.saves != manifest::Saves::Shared || !m.save_flags.is_empty() {
+        } else if crate::profiles::ProfileMod::of(&m).own_profile() || !m.save_flags.is_empty() {
             Some("it changes how the game saves")
         } else if !m.game_languages.is_empty() {
             Some("it adds a game language")
@@ -292,6 +292,7 @@ impl Loader {
             services.set_manifest(&ModId::new(id.as_str()), None);
             self.watch.script(&id, None, None);
             self.watch.forget(&path);
+            self.look_again();
             self.rows.remove(i);
             self.synced.retain(|s| s.0 != id);
             self.start_rows.retain(|s| s.0 != id);
@@ -463,5 +464,6 @@ impl Loader {
         self.synced.sort_by_key(|s| last.contains(&s.0.as_str()));
         self.start_rows.sort_by_key(|s| last.contains(&s.0.as_str()));
         self.tab_dirty = true;
+        self.look_again();
     }
 }

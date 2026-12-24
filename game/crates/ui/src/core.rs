@@ -4692,7 +4692,11 @@ impl Core {
         //  could pull the player's focus to its button. Not a filler of a filler's slot (a mod's page
         //  inside the Mods tab), and only a new autoFocus: nothing else of the window's focus is its to give)
         let joins = !ours && self.editor.is_none() && self.fills_focused_window(k);
-        if (ours || joins) && !self.want_focus.iter().any(|w| w.0 == k) {
+        // (and the window's own new one when the filler's control that had the focus is gone: the menu's restart
+        //  question over the Mods tab, whose permission question was just answered)
+        let gone = |f: (u32, u32)| !self.there(f) || self.hit(f).is_none();
+        let left = !ours && self.window_focus == Some(k) && self.focus.is_some_and(gone);
+        if (ours || joins || left) && !self.want_focus.iter().any(|w| w.0 == k) {
             let auto = self.roots.get(&k).and_then(|r| {
                 let hits = visible.as_deref().unwrap_or(&r.painted.hits);
                 hits.iter()
@@ -4724,11 +4728,13 @@ impl Core {
         if let Some(i) = self.want_focus.iter().position(|w| w.0 == k) {
             let took = self.want_focus[i].1;
             // (a tab bar's titles, taken while they were all it had, hold the ask until a control shows)
-            let on_titles = self.focus.and_then(|f| self.hit(f)).is_some_and(|h| h.kind == Kind::Tabs);
-            if took
-                && (self.window_focus != Some(k)
-                    || (!on_titles && self.focus.is_some_and(|f| f.0 == k.0 && self.hit(f).is_some())))
-            {
+            let own = |f: (u32, u32)| self.root_key(f) == Some(k);
+            let on_titles = self.focus.is_some_and(|f| own(f) && self.hit(f).is_some_and(|h| h.kind == Kind::Tabs));
+            // (one of a mod's in a slot of this window, a permission question's, answers the ask as its own does)
+            let here = |f: (u32, u32)| {
+                self.hit(f).is_some() && (f.0 == k.0 || self.root_key(f).is_some_and(|r| self.fills(k, r)))
+            };
+            if took && (self.window_focus != Some(k) || !on_titles && self.focus.is_some_and(here)) {
                 self.want_focus.remove(i);
                 return;
             }

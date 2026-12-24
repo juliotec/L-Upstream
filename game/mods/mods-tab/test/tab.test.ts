@@ -562,6 +562,34 @@ export default {
     assert.ok(key(game, "@yes") && key(game, "@no"), "Allow and Deny");
   },
 
+  "a prompt of a mod held whole says when it loads, and whose saves this run uses": async (game: Game,
+    assert: Assert) => {
+    const at = (more: object) => ({ mods: MODS.slice(0, 1),
+      prompt: { modId: "local/asker", modName: "Asker", version: "1.0.0", asked: ["storage"], ...more } });
+    await start(game, at({}));
+    assert.equal(all(game, /next start|its own saves/).length, 0, "one that can join the running game");
+    game.modsTab.put(at({ nextStart: true, ownSaves: true }));
+    await drawn(game);
+    assert.equal(all(game, /loads at the next start/).length, 1, "when it loads");
+    assert.equal(all(game, /keeps its own saves/).length, 1, "whose saves");
+  },
+
+  "the next question has buttons of its own: the focus starts on its Deny": async (game: Game, assert: Assert) => {
+    // (the buttons kept, the focus would stay on the Allow just pressed: a second press allows what nobody has read)
+    const ask = (n: number, more: object = {}) => ({ mods: MODS.slice(0, 1), prompt: { serial: n,
+      modId: `local/asker${n}`, modName: `Asker ${n}`, version: "1.0.0", asked: ["storage"], ...more } });
+    const buttons = () => ["@yes", "@no"].map((k) => key(game, k).id);
+    await start(game, ask(1));
+    const first = buttons();
+    game.modsTab.put(ask(1, { nextStart: true }));
+    await drawn(game);
+    assert.deepEqual(buttons(), first, "the same question drawn again");
+    game.modsTab.put(ask(2));
+    await drawn(game);
+    assert.ok(buttons().every((b) => !first.includes(b)), "the next one's");
+    assert.equal(key(game, "@no").props.autoFocus, true, "on Deny");
+  },
+
   "a long list is shown whole or not at all, the mod's names once each": async (game: Game, assert: Assert) => {
     const many = Array.from({ length: 40 }, (_, i) => ({ id: `local/m${i}`, name: `Mod ${i}` }));
     game.modsTab.put({ mods: many });

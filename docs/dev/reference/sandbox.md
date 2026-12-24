@@ -567,7 +567,9 @@ of it fails, it asks the builder
 (`game_host.h` `hos_trust_set`, `game/game.h` `game_builder_trust`: the channel's `trust` op), and the builder keeps only
 what narrows the file: a grant taken back (`api::loader::trust::record_for`, `build_driver::game_ops`). Code accepted and an
 unsafe grant added are refused: a confined game's yes to those lasts its run, and the Mods tab asks again at the next
-start; the launcher, or a run with the sandbox off, writes the file itself. The file is the profile's the builder plays,
+start (a mod that only loads at a start is [not asked about there](../../modding/scripting.md#the-permission-prompt): its
+line names the launcher); the launcher, or a run with the sandbox off, writes the file itself. The file is the profile's
+the builder plays,
 never one the game names; the builder writes it in place under the profile's edit lock, at most 256 a run.
 
 Each entry is bound to the copy of the mod the player said yes to by its `"from"` (`api::loader::trust::entry`,
