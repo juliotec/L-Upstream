@@ -1352,6 +1352,71 @@ fn the_keys_leave_the_note_lines_codes_to_it() {
     lock(&LIVE_FONT).slots.clear();
 }
 
+/// A build whose text boxes are laid out another way: the readers follow the table, and leave the texts alone where it
+/// gives no entry.
+#[test]
+fn a_text_box_is_read_where_the_table_puts_it() {
+    use crate::locations::{Location, fake as table};
+    crate::video::start_note_wait_for_tests();
+    let f = font_found();
+    let rows = [Location::ui_textBoxText, Location::ui_textBoxBytes, Location::ui_textBoxSize];
+    let moved = [0x140u64, 0x158, 0x300];
+    let set = |at: [u64; 3]| rows.iter().zip(at).for_each(|(&row, o)| table::set(row, o));
+    let xbox = 1;
+    let bind = stick_rows(default_bind());
+    let mut font = f.clone();
+    assert!(bind_font(&mut font, xbox, &bind) > 0);
+    assert_eq!(font_write(&mut font, xbox, &bind), FontWrite::Written);
+
+    // (the note line's five boxes, L R Y X A, then a prompt of its own, B; where this version of the game has a text and
+    // its length, another text and a length too short for a button, which nothing may touch or go by)
+    let (boxes, texts, names, status) = (0x30_0000u64, 0x30_2000u64, 0x30_3000u64, 0x30_3800u64);
+    let other = texts + 0x800;
+    fake::map(boxes, 0x4000);
+    let buttons = [6, 7, 3, 2, 0, 1];
+    let all: Vec<u64> = (0..6).map(|i| boxes + i * moved[2]).collect();
+    let text = |i: usize| texts + 16 * i as u64;
+    let fill = || {
+        fake::write(other, &utf8(SWITCH_CODE[1]));
+        for (i, (&b, button)) in all.iter().zip(buttons).enumerate() {
+            let (name, state) = (names + 16 * i as u64, status + 8 * i as u64);
+            fake::write(text(i), &utf8(SWITCH_CODE[button]));
+            fake::write(name, format!("{}_0{i}\0", if i < 5 { "T_Icon" } else { "T_Text" }).as_bytes());
+            fake::write_u64(b + 8, state);
+            fake::write_u32(state, 1);
+            fake::write_u32(state + 4, 0x20000);
+            fake::write_u64(b + 0xf0, other);
+            fake::write_u32(b + 0x124, 2);
+            fake::write_u64(b + 0x108, name);
+            fake::write_u64(b + moved[0], text(i));
+            fake::write_u32(b + moved[1], 3);
+        }
+    };
+    let draw = || -> Vec<u32> {
+        all.iter().for_each(|&b| text_draw(b));
+        (0..6).map(|i| icons_of(&fake::read(text(i), 3))[0]).collect()
+    };
+
+    fill();
+    set(moved);
+    let mut want = vec![Shows::Pad(xbox as u32, bind[0] as u32)];
+    want.extend([1, 2, 0, 3].map(Shows::Disc));
+    want.push(shows(text_code(SWITCH_CODE[1], xbox, &bind, true, &[], |_, _| None).unwrap()));
+    assert_eq!(draw().into_iter().map(shows).collect::<Vec<_>>(), want, "the texts found, the line's boxes in step");
+    assert_eq!(fake::read(other, 3), utf8(SWITCH_CODE[1]), "nothing read or written at the other offsets");
+
+    for (i, row) in rows.iter().enumerate() {
+        fill();
+        let mut without = moved;
+        without[i] = 0;
+        set(without);
+        assert_eq!(draw(), buttons.map(|b| SWITCH_CODE[b]), "no {}: the texts as the game has them", row.name());
+        assert_eq!(fake::read(other, 3), utf8(SWITCH_CODE[1]), "no {}: nor another text", row.name());
+    }
+    // (the codes given back: tests sharing a process find none given)
+    lock(&LIVE_FONT).slots.clear();
+}
+
 #[test]
 fn the_ocarina_note_line_shows_the_note_rows_inputs_column_by_column() {
     // (a note row plays its note in place of its Switch button in the column it is bound in (host/nn_hid.c oc_notes), so

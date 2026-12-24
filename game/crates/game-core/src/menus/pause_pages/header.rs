@@ -1795,6 +1795,17 @@ mod tests {
             let at = at::OVERLAY_LOCAL_Y.read(pane(2)).unwrap();
             assert!((at - y).abs() < 1e-3, "{text}: {at}, {y} wanted");
         }
+        // (a build whose text boxes are laid out another way: the caption where its table says, none without an entry)
+        assert_eq!(caption.label.caption().as_deref(), Some("Map"));
+        let rows = [Location::ui_textBoxText, Location::ui_textBoxBytes];
+        fake::write(CAPTION_TEXT + 8, b"Items");
+        fake::write_u64(TEXT_BOX + 0x140, CAPTION_TEXT + 8);
+        fake::write_u32(TEXT_BOX + 0x158, 5);
+        for (at, want) in [([0x140, 0x158], Some("Items")), ([0, 0x158], None), ([0x140, 0], None)] {
+            rows.iter().zip(at).for_each(|(&row, o)| crate::locations::fake::set(row, o));
+            assert_eq!(caption.label.caption().as_deref(), want, "{at:x?}");
+        }
+        crate::locations::fake::set_fields(crate::layout::queries::BUILD);
 
         // A projection change scales the text and its parent equally. A fitted text pane adds its own scale.
         fake::write_u32(pane(0) + at::OVERLAY_WORLD_SCALE_X.offset(), 0.75_f32.to_bits());
