@@ -21,8 +21,9 @@
 //! C-stick its right. The controller has no L and no Minus: the Controls page binds those to another input.
 //!
 //! Windows only, and the adapter's Wii U/Switch protocol only (the official adapter has no other; a third-party one in
-//! its PC mode is a plain HID controller SDL reads itself). `HOS_GAMECUBE=0` (the game's switches) turns it off, so
-//! another program (Dolphin, Delfinovin) can have the adapter: only one program at a time can.
+//! its PC mode is a plain HID controller SDL reads itself, its buttons named by [`crate::pads`]). `HOS_GAMECUBE=0` (the
+//! game's switches) turns it off, so another program (Dolphin, Delfinovin) can have the adapter: only one program at a
+//! time can.
 //!
 //! This module's core is the protocol, tested on canned bytes: a report made each port's state, the rumble's report.
 //! Its device is the Windows part ([`os`]), whose tracing lines (`gamecube: ...`) reach the game's `longshot_log.txt`.

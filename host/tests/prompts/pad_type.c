@@ -1,7 +1,7 @@
 /* Auto's face for the type the poll keeps of the first controller (host/pad_sdl.c, host/prompts_face.c): a HORI pad that SDL
    types as the Switch's but that sends an Xbox pad's buttons (USB 0f0d:00dc, the GameCube-style Battle Pad) gets the Xbox's
    icons, whatever its name and SDL's type say; the HORIPAD for Nintendo Switch (0f0d:00c1), a Switch Pro Controller and
-   Joy-Cons keep the Switch's. */
+   Joy-Cons keep the Switch's, and a GameCube controller has them. */
 #include "c_check.h"
 #include "host/hd_rumble.h"
 #include "host/prompts_parts.h"
@@ -39,5 +39,9 @@ int main(void) {
     CHECK(face("Steam Virtual Gamepad", 3, 7, 0x0f0d, 0x00dc, 1) == HOS_PROMPT_XBOX);
     CHECK(face("Nintendo Switch Pro Controller", 3, 7, 0x0f0d, 0x00dc, 1) == HOS_PROMPT_SWITCH);
     CHECK(face("Steam Virtual Gamepad", 3, 6, 0x054c, 0x0ce6, 1) == HOS_PROMPT_PS5);
+    /* a GameCube controller: the Switch's, by its type; the stand-in for one its name's face too (#3654) */
+    CHECK(face("GameCube {HuiJia USB box}", 3, 11, 0x1a34, 0xf705, 0) == HOS_PROMPT_SWITCH);
+    CHECK(face("Steam Virtual Gamepad", 3, 11, 0x0079, 0x1844, 1) == HOS_PROMPT_XBOX);
+    CHECK(face("Nintendo GameCube Controller", 3, 11, 0x0079, 0x1844, 1) == HOS_PROMPT_SWITCH);
     return LS_DONE();
 }

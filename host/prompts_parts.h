@@ -53,8 +53,8 @@ extern const char *const hos_prompt_faces[HOS_PROMPT_N];
 extern const unsigned char hos_prompt_switch_pad[HOS_SW_N];
 /* the type of a pad that looks like a Switch's but sends an Xbox pad's buttons (hos_prompts_type_of_pad): the Xbox's face */
 enum { HOS_PAD_TYPE_XBOX_BUTTONS = -2 };
-/* the type Auto goes by for a pad: SDL's (sdl: 3 or 2), but for a Steam Input stand-in for a Switch pad (steam) and for USB
-   ids known to send an Xbox pad's buttons */
+/* the type Auto goes by for a pad: SDL's (sdl: 3 or 2), but for a Steam Input stand-in for a Switch pad or a GameCube
+   controller (steam) and for USB ids known to send an Xbox pad's buttons */
 int hos_prompts_type_of_pad(int sdl, int type, uint16_t vendor, uint16_t product, int steam);
 /* the face of a controller by the type SDL gives it, -1 a type that names no face (HOS_PAD_TYPE_XBOX_BUTTONS too:
    hos_prompts_face_of_pad has its face) */

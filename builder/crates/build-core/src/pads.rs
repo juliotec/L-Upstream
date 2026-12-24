@@ -290,6 +290,22 @@ fn touch_across(mut finger: impl FnMut(std::ffi::c_int) -> Option<f32>) -> u32 {
     0
 }
 
+/// SDL's gamepad type of a GameCube controller (`SDL_GAMEPAD_TYPE_GAMECUBE`, SDL 3.4 and later).
+const GAMECUBE: u32 = 11;
+
+/// A GameCube controller's buttons as SDL gives them, its face buttons where the game reads the Switch's of the same
+/// names, as [`crate::gamecube::state`] puts them.
+///
+/// SDL gives them by where they sit around the big A: A the bottom one, B the left, X the right, Y the top. The game
+/// takes a pad's four for the Switch's diamond (A right, B bottom, X top, Y left), so A was its B, B its Y, X its A and
+/// Y its X (#3654: a third-party adapter in its PC mode).
+fn gamecube_by_name(buttons: u32) -> u32 {
+    use crate::switch2::button as b;
+    let faces = [(b::SOUTH, b::EAST), (b::WEST, b::SOUTH), (b::EAST, b::NORTH), (b::NORTH, b::WEST)];
+    let others = faces.iter().fold(buttons, |m, &(sdl, _)| m & !(1u32 << sdl));
+    faces.iter().fold(others, |m, &(sdl, game)| m | ((buttons >> sdl) & 1) << game)
+}
+
 /// What a pad says of itself each poll.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Info {
@@ -587,9 +603,13 @@ impl<'a, D: Devices> Session<'a, D> {
             }
             let info = dev.info(p);
             self.current[i] = Kind { ty: info.ty, vendor: info.vendor, product: info.product };
+            // (not the builder's own virtual pad for the official adapter, its buttons named already, nor Steam Input's
+            // stand-in, whose buttons are Steam's layout's: SDL gives both this type too)
+            let gamecube = info.ty == GAMECUBE && !self.virtual_pad[i] && info.steam == 0;
+            let buttons = if gamecube { gamecube_by_name(info.buttons) } else { info.buttons };
             let mut s = State {
                 id,
-                buttons: info.buttons & ((1 << BUTTONS) - 1),
+                buttons: buttons & ((1 << BUTTONS) - 1),
                 ty: info.ty,
                 vendor: u32::from(info.vendor),
                 product: u32::from(info.product),
@@ -1740,6 +1760,8 @@ mod tests {
         no_sdl: bool,
         /// Each pad's kind, by SDL's id.
         kinds: RefCell<std::collections::HashMap<u32, Kind>>,
+        /// What each pad holds, by SDL's id, in place of the first pad's own: its buttons, its Steam Input handle.
+        held: RefCell<std::collections::HashMap<u32, (u32, u64)>>,
         /// What reached the devices beyond the motors: (pad, what, bytes).
         outs: RefCell<Vec<(usize, &'static str, Vec<u8>)>>,
         refuse: bool,
@@ -1861,8 +1883,11 @@ mod tests {
         }
         fn info(&self, pad: usize) -> Info {
             let k = self.kinds.borrow().get(&((pad - 100) as u32)).copied().unwrap_or_default();
+            let own = (if pad == 100 { 1 | 1 << 31 } else { 0 }, 0);
+            let (buttons, steam) = self.held.borrow().get(&((pad - 100) as u32)).copied().unwrap_or(own);
             Info {
-                buttons: if pad == 100 { 1 | 1 << 31 } else { 0 },
+                buttons,
+                steam,
                 axes: [if pad == 100 { 24000 } else { -16000 }, 0, 0, 0, 0, 0],
                 name: "é".repeat(80),
                 ty: k.ty,
@@ -1974,6 +1999,47 @@ mod tests {
         }
         assert_eq!(*fake.closes.borrow(), 3, "the session's end closes what it held");
         assert_eq!(Session::new(&fake).serve(&req, 5000).0, OK, "and lets another hold them");
+    }
+
+    /// GameCube controllers SDL reads itself (a third-party adapter in its PC mode, 0079:1844): each one's A, B, X and Y
+    /// reach the game as the Switch's of those names, not by SDL's places (#3654). The builder's own virtual pad for the
+    /// official adapter has them so already, and Steam Input's stand-in and a Pro Controller stay where SDL puts them.
+    #[test]
+    fn a_gamecube_pad_sdl_reads_keeps_its_buttons_names() {
+        use crate::switch2::button as b;
+        let _one = serial();
+        let fake = Fake::default();
+        // (the fake's SDL id 1 is a virtual pad)
+        fake.present.borrow_mut().extend([0, 1, 2, 3, 4]);
+        let adapter = Kind { ty: 11, vendor: 0x0079, product: 0x1844 };
+        fake.kinds.borrow_mut().extend([
+            (0, adapter),
+            (1, Kind { ty: 11, vendor: crate::gamecube::VID, product: crate::gamecube::PID }),
+            (2, adapter),
+            (3, adapter),
+            (4, Kind { ty: 7, vendor: 0x057e, product: 0x2009 }),
+        ]);
+        let mut s = Session::new(&fake);
+        // (what the game gets of the five: the first and the third hold `buttons` and `other`, the rest `buttons`)
+        let mut press = |buttons: u32, other: u32| {
+            let held = [(buttons, 0), (buttons, 0), (other, 0), (buttons, 7), (buttons, 0)];
+            fake.held.borrow_mut().extend((0..).zip(held));
+            let (r, bytes) = s.serve(&Request::default().bytes(), 1);
+            assert_eq!((r, count(&bytes)), (OK, 5));
+            [0, 1, 2, 3, 4].map(|i| u(pad_at(&bytes, i), 4))
+        };
+        // (where SDL has the button, and where the game reads the Switch's of that name)
+        for (name, sdl, game) in
+            [("A", b::SOUTH, b::EAST), ("B", b::WEST, b::SOUTH), ("X", b::EAST, b::NORTH), ("Y", b::NORTH, b::WEST)]
+        {
+            let (sdl, game) = (1u32 << sdl, 1u32 << game);
+            assert_eq!(press(sdl, 0), [game, sdl, 0, sdl, sdl], "{name}");
+            assert_eq!(press(0, sdl), [0, 0, game, 0, 0], "{name} on the second controller");
+        }
+        let rest = (1u32 << b::START) | (1u32 << b::RSHOULDER) | (1u32 << b::UP);
+        assert_eq!(press(rest, rest), [rest; 5], "the other buttons stay");
+        let all = rest | 0b1111;
+        assert_eq!(press(all, 0), [all, all, 0, all, all], "all four at once");
     }
 
     /// A controller's own sensors: read while the game asks, in the snapshot's trailer with its family, serial and

@@ -31,6 +31,8 @@ static const struct { const char *name; int sdl, type, face; } names[] = {
     {"Pro Controller", 3, 7, HOS_PROMPT_SWITCH},
     {"Joy-Con (L)", 3, 8, HOS_PROMPT_SWITCH},
     {"Joy-Con Pair", 3, 10, HOS_PROMPT_SWITCH},
+    {"Nintendo GameCube Controller", 3, 11, HOS_PROMPT_SWITCH},   /* (an adapter in its PC mode, #3654) */
+    {"Cyber Gadget GameCube Controller", 3, 11, HOS_PROMPT_SWITCH},   /* (by type) */
     {"Generic USB Joystick", 3, 1, HOS_PROMPT_XBOX},   /* (standard: by name) */
     {"Wireless Controller", 3, 0, HOS_PROMPT_XBOX},   /* (no type: by name) */
     {"Wireless Controller", 2, 7, HOS_PROMPT_PS5},   /* (SDL2's types) */

@@ -20,14 +20,14 @@ static int contains(const char *text, const char *word) {   /* (any case) */
 }
 
 /* The type Auto goes by for a pad of these USB ids: SDL's, but for two.
-   - Steam Input's stand-in for a Switch pad says no type: Steam can swap its buttons to the letters printed on them, so its
-     name's face.
+   - Steam Input's stand-in for a Switch pad or a GameCube controller says no type: Steam can swap its buttons to the letters
+     printed on them, so its name's face.
    - HORI's 0f0d:00dc looks like a Switch pad but speaks the Xbox 360's protocol, and sends an Xbox pad's buttons by the
      letters printed on it (#4401, the GameCube-style Battle Pad, NSW-108): the Xbox's face, whatever its name says. SDL calls
      the id the HORIPAD S, a few models in one that can't be told apart. The same pad can come up as 0f0d:00c1 instead, in its
      Switch mode, and is a Switch's then. The id decides, whatever type SDL gives (a mapping can name another) */
 int hos_prompts_type_of_pad(int sdl, int type, uint16_t vendor, uint16_t product, int steam) {
-    if (steam) return hd_rumble_kind(sdl, type) == HD_RUMBLE_NONE ? type : 0;
+    if (steam) return hos_prompts_face_of_type(sdl, type) == HOS_PROMPT_SWITCH ? 0 : type;
     return vendor == 0x0f0d && product == 0x00dc ? HOS_PAD_TYPE_XBOX_BUTTONS : type;
 }
 
@@ -41,6 +41,7 @@ int hos_prompts_face_of_type(int sdl, int type) {
         if (type == 2 || type == 3) return HOS_PROMPT_XBOX;
         if (type == 4 || type == 5) return HOS_PROMPT_PS4;
         if (type == 6) return HOS_PROMPT_PS5;
+        if (type == 11) return HOS_PROMPT_SWITCH;   /* (GAMECUBE: the builder gives its buttons by name, build_core::pads) */
     } else if (sdl == 2) {   /* (SDL_CONTROLLER_TYPE_XBOX360 1, XBOXONE 2, PS3 3, PS4 4, PS5 7) */
         if (type == 1 || type == 2) return HOS_PROMPT_XBOX;
         if (type == 3 || type == 4) return HOS_PROMPT_PS4;
