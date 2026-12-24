@@ -20,7 +20,8 @@
 # links and ended (the mods' effect limit, #4221) after them, 2026-12-21; steady model detail's lod.snapshotBuilt,
 # lod.modelSize, lod.modelSizeInline1-5 and its level picks' loads (lod.pickRoutine* and lod.pickInline1-5*) after
 # lod.modelCoefRead8, 2026-12-23; menu.optionsScroll (the mouse over the Options screen, #4594) after
-# menu.pauseGuideSet, 2026-12-24.
+# menu.pauseGuideSet, 2026-12-24; the text flags' list (flags.textSetUp, flags.update, #4380) after light.boxAcquired,
+# 2026-12-24.
 
 text.letterStep	system/text
 opening.request	core
@@ -418,6 +419,8 @@ items.inventoryCloseWidget	core
 items.inventoryFrameWidget	core
 items.inventoryCursorWidget	core
 light.boxAcquired	core
+flags.textSetUp	core
+flags.update	core
 owned.horseWait	core
 ui.listSetup	system/widescreen
 fog.paletteLinked	system/fog

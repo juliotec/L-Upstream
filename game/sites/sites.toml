@@ -1442,6 +1442,31 @@ signature = "d63f0100 9100c280 9429de57 91002260 9429de55"
 guards = [{ offset = 0x5c, signature = "9100c280 9429de5c" }]
 builds.e0f3ccfa = { fn = "f_831eaa90", offset = 0x80 }
 
+# The text flags' list of a frame's changes made longer (game_core::fixes::text_flags, #4380).
+[[site]]
+name = "flags.textSetUp"
+engine = "hos_site_flags_text_set_up"
+doc = "A container of text flags is about to be set up (w3 the changes a frame's list holds, w4 the flags its ring tells of): the callback may raise both"
+shape = "data"
+thread = "worker"
+args = ["w3:u32:changes", "w4:u32:told"]
+# e0f3ccfa: f_8119d100, the set-up of the text flags' containers. A dozen other kinds of flag have the same code: only the
+# list's allocator it calls, f_8119d200 (88 bytes a change), tells it from theirs.
+fingerprint = { calls = ["f_8119d200"], words = "b900381f 2a0403f4 aa0103f6 aa0003f3" }   # (str wzr, [x0, #0x38]; mov w20, w4; mov x22, x1; mov x19, x0)
+builds.e0f3ccfa = { fn = "f_8119d100" }
+
+[[site]]
+name = "flags.update"
+engine = "hos_site_flags_update"
+doc = "The flag manager's update of the frame is about to put the changes in the flags (x0 the manager)"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:manager"]
+# e0f3ccfa: f_80bb9980, called once a frame by the flags' module (f_83b700a0).
+signature_offset = 0x28
+signature = "aa0003f4 b94d0c19 f9467000 39744288"
+builds.e0f3ccfa = { fn = "f_80bb9980" }
+
 # A held owned horse whose copy was torn down is released before the scene load waits on it
 # (game_core::fixes::owned_horse).
 [[site]]

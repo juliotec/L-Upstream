@@ -329,6 +329,19 @@ pub mod sound_queue {
     pub const MUTEX: u64 = 0x30;
 }
 
+/// The text flags' list of a frame's changes ([`crate::fixes::text_flags`]), as its container's set-up (f_8119d100)
+/// and the flag manager's update (f_80bb9980) take it.
+pub mod text_flags {
+    /// The changes the game makes the list for.
+    pub const GAME_ROOM: u32 = 96;
+    /// flags.textSetUp: the changes the list is to hold (w3) ...
+    pub const ROOM_REG: usize = 3;
+    /// ... and the flags the ring beside it is to tell of (w4).
+    pub const TOLD_REG: usize = 4;
+    /// flags.update: the flag manager (x0).
+    pub const MANAGER_REG: usize = 0;
+}
+
 /// The preload manager, OptimizeChangeBancMgr ([`crate::fixes::ocb_hold`]), as f_80d32c00 builds it and f_832b9880,
 /// f_832ba540 and f_832ba400 read it.
 pub mod ocb {

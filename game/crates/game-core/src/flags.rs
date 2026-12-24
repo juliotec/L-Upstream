@@ -1133,4 +1133,24 @@ pub(crate) mod tests {
         fake::write_u64(record + 0x88, u64::MAX);
         assert_eq!(actor_placement_key(actor), None, "nor does an id of all ones");
     }
+
+    /// The game stops itself at a text flag's change that finds no room in the frame's list (#4380). Leaving the Trial of
+    /// the Hero puts the whole pouch back in one frame, a text or more for each thing in it.
+    #[test]
+    fn a_frames_text_changes_have_room_for_a_whole_pouch() {
+        /// Every kind of thing the pouch can hold (183 in the game's table), each with the three changes a bag makes.
+        const WHOLE_POUCH: u32 = 183 * 3;
+        // (the container's set-up, as the game calls it: w3 the changes it holds, w4 the flags it tells of)
+        let mut regs = guest::Ctx::zeroed();
+        regs.x[3] = 96;
+        regs.x[4] = 96;
+        assert_eq!(crate::engine::run_site("flags.textSetUp", &mut regs), 0);
+        let (changes, told) = (regs.x[3], regs.x[4]);
+        assert!(
+            changes >= u64::from(WHOLE_POUCH),
+            "the list holds {changes} changes a frame: the game stops at change {} of {WHOLE_POUCH}",
+            changes + 1
+        );
+        assert!(told >= changes, "a change is told of too: {told} for {changes}");
+    }
 }

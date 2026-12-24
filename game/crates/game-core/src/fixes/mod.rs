@@ -18,6 +18,8 @@
 //!   (owned.horseWait; the load that waited for ever after child Link registered young Epona).
 //! - [`sound_queue`]: the sound stop queue's adder run under the queue's own mutex, which the game's adder leaves
 //!   out (sound.stopQueueAdd, a wrap; the crash entering adult Lost Woods).
+//! - [`text_flags`]: the list of a frame's text flag changes made longer (flags.textSetUp, flags.update; the crash after
+//!   the Trial of the Hero).
 //!
 //! Each module's engine callbacks are listed in its `ENGINE_CALLBACKS` (site name, callback), for `engine::install`.
 //! Most of their sites are outcome sites on the game's worker threads, reached at high rates: their paths allocate
@@ -32,3 +34,4 @@ pub mod ocb_hold;
 pub mod owned_horse;
 pub mod sound_queue;
 pub mod tex_compact;
+pub mod text_flags;
