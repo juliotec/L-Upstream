@@ -126,17 +126,29 @@ def configure(build, strict, coverage):
         args = None
     else:
         args = [cmake, "-S", str(TESTS), "-B", str(build), "-G", "Ninja", "-DLS_STRICT=" + want]
-        args += ["-D%s=%s" % kv for kv in found.items()]
+        args += ["-DLS_GIVEN=1", *("-D%s=%s" % kv for kv in found.items())]
         if coverage:
             args += ["-DLS_COVERAGE=ON"]
         if (os.environ.get("CXX") is None or coverage) and which("clang++"):
             args += ["-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_C_COMPILER=clang"]
         if which("ccache"):
             args += ["-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "-DCMAKE_C_COMPILER_LAUNCHER=ccache"]
-    for cmd in ([args] if args else []) + [[ninja, "-C", str(build), "build.ninja"]]:
-        if subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode:
-            return "cmake's configure failed (above)"
-    return None
+
+    def ran(cmd):
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode == 0
+    failed = "cmake's configure failed (above)"
+    if args:
+        # (with a compiler at another path than the folder's, CMake empties its cache, what this command just gave it
+        # too: the checks that need those tools and headers would be left out with no word of it. LS_GIVEN says so for
+        # all of them, and given again they stay)
+        for _ in range(2):
+            if not ran(args):
+                return failed
+            if cached(build, "LS_GIVEN") == "1":
+                break
+        else:
+            return "cmake does not keep what it is given"
+    return None if ran([ninja, "-C", str(build), "build.ninja"]) else failed
 
 
 def selection(a, areas):
