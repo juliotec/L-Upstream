@@ -2557,7 +2557,9 @@ impl Step<'_, '_, '_> {
                 self.say(&line);
                 continue;
             };
-            let mesh = crate::pack::skin(&spec).is_ok_and(|sk| sk.mesh.is_some());
+            // (a model the skin makes, a static mesh's or a glTF's: the actor's pack names it, so without it the
+            // actor, its rows and placements are withheld with it)
+            let mesh = crate::pack::skin(&spec).is_ok_and(|sk| sk.mesh.is_some() || sk.gltf.is_some());
             if self.new_pack(np, &spec, &name, &from, mesh) {
                 self.count(np.layer).packs += 1;
                 continue;
@@ -2664,8 +2666,7 @@ impl Step<'_, '_, '_> {
         }
         // (the skin before the pack: a mesh actor's pack names the model its skin makes)
         if !self.skin(np, spec, name, from, &base) && mesh {
-            let line =
-                format!("{}: content: {name} is not added: its mesh's model is not made", (self.names)(np.layer));
+            let line = format!("{}: content: {name} is not added: its model is not made", (self.names)(np.layer));
             self.say(&line);
             return false;
         }
@@ -2846,8 +2847,10 @@ impl Step<'_, '_, '_> {
     /// not added (its pack would name a model that is not there).
     fn skin(&mut self, np: &NewPack, spec: &[u8], name: &str, from: &str, base: &[u8]) -> bool {
         let who = (self.names)(np.layer);
-        let sk = match crate::pack::skin(spec) {
-            Ok(sk) if sk.textures.is_empty() && sk.mesh.is_none() => return true,
+        let mut sk = match crate::pack::skin(spec) {
+            Ok(sk) if sk.textures.is_empty() && sk.mesh.is_none() && sk.gltf.is_none() && sk.game.is_empty() => {
+                return true;
+            }
             Ok(sk) => sk,
             Err(_) => {
                 let line = format!("{who}: content: {name}'s skin is not a pack spec's");
@@ -2855,7 +2858,7 @@ impl Step<'_, '_, '_> {
                 return false;
             }
         };
-        let Some(model_rel) = self.model_rel_of(base, from) else {
+        let Some(model_rel) = sk.donor.clone().or_else(|| self.model_rel_of(base, from)) else {
             let line = format!(
                 "{who}: content: {name}'s skin: {from} has no model to skin (no ModelProjectName and FmdbName)"
             );
@@ -2869,21 +2872,53 @@ impl Step<'_, '_, '_> {
             self.say(&line);
             return false;
         }
-        // (the key: the spec, the model as served, each image's bytes and each game texture as served; the seed's number
-        // goes up when the same inputs make a different model: 3, a rigid multi-LOD shape's mesh keeps its near LODs; 4,
-        // a skin on the game's own model keeps its textures' channels again)
-        let mut key = mix(mix_str(mix(SEED, b"longshot content skin 4"), &fmdb), spec);
+        // (the key: the spec (a glTF model's: its skin lines), the model as served, each image's bytes and each game
+        // texture as served; the seed's number goes up when the same inputs make a different model: 3, a rigid
+        // multi-LOD shape's mesh keeps its near LODs; 4, a skin on the game's own model keeps its textures' channels
+        // again)
+        let mut key = mix_str(mix(SEED, b"longshot content skin 4"), &fmdb);
+        if sk.gltf.is_some() {
+            // (a glTF model's is the model's own, not its actor's: only the spec's skin lines, so every actor of the
+            // model has the one key, and it is made once)
+            for line in spec.split(|b| *b == b'\n').filter(|l| l.starts_with(b"skin")) {
+                key = mix(mix(key, line), b"\n");
+            }
+        } else {
+            key = mix(key, spec);
+        }
+        // (a game texture the player's game lacks: the model keeps its own there, said)
+        let (game, lacking): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut sk.game).into_iter().partition(|(_, t)| self.is_file(&format!("Tex/{t}.bntx.zs")));
+        sk.game = game;
+        for (own, t) in lacking {
+            let line = format!("{who}: content: {name}'s skin: the game has no texture {t}: {own} kept");
+            self.say(&line);
+        }
+        if sk.textures.is_empty() && sk.mesh.is_none() && sk.gltf.is_none() && sk.game.is_empty() {
+            // (nothing left to make: the actor shows the copied model as it is)
+            return true;
+        }
+        // (the game textures taken, each as served: one a mod gives or takes away since makes the model again)
+        for (own, t) in &sk.game {
+            key = mix(mix_str(mix_str(key, own), t), &self.identity(&format!("Tex/{t}.bntx.zs")).to_le_bytes());
+        }
         key = mix(key, &self.identity(&model_rel).to_le_bytes());
         let mesh = if let Some((shape, file)) = &sk.mesh {
             let Some(bytes) = self.rom.host(&np.dir.join(file), false) else {
                 self.say(&format!("{who}: content: {name}'s mesh {file} cannot be read"));
                 return false;
             };
-            key = mix(key, &bytes);
+            key = mix(mix(key, &bytes), &crate::assets::bfres::MODEL_VERSION.to_le_bytes());
             Some((shape.as_str(), bytes))
         } else {
             None
         };
+        if let Some(m) = &sk.gltf {
+            // (a glTF's bytes: a changed glTF is made again)
+            let mesh = if rel_ok(m) { self.rom.host(&np.dir.join(m), false) } else { None };
+            key = mix(mix_str(key, "mesh"), &mesh.unwrap_or_default());
+            key = mix(key, &crate::assets::bfres::MODEL_VERSION.to_le_bytes());
+        }
         for t in &sk.textures {
             let image = if rel_ok(&t.file) { self.rom.host(&np.dir.join(&t.file), false) } else { None };
             key = image.map_or(mix(key, &[0]), |d| mix(mix(key, &[1]), &d));
@@ -2920,7 +2955,13 @@ impl Step<'_, '_, '_> {
                 &sk.project,
                 &fmdb,
                 &sk.textures,
-                mesh.as_ref().map(|(s, b)| (*s, b.as_slice())),
+                &crate::assets::Reshape {
+                    mesh: mesh.as_ref().map(|(s, b)| (*s, b.as_slice())),
+                    gltf: sk.gltf.as_deref(),
+                    wears: sk.wears.as_deref(),
+                    game: &sk.game,
+                    color: sk.color,
+                },
                 read,
             )
         };
@@ -2950,8 +2991,9 @@ impl Step<'_, '_, '_> {
             self.serve_made(rel, path);
         }
         let line = format!(
-            "{who}: content: {name}'s skin made: {} textures and the model {}.{fmdb}, {} ms",
+            "{who}: content: {name}'s skin made: {} textures{} and the model {}.{fmdb}, {} ms",
             sk.textures.len(),
+            if sk.mesh.is_some() || sk.gltf.is_some() { ", its mesh" } else { "" },
             sk.project,
             (host_sys::time::now_ns() - t0) / 1_000_000
         );
@@ -6540,6 +6582,67 @@ mod tests {
         assert_eq!((out.counts[&1].packs, &served[1]), (1, &None));
     }
 
+    /// A skin naming a game texture (`skin-game`) the game lacks keeps the model's own; once the texture is there (an
+    /// update, or a mod giving it), the model is made again, naming it.
+    #[test]
+    fn a_skins_game_texture_that_comes_makes_its_model_again() {
+        let mut rom = actor_game();
+        rom.put("/g/stage/skins/n/0.png", &crate::assets::png::make::rgba(1, 1, &[255, 0, 0, 255]));
+        let spec = "longshot content pack 1\nname Obj_N\nfrom Obj_A\nskin-model M_W\nskin Tex_A rgba8 skins/n/0.png\n\
+                    skin-game Tex_B Tex_Z\n";
+        let (_, first) = stage_pack(&rom, spec, &[]);
+        let names = |m: &Option<Vec<u8>>| crate::assets::bfres::textures(m.as_ref().expect("its model")).unwrap();
+        assert!(!names(&first[1]).iter().any(|t| t == "Tex_Z"), "the game has no Tex_Z: {:?}", names(&first[1]));
+        rom.game.insert("Tex/Tex_Z.bntx.zs".into(), vec![1, 2, 3]);
+        let (_, after) = stage_pack(&rom, spec, &[]);
+        assert!(names(&after[1]).iter().any(|t| t == "Tex_Z"), "made again: {:?}", names(&after[1]));
+    }
+
+    /// #4530 review 8872: two actors of one glTF model: it is made once, and both packs' model is that file. Another
+    /// actor's own lines (its tree) are not the model's.
+    #[test]
+    fn a_gltf_model_two_actors_share_is_made_once() {
+        let mut rom = actor_game();
+        rom.game.insert("Model/Game.Body.bfres.zs".into(), crate::assets::bfres::mesh_template("Body"));
+        let gltf = r#"{"asset": {"version": "2.0"}, "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "buffers": [{"byteLength": 36, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/"}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}]}"#;
+        rom.put("/g/stage/skins/M_W/mesh.gltf", gltf.as_bytes());
+        let spec = |name: &str, own: &str| {
+            format!(
+                "longshot content pack 1\nname {name}\nfrom Obj_A\n{own}skin-model M_W\n\
+                 skin-donor Model/Game.Body.bfres.zs\nskin-mesh skins/M_W/mesh.gltf\n"
+            )
+        };
+        rom.put("/g/stage/packs/a.txt", spec("Obj_N", "").as_bytes());
+        rom.put("/g/stage/packs/b.txt", spec("Obj_O", "# its own line\n").as_bytes());
+        let run = |packs: &[&str]| {
+            let parts = Parts {
+                packs: packs
+                    .iter()
+                    .map(|p| NewPack {
+                        layer: 1,
+                        spec: format!("/g/stage/packs/{p}.txt").into(),
+                        dir: "/g/stage".into(),
+                    })
+                    .collect(),
+                ..Parts::default()
+            };
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            let made = |rel: &str| b.find(&layers::key(rel)).and_then(|e| e.made().map(Path::to_path_buf));
+            assert_eq!(out.counts[&1].packs, packs.len());
+            (out.written, made("Model/M_W.Body.bfres.zs").expect("the model"))
+        };
+        // (the first actor alone, then both: the second adds its pack and no model)
+        let (_, one) = run(&["a"]);
+        let (written, both) = run(&["a", "b"]);
+        assert_eq!((written, both), (1, one), "only the second actor's pack is new");
+    }
+
     #[test]
     fn a_game_update_that_keeps_a_models_size_makes_its_skin_again() {
         let mut rom = actor_game();
@@ -6560,11 +6663,23 @@ mod tests {
 
     #[test]
     fn a_mesh_actor_whose_model_is_not_made_is_not_placed() {
+        mesh_actor_not_made_is_not_placed("mesh Body meshes/n.lsmesh");
+    }
+
+    /// The same for a glTF model's actor (`model({ gltf })`: `skin-mesh`): a glTF that cannot be read makes no model, so
+    /// the actor, whose pack would name it, is withheld with its rows and placements.
+    #[test]
+    fn a_gltf_actor_whose_model_is_not_made_is_not_placed() {
+        mesh_actor_not_made_is_not_placed("skin-mesh models/n.glb");
+    }
+
+    fn mesh_actor_not_made_is_not_placed(model_line: &str) {
         let mut rom = actor_game();
         let map = "Banc/m.bcett.byml";
         rom.game.insert(map.into(), byml(&[("Actors", Node::Array(vec![]))]));
         // (its mesh file is missing: the model is not made)
-        let spec = "longshot content pack 1\nname Obj_N\nfrom Obj_A\nskin-model M_W\nmesh Body meshes/n.lsmesh\n";
+        let spec = format!("longshot content pack 1\nname Obj_N\nfrom Obj_A\nskin-model M_W\n{model_line}\n");
+        let spec = spec.as_str();
         rom.put("/g/stage/packs/n.txt", spec.as_bytes());
         let mut parts = Parts {
             packs: vec![NewPack { layer: 1, spec: "/g/stage/packs/n.txt".into(), dir: "/g/stage".into() }],
@@ -6595,121 +6710,6 @@ mod tests {
         assert_eq!(served[1], None, "nor is its pack made");
     }
 
-    /// A made-up game model a mesh can go into: one root bone, one material and one shape named `shape`, its vertices'
-    /// position only, its buffers and relocation table laid out as the game's are (tests/py/test_bfres_static_mesh.py's
-    /// fixture, cut down).
-    fn mesh_template(shape: &str) -> Vec<u8> {
-        const END: usize = 0x3010;
-        let mut b = vec![0u8; END];
-        let mut ptrs: [Vec<usize>; 6] = Default::default();
-        fn w16(b: &mut [u8], at: usize, v: u16) {
-            b[at..at + 2].copy_from_slice(&v.to_le_bytes());
-        }
-        fn w32(b: &mut [u8], at: usize, v: u32) {
-            b[at..at + 4].copy_from_slice(&v.to_le_bytes());
-        }
-        b[..8].copy_from_slice(b"FRES    ");
-        w32(&mut b, 8, 0xa0400);
-        w16(&mut b, 12, 0xfeff);
-        w16(&mut b, 14, 12);
-        for (at, magic) in
-            [(0x100, b"FMDL"), (0x180, b"FSKL"), (0x280, b"FMAT"), (0x400, b"FSHP"), (0x500, b"FVTX"), (0x800, b"_STR")]
-        {
-            b[at..at + 4].copy_from_slice(magic);
-        }
-        // (the strings: each its length, its bytes and a NUL, at even places)
-        let mut at = 0x818;
-        for (name, refs) in [
-            ("Template", &[0x20, 0x108][..]),
-            ("Root", &[0x200]),
-            (shape, &[0x408]),
-            ("Mat", &[0x288]),
-            ("_p0", &[0x580]),
-        ] {
-            w16(&mut b, at, name.len() as u16);
-            b[at + 2..at + 2 + name.len()].copy_from_slice(name.as_bytes());
-            for r in refs {
-                w32(&mut b, *r, at as u32);
-                ptrs[0].push(*r);
-            }
-            at = (at + 2 + name.len() + 2) & !1;
-        }
-        for (from, to, section) in [
-            (0x28, 0x100, 0),
-            (0xb0, 0x780, 0),
-            (0xd0, 0x814, 0),
-            (0x118, 0x180, 0),
-            (0x120, 0x500, 0),
-            (0x128, 0x400, 0),
-            (0x138, 0x280, 0),
-            (0x190, 0x200, 0),
-            (0x410, 0x500, 0),
-            (0x418, 0x660, 0),
-            (0x438, 0x720, 0),
-            (0x440, 0x760, 0),
-            (0x660, 0x700, 0),
-            (0x678, 0x790, 0),
-            (0x508, 0x580, 0),
-            (0x530, 0x620, 0),
-            (0x538, 0x630, 0),
-            (0x788, 0x1000, 1),
-            (0xa8, 0x3000, 4),
-            (0x668, 0x3000, 4),
-            (0x518, 0x3000, 4),
-        ] {
-            w32(&mut b, from, to);
-            ptrs[section].push(from);
-        }
-        // (the model's one vertex buffer, shape and material; its skeleton's one bone, a root that is the identity)
-        for at in [0x168, 0x16a, 0x16c] {
-            w16(&mut b, at, 1);
-        }
-        w16(&mut b, 0x1b8, 1);
-        w16(&mut b, 0x222, 0xffff);
-        for at in [0x230, 0x234, 0x238, 0x248] {
-            w32(&mut b, at, 1f32.to_bits());
-        }
-        // (the shape, rigid, with one LOD of one triangle; its vertices of one attribute, three floats)
-        b[0x45b] = 1;
-        for (at, v) in [(0x684, 3), (0x688, 1), (0x68c, 3), (0x704, 3), (0x790, 6)] {
-            w32(&mut b, at, v);
-        }
-        w16(&mut b, 0x694, 1);
-        w32(&mut b, 0x548, 0x1000);
-        (b[0x54c], b[0x54d]) = (1, 1);
-        w32(&mut b, 0x550, 3);
-        w16(&mut b, 0x588, 0x1805);
-        w32(&mut b, 0x620, 36);
-        w32(&mut b, 0x630, 12);
-        w32(&mut b, 0x784, 0x2000);
-        w32(&mut b, 0xd8, (at - 0x800) as u32);
-        w16(&mut b, 0xdc, 1);
-        w32(&mut b, 0x808, (END - 0x800) as u32);
-        w32(&mut b, 0x810, 5);
-        w32(&mut b, 0x18, END as u32);
-        // (the relocation table: six sections, then each one's pointers)
-        b.extend_from_slice(b"_RLT");
-        for v in [END as u32, 6, 0] {
-            b.extend_from_slice(&v.to_le_bytes());
-        }
-        let mut first = 0;
-        let spans = [(0, at), (0x1000, 0x1000), (0x2000, 0x1000), (0x3000, 0), (0x3000, 0x10), (END, 0)];
-        for ((start, size), locs) in spans.into_iter().zip(&ptrs) {
-            b.extend_from_slice(&0u64.to_le_bytes());
-            for v in [start, size, first, locs.len()] {
-                b.extend_from_slice(&(v as u32).to_le_bytes());
-            }
-            first += locs.len();
-        }
-        for loc in ptrs.iter().flatten() {
-            b.extend_from_slice(&(*loc as u32).to_le_bytes());
-            b.extend_from_slice(&[1, 0, 1, 0]);
-        }
-        let size = b.len() as u32;
-        w32(&mut b, 0x1c, size);
-        b
-    }
-
     #[test]
     fn a_mesh_actor_is_judged_by_the_copied_pack_as_the_mods_leave_it() {
         let mut rom = actor_game();
@@ -6732,8 +6732,8 @@ mod tests {
         );
         let pouch = "UI/Pouch.byml";
         rom.game.insert(pouch.into(), byml(&[("ItemArray", Node::Array(vec![]))]));
-        rom.game.insert("Model/Game.Body.bfres.zs".into(), mesh_template("Body"));
-        rom.game.insert("Model/Game.Other.bfres.zs".into(), mesh_template("Cube"));
+        rom.game.insert("Model/Game.Body.bfres.zs".into(), crate::assets::bfres::mesh_template("Body"));
+        rom.game.insert("Model/Game.Other.bfres.zs".into(), crate::assets::bfres::mesh_template("Cube"));
         let mut mesh = b"LSMESH1\0".to_vec();
         mesh.extend([3u32, 3].iter().flat_map(|n| n.to_le_bytes()));
         for [x, y] in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {

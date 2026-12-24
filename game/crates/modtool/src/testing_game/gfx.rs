@@ -232,3 +232,13 @@ impl FakePost {
         self.reports.lock().unwrap_or_else(PoisonError::into_inner).insert(id, r);
     }
 }
+
+/// The game's textures a mod's model names (`game:<name>`): the fake game has none of the game's files, so each name is
+/// one grey texel, and the model reads as it would in the game (its name checked by the reader).
+pub struct FakeGameTextures;
+
+impl api::services::host::GameTextures for FakeGameTextures {
+    fn texture(&self, _name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        Ok((1, 1, vec![128, 128, 128, 255]))
+    }
+}

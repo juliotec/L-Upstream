@@ -14,7 +14,9 @@
 //!   (floats), `NORMAL` (floats; a primitive without them gets each triangle's own), the base colour texture's
 //!   `TEXCOORD_n` (floats, or normalised bytes or shorts), and `indices` (bytes, shorts or ints);
 //! - each material's `pbrMetallicRoughness.baseColorFactor` and `baseColorTexture` (a PNG; a JPEG is refused, saying
-//!   so), `alphaMode` and `alphaCutoff`.
+//!   so; or one of the game's own textures, by its name: an image whose `uri` is `game:<name>`, the game's
+//!   `Tex/<name>.bntx.zs` as the player's game has it, read by the caller's `game` ([`read_with_game`]): the model
+//!   names it and ships none of its bytes), `alphaMode` and `alphaCutoff`.
 //!
 //! Not read: skins, animations and morph targets (the model is drawn in its rest pose), the other PBR inputs
 //! (metallic, roughness, normal, occlusion, emissive), vertex colours, samplers (the renderer repeats and filters
@@ -36,7 +38,7 @@ pub struct Limits {
     pub triangles: usize,
     /// Vertices it comes to.
     pub vertices: usize,
-    /// Distinct textures.
+    /// Distinct textures (0: none read, the images a part names left alone: a mesh drawn in a game material).
     pub textures: usize,
     /// A texture's side, in pixels.
     pub side: u32,
@@ -142,6 +144,52 @@ impl Model {
 /// What reads a file a URI names: its path relative to the model's folder, and the bytes it may have at most.
 pub type External<'f> = dyn FnMut(&str, usize) -> Result<Vec<u8>, String> + 'f;
 
+/// What reads one of the game's own textures by its name (a `game:` image's): its level 0 as RGBA8 in sRGB, or why
+/// there is none. The name is checked first ([`game_texture_name`]).
+pub type GameTexture<'f> = dyn FnMut(&str) -> Result<png::Image, String> + 'f;
+
+/// The prefix of an image URI naming one of the game's own textures.
+pub const GAME_URI: &str = "game:";
+
+/// A game texture's side once read, at most (pixels): a larger one is halved (each 2 x 2 pixels averaged) until it
+/// fits. The game's are made for its own close views (1024 and 2048 a side); a world layer model's wall needs no more,
+/// and a quarter of the bytes leaves a mod room for a whole village in its 64 MB.
+pub const GAME_SIDE: u32 = 512;
+
+/// `im` halved until neither side is over `side` (each new pixel the average of the 2 x 2 it covers, an odd last row
+/// or column its own).
+#[must_use]
+pub fn fit(mut im: png::Image, side: u32) -> png::Image {
+    while (im.width > side || im.height > side) && (im.width > 1 || im.height > 1) {
+        let (w, h) = (im.width as usize, im.height as usize);
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut out = vec![0u8; nw * nh * 4];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let mut sum = 0u32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let (sx, sy) = ((2 * x + dx).min(w - 1), (2 * y + dy).min(h - 1));
+                        sum += u32::from(im.rgba[(sy * w + sx) * 4 + c]);
+                    }
+                    out[(y * nw + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        im = png::Image { width: nw as u32, height: nh as u32, rgba: out };
+    }
+    im
+}
+
+/// A `game:` image's texture name, checked: letters, digits and `_` only (a file name of the game's `Tex/` folder,
+/// without its `.bntx.zs`), 1 to 128 of them.
+#[must_use]
+pub fn game_texture_name(uri: &str) -> Option<&str> {
+    let name = uri.strip_prefix(GAME_URI)?;
+    (!name.is_empty() && name.len() <= 128 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then_some(name)
+}
+
 /// Why a model cannot be read: what is wrong, in words for the mod's author.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -158,6 +206,20 @@ fn err<T>(why: impl Into<String>) -> Result<T, GltfError> {
 /// # Errors
 /// What is wrong with the file, or a cap it is over.
 pub fn read(data: &[u8], external: &mut External<'_>, limits: &Limits) -> Result<Model, GltfError> {
+    read_with_game(data, external, None, limits)
+}
+
+/// [`read`], with the game's own textures: a `game:<name>` image is read by `game` (none: such an image is refused,
+/// saying it is read in the game only).
+///
+/// # Errors
+/// What is wrong with the file, or a cap it is over.
+pub fn read_with_game(
+    data: &[u8],
+    external: &mut External<'_>,
+    mut game: Option<&mut GameTexture<'_>>,
+    limits: &Limits,
+) -> Result<Model, GltfError> {
     if data.len() > limits.file_bytes {
         return err(format!("{} bytes: a model is at most {} with its files", data.len(), limits.file_bytes));
     }
@@ -166,7 +228,7 @@ pub fn read(data: &[u8], external: &mut External<'_>, limits: &Limits) -> Result
     let mut r = Reader { doc: &doc, limits, files: data.len(), buffers: Vec::new(), images: HashMap::new() };
     r.check_asset()?;
     r.load_buffers(bin, external)?;
-    r.model(external)
+    r.model(external, &mut game)
 }
 
 fn le32(b: &[u8], at: usize) -> Option<u32> {
@@ -621,7 +683,17 @@ impl<'a> Reader<'a> {
     }
 
     /// The model's texture of a glTF texture index: its image decoded once.
-    fn texture(&mut self, t: usize, external: &mut External<'_>, model: &mut Model) -> Result<Option<u32>, GltfError> {
+    fn texture(
+        &mut self,
+        t: usize,
+        external: &mut External<'_>,
+        game: &mut Option<&mut GameTexture<'_>>,
+        model: &mut Model,
+    ) -> Result<Option<u32>, GltfError> {
+        // (none read at all: a mesh's glTF, its textures the game model's, whatever images it names)
+        if self.limits.textures == 0 {
+            return Ok(None);
+        }
         let tex = self.item("textures", t)?;
         let Some(src) = index(tex, "source")? else { return Ok(None) };
         if let Some(&k) = self.images.get(&src) {
@@ -631,6 +703,22 @@ impl<'a> Reader<'a> {
             return err(format!("more than {} textures", self.limits.textures));
         }
         let img = self.item("images", src)?;
+        if let Some(uri) = img.get("uri").and_then(Value::as_str).filter(|u| u.starts_with(GAME_URI)) {
+            let shown: String = uri.chars().take(140).collect();
+            let Some(name) = game_texture_name(uri) else {
+                return err(format!(
+                    "images[{src}]: {shown:?} is not a texture of the game's (game:<name>, letters, digits and _)"
+                ));
+            };
+            let Some(read) = game.as_mut() else {
+                return err(format!("images[{src}]: {shown}: the game's textures are read in the game only"));
+            };
+            let im = read(name).map_err(|why| GltfError(format!("images[{src}]: {shown}: {why}")))?;
+            if im.width == 0 || im.height == 0 || im.rgba.len() != im.width as usize * im.height as usize * 4 {
+                return err(format!("images[{src}]: {shown}: its pixels are not its size"));
+            }
+            return self.keep(src, fit(im, GAME_SIDE.min(self.limits.side)), model);
+        }
         let bytes = match (img.get("uri").and_then(Value::as_str), index(img, "bufferView")?) {
             (Some(u), _) => self.file(u, external)?,
             (None, Some(v)) => self.view(v)?.0.to_vec(),
@@ -641,6 +729,11 @@ impl<'a> Reader<'a> {
         }
         let decoded =
             png::decode_rgba(&bytes, self.limits.side).map_err(|e| GltfError(format!("images[{src}]: {e}")))?;
+        self.keep(src, decoded, model)
+    }
+
+    /// An image decoded kept as the model's next texture.
+    fn keep(&mut self, src: usize, decoded: png::Image, model: &mut Model) -> Result<Option<u32>, GltfError> {
         let k = u32::try_from(model.textures.len()).unwrap_or(u32::MAX);
         model.textures.push(decoded);
         if model.bytes() > self.limits.bytes {
@@ -678,7 +771,11 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    fn model(&mut self, external: &mut External<'_>) -> Result<Model, GltfError> {
+    fn model(
+        &mut self,
+        external: &mut External<'_>,
+        game: &mut Option<&mut GameTexture<'_>>,
+    ) -> Result<Model, GltfError> {
         let mut model = Model::default();
         let nodes = self.list("nodes");
         let mut seen = vec![false; nodes.len()];
@@ -696,7 +793,7 @@ impl<'a> Reader<'a> {
             }
             let m = mul(&parent, &local(node)?);
             if let Some(mesh) = index(node, "mesh")? {
-                self.mesh(mesh, &m, external, &mut model)?;
+                self.mesh(mesh, &m, external, game, &mut model)?;
             }
             let children = node.get("children").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
             for c in children.iter().rev() {
@@ -722,7 +819,14 @@ impl<'a> Reader<'a> {
 
     /// Mesh `i`'s triangles at the transform `m`, added to the model.
     #[allow(clippy::too_many_lines)]
-    fn mesh(&mut self, i: usize, m: &Mat4, external: &mut External<'_>, model: &mut Model) -> Result<(), GltfError> {
+    fn mesh(
+        &mut self,
+        i: usize,
+        m: &Mat4,
+        external: &mut External<'_>,
+        game: &mut Option<&mut GameTexture<'_>>,
+        model: &mut Model,
+    ) -> Result<(), GltfError> {
         let mesh = self.item("meshes", i)?;
         let nm = normal_matrix(m);
         let flip = det3(m) < 0.0;
@@ -748,7 +852,7 @@ impl<'a> Reader<'a> {
                     if let Some(t) = pbr.get("baseColorTexture") {
                         let Some(ti) = index(t, "index")? else { return Err(at("a baseColorTexture with no index")) };
                         uv_set = index(t, "texCoord")?.unwrap_or(0);
-                        part.texture = self.texture(ti, external, model)?;
+                        part.texture = self.texture(ti, external, game, model)?;
                     }
                 }
                 part.alpha = match mat.get("alphaMode").and_then(Value::as_str) {
@@ -772,7 +876,13 @@ impl<'a> Reader<'a> {
             let uvs = match (part.texture, index(attrs, &format!("TEXCOORD_{uv_set}"))?) {
                 (Some(_), Some(a)) => Some(self.accessor(a, 2, &[Comp::F32, Comp::U8, Comp::U16])?),
                 (Some(_), None) => return Err(at(&format!("a texture with no TEXCOORD_{uv_set}"))),
-                (None, _) => None,
+                // (kept with no texture too: a mesh put in a game model is textured by that model's material. No use
+                // for them otherwise, so ones that don't fit the vertices are left out, never the model)
+                (None, Some(a)) => self
+                    .accessor(a, 2, &[Comp::F32, Comp::U8, Comp::U16])
+                    .ok()
+                    .filter(|e| e.count == n && (e.comp == Comp::F32 || e.normalized)),
+                (None, None) => None,
             };
             for e in normals.iter().chain(uvs.iter()) {
                 if e.count != n {
@@ -1023,6 +1133,120 @@ mod tests {
         assert_eq!(
             read(inline.as_bytes(), &mut no_files, &Limits::default()).unwrap().vertices[2].position,
             [0.0, 0.0, 1.0]
+        );
+    }
+
+    /// The triangle with a texture whose image's URI is `uri`, its coordinates the positions' first floats.
+    fn textured(uri: &str) -> Vec<u8> {
+        let glb = triangle("", r#","material":0"#);
+        let (json, bin) = glb_parts(&glb);
+        let json = json.replace(r#""baseColorFactor":[1,0.5,0.25,1]"#, r#""baseColorTexture":{"index":0}"#).replacen(
+            r#""buffers""#,
+            &format!(r#""textures":[{{"source":0}}],"images":[{{"uri":"{uri}"}}],"buffers""#),
+            1,
+        );
+        let json = json.replace(r#""NORMAL":1}"#, r#""NORMAL":1,"TEXCOORD_0":3}"#).replace(
+            r#""type":"SCALAR"}]"#,
+            r#""type":"SCALAR"},{"bufferView":0,"componentType":5126,"count":3,"type":"VEC2"}]"#,
+        );
+        make_glb(&json, &bin)
+    }
+
+    fn glb_parts(glb: &[u8]) -> (String, Vec<u8>) {
+        let (j, b) = glb_chunks(glb);
+        (String::from_utf8(j.to_vec()).unwrap(), b.to_vec())
+    }
+
+    fn glb_chunks(glb: &[u8]) -> (&[u8], &[u8]) {
+        let (j, b) = super::glb(glb).unwrap();
+        (j, b.unwrap_or_default())
+    }
+
+    /// #4530 review 8872: vertex colours and the maps beside the base colour are not drawn, so none is read and none
+    /// refuses the model: an integer `COLOR_0`, a normal map on a part with no texture coordinates, a map's missing
+    /// file.
+    #[test]
+    fn colours_and_maps_not_drawn_never_refuse_the_model() {
+        let plain = triangle("", r#","material":0"#);
+        let whole = read(&plain, &mut no_files, &Limits::default()).unwrap();
+        let (json, bin) = glb_parts(&plain);
+        // (accessor 3: whole bytes, not normalized, which COLOR_0 cannot be)
+        let coloured = json.replace(r#""NORMAL":1}"#, r#""NORMAL":1,"COLOR_0":3}"#).replace(
+            r#""type":"SCALAR"}]"#,
+            r#""type":"SCALAR"},{"bufferView":2,"componentType":5121,"count":2,"type":"VEC3"}]"#,
+        );
+        let mapped = json.replace(r#""alphaMode""#, r#""normalTexture":{"index":0},"alphaMode""#).replacen(
+            r#""buffers""#,
+            r#""textures":[{"source":0}],"images":[{"uri":"missing.png"}],"buffers""#,
+            1,
+        );
+        for (what, j) in [("an integer COLOR_0", coloured), ("a normal map, no TEXCOORD", mapped)] {
+            assert_ne!(j, json, "{what}");
+            let m = read(&make_glb(&j, &bin), &mut no_files, &Limits::default());
+            assert_eq!(m.as_ref(), Ok(&whole), "{what}: drawn as without it");
+        }
+    }
+
+    /// Texture coordinates a part has no texture for are kept (a mesh in a game model's material uses them), and ones
+    /// that can't be used are left out, never the model.
+    #[test]
+    fn texture_coordinates_without_a_texture_never_refuse_the_model() {
+        let (json, bin) = glb_parts(&triangle("", ""));
+        let with = |uv: &str| -> Vec<[f32; 2]> {
+            let j = json.replace(r#""NORMAL":1}"#, r#""NORMAL":1,"TEXCOORD_0":3}"#).replace(
+                r#""type":"SCALAR"}]"#,
+                &format!(r#""type":"SCALAR"}},{{"bufferView":0,{uv},"type":"VEC2"}}]"#),
+            );
+            assert_ne!(j, json);
+            let m = read(&make_glb(&j, &bin), &mut no_files, &Limits::default()).unwrap();
+            m.vertices.iter().map(|v| v.uv).collect()
+        };
+        let whole = with(r#""componentType":5126,"count":3"#);
+        assert_eq!(whole, [[0.0, 0.0], [0.0, 1.0], [0.0, 0.0]], "the positions' floats two by two");
+        for bad in [r#""componentType":5126,"count":2"#, r#""componentType":5123,"count":3"#] {
+            assert_eq!(with(bad), [[0.0; 2]; 3], "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_game_texture_is_named_never_shipped_and_read_by_the_game() {
+        let glb = textured("game:CmnTex_Rock_Goron_Block_T_Alb");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let mut game = |name: &str| -> Result<png::Image, String> {
+            asked.borrow_mut().push(name.to_owned());
+            Ok(png::Image { width: 2, height: 1, rgba: vec![1, 2, 3, 255, 4, 5, 6, 255] })
+        };
+        let m = read_with_game(&glb, &mut no_files, Some(&mut game), &Limits::default()).unwrap();
+        assert_eq!(*asked.borrow(), ["CmnTex_Rock_Goron_Block_T_Alb"], "the name, without game: (never a mod's file)");
+        assert_eq!((m.parts[0].texture, m.textures.len(), m.textures[0].width), (Some(0), 1, 2));
+        // outside the game (no reader): refused, saying where it is read
+        let e = read(&glb, &mut no_files, &Limits::default()).unwrap_err();
+        assert!(e.0.contains("read in the game only"), "{e}");
+        // a name that is no file name of the game's Tex folder, and a reader's refusal, are said
+        for bad in ["game:", "game:../Tex/x", "game:a/b", "game:a.bntx"] {
+            let e = read_with_game(&textured(bad), &mut no_files, Some(&mut game), &Limits::default()).unwrap_err();
+            assert!(e.0.contains("not a texture of the game's"), "{bad}: {e}");
+        }
+        let mut none = |_: &str| -> Result<png::Image, String> { Err("the game has no texture of that name".into()) };
+        let e = read_with_game(&glb, &mut no_files, Some(&mut none), &Limits::default()).unwrap_err();
+        assert!(e.0.contains("no texture of that name"), "{e}");
+        // a large one is halved to GAME_SIDE (each 2 x 2 averaged); its pixels must be its size
+        let mut big = |_: &str| -> Result<png::Image, String> {
+            Ok(png::Image { width: 1024, height: 2048, rgba: [10u8, 20, 30, 255].repeat(1024 * 2048) })
+        };
+        let m = read_with_game(&glb, &mut no_files, Some(&mut big), &Limits::default()).unwrap();
+        assert_eq!((m.textures[0].width, m.textures[0].height), (256, 512));
+        assert_eq!(&m.textures[0].rgba[..4], &[10, 20, 30, 255]);
+        let odd =
+            fit(png::Image { width: 3, height: 1, rgba: vec![0, 0, 0, 0, 100, 100, 100, 100, 50, 50, 50, 50] }, 2);
+        assert_eq!((odd.width, odd.height, odd.rgba.as_slice()), (1, 1, &[50u8, 50, 50, 50][..]));
+        let mut short =
+            |_: &str| -> Result<png::Image, String> { Ok(png::Image { width: 2, height: 2, rgba: vec![0; 4] }) };
+        assert!(
+            read_with_game(&glb, &mut no_files, Some(&mut short), &Limits::default())
+                .unwrap_err()
+                .0
+                .contains("not its size")
         );
     }
 }

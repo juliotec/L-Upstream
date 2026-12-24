@@ -3866,6 +3866,7 @@ impl crate::script::ContentRunner for Declares {
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
                 "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
+                "model" => ContentApi::model(services, &mut cx, &def).map(drop),
                 "setting" => {
                     // (`settings.get(<def>)`, its answer said in `ran`)
                     let id: String = serde_json::from_str(def.as_str()).map_err(|e| e.to_string())?;
@@ -8637,6 +8638,53 @@ fn a_made_file_serves_the_next_version_and_the_sweep_keeps_what_is_used() {
     }
     assert_eq!(l.sweep_content(), 4, "eight old folders that were never served: the newest four kept");
     assert!(disk.get(earlier.join("plan.json")).is_some(), "a folder served since the start is kept");
+}
+
+/// A glTF model's mesh (`model({ gltf })`) is a copy of the mod's file, no recipe's: `made/` never holds it, a changed
+/// one is another folder's and the version before keeps its own, and one that is not there leaves the folder without its
+/// plan, so the next start makes it.
+#[test]
+fn a_gltf_models_mesh_is_copied_for_each_version_and_a_missing_one_is_made_at_the_next_start() {
+    const GLB: &str = "/p/mods/mooki/block/block.glb";
+    let disk = Arc::new(MemDisk::new());
+    let lines = "model {\"id\": \"Block\", \"gltf\": \"block.glb\", \"from\": \"Obj_A\"}\n\
+                 alias {\"from\": \"Model/Obj_A.Obj_A.bfres.zs\", \"to\": \"Model/B.bfres.zs\"}";
+    content_mod(&disk, "mooki/block", lines, "\"content.add\"");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/block\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = boots_game(&disk);
+    rom.game.insert("Model/Obj_A.Obj_A.bfres.zs".to_owned(), b"the game's model".to_vec());
+    // (one start: the stage's folder, the mesh there, and whether its plan says it is whole)
+    let start = || {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+        let dir = l.rows()[l.row("mooki/block").unwrap()].content_out.clone().unwrap();
+        let skins = disk.list(&dir.join("skins")).unwrap_or_default();
+        let mesh = skins.iter().find_map(|e| disk.get(dir.join("skins").join(e.name.as_ref()?).join("mesh.glb")));
+        let whole = disk.get(dir.join("plan.json")).is_some();
+        (dir, mesh, whole)
+    };
+    disk.put(GLB, "one");
+    let (first, mesh, whole) = start();
+    assert_eq!((mesh.as_deref(), whole), (Some(&b"one"[..]), true));
+    let made = disk.text(first.join("made.txt")).expect("the made files it uses");
+    assert_eq!(made.lines().count(), 1, "the alias's alone: {made}");
+    disk.put(GLB, "two");
+    let (second, mesh, whole) = start();
+    assert_ne!(first, second);
+    assert_eq!((mesh.as_deref(), whole), (Some(&b"two"[..]), true));
+    let old = disk.list(&first.join("skins")).unwrap().remove(0).name.unwrap();
+    assert_eq!(disk.get(first.join("skins").join(old).join("mesh.glb")).as_deref(), Some(&b"one"[..]), "its own still");
+    assert_eq!(disk.list(&first.with_file_name("made")).unwrap().len(), 1, "no mesh among the made files");
+    assert!(disk.remove_file(Path::new(GLB)));
+    let (gone, mesh, whole) = start();
+    assert_eq!((mesh, whole), (None, false), "not taken as whole");
+    assert_eq!(start().0, gone, "and tried again");
+    disk.put(GLB, "two");
+    let (back, mesh, whole) = start();
+    assert_eq!((back, mesh.as_deref(), whole), (second, Some(&b"two"[..]), true));
 }
 
 /// The made files over the disk the game has: the system mods' over the store's over the system's. A second version of

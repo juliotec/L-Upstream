@@ -742,6 +742,9 @@ pub(super) fn texture_name_of(f: &str) -> &str {
 }
 
 fn model_ok(c: &Content, d: &Json) -> R<String> {
+    if d.get("gltf").is_some() {
+        return gltf_model_ok(c, d);
+    }
     only(d, &["id", "file", "textures"], "a model")?;
     if !str_field(d, "file").is_some_and(|f| file_ok(f) && f.ends_with(".bfres.zs")) {
         bail!("a model's \"file\" is its .bfres.zs file in the mod's folder (\"models/x.bfres.zs\")");
@@ -785,6 +788,70 @@ fn model_ok(c: &Content, d: &Json) -> R<String> {
         .find(|e| e.kind.packed() && (e.json.get("skin").is_some() || e.json.get("mesh").is_some()) && e.id == id)
     {
         bail!("a model's name {name} is the skin of this mod's {} {} already: another id", e.kind.name(), e.id);
+    }
+    Ok(name)
+}
+
+/// A model made of a glTF of the mod's (`{ id, gltf, from, skin? }`, docs/modding/assets.md#models-from-gltf): the mesh
+/// put in a copy of the game model `from` names (an actor's, or `<project>.<fmdb>`), drawn in its material; its
+/// `skin` the images in place of that model's textures.
+fn gltf_model_ok(c: &Content, d: &Json) -> R<String> {
+    let what = "a glTF model";
+    only(d, &["id", "gltf", "from", "wears", "gameTextures", "skin", "color"], what)?;
+    if d.get("color").is_some() && str_field(d, "color").and_then(hex_color).is_none() {
+        bail!("a glTF model's \"color\" is its vertices' colour, \"#rrggbb\" or \"#rrggbbaa\" (\"#dbc7a3\")");
+    }
+    if let Some(g) = d.get("gameTextures") {
+        let tex = |t: &Json| t.as_str().is_some_and(|t| !t.is_empty() && t.len() < 128 && game_name_ok(t));
+        let ok = g.as_object().is_some_and(|o| {
+            !o.is_empty()
+                && o.len() <= crate::assets::SKINS
+                && o.iter().all(|(k, v)| !k.is_empty() && k.len() < 128 && game_name_ok(k) && tex(v))
+        });
+        if !ok {
+            bail!(
+                "a glTF model's \"gameTextures\" names, for textures of the copied model's, the game's textures its \
+                 material samples instead ({{\"Road_Kakariko_Soil_A_Alb\": \"CmnTex_Map_CityPartsWoodA_Alb\"}}; at most 32)"
+            );
+        }
+    }
+    if d.get("wears").is_some()
+        && !str_field(d, "wears").is_some_and(|t| !t.is_empty() && t.len() < 128 && game_name_ok(t))
+    {
+        bail!("a glTF model's \"wears\" is a texture of the copied model's (CmnTex_Rock_Goron_Block_T_Alb)");
+    }
+    if !str_field(d, "gltf").is_some_and(|f| file_ok(f) && (f.ends_with(".glb") || f.ends_with(".gltf"))) {
+        bail!("a model's \"gltf\" is a .glb (or .gltf) file in the mod's folder (\"models/x.glb\")");
+    }
+    // (each part a game name: a model's project and fmdb are each up to NAME, so the pair is longer than one, as the
+    // Fire Temple's Land_FireTemple_PavingStone_A.Land_FireTemple_Common_PavingStone_A_04)
+    let from = str_field(d, "from").filter(|of| {
+        let (a, b) = of.split_once('.').unwrap_or((of, of));
+        game_name_ok(a) && game_name_ok(b) && !names_a_word(of)
+    });
+    if from.is_none() {
+        bail!(
+            "a glTF model's \"from\" is the game model whose material it is drawn in: a game actor's name \
+             (Land_Kakariko_FlagStone_A_05) or a model's <project>.<fmdb>"
+        );
+    }
+    let id = str_field(d, "id").unwrap_or_default();
+    skin_ok(c, d, what, id)?;
+    let name = format!("{}_{id}", c.word);
+    // (an actor's skin and its static mesh are each served as the model of that name)
+    if let Some(e) = c
+        .decls
+        .iter()
+        .find(|e| e.kind.packed() && (e.json.get("skin").is_some() || e.json.get("mesh").is_some()) && e.id == id)
+    {
+        bail!("a model's name {name} is the skin or mesh of this mod's {} {} already: another id", e.kind.name(), e.id);
+    }
+    let members = |k: &str| d.get(k).and_then(Json::as_object).unwrap_or_default();
+    if let Some((t, _)) = members("gameTextures").iter().find(|(t, _)| members("skin").iter().any(|(s, _)| s == t)) {
+        bail!(
+            "a glTF model's {} is in both \"skin\" and \"gameTextures\": an image of the mod's or a game texture",
+            cut(t, 60)
+        );
     }
     Ok(name)
 }
@@ -2101,6 +2168,13 @@ fn flag_ok(c: &Content, src: Src<'_>) -> Result<String, DeclareError> {
         return Err(invalid(format!("a flag: {why}")));
     }
     Ok(name)
+}
+
+/// `#rrggbb` (alpha 255) or `#rrggbbaa` as four 0..255 values.
+pub(super) fn hex_color(c: &str) -> Option<[u8; 4]> {
+    let h = c.strip_prefix('#').filter(|h| matches!(h.len(), 6 | 8) && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let v = |i: usize| h.get(i..i + 2).map_or(Some(255), |x| u8::from_str_radix(x, 16).ok());
+    Some([v(0)?, v(2)?, v(4)?, v(6)?])
 }
 
 #[cfg(test)]

@@ -1438,6 +1438,27 @@ mod tests {
         }
     }
 
+    /// A game model kept as `.bfres.mc` alone: a glTF cannot be put in it (its bytes are not read here), which the
+    /// outputs say before anything is made; `modelOf` only names it, and takes it.
+    #[test]
+    fn a_gltf_is_not_put_in_a_model_the_game_keeps_as_mc_alone() {
+        let game = Files(BTreeMap::from([
+            ("Model/Obj_A.Obj_A_01.bfres.mc".to_owned(), vec![0]),
+            ("Model/Obj_B.Obj_B_01.bfres.zs".to_owned(), vec![0]),
+        ]));
+        let rom = GameRom(&game);
+        let of = |kind: &str, def: &str| {
+            let mut c = Content::new("a/b", "");
+            c.declare(kind, def.as_bytes()).unwrap();
+            c.outputs(&Game { files: Some(&rom), ..Game::default() }).map(|_| ()).map_err(|e| e.to_string())
+        };
+        let gltf = |from: &str| of("model", &format!(r#"{{"id": "M", "gltf": "m.glb", "from": "{from}"}}"#));
+        let e = gltf("Obj_A.Obj_A_01").unwrap_err();
+        assert!(e.contains("Obj_A.Obj_A_01") && e.contains(".bfres.mc"), "{e}");
+        assert_eq!(gltf("Obj_B.Obj_B_01"), Ok(()));
+        assert_eq!(of("modelOf", r#"{"of": "Obj_A.Obj_A_01"}"#), Ok(()));
+    }
+
     const SOLDIER: &str = "Npc_Hylia_Soldier_Test";
     const SCHEDULE: &str = "Component/AIScheduleParam/Npc_Hylia_Soldier_Test.game__component__AIScheduleParam.bgyml";
     /// The equipment states as the game's schedules name them (mmh3 of "Hold"; of another state, a stand-in).

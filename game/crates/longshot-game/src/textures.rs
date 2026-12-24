@@ -362,6 +362,17 @@ fn masked(px: &mut [u8]) {
     }
 }
 
+/// The game's textures by name for the mods' models (`api::services::host::GameTextures`): `Tex/<name>.bntx.zs` as the
+/// game is served it, its level 0 made RGBA8 by the renderer's decoder. Nothing of it is kept or written: the pixels
+/// go to the model the renderer draws.
+pub struct GameTextures;
+
+impl api::services::host::GameTextures for GameTextures {
+    fn texture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        first_picture(&format!("Tex/{name}.bntx.zs"), "the game has no texture of that name", "its texture")
+    }
+}
+
 fn log(lines: Vec<(bool, String)>) {
     for (warn, line) in lines {
         if warn {

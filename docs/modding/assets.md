@@ -6,10 +6,11 @@ and the player's own copy of the game, the first time the game starts with the m
 only what its author made (PNG images, glTF sources, the animation files `Longshot.exe mod anim` writes), never a file of the
 game or one made from it.
 
-> **Preview, not yet run in the game.** The files are made after the game's own (read on a PC with the game: every
+> **Preview, little of it run in the game yet.** The files are made after the game's own (read on a PC with the game: every
 > texture and model writer here re-makes the game's files byte for byte, or renames them leaving every other byte as it
-> was), and checked by game-free tests, but no game run has shown a skin, a model or a clip of a mod yet. What a first run
-> must confirm is in [docs/dev/reference/assets.md](../dev/reference/assets.md#what-a-game-run-has-to-confirm).
+> was), and checked by game-free tests. One game run has shown [models from glTF](#models-from-gltf), with an image of the
+> mod's and with the game's textures; none has shown a skin on a game's own model, a `.bfres` model or a clip. What a run
+> must still confirm is in [docs/dev/reference/assets.md](../dev/reference/assets.md#what-a-game-run-has-to-confirm).
 
 The examples: [red-cucco](examples/red-cucco) (a skin) and [puffed-cucco](examples/puffed-cucco)
 (a clip).
@@ -111,7 +112,74 @@ The `.lsmesh` contains only the author's geometry, never game data. Limits: 200,
 finite attributes and a resulting model under 256 MiB. Unsupported template attributes, non-identity roots, missing
 shape names and malformed files are refused. Generated models and textures are cached locally; changing the mesh
 invalidates the cache.
+A shape with a baked light's UV (`bake`) takes the mesh with that UV the same at every vertex, the shape's most common
+one: it has no baked light of its own, and can be close to black in the shade.
 
+## Models from glTF
+
+```ts
+import { actor, item, model } from "longshot/content";
+
+const ember = model({
+  id: "Ember",
+  gltf: "models/ember.glb",                           // your Blender model, exported as glTF
+  from: "Land_Kakariko_FlagStone_A_05",               // the game model whose material it wears (this one: in the sun)
+  skin: { Road_Kakariko_Soil_A_Alb: "models/ember.png" },
+});
+item({ id: "EmberItem", from: "Item_Ore_A", model: ember });   // any actor or item: its behaviour its own, its look the model
+```
+
+A **glTF model** is a glTF file of the mod's (`.glb`, or `.gltf` with its buffers inside) put in a game model's mesh:
+every triangle of it, its nodes' transforms applied, with its normals, tangents and UVs. `from` names that model (an
+actor's name, or a model's `<project>.<fmdb>`); the mesh is put in a copy of it on the player's PC, made from their own
+copy of the game, and the model is served as `Model/<word>_<id>.<its FmdbName>.bfres.zs`. A model the
+game keeps as `.bfres.mc` alone cannot be copied: the content stage refuses it and says so. It keeps that model's
+**material and shader**: the game draws your mesh as it draws that model. Every actor or item whose `model` it is
+draws it, made once. Its `skin` gives its textures (`_Alb` the colour; the copied material's normal and roughness maps
+stay unless the skin gives them too). A mesh of one material in a copied actor's own model, with no glTF read in the
+game, is a [static mesh](#static-meshes).
+
+Some map pieces' materials (`Land_...`), the examples' among them, are black or very dark where the sun does not reach
+when added to one of the game's maps. The game's own Lake Hylia rock added there is too. A placement with no
+[baked light](content.md#placements) of its own is a likely cause, not a proven one. Use them for a sunlit place, and look
+in the game. The small rock Link lifts (`Obj_Rock_A.Obj_LiftRock_A_01`) stays visible in the same shade.
+
+- **The vertices** are written in the copied shape's own layout. A UV outside 0..1 makes the UV a float one.
+- **When the glTF changes** (dev mode), the content stage makes the model again and the map is reloaded; a model that
+  grew past the size the game read at its start shows from the next start.
+
+```ts
+// a wall wearing the game's own wood: no image shipped, the player's copy of the texture drawn
+const wall = model({
+  id: "Wall",
+  gltf: "look/wood-1.glb",
+  from: "Land_Kakariko_FlagStone_A_05",
+  gameTextures: {
+    Road_Kakariko_Soil_A_Alb: "CmnTex_Map_CityPartsWoodA_Alb",
+    Road_Kakariko_Soil_A_Nrm: "CmnTex_Map_CityPartsWoodA_Nrm",
+    Road_Kakariko_Soil_A_Rgh: "CmnTex_Map_CityPartsWoodA_Rgh",
+  },
+});
+```
+
+- **`gameTextures`** names, for textures of `from`'s material, other textures of the game's that it samples instead
+  (`Tex/<name>.bntx.zs` in the player's game; at most 32). Nothing is made or shipped. A texture the player's game lacks
+  leaves the model's own there, and the log says so. A texture is in `skin` or in `gameTextures`, not both. A map made of the game's textures (a campaign's look) is drawn
+  this way: one model a material, its pieces placed as static actors.
+- **`color`** (`"#rrggbb"` or `"#rrggbbaa"`) is written in every vertex's colour (`_c0`) where the shape has one. Left
+  out, the vertices take the shape's own most common colour. What the colour does is the shape's material's: many of
+  the game's materials do not read it as a tint (a Lake Hylia rock's, `Land_LakeHrl_Rock_B_01`, ignores it; the town's
+  two-layer walls and roofs read it as the blend of their layers), so a model is not tinted by it unless its
+  material is one that is: look in the game. To change a model's colour, wear a game texture of that colour
+  (`gameTextures`).
+- **`wears`** picks the shape of a `from` with several: the one whose material names that texture. Its other shapes
+  are drawn as nothing. Without it, `from` is a model of one shape.
+- Any shape, its vertices one buffer: rigid in its bone's space (the maps' pieces), each vertex on one bone (most
+  items), or weighted to bones (the letter item). The mesh's vertices take the shape's most common bones and weights, so
+  the whole mesh moves as most of the shape does: a shape whose bones the game animates bends nothing of the mesh, it
+  moves it whole. Positions and UVs past 8 (metres, tiles)
+  make the mesh's positions and UVs 32-bit floats (the game's half floats are 4 mm steps there): a large piece costs
+  more memory, nothing else.
 
 ## Models
 
@@ -250,6 +318,10 @@ of the game's ships, and a name the player's game does not have is the stage's e
    clip is at most 1023 frames.
 
 `Longshot.exe mod check` reads the mod's PNGs and glTF files as the game and `anim` take them, and says which would be refused.
+A glTF the content module gives as `gltf: "models/x.glb"` is read as `model({ gltf })` reads it: its mesh, with its buffers
+inside the file. None of its images is read, so a JPEG in it is no matter. A file named in another way (a path in a
+constant, or made in code) may be `gfx.model`'s instead: when only one of the two could read it, the check warns and says
+which one could not.
 
 ## In the fake game
 
@@ -263,7 +335,7 @@ run of it.
 
 - **New clips with new names** (a state the actor's animation state machine does not have, a command for it): the state
   machine (ASB version 0x41B) is not read or written yet.
-- **glTF models** converted on the player's PC (designed, not built).
+- **glTF models** of several materials, skinned models and their animations (a mesh of one material: [Models from glTF](#models-from-gltf)).
 - **New skeletons**: a model with bones of its own needs a clip for every state the copied state machine uses.
 - Skins and animations of the game's own actors: a mod's own actors only (texture packs replace the game's textures).
   A game actor can be given another game actor's animation files with a [typed patch](files.md#typed-patches-changing-keys-not-whole-files)

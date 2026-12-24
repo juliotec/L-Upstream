@@ -3871,7 +3871,7 @@ The player's ReShade preset's before/after on the live frame, as an output effec
 model(path: string) -> Promise<Model>
 ```
 
-Reads one of the mod's glTF 2.0 models, a `.glb` or a `.gltf` (with its `.bin` and images beside it, in the mod's folder), off the game's thread, for `gfx.world.model` to draw. What is drawn is its default scene's triangles with each node's transform, in each material's base colour (its colour and its PNG texture; alpha opaque, masked or blended); skins, animations, morph targets, the other PBR inputs, vertex colours and JPEG textures are not read (a JPEG is refused: save PNG). A file that requires an extension, or is not glTF, is refused with ArgumentError saying why; a missing one is NotFoundError. Limits: 200,000 triangles and 16 textures of at most 2048 pixels a side a model, its files 64 MB; the mod's models together hold at most 64 MB once read, and 4 load at once (LimitError).
+Reads one of the mod's glTF 2.0 models, a `.glb` or a `.gltf` (with its `.bin` and images beside it, in the mod's folder), off the game's thread, for `gfx.world.model` to draw. What is drawn is its default scene's triangles with each node's transform, in each material's base colour (its colour and its PNG texture, or one of the game's own named by an image whose `uri` is `game:<name>`; alpha opaque, masked or blended); skins, animations, morph targets, the other PBR inputs, vertex colours and JPEG textures are not read (a JPEG is refused: save PNG). A file that requires an extension, or is not glTF, is refused with ArgumentError saying why; a missing one is NotFoundError. Limits: 200,000 triangles and 16 textures of at most 2048 pixels a side a model, its files 64 MB; the mod's models together hold at most 64 MB once read, and 4 load at once (LimitError).
 
 | | |
 |---|---|
@@ -4527,7 +4527,7 @@ A model of the mod's own: its `.bfres.zs` file (and the `.bntx.zs` or `.png` tex
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.model` |
-| `def` | [`value`](#values): The model: `{ id, file, textures? }` (docs/modding/content.md#models) |
+| `def` | [`value`](#values): The model: `{ id, file, textures? }`, or `{ id, gltf, from, skin? }` made of a glTF (docs/modding/assets.md#models) |
 | Returns | `string`: The model's game name (its project and file name), such as `M1a2b3c4d_Lantern`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 

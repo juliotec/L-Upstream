@@ -111,6 +111,20 @@ pub enum AssetsError {
         /// The most.
         max: usize,
     },
+    /// A skin's mesh (a glTF of the mod's) the caller cannot read.
+    #[error("the mesh {file} cannot be read")]
+    MeshUnreadable {
+        /// The mesh's file.
+        file: String,
+    },
+    /// A model's glTF that is not one this reads, or cannot be put in the copied model.
+    #[error("the glTF {file}: {why}")]
+    Gltf {
+        /// The mesh's file.
+        file: String,
+        /// Why.
+        why: String,
+    },
     /// The copied model cannot be read.
     #[error("the copied model: {0}")]
     CopiedModel(bfres::BfresError),
@@ -281,18 +295,60 @@ pub fn skin(
     textures: &[SkinTexture],
     read: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<Made>, AssetsError> {
-    skin_mesh(model, project, fmdb, textures, None, read)
+    skin_mesh(model, project, fmdb, textures, &Reshape::default(), read)
 }
 
-pub(crate) fn skin_mesh(
+/// The mesh of a glTF (`.glb`, or `.gltf` with its buffers as data URIs) as one mesh: every part's triangles, the
+/// nodes' transforms applied, its UVs and the tangents they give. No image of the file is read, nor are its vertex
+/// colours: the mesh is drawn in the game model's material.
+pub fn gltf_mesh(data: &[u8]) -> Result<bfres::Mesh, String> {
+    let mut none =
+        |uri: &str, _: usize| -> Result<Vec<u8>, String> { Err(format!("{uri}: a mesh's glTF holds its buffers")) };
+    let limits = gltf::Limits { textures: 0, side: 1, ..gltf::Limits::default() };
+    let m = gltf::read(data, &mut none, &limits).map_err(|e| e.0)?;
+    let tris: Vec<[usize; 3]> = m.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).collect();
+    let corner = |i: usize| (m.vertices[i].position, m.vertices[i].normal, m.vertices[i].uv);
+    let mut out =
+        bfres::Mesh { tangents: lsmesh::tangents_by(m.vertices.len(), corner, &tris), ..bfres::Mesh::default() };
+    for v in &m.vertices {
+        out.positions.push(v.position);
+        out.normals.push(v.normal);
+        out.uvs.push(v.uv);
+    }
+    out.indices.clone_from(&m.indices);
+    Ok(out)
+}
+
+/// What a skin changes of the copied model besides its textures' images.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Reshape<'a> {
+    /// A static mesh of the mod's, `(the shape that draws it, its LSMESH1 bytes)` ([`bfres::static_mesh`]): an
+    /// actor's `mesh` (docs/modding/assets.md#static-meshes).
+    pub mesh: Option<(&'a str, &'a [u8])>,
+    /// A glTF of the mod's (its file in the content stage's folder) in place of the model's one shape, or of the shape
+    /// whose material names `wears` ([`bfres::model_mesh`]): a `model({ gltf })`'s.
+    pub gltf: Option<&'a str>,
+    /// The shape the mesh goes in, by a texture its material names.
+    pub wears: Option<&'a str>,
+    /// Textures of the model's named other textures of the game's instead (`(its texture, the game's)`): its
+    /// material then samples those, nothing made.
+    pub game: &'a [(String, String)],
+    /// One colour (RGBA 0..255) every vertex of the mesh is, in the shape's vertex colour (`_c0`), where it has one.
+    pub color: Option<[u8; 4]>,
+}
+
+/// [`skin`], and reshaped (`r`): with a mesh, the model is the mod's mesh in the game model's own material, drawn by
+/// the game's shaders (its other shapes drawn as nothing); with game textures, that material wears them. No images
+/// are needed then.
+pub fn skin_mesh(
     model: &[u8],
     project: &str,
     fmdb: &str,
     textures: &[SkinTexture],
-    mesh: Option<(&str, &[u8])>,
+    r: &Reshape<'_>,
     mut read: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<Made>, AssetsError> {
-    if (textures.is_empty() && mesh.is_none()) || textures.len() > SKINS {
+    if (textures.is_empty() && r.mesh.is_none() && r.gltf.is_none() && r.game.is_empty()) || textures.len() > SKINS {
         return Err(AssetsError::SkinCount { max: SKINS });
     }
     let info = bfres::info(model).map_err(AssetsError::CopiedModel)?;
@@ -306,11 +362,28 @@ pub(crate) fn skin_mesh(
     }
     // the model's copy first: it says whether each texture is one the model names
     let file_name = cut(&format!("{project}.{fmdb}"), 299).to_owned();
-    let renames: Vec<(&str, &str)> =
-        textures.iter().zip(&names).map(|(t, n)| (t.texture.as_str(), n.as_str())).collect();
+    let renames: Vec<(&str, &str)> = textures
+        .iter()
+        .zip(&names)
+        .map(|(t, n)| (t.texture.as_str(), n.as_str()))
+        .chain(r.game.iter().map(|(a, b)| (a.as_str(), b.as_str())))
+        .collect();
+    // (the mesh first: the rename may move the relocation table past the pool)
+    let meshed;
+    let model = match r.gltf {
+        Some(file) => {
+            let data = read(file).ok_or_else(|| AssetsError::MeshUnreadable { file: file.to_owned() })?;
+            let mut m = gltf_mesh(&data).map_err(|why| AssetsError::Gltf { file: file.to_owned(), why })?;
+            m.color = r.color.map(|c| c.map(|k| f32::from(k) / 255.0));
+            meshed = bfres::model_mesh(model, &m, r.wears)
+                .map_err(|why| AssetsError::Gltf { file: file.to_owned(), why })?;
+            meshed.as_slice()
+        }
+        None => model,
+    };
     let copy = bfres::rename_textures(model, &renames, Some(&file_name))
         .map_err(|why| AssetsError::CopiedModelRename { file: info.file.clone(), why })?;
-    let copy = match mesh {
+    let copy = match r.mesh {
         Some((shape, bytes)) => bfres::static_mesh(&copy, bytes, shape).map_err(AssetsError::Mesh)?,
         None => copy,
     };
@@ -324,7 +397,7 @@ pub(crate) fn skin_mesh(
         // (a mesh's textures are plain RGBA images, each channel where the PNG has it: the game texture's packing is
         // read in the export's order; a skin on the game's own model keeps the game texture's channels as they are, as
         // skins have always been made)
-        let comp = oi.as_ref().map_or([2, 3, 4, 5], |o| if mesh.is_some() { png_channels(o.comp) } else { o.comp });
+        let comp = oi.as_ref().map_or([2, 3, 4, 5], |o| if r.mesh.is_some() { png_channels(o.comp) } else { o.comp });
         let data = bntx::from_rgba(name, skin_format(t.format, oi.as_ref()), comp, &img.rgba, img.width, img.height)
             .map_err(|why| AssetsError::Texture { texture: t.texture.clone(), why })?;
         made.push(Made { path: format!("Tex/{}.bntx", cut(name, 150)), data });
@@ -815,5 +888,38 @@ mod tests {
         let e = skin(&model, "M1234abcd_W", "Body", &skins, |_| None).unwrap_err();
         assert_eq!(e, AssetsError::ImageUnreadable { texture: "Tex_A".into() });
         assert_eq!(skin(&model, "P", "Body", &[], |_| None), Err(AssetsError::SkinCount { max: SKINS }));
+    }
+
+    /// A skin with a glTF of the developer's (`LONGSHOT_TEST_GLB`, its texture `LONGSHOT_TEST_PNG`) on a game model of
+    /// their own game (`LONGSHOT_DONOR_MODEL`, decompressed; never a file of this repository): every file made, the
+    /// model read back with the mesh's vertex count.
+    #[test]
+    fn a_glb_skin_on_a_donor_model_of_the_developer_s_game() {
+        let (Ok(src), Ok(glb), Ok(png)) = (
+            std::env::var("LONGSHOT_DONOR_MODEL"),
+            std::env::var("LONGSHOT_TEST_GLB"),
+            std::env::var("LONGSHOT_TEST_PNG"),
+        ) else {
+            return;
+        };
+        let donor = std::fs::read(src).unwrap();
+        let tex = bfres::textures(&donor).unwrap()[0].clone();
+        let t = SkinTexture { texture: tex, format: SkinFormat::Rgba8, file: "t.png".into() };
+        let made = skin_mesh(
+            &donor,
+            "M00000000_Box",
+            "Fm",
+            &[t],
+            &Reshape { gltf: Some("m.glb"), ..Default::default() },
+            |f| match f {
+                "m.glb" => std::fs::read(&glb).ok(),
+                "t.png" => std::fs::read(&png).ok(),
+                _ => None,
+            },
+        )
+        .unwrap();
+        let m = gltf_mesh(&std::fs::read(&glb).unwrap()).unwrap();
+        let after = bfres::shapes(&made.last().unwrap().data).unwrap();
+        assert!(after.iter().any(|s| s.vertices as usize == m.positions.len()), "{after:?}");
     }
 }

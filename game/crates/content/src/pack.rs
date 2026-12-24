@@ -453,10 +453,25 @@ pub fn donors(spec: &[u8]) -> Vec<String> {
 pub struct Skin {
     /// The model's project name, `<word>_<id>` ("" when the spec has no skin).
     pub project: String,
-    /// The textures, in the spec's order (none: no skin).
+    /// The textures, in the spec's order (none: no skin, unless a mesh is given).
     pub textures: Vec<SkinTexture>,
     /// Selected template shape and staged LSMESH1 path.
     pub mesh: Option<(String, String)>,
+    /// A glTF of the mod's put in place of the model's shape (`skin-mesh <file>`), by its path in the content stage's
+    /// folder: a `model({ gltf })`'s.
+    pub gltf: Option<String>,
+    /// The game model copied (`skin-donor Model/<project>.<fmdb>.bfres.zs`), in place of the copied actor's: a glTF
+    /// model's, drawn in that model's material.
+    pub donor: Option<String>,
+    /// The copied model's shape the mesh goes in (`skin-wears <texture>`): the one whose material names that texture
+    /// (none: the model's one shape).
+    pub wears: Option<String>,
+    /// The copied model's textures named other textures of the game's instead (`skin-game <its> <the game's>`): its
+    /// material samples those (at most [`assets::SKINS`]).
+    pub game: Vec<(String, String)>,
+    /// One colour every vertex of the mesh is (`skin-color <r> <g> <b> <a>`, 0..255 each), in the shape's vertex colour
+    /// (`_c0`).
+    pub color: Option<[u8; 4]>,
 }
 
 /// A path inside a stage's folder that stays inside it: parts between `/`, none empty, `.` or `..`, no `\` or `:`.
@@ -497,6 +512,36 @@ pub fn skin(spec: &[u8]) -> Result<Skin, PackError> {
                 return Err(PackError::BadSkin);
             }
             out.mesh = Some((shape.to_owned(), file.to_owned()));
+        } else if let Some(p) = raw.strip_prefix(b"skin-donor ") {
+            let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
+            if !p.starts_with("Model/") || !p.ends_with(".bfres.zs") || p.len() >= 300 {
+                return Err(PackError::BadSkin);
+            }
+            out.donor = Some(p.to_owned());
+        } else if let Some(p) = raw.strip_prefix(b"skin-game ") {
+            let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
+            let (a, b) = p.split_once(' ').ok_or(PackError::BadSkin)?;
+            let ok = |t: &str| !t.is_empty() && t.len() < 128 && !t.contains([' ', '/', '.']);
+            if !ok(a) || !ok(b) || out.game.len() >= assets::SKINS {
+                return Err(PackError::BadSkin);
+            }
+            out.game.push((a.to_owned(), b.to_owned()));
+        } else if let Some(p) = raw.strip_prefix(b"skin-wears ") {
+            let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
+            if p.is_empty() || p.len() >= 128 || p.contains(' ') {
+                return Err(PackError::BadSkin);
+            }
+            out.wears = Some(p.to_owned());
+        } else if let Some(p) = raw.strip_prefix(b"skin-color ") {
+            let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
+            let v: Vec<u8> = p.split(' ').map(str::parse).collect::<Result<_, _>>().map_err(|_| PackError::BadSkin)?;
+            out.color = Some(<[u8; 4]>::try_from(v.as_slice()).map_err(|_| PackError::BadSkin)?);
+        } else if let Some(p) = raw.strip_prefix(b"skin-mesh ") {
+            let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
+            if p.is_empty() || p.len() >= 300 {
+                return Err(PackError::BadSkin);
+            }
+            out.gltf = Some(p.to_owned());
         } else if let Some(p) = raw.strip_prefix(b"skin ") {
             let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
             let (texture, more) = p.split_once(' ').ok_or(PackError::BadSkin)?;
@@ -508,7 +553,9 @@ pub fn skin(spec: &[u8]) -> Result<Skin, PackError> {
             out.textures.push(SkinTexture { texture: texture.to_owned(), format, file: file.to_owned() });
         }
     }
-    if (!out.textures.is_empty() || out.mesh.is_some()) && out.project.is_empty() {
+    if ((!out.textures.is_empty() || out.mesh.is_some() || out.gltf.is_some()) && out.project.is_empty())
+        || ((out.wears.is_some() || out.color.is_some()) && out.gltf.is_none())
+    {
         return Err(PackError::BadSkin);
     }
     Ok(out)
@@ -1718,6 +1765,11 @@ mod tests {
         assert_eq!(skin(b"nothing").unwrap(), Skin::default());
         assert_eq!(skin(b"skin Tex_A bc7 a.png"), Err(PackError::BadSkin), "no project");
         assert_eq!(skin(b"skin-model p\nskin Tex_A"), Err(PackError::BadSkin));
+        let c = skin(b"skin-model M1a2b3c4d_X\nskin-mesh skins/X/mesh.glb\nskin-color 219 199 163 255").unwrap();
+        assert_eq!(c.color, Some([219, 199, 163, 255]));
+        assert_eq!(skin(b"skin-model p\nskin-color 1 2 3 4"), Err(PackError::BadSkin), "a colour with no mesh");
+        assert_eq!(skin(b"skin-model p\nskin-mesh m.glb\nskin-color 1 2 3"), Err(PackError::BadSkin), "three values");
+        assert_eq!(skin(b"skin-model p\nskin-mesh m.glb\nskin-color 1 2 3 256"), Err(PackError::BadSkin), "past 255");
     }
 
     #[test]

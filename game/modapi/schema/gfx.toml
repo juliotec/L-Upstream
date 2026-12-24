@@ -164,7 +164,8 @@ permission = "gfx.world"
 contexts = ["mod"]
 doc = """Reads one of the mod's glTF 2.0 models, a `.glb` or a `.gltf` (with its `.bin` and images beside it, in the mod's \
 folder), off the game's thread, for `gfx.world.model` to draw. What is drawn is its default scene's triangles with each \
-node's transform, in each material's base colour (its colour and its PNG texture; alpha opaque, masked or blended); \
+node's transform, in each material's base colour (its colour and its PNG texture, or one of the game's own named by \
+an image whose `uri` is `game:<name>`; alpha opaque, masked or blended); \
 skins, animations, morph targets, the other PBR inputs, vertex colours and JPEG textures are not read (a JPEG is \
 refused: save PNG). A file that requires an extension, or is not glTF, is refused with ArgumentError saying why; a \
 missing one is NotFoundError. Limits: 200,000 triangles and 16 textures of at most 2048 pixels a side a model, its \

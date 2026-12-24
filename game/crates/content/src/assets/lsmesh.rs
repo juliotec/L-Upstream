@@ -453,14 +453,25 @@ fn atlas(
 /// Each vertex's tangent and handedness (`w`: the bitangent, toward growing V, is `w` times normal × tangent), from its
 /// triangles' texture coordinates; one at right angles to the normal where they give none.
 fn tangents(verts: &[Corner], indices: &[u32]) -> Vec<[f32; 4]> {
-    let mut t = vec![[0.0f32; 3]; verts.len()];
-    let mut b = vec![[0.0f32; 3]; verts.len()];
-    for tri in indices.as_chunks::<3>().0 {
-        let [a, c, d] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
-        let e1: [f32; 3] = std::array::from_fn(|i| verts[c].p[i] - verts[a].p[i]);
-        let e2: [f32; 3] = std::array::from_fn(|i| verts[d].p[i] - verts[a].p[i]);
-        let (du1, dv1) = (verts[c].uv[0] - verts[a].uv[0], verts[c].uv[1] - verts[a].uv[1]);
-        let (du2, dv2) = (verts[d].uv[0] - verts[a].uv[0], verts[d].uv[1] - verts[a].uv[1]);
+    let tris: Vec<[usize; 3]> = indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).collect();
+    tangents_by(verts.len(), |i| (verts[i].p, verts[i].n, verts[i].uv), &tris)
+}
+
+/// [`tangents`] over any vertices: `count` of them, `corner(i)` the i-th's position, normal and texture coordinate,
+/// `tris` its triangles by those numbers (a glTF model's too, `super::gltf_mesh`).
+pub(crate) fn tangents_by(
+    count: usize,
+    corner: impl Fn(usize) -> ([f32; 3], [f32; 3], [f32; 2]),
+    tris: &[[usize; 3]],
+) -> Vec<[f32; 4]> {
+    let mut t = vec![[0.0f32; 3]; count];
+    let mut b = vec![[0.0f32; 3]; count];
+    for &[a, c, d] in tris {
+        let ((pa, _, ua), (pc, _, uc), (pd, _, ud)) = (corner(a), corner(c), corner(d));
+        let e1: [f32; 3] = std::array::from_fn(|i| pc[i] - pa[i]);
+        let e2: [f32; 3] = std::array::from_fn(|i| pd[i] - pa[i]);
+        let (du1, dv1) = (uc[0] - ua[0], uc[1] - ua[1]);
+        let (du2, dv2) = (ud[0] - ua[0], ud[1] - ua[1]);
         let r = du1 * dv2 - du2 * dv1;
         if r.abs() < 1e-12 {
             continue;
@@ -474,11 +485,9 @@ fn tangents(verts: &[Corner], indices: &[u32]) -> Vec<[f32; 4]> {
             }
         }
     }
-    verts
-        .iter()
-        .enumerate()
-        .map(|(i, k)| {
-            let n = k.n;
+    (0..count)
+        .map(|i| {
+            let n = corner(i).1;
             let d = dot(n, t[i]);
             let mut tan: [f32; 3] = std::array::from_fn(|a| t[i][a] - n[a] * d);
             if dot(tan, tan) < 1e-12 {

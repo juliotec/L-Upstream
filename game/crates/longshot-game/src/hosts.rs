@@ -166,6 +166,7 @@ pub fn hosts() -> Hosts {
         in_place: Some(Arc::new(InPlaceVisits)),
         ui: crate::ui::sink(),
         icons: Some(Arc::new(crate::textures::ItemIcons)),
+        game_textures: Some(Arc::new(crate::textures::GameTextures)),
         drawn: drawn(),
         mods_tab: Some(Arc::new(crate::mods_host::Game)),
         shaders: Some(Arc::new(effect_compiler::Cached::new(mod_effects_cache()))),

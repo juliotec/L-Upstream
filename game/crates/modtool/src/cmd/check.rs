@@ -5,7 +5,8 @@
 //! - every module it ships compiled as the game compiles it (TypeScript by `script::ts`, oxc; JavaScript parsed), and
 //!   linked from its entry and its content module as the game links them: each import an API module this version has
 //!   (the content module's only those it may), a `mod:` dependency, or a file of the mod that ships;
-//! - its images (PNG, as the game decodes them) and its glTF models (as the world layer reads them);
+//! - its images (PNG, as the game decodes them) and its glTF models (as the world layer reads them, or, one the content
+//!   module names, as the content stage does: its mesh alone, no image read);
 //! - its own hook sites (`sites.toml`), by the builder's reader of them;
 //! - its typed patches (`patches/`), each read as the game reads it (one a package leaves out as a warning), and in an
 //!   event flow patch a warning for an op that names an id only a later op gives ([`content::evfl::later_ids`]);
@@ -86,11 +87,15 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     let shipped = files::shipped(&m.dir)?;
     lint::lint(m, &shipped, report);
     compile(&shipped, report);
+    let mut content_modules = BTreeSet::new();
     if let Ok(man) = &m.manifest {
         for (key, module, content) in [("entry", &man.entry, false), ("content", &man.content, true)] {
             let Some(rel) = module.as_deref() else { continue };
             if shipped.iter().any(|f| f.rel == rel) {
-                link(m, &shipped, rel, content, report);
+                let modules = link(m, &shipped, rel, content, report);
+                if content {
+                    content_modules = modules;
+                }
             } else if m.dir.join(rel).is_file() {
                 report.error(
                     "manifest.module",
@@ -110,7 +115,7 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
         }
     }
     listing(m, &shipped, report);
-    assets(m, &shipped, report);
+    assets(m, &shipped, &content_modules, report);
     sites(m, report);
     rules(m, report);
     textures(m, report);
@@ -567,8 +572,8 @@ fn compile(shipped: &[Shipped], report: &mut Report) {
 }
 
 /// The modules reached from `start` linked as the game links them. `content`: the content module's, which imports
-/// fewer of the API and no other mod (spec 6.2).
-fn link(m: &ModDir, shipped: &[Shipped], start: &str, content: bool, report: &mut Report) {
+/// fewer of the API and no other mod (spec 6.2). The modules linked.
+fn link(m: &ModDir, shipped: &[Shipped], start: &str, content: bool, report: &mut Report) -> BTreeSet<String> {
     let names: BTreeSet<&str> = shipped.iter().map(|f| f.rel.as_str()).collect();
     let mut seen = BTreeSet::from([start.to_owned()]);
     let mut queue = VecDeque::from([start.to_owned()]);
@@ -633,6 +638,7 @@ fn link(m: &ModDir, shipped: &[Shipped], start: &str, content: bool, report: &mu
             }
         }
     }
+    seen
 }
 
 /// The file a model names (by a path relative to its own folder) inside the mod's folder `root`, or `None` when it
@@ -650,8 +656,24 @@ fn inside(root: &Path, model_dir: &Path, uri: &str) -> Option<PathBuf> {
     Some(root.join(out))
 }
 
-/// The mod's images and models, as the game reads them.
-fn assets(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
+/// The mod's images and models, as the game reads them. A glTF is a world layer's model (`gfx.model`), or a content one
+/// (`content.model({ gltf })`), whose mesh alone is read: the content module's sources (`content`) say which by a `gltf`
+/// key with the file as its value. A file they name in another way, or in code this does not run, may be either: where
+/// one reader takes it and the other does not, a warning says which refuses it.
+fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &mut Report) {
+    let read = |rel: &String| std::fs::read_to_string(m.dir.join(rel)).ok();
+    let sources: Vec<(&String, String)> = content.iter().filter_map(|f| Some((f, read(f)?))).collect();
+    let scripts: Vec<String> = shipped
+        .iter()
+        .filter(|f| lint::is_module(&f.rel) && !content.contains(&f.rel))
+        .filter_map(|f| read(&f.rel))
+        .collect();
+    let models: BTreeSet<String> = sources
+        .iter()
+        .filter_map(|(rel, src)| Scan::read(src, rel).ok())
+        .flat_map(|s| s.literal_properties("gltf").collect::<Vec<_>>())
+        .collect();
+    let quotes = |src: &str, rel: &str| ['"', '\'', '`'].iter().any(|q| src.contains(&format!("{q}{rel}{q}")));
     for f in shipped {
         let lower = f.rel.to_ascii_lowercase();
         let png = lower.ends_with(".png");
@@ -678,6 +700,18 @@ fn assets(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
         if !has_mesh {
             continue;
         }
+        let mesh = content::assets::gltf_mesh(&bytes);
+        let model = models.contains(&f.rel);
+        if model {
+            if let Err(e) = &mesh {
+                report.error("asset.gltf", Some(&f.rel), format!("{e} (a model as content.model reads it)"));
+                continue;
+            }
+            // (gfx.model's too, when another of the mod's scripts names it)
+            if !scripts.iter().any(|s| quotes(s, &f.rel)) {
+                continue;
+            }
+        }
         let model_dir = f.path.parent().unwrap_or(&m.dir).to_path_buf();
         let mut external = |uri: &str, max: usize| -> Result<Vec<u8>, String> {
             let p = inside(&m.dir, &model_dir, uri).ok_or_else(|| format!("{uri}: outside the mod's folder"))?;
@@ -688,8 +722,26 @@ fn assets(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
             std::fs::read(&p).map_err(|e| format!("{uri}: {e}"))
         };
         let limits = content::assets::gltf::Limits::default();
-        if let Err(e) = content::assets::gltf::read(&bytes, &mut external, &limits) {
-            report.error("asset.gltf", Some(&f.rel), format!("{e} (a model as the world layer reads it)"));
+        // (a `game:` texture is the player's own game's, read in the game: here its name is checked, a grey texel for it)
+        let mut game = |_: &str| -> Result<content::assets::png::Image, String> {
+            Ok(content::assets::png::Image { width: 1, height: 1, rgba: vec![128, 128, 128, 255] })
+        };
+        match (content::assets::gltf::read_with_game(&bytes, &mut external, Some(&mut game), &limits), &mesh) {
+            (Err(e), Ok(_)) if !content.is_empty() => {
+                let why = format!("{e} (gfx.model would refuse it; content.model reads its mesh alone, and can)");
+                report.warning("asset.gltf", Some(&f.rel), why);
+            }
+            (Err(e), _) => {
+                report.error("asset.gltf", Some(&f.rel), format!("{e} (a model as the world layer reads it)"));
+            }
+            (Ok(_), Err(e)) if sources.iter().any(|(_, s)| quotes(s, &f.rel)) => {
+                report.warning(
+                    "asset.gltf",
+                    Some(&f.rel),
+                    format!("{e} (content.model would refuse it; gfx.model can)"),
+                );
+            }
+            _ => {}
         }
     }
 }
@@ -1271,6 +1323,122 @@ mod tests {
         assert!(has(&e, &["patches.json patches/Deep/Broken.json", "op 1"]), "{e:#?}");
         assert!(has(&e, &["patches.json patches/NoJson.json"]), "{e:#?}");
         assert!(!has(&e, &[".hidden"]) && !has(&e, &["notes.txt"]), "as the game lists them: {e:#?}");
+    }
+
+    /// A model in one of the game's own textures: its name is checked, the texture itself left to the game.
+    #[test]
+    fn a_model_in_a_game_texture_passes_and_a_wrong_name_does_not() {
+        let model = |uri: &str| {
+            format!(
+                r#"{{"asset": {{"version": "2.0"}}, "nodes": [{{"mesh": 0}}],
+                "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "TEXCOORD_0": 1}}, "material": 0}}]}}],
+                "materials": [{{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 0}}}}}}],
+                "textures": [{{"source": 0}}], "images": [{{"uri": "{uri}"}}],
+                "buffers": [{{"byteLength": 36, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/"}}],
+                "bufferViews": [{{"buffer": 0, "byteLength": 36}}],
+                "accessors": [{{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+                              {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC2"}}]}}"#
+            )
+        };
+        let (good, bad) = (model("game:Rock_Alb"), model("game:../Rock_Alb"));
+        let s = test_mod("check-game-texture", json!({}), &[("models/good.gltf", &good), ("models/bad.gltf", &bad)]);
+        let e = check_of(s.path());
+        assert!(!has(&e, &["models/good.gltf"]), "{e:#?}");
+        assert!(has(&e, &["asset.gltf models/bad.gltf", "is not a texture of the game's"]), "{e:#?}");
+    }
+
+    /// A glTF with a JPEG base colour: `content.model` reads its mesh alone, so it passes when the content module names
+    /// it, is a warning when that module may (a name made in code), and an error in a mod that can only draw it with
+    /// `gfx.model`. A content model's own fault (its buffer beside it) is an error.
+    #[test]
+    fn a_content_model_is_checked_as_the_content_stage_reads_it() {
+        const BIN: &str = "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/";
+        let model = |bin: &str| {
+            format!(
+                r#"{{"asset": {{"version": "2.0"}}, "nodes": [{{"mesh": 0}}],
+                "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "TEXCOORD_0": 1}}, "material": 0}}]}}],
+                "materials": [{{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 0}}}}}}],
+                "textures": [{{"source": 0}}], "images": [{{"uri": "data:image/jpeg;base64,/9j/4AAQ"}}],
+                "buffers": [{{"byteLength": 36, "uri": "{bin}"}}],
+                "bufferViews": [{{"buffer": 0, "byteLength": 36}}],
+                "accessors": [{{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+                              {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC2"}}]}}"#
+            )
+        };
+        let (jpeg, apart) = (model(BIN), model("mesh.bin"));
+        let names = |file: &str| {
+            format!(
+                "import {{ model }} from \"longshot/content\";\nimport {{ look }} from \"./look.js\";\n\
+                 model({{ id: \"A\", gltf: {file}, from: \"Obj_A\", wears: look }});\n"
+            )
+        };
+        let of = |slug: &str, content: Option<&str>, gltf: &str| {
+            let asks = json!({ "content": "content.js", "permissions": ["content.add"], "multiplayer": "all" });
+            let more = content.map_or(json!({}), |_| asks);
+            let mut files = vec![("models/a.gltf", gltf), ("look.js", "export const look = \"Tex_A\";\n")];
+            files.extend(content.map(|c| ("content.js", c)));
+            let s = test_mod(slug, more, &files);
+            // (a manifest the game refuses names no content module: every model would then be a world one)
+            assert!(ModDir::open(s.path()).expect("a mod").manifest.is_ok(), "{slug}: its mod.toml reads");
+            (check_of(s.path()), findings_of(s.path(), Severity::Warning))
+        };
+        let (e, w) = of("check-content-model", Some(&names("\"models/a.gltf\"")), &jpeg);
+        assert!(!has(&e, &["models/a.gltf"]) && !has(&w, &["models/a.gltf"]), "named: {e:#?} {w:#?}");
+        let (e, w) = of("check-content-model-made", Some(&names("\"models/\" + look + \".gltf\"")), &jpeg);
+        assert!(!has(&e, &["models/a.gltf"]) && has(&w, &["models/a.gltf", "JPEG"]), "may be: {e:#?} {w:#?}");
+        let (e, _) = of("check-world-model", None, &jpeg);
+        assert!(has(&e, &["asset.gltf models/a.gltf", "JPEG"]), "gfx.model's: {e:#?}");
+        let (e, _) = of("check-content-model-bin", Some(&names("\"models/a.gltf\"")), &apart);
+        assert!(has(&e, &["asset.gltf models/a.gltf", "holds its buffers"]), "its buffer beside it: {e:#?}");
+    }
+
+    /// Only a `gltf: "..."` in the content module makes a file a content model. One it (or a module it imports) names in
+    /// another way may be `gfx.model`'s: where one of the two readers refuses it, a warning says which.
+    #[test]
+    fn a_gltf_the_content_module_only_names_is_checked_for_both_readers() {
+        // (a triangle, its buffer beside it: 0 0 0, 2 0 0, 0 0 2)
+        const FAR: &str = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0@\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0@";
+        const BIN: &str = "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/";
+        let model = |bin: &str, material: &str| {
+            format!(
+                r#"{{"asset": {{"version": "2.0"}}, "nodes": [{{"mesh": 0}}],
+                "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "TEXCOORD_0": 1}}, "material": 0}}]}}],
+                "materials": [{{{material}}}],
+                "textures": [{{"source": 0}}], "images": [{{"uri": "data:image/jpeg;base64,/9j/4AAQ"}}],
+                "buffers": [{{"byteLength": 36, "uri": "{bin}"}}],
+                "bufferViews": [{{"buffer": 0, "byteLength": 36}}],
+                "accessors": [{{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+                              {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC2"}}]}}"#
+            )
+        };
+        let jpeg = model(BIN, r#""pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}"#);
+        let apart = model("mesh.bin", "");
+        let of = |slug: &str, content: &str, main: &str, gltf: &str| {
+            let more = json!({ "content": "content.js", "permissions": ["content.add"], "multiplayer": "all" });
+            let files = [
+                ("models/a.gltf", gltf),
+                ("models/mesh.bin", FAR),
+                ("paths.js", "export const LOOK = \"models/a.gltf\";\n"),
+                ("content.js", content),
+                ("main.js", main),
+            ];
+            let s = test_mod(slug, more, &files);
+            assert!(ModDir::open(s.path()).expect("a mod").manifest.is_ok(), "{slug}: its mod.toml reads");
+            (check_of(s.path()), findings_of(s.path(), Severity::Warning))
+        };
+        let shared = "import log from \"longshot/log\";\nimport { LOOK } from \"./paths.js\";\nlog.info(LOOK);\n";
+        let world = "import gfx from \"longshot/gfx\";\nimport { LOOK } from \"./paths.js\";\ngfx.model(LOOK);\n";
+        let (e, w) = of("check-shared-path", shared, world, &jpeg);
+        assert!(!has(&e, &["models/a.gltf"]) && has(&w, &["models/a.gltf", "JPEG", "gfx.model"]), "{e:#?} {w:#?}");
+        let (e, w) = of("check-shared-path-bin", shared, world, &apart);
+        let said = has(&w, &["models/a.gltf", "holds its buffers", "content.model"]);
+        assert!(!has(&e, &["models/a.gltf"]) && said, "a world model with its buffer beside it: {e:#?} {w:#?}");
+        // (one file for both, each naming it: the content stage takes it, gfx.model does not)
+        let content = "import { model } from \"longshot/content\";\n\
+                       model({ id: \"A\", gltf: \"models/a.gltf\", from: \"Obj_A\" });\n";
+        let both = "import gfx from \"longshot/gfx\";\ngfx.model(\"models/a.gltf\");\n";
+        let (e, w) = of("check-both-readers", content, both, &jpeg);
+        assert!(!has(&e, &["models/a.gltf"]) && has(&w, &["models/a.gltf", "JPEG", "gfx.model"]), "{e:#?} {w:#?}");
     }
 
     #[test]

@@ -860,6 +860,16 @@ pub trait ItemIcons: Send + Sync {
     fn ui_texture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String>;
 }
 
+/// The game's own textures by name, for a mod's model that names one (`game:<name>` in a glTF, `models.rs`): the
+/// file the game is served for `Tex/<name>.bntx.zs`, its first plain 2D texture's level 0 made RGBA8 by the renderer's
+/// decoder. Called on the models' reader thread; the pixels go to the renderer alone, never to a script, and nothing
+/// of them is written.
+pub trait GameTextures: Send + Sync {
+    /// The texture `name` (checked by the caller: letters, digits and `_`): its width, height and RGBA8 pixels, or why
+    /// there is none.
+    fn texture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String>;
+}
+
 /// What the renderer draws of what mods ask of it. A feature it does not draw is absent (`has()` false, its calls
 /// NotAvailableError) and a prompt is not asked, rather than a mod waiting for ever for what no one shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -956,6 +966,8 @@ pub struct Hosts {
     pub ui: Option<Arc<dyn super::ui::UiSink>>,
     /// The game's item icons, map pictures and map icons, for `<Icon item>`, `<Image map>` and `<Icon mapIcon>`.
     pub icons: Option<Arc<dyn ItemIcons>>,
+    /// The game's own textures by name, for the mods' models (`game:<name>`).
+    pub game_textures: Option<Arc<dyn GameTextures>>,
     /// What the renderer draws of the mods' asks (nothing: [`Drawn::default`]).
     pub drawn: Drawn,
     /// The Mods tab, for `longshot/mods-host`.

@@ -16,7 +16,9 @@
 //! byte is the copied model's.
 
 mod mesh;
-pub use mesh::{mesh_bounds, static_mesh};
+#[cfg(test)]
+pub(crate) use mesh::tests::template as mesh_template;
+pub use mesh::{MODEL_VERSION, Mesh, material_textures, mesh_bounds, model_mesh, static_mesh};
 
 use crate::bin::{put_u16, put_u32, put_u64};
 

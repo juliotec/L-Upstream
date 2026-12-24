@@ -83,6 +83,8 @@ struct Job {
     handle: Handle,
     read: Outcome,
     promise: Promise,
+    /// The game's own textures, for a `game:` image (none: such an image is refused).
+    game: Option<Arc<dyn super::host::GameTextures>>,
 }
 
 /// The models' state: the handles, the reader thread's queue (made at the first read), the mods' charges.
@@ -132,7 +134,12 @@ fn run(disk: &dyn Disk, ledger: &Ledger, j: Job) {
         let rel = beside(&j.rel, uri)?;
         disk.read_inside(&j.root, &rel, left).map_err(|e| e.to_string())
     };
-    let model = match gltf::read(&data, &mut external, &limits) {
+    let source = j.game.clone();
+    let mut game = |name: &str| -> Result<content::assets::png::Image, String> {
+        let Some(g) = &source else { return Err("this game has no reader of its textures".into()) };
+        g.texture(name).map(|(width, height, rgba)| content::assets::png::Image { width, height, rgba })
+    };
+    let model = match gltf::read_with_game(&data, &mut external, Some(&mut game), &limits) {
         Ok(m) => m,
         Err(e) => {
             let why = format!("longshot/gfx model(): {}: {e}", j.rel);
@@ -268,7 +275,8 @@ impl Services {
             }
             m.reader = Some(tx);
         }
-        let job = Job { owner: id, root, rel, handle: h, read, promise };
+        let game = self.hosts().game_textures.clone();
+        let job = Job { owner: id, root, rel, handle: h, read, promise, game };
         if let Some(tx) = &m.reader
             && let Err(e) = tx.send(job)
         {

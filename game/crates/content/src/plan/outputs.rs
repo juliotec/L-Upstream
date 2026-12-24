@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 
 use super::curve;
 use super::declare::{
-    Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, holds_hands, icon_file,
+    Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, hex_color, holds_hands, icon_file,
     model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files, path_knots, path_stops,
     place_file, range_of, ref_stem, routine_actions, routine_door, routine_spot, routine_states, schedule_file,
     skin_file, skin_format, texture_name_of,
@@ -266,6 +266,16 @@ pub enum OutputError {
         /// Why (the reader's, or "this build reads no game models").
         why: String,
     },
+    /// A glTF model cannot be put in the game model it names.
+    #[error("the model {model}: from \"{from}\": {why}")]
+    Donor {
+        /// The model's name in the game.
+        model: String,
+        /// The actor or model its `from` names.
+        from: String,
+        /// Why (the game has none, or keeps it in a form not read here).
+        why: String,
+    },
     /// An actor's animations name an animation file or an actor the game does not have.
     #[error("the animations of {actor}: {why}")]
     Animations {
@@ -434,6 +444,8 @@ type Anims<'c> = Vec<(&'c str, Vec<AnimOf<'c>>)>;
 struct Out<'c> {
     models: Vec<(&'c str, GameModel)>,
     anims: Anims<'c>,
+    /// The glTF models: each one's name and the game model it is made of (its material's).
+    meshes: Vec<(&'c str, GameModel)>,
     files: Vec<Output>,
 }
 
@@ -521,7 +533,33 @@ impl Content {
         }
         self.ranges_ok(g)?;
         let sounds = self.sounds_patches(g)?;
-        let mut o = Out { models, anims, files: Vec::new() };
+        // (the glTF models' donors, read from the player's game too; a stand-in without it takes `from` as both names)
+        let mut meshes = Vec::new();
+        for e in self.decls.iter().filter(|e| e.kind == Kind::Model && e.json.get("gltf").is_some()) {
+            let from = str_field(&e.json, "from").unwrap_or_default();
+            let m = match g.files {
+                Some(f) if f.reads_files() => {
+                    // (a model the game keeps as .bfres.mc alone can be named, as modelOf does, but not read and copied)
+                    let read = |m: GameModel| {
+                        if f.has(&format!("Model/{}.{}.bfres.zs", m.project, m.fmdb)) {
+                            return Ok(m);
+                        }
+                        Err(format!(
+                            "the game keeps {}.{} as .bfres.mc, which Longshot cannot put a mesh in: take another model",
+                            m.project, m.fmdb
+                        ))
+                    };
+                    let why = |why| OutputError::Donor { model: e.name.clone(), from: from.to_owned(), why };
+                    f.model_of(from).and_then(read).map_err(why)?
+                }
+                _ => {
+                    let (p, f) = from.split_once('.').unwrap_or((from, from));
+                    GameModel { project: p.to_owned(), fmdb: f.to_owned() }
+                }
+            };
+            meshes.push((e.name.as_str(), m));
+        }
+        let mut o = Out { models, anims, meshes, files: Vec::new() };
         for (path, table) in [g.actor_info, g.game_actor_info, g.pouch_actor_info].into_iter().zip(TABLES) {
             if let Some(path) = path {
                 self.rows_patch(&mut o, path, table)?;
@@ -745,6 +783,10 @@ impl Content {
     /// The game model a declaration's "model" names, if any: `(project, fmdb, a game model's)`.
     fn model_of_decl(&self, o: &Out<'_>, d: &Json) -> Option<(String, String, bool)> {
         let m = str_field(d, "model")?;
+        if let Some((name, donor)) = o.meshes.iter().find(|(n, _)| *n == m) {
+            // (a glTF model: its own project, the donor's file name)
+            return Some(((*name).to_owned(), donor.fmdb.clone(), false));
+        }
         Some(match o.models.iter().find(|(of, _)| *of == m) {
             Some((_, g)) => (g.project.clone(), g.fmdb.clone(), true),
             None => (m.to_owned(), m.to_owned(), false),
@@ -1679,7 +1721,10 @@ impl Content {
         for t in &trees {
             spec.push_str(&format!("tree {} trees/{}.json AI/{}.ainb\n", t.id, t.name, t.name));
         }
-        if let Some((mp, mf, game)) = &model {
+        let mesh_model = str_field(&e.json, "model").and_then(|m| o.meshes.iter().find(|(n, _)| *n == m).cloned());
+        if let Some((name, donor)) = mesh_model {
+            self.mesh_model_patch(o, e, &mut spec, name, &donor, mi);
+        } else if let Some((mp, mf, game)) = &model {
             self.model_patch(o, e, &mut spec, (mp.as_str(), mf.as_str(), *game), mi);
         }
         Self::animation_patch(o, e, &mut spec);
@@ -1760,6 +1805,53 @@ impl Content {
         p.js(mp);
         p.s("},\n  {\"op\": \"set\", \"path\": \"FmdbName\", \"value\": ");
         p.js(mf);
+        p.s("}");
+        self.model_info_ops(&mut p, e, mi);
+        o.emit(format!("packs/{}/ModelInfoRef.json", e.name), p);
+    }
+
+    /// A glTF model's ModelInfo component and spec lines: the copy of its donor's model with the mesh and the skin's
+    /// images (the skin's path, `skin-donor` naming the model copied), served as `<name>.<the donor's FmdbName>`.
+    fn mesh_model_patch(
+        &self,
+        o: &mut Out<'_>,
+        e: &Decl,
+        spec: &mut String,
+        name: &str,
+        donor: &GameModel,
+        mi: Option<&Json>,
+    ) {
+        let m = self.decls.iter().find(|d| d.kind == Kind::Model && d.name == name);
+        let gltf = m.and_then(|m| str_field(&m.json, "gltf")).unwrap_or_default();
+        spec.push_str(&format!(
+            "component ModelInfoRef packs/{}/ModelInfoRef.json\nskin-model {name}\nskin-donor Model/{}.{}.bfres.zs\n\
+             skin-mesh skins/{name}/mesh.{}\n",
+            e.name,
+            donor.project,
+            donor.fmdb,
+            if gltf.ends_with(".gltf") { "gltf" } else { "glb" }
+        ));
+        if let Some(t) = m.and_then(|m| str_field(&m.json, "wears")) {
+            spec.push_str(&format!("skin-wears {t}\n"));
+        }
+        if let Some([r, g, b, a]) = m.and_then(|m| str_field(&m.json, "color")).and_then(hex_color) {
+            spec.push_str(&format!("skin-color {r} {g} {b} {a}\n"));
+        }
+        for (from, to) in m.and_then(|m| m.json.get("gameTextures")).and_then(Json::as_object).unwrap_or_default() {
+            if let Some(to) = to.as_str() {
+                spec.push_str(&format!("skin-game {from} {to}\n"));
+            }
+        }
+        for (k, (texture, t)) in
+            m.and_then(|m| m.json.get("skin")).and_then(Json::as_object).unwrap_or_default().iter().enumerate()
+        {
+            spec.push_str(&format!("skin {texture} {} skins/{name}/{k}.png\n", skin_format(t)));
+        }
+        let mut p = Buf::default();
+        p.s("{\"target\": \"component\", \"ops\": [\n  {\"op\": \"set\", \"path\": \"ModelProjectName\", \"value\": ");
+        p.js(name);
+        p.s("},\n  {\"op\": \"set\", \"path\": \"FmdbName\", \"value\": ");
+        p.js(&donor.fmdb);
         p.s("}");
         self.model_info_ops(&mut p, e, mi);
         o.emit(format!("packs/{}/ModelInfoRef.json", e.name), p);
@@ -1913,6 +2005,17 @@ impl Content {
                             format!("romfs/{}", icon_path(&e.name, "", true)),
                             format!("bntx:bc7-srgb:{}", shadow.unwrap_or_default()),
                         );
+                    }
+                }
+                Kind::Model if e.json.get("gltf").is_some() => {
+                    // (a glTF model's mesh and images, for the packs' step that makes its model)
+                    let gltf = str_field(&e.json, "gltf").unwrap_or_default();
+                    let ext = if gltf.ends_with(".gltf") { "gltf" } else { "glb" };
+                    o.copy(format!("skins/{}/mesh.{ext}", e.name), gltf.to_owned());
+                    for (k, (_, m)) in
+                        e.json.get("skin").and_then(Json::as_object).unwrap_or_default().iter().enumerate()
+                    {
+                        o.copy(format!("skins/{}/{k}.png", e.name), skin_file(m).unwrap_or_default());
                     }
                 }
                 Kind::Model => {
@@ -4362,5 +4465,119 @@ mod tests {
         assert_eq!(str_field(alt, "ActorShort"), Some(actor.as_str()));
         assert_eq!(str_field(alt, "PouchActorShort"), Some("Pouch_Tool"));
         assert_eq!(str_field(&ops[1], "path"), Some("ItemArray/0/Actor/-"));
+    }
+
+    #[test]
+    fn an_actor_s_mesh_is_a_static_mesh_not_a_gltf() {
+        // (a glTF is a model's, `model({ gltf, from })`: an actor's `mesh` is `{ file: ".lsmesh", shape }`)
+        let mut c = Content::new("local/seven-rupee", "USen");
+        assert!(c.declare("actor", br#"{"id": "A", "from": "Land_Stone_A", "mesh": "m.glb"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "B", "gltf": "m.glb", "from": "Land_Stone_A"}"#).is_ok());
+    }
+
+    /// #4530 review 8872: an actor's skin or static mesh is served as `<word>_<id>`, a glTF model's name too: the same
+    /// id is refused, whichever is declared first.
+    #[test]
+    fn a_gltf_model_and_an_actor_s_mesh_never_share_an_id() {
+        let model = r#"{"id": "Ember", "gltf": "m.glb", "from": "Obj_Stone_A"}"#;
+        for own in [r#""mesh": {"file": "m.lsmesh", "shape": "Body"}"#, r#""skin": {"Tex_Alb": "a.png"}"#] {
+            let actor = format!(r#"{{"id": "Ember", "from": "Obj_Rock_A", {own}}}"#);
+            for (first, second) in [(("actor", &*actor), ("model", model)), (("model", model), ("actor", &*actor))] {
+                let mut c = Content::new("local/seven-rupee", "USen");
+                c.declare(first.0, first.1.as_bytes()).unwrap();
+                assert!(c.declare(second.0, second.1.as_bytes()).is_err(), "{} after {}: {own}", second.0, first.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_gltf_model_s_texture_is_an_image_or_a_game_texture_not_both() {
+        let mut c = Content::new("local/seven-rupee", "USen");
+        let def = |game: &str| {
+            format!(
+                r#"{{"id": "A", "gltf": "m.glb", "from": "Obj_A", "skin": {{"Tex_Alb": "a.png"}},
+                "gameTextures": {{"{game}": "CmnTex_Wood_Alb"}}}}"#
+            )
+        };
+        let e = c.declare("model", def("Tex_Alb").as_bytes()).unwrap_err().to_string();
+        assert!(e.contains("Tex_Alb") && e.contains("both"), "{e}");
+        assert!(c.declare("model", def("Tex_Nrm").as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_gltf_model_made_of_a_donor() {
+        let mut c = Content::new("local/seven-rupee", "USen");
+        let m = c.declare(
+            "model",
+            br#"{"id": "Ember", "gltf": "models/ember.glb", "from": "Obj_Stone_A", "skin": {"Tex_Alb": "models/ember.png"}}"#,
+        );
+        assert_eq!(m.unwrap(), "M37444242_Ember");
+        let a = c.declare("item", br#"{"id": "EmberItem", "from": "Item_Ore_A", "model": "M37444242_Ember"}"#).unwrap();
+        let b =
+            c.declare("actor", br#"{"id": "EmberLying", "from": "Obj_Rock_A", "model": "M37444242_Ember"}"#).unwrap();
+        let out = c.outputs(&Game::default()).unwrap();
+        for name in [&a, &b] {
+            let spec = out.iter().find(|o| o.path == format!("packs/{name}.txt")).unwrap();
+            let OutputFile::Bytes(t) = &spec.file else { panic!("a file") };
+            let sk = crate::pack::skin(t).unwrap();
+            assert_eq!(sk.project, "M37444242_Ember", "one model for both");
+            assert_eq!(sk.donor.as_deref(), Some("Model/Obj_Stone_A.Obj_Stone_A.bfres.zs"), "the fake game's names");
+            assert_eq!(sk.gltf.as_deref(), Some("skins/M37444242_Ember/mesh.glb"));
+            assert_eq!(sk.textures[0].file, "skins/M37444242_Ember/0.png");
+            let text = String::from_utf8(t.clone()).unwrap();
+            assert!(!text.contains("\nmodel ") && !text.contains("\ngame-model "), "{text}");
+            let mi = out.iter().find(|o| o.path == format!("packs/{name}/ModelInfoRef.json")).unwrap();
+            let OutputFile::Bytes(j) = &mi.file else { panic!("a file") };
+            let j = String::from_utf8(j.clone()).unwrap();
+            assert!(j.contains("\"M37444242_Ember\"") && j.contains("\"FmdbName\", \"value\": \"Obj_Stone_A\""), "{j}");
+        }
+        let copies: Vec<_> =
+            out.iter().filter(|o| o.path.starts_with("skins/M37444242_Ember/")).map(|o| &o.path).collect();
+        assert_eq!(copies, ["skins/M37444242_Ember/mesh.glb", "skins/M37444242_Ember/0.png"]);
+        // (refused: no donor, a donor of a mod's, a file's fields with it)
+        let mut c = Content::new("local/seven-rupee", "USen");
+        assert!(c.declare("model", br#"{"id": "A", "gltf": "a.glb"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "B", "gltf": "a.glb", "from": "Obj_M37444242_X"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "C", "gltf": "a.glb", "from": "Obj_A", "file": "x.bfres.zs"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "D", "gltf": "a.png", "from": "Obj_A"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "E", "gltf": "a.glb", "from": "Obj_A", "gameTextures": {}}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "F", "gltf": "a.glb", "from": "Obj_A", "wears": "a/b"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "G", "gltf": "a.glb", "from": "Obj_A.Obj_B.Obj_C"}"#).is_err());
+        assert!(c.declare("model", br#"{"id": "H", "gltf": "a.glb", "from": "Obj_A", "color": "dbc7a3"}"#).is_err());
+        assert!(c.declare("model", br##"{"id": "I", "gltf": "a.glb", "from": "Obj_A", "color": "#dbc7a"}"##).is_err());
+        // (a model's <project>.<fmdb> longer than one name: each part is one)
+        let long = br#"{"id": "Paving", "gltf": "a.glb", "from": "Land_FireTemple_PavingStone_A.Land_FireTemple_Common_PavingStone_A_04"}"#;
+        assert!(c.declare("model", long).is_ok(), "a 69-byte project.fmdb");
+        let too = format!(r#"{{"id": "Long", "gltf": "a.glb", "from": "{}.Obj_A"}}"#, "A".repeat(crate::plan::NAME));
+        assert!(c.declare("model", too.as_bytes()).is_err(), "a part past a name");
+        // (a shape named by its texture, the game's textures in its material: spec lines, nothing copied)
+        let mut c = Content::new("local/seven-rupee", "USen");
+        let m = c
+            .declare(
+                "model",
+                br##"{"id": "Wall", "gltf": "look/wall.glb", "from": "Obj_Stone_A", "wears": "Soil_Alb",
+                     "gameTextures": {"Soil_Alb": "CmnTex_Wood_Alb", "Soil_Nrm": "CmnTex_Wood_Nrm"}, "color": "#dbc7a3"}"##,
+            )
+            .unwrap();
+        let a = c
+            .declare("actor", &format!(r#"{{"id": "Wall", "from": "Obj_Rock_A", "model": "{m}"}}"#).into_bytes())
+            .unwrap();
+        let out = c.outputs(&Game::default()).unwrap();
+        let spec = out.iter().find(|o| o.path == format!("packs/{a}.txt")).unwrap();
+        let OutputFile::Bytes(t) = &spec.file else { panic!("a file") };
+        let sk = crate::pack::skin(t).unwrap();
+        assert_eq!(sk.wears.as_deref(), Some("Soil_Alb"));
+        assert_eq!(sk.color, Some([0xdb, 0xc7, 0xa3, 0xff]), "the tint, its alpha 255");
+        assert_eq!(
+            sk.game,
+            [
+                ("Soil_Alb".to_owned(), "CmnTex_Wood_Alb".to_owned()),
+                ("Soil_Nrm".to_owned(), "CmnTex_Wood_Nrm".to_owned())
+            ]
+        );
+        assert!(sk.textures.is_empty());
+        let copies: Vec<_> =
+            out.iter().filter(|o| o.path.starts_with(&format!("skins/{m}/"))).map(|o| &o.path).collect();
+        assert_eq!(copies, [&format!("skins/{m}/mesh.glb")]);
     }
 }

@@ -317,6 +317,8 @@ impl Session {
             mods_tab: Some(Arc::new(super::menu::FakeModsTab) as Arc<dyn api::services::host::ModsTabHost>),
             // (the settings a restart applies, as a test gives them: game.menu.status({ restart }))
             at_start: Some(Arc::new(super::menu::FakeAtStart) as Arc<dyn api::services::host::SettingsAtStart>),
+            // (the game's textures a model names, game:<name>: the fake game has none, each one a grey texel)
+            game_textures: Some(Arc::new(super::gfx::FakeGameTextures) as Arc<dyn api::services::host::GameTextures>),
             // (a mod's screen effects compiled from its .glsl, as the game compiles them)
             shaders: Some(Arc::new(effect_compiler::Plain) as Arc<dyn api::services::host::ShaderCompiler>),
             // (the map screens a test opens, game.map)

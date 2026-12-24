@@ -193,13 +193,38 @@ export type ContentItem = Omit<ContentActor, "name" | "holds" | "range"> & {
    *  An independent item has a Quick Select Items row. Its + menu button appears when the layout supplies its pane. */
   readonly slot?: { readonly with: string; readonly id?: never } | { readonly id: string; readonly with?: never };
 };
-export type ContentModel = {
+export type ContentModel = ContentModelFile | ContentModelGltf;
+/** A model file of the mod's own. */
+export type ContentModelFile = {
   readonly id: string;
   /** The model file in the mod's folder: `models/lantern.bfres.zs`. */
   readonly file: string;
   /** Its textures, files in the mod's folder named `<word>_<name>` (at most 64): `.bntx.zs` files, served as
    *  Tex/<their file name>, or `.png` images, made BNTX files on the player's PC (docs/modding/assets.md#models). */
   readonly textures?: readonly (string | ContentModelTexture)[];
+};
+/** A model made of a glTF of the mod's on the player's PC: its mesh put in a copy of the game model `from` names, so
+ *  the game draws it in that model's material, with its shaders, lights and fog (docs/modding/assets.md#models-from-gltf). */
+export type ContentModelGltf = {
+  readonly id: string;
+  /** The glTF in the mod's folder (`.glb`, or `.gltf` with its buffers inside): `models/ember.glb`. */
+  readonly gltf: string;
+  /** The game model whose material it is drawn in: an actor's name (`Land_Kakariko_FlagStone_A_05`) or a model's
+   *  `<project>.<fmdb>`. A model of one shape, or name the shape with `wears`. */
+  readonly from: string;
+  /** The shape of `from` the mesh goes in: the one whose material wears this texture
+   *  (`CmnTex_Rock_Goron_Block_T_Alb`). Its other shapes are drawn as nothing. Any shape: the mesh's vertices on its most common bones and weights. */
+  readonly wears?: string;
+  /** Textures of `from`'s named, each, another texture of the game's that its material samples instead:
+   *  `{ Road_Kakariko_Soil_A_Alb: "CmnTex_Map_CityPartsWoodA_Alb" }` (at most 32). Nothing is made or shipped: the
+   *  model is drawn with the player's own copy of that texture. */
+  readonly gameTextures?: Readonly<Record<string, string>>;
+  /** The colour every vertex of the mesh is (`"#rrggbb"` or `"#rrggbbaa"`), written in the shape's vertex colour
+   *  (`_c0`) where it has one; what it does is the material's (many ignore it, a two-layer material blends by it).
+   *  Left out: the shape's own most common vertex colour. */
+  readonly color?: string;
+  /** Images of the mod's in place of that model's textures, by the texture's name (at most 32). */
+  readonly skin?: { readonly [texture: string]: ContentSkinImage };
 };
 /** A model's PNG texture and how it is made: `"bc7"` (when left out) or `"rgba8"` (not compressed), sRGB colour
  *  (`srgb`, when left out) or data (`srgb: false`: normal maps, masks). At most 4096 a side. */
@@ -641,7 +666,7 @@ named as its file, every texture its materials name the mod's or the game's, and
 animations move or its components name, that the actor's own model has, and that it lacks, refuses the actor, the log \
 naming each (docs/modding/assets.md#models)."""
 params = [
-  { name = "def", type = "value", doc = "The model: `{ id, file, textures? }` (docs/modding/content.md#models)" },
+  { name = "def", type = "value", doc = "The model: `{ id, file, textures? }`, or `{ id, gltf, from, skin? }` made of a glTF (docs/modding/assets.md#models)" },
 ]
 ts = "model(def: ContentModel): string"
 returns = { type = "string", doc = "The model's game name (its project and file name), such as `M1a2b3c4d_Lantern`." }

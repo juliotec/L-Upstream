@@ -74,22 +74,52 @@ the other stays where it is placed (in two places).
 as glTF from the player's game, and `longshot-mod anim` writes a glTF's animations as an `.anim.bfres` of the mod's own
 curves.
 
-## glTF to BFRES: design
+## glTF to BFRES: a mesh in a copied model
 
-There is no converter from glTF to the game's models. The game's models are BFRES 10.4 with data the community's tools
-do not write (the mesh programs' per-shape data is one of the open questions). What exists today:
+The game's models are BFRES 10.4 with data the community's tools do not write (the mesh programs' per-shape data among
+it), so no model is written from nothing: a mod's mesh is put **in a copy of a game model**, on the player's PC. One
+writer, `content::assets::bfres::mesh`, puts both kinds:
 
-- a mod's glTF model is read by `content::assets::gltf` and drawn by the [world layer](world.md#shapes-and-models-in-the-scene)
-  as a static mesh, not as a game actor's model;
-- `content.model` takes a BFRES file the author made, checked as above;
-- skins rename a copied game model and give it new textures, which needs no new mesh;
-- a [static mesh](../../modding/assets.md#static-meshes) (`mesh`, and props) is the one mesh built into a game model:
-  `content::assets::bfres::mesh` swaps a `.lsmesh` (which `mod mesh` makes of a glTF, with no game file) into one
-  named shape of the copied actor's model on the player's PC. That shape keeps its material, shader binding and
-  vertex layout, and the mesh is bound to the root bone. A mod ships only its own geometry and image, never the
-  game's model.
+- a [static mesh](../../modding/assets.md#static-meshes) (`bfres::static_mesh`: an actor's `mesh`, and props): a
+  `.lsmesh` (which `mod mesh` makes of a glTF, with no game file) in the shape of that name, bound to the root bone
+  (whose transform must be the identity), every attribute of the shape one it writes, the layout as it is;
+- a glTF model (`bfres::model_mesh`: `model({ gltf })`): the model's one shape, or the one whose material names the
+  texture `wears` gives, on the shape's own bones (a weighted shape's mesh wholly on the bone most of its vertices are
+  mainly on: its `_i0`'s first component), an attribute the mesh does not give the shape's own most common value.
 
-A converter for whole models (several materials, skinned to the copied actor's skeleton) is not yet built.
+Everything of the copied model stays (its materials, shader assigns and options, skeleton, per-shape data); only the
+shape's vertices, indices and bounds are the mod's. A mod ships only its own geometry and image, never the game's model.
+
+- **The shape** (FSHP, 0x60 each from FMDL +0x28, FMDL +0x6A their count): +0x18 its meshes (0x38 each), +0x38 its
+  boxes, +0x40 its spheres, +0x52 its material, +0x5A its bone count a vertex (0: rigid in its bone's space; 1: each
+  vertex on one bone; 2 and more: weighted), +0x5B its meshes' count (LODs), +0x5C its morph targets (none taken). A
+  material (0xB0 each from FMDL +0x38) names its textures at +0x20, their count a u8 at +0xA2.
+- **The vertex layout is the shape's own** (FVTX +0x08 attributes, 0x10 each: name, format, offset, buffer; one to 16
+  buffers): each attribute written from the mesh by its name (`_p0` position, `_n0` normal, `_t0` tangent, `_u0` UV;
+  a static mesh's `_w0`/`_i0` full weight on the root's slot and `_c0` white; a glTF model's `_c0` its `color`
+  (`skin-color`) when it has one, anything else the shape's own most common value as written). Formats written:
+  16x4, 16x2 and 32-bit floats, 16x2 unorm and snorm, 10:10:10:2 snorm, 8x4, 8x2 and 8 unorm, snorm and uint, and a
+  bone index's 16, 16x2 and 32-bit integers. A glTF model's UV past 0..1 makes a 16x2 unorm UV a 16x2 float one, and a
+  position or UV past 8 makes `_p0` 0x1805 and `_u0` 0x1705, each buffer's attributes laid out again one after the
+  other and its stride (FVTX +0x38's array) theirs: the game's vertex fetch takes the format from the attribute, its
+  shaders read floats either way. A static mesh's layout is never changed.
+- **The memory pool** (header +0xB0 its info: +4 size, +8 offset; +0xA8 its object) grows: what it held stays (the
+  other shapes' buffers), then the indices (u32) and each vertex buffer, 8-aligned, the pool 0x1000-aligned, put where
+  the relocation table's section 4 (the pool's object) starts. Everything from there on moves as one, with every
+  pointer and section offset past it, the header's table offset and size, `_STR`'s offset of the next block and the
+  header's 32-bit offset of the file's name when it is past it.
+- **The meshes**: the shape's every LOD draws the mesh, its sub-mesh count set to 1 (a LOD left at five, four of them
+  empty, was not drawn by the game); its boxes the mesh's, its one sphere round them.
+  Every other shape's meshes draw nothing (index counts 0).
+- The copy is then renamed as a skin's (`<word>_<id>.<FmdbName>`): the FMDL keeps the copied model's name, since the
+  model dictionary's node is keyed by it. In the same pass a skin's textures are renamed (`<word>_<id>_<k>`, made of
+  its images) and a model's `gameTextures` (to other game textures: the game finds each by name, `Tex/<name>.bntx.zs`).
+  A glTF model's mesh goes in before the rename, a static mesh's after it.
+
+The world layer still draws a glTF as a static mesh of its own (`content::assets::gltf`,
+[world layer](world.md#shapes-and-models-in-the-scene)) as a fallback, and `content.model` takes a BFRES file the
+author made. Not yet: skinned meshes and their skeletons (a weighted shape's vertices carry bone indices and weights,
+and its skeleton the mod's bones).
 
 ## What a game run has to confirm
 

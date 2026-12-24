@@ -96,6 +96,15 @@ What is drawn of the file:
 - Each material's **base colour**: its `baseColorFactor` and its `baseColorTexture`, a **PNG** (a JPEG is refused: save
   the textures as PNG), repeated and filtered linearly; `alphaMode` opaque, masked at its `alphaCutoff`, or blended.
   Metallic, roughness, normal maps, occlusion, emissive and vertex colours are not read.
+- **The game's own textures, by name**: an image whose `uri` is `game:<name>` (`"images": [{ "uri":
+  "game:CmnTex_Rock_Goron_Block_T_Alb" }]`) is the game's `Tex/<name>.bntx.zs` as the player's game has it (a texture
+  pack's replacement included), read when the model is and halved to 512 pixels a side at most (the game's are 1024
+  and 2048). The mod ships the name only, never the texture: a model can wear the game's stone, wood and roof tiles
+  and still be free of the game's files. Names are letters, digits and `_` (the file's name in `Tex/` without
+  `.bntx.zs`); a name the game has no texture of fails the read, saying so. `Longshot.exe mod check` checks the name's
+  form only: the texture is the player's. In Blender, export the material with any image and set the image's URI to
+  `game:<name>` after the export (the exporter writes files only), or name the image `game:<name>` and rewrite it in
+  your export script.
 - Lit by **one light from above**, not by the game's lights and shadows: it looks like an overlay object, not a game
   actor. Both sides of each face are drawn.
 - Its parts hide each other as solid things do (the renderer's own depth); opaque and masked parts first, blended ones
@@ -190,7 +199,8 @@ it: `kind`, `a`, `b`, `radius`, `color` as `0xRRGGBBAA`, `width`, `occlude`, `ma
 `game.gfx.world.items()`, the primitives the renderer would draw this frame (a box as its 12 lines, a shape that follows
 an actor at the actor's place, a model as one item of kind `model`). `game.gfx.world.models` lists the models read. The
 fake game checks a model's path and that the file is glTF 2.0; what the game's reader refuses inside a file, and the
-triangles' and bytes' caps, it leaves to the game.
+triangles' and bytes' caps, it leaves to the game. A `game:` texture is one grey texel there (the fake game has none of
+the game's files): a model that names one reads, and its name is checked.
 
 ## For contributors
 

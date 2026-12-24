@@ -1593,7 +1593,8 @@ not there is the stage's error (`error`); without it every name is the model `<n
 
 What a content module declares is made into the game's files on the player's PC, once: the images of a mod with many models
 take most of it (a model's textures and an item's icon are encoded on several threads, and the log says how far it is). The
-images of an actor's [skin](assets.md#skins) are made after these, one actor at a time, each with a line in the log. A file made by a recipe (a texture,
+images of an actor's [skin](assets.md#skins) and the [models from glTF](assets.md#models-from-gltf) are made after these, one
+at a time, each with a line in the log. A file made by a recipe (a texture,
 a sound, a copy of the game's) is kept by its recipe, its place in the mod's folder and the file's size and last write, so
 a **new version** of a mod that is a folder (a mod being developed, or one in the profile's mods folder) makes only what
 changed in it. A mod installed as a package or from the store has a new folder for each version, and makes its files again.
