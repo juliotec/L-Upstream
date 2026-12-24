@@ -8,7 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::sync::Arc;
 
 use game_core::prompts::{BINDS, FontWrite};
-use sysmod_prompts::base::{Base, Run};
+use sysmod_prompts::base::{Base, Run, moved};
 use sysmod_prompts::guide::{Placement, PreparedGuide};
 
 mod guide_text;
@@ -321,6 +321,80 @@ pub unsafe extern "C" fn game_prompts_textures_served(
     // SAFETY: the caller's contract.
     let rs = unsafe { runs(rs, n) };
     c_int::from(sysmod_prompts::textures_served(base, &rs))
+}
+
+/// The game opened a mod's own copy of the textures: its first `n` bytes at `head`, `base` the game's file's. Its pool
+/// is looked for from now on, for the pictures the mod left as the game's: 1, or 0 when it is no texture file known.
+///
+/// # Safety
+///
+/// `base` as [`game_prompts_base_size`]'s; `head` readable for `n` bytes (or null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_prompts_textures_over(base: *const c_void, head: *const u8, n: usize) -> c_int {
+    // SAFETY: the caller's contract.
+    let Some(base) = (unsafe { base_of(base) }).filter(|_| !head.is_null()) else { return 0 };
+    // SAFETY: the caller's contract.
+    let head = unsafe { core::slice::from_raw_parts(head, n) };
+    c_int::from(sysmod_prompts::textures_over(base, head))
+}
+
+/// The buttons whose ocarina note's picture is a mod's own (bit `HOS_SW_*`), 0 with none.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_prompts_notes_theirs() -> u32 {
+    sysmod_prompts::notes_theirs()
+}
+
+/// The base of a mod's own copy of the layouts (`base` the game's; `key` the hash of the mod's file), its runs moved by
+/// [`game_prompts_runs_move`]: found in the file unpacked (`n` bytes at `file`) and kept at the path `keep`, or with
+/// `file` null read from there (null when it is not there). One of size 0 when nothing in the file is the prompts' to
+/// change. Freed as [`game_prompts_base_parse`]'s.
+///
+/// # Safety
+///
+/// `base` as [`game_prompts_base_size`]'s; `file` readable for `n` bytes or null; `keep` a NUL-terminated path or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_prompts_layouts_over(
+    base: *const c_void,
+    file: *const u8,
+    n: usize,
+    keep: *const c_char,
+    key: u64,
+) -> *const c_void {
+    // SAFETY: the caller's contract.
+    let Some(base) = (unsafe { base_of(base) }).filter(|_| !keep.is_null()) else { return core::ptr::null() };
+    // SAFETY: the caller's contract.
+    let keep = unsafe { core::ffi::CStr::from_ptr(keep) };
+    let keep = std::path::PathBuf::from(keep.to_string_lossy().into_owned());
+    let moved = if file.is_null() {
+        sysmod_prompts::layouts_kept(&base, &keep, key)
+    } else {
+        // SAFETY: the caller's contract.
+        sysmod_prompts::layouts_over(&base, unsafe { core::slice::from_raw_parts(file, n) }, &keep, key)
+    };
+    moved.map_or(core::ptr::null(), |b| Arc::into_raw(Arc::new(b)).cast())
+}
+
+/// The runs over the game's file moved to where `base`'s file has their bytes, those over a mod's own parts dropped: how
+/// many are left, in their order. All as they are for a base of the game's file itself.
+///
+/// # Safety
+///
+/// `base` as [`game_prompts_base_size`]'s; `rs` null with `n` 0, or `n` writable runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_prompts_runs_move(base: *const c_void, rs: *mut GamePromptsRun, n: usize) -> usize {
+    // SAFETY: the caller's contract.
+    let base = unsafe { base_of(base) };
+    let Some(moves) = base.as_ref().and_then(|b| b.moves.as_ref()).filter(|_| !rs.is_null()) else { return n };
+    // SAFETY: the caller's contract.
+    let rs = unsafe { core::slice::from_raw_parts_mut(rs, n) };
+    let mut kept = 0;
+    for i in 0..n {
+        if let Some(off) = moved(moves, rs[i].off, rs[i].len) {
+            rs[kept] = GamePromptsRun { off, ..rs[i] };
+            kept += 1;
+        }
+    }
+    kept
 }
 
 /// The host's event (`host/nvn_native.c`'s `nvnMemoryPoolInitialize`): the game made a memory pool, its storage `mem`

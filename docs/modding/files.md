@@ -42,6 +42,16 @@ mods: merged files: 3 served from modcache (0 written now), 2 ms
 
 With no mod on, nothing is indexed and nothing is written: every file is the game's own.
 
+## The button prompts' files
+
+`UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs` and `.blarc.zs` hold the ocarina's notes, the letters beside
+Talk and the controls page, which Longshot draws for the player's controller, beside much else (item icons, the pause
+menu). A mod may replace either: everything in it is served as you made it, and Longshot still draws the player's buttons
+on the pictures and layouts you left as the game has them. A button you drew yourself stays yours, and then shows the same
+for every controller. For the player's to show, keep a button's texture bytes as they were: a tool that compresses every
+texture again when it saves makes them all yours. The log names what was left as the mod has it (`prompts: a mod's own
+textures`, `prompts: a mod's own layouts`).
+
 ## Pack members by their path
 
 Many of the game's files live inside archives: an actor pack (`Pack/Actor/<Actor>.pack.zs`) holds the actor's parameter

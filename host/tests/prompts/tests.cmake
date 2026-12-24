@@ -15,10 +15,19 @@ set(ls_textures_cache "${CMAKE_BINARY_DIR}/prompts_textures_cache")
 file(MAKE_DIRECTORY "${ls_textures_cache}")
 ls_test(prompts_textures_cache SOURCES textures_cache.c "${REPO}/host/prompts_cache.c" NO_DOCTEST CUTS prompts_textures_file ARGS "${ls_textures_cache}"
         INCLUDES $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> FLAGS -std=gnu11 WARN)
+# (a mod's own layouts with ours put in: made once, and again when the mod's file or the controls change)
+set(ls_mod_layouts "${CMAKE_BINARY_DIR}/prompts_mod_layouts")
+file(MAKE_DIRECTORY "${ls_mod_layouts}")
+ls_test(prompts_mod_layouts SOURCES mod_layouts.c "${REPO}/host/prompts_cache.c" NO_DOCTEST CUTS prompts_mod_layouts ARGS "${ls_mod_layouts}"
+        INCLUDES $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> FLAGS -std=gnu11 WARN)
+# (a mod's own files, from the one the game opens to what is written where it loaded it)
+ls_test(prompts_own_files SOURCES own_files.c NO_DOCTEST CUTS prompts_run_type prompts_layout_type prompts_own_files
+        FLAGS -std=c11 -Wno-unused-function WARN)
 ls_test(prompts_auto_startup SOURCES auto_startup.c NO_DOCTEST CUTS prompts_auto_wait prompts_auto_startup FLAGS -std=c11 WARN)
 foreach(c admit "Input 2 only" "early archive" "early font override" "staging fails" "overridden resources" "custom locale"
-          "filesystem overlay" "long folder")
+          "filesystem overlay" "long folder" "a mod's own files")
   string(REPLACE " " "_" n "${c}")
+  string(REPLACE "'" "" n "${n}")
   set(env LS_UNUSED=1)
   if(c STREQUAL "filesystem overlay")
     set(env HOS_FS_OVERLAY=disposable-test-overlay)

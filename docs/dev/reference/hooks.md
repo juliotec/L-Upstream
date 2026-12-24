@@ -934,7 +934,9 @@ ABI, but not as a site of the table:
   they are GPU data in a memory pool the game makes over its texture file, and no guest code reads them where a site
   could sit. The host's NVN memory-pool HLE (`host/nvn_native.c`'s `nvnMemoryPoolInitialize` and
   `nvnMemoryPoolFinalize`) tells the mod of each pool as the game makes and finalizes it (`game.h`'s
-  `game_prompts_pool`, `game_prompts_pool_gone`), and the mod knows the textures' pool by bytes no run writes. The
+  `game_prompts_pool`, `game_prompts_pool_gone`), and the mod knows the textures' pool by bytes no run writes (that of a
+  mod's own copy of the file by the header the file has before its data:
+  [a mod's own textures](../../../game/mods/prompts/README.md#a-mods-own-textures-or-layouts)). The
   texts' icons are sites: the core's callbacks on `text.boxDraw`, `text.boxLayout` and `font.glyphRender`
   (`game_core::prompts`) rewrite a text box's button codes and find the prompts' font where FreeType reads it.
 - **A mod's PNG on the game's map** (`map.layer.file`): the host makes it a texture as the NVN layer makes the game's

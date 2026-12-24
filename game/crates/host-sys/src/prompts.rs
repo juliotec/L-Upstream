@@ -61,7 +61,8 @@ pub fn font_entry(entry: u32) -> u32 {
 }
 
 /// The prompts' file for a RomFS path by its key (lower case, '/'), `None` when they replace none. `mod_file`: a
-/// mod's file for the path: the prompts give way to it, but for the size table, which gets their entries merged in.
+/// mod's file for the path: the prompts give way to it, but for the size table and the UI layouts, which come back with
+/// their changes put in.
 #[must_use]
 pub fn romfs(key: &str, mod_file: Option<&Path>) -> Option<PathBuf> {
     let k = crate::c_string(key);

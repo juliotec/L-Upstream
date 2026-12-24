@@ -6741,6 +6741,8 @@ name = "sysmod-prompts"
 version = "0.1.0"
 dependencies = [
  "api",
+ "content",
+ "game-sites",
  "guest",
  "host-sys",
 ]

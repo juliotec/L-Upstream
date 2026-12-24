@@ -89,7 +89,9 @@ static int wait_for_pad(DWORD ms) {
 #include "cut/prompts_auto_wait.inc"
 
 static int setup(char *dir, size_t cap, int *out);
-static int prepare_prompt(int which, char *path) {
+__attribute__((unused)) static char lay_mod[MAX_PATH];
+__attribute__((unused)) static void textures_over(const char *mod) { (void)mod; }
+static int prepare_prompt(int which, char *path, ...) {
     char dir[MAX_PATH];
     assert(which == 0);
     snprintf(path, MAX_PATH, "font");

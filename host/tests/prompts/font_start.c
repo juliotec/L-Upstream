@@ -19,6 +19,8 @@ static uint64_t game_prompts_layouts_at(void) { return 0x10000; }
 static uint64_t game_prompts_font_at(void) { return font_found ? 0x20000 : 0; }
 static int game_in_play_moves_hints(void) { return act_rows; }
 static int game_prompts_textures_found(uint32_t *found) { if (found) *found = 0; return 0; }
+__attribute__((unused)) static uint32_t game_prompts_notes_theirs(void) { return 0; }
+__attribute__((unused)) static uint32_t lay_theirs;
 __attribute__((unused)) static void game_prompts_font_start(uint8_t *otf, size_t n, int face, const int *bind) {
     (void)bind;
     if (n == FONT_BYTES - 8 && face == FACE && !served) otf[0] = 0x5a, prepared++;

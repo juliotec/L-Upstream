@@ -4,7 +4,8 @@
    L and R on any but the Switch's own shoulder buttons, the others off the round ones, by the input that plays it. On an
    input the face has no picture for (the Guide button on any but the Switch's, the stick presses on the Steam Deck's, a
    paddle in a build from before their icons, none) the note shows its default button, so the parts are that button's; with no key on the keyboard's it is
-   the game's picture, with its own. */
+   the game's picture, with its own. Where the face can change while a sheet shows (no startup Guide), each note's parts are
+   its own picture's whatever the face, but for one a mod drew. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,10 @@ static int paddles = 1;    /* (whether they have the paddles' pictures) */
 static int GetFileAttributesA(const char *path) { return strstr(path, "textures.bin") && !textures ? INVALID_FILE_ATTRIBUTES : 0; }
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 static int hint_rows(const int *bind) { (void)bind; return 0; }
+__attribute__((unused)) static int lay_fixed = 1;   /* (whether the face stays for the whole run) */
+static uint32_t notes_theirs;   /* (the notes a mod drew itself) */
+__attribute__((unused)) static uint32_t game_prompts_notes_theirs(void) { return notes_theirs; }
+static int lay_font_ours = 1, hints_read;   /* (0: a mod brings its own font) */
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 0x100000001b3ull;
     return h;
@@ -81,6 +86,7 @@ static uint8_t *textures_bin(const char *path, long *n) {
 }
 static uint8_t *read_all(const char *path, const char *magic, long *n) {
     if (strstr(path, "textures.bin")) return textures ? textures_bin(path, n) : NULL;
+    if (strstr(path, "hint.bin")) hints_read++;
     if (!strstr(path, "ring.bin")) return NULL;   /* (no hint.bin) */
     uint8_t *b = calloc(1, 8 + ENTRIES * ENTRY);
     if (!b) return NULL;
@@ -151,6 +157,17 @@ int main(void) {
     if (!written(HOS_PROMPT_XBOX, "blanks ", "no notes' textures")) return 1;
     if (key == xbox) return puts("the served file's key did not follow the notes' textures"), 1;
     textures = 1;
+    /* (a mod's own picture of L: the shapes round it stay too, R's change) */
+    notes_theirs = 1u << HOS_SW_L;
+    if (!written(HOS_PROMPT_XBOX, "blanks r ", "a mod's own picture of L")) return 1;
+    if (key == xbox) return puts("the served file's key did not follow a mod's own picture"), 1;
+    notes_theirs = 0;
+    /* (a mod's own font: the hint keeps the game's spacing, ours is for our font's icons) */
+    hints_read = 0;
+    if (!written(HOS_PROMPT_XBOX, "blanks l r ", "our font") || !hints_read) return puts("our font: the hint not spaced for its icons"), 1;
+    lay_font_ours = 0, hints_read = 0;
+    if (!written(HOS_PROMPT_XBOX, "blanks l r ", "a mod's own font") || hints_read) return puts("a mod's own font: the hint spaced for ours"), 1;
+    lay_font_ours = 1;
     bind[HOS_SW_ZL] = HOS_PAD_NORTH;
     if (!written(HOS_PROMPT_XBOX, "blanks l r ", "ZL elsewhere") || key != xbox) return puts("ZL changed the served file's key"), 1;
     /* (the others: A on LT by its row, X by its own button on LB; B, which has no row, on the left stick's press) */
@@ -164,5 +181,14 @@ int main(void) {
     if (!written(HOS_PROMPT_KEYBOARD, "blanks x y l r b ", "A on no key: the game's picture")) return 1;
     keyboard_textures = 0;
     if (!written(HOS_PROMPT_KEYBOARD, "blanks ", "the keyboard on the Switch's pictures")) return 1;
+    /* (a sheet that shows keeps the parts it was opened with: they follow the notes' pictures from any face to any) */
+    lay_fixed = 0, keyboard_textures = 1;
+    for (int b = 0; b < HOS_SW_N; b++) bind[b] = hos_prompt_switch_pad[b], bind[HOS_SW_N + b] = 0x41 + b;
+    for (int r = 0; r < 5; r++) bind[NOTE_ROW_PAD + r] = -1;
+    static const int each[] = {HOS_PROMPT_SWITCH, HOS_PROMPT_XBOX, HOS_PROMPT_KEYBOARD};
+    for (int f = 0; f < 3; f++)
+        if (!written(each[f], "blanks x y a l r b ", "a face that can change while the sheet shows")) return 1;
+    notes_theirs = 1u << HOS_SW_L;
+    if (!written(HOS_PROMPT_SWITCH, "blanks x y a r b ", "the same with a mod's own picture of L")) return 1;
     return 0;
 }

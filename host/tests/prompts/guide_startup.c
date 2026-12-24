@@ -1,6 +1,7 @@
 /* The Guide's start-up files (host/prompts.c startup_guide_files, hos_prompts_romfs): all of them or none, the stock Guide
    kept when one is missing, overridden, rejected or asked too early; a data folder whose path leaves no room for the
-   Guide's files reads nothing at a path cut short. argv[1]: the scenario. */
+   Guide's files reads nothing at a path cut short. A mod's own files: its layouts come back with ours put in (made once,
+   from that file), its textures and its font as the mod has them, its pictures looked over. argv[1]: the scenario. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,10 @@ static const char *fr = "mals/eufr.product.110.sarc.zs";
 static const char *locale_file = "SystemGuide.sarc.zs";
 static const char *const faces[HOS_PROMPT_N] = { [HOS_PROMPT_PS5] = "ps5" };
 static const void *lay_base, *tex_base, *startup_guide;
+__attribute__((unused)) static char lay_mod[MAX_PATH];   /* (the mod's layouts that the ones served are made from) */
+static const char *mod_layouts = "";
+static int looked_over;
+__attribute__((unused)) static void textures_over(const char *mod) { looked_over += !strcmp(mod, "mod.bntx.zs"); }
 static int startup_guide_face;
 enum { PART_TEXTURES };
 
@@ -66,8 +71,9 @@ int hos_mods_replaces_any(const char *const *paths, size_t count) {
            !strcmp(paths[2], TEXTURES_PATH) && !strcmp(paths[3], LAYOUTS_PATH));
     return replaced;
 }
-static int prepare_prompt(int which, char *out) {
+static int prepare_prompt(int which, char *out, ...) {   /* (and the mod's file the layouts are made from) */
     assert(which >= 0 && which <= 2);
+    if (which == 2) snprintf(lay_mod, sizeof lay_mod, "%s", mod_layouts);
     snprintf(out, MAX_PATH, "stock%d", which);
     return 1;
 }
@@ -156,6 +162,19 @@ int main(int count, char **values) {
         setup_dir = long_dir;
         assert(strlen(setup_dir) + strlen("prompts/guides.bin") < MAX_PATH &&
                strlen(setup_dir) + strlen("prompts/ps5/guide.bin") >= MAX_PATH);
+    }
+    if (!strcmp(scenario, "a mod's own files")) {
+        mod_layouts = "mod.blarc.zs";
+        open_as(LAYOUTS_PATH, "mod.blarc.zs", "stock2");   /* (the mod's, our buttons in it) */
+        open_as(LAYOUTS_PATH, "mod.blarc.zs", "stock2");
+        open_as(LAYOUTS_PATH, "other.blarc.zs", NULL);   /* (ours are made from another file) */
+        open_as(LAYOUTS_PATH, NULL, NULL);
+        romfs_state[1] = 2;   /* (ours served before the mod came) */
+        open_as(TEXTURES_PATH, "mod.bntx.zs", NULL);
+        assert(looked_over == 1 && romfs_state[1] == 3 && "the mod's own textures: ours are drawn on, none served");
+        open_as(FONT_PATH, "mod.bfotf.zs", NULL);
+        assert(romfs_state[0] == 3);
+        return 0;
     }
     input_two = !strcmp(scenario, "Input 2 only");
     if (!strcmp(scenario, "admit") || input_two) {

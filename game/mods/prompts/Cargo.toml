@@ -12,6 +12,8 @@ name = "sysmod_prompts"
 
 [dependencies]
 api.workspace = true
+# (a mod's copy of the game's files: its textures by name, its archive's members)
+content.workspace = true
 guest.workspace = true
 host-sys.workspace = true
 
@@ -19,6 +21,7 @@ host-sys.workspace = true
 [dev-dependencies]
 host-sys = { workspace = true, features = ["fake"] }
 guest = { workspace = true, features = ["fake"] }
+game-sites = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

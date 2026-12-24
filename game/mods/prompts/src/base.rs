@@ -28,6 +28,26 @@ fn rd64(b: &[u8], at: usize) -> u64 {
     u64::from(rd32(b, at)) | u64::from(rd32(b, at + 4)) << 32
 }
 
+/// Part of the game's file at another place in a mod's copy of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Move {
+    /// Its offset in the game's file.
+    pub from: u32,
+    /// Its length.
+    pub len: u32,
+    /// Its offset in the mod's.
+    pub to: u32,
+}
+
+/// Where `[off, off + len)` of the game's file is in the mod's (`moves` in the game's order, apart); `None` when it is
+/// not whole in one of them.
+#[must_use]
+pub fn moved(moves: &[Move], off: u32, len: u32) -> Option<u32> {
+    let m = moves[..moves.partition_point(|m| m.from <= off)].last()?;
+    let into = off - m.from;
+    (into <= m.len && len <= m.len - into).then(|| m.to + into)
+}
+
 /// A `.base` file read.
 #[derive(Debug, Clone)]
 pub struct Base {
@@ -37,6 +57,8 @@ pub struct Base {
     nsamples: u32,
     nruns: u32,
     runs_at: usize,
+    /// A mod's copy's base ([`Base::over`]): where the game's parts are in it. `None`: the game's file itself.
+    pub moves: Option<Vec<Move>>,
 }
 
 impl Base {
@@ -74,7 +96,57 @@ impl Base {
         if at != n {
             return None;
         }
-        Some(Base { bytes, size, nsamples: ns, nruns: nr, runs_at })
+        Some(Base { bytes, size, nsamples: ns, nruns: nr, runs_at, moves: None })
+    }
+
+    /// The base of a mod's copy of the game's file (`file`, 4 GB at most): its bytes in `ranges` (offset, length: in any
+    /// order, merged where they meet), and where the game's parts are in it (`moves`).
+    #[must_use]
+    pub fn over(file: &[u8], mut ranges: Vec<(usize, usize)>, moves: Vec<Move>) -> Option<Base> {
+        ranges.retain(|&(o, n)| n > 0 && o.checked_add(n).is_some_and(|z| z <= file.len()));
+        ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (o, n) in ranges {
+            match merged.last_mut() {
+                Some((a, len)) if o <= *a + *len => *len = (*len).max(o + n - *a),
+                _ => merged.push((o, n)),
+            }
+        }
+        let mut b = b"HPBS".to_vec();
+        b.extend(1u32.to_le_bytes());
+        b.extend((file.len() as u64).to_le_bytes());
+        b.extend(0u32.to_le_bytes());
+        b.extend(u32::try_from(merged.len()).ok()?.to_le_bytes());
+        for (o, n) in merged {
+            b.extend(u32::try_from(o).ok()?.to_le_bytes());
+            b.extend(u32::try_from(n).ok()?.to_le_bytes());
+            b.extend(&file[o..o + n]);
+        }
+        Base::parse_moved(b, moves)
+    }
+
+    /// [`Base::parse`], of a mod's copy where the game's parts are at `moves`; `None` when one is not whole in that copy
+    /// (the host writes where they say, in memory of the copy's size).
+    #[must_use]
+    pub fn parse_moved(bytes: Vec<u8>, moves: Vec<Move>) -> Option<Base> {
+        let base = Base::parse(bytes)?;
+        let inside = |m: &Move| m.to.checked_add(m.len).is_some_and(|z| u64::from(z) <= base.size);
+        moves.iter().all(inside).then_some(Base { moves: Some(moves), ..base })
+    }
+
+    /// The runs' parts in `[off, off + len)`: (offset, the game's bytes there).
+    pub fn within(&self, off: u64, len: u64) -> impl Iterator<Item = (u64, &[u8])> {
+        let end = off.saturating_add(len);
+        self.runs().filter_map(move |(o, data)| {
+            let (a, z) = (o.max(off), (o + data.len() as u64).min(end));
+            (a < z).then(|| (a, &data[(a - o) as usize..(z - o) as usize]))
+        })
+    }
+
+    /// The base's bytes, as [`Base::parse`] reads them.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
     }
 
     /// The samples.

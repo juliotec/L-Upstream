@@ -1568,6 +1568,35 @@ int game_prompts_patch(const char *rel, const void *base, const struct GamePromp
 // As [`game_prompts_patch`]'s `base` and runs.
 int game_prompts_textures_served(const void *base, const struct GamePromptsRun *rs, size_t n);
 
+// The game opened a mod's own copy of the textures: its first `n` bytes at `head`, `base` the game's file's. Its pool
+// is looked for from now on, for the pictures the mod left as the game's: 1, or 0 when it is no texture file known.
+//
+// # Safety
+//
+// `base` as [`game_prompts_base_size`]'s; `head` readable for `n` bytes (or null).
+int game_prompts_textures_over(const void *base, const uint8_t *head, size_t n);
+
+// The buttons whose ocarina note's picture is a mod's own (bit `HOS_SW_*`), 0 with none.
+uint32_t game_prompts_notes_theirs(void);
+
+// The base of a mod's own copy of the layouts (`base` the game's; `key` the hash of the mod's file), its runs moved by
+// [`game_prompts_runs_move`]: found in the file unpacked (`n` bytes at `file`) and kept at the path `keep`, or with
+// `file` null read from there (null when it is not there). One of size 0 when nothing in the file is the prompts' to
+// change. Freed as [`game_prompts_base_parse`]'s.
+//
+// # Safety
+//
+// `base` as [`game_prompts_base_size`]'s; `file` readable for `n` bytes or null; `keep` a NUL-terminated path or null.
+const void *game_prompts_layouts_over(const void *base, const uint8_t *file, size_t n, const char *keep, uint64_t key);
+
+// The runs over the game's file moved to where `base`'s file has their bytes, those over a mod's own parts dropped: how
+// many are left, in their order. All as they are for a base of the game's file itself.
+//
+// # Safety
+//
+// `base` as [`game_prompts_base_size`]'s; `rs` null with `n` 0, or `n` writable runs.
+size_t game_prompts_runs_move(const void *base, struct GamePromptsRun *rs, size_t n);
+
 // The host's event (`host/nvn_native.c`'s `nvnMemoryPoolInitialize`): the game made a memory pool, its storage `mem`
 // of `size` bytes.
 void game_prompts_pool(uint64_t mem, uint64_t size);

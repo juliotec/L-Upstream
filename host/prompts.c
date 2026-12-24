@@ -52,6 +52,7 @@ uint8_t *hos_zs_read_romfs(const char *rel, size_t *n, size_t limit);   /* zs.c 
 uint8_t *hos_zs_decode(const uint8_t *z, size_t zn, size_t *n, size_t limit);
 int hos_zs_romfs_stream(const char *rel, int (*fn)(void *arg, const uint8_t *piece, size_t n), void *arg);
 int hos_zs_keep(const char *path, const uint8_t *data, size_t n);   /* zs.c: hos_zs_write, nothing written when the file holds that */
+size_t hos_zs_head(const char *path, void *dst, size_t cap);
 void hos_sdl_pads_start(void);   /* pad_sdl.c */
 void hos_sdl_pad_wait(int64_t deadline_ns, char *out, size_t cap, int *type, int *sdl);
 void hos_sdl_pad_first(char *out, size_t cap, int *type, int *sdl);
@@ -336,6 +337,14 @@ static int own_sizes(const char *key, char *out, size_t cap) {
     return state == 2 ? 1 : state == 3 ? 0 : -1;
 }
 
+/* a mod's file's path as fopen takes it (mods.c's have '\', which fopen on Linux does not) */
+static void mod_path(char out[MAX_PATH], const char *mod) {
+    snprintf(out, MAX_PATH, "%s", mod);
+#ifndef _WIN32
+    for (char *p = out; *p; p++) if (*p == '\\') *p = '/';
+#endif
+}
+
 /* the size table served for a mod's own (mod: its file; key: the table's path, lower case): the mod's with ours (own_sizes)
    merged in, as raw zstd blocks in cache/prompts/rsizetable.mod.zs (out). 1 with it; 0 when we need none (the faces' fonts fit
    the game's entry); -1 when the mod's cannot take ours, or there is no table of ours to merge: it is served as it is, and the
@@ -352,11 +361,8 @@ static int sizes(const char *key, const char *mod, char *out, size_t cap) {
             long on = 0, mn = 0;
             size_t bn = 0, an = 0, n = 0;
             int raised = 0;
-            char file[MAX_PATH];   /* (mods.c's paths have '\', which fopen on Linux does not take) */
-            snprintf(file, sizeof file, "%s", mod);
-#ifndef _WIN32
-            for (char *p = file; *p; p++) if (*p == '\\') *p = '/';
-#endif
+            char file[MAX_PATH];
+            mod_path(file, mod);
             uint8_t *ours = read_all(path, NULL, &on), *theirs = read_all(file, NULL, &mn);
             uint8_t *b = ours ? hos_zs_decode(ours, (size_t)on, &bn, 64u << 20) : NULL,
                     *a = theirs ? hos_zs_decode(theirs, (size_t)mn, &an, 64u << 20) : NULL;
@@ -620,6 +626,9 @@ static int game_base(const char *dir, const char *name, const char *rel, const v
 }
 
 static const void *tex_base, *lay_base;   /* (read once; the live part reads them while the game runs) */
+static int lay_fixed;                    /* the face stays for the whole run (the startup Guide's): no sheet that shows gets another */
+static int lay_font_ours = 1;            /* the texts' font is ours, not a mod's own, as the game loaded it */
+static char lay_mod[MAX_PATH];           /* the mod's own layouts that the ones served are made from, "" the game's */
 static const void *startup_guide;        /* published after both Guide files were prepared, owned for the process */
 static int startup_guide_face;
 
@@ -723,7 +732,7 @@ static int build_textures(char *out, size_t cap) { return build_textures_for(out
 
 /* ---- (longshot) the prompts changed while the game runs: a new face (the Button prompts row, or Auto's controller) or new
    controls (the Controls page, a layout preset) reach what the game has loaded, at once, by the rules the start follows
-   (each icon the pad input bound to its button; a mod's file never touched: only the files served here are looked for).
+   (each icon the pad input bound to its button; in a mod's own file only what the mod left as the game has it).
    This file chooses what each part shows; the game side writes it where the game keeps it (game.h's game_prompts_*):
    - The textures (Common.bntx): their data lies in a memory pool the game makes over the file. The Button prompts system
      mod (game/mods/prompts) knows it by bytes no run writes, told of each pool by nvn_native.c's memory-pool HLE.
@@ -771,6 +780,38 @@ static void live_textures_start(const void *base, const Run *runs, size_t nruns)
     __atomic_store_n(&tex.known, known, __ATOMIC_RELEASE);
 }
 
+/* the game opens a mod's own textures (mod: the file). They are served as the mod has them; the pictures it left as the
+   game's are drawn over where the game loads them, at the first look after that (hos_prompts_live). One at a time: two
+   threads may open the file at once */
+static void textures_over(const char *mod) {
+    static SRWLOCK one = SRWLOCK_INIT;
+    enum { FIRST = 1 << 20, MOST = 16 << 20 };   /* (the game's textures' table takes 0.7 MB; the most a mod's may) */
+    char dir[MAX_PATH], file[MAX_PATH];
+    int face, bind[BINDS];
+    if (!setup(dir, sizeof dir, &face)) return;
+    AcquireSRWLockExclusive(&one);
+    if (!game_base(dir, "Common.bntx", TEXTURES_ROMFS, &tex_base)) {
+        ReleaseSRWLockExclusive(&one);
+        return;
+    }
+    mod_path(file, mod);
+    uint8_t *head = (uint8_t *)malloc(FIRST);
+    size_t n = head ? hos_zs_head(file, head, FIRST) : 0;
+    const uint64_t data = n >= 0x38 ? rd32le(head + 0x30) + 16ull : 0;   /* (where the table ends and the pixels start) */
+    if (n == FIRST && data > n && data <= MOST) {
+        free(head);
+        head = (uint8_t *)malloc((size_t)data);
+        n = head ? hos_zs_head(file, head, (size_t)data) : 0;
+    }
+    served_face[PART_TEXTURES] = -1;   /* (nothing of ours is in the file) */
+    if (head && game_prompts_textures_over(tex_base, head, n)) {
+        hos_prompts_current_binds(face, bind);
+        live_start(face, bind);
+    }
+    ReleaseSRWLockExclusive(&one);
+    free(head);
+}
+
 /* the face's textures.bin, read once (before the writes: a finalize waits for the writes alone); 0 none */
 static int texture_bin(const char *dir, int face) {
     face = texture_face(face);
@@ -809,6 +850,7 @@ typedef struct {
     uint8_t *ring, *hint;
     float *xs;
     int place[4], spread, rows;   /* (rows: the hint spaced for the Ocarina note rows' icons, hint_rows) */
+    uint32_t theirs;              /* (the notes a mod drew itself, by Switch button: the shapes round them stay the mod's) */
 } Layout;
 static int layout_runs(const char *dir, int face, const int *bind, Layout *o);
 static void layout_free(Layout *o) {
@@ -818,6 +860,7 @@ static void layout_free(Layout *o) {
     free(o->ring);
 }
 
+static uint32_t lay_theirs;   /* the layouts' (layout_runs' theirs), as last served or written */
 static Layout lay_start;      /* the runs served (until find_layouts) */
 static uint8_t lay_head[32];   /* the file's first bytes (no run writes them) */
 static uint64_t lay_n;         /* its length, 0 not served (set last: find_layouts reads lay_start once it is) */
@@ -941,6 +984,7 @@ static int live_layouts(const char *dir, int face, const int *bind) {
     }
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
+    o.n = game_prompts_runs_move(lay_src, o.runs, o.n);   /* (to where a mod's own layouts have them) */
     exclude_guide(__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE), 1, o.runs, &o.n);
     size_t written = 0, put_back = 0, outside = 0;
     game_prompts_layouts_write(o.runs, o.n, &written, &put_back, &outside);
@@ -1010,6 +1054,20 @@ void hos_prompts_live(void) {
     if (now - last >= 100000000) {
         last = now;
         find_layouts();
+        char dir[MAX_PATH];
+        int start, ready = -1;
+        if (found_times != tex.found) {   /* (the pool made again since: it holds the file as served; a change since is
+            written now) */
+            tex.found = found_times;
+            part_face[PART_TEXTURES] = served_face[PART_TEXTURES];
+            memcpy(part_bind[PART_TEXTURES], served_bind[PART_TEXTURES], sizeof part_bind[PART_TEXTURES]);
+        }
+        if (pool && part_face[PART_TEXTURES] < 0) {   /* (a mod's own textures, nothing of ours served in them: what the
+            game shows now drawn in, whether or not the other parts are found yet) */
+            if ((ready = setup(dir, sizeof dir, &start))) live_textures(dir, live_face_now, live_bind_now);
+            part_face[PART_TEXTURES] = live_face_now;
+            memcpy(part_bind[PART_TEXTURES], live_bind_now, sizeof part_bind[PART_TEXTURES]);
+        }
         const int face = live_face();
         int bind[BINDS];
         hos_prompts_current_binds(face, bind);
@@ -1020,15 +1078,7 @@ void hos_prompts_live(void) {
         }
         __atomic_store_n(&live_face_now, face, __ATOMIC_RELAXED);
         memcpy(live_bind_now, bind, sizeof live_bind_now);
-        if (found_times != tex.found) {   /* (the pool made again since: it holds the file as served; a change since is
-            written now) */
-            tex.found = found_times;
-            part_face[PART_TEXTURES] = served_face[PART_TEXTURES];
-            memcpy(part_bind[PART_TEXTURES], served_bind[PART_TEXTURES], sizeof part_bind[PART_TEXTURES]);
-        }
         const int found[PARTS] = {pool, game_prompts_layouts_at() != 0, game_prompts_font_at() != 0};
-        char dir[MAX_PATH];
-        int start, ready = -1;
         if (pool && (part_face[PART_TEXTURES] != face || texture_binds_moved(part_bind[PART_TEXTURES], bind)) &&
             (ready = setup(dir, sizeof dir, &start)))
             texture_bin(dir, face);   /* (read before the mod's writes take its lock) */
@@ -1043,13 +1093,15 @@ void hos_prompts_live(void) {
                (the notes' pictures, the hint's spacing, hint_shift), not the movement keys) */
             const int moved = p == PART_FONT ? memcmp(part_bind[p], bind, BINDS * sizeof *bind) != 0
                                              : texture_binds_moved(part_bind[p], bind);
-            if (here && (part_face[p] != face || moved || (p == PART_LAYOUTS && lay_rows_part != hint_rows(bind)) ||
+            const uint32_t theirs = game_prompts_notes_theirs();
+            if (here && (part_face[p] != face || moved ||
+                         (p == PART_LAYOUTS && (lay_rows_part != hint_rows(bind) || lay_theirs != theirs)) ||
                          (p == PART_FONT && font_due))) {
                 if (ready < 0) ready = setup(dir, sizeof dir, &start);
                 if (p == PART_FONT && !font_live) font_live = -1;   /* (written below, or failed: as part_face) */
                 if (ready && p == PART_TEXTURES) live_textures(dir, face, bind);
                 if (ready && p == PART_LAYOUTS) live_layouts(dir, face, bind);
-                if (p == PART_LAYOUTS) lay_rows_part = hint_rows(bind);
+                if (p == PART_LAYOUTS) lay_rows_part = hint_rows(bind), lay_theirs = theirs;
                 if (ready && p == PART_FONT && live_font(dir, face, bind)) font_live = 1;
                 part_face[p] = face;   /* (also when it failed: not tried again until the next change) */
                 memcpy(part_bind[p], bind, sizeof part_bind[p]);
@@ -1124,12 +1176,64 @@ static size_t read_layout_tail(const void *base, const Run *runs, size_t n, uint
      group, u8 Switch button placed, u8 place, u8, u32 runs, the runs); in the same file, the staff's notes' parts drawn
      from their own note's picture: the blank notes whatever the controls (placed 0xff; the game draws L's from R's,
      mirrored), a note's shadows, flash and ripple (placed 0xfe, group its Switch button) while it is on an input of
-     another shape than the game's (note_shape_kept) and the face has a picture for it there (drawn_on);
+     another shape than the game's (note_shape_kept) and the face has a picture for it there (drawn_on), or whatever it is
+     on where the face can change while a sheet shows (no startup Guide: lay_fixed);
    - the ocarina hint's icons moved apart for the wide ones bound (prompts/<face>/hint.bin, builder/crates/build-assets/src/prompts HINTS: "HPHN",
      u32 count of pad inputs, each one's icon's extra width (f32), u32 panes; each: u32 offset, u8 slot, 3 bytes, f32 x): each
      icon the one before's extra further on, the last one where it is;
+   over a mod's own layouts (lay_mod) the same in the layouts the mod left as the game's, wherever its archive has them, into
+   cache/prompts/Common.mod.blarc.zs, all else as the mod has it;
    the ring and the hint the game's own when the controls have both as the game does (served all the same: a change while it
    runs is written where the game keeps it, find_layouts) */
+/* a mod's own layouts (its file: lay_mod) with ours put in, at out: its key (keypath) h with the mod's file's own hash, so
+   a start with that file and the controls as at the last unpacks and writes nothing. keep: where the game side keeps what
+   it found in the mod's file (the layouts that are the game's, and where). The base of that file, the runs moved to it
+   (*runs, *n); NULL with nothing served */
+static const void *mod_layouts(const char *out, const char *keypath, const char *keep, uint64_t h, Run *runs, size_t *n) {
+    char file[MAX_PATH];
+    long zn = 0;
+    size_t size = 0;
+    mod_path(file, lay_mod);
+    uint8_t *z = read_all(file, NULL, &zn), *b = NULL;
+    const uint64_t key = z ? fnv(0xcbf29ce484222325ull, z, (size_t)zn) : 0;
+    const void *base = z ? game_prompts_layouts_over(lay_base, NULL, 0, keep, key) : NULL;
+    h = fnv(h, &key, sizeof key);
+    int none = base && !game_prompts_base_size(base);
+    int ok = base && !none && hos_prompts_key_is(keypath, out, h), unkeyed = 0;
+    if (!ok && !none) {
+        /* (the key first, before what it stands for changes: a stop from here on is made again at the next start; one that
+           cannot go leaves the file it stands for) */
+        unkeyed = GetFileAttributesA(keypath) == INVALID_FILE_ATTRIBUTES || DeleteFileA(keypath);
+        b = z ? hos_zs_decode(z, (size_t)zn, &size, 64u << 20) : NULL;
+        if (!b) hos_log("prompts: a mod's own layouts cannot be read: %s: left as they are", file);
+        if (b && base && game_prompts_base_size(base) != size) {   /* (kept for another file: its places are not this one's) */
+            game_prompts_base_free(base);
+            base = NULL;
+        }
+        if (b && !base) base = game_prompts_layouts_over(lay_base, b, size, keep, key);
+        none = base && !game_prompts_base_size(base);
+    }
+    free(z);
+    if (none) {   /* (nothing there is ours to change: the mod's file as it is) */
+        free(b);
+        game_prompts_base_free(base);
+        return NULL;
+    }
+    if (base) *n = game_prompts_runs_move(base, runs, *n);
+    if (base && !ok && b) {
+        for (size_t r = 0; r < *n; r++) memcpy(b + runs[r].off, runs[r].data, runs[r].len);   /* (each whole in the file) */
+        ok = unkeyed && hos_zs_keep(out, b, size);
+        if (ok) hos_prompts_key_set(keypath, h);
+    }
+    free(b);
+    if (base && !ok) {
+        hos_log("prompts: a mod's own layouts could not be written with ours: %s: left as they are", out);
+        game_prompts_base_free(base);
+        base = NULL;
+    }
+    return base;
+}
+
 static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     char dir[MAX_PATH];
     int face;
@@ -1137,6 +1241,9 @@ static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     int bind[BINDS];
     if (guide) face = guide->face, memcpy(bind, guide->bindings, sizeof bind);
     else hos_prompts_current_binds(face, bind);
+    char font[MAX_PATH];
+    lay_font_ours = !hos_mods_file(FONT_PATH, font, sizeof font);
+    lay_fixed = guide != NULL;
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
     if (!game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base)) {
@@ -1145,9 +1252,19 @@ static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     }
     char keypath[MAX_PATH], made[MAX_PATH] = "";
     const int have = made_dir(made, sizeof made);
-    const char *suffix = guide ? ".guide" : "";
+    const char *suffix = guide ? ".guide" : lay_mod[0] ? ".mod" : "";
     snprintf(out, cap, "%sCommon%s.blarc.zs", made, suffix);
     snprintf(keypath, sizeof keypath, "%sCommon%s.blarc.key", made, suffix);
+    const void *base = lay_base;
+    if (lay_mod[0]) {
+        char keep[MAX_PATH];
+        snprintf(keep, sizeof keep, "%sCommon.mod.blarc.base", made);
+        base = have ? mod_layouts(out, keypath, keep, o.h, o.runs, &o.n) : NULL;
+        if (!base) {
+            layout_free(&o);
+            return 0;
+        }
+    }
     const void *page = guide ? guide->page : NULL;
     exclude_guide(page, 1, o.runs, &o.n);
     size_t write_n = o.n;
@@ -1165,18 +1282,18 @@ static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
             return 0;
         }
     }
-    const int headed = game_prompts_base_at(lay_base, 0, lay_head, sizeof lay_head) &&
+    const int headed = game_prompts_base_at(base, 0, lay_head, sizeof lay_head) &&
                        !in_runs(0, sizeof lay_head, write_runs, write_n);
-    lay_tail_n = headed ? read_layout_tail(lay_base, write_runs, write_n, lay_tail) : 0;
-    const int ok = have && hos_prompts_write_patched(LAYOUTS_ROMFS, lay_base, out, keypath, o.h, write_runs, write_n);
+    lay_tail_n = headed ? read_layout_tail(base, write_runs, write_n, lay_tail) : 0;
+    const int ok = have && (lay_mod[0] || hos_prompts_write_patched(LAYOUTS_ROMFS, base, out, keypath, o.h, write_runs, write_n));
     if (guide) free(write_runs);
     hos_log("prompts: the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s%s", o.place[0], o.place[1],
             o.place[2], o.place[3], o.spread ? "spread" : "as is", ok ? "" : ": could not be written");
-    if (ok) part_served(PART_LAYOUTS, face, bind), lay_rows_part = o.rows;
+    if (ok) part_served(PART_LAYOUTS, face, bind), lay_rows_part = o.rows, lay_theirs = o.theirs;
     if (ok && headed) {   /* (for find_layouts: the file, and the runs served) */
-        lay_src = lay_base;
+        lay_src = base;
         lay_start = o;
-        __atomic_store_n(&lay_n, game_prompts_base_size(lay_base), __ATOMIC_RELEASE);
+        __atomic_store_n(&lay_n, game_prompts_base_size(base), __ATOMIC_RELEASE);
     } else {
         layout_free(&o);
     }
@@ -1288,7 +1405,11 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     note_binds(face, texture_bind(face, bind, own), bind, art, an, notes);
     drawn_on(texture_face(face), art, an, 1, notes, drawn);
     free(art);
-    for (int b = 0; b < HOS_SW_N; b++) kept[b] = !drawn[b] || note_shape_kept(b, notes[b], texture_face(face));
+    /* (a note a mod drew itself: the shapes round it are the mod's too. A sheet that shows keeps the shapes it was opened
+       with: where the face can change then, each is drawn from its note's own picture, which follows) */
+    o->theirs = game_prompts_notes_theirs();
+    for (int b = 0; b < HOS_SW_N; b++)
+        kept[b] = (o->theirs >> b & 1) || (lay_fixed && (!drawn[b] || note_shape_kept(b, notes[b], texture_face(face))));
     o->h = fnv(o->h, kept, sizeof kept);
     long tn = 0, hn = 0;
     snprintf(path, sizeof path, "%sprompts/ring.bin", dir);
@@ -1311,8 +1432,9 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
         }
         o->h = fnv(o->h, t, (size_t)tn);
     }
+    /* (the hint's room is for our font's icons: a mod's own font has the game's spacing) */
     snprintf(path, sizeof path, "%sprompts/%s/hint.bin", dir, faces[face]);
-    uint8_t *hint = o->hint = read_all(path, "HPHN", &hn);
+    uint8_t *hint = o->hint = lay_font_ours ? read_all(path, "HPHN", &hn) : NULL;
     if (hint) {
         const uint32_t npads = rd32le(hint + 4);
         const size_t panes_at = 8 + 4 * (size_t)npads;
@@ -1389,11 +1511,14 @@ static int build(char *out, size_t cap) {
     return ok;
 }
 
-static int prepare_prompt(int which, char path[MAX_PATH]) {
+/* (mod: the mod's own file the layouts are made from, NULL the game's) */
+static int prepare_prompt(int which, char path[MAX_PATH], const char *mod) {
     static int (*const builders[3])(char *, size_t) = {build, build_textures, build_layouts};
     volatile LONG *const state = &romfs_state[which];
-    if (InterlockedCompareExchange(state, 1, 0) == 0)
+    if (InterlockedCompareExchange(state, 1, 0) == 0) {
+        if (mod) snprintf(lay_mod, sizeof lay_mod, "%s", mod);
         InterlockedExchange(state, builders[which](path, MAX_PATH) ? 2 : 3);
+    }
     while (*state == 1) Sleep(1);
     return *state == 2;
 }
@@ -1431,7 +1556,8 @@ int hos_prompts_startup_file(const char *key, char *out, size_t cap) {
 }
 
 /* mods.c: the file for a RomFS path the prompts replace (key: lower case, '/'), 1 with one. mod: a mod's file for it, or NULL.
-   A mod's own wins, but for the size table: that gets our entries merged in (sizes) */
+   A mod's own wins, but for the size table, which gets our entries merged in (sizes), and the layouts, ours put in where
+   the mod left the game's (build_layouts_for); its textures are its own here, drawn on once loaded (textures_over) */
 int hos_prompts_romfs(const char *key, const char *mod, char *out, size_t cap) {
     volatile LONG *const state = romfs_state;
     const size_t kn = strlen(key);
@@ -1455,7 +1581,7 @@ int hos_prompts_romfs(const char *key, const char *mod, char *out, size_t cap) {
             int ready = 0;
             if (locale && !mod && kn < sizeof guide_locale && (!overlay || !*overlay) &&
                 !hos_mods_replaces_any(files, sizeof files / sizeof files[0]) &&
-                prepare_prompt(0, prompt_paths[0]) && startup_guide_files(key, guide_paths)) {
+                prepare_prompt(0, prompt_paths[0], NULL) && startup_guide_files(key, guide_paths)) {
                 memcpy(guide_locale, key, kn + 1);
                 InterlockedExchange(&state[1], 2);
                 InterlockedExchange(&state[2], 2);
@@ -1466,11 +1592,16 @@ int hos_prompts_romfs(const char *key, const char *mod, char *out, size_t cap) {
         if (hos_prompts_startup_file(key, out, cap)) return 1;
     }
     if (which < 0) return 0;
-    if (mod) {   /* (the mod's file: the same whatever the face, as one none was served for) */
+    if (mod && which != 2) {   /* (the mod's file: the same whatever the face, as one none was served for) */
         InterlockedCompareExchange(&state[which], 3, 0);
+        if (which == 1) {
+            InterlockedExchange(&state[1], 3);   /* (ours, served before the mod was turned on, is no part to wait for) */
+            textures_over(mod);
+        }
         return 0;
     }
-    if (!prepare_prompt(which, prompt_paths[which])) return 0;
+    if (!prepare_prompt(which, prompt_paths[which], mod)) return 0;
+    if (which == 2 && strcmp(lay_mod, mod ? mod : "")) return 0;   /* (made from another file than the one asked for) */
     snprintf(out, cap, "%s", prompt_paths[which]);
     return 1;
 }

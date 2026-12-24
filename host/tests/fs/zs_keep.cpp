@@ -1,6 +1,7 @@
 // host/zs.c hos_zs_keep writes a file only when it does not already hold those bytes (the prompts' tables, the same at each
 // start: 1.8 MB and two disk flushes a start); a damaged file, a stopped write's .new, a FIFO are written; hos_zs_write always.
 #include "check.h"
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <vector>
@@ -10,6 +11,7 @@
 extern "C" {
 int hos_zs_write(const char* path, const uint8_t* data, size_t n);
 int hos_zs_keep(const char* path, const uint8_t* data, size_t n);
+size_t hos_zs_head(const char* path, void* dst, size_t cap);
 uint8_t* hos_zs_decode(const uint8_t* z, size_t zn, size_t* n, size_t limit);
 }
 namespace fs = std::filesystem;
@@ -71,4 +73,28 @@ TEST_CASE("hos_zs_keep writes only what changed") {
     aged(), write(11, 0, true);
     CHECK(rewritten());
     CHECK(read_file(out + ".new") == "other writer");
+}
+
+// host/zs.c hos_zs_head: the start of what a mod's .zs file holds, as much of it as asked for or as there is, and nothing
+// written past it (the start of its textures is read so, never the 244 MB).
+TEST_CASE("hos_zs_head reads the start of a file") {
+    TempDir tmp;
+    const std::string out = tmp / "Common.bntx.zs";
+    std::vector<uint8_t> d(400000);
+    for (size_t i = 0; i < d.size(); i++) d[i] = (uint8_t)(i * 7 + (i >> 9));
+    REQUIRE(hos_zs_write(out.c_str(), d.data(), d.size()));
+    std::vector<uint8_t> got(d.size() + 64);
+    for (size_t cap : {(size_t)1, (size_t)131072, (size_t)200000, d.size(), d.size() + 32}) {
+        std::fill(got.begin(), got.end(), (uint8_t)0xA5);
+        const size_t want = std::min(cap, d.size());
+        CHECK(hos_zs_head(out.c_str(), got.data(), cap) == want);
+        CHECK(!memcmp(got.data(), d.data(), want));
+        CHECK(std::all_of(got.begin() + (long)want, got.end(), [](uint8_t b) { return b == 0xA5; }));
+    }
+    CHECK(hos_zs_head(out.c_str(), got.data(), 0) == 0);
+    CHECK(hos_zs_head((tmp / "none.zs").c_str(), got.data(), 16) == 0);
+    write_file(out, "no zstd frame here, none", 24);
+    CHECK(hos_zs_head(out.c_str(), got.data(), 16) == 0);
+    write_file(out, "", 0);
+    CHECK(hos_zs_head(out.c_str(), got.data(), 16) == 0);
 }

@@ -168,6 +168,81 @@ replace = [["if (bin_has_legacy_n64(t, tn)) {", "if (0 && bin_has_legacy_n64(t, 
 name = "modern post-#4358 cache key unconditionally invalidated by legacy marker"
 replace = [["if (bin_has_legacy_n64(t, tn)) {", "if (1 || bin_has_legacy_n64(t, tn)) {"]]
 
+# (a mod's own layouts with ours put in, kept for the next start)
+[prompts_mod_layouts]
+source = "host/prompts.c"
+parts = [{block = "static const void *mod_layouts("}]
+
+[[prompts_mod_layouts.mutant]]
+name = "a mod's changed layouts not seen"
+replace = [["h = fnv(h, &key, sizeof key);", ""]]
+
+[[prompts_mod_layouts.mutant]]
+name = "a mod's layouts made again at each start"
+replace = [["base && !none && hos_prompts_key_is(keypath, out, h)", "0"]]
+
+[[prompts_mod_layouts.mutant]]
+name = "a mod's file with nothing of ours read whole at each start"
+replace = [["if (!ok && !none) {", "if (!ok) {"]]
+
+[[prompts_mod_layouts.mutant]]
+name = "the key of before kept over a write that fails"
+replace = [["unkeyed = GetFileAttributesA(keypath) == INVALID_FILE_ATTRIBUTES || DeleteFileA(keypath);", "unkeyed = 1;"]]
+
+[[prompts_mod_layouts.mutant]]
+name = "written under a key that cannot be taken away"
+replace = [["ok = unkeyed && hos_zs_keep(", "ok = hos_zs_keep("]]
+
+[[prompts_mod_layouts.mutant]]
+name = "places kept for a file of another size used"
+replace = [["game_prompts_base_size(base) != size", "0"]]
+
+[[prompts_mod_layouts.mutant]]
+name = "a mod's layouts written without the runs moved"
+replace = [["if (base) *n = game_prompts_runs_move(base, runs, *n);", ""]]
+
+# (a mod's own files, from the one the game opens to what is written where it loaded it)
+[prompts_own_files]
+source = "host/prompts.c"
+parts = [{block = "static void textures_over("}, {block = "static int live_layouts("}, {block = "static int build_layouts_for("},
+         {block = "static int prepare_prompt("}]
+
+[[prompts_own_files.mutant]]
+name = "the layouts made from the game's with a mod's asked for"
+replace = [["if (mod) snprintf(lay_mod, sizeof lay_mod, \"%s\", mod);", ""]]
+
+[[prompts_own_files.mutant]]
+name = "a mod's textures not drawn on once loaded"
+replace = [["served_face[PART_TEXTURES] = -1;", ""]]
+
+[[prompts_own_files.mutant]]
+name = "a mod's textures' table past the first MB not read"
+replace = [["n == FIRST && data > n && data <= MOST", "0"]]
+
+[[prompts_own_files.mutant]]
+name = "a mod's textures looked at by two threads at once"
+replace = [["    AcquireSRWLockExclusive(&one);", ""]]
+
+[[prompts_own_files.mutant]]
+name = "the lock kept with no textures' base"
+replace = [["        ReleaseSRWLockExclusive(&one);\n        return;", "        return;"]]
+
+[[prompts_own_files.mutant]]
+name = "a mod's layouts written live where the game's own has them"
+replace = [["o.n = game_prompts_runs_move(lay_src, o.runs, o.n);", ""]]
+
+[[prompts_own_files.mutant]]
+name = "a mod's layouts looked for as the game's own"
+replace = [["lay_src = base;", "lay_src = lay_base;"]]
+
+[[prompts_own_files.mutant]]
+name = "a mod's own font not seen"
+replace = [["lay_font_ours = !hos_mods_file(FONT_PATH, font, sizeof font);", ""]]
+
+[[prompts_own_files.mutant]]
+name = "the face taken to stay without the startup Guide"
+replace = [["lay_fixed = guide != NULL;", "lay_fixed = 1;"]]
+
 # (the ocarina hint's icons spaced for what they show: the controls and the Ocarina note rows)
 [prompts_hint_shift]
 source = "host/prompts.c"
@@ -224,7 +299,7 @@ replace = [["&& !kept[group]", ""]]
 
 [[prompts_layout_runs.mutant]]
 name = "the notes' shapes changed where the face has no picture for them"
-replace = [["= !drawn[b] || note_shape_kept(", "= note_shape_kept("]]
+replace = [["(!drawn[b] || note_shape_kept(b, notes[b], texture_face(face)))", "note_shape_kept(b, notes[b], texture_face(face))"]]
 
 [[prompts_layout_runs.mutant]]
 name = "L's shape kept on R's shoulder button"
@@ -262,6 +337,22 @@ replace = [["o->h = fnv(o->h, kept, sizeof kept);", ""]]
 name = "the ring written where the game has it"
 replace = [["(ring_moved && placed < 4", "(placed < 4"]]
 
+[[prompts_layout_runs.mutant]]
+name = "the shapes round a mod's own picture changed"
+replace = [["(o->theirs >> b & 1) || ", ""]]
+
+[[prompts_layout_runs.mutant]]
+name = "a sheet that shows left with the shapes of the face before"
+replace = [["(lay_fixed && (", "(1 && ("]]
+
+[[prompts_layout_runs.mutant]]
+name = "the game's own shapes changed where the face stays"
+replace = [["(lay_fixed && (", "(0 && ("]]
+
+[[prompts_layout_runs.mutant]]
+name = "the hint spaced for our icons over a mod's own font"
+replace = [["lay_font_ours ? read_all(", "1 ? read_all("]]
+
 [prompts_auto_startup]
 source = "host/prompts.c"
 parts = [{block = "static int configured_face("}, {block = "static int64_t start_auto("}, {block = "static int choose_face("},
@@ -296,6 +387,22 @@ replace = [["const int64_t left = end - hos_now_ns();", "const int64_t left = de
 source = "host/prompts.c"
 parts = [{block = "static int startup_guide_files("}, {between = ["static char prompt_paths", "int hos_prompts_romfs("]},
          {block = "int hos_prompts_romfs("}]
+
+[[prompts_guide_startup.mutant]]
+name = "a mod's own layouts served as they are, the Switch's buttons on the staff"
+replace = [["if (mod && which != 2) {", "if (mod) {"]]
+
+[[prompts_guide_startup.mutant]]
+name = "a mod's own layouts served made from another file"
+replace = [["if (which == 2 && strcmp(lay_mod, mod ? mod : \"\")) return 0;", ""]]
+
+[[prompts_guide_startup.mutant]]
+name = "a mod's own textures not looked over"
+replace = [["textures_over(mod);", ""]]
+
+[[prompts_guide_startup.mutant]]
+name = "our textures of before the mod still waited for"
+replace = [["InterlockedExchange(&state[1], 3);", ""]]
 
 # (batch 33-34: where the prompts find the game's layouts while it runs)
 [prompts_run_type]
@@ -344,6 +451,14 @@ replace = [["return font_live > 0 && rows_set(bind);", "return font_live > 0;"]]
 [[prompts_live.mutant]]
 name = "a failed font write tried at every pass"
 replace = [["if (p == PART_FONT && !font_live) font_live = -1;", "if (p == PART_FONT && !font_live) font_live = 0;"]]
+
+[[prompts_live.mutant]]
+name = "a mod's own textures drawn on only at the next change"
+replace = [["if (pool && part_face[PART_TEXTURES] < 0) {", "if (0) {"]]
+
+[[prompts_live.mutant]]
+name = "the layouts not written again for a note a mod drew"
+replace = [[" || lay_theirs != theirs", ""]]
 
 # (prompts_live again, for prompts_font_start: the variants above are of the rows, which it does not set)
 [prompts_live_pass]

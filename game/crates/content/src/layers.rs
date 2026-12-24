@@ -926,8 +926,9 @@ impl Layers {
     /// In order: a resource held by the startup Guide; a path served whatever the layers have (as it is, or with the
     /// button prompts' entries merged in);
     /// else a mod's file of the path (made of the copies, or the last layer's), the button prompts' entries merged
-    /// into it when it is the size table; else, for a path no mod has, the button prompts' own files and the texts
-    /// reworded for the PC. Each mod file's first open is logged, [`OPEN_LINES`] at most in all.
+    /// into it when it is the size table, their changes put in when it is the UI layouts; else, for a path no mod has,
+    /// the button prompts' own files and the texts reworded for the PC. Each mod file's first open is logged,
+    /// [`OPEN_LINES`] at most in all.
     #[must_use]
     pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
         let note = self.rebuilds.load(Ordering::SeqCst);
@@ -956,7 +957,7 @@ impl Layers {
             // (none made: the last mod's own table, the prompts' merged in)
             let merged = host_sys::prompts::romfs(&key, Some(&s.host));
             if !s.told.swap(true, Ordering::Relaxed) {
-                let how = if merged.is_some() { " (with the button prompts' sizes merged in)" } else { "" };
+                let how = if merged.is_some() { " (with the button prompts' changes put in)" } else { "" };
                 host_sys::log::info(&format!("mods: {rel} <- {}{how}", s.host.display()));
             }
             return Some(merged.unwrap_or_else(|| s.host.clone()));
@@ -964,12 +965,12 @@ impl Layers {
         let Some((p, host)) = t.find(&key).and_then(|p| p.served().map(|h| (p, h))) else {
             return host_sys::prompts::romfs(&key, None).or_else(|| self.texts().file(&key, None));
         };
-        // (the size table: the prompts' entries merged in)
+        // (the size table and the UI layouts: the prompts' changes put in)
         let merged = host_sys::prompts::romfs(&key, Some(host));
         // (claimed before it is written: the game's threads and content.read's reader open the same paths at once)
         if !p.logged.swap(true, Ordering::Relaxed) && self.logged.fetch_add(1, Ordering::Relaxed) < OPEN_LINES {
             let how = if merged.is_some() {
-                " (with the button prompts' sizes merged in)"
+                " (with the button prompts' changes put in)"
             } else if p.made.is_some() {
                 " (made of the mods' copies)"
             } else {

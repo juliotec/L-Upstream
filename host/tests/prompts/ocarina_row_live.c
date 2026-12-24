@@ -19,6 +19,8 @@ static uint64_t game_prompts_font_at(void) { return 0x20000; }      /* (and the 
 static int act_rows;   /* (In play controls on face buttons) */
 static int game_in_play_moves_hints(void) { return act_rows; }
 static int game_prompts_textures_found(uint32_t *found) { if (found) *found = 0; return 0; }
+__attribute__((unused)) static uint32_t game_prompts_notes_theirs(void) { return 0; }
+__attribute__((unused)) static uint32_t lay_theirs;
 static uint64_t lay_n;
 static volatile LONG romfs_state[3] = {2, 3, 2};   /* (the font and the layouts served; the textures a mod's) */
 static const void *startup_guide;

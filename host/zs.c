@@ -292,6 +292,35 @@ int hos_zs_romfs_stream(const char *rel, int (*fn)(void *arg, const uint8_t *pie
     return ok;
 }
 
+typedef struct {
+    uint8_t *dst;
+    size_t cap, n;
+} ZsHead;
+static int zs_head_piece(void *arg, const uint8_t *p, size_t n) {
+    ZsHead *h = (ZsHead *)arg;
+    const size_t k = n < h->cap - h->n ? n : h->cap - h->n;
+    memcpy(h->dst + h->n, p, k);
+    h->n += k;
+    return h->n < h->cap;
+}
+
+/* (longshot) the first cap bytes the .zs file at a host path (a mod's) holds unpacked, only the blocks they are in decoded:
+   how many (fewer: the file is shorter, or no frame this reads past them) */
+size_t hos_zs_head(const char *path, void *dst, size_t cap) {
+    FILE *f = cap ? fopen(path, "rb") : NULL;
+    if (!f) return 0;
+    ZsHead h = {(uint8_t *)dst, cap, 0};
+    enum { PIECE = 1 << 16 };
+    uint8_t *in = (uint8_t *)malloc(PIECE);
+    ZsStream z = {NULL, (uint8_t *)malloc(ZSTD_DStreamOutSize()), ZSTD_DStreamOutSize(), 1, 1, zs_head_piece, &h, {0}, 0};
+    z.ok = in && z.out;
+    for (size_t n; z.ok && (n = fread(in, 1, PIECE, f)) > 0;) zs_feed(&z, in, n);
+    if (z.ctx) ZSTD_freeDCtx(z.ctx);
+    free(in), free(z.out);
+    fclose(f);
+    return h.n;
+}
+
 static uint64_t content_size(const uint8_t *head, size_t got, uint64_t size) {
     const unsigned long long c = ZSTD_getFrameContentSize(head, got);
     return c == ZSTD_CONTENTSIZE_ERROR ? size : c == ZSTD_CONTENTSIZE_UNKNOWN ? size * 4 : c;
