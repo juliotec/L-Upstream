@@ -115,6 +115,8 @@ void dlss_device_extensions(std::vector<const char*>& want, const std::vector<Vk
 const TemporalEngine* dlss_engine();
 /// Whether the current NGX feature uses Quality mode, for the DLSS model row.
 bool dlss_feature_quality();
+/// The preset the NGX feature drawing now was made with (0 when none: not DLSS, or its feature not made)
+unsigned dlss_feature_preset(long long max_age_ns);
 
 // NVIDIA DLSS Frame Generation through NGX (vk_dlss.cpp): the renderer's frame generation (vk_framegen.cpp) shows and paces
 // the frames DLSS-G makes from the temporal chain's depth, motion and camera. Asked for with RX_VK_DLSS_FG=1 for a run.

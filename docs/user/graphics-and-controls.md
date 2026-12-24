@@ -39,8 +39,8 @@ Your choices are saved with your profile ([where the files go](updates-and-saves
 ## Good starting points
 
 On a first start the **Quality preset** is **Auto (this PC)**: it picks settings for your graphics card and its video
-memory, then fine-tunes the render resolution while play runs. On a Steam Deck it does not fine-tune it: its row holds
-where Auto put it, for the reason under **Auto (this PC)** below. If you change nothing, that is what you get. The **Output resolution** starts at 2560x1440, or at your screen's size where that is smaller, in your screen's shape.
+memory, then fine-tunes the DLSS model, the render resolution and the sharpness while play runs. On a Steam Deck it does
+not fine-tune them: its rows hold where Auto put them, for the reason under **Auto (this PC)** below. If you change nothing, that is what you get. The **Output resolution** starts at 2560x1440, or at your screen's size where that is smaller, in your screen's shape.
 
 | Your PC | Quality preset | Upscaler | Frame generation |
 |---|---|---|---|
@@ -409,10 +409,17 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   drawn can still follow the Upscaler row's own stops, as it does on any PC. A Deck player who wants the frames more than
   the sharpness sets the row by hand and the game leaves it there. A Deck that was already on Auto when this changed keeps
   the row it was given until Auto chooses again: it does that by itself when the card it reports or the screen it starts on
-  changes, and you can make it choose by setting another preset and back to **Auto (this PC)**. Elsewhere, once enough windows of play have been measured, Auto
-  lowers the Render resolution a step while frames are missed with the GPU busy, or raises it while the cap holds with the
-  GPU under half busy: at most two steps. It chooses again when the card or the screen changes; `longshot_log.txt`'s
-  `Auto (this PC)` lines say what it chose and why.
+  changes, and you can make it choose by setting another preset and back to **Auto (this PC)**. Elsewhere, once enough windows of play have been measured, while
+  frames are missed with the GPU busy, Auto lowers one thing at a time: the **DLSS model** to the CNN (on an NVIDIA card
+  running the transformer), then the Render resolution a step, at most two, and **Sharpness** to 0% last (a step smaller
+  with sharpening kept looks crisper than the larger one without, and runs faster). With the cap held and the GPU under half busy it raises the Render resolution a step instead, and a step of its own
+  up is the first undone; never back up after a step down. A **DLSS model** you chose yourself, the transformer (K)
+  included or by the row's reset, stays yours for good and is never lowered. The settings file leaves out a row at its
+  default, so a transformer (K) chosen before this version does not count: choose another model, then K again. Nor is a
+  row set for the run (`--set`) lowered, and what Auto lowers in a run that sets a row of the picture is not saved. The DLSS model is lowered only when the frames measured drew the transformer, and put back
+  if the CNN did not draw; Sharpness is kept where MAKO Scaler draws, since its sharpening costs nothing. What it lowered comes back when you
+  choose Auto or another preset than Custom again. It chooses again
+  when the card or the screen changes; `longshot_log.txt`'s `Auto (this PC)` lines say what it chose and why.
 - **The scaling rows**, in the picture's order: **Output resolution** is the size of the whole frame, HUD included. The
   **Upscaler** fills it from the 3D, whose share is the **Render resolution**. **Off** is no upscaler at all, not even
   the game's own: the fastest choice and the roughest edges (only what **Anti-aliasing** gives them). For DLAA

@@ -231,7 +231,7 @@ TEST_CASE("Auto (this PC) chooses by the card") {
     // ceiling and the no-seesaw rule)
     // (two of the game's own steps down from 100%: 67%, 0.449 of the pixels)
     static constexpr float kTwoDown = 0.67f * 0.67f;
-    const auto windows = [&](Tuning& t, float gpu, float draws, float fps, float cap = 60, float share = 0.67f * 0.67f) {
+    const auto windows = [&](Tuning& t, float gpu, float draws, float fps, float cap = 60, float share = kTwoDown) {
         Load l = LOAD_NONE;
         for (int i = 0; i < kWindows; i++) l = measure(t, gpu, draws, fps, cap, share);
         return l;
@@ -251,28 +251,37 @@ TEST_CASE("Auto (this PC) chooses by the card") {
         expect(windows(t, 17.0f, 900, 40) == LOAD_OVER,
                "40 fps, the GPU at 17 ms of 16.7: over, the GPU's limit though under 75% of the 25 ms frame shown");
         expect(windows(t, 14.0f, 900, 50) == LOAD_CPU, "50 fps, the GPU at 14 ms (under 0.9 of 16.7 and 0.75 of 20): the CPU");
-        // (a smaller picture only where it would reach the cap: the RTX 3060 laptop on a 165 Hz screen with no cap, 75 fps
-        // with the GPU at 9.4 ms at 75%, two steps down 50% (0.444): 3.9 + 4.2 ms, over 6.4: it had gone to 50% for 88 fps)
-        expect(windows(t, 9.4f, 900, 75, 165, (50.0f / 75) * (50.0f / 75)) == LOAD_CPU,
-               "165 Hz uncapped, the GPU at 9.4 ms of a 13.3 ms frame: no smaller picture reaches 165, not over");
+        // (a smaller picture only where it would reach the cap, else the CPU check: the RTX 3060 laptop on a 165 Hz screen with
+        // no cap, 75 fps with the GPU at 9.4 ms at 75%, two steps down 50% (0.444): 3.9 + 4.2 ms, over 6.4)
+        expect(windows(t, 9.4f, 900, 75, 165, (50.0f / 75) * (50.0f / 75)) == LOAD_CPU, "165 Hz uncapped: not over");
         expect(windows(t, 8.0f, 900, 54, 165, (50.0f / 75) * (50.0f / 75)) == LOAD_CPU, "54 fps of 165, the GPU at 8 ms: not over");
-        // (... and where it would: 60 capped, 52 fps with the GPU at 17.5 ms: 1.7 + 7.9 ms)
         expect(windows(t, 17.5f, 900, 52) == LOAD_OVER, "the GPU the limit at 60: over");
-        // (at the smallest step already (share 1): no step reaches the cap. The GPU is the limit all the same (17.5 ms of a
-        // 19.2 ms frame): held, not the CPU (the review of #3370: the game's log said "the CPU holds the frame rate")
-        expect(windows(t, 17.5f, 900, 52, 60, 1.0f) == LOAD_HELD, "the smallest picture already: not over, and not the CPU");
-        // (the cap reached only at two steps down, not one: still over, the tuning makes both; derive from ur::tune_step so
-        // manual 83% on Game's own cannot keep 100% from reaching 67% in two steps)
-        int two_down = ur::tune_step(ur::GAME, ur::tune_step(ur::GAME, RES_FULL, 1), 1);
+        // (at the smallest step already (share 1), or none reaching: the CPU check alone; the GPU busy the whole frame is over)
+        expect(windows(t, 5.0f, 900, 50, 60, 1.0f) == LOAD_CPU, "the smallest picture already, the GPU idle: the CPU");
+        expect(windows(t, 16.0f, 900, 30, 60, 1.0f) == LOAD_CPU,
+               "the smallest picture, 30 fps of 60, the GPU at 16 ms (over 90% of the cap's budget, under 75% of the frame): the CPU");
+        expect(windows(t, 17.5f, 900, 52, 60, 1.0f) == LOAD_OVER, "the smallest picture already, the GPU the limit: over, the other rungs are left");
+        expect(!t.cpu_bound, "the GPU the limit: not flagged CPU-bound");
+        // (40 fps of 60 with the GPU at 17 ms: the CPU holds it; over only through the projection reaching, and flagged so the game can tell)
+        expect(windows(t, 17.0f, 900, 40, 60, 0.33f * 0.33f) == LOAD_OVER && t.cpu_bound, "a CPU-bound over carries the flag");
+        expect(windows(t, 17.0f, 900, 40, 60, 1.0f) == LOAD_CPU && t.cpu_bound, "CPU-bound, nothing reaching: the CPU");
+        expect(windows(t, 19.5f, 900, 50, 144, 1.0f) == LOAD_OVER, "the GPU busy the whole frame, no step reaching: over (the game's reach_gate holds the step)");
+        // (whether a smaller picture reaches the cap is `reaches`, over the last verdict's middle values, for the share of one
+        // step and of two: the game takes the one for the steps it has left, engine_rules reach_gate. The laptop above: 75 fps
+        // with the GPU at 9.4 ms at 75%, two steps down 50% (0.444): 3.9 + 4.2 ms, over 6.4)
+        windows(t, 9.4f, 900, 75, 165);
+        expect(!reaches(t, 165, (50.0f / 75) * (50.0f / 75)), "165 Hz uncapped: no smaller picture reaches 165");
+        // (60 capped, 52 fps with the GPU at 17.5 ms: 1.7 + 7.9 ms)
+        windows(t, 17.5f, 900, 52);
+        expect(reaches(t, 60, kTwoDown) && !reaches(t, 60, 1.0f), "the GPU the limit at 60: two steps reach it, none does not");
+        // (the cap reached only at two steps down, not one: 30 fps with the GPU at 32 ms: 1.3 + 18.0 ms at 75% of the side, 1.3 + 14.4 at 67%)
+        // (derive from ur::tune_step so manual 83% on Game's own cannot keep 100% from reaching 67% in two steps)
+        const int two_down = ur::tune_step(ur::GAME, ur::tune_step(ur::GAME, RES_FULL, 1), 1);
         const float two_down_share = (float)ur::percent(two_down) / (float)ur::percent(RES_FULL);
         expect(two_down == RES_QUALITY && ur::percent(two_down) == 67,
                "two Game's own tune steps down from 100% still reach 67% (manual 83% does not shorten Auto's reach)");
-        expect(windows(t, 32.0f, 900, 30, 60, 0.75f * 0.75f) == LOAD_HELD &&
-                   windows(t, 32.0f, 900, 30, 60, two_down_share * two_down_share) == LOAD_OVER,
-               "a cap two steps away is over; 30 fps with the GPU at 32 ms: 1.3 + 18.0 ms at 75% of the side, 1.3 + 14.4 at 67%");
-        // (144 Hz uncapped, 50 fps with the GPU at 19.5 ms of a 20 ms frame: 0.5 + 8.7 ms is over 7.3, so no step reaches 144;
-        // the GPU is busy for the whole frame: held, never the CPU)
-        expect(windows(t, 19.5f, 900, 50, 144, kTwoDown) == LOAD_HELD, "the GPU the limit, no step reaching the cap: the CPU");
+        windows(t, 32.0f, 900, 30);
+        expect(!reaches(t, 60, 0.75f * 0.75f) && reaches(t, 60, two_down_share * two_down_share), "a cap two steps away, not one");
     }
     {
         Tuning t;
@@ -351,12 +360,91 @@ std::string comments_out(const std::string& text) {
 }
 }  // namespace
 
+TEST_CASE("the two windows that cross a change of the picture are skipped, the third is counted") {
+    using namespace auto_settings;
+    int crossing = 0;
+    // (steady: counted)
+    CHECK(!skip_crossing(crossing, false));
+    // (the window a change is seen in, and the next one: skipped; then counted again)
+    CHECK(skip_crossing(crossing, true));
+    CHECK(skip_crossing(crossing, false));
+    CHECK(!skip_crossing(crossing, false));
+    CHECK(!skip_crossing(crossing, false));
+    // (a second change inside the skipped ones starts the two again)
+    CHECK(skip_crossing(crossing, true));
+    CHECK(skip_crossing(crossing, true));
+    CHECK(skip_crossing(crossing, false));
+    CHECK(!skip_crossing(crossing, false));
+}
+
+TEST_CASE("after a change of the picture no verdict comes from the two windows that cross it") {
+    using namespace auto_settings;
+    // (auto_settings::window, the one auto_tune_measure calls: change seen, skip_crossing, then measure. A GPU-over picture at every window:
+    // the verdict arrives only after the two skipped and kWindows counted ones)
+    Tuning t;
+    int crossing = 0;
+    const auto window = [&](bool changed) {
+        return auto_settings::window(t, crossing, changed, 17.5f, 900, 52, 60, 0.67f * 0.67f);
+    };
+    int windows = 0;
+    Load l = LOAD_NONE;
+    while (l == LOAD_NONE && windows < 100) l = window(windows == 0), windows++;
+    CHECK_MESSAGE(l == LOAD_OVER, "a verdict comes");
+    CHECK_MESSAGE(windows == kCrossingWindows + kWindows, "the verdict is made of windows after the two that cross the change: ", windows);
+    CHECK_MESSAGE(t.n == 0, "gathered again after the verdict");
+    // (a change while gathering throws the gathered windows away, and skips two more)
+    for (int i = 0; i < kWindows - 1; i++) l = window(false);
+    CHECK(l == LOAD_NONE);
+    CHECK(window(true) == LOAD_NONE);
+    CHECK(window(false) == LOAD_NONE);
+    int after = 0;
+    for (l = LOAD_NONE; l == LOAD_NONE && after < 100;) l = window(false), after++;
+    CHECK_MESSAGE(after == kWindows, "all kWindows are counted afresh: ", after);
+}
+
+TEST_CASE("what DLSS drew is the counted windows' alone") {
+    using namespace auto_settings;
+    Tuning t;
+    int crossing = 0;
+    const auto window = [&](Drew drew, float draws = 900) {
+        return auto_settings::window(t, crossing, false, 17.5f, draws, 52, 60, 0.67f * 0.67f, drew);
+    };
+    const auto verdict = [&](Drew drew, int odd, Drew then, float draws) {
+        Load l = LOAD_NONE;
+        for (int i = 0; l == LOAD_NONE && i < 100; i++) {
+            if (i == odd) l = window(then, draws);
+            if (l == LOAD_NONE) l = window(drew);
+        }
+        return l;
+    };
+    // (a loading screen in the middle: a window under 150 draws, not counted, with no DLSS or the other model's)
+    for (int odd : {0, 3, kWindows - 1}) {
+        CHECK((verdict(DREW_E, odd, DREW_NEITHER, 20) == LOAD_OVER && t.drew_e() && !t.drew_k()));
+        CHECK((verdict(DREW_K, odd, DREW_NEITHER, 20) == LOAD_OVER && t.drew_k() && !t.drew_e()));
+        CHECK((verdict(DREW_K, odd, DREW_E, 20) == LOAD_OVER && t.drew_k() && !t.drew_e()));
+        // (a counted window that ends on one: E drew all the same)
+        CHECK((verdict(DREW_E, odd, DREW_NEITHER, 900) == LOAD_OVER && t.drew_e()));
+        // (K and E in one measurement: the transformer's cost is not in all of it)
+        CHECK((verdict(DREW_K, odd, DREW_E, 900) == LOAD_OVER && t.drew_e() && !t.drew_k()));
+    }
+    CHECK((verdict(DREW_NEITHER, -1, DREW_NEITHER, 900) == LOAD_OVER && !t.drew_e() && !t.drew_k()));
+}
+
 TEST_CASE("the renderer reports Auto's facts and makes no rule of its own") {
     const std::string menu = menu_sources();
     for (const char* n : {"::auto_settings::choose(hw)", "auto_fp = ::auto_settings::fingerprint(hw, props.vendorID, props.deviceID);",
-                          "out->auto_fingerprint = auto_fp;", "::auto_settings::measure(auto_tuning,",
-                          "out->auto_load = auto_load.load(std::memory_order_relaxed);"})
+                          "out->auto_fingerprint = auto_fp;", "::auto_settings::window(auto_tuning,",
+                          "const uint64_t verdict = auto_verdict.load(std::memory_order_acquire);",
+                          "out->auto_load = (uint8_t)(verdict & 0xff);", "out->auto_load_serial = (uint32_t)(verdict >> 8);",
+                          // (a rung the game's tuning lowered, Sharpness or the DLSS model, starts the measuring again, as a Render
+                          // resolution step does: each rung waits a whole measurement of the new picture before the next)
+                          "s.sharpness != at_sharpness", "s.dlss_model != at_model",
+                          // (and the windows that cross a change, the one ending then and the next, while DLSS settles the new model
+                          // or mode, are not counted: neither picture's alone)
+                          "crossing, changed"})
         CHECK_MESSAGE(src_has(menu, n), "the renderer's settings no longer have: ", n);
+    CHECK_MESSAGE((src_at(menu, "s.dlss_model != at_model") < src_at(menu, "::auto_settings::window(auto_tuning,")),
+                  "the windows crossing a change are skipped after the change is seen and before any is measured");
     for (const char* gone : {"hand_line(", "auto_chosen", "apply_auto", "apply_preset", "game_options_load", "constexpr int kAutoPreset",
                              "auto_output"})
         CHECK_MESSAGE(!src_has(menu, gone), gone, " is back: the game makes Auto (this PC)'s rules and keeps its lines");
@@ -378,24 +466,25 @@ TEST_CASE("the renderer reports Auto's facts and makes no rule of its own") {
     // (auto_tune_measure: measured only under Auto with Frame generation off; RX_VK_AUTO_TUNE read with the switches' bool
     // rule; a Steam Deck's verdict measured and said, never published: one gate, in this order, one publish)
     const std::string tune = comments_out(src_block(menu, "void auto_tune_measure(double gpu_ms, double draws, double fps) {"));
-    for (const char* n : {"s.quality_preset != kAutoPreset || framegen_running()", "auto_tuning = {}", "env_on_or(\"RX_VK_AUTO_TUNE\", 1)",
+    for (const char* n : {"s.quality_preset != kAutoPreset || framegen_running()", "at_resolution = s.resolution", "env_on_or(\"RX_VK_AUTO_TUNE\", 1)",
                           "const bool publish = ::auto_settings::publish_load(auto_choice.deck, load);",
                           "if (last_said != (int)load) last_said = (int)load, logf(", "if (!publish) return;",
-                          "auto_load.store((uint8_t)load", "auto_load_serial.fetch_add(1"})
+                          "const uint64_t serial = (auto_verdict.load(std::memory_order_relaxed) >> 8) + 1;",
+                          "auto_verdict.store(serial << 8 | (uint8_t)load", "dlss_feature_preset(age_ns)"})
         CHECK_MESSAGE(src_has(tune, n), "auto_tune_measure no longer has: ", n);
     CHECK_MESSAGE(!src_has(tune, "env_int(\"RX_VK_AUTO_TUNE\""), "RX_VK_AUTO_TUNE is read as a number again: env_int ignores off, false and no");
     const size_t said = tune.find("last_said = (int)load"), gate = tune.find("publish_load(auto_choice.deck, load)"),
-                 ret = tune.find("if (!publish) return;"), store = tune.find("auto_load.store((uint8_t)load"),
-                 serial = tune.find("auto_load_serial.fetch_add(1");
-    CHECK_MESSAGE((gate < said && said < ret && ret < store && store < serial), "the order through the Deck's gate is gone");
-    CHECK_MESSAGE((src_count(tune, "auto_load.store(") == 1 && src_count(tune, "auto_load_serial.fetch_add(") == 1),
+                 ret = tune.find("if (!publish) return;"), serial = tune.find("const uint64_t serial = (auto_verdict.load("),
+                 store = tune.find("auto_verdict.store(serial");
+    CHECK_MESSAGE((gate < said && said < ret && ret < serial && serial < store), "the order through the Deck's gate is gone");
+    CHECK_MESSAGE((src_count(tune, "auto_verdict.store(") == 1),
                   "the verdict is published more than once: a Deck's ladder could be stepped around the gate");
-    CHECK_MESSAGE(std::regex_search(tune, std::regex(R"(if \(!publish\) return;\s*auto_load\.store\(\(uint8_t\)load[^;]*;\s*)"
-                                                     R"(auto_load_serial\.fetch_add\(1[^;]*;)")),
+    CHECK_MESSAGE(std::regex_search(tune, std::regex(R"(if \(!publish\) return;\s*const uint64_t serial = \(auto_verdict\.load\([^;]*;\s*)"
+                                                     R"(auto_verdict\.store\(serial << 8 \| \(uint8_t\)load[^;]*;)")),
                   "the guard's return and the publish are no longer one run of statements");
     CHECK_MESSAGE(!src_has(src_block(tune, "if (auto_choice.deck != ::gpu_clock::kNotDeck) {"), "return"),
                   "the Deck's block returns instead of going on to measure and say the verdict");
-    const size_t measured = src_at(tune, "::auto_settings::measure(auto_tuning,");
+    const size_t measured = src_at(tune, "::auto_settings::window(auto_tuning,");
     CHECK_MESSAGE((src_at(tune, "if (auto_choice.deck != ::gpu_clock::kNotDeck) {") < measured && measured < gate),
                   "the measurement is no longer between the Deck's block and the publish gate");
     CHECK_MESSAGE(!std::regex_search(tune.substr(ret), std::regex("(handheld|integrated|deck_variant|kNotDeck)")),

@@ -153,6 +153,21 @@ namespace {
 // once the frames that used it are done on the GPU)
 std::atomic<bool> nr_closing{false};
 std::atomic<uint64_t> nr_close_presents{0};   // (the frames presented since, counted by the recording thread: still drawing?)
+// (the preset the feature draws with, 0 with none or while its evaluation fails: the Auto tuning reads it from the replay
+// thread, the feature is made and let go on the recording thread)
+std::atomic<unsigned> feature_drawn_preset{0};
+// (steady_clock ns of the last evaluation that succeeded: the preset counts as drawn only while that is recent, so frames
+// that return after prepare without evaluating (a fallback) do not leave a stale one)
+std::atomic<long long> feature_drawn_at_ns{0};
+long long steady_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+/// What the feature draws with now, on either queue: its preset at each evaluation that succeeds, 0 where one failed or
+/// the feature is gone.
+void note_drawn(unsigned preset) {
+    feature_drawn_preset.store(preset, std::memory_order_relaxed);
+    feature_drawn_at_ns.store(preset ? steady_ns() : 0, std::memory_order_relaxed);
+}
 std::atomic<bool> feature_quality{false};   // (the DLSS model row reads the active NGX mode from another thread)
 
 struct Image : TemporalImage { VmaAllocation memory = nullptr; uint64_t nr_bytes = 0; };
@@ -1519,6 +1534,7 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
         temporal_later([old] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
         s.feature = nullptr;
         feature_quality.store(false, std::memory_order_relaxed);
+        note_drawn(0);
     }
     // (each mode's hint comes from the settled model and the heap rule. 0: NVIDIA's own per mode)
     static_assert(NVSDK_NGX_DLSS_Hint_Render_Preset_K == 11 && NVSDK_NGX_DLSS_Hint_Render_Preset_L == 12 &&
@@ -1554,12 +1570,14 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
         if (tried++ < times) {
             if (s.feature) NVSDK_NGX_VULKAN_ReleaseFeature(s.feature);
             s.feature = nullptr;
+            note_drawn(0);
             r = (NVSDK_NGX_Result)result;
         }
     }
     if (NVSDK_NGX_FAILED(r) || !s.feature) {
         logf("vk: NVIDIA DLSS: its feature was not made (%#x) for %ux%u -> %ux%u", (unsigned)r, max_w, max_h, ow, oh);
         s.feature = nullptr;
+        note_drawn(0);
         // (out of video memory while menu switches had old features still waiting to be let go is often temporary: tried
         // again after a bounded interval. Any other failure, or the last of them, keeps the game's upscale until a DLSS
         // setting changes)
@@ -1579,6 +1597,8 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     s.feature_aa = mode == NVSDK_NGX_PerfQuality_Value_DLAA;
     s.feature_want_aa = aa;
     feature_quality.store(quality, std::memory_order_relaxed);
+    // (the drawn preset stays clear until an evaluation of this feature succeeds: not the old feature's, not this one's made)
+    note_drawn(0);
     s.features_made++;
     logf("vk: NVIDIA DLSS: feature create size %ux%u (%s), input resources %ux%u", create_w, create_h,
          largest_w ? "the largest render size it is given" : "recommended", max_w, max_h);
@@ -1623,6 +1643,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
         if (r != s.eval_result || ++s.eval_repeats % 600 == 0)
             logf("vk: NVIDIA DLSS: its evaluation failed (%#x)", (unsigned)r);
         if (r != s.eval_result) s.eval_result = r, s.eval_repeats = 0;
+        note_drawn(0);   // (the game's upscale draws, not DLSS)
         // (half a second of them in a row: the feature is let go once, and prepare makes a new one for the next frame)
         if (s.eval_repeats == 30) {
             logf("vk: NVIDIA DLSS: 30 evaluations in a row failed: its feature is made again");
@@ -1631,6 +1652,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
         return false;
     }
     s.eval_result = NVSDK_NGX_Result_Success;
+    note_drawn(s.feature_preset);
     {
         VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
@@ -1653,6 +1675,7 @@ void release() {
     temporal_later([old] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
     s.feature = nullptr;
     feature_quality.store(false, std::memory_order_relaxed);
+    note_drawn(0);
     s.feature_rw = s.feature_rh = s.feature_ow = s.feature_oh = s.min_rw = s.min_rh = 0;
 }
 
@@ -1903,6 +1926,7 @@ bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {
     const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(c, st().feature, st().params, &ep);
     note_other_work();
     async_barrier(c);
+    note_drawn(NVSDK_NGX_FAILED(r) ? 0 : st().feature_preset);
     return !NVSDK_NGX_FAILED(r) || async_fail("its evaluation failed", (unsigned)r);
 }
 /// The kept job to the compute queue, behind the recording with its inputs (after, on the recordings' timeline)
@@ -2007,6 +2031,12 @@ void dlss_async_due(uint64_t sent) {
 bool dlss_built() { return true; }
 const TemporalEngine* dlss_engine() { return &kEngine; }
 bool dlss_feature_quality() { return feature_quality.load(std::memory_order_relaxed); }
+unsigned dlss_feature_preset(long long max_age_ns) {
+    // (0 unless an evaluation succeeded within max_age_ns, a couple of frames: a frame the game's upscale drew, with no
+    // evaluation to fail, did not draw it)
+    return steady_ns() - feature_drawn_at_ns.load(std::memory_order_relaxed) < max_age_ns ?
+               feature_drawn_preset.load(std::memory_order_relaxed) : 0u;
+}
 
 void dlss_instance_extensions(std::vector<const char*>& want, const std::vector<VkExtensionProperties>& all) {
     if (env_switch("RX_VK_DLSS") == 0) return;
@@ -2866,6 +2896,7 @@ void dlss_nr_retry() { nr_issue_set(dlss_nr::Issue::not_built); }
 
 const TemporalEngine* dlss_engine() { return nullptr; }
 bool dlss_feature_quality() { return false; }
+unsigned dlss_feature_preset(long long) { return 0u; }
 void dlss_probe() {}
 void dlss_retry() {}
 int dlss_ngx_ready() { return 0; }

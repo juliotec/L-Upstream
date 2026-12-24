@@ -182,45 +182,89 @@ inline uint64_t fingerprint(const Hardware& h, uint32_t vendor_id, uint32_t devi
     return f;
 }
 
-// Measured in play, for the game's tuning (longshot-game engine_rules auto_tune, which steps the Render resolution): each
+// Measured in play, for the game's tuning (longshot-game engine_rules auto_tune, which lowers the DLSS model, the Render
+// resolution, then Sharpness, or steps the Render resolution up): each
 // window is the replay's 120 presents (vk_replay.cpp): the GPU's time a frame, the draws a frame and the frame rate. Only
 // windows of play count (150 draws a frame or more, as the control bridge's "play"; menus and loading screens draw fewer).
 // After kWindows of them, their middle values say (LsRendererStatus.auto_load, game/settings_caps.h LS_LOAD_*):
-// - frames missed (under 95% of the cap) and the GPU over 90% of the cap's frame time: OVER, a smaller picture would help,
-//   where it would reach the cap: the frame shown less the GPU's time, plus that time at the smallest picture two steps down
-//   (lightest_share: its pixels' share of now's, as engine_rules auto_tune steps), within the cap's frame time again. A
-//   165 Hz screen with no cap (an RTX 3060 laptop at 75 fps, the GPU at 9.4 ms of 13.3) went 75% -> 67% -> 50% for 88 fps,
-//   far from 165
+// - frames missed (under 95% of the cap) and the GPU over 90% of the cap's frame time, the CPU not holding the frame rate
+//   (below): OVER. Whether a smaller picture would reach the cap is `reaches`, reported for one step and for two
 // - else, frames missed with the GPU idle for a quarter of the frame shown or more: CPU, the game's threads or the replay
 //   hold it, and a smaller picture would not help (that laptop)
 // - the cap held and the GPU under 50% of its frame time: ROOM
 // - else: HELD (the GPU busy the whole frame where no smaller picture reaches the cap among them)
 constexpr int kWindows = 8;
 enum Load : int { LOAD_NONE = 0, LOAD_OVER = 1, LOAD_CPU = 2, LOAD_ROOM = 3, LOAD_HELD = 4 };
+// The windows that cross a change of the picture (the Render resolution, the upscaler, Sharpness or the DLSS model) are not
+// counted: the one that ends at the change held the old picture for part of it, and the next one can too, since DLSS takes
+// a new model or mode only once the row has held it 30 frames (vk_dlss.cpp kPresetSettle). `changed`: this window's picture
+// is not the last one's. True: skip this window; the first counted one is the third after the change.
+constexpr int kCrossingWindows = 2;
+inline bool skip_crossing(int& crossing, bool changed) {
+    if (changed) crossing = kCrossingWindows;
+    if (crossing <= 0) return false;
+    --crossing;
+    return true;
+}
+
+/// What DLSS drew at a window's end: preset K, preset E, or neither (another preset or engine, or a loading screen).
+enum Drew : int { DREW_NEITHER = 0, DREW_K = 1, DREW_E = 2 };
+
 struct Tuning {
     float gpu_ms[kWindows] = {}, fps[kWindows] = {};
     int n = 0;          // (play windows gathered since the last verdict, or since the picture changed)
+    bool cpu_bound = false;   // (the last verdict's frames: the GPU idle a quarter of the frame shown, OVER only through `reaches_at`)
     float gpu_mid = 0, fps_mid = 0;   // (the middle values the last verdict was made on: for the log)
+    int drew = 0;   // (Drew's bits: what DLSS drew at the end of the counted windows, the last verdict's until the next one starts)
+    bool drew_k() const { return drew == DREW_K; }   // (K and never E: the transformer's cost is in the measurement)
+    bool drew_e() const { return drew & DREW_E; }    // (E at least once: one window that ends on a loading screen is no failure)
 };
 inline float middle(float* v, int n) {   // (the median; sorts v)
     for (int i = 1; i < n; i++)
         for (int j = i; j > 0 && v[j] < v[j - 1]; j--) { const float t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
     return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
 }
+// Whether a smaller picture, `share` of the pixels of now's (the Render resolution's steps the game would make, engine_rules
+// auto_tune), would reach the cap: the frame shown less the GPU's time, plus that time at the smaller picture, within the
+// cap's frame time again. A 165 Hz screen with no cap (an RTX 3060 laptop at 75 fps, the GPU at 9.4 ms of 13.3) went
+// 75% -> 67% -> 50% for 88 fps, far from 165
+inline bool reaches_at(float g, float frame, float budget, float share) {
+    const float rest = frame > g ? frame - g : 0.0f;
+    return rest + g * share <= budget / 0.95f;
+}
+// ... over the last verdict's middle values
+inline bool reaches(const Tuning& t, float cap_fps, float share) {
+    return t.fps_mid > 0 && cap_fps > 0 && reaches_at(t.gpu_mid, 1000.0f / t.fps_mid, 1000.0f / cap_fps, share);
+}
 // One window: LOAD_NONE while gathering, else what the windows say. cap_fps: the cap the game runs to (the display's refresh
 // when uncapped)
-inline Load measure(Tuning& t, float gpu_ms, float draws, float fps, float cap_fps, float lightest_share) {
+inline Load measure(Tuning& t, float gpu_ms, float draws, float fps, float cap_fps, float two_down_share, Drew drew = DREW_NEITHER) {
     if (draws < 150 || !(gpu_ms > 0) || !(fps > 0) || !(cap_fps > 0)) return LOAD_NONE;
     t.gpu_ms[t.n] = gpu_ms, t.fps[t.n] = fps;
+    t.drew = (t.n ? t.drew : 0) | drew;
     if (++t.n < kWindows) return LOAD_NONE;
     const float g = middle(t.gpu_ms, t.n), f = middle(t.fps, t.n), budget = 1000.0f / cap_fps;
     t.n = 0, t.gpu_mid = g, t.fps_mid = f;
     const bool missed = f < cap_fps * 0.95f;
-    const float frame = 1000.0f / f, rest = frame > g ? frame - g : 0.0f;
-    if (missed && g > 0.9f * budget && rest + g * lightest_share <= budget / 0.95f) return LOAD_OVER;
-    if (missed && g < 0.75f * frame) return LOAD_CPU;
+    const float frame = 1000.0f / f;
+    // (OVER where the CPU does not hold the frame rate, or a smaller picture, at most two steps down (two_down_share: its
+    // pixels' share of now's), would reach the cap all the same: the GPU idle for a quarter of the frame shown is the CPU's,
+    // whatever the budget. Which steps are left is the game's count (engine_rules Tuning), not the renderer's, so how far
+    // each reaches is `reaches`, one bit for one step and one for two, beside the verdict (LS_LOAD_REACH_*))
+    const bool cpu = missed && g < 0.75f * frame;
+    t.cpu_bound = cpu;
+    if (missed && g > 0.9f * budget && (!cpu || reaches_at(g, frame, budget, two_down_share))) return LOAD_OVER;
+    if (cpu) return LOAD_CPU;
     if (!missed && g < 0.5f * budget) return LOAD_ROOM;
     return LOAD_HELD;
+}
+// One play window as the renderer takes it (vk_auto.cpp auto_tune_measure, and the test that runs it): a change of the picture
+// gathers afresh and skips the windows crossing it; else measure
+inline Load window(Tuning& t, int& crossing, bool changed, float gpu_ms, float draws, float fps, float cap_fps, float two_down_share,
+                   Drew drew = DREW_NEITHER) {
+    if (changed) t = {};
+    if (skip_crossing(crossing, changed)) return LOAD_NONE;
+    return measure(t, gpu_ms, draws, fps, cap_fps, two_down_share, drew);
 }
 
 // Whether this run's measured verdict becomes a fact the game can step on (LsRendererStatus.auto_load, which

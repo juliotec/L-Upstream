@@ -112,6 +112,18 @@ pub const ROW_OUTPUT_FORCED: u32 = 1 << 3;
 pub const ROW_FILTER_UNNEEDED: u32 = 1 << 4;
 /// The heap and active DLSS mode make the model row's K draw as CNN (E).
 pub const ROW_DLSS_SMALL_VRAM: u32 = 1 << 5;
+/// `LsRendererStatus.auto_load`: the bits of the verdict (`LS_LOAD_*`), the high ones beside it say what DLSS drew.
+pub const LOAD_MASK: u8 = 0x07;
+/// `auto_load`: beside Over, the frame rate is held by the CPU (the GPU idle a quarter of the frame shown); Over only where a smaller picture would reach the cap.
+pub const LOAD_CPU_BOUND: u8 = 0x08;
+/// `auto_load`: a picture one Render resolution step smaller would reach the cap.
+pub const LOAD_REACH_1: u8 = 0x10;
+/// `auto_load`: a picture two steps smaller would reach the cap.
+pub const LOAD_REACH_2: u8 = 0x20;
+/// `auto_load`: DLSS drew preset E (the CNN) at the end of every window the verdict counted (one sample a window).
+pub const LOAD_DREW_E: u8 = 0x40;
+/// `auto_load`: DLSS drew preset K (the transformer) at the end of every window the verdict counted (one sample a window).
+pub const LOAD_DREW_K: u8 = 0x80;
 /// Steam Deck / handheld APU: handheld frame-rate divisor hints apply.
 pub const ROW_HANDHELD: u32 = 1 << 6;
 /// Frame generation holds NVIDIA Reflex at On over the row's Off.
@@ -1468,6 +1480,16 @@ mod tests {
             ("LS_ROW_VRS_BOOTED", ROW_VRS_BOOTED),
         ] {
             assert!(CAPS_H.contains(&format!("{name} = 1u << {}", bit.trailing_zeros())), "{name}: the header's bit");
+        }
+        for (name, value) in [
+            ("LS_LOAD_MASK", LOAD_MASK),
+            ("LS_LOAD_CPU_BOUND", LOAD_CPU_BOUND),
+            ("LS_LOAD_REACH_1", LOAD_REACH_1),
+            ("LS_LOAD_REACH_2", LOAD_REACH_2),
+            ("LS_LOAD_DREW_E", LOAD_DREW_E),
+            ("LS_LOAD_DREW_K", LOAD_DREW_K),
+        ] {
+            assert!(CAPS_H.contains(&format!("{name} = {value:#04x}")), "{name}: the header's value");
         }
         assert!(CAPS_H.contains("uint8_t custom; "), "LsSize's custom");
         assert_eq!(std::mem::size_of::<LsEffectStatus>(), 8 + FX_WHY_BYTES);

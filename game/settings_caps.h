@@ -139,11 +139,22 @@ typedef struct LsCapabilities {
    game runs to, or the display's refresh uncapped) */
 enum {
     LS_LOAD_NONE = 0,      /* nothing measured yet */
-    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time, and a smaller
-                              picture (two steps down) would reach the cap */
+    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time, the CPU
+                              not the limit; LS_LOAD_REACH_* say whether a smaller picture would reach the cap */
     LS_LOAD_CPU = 2,       /* else frames missed, the GPU idle a quarter of the frame shown: the CPU holds it */
     LS_LOAD_ROOM = 3,      /* the cap held, the GPU under 50% of its frame time */
     LS_LOAD_HELD = 4       /* none of them (the GPU the limit where no smaller picture reaches the cap among them) */
+};
+/* (auto_load's high bits, beside LS_LOAD_*: whether a smaller picture reaches the cap, and what DLSS drew at the end of every window the verdict counted (one sample a window); both clear: another
+   preset, or not DLSS) */
+enum {
+    LS_LOAD_MASK = 0x07,
+    LS_LOAD_CPU_BOUND = 0x08, /* beside OVER: the GPU was idle a quarter of the frame shown (the CPU holds the frame rate); OVER
+                                 only because a smaller picture would reach the cap */
+    LS_LOAD_REACH_1 = 0x10,  /* a smaller picture one Render resolution step down would reach the cap */
+    LS_LOAD_REACH_2 = 0x20,  /* ... two steps down */
+    LS_LOAD_DREW_E = 0x40,   /* the feature drew preset E (the CNN) */
+    LS_LOAD_DREW_K = 0x80    /* the feature drew preset K (the transformer) */
 };
 
 /* (LsRendererStatus.upscaler: the vendor's upscaler that runs now) */
@@ -174,7 +185,7 @@ typedef struct LsRendererStatus {
                                  still open, the game's question next */
     uint8_t pipeline_list;    /* Save my pipeline list: 0 not saved this run, 1 saving, 2 saved, 3 not saved (its press) */
     uint8_t auto_load;        /* LS_LOAD_*: what the last play windows measured, under the Quality preset Auto (this PC):
-                                 the game's tuning steps the Render resolution by it (engine_rules auto_tune) */
+                                 the game's tuning lowers a rung or steps the Render resolution by it (engine_rules auto_tune) */
     uint32_t auto_load_serial; /* moves on with each measurement: the game takes each once */
     /* (the rows' lines the game words, #2434: the renderer's state, each by its own enum) */
     uint8_t fg_maker;         /* who makes the frames now: vk_framegen.h FgMaker (0 none, 1 built-in, 2 DLSS, 3 FSR 3.1,

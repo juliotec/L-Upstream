@@ -57,6 +57,10 @@ struct State {
 State state;
 State& st() { return state; }
 std::atomic<bool> feature_quality{false};
+std::atomic<unsigned> feature_drawn_preset{0};   // (vk_dlss.cpp's: the preset the evaluation drew, and when)
+std::atomic<long long> feature_drawn_at_ns{0};
+long long steady_ns() { return 1; }
+#include "cut/dlss_note_drawn.inc"
 std::atomic<bool> present_native_pq{false};
 bool temporal_hdr_input() { return false; }   // (vk_temporal.cpp: DLAA before the bloom, not in this fixture)
 bool prewarm = true;   // (RX_VK_DLSS_PREWARM, on by default)
@@ -140,9 +144,10 @@ struct NVSDK_NGX_VK_DLSS_Eval_Params {
 };
 NVSDK_NGX_Resource_VK resource(int, bool) { return {}; }
 NVSDK_NGX_Handle* evaluated = nullptr;
+NVSDK_NGX_Result evaluate_result = 0;
 NVSDK_NGX_Result NGX_VULKAN_EVALUATE_DLSS_EXT(int, NVSDK_NGX_Handle* feature, void*, NVSDK_NGX_VK_DLSS_Eval_Params*) {
     evaluated = feature;
-    return 0;
+    return evaluate_result;
 }
 void async_barrier(int) {}
 bool async_fail(const char*, unsigned = 0) { return false; }
@@ -173,6 +178,11 @@ TEST_CASE("async DLSS runs the one feature prepare made, on the compute queue") 
         REQUIRE((call(2294, 960, iw, ih) == 2 && state.feature));
         evaluated = nullptr;
         CHECK((async_evaluate(1, {}) && evaluated == state.feature && creations == 1));
+        // (what it drew, read by the Auto tuning: the feature's preset, none once an evaluation fails)
+        CHECK((feature_drawn_preset == p && feature_drawn_at_ns != 0));
+        evaluate_result = 1;
+        CHECK((!async_evaluate(1, {}) && feature_drawn_preset == 0));
+        evaluate_result = 0;
     }
 }
 TEST_CASE("the DLSS feature's size, mode, preset and retries") {

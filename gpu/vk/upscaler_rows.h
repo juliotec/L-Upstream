@@ -147,6 +147,8 @@ inline bool fsr4_model_fixed(int upscaler) { return upscaler != FSR4; }
 enum { MODEL_K = 0, MODEL_M = 1, MODEL_L = 2, MODEL_DEFAULT = 3, MODEL_E = 4, MODEL_F = 5, kModels = 6 };
 /// Preset E, NVIDIA's last CNN model (vk_dlss.cpp checks the number against the SDK's)
 constexpr unsigned kPresetE = 5;
+/// Preset K, the transformer the row's K asks for (model_preset)
+constexpr unsigned kPresetK = 11;
 /// Below 7 GiB, the K row uses E in every mode (#1096). Extend this to heaps below 9 GiB only for the measured NGX
 /// MaxQuality mode (mode 2), including when Auto uses that feature. A heap of zero means its size is unknown.
 inline bool cnn_for_vram(int model, uint64_t vram, bool quality = false) {

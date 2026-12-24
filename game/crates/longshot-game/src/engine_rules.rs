@@ -230,8 +230,8 @@ pub fn auto_resolution_for(auto: AutoChoice, running: i64, res: i64) -> Option<i
 /// `measure`): a fact, whatever the settings say; what to do with it is [`auto_tune`]'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Load {
-    /// Frames missed (under 95 % of the cap) with the GPU over 90 % of the cap's frame time, where a smaller picture (two
-    /// steps down) would reach the cap.
+    /// Frames missed (under 95 % of the cap) with the GPU over 90 % of the cap's frame time, the CPU not the limit.
+    /// Whether a smaller picture would reach the cap is the renderer's other two bits ([`reach_gate`]).
     Over,
     /// Else frames missed, the GPU idle a quarter of the frame shown or more: the CPU holds it.
     CpuBound,
@@ -255,34 +255,148 @@ impl Load {
     }
 }
 
-/// The most steps Auto (this PC)'s tuning makes on one PC.
+/// The most Render resolution steps Auto (this PC)'s tuning makes on one PC.
 pub const AUTO_MAX_STEPS: i64 = 2;
 
-/// Auto (this PC)'s tuning so far, kept in the `auto_steps` setting (`<steps>,<went_down>`) so a restart keeps the
-/// no-seesaw rule: at most [`AUTO_MAX_STEPS`] steps, never one up after one down.
+/// A setting Auto (this PC)'s tuning lowers when frames are missed and the GPU is why ([`AUTO_RUNGS`]). Measured at
+/// 4K in Hyrule Field on an RTX 5080, where 67 % to 100 % Render resolution cost 0.3 ms of a 3.9 ms frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rung {
+    /// Sharpness to 0 % (the tier's 30 to 50 %): 0.2 ms.
+    Sharpness,
+    /// The DLSS model from the transformer (K) to NVIDIA's CNN ([`DLSS_MODEL_CNN`]): 0.7 ms, 11 % more frames. With DLSS
+    /// beside the next frame (`RX_VK_ASYNC_DLSS`, now the default): 0.3 ms, 5 % more frames at 4K on an RTX 3080 Ti.
+    DlssModel,
+    /// The Render resolution one step smaller, at most [`AUTO_MAX_STEPS`] steps.
+    Resolution,
+}
+
+/// The order Auto (this PC)'s tuning lowers its rungs in, one a measurement; the way back up is the other way round.
+/// Sharpness last: a Render resolution a step smaller with sharpening kept drew crisper and faster than the larger one
+/// at Sharpness 0 % (Radeon 860M, 1080p, every upscaler: 2 to 6 % more frames, where Sharpness to 0 % alone gave
+/// about 1 %, nothing with MAKO). Reorder it here, and only here: no setting chooses it.
+pub const AUTO_RUNGS: [Rung; 3] = [Rung::DlssModel, Rung::Resolution, Rung::Sharpness];
+
+/// The DLSS model row's value for NVIDIA's CNN, preset E (`upscaler_rows.h` `MODEL_E`); its transformer K is 0.
+pub const DLSS_MODEL_CNN: i64 = 4;
+
+impl Rung {
+    /// Its bit in [`Tuning::lowered`] (the Render resolution's steps are counted in [`Tuning::steps`]).
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Sharpness => 1,
+            Self::DlssModel => 2,
+            Self::Resolution => 0,
+        }
+    }
+}
+
+/// Whether the DLSS model rung changes what runs: DLSS runs (`running`, as [`running_upscaler`] says: none on AMD,
+/// Intel or a card without it), its row is the transformer K (another is the player's), and the row decides the model:
+/// `held`, the renderer's status says K already draws as the CNN on this card in DLSS's mode now
+/// (`LS_ROW_DLSS_SMALL_VRAM`, `upscaler_rows.h` `cnn_for_vram`) or `RX_VK_DLSS_PRESET` holds the row.
+#[must_use]
+pub fn dlss_model_lowers(running: i64, model: i64, held: bool) -> bool {
+    running == up::DLSS && model == 0 && !held
+}
+
+/// In [`Tuning::lowered`]: the player chose the DLSS model row (any value, K too), so it is theirs and no rung of
+/// Auto's; kept when Auto's tuning begins again ([`Tuning::chosen_only`]).
+pub const MODEL_CHOSEN: u8 = 4;
+
+/// In [`Tuning::lowered`]: Auto set the CNN and the frames after it did not draw preset E (DLSS's feature was not made, or
+/// DLSS stopped running): K put back, and the rung not tried again until Auto's tuning begins again.
+pub const MODEL_UNDRAWN: u8 = 8;
+
+/// In [`Tuning::lowered`]: the CNN Auto set was drawn (a measurement counted preset E): only then is it kept over a
+/// restart. Until then a restart puts K back, so quitting before the first verdict leaves no CNN that never drew.
+pub const MODEL_DREW: u8 = 16;
+
+/// Auto (this PC)'s tuning so far, kept in the `auto_steps` setting (`<steps>,<went_down>[,<lowered>[,<undoing>]]`) so
+/// a restart keeps the no-seesaw rule: at most [`AUTO_MAX_STEPS`] steps down, never one up after one down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Tuning {
-    /// The steps made.
+    /// The Render resolution steps made: up while none was down, else down, unless `undoing`.
     pub steps: i64,
-    /// One of them was down.
+    /// One of them, or a rung, was down.
     pub went_down: bool,
+    /// The rungs it lowered ([`Rung::bit`]): only those are its own to put back; and [`MODEL_CHOSEN`].
+    pub lowered: u8,
+    /// After a step down, `steps` still counts its own steps up, undone one a measurement before any rung.
+    pub undoing: bool,
 }
 
 impl Tuning {
-    /// `auto_steps`'s text read (`"2,1"`); none for anything else.
+    /// `auto_steps`'s text read (`"2,1"`, `"1,1,3"`, `"1,1,0,1"`); none for anything else.
     #[must_use]
     pub fn parse(text: &str) -> Self {
         let mut it = text.trim().split(',').map(|p| p.trim().parse::<i64>().ok());
         match (it.next().flatten(), it.next().flatten()) {
-            (Some(s), Some(d)) => Self { steps: s.max(0), went_down: d != 0 },
+            (Some(s), Some(d)) => Self {
+                steps: s.max(0),
+                went_down: d != 0,
+                lowered: it.next().flatten().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
+                undoing: d != 0 && s > 0 && it.next().flatten().is_some_and(|u| u != 0),
+            },
             _ => Self::default(),
         }
     }
 
-    /// As `auto_steps` keeps it.
+    /// As `auto_steps` keeps it (a file from before the rungs reads the same).
     #[must_use]
     pub fn text(self) -> String {
-        format!("{},{}", self.steps, u8::from(self.went_down))
+        let (s, d, l) = (self.steps, u8::from(self.went_down), self.lowered);
+        if self.undoing {
+            format!("{s},{d},{l},1")
+        } else if l == 0 {
+            format!("{s},{d}")
+        } else {
+            format!("{s},{d},{l}")
+        }
+    }
+
+    /// Its own steps up still to undo.
+    #[must_use]
+    pub const fn ups(self) -> i64 {
+        if !self.went_down || self.undoing { self.steps } else { 0 }
+    }
+
+    /// Begun again: nothing made, the player's DLSS model kept theirs.
+    #[must_use]
+    pub const fn chosen_only(self) -> Self {
+        Self { steps: 0, went_down: false, lowered: self.lowered & MODEL_CHOSEN, undoing: false }
+    }
+
+    /// Whether the CNN was tried and did not draw ([`MODEL_UNDRAWN`]).
+    #[must_use]
+    pub const fn model_undrawn(self) -> bool {
+        self.lowered & MODEL_UNDRAWN != 0
+    }
+
+    /// Whether the CNN Auto set was seen drawing ([`MODEL_DREW`]).
+    #[must_use]
+    pub const fn model_drew(self) -> bool {
+        self.lowered & MODEL_DREW != 0
+    }
+
+    /// Whether the player chose the DLSS model row.
+    #[must_use]
+    pub const fn model_chosen(self) -> bool {
+        self.lowered & MODEL_CHOSEN != 0
+    }
+
+    /// Whether it lowered `r`.
+    #[must_use]
+    pub const fn has_lowered(self, r: Rung) -> bool {
+        self.lowered & r.bit() != 0
+    }
+
+    /// `r` no longer its own to put back (the player chose it since).
+    pub const fn forget(&mut self, r: Rung) {
+        self.lowered &= !r.bit();
+        if matches!(r, Rung::DlssModel) {
+            self.lowered &= !MODEL_DREW;
+        }
     }
 }
 
@@ -291,6 +405,8 @@ impl Tuning {
 pub enum Tuned {
     /// The Render resolution to this: one step lighter or heavier.
     Step(i64),
+    /// This rung to its lighter value (Sharpness 0, the DLSS model [`DLSS_MODEL_CNN`]).
+    Lower(Rung),
     /// The CPU holds the frame rate: nothing changed, done for this run (not for good: early in play pipelines may
     /// still compile and textures stream in).
     CpuBound,
@@ -320,26 +436,91 @@ pub fn tune_step(u: i64, v: i64, dir: i64) -> i64 {
     i64::from(host_sys::upscaler_spec::step_twelfth(spec_for(u).auto_tune_twelfths, v, dir))
 }
 
-/// Auto (this PC)'s tuning in play (the renderer's `auto_settings.h` rules, the game's now): `u` the upscaler that runs,
-/// `res` the Render resolution. One step smaller where frames are missed and the GPU is why; one larger, up to
-/// [`best_step`], with room to spare and no step down before; at most [`AUTO_MAX_STEPS`]; else settled. `None`: no steps
-/// to move along (Auto's dynamic share): nothing done.
+/// The Render resolution steps Auto (this PC)'s tuning can still take: both, less the ones made; two while it undoes its own
+/// steps up (they come first, then the tier's two below).
 #[must_use]
-pub fn auto_tune(load: Load, u: i64, res: i64, t: &mut Tuning) -> Option<Tuned> {
+pub const fn steps_left(t: Tuning) -> i64 {
+    if t.ups() > 0 { AUTO_MAX_STEPS } else { AUTO_MAX_STEPS - t.steps }
+}
+
+/// The verdict where the renderer's reachability is taken over the steps Auto has left (the game's count, which the
+/// renderer cannot see: after a restart, or undoing its own steps up, it would diverge): an [`Load::Over`] where a
+/// Render resolution step is left to take and a picture that many steps down (`reach(n)`: the renderer's bit for one or
+/// two) would not reach the cap is [`Load::Held`], as `main`. With none left (the smallest scale, both made, or the run
+/// sets the Render resolution: `res_lowers` false) the other rungs are the game's to take, reached or not.
+#[must_use]
+pub fn reach_gate(
+    load: Load,
+    u: i64,
+    res: i64,
+    t: Tuning,
+    res_lowers: bool,
+    cpu_bound: bool,
+    reach: impl Fn(i64) -> bool,
+) -> Load {
+    if load != Load::Over || percent(res) == 0 {
+        return load;
+    }
+    let lighter = tune_step(u, res, 1);
+    let left = steps_left(t);
+    let can_step = res_lowers && lighter != 0 && percent(lighter) < percent(res) && left > 0;
+    let reaches = can_step && reach(left.min(AUTO_MAX_STEPS));
+    if cpu_bound {
+        // (the renderer's Over here is only its two-step projection reaching: a CPU-bound frame rate is Over only where a
+        // step Auto can still take reaches the cap; else it stays CPU-bound, nothing lowered)
+        return if reaches { Load::Over } else { Load::CpuBound };
+    }
+    if can_step && !reaches { Load::Held } else { load }
+}
+
+/// Auto (this PC)'s tuning in play (the renderer's `auto_settings.h` rules, the game's now): `u` the upscaler that runs,
+/// `res` the Render resolution, `lowers` whether a rung may move now (for the Render resolution: not set by this run,
+/// either way; for the others: would change anything, its
+/// value Auto's own, not the player's). Where frames are missed and the GPU is why, the first of [`AUTO_RUNGS`] that
+/// can go lower does, one a measurement: the Render resolution one step smaller, at most [`AUTO_MAX_STEPS`]. With room
+/// to spare and no step down before, one step larger, up to [`best_step`] (the rungs' way back up is the reverse order,
+/// but the no-seesaw rule leaves only the Render resolution to rise, from the tier's own); else settled. `None`: no
+/// steps to move along (Native, or Auto's dynamic share): nothing done.
+#[must_use]
+pub fn auto_tune(load: Load, u: i64, res: i64, t: &mut Tuning, lowers: impl Fn(Rung) -> bool) -> Option<Tuned> {
     if percent(res) == 0 {
         return None;
     }
     let (lighter, heavier) = (tune_step(u, res, 1), tune_step(u, res, -1));
     let can_lighter = lighter != 0 && percent(lighter) < percent(res);
     let can_heavier = heavier != 0 && percent(heavier) > percent(res) && percent(heavier) <= percent(best_step(u));
-    Some(match load {
-        Load::Over if can_lighter && t.steps < AUTO_MAX_STEPS => {
-            t.steps += 1;
+    // (a step up of its own is undone first, the way back being the reverse order: the tier's picture again)
+    // (both its steps up spent too: each undone, one a measurement, before any rung or step below the tier's own)
+    // (not where the run sets the Render resolution: nothing to undo then, and the other rungs go on)
+    let undo_up = t.ups() > 0 && can_lighter && lowers(Rung::Resolution);
+    let down = (load == Load::Over)
+        .then(|| {
+            AUTO_RUNGS.into_iter().find(|&r| match r {
+                Rung::Resolution => can_lighter && lowers(r) && (undo_up || (t.ups() == 0 && t.steps < AUTO_MAX_STEPS)),
+                Rung::DlssModel if t.model_chosen() || t.model_undrawn() => false,
+                _ => !undo_up && !t.has_lowered(r) && lowers(r),
+            })
+        })
+        .flatten();
+    Some(match (load, down) {
+        (_, Some(Rung::Resolution)) => {
+            if undo_up {
+                t.steps -= 1;
+                t.undoing = t.steps > 0;
+            } else {
+                t.steps += 1;
+            }
             t.went_down = true;
             Tuned::Step(lighter)
         }
-        Load::CpuBound => Tuned::CpuBound,
-        Load::Room if can_heavier && !t.went_down && t.steps < AUTO_MAX_STEPS => {
+        (_, Some(r)) => {
+            t.lowered |= r.bit();
+            t.undoing = t.ups() > 0;
+            t.went_down = true;
+            Tuned::Lower(r)
+        }
+        (Load::CpuBound, None) => Tuned::CpuBound,
+        (Load::Room, None) if can_heavier && !t.went_down && t.steps < AUTO_MAX_STEPS && lowers(Rung::Resolution) => {
             t.steps += 1;
             Tuned::Step(heavier)
         }
@@ -368,6 +549,9 @@ mod tests {
     }
 
     use super::*;
+
+    /// DLSS's Quality, 67 % (8/12).
+    const QUALITY: i64 = DEFAULT_FIXED_TWELFTH;
 
     fn repo_file(rel: &str) -> String {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(rel);
@@ -401,6 +585,69 @@ mod tests {
         assert_eq!(best_step(up::DLSS), 8);
         assert_eq!(best_step(up::XESS), 8);
         assert_eq!(best_step(up::GAME), 12);
+        // (the DLSS model row's K and CNN E, Auto's DLSS model rung)
+        let src = repo_file("gpu/vk/upscaler_rows.h");
+        assert!(src.contains("enum { MODEL_K = 0, MODEL_M = 1, MODEL_L = 2, MODEL_DEFAULT = 3, MODEL_E = 4,"));
+        assert_eq!(DLSS_MODEL_CNN, 4);
+    }
+
+    #[test]
+    fn a_resolution_the_run_sets_does_not_stop_the_rungs_that_can_go() {
+        // (two own steps up still to undo, the Render resolution not Auto's to move: Sharpness goes instead)
+        let mut t = Tuning { steps: 1, went_down: false, lowered: 0, undoing: false };
+        let lowers = |r| r != Rung::Resolution;
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 8, &mut t, lowers), Some(Tuned::Lower(Rung::DlssModel)));
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 8, &mut t, lowers), Some(Tuned::Lower(Rung::Sharpness)));
+    }
+
+    #[test]
+    fn the_cnn_is_kept_over_a_restart_only_once_it_drew() {
+        let mut t = Tuning { steps: 0, went_down: true, lowered: Rung::DlssModel.bit(), undoing: false };
+        assert!(!t.model_drew());
+        t.lowered |= MODEL_DREW;
+        let again = Tuning::parse(&t.text());
+        assert!(again.model_drew() && again.has_lowered(Rung::DlssModel));
+        t.forget(Rung::DlssModel);
+        assert!(!t.model_drew() && !t.has_lowered(Rung::DlssModel), "put back: not drawn any more either");
+        assert!(!t.chosen_only().model_drew());
+    }
+
+    #[test]
+    fn the_over_verdict_reaches_over_the_steps_left() {
+        let none = Tuning::default();
+        let reach_two = |n: i64| n >= 2;
+        let reach_one = |n: i64| n >= 1;
+        let never = |_: i64| false;
+        let gate = |t: Tuning, res_lowers: bool, reach: &dyn Fn(i64) -> bool| {
+            reach_gate(Load::Over, up::GAME, 8, t, res_lowers, false, reach)
+        };
+        assert_eq!(gate(none, true, &reach_two), Load::Over, "two steps left, two reach");
+        assert_eq!(gate(none, true, &never), Load::Held, "two steps left, none reaches: as main");
+        // (one spent, one left: the one step must reach, two reaching is no help)
+        let one = Tuning { steps: 1, went_down: true, ..none };
+        assert_eq!(steps_left(one), 1);
+        assert_eq!(gate(one, true, &|n| n >= 2), Load::Held, "one step left, only two reach");
+        assert_eq!(gate(one, true, &reach_one), Load::Over);
+        // (both spent, or the run sets the row: the other rungs are reached, whatever the picture reaches)
+        let two = Tuning { steps: 2, went_down: true, ..none };
+        assert_eq!(gate(two, true, &never), Load::Over, "no step left");
+        assert_eq!(gate(none, false, &never), Load::Over, "the run sets the Render resolution");
+        // (undoing its own steps up: both of the tier's below are still to come, whatever the count)
+        let undoing = Tuning { steps: 1, went_down: false, ..none };
+        assert_eq!(steps_left(undoing), 2);
+        assert_eq!(reach_gate(Load::Room, up::GAME, 8, none, true, false, never), Load::Room, "only Over is gated");
+        // (a CPU-bound Over, the renderer's two-step projection reaching: Over only where a step left reaches)
+        let cpu = |t: Tuning, reach: &dyn Fn(i64) -> bool| reach_gate(Load::Over, up::GAME, 8, t, true, true, reach);
+        assert_eq!(cpu(none, &reach_two), Load::Over, "two steps left, two reach");
+        assert_eq!(cpu(one, &|n| n >= 2), Load::CpuBound, "one step left, only two reach: still the CPU");
+        assert_eq!(
+            cpu(two, &reach_two),
+            Load::CpuBound,
+            "both steps spent, the bits set: nothing reachable, still the CPU"
+        );
+        assert_eq!(cpu(none, &never), Load::CpuBound);
+        // (the smallest step already: nothing to step to)
+        assert_eq!(reach_gate(Load::Over, up::GAME, 6, none, true, false, never), Load::Over);
     }
 
     #[test]
@@ -458,48 +705,162 @@ mod tests {
 
     #[test]
     fn autos_tuning_steps_at_most_twice_and_never_back_up() {
+        let none = |r| r == Rung::Resolution;
         let mut t = Tuning::default();
         // (the game's own at 100 % (12/12): frames missed with the GPU the cause -> 75 % (9/12), then 67 % (8/12) in two steps)
-        assert_eq!(auto_tune(Load::Over, up::GAME, 12, &mut t), Some(Tuned::Step(9)));
+        assert_eq!(auto_tune(Load::Over, up::GAME, 12, &mut t, none), Some(Tuned::Step(9)));
         assert_eq!((t.steps, t.went_down), (1, true));
-        assert_eq!(auto_tune(Load::Over, up::GAME, 9, &mut t), Some(Tuned::Step(8)), "second step reaches 67 %");
-        assert_eq!(auto_tune(Load::Room, up::GAME, 8, &mut t), Some(Tuned::Settled), "after a step down, never up");
+        assert_eq!(auto_tune(Load::Over, up::GAME, 9, &mut t, none), Some(Tuned::Step(8)), "second step reaches 67 %");
+        assert_eq!(
+            auto_tune(Load::Room, up::GAME, 8, &mut t, none),
+            Some(Tuned::Settled),
+            "after a step down, never up"
+        );
         // (starting from manual 83 % (10/12) still steps down to 75 % -> 67 % and up to 100 %)
         let mut t = Tuning::default();
-        assert_eq!(auto_tune(Load::Over, up::GAME, 10, &mut t), Some(Tuned::Step(9)));
-        assert_eq!(auto_tune(Load::Over, up::GAME, 9, &mut t), Some(Tuned::Step(8)));
+        assert_eq!(auto_tune(Load::Over, up::GAME, 10, &mut t, none), Some(Tuned::Step(9)));
+        assert_eq!(auto_tune(Load::Over, up::GAME, 9, &mut t, none), Some(Tuned::Step(8)));
         let mut t = Tuning::default();
         assert_eq!(
-            auto_tune(Load::Room, up::GAME, 9, &mut t),
+            auto_tune(Load::Room, up::GAME, 9, &mut t, none),
             Some(Tuned::Step(12)),
             "room: one step heavier to 100 %"
         );
-        assert_eq!(auto_tune(Load::Room, up::GAME, 12, &mut t), Some(Tuned::Settled), "at the best step: no further");
+        assert_eq!(
+            auto_tune(Load::Room, up::GAME, 12, &mut t, none),
+            Some(Tuned::Settled),
+            "at the best step: no further"
+        );
         let mut t = Tuning::default();
         assert_eq!(
-            auto_tune(Load::Room, up::DLSS, 8, &mut t),
+            auto_tune(Load::Room, up::DLSS, 8, &mut t, none),
             Some(Tuned::Settled),
             "DLSS's best is Quality, never Native"
         );
-        let mut t = Tuning { steps: AUTO_MAX_STEPS, went_down: true };
-        assert_eq!(auto_tune(Load::Over, up::GAME, 8, &mut t), Some(Tuned::Settled), "two steps: no third");
+        let mut t = Tuning { steps: AUTO_MAX_STEPS, went_down: true, ..Tuning::default() };
+        assert_eq!(auto_tune(Load::Over, up::GAME, 8, &mut t, none), Some(Tuned::Settled), "two steps: no third");
         let mut t = Tuning::default();
         assert_eq!(
-            auto_tune(Load::CpuBound, up::GAME, 12, &mut t),
+            auto_tune(Load::CpuBound, up::GAME, 12, &mut t, none),
             Some(Tuned::CpuBound),
             "the CPU holds it: nothing changed"
         );
         assert_eq!(t.steps, 0);
-        assert_eq!(auto_tune(Load::Over, up::GAME, 6, &mut t), Some(Tuned::Settled), "no lighter step left: kept");
-        assert_eq!(auto_tune(Load::Over, up::DLSS, 0, &mut t), None, "Auto's dynamic share: no steps");
+        assert_eq!(
+            auto_tune(Load::Over, up::GAME, 6, &mut t, none),
+            Some(Tuned::Settled),
+            "no lighter step left: kept"
+        );
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 0, &mut t, none), None, "Auto's dynamic share: no steps");
         // (DLSS / FSR 4 / XeSS keep their 4-step Auto tuning ladder separate from the manual 92/83/75% stops:
         // an overload verdict from a saved 92% (11/12) moves straight to Quality 67% (8/12))
         let mut dlss_t = Tuning::default();
-        assert_eq!(auto_tune(Load::Over, up::DLSS, 11, &mut dlss_t), Some(Tuned::Step(8)));
-        assert_eq!(auto_tune(Load::Over, up::DLSS, 8, &mut dlss_t), Some(Tuned::Step(7)));
-        assert_eq!(Tuning::parse("2,1"), Tuning { steps: 2, went_down: true });
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 11, &mut dlss_t, none), Some(Tuned::Step(8)));
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 8, &mut dlss_t, none), Some(Tuned::Step(7)));
+        assert_eq!(Tuning::parse("2,1"), Tuning { steps: 2, went_down: true, ..Tuning::default() });
         assert_eq!(Tuning::parse(""), Tuning::default());
-        assert_eq!(Tuning { steps: 1, went_down: false }.text(), "1,0");
+        assert_eq!(Tuning { steps: 1, ..Tuning::default() }.text(), "1,0");
+    }
+
+    /// The GPU holds the frame rate back: the DLSS model first, then the Render resolution's two steps, then Sharpness,
+    /// one a measurement (the renderer's measurement, 8 windows of 120 frames, is the wait between two), and never one
+    /// back up after.
+    #[test]
+    fn autos_tuning_lowers_one_rung_a_measurement_sharpness_last() {
+        let all = |_| true;
+        let mut t = Tuning::default();
+        let mut res = QUALITY;
+        let mut made = Vec::new();
+        for _ in 0..6 {
+            match auto_tune(Load::Over, up::DLSS, res, &mut t, all) {
+                Some(Tuned::Step(to)) => {
+                    made.push(Rung::Resolution);
+                    res = to;
+                }
+                Some(Tuned::Lower(r)) => made.push(r),
+                _ => break,
+            }
+        }
+        assert_eq!(made, [Rung::DlssModel, Rung::Resolution, Rung::Resolution, Rung::Sharpness], "one a measurement");
+        assert_eq!(t, Tuning { steps: 2, went_down: true, lowered: 3, undoing: false });
+        assert_eq!(Tuning::parse(&t.text()), t, "kept over a restart: {}", t.text());
+        // (room to spare after a rung down: kept, settled; no seesaw)
+        let mut t = Tuning::default();
+        assert_eq!(auto_tune(Load::Over, up::DLSS, QUALITY, &mut t, all), Some(Tuned::Lower(Rung::DlssModel)));
+        assert_eq!(auto_tune(Load::Room, up::DLSS, 6, &mut t, all), Some(Tuned::Settled), "never up after a rung down");
+        // (frames held: nothing lowered)
+        let mut t = Tuning::default();
+        assert_eq!(auto_tune(Load::Held, up::DLSS, QUALITY, &mut t, all), Some(Tuned::Settled));
+        assert_eq!(t, Tuning::default());
+        // (a rung that would change nothing, or is the player's: the next one)
+        let mut t = Tuning::default();
+        let no_dlss_model = |r| r != Rung::DlssModel;
+        assert_eq!(auto_tune(Load::Over, up::DLSS, QUALITY, &mut t, no_dlss_model), Some(Tuned::Step(7)));
+        let mut t = Tuning::default();
+        assert_eq!(
+            auto_tune(Load::Over, up::GAME, 6, &mut t, no_dlss_model),
+            Some(Tuned::Lower(Rung::Sharpness)),
+            "no lighter step left: Sharpness"
+        );
+        let none = |r| r == Rung::Resolution;
+        let mut t = Tuning::default();
+        assert_eq!(
+            auto_tune(Load::Over, up::GAME, 12, &mut t, none),
+            Some(Tuned::Step(9)),
+            "neither rung: the Render resolution, as before"
+        );
+    }
+
+    /// A step up of its own, then frames missed: that step undone first (the tier's picture again), then the rungs.
+    #[test]
+    fn autos_own_step_up_is_undone_before_a_rung() {
+        let all = |_| true;
+        let mut t = Tuning::default();
+        // (DLSS Balanced 58 %: room, up to Quality 67 %; then frames missed: back to 58 %, then the DLSS model)
+        assert_eq!(auto_tune(Load::Room, up::DLSS, 7, &mut t, all), Some(Tuned::Step(QUALITY)));
+        assert_eq!(auto_tune(Load::Over, up::DLSS, QUALITY, &mut t, all), Some(Tuned::Step(7)), "its own step undone");
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 7, &mut t, all), Some(Tuned::Lower(Rung::DlssModel)));
+        // (both its steps spent going up, DLSS Performance 50 % to 58 % to 67 %: frames missed undo each, one a
+        // measurement, before any rung; then the rungs and the two steps below the tier's own, never back up)
+        let (bal, perf) = (7, 6);
+        let mut t = Tuning::default();
+        assert_eq!(auto_tune(Load::Room, up::DLSS, perf, &mut t, all), Some(Tuned::Step(bal)));
+        assert_eq!(auto_tune(Load::Room, up::DLSS, bal, &mut t, all), Some(Tuned::Step(QUALITY)));
+        assert_eq!(t.steps, AUTO_MAX_STEPS);
+        assert_eq!(auto_tune(Load::Over, up::DLSS, QUALITY, &mut t, all), Some(Tuned::Step(bal)), "the second undone");
+        assert_eq!(Tuning::parse(&t.text()), t, "kept over a restart: {}", t.text());
+        assert_eq!(auto_tune(Load::Room, up::DLSS, bal, &mut t, all), Some(Tuned::Settled), "no seesaw");
+        assert_eq!(auto_tune(Load::Over, up::DLSS, bal, &mut t, all), Some(Tuned::Step(perf)), "the first undone");
+        assert_eq!(t.ups(), 0);
+        assert_eq!(auto_tune(Load::Over, up::DLSS, perf, &mut t, all), Some(Tuned::Lower(Rung::DlssModel)));
+        assert_eq!(auto_tune(Load::Over, up::DLSS, perf, &mut t, all), Some(Tuned::Step(4)));
+    }
+
+    /// A DLSS model the player chose, K as much as any other, is never Auto's rung, and stays theirs when Auto's tuning
+    /// begins again.
+    #[test]
+    fn the_players_dlss_model_is_no_rung() {
+        let all = |_| true;
+        let mut t = Tuning { lowered: MODEL_CHOSEN, ..Tuning::default() };
+        assert_eq!(auto_tune(Load::Over, up::DLSS, QUALITY, &mut t, all), Some(Tuned::Step(7)), "the model skipped");
+        assert_eq!(Tuning::parse(&t.text()), t);
+        let again = t.chosen_only();
+        assert!(again.model_chosen() && again.steps == 0 && !again.went_down, "{again:?}");
+        assert_eq!(Tuning::parse("1,1,0,1"), Tuning { steps: 1, went_down: true, lowered: 0, undoing: true });
+        assert_eq!(Tuning::parse("0,1,0,1"), Tuning { went_down: true, ..Tuning::default() }, "nothing to undo");
+    }
+
+    /// The DLSS model rung changes nothing where DLSS does not run (AMD, Intel, the game's own), where the player chose
+    /// another model, or where the row does not decide (K already the CNN on this card, `RX_VK_DLSS_PRESET`).
+    #[test]
+    fn the_dlss_model_rung_is_nvidias_transformer_alone() {
+        assert!(dlss_model_lowers(up::DLSS, 0, false), "DLSS with K");
+        for other in [up::GAME, up::FSR3, up::FSR4, up::XESS, up::SGSR2, up::OFF] {
+            assert!(!dlss_model_lowers(other, 0, false), "{other}: no DLSS, nothing to lower");
+        }
+        assert!(!dlss_model_lowers(up::DLSS, 1, false), "the player's M: theirs");
+        assert!(!dlss_model_lowers(up::DLSS, DLSS_MODEL_CNN, false), "the CNN already");
+        assert!(!dlss_model_lowers(up::DLSS, 0, true), "K drawn as E on this card, or the switch holds the row");
     }
 
     #[test]

@@ -187,8 +187,9 @@ int fill_renderer_status(LsRendererStatus* out) {
         out->fg_through = (uint8_t)framegen_through_row();   // (the DLSS FG through row's state: settings/framegen.cpp)
     }
     // (what Auto (this PC) measured in play, for the game's tuning: auto_tune_measure)
-    out->auto_load = auto_load.load(std::memory_order_relaxed);
-    out->auto_load_serial = auto_load_serial.load(std::memory_order_acquire);
+    const uint64_t verdict = auto_verdict.load(std::memory_order_acquire);   // (the verdict with its own serial: one word)
+    out->auto_load = (uint8_t)(verdict & 0xff);
+    out->auto_load_serial = (uint32_t)(verdict >> 8);
     // (picture_size holds the picture's whole output size; Rust facts.rs computes fixed twelfth and DRS floor sizes from it)
     {
         uint32_t w = 0, h = 0;

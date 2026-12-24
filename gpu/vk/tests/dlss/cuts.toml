@@ -9,6 +9,10 @@ between = ["int prepare(VkCommandBuffer cmd", "\nbool start()"]
 source = "gpu/vk/vk_dlss.cpp"
 block = "bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {"
 
+[dlss_note_drawn]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void note_drawn(unsigned preset) {"
+
 [dlss_release]
 source = "gpu/vk/vk_dlss.cpp"
 between = ["void release() {", "\nuint64_t memory()"]

@@ -107,8 +107,7 @@ extern std::atomic<bool> settings_inited;     // (settings/settings.cpp: setting
 extern std::recursive_mutex settings_mu;      // (settings/settings.cpp)
 void fullscreen_tick();              // (settings/tick.cpp)
 void presses_tick();                 // (settings/actions.cpp: the buttons the game pressed)
-extern std::atomic<uint8_t> auto_load;            // (vk_auto.cpp: what Auto (this PC) measured in play)
-extern std::atomic<uint32_t> auto_load_serial;
+extern std::atomic<uint64_t> auto_verdict;        // (vk_auto.cpp: what Auto (this PC) measured in play, its serial above its low byte)
 extern std::atomic<bool> auto_hw_handheld;        // (vk_auto.cpp: Auto's hardware is a handheld)
 const char* dlss_preset_env();       // (settings/upscaler.cpp)
 
