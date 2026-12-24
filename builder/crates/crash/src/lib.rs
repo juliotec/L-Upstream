@@ -253,6 +253,7 @@ fn write_record(paths: &Paths, run: &Run, who: &Who) -> Option<String> {
             .and_then(|l| l.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
+        exit: run.exit.code,
     };
     if let Some(seen) = &run.end.seen {
         return store::write_record(paths, "crash", &record::crash(seen, &facts, who, &host), run.pid);
@@ -318,13 +319,17 @@ impl Shown {
         t
     }
 
-    /// What happened as text, for a terminal or a log: the window's sentence and why, and where the record and the log
-    /// are.
+    /// What happened as text, for a terminal or a log: the window's sentence and why, what failed ([`facts::fault`]), and
+    /// where the record and the log are.
     pub fn text(&self) -> String {
         let mut t = format!("{}. {}", facts::headline(facts::title(self.verdict), self.stage), self.cause.text());
         if !self.turned_off_text("").is_empty() {
             t.push('\n');
             t.push_str(self.turned_off_text("\n").trim_end());
+        }
+        let fault = facts::fault(&Record::parse(self.record.as_deref().unwrap_or_default()), &self.log.facts);
+        if !fault.is_empty() {
+            t.push_str(&format!("\nWhat failed: {fault}"));
         }
         if let Some(p) = self.record_path() {
             t.push_str(&format!("\nThe crash record: {}", p.display()));

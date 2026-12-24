@@ -30,6 +30,8 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <set>
+#include <string>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -6505,6 +6507,51 @@ void rewrites_frame() {   // (once a texture frame)
     }
     rewrites_win = {};
 }
+// (longshot) What says why the ground is streaked: the small drawn textures whose texels did not reach their memory
+// (drawn_writeback.h's Miss), and a texture of a drawn one's shape sampled with nothing in it: the game's copy of such a tile's
+// memory, all zero, or one made again over its storage and not uploaded (issue 4162: the write-backs'
+// own line is made for the first 12 batches and then one in 200, and the streaks were there half an hour in)
+std::mutex drawn_log_mu;
+std::set<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>> drawn_shapes;   // (width, height, levels, NVN format: drawn_log_mu)
+int64_t drawn_missed[(size_t)drawn_writeback::Miss::Count] = {};             // (drawn_log_mu)
+int64_t drawn_wrote = 0;                                                     // (texels in their memory: drawn_log_mu)
+uint64_t drawn_wrote_frame = 0;                                              // (and the frame of the last: drawn_log_mu)
+/// t: nullptr when the texture is gone
+void drawn_miss(drawn_writeback::Miss why, uint64_t gpu, const Texture* t) {
+    if (why == drawn_writeback::Miss::None) return;
+    std::lock_guard lk(drawn_log_mu);
+    if (drawn_missed[(size_t)why]++ >= 4) return;   // (each reason's first 4: a common one does not hide another)
+    if (t)
+        logf("vk: small texture #%u %#llx %ux%u levels %u NVN %#x the GPU drew (frames %llu to %llu) is not written into its "
+             "memory at frame %llu: %s", t->id, (unsigned long long)gpu, t->width, t->height, t->levels, (unsigned)t->nvn_format,
+             (unsigned long long)t->first_written, (unsigned long long)t->last_written, (unsigned long long)frame_no,
+             drawn_writeback::describe(why));
+    else
+        logf("vk: a small texture at %#llx the GPU drew is not written into its memory at frame %llu: %s",
+             (unsigned long long)gpu, (unsigned long long)frame_no, drawn_writeback::describe(why));
+}
+/// A texture sampled with its whole storage just uploaded, or (uploaded false) with nothing uploaded, as over storage the GPU drew
+void drawn_copy_check(const Texture& t, bool uploaded) {
+    if (!drawn_writeback::noted(t.gpu, t.guest_size, t.levels)) return;
+    static int logged;   // (drawn_log_mu)
+    {
+        std::lock_guard lk(drawn_log_mu);
+        if (logged >= 12 || !drawn_shapes.contains({t.width, t.height, t.levels, (uint32_t)t.nvn_format})) return;
+    }
+    static thread_local std::vector<uint8_t> scratch;
+    if (uploaded && !drawn_writeback::all_zero(guest_bytes(t.gpu, t.guest_size, scratch), (size_t)t.guest_size)) return;
+    std::lock_guard lk(drawn_log_mu);
+    if (logged++ >= 12) return;
+    std::string why;
+    for (size_t i = 1; i < (size_t)drawn_writeback::Miss::Count; i++)
+        if (drawn_missed[i])
+            why += "; " + std::to_string(drawn_missed[i]) + " " + drawn_writeback::describe((drawn_writeback::Miss)i);
+    logf("vk: texture #%u %#llx %ux%u levels %u NVN %#x %s at frame %llu, a shape the GPU draws: "
+         "terrain that uses it may be streaked (%lld drawn ones written into their memory so far, the last at frame %llu; not written%s)",
+         t.id, (unsigned long long)t.gpu, t.width, t.height, t.levels, (unsigned)t.nvn_format,
+         uploaded ? "made from memory that is all zero" : "made over storage the GPU drew, with nothing uploaded",
+         (unsigned long long)frame_no, (long long)drawn_wrote, (unsigned long long)drawn_wrote_frame, why.empty() ? ": none" : why.c_str());
+}
 }  // namespace
 
 #define gpu_owned_since gpu_owned_since_active
@@ -6661,6 +6708,7 @@ Texture* texture_touch(Texture* tex, bool for_sampling) {
         tex->uploaded = true;
         tex->upload_gen = gen;
         watch_tex(tex, "NOT uploaded (over storage the GPU rendered)");
+        drawn_copy_check(*tex, false);
         if (remade_log_on()) {   // (made again after its eviction, and sampled empty)
             std::lock_guard lk(evicted_mu);
             auto r = remade.find(tex);
@@ -6762,6 +6810,7 @@ Texture* texture_touch(Texture* tex, bool for_sampling) {
             if (up_part) for (const auto& r : dirty) part += r.second - r.first;
             rewrites_note(*tex, tex->uploaded, up_part ? part : tex->guest_size, !up_part, gpu_dirty != 0);
         }
+        if (!up_part) drawn_copy_check(*tex, true);
         if (tex->uploaded) {
             static int logged;
             static std::unordered_map<uint64_t, int> big;
@@ -7612,15 +7661,21 @@ void drawn_writeback_finish(WrittenBack& back) {
                     destroy_buffer(f.buf, f.alloc);
                 }
                 dropped++;
+                drawn_miss(drawn_writeback::Miss::GoneSinceCopy, f.clip_lo, ts[i]);
                 continue;
             }
             f.ok = flush_finish(f, true, FlushFor::Read, back);
             f.t->written_back_for = f.t->last_written;   // (written, or the CPU's memory now: not tried again for this drawing)
             if (!f.ok) {
                 (f.touched ? left_cpu : failed)++;
+                drawn_miss(f.touched ? drawn_writeback::Miss::CpuWrote : drawn_writeback::Miss::Failed, f.t->gpu, f.t);
                 continue;
             }
             done++, wrote++, bytes += (int64_t)f.t->guest_size;
+            {
+                std::lock_guard lk(drawn_log_mu);
+                drawn_wrote++, drawn_wrote_frame = frame_no;
+            }
             f.t->written_back_hash = f.written_hash;   // (its own texels there, for the next drawing's write-back)
             if (!first) first = f.t;
         }
@@ -7648,6 +7703,7 @@ void drawn_writeback_frame(WrittenBack& back) {
     std::vector<const Texture*> ts;
     for (const auto& e : noted)
         if (drawn_alive(e.first, e.second)) cands.push_back(e), ts.push_back(e.second);
+        else drawn_miss(drawn_writeback::Miss::Gone, e.first, nullptr);
     const std::vector<uint64_t> other = drawn_others(ts);
     DrawnBatch batch{rec_value, frame_no, {}, {}};
     for (size_t i = 0; i < cands.size(); i++) {
@@ -7659,6 +7715,15 @@ void drawn_writeback_frame(WrittenBack& back) {
             continue;
         }
         t->writeback_noted = false;
+        if (t->gpu_written && !t->only_cleared) {
+            std::lock_guard lk(drawn_log_mu);
+            drawn_shapes.insert({t->width, t->height, t->levels, (uint32_t)t->nvn_format});
+        }
+        if (when == drawn_writeback::When::Never)
+            drawn_miss(drawn_writeback::missed(t->first_written, t->last_written, t->written_back_for, t->gpu_written,
+                                               t->only_cleared, other[i]), t->gpu, t);
+        else if (!flushable(*t))
+            drawn_miss(drawn_writeback::Miss::NoCopy, t->gpu, t);
         if (when == drawn_writeback::When::Now && flushable(*t)) {
             Flush f{t, t->gpu, t->gpu + t->guest_size};
             f.only_untouched = true;
@@ -7676,7 +7741,10 @@ void drawn_writeback_frame(WrittenBack& back) {
     full_barrier(cmd, "drawn write-back: before the copies");
     std::vector<Flush> recorded;
     for (Flush& f : batch.fs) {
-        if (!flush_record(f, cmd)) continue;   // (no staging memory: its texels stay out of memory, as before this)
+        if (!flush_record(f, cmd)) {   // (no staging memory: its texels stay out of memory, as before this)
+            drawn_miss(drawn_writeback::Miss::NoCopy, f.t->gpu, f.t);
+            continue;
+        }
         f.t->last_value = std::max(f.t->last_value, rec_value);   // (its end, if it goes now, waits for the copy too)
         batch.was.push_back({f.t->id, f.t->last_written});
         recorded.push_back(std::move(f));
@@ -9506,6 +9574,17 @@ void texture_frame(uint64_t completed) {
                      (unsigned long long)(pm.WorkingSetSize >> 20), (unsigned long long)(pm.PeakWorkingSetSize >> 20),
                      (unsigned long long)(pm.PrivateUsage >> 20), (unsigned long long)(kept >> 20), arenas.size(),
                      (unsigned long long)st_arena_makes.load(), st_arena_make_ns.load() / 1e6);
+#if defined(_WIN32)
+            // (the PC's RAM and commit too, for the crash report's Memory section: builder/crates/crash facts.rs MEMORY_LINES
+            // knows it by its first words)
+            MEMORYSTATUSEX sys{};
+            sys.dwLength = sizeof sys;
+            if (GlobalMemoryStatusEx(&sys))
+                logf("vk: the PC's memory: %llu of %llu MB of RAM free, %llu of %llu MB of commit left before "
+                     "the page file grows",
+                     (unsigned long long)(sys.ullAvailPhys >> 20), (unsigned long long)(sys.ullTotalPhys >> 20),
+                     (unsigned long long)(sys.ullAvailPageFile >> 20), (unsigned long long)(sys.ullTotalPageFile >> 20));
+#endif
         }
 #if defined(__linux__) && defined(__GLIBC__)
         // (glibc's heap: what its arenas hold free. The shader translation and the loads' decoding leave their garbage spread through
@@ -9825,9 +9904,14 @@ void texture_frame(uint64_t completed) {
             static uint64_t said_at;
             if (!said_at || frame_no - said_at >= 600) {
                 said_at = frame_no;
-                logf("vk: commit limit near: %llu MB of commit left (reserve %llu MB); the textures' budget down to %llu MB of "
-                     "their %llu MB (RX_VK_COMMIT_RESERVE_MB)", (unsigned long long)(commit_free >> 20),
-                     (unsigned long long)(reserve >> 20), (unsigned long long)(budget >> 20),
+                // (the game's own share too: whether it or the rest of the PC took the commit)
+                PROCESS_MEMORY_COUNTERS_EX pm{};
+                pm.cb = sizeof pm;
+                if (!K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm, sizeof pm)) pm.PrivateUsage = 0;
+                logf("vk: commit limit near: %llu MB of commit left (reserve %llu MB), the game's private memory %llu MB; the "
+                     "textures' budget down to %llu MB of their %llu MB (RX_VK_COMMIT_RESERVE_MB)",
+                     (unsigned long long)(commit_free >> 20), (unsigned long long)(reserve >> 20),
+                     (unsigned long long)(pm.PrivateUsage >> 20), (unsigned long long)(budget >> 20),
                      (unsigned long long)(total_bytes >> 20));
             }
         }

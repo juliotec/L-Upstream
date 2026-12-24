@@ -41,6 +41,11 @@ BufferRef stream_copy(const void* src, uint64_t n) {
   return {stream_buffer(stream_now), at, n, 0};
 }
 unsigned cpu_writes, barriers, updates, hazards, region_overlaps;
+struct { uint64_t regions; unsigned barriers; } mark;   // (the last marker: its key, and the barriers before it)
+void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind) {
+  REQUIRE((cmd == cb && kind == 'U'));
+  mark = {key, barriers};
+}
 void guest_cpu_write(uint64_t, const void*, uint64_t) { ++cpu_writes; }
 struct Range { int pool; uint64_t lo, hi; };
 std::vector<Range> pending;   // (written since the last full barrier)
@@ -67,6 +72,8 @@ void rx_vkCmdCopyBuffer(VkCommandBuffer cmd, VkBuffer src, VkBuffer target, uint
   const int pool = pool_of(target), from = src == stream_buffer(0) ? 0 : src == stream_buffer(1) ? 1 : -1;
   REQUIRE((cmd == cb && pool >= 0 && from >= 0 && count));
   copy_regions.push_back(count);
+  CHECK((mark.regions == count && mark.barriers == barriers));   // (a lost device's report names this copy, not the work before its barrier)
+  mark = {};
   for (uint32_t i = 0; i < count; i++)
     for (uint32_t j = 0; j < i; j++)
       region_overlaps += r[i].dstOffset < r[j].dstOffset + r[j].size && r[j].dstOffset < r[i].dstOffset + r[i].size;
@@ -107,7 +114,7 @@ void u8_writes_note_gpu(uint64_t, uint64_t, const uint8_t* = nullptr) {}
 uint8_t seed;
 void reset() {
   pending.clear(), copy_regions.clear(), ub_updates.clear();
-  barriers = updates = hazards = region_overlaps = cpu_writes = 0;
+  barriers = updates = hazards = region_overlaps = cpu_writes = 0, mark = {};
   stream_now = 0, stream_used = stream_move_at = 0, stream_full = false;
   ub_first_of_recording = 0, last_barrier_cmd = VK_NULL_HANDLE, seed = 0;
   for (int i = 0; i < 2; i++) memory[i].assign(kPool, 0), want[i].assign(kPool, 0), stream_bytes[i].assign(kStream, 0);

@@ -1687,6 +1687,11 @@ pub fn prepare_unless_kept(
     if checked.as_ref().is_some_and(|p| p.mode != PreparationMode::Standard) {
         r.log("shaders: PsychoV35 preparation needs refresh: no matching cache receipt");
     }
+    if let Some(p) = &checked {
+        let store = shader_cache::store_bounds(&cache, &get).is_some();
+        let why = why_again(&p.last, &p.record, has_prepared_outputs(&cache), store);
+        r.log(format!("shaders: prepared now: {why}"));
+    }
     Record::forget(folder);
     let done = prepare_in(exe, folder, &cache, profile, level, jobs, r);
     if let (true, Some(p)) = (done, checked)
@@ -1696,6 +1701,30 @@ pub fn prepare_unless_kept(
         p.remember(folder, &cache, &get);
     }
     done
+}
+
+/// Why no earlier preparation stands for `now`, for the log: `last` is the game folder's record of its last one, `outputs`
+/// whether the cache has the files one leaves ([`LEFT`]), `store` whether the shader store is the one they point into.
+fn why_again(last: &Record, now: &Record, outputs: bool, store: bool) -> String {
+    if !outputs {
+        return "the shader cache folder has no finished preparation".into();
+    }
+    if last.key.is_empty() {
+        return "this game folder has no record of a finished preparation".into();
+    }
+    if last.key != now.key {
+        let same = |f: &(String, u64, u128, String)| last.files.iter().any(|l| l.0 == f.0 && l.3 == f.3);
+        let changed: Vec<&str> = now.files.iter().filter(|f| !same(f)).map(|f| f.0.as_str()).collect();
+        return if changed.is_empty() {
+            "the graphics driver, the Compile shaders level or the HDR settings changed".into()
+        } else {
+            format!("{} changed", changed.join(", "))
+        };
+    }
+    if !store {
+        return "the shader store is not the one the shader cache was made with".into();
+    }
+    "the same inputs, but the shader cache is not what that preparation left (cleared, shorter or made anew)".into()
 }
 
 /// The renderer's early link told to `early` ([`Early::start`]).
@@ -1740,6 +1769,8 @@ enum Reuse {
 }
 
 struct Preparation {
+    /// The game folder's record of its last preparation ([`Record::read`]).
+    last: Record,
     record: Record,
     driver: String,
     mode: PreparationMode,
@@ -1772,7 +1803,7 @@ impl Preparation {
                     .is_some_and(|old| old.key == local.key);
             matches.then_some(Reuse::Legacy)
         });
-        Some(Self { record, driver, mode, reuse })
+        Some(Self { last: local, record, driver, mode, reuse })
     }
 
     fn remember(&self, folder: &Path, cache: &Path, get: &impl Fn(&str) -> Option<String>) {
@@ -2341,6 +2372,25 @@ mod tests {
         assert_eq!(Record::read(&d, &d.join("cache")), first);
         Record::forget(&d);
         assert_eq!(Record::read(&d, &d.join("cache")).key, "");
+    }
+
+    #[test]
+    fn a_preparation_made_again_says_what_changed() {
+        let d = prepared_folder("shaders-why-again", false);
+        let of = |driver: &str, last: &Record| {
+            Record::of(&d, false, CompileShaders::Most, driver, PreparationMode::Standard, last).unwrap()
+        };
+        let none = Record::default();
+        let first = of("driver 1", &none);
+        assert!(why_again(&none, &first, false, true).contains("no finished preparation"));
+        assert!(why_again(&none, &first, true, true).contains("no record"));
+        assert!(why_again(&first, &of("driver 2", &first), true, true).contains("graphics driver"));
+        assert!(why_again(&first, &first, true, false).contains("shader store"));
+        assert!(why_again(&first, &first, true, true).contains("same inputs"));
+        // (another length, so its hash is taken again whatever its write time)
+        std::fs::write(d.join("longshot_shaders.bin"), b"another shader list").unwrap();
+        assert_eq!(why_again(&first, &of("driver 2", &first), true, true), "longshot_shaders.bin changed");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A memory gate that lets everything in at once (a test's).

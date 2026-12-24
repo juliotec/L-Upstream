@@ -1,7 +1,8 @@
 # Pieces of the crash report the checks compile (tests/README.md, "Cuts").
 [crash_report_lines]
 source = "host/mkw_glue.c"
-parts = [{block = "static uint64_t peek_guest(uint64_t a) {"}, {block = "static LONG WINAPI report_crash("}]
+parts = [{block = "static uint64_t peek_guest(uint64_t a) {"}, {block = "static int crash_mod_pointer("},
+         {block = "static void crash_host_pointers("}, {block = "static LONG WINAPI report_crash("}]
 
 [[crash_report_lines.mutant]]
 name = "the memory a register points to is logged"

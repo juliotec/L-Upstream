@@ -43,6 +43,7 @@ static bool unmap_cached = false;
 struct Tiers { float rest = 0.5f; };
 static Tiers memory_tiers() { return {}; }
 static void buffer_count(VmaAllocation, bool) {}
+static void buffer_addressed(VkBuffer, uint64_t, VkBufferUsageFlags, const char*) {}   // (fatal/fault_place.cpp)
 static bool budget_switch = true;
 static bool buffer_budget_on() { return budget_switch; }
 static int calls = 0;

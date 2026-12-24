@@ -498,8 +498,9 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | Switch | What it does |
 |---|---|
 | `RX_VK_VALIDATION=1` | The Khronos validation layer |
-| `RX_VK_CHECKPOINTS=1` | A marker before each draw and dispatch (NVIDIA's diagnostic checkpoints; AMD buffer markers where NV's are missing): after a lost device they name the draw, and the ray tracing work: its builds (bottom levels, top level, micromaps), mesh captures and alpha bits, and each pass by name (`rt pass rt gi: rays`). Off by default, since each costs recording time; `ext` enables the NVIDIA extension without the markers |
-| `RX_VK_FAULT_INFO=1` | At a device loss, also query the driver's fault info |
+| `RX_VK_CHECKPOINTS=1` | A marker before each draw and dispatch (NVIDIA's diagnostic checkpoints; AMD buffer markers where NV's are missing): after a lost device they name the draw, and the ray tracing work: its builds (bottom levels, top level, micromaps), mesh captures and alpha bits, and each pass by name (`rt pass rt gi: rays`). Off by default, since each costs recording time; `ext` enables the NVIDIA extension without the markers. Without it the log still names the recording the GPU stopped in and its programs (the `vk: GPU work:` lines, [`work_trail.h`](../../../gpu/vk/work_trail.h)), not which of them it was running |
+| `RX_VK_FAULT_INFO=1` | At a device loss, query the driver's fault info before the report as well as after it, and with NVIDIA's checkpoints on too. Without the switch it is read once, at the report's end, unless NVIDIA's checkpoints are on. Under each faulting address the log names the buffer it is in: a live one, one destroyed and how long before, or none, with the buffers on either side ([`fault_place.h`](../../../gpu/vk/fault_place.h)) |
+| `RX_VK_LOG_ADDR=1` | The GPU addresses of each imported pool, dma-buf and mirror in the log. Where the driver has `VK_EXT_device_address_binding_report` (the log says at the start), it also reports every object's addresses to the renderer, and the lines under a faulting address name the texture, pipeline or other object too. Each object made and destroyed then costs a callback: for finding a device loss, not for play |
 | `RX_VK_GPU_HANG_SEC=<s>` | GPU work that finishes nothing for this long (30) is a hang that ends the game; `0` only logs |
 | `RX_VK_HANG_DUMP=<file>` | Every thread's stack to the file once no frame was shown for `RX_VK_HANG_SEC` seconds |
 | `RX_VK_NOOPT=1` | Build pipelines without the driver's optimizer |
@@ -560,6 +561,19 @@ Changing any `RX_VK_MESH*` switch translates every program again.
 Whether the driver offers mesh shaders is a separate question from whether this run uses them (`RX_VK_MESH_SHADERS`
 above): the device line (`vk: <GPU>, Vulkan ...; mesh shaders ...`) says `used`, `offered by the driver but not used`
 (a Steam Deck by default, with the reason) or `not offered by the driver`.
+
+After a GPU timeout or a hibernation, AMD's Windows driver can fail native task and mesh draws in every new process until the
+PC restarts, while ordinary draws still work. Lines with no switch help tell that from a fresh fault:
+
+- `vk: the PC was last restarted ... ago, ...`, at the start and in a lost device's or a hung GPU's report, with how much of that
+  time the PC slept or hibernated. Shut down with Windows' fast startup is no restart.
+- `vk: the PC slept or hibernated for ...`, at each sleep during play; the report repeats the last one and how long ago the PC woke.
+- `vk: GPU work: native mesh draws: ...`, in the report: the recordings of the run's first direct and first indirect one, how
+  many frames before the newest they were, and whether the GPU finished them. Draws of the compute fallback are not counted.
+
+A loss within a few frames of the first ones, on every start until a restart, points at the broken driver. One thousands of
+frames after them, with no sleep in between, points at something in play. `finished` alone does not clear the driver: in issue
+3978's test a direct draw finished and had drawn nothing.
 
 ### Ray tracing
 

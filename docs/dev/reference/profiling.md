@@ -17,7 +17,7 @@ numbers.
 | Every thread, wait, lock and renderer stage on one timeline | [Tracy](#tracy) (`LONGSHOT_TRACY=1` build) |
 | Which thread or wait actually holds the frame? | `HOS_CHAIN` ([switches](#switches)), read with `scripts/perf.py chain` |
 | What do the renderer's own threads spend time in? | `HOS_SAMPLE_ALL`, read with `scripts/perf.py renderer` |
-| Did the PC itself slow down (power, heat, another program, paging)? | The log's `vi: slow for` line, in every run ([a slow stretch](#a-slow-stretch)); every second with `HOS_PROFILE=1`, `report.md`'s **The PC itself** (Windows) |
+| Did the PC itself slow down (power, heat, another program, paging)? | The log's `vi: slow for` line, in every run ([a slow stretch](#a-slow-stretch)); every second with `HOS_PROFILE=1`, `report.md`'s **The PC itself** (on Linux: the memory and the paging) |
 | What happened in the rare frames over 50 ms? | `HOS_SLOW_FRAMES` (the slow-frame recorder) |
 | GPU time by pass and program | `RX_VK_PASS_TIMING=1` (or `2`), in the log |
 | What each program's draws produce on the GPU in one frame | [Draw statistics](#draw-statistics) |
@@ -46,7 +46,7 @@ It sets these defaults; a switch you set yourself keeps your value (`RX_VK_PASS_
 | `HOS_PROFILE_EVERY=5`, `HOS_THREAD_TIMES=5` | busiest threads and each thread's CPU, in the log every 5 s |
 | `HOS_FPS_LOG=1` | the frame limiter, the game's pacing mode (`+0x24f`) and the game clock's speed, in the log |
 | `RX_VK_PASS_TIMING=1` | GPU time per pass, in the log every 600 presents |
-| `RX_VK_SLOW_LOG=50` | the replay's times for each frame over 50 ms, in the log |
+| `RX_VK_SLOW_LOG=50` | the replay's times for each frame over 50 ms, and on Linux whether it waited for memory, in the log |
 
 The folder also gets `cpu.csv` (the process's CPU and memory, the system's available memory, and
 [what the PC did](#a-slow-stretch): its processors' speed and load, paging and power, every second),
@@ -123,6 +123,31 @@ Texture step columns `create_ms`, `reuse_ms`, `astc_stage_ms`, `astc_record_ms`,
   compute shaders (`vk: mesh shaders:` says the compute path), the work before each fallback draw is kind `fallback`
   (`fallback prog <key>` among the labels; a batch's, `RX_VK_FALLBACK_OVERLAP`, is one span, `fallback batch`), and an
   indirect mesh draw's argument conversion is kind `meshconv`: neither is counted in `dispatch` or `barrier`.
+- Its `the slowest recording` line is for a game that runs well but for bursts of slow frames, which the block's means hide:
+  the slowest of the 600 presents' recordings, its spans against the median of the same spans
+  ([`gpu/vk/gprof_slowest.h`](../../../gpu/vk/gprof_slowest.h)). A few `long:` spans with the others at their usual time: the
+  GPU stopped inside those (their own work, or the driver or another program had the GPU). The other spans longer by about
+  the same factor too: the GPU itself ran slower, so look at its clocks.
+
+### A long wait for a virtual core
+
+Every run logs each wait of `HOS_VCORE_LOG_MS` (50 ms) or more for one of the game's cores, 200 lines at most. A made-up example:
+
+```text
+vcores: AudioUserTaskThread (priority 3) waited 119.5 ms for a core: given by BaseProcExecutor1 (priority 16), which held it 143.4 ms and let it go 136.7 ms after it was asked, and ran 0.0 ms of the last 140.4 ms; the cores it may use now: core 1: it;
+```
+
+A thread asked for its core gives it up at its next `nn::os` call, SVC or loop header, so one that let it go long after it was
+asked was in neither: it was in a host call, or in the kernel for a page. The last part says which kind of stall it was
+(from when the first waiter had waited `HOS_VCORE_SLICE_US`, 2 ms):
+
+- **It ran about none of it:** blocked, on a lock, the disk or the GPU, in a call that does not give the core up
+  (`hos_vcore_away`) around its wait.
+- **It ran nearly all of it:** a long job. On Windows and macOS `(N ms in the system)` follows when part of it was the
+  kernel's: memory being committed or zeroed, page faults. Linux's count has no such part.
+
+Windows counts in ticks of 15.6 ms: read it as all, most or none. The part is missing when the holder took the core after
+its waiters had already waited, so was not read.
 
 ### A slow stretch
 
@@ -140,6 +165,8 @@ vi: slow for 4.0 s: 28 fps, 60 before. The PC in it (and before it): the process
 | All processors busier, the game's part not | Another program |
 | More read into memory from the disk, and free memory or the game's memory in RAM fell | Too little memory |
 | More read into memory from the disk, memory did not change | Files being read, by the game or another program |
+| (Linux) Page faults of the game that waited for the disk or the swap, and memory read back from the swap | The system had put the game's memory into the swap. Free memory low: too little memory. Free memory of some GB: the kernel swapped with room left; `cpu.csv` says when (`swap_out_mb_s`), and whether files were being read then (`disk_in_mb_s`) |
+| (Linux) Tasks stalled on memory, few of those page faults | The system was reclaiming memory: too little of it, for the game or another program |
 | None of them | The game or the renderer: the profiling mode |
 
 - The speed is Windows' figure for all the PC's processors against their nominal speed; over 100 % is boost. It follows the
@@ -154,9 +181,36 @@ vi: slow for 4.0 s: 28 fps, 60 before. The PC in it (and before it): the process
 - At most 20 lines a run, half a minute apart unless a stretch is longer than the last one said; `N more since the last
   such line` counts those left out.
 - Each reading counts for as long as it covers: on a PC that slow, one may be for some seconds.
-- `not known` is what the system does not give: on Linux all but the game's own processor time and the memory, on macOS all but
+- `not known` is what the system does not give: on Linux the processors' speed and load and the power, on macOS all but
   the processor time, and in the Windows sandbox (`HOS_SANDBOX=1`) the processors' speed and load, the disk and the power mode.
+- On Linux the line and `cpu.csv` also have the game's page faults that waited for the disk or the swap (`hard_faults_s`), the
+  time tasks stalled on memory (`memory_stall_ms_s`), the memory read back from the swap and put into it (`swap_in_mb_s`,
+  `swap_out_mb_s`) and the swap in use (`swap_used_mb`): the last four for the whole PC, with zram counted as swap. The game's own
+  `VmSwap` is not there: it leaves out the guest memory, which is shared memory. What is read from the disk can include what
+  comes back from the swap. What the stalls count: [below](#a-slow-frame-that-waited-for-memory-linux).
 - Read once a second in play, on its own thread, in every run ([`host/pc_state.c`](../../../host/pc_state.c)).
+
+### A slow frame that waited for memory (Linux)
+
+With `RX_VK_SLOW_LOG=<ms>` (50 with `HOS_PROFILE=1`), Linux logs a second line for each frame over the limit. An example,
+made up:
+
+```text
+vk: memory in the slow frame at present 69561: 645.7 ms; 1002 page faults that waited for the disk or the swap, tasks stalled on memory 180.2 ms; 2590 MB available, 1900 MB of swap free
+```
+
+- The replay's times (`vk: slow frame at present`, the same number) charge such a wait to whatever phase touched the page,
+  so it looks like slow draws or descriptors there.
+- The faults are the game's own: memory read back from the swap or zram, or code and files from the disk. Hundreds in one
+  frame: it waited for memory.
+- The stall (`/proc/pressure/memory`) is every program's, and covers reclaim and compaction, which are no page faults. The
+  kernel averages it over the processors by how busy each was, so one stalled thread shows as a part of its own wait: do not
+  expect it to reach the frame's length. Memory read back that was not in recent use is in the faults alone.
+- Both near 0: the PC's memory was not the cause (video memory is in neither). Look at the replay's times, new pipelines and uploads, and with `HOS_PROFILE=1` at
+  `events.txt`'s waits for a virtual core.
+- It has every frame over the limit, whatever it draws, a load's too: 800 lines, and those of 500 ms or more past them.
+
+The counts are the ones of a slow stretch: [`host/linux_paging.h`](../../../host/linux_paging.h).
 
 ## The start-up timeline
 
@@ -210,7 +264,7 @@ Switches that name a file (`HOS_SAMPLE_FILE`, `HOS_SAMPLE_ALL`, `HOS_SLOW_FRAMES
 | `HOS_PROFILE_EVERY=<s>`, `HOS_THREAD_TIMES=<s>` | Busiest threads; threads over 5 % of a core |
 | `HOS_FPS_LOG=1`, `HOS_PRESENT_TRACE=<csv>` | Frame limiter and game clock speed (1.000 is real time); one CSV line per present with host-clock (CPU, not scanout) times |
 | `RX_VK_PASS_TIMING=1` or `2` | GPU time per pass (`2`: per program too), logged every 600 presents. The GPU's ASTC decode is a span a texture, kind `astc`, in four rows: decoded only or re-encoded to BC too, and whether the upload budget can put it off (`RX_VK_UPLOAD_BUDGET_MS`) or never does (a layer array, or over 1024x1024); on the texel route (`RX_VK_ASTC_BC_TEXELS`) those spans hold the decodes, and a group's encodes and copies are a span of their own, `astc BC3 encodes + copies (a group of textures)` |
-| `RX_VK_SLOW_LOG=<ms>` | The replay's times for each frame over `<ms>` |
+| `RX_VK_SLOW_LOG=<ms>` | The replay's times for each frame over `<ms>` of 500 draws or more, 800 lines at most. On Linux also [whether it waited for memory](#a-slow-frame-that-waited-for-memory-linux) |
 
 ## Draw statistics
 

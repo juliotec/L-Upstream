@@ -347,9 +347,10 @@ for memory back when the card is nearly full. `gpu/vk/tests/memory/mem_account.c
 
 ### The budget line
 
-The line appears every 600 presents, after `vk: memory:`, `vk: memory heaps:`, `vk: default blocks` (what VMA's own
-blocks hold, by memory type), `vk: image blocks`, `vk: sparse mirror blocks` (their pool's 64 KB pages, and the pages
-the driver refused it a new block for), `vk: render target images:` and `vk: VRAM:`:
+The line appears every 600 presents, after `vk: memory:`, `vk: the PC's memory:` (Windows: the RAM and the commit
+left), `vk: memory heaps:`, `vk: default blocks` (what VMA's own blocks hold, by memory type), `vk: image blocks`,
+`vk: sparse mirror blocks` (their pool's 64 KB pages, and the pages the driver refused it a new block for),
+`vk: render target images:` and `vk: VRAM:`:
 
 ```
 vk: budget: VRAM <sum> of <allowed> MB (<used> MB by the driver, <unaccounted> MB unaccounted): <pool> <MB>, ...; RAM <sum> MB (the process's private memory <private> MB): <pool> <MB>, ...
@@ -710,7 +711,12 @@ Each line below is enforced by a game-free check under `tests/` ([run the checks
 - **Texel buffer views** are keyed by the imported `VkBuffer`, not by guest address, and are released before their
   buffer (`destroy_import_buffer`).
 - **`VK_ERROR_DEVICE_LOST` is terminal everywhere,** presentation included. `device_lost()` writes its report, then
-  `replay_fatal()` flushes the log and exits.
+  `replay_fatal()` flushes the log and exits. With no switch set, the report's `vk: GPU work:` lines name the recording the
+  GPU stopped in, its programs and its dispatches, from what the CPU noted of each (`gpu/vk/work_trail.h`). The hang watch
+  says them too, once a run, at 10 s without progress. Both reports also say whether the run's first native mesh draws ever
+  finished, how long ago the PC was restarted, and when it last slept (`gpu/vk/pc_sleep.h`). `RX_VK_CHECKPOINTS=1` names
+  the draw. Where the driver gives a faulting address, the lines under it name the buffer it is in, live or destroyed
+  (`gpu/vk/fault_place.h`). A new way to make or destroy a buffer with a device address tells that ledger.
 - **A failed swapchain replacement still retires the old chain.** It is dropped, and the next present recreates the
   chain before acquiring. Reflex checks the swapchain generation before it marks a frame.
 - **Files are written to a temporary and replaced atomically:** PNGs and the pipeline caches. The pipeline caches are

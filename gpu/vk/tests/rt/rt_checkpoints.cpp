@@ -2,6 +2,7 @@
 // has a marker of its own in front of it, on its command buffer (a build's before the boundary that hands it the thread's
 // recording), and the report (vk_draw.cpp, over a stand-in GPU writing AMD's buffer markers) names each kind and name.
 #include "check.h"
+#include "gpu/vk/work_trail.h"   // (every marker is noted there too)
 #include "source_text.h"
 #include "std_all.h"
 #include <filesystem>

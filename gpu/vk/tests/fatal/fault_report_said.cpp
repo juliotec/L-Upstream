@@ -8,6 +8,8 @@
 #include "doctest.h"
 #include <vulkan/vulkan.h>
 #include "std_all.h"
+#include "gpu/vk/fault_place.h"
+namespace fault_place = mkwvk::fault_place;
 static std::vector<std::string> logs;
 static void logf(const char* format, ...) {
     char line[1024];
@@ -111,6 +113,20 @@ TEST_CASE("a driver that writes fewer addresses than it counted has only those s
     run(VK_SUCCESS, VK_SUCCESS, 0, 3, 2);
     CHECK(lines_with("read invalid at") == 2);
     CHECK(!said("none at"));   // (an entry the driver did not write)
+}
+
+TEST_CASE("each faulting address is followed by what it is in (issues 4021, 2722: the log ended at the bare address)") {
+    fault_place::buffer_made(7, 0x7f3a00000000, 0x11000, "the import for game memory", 0x7fd7c00000);
+    run(VK_SUCCESS, VK_SUCCESS, 0, 2, 2);
+    const auto at = [](const char* s) {
+        return std::find_if(logs.begin(), logs.end(), [&](const std::string& l) { return l.find(s) != std::string::npos; }) - logs.begin();
+    };
+    CHECK(lines_with("vk:     in the import for game memory 0x7fd7c00000 at 0x7f3a00000000..0x7f3a00011000") == 1);
+    CHECK(lines_with("vk:     in none of the 1 live buffers") == 1);   // (the second address: the page after it)
+    CHECK(at("read invalid at 0x7f3a00010000") < at("in the import"));
+    CHECK(at("in the import") < at("read invalid at 0x7f3a00011000"));
+    CHECK(at("read invalid at 0x7f3a00011000") < at("in none of the"));
+    fault_place::buffer_gone(7);
 }
 
 TEST_CASE("a driver that writes fewer vendor entries than it counted has only those said") {

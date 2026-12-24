@@ -98,7 +98,11 @@ static inline void slow_line(const SlowStretch *s, char *line, size_t cap) {
     static const struct { const char *what, *unit; } values[PC_VALUES] = {
         [PC_SPEED] = {"the processor's speed", " % of nominal"}, [PC_BUSY] = {"all processors busy", " %"},
         [PC_GAME] = {"by the game", " %"}, [PC_FAULTS] = {"the game's page faults", " a second"},
-        [PC_DISK_IN] = {"read into memory from the disk", " MB a second"}, [PC_FREE_MB] = {"free memory", " MB"},
+        [PC_DISK_IN] = {"read into memory from the disk", " MB a second"},
+        [PC_HARD_FAULTS] = {"the game's page faults that waited for the disk or the swap", " a second"},
+        [PC_MEMORY_STALL] = {"tasks stalled on memory", " ms a second"},
+        [PC_SWAP_IN] = {"read back from the swap", " MB a second"}, [PC_SWAP_OUT] = {"put into the swap", " MB a second"},
+        [PC_SWAP_MB] = {"swap in use", " MB"}, [PC_FREE_MB] = {"free memory", " MB"},
         [PC_GAME_MB] = {"the game's memory in RAM", " MB"}};
     SlowText t = {line, cap};
     SlowSecond good[SLOW_BEFORE];   /* (oldest first; at least two of the three or more there are) */
@@ -111,6 +115,7 @@ static inline void slow_line(const SlowStretch *s, char *line, size_t cap) {
              slow_full(s) ? " so far" : "", slow_fps(s->slow, s->nslow), slow_fps(good, ngood));
     for (int i = 0; i < PC_VALUES; i++) {
         const double in = slow_mean(s->slow, s->nslow, i), was = slow_mean(good, ngood, i);
+        if (in < 0 && i >= PC_HARD_FAULTS && i <= PC_SWAP_MB) continue;   /* (Linux's own: not a word of them elsewhere) */
         slow_put(&t, "%s %s ", i ? "," : "", values[i].what);
         if (in < 0) slow_put(&t, "not known");
         else if (was < 0) slow_put(&t, "%.0f%s", in, values[i].unit);

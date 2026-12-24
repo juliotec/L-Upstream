@@ -59,6 +59,9 @@
 #include "vk_progcache.h"   // (program_cache_publish: the prepare run's end)
 #include "mesh_mode.h"
 #include "vk_perf.h"   // (PerfInstr: RX_VK_PERF_LINES, RX_VK_GPU_TIMELINE)
+#include "gpu_writers.h"     // (mkwvk_gpu_writers)
+#include "pc_sleep.h"      // (how long ago the PC restarted, said at the start)
+#include "fault_place.h"   // (addr_report: the driver's word of each object's GPU addresses)
 #include "crash_markers.h"   // (mkwvk_close_asked: a close is not a crash)
 #include "prepare_journal.h"   // (kExitEntryLimit: the journalled preparation's exit status for one entry past its limit)
 #include "vk_fps.h"
@@ -170,6 +173,7 @@ bool predicted_complete();   // vk_draw.cpp: completion of explicit All preparat
 int display_refresh_mhz();   // (below, outside the unnamed namespace)
 
 std::vector<std::string> gpu_device_names;
+static bool addr_report_instance = false;   // (RX_VK_LOG_ADDR, and VK_EXT_debug_utils is on the instance: addr_reports_start)
 // (Fullscreen mode row) VK_EXT_full_screen_exclusive needs VK_KHR_get_surface_capabilities2 on the instance
 #ifdef _WIN32
 static bool fse_instance = false, fse_device = false;
@@ -622,6 +626,12 @@ bool create_instance() {
         if (has_extension(all, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
             ext_list.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME), fse_instance = true;
 #endif
+        // (longshot, RX_VK_LOG_ADDR) the driver's address binding reports come through a debug messenger (addr_reports_start)
+        if (env_on("RX_VK_LOG_ADDR") && has_extension(all, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+            if (std::none_of(ext_list.begin(), ext_list.end(), [](const char* e) { return !strcmp(e, VK_EXT_DEBUG_UTILS_EXTENSION_NAME); }))
+                ext_list.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            addr_report_instance = true;
+        }
         without_layer = ext_list.size();
         if (dlssg_layer) dlssg_layer_instance_extensions(ext_list, all);
     }
@@ -757,6 +767,49 @@ static bool native_fadd_wanted(const char* env, VkDriverId driver, uint32_t devi
     return policy_rule::native_fadd_listed(driver, device, version, windows);   // (device_policy.h: the one list of drivers and families)
 }
 
+// (longshot, RX_VK_LOG_ADDR) The driver's word as it gives an object a range of GPU addresses and as it takes it away, kept for a
+// lost device's fault report (fault_place.h driver()). Called on whichever thread is in the driver, its locks held
+static VKAPI_ATTR VkBool32 VKAPI_CALL addr_report(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+                                                  const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+    const VkDeviceAddressBindingCallbackDataEXT* b = nullptr;
+    for (auto* n = data ? (const VkBaseInStructure*)data->pNext : nullptr; n; n = n->pNext)
+        if (n->sType == VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT) b = (const VkDeviceAddressBindingCallbackDataEXT*)n;
+    if (!b) return VK_FALSE;
+    const bool named = data->objectCount && data->pObjects;
+    fault_place::Range r{b->baseAddress, b->baseAddress + b->size, "an object", named ? data->pObjects[0].objectHandle : 0, fault_place::now_ms()};
+    switch (named ? data->pObjects[0].objectType : VK_OBJECT_TYPE_UNKNOWN) {
+    case VK_OBJECT_TYPE_BUFFER: r.what = "buffer"; break;
+    case VK_OBJECT_TYPE_IMAGE: r.what = "image"; break;
+    case VK_OBJECT_TYPE_DEVICE_MEMORY: r.what = "memory"; break;
+    case VK_OBJECT_TYPE_PIPELINE: r.what = "pipeline"; break;
+    case VK_OBJECT_TYPE_DESCRIPTOR_POOL: r.what = "descriptor pool"; break;
+    case VK_OBJECT_TYPE_COMMAND_POOL: r.what = "command pool"; break;
+    case VK_OBJECT_TYPE_COMMAND_BUFFER: r.what = "command buffer"; break;
+    case VK_OBJECT_TYPE_QUERY_POOL: r.what = "query pool"; break;
+    case VK_OBJECT_TYPE_SWAPCHAIN_KHR: r.what = "swapchain"; break;
+    case VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR: r.what = "acceleration structure"; break;
+    default: break;
+    }
+    if (b->flags & VK_DEVICE_ADDRESS_BINDING_INTERNAL_OBJECT_BIT_EXT) r.what = "the driver's own memory for object";
+    const fault_place::Key key{r.id ? r.id : ~0ull, r.lo};   // (~0: an object the driver does not name)
+    if (b->bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT) fault_place::driver().gone(key, r.at_ms, &r);
+    else fault_place::driver().made(key, r);
+    return VK_FALSE;
+}
+/// (the messenger is never destroyed: the driver's word is wanted as long as the device is)
+static void addr_reports_start() {
+    const auto create = (PFN_vkCreateDebugUtilsMessengerEXT)vkx::instance_proc_addr()(dev.instance, "vkCreateDebugUtilsMessengerEXT");
+    VkDebugUtilsMessengerCreateInfoEXT ci{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    ci.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
+                         VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    ci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT;
+    ci.pfnUserCallback = addr_report;
+    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    const VkResult r = create ? create(dev.instance, &ci, nullptr, &messenger) : VK_ERROR_EXTENSION_NOT_PRESENT;
+    if (r == VK_SUCCESS) logf("vk: RX_VK_LOG_ADDR: the driver reports each object's GPU addresses, for a device fault's report");
+    else logf("vk: RX_VK_LOG_ADDR: no address binding reports (the messenger was not made: %d)", (int)r);
+}
+
 bool create_device() {
     dlssg_device(dev.physical);   // (longshot: Streamline asked whether DLSS FG runs on the GPU chosen; no: it gives up, vk_dlssg.cpp)
     uint32_t n = 0;
@@ -857,6 +910,8 @@ bool create_device() {
     if (const char* c = getenv("RX_VK_CHECKPOINTS"); !dev.checkpoints && c && strcmp(c, "0") != 0 && strcmp(c, "ext") != 0)
         optional(VK_AMD_BUFFER_MARKER_EXTENSION_NAME, dev.buffer_marker);
     optional(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, dev.device_fault);
+    bool addr_reports = false;   // (RX_VK_LOG_ADDR: addr_reports_start)
+    if (addr_report_instance) optional(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME, addr_reports);
     optional(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, dev.coop_matrix);
     // (longshot) f16 pair dot products into f32 (v_dot2_f32_f16 on RADV): the software multiplies' Dot2 form, vk_coopmat.cpp
     // choose_software_form. Asked for only where that form can be tried, by its own rules (software_dot2_extension_wanted:
@@ -1005,6 +1060,8 @@ bool create_device() {
     if (dev.graphics_pipeline_library) *tail = &gpl, tail = &gpl.pNext;
     VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
     if (dev.device_fault) *tail = &fault, tail = &fault.pNext;
+    VkPhysicalDeviceAddressBindingReportFeaturesEXT addr_binding{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT};
+    if (addr_reports) *tail = &addr_binding, tail = &addr_binding.pNext;
     VkPhysicalDeviceImage2DViewOf3DFeaturesEXT v2d3d{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_2D_VIEW_OF_3D_FEATURES_EXT};
     if (dev.view_2d_of_3d) *tail = &v2d3d, tail = &v2d3d.pNext;
     VkPhysicalDeviceMemoryPriorityFeaturesEXT mem_priority{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
@@ -1529,6 +1586,10 @@ bool create_device() {
     // refusal leaves the chain as it was and XeSS out for the run
     void* chain = &f;
     xess_device_features(&chain, tail);
+    if (addr_reports && addr_binding.reportAddressBinding) addr_reports_start();   // (before the device: its own objects' too)
+    else if (env_on("RX_VK_LOG_ADDR"))
+        logf("vk: RX_VK_LOG_ADDR: no address binding reports (no VK_EXT_device_address_binding_report here): a device fault's address is "
+             "looked for among the renderer's own buffers alone");
     VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     ci.pNext = chain;
     ci.queueCreateInfoCount = (uint32_t)qs.size();
@@ -2629,8 +2690,17 @@ bool started_up() {
         return true;
     }
     if (precompile_wanted()) {   // (a release build, before the game: nothing to build during play)
+        // (longshot, issues 3910 and 4053) NVIDIA's own driver, whose cache alone answers for most pipelines at the next start (AMD's
+        // and Intel's are in our file): after a start long enough to have compiled them its cache is measured again. Beside this
+        // start's first size it says whether the driver took them in, beside the next start's whether it kept them
+        const auto measure_after = [began = std::chrono::steady_clock::now()] {
+            if (dev.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && !prepare_stopped() &&
+                std::chrono::steady_clock::now() - began >= std::chrono::seconds(30))
+                driver_cache_log("after the start's shaders");
+        };
         if (!dev.offscreen) {
             prepare_with_screen();
+            measure_after();
             return true;
         }
         // (a console while it lasts: there is no window yet, and a long wait with nothing on screen looks like a hang)
@@ -2677,6 +2747,7 @@ bool started_up() {
         if (update) state_list_run();
         precompile_run(progress);
         if (update) prepare_background();
+        measure_after();
         if (console) CloseHandle(console), console = nullptr, FreeConsole();
     }
     return true;
@@ -2906,6 +2977,26 @@ void prepare_compiled() { prepare_compiled_seen(); }
 bool prepare_compiler_busy() { return prepare_cpu_busy.load(std::memory_order_relaxed); }
 } // namespace mkwvk
 
+// (longshot) The programs that had guest [lo, hi) bound as a storage buffer they write, the last bound first (gpu_writers.h), for
+// the crash report (host/rx_backend.c hos_log_gpu_writers). Looked up by name. The thread that crashed calls it: no lock, no
+// allocation, no log line
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+int mkwvk_gpu_writers(uint64_t lo, uint64_t hi, MkwVkGpuWriter* out, int max) {
+    gpu_writers::Writer found[8];
+    const int n = gpu_writers::table.find(lo, hi, found, max < 8 ? max : 8);
+    const uint64_t newest = gpu_writers::table.newest_frame();
+    for (int i = 0; i < n; i++) {
+        const gpu_writers::Writer& w = found[i];
+        out[i] = {w.lo, w.hi, w.program, w.count, newest > w.frame ? newest - w.frame : 0, w.guessed};
+    }
+    return n;
+}
+
 // (longshot) The window is being closed (host/display.c, host/posix/display_sdl.c, before they end the process), or the game quit
 // (the Insert menu's Quit and Restart now, host/control.c's quit, which end it the same way). First the files that count the
 // starts that crashed in a step are put back as this start found them (crash_markers.h): a quit is not a crash. Then, while the
@@ -3108,6 +3199,8 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     logf("report: gpu %s", device_report_text().c_str());
     logf("report: cpu %s", mkwvk::bug_report::cpu_text().c_str());
     logf("report: os %s", mkwvk::bug_report::os_text().c_str());
+    // (a GPU driver can stay broken from an earlier run's failure until the PC restarts: whether it did since is here, pc_sleep.h)
+    if (pc_sleep::Times t; pc_sleep::read(t)) logf("vk: %s", pc_sleep::restart_text(t).c_str());
     if (!dev.mesh_shader && !dev.mesh_fallback) {
         // (the game draws its foliage, grass and many effects with mesh shaders: without them those draws are left out and the
         // picture is broken ("static"-like scenes). Said once, on its own thread, and the game goes on.)

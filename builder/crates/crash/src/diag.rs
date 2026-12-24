@@ -68,7 +68,7 @@ pub fn zip(entries: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
             h.extend((name.len() as u16).to_le_bytes());
             h.extend(0u16.to_le_bytes());
             if central {
-                h.extend([0u8; 8]); // comment, disk, internal attributes
+                h.extend([0u8; 6]); // comment, disk, internal attributes (two bytes each)
                 h.extend(0u32.to_le_bytes()); // external attributes
                 h.extend(at.to_le_bytes());
             }
@@ -98,7 +98,8 @@ fn scrub(who: &Who, line: &str) -> String {
     crate::build_report::scrub(&who.redact(line), &who.home, &[who.user.as_str()])
 }
 
-/// The bundle written to `out`: each file redacted, under a name of its own, and `system.txt` (this PC).
+/// The bundle written to `out`: each file redacted and without a crash's rows of the game's memory
+/// ([`crate::clean::memory_row`]), under a name of its own, and `system.txt` (this PC).
 pub fn write(b: &Bundle, out: &Path, who: &Who) -> std::io::Result<()> {
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     for f in &b.files {
@@ -111,7 +112,8 @@ pub fn write(b: &Bundle, out: &Path, who: &Who) -> std::io::Result<()> {
             }
             name = format!("{n}-{base}");
         }
-        let clean: String = text.split_inclusive('\n').map(|l| scrub(who, l)).collect();
+        let clean: String =
+            text.split_inclusive('\n').filter(|l| !crate::clean::memory_row(l)).map(|l| scrub(who, l)).collect();
         entries.push((name, clean.into_bytes()));
     }
     let system =
@@ -136,19 +138,61 @@ mod tests {
         assert!(!allowed(Path::new("/p/game.nup")));
     }
 
+    /// A zip's files (name, bytes), read as an unzipper does: from the end record to the central directory, and from
+    /// each of its records to the file's own header.
+    fn unzip(z: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let u16_at = |i: usize| u16::from_le_bytes(z[i..i + 2].try_into().unwrap()) as usize;
+        let u32_at = |i: usize| u32::from_le_bytes(z[i..i + 4].try_into().unwrap()) as usize;
+        let end = z.len() - 22;
+        assert_eq!(&z[end..end + 4], b"PK\x05\x06");
+        let mut at = u32_at(end + 16);
+        assert_eq!(at + u32_at(end + 12), end, "the central directory runs up to the end record");
+        let mut files = Vec::new();
+        for _ in 0..u16_at(end + 10) {
+            assert_eq!(&z[at..at + 4], b"PK\x01\x02", "a central record where the one before ends");
+            let name = &z[at + 46..at + 46 + u16_at(at + 28)];
+            let local = u32_at(at + 42);
+            assert_eq!(&z[local..local + 4], b"PK\x03\x04");
+            let data = local + 30 + u16_at(local + 26) + u16_at(local + 28);
+            assert_eq!(&z[local + 30..local + 30 + u16_at(local + 26)], name, "the name in both headers");
+            let mut bytes = Vec::new();
+            let packed = &z[data..data + u32_at(at + 20)];
+            std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(packed), &mut bytes).unwrap();
+            assert_eq!(bytes.len(), u32_at(at + 24));
+            assert_eq!(crc32(&bytes) as usize, u32_at(at + 16));
+            files.push((String::from_utf8(name.to_vec()).unwrap(), bytes));
+            at += 46 + name.len() + u16_at(at + 30) + u16_at(at + 32);
+        }
+        assert_eq!(at, end, "the last central record ends at the end record");
+        files
+    }
+
     #[test]
     fn the_zip_reads_back() {
-        let z = zip(&[("a.txt".into(), b"hello hello hello".to_vec()), ("b.json".into(), b"{}".to_vec())]).unwrap();
-        assert_eq!(&z[..4], b"PK\x03\x04");
-        assert_eq!(&z[z.len() - 22..z.len() - 18], b"PK\x05\x06");
-        assert_eq!(u16::from_le_bytes([z[z.len() - 12], z[z.len() - 11]]), 2);
-        // (the first entry inflates back)
-        let n = u16::from_le_bytes([z[26], z[27]]) as usize;
-        let size = u32::from_le_bytes(z[18..22].try_into().unwrap()) as usize;
-        let data = &z[30 + n..30 + n + size];
-        let mut d = flate2::read::DeflateDecoder::new(data);
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut d, &mut s).unwrap();
-        assert_eq!(s, "hello hello hello");
+        // (issue 3991: each central record was two bytes too long, and unzip refused a player's diagnostics)
+        let files = [("a.txt".to_string(), b"hello hello hello".to_vec()), ("b.json".to_string(), b"{}".to_vec())];
+        assert_eq!(unzip(&zip(&files).unwrap()), files);
+    }
+
+    #[test]
+    fn a_crash_leaves_no_game_memory_in_the_bundle() {
+        let dir = std::env::temp_dir().join(format!("longshot-diag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("longshot_log.txt");
+        let kept = "[hos Main] CRASH: exception 0xc0000005 (read 0x8) at longshot-game+0x10\n\
+                    [hos Main] CRASH: guest backtrace: lr 0x80364b4c\n";
+        let rows = "[hos Main] CRASH:   x0  1122334455667788  x1  0000000000000000\n\
+                    [hos Main] CRASH: [x19+0x020] 1122334455667788 0000000000000000\n\
+                    [hos Main] CRASH: [x0+00000] 1122334455667788 0000000000000000\n\
+                    [longshot pre-crash] [hos Main] CRASH: [x1+0x100] 1122334455667788\n";
+        std::fs::write(&log, format!("{kept}{rows}the last line")).unwrap();
+        let mut b = Bundle::default();
+        b.add(&log);
+        let out = dir.join("diagnostics.zip");
+        write(&b, &out, &Who::here()).unwrap();
+        let files = unzip(&std::fs::read(&out).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(files[0].0, "longshot_log.txt");
+        assert_eq!(String::from_utf8_lossy(&files[0].1), format!("{kept}the last line"));
     }
 }

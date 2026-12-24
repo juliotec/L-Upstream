@@ -52,6 +52,28 @@ static inline const char *hos_mod_module_find(FILE *f, uint64_t at, char *out, s
     return out;
 }
 
+/* The name (`mod<n>.subsdk<m>`: the n-th of the build's mods, its file) of the mod's code module whose pages `at` is in,
+   from the image's own tables (gen/image.c), with its offset in it in *off; NULL for the game's own modules and for an
+   address in none. It opens nothing, so a crash handler may ask. A module's pages begin at its code (perm 5) and end at
+   the next one's; one with no start routine has no name there. */
+static inline const char *hos_mod_module_name(const uint64_t *init, const char *const *name, int32_t modules,
+                                              const uint64_t *addr, const uint64_t *size, const unsigned char *perm,
+                                              int32_t regions, uint64_t at, uint64_t *off) {
+    int32_t code = -1;
+    for (int32_t r = 0; r < regions; r++) {
+        if (perm[r] == 5) code = r;
+        if (at < addr[r] || at - addr[r] >= size[r]) continue;
+        for (int32_t i = 0; code >= 0 && i < modules; i++) {
+            if (init[i] < addr[code] || init[i] - addr[code] >= size[code]) continue;
+            if (strncmp(name[i], "mod", 3) || name[i][3] < '0' || name[i][3] > '9') return NULL;
+            *off = at - addr[code];
+            return name[i];
+        }
+        return NULL;
+    }
+    return NULL;
+}
+
 /* hos_mod_module_find in the game folder's list */
 static inline const char *hos_mod_module_at(uint64_t at, char *out, size_t cap) {
     FILE *f = NULL;

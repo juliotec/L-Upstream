@@ -82,6 +82,10 @@
 #if defined(__APPLE__)
 #include "system_memory.h"   // (the Mac: system memory in the slow submit and frame lines and at a lost device)
 #endif
+#if defined(__linux__)
+#include "linux_pressure.h"           // (the memory available: log_slow_frame_memory)
+#include "../../host/linux_paging.h"  // (a slow frame's page faults and memory stalls)
+#endif
 #include "batch_inflight.h"
 #include "queue_fences.h"
 
@@ -97,6 +101,8 @@
 #include "hold_gpu.h"   // (longshot: sync_watch's rule for queues stopped past hold_ms)
 #include "frame_overlap.h"   // (longshot: when the game's frame wait is answered, and where the presents are made)
 #include "part_adaptive_fast.h"
+#include "work_trail.h"      // (longshot: what each recording holds, for a lost device's or a hung GPU's report)
+#include "pc_sleep.h"        // (longshot: the PC's sleeps during play, said by the GPU hang watch: gpu_work_watch)
 #include "submit_retry.h"    // (longshot, #1879: a submit refused for want of memory made again)
 #include "rt_pin.h"   // (longshot: where the render thread may run, RX_VK_RT_HOME: rt_place)
 #include "vk_gpu_clock.h"   // (longshot: RX_VK_GPU_CLOCK=adaptive's count of the game's waits: game_wait)
@@ -1864,6 +1870,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
         seq = ++rec_seq;
 #ifdef MKWVK_IN_VK_REPLAY
         if (r.part) occ_part_seqs[r.part & 255] = {r.part, seq};
+        work_trail::trail.part(seq, r.value, texture_frame_no(), r.dlss_job, r.frame_tail);
 #endif
         signals[nsig].semaphore = rec_timeline;
         signals[nsig].value = seq;
@@ -2727,6 +2734,8 @@ bool ub_batch_add(UbBatch& b, VkBuffer src, VkBuffer dst, uint64_t from, uint64_
 void ub_batch_emit(VkCommandBuffer cmd, UbBatch& b) {
     if (b.regions.empty()) return;
     full_barrier(cmd);   // overlapping inline writes must reach memory in stream order
+    // (named after the barrier: unnamed, a fault in this copy reads as the part's last draw or dispatch, issue 4294)
+    checkpoint_mark(cmd, b.regions.size(), 'U');
     vkCmdCopyBuffer(cmd, b.src, b.dst, (uint32_t)b.regions.size(), b.regions.data());
     b.regions.clear(), b.held.clear();
 }
@@ -6943,6 +6952,18 @@ uint64_t vk_retirement_value() {
 
 void fatal_end(const char* why) { replay_fatal(why); }
 
+/// The hang watch's look at the recordings' count and async DLSS's, once a second (work_trail.h): a lost device may no longer say them.
+/// And at the PC's clocks (pc_sleep.h): a sleep is said as it ends, for a log that a hang or a closed game cuts short after it
+static void gpu_work_watch() {
+    if (pc_sleep::Times t; pc_sleep::read(t))
+        if (const int64_t ms = pc_sleep::watch().look(t))
+            logf("vk: the PC slept or hibernated for %s and is awake again", pc_sleep::span(ms).c_str());
+    if (uint64_t done = 0; vk_recordings_done(done)) work_trail::trail.saw(done);
+    if (!work_trail::trail.dlss_job.load(std::memory_order_acquire)) return;   // (no recording waited for a job: maybe no timeline yet)
+    if (uint64_t done = 0; (::vkx::vkGetSemaphoreCounterValue)(dev.device, dlss_async_timeline(), &done) == VK_SUCCESS)
+        work_trail::trail.dlss_seen.store(done, std::memory_order_relaxed);
+}
+
 /// (longshot) A GPU hang the driver never reports as a lost device. RTX 4070 Ti, NVIDIA 595.99.02, Linux, Hyrule Castle: the
 /// kernel's Xid 109 (CTX SWITCH TIMEOUT) ended the game's GPU context, the timeline stopped 4 short of what was sent, and
 /// from then on every wait came back VK_TIMEOUT or never came back, none VK_ERROR_DEVICE_LOST: device_lost() did not run,
@@ -6962,10 +6983,12 @@ void gpu_hang_watch_start() {
         SetThreadDescription(GetCurrentThread(), L"mkw_vk gpu hang watch");
         uint64_t last = 0;
         int still = 0;
+        bool work_said = false;   // (once a run: a hidden window can stall the queue again and again)
         for (;;) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             uint64_t done = 0;
             if (vkGetSemaphoreCounterValue(dev.device, timeline, &done) == VK_ERROR_DEVICE_LOST) device_lost();
+            gpu_work_watch();   // (where the recordings stand, for the report of a device lost later)
             const uint64_t sent = timeline_sent.load(std::memory_order_relaxed);
             if (done >= sent || done != last) {
                 last = done, still = 0;
@@ -6975,6 +6998,8 @@ void gpu_hang_watch_start() {
             if (still == 10 || still % 30 == 0)
                 logf("vk: the GPU has finished nothing for %d s: the timeline at %llu, %llu sent (the hang watch's limit %d s)",
                      still, (unsigned long long)done, (unsigned long long)sent, limit);
+            // (now, not only at the limit: players end a frozen game sooner, issue 3906)
+            if (still == 10 && !work_said) work_said = true, gpu_work_report(false);
             if (limit && still >= limit) {
                 static char why[256];
                 std::snprintf(why, sizeof why, "the GPU hung: no submission finished in %d s, and the driver never reported the "
@@ -7160,10 +7185,40 @@ void log_slow_frame() {
     last_pl = pl, last_tr = tr, last_d = d, last_up = up;
 }
 
+#if defined(__linux__)
+/// RX_VK_SLOW_LOG=<ms> on Linux: what the memory did in such a frame, on a line of its own after log_slow_frame's: a wait for a
+/// page read back from the swap, or on reclaim, lands in whatever phase touched the page (#4018). Every frame that long, a load's
+/// too; past 800 lines those of half a second and over alone
+void log_slow_frame_memory() {
+    static const int limit = getenv("RX_VK_SLOW_LOG") ? atoi(getenv("RX_VK_SLOW_LOG")) : 0;
+    if (limit <= 0) return;
+    static auto last_t = std::chrono::steady_clock::now();
+    static LinuxPaging last = linux_paging_read();
+    static int logged = 0;
+    const auto now = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(now - last_t).count();
+    const LinuxPaging counts = linux_paging_read();
+    if (ms >= limit && (ms >= 500 || logged++ < 800)) {
+        char stalled[64] = "stalls on memory not known";
+        if (last.stall_us >= 0 && counts.stall_us >= 0)
+            snprintf(stalled, sizeof stalled, "tasks stalled on memory %.1f ms", (double)(counts.stall_us - last.stall_us) / 1000.0);
+        uint64_t avail = 0, swap_free = 0;
+        linux_pressure::read_meminfo(&avail, &swap_free);
+        logf("vk: memory in the slow frame at present %lld: %.1f ms; %lld page faults that waited for the disk or the swap, %s; %llu MB "
+             "available, %llu MB of swap free", (long long)presents, ms, (long long)(counts.hard - last.hard), stalled,
+             (unsigned long long)(avail >> 20), (unsigned long long)(swap_free >> 20));
+    }
+    last_t = now, last = counts;
+}
+#endif
+
 uint64_t made_ring[32];
 int64_t made_ring_present = 0;
 void log_frame_stats() {
     log_slow_frame();
+#if defined(__linux__)
+    log_slow_frame_memory();
+#endif
     if (drs_allowed()) {   // (longshot) Continuous framegen-aware host DRS: ~1 s native-present windows (RX_VK_DRS=0 skips completely)
         static int64_t drs_n = 0, drs_gpu = 0, drs_draws = 0;
         static auto drs_t = std::chrono::steady_clock::now();
@@ -8487,6 +8542,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         if (fg_after) {
             // (its slot is free again once the next submit's value is reached: that one comes after it)
             Recording& g = begin_recording(value + 1);
+            checkpoint_mark(g.cmd, value, 'F');   // (named in a lost device's report)
             interpolated = framegen_record(g.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample),
                                            sw, sh, crop, present_native_pq.load(std::memory_order_relaxed), game_at, game_wait);
             submit_recording(g, false);
@@ -12842,6 +12898,9 @@ uint64_t vk_parts_reached() {
     if (!rec_timeline || per_queue_fences_off()) return 0;
     uint64_t reached = 0;
     return vkGetSemaphoreCounterValue(dev.device, rec_timeline, &reached) == VK_SUCCESS ? reached : 0;
+}
+bool vk_recordings_done(uint64_t& done) {
+    return rec_timeline && (::vkx::vkGetSemaphoreCounterValue)(dev.device, rec_timeline, &done) == VK_SUCCESS;
 }
 uint64_t vk_part_seq(uint64_t part) {
     if (!part || !rec_timeline || per_queue_fences_off()) return 0;

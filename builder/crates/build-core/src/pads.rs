@@ -331,6 +331,32 @@ pub struct Info {
     pub touch: u32,
 }
 
+/// How SDL reads a pad, for the log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    /// SDL's GUID of its kind of pad (its ids, a checksum of its name and SDL's driver; no serial number), what a line
+    /// of `SDL_GAMECONTROLLERCONFIG` begins with.
+    pub guid: [u8; 16],
+    /// Whether SDL's mapping of it has `misc1`: an Xbox pad's Share, a Switch pad's Capture.
+    pub misc1: bool,
+}
+
+impl Source {
+    /// The SDL driver that reads it: its GUID's 15th byte, as SDL's own `SDL_IsJoystickXInput` and the like tell it.
+    /// The ids don't: a wired Xbox pad on Windows is 045e:02ff through XInput and through Raw Input alike.
+    fn driver(&self) -> &'static str {
+        match self.guid[14] {
+            b'x' => "XInput",
+            b'r' => "Raw Input",
+            b'h' => "HIDAPI",
+            b'g' => "GameInput",
+            b'w' => "Windows.Gaming.Input",
+            b'v' => "the builder's own driver",
+            _ => "the system's joystick driver",
+        }
+    }
+}
+
 /// The pads' devices: SDL3 ([`Sdl`]) or a test's.
 pub trait Devices {
     /// Whether their library is there at all (SDL3 found): without it the pads' greeting says the builder serves no
@@ -364,6 +390,11 @@ pub trait Devices {
     fn sensor(&self, pad: usize, t: i32) -> Option<[f32; 3]>;
     /// What it says of itself.
     fn info(&self, pad: usize) -> Info;
+    /// How SDL reads it, for the log: `None` when not known. None by default.
+    fn source(&self, pad: usize) -> Option<Source> {
+        let _ = pad;
+        None
+    }
     /// A controller's own sensors read from its HID device (Linux and Windows, [`crate::hid_imu`]): the reading of
     /// the one in use at `now_ms`, of the families `want` asks for, `None` without one; no family wanted, the reader
     /// stops (a Deck's setting put back, a Steam Controller's sensors left as they are). None by default.
@@ -576,6 +607,19 @@ impl<'a, D: Devices> Session<'a, D> {
                     let info = dev.info(p);
                     self.kinds[slot] = Kind { ty: info.ty, vendor: info.vendor, product: info.product };
                     self.current[slot] = self.kinds[slot];
+                    if let Some(source) = dev.source(p) {
+                        tracing::info!(
+                            target: TARGET,
+                            "pads: controller id={} ({:04x}:{:04x}) is read through {}; Share or Capture (misc1): {}; \
+                             guid={:032x}",
+                            id.wrapping_add(1),
+                            info.vendor,
+                            info.product,
+                            source.driver(),
+                            if source.misc1 { "yes" } else { "no" },
+                            u128::from_be_bytes(source.guid)
+                        );
+                    }
                 } else {
                     self.open_failures.failed(id, now_ms);
                 }
@@ -886,7 +930,7 @@ pub(crate) fn sdl_message_box(title: &str, text: &str) -> bool {
 
 #[allow(unsafe_code)]
 mod sdl {
-    use super::{AXES, BUTTONS, Devices, Info};
+    use super::{AXES, BUTTONS, Devices, Info, Source};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
     /// The library's file name.
@@ -951,6 +995,13 @@ mod sdl {
     const INIT_GAMEPAD: u32 = 0x2000;
     /// `SDL_HINT_OVERRIDE`.
     const HINT_OVERRIDE: c_int = 2;
+    /// `SDL_GAMEPAD_BUTTON_MISC1`.
+    const MISC1: c_int = 15;
+    /// `SDL_GUID`.
+    #[repr(C)]
+    struct Guid {
+        data: [u8; 16],
+    }
 
     macro_rules! calls {
         ($($field:ident : $name:literal : fn($($a:ty),*) $(-> $r:ty)?;)*) => {
@@ -990,6 +1041,8 @@ mod sdl {
         product: "SDL_GetGamepadProduct": fn(*mut c_void) -> u16;
         steam: "SDL_GetGamepadSteamHandle": fn(*mut c_void) -> u64;
         joystick: "SDL_GetGamepadJoystick": fn(*mut c_void) -> *mut c_void;
+        guid: "SDL_GetJoystickGUID": fn(*mut c_void) -> Guid;
+        has_button: "SDL_GamepadHasButton": fn(*mut c_void, c_int) -> bool;
         connection: "SDL_GetJoystickConnectionState": fn(*mut c_void) -> c_int;
         power: "SDL_GetGamepadPowerInfo": fn(*mut c_void, *mut c_int) -> c_int;
         finger: "SDL_GetGamepadTouchpadFinger": fn(*mut c_void, c_int, c_int, *mut bool, *mut f32, *mut f32, *mut f32) -> bool;
@@ -1554,6 +1607,14 @@ mod sdl {
                 }
             }
         }
+        fn source(&self, pad: usize) -> Option<Source> {
+            let c = self.calls.as_ref()?;
+            // SAFETY: a pad this opened, and its own joystick, there while the pad is open.
+            unsafe {
+                let j = (c.joystick)(p(pad));
+                (!j.is_null()).then(|| Source { guid: (c.guid)(j).data, misc1: (c.has_button)(p(pad), MISC1) })
+            }
+        }
         fn effect(&self, pad: usize, data: &[u8]) -> bool {
             let Ok(n) = c_int::try_from(data.len()) else { return false };
             // SAFETY: a pad this opened, and the effect's bytes (SDL copies them).
@@ -1760,6 +1821,8 @@ mod tests {
         no_sdl: bool,
         /// Each pad's kind, by SDL's id.
         kinds: RefCell<std::collections::HashMap<u32, Kind>>,
+        /// How each pad is read, by SDL's id.
+        sources: RefCell<std::collections::HashMap<u32, Source>>,
         /// What each pad holds, by SDL's id, in place of the first pad's own: its buttons, its Steam Input handle.
         held: RefCell<std::collections::HashMap<u32, (u32, u64)>>,
         /// What reached the devices beyond the motors: (pad, what, bytes).
@@ -1770,6 +1833,9 @@ mod tests {
         no_start: bool,
     }
     impl Devices for Fake {
+        fn source(&self, pad: usize) -> Option<Source> {
+            self.sources.borrow().get(&((pad - 100) as u32)).copied()
+        }
         fn effect(&self, pad: usize, data: &[u8]) -> bool {
             self.outs.borrow_mut().push((pad, "effect", data.to_vec()));
             !self.refuse
@@ -2539,6 +2605,41 @@ mod tests {
         assert!(failures.iter().any(|l| l.contains("id=9 ") && l.contains("2 overflow suppressed")));
         assert_eq!(failures.iter().filter(|l| l.contains("id=1 ")).count(), 3);
         assert_eq!(fake.opened.borrow().iter().filter(|&&id| id == 1).count(), 6);
+    }
+
+    /// The log tells which of SDL's drivers reads a pad and whether its Share button can arrive: a wired Xbox pad on
+    /// Windows has the same ids and connection through XInput and through Raw Input.
+    #[test]
+    fn an_opened_pad_s_log_line_names_the_sdl_driver_and_whether_it_has_share() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = vec![2, 3, 4];
+        let mut guid = [0x03, 0, 0, 0, 0x5e, 0x04, 0, 0, 0xff, 0x02, 0, 0, 0, 0, b'x', 1];
+        for (id, driver, misc1) in [(2, b'x', false), (3, b'r', false), (4, b'h', true)] {
+            guid[14] = driver;
+            fake.kinds.borrow_mut().insert(id, Kind { ty: 3, vendor: 0x045e, product: 0x02ff });
+            fake.sources.borrow_mut().insert(id, Source { guid, misc1 });
+        }
+        let request = Request::default().bytes();
+        let mut session = Session::new(&fake);
+        let lines = pads_lines(|| {
+            for now in [0, 1000, 2000] {
+                assert_eq!(session.serve(&request, now).0, OK);
+            }
+        });
+        let said: Vec<_> = lines.iter().filter(|l| l.contains("is read through")).map(String::as_str).collect();
+        assert_eq!(
+            said,
+            [
+                "pads: controller id=3 (045e:02ff) is read through XInput; Share or Capture (misc1): no; \
+                 guid=030000005e040000ff02000000007801",
+                "pads: controller id=4 (045e:02ff) is read through Raw Input; Share or Capture (misc1): no; \
+                 guid=030000005e040000ff02000000007201",
+                "pads: controller id=5 (045e:02ff) is read through HIDAPI; Share or Capture (misc1): yes; \
+                 guid=030000005e040000ff02000000006801",
+            ],
+            "each pad once, however often it is polled"
+        );
     }
 
     /// Every game run's log says whether the builder serves its pads, not only the first run of a builder's life: a

@@ -355,6 +355,11 @@ impl Shown {
             b.push_str(&format!("Devices the log lists: {}\n", f.devices));
         }
         b.push_str(&format!("\n### CPU, RAM and operating system\n\n{}\n\n", card.system));
+        // (from the whole log: its end, below, often has none of them)
+        let memory: Vec<&str> = f.memory_lines.iter().map(String::as_str).filter(|l| !l.is_empty()).collect();
+        if !memory.is_empty() {
+            b.push_str(&format!("### Memory (from the whole log)\n\n```\n{}\n```\n\n", memory.join("\n")));
+        }
         b.push_str("### Upscalers (the log's first line of each)\n\n");
         b.push_str(&format!(
             "{}\n{}\n\n",

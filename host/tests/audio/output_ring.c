@@ -1,5 +1,6 @@
 /* The output ring (host/nn_audio.c from NBLOCKS to the parameter updates, as it is) over synthetic device calls: each
    failure of a device call, a lost or busy device, named outputs, layouts and their recovery (OUTPUT_RECOVERY: PR 448). */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -230,7 +231,7 @@ static int run(int argc, char **argv) {
     fail_open = !strcmp(scenario, "open");
     if (!strcmp(scenario, "bounded")) fail_prepare = -1;
     if (!strcmp(scenario, "surround") || !strcmp(scenario, "fallback") || !strcmp(scenario, "upmix") ||
-        !strcmp(scenario, "downmix") || !strcmp(scenario, "retry"))
+        !strcmp(scenario, "downmix") || !strcmp(scenario, "retry") || !strcmp(scenario, "levels"))
         speakers = 6;
     fail_open6 = !strcmp(scenario, "fallback") || !strcmp(scenario, "upmix");
     opens_fail = !strcmp(scenario, "retry") || !strcmp(scenario, "same-layout-retry");
@@ -457,6 +458,19 @@ static int run(int argc, char **argv) {
         CHECK(accepted == 20 && prepare_calls == 20 && write_calls == 20 && !logs);
         CHECK(blocks[9][0] == 38 * 31 && blocks[9][FRAME * 6] == 39 * 31);
         CHECK(blocks[9][FRAME * 6 - 1] == (int16_t)(38 * 31 + FRAME * 6 - 1));
+    } else if (!strcmp(scenario, "levels")) {
+        /* each 5.1 channel's level, once after a minute of sound and once after ten; silence does not count */
+        static const int16_t level[6] = {3277, 3277, 1036, 0, 328, 104};   /* -20 -20 -30 none -40 -50 dBFS */
+        int16_t pcm[FRAME * 6], silent[FRAME * 6] = {0};
+        for (int i = 0; i < FRAME * 6; i++) pcm[i] = (i / 6) & 1 ? (int16_t)-level[i % 6] : level[i % 6];
+        for (int j = 0; j < OUT_LEVEL_MINUTE + 1; j++) output_frame(silent), complete_all();
+        for (int j = 0; j < OUT_LEVEL_MINUTE - 1; j++) output_frame(pcm), complete_all();
+        CHECK(!logs);
+        output_frame(pcm), complete_all();
+        CHECK(logs == 1 && strstr(last_log, "over 1 min"));
+        CHECK(strstr(last_log, "front -20 -20, centre -30, subwoofer -100, rear -40 -50"));
+        for (int j = 0; j < 12 * OUT_LEVEL_MINUTE; j++) output_frame(pcm), complete_all();
+        CHECK(logs == 2 && strstr(last_log, "over 10 min") && strstr(last_log, "rear -40 -50"));
     } else if (!strcmp(scenario, "downmix")) {
         CHECK(out_channels == 6);
         frames(10, 1);
@@ -570,7 +584,7 @@ static int run(int argc, char **argv) {
     }
     return 0;
 }
-static const char *const cases[] = {"normal", "busy", "prepare", "write", "unprepare", "open", "bounded", "stall", "surround", "fallback", "lost", "gone", "service", "default", "selection", "named-missing", "named-override", "named-format", "named-default-change", "layout-reopen", "upmix", "downmix", "retry", "same-layout-retry", "pre-mix", "named-stall-budget", "named-backoff", "named-open-failure", "named-healthy-reset", "named-write-failure", "named-retry-stereo", "mute"};
+static const char *const cases[] = {"normal", "busy", "prepare", "write", "unprepare", "open", "bounded", "stall", "surround", "levels", "fallback", "lost", "gone", "service", "default", "selection", "named-missing", "named-override", "named-format", "named-default-change", "layout-reopen", "upmix", "downmix", "retry", "same-layout-retry", "pre-mix", "named-stall-budget", "named-backoff", "named-open-failure", "named-healthy-reset", "named-write-failure", "named-retry-stereo", "mute"};
 #endif
 /* every case in a process of its own (the ring's state is static): with no case named, this runs itself for each */
 int main(int argc, char **argv) {

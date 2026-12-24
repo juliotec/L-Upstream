@@ -217,7 +217,10 @@ void hos_profiling_event(const char *fmt, ...) {
 static DWORD WINAPI cpu_thread(void *p) {
     FILE *f = (FILE *)p;
     static const struct { int value; const char *name; } pc[] = {{PC_SPEED, "pc_speed_pct"}, {PC_BUSY, "pc_busy_pct"}, {PC_GAME, "game_pct"},
-                                                               {PC_FAULTS, "faults_s"}, {PC_DISK_IN, "disk_in_mb_s"}};
+                                                               {PC_FAULTS, "faults_s"}, {PC_DISK_IN, "disk_in_mb_s"},
+                                                               {PC_HARD_FAULTS, "hard_faults_s"}, {PC_MEMORY_STALL, "memory_stall_ms_s"},
+                                                               {PC_SWAP_IN, "swap_in_mb_s"}, {PC_SWAP_OUT, "swap_out_mb_s"},
+                                                               {PC_SWAP_MB, "swap_used_mb"}};
     enum { PC_COLUMNS = sizeof pc / sizeof pc[0] };
     PcReader reader = {0};
     fputs("t_ns,process_cpu_ns,rss_mb,available_mb", f);

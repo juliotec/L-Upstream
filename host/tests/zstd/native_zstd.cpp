@@ -14,7 +14,7 @@
 
 extern "C" {
 extern uint8_t *zs_mem, *zs_shadow, zs_marks[];
-extern int zs_aways, zs_backs;
+extern int zs_aways, zs_backs, zs_fails;
 struct Ctx { uint64_t x[32]; };
 int hos_zstd_stream(Ctx* c);
 int hos_zstd_frames(Ctx* c);
@@ -76,7 +76,7 @@ static Dict raw_dict() { return {gen("text", 16 << 10, 7), false}; }
 
 struct Write { uint64_t at; Bytes b; };
 struct Op { std::vector<Write> w; std::vector<uint64_t> x; bool frames = false; };
-struct Call { int32_t h, changed, unmarked, aways, backs; uint64_t x0; int32_t state, left; uint64_t out; };
+struct Call { int32_t h, changed, unmarked, aways, backs, told; uint64_t x0; int32_t state, left; uint64_t out; };
 static int64_t sgn(uint64_t x0) { return (int32_t)(uint32_t)x0; }
 
 template <class T> static void put(Bytes& b, size_t at, T v) { memcpy(&b[at], &v, sizeof v); }
@@ -151,14 +151,14 @@ static Run run(const std::vector<Op>& ops, const char* mode = "1", const std::ve
       const uint64_t g = ops[k].frames ? S0 : c.x[0];
       memcpy(before, shared, SIZE);
       memset(zs_marks, 0, SIZE >> 12);
-      zs_aways = zs_backs = 0;
+      zs_aways = zs_backs = zs_fails = 0;
       Call& r = calls[k];
       r.h = ops[k].frames ? hos_zstd_frames(&c) : hos_zstd_stream(&c);
       r.changed = r.unmarked = 0;
       for (size_t q = 0; q < SIZE >> 12; q++)   // (unmarked, or written after its last mark)
         if (memcmp(before + (q << 12), shared + (q << 12), 4096))
           r.changed++, r.unmarked += !zs_marks[q] || memcmp(zs_shadow + (q << 12), shared + (q << 12), 4096);
-      r.aways = zs_aways, r.backs = zs_backs, r.x0 = c.x[0];
+      r.aways = zs_aways, r.backs = zs_backs, r.told = zs_fails, r.x0 = c.x[0];
       r.state = shared[g - BASE], memcpy(&r.left, shared + (g - BASE) + 20, 4), memcpy(&r.out, shared + (g - BASE) + 8, 8);
     }
     _exit(0);
@@ -187,6 +187,7 @@ static void check_calls(const Run& r, const std::string& mode = "1") {
     const Call& c = r.calls[k];
     CAPTURE(k);
     CHECK(c.unmarked == 0);
+    CHECK(c.told == (c.h && sgn(c.x0) < 0));   // (a failure logged once, and nothing else)
     if (c.h) CHECK(((c.aways == c.backs && c.aways == (mode == "1")) || (c.aways == 0 && c.backs == 0 && sgn(c.x0) == -1)));
     else CHECK(c.changed == 0);
   }
@@ -410,6 +411,7 @@ TEST_CASE("the whole-buffer decode's failures give zstd's codes; a DDict made ag
     REQUIRE_FALSE(r.crashed);
     CHECK(r.calls[0].h == 1);
     CHECK(zerr(r.calls[0].x0) == c.want);
+    CHECK(r.calls[0].told == 1);
     CHECK(r.calls[0].unmarked == 0);
     const int handoff = std::max(c.room, c.frame.size()) >= 128 << 10;
     CHECK(r.calls[0].aways == handoff);

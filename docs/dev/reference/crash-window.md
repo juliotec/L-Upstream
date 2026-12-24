@@ -38,7 +38,9 @@ no window. Crash records and logs themselves are covered in [developing](../deve
 3. Once the game has ended, the crate's `after_run` writes the run's record into the game folder's
    `bug-reports/pending/` (an organized folder's `diagnostics/bug-reports/pending/`) (`crash-<UTC>.txt`, never over another; the newest 15 kept): the crash it read, else an unclean record when the game
    neither ended cleanly (the block's `ended` word, written at every clean exit) nor ran its crash handler (killed, out
-   of memory, ended before it set the block up). The run's log is found by the record's `run_id`. It also reads the
+   of memory, ended before it set the block up). An unclean record's `exit_code` is the process's (`none`
+   when a signal ended it): on Windows `0x1` is what Task Manager's End task leaves, and a status such as `0xc0000409`
+   (a fail-fast) is an end that can pass the crash handler by. The run's log is found by the record's `run_id`. It also reads the
    run's settings file (the profile's `settings/settings.toml`, else the game folder's `settings/settings.toml`,
    `config/` in an organized folder), and the game folder's `longshot_defaults.ini` and `longshot_version.txt`. A crash before the block is mapped is an
    unclean record only, as a kill is.
@@ -64,8 +66,12 @@ no window. Crash records and logs themselves are covered in [developing](../deve
    `facts.rs` reads the name from that line, ahead of the game's own causes. Any other address is said as before.
 5. What it shows depends on `--output`:
    - none, a person looking: the crash window.
-   - `text`: what happened, and the record's path.
-   - `json`: a `crash` event with the record's path ([build events](build-events.md#the-events)).
+   - `text`: what happened, what failed, and the record's path.
+   - `json`: a `crash` event with the same text and the record's path ([build events](build-events.md#the-events)).
+
+   What failed (`facts::fault`) is a line from the crash record, for whoever reads the report: `What failed: device lost`,
+   or `What failed: unhandled exception 0xc0000005 at igvk64.dll+0x14d102`. Both are "The graphics driver failed" to the
+   player, and the launcher's own log (`last-launch.log`) holds only this event of the crash.
 
 The window's pages:
 
@@ -73,7 +79,12 @@ The window's pages:
   the team has it and links nowhere: the reports are kept where only the team can read them. The answer's status is
   kept in `bug-reports/sent/<record>`, so the same crash is not offered again.
 - **Report manually** puts a redacted text report on the clipboard, saves it as `bug-reports/pending/report-<UTC>.txt`
-  and opens the issue form in the browser.
+  and opens the issue form in the browser. Its Memory section takes the log's memory lines from the whole run, as the
+  log's last 200 lines often have none: the RAM and page file at the start, whether every program was loaded before the
+  title, the last figures for the game's private memory, the PC's free RAM and commit (Windows) and the renderer's pools,
+  and the first line that says memory ran out. The figures are written every 600 presents, so they can be that old.
+  Neither report, nor the ZIP of Save diagnostics, takes the log's `x0` to `x30` lines or an older build's rows of memory
+  (`clean.rs` `memory_row`). The pasted one has the guest's registers from the crash record.
 - **Open the log folder** opens the folder of the run's log.
 - **Save diagnostics** writes a zip in `bug-reports/`: the redacted logs, the build's record and `profile.json`. Never
   a save. Nothing is sent.
@@ -145,5 +156,6 @@ with it.
   game's memory.
 - `host/tests/crash/record.cpp`: the game's half (host/hos_crash_record.c) in a tiny child that faults, fails or is
   killed, started and read by the builder's own code (`crash`'s `record_child` example), its records checked.
-- `host/tests/crash/mod_module.c`: which mod's code module an address is in, from the build's list.
+- `host/tests/crash/mod_module.c`: which mod's code module an address is in, from the build's list and from the image's
+  tables.
 - `host/tests/crash/wiring.toml`: the game has no crash helper or window any more.

@@ -35,6 +35,30 @@ inline When due(uint64_t frame, uint64_t first_written, uint64_t last_written, u
     return frame >= last_written + kFrames ? When::Now : When::Wait;
 }
 
+// Why a drawn texture's texels never reached its memory. The game's later copy of that memory is then not what the GPU drew,
+// and the ground is streaked with nothing in the log to say which of these it was
+enum class Miss { None, TwoFrames, DrawnOver, Gone, GoneSinceCopy, CpuWrote, NoCopy, Failed, Count };
+inline const char* describe(Miss m) {
+    switch (m) {
+    case Miss::TwoFrames: return "drawn in more than one frame";
+    case Miss::DrawnOver: return "another image drawn over its storage";
+    case Miss::Gone: return "destroyed before its copy";
+    case Miss::GoneSinceCopy: return "drawn over, uploaded over or destroyed since its copy";
+    case Miss::CpuWrote: return "its memory was not empty, or the CPU wrote it since";
+    case Miss::NoCopy: return "no copy could be recorded";
+    case Miss::Failed: return "the write failed";
+    default: return "none";
+    }
+}
+// What due()'s Never says of a texture, given the same values: None where nothing was lost (its memory is its content, or
+// has these texels already)
+inline Miss missed(uint64_t first_written, uint64_t last_written, uint64_t done_for, bool gpu_written, bool only_cleared,
+                   uint64_t other_written) {
+    if (!gpu_written || only_cleared || done_for == last_written) return Miss::None;
+    if (first_written != last_written) return Miss::TwoFrames;
+    return other_written && other_written >= last_written ? Miss::DrawnOver : Miss::None;
+}
+
 // The write-back itself goes only into memory that is still as the drawing left it, read right before the write: all
 // zero (the game clears a tile's slot before it draws the tile), or the texture's own texels from its last write-back
 // (a tile drawn again with no clear between). Anything else there was written by the CPU since, and stays: the page

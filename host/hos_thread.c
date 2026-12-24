@@ -104,6 +104,11 @@ struct HosThread {
     char vc_by[48];
     int vc_by_prio;
     int64_t vc_by_held, vc_by_asked;
+    /* and whether the holder ran or was blocked: its CPU time when a waiter had waited HOS_VCORE_SLICE_US for the core it holds
+       (vc_cpu_from: when, 0: not read in this hold; vc_cpu: in all, and the system's part), and, as a grant ends a wait, how
+       long before it that reading was (vc_by_over, 0: none) and what the thread that let the core go ran since */
+    int64_t vc_cpu_from, vc_cpu[2];
+    int64_t vc_by_over, vc_by_ran[2];
     /* (longshot) the frame trace (RX_VK_FRAME_TRACE, MkwVkHost thread_times): time waiting for a core and time blocked (from
        hos_vcore_away to hos_vcore_back, the core's wait taken out), in ns, counted while hos_fps_timing is on */
     volatile int64_t vc_wait_total, blocked_total;
@@ -808,6 +813,49 @@ void hos_thread_dump(void) {
         }
     }
     ReleaseSRWLockShared(&threads_lock);
+}
+
+/* One guest thread's place in the game, logged for a wait that does not end (hos_sync_native_stuck): its id, which tells
+   apart the threads the game gives one name (BaseProcCreateAndDeleteThread, nn.npln.Worker), whether it has a virtual
+   core (off it: blocked, or waiting for one), its registers as of its last call out of lifted code (for a thread blocked
+   in nn::os, lr is the call's place and x0 the object it waits on) and its frame chain from x29, read inside its own
+   stack only. t is any number, as hos_thread_name_live's: nothing is logged, or read through it, unless it is a live
+   thread. Another thread's fiber is not followed: its context may end meanwhile. A thread that runs on while it is read
+   gives registers and frames of different moments: this is for a stuck one */
+void hos_thread_where_log(const HosThread *t, const char *what) {
+    char bt[400] = "";
+    uint64_t id = 0, lr = 0, x0 = 0, x1 = 0, lo = 0, size = 0;
+    int live = 0, core = 0, fiber = 0;
+    Ctx *const own = t && t == cur ? hos_ctx() : NULL;
+    if (own) hos_ctx_stack(own, &lo, &size);   /* (before threads_lock: it takes the fibers' lock) */
+    AcquireSRWLockShared(&threads_lock);
+    for (int i = 0; i < nthreads && !live; i++) live = threads[i] == t;
+    if (live) {
+        id = t->id, core = t->vc_held;
+        fiber = !own && t->run_ctx;
+        if (!fiber) {
+            const Ctx *c = own ? own : &t->ctx;
+            if (!own) lo = t->stack, size = t->stack_size;
+            lr = c->x[30], x0 = c->x[0], x1 = c->x[1];
+            uint64_t fp = c->x[29];
+            int n = 0;
+            for (int k = 0; k < 16 && fp && !(fp & 15) && size >= 16 && fp >= lo && fp - lo <= size - 16 &&
+                            n < (int)sizeof bt - 24; k++) {
+                MEMORY_BASIC_INFORMATION mbi;
+                if (!VirtualQuery(GP(fp), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) break;
+                n += snprintf(bt + n, sizeof bt - n, " %#llx", (unsigned long long)G64(fp + 8));
+                const uint64_t next = G64(fp);
+                if (next <= fp) break;
+                fp = next;
+            }
+        }
+    }
+    ReleaseSRWLockShared(&threads_lock);
+    if (!live) return;
+    const char *const on = !hos_vcores_on() ? "" : core ? ", on a core" : ", off its core";
+    if (fiber) hos_log("  %s: thread %#llx%s, in a fiber", what, (unsigned long long)id, on);
+    else hos_log("  %s: thread %#llx%s, lr %#llx x0 %#llx x1 %#llx; frames%s", what, (unsigned long long)id, on,
+                 (unsigned long long)lr, (unsigned long long)x0, (unsigned long long)x1, bt);
 }
 
 /* HOS_FP_REPORT=1 (debugging): the FPCR / FPSR of the busiest game threads, with the thread stats */
@@ -2617,6 +2665,7 @@ static void vc_take(HosThread *t, int c) {
     __atomic_store_n(&t->vc_kick, 0, __ATOMIC_RELAXED);
     t->vc_starved = 0;
     t->vc_held_at = vc_log_ns() ? hos_now_ns() : 0, t->vc_kick_at = 0;   /* (only the long-wait line reads it: 0 not known) */
+    t->vc_cpu_from = 0;
     vc_sync_tls(t, c);
 }
 static void vc_dequeue(HosThread *t) {
@@ -2632,6 +2681,16 @@ static void vc_dequeue(HosThread *t) {
 }
 /* (HOS_CHAIN: a thread's wait for a core, and the grant that ends it; bit 63: never a guest address) */
 static uint64_t vc_chain_key(HosThread *t) { return 1ULL << 63 | (uint64_t)(uintptr_t)t; }
+/* t's CPU time so far in ns, in all and the system's part, 0 when it is not known. GetThreadTimes: Windows counts it in ticks
+   of 15.6 ms, enough to tell a hold of 50 ms or more that ran from one that was blocked, and the only count with the
+   system's part (which Linux's, host/posix/win32_posix.c, leaves at 0) */
+static int vc_thread_cpu(HosThread *t, int64_t out[2]) {
+    FILETIME c, e, k, u;
+    if (!t->handle || !GetThreadTimes(t->handle, &c, &e, &k, &u)) return 0;
+    out[1] = (int64_t)((uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime) * 100;
+    out[0] = out[1] + (int64_t)((uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime) * 100;
+    return 1;
+}
 /* core c is free: to the best waiter allowed on it; holding vc_lock */
 static void vc_grant(int c, HosThread *by) {
     HosThread *best = NULL;
@@ -2646,6 +2705,12 @@ static void vc_grant(int c, HosThread *by) {
         best->vc_by_prio = by->priority;
         best->vc_by_held = by->vc_held_at ? now - by->vc_held_at : -1;
         best->vc_by_asked = by->vc_kick_at ? now - by->vc_kick_at : -1;
+        int64_t cpu[2];
+        best->vc_by_over = 0;
+        if (by->vc_cpu_from && vc_thread_cpu(by, cpu)) {
+            best->vc_by_over = now - by->vc_cpu_from;
+            for (int i = 0; i < 2; i++) best->vc_by_ran[i] = cpu[i] - by->vc_cpu[i];
+        }
     }
     vc_take(best, c);
     HOS_CHAIN(HOS_CHAIN_SIGNAL, vc_chain_key(best));
@@ -2667,9 +2732,10 @@ static int64_t vc_env_ns(const char *name, int64_t us) {
     return (e ? atoll(e) : us) * 1000;
 }
 /* (longshot) HOS_VCORE_LOG_MS=<ms> (50 by default; 0: none): a wait for a core that long is logged with its cause, the thread
-   whose release ended it (its priority, how long it had held the core, how long before it let go it was asked to) or how it
-   ended otherwise, and the holders of the cores the thread may use as it ends (how long each has held its core, and whether it
-   was asked). The first 200 a run; the 5 s "vcores:" line counts them all. Holding vc_lock */
+   whose release ended it (its priority, how long it had held the core, how long before it let go it was asked to, and how much
+   of the hold it ran: a long job, or a holder blocked in a call that keeps the core) or how it ended otherwise, and the
+   holders of the cores the thread may use as it ends (how long each has held its core, and whether it was asked). The first
+   200 a run; the 5 s "vcores:" line counts them all. Holding vc_lock */
 static int64_t vc_log_ns(void) {
     static int64_t v = -1;
     if (v < 0) {
@@ -2686,13 +2752,19 @@ static void vc_long_wait(HosThread *t, int64_t waited, int how, unsigned m) {
     const int log = logged < 200;
     logged += log;
     const int64_t now = hos_now_ns();
-    char by[160] = "", who[320] = "";
+    char by[288] = "", who[320] = "";
     if (how == 0 && t->vc_by[0])
         snprintf(by, sizeof by, "given by %.47s (priority %d), which held it %.1f ms and %s", t->vc_by, t->vc_by_prio,
                  t->vc_by_held / 1e6, t->vc_by_asked < 0 ? "was never asked" : "");
     if (how == 0 && t->vc_by[0] && t->vc_by_asked >= 0) {
         const size_t l = strlen(by);
         snprintf(by + l, sizeof by - l, "let it go %.1f ms after it was asked", t->vc_by_asked / 1e6);
+    }
+    if (how == 0 && t->vc_by[0] && t->vc_by_over > 0) {
+        char sys[40] = "";   /* (none said where the count has no such part: vc_thread_cpu) */
+        if (t->vc_by_ran[1] > 0) snprintf(sys, sizeof sys, " (%.1f ms in the system)", t->vc_by_ran[1] / 1e6);
+        const size_t l = strlen(by);
+        snprintf(by + l, sizeof by - l, ", and ran %.1f ms%s of the last %.1f ms", t->vc_by_ran[0] / 1e6, sys, t->vc_by_over / 1e6);
     }
     if (!by[0]) snprintf(by, sizeof by, "%s", how == 0 ? "given at a release" : how == 1 ? "found free" : "ran without one");
     int len = 0;
@@ -2756,6 +2828,8 @@ static void vc_acquire(HosThread *t) {
             const int k = __builtin_ctz(mask);
             HosThread *h = vc_owner[k];
             if (!h) continue;
+            /* (a hold that may end in the long-wait line: its CPU time from here on; a short wait reads none) */
+            if (waited_now > slice && !h->vc_cpu_from && vc_log_ns() && vc_thread_cpu(h, h->vc_cpu)) h->vc_cpu_from = now;
             if (h->priority > t->priority && (!worst || h->priority > worst->priority)) worst = h;
             if (!eq && h->priority == t->priority) eq = h;
             if (!worst_any || h->priority > worst_any->priority) worst_any = h;

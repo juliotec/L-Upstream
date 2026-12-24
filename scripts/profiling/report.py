@@ -89,6 +89,14 @@ def pc_line(rows, sec):
     for column, what in (("faults_s", "page faults of the game"), ("disk_in_mb_s", "MB read into memory from the disk, every program's,")):
         if known(rows, column):
             says.append("%.0f %s a second (median; %.0f at most)" % (statistics.median(known(rows, column)), what, max(known(rows, column))))
+    for column, what in (("hard_faults_s", "page faults of the game that waited for the disk or the swap"),
+                         ("memory_stall_ms_s", "ms of tasks stalled on memory, every program's,"),
+                         ("swap_in_mb_s", "MB read back from the swap"), ("swap_out_mb_s", "MB put into the swap")):
+        if any(known(rows, column)):   # (a run that never paged has nothing to say of it)
+            says.append("%.0f %s in the worst second (%.0f on average)" % (
+                max(known(rows, column)), what, statistics.mean(known(rows, column))))
+    if any(known(rows, "swap_used_mb")):
+        says.append("the PC's swap in use %.0f MB at most" % max(known(rows, "swap_used_mb")))
     power = [state for state, _ in itertools.groupby(known(rows, "power"))]
     if len(power) > 5:
         power[3:-1] = ["%d more changes" % (len(power) - 4)]

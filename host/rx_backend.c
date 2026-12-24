@@ -934,6 +934,8 @@ static HMODULE vk_module;   /* (the last back end loaded: rx_close_asked) */
 static void *texture_decoder;
 /* (longshot) its headset's controllers (gpu/vk/vk_headset_controls.cpp, looked up by name as the decoder is): host/headset_pad.c */
 static void *headset_pad_fn, *headset_rumble_fn;
+/* (longshot) its mkwvk_gpu_writers, looked up by name too: the crash report's (hos_log_gpu_writers) */
+static void *gpu_writers_fn;
 /* (#2434) the renderer from just before its start, for rx_startup_view: the start-up screen is presented from inside the
    start, while vk is still NULL */
 static void *startup_renderer;
@@ -1026,6 +1028,7 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
     (void)InterlockedExchangePointer((PVOID *)&texture_decoder, (void *)GetProcAddress(m, "mkwvk_texture_decode"));   /* (longshot) */
     (void)InterlockedExchangePointer((PVOID *)&headset_pad_fn, (void *)GetProcAddress(m, "mkwvk_headset_pad"));
     (void)InterlockedExchangePointer((PVOID *)&headset_rumble_fn, (void *)GetProcAddress(m, "mkwvk_headset_rumble"));
+    (void)InterlockedExchangePointer((PVOID *)&gpu_writers_fn, (void *)GetProcAddress(m, "mkwvk_gpu_writers"));
     mkwvk_init_fn init = (mkwvk_init_fn)(void *)GetProcAddress(m, "mkwvk_init");
     if (!init) {
         hos_log("rx: %s has no mkwvk_init: nothing is drawn", path);
@@ -1118,6 +1121,20 @@ int hos_headset_read(MkwVkHeadsetPad *out) {
 void hos_headset_vibrate(float left, float right) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_rumble_fn, NULL, NULL);
     if (f) ((mkwvk_headset_rumble_fn)f)(left, right);
+}
+/* (longshot) the crash report's lines (host/mkw_glue.c) for the guest memory [lo, hi) of register `reg`: the programs that had it bound
+   as a storage buffer they write, the last bound first, at most two (vk_api.h mkwvk_gpu_writers_fn). An object the GPU wrote over
+   looks like any other crash on a bad pointer. No lock: the thread that crashed asks */
+void hos_log_gpu_writers(const char *reg, uint64_t lo, uint64_t hi) {
+    void *const f = InterlockedCompareExchangePointer((PVOID *)&gpu_writers_fn, NULL, NULL);
+    if (!f) return;
+    MkwVkGpuWriter w[2];
+    const int n = ((mkwvk_gpu_writers_fn)f)(lo, hi, w, 2);
+    for (int i = 0; i < n; i++)
+        hos_log("CRASH: the GPU could write the memory of %s (%#llx): program %016llx, storage buffer %#llx to %#llx%s, last bound "
+                "%llu frames ago, %llu times", reg, (unsigned long long)lo, (unsigned long long)w[i].program,
+                (unsigned long long)w[i].lo, (unsigned long long)w[i].hi, w[i].guessed ? " (a guessed length)" : "",
+                (unsigned long long)w[i].age, (unsigned long long)w[i].count);
 }
 void rx_resize(int width, int height) { vk ? vk->resize(width, height) : wgr_resize(width, height); }
 const char *rx_describe(void) { return vk ? vk->describe() : wgr_describe(); }

@@ -62,6 +62,7 @@ static void stretches(void) {
     CHECK(has("vi: slow for 4.0 s: 28 fps, 60 before."));
     CHECK(has("the processor's speed 46 % of nominal (112)"));
     CHECK(has("all processors busy not known, by the game not known"));   /* (what the system does not say) */
+    CHECK(!has("swap") && !has("stalled"));   /* (Linux's own values: left out where there are none) */
     CHECK(has("; plugged in, power mode balanced") && !has("balanced ("));
     CHECK(run(20, 60, 112) == 0);
 
@@ -315,12 +316,43 @@ static void power_and_length(void) {
     for (int i = 0; i < 3; i++) slow_stretch_second(&S, &x, line, sizeof line);
     CHECK(run(2, 60, 110) == 1);
     CHECK(has("; on battery (plugged in), power mode battery saver (balanced)"));
-    CHECK(strlen(line) < 700 && has("the game's memory in RAM 1234567 MB (1234567)"));
+    CHECK(strlen(line) < 950 && has("the game's memory in RAM 1234567 MB (1234567)"));
     char small[40];   /* (a line too long for its place is cut, never past it) */
     fresh(), run(8, 60, 110), run(3, 20, 50), run(1, 60, 110);
     x = second(60, 110);
     CHECK(slow_stretch_second(&S, &x, small, sizeof small) == 1 && strlen(small) == sizeof small - 1);
     CHECK(!strcmp(pc_power_mode_name(-1), "not known") && !strcmp(pc_power_mode_name(99), "not known"));
+}
+
+static void paging_line(void) {
+    /* (issue 3951: the game's memory comes back from the swap with 4 GB still available. The line says so) */
+    fresh();
+    int said = 0;
+    for (int i = 0; i < 10; i++) {
+        const int slow = i >= 5 && i < 8;
+        SlowSecond x = second(slow ? 12 : 60, 110);
+        x.pc.v[PC_HARD_FAULTS] = slow ? 4800 : 2, x.pc.v[PC_SWAP_IN] = slow ? 150 : 0, x.pc.v[PC_SWAP_OUT] = slow ? 20 : 3;
+        x.pc.v[PC_MEMORY_STALL] = slow ? 310 : 1, x.pc.v[PC_SWAP_MB] = slow ? 5000 : 5400, x.pc.v[PC_FREE_MB] = 4000;
+        said += slow_stretch_second(&S, &x, line, sizeof line);
+    }
+    CHECK(said == 1 && has("the game's page faults that waited for the disk or the swap 4800 a second (2)"));
+    CHECK(has("tasks stalled on memory 310 ms a second (1), read back from the swap 150 MB a second (0), "
+              "put into the swap 20 MB a second (3), swap in use 5000 MB (5400), free memory 4000 MB (4000)"));
+#ifdef __linux__
+    /* (the pressure file's "some" total alone: a total is its own line's) */
+    CHECK(linux_paging_stall("some avg10=1.53 avg60=0.40 avg300=0.10 total=2280123\nfull avg10=1.01 total=1330456\n") == 2280123);
+    CHECK(linux_paging_stall("some avg10=0.00\nfull avg10=0.00 total=9\n") == -1);
+    CHECK(linux_paging_stall("full avg10=0.00 total=9\n") == -1 && linux_paging_stall("") == -1);
+    PcPaging p = {-1, -1, -1, -1, -1, -1};
+    FILE *f = tmpfile();
+    CHECK(f != NULL);
+    if (!f) return;
+    fputs("nr_free_pages 9\npgpgin 1000\npgpgout 7\npswpin 20\npswpout 30\npswpin_other 40\n", f), rewind(f);
+    vmstat_read(f, &p);
+    fclose(f);
+    CHECK(p.disk_kb == 1000 && p.swap_in == 20 && p.swap_out == 30 && p.faults == -1);
+    CHECK(rate(30, 10, 0.5, 2) == 5 && rate(30, -1, 1, 1) == PC_UNKNOWN && rate(-1, 30, 1, 1) == PC_UNKNOWN);
+#endif
 }
 
 static void this_pc(void) {
@@ -346,6 +378,11 @@ static void this_pc(void) {
 #if defined(_WIN32) || defined(__linux__)
     CHECK(b.v[PC_GAME] > 0 && b.v[PC_GAME_MB] > 0 && b.v[PC_FREE_MB] > 0);
 #endif
+#ifdef __linux__
+    CHECK(a.v[PC_HARD_FAULTS] == PC_UNKNOWN && a.v[PC_SWAP_IN] == PC_UNKNOWN && a.v[PC_DISK_IN] == PC_UNKNOWN);
+    CHECK(b.v[PC_FAULTS] > 0);   /* (the pages above: few faults where they are huge ones) */
+    CHECK(b.v[PC_HARD_FAULTS] >= 0 && b.v[PC_HARD_FAULTS] <= b.v[PC_FAULTS]);
+#endif
 #ifdef _WIN32
     const double game = (b.game_cpu_ns - a.game_cpu_ns) / 1e7 / s / GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     CHECK(b.v[PC_GAME] < game * 2 + 1 && b.v[PC_GAME] > game / 2 - 1);
@@ -365,6 +402,7 @@ int main(void) {
     not_play();
     limits();
     power_and_length();
+    paging_line();
     this_pc();
     return LS_DONE();
 }

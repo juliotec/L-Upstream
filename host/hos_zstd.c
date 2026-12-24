@@ -140,6 +140,15 @@ static void zs_note(const char *why) {   /* (each kind of fallback logged once; 
     if (first) hos_log("zstd: a decode runs lifted: %s", why);
 }
 
+/* A decode of the game's that failed: damaged data most often, which the game itself does not tell (what it was loading is
+   then missing, or it aborts). The first 8 and then one in 256; called without zs_lock, the core held. */
+static void zs_failed(const char *decode, uint64_t bytes, const char *why) {
+    static unsigned times;
+    const unsigned k = __atomic_add_fetch(&times, 1, __ATOMIC_RELAXED);
+    if (k <= 8 || !(k & 255))
+        hos_log("zstd: a %s decode failed (%llu bytes given): %s (%u so far)", decode, (unsigned long long)bytes, why, k);
+}
+
 /* (holding zs_lock) */
 static void zs_dict_free(ZsDict *d) {
     ZSTD_freeDDict(d->dd);
@@ -359,6 +368,7 @@ int hos_zstd_stream(Ctx *c) {
             zs_drop(g);
             S_STATE(g) = 3;
             HOS_WRITTEN(GP(g), 1);
+            zs_failed("stream", (uint32_t)n, "a bad frame header, or one with no content size");
             c->x[0] = (uint32_t)-1;
             return 1;
         }
@@ -379,6 +389,9 @@ int hos_zstd_stream(Ctx *c) {
     if (away) hos_vcore_back();
     HOS_WRITTEN(GP(g), 56);   /* (after its last write: a mark taken by the GPU mirror's scan in between would miss them) */
     zs_give(s, S_STATE(g) == 3 || S_STATE(g) == 4);
+    if (ret < 0)
+        zs_failed("stream", (uint32_t)n, ret == -2 ? "more content than the output has room for" :
+                  ret == -3 ? "data after the frame's end" : "the data does not decode");
     c->x[0] = (uint32_t)ret;
     return 1;
 }
@@ -433,6 +446,7 @@ int hos_zstd_frames(Ctx *c) {
     if (zs_nspare < ZS_STREAMS) zs_spare[zs_nspare++] = z, z = NULL;
     zs_unlock();
     ZSTD_freeDCtx(z);
+    if (ZSTD_isError(r)) zs_failed("whole-buffer", n, ZSTD_getErrorName(r));
     c->x[0] = r;
     return 1;
 }

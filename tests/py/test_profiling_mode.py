@@ -170,7 +170,9 @@ class ProfilingMode(unittest.TestCase):
         def sec(ns):
             return ns / 1e9
 
-        good, slow = ("112", "30", "20", "500", "40", "1", "balanced"), ("46", "35", "28", "900", "120", "0", "battery saver")
+        none = ("",) * 5   # (Linux's paging columns, not known elsewhere)
+        good = ("112", "30", "20", "500", "40") + none + ("1", "balanced")
+        slow = ("46", "35", "28", "900", "120") + none + ("0", "battery saver")
         line = report.pc_line(rows([good] * 10 + [slow] * 4 + [good] * 6), sec)
         self.assertIn("112 % of nominal (median; 46 % in the slowest second)", line)
         self.assertIn("**The processor slowed down** in 4 of the 20 seconds", line)
@@ -185,7 +187,17 @@ class ProfilingMode(unittest.TestCase):
         self.assertNotIn("slowed down", report.pc_line(rows(blind), sec))
         self.assertNotIn("slowed down", report.pc_line(rows([good] * 10 + blind[10:]), sec))
         self.assertIn("the game 22 % of all its processors on average (28 % at most)", report.pc_line(rows(blind), sec))
-        self.assertIn("itself:** the game 20 %", report.pc_line(rows([("", "", "20", "", "", "", "")] * 3), sec))
+        self.assertIn("itself:** the game 20 %", report.pc_line(rows([("", "", "20", "", "") + none + ("", "")] * 3), sec))
+        # (issue 3951, Linux: the game's memory put into the swap and read back; a run that did not page says nothing of it)
+        self.assertNotIn("swap", line)
+        still = ("", "", "20", "500", "0", "0", "0", "0", "0", "0", "", "")
+        back = ("", "", "20", "5400", "150", "4800", "320", "150", "20", "7000", "", "")
+        self.assertNotIn("swap", report.pc_line(rows([still] * 4), sec))
+        paged = report.pc_line(rows([still] * 3 + [back]), sec)
+        self.assertIn("4800 page faults of the game that waited for the disk or the swap in the worst second (1200 on average)", paged)
+        self.assertIn("320 ms of tasks stalled on memory, every program's, in the worst second (80 on average)", paged)
+        self.assertIn("150 MB read back from the swap in the worst second (38 on average)", paged)
+        self.assertIn("20 MB put into the swap in the worst second (5 on average); the PC's swap in use 7000 MB at most", paged)
         # (unplugged and plugged in again: it ends plugged in)
         self.assertIn("plugged in, power mode balanced, then on battery, power mode battery saver, then plugged in, power mode balanced.",
                       report.pc_line(rows([good] * 3 + [slow] * 3 + [good] * 3), sec))

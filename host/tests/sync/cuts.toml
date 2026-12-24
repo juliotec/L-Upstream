@@ -484,6 +484,10 @@ name = "a native mutex's owner is read as a thread, live or not"
 replace = [["    if (owner && !hos_thread_name_live((const HosThread *)(uintptr_t)owner, holder, sizeof holder))\n        snprintf(holder, sizeof holder, \"a thread that has ended (%#llx)\", (unsigned long long)owner);\n", "    if (owner) hos_thread_name_copy((HosThread *)(uintptr_t)owner, holder, sizeof holder);\n"]]
 
 [[nsb_native_hle.mutant]]
+name = "a mutex's 10 s line does not say where its holder is"
+replace = [["    if (owner) hos_thread_where_log((const HosThread *)(uintptr_t)owner, \"the holder\");\n", ""]]
+
+[[nsb_native_hle.mutant]]
 name = "a native event made at a live queue's address leaves the queue alive in nn_os_sync.c's table"
 replace = [["        obj_kind_set(o, 0);\n", ""]]
 

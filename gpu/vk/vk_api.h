@@ -722,6 +722,18 @@ _Static_assert(sizeof(MkwVkHeadsetPad) == 104, "MkwVkHeadsetPad's layout is the 
 typedef int (*mkwvk_headset_pad_fn)(MkwVkHeadsetPad *out);
 /* each hand's vibration, 0 to 1 (0 stops it), until asked again; it lapses by itself 100 ms after the last ask. Any thread */
 typedef void (*mkwvk_headset_rumble_fn)(float left, float right);
+/* (longshot) A program that had guest memory bound as a storage buffer it writes (gpu/vk/gpu_writers.h), for the crash report:
+   looked up by name, mkwvk_gpu_writers. A change of the struct is a new export name, as MkwVkHeadsetPad's */
+typedef struct MkwVkGpuWriter {
+    uint64_t lo, hi;      /* the guest range [lo, hi) */
+    uint64_t program;     /* the program's key */
+    uint64_t count;       /* the times it was bound there: descriptor sets built, not draws */
+    uint64_t age;         /* the presents since the last one */
+    uint64_t guessed;     /* 1: the range's length is the renderer's guess */
+} MkwVkGpuWriter;
+/* the writers of the storage bindings kept that reach guest [lo, hi), the last bound first, at most max: their number. Any thread,
+   the crash handler's included: no lock, no allocation */
+typedef int (*mkwvk_gpu_writers_fn)(uint64_t lo, uint64_t hi, MkwVkGpuWriter *out, int max);
 #ifdef MKWVK_BUILDING
 #ifdef _WIN32
 __declspec(dllexport) const MkwVkRenderer *mkwvk_init(const MkwVkHost *host);

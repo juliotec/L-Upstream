@@ -52,6 +52,16 @@ static int hos_log_crash_begin(void) { return 1; }
 static void hos_log_crash_end(void) {}
 void hos_hostcall_crash_stats(void) {}
 static void record_exception(EXCEPTION_POINTERS *info) { (void)info; }
+/* (a mod's code module, one, at MOD; the shaders' answer: the register and the address asked for) */
+#define MOD 0x105000ull
+typedef struct { const uint64_t *module_init; const char *const *module_name; int module_count;
+                 const uint64_t *region_addr, *region_size; const uint32_t *region_perm; int region_count; } A64Image;
+static const A64Image *hos_game_image(void) { static const A64Image im; return &im; }
+#define hos_mod_module_name(init, name, count, addr, size, perm, regions, at, off) \
+    ((at) - MOD < 0x1000 ? (*(off) = (at) - MOD, "mod0.subsdk7") : NULL)
+static void hos_log_gpu_writers(const char *reg, uint64_t lo, uint64_t hi) {
+    hos_log("CRASH: asked for the shaders of %s at %#llx, %#llx bytes", reg, (unsigned long long)lo, (unsigned long long)(hi - lo));
+}
 
 #ifdef _WIN32
 typedef struct { uint64_t lo, hi; } StackRange;
@@ -80,6 +90,8 @@ static void crash(Ctx *c) {
     rec.ExceptionCode = 0xc0000005, rec.NumberParameters = 2;
     rec.ExceptionInformation[0] = 1, rec.ExceptionInformation[1] = (ULONG_PTR)(uintptr_t)GP(0x1230);
     ctx.Rip = (uint64_t)(uintptr_t)&crash;
+    ctx.Rbx = (uint64_t)(uintptr_t)GP(0x210008), ctx.R12 = 0x220000;   /* (a host address in the guest's window, a guest one) */
+    ctx.Rdi = 0x5a5a5a5a5a5aull;                                       /* (a value that is no address) */
     EXCEPTION_POINTERS info = {&rec, &ctx};
     guest_now = c, logged_len = 0, logged[0] = 0;
     CHECK(report_crash(&info) == EXCEPTION_CONTINUE_SEARCH);
@@ -109,6 +121,12 @@ int main(void) {
     CHECK(strstr(logged, "0000000000113000\n"));   /* (x19) */
     CHECK(strstr(logged, "CRASH:   x28 000000000011c000  x29 0000000000300000  x30 0000000080001234"));
     CHECK(strstr(logged, "CRASH: guest backtrace: lr 0x80001234 0x80005678 0x80009abc\n"));
+
+    CHECK(strstr(logged, "CRASH: a mod's code module is in: x5 mod0.subsdk7+0\n"));
+    CHECK(strstr(logged, "CRASH: the game's memory is pointed to by: rbx 0x210008 r12 0x220000\n"));
+    CHECK(!strstr(logged, "5a5a5a"));
+    CHECK(strstr(logged, "CRASH: asked for the shaders of x19 at 0x113000, 0x120 bytes\n"));
+    CHECK(strstr(logged, "CRASH: asked for the shaders of rbx at 0x210000, 0x80 bytes\n"));
 
     crash(NULL);   /* (a thread that is not the game's) */
     CHECK(strstr(logged, "CRASH: exception 0xc0000005 (write 0x"));

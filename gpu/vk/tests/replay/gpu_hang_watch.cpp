@@ -44,6 +44,8 @@ static const auto& settings_start() {
     fixture_settings.gpu_hang_seconds = e ? std::atoi(e) + 1 : 0;
     return fixture_settings;
 }
+static void gpu_work_watch() {}   // (the recordings' count for the report: gpu/vk/tests/fatal/work_trail.cpp)
+static void gpu_work_report(bool lost) { logf("gpu_work_report %s", lost ? "lost" : "stalled"); }
 #include "cut/gpu_hang_watch.inc"
 
 static int run_case(const char* c) {   // ("MODE SECONDS": the case and its RX_VK_GPU_HANG_SEC)
@@ -53,7 +55,7 @@ static int run_case(const char* c) {   // ("MODE SECONDS": the case and its RX_V
     ScopedEnv e("RX_VK_GPU_HANG_SEC", name.substr(name.find(' ') + 1).c_str());
     gpu_hang_watch_start();
     gpu_hang_watch_start();   // (once only)
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    std::this_thread::sleep_for(std::chrono::milliseconds(mode == "held" ? 2500 : 600));
     std::printf("still running\n");
     return 0;
 }
@@ -92,6 +94,14 @@ TEST_CASE("stuck, lost, moving, and only logged") {
     CHECK(r.status == 0);
     CHECK(!src_has(r.out, "device_lost"));
     CHECK(src_has(r.out, "only logged"));
+}
+
+TEST_CASE("a GPU that stands still for 10 ticks has its work said once, and the game goes on") {
+    const SelfRun r = run_self("held 0");   // (10 ticks: about 1 s of the 2.5 s it runs)
+    CHECK(r.status == 0);
+    CHECK(!src_has(r.out, "device_lost"));
+    CHECK(src_count(r.out, "gpu_work_report stalled") == 1);
+    CHECK(src_count(r.out, "gpu_work_report") == 1);
 }
 
 LS_SELF_MAIN(run_case)

@@ -12,6 +12,7 @@
 typedef void *HANDLE;
 typedef int BOOL;
 typedef unsigned long DWORD;
+typedef struct { DWORD dwLowDateTime, dwHighDateTime; } FILETIME;
 typedef struct { void *p; } SRWLOCK, *PSRWLOCK;
 typedef struct { void *p; } CONDITION_VARIABLE, *PCONDITION_VARIABLE;
 #define SRWLOCK_INIT {0}
@@ -31,6 +32,10 @@ static BOOL SleepConditionVariableSRW(PCONDITION_VARIABLE cv, PSRWLOCK lk, DWORD
     return 1;
 }
 static void WakeConditionVariable(PCONDITION_VARIABLE cv) { (void)cv; }
+static BOOL GetThreadTimes(HANDLE h, FILETIME *c, FILETIME *e, FILETIME *k, FILETIME *u) {   /* (no thread's CPU time is known) */
+    (void)h, (void)c, (void)e, (void)k, (void)u;
+    return 0;
+}
 /* (real locks: one test runs a free on another thread between the alias check and the store) */
 static void AcquireSRWLockExclusive(PSRWLOCK l) {
     if (!l->p) l->p = new std::recursive_timed_mutex();

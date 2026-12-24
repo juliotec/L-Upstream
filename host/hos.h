@@ -220,6 +220,8 @@ void hos_log_crash_init(void);
 int hos_log_crash_begin(void);
 void hos_log_crash_end(void);
 void hos_log_crash_printf(const char *fmt, ...);
+/* (longshot: for that report, the programs that could have written register reg's memory [lo, hi): host/rx_backend.c) */
+void hos_log_gpu_writers(const char *reg, uint64_t lo, uint64_t hi);
 /* (the last flush: the queue takes no line after it; Linux's ExitProcess, host/posix) */
 void hos_log_close(void);
 /* (longshot) the slow-frame recorder (host/slow_frames.c, HOS_SLOW_FRAMES): its path (NULL: off), the sampler's interval, a
@@ -296,6 +298,7 @@ int hos_game_cores(void);   /* totk_cores.c: HOS_GAME_CORES, or 0 */
 const char *hos_thread_name(HosThread *t);
 void hos_thread_name_copy(HosThread *t, char *out, size_t cap);
 int hos_thread_name_live(const HosThread *t, char *out, size_t cap);   /* (longshot: t any value; 1 and its name when it is a live thread) */
+void hos_thread_where_log(const HosThread *t, const char *what);   /* (longshot: t any value; a live thread's id, registers and guest frames logged, what naming it) */
 int hos_thread_serial(const HosThread *t);   /* one of the frame's serial threads (game thread, Presentation Thread) */
 int64_t hos_spin_ns(void);   /* the calling thread's spin before a wait sleeps, ns (HOS_SPIN_US, HOS_SPIN_OTHER_US) */
 void hos_thread_affinity(HosThread *t, int ideal, uint64_t mask);

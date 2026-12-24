@@ -172,7 +172,7 @@ static void load_instance(VkInstance) {}
 static void dlss_instance_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
 static void xess_instance_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&, uint32_t) {}
 static void dlssg_layer_instance_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
-static bool dlssg_layer;
+static bool dlssg_layer, addr_report_instance;
 static size_t without_layer;
 static const char* dlssg_instance_layer() { return nullptr; }
 static bool fse_instance;
@@ -222,7 +222,7 @@ static void xess_device_extensions(std::vector<const char*>&, const std::vector<
 static void dlssg_layer_device_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
 static void dlssg_device(VkPhysicalDevice) {}
 static bool fsr4_wants_descriptor_buffer() { return false; }
-static bool fse_instance, fse_device;
+static bool fse_instance, fse_device, addr_report_instance;
 namespace headset { static void device_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {} }
 namespace rt { static void scene_device_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {} }
 '''

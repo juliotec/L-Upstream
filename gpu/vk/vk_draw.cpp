@@ -60,6 +60,9 @@
 #endif
 #include "draw_key.h"     // (the draw path's questions answered from their arguments alone: pipe_same, dyn_same, ...)
 #include "page_table_census.h"
+#include "gpu_writers.h"  // (longshot: the storage ranges programs write, for a crash's report)
+#include "work_trail.h"   // (longshot: what each recording holds, for a lost device's or a hung GPU's report)
+#include "pc_sleep.h"     // (longshot: how long ago the PC restarted and when it slept, for the same report)
 #include "flat_map.h"
 #include "settings/options.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
 #include "settings/settings.h"         // (settings_now().game_aa: the Anti-aliasing row)
@@ -159,6 +162,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vk_programs.h"
 #include "vk_pipelines.h"
 #include "warm_bounded.h"
+#include "fault_place.h"   // (device_fault_report: what a fault's address is in)
 #include "crash_markers.h"   // (the files that count the starts that crashed in a step: a close puts them back)
 #include "compute_gate.h"
 #include "intel_compiles.h"   // (intel_prepare_workers: the preparation's threads where Intel's compiler takes them side by side)
@@ -7628,11 +7632,15 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     const uint64_t guest = host->gpu_guest(base);
                     memory_check_writer(1, p.key);   // (RX_VK_MEM_CHECK: a storage buffer this program writes)
                     if (guest) memory_stamp_gpu(guest, n);
+                    if (guest) gpu_writers::table.note(guest, guest + n, p.key, texture_frame_no(), bare || n == wide_n);   // (a crash's report)
                     if (slow_desc_timing()) slow_descriptor(t1, "stamp", base, n);
                 }
                 if (sp && d.is_written)   // (SegBind: piece by piece)
                     each_piece([&](uint64_t at, const SpanPiece& pc) {
-                        if (const uint64_t guest = host->gpu_guest(at)) memory_stamp_gpu(guest, pc.size);
+                        if (const uint64_t guest = host->gpu_guest(at)) {
+                            memory_stamp_gpu(guest, pc.size);
+                            gpu_writers::table.note(guest, guest + pc.size, p.key, texture_frame_no(), bare || n == wide_n);
+                        }
                     });
             }
             if (refused) {   // (SegBind: no write for it, never a null or invented one; the operation is left out: seg_lost)
@@ -8826,6 +8834,7 @@ void set_checkpoint(VkCommandBuffer cmd, uint32_t i, uint32_t seq) {
     }
 }
 void checkpoint(VkCommandBuffer cmd, const Program& p, char kind) {
+    work_trail::trail.op(p.key, kind);   // (always: no GPU work, work_trail.h)
     if (!checkpoints_on()) return;
     const uint32_t seq = ++checkpoint_n, i = (seq - 1) & 0xFFFF;
     checkpoints[i] = {p.key, texture_frame_no(), seq, kind};
@@ -8840,6 +8849,7 @@ const char* checkpoint_kind(char c) {
          : c == 'p' ? "upscaler's input passes, for network" : c == 'e' ? "upscaler's evaluate, for network"
          : c == 'n' ? "DLSS neural rendering chain, for network"
          : c == 'o' ? "upscaler's output pass, for network"
+         : c == 'F' ? "frame generation, for present" : c == 'U' ? "uniform updates' copy, regions"
          // (the ray tracing work, gpu/vk/vk_rt_*.cpp: R's key is the pass's name, rt_mark)
          : c == 'L' ? "rt bottom levels' build, count" : c == 'T' ? "rt top level's build, instances"
          : c == 'O' ? "rt micromaps' build, count" : c == 'M' ? "rt mesh capture, draw of program"
@@ -8911,15 +8921,19 @@ void device_fault_report() {
     logf("vk: device fault: %.*s%s", (int)sizeof info.description, info.description, part);   // (a full one has no NUL)
     static const char* kinds[] = {"none", "read invalid", "write invalid", "execute invalid", "instruction pointer unknown",
                                   "instruction pointer invalid", "instruction pointer fault"};
-    for (const auto& a : addrs)
+    for (const auto& a : addrs) {
         logf("vk:   %s at %#llx (precision %#llx)", (unsigned)a.addressType < 7 ? kinds[a.addressType] : "?",
              (unsigned long long)a.reportedAddress, (unsigned long long)a.addressPrecision);
+        if (a.addressType == VK_DEVICE_FAULT_ADDRESS_TYPE_NONE_EXT) continue;
+        for (const std::string& l : fault_place::lines(a.reportedAddress, a.addressPrecision)) logf("vk:     %s", l.c_str());
+    }
     for (const auto& v : vendor)
         logf("vk:   vendor: %.*s (code %#llx, data %#llx)", (int)sizeof v.description, v.description,
              (unsigned long long)v.vendorFaultCode, (unsigned long long)v.vendorFaultData);
 }
 
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind) {
+    work_trail::trail.op(key, kind);   // (always: no GPU work, work_trail.h)
     if (!checkpoints_on()) return;
     const uint32_t seq = ++checkpoint_n, i = (seq - 1) & 0xFFFF;
     checkpoints[i] = {key, texture_frame_no(), seq, kind};
@@ -8927,7 +8941,6 @@ void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind) {
 }
 
 void checkpoint_name_mark(VkCommandBuffer cmd, const char* name) {
-    if (!checkpoints_on()) return;
     checkpoint_mark(cmd, checkpoint_name_index(name), 'R');
 }
 
@@ -8998,6 +9011,24 @@ void buffer_markers_report() {
 }
 } // namespace
 
+/// (work_trail.h) The recording the GPU stopped in and what it holds, whatever the driver and the switches; then what tells a driver left
+/// broken by an earlier failure from a fresh fault: whether native mesh draws ever finished, and the PC's last restart and sleep
+/// (pc_sleep.h). No lock but pc_sleep's own and one driver call, the recordings' count: device_lost() may run with any lock held, the
+/// GPU hang watch while the replay waits
+void gpu_work_report(bool lost) {
+    uint64_t now = 0;
+    const bool ok = vk_recordings_done(now);
+    const auto name = [](char kind, uint64_t key) {   // (copies and syncs by kind alone: hundreds of addresses say nothing)
+        return strchr("mbwugsU", kind) ? std::string(checkpoint_kind(kind)) : checkpoint_what(kind, key);
+    };
+    for (const std::string& l : work_trail::report(work_trail::trail, lost, ok, now, dev.policy.batch_submits, name)) logf("%s", l.c_str());
+    if (const std::string m = work_trail::mesh_line(work_trail::trail, lost, ok, now); !m.empty()) logf("%s", m.c_str());
+    pc_sleep::Times t;
+    if (!pc_sleep::read(t)) return;
+    logf("vk: %s", pc_sleep::restart_text(t).c_str());
+    if (const std::string slept = pc_sleep::watch().last_text(t); !slept.empty()) logf("vk: %s", slept.c_str());
+}
+
 void draw_records_log(uint64_t lo, uint64_t hi);
 void checkpoints_report() {
     static bool done;
@@ -9008,12 +9039,14 @@ void checkpoints_report() {
         const uint64_t f = texture_frame_no();
         draw_records_log(f > 6 ? f - 6 : 0, f);
     }
-    // (checkpoints first: on NVIDIA vkGetDeviceFaultInfoEXT has not come back after a fault, which lost the report)
+    // (checkpoints first: on NVIDIA vkGetDeviceFaultInfoEXT has not come back after a fault, which lost the report. The buffer
+    // markers are other drivers': the fault's address comes after them in the same run)
     // The host's crash/freeze records read this prefix (host/hos_report_prefixes.h); keep it stable.
     logf("vk: device lost: reading %s", dev.checkpoints ? "the checkpoints"
                                         : marker_words ? "the buffer markers"
                                                        : "the fault info (RX_VK_CHECKPOINTS=1 for markers)");
-    struct FaultLast { ~FaultLast() { if ((!dev.checkpoints && !marker_words) || env_on("RX_VK_FAULT_INFO")) device_fault_report(); } } fault_last;
+    gpu_work_report(true);   // (before the driver's own reports, which may not come back)
+    struct FaultLast { ~FaultLast() { if (!dev.checkpoints || env_on("RX_VK_FAULT_INFO")) device_fault_report(); } } fault_last;
     const auto watched = [] {
         std::lock_guard lk(watch_mu);
         for (int i = 0; i < 40; i++)
@@ -13322,8 +13355,11 @@ void log_dump_draw(const NvnState& s, const Program& p, const DrawArgs& d) {
 extern int64_t presents_now;   // (vk_replay.cpp)
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
 // (longshot) RX_VK_EXPOSURE_LOG=1: the final pass's exposure (c3+0x38 of its fragment stage, the game's 73320e720a317817) at each
-// frame, kept for exposure_log_dump when the frame log sees a white picture
-struct ExposureRing { int64_t present; uint32_t word; };
+// frame, kept for exposure_log_dump when the frame log sees a white picture. And the one the scene is lit with, the first lit draw's
+// (the float at 0x380 of the light block, vk_rt_lamps.cpp): the final pass's read 1 through a picture gone white (issues 2761 and
+// 4081), and alone cannot tell a wrong exposure from light drawn over a scene exposed right
+struct ExposureRing { int64_t present; float final_pass, scene; };   // (scene: NaN when the frame had no lit draw)
+float exposure_scene = NAN;   // (this frame's so far; exposure_mu)
 std::mutex exposure_mu;
 ExposureRing exposure_ring[32];
 uint32_t exposure_at = 0;
@@ -13336,6 +13372,9 @@ void exposure_note(const NvnState& s, const Program& p) {
     bool hit = false;
     {
         std::lock_guard lk(exposure_mu);
+        if (std::isnan(exposure_scene))
+            for (const nvn_p_bind_buf& b : s.ubo[1])
+                if (b.addr && b.size == 0x4240 && ub_read(b.addr + 0x380, &exposure_scene, 4)) break;
         auto it = known.find(s.prog.serial);
         if (it != known.end()) hit = it->second;
         else hit = known[s.prog.serial] = program_code_keys(s).find("73320e720a317817") != std::string::npos;
@@ -13345,24 +13384,21 @@ void exposure_note(const NvnState& s, const Program& p) {
         if (st.nvn_stage == 1) {
             const uint32_t w = stage_cbuf_word(s, st, 3, 0x38);
             std::lock_guard lk(exposure_mu);
-            exposure_ring[exposure_at++ % 32] = {presents_now, w};
+            float f;
+            std::memcpy(&f, &w, 4);
+            exposure_ring[exposure_at++ % 32] = {presents_now, f, exposure_scene};
             static const bool every = getenv("RX_VK_EXPOSURE_LOG") && atoi(getenv("RX_VK_EXPOSURE_LOG")) == 2;
-            if (every) {
-                float f;
-                std::memcpy(&f, &w, 4);
-                logf("vk: exposure %llu %g", (unsigned long long)presents_now, f);
-            }
+            if (every) logf("vk: exposure %llu %g, the scene's %g", (unsigned long long)presents_now, f, exposure_scene);
+            exposure_scene = NAN;
         }
 }
 void exposure_log_dump(const char* why) {
     std::lock_guard lk(exposure_mu);
-    char line[900];
-    int n = snprintf(line, sizeof line, "vk: %s: exposure by present:", why);
-    for (uint32_t i = 0; i < 32 && n < 860; i++) {
+    char line[1000];
+    int n = snprintf(line, sizeof line, "vk: %s: exposure by present (the final pass's/the scene's):", why);
+    for (uint32_t i = 0; i < 32 && n < 960; i++) {
         const ExposureRing& e = exposure_ring[(exposure_at + i) % 32];
-        float v;
-        std::memcpy(&v, &e.word, 4);
-        n += snprintf(line + n, sizeof line - n, " %lld:%.3g", (long long)e.present, v);
+        n += snprintf(line + n, sizeof line - n, " %lld:%.3g/%.3g", (long long)e.present, e.final_pass, e.scene);
     }
     logf("%s", line);
 }
@@ -19992,7 +20028,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                     });
                 }
                 mesh_conv_buf = VK_NULL_HANDLE;
-                st_mesh++, mesh_tally.drawn[0]++;
+                st_mesh++, mesh_tally.drawn[0]++, work_trail::trail.mesh(true);
                 if (cnt && d.max > 4096) mesh_tally.past_ring++;   // (MeshCountDraws: records past the ring's 4096 not drawn)
                 st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
                 if (perf_lines::lines() || perf_timeline_on()) [[unlikely]] perf_drawn(cmd, p, d, topo, ps.draws);
@@ -20037,7 +20073,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             vkCmdDrawMeshTasksEXT(cmd, (uint32_t)std::max(d.groups[0], 0), (uint32_t)std::max(d.groups[1], 1),
                                   (uint32_t)std::max(d.groups[2], 1));
         }
-        st_mesh++, mesh_tally.drawn[0]++;
+        st_mesh++, mesh_tally.drawn[0]++, work_trail::trail.mesh(d.indirect != 0);
         st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
         if (perf_lines::lines() || perf_timeline_on()) [[unlikely]] perf_drawn(cmd, p, d, topo, ps.draws);
         return;
@@ -23930,7 +23966,11 @@ void driver_cache_log(const char* when) {
     // raises Windows' to 10 GB, hos_main.c driver_cache_room Linux's)
     if (strcmp(when, "at the start") == 0 && dev.device && dev.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY) {
         const nvidia_cache_limit::Limit limit = nvidia_limit();
-        if (limit.off) logf("vk: driver shader cache: NVIDIA's is off (%s)", limit.where);
+        if (limit.off)
+            logf_at(log_warn, "vk: driver shader cache: NVIDIA's is off (%s): the driver keeps none of the pipelines a start "
+                              "compiles, and the next start may compile them all again. Set it to 10 GB or more", limit.where);
+        else if (limit.driver_default)
+            logf("vk: driver shader cache: NVIDIA's is on Driver Default (%s), a limit the driver does not tell", limit.where);
         else if (!limit.mb) logf("vk: driver shader cache: NVIDIA's limit not known");
         else if (nvidia_cache_limit::small(limit.mb))
             logf_at(log_warn, "vk: driver shader cache: NVIDIA's holds at most %llu MB (%s), under the %llu MB a start's pipelines "

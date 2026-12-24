@@ -106,7 +106,28 @@ pub struct LogFacts {
     pub gpu_report: String,
     /// The mod whose code module the game stopped in ("" none).
     pub stopped_in_mod: String,
+    /// What the log says of the PC's memory, a line of each of [`MEMORY_LINES`], then the first that says it ran out.
+    pub memory_lines: [String; MEMORY_LINES.len() + 1],
 }
+
+/// How the log's lines of the PC's memory begin, in the report's order. They come at the start or every 600 presents, so the log's
+/// end often has none of them. The last of each is kept.
+const MEMORY_LINES: [&str; 7] = [
+    // (host/hos_main.c memory_notice: the RAM and the page file or swap)
+    "boot: ",
+    // (vk_programs.cpp: whether every listed program was loaded before the title, which takes more memory)
+    "vk: programs are loaded ",
+    // (vk_texture.cpp: the game's working set and private memory; the PC's free RAM and commit, on Windows)
+    "vk: memory: ",
+    "vk: the PC's memory: ",
+    // (mem_account.h: the renderer's pools)
+    "vk: budget: VRAM ",
+    // (vk_texture.cpp, Windows: the page files' room to grow; the commit left once it is under the renderer's reserve)
+    "vk: commit: ",
+    "vk: commit limit near: ",
+];
+/// The longest memory line kept: the log's own lines are at most this long.
+const MEMORY_LINE: usize = 1024;
 
 /// The crash in one line, as the report's summary says it: "0xc0000005 (write) at longshot-game+0x1a5b9928" from
 /// "CRASH: exception 0xc0000005 (write 0x10, guest 0x...) at /path/to/longshot-game+0x1a5b9928"; "" when it is not one.
@@ -265,6 +286,7 @@ impl LogFacts {
         if has("] vk: FATAL: ") && has(", out of host memory)") {
             self.memory = true;
         }
+        self.memory_line(line);
         // (hos_thread.c a64_on_trap: `<why> at <address> (insn ..), in the code module <file> of the mod "<name>" (lr ..`,
         // host/mod_module.h; the name may have any of those characters itself)
         let named = |rest: &str| {
@@ -389,6 +411,22 @@ impl LogFacts {
             self.gpu.clone()
         }
     }
+
+    /// A line of [`LogFacts::memory_lines`], if it is one (called once [`LogFacts::memory`] is set from it).
+    fn memory_line(&mut self, line: &str) {
+        // (its tags off: `[longshot pre-crash] `, the thread's, a level's)
+        let mut said = line;
+        while let Some((_, rest)) = said.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+            said = rest;
+        }
+        let kind = MEMORY_LINES.iter().position(|start| said.starts_with(start));
+        // (`boot: image ...` and others are no line of the PC's memory)
+        if kind.is_some_and(|k| k > 0 || said.contains(" MB of memory,")) {
+            self.memory_lines[kind.unwrap_or(0)] = take(said, MEMORY_LINE);
+        } else if self.memory && self.memory_lines[MEMORY_LINES.len()].is_empty() {
+            self.memory_lines[MEMORY_LINES.len()] = take(said, MEMORY_LINE);
+        }
+    }
 }
 
 /// When it happened.
@@ -487,6 +525,32 @@ impl Record {
             pid: record_value(text, "pid").and_then(|s| s.trim().parse().ok()).unwrap_or(0),
         }
     }
+}
+
+/// What failed, for whoever reads a report: "device lost", or "unhandled exception 0xc0000005 at igvk64.dll+0x14d102";
+/// then whether the log had already lost the GPU's device. Both are [`Cause::GpuDriver`] to the player, and a report often
+/// holds only this text (a launcher's log). Only labels the record keeps (never a path); "" for no crash record.
+pub fn fault(r: &Record, f: &LogFacts) -> String {
+    if r.kind != Kind::Crash || r.reason.is_empty() {
+        return String::new();
+    }
+    let mut t = r.reason.clone();
+    // (the renderer's own stop: where it stopped is our code, and says nothing)
+    if matches!(r.reason.as_str(), "device lost" | "Vulkan fatal") {
+        return t;
+    }
+    if r.code != 0 {
+        t.push_str(&format!(" 0x{:x}", r.code));
+    } else if r.signal != 0 {
+        t.push_str(&format!(" {}", r.signal));
+    }
+    if !r.module.is_empty() && r.module != "unknown" {
+        t.push_str(&format!(" at {}", r.module));
+    }
+    if f.device_lost {
+        t.push_str(", with the GPU's device lost in the log");
+    }
+    t
 }
 
 /// A crash in the graphics driver's own code: the record's module (a file name, never a path).

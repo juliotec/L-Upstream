@@ -6,8 +6,10 @@
 #include "check.h"
 #include "std_all.h"
 #include "gpu/vk/dma_buf_queue.h"
+#include "gpu/vk/fault_place.h"
 
 namespace fixture {
+namespace fault_place = mkwvk::fault_place;   // (as vk_memory.cpp, in mkwvk, finds it)
 template<class T> static T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
 struct Lock {   // (a queue's lock, which knows whether it is held)
     bool held = false;

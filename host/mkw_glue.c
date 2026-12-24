@@ -7,6 +7,7 @@
 #include "hos.h"
 #include "hos_crash_record.h"
 #include "hos_paths.h"
+#include "mod_module.h"      /* (the mods' code modules a crash's registers and frames point into) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -318,9 +319,9 @@ static LONG CALLBACK stack_on_touch(EXCEPTION_POINTERS *info) {
 static uint64_t peek_guest(uint64_t a) {
     MEMORY_BASIC_INFORMATION mbi;
     if (a >= HOS_GUEST_SPACE - 8 || !VirtualQuery(GP(a), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return 0;
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)   /* (Linux's shim says the whole window is readable, as it is there) */
     if (!(mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)) ||
-        mbi.RegionSize < (uintptr_t)GP(a) - (uintptr_t)mbi.BaseAddress + 8) return 0;
+        (mbi.Protect & PAGE_GUARD) || mbi.RegionSize < (uintptr_t)GP(a) - (uintptr_t)mbi.BaseAddress + 8) return 0;
 #endif
     return G64(a);
 }
@@ -665,6 +666,45 @@ static int sample_stack(HANDLE th, uint64_t *pcs, int max, StackCopy *copy, cons
 }
 #endif
 
+/* " <what><i> <module>+<offset>" after the `n` characters of `out` when `at` points into a mod's code module; the new length */
+static int crash_mod_pointer(char *out, size_t cap, int n, const char *what, int i, uint64_t at) {
+    const A64Image *im = hos_game_image();   /* (NULL before the game's module is loaded) */
+    uint64_t off = 0;
+    const char *name = im ? hos_mod_module_name(im->module_init, im->module_name, im->module_count, im->region_addr,
+                                                im->region_size, im->region_perm, im->region_count, at, &off) : NULL;
+    if (!name || n > (int)cap - 64) return n;
+    const int k = snprintf(out + n, cap - (size_t)n, " %s%d %.24s+%#llx", what, i, name, (unsigned long long)off);
+    return k > 0 ? n + k : n;
+}
+
+/* (longshot) Which of the processor's registers point into the guest's memory (a guest address, or a host one in the guest's window),
+   each with the guest address, and the shaders that could write there: lifted code keeps the guest's values in them between its
+   calls out, so the bad pointer can be here alone. Never a register's value that is no such address, nor what the memory holds:
+   players share this log. The memory is read only to leave out an address with nothing there (a number that happens to look like
+   one). asked: the starts of the three pieces of 0x120 bytes whose shaders were said before; six registers' shaders at most */
+static void crash_host_pointers(const char *const names[16], const uint64_t regs[16], const uint64_t asked[3]) {
+    uint64_t in[16] = {0};
+    char line[640];
+    const int none = snprintf(line, sizeof line, "CRASH: the game's memory is pointed to by:");
+    int n = none, said = 0;
+    for (int r = 0; r < 16; r++) {
+        const uint64_t window = regs[r] - (uint64_t)A64_MEM, at = window < HOS_GUEST_SPACE ? window : regs[r], w = at & ~0xFULL;
+        if (r == 4 || at < 0x100000 || at >= HOS_GUEST_SPACE - 0x100) continue;   /* (4: the host's stack pointer) */
+        if (!(peek_guest(w) | peek_guest(w + 8) | peek_guest(w + 16) | peek_guest(w + 24))) continue;
+        in[r] = at;
+        n += snprintf(line + n, sizeof line - (size_t)n, " %s %#llx", names[r], (unsigned long long)at);
+    }
+    if (n > none) hos_log("%s", line);
+    for (int r = 0; r < 16 && said < 6; r++) {
+        int seen = !in[r];
+        for (int k = 0; k < 3; k++) seen |= asked[k] && in[r] - asked[k] < 0x120;
+        for (int k = 0; k < r; k++) seen |= in[k] && in[r] - in[k] < 0x80;
+        if (seen) continue;
+        hos_log_gpu_writers(names[r], in[r] & ~0xFULL, (in[r] & ~0xFULL) + 0x80);
+        said++;
+    }
+}
+
 static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     record_exception(info);
     const int log_report = hos_log_crash_begin();   /* (on Linux this is the signal handler: no heap or CRT stream) */
@@ -717,8 +757,20 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
         hos_log("%s", hb);
     }
 #endif
+    /* (longshot) the processor's registers: the guest's newest pointers. The guest's below are those lifted code last stored
+       (LONGSHOT_SLIM leaves out the stores nothing reads), so X19 to X28 may be an earlier function's */
+    static const char *const names[16] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+                                          "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"};
+    const CONTEXT *const h = info->ContextRecord;
+    const uint64_t regs[16] = {h->Rax, h->Rcx, h->Rdx, h->Rbx, h->Rsp, h->Rbp, h->Rsi, h->Rdi,
+                               h->R8, h->R9, h->R10, h->R11, h->R12, h->R13, h->R14, h->R15};
+    uint64_t asked[3] = {0};   /* (where the memory x0, x1 and x19 point to starts) */
     Ctx *c = hos_ctx();
     if (c) {
+        char mods[1024];
+        const int none = snprintf(mods, sizeof mods, "CRASH: a mod's code module is in:");
+        int m = none;
+        for (int i = 0; i < 31; i++) m = crash_mod_pointer(mods, sizeof mods, m, "x", i, c->x[i]);
         hos_log("CRASH: thread %s, sp %#llx", hos_thread_name(hos_self()), (unsigned long long)c->x[31]);
         for (int i = 0; i < 31; i += 4)
             hos_log("CRASH:   x%-2d %016llx  x%-2d %016llx  x%-2d %016llx  x%-2d %016llx", i,
@@ -730,13 +782,25 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
         for (int i = 0; i < 40 && fp && !(fp & 15) && n < (int)sizeof bt - 24; i++) {
             const uint64_t lr = peek_guest(fp + 8), next = peek_guest(fp);
             n += snprintf(bt + n, sizeof bt - n, " %#llx", (unsigned long long)lr);
+            m = crash_mod_pointer(mods, sizeof mods, m, "frame ", i, lr);
             if (next <= fp) break;
             fp = next;
         }
         hos_log("%s", bt);
-        /* (never what the memory holds where a register points: players attach this log as it is, CONTRIBUTING.md, and only
-           the builder's own reports leave lines out) */
+        if (m > none) hos_log("%s", mods);
+        /* the shaders that could write where x0, x1 and x19 point (the object a crash is usually about). Never what the memory
+           holds there: players attach this log as it is, CONTRIBUTING.md, and only the builder's own reports leave lines out */
+        static const int objects[] = {0, 1, 19};
+        for (int k = 0; k < 3; k++) {
+            const uint64_t base = c->x[objects[k]];
+            if (base < 0x100000 || (!peek_guest(base) && !peek_guest(base + 8) && !peek_guest(base + 0x100))) continue;
+            asked[k] = base;
+            char name[8];
+            snprintf(name, sizeof name, "x%d", objects[k]);
+            hos_log_gpu_writers(name, base, base + 0x120);
+        }
     }
+    crash_host_pointers(names, regs, asked);
     if (log_report) hos_log_crash_end();
     void hos_hostcall_crash_stats(void);
     hos_hostcall_crash_stats();   /* (HOS_HOSTCALL_STATS=1: the host calls made, and the last 256 of them) */

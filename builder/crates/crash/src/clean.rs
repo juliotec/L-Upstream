@@ -13,15 +13,13 @@ pub fn starts(line: &str) -> bool {
     })
 }
 
-/// A row of the game's memory: the registers ("CRASH:   x0 ..."), and what they point to ("CRASH: [x19+0x10] ...").
+/// A row of the game's memory: the registers ("CRASH:   x0 ..."), and what they point to ("CRASH: [x19+0x10] ...",
+/// whatever the register).
 pub fn memory_row(crash: &str) -> bool {
     crash.match_indices("CRASH:").any(|(at, _)| {
         let p = &crash.as_bytes()[at + 6..];
-        if p.len() > 3 && p[0] == b' ' && p[1] == b'[' && p[2] == b'x' && p[3].is_ascii_digit() {
-            let n = p[3..].iter().take_while(|c| c.is_ascii_digit()).count();
-            if p.get(3 + n) == Some(&b'+') {
-                return true;
-            }
+        if p.starts_with(b" [") {
+            return true;
         }
         if p.first() != Some(&b' ') {
             return false;

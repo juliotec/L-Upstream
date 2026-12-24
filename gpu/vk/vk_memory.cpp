@@ -58,6 +58,7 @@
 #include "retired_give_back.h"
 #include "sparse_mirror.h"
 #include "sparse_spare.h"
+#include "fault_place.h"   // (which buffer a device fault's address is in)
 #include "linux_pressure.h"
 #include "page_marks.h"   // (wb_ever: invalidate_quick)
 #include "page_table_census.h"   // (the page table's windows, and the census of the pools outside them)
@@ -99,6 +100,7 @@ namespace {
 // Published imports reach it only at the existing completion/eviction gates; no additional GPU wait.
 void destroy_import_buffer(VkBuffer buffer) {
     release_texel_buffer_views(buffer);
+    fault_place::buffer_gone((uint64_t)buffer);
     vkDestroyBuffer(dev.device, buffer, nullptr);
 }
 
@@ -667,6 +669,7 @@ bool darwin_import_view(uint64_t lo, uint64_t hi, Pool& p, std::shared_ptr<Darwi
         return false;
     }
     p.lo = lo, p.hi = hi, p.buffer = buffer, p.memory = b->memory, p.address = address;
+    fault_place::buffer_made((uint64_t)p.buffer, p.address, hi - lo, "the import for game memory", lo);
     p.import_view = std::move(view);
     return true;
 }
@@ -885,6 +888,7 @@ bool import_dma_buf(uint64_t lo, uint64_t hi, Pool& p) {
     VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     da.buffer = p.buffer;
     p.address = vkGetBufferDeviceAddress(dev.device, &da);
+    fault_place::buffer_made((uint64_t)p.buffer, p.address, hi - lo, "the dma-buf import for game memory", lo);
     if (env_on("RX_VK_LOG_ADDR"))   // (as import_pool's: which buffer a device fault's address is in)
         logf("vk: addr dma-buf %#llx..%#llx at gpu %#llx..%#llx", (unsigned long long)lo, (unsigned long long)hi,
              (unsigned long long)p.address, (unsigned long long)(p.address + (hi - lo)));
@@ -1016,6 +1020,7 @@ bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {
     VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     da.buffer = p.buffer;
     p.address = vkGetBufferDeviceAddress(dev.device, &da);
+    fault_place::buffer_made((uint64_t)p.buffer, p.address, hi - lo, "the import for game memory", lo);
     if (env_on("RX_VK_LOG_ADDR"))   // (diagnostics: which buffer a device fault's address is in)
         logf("vk: addr import %#llx..%#llx at gpu %#llx..%#llx", (unsigned long long)lo, (unsigned long long)hi,
              (unsigned long long)p.address, (unsigned long long)(p.address + (hi - lo)));
@@ -9951,6 +9956,9 @@ bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {
                 sparse_table(*p, ma, 0, p->has.size());   // (and at guest memory where a block has no memory)
             else
                 guest_pages_set(p->lo, p->hi, ma);
+            // (its name over vk_vma.cpp's. Kept until the buffer goes or another mirror takes it: a spare still has its last one's)
+            fault_place::buffer_made((uint64_t)p->mirror, ma, n, p->sparse ? "the sparse mirror (or the spare that was it) for game memory"
+                                                                           : "the mirror for game memory", p->lo);
             if (env_on("RX_VK_LOG_ADDR"))
                 logf("vk: addr mirror %#llx..%#llx at gpu %#llx..%#llx%s", (unsigned long long)p->lo, (unsigned long long)p->hi,
                      (unsigned long long)ma, (unsigned long long)(ma + n), p->sparse ? " (sparse)" : "");

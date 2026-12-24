@@ -151,6 +151,20 @@ fn the_crash_lines_as_the_relay_reads_them() {
         ),
         ("[x] CRASH:   x0 0000000000000001", None),
         ("[x] CRASH: [x19+0x10] 00 11 22", None),
+        (
+            "[x] CRASH: the game's memory is pointed to by: rbx 0x7fda580000",
+            Some("CRASH: the game's memory is pointed to by: rbx 0x7fda580000"),
+        ),
+        ("[x] CRASH: [rbx-0x040] at 0x7fda580040: 00 11 22", None),
+        ("[x] CRASH: [r13+0x020] at 0x7fda580040: 00 11 22", None),
+        (
+            "[x] CRASH: a mod's code module is in: x20 mod0.subsdk7+0x2140",
+            Some("CRASH: a mod's code module is in: x20 mod0.subsdk7+0x2140"),
+        ),
+        (
+            "[x] CRASH: the GPU could write the memory of rbx (0x7fda580000): program 0000000000000001",
+            Some("CRASH: the GPU could write the memory of rbx (0x7fda580000): program 0000000000000001"),
+        ),
         ("[x] vk: frame", None),
     ] {
         assert_eq!(report_line(line).as_deref(), want, "{line}");
@@ -497,6 +511,35 @@ fn crash_unclean_quit_clean_and_failed_starts() {
     assert_eq!(v(&crash, &facts(&["[hos host] [error] vk: FATAL: x: VK_ERROR_DEVICE_LOST"]), None).1, Cause::GpuDriver);
 }
 
+/// A lost device and a fault inside the driver are one cause to the player ("The graphics driver failed"), and a launcher's
+/// log holds only that text: what failed tells them apart (#3524).
+#[test]
+fn what_failed_tells_a_lost_device_from_a_fault_in_the_driver() {
+    let plain = facts(&[]);
+    let lost = facts(&["[hos host] [error] vk: FATAL: x: VK_ERROR_DEVICE_LOST"]);
+    let driver = record(
+        "crash",
+        &[("reason", "unhandled exception"), ("exception", "0xc0000005"), ("module_offset", "igvk64.dll+0x14d102")],
+    );
+    let device = record("crash", &[("reason", "device lost"), ("module_offset", "longshot_vk.dll+0x10")]);
+    assert_eq!(v(&driver, &plain, None).1, v(&device, &plain, None).1);
+    assert_eq!(fault(&driver, &plain), "unhandled exception 0xc0000005 at igvk64.dll+0x14d102");
+    assert_eq!(
+        fault(&driver, &lost),
+        "unhandled exception 0xc0000005 at igvk64.dll+0x14d102, with the GPU's device lost in the log"
+    );
+    assert_eq!(fault(&device, &plain), "device lost");
+    assert_eq!(fault(&device, &lost), "device lost");
+    let signal = record(
+        "crash",
+        &[("reason", "fatal signal"), ("exception", "0x0"), ("signal", "11"), ("module_offset", "unknown")],
+    );
+    assert_eq!(fault(&signal, &plain), "fatal signal 11");
+    // (no crash record: nothing said)
+    assert_eq!(fault(&record("unclean", &[("reason", "ended without a clean exit")]), &lost), "");
+    assert_eq!(fault(&Record::default(), &lost), "");
+}
+
 /// The game stopped in a mod's code module (host/hos_thread.c, `a64_on_trap`): the window names the mod, and what to do
 /// about it. The same line for an address of the game's own is an unexpected error, as before.
 #[test]
@@ -582,4 +625,40 @@ fn the_box_after_report_never_says_copied_when_nothing_took_it() {
     assert!(ready_text(Copied::No, false, None).contains(names::ISSUES));
     assert!(names::under_gamescope(Some("gamescope-0"), None) && names::under_gamescope(None, Some("KDE:Gamescope")));
     assert!(!names::under_gamescope(Some(""), Some("KDE")));
+}
+
+#[test]
+fn the_memory_lines_are_the_starts_and_the_last_of_each() {
+    let f = facts(&[
+        "[hos host] boot: macOS manages swap dynamically; the swap figure is currently allocated, not a fixed commit limit",
+        "[hos host] boot: 32638 MB of memory, 32 MB of swap",
+        "[hos host] boot: image 210 MB at 0x80000000, 8192 MB of memory for the game",
+        "[hos host] vk: programs are loaded before the title (start): x",
+        "[hos host] vk: memory: working set 4065 MB (peak 4065), private 5349 MB, staging 16 MB in 1 arenas",
+        "[hos host] vk: the PC's memory: 9000 of 32638 MB of RAM free, 9100 of 32670 MB of commit left before the page file grows",
+        "[hos host] vk: budget: VRAM 782 of 5301 MB (1051 MB by the driver, 268 MB unaccounted): textures 50; RAM 304 MB",
+        "[hos host] vk: commit: 900 MB left under Windows' limit as it is now, and the page files can grow by 4 MB more",
+        "[hos host] vk: commit limit near: 900 MB of commit left (reserve 2560 MB)",
+        "[hos ARes Loading 1] mem: commit of 0x10000 bytes at 0x1000 failed (error 1455)",
+        "[hos ARes Loading 1] mem: Windows is out of memory (RAM and page file): close other programs",
+        "[hos Presentation Thread] vk: memory: working set 9000 MB (peak 9100), private 21000 MB, staging 16 MB in 1 arenas",
+        "[hos host] vk: budget: gave back 300 MB from target pool at 92% of the allowance",
+        "[longshot pre-crash] [hos host] vk: commit limit near: 2 MB of commit left (reserve 2560 MB)",
+    ]);
+    assert_eq!(
+        f.memory_lines,
+        [
+            "boot: 32638 MB of memory, 32 MB of swap",
+            "vk: programs are loaded before the title (start): x",
+            "vk: memory: working set 9000 MB (peak 9100), private 21000 MB, staging 16 MB in 1 arenas",
+            "vk: the PC's memory: 9000 of 32638 MB of RAM free, 9100 of 32670 MB of commit left before the page file grows",
+            "vk: budget: VRAM 782 of 5301 MB (1051 MB by the driver, 268 MB unaccounted): textures 50; RAM 304 MB",
+            "vk: commit: 900 MB left under Windows' limit as it is now, and the page files can grow by 4 MB more",
+            "vk: commit limit near: 2 MB of commit left (reserve 2560 MB)",
+            "mem: commit of 0x10000 bytes at 0x1000 failed (error 1455)",
+        ]
+    );
+    let low = facts(&["[hos host] boot: LOW MEMORY: 7000 MB of memory, 0 MB of swap, below the ~10240 MB"]);
+    assert!(low.memory_lines[0].starts_with("boot: LOW MEMORY: 7000 MB"));
+    assert_eq!(facts(&["[hos host] vk: driver: x"]).memory_lines, LogFacts::default().memory_lines);
 }

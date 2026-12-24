@@ -57,6 +57,11 @@ pass these controls by, so testing them takes a controller or a keyboard.
 Controllers also count while the window is in the background when Controller in background is on
 (`HOS_INPUT_BACKGROUND`).
 
+**An Xbox pad's Share button on Windows** (SDL's `misc1`) does not arrive when SDL reads the pad through XInput, which has no
+such button ([#4269](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/4269)). The log says what reads each pad the
+builder opens, whether its mapping has `misc1`, and the GUID an `SDL_GAMECONTROLLERCONFIG` mapping begins with:
+`longshot: pads: controller id=... is read through ...`.
+
 Controller software can also send the game *keys*: Steam Input's Desktop Layout, active over a game launched outside
 Steam, sends a pad's A as Enter, B and Menu as Escape and View as Tab. The keyboard is read globally, so those presses are
 the player's. Plus is Tab alone for that reason, a **deliberate default change** (Enter was its second key until

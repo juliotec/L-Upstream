@@ -88,7 +88,11 @@ def write(run, names):
             for name, parts in (("processor speed %", {"of nominal": "pc_speed_pct"}),
                                 ("processors busy %", {"every program": "pc_busy_pct", "the game": "game_pct"}),
                                 ("page faults a second", {"the game": "faults_s"}),
-                                ("read from the disk, MB a second", {"every program": "disk_in_mb_s"})):
+                                ("read from the disk, MB a second", {"every program": "disk_in_mb_s"}),
+                                ("page faults that waited for the disk or the swap, a second", {"the game": "hard_faults_s"}),
+                                ("tasks stalled on memory, ms a second", {"every program": "memory_stall_ms_s"}),
+                                ("swap, MB a second", {"read back": "swap_in_mb_s", "put in": "swap_out_mb_s"}),
+                                ("swap in use, MB", {"every program": "swap_used_mb"})):
                 args = {k: r[c] for k, c in parts.items() if r[c] is not None}
                 if args:
                     ev.append({"ph": "C", "pid": 1, "name": name, "ts": us(r["t_ns"]), "args": args})

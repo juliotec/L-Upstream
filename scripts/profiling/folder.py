@@ -72,7 +72,8 @@ def names_for(d, maps=None):
     return symbols.Names(folder) if folder else symbols.Names(maps={})
 
 
-PC_COLUMNS = ("pc_speed_pct", "pc_busy_pct", "game_pct", "faults_s", "disk_in_mb_s")   # (cpu.csv's, host/pc_state.h)
+PC_COLUMNS = ("pc_speed_pct", "pc_busy_pct", "game_pct", "faults_s", "disk_in_mb_s",   # (cpu.csv's, host/pc_state.h)
+              "hard_faults_s", "memory_stall_ms_s", "swap_in_mb_s", "swap_out_mb_s", "swap_used_mb")   # (these on Linux alone)
 
 
 def pc_row(r):

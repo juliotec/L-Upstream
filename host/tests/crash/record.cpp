@@ -16,7 +16,14 @@ TEST_CASE("the report, fatal errors and the start keep their order") {
                           "GetModuleHandleExA("});
     CHECK(report.rfind("hos_log(") < report.find("if (log_report) hos_log_crash_end();"));
     src_has_all(report, {"CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", "CRASH: host backtrace:",
-                         "CRASH: thread %s, sp %#llx", "CRASH: guest backtrace: lr %#llx"});
+                         "CRASH: thread %s, sp %#llx", "CRASH: guest backtrace: lr %#llx",
+                         "CRASH: a mod's code module is in:"});
+    // (the processor's registers: their addresses alone, no value and no memory, as players share the log)
+    src_in_order(report, {"CRASH: guest backtrace:", "crash_host_pointers(names, regs, asked);", "if (log_report) hos_log_crash_end();"});
+    const std::string pointers = src_block(glue, "static void crash_host_pointers(");
+    CHECK(src_count(pointers, "hos_log(") == 1);
+    src_has_all(pointers, {"\" %s %#llx\", names[r], (unsigned long long)at)"});
+    src_lacks(glue, {"\"CRASH: [", "host registers:"});
     const std::string fatal = src_block(threads, "void hos_fatal(");
     src_in_order(fatal, {"hos_crash_record_fatal(", "vsnprintf("});
     src_has_all(fatal, {"log_flush();"});

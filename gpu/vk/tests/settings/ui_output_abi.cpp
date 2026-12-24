@@ -53,7 +53,7 @@ static void* GetProcAddress(HMODULE, const char* name) {
 }
 static HMODULE vk_module;
 static void* texture_decoder;
-static void *headset_pad_fn, *headset_rumble_fn;
+static void *headset_pad_fn, *headset_rumble_fn, *gpu_writers_fn;
 static MkwVkHost vk_host;
 #include "cut/load_vulkan.inc"
 #include "cut/init_body_version.inc"

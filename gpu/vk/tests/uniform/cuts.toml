@@ -42,6 +42,10 @@ replace = [["    if (!b.regions.empty() && (b.src != src || b.dst != dst)) retur
 name = "no batch barrier"
 replace = [["if (b.regions.empty()) return;\n    full_barrier(cmd);", "if (b.regions.empty()) return;"]]
 
+[[ub_batch.mutant]]
+name = "no marker before the copy"
+replace = [["    checkpoint_mark(cmd, b.regions.size(), 'U');\n", ""]]
+
 [ub_gpu_write_guard]
 source = "gpu/vk/vk_memory.cpp"
 parts = [{between = ["struct GpuWrite {", "// (longshot, a card without 8-bit index buffers:"]},

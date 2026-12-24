@@ -408,7 +408,7 @@ pub struct RunLog {
     pub path: Option<PathBuf>,
     /// What its own lines say.
     pub facts: LogFacts,
-    /// Its last [`LOG_LINES`] lines, redacted.
+    /// Its last [`LOG_LINES`] lines, redacted, without the crash's rows of the game's memory ([`crate::clean::memory_row`]).
     pub lines: Vec<String>,
     from: u64, // (the selected run's banner in an appended log)
 }
@@ -476,6 +476,10 @@ impl RunLog {
             let clean = who.redact(&line);
             if at >= from {
                 r.facts.line(clean.trim_end_matches(['\n', '\r']));
+            }
+            // (the player pastes these lines: no game memory, and the rows would push out what came before the crash)
+            if crate::clean::memory_row(&clean) {
+                continue;
             }
             if ring.len() == LOG_LINES {
                 ring.pop_front();

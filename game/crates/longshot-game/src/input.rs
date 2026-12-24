@@ -159,6 +159,8 @@ pub extern "C" fn game_set_fast_forward(percent: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn game_presented(now_ns: i64, cap: u32) {
     game_core::video::presented(now_ns, cap);
+    // (a map load that does not end, told in the log)
+    game_core::load_watch::presented(now_ns);
     // (HOS_TEST_ALLOC_REFUSE's Rust allocation at the 600th present: one atomic add when the switch is off)
     host_sys::alloc::refuse_test();
 }

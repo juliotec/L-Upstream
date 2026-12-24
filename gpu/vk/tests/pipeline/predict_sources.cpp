@@ -45,3 +45,13 @@ TEST_CASE("the next start asks the driver for a sample of the predicted pipeline
     CHECK(src_has(src_block(main_cpp(), "bool started_up() {"), "driver_cache_log(\"at the start\")"));
     CHECK(src_has(predict, "driver_cache_log(\"after the prediction\")"));
 }
+
+TEST_CASE("a long start measures NVIDIA's cache again after its shaders, with a window and without (issues 3910, 4053)") {
+    const std::string started = src_block(main_cpp(), "bool started_up() {");
+    const size_t lambda = src_at(started, "const auto measure_after = ");
+    CHECK(src_at(started, "driver_cache_log(\"at the start\")") < lambda);
+    CHECK(src_has(started, "if (dev.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && !prepare_stopped() &&"));
+    CHECK(src_at(started, "!prepare_stopped()", lambda) < src_at(started, "driver_cache_log(\"after the start's shaders\")", lambda));
+    CHECK(src_has(started, "prepare_with_screen();\n            measure_after();"));
+    CHECK(src_at(started, "precompile_run(progress);", lambda) < src_at(started, "\n        measure_after();", lambda));
+}

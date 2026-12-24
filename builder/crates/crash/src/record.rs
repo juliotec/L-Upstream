@@ -134,6 +134,8 @@ pub struct RunFacts {
     pub started: i64,
     /// The log's file name (its last part), "" for none.
     pub log: String,
+    /// Its exit code (None: a signal ended it).
+    pub exit: Option<u32>,
 }
 
 struct Out(Vec<String>);
@@ -273,6 +275,11 @@ pub fn unclean(
         "crash_handler",
         if head.mapped { "not observed" } else { "not observed (the game ended before it was set up)" },
     );
+    // (what tells a kill from an end that runs no crash handler: 0x1 is Task Manager's, 0xc0000409 a fail-fast)
+    match run.exit {
+        Some(code) => o.put("exit_code", format!("0x{code:x}")),
+        None => o.put("exit_code", "none (a signal ended it)"),
+    }
     o.put("termination_note", "ended from outside or lost power, not necessarily a crash");
     if head.quit {
         o.put("quit_asked", "yes");
@@ -406,7 +413,7 @@ mod tests {
     fn a_crash_record_from_a_canned_block_and_maps() {
         let text = crash(
             &canned(),
-            &RunFacts { pid: 42, started: 1_000_000, log: "longshot_log.txt".into() },
+            &RunFacts { pid: 42, started: 1_000_000, log: "longshot_log.txt".into(), exit: None },
             &who(),
             "private-host",
         );
@@ -457,10 +464,13 @@ mod tests {
     #[test]
     fn an_unclean_record_says_what_the_builder_knows() {
         let h = Head { mapped: true, quit: true, version: "v3.1.0".into(), ..Head::default() };
-        let text = unclean(&h, &RunFacts { pid: 7, started: 0, log: String::new() }, 60, &[], true, &who(), "");
+        let run = RunFacts { pid: 7, exit: Some(0xc000_0409), ..RunFacts::default() };
+        let text = unclean(&h, &run, 60, &[], true, &who(), "");
         let r = crate::facts::Record::parse(&text);
         assert!(r.kind == crate::facts::Kind::Unclean && r.quit && r.oom && r.pid == 7);
+        assert!(text.contains("\nexit_code: 0xc0000409\n"), "{text}");
         let never = unclean(&Head::default(), &RunFacts::default(), 0, &[], false, &who(), "");
         assert!(never.contains("version: unknown") && never.contains("the game ended before it was set up"));
+        assert!(never.contains("\nexit_code: none (a signal ended it)\n"), "{never}");
     }
 }

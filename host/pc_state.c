@@ -1,6 +1,7 @@
 /* (longshot, issue 4440) The PC's own state, read once a second at most (host/pc_state.h). Windows: its performance counters
    (pdh.dll) for the processors' speed and load and the pages read, plain calls for the rest; nothing here needs an administrator.
-   Elsewhere: the game's processor time and the memory, the rest not known. */
+   Elsewhere: the game's processor time and the memory; on Linux also the paging (/proc/vmstat, host/linux_paging.h); the rest
+   not known. */
 #include "pc_state.h"
 #include "hos.h"
 #include <stdio.h>
@@ -105,6 +106,40 @@ void pc_state_read(PcReader *r, PcReading *out) {
 #else
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include "linux_paging.h"
+
+/* ---- the paging. Linux can put the game's memory into the swap with gigabytes still available, and a thread that touches it
+   again waits for it (issue 3951): the memory available alone does not show it */
+static void vmstat_read(FILE *f, PcPaging *p) {
+    char line[128];
+    long long n;
+    while ((p->disk_kb < 0 || p->swap_in < 0 || p->swap_out < 0) && fgets(line, sizeof line, f))
+        if (sscanf(line, "pgpgin %lld", &n) == 1) p->disk_kb = n;
+        else if (sscanf(line, "pswpin %lld", &n) == 1) p->swap_in = n;
+        else if (sscanf(line, "pswpout %lld", &n) == 1) p->swap_out = n;
+}
+static double rate(int64_t now, int64_t was, double unit, double s) {
+    return now < 0 || was < 0 || now < was ? PC_UNKNOWN : (double)(now - was) * unit / s;
+}
+/* (s: the seconds since the reading before; 0: a first one, no rates) */
+static void paging(PcReader *r, PcReading *out, double s) {
+    const LinuxPaging own = linux_paging_read();
+    PcPaging now = {own.faults, own.hard, own.stall_us, -1, -1, -1};
+    FILE *f = fopen("/proc/vmstat", "r");
+    if (f) vmstat_read(f, &now), fclose(f);
+    if (s > 0) {
+        const double page_mb = sysconf(_SC_PAGESIZE) / 1048576.0;
+        out->v[PC_FAULTS] = rate(now.faults, r->paging.faults, 1, s);
+        out->v[PC_HARD_FAULTS] = rate(now.hard, r->paging.hard, 1, s);
+        out->v[PC_MEMORY_STALL] = rate(now.stall_us, r->paging.stall_us, 1 / 1000.0, s);
+        out->v[PC_DISK_IN] = rate(now.disk_kb, r->paging.disk_kb, 1 / 1024.0, s);
+        out->v[PC_SWAP_IN] = rate(now.swap_in, r->paging.swap_in, page_mb, s);
+        out->v[PC_SWAP_OUT] = rate(now.swap_out, r->paging.swap_out, page_mb, s);
+    }
+    r->paging = now;
+}
+#endif
 
 void pc_state_read(PcReader *r, PcReading *out) {
     for (int i = 0; i < PC_VALUES; i++) out->v[i] = PC_UNKNOWN;
@@ -114,6 +149,9 @@ void pc_state_read(PcReader *r, PcReading *out) {
     const int64_t at = hos_now_ns();
     const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
     if (r->at_ns && at > r->at_ns && cpus > 0) out->v[PC_GAME] = 100.0 * (out->game_cpu_ns - r->game_cpu_ns) / (at - r->at_ns) / cpus;
+#ifdef __linux__
+    paging(r, out, r->at_ns && at > r->at_ns ? (at - r->at_ns) / 1e9 : 0);
+#endif
     r->at_ns = at, r->game_cpu_ns = out->game_cpu_ns;
     FILE *f = fopen("/proc/self/statm", "r");
     long size = 0, res = 0;
@@ -124,10 +162,13 @@ void pc_state_read(PcReader *r, PcReading *out) {
     f = fopen("/proc/meminfo", "r");
     if (f) {
         char line[128];
-        long kb;
+        long kb, swap = -1, swap_free = -1;
         while (fgets(line, sizeof line, f))
-            if (sscanf(line, "MemAvailable: %ld kB", &kb) == 1) { out->v[PC_FREE_MB] = kb / 1024.0; break; }
+            if (sscanf(line, "MemAvailable: %ld kB", &kb) == 1) out->v[PC_FREE_MB] = kb / 1024.0;
+            else if (sscanf(line, "SwapTotal: %ld kB", &kb) == 1) swap = kb;
+            else if (sscanf(line, "SwapFree: %ld kB", &kb) == 1) { swap_free = kb; break; }   /* (the last of them) */
         fclose(f);
+        if (swap_free >= 0 && swap >= swap_free) out->v[PC_SWAP_MB] = (swap - swap_free) / 1024.0;
     }
 }
 #endif

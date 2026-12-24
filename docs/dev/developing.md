@@ -502,6 +502,15 @@ pipe.
   noted or predicted pipelines records its environment in `cache/longshot_driver_env.txt` (the last 8); a start whose
   keys match none of them warns that every pipeline is compiled again. Read these first when a start from Steam
   compiles what the preparation built.
+- `vk: driver shader cache at the start` gives the size of the driver's own cache folders, on every system (`at least`:
+  the count was cut short). NVIDIA's own driver finds most pipelines at the next start in that cache alone, so with it
+  the start says two things more:
+  - how large the cache may grow (`gpu/vk/nvidia_cache_limit.h`): a size, no limit, `on Driver Default` (Windows: the
+    driver does not tell its own limit), `off`, or `limit not known`. On Windows this is the setting for every program;
+    one made for the game alone in the NVIDIA Control Panel is not read.
+  - after 30 s or more spent on the shaders, `vk: driver shader cache after the start's shaders`. When that start did
+    compile its pipelines (`compiled now` or `it lost them` in the lines before), about the size at the start means the
+    driver took none of them in; far less at the next start than here means it let them go in between.
 - `vi: slow for ...` says what the PC did (its processor's speed and load, paging, memory, power) while the game in play
   was slow for a few seconds. Read it before looking for the cause in the code
   ([a slow stretch](reference/profiling.md#a-slow-stretch)).
@@ -529,6 +538,20 @@ crash, use a debugger, or on Windows a minidump, on your own PC.
 |---|---|
 | `HOS_CRASH_TEST=start` or `<seconds>` | Crash on purpose at the start or after that many seconds (environment only) |
 | `HOS_CRASH_MINIDUMP=1` | Windows: the builder also takes a minidump, in `bug-reports/local-only/`. It holds game and private data: **never share it** |
+
+Reading a crash in the log (its `CRASH:` lines, a time limit on all of them):
+
+- **The registers.** The guest's `x0` to `x30` are the ones lifted code last stored, which leaves out the stores nothing reads
+  (`LONGSHOT_SLIM`): X19 to X28 may be an earlier function's.
+- **`the game's memory is pointed to by: rbx 0x1146a7b628`** lists the processor's own registers at the fault, the newest
+  pointers, that hold an address in the game's memory: the address alone, never what is there or a register's other values, as
+  players share the log.
+- **`the GPU could write the memory of rbx ...: program <key>`** names the shaders that lately had that memory bound as a storage
+  buffer they write (`gpu/vk/gpu_writers.h`). Such a shader is a candidate, no more: the game may have used the memory anew since.
+  Copies, clears and textures written back are not there, so no such line does not clear the GPU.
+- **`a mod's code module is in: x20 mod0.subsdk7+0x2140`** lists the registers and frames (0 is the first after `lr`) that point
+  into a mod's code module. That mod's code most likely ran on the thread, which does not show it caused the crash: test
+  again with it off.
 
 ### Scripted input
 
@@ -841,8 +864,8 @@ answers which question, the switches and the readers: [profiling](reference/prof
 1. Set `HOS_PROFILE=1` (environment or `longshot_env.txt`) and play the scene. The log's
    `env: HOS_PROFILE=1: a profile of this run in ...` line names the folder, `logs/profile-<date>-<time>/`.
 2. Read it: `python -I scripts/perf.py report <profile folder> [--from-s 60] [--to-s 300]`. It writes `report.md`
-   (start at **At a glance**, and on Windows read its **The PC itself** line before any stack: did the processor slow
-   down?), `trace.json.gz` for [Perfetto](https://ui.perfetto.dev) and `speedscope.json` for
+   (start at **At a glance**, and read its **The PC itself** line before any stack: did the processor slow down (Windows),
+   was the game's memory paged (Linux)?), `trace.json.gz` for [Perfetto](https://ui.perfetto.dev) and `speedscope.json` for
    [speedscope](https://www.speedscope.app); both viewers read the file locally.
 3. For a closer look, `scripts/perf.py threads`, `renderer`, `stacks` and `chain` read the samples and recordings
    (`scripts/perf.py --help`). On Windows, pass `--maps <folder>` with the build's `.map` files to name frames.

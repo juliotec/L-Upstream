@@ -118,6 +118,23 @@ TEST_CASE("the rule's table") {
         CHECK(why_text(w)[0] != 0);
 }
 
+TEST_CASE("Windows' two settings as one limit: a cache turned off is off, with a size set or not") {
+    using namespace nvidia_cache_limit;
+    const Setting unset{kNotSet, 0}, refused{-1, 0}, on{0, 1}, off{0, 0};
+    for (const Setting& size : {unset, refused, Setting{0, 10240}, Setting{0, 0}}) CHECK(windows_limit_of(off, size).off);
+    CHECK(windows_limit_of(on, Setting{0, 0}).off);   // (Disabled)
+    CHECK(windows_limit_of(unset, Setting{0, 0}).off);
+    for (const Setting& sw : {on, unset}) {
+        const Limit d = windows_limit_of(sw, unset);
+        CHECK((d.driver_default && !d.off && !d.mb));
+        const Limit set = windows_limit_of(sw, Setting{0, 10240});
+        CHECK((set.mb == 10240 && !set.off && !set.driver_default));
+    }
+    const Limit none = windows_limit_of(refused, refused), half = windows_limit_of(refused, unset);
+    CHECK((!none.off && !none.driver_default && !none.mb));
+    CHECK((!half.off && !half.driver_default));
+}
+
 struct Case {
     const char* name;
     std::vector<std::pair<const char*, const char*>> env;

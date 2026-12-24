@@ -39,8 +39,9 @@ namespace rt {
 /// RX_VK_CHECKPOINTS: a marker before a ray tracing pass's GPU work, named in a lost device's report ("rt pass <name>",
 /// vk_draw.cpp's checkpoint_kind 'R'; the marker's key is the name's index in a table, never the pointer). `name` is a
 /// string literal: the table keeps it, and the report prints it after the frame that set it. Recorded through
-/// vk_work.h, as the work after it: before the boundary of a call that records into cmd itself. Nothing is recorded
-/// while the checkpoints are off (gpu/vk/tests/rt/rt_checkpoints.cpp: every dispatch and build here has a marker)
+/// vk_work.h, as the work after it: before the boundary of a call that records into cmd itself. While the checkpoints are
+/// off nothing is recorded, only noted on the CPU (work_trail.h) (gpu/vk/tests/rt/rt_checkpoints.cpp: every dispatch and
+/// build here has a marker)
 template <size_t N> inline void rt_mark(VkCommandBuffer cmd, const char (&name)[N]) {
     checkpoint_name_mark(cmd, name);
 }

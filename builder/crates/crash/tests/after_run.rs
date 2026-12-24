@@ -112,7 +112,11 @@ fn a_crash_is_shown_reported_and_sent_once() {
         &game,
         &[
             "[hos Main] CRASH: exception 0xc0000005 (read 0x8) at /home/someone/longshot-game+0x10",
-            "[hos Main] CRASH:   x0 0000000000000001",
+            "[hos Main] CRASH:   x0 1122334455667788",
+            "[hos Main] CRASH: [x19+0x020] 1122334455667788 0000000000000000",
+            "[longshot pre-crash] [hos host] vk: the line before the crash",
+            "[hos Main] CRASH: [x0+00000] 1122334455667788 0000000000000000",
+            "[hos Main] CRASH: [x1+0x100] 1122334455667788 0000000000000000",
         ],
     );
     std::fs::write(
@@ -138,6 +142,13 @@ fn a_crash_is_shown_reported_and_sent_once() {
             && json.contains("\"release\": true")
             && json.contains("at longshot-game+0x10")
     );
+    // (neither the report that is sent nor the one the player pastes takes the log's register lines or its rows of memory)
+    for report in [&json, &s.manual_text(&s.card(), store::now())] {
+        assert!(report.contains("the line before the crash"), "{report}");
+        for row in ["1122334455667788", "CRASH:   x", "CRASH: ["] {
+            assert!(!report.contains(row), "{row}: {report}");
+        }
+    }
     assert!(!json.contains("x0 0000") && !json.contains("someone"), "no memory rows, no home: {json}");
     assert!(shown.contains("Map: Kokiri Forest"));
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -279,6 +290,8 @@ fn a_run_with_no_clean_end_is_an_unclean_end_and_a_quit_is_none() {
     );
     let ledger = std::fs::read_to_string(paths.ledger()).unwrap();
     assert!(ledger.starts_with("unclean-"), "said nothing: listed as shown");
+    let (_, text) = store::run_record(&paths, 98, started).expect("its record");
+    assert!(text.contains("\nexit_code: 0x1\n"), "the record says how the process ended: {text}");
 }
 
 #[test]
@@ -320,6 +333,8 @@ fn a_crash_nobody_showed_is_shown_at_the_next_start() {
     let s = crash::at_start(&paths).expect("shown at the next start");
     assert_eq!(s.record_name.as_deref(), Some(name.as_str()));
     assert!(s.text().contains(&name));
+    let what = "\nWhat failed: unhandled exception 0xc0000005 at longshot-game+0x10\n";
+    assert!(s.text().contains(what), "a launcher's log tells what failed: {}", s.text());
     crash::mark_shown(&s);
     assert!(crash::at_start(&paths).is_none());
 }
@@ -328,7 +343,10 @@ fn a_crash_nobody_showed_is_shown_at_the_next_start() {
 fn report_manually_saves_and_says_so() {
     let game = folder("manual");
     let started = store::now() - 60;
-    log(&game, &["[hos Main] CRASH: exception 0xc0000005 (read 0x8) at longshot-game+0x10"]);
+    let mut lines = vec!["[hos host] boot: 32638 MB of memory, 32 MB of swap"];
+    lines.extend(std::iter::repeat_n("[hos host] vk: x", store::LOG_LINES));
+    lines.push("[hos Main] CRASH: exception 0xc0000005 (read 0x8) at longshot-game+0x10");
+    log(&game, &lines);
     // (the game folder's settings file, as the builder chooses it without a profile: build_core::settings_folder)
     std::fs::create_dir_all(game.join("settings")).unwrap();
     std::fs::write(
@@ -353,6 +371,8 @@ fn report_manually_saves_and_says_so() {
             && !text.contains("key_a")
             && !text.contains("My Mic")
     );
+    // (the start's line is past the log's end that the report holds)
+    assert!(text.contains("### Memory (from the whole log)\n\n```\nboot: 32638 MB of memory, 32 MB of swap\n```\n"));
     assert!(seen.borrow()[1].starts_with("Longshot: report ready|Open the report,Done"));
     let diag = Rc::new(RefCell::new(Vec::new()));
     let mut ui = Script { press: vec![Some("Save diagnostics"), Some("Done"), None], seen: diag };

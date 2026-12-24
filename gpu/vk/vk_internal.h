@@ -640,6 +640,10 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part = 0);   // (part: 
 /// The game made a memory pool (gpu address, bytes): imported in the background, before it is used
 /// RX_VK_CHECKPOINTS: the draws the GPU reached, logged once the device is lost (vk_draw.cpp)
 void checkpoints_report();
+/// The recording the GPU stopped in, with its programs, whether native mesh draws ever finished, and the PC's last restart and sleep
+/// (pc_sleep.h), in the log with no switch set (work_trail.h, vk_draw.cpp): part of that report, and said by the GPU hang watch of
+/// a GPU that stands still (lost false). Any thread
+void gpu_work_report(bool lost);
 /// The device is lost: that report once, then the process ends (vk_replay.cpp). why: the FATAL line, when it is not that the
 /// driver returned VK_ERROR_DEVICE_LOST (a hang it never reported: gpu_hang_watch_start)
 [[noreturn]] void device_lost(const char* why = nullptr);
@@ -655,10 +659,10 @@ void coopmat_init();   // vk_coopmat.cpp (once the device is made)
 bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDeviceProperties& props);
 /// A marker of another kind of GPU work (m: mirror sync, b: write-back, u: texture upload, g: GPU unswizzle; key: its
 /// pool or texture; p, e, n, o: a temporal upscaler's input passes, evaluate, neural rendering and output pass, key the
-/// network's program),
-/// RX_VK_CHECKPOINTS
+/// network's program; F: frame generation, key its present; U: the uniform updates' copy into guest memory, key its regions).
+/// Noted on the CPU always (work_trail.h), a marker on the GPU with RX_VK_CHECKPOINTS
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);
-/// A marker of a ray tracing pass, by its name (kind R: the report prints the name), RX_VK_CHECKPOINTS. `name` is a
+/// A marker of a ray tracing pass, by its name (kind R: the report prints the name), as checkpoint_mark. `name` is a
 /// string literal (rt_mark, vk_rt.h): it is kept, and printed after the frame that set it
 void checkpoint_name_mark(VkCommandBuffer cmd, const char* name);
 
@@ -852,6 +856,9 @@ int vk_part_or_next_wait(uint64_t part, uint64_t timeout_ns);
 /// rec_map_mu, which nothing that holds it waits on another lock but skip_tail_mu: it may be called with wb_pages_mu held
 uint64_t vk_parts_reached();
 uint64_t vk_part_seq(uint64_t part);
+/// (vk_replay.cpp) The recordings' timeline's counter now, with no recorder boundary, so the hang watch and a lost device's report
+/// may read it on any thread: false where there is no such timeline or the driver did not answer
+bool vk_recordings_done(uint64_t& done);
 /// (longshot) HOS_FRAME_SKIP_TAIL=1 on a card with VRAM mirrors: the game's frame limiter waits for the frame before only up to its
 /// gameplay upscale (vk_replay.cpp skip_tail_wait), and a capture's late pages for their writer's part (vk_memory.cpp)
 bool skip_tail_on();
@@ -1077,7 +1084,8 @@ unsigned prepare_cpus();   // vk_progcache.cpp
 /// build-driver shaders.rs prepare_need_mb); 0: none (after the build, a run of its own, or a start that goes on to play)
 uint64_t prepare_reserved_mb();   // vk_progcache.cpp
 bool segment_heap();       // vk_progcache.cpp (the process heap is the segment heap: builder/crates/build-compile/src/generated/res.rs)
-/// (longshot) The driver's shader cache folders' size, logged with when: at the start, after the prediction
+/// (longshot) The driver's shader cache folders' size, logged with when: at the start, after the prediction, and with
+/// NVIDIA's driver after a start that spent 30 s or more on its shaders (vk_main.cpp started_up)
 void driver_cache_log(const char* when);   // vk_draw.cpp
 void driver_env_note();   // vk_draw.cpp: (Linux) the environment the pipelines were built in, for later starts
 /// (longshot) At the start after a preparation, behind the game: a sample of its predicted pipelines asked of the driver without

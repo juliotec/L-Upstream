@@ -21,7 +21,8 @@
    say so in the log, once: native_sync_not_built_said), and a run that turns on one of the diagnostics that print
    from inside this file's own waits (native_sync_kept_for names
    them, each by the rule its own code reads it with: one set to 0 or off is off, and keeps nothing): what they log is
-   this file's objects. HOS_CHAIN, the virtual cores and the 10 s mutex line are the same both ways. */
+   this file's objects. HOS_CHAIN and the virtual cores are the same both ways, and so is the 10 s mutex line, but that
+   the native one is followed by where its waiter and its holder are (hos_thread_where_log). */
 #ifndef NN_OS_SYNC_NATIVE_H
 #define NN_OS_SYNC_NATIVE_H
 

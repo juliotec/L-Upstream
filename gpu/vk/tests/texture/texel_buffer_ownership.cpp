@@ -6,6 +6,7 @@
 #include "gpu/vk/texel_codec.h"   // (a cut of the renderer uses it)
 #include "gpu/vk/null_dummies.h"
 #include "gpu/vk/span_segments.h"
+#include "gpu/vk/fault_place.h"   // (destroy_import_buffer tells it)
 #include "self_run.h"
 #include "source_text.h"
 #include "std_all.h"

@@ -1723,6 +1723,8 @@ static int au_device_channels(void) {
                     if (n != mix->nChannels)
                         hos_log("audio: the default output has %d channels but not 5.1 speakers (channel mask %#lx): "
                                 "counted as stereo", mix->nChannels, mask);
+                    else if (n > 2)   /* (which pairs it has behind and beside the player: BL BR 0x30, SL SR 0x600) */
+                        hos_log("audio: the output's speakers: %d channels, channel mask %#lx", n, mask);
                     CoTaskMemFree(mix);
                 }
                 a->lpVtbl->Release(a);
@@ -2039,6 +2041,30 @@ static void dump_finish(void) {
     fwrite(h, 1, 44, dump);
     fflush(dump);
 }
+/* (longshot) How loud each of the 5.1 channels is, as sent to the device: the average over the frames with sound, logged
+   after 1 and 10 minutes of them. "Nothing from the rear speakers" is then told apart: the game sent little there, or it
+   sent sound the device did not play there (issue 4157). The first 10 s of a stream, the line below, are often silent */
+#define OUT_LEVEL_MINUTE (60 * RATE / FRAME)
+static void output_levels(const int16_t *pcm) {
+    static double energy[6];
+    static int frames;
+    if (out_channels != 6 || frames >= 10 * OUT_LEVEL_MINUTE) return;
+    int64_t sum[6] = {0}, all = 0;
+    for (int i = 0; i < FRAME; i++)
+        for (int c = 0; c < 6; c++) sum[c] += (int32_t)pcm[6 * i + c] * pcm[6 * i + c];
+    for (int c = 0; c < 6; c++) all += sum[c];
+    if (!all) return;
+    for (int c = 0; c < 6; c++) energy[c] += (double)sum[c];
+    frames++;
+    if (frames != OUT_LEVEL_MINUTE && frames != 10 * OUT_LEVEL_MINUTE) return;
+    double db[6];
+    for (int c = 0; c < 6; c++) {
+        const double mean = energy[c] / ((double)frames * FRAME * 32768.0 * 32768.0);
+        db[c] = mean > 1e-10 ? 10.0 * log10(mean) : -100.0;
+    }
+    hos_log("audio: 5.1 levels over %d min of sound, dBFS: front %.0f %.0f, centre %.0f, subwoofer %.0f, rear %.0f %.0f",
+            frames / OUT_LEVEL_MINUTE, db[0], db[1], db[2], db[3], db[4], db[5]);
+}
 static void output_frame(const int16_t *pcm) {
     const int mixed = out_channels;   /* (renderer_main mixed this frame for the device open now) */
     if (dump) {
@@ -2069,6 +2095,7 @@ static void output_frame(const int16_t *pcm) {
         const unsigned a = (unsigned)(pcm[i] < 0 ? -pcm[i] : pcm[i]);
         if (a > out_peak) out_peak = a;
     }
+    output_levels(pcm);
     if (!out_reported && au_ms() - out_opened > 10000) {
         out_reported = 1;
         hos_log("audio: %u blocks played in the first 10 s, loudest sample %u of 32767%s", out_played, out_peak,
@@ -2391,6 +2418,24 @@ static void audio_mono(int16_t *pcm, int frames, int channels, int enabled) {
 }
 
 /* ---- the renderer thread --------------------------------------------------------------------------------------- */
+/* (issue 4443: "some sounds stopped") Voices started with nothing queued are few and short-lived; many for seconds on end are
+   sounds the game never let go, which keep new ones from playing. Once a frame, with the lock held; the voices looked over once a
+   second, and said again only when 8 more are */
+static void voices_watch(void) {
+    static int frames, seconds, said;
+    if (++frames < RATE / FRAME) return;
+    frames = 0;
+    int started = 0, empty = 0;
+    for (int i = 0; i < MAX_VOICES; i++) {
+        if (!voices[i].used || voices[i].state != PLAY_STARTED) continue;
+        started++;
+        empty += !voices[i].nwb;
+    }
+    if (empty < said + 8) { seconds = 0; return; }
+    if (++seconds < 5) return;
+    seconds = 0, said = empty;
+    hos_log("audio: %d of the %d started voices have had nothing to play for 5 s", empty, started);
+}
 static uint64_t renderer_event;
 static volatile int renderer_running;
 static volatile int64_t elapsed_frames;
@@ -2406,7 +2451,12 @@ static DWORD WINAPI renderer_main(void *p) {
     int gain_frames = 0;
     for (;;) {
         hos_sleep_ns(next - hos_now_ns());
-        next = audio_mix_deadline(hos_now_ns(), next, period);
+        const int64_t woke = hos_now_ns();
+        static int late, late_said;
+        if (woke - next <= 500000000) late = 0;
+        else if (!late++ && late_said++ < 8)   /* (once a stall: the frames owed are mixed late too) */
+            hos_log("audio: the mixer was held up for %lld ms", (long long)((woke - next) / 1000000));
+        next = audio_mix_deadline(woke, next, period);
         if (!renderer_running) continue;
         /* (longshot) Pause in background (host/background_pause.c): the frame mixed as the game was held is faded out
            (gain_want 0 below), then nothing is mixed, played or signalled until it goes on: the game's sound thread waits
@@ -2421,8 +2471,13 @@ static DWORD WINAPI renderer_main(void *p) {
         }
         output_route_update();
         au_lock();
-        if (ncmds && hos_now_ns() - last_update_ns > 50000000) commit();   /* (no update came: see "parameter updates") */
+        if (ncmds && hos_now_ns() - last_update_ns > 50000000) {   /* (no update came: see "parameter updates") */
+            static int logged;
+            if (logged++ < 4) hos_log("audio: %d changes of the game's waited 50 ms for an update: applied without it", ncmds);
+            commit();
+        }
         render_frame(pcm, out_channels);
+        voices_watch();
         au_unlock();
         void game_audio_mix(int16_t *pcm, size_t frames, int channels);   /* (longshot) game/game.h: the mods' sounds */
         game_audio_mix(pcm, FRAME, out_channels);
@@ -2908,6 +2963,11 @@ HLE(_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEPKNS0_10WaveBufferE) {
                     (unsigned long long)ARG(1), (unsigned long long)w.buffer, (unsigned long long)w.size, w.start, w.end,
                     w.loop, (unsigned long long)w.context, v->format);
         }
+    } else if (v && v->nwb + v->pending_wb >= MAX_WB) {   /* (a voice the game overfilled goes silent: "parameter updates") */
+        static int logged;
+        if (logged++ < 8)
+            hos_log("audio: voice %d takes no more wave buffers (%d queued, %d not yet applied): state %d, rate %d, pitch %.3f, played %lld",
+                    (int)(v - voices), v->nwb, v->pending_wb, v->state, v->rate, v->pitch, (long long)v->played);
     }
     au_unlock();
     RET(ok);

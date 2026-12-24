@@ -12,6 +12,11 @@ enum {
     PC_GAME,         /* the game's part of all the PC's processors, % */
     PC_FAULTS,       /* the game's page faults a second, those served from memory and those from the disk */
     PC_DISK_IN,      /* memory pages read from the disk, MB a second, every program: memory paged back in, and files read */
+    PC_HARD_FAULTS,  /* (Linux) the game's page faults that waited for the disk or the swap, a second */
+    PC_MEMORY_STALL, /* (Linux) tasks stalled on memory, ms a second, every program (what counts: host/linux_paging.h) */
+    PC_SWAP_IN,      /* (Linux) memory read back from the swap, MB a second, every program (zram, swap in RAM, too) */
+    PC_SWAP_OUT,     /* (Linux) memory the system put into the swap, MB a second, every program */
+    PC_SWAP_MB,      /* (Linux) the swap in use, MB, every program */
     PC_FREE_MB,      /* memory free to use, MB */
     PC_GAME_MB,      /* the game's memory that is in RAM, MB */
     PC_VALUES
@@ -24,12 +29,19 @@ typedef struct PcReading {
     int64_t game_cpu_ns;   /* the processor time the game has used so far */
     int plugged_in, power_mode;
 } PcReading;
+/* (Linux) The counts the paging's rates come from, since the process or the PC started; -1: not known */
+typedef struct PcPaging {
+    int64_t faults, hard;                 /* the game's page faults: all of them, those that waited for the disk or the swap */
+    int64_t stall_us;                     /* (host/linux_paging.h) */
+    int64_t disk_kb, swap_in, swap_out;   /* every program's: KB read from the disks, pages read back from the swap and put into it */
+} PcPaging;
 /* A reader's own state, zeroed before the first reading; used by one thread */
 typedef struct PcReader {
     int opened;
     void *query, *speed, *busy, *pages_in, *collect, *value;   /* (Windows' performance counters and their calls; NULL: not there) */
     int64_t at_ns, game_cpu_ns;
     uint32_t faults;
+    PcPaging paging;
 } PcReader;
 
 /* One reading. The first opens the system's counters, which takes a fifth of a second; the others about a millisecond, under half of it

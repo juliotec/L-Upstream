@@ -174,7 +174,10 @@ pub unsafe extern "C" fn hos_stand_in_damaged(guest: *const c_char, path: *mut c
     if cap == 0 {
         return 0;
     }
-    match game_core::fixes::damaged_files::stand_in(guest, host, cap - 1) {
+    let stand_in = game_core::fixes::damaged_files::stand_in(guest, host, cap - 1);
+    // (every open of a file to read passes here: what a map load that does not end still asks for)
+    game_core::load_watch::note_open(guest, stand_in.as_deref().unwrap_or(host));
+    match stand_in {
         Some(p) if p.len() < cap => {
             // SAFETY: the caller's contract; p fits with its NUL.
             unsafe { crate::options::put_text(&p, path, cap) };

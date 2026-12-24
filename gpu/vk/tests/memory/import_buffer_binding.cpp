@@ -8,8 +8,10 @@
 #include <cassert>
 #include "import_hold.h"
 #include "import_gate.h"
+#include "gpu/vk/fault_place.h"
 
 namespace fixture {
+namespace fault_place = mkwvk::fault_place;   // (as vk_memory.cpp, in mkwvk, finds it)
 template<class T> T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
 enum { HostMemory, DmaMemory, EveryMemory };
 enum class Fault { None, Create, Allocate, HostOOM, DeviceOOM, Unknown, Properties };
@@ -130,6 +132,10 @@ bool import_dma_buf_pieces(uint64_t lo, uint64_t hi, uint64_t, Pool& p) {
 #undef fscanf
 
 void empty() { assert(buffers.empty() && memories.empty() && bound_buffers.empty()); }
+bool placed(const Pool& p) {   // (a device fault's report finds the import at its address)
+    const auto l = fault_place::lines(p.address, 0);
+    return !l.empty() && l[0].find("import for game memory") != std::string::npos;
+}
 void release(Pool& p) {
     vkDestroyBuffer(dev.device, p.buffer, nullptr); vkFreeMemory(dev.device, p.memory, nullptr);
     for (auto m : p.pieces) vkFreeMemory(dev.device, m, nullptr);
@@ -184,6 +190,7 @@ void run(const std::string& route, const std::string& test) {
     assert(owner_releases == destroyed_buffers);   // Every factory rollback preserves main's owner hook.
     if (test == "healthy" || (route == "pool" && test != "both-bind-fail")) {
         assert(success && p.buffer && p.memory && p.address && address_queries == 1);
+        assert(placed(p));
         assert(buffers.size() == 1 && memories.size() == 1 && import_holds.rows.empty());
         if (route == "pool") {
             assert(creates == 2 && buffers.at(p.buffer) == HostMemory);

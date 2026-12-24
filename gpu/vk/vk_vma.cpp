@@ -23,6 +23,7 @@
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
 #include "longshot_env.h"
 #endif
+#include "fault_place.h"   // (which buffer a device fault's address is in)
 #include "vram_compact.h"
 #include "vram_size_class.h"
 #include "memory_priority.h"
@@ -752,6 +753,13 @@ static bool buffer_budget_on() {
     }();
     return on;
 }
+/// (fault_place.h) A buffer made, with its memory or sparse: told of when its usage gives it an address. what: a string literal
+static void buffer_addressed(VkBuffer buffer, uint64_t size, VkBufferUsageFlags usage, const char* what) {
+    if (!(usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) || !dev.vk12.bufferDeviceAddress) return;
+    VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    da.buffer = buffer;
+    fault_place::buffer_made((uint64_t)buffer, vkGetBufferDeviceAddress(dev.device, &da), size, what);
+}
 bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool host_visible, VkBuffer& buffer,
                    VmaAllocation& allocation, void** mapped, bool dedicated, uint64_t min_align) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -789,6 +797,7 @@ bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool host_visible, V
     }
     if (made != VK_SUCCESS) return false;
     buffer_count(allocation, true);
+    buffer_addressed(buffer, size, usage, host_visible ? "a buffer the CPU writes" : "a buffer");
     if (mapped) *mapped = info.pMappedData;
     return true;
 }
@@ -818,6 +827,7 @@ bool create_buffer_cached(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buf
         return false;
     }
     buffer_count(allocation, true);
+    buffer_addressed(buffer, size, usage, "a buffer in cached system memory");
     if (mapped) *mapped = info.pMappedData;
     return true;
 }
@@ -903,6 +913,7 @@ bool cap_arena_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer,
             continue;
         }
         buffer_count(allocation, true);
+        buffer_addressed(buffer, size, usage, "a capture's buffer");
         *mapped = info.pMappedData;
         return true;
     }
@@ -976,6 +987,7 @@ bool invalidate_mapped_checked(VmaAllocation allocation, uint64_t size) {
 }
 void destroy_buffer(VkBuffer buffer, VmaAllocation allocation) {
     if (allocation) buffer_count(allocation, false);
+    fault_place::buffer_gone((uint64_t)buffer);
     vmaDestroyBuffer(vma, buffer, allocation);
 }
 bool create_device_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VmaAllocation& allocation, bool dedicated) {
@@ -990,6 +1002,7 @@ bool create_device_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buf
     if (dedicated) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     if (vmaCreateBuffer(vma, &bi, &ai, &buffer, &allocation, nullptr) != VK_SUCCESS) return false;
     buffer_count(allocation, true);
+    buffer_addressed(buffer, size, usage, "a buffer in VRAM");
     return true;
 }
 /// (longshot, RX_VK_MIRROR_SPARSE) A buffer with sparse residency and no memory: its blocks are bound one by one
@@ -1005,6 +1018,7 @@ bool create_sparse_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buf
         return false;
     }
     vkGetBufferMemoryRequirements(dev.device, buffer, &req);
+    buffer_addressed(buffer, size, usage, "a sparse buffer");
     return true;
 }
 // (longshot, RX_VK_SPARSE_BLOCK_MB) The sparse mirrors' blocks in blocks of their own, 8 MB. Each is 64 KB of device memory taken
@@ -1080,7 +1094,9 @@ void free_sparse_block(VmaAllocation allocation) {
     if (allocation) buffer_count(allocation, false), vmaFreeMemory(vma, allocation);
 }
 void destroy_sparse_buffer(VkBuffer buffer) {   // (its blocks' memory is the caller's to free, after)
-    if (buffer) vkDestroyBuffer(dev.device, buffer, nullptr);
+    if (!buffer) return;
+    fault_place::buffer_gone((uint64_t)buffer);
+    vkDestroyBuffer(dev.device, buffer, nullptr);
 }
 /// (every heap: what VMA has in blocks and allocations there, what the process uses of it, its budget; one line)
 /// The image pools: their blocks, the images in them, and the free ranges between them (every 600 presents, with the heaps)

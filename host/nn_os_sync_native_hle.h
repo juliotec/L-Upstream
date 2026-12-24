@@ -85,13 +85,17 @@ static void nat_drop(uint64_t key) {
 }
 /* (the Rust's mutex_lock. owner is the number a lock gave as its thread, nat_self, kept since: its thread may have ended
    with the mutex still its own and been freed, so it is named only when it is one of the live threads'
-   (hos_thread_name_live, which compares it and reads nothing through it until then), and by its number otherwise) */
+   (hos_thread_name_live, which compares it and reads nothing through it until then), and by its number otherwise.
+   The name alone does not say which thread it is, the game gives several of its threads one name, nor what a holder
+   that never unlocks waits for: a line each for the waiter and the holder does (hos_thread_where_log)) */
 void hos_sync_native_stuck(uint64_t key, uint64_t owner, uint32_t waiters) {
     char holder[48] = "nobody", waiter[48];
     if (owner && !hos_thread_name_live((const HosThread *)(uintptr_t)owner, holder, sizeof holder))
         snprintf(holder, sizeof holder, "a thread that has ended (%#llx)", (unsigned long long)owner);
     hos_thread_name_copy(hos_self(), waiter, sizeof waiter);
     hos_log("mutex %#llx: %s waiting 10 s; held by %s (%u waiting)", (unsigned long long)key, waiter, holder, (unsigned)waiters);
+    hos_thread_where_log(hos_self(), "the waiter");
+    if (owner) hos_thread_where_log((const HosThread *)(uintptr_t)owner, "the holder");
 }
 
 /* ---- events and semaphores: a change pokes WaitAny as event_signal and sema_release do (poke_multiwait reads the

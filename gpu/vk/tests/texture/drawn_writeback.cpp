@@ -39,6 +39,21 @@ int main() {
     expect(due(102, 100, 100, 0, true, false, 100) == When::Never, "another image drawn over its storage in the same frame");
     expect(due(102, 100, 100, 0, true, false, 40) == When::Now, "another image there, drawn before it: its own texels are the newest");
     expect(due(101, 100, 100, 0, true, false, 40) == When::Wait, "the same, a frame early");
+    // (why Never, for the log: the first written, the last, done_for, gpu_written, only_cleared, other_written)
+    using drawn_writeback::Miss;
+    using drawn_writeback::missed;
+    expect(missed(99, 100, 0, true, false, 0) == Miss::TwoFrames, "drawn in two frames: its texels are lost, and it is said");
+    expect(missed(100, 100, 0, true, false, 100) == Miss::DrawnOver, "another image over its storage in the same frame: said");
+    expect(missed(100, 100, 0, true, false, 40) == Miss::None, "another image there before it: not a loss");
+    expect(missed(100, 100, 100, true, false, 101) == Miss::None, "written back already: nothing lost");
+    expect(missed(100, 100, 0, false, false, 101) == Miss::None, "uploaded over since: nothing lost");
+    expect(missed(99, 100, 0, true, true, 101) == Miss::None, "only cleared: nothing lost");
+    for (int i = 1; i < (int)Miss::Count; i++)
+        expect(std::strcmp(drawn_writeback::describe((Miss)i), "none") != 0, "each reason has its words");
+    for (const uint64_t first : {99ull, 100ull})
+        for (const uint64_t other : {0ull, 40ull, 100ull, 101ull})
+            expect((due(500, first, 100, 0, true, false, other) == When::Never) ==
+                   (missed(first, 100, 0, true, false, other) != Miss::None), "a drawn texture left out always has its reason");
     using drawn_writeback::all_zero;
     uint8_t mem[4096] = {};
     expect(all_zero(mem, sizeof mem), "a cleared slot: the texels go in");

@@ -1,12 +1,13 @@
 /* host/hos_zstd.c over the stand-in hos.h, for native_zstd.cpp: the pages it changes marked (a page as it was at its last
-   mark: the GPU mirror may copy it then), the core given up and taken back counted, the renderer's status. */
+   mark: the GPU mirror may copy it then), the core given up and taken back and the failures logged counted, the
+   renderer's status. */
 #include <stdio.h>
 #include "hos.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/vk_api.h"
 #define SIZE (4u << 20)
 uint8_t *zs_mem, *zs_shadow, zs_marks[SIZE >> 12];
-int zs_aways, zs_backs;
+int zs_aways, zs_backs, zs_fails;   /* (zs_fails: log lines of a failed decode) */
 void zs_mark(const void *p, size_t n) {
     const size_t a = (size_t)((const uint8_t *)p - zs_mem);
     if (n && a < SIZE)
@@ -15,7 +16,7 @@ void zs_mark(const void *p, size_t n) {
 }
 int hos_vcore_away(void) { return zs_aways++, 1; }
 void hos_vcore_back(void) { zs_backs++; }
-void hos_log(const char *fmt, ...) { (void)fmt; }
+void hos_log(const char *fmt, ...) { zs_fails += strstr(fmt, "decode failed") != NULL; }
 #include "cut/zstd_host.inc"
 const LsRendererStatus *rx_status(void) {   /* (ZS_RENDERER_ZSTD: its native_zstd; unset: no renderer) */
     static LsRendererStatus st;

@@ -1,5 +1,6 @@
 // A thread that escaped a long wait for a virtual core takes one again after its next block (issue 1929); a starved waiter
-// goes first after HOS_VCORE_STARVE_US and asks the holder to give up (issue 262). Over hos_thread.c's vcore block.
+// goes first after HOS_VCORE_STARVE_US and asks the holder to give up (issue 262); a long wait's line says how much of the
+// hold its holder ran (issue 4114). Over hos_thread.c's vcore block.
 #define _CRT_SECURE_NO_WARNINGS   /* (the vcore block reads its switches with getenv: the MSVC CRT warns of it) */
 #include <stdarg.h>
 #include <stdint.h>
@@ -9,6 +10,7 @@
 typedef void *HANDLE;
 typedef int BOOL;
 typedef unsigned long DWORD;
+typedef struct { DWORD dwLowDateTime, dwHighDateTime; } FILETIME;
 typedef struct { void *p; } SRWLOCK, *PSRWLOCK;
 typedef struct { void *p; } CONDITION_VARIABLE, *PCONDITION_VARIABLE;
 #define SRWLOCK_INIT {0}
@@ -20,7 +22,29 @@ static volatile int hos_fps_timing;   /* (host/hos_thread.c: the FPS counter's B
 enum { HOS_CHAIN_WAIT = 1, HOS_CHAIN_WOKE, HOS_CHAIN_SIGNAL, HOS_CHAIN_SLEEP, HOS_CHAIN_AWAKE, HOS_CHAIN_PRESENT };
 #define HOS_CHAIN(kind, key) ((void)(kind), (void)(key))   /* (HOS_CHAIN off: host/hos.h) */
 static int escapes_logged;
-static void hos_log(const char *fmt, ...) { if (strstr(fmt, "ran without a core")) escapes_logged++; }
+static char long_wait[1024];   /* (the last line of a wait of HOS_VCORE_LOG_MS) */
+static void hos_log(const char *fmt, ...) {
+    if (strstr(fmt, "ran without a core")) escapes_logged++;
+    if (!strstr(fmt, "for a core: %s")) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(long_wait, sizeof long_wait, fmt, ap);
+    va_end(ap);
+}
+/* (a thread's handle here: its CPU time in ms, and how often it was read; most threads of this test have none) */
+typedef struct { uint64_t user_ms, system_ms; int reads; } Cpu;
+static FILETIME filetime(uint64_t ms) {
+    const uint64_t v = ms * 10000;
+    FILETIME f;
+    f.dwLowDateTime = (DWORD)(v & 0xffffffffu), f.dwHighDateTime = (DWORD)(v >> 32);
+    return f;
+}
+static BOOL GetThreadTimes(HANDLE h, FILETIME *c, FILETIME *e, FILETIME *k, FILETIME *u) {
+    Cpu *cpu = (Cpu *)h;
+    cpu->reads++;
+    *c = *e = filetime(0), *k = filetime(cpu->system_ms), *u = filetime(cpu->user_ms);
+    return 1;
+}
 /* (host/profiling.c: the profiling mode off, so a long wait is no event) */
 static const char *hos_profiling_dir(void) { return 0; }
 static void hos_profiling_event(const char *fmt, ...) { (void)fmt; }
@@ -167,6 +191,39 @@ static void starvation(int off) {
           "before the starved time the better waiter gets the core first and the waiter after it");
     on_sleep = NULL;
 }
+/* issue 4114: a holder keeps its core for hold_ms while sw waits, running or blocked: the long wait's line says which. The
+   holder's CPU time is read once sw has waited HOS_VCORE_SLICE_US (2 ms, so at the third tick) and as the core is let go */
+static Cpu holder_cpu;
+static int hold_ms, user_a_tick, system_a_tick;
+static void hold(void) {
+    holder_cpu.user_ms += user_a_tick, holder_cpu.system_ms += system_a_tick;
+    if (ticks == hold_ms) vc_release(&sa);
+}
+static void long_hold(int ms, int user, int system) {
+    reset(2);
+    /* (a count past 32 bits of 100 ns, and not from 0) */
+    holder_cpu.user_ms = 500000, holder_cpu.system_ms = 7000, holder_cpu.reads = 0;
+    hold_ms = ms, user_a_tick = user, system_a_tick = system, long_wait[0] = 0;
+    sa.handle = &holder_cpu;
+    vc_take(&sa, 1);
+    on_sleep = hold;
+    hos_vcore_back();
+    on_sleep = NULL;
+    check(sw.vc_held == 2 && ticks == ms, "the waiter gets the core as the holder lets it go");
+}
+static void ran_or_blocked(void) {
+    long_hold(120, 1, 0);
+    check(strstr(long_wait, "which held it 120.0 ms and was never asked, and ran 117.0 ms of the last 117.0 ms;") != NULL,
+          "a holder that ran all along: the long wait's line says so");
+    long_hold(120, 0, 1);
+    check(strstr(long_wait, ", and ran 117.0 ms (117.0 ms in the system) of the last 117.0 ms;") != NULL,
+          "a holder that ran in the system: the line gives that part");
+    long_hold(120, 0, 0);
+    check(strstr(long_wait, ", and ran 0.0 ms of the last 117.0 ms;") != NULL, "a blocked holder: the line says it did not run");
+    check(holder_cpu.reads == 2, "the holder's CPU time is read twice in a long hold");
+    long_hold(2, 1, 0);
+    check(!long_wait[0] && holder_cpu.reads == 0, "a short wait reads no CPU time and writes no line");
+}
 int main(int argc, char **argv) {
     if (argc > 1) {   /* the old rule: HOS_VCORE_STARVE_US=0 */
         starvation(1);
@@ -239,6 +296,7 @@ int main(int argc, char **argv) {
     check(hos_vcore_away() == 0, "a thread that never escaped and holds no core takes none after a block");
     starvation(0);
     changed_waiter();
+    ran_or_blocked();
     if (!bad) puts("ok");
     return bad;
 }

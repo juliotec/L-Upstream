@@ -22,7 +22,7 @@ pub fn starts_as_zstd(head: &[u8]) -> bool {
 
 /// The first four bytes of a host file, from the game's RomFS when the path is the RomFS's (the host's index), else
 /// from the folder; `None` when it cannot be read.
-fn head(path: &str) -> Option<Vec<u8>> {
+pub(crate) fn head(path: &str) -> Option<Vec<u8>> {
     if let Some(rel) = host_sys::files::romfs_rel(path) {
         return host_sys::romfs::head(&rel, 4);
     }

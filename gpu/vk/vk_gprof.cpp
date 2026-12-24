@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "gprof_slowest.h"
 #include "vk_gprof.h"
 #include "vk_work.h"   // (after the others: its timestamps go through RX_VK_RECORDER with the commands around them)
 
@@ -46,6 +47,7 @@ struct Agg {
 std::unordered_map<std::string, Agg> totals[2];   // label -> what its spans took, per command buffer kind
 double active_ns[2], sum_ns[2];                   // (the command buffers' first timestamp to last, and what their spans took)
 int64_t recs[2], dropped;
+gprof_slowest::Slowest slowest;                   // (the recordings' command buffers alone: the report's slowest one)
 int acc_frames = 0;
 
 Stream* find(VkCommandBuffer cmd) {
@@ -191,6 +193,7 @@ void gprof_collect(int slot) {
             a.ns += ns, a.n++, a.items += sp.items, a.bytes += sp.bytes;
             if (sp.nested) continue;
             sum += ns;
+            if (k == 0) slowest.span(sp.label, ns);
             first = std::min(first, t[sp.qb]), last = std::max(last, t[sp.qe]);
         }
         if (last > first) {
@@ -198,6 +201,7 @@ void gprof_collect(int slot) {
             sum_ns[k] += sum;
             recs[k]++;
         }
+        if (k == 0) slowest.recording(last > first ? (double)(last - first) * period : 0);
         st.spans.clear();
     }
 }
@@ -260,6 +264,15 @@ void gprof_report(int frames) {
                  r.a.ns / std::max<int64_t>(r.a.n, 1) / 1e3, r.a.items / f, r.a.ns / std::max<int64_t>(r.a.items, 1) / 1e3,
                  r.name.c_str());
         }
+    }
+    const gprof_slowest::Report s = slowest.report();
+    if (s.ns > 0) {
+        logf("vk:   the slowest recording: %.2f ms in %zu spans, %zu of them long (over %.0f times their label's median here): %.2f ms, "
+             "usually %.2f; its other spans %.2f ms, usually %.2f; between its spans %.2f ms", s.ns / 1e6, s.spans, s.longs.size(),
+             gprof_slowest::kLongTimes, s.long_ns / 1e6, s.long_usual_ns / 1e6, s.rest_ns / 1e6, s.rest_usual_ns / 1e6,
+             (s.ns - s.long_ns - s.rest_ns) / 1e6);
+        for (size_t i = 0; i < s.longs.size() && i < 8; i++)
+            logf("vk:     long: %7.2f ms, usually %7.3f ms  %s", s.longs[i].ns / 1e6, s.longs[i].usual_ns / 1e6, s.longs[i].label.c_str());
     }
     for (auto& t : totals) t.clear();
     active_ns[0] = active_ns[1] = sum_ns[0] = sum_ns[1] = 0;

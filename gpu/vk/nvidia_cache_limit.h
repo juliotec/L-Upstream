@@ -9,7 +9,7 @@
 //    PS_SHADERDISKCACHE_MAX_SIZE (MB; 0xFFFFFFFF Unlimited) through nvapi64.dll's driver settings (NvAPI_DRS_*), read only.
 //    Function ids, setting ids and NVDRS_SETTING_V1's layout: NVIDIA's open nvapi headers (nvapi_interface.h,
 //    NvApiDriverSettings.h, nvapi.h). The launcher raises a small one (LongshotLauncher's DriverSettings.RaiseShaderCache).
-// Standard library (and Windows) only: gpu/vk/tests/pipeline/pcache_load.cpp builds the Linux part.
+// Standard library (and Windows) only: gpu/vk/tests/pipeline/pcache_load.cpp builds all but the NVAPI calls.
 #pragma once
 #include <cstdint>
 #include <cstdlib>
@@ -29,6 +29,7 @@ constexpr uint64_t kUnlimited = 0xFFFFFFFFull;
 struct Limit {
     uint64_t mb = 0;     // (0: not known, or the cache off)
     bool off = false;    // (the driver's shader cache turned off: Disabled, or PS_SHADERDISKCACHE off)
+    bool driver_default = false;   // (Windows: on, with no size set, Driver Default: mb stays 0, the driver does not say its own)
     const char* where = "";
 };
 
@@ -42,6 +43,25 @@ inline Limit linux_limit(const char* size) {
     if (end == size || *end) return l;
     l.mb = bytes >> 20;
     if (!l.mb) l.off = true;
+    return l;
+}
+
+/// (Windows) One of the two settings as NvAPI_DRS_GetSetting answers: status 0, its value; kNotSet, the profile holds none (the
+/// driver's default); anything else, a refusal
+struct Setting {
+    int status = -1;
+    uint32_t value = 0;
+};
+constexpr int kNotSet = -160;   // (NVAPI_SETTING_NOT_FOUND)
+/// (Windows) The limit the two settings make: on, PS_SHADERDISKCACHE (0 off); size, PS_SHADERDISKCACHE_MAX_SIZE (MB, 0 off). A
+/// cache turned off is off with no size set too, and Driver Default is not a refusal: the log said "limit not known" of both
+/// (issues 3910, 4053)
+inline Limit windows_limit_of(const Setting& on, const Setting& size) {
+    Limit l;
+    l.where = "Shader Cache Size in the NVIDIA Control Panel";
+    if (size.status == 0) l.mb = size.value;
+    l.off = (on.status == 0 && !on.value) || (size.status == 0 && !size.value);
+    l.driver_default = !l.off && size.status == kNotSet && (on.status == 0 || on.status == kNotSet);
     return l;
 }
 
@@ -73,22 +93,17 @@ inline Limit windows_limit() {
     // (NVDRS_SETTING_V1, pack 4: 12320 bytes; the DWORD current value at 8220)
     constexpr size_t kBytes = 12320, kCurrentAt = 8220;
     void* profile = nullptr;
-    auto dword = [&](uint32_t id, uint32_t* v) {
+    auto dword = [&](uint32_t id) {
         std::vector<uint8_t> s(kBytes);
         const uint32_t version = (uint32_t)kBytes | (1u << 16);
         memcpy(s.data(), &version, 4);
-        if (get(session, profile, id, s.data()) != 0) return false;
-        memcpy(v, s.data() + kCurrentAt, 4);
-        return true;
+        Setting v;
+        v.status = get(session, profile, id, s.data());
+        if (v.status == 0) memcpy(&v.value, s.data() + kCurrentAt, 4);
+        return v;
     };
-    uint32_t on = 1, mb = 0;
-    if (load(session) == 0 && global(session, &profile) == 0) {
-        dword(0x00198FFF, &on);   // (PS_SHADERDISKCACHE: 0 off)
-        if (dword(0x00AC8497, &mb)) {   // (PS_SHADERDISKCACHE_MAX_SIZE, MB)
-            l.mb = mb;
-            l.off = !on || !mb;
-        }
-    }
+    if (load(session) == 0 && global(session, &profile) == 0)
+        l = windows_limit_of(dword(0x00198FFF), dword(0x00AC8497));   // (PS_SHADERDISKCACHE, PS_SHADERDISKCACHE_MAX_SIZE)
     destroy(session);
     return l;
 }

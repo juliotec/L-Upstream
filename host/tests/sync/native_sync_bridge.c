@@ -112,6 +112,12 @@ int hos_thread_name_live(const HosThread *t, char *out, size_t cap) {
     snprintf(out, cap, "fixture");
     return 1;
 }
+/* (hos_thread.c's: here only who was asked for) */
+static const HosThread *where_waiter, *where_holder;
+void hos_thread_where_log(const HosThread *t, const char *what) {
+    if (!strcmp(what, "the waiter")) where_waiter = t;
+    else if (!strcmp(what, "the holder")) where_holder = t;
+}
 void hos_vcore_checkpoint(void) {}
 int hos_vcore_away(void) { return 0; }
 void hos_vcore_back(void) {}
@@ -447,12 +453,18 @@ static void stuck_owner(void) {
 #if NATIVE_SYNC_BUILT   /* (a build with no native objects has no such line to check) */
     hos_sync_native_stuck(MUTEX, nat_self(), 1);
     CHECK(strstr(last_log, "held by fixture (1 waiting)"), "a live owner is not named: %s", last_log);
+    CHECK(where_waiter == hos_self() && where_holder == hos_self(),
+          "the 10 s line does not say where the waiter and the holder are");
+    where_waiter = where_holder = NULL;
     /* (a thread that ended with the mutex still its own and was freed, or any number: looked up, never read through) */
     hos_sync_native_stuck(MUTEX, 0xdead0000, 1);
     CHECK(strstr(last_log, "held by a thread that has ended (0xdead0000)"),
           "an owner that is no live thread was read as one: %s", last_log);
     hos_sync_native_stuck(MUTEX, 0, 2);
     CHECK(strstr(last_log, "held by nobody (2 waiting)"), "no owner: %s", last_log);
+    where_holder = NULL;
+    hos_sync_native_stuck(MUTEX, 0, 2);
+    CHECK(where_waiter == hos_self() && !where_holder, "a mutex nobody holds has a holder's place logged");
     puts("ok: a mutex's 10 s line names its owner only when it is a live thread");
 #endif
 }

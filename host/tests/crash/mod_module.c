@@ -58,5 +58,25 @@ int main(void) {
         memcpy(big + HOS_MOD_MODULE_CAP, rest, sizeof rest - 1);
         CHECK(!*said(big, HOS_MOD_MODULE_CAP + sizeof rest - 1, 0x3000));
     }
+    /* by the image's own tables, for the crash report: each module's pages, code first; the game's own are not named */
+    {
+        static const uint64_t init[] = {0x80003040, 0x80023020, 0x80026060};
+        static const char *const name[] = {"main", "mod0.subsdk7", "sdk"};
+        static const uint64_t addr[] = {0x80000000, 0x80002000, 0x80003000, 0x80013000, 0x80023000, 0x80024000,
+                                        0x80025000, 0x80026000, 0x80027000};
+        static const uint64_t size[] = {0x2000, 0x1000, 0x10000, 0x10000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000};
+        static const unsigned char perm[] = {5, 3, 5, 3, 5, 1, 3, 5, 3};
+        uint64_t off = 0;
+#define NAMED(at) hos_mod_module_name(init, name, 3, addr, size, perm, 9, at, &off)
+        const char *n = NAMED(0x80025140);   /* (its data) */
+        CHECK(n && !strcmp(n, "mod0.subsdk7") && off == 0x2140);
+        n = NAMED(0x80023000);
+        CHECK(n && !strcmp(n, "mod0.subsdk7") && off == 0);
+        CHECK(!NAMED(0x80022fff) && !NAMED(0x80026000));   /* (main's last byte, sdk's first) */
+        CHECK(!NAMED(0x80000010));                         /* (the loader, which has no start routine listed) */
+        CHECK(!NAMED(0) && !NAMED(0x80028000) && !NAMED(UINT64_MAX));
+        CHECK(!hos_mod_module_name(NULL, NULL, 0, NULL, NULL, NULL, 0, 0x80023000, &off));
+#undef NAMED
+    }
     return failed ? 1 : 0;
 }
