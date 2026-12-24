@@ -259,6 +259,12 @@ it: position and window size in physical pixels, held buttons, pending presses a
   cursor on the main thread only. Coordinates are scaled to pixels before rounding down, so fractional and negative
   positions survive. A zero or invalid size accepts no input. Linux has no game-menu pointer.
 
+In the game's own menus (Windows, `game_core::menus`), the button under the mouse takes the focus as the mouse moves, and
+a click presses it. Moving the mouse never scrolls: the game would scroll a list to its focused row, so for a row the
+mouse points at that is left out (the framework's lists by the screen's flag, the Options screen at the site
+`menu.optionsScroll`). The wheel, the controller and the keys scroll. The scroll bar of the game's lists only shows the
+place: it takes no click or drag.
+
 The UI works in swapchain coordinates, independent of the game's letterbox (`vk_ui.cpp` `to_image`).
 
 ## The mods' controller
@@ -346,7 +352,8 @@ the switches, the controls and the file). It holds:
   must be released before it can count again. Routes use controller turns only.
 - the mouse in the game's menus (`game_core::menus`, `game/crates/game-core`, Windows): the focus changes and Items page choices it makes by
   calling the game (its clicks and scrolls are the controller's). A replay hands a focus only to one of the screen's
-  buttons then, and an item only when it is one of Key Items'; any other is counted as not met;
+  buttons then, and an item only when it is one of Key Items'; any other is counted as not met. It scrolls a list to each
+  focus it hands, also one the mouse made without scrolling;
 - the cheats' actions where the game takes them (`game_core::debug`, `game/crates/game-core`, over the cheats system mod's settings): teleports, the age
   switch, items, Mark and Return, the hour, from the Insert menu, `HOS_INPUT_LIVE`'s `!cheat` or the control bridge;
 - the cheats' rows that change what the game does (heart protection, flight, the free camera, Link's speed, damage

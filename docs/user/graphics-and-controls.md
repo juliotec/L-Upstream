@@ -806,7 +806,8 @@ the face buttons around it. Set In play layout to Game's to clear them.
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
 Point at an entry and left-click to choose it (A), right-click to go back (B); a click on a button prompt at the bottom
 right (Select, Back, Default Settings ...) presses its button; the wheel turns the pause menu's pages,
-and the map screen's on Key Items or over its tabs, scrolls lists and zooms the map, and dragging pans the map.
+and the map screen's on Key Items or over its tabs, scrolls lists and zooms the map, and dragging pans the map. Moving
+the mouse over a list never scrolls it.
 
 **Item carousel:** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, moving the mouse left or right turns the row of
 items one item at a time (Controls' **Mouse turns items**, on by default; off, moving the mouse leaves the choice where

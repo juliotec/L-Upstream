@@ -20,6 +20,10 @@ pub const PANEL_FRAME_VTABLE: u64 = 0x84c0_8aa0;
 pub const KEY_ITEMS_VTABLE: u64 = 0x84c0_7798;
 /// Threads of Time's screen (page 1; its list of threads: N_SlideList_00, the framework's buttons).
 pub const THREADS_VTABLE: u64 = 0x84c0_4a18;
+/// The Options screen, the pause menu's and the title's: its rows are its own, not one of the framework's lists.
+pub const OPTIONS_VTABLE: u64 = 0x84c0_f108;
+/// The Load screen: the save files, one of the framework's lists.
+pub const LOAD_VTABLE: u64 = 0x84c0_eba0;
 /// The game's HUD screen (the songs' icons, its 30 Pa_MelodyIcon_00; it runs through the play): it holds the map
 /// page's floors.
 pub const HUD_SCREEN_VTABLE: u64 = 0x84c0_8300;
@@ -45,6 +49,13 @@ pub const SCREEN_LIST_HEAD: u64 = 136;
 pub const SCREEN_LIST_FIRST: Field<u64> = Field::new(144);
 /// ... an entry's offset from its node.
 pub const SCREEN_LIST_OFFSET: Field<i32> = Field::new(156);
+/// A screen's entry with the focus.
+pub const SCREEN_FOCUSED: Field<u64> = Field::new(392);
+/// A screen's flags.
+pub const SCREEN_FLAGS: Field<u16> = Field::new(430);
+/// ... the bit the focus's setter raises: the screen's update, later in the frame, drops it and scrolls the focused
+/// entry's list to it.
+pub const SCREEN_REVEAL_FOCUS: u16 = 0x4;
 /// A list node's next node.
 pub const NODE_NEXT: Field<u64> = Field::new(8);
 /// An entry's button.
@@ -219,6 +230,12 @@ pub const FOCUS_SCREEN_REG: usize = 0;
 pub const FOCUS_PANE_REG: usize = 1;
 /// menu.update (entry): the screen.
 pub const UPDATE_SCREEN_REG: usize = 0;
+/// The Options screen's row to scroll to.
+pub const OPTIONS_ROW: Field<u64> = Field::new(888);
+/// The D-pad's four bits (left, up, right, down) of the buttons the game is given.
+pub const HID_DPAD: u64 = 0xf000;
+/// menu.optionsScroll (entry): the Options screen.
+pub const OPTIONS_SCREEN_REG: usize = 0;
 /// pausePages.turn: the pause screen whose category is being changed.
 pub const TURN_SCREEN_REG: usize = 0;
 /// ... the native category the turn leaves.

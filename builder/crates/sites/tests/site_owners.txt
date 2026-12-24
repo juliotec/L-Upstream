@@ -19,7 +19,8 @@
 # hidden and replaced particle effects, #4221) after player.lockOnPick, 2026-12-20; particles.list, listStart, listFull,
 # links and ended (the mods' effect limit, #4221) after them, 2026-12-21; steady model detail's lod.snapshotBuilt,
 # lod.modelSize, lod.modelSizeInline1-5 and its level picks' loads (lod.pickRoutine* and lod.pickInline1-5*) after
-# lod.modelCoefRead8, 2026-12-23.
+# lod.modelCoefRead8, 2026-12-23; menu.optionsScroll (the mouse over the Options screen, #4594) after
+# menu.pauseGuideSet, 2026-12-24.
 
 text.letterStep	system/text
 opening.request	core
@@ -82,6 +83,7 @@ map.placeBadges	core
 navi.voiceTick	core
 menu.guideSet	core
 menu.pauseGuideSet	core
+menu.optionsScroll	core
 text.boxDraw	core
 text.boxLayout	core
 font.glyphRender	core

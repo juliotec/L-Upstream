@@ -772,6 +772,20 @@ args = ["x0:ptr:overlay", "w1:u32:guide", "w2:u32:key"]
 signature = "d503237f d102c3ff a9087bfd f9004bf5 a90a4ff4 910203fd 92800008"   # (pacibsp; sub sp, sp, #0xb0; stp x29, x30, [sp, #0x80]; str x21, [sp, #0x90]; stp x20, x19, [sp, #0xa0]; add x29, sp, #0x80; mov x8, #-1)
 builds.e0f3ccfa = { fn = "f_80a8acb0" }
 
+[[site]]
+name = "menu.optionsScroll"
+engine = "hos_site_menu_options_scroll"
+doc = "The Options screen is about to scroll to its focused row, each frame; a callback that answers non-zero leaves it where it is"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen"]
+# e0f3ccfa: f_83423b50, called from the screen's own update: its rows moved by the focused one's distance past the view's
+# edges (+0x34c, +0x354), its offset kept at +0x358.
+signature_offset = 0x10c
+signature = "bd434e60 1e293901 1e202020 54000149"   # (ldr s0, [x19, #0x34c]; fsub s1, s8, s9; fcmp s1, s0; b.ls)
+builds.e0f3ccfa = { fn = "f_83423b50" }
+
 # The button prompts changed while the game runs (the core's callbacks: game/crates/game-core/src/prompts.rs).
 [[site]]
 name = "text.boxDraw"

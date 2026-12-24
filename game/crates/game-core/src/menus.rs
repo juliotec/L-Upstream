@@ -2,14 +2,16 @@
 //! and the Map, the options, the save files' dialogs.
 //!
 //! The mouse frees itself over them (the host's window), points at their buttons (the focus as the pad moves it),
-//! clicks them (A), backs out (the right button: B) and scrolls their lists. Two of the game's functions call here
-//! first, at the hook sites menu.focus and menu.update:
+//! clicks them (A), backs out (the right button: B) and scrolls their lists with the wheel. Three of the game's
+//! functions call here first, at the hook sites menu.focus, menu.update and menu.optionsScroll:
 //!
 //! - f_802ed660 (in the pause menu's vtable at 0x84c0bc18), the pause menu's handler of a pane getting the focus: it
 //!   matches the pane's name against the pages (PaItemMenu_00, PaEquipmentMenu_00, PaCollectMenu_00,
 //!   PaSystemMenu_00) and hands the pane to the page. The pause menu's page, for its tabs ([`focus`]).
 //! - f_802f1380, every menu screen's update (each frame, before its UI controller at +56 runs the buttons' requests):
 //!   the screens are tracked, and the mouse is for the one in front ([`tick`]).
+//! - f_83423b50, the Options screen's scroll to its focused row, each frame: not for a row the mouse points at
+//!   ([`focus_in_place`]).
 //!
 //! The focus setter is f_8088ffc0(screen, button, flag), as the game's screens call it (f_80795090): it finds the
 //! button's entry in the screen's list and hands it to the focus manager when the manager takes the player's input.
@@ -343,6 +345,37 @@ fn list_boxes(h: &mut Hit) {
     h.rect[..h.n].copy_from_slice(&out[..h.n]);
 }
 
+/// The rows of a list that are in view, by their centres (lowest, highest): the game scrolls a row with the focus into
+/// these and no further, measured from the screens as shown at 16:9. For the others the screen's height. `scale` is the
+/// rows' own ([`row_scale`]).
+fn list_view(vt: u64, scale: f32) -> (f32, f32) {
+    let (lo, hi) = match vt {
+        layout::THREADS_VTABLE => (-760.0, 598.0),
+        layout::OPTIONS_VTABLE => (-727.0, 679.0),
+        layout::LOAD_VTABLE => (-872.0, 696.0),
+        _ => (-1080.0, 1080.0),
+    };
+    (lo * scale, hi * scale)
+}
+
+/// How much smaller than at 16:9 a row's box is, about the screen's middle: 1, less in a narrower picture.
+fn row_scale(button: u64) -> f32 {
+    let bx = layout::BUTTON_BOX.read(button).unwrap_or(0);
+    let up = peek_f32s::<12>(bx.wrapping_add(layout::BOX_MATRIX)).map_or(1.0, |m| m[4]);
+    if up.is_finite() && up > 1e-3 { up } else { 1.0 }
+}
+
+/// Where a list's rows show, as the mouse is measured (lowest, highest): one scrolled out of here, behind the title bar
+/// too, is not the mouse's. Options has the title bar at the picture's top, which is higher below 16:9.
+fn list_shown(vt: u64) -> (f32, f32) {
+    match vt {
+        layout::THREADS_VTABLE => (-885.0, 670.0),
+        layout::OPTIONS_VTABLE => (f32::MIN, 1080.0 / system_overlay_up() - 180.0),
+        layout::LOAD_VTABLE => (f32::MIN, 900.0),
+        _ => (f32::MIN, f32::MAX),
+    }
+}
+
 /// Whether the mouse is on the "Back" prompt at the bottom right (no button's): the fixed box, for a screen whose
 /// prompts were not filled through the guide sites below.
 fn on_back_prompt(x: f32, y: f32) -> bool {
@@ -623,6 +656,10 @@ fn hit_test(screen: u64, h: &mut Hit, scope: HitScope) {
         }
     });
     list_boxes(h);
+    let (shown_lo, shown_hi) = list_shown(peek64(screen));
+    if h.y < shown_lo || h.y > shown_hi {
+        return;
+    }
     for i in 0..h.n {
         let r = h.rect[i];
         if h.x < r.x0 || h.x > r.x1 || h.y < r.y0 || h.y > r.y1 {
@@ -874,6 +911,72 @@ fn focus_button(c: &mut impl Caller, screen: u64, button: u64) -> i32 {
     r
 }
 
+// ---- a list stays where it is under the mouse ----
+
+/// The row the pointing gave the focus last: its screen and button.
+static POINTED: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+/// The row the Options screen would scroll to, while the pointing has the focus and until the screen has the next.
+static OPTIONS_HELD: Mutex<Option<u64>> = Mutex::new(None);
+
+/// The focus to the button under the mouse, its list left where it is. The game scrolls a list to its focused row; for
+/// a row near the edge that would bring another one under the mouse, and the next move would scroll again (#4594). The
+/// pad's, the keys' and the wheel's focus still scroll.
+fn focus_in_place(c: &mut impl Caller, screen: u64, button: u64) -> i32 {
+    *lock(&POINTED) = Some((screen, button));
+    let r = focus_button(c, screen, button);
+    ask_reveal(screen, false);
+    r
+}
+
+/// The list scrolls to its focused row after all: the wheel on the row the mouse points at, and a direction pressed
+/// after the mouse ([`direction_held`]).
+fn reveal_focused(screen: u64) {
+    *lock(&POINTED) = None;
+    *lock(&OPTIONS_HELD) = None;
+    ask_reveal(screen, true);
+}
+
+/// Whether the screen's update, later in this frame, scrolls the focused entry's list to it.
+fn ask_reveal(screen: u64, on: bool) {
+    if let Some(flags) = layout::SCREEN_FLAGS.read(screen) {
+        let rest = flags & !layout::SCREEN_REVEAL_FOCUS;
+        let _ = layout::SCREEN_FLAGS.write(screen, if on { rest | layout::SCREEN_REVEAL_FOCUS } else { rest });
+    }
+}
+
+/// Whether the screen's focus is where the pointing put it. Forgotten once it is elsewhere, so that the pad coming back
+/// to that row scrolls to it.
+fn focus_is_pointed(screen: u64) -> bool {
+    let mut pointed = lock(&POINTED);
+    let Some((_, button)) = pointed.filter(|(s, _)| *s == screen) else { return false };
+    let focused = layout::SCREEN_FOCUSED.read_ptr(screen).and_then(|entry| layout::ENTRY_BUTTON.read(entry));
+    if focused != Some(button) {
+        *pointed = None;
+    }
+    pointed.is_some()
+}
+
+/// Whether the game was last given a direction: the D-pad's, the left stick's, or the keys on them.
+fn direction_held() -> bool {
+    host_sys::input::buttons_given() & layout::HID_DPAD != 0 || host_sys::input::move_stick_held()
+}
+
+/// menu.optionsScroll (entry): the Options screen is about to scroll to its row, as it does each frame (non-zero: not
+/// this frame). The screen takes the focused row as its own a frame or more after the focus moves: until then it would
+/// scroll to the row the mouse was on.
+pub(crate) fn on_options_scroll(cx: &mut SiteCx<'_, '_>) -> i32 {
+    let screen = cx.guest().x(layout::OPTIONS_SCREEN_REG);
+    let row = layout::OPTIONS_ROW.read(screen);
+    let pointed = focus_is_pointed(screen);
+    let mut held = lock(&OPTIONS_HELD);
+    if pointed {
+        *held = row;
+    } else if *held != row {
+        *held = None;
+    }
+    i32::from(pointed || held.is_some())
+}
+
 // ---- the mouse ----
 
 /// How far apart the panel's page turns are: a press while a page slides in is lost.
@@ -944,8 +1047,12 @@ struct Mouse {
     last_y: i32,
     drag_logged: i64,
     refocus_ns: i64,
+    /// A direction was held at the last frame.
+    direction: bool,
     /// The row the wheel gave the focus, out of view.
     scroll_row: u64,
+    /// ... its height at the last frame.
+    scroll_y: f32,
     scroll_lo: f32,
     scroll_hi: f32,
     last_cur: Option<TabTarget>,
@@ -975,7 +1082,9 @@ impl Mouse {
             last_y: -1,
             drag_logged: 0,
             refocus_ns: 0,
+            direction: false,
             scroll_row: 0,
+            scroll_y: 0.0,
             scroll_lo: 0.0,
             scroll_hi: 0.0,
             last_cur: None,
@@ -1065,6 +1174,13 @@ impl Mouse {
         r
     }
 
+    /// [`Self::set_focus`] for the button under the mouse ([`focus_in_place`]).
+    fn point_at(&mut self, c: &mut impl Caller, screen: u64, button: u64) -> i32 {
+        let r = focus_in_place(c, screen, button);
+        self.take_pending();
+        r
+    }
+
     /// The R button's item choice (a carousel of the items in a row, shown while R is held in play, turned by the
     /// D-pad's left and right, not wrapping; none of its buttons is focused as it opens, so it is the mouse's screen
     /// whenever it runs, and each of its frames tells the host it is shown, whose mouse motion then steers nothing:
@@ -1122,6 +1238,18 @@ impl Mouse {
             return;
         }
         host_sys::mouse::game_menu();
+        // (the row the mouse gave the focus can be half out of view, where the pad's own step may find no row past it)
+        let direction = direction_held();
+        if direction && !self.direction {
+            if focus_is_pointed(screen) {
+                reveal_focused(screen);
+            }
+            // (the pad's focus from here, also with the wheel's scroll under way: the mouse has it again as it moves)
+            self.asked = 0;
+            self.refocus_ns = 0;
+            self.scroll_row = 0;
+        }
+        self.direction = direction;
         let Some(p) = host_sys::mouse::game_pointer() else {
             // (outside the window or under the Insert menu: a release there is not seen, so no click on return)
             self.ldown = false;
@@ -1310,13 +1438,14 @@ impl Mouse {
                 host_sys::input::tap(&taps);
             }
         }
-        // (the list has moved under the mouse: the row the wheel gave the focus is in view, as the list scrolls at its
-        // own pace; at most 1.2 s on. Taken back sooner, the scroll stopped short of it)
+        // (the list has moved under the mouse: the row the wheel gave the focus is in view and at rest, as the list
+        // scrolls at its own pace; at most 1.2 s on. Taken back sooner, the scroll stopped short of it)
         if self.refocus_ns != 0 && self.scroll_row != 0 {
             let cy = button_rect(self.scroll_row).map_or(0.0, |r| r.cy());
-            if cy >= self.scroll_lo && cy <= self.scroll_hi {
+            if cy >= self.scroll_lo && cy <= self.scroll_hi && (cy - self.scroll_y).abs() < 0.5 {
                 self.refocus_ns = now;
             }
+            self.scroll_y = cy;
         }
         if self.refocus_ns != 0 && now >= self.refocus_ns {
             self.refocus_ns = 0;
@@ -1324,7 +1453,8 @@ impl Mouse {
             moved = true;
             self.asked = 0;
         }
-        if moved || pressed & MOUSE_LEFT != 0 {
+        // (not while the wheel's scroll is under way: a move would take its row's focus, and the list would stop there)
+        if (moved && self.refocus_ns == 0) || pressed & MOUSE_LEFT != 0 {
             hit_test(screen, &mut self.hit, scope);
         } else {
             self.hit.hit = 0;
@@ -1336,7 +1466,7 @@ impl Mouse {
         if hit != 0 && hit != self.focused_button && hit != self.asked && state == 0 {
             self.asked = hit;
             just = true;
-            let r = self.set_focus(c, screen, hit);
+            let r = self.point_at(c, screen, hit);
             if trace() {
                 host_sys::log::info(&format!(
                     "menu: mouse ({:.0}, {:.0}): the focus to {} ({r}) on screen {}",
@@ -1432,7 +1562,8 @@ impl Mouse {
     /// the row the pad's down would bring in from the lowest row shown (up: the highest), a notch each: the first rows
     /// off the screen that way. Given the focus, the list scrolls it in, without the pad's sound; the focus goes back
     /// to the row under the mouse once the list has moved. With no row off the screen that way (a short list, or a
-    /// list's end) the focus steps from the focused row to the next, and stays.
+    /// list's end) the focus steps from the focused row to the next, and stays. The row under the mouse can be one out
+    /// of view with the focus already: the list then scrolls to it.
     fn wheel_list(&mut self, c: &mut impl Caller, screen: u64, wheel: i32, now: i64) {
         hit_test(screen, &mut self.hit, HitScope::Screen);
         let n_rows = self.hit.n;
@@ -1452,13 +1583,12 @@ impl Mouse {
         let k = wheel.unsigned_abs().min(3) as i32;
         let step = if wheel < 0 { 1 } else { -1 };
         let want = k * step;
-        // (the rows in view: the screen's height, or Threads of Time's list frame, y -756 to 594 (from the page as
-        // shown): the game takes a row as shown once its centre is in it, and scrolls a focused row only that far)
-        let threads = peek64(screen) == layout::THREADS_VTABLE;
-        let (view_lo, view_hi) = if threads { (-760.0f32, 598.0f32) } else { (-1080.0, 1080.0) };
+        let (view_lo, view_hi) = list_view(peek64(screen), row_scale(self.hit.button[0]));
+        // (a row's own centre: its box here is grown to meet the next one's)
+        let centre = |h: &Hit, row: usize| button_rect(h.button[row]).unwrap_or(h.rect[row]).cy();
         let (mut first, mut last) = (-1i32, -1i32);
         for (j, &row) in order[..n_rows].iter().enumerate() {
-            let cy = self.hit.rect[row].cy();
+            let cy = centre(&self.hit, row);
             if cy >= view_lo && cy <= view_hi {
                 last = j as i32;
                 if first < 0 {
@@ -1472,14 +1602,20 @@ impl Mouse {
         } else if first >= 0 && step < 0 && first > 0 {
             (first + want).max(0)
         } else if at_focus >= 0 {
-            (at_focus + want).clamp(0, n - 1)
+            // (among the rows in view: the focus can be on one past the other end, where the mouse rests, and a step to
+            // the next would scroll the list back)
+            (at_focus + want).clamp(first.max(0), if last < 0 { n - 1 } else { last })
         } else {
             -1
         };
-        if to >= 0 && to != at_focus {
+        if to >= 0 {
             let row = order[to as usize];
-            let (button, cy) = (self.hit.button[row], self.hit.rect[row].cy());
-            self.set_focus(c, screen, button);
+            let (button, cy) = (self.hit.button[row], centre(&self.hit, row));
+            if to == at_focus {
+                reveal_focused(screen);
+            } else {
+                self.set_focus(c, screen, button);
+            }
             let out_of_view = cy < view_lo || cy > view_hi;
             if trace() {
                 host_sys::log::info(&format!(
@@ -1492,6 +1628,7 @@ impl Mouse {
                 // (then the row under the mouse, once the list has brought it into view)
                 self.refocus_ns = now + 1_200_000_000;
                 self.scroll_row = button;
+                self.scroll_y = cy;
                 self.scroll_lo = view_lo;
                 self.scroll_hi = view_hi;
                 self.asked = 0;
@@ -2070,6 +2207,7 @@ pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("menu.focus", on_menu_focus),
     ("menu.update", on_menu_update),
+    ("menu.optionsScroll", on_options_scroll),
     ("pausePages.turn", pause_navigation::on_turn),
     ("menu.guideSet", on_guide_set),
     ("menu.pauseGuideSet", on_guide_set),
@@ -2960,6 +3098,301 @@ mod tests {
         now += 300_000_000;
         s.update(hud, now, false);
         assert!(s.update(hud, now + 60_000_000, false).1, "the menus gone once the frame stops");
+    }
+
+    /// A scrolling screen as the game runs one: rows down the screen 170 apart, the focus's setter, and what the
+    /// screen's update does after menu.update. A list of the framework's scrolls to its focused row once the setter has
+    /// raised the flag for it; the Options screen scrolls to its own each frame, unless menu.optionsScroll says no.
+    struct Scrolling {
+        screen: u64,
+        options: bool,
+        /// The rows' boxes, against 16:9's (less in a narrower picture).
+        scale: f32,
+        mouse: Mouse,
+    }
+
+    impl Scrolling {
+        const ROWS: u64 = 13;
+        /// The rows' centres the game scrolls a focused row into.
+        const VIEW: (f32, f32) = (-723.0, 675.0);
+        const FOCUSED: u64 = 392;
+        const FLAGS: u64 = 430;
+        const REVEAL: u16 = 4;
+        /// The Options screen's row to scroll to: the focused one, a frame late.
+        const OPTIONS_ROW: u64 = 888;
+
+        fn new(vtable: u64, options: bool) -> Self {
+            Self::scaled(vtable, options, 1.0)
+        }
+
+        fn scaled(vtable: u64, options: bool, scale: f32) -> Self {
+            const SCREEN: u64 = 0x5400_0000;
+            host_sys::fake::reset();
+            host_sys::fake::map(SCREEN, 0x1_0000);
+            host_sys::fake::set_now(1_000_000_000_000);
+            host_sys::fake::add_function(layout::FOCUS_SET.0, |_| host_sys::call::CallResult::default());
+            host_sys::fake::write_u64(SCREEN, vtable);
+            host_sys::fake::write_u64(SCREEN + 144, Self::entry_at(SCREEN, 0));
+            for i in 0..Self::ROWS {
+                let (entry, button) = (Self::entry_at(SCREEN, i), Self::button_at(SCREEN, i));
+                let next = if i + 1 < Self::ROWS { Self::entry_at(SCREEN, i + 1) } else { 0 };
+                host_sys::fake::write_u64(entry + 8, next);
+                host_sys::fake::write_u64(entry + 24, button);
+                let bx = button + 0x100;
+                host_sys::fake::write_u64(button + 0x58, bx);
+                let f = |o: u64, v: f32| host_sys::fake::write_u32(bx + o, v.to_bits());
+                f(layout::BOX_MATRIX, scale);
+                f(layout::BOX_MATRIX + 16, scale);
+                f(layout::BOX_MATRIX + 36, -230.0 * scale);
+                f(layout::BOX_MATRIX + 40, (625.0 - 170.0 * i as f32) * scale);
+                for (k, v) in [-410.0, -64.0, 820.0, 128.0].into_iter().enumerate() {
+                    f(layout::BOX_RECT + 4 * k as u64, v);
+                }
+            }
+            let mut s = Self { screen: SCREEN, options, scale, mouse: Mouse::new() };
+            s.pad_to(0);
+            s
+        }
+
+        fn entry_at(screen: u64, row: u64) -> u64 {
+            screen + 0x1000 + 0x40 * row
+        }
+
+        fn button_at(screen: u64, row: u64) -> u64 {
+            screen + 0x2000 + 0x400 * row
+        }
+
+        fn y(&self, row: u64) -> f32 {
+            button_rect(Self::button_at(self.screen, row)).expect("a row's box").cy()
+        }
+
+        fn focused(&self) -> Option<u64> {
+            let entry = mem::read::<u64>(self.screen, Self::FOCUSED)?;
+            (0..Self::ROWS).find(|&i| Self::entry_at(self.screen, i) == entry)
+        }
+
+        /// The game's setter: the focus, and the flag that asks for the scroll.
+        fn give_focus(&self, row: u64) {
+            for i in 0..Self::ROWS {
+                host_sys::fake::write(Self::button_at(self.screen, i) + 56, &[u8::from(i == row)]);
+            }
+            host_sys::fake::write_u64(self.screen + Self::FOCUSED, Self::entry_at(self.screen, row));
+            let flags = mem::read::<u16>(self.screen, Self::FLAGS).unwrap_or(0);
+            host_sys::fake::write(self.screen + Self::FLAGS, &(flags | Self::REVEAL).to_le_bytes());
+        }
+
+        /// The rest of the screen's update: the list by the focused row's distance past the view.
+        fn update(&mut self) {
+            let flags = mem::read::<u16>(self.screen, Self::FLAGS).unwrap_or(0);
+            host_sys::fake::write(self.screen + Self::FLAGS, &(flags & !Self::REVEAL).to_le_bytes());
+            let scrolls = if self.options {
+                let mut regs = guest::Ctx::zeroed();
+                regs.x[0] = self.screen;
+                crate::engine::run_site("menu.optionsScroll", &mut regs) == 0
+            } else {
+                flags & Self::REVEAL != 0
+            };
+            let late = mem::read::<u64>(self.screen, Self::OPTIONS_ROW + 8).unwrap_or(0);
+            let row = mem::read::<u64>(self.screen, Self::OPTIONS_ROW).unwrap_or(0);
+            host_sys::fake::write_u64(self.screen + Self::OPTIONS_ROW, late);
+            let focused = self.focused();
+            host_sys::fake::write_u64(self.screen + Self::OPTIONS_ROW + 8, focused.map_or(0, |i| i + 1));
+            let to = if self.options { row.checked_sub(1) } else { focused };
+            let Some(row) = to.filter(|_| scrolls) else { return };
+            let y = self.y(row);
+            let by = y.clamp(Self::VIEW.0 * self.scale, Self::VIEW.1 * self.scale) - y;
+            for i in 0..Self::ROWS {
+                let at = Self::button_at(self.screen, i) + 0x100 + layout::BOX_MATRIX + 40;
+                let was = mem::read::<f32>(at, 0).unwrap_or(0.0);
+                host_sys::fake::write_u32(at, (was + by).to_bits());
+            }
+        }
+
+        /// The pad's or the keys' focus, a direction held for a frame.
+        fn pad_to(&mut self, row: u64) {
+            host_sys::fake::set_move_stick_held(true);
+            self.tick();
+            self.give_focus(row);
+            self.update();
+            host_sys::fake::set_move_stick_held(false);
+            for _ in 0..3 {
+                self.tick();
+                self.update();
+            }
+        }
+
+        /// menu.update.
+        fn tick(&mut self) {
+            let mut mouse = std::mem::replace(&mut self.mouse, Mouse::new());
+            let screen = self.screen;
+            mouse.tick(self, screen);
+            self.mouse = mouse;
+        }
+
+        /// A frame with the mouse at a height over the rows, and the wheel's notches.
+        fn frame(&mut self, y: i32, wheel: i32) {
+            wheel_at(-230, y, wheel);
+            self.tick();
+            // (the host gives a notch once)
+            wheel_at(-230, y, 0);
+            self.update();
+        }
+
+        /// The row at a height.
+        fn row_at(&self, y: i32) -> Option<u64> {
+            (0..Self::ROWS).find(|&i| (self.y(i) - y as f32).abs() < 64.0)
+        }
+    }
+
+    impl Caller for Scrolling {
+        fn call_with(
+            &mut self,
+            f: guest::GameFn,
+            _: guest::CallOpts,
+            args: &[u64],
+        ) -> Result<host_sys::call::CallResult, guest::CallError> {
+            assert_eq!(f.0, layout::FOCUS_SET.0, "the focus's setter alone");
+            let row = (0..Self::ROWS).find(|&i| Self::button_at(self.screen, i) == args[1]).expect("a row");
+            self.give_focus(row);
+            Ok(host_sys::call::CallResult { x0: 1, ..Default::default() })
+        }
+
+        fn stack_pointer(&self) -> Option<u64> {
+            None
+        }
+    }
+
+    /// (a screen of the framework's list, and the Options screen)
+    const SCROLLING: [(u64, bool); 2] = [(0x84c0_eba0, false), (0x84c0_f108, true)];
+
+    #[test]
+    fn the_mouse_moving_over_a_list_never_scrolls_it() {
+        // (#4594: the row under the mouse took the focus and the game scrolled the list to it, which brought another
+        // row under the mouse; moving over the lower or upper part of Options ran the list to its end)
+        let _alone = lock(&MENU_STATE);
+        for (vtable, options) in SCROLLING {
+            let mut s = Scrolling::new(vtable, options);
+            for y in (-1070..=690).rev().step_by(5).chain((-1070..=690).step_by(5)) {
+                s.frame(y, 0);
+                assert_eq!(s.y(0), 625.0, "options {options}: the mouse at {y}");
+                if let Some(row) = s.row_at(y) {
+                    assert_eq!(s.focused(), Some(row), "options {options}: the row under the mouse at {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_pad_and_the_keys_scroll_a_list_right_after_the_mouse() {
+        let _alone = lock(&MENU_STATE);
+        for (vtable, options) in SCROLLING {
+            let mut s = Scrolling::new(vtable, options);
+            // (the mouse on a row past the view's edge, then the next row by the pad)
+            s.frame(625 - 9 * 170, 0);
+            assert_eq!(s.focused(), Some(9));
+            s.pad_to(10);
+            assert_eq!(s.y(10), Scrolling::VIEW.0, "options {options}: the pad's row in view");
+            // (the mouse on it again, the pad away and back: the pad's focus now, though the same row)
+            s.pad_to(0);
+            let y = s.y(9);
+            assert!(y < Scrolling::VIEW.0, "row 9 past the view's end, at {y}");
+            s.frame(y as i32, 0);
+            assert_eq!((s.focused(), s.y(9)), (Some(9), y));
+            s.pad_to(8);
+            s.pad_to(9);
+            assert_eq!(s.y(9), Scrolling::VIEW.0, "options {options}: the pad back on the mouse's row");
+            // (the mouse on a row half hidden at the top: a direction the game finds no row for still brings it in, as
+            // the list parks the rows out of view where Up does not reach them)
+            s.pad_to(Scrolling::ROWS - 1);
+            let y = s.y(3);
+            assert!(y > Scrolling::VIEW.1, "row 3 past the top, at {y}");
+            s.frame(y as i32, 0);
+            assert_eq!((s.focused(), s.y(3)), (Some(3), y), "options {options}: pointed at, not scrolled");
+            host_sys::fake::set_move_stick_held(true);
+            s.frame(y as i32, 0);
+            s.frame(y as i32, 0);
+            assert_eq!(s.y(3), Scrolling::VIEW.1, "options {options}: the first direction brings the row in");
+        }
+    }
+
+    #[test]
+    fn the_mouse_on_the_title_bar_takes_no_row_hidden_behind_it() {
+        let _alone = lock(&MENU_STATE);
+        for (vtable, options) in SCROLLING {
+            let mut s = Scrolling::new(vtable, options);
+            s.pad_to(Scrolling::ROWS - 1);
+            let y = s.y(2) as i32;
+            assert!((900 + 64..1080).contains(&y), "row 2 behind the bar, at {y}");
+            s.frame(y, 0);
+            assert_eq!(s.focused(), Some(Scrolling::ROWS - 1), "options {options}: the focus stays");
+        }
+    }
+
+    #[test]
+    fn a_narrower_picture_shows_options_rows_above_the_16_9_title_bar_to_the_mouse() {
+        let _alone = lock(&MENU_STATE);
+        // (4:3: the picture 1440 up, its title bar from 1260)
+        set_system_overlay_up(0.75);
+        let mut s = Scrolling::scaled(0x84c0_f108, true, 0.84375);
+        s.pad_to(Scrolling::ROWS - 1);
+        let rows = [0, 1].map(|row| (row, s.y(row)));
+        for (row, y) in rows {
+            assert!((900.0..1260.0).contains(&y), "row {row} at {y}");
+            s.frame(y as i32, 0);
+            assert_eq!(s.focused(), Some(row), "a row shown under the bar, at {y}");
+        }
+        set_system_overlay_up(1.0);
+    }
+
+    #[test]
+    fn a_direction_right_after_the_wheel_keeps_the_focus() {
+        let _alone = lock(&MENU_STATE);
+        let mut s = Scrolling::new(0x84c0_f108, true);
+        s.frame(-100, 0);
+        s.frame(-100, -1);
+        assert_ne!(s.mouse.refocus_ns, 0, "the wheel's scroll under way");
+        s.pad_to(7);
+        for _ in 0..8 {
+            s.frame(-100, 0);
+            assert_eq!(s.focused(), Some(7), "the mouse at rest takes nothing back");
+        }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_options_a_row_a_notch_to_both_ends_wherever_the_mouse_rests() {
+        let _alone = lock(&MENU_STATE);
+        let last = Scrolling::ROWS - 1;
+        // (16:9, 16:10 and 4:3)
+        let shapes = [1.0, 0.9, 0.84375];
+        for (scale, at) in shapes.into_iter().flat_map(|k| [-1060, -900, -100, 300, 620].map(|at| (k, at))) {
+            let mut s = Scrolling::scaled(0x84c0_f108, true, scale);
+            let view = (Scrolling::VIEW.0 * scale, Scrolling::VIEW.1 * scale);
+            for (wheel, end) in [(-1, last), (1, 0)] {
+                for notch in 0..Scrolling::ROWS {
+                    let was = s.y(0);
+                    s.frame(at, wheel);
+                    // (the frames after it: the focus back to the row under the mouse)
+                    for _ in 0..6 {
+                        s.frame(at, 0);
+                    }
+                    let shown = if end == 0 { s.y(end) <= view.1 + 0.5 } else { s.y(end) >= view.0 - 0.5 };
+                    assert!(
+                        shown || (s.y(0) - was).abs() > 1.0,
+                        "scale {scale}, the mouse at {at}, wheel {wheel}, notch {notch}: the list stays at {was}"
+                    );
+                }
+                let rest = s.y(0);
+                for _ in 0..3 {
+                    s.frame(at, wheel);
+                    for _ in 0..6 {
+                        s.frame(at, 0);
+                        assert_eq!(s.y(0), rest, "the mouse at {at}, wheel {wheel}: at rest at the end");
+                    }
+                }
+                let y = s.y(end);
+                assert!(y >= view.0 - 0.5 && y <= view.1 + 0.5, "scale {scale}, at {at}: row {end} at {y}");
+            }
+        }
     }
 
     #[test]
