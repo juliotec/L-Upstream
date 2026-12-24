@@ -5328,7 +5328,7 @@ A file of the mod's as bytes: a frozen ArrayBuffer of the mod's own (`new Uint8A
 json(path: string) -> Promise<value>
 ```
 
-A file of the mod's parsed as JSON (RFC 8259: no comments, no trailing commas, no byte order mark, strings without a lone surrogate, at most 255 arrays and objects deep), as a fresh value. A file that is not JSON is refused with ArgumentError, a missing one NotFoundError, one over 4 MB LimitError. Read and checked on the host's reader thread; the value is made at the frame the Promise settles. A JSON file the mod needs from the start is simpler imported: `import table from "./data/table.json" with { type: "json" }`.
+A file of the mod's parsed as JSON (RFC 8259: no comments, no trailing commas, no byte order mark, strings without a lone surrogate), as a fresh value: one of the API's values, so a file of at most 262,144 bytes and 64 arrays and objects deep. A file past those, or one that is not JSON, is refused with ArgumentError, a missing one NotFoundError, one over 4 MB LimitError. A larger file, up to 4 MB, is imported or read as text: `JSON.parse(await files.text(path))`. Read and checked on the host's reader thread; the value is made at the frame the Promise settles. A JSON file the mod needs from the start is simpler imported: `import table from "./data/table.json" with { type: "json" }`.
 
 | | |
 |---|---|
@@ -5347,7 +5347,7 @@ A file of the mod's parsed as JSON (RFC 8259: no comments, no trailing commas, n
 textSync(path: string) -> string
 ```
 
-`text`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script, where a read would hold up the game's frame (ContextError: use `text`).
+`text`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script, where a read would hold up the game's frame (ContextError: use `text`). A file over 4 MB is NotFoundError here.
 
 | | |
 |---|---|
@@ -5365,7 +5365,7 @@ textSync(path: string) -> string
 bytesSync(path: string) -> bytes
 ```
 
-`bytes`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script (ContextError: use `bytes`).
+`bytes`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script (ContextError: use `bytes`). A file over 4 MB is NotFoundError here.
 
 | | |
 |---|---|
@@ -5383,7 +5383,7 @@ bytesSync(path: string) -> bytes
 list(folder: string) -> list<string>
 ```
 
-The mod's files under a folder, every folder below it included: their paths relative to the mod's folder (as `text` takes them), `/` between folders, sorted by their bytes. Not the `.` names, `node_modules` or links, which no read takes either. A folder the mod does not have is NotFoundError; more than 4,096 files is LimitError. The folder is walked at the call: list once, at the start, and keep the list.
+The mod's files under a folder and the folders below it, 12 deep: their paths relative to the mod's folder (as `text` takes them), `/` between folders, sorted by their bytes. Not the `.` names, `node_modules` or links, which no read takes either. A folder the mod does not have is NotFoundError; more than 4,096 files is LimitError. The folder is walked at the call: list once, at the start, and keep the list.
 
 | | |
 |---|---|
