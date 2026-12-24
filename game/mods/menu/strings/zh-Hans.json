@@ -317,7 +317,7 @@
   "How far the aim moves up and down for a given tilt of the controller. 100% is the console's own.": "倾斜手柄时，准星上下移动的幅度。100%与主机相同。",
   "How far the camera turns for a mouse movement, with either Mouse camera: at 1.00 native look turns 0.1 degree a count. The - and = keys change it in game too.": "移动鼠标时镜头转动的幅度，两种鼠标视角均适用：在1.00时，原生视角每计数转动0.1度。游戏中也可用-和=键更改。",
   "With Mouse camera Native: how far the aim turns for a mouse movement (the bow, the slingshot, the hookshot, first person, the locked-on aim), in percent of the Mouse sensitivity. At 100% the aim turns as far as the camera does.": "鼠标视角为原生时：鼠标移动时瞄准转动的幅度（弓、弹弓、钩索、第一人称、锁定瞄准），以鼠标灵敏度的百分比表示。100% 时瞄准与镜头转动相同。",
-  "How fast Link walks, runs and swims, as a multiple of his own speed. Choose with Left or Right.": "林克行走、奔跑和游泳的速度，以其原本速度的倍数表示。用左/右选择。",
+  "How fast Link walks, runs, swims and flies, as a multiple of his own speed. Choose with Left or Right.": "林克行走、奔跑、游泳和飞行的速度，以其原本速度的倍数表示。用左/右选择。",
   "How fast the letters of dialogue and other messages appear.": "对话和其他消息中文字显示的速度。",
   "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "右摇杆转动镜头的速度，以游戏自身速度的百分比表示；也适用于镜头键，以及鼠标视角为“同摇杆”时的鼠标。游戏自身的镜头速度设置仍然有效。",
   "How large the text of dialogue, Navi and signs is drawn.": "对话、纳维和告示牌文字的显示大小。",

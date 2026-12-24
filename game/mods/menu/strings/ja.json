@@ -317,7 +317,7 @@
   "How far the aim moves up and down for a given tilt of the controller. 100% is the console's own.": "コントローラーを傾けたときに、狙いが上下にどれだけ動くかです。100%が本体と同じです。",
   "How far the camera turns for a mouse movement, with either Mouse camera: at 1.00 native look turns 0.1 degree a count. The - and = keys change it in game too.": "マウスを動かしたときにカメラが回る量です。どちらのマウスカメラでも有効です。1.00では、ネイティブの視点が1カウントあたり0.1度回ります。ゲーム中は-キーと=キーでも変更できます。",
   "With Mouse camera Native: how far the aim turns for a mouse movement (the bow, the slingshot, the hookshot, first person, the locked-on aim), in percent of the Mouse sensitivity. At 100% the aim turns as far as the camera does.": "マウスカメラがネイティブのとき、マウスの動きに対して照準がどれだけ回るか（弓、パチンコ、フックショット、一人称視点、ロックオン中の照準）を、マウス感度に対する割合で指定します。100%では照準はカメラと同じだけ回ります。",
-  "How fast Link walks, runs and swims, as a multiple of his own speed. Choose with Left or Right.": "リンクが歩く・走る・泳ぐ速さを、本来の速さに対する倍率で決めます。左右で選びます。",
+  "How fast Link walks, runs, swims and flies, as a multiple of his own speed. Choose with Left or Right.": "リンクが歩く・走る・泳ぐ・飛ぶ速さを、本来の速さに対する倍率で決めます。左右で選びます。",
   "How fast the letters of dialogue and other messages appear.": "会話などのメッセージの文字が表示される速さです。",
   "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "右スティックでカメラが回る速さを、ゲーム本来の速さに対する割合で決めます。カメラのキーにも、マウスカメラがスティック式のときはマウスにも適用されます。ゲーム内のカメラ速度の設定も適用されます。",
   "How large the text of dialogue, Navi and signs is drawn.": "会話、ナビィ、看板の文字を表示する大きさです。",

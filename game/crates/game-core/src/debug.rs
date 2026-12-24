@@ -913,11 +913,12 @@ pub fn steer(axes: u64, vertical: i32, (rx, rz): (f32, f32)) -> [f32; 3] {
     [rx * right + rz * forward, up, rz * right - rx * forward]
 }
 
-/// One step of the flight towards `desired`: 4 units a second at most, eased (the velocity's blend), and Link turned
-/// towards where he goes at 8 radians a second at most.
+/// One step of the flight towards `desired`: 4 units a second at most at Link's own speed, as Movement speed scales
+/// it (100 to 400%), eased (the velocity's blend), and Link turned towards where he goes at 8 radians a second at most.
 fn step_flight(f: &mut Flight, desired: [f32; 3], dt: f32) {
     let length = (desired[0] * desired[0] + desired[1] * desired[1] + desired[2] * desired[2]).sqrt();
-    let speed = 4.0 / length.max(1.0);
+    #[allow(clippy::cast_precision_loss, reason = "a percent from 100 to 400")]
+    let speed = 4.0 * (speed_percent() as f32 / 100.0) / length.max(1.0);
     let blend = 1.0 - (-12.0 * dt).exp();
     for ((v, t), d) in f.velocity.iter_mut().zip(&mut f.target).zip(desired) {
         *v += (d * speed - *v) * blend;
@@ -937,7 +938,8 @@ pub fn remainder(a: f32, b: f32) -> f32 {
 }
 
 /// Whether the game moved Link since the flight last placed him (`game_flight_moved_away`): more than 2 units (the
-/// flight moves him 4 a second) from where it holds him. A respawn after a fall or a warp keeps his actor, so the
+/// flight moves him 4 a second at his own speed, and one step of at most 0.05 s carries him at most 0.8 even at 400%)
+/// from where it holds him. A respawn after a fall or a warp keeps his actor, so the
 /// flight took him straight back over the same drop: he fell, respawned and fell again until the flight was switched
 /// off. It starts again from where the game put him instead.
 #[must_use]
@@ -1780,6 +1782,8 @@ mod tests {
 
     #[test]
     fn a_flight_step_eases_and_turns_at_most_8_radians_a_second() {
+        let _turn = speed_lock();
+        set_speed_percent(100);
         let mut f = Tools::new().flight;
         step_flight(&mut f, [1.0, 0.0, 0.0], 0.05);
         assert!(f.velocity[0] > 0.0 && f.velocity[0] < 4.0);
@@ -1789,6 +1793,30 @@ mod tests {
         assert!(!moved_away([1.0, 1.0, 1.0], [0.0, 0.0, 0.0]));
         assert!((remainder(7.0, TAU) - 0.716_814_7).abs() < 1e-5);
         assert!((remainder(-4.0, TAU) - 2.283_185_3).abs() < 1e-5);
+    }
+
+    /// The flight's speed follows Movement speed: a second of flight at 200% covers twice the distance it does at
+    /// Link's own speed (about 4 units a second), the ease and the turn unchanged.
+    #[test]
+    fn the_flight_flies_at_movement_speeds_percent() {
+        let _turn = speed_lock();
+        let second_of_flight = |percent: i32| {
+            set_speed_percent(percent);
+            let mut f = Tools::new().flight;
+            for _ in 0..60 {
+                step_flight(&mut f, [1.0, 0.0, 0.0], 0.05);
+            }
+            let from = f.target[0];
+            for _ in 0..20 {
+                step_flight(&mut f, [1.0, 0.0, 0.0], 0.05);
+            }
+            f.target[0] - from
+        };
+        let own = second_of_flight(100);
+        let twice = second_of_flight(200);
+        set_speed_percent(100);
+        assert!((own - 4.0).abs() < 0.05, "at his own speed: about 4 units a second, {own}");
+        assert!((twice - 2.0 * own).abs() < 0.05, "at 200%: twice as far, {twice}");
     }
 
     #[test]

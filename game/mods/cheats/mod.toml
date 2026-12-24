@@ -46,7 +46,7 @@ shownIf = "debug_tools"
 id = "movement_speed"
 type = "choice"
 label = "Movement speed"
-help = "How fast Link walks, runs and swims, as a multiple of his own speed. Choose with Left or Right."
+help = "How fast Link walks, runs, swims and flies, as a multiple of his own speed. Choose with Left or Right."
 options = ["1x", "1.25x", "1.5x", "2x", "3x"]
 default = 0
 place = { tab = "cheats", section = "link", order = 30 }
