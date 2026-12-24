@@ -48,6 +48,19 @@ log which bones the actor's components name that it lacks. An actor's `animation
 its Animation component's `AnimationResources`, before or after the game's; each is checked against the actor's model,
 and the log names its clips and the bones it moves that the model lacks.
 
+**One the mod's patches make** (`{ made }`) is made by the merge, after the stage, so the stage cannot know whether it
+is there. It writes the file's path into the op that adds it, to the component and to the row, as `"$ifFile"`
+(`patch::IF_FILE`), and the merge leaves out an op whose file neither the layers nor the game have
+(`Patch::without_absent`, in `Step::read_patches` and `pack::make`), once the asset patches are applied; so does the
+view of a content module lower in the list (`loader/view.rs`). A patch a mod writes has no such condition: the key is a
+note there, as every `$` key. The game does not add an actor whose list names a missing file: in a run, copies of a
+cucco with one first or last in the list never appeared, and a copy without one did. Named in another case than its own,
+the file was served and the copies did not appear either (most likely as the resource size table has no entry by that
+name), so that is a missing file too. The merge asks once for each file (`Step::named`), so an actor's two lists have
+one answer. A reload while the game runs may still hold the file back, and then the actor is missing until the next
+start. The ops of such a list count on no other: those before the game's all go in at its start, the last of them first.
+The spec's `made` line beside the `anim` one has the check say why the file is missing.
+
 **The row too.** The actor's `ActorInfo` row has an `AnimationResources` of its own: the same files in the same order as
 the component's in each of the 148 actors compared, people, animals and objects. A run in which only the row of a copied
 character was changed showed the clips of the added file, so the row is read; whether the component is read too is not
@@ -123,11 +136,12 @@ and its skeleton the mod's bones).
 
 ## What a game run has to confirm
 
-No game run has shown a skin, a model or a clip of a mod yet. A first run should confirm:
+Runs have shown a mod's clip ([puffed-cucco](../../modding/examples/puffed-cucco), made by `mod anim`; and a file of the
+game's, changed): it plays in place of the game's of the same name with `order: "last"`, and not with `"first"`: of two
+clips of one name the last file's was played (seen with copies of a cucco only; no sound was listened to). No
+run has shown a skin on a game's own model or a `.bfres` model of a mod yet. A first run should confirm:
 
 - A skinned actor ([red-cucco](../../modding/examples/red-cucco)) draws with the mod's images, the right way
   up and in the right colour space, with BC7 and RGBA8 both.
 - A model given with `content.model` draws, and the bones the log names as missing are the ones that do not move.
-- A clip of the mod's ([puffed-cucco](../../modding/examples/puffed-cucco)) plays in place of the game's of the
-  same name, with `order: "first"` or `"last"` (which of two clips of one name the game plays).
 - A replaced music stream plays and loops (also in [Content](content.md#what-a-game-run-has-to-confirm)).

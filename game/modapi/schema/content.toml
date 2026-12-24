@@ -85,9 +85,10 @@ export type ContentActor = {
    *  copied model, with that shape's material (`{ file: "models/table.lsmesh", shape: "pCube6_low__Mt_Cloth_Bed_A1" }`):
    *  the model is made on the player's PC from their game (docs/modding/assets.md#static-meshes). Not with `model`. */
   readonly mesh?: { readonly file: string; readonly shape: string };
-  /** Animation files it gets (at most 8): the mod's, the game's or another game actor's, put among its own before them
-   *  (`order: "first"`, when left out) or after them (`"last"`): an animation named as one the actor plays already can
-   *  take its place, and one it has no clip of is played (docs/modding/assets.md#animations). */
+  /** Animation files it gets (at most 8): the mod's, one its asset patches make, the game's or another game actor's, put
+   *  among its own before them (`order: "first"`, when left out) or after them (`"last"`): of two animations of one
+   *  name a game run played the last file's, so one after its own takes the place of the actor's, and one it has no clip
+   *  of is played from either (docs/modding/assets.md#animations). */
   readonly animations?: readonly ContentAnimation[];
   /** Its name where it speaks: the name over its texts. `false`: none. Left out, as the copied actor: none of its own
    *  where that one has a name of its own. */
@@ -98,12 +99,15 @@ export type ContentActor = {
   readonly range?: ContentRange;
 };
 /** An animation file an actor gets: a file of the mod's (`.anim.bfres`, as `Longshot.exe mod anim` makes them from glTF, or
- *  `.anim.bfres.zs`); one of the game's by name (`game`: `Model/<name>.anim.bfres.zs`); or every one of another game
- *  actor's that the actor lacks (`from`), such as a body's of the same skeleton that can walk. */
+ *  `.anim.bfres.zs`); one of the game's by name (`game`: `Model/<name>.anim.bfres.zs`); one that an asset patch or an
+ *  alias of the mod's makes on the player's PC, by name (`made`, the same path: left out, and said in the log, when it
+ *  was not made); or every one of another game actor's that the actor lacks (`from`), such as a body's of the same skeleton that
+ *  can walk. */
 export type ContentAnimation = string | ({ readonly order?: "first" | "last" } & (
-  | { readonly file: string; readonly game?: never; readonly from?: never }
-  | { readonly game: string; readonly file?: never; readonly from?: never }
-  | { readonly from: string; readonly file?: never; readonly game?: never }));
+  | { readonly file: string; readonly game?: never; readonly made?: never; readonly from?: never }
+  | { readonly game: string; readonly file?: never; readonly made?: never; readonly from?: never }
+  | { readonly made: string; readonly file?: never; readonly game?: never; readonly from?: never }
+  | { readonly from: string; readonly file?: never; readonly game?: never; readonly made?: never }));
 /** A skin's image: a PNG file in the mod's folder, or the file and how it is kept: `"auto"` (when left out: BC7, in the
  *  game texture's colour space), `"bc7"`, or `"rgba8"` (not compressed: 4 bytes a pixel, exact). At most 4096 a side. */
 export type ContentSkinImage = string | { readonly file: string; readonly format?: "auto" | "bc7" | "rgba8" };
@@ -388,7 +392,8 @@ export type ContentActorChange = {
   readonly remove?: readonly string[];
   /** Paths in its own rows of the game's actor tables (`ActorInfo`, `GameActorInfo`, `PouchActorInfo`) and their values. */
   readonly rows?: ContentRows;
-  /** Animation files it gets (at most 8): the mod's, the game's or another game actor's, as `actor()`'s. */
+  /** Animation files it gets (at most 8): the mod's, one its asset patches make, the game's or another game actor's, as
+   *  `actor()`'s. */
   readonly animations?: readonly ContentAnimation[];
   /** What it holds, in place of what it held. */
   readonly holds?: ContentHolds;
@@ -640,14 +645,15 @@ returns = { type = "string", doc = "The item's game name, such as `Obj_M1a2b3c4d
 
 [[function]]
 name = "actor"
-features = ["content.actor.gameAnimations", "content.actor.character"]
+features = ["content.actor.gameAnimations", "content.actor.madeAnimations", "content.actor.character"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
 doc = """A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, \
 with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its \
 textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the \
-game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's). A character's `name`, \
+game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an \
+asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, \
 what it `holds` and how far away it lives (`range`) are `content.actor.character`'s."""
 params = [
   { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors)" },

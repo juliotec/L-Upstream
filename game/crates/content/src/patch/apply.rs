@@ -163,6 +163,7 @@ fn bare(op: &PatchOp) -> PatchOp {
         relative: op.relative,
         raw: op.raw.clone(),
         sounds: op.sounds.clone(),
+        if_file: None,
     }
 }
 

@@ -1,5 +1,5 @@
-// Puffed Cucco's tests against the fake game: its animation file named in the copy's AnimationResources, first.
-// UNCONFIRMED in the game: that the game plays the mod's "Wait" in place of its own (docs/dev/reference/assets.md).
+// Puffed Cucco's tests against the fake game: its animation file named in the copy's AnimationResources, last.
+// (In a game run the mod's "Wait" then plays in place of the game's own: docs/dev/reference/assets.md.)
 
 import type { FakeContent, FakeGame, Tests } from "longshot/testing";
 
@@ -19,11 +19,11 @@ export default {
     assert.deepEqual(content(game).outputs[`romfs/Model/${WORD}_PuffedCucco_A0.anim.bfres.zs`], { from: "zs:anims/puff.anim.bfres" });
   },
 
-  "it goes first in the copy's AnimationResources": async (game, assert) => {
+  "it goes last in the copy's AnimationResources": async (game, assert) => {
     await game.start();
     const ops = content(game).outputs[`packs/${PUFFED}/AnimationRef.json`];
     assert.ok(typeof ops === "object" && JSON.stringify(ops.ops) === JSON.stringify(
-      [{ op: "add", path: "AnimationResources/0", value: { ModelProjectName: `${WORD}_PuffedCucco_A0` } }]));
+      [{ op: "add", path: "AnimationResources/-", value: { ModelProjectName: `${WORD}_PuffedCucco_A0` } }]));
     assert.ok(game.logs.some((l) => l.text.startsWith(`content: ${PUFFED} at 0x`)));
   },
 } satisfies Tests;

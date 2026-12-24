@@ -8,7 +8,7 @@ import log from "longshot/log";
 const puffed = actor({
   id: "PuffedCucco",
   from: "Animal_Cucco",
-  animations: [{ file: "anims/puff.anim.bfres", order: "first" }],   // (before the game's: its "Wait" in their place)
+  animations: [{ file: "anims/puff.anim.bfres", order: "last" }],   // (after the game's: its "Wait" in their place)
 });
 const at = place({ id: "PuffedCucco1", map: "KokiriForest", age: "child", actor: puffed, position: [-74, 117, 6] });
 

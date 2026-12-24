@@ -3791,6 +3791,9 @@ impl content::merge::Rom for DiskRom {
     fn game_size(&self, rel: &str) -> Option<u64> {
         self.game(rel).map(|d| d.len() as u64)
     }
+    fn game_case(&self, rel: &str) -> Option<String> {
+        self.game.keys().find(|k| k.eq_ignore_ascii_case(rel)).cloned()
+    }
     fn game_build(&self) -> String {
         self.build.clone()
     }
@@ -5155,6 +5158,154 @@ fn the_view_reads_a_newer_table_a_mod_above_ships() {
     let reads = above.take_reads();
     assert!(reads.iter().any(|r| r.target == "RSDB/"), "the tables' listing is noted");
     assert!(reads.iter().any(|r| r.target.ends_with("Product.110.rstbl.byml.zs")));
+}
+
+/// A game with one character that has an animation list (empty), and one animation file.
+fn walker_game(disk: &Arc<MemDisk>) -> DiskRom {
+    use content::byml::{Dict, Document, Node};
+    let byml = |key: &str, node: Node| {
+        let mut root = Dict::new();
+        root.insert(key, node);
+        Document { big_endian: false, version: 7, root: Some(Node::Dict(root)) }.write().unwrap()
+    };
+    let anim = "Component/Animation/Npc_Walker.engine__component__AnimationParam.bgyml";
+    let mut comps = Dict::new();
+    comps.insert("AnimationRef", Node::string(&format!("?{anim}")));
+    let pack = content::sarc::build(&[
+        ("Actor/Npc_Walker.engine__actor__ActorParam.bgyml", &byml("Components", Node::Dict(comps))),
+        (anim, &byml("AnimationResources", Node::Array(Vec::new()))),
+    ]);
+    let mut game = std::collections::BTreeMap::new();
+    game.insert(ACTOR_INFO.to_owned(), table(&["Npc_Walker"]));
+    game.insert("Pack/Actor/Npc_Walker.pack.zs".to_owned(), pack.unwrap());
+    game.insert("Model/Own.anim.bfres.zs".to_owned(), b"the game's animation file".to_vec());
+    DiskRom { disk: Arc::clone(disk), game, ..Default::default() }
+}
+
+/// The mod `mooki/boots`, whose character `N` names the animation file `Boss` a mod makes.
+fn names_boss(disk: &MemDisk) {
+    let def = r#"actor {"id": "N", "from": "Npc_Walker", "animations": [{"made": "Boss"}]}"#;
+    content_mod(disk, "mooki/boots", def, "\"content.add\"");
+}
+
+/// Whether the character `name`'s pack and its row, as the layers serve them, name an animation file (not without them).
+fn animations_named(layers: &content::layers::Layers, disk: &MemDisk, name: &str) -> [bool; 2] {
+    use content::byml::{Document, Node};
+    let (Some(pack), Some(table)) =
+        (served(layers, disk, &format!("Pack/Actor/{name}.pack.zs")), served(layers, disk, ACTOR_INFO))
+    else {
+        return [false; 2];
+    };
+    let (component, _) = content::pack::component(&pack, name, "Animation").unwrap();
+    let list = |n: Option<&Node>| {
+        n.and_then(|n| n.get("AnimationResources")).and_then(Node::as_array).is_some_and(|l| !l.is_empty())
+    };
+    let table = Document::read(&table).unwrap();
+    let rows = table.root.as_ref().and_then(Node::as_array).unwrap();
+    let row = rows.iter().find(|r| r.get("__RowId").and_then(Node::text) == Some(name));
+    [list(component.root.as_ref()), list(Some(row.expect("its row")))]
+}
+
+/// Whether the row of `name` (of `Boss`'s mod, above) names the file as the view reads it, which the merge's component
+/// and row must both say too; and what the view read.
+fn view_names_boss(l: &mut Loader, rom: &DiskRom, name: &str) -> (bool, Vec<content::plan::Read>) {
+    use crate::services::host::{ReadJob, StageReader as _};
+    let job = ReadJob::Row { table: "ActorInfo".to_owned(), key: name.to_owned() };
+    let sources = l.layer_sources();
+    let view = || super::view::StageView::new(rom.stage(), Arc::clone(&rom.disk) as Arc<dyn Disk>, &sources);
+    let first = view();
+    let row = first.read(&job).unwrap().expect("the actor's row");
+    let reads = first.take_reads();
+    assert_eq!(view().changed(&reads), None);
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(rom), None);
+    let named = row.contains("\"Boss\"");
+    assert_eq!(animations_named(&layers, &rom.disk, name), [named; 2], "{row}");
+    (named, reads)
+}
+
+/// The row of an actor above with an animation file its mod makes names that file in the view only while a layer has
+/// it, as the merge serves the row, whole or made by an asset patch; what was read is otherwise once that changes. A
+/// file a typed patch makes at the path, of the very table that is read, is none.
+#[test]
+fn the_view_leaves_out_an_animation_file_that_is_not_there_as_the_merge_does() {
+    use content::binpatch::{Given, Kind, make_from};
+    const OWN: &str = "Model/Own.anim.bfres.zs";
+    const AT: &str = "/p/mods/mooki/boots/romfs/Model/Boss.anim.bfres.zs";
+    let disk = Arc::new(MemDisk::new());
+    names_boss(&disk);
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}");
+    disk.put(
+        "/p/mods/mooki/boots/patches/boss.json",
+        format!(
+            r#"{{"target": "Model/Boss.anim.bfres.zs", "from": "{ACTOR_INFO}",
+                "rows": [{{"op": "set", "key": "Npc_Walker", "path": "Size", "value": 2}}]}}"#
+        ),
+    );
+    let rom = walker_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1, "{}", l.rows()[0].content_note);
+    let name = stage.content_resolve(&ModId::new("mooki/boots"), ":N").expect("the stage's name");
+    let mut named = || view_names_boss(&mut l, &rom, &name);
+    let patch =
+        |of: &[u8]| make_from(&[Given { kind: Kind::Game, path: OWN, data: of }], b"the mod's animation file").unwrap();
+
+    let (there, absent) = named();
+    assert!(!there, "a typed patch's file is not counted");
+    disk.put(AT, "x");
+    let (there, whole) = named();
+    assert!(there && whole != absent, "the file put in later: read otherwise");
+    assert!(disk.remove_file(Path::new(AT)));
+    let other = AT.replace("Boss", "BOSS");
+    disk.put(&other, "x");
+    assert!(!named().0, "a file whose name has other capital letters is not it");
+    assert!(disk.remove_file(Path::new(&other)));
+    let other = format!("{other}.lspatch");
+    disk.put(&other, patch(&rom.game[OWN]));
+    assert!(!named().0, "nor is one a patch makes");
+    assert!(disk.remove_file(Path::new(&other)));
+    disk.put(format!("{AT}.lspatch"), patch(&rom.game[OWN]));
+    let (there, patched) = named();
+    assert!(there && patched != absent && patched != whole, "a patch that makes it");
+    disk.put(format!("{AT}.lspatch"), patch(b"the file of another game version"));
+    let (there, refused) = named();
+    assert!(!there && refused != patched, "the patch refused");
+    assert!(disk.remove_file(Path::new(&format!("{AT}.lspatch"))));
+    disk.put(format!("{AT}.LSPATCH"), patch(&rom.game[OWN]));
+    assert!(named().0, "a patch's own ending is in any case");
+}
+
+/// An alias's copy keeps the alias's spelling under a patch of it that is spelled otherwise, applied or refused: that
+/// is the file's name, to the view and to the merge.
+#[test]
+fn a_patch_of_an_aliass_copy_leaves_the_copys_spelling() {
+    const OWN: &str = "Model/Own.anim.bfres.zs";
+    for (alias, patch, there) in [("Boss", "BOSS", true), ("BOSS", "Boss", false)] {
+        for of in [&b"the game's animation file"[..], b"the file of another game version"] {
+            let disk = Arc::new(MemDisk::new());
+            let def = format!(
+                "alias {{\"from\": \"{OWN}\", \"to\": \"Model/{alias}.anim.bfres.zs\"}}\n\
+                 actor {{\"id\": \"N\", \"from\": \"Npc_Walker\", \"animations\": [{{\"made\": \"Boss\"}}]}}"
+            );
+            content_mod(&disk, "mooki/boots", &def, "\"content.add\"");
+            disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}");
+            disk.put(
+                format!("/p/mods/mooki/boots/romfs/Model/{patch}.anim.bfres.zs.lspatch"),
+                content::binpatch::make(of, b"the mod's animation file").unwrap(),
+            );
+            let rom = walker_game(&disk);
+            let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+            let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+            let mut l = Loader::new(config(&disk, &[]));
+            l.scan();
+            assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1, "{}", l.rows()[0].content_note);
+            let name = stage.content_resolve(&ModId::new("mooki/boots"), ":N").expect("the stage's name");
+            assert_eq!(view_names_boss(&mut l, &rom, &name).0, there, "alias {alias}, patch {patch}");
+        }
+    }
 }
 
 /// A table only a mod above adds is read by name, as the game's reader reads it (`longshot-game::reader`'s

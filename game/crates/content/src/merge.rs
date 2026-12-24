@@ -229,6 +229,11 @@ pub trait Rom {
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>>;
     /// A game file's size, `None` when the game has none.
     fn game_size(&self, rel: &str) -> Option<u64>;
+    /// A game file's path as the RomFS spells it, `rel`'s letters in any case; `None` when the game has none. The
+    /// default is for a game whose files are found by their exact path.
+    fn game_case(&self, rel: &str) -> Option<String> {
+        self.game_size(rel).map(|_| rel.to_owned())
+    }
     /// What tells this game's RomFS from another's without reading a file: the game's build (a game update changes it,
     /// whatever sizes its files keep). Empty by default (one game only).
     fn game_build(&self) -> String {
@@ -332,6 +337,9 @@ impl Rom for HostRom {
     fn game_size(&self, rel: &str) -> Option<u64> {
         host_sys::romfs::stat(&host_sys::romfs::case(rel)?)
     }
+    fn game_case(&self, rel: &str) -> Option<String> {
+        host_sys::romfs::case(rel).filter(|spelled| host_sys::romfs::stat(spelled).is_some())
+    }
     fn game_build(&self) -> String {
         host_sys::info::build_id().to_ascii_lowercase()
     }
@@ -431,11 +439,22 @@ pub struct PatchFile {
     pub text: Option<Vec<u8>>,
 }
 
+/// Where a content stage's patches are, by their names ([`PatchFile::name`]); any other patch file is a mod's own.
+const STAGE_PATCHES: &str = "content/patches/";
+
+/// Takes out of the patch named `name` the ops that need a file which `has` says is not there, and gives those files:
+/// the ops the content stage writes for an actor's rows alone have such a condition ([`crate::patch::IF_FILE`]). In a
+/// patch a mod writes, a file of its own or `content.patch()`'s, it is a note, as every key there that starts with `$`.
+pub fn without_absent(patch: &mut Patch, name: &str, has: impl FnMut(&str) -> bool) -> Vec<Box<str>> {
+    let rows = name.strip_prefix(STAGE_PATCHES).is_some_and(|n| n.starts_with("rows-"));
+    if rows { patch.without_absent(has) } else { Vec::new() }
+}
+
 /// What the content stage's patches of changed placements of one map file have in common in their names: `change-3` of
 /// `content/patches/change-3.json` and of `content/patches/change-3-0001.json`. `None` for any other patch, a mod's own
 /// too.
 fn changes_stem(name: &str) -> Option<&str> {
-    let stem = name.strip_prefix("content/patches/")?.strip_suffix(".json")?;
+    let stem = name.strip_prefix(STAGE_PATCHES)?.strip_suffix(".json")?;
     let number = stem.strip_prefix("change-")?.split('-').next()?;
     Some(&stem[.."change-".len() + number.len()])
 }
@@ -670,6 +689,8 @@ struct Step<'a, 'l, 'b> {
     /// The new actors that draw a mesh, or copy one that does, and have no pack ([`Step::new_packs`]): not added, nor
     /// the rows and placements the patches give them ([`Step::withhold`]).
     unmade: BTreeSet<String>,
+    /// What [`Step::named`] said of each file, by its path as it was asked.
+    named: RefCell<BTreeMap<String, bool>>,
 }
 
 /// The game's sound lists of one version as the merge patched and served them, for its sound links' ops.
@@ -996,6 +1017,28 @@ impl Step<'_, '_, '_> {
             Some(e) if e.top().is_some() || e.made().is_some() => true,
             _ => self.rom.game_size(rel).is_some(),
         }
+    }
+
+    /// [`Step::is_file`], and the file is not one a mod takes out of the RomFS ([`Builder::remove`]: served a host path
+    /// that never exists).
+    fn is_there(&self, rel: &str) -> bool {
+        let made = self.b.find(&layers::key(rel)).and_then(|e| e.made());
+        self.is_file(rel) && made.is_none_or(|path| self.rom.exists(path))
+    }
+
+    /// The spelling a file that is there has in the resource size table: the game's, or the last layer's of a file the
+    /// game has not ([`crate::restbl::fit`]).
+    fn spelling(&self, rel: &str) -> Option<String> {
+        self.rom.game_case(rel).or_else(|| self.b.find(&layers::key(rel)).map(|e| e.rel().to_owned()))
+    }
+
+    /// Whether an actor's lists (its pack's, and its row's) are to name the file `rel`: when it is there, spelled so (the
+    /// game finds no entry of the resource size table by another spelling, and does not add the actor). Asked of the
+    /// layers once for each file, at the first list, so the lists of one actor have one answer whatever the typed patches
+    /// make in between.
+    fn named(&self, rel: &str) -> bool {
+        let there = || self.is_there(rel) && self.spelling(rel).is_some_and(|spelled| spelled == rel);
+        *self.named.borrow_mut().entry(rel.to_owned()).or_insert_with(there)
     }
 
     /// A made file written into the cache (unless it is there already) under a name of `key`, and served at `rel` in
@@ -2088,9 +2131,17 @@ impl Step<'_, '_, '_> {
                     );
                     self.say(&line);
                 }
-                Some(Ok(patch)) => {
+                Some(Ok(mut patch)) => {
+                    let mut text = text.unwrap_or_default();
+                    // (a file of the mods' that was not made: its op left out, and out of the made file's key)
+                    for file in without_absent(&mut patch, &f.name, |file| self.named(file)) {
+                        text.extend_from_slice(format!("\nabsent {file}").as_bytes());
+                    }
+                    if patch.ops.is_empty() {
+                        continue;
+                    }
                     let uses_new = patch.ops.iter().any(|op| actor_used(patch.kind, op, new).is_some());
-                    reads.push(Read { file: i, patch, text: text.unwrap_or_default(), uses_new });
+                    reads.push(Read { file: i, patch, text, uses_new });
                 }
                 Some(Err(e)) => {
                     self.count(f.layer).patch_bad += 1;
@@ -2584,11 +2635,22 @@ impl Step<'_, '_, '_> {
             self.say(&line);
             return false;
         };
+        // (the pack and the actor's row name these files only while they are there, which neither one's copies say)
+        for file in spec_lines_of(spec, "made ") {
+            let copies = self.b.find(&layers::key(&file)).map(|e| e.copies().iter().map(|c| c.host.clone()));
+            for host in copies.map(Iterator::collect::<Vec<_>>).unwrap_or_default() {
+                self.b.made_from(&host);
+            }
+        }
+        let rel = format!("Pack/Actor/{name}.pack.zs");
         let made = {
             let step = &*self;
             let mut read = |rel: &str| -> Option<Vec<u8>> {
                 if let Some(file) = rel.strip_prefix("romfs:") {
                     return rel_ok(file).then(|| step.served(file)).flatten().map(|(data, _)| data);
+                }
+                if let Some(file) = rel.strip_prefix("has:") {
+                    return step.named(file).then(Vec::new);
                 }
                 if let Some(actor) = rel.strip_prefix("pack:") {
                     return step.pack_now(&format!("Pack/Actor/{actor}.pack.zs"));
@@ -2616,7 +2678,6 @@ impl Step<'_, '_, '_> {
                 return false;
             }
         };
-        let rel = format!("Pack/Actor/{name}.pack.zs");
         // (the pack's key: its bytes, and the model and animations it is checked against, by what serves them)
         let mut key = mix(mix_str(mix(SEED, b"longshot content pack 1"), &rel), &pack);
         let model = model_of(spec);
@@ -2630,6 +2691,10 @@ impl Step<'_, '_, '_> {
         }
         for a in spec_lines_of(spec, "anim ") {
             key = mix(key, &self.identity(&a).to_le_bytes());
+        }
+        // (left out of the pack, but the check's note names it as the mod does)
+        for a in spec_lines_of(spec, "made ").iter().filter(|a| !self.named(a)) {
+            key = mix_str(key, a);
         }
         let path = self.made_path(&rel, key);
         let record = record_path(&path);
@@ -2778,8 +2843,19 @@ impl Step<'_, '_, '_> {
         let anim_lines = spec_lines_of(spec, "anim ");
         if !anim_lines.is_empty() {
             let model = self.model_rel_of(pack, name).and_then(|r| self.served(&r)).map(|(d, _)| d);
+            let made = spec_lines_of(spec, "made ");
             for rel in anim_lines {
+                let other = self.spelling(&rel).filter(|spelled| *spelled != rel && self.is_there(&rel));
                 let said = match self.served(&rel) {
+                    _ if made.contains(&rel) && other.is_some() => format!(
+                        "{rel} is not there, and the actor does without it: the file is {}, and \"made\" is a name with \
+                         the same capital and small letters",
+                        other.unwrap_or_default()
+                    ),
+                    _ if made.contains(&rel) && !self.named(&rel) => format!(
+                        "{rel} is not there, and the actor does without it: no patch, alias or file of the mod's made \
+                         it (a line above says why, when one was refused)"
+                    ),
                     None => format!("{rel} is not there"),
                     Some((b, _)) => match crate::assets::anim_check(&b, model.as_deref()) {
                         Err(e) => format!("{rel} is no animation file the game reads: {e}"),
@@ -3394,6 +3470,7 @@ pub fn merge(
         unpacked: RefCell::new(VecDeque::new()),
         lists: BTreeMap::new(),
         unmade: BTreeSet::new(),
+        named: RefCell::default(),
     };
     // (kept with the table: removed while the layers are held, what was made of them goes too, Builder::drop_gone)
     let made_with = (parts.assets.iter().map(|a| &a.host))
@@ -3550,6 +3627,9 @@ mod tests {
         }
         fn game_size(&self, rel: &str) -> Option<u64> {
             self.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.len() as u64)
+        }
+        fn game_case(&self, rel: &str) -> Option<String> {
+            self.game.keys().find(|k| k.eq_ignore_ascii_case(rel)).cloned()
         }
         fn game_build(&self) -> String {
             self.build.clone()
@@ -5628,6 +5708,329 @@ mod tests {
             &sarc::build(&[("a", b"A"), ("b", b"B2"), ("c", b"C2")]).unwrap(),
         );
         rom
+    }
+
+    const ACTOR_INFO: &str = "RSDB/ActorInfo.byml.zs";
+
+    /// A game with one actor, `Obj_A`, that plays the animation file `Own`, and its row.
+    fn animated_game() -> MemRom {
+        let node = |pairs: &[(&str, Node)]| {
+            let mut d = Dict::new();
+            for (k, v) in pairs {
+                d.insert(*k, v.clone());
+            }
+            Node::Dict(d)
+        };
+        let own = Node::Array(vec![node(&[("ModelProjectName", Node::string("Own"))])]);
+        let animation = "Component/Animation/Obj_A.engine__component__AnimationParam.bgyml";
+        let pack = sarc::build(&[
+            (
+                "Actor/Obj_A.engine__actor__ActorParam.bgyml",
+                &byml(&[("Components", node(&[("AnimationRef", Node::string(&format!("?{animation}")))]))]),
+            ),
+            (animation, &byml(&[("AnimationResources", own.clone())])),
+        ])
+        .unwrap();
+        let rows = Node::Array(vec![node(&[("AnimationResources", own), ("__RowId", Node::string("Obj_A"))])]);
+        let mut rom = MemRom::default();
+        rom.game.insert("Pack/Actor/Obj_A.pack.zs".into(), pack);
+        rom.game
+            .insert(ACTOR_INFO.into(), Document { big_endian: false, version: 7, root: Some(rows) }.write().unwrap());
+        rom.game.insert("Model/Own.anim.bfres.zs".into(), b"the game's animation file".to_vec());
+        rom
+    }
+
+    /// The content stages' outputs of `mods` (each one's declarations, `{}` the name the one before it gave; the first
+    /// is layer 1) as parts of a merge, and the last one's actor.
+    fn staged(rom: &MemRom, mods: &[&[(&str, &str)]]) -> (Parts, String) {
+        let mut parts = Parts::default();
+        let mut actor = String::new();
+        for (i, declarations) in mods.iter().enumerate() {
+            let layer = i + 1;
+            let mut c = crate::plan::Content::new(&format!("a/b{layer}"), "");
+            for (kind, def) in *declarations {
+                actor = c.declare(kind, def.replace("{}", &actor).as_bytes()).unwrap();
+            }
+            let game = crate::plan::Game { actor_info: Some(ACTOR_INFO), ..Default::default() };
+            let dir = PathBuf::from(format!("/g/stage{layer}"));
+            for o in c.outputs(&game).unwrap() {
+                let crate::plan::OutputFile::Bytes(bytes) = &o.file else { continue };
+                let host = dir.join(&o.path);
+                rom.put(&host.to_string_lossy(), bytes);
+                if o.path.starts_with("patches/") {
+                    parts.patches.push(PatchFile { layer, name: format!("content/{}", o.path), host, text: None });
+                } else if o.path.starts_with("packs/") && o.path.ends_with(".txt") {
+                    parts.packs.push(NewPack { layer, spec: host, dir: dir.clone() });
+                }
+            }
+        }
+        (parts, actor)
+    }
+
+    /// The animation files `actor`'s Animation component names in the pack served, and those its row names; `None` for
+    /// one with no list.
+    fn animations_of(rom: &MemRom, b: &Builder<'_>, actor: &str) -> [Option<Vec<String>>; 2] {
+        let served = |rel: &str| {
+            let made = b.find(&layers::key(rel)).and_then(|e| e.made()).and_then(|m| rom.host(m, false));
+            made.or_else(|| rom.game.get(rel).cloned()).unwrap_or_else(|| panic!("{rel}"))
+        };
+        let names = |of: Option<&Node>| -> Option<Vec<String>> {
+            let list = of?.get("AnimationResources")?.as_array()?;
+            Some(list.iter().map(|e| e.get("ModelProjectName").and_then(Node::text).unwrap().to_owned()).collect())
+        };
+        let pack = served(&format!("Pack/Actor/{actor}.pack.zs"));
+        let (component, _) = crate::pack::component(&pack, actor, "Animation").unwrap();
+        let table = Document::read(&served(ACTOR_INFO)).unwrap();
+        let rows = table.root.as_ref().and_then(Node::as_array).unwrap();
+        [
+            names(component.root.as_ref()),
+            names(rows.iter().find(|r| r.get("__RowId").and_then(Node::text) == Some(actor))),
+        ]
+    }
+
+    /// One merge of `mods`' outputs ([`staged`]) and `more` with `copies` (each `(path, layer, host)`): the merge, and
+    /// the animation files the last actor's component and row both name.
+    fn animated(
+        rom: &MemRom,
+        more: &Parts,
+        copies: &[(&str, usize, &str)],
+        mods: &[&[(&str, &str)]],
+    ) -> (Merged, Option<Vec<String>>) {
+        let (mut parts, actor) = staged(rom, mods);
+        parts.assets = more.assets.clone();
+        parts.ext = more.ext.clone();
+        let packs = parts.packs.len();
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        for (rel, layer, host) in copies {
+            b.add(&layers::key(rel), Path::new(host), rel, 1, 1, false, *layer);
+        }
+        let out = merge(&mut b, &parts, rom, Path::new("/g/modcache"), &name);
+        assert_eq!(out.counts.values().map(|c| c.packs).sum::<usize>(), packs, "every actor's pack is made");
+        let [component, row] = animations_of(rom, &b, &actor);
+        assert_eq!(component, row, "the component's list and the row's");
+        (out, component)
+    }
+
+    #[test]
+    fn an_actor_names_an_animation_file_the_mod_makes_only_when_it_is_there() {
+        const BOSS: &str = "Model/Boss.anim.bfres.zs";
+        const COPY: &str = "/g/stage/romfs/Model/Boss.anim.bfres.zs";
+        const NEW: &[&[(&str, &str)]] =
+            &[&[("actor", r#"{"id": "N", "from": "Obj_A", "animations": [{"made": "Boss"}]}"#)]];
+        const CHANGE: &[&[(&str, &str)]] =
+            &[&[("changeActor", r#"{"actor": "Obj_A", "animations": [{"made": "Boss"}]}"#)]];
+        let rom = animated_game();
+        let game = rom.game["Model/Own.anim.bfres.zs"].clone();
+        let edited = b"the mod's own animation file".to_vec();
+        let both = |rom: &MemRom, parts: &Parts, copies: &[(&str, usize, &str)], mods| {
+            let (out, names) = animated(rom, parts, copies, mods);
+            (out, names.unwrap())
+        };
+        // (whether a check of a pack made said that the actor does without the file)
+        let said = |rom: &MemRom| {
+            let files = rom.host.borrow();
+            files.values().filter(|b| String::from_utf8_lossy(b).contains("the actor does without it")).count()
+        };
+
+        // nothing makes it: the actor, new or the game's own, is there with its other files
+        assert_eq!(both(&rom, &Parts::default(), &[], NEW).1, ["Own"]);
+        assert_eq!(said(&rom), 1);
+        assert_eq!(both(&rom, &Parts::default(), &[], CHANGE).1, ["Own"]);
+
+        // the mod's patch of it is refused (the game has no such file to apply it onto)
+        let refused = Parts { assets: vec![asset(&rom, 1, BOSS, &game, &edited)], ..Parts::default() };
+        let (out, names) = both(&rom, &refused, &[], NEW);
+        assert_eq!((names, out.counts[&1].assets_failed), (vec!["Own".to_owned()], 1));
+
+        // the patch applies, onto an alias's copy: named in both, in the place of nothing the cache kept
+        rom.put(COPY, &game);
+        let mut patch = asset(&rom, 1, BOSS, &game, &edited);
+        patch.onto = Some(COPY.into());
+        let made = Parts { assets: vec![patch], ..Parts::default() };
+        let (out, names) = both(&rom, &made, &[(BOSS, 1, COPY)], NEW);
+        assert_eq!((names, out.counts[&1].assets), (vec!["Boss".to_owned(), "Own".to_owned()], 1));
+        assert_eq!(both(&rom, &made, &[(BOSS, 1, COPY)], CHANGE).1, ["Boss", "Own"]);
+
+        // a patch that names the game's file it is made from needs no alias; a game update changes that file, and the
+        // same patch makes nothing
+        let from = [game_file("Model/Own.anim.bfres.zs", &game)];
+        let named = Parts { assets: vec![asset_from(&rom, 1, BOSS, &from, &edited)], ..Parts::default() };
+        assert_eq!(both(&rom, &named, &[], NEW).1, ["Boss", "Own"]);
+        assert_eq!(both(&rom, &named, &[], CHANGE).1, ["Boss", "Own"]);
+        let mut updated = animated_game();
+        updated.game.insert("Model/Own.anim.bfres.zs".into(), b"the game's file, updated".to_vec());
+        updated.host = rom.host.clone();
+        for def in [NEW, CHANGE] {
+            let (out, names) = both(&updated, &named, &[], def);
+            assert_eq!((names, out.counts[&1].assets_failed), (vec!["Own".to_owned()], 1));
+        }
+
+        // an alias alone; and another mod's file at the path
+        assert_eq!(both(&rom, &Parts::default(), &[(BOSS, 1, COPY)], NEW).1, ["Boss", "Own"]);
+        rom.put("/mods/2/boss", b"whole");
+        assert_eq!(both(&rom, &Parts::default(), &[(BOSS, 2, "/mods/2/boss")], NEW).1, ["Boss", "Own"]);
+
+        // one whose name has other capital letters is not it, a mod's (the last one's spelling is the file's) or the
+        // game's: the resource size table has no entry by the name the game would ask for
+        let theirs = ("Model/BOSS.anim.bfres.zs", 2, "/mods/2/boss");
+        assert_eq!(both(&rom, &Parts::default(), &[theirs], NEW).1, ["Own"]);
+        let says = |text: &str| rom.host.borrow().values().any(|d| String::from_utf8_lossy(d).contains(text));
+        assert!(says("does without it: the file is Model/BOSS.anim.bfres.zs, "), "the check's note has its right name");
+        let folder = [("model/Boss.anim.bfres.zs", 2, "/mods/2/boss")];
+        assert_eq!(both(&rom, &Parts::default(), &folder, NEW).1, ["Own"], "the folder's name too");
+        assert_eq!(both(&rom, &Parts::default(), &[theirs, (BOSS, 3, COPY)], NEW).1, ["Boss", "Own"]);
+        let mut has = animated_game();
+        has.game.insert("Model/BOSS.anim.bfres.zs".into(), b"the game's".to_vec());
+        has.host = rom.host.clone();
+        assert_eq!(both(&has, &Parts::default(), &[], NEW).1, ["Own"]);
+        assert_eq!(both(&has, &Parts::default(), &[(BOSS, 1, COPY)], CHANGE).1, ["Own"]);
+
+        // another mod takes the file out of the RomFS
+        let stub = Parts { ext: vec![ext(&rom, 2, BOSS, ExtKind::Stub, b"")], ..Parts::default() };
+        assert_eq!(both(&rom, &stub, &[(BOSS, 1, COPY)], NEW).1, ["Own"]);
+
+        // gone again: so are both names
+        assert_eq!(both(&rom, &Parts::default(), &[], NEW).1, ["Own"]);
+    }
+
+    #[test]
+    fn the_animation_files_keep_their_order_whichever_of_them_are_made() {
+        const DEF: &[&[(&str, &str)]] = &[&[(
+            "actor",
+            r#"{"id": "N", "from": "Obj_A", "animations": [{"made": "A"}, {"made": "Y", "order": "last"},
+                {"made": "B"}, {"made": "Z", "order": "last"}, "c.anim.bfres"]}"#,
+        )]];
+        let rom = animated_game();
+        let of = |names: &[&str]| {
+            let files: Vec<(String, String)> =
+                names.iter().map(|n| (format!("Model/{n}.anim.bfres.zs"), format!("/mods/1/{n}"))).collect();
+            files.iter().for_each(|(_, host)| rom.put(host, b"x"));
+            let copies: Vec<(&str, usize, &str)> = files.iter().map(|(r, h)| (r.as_str(), 1, h.as_str())).collect();
+            let names = animated(&rom, &Parts::default(), &copies, DEF).1.unwrap();
+            // (the mod's own file's name is the mod's word, its actor and its place)
+            names.iter().map(|n| if n.ends_with("_N_A4") { "c".to_owned() } else { n.clone() }).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&["A", "B", "Y", "Z"]), ["A", "B", "c", "Own", "Y", "Z"]);
+        assert_eq!(of(&["B", "Z"]), ["B", "c", "Own", "Z"], "the first of them missing");
+        assert_eq!(of(&[]), ["c", "Own"]);
+    }
+
+    #[test]
+    fn made_animation_files_of_copies_of_two_mods_and_of_an_actor_with_none() {
+        let mut rom = animated_game();
+        let host = |rom: &MemRom, n: &str| rom.put(&format!("/mods/1/{n}"), b"x");
+        ["A", "B"].iter().for_each(|n| host(&rom, n));
+        let (a, b) = (("Model/A.anim.bfres.zs", 1, "/mods/1/A"), ("Model/B.anim.bfres.zs", 1, "/mods/1/B"));
+        let of = |rom: &MemRom, copies: &[(&str, usize, &str)], mods: &[&[(&str, &str)]]| {
+            animated(rom, &Parts::default(), copies, mods).1
+        };
+        let some = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+
+        // a copy of the mod's own actor has that one's list, with what was made of it
+        let copy: &[&[(&str, &str)]] = &[&[
+            ("actor", r#"{"id": "One", "from": "Obj_A", "animations": [{"made": "A"}]}"#),
+            ("actor", r#"{"id": "Two", "from": "{}", "animations": [{"made": "B"}]}"#),
+        ]];
+        assert_eq!(of(&rom, &[a, b], copy), some(&["B", "A", "Own"]));
+        assert_eq!(of(&rom, &[b], copy), some(&["B", "Own"]));
+        assert_eq!(of(&rom, &[a], copy), some(&["A", "Own"]));
+
+        // two mods' changes of one game actor: the one's missing file takes nothing from the other
+        let two: &[&[(&str, &str)]] = &[
+            &[("changeActor", r#"{"actor": "Obj_A", "animations": [{"made": "A"}]}"#)],
+            &[("changeActor", r#"{"actor": "Obj_A", "animations": [{"made": "B"}]}"#)],
+        ];
+        assert_eq!(of(&rom, &[a, b], two), some(&["B", "A", "Own"]));
+        assert_eq!(of(&rom, &[a], two), some(&["A", "Own"]));
+        assert_eq!(of(&rom, &[b], two), some(&["B", "Own"]));
+
+        // an actor with no list gets one of the files that are there, or none at all
+        let (component, row) = ("Component/Animation/Obj_A.engine__component__AnimationParam.bgyml", ACTOR_INFO);
+        let pack = rom.game["Pack/Actor/Obj_A.pack.zs"].clone();
+        let bare = byml(&[("Other", Node::Int(1))]);
+        let pack = sarc::put(&pack, &[Put { name: component, data: &bare, only_replace: true }], PART_MAX);
+        rom.game.insert("Pack/Actor/Obj_A.pack.zs".into(), pack.unwrap().archive.unwrap());
+        let mut only_id = Dict::new();
+        only_id.insert("__RowId", Node::string("Obj_A"));
+        let table = Document { big_endian: false, version: 7, root: Some(Node::Array(vec![Node::Dict(only_id)])) };
+        rom.game.insert(row.into(), table.write().unwrap());
+        let ab: &[&[(&str, &str)]] =
+            &[&[("actor", r#"{"id": "N", "from": "Obj_A", "animations": [{"made": "A"}, {"made": "B"}]}"#)]];
+        assert_eq!(of(&rom, &[a, b], ab), some(&["A", "B"]));
+        assert_eq!(of(&rom, &[b], ab), some(&["B"]), "its first missing: the list is made at the second");
+        assert_eq!(of(&rom, &[], ab), None);
+    }
+
+    /// While the layers are held, the made animation file is removed, whole or the patch that makes it: the pack and the
+    /// row that name it are the game's own again.
+    #[test]
+    fn what_names_a_made_animation_file_goes_with_it() {
+        let rom = animated_game();
+        let rel = "Model/Boss.anim.bfres.zs";
+        let whole = PathBuf::from("/mods/2/boss");
+        rom.put("/mods/2/boss", b"whole");
+        let from = [game_file("Model/Own.anim.bfres.zs", &rom.game["Model/Own.anim.bfres.zs"])];
+        let patch = asset_from(&rom, 1, rel, &from, b"the mod's own animation file");
+        let change: &[&[(&str, &str)]] =
+            &[&[("changeActor", r#"{"actor": "Obj_A", "animations": [{"made": "Boss"}]}"#)]];
+        for (file, assets) in [(whole.clone(), vec![]), (patch.host.clone(), vec![patch])] {
+            let (mut parts, actor) = staged(&rom, change);
+            parts.assets = assets;
+            let layers = Layers::new();
+            let mut t = layers.builder();
+            if file == whole {
+                t.add(&layers::key(rel), &file, rel, 1, 1, false, 2);
+            }
+            merge(&mut t, &parts, &rom, Path::new("/g/modcache"), &name);
+            let named = Some(vec!["Boss".to_owned(), "Own".to_owned()]);
+            assert_eq!(animations_of(&rom, &t, &actor), [named.clone(), named], "{file:?}");
+            t.publish();
+            layers.enable_rebuilds();
+            let mut t = layers.rebuild().unwrap();
+            t.drop_gone(|p| p == file);
+            let own = Some(vec!["Own".to_owned()]);
+            assert_eq!(animations_of(&rom, &t, &actor), [own.clone(), own], "{file:?}");
+        }
+    }
+
+    /// A typed patch that makes a new file at the path (of a table: no animation file) does so after the row's list is
+    /// written and before the component's: neither names it.
+    #[test]
+    fn a_file_a_typed_patch_makes_is_in_neither_of_an_actors_lists() {
+        let rom = animated_game();
+        let rel = "Model/Boss.anim.bfres.zs";
+        let text = format!(
+            r#"{{"target": "{rel}", "from": "{ACTOR_INFO}",
+                "rows": [{{"op": "add", "key": "Obj_A", "path": "X", "value": 1}}]}}"#
+        );
+        rom.put("/mods/1/patches/boss.json", text.as_bytes());
+        for def in [
+            ("actor", r#"{"id": "N", "from": "Obj_A", "animations": [{"made": "Boss"}]}"#),
+            ("changeActor", r#"{"actor": "Obj_A", "animations": [{"made": "Boss"}]}"#),
+        ] {
+            let (mut parts, actor) = staged(&rom, &[&[def]]);
+            let host = PathBuf::from("/mods/1/patches/boss.json");
+            parts.patches.push(PatchFile { layer: 1, name: "patches/boss.json".into(), host, text: None });
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            assert!(b.find(&layers::key(rel)).is_some_and(|e| e.made().is_some()), "the patch makes its file");
+            let own = Some(vec!["Own".to_owned()]);
+            assert_eq!(animations_of(&rom, &b, &actor), [own.clone(), own], "{}", def.0);
+        }
+    }
+
+    #[test]
+    fn a_mods_own_patch_file_may_have_the_condition_as_a_note() {
+        let text = br#"{"target": "A/b.bgyml", "ops": [{"op": "set", "path": "A", "value": 1, "$ifFile": "a note"}]}"#;
+        let mut patch = Patch::parse(text).unwrap();
+        for theirs in ["patches/x.json", "patches/rows-ActorInfo.json", "content/patches/patch-0.json"] {
+            assert!(without_absent(&mut patch, theirs, |_| false).is_empty());
+            assert_eq!(patch.ops.len(), 1);
+        }
+        assert_eq!(without_absent(&mut patch, "content/patches/rows-ActorInfo.json", |_| false).len(), 1);
+        assert!(patch.ops.is_empty());
     }
 
     const PACK_A: &str = "Pack/Actor/A.pack.zs";

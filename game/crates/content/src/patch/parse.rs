@@ -135,6 +135,7 @@ fn new_op(op: OpKind) -> PatchOp {
         relative: None,
         raw: None,
         sounds: None,
+        if_file: None,
     }
 }
 
@@ -1313,7 +1314,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
     let numbers = if kind == PatchKind::Flow { params_numbers(ops) } else { Vec::new() };
     let mut out = Vec::with_capacity(ops.len());
     for (i, o) in ops.iter().enumerate() {
-        let op = match kind {
+        let mut op = match kind {
             PatchKind::Keys => read_op(o),
             PatchKind::Rows => read_row_op(o),
             PatchKind::Placements => read_place_op(o),
@@ -1327,6 +1328,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
         if let Some(Some(why)) = numbers.get(i) {
             return Err(PatchError::Op { op: i + 1, why: why.clone() });
         }
+        op.if_file = o.get(super::IF_FILE).and_then(Value::as_str).map(Into::into);
         out.push(op);
     }
     let column = match column {
@@ -1349,6 +1351,21 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
 mod tests {
     use super::*;
     use crate::json::Json;
+
+    #[test]
+    fn an_op_that_needs_a_file_goes_when_the_file_is_not_there() {
+        let mut p = parse(
+            br#"{"target": "A/b.bgyml", "ops": [
+                {"op": "set", "path": "A", "value": 1, "$ifFile": "Model/X.bin"},
+                {"op": "set", "path": "B", "value": 2, "$note": "Model/X.bin", "$ifFile": 3},
+                {"op": "set", "path": "C", "value": 3, "$ifFile": "Model/Y.bin"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(*p.without_absent(|f| f == "Model/Y.bin"), ["Model/X.bin".into()]);
+        let left: Vec<&str> = p.ops.iter().map(|o| o.path.as_str()).collect();
+        assert_eq!(left, ["B", "C"], "text alone names a file: any other value is a note, as every $ key");
+        assert!(p.without_absent(|_| true).is_empty());
+    }
 
     fn err(text: &str) -> String {
         parse(text.as_bytes()).unwrap_err().to_string()

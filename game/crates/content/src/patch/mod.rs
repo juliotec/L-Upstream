@@ -366,7 +366,13 @@ pub struct PatchOp {
     pub(crate) raw: Option<Arc<value::Value>>,
     /// A links op's choice of the set's own sounds (`None`: the default, [`Own::Moves`]).
     pub sounds: Option<Box<OwnSounds>>,
+    /// The RomFS file the op needs ([`IF_FILE`]): without it the op is left out ([`Patch::without_absent`]).
+    pub if_file: Option<Box<str>>,
 }
+
+/// The key of an op the content stage writes for a file that is made after it: the op is applied only when the layers
+/// or the game have that file ([`crate::merge::without_absent`]).
+pub const IF_FILE: &str = "$ifFile";
 
 /// A `"where"`: which rows, placements or rails of the file a set or remove changes. Each one given must match.
 #[derive(Debug, Clone, PartialEq)]
@@ -404,6 +410,7 @@ impl PatchOp {
             relative: None,
             raw: None,
             sounds: None,
+            if_file: None,
         }
     }
 }
@@ -477,6 +484,20 @@ impl Patch {
     #[must_use]
     pub fn touches(&self, path: &str) -> Option<usize> {
         self.ops.iter().rposition(|o| path_over(&o.path, path) || path_over(path, &o.path))
+    }
+
+    /// Takes out the ops that need a file ([`PatchOp::if_file`]) which `has` says is not there: those files, in the
+    /// ops' order.
+    pub(crate) fn without_absent(&mut self, mut has: impl FnMut(&str) -> bool) -> Vec<Box<str>> {
+        let mut absent = Vec::new();
+        self.ops.retain_mut(|op| match op.if_file.take_if(|file| !has(file)) {
+            Some(file) => {
+                absent.push(file);
+                false
+            }
+            None => true,
+        });
+        absent
     }
 }
 

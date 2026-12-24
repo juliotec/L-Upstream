@@ -192,9 +192,11 @@ What it does not do while the game runs, each said in the log and on the Mods ta
   ```
 
   Those modules run again at the next reload, and the files and what they make are used once a reload holds no file
-  back. "Stay as they were" is what the layers serve, a path for each file: a loose file of your mod's `romfs/` is
-  read from your folder whenever the game opens it, so one you edit in place gives its new bytes at the game's next
-  open of it, reload or not. A patch (`patches/`) and what a content module makes are kept in `modcache/` and stay.
+  back. An actor that names a held animation file ([`made`](assets.md#an-animation-file-your-mod-makes)) does not appear
+  until the next start. "Stay as they were" is what the layers serve, a path for each file: a loose file of your mod's
+  `romfs/` is read from your folder whenever the game opens it, so one you edit in place gives its new bytes at the
+  game's next open of it, reload or not. A patch (`patches/`) and what a content module makes are kept in `modcache/`
+  and stay.
 - **A move in the Mods tab since the start**, or a switch that waits for a start: the layers are the start's, so changes
   wait for the next start until the list is as it was.
 - A packed mod (`.lsmod`) changed in place and a mod's `mod.toml` are as at the start.

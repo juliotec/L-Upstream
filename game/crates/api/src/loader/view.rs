@@ -29,6 +29,7 @@
 //! ship whole, what a whole pack changes in other packs and new packs, which change archives only (the sync reads read
 //! none).
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -387,6 +388,20 @@ impl StageView {
             || tops.iter().any(|t| self.asset_makes(t.layer(), rel))
     }
 
+    /// [`StageView::has_file`], and the file is spelled as `rel` is: by the game, else by the nearest layer that has it
+    /// (as `Step::named` of `content::merge`).
+    fn has_spelled(&self, rel: &str, tops: &[Top]) -> bool {
+        if let Some(spelled) = self.rom.game_case(rel) {
+            return spelled == rel;
+        }
+        let there = |t: &&Top| !matches!(t, Top::Asset(_, _, None)) || self.asset_makes(t.layer(), rel);
+        tops.iter().find(there).is_some_and(|t| match t {
+            // (a patch of a file its own content stage made leaves that file's spelling)
+            Top::Copy(_, p) | Top::Asset(_, _, Some(p)) => p.ends_with(rel),
+            Top::Asset(_, p, None) => p.to_str().and_then(target_of).is_some_and(|p| Path::new(p).ends_with(rel)),
+        })
+    }
+
     /// Whether layer `layer`'s asset patch of `rel` names its sources and is applied: the file it makes is there
     /// whether or not another is.
     fn asset_makes(&self, layer: usize, rel: &str) -> bool {
@@ -609,11 +624,11 @@ impl StageView {
             // (the patches of the layer that serves the file and of those below it: a copy lower in the list wins over
             // the patches above it, as in the merge)
             let kept: Vec<PatchRead> = self.patches(&key).into_iter().filter(|p| p.layer >= from).collect();
-            let uses: Vec<PatchUse<'_>> = kept
+            let read: Vec<(Cow<'_, Patch>, usize)> =
+                kept.iter().filter_map(|p| Some((self.without_absent(p.get())?, p.layer))).collect();
+            let uses: Vec<PatchUse<'_>> = read
                 .iter()
-                .filter_map(|p| {
-                    Some(PatchUse { patch: p.get().patch()?, layer: i32::try_from(p.layer).unwrap_or(i32::MAX) })
-                })
+                .map(|(patch, layer)| PatchUse { patch, layer: i32::try_from(*layer).unwrap_or(i32::MAX) })
                 .collect();
             let made = if uses.is_empty() { None } else { content::merge::apply_patches(&base, &uses) };
             // (a new file none of whose changes applies is not made)
@@ -625,6 +640,20 @@ impl StageView {
         }
         recent.push_back((key, made.clone()));
         made
+    }
+
+    /// A patch as the merge applies it: without the ops whose file ([`content::patch::IF_FILE`]) neither the game nor a
+    /// layer has. One a typed patch makes does not count: the merge asks before it applies those, and to make it here
+    /// could need the file being made. What the file is read from is noted, so a plan is kept only while it stays so.
+    fn without_absent<'p>(&self, p: &'p FolderPatch) -> Option<Cow<'p, Patch>> {
+        let mut patch = Cow::Borrowed(p.patch()?);
+        if patch.ops.iter().any(|op| op.if_file.is_some()) {
+            content::merge::without_absent(patch.to_mut(), &p.name, |file| {
+                self.note(file);
+                self.has_spelled(file, &self.tops(file))
+            });
+        }
+        Some(patch)
     }
 
     /// A row of a table, the table indexed at its first read and kept. The tables are the game's and those the layers

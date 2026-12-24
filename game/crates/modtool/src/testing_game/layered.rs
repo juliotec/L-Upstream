@@ -241,6 +241,10 @@ impl Layered {
                     if let Some(actor) = rel.strip_prefix("pack:") {
                         return served(actor);
                     }
+                    // (a file the mod makes on the player's PC: taken as there, as the rows above take it)
+                    if rel.starts_with("has:") {
+                        return Some(Vec::new());
+                    }
                     if rel.contains(':') {
                         return None;
                     }

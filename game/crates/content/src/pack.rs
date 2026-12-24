@@ -27,7 +27,8 @@
 //! **Reading the stage's files.** The builder reads what a spec names through a reader the caller gives (`rel` to
 //! bytes, `None` when there is none): a patch file by its path in the stage's folder, `"pack:<actor>"` that actor's
 //! pack (decompressed) for an `add-from` or a `component-from`, and `"schema:ainb"` the player's game's tree schema for a tree that adds
-//! nodes ([`crate::ainb`]).
+//! nodes ([`crate::ainb`]). `"has:<path>"` asks whether the layers or the game have a RomFS file (`Some`, empty, when
+//! they do), for a component change that needs one ([`patch::IF_FILE`]).
 //!
 //! The behaviour-tree lines (`tree`) are Phase 5's behaviour-tree calls: ported from C that never ran in the game.
 
@@ -1387,6 +1388,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         .filter(|(_, (l, _))| l.kind != LineKind::Tree)
         .partition(|(_, (l, _))| matches!(l.kind, LineKind::AddFrom | LineKind::ComponentFrom));
     let mut sets: Vec<(usize, String, String)> = Vec::with_capacity(s.lines.len());
+    let mut left_out = false;
     for (i, (l, add)) in others.into_iter().chain(add_lines) {
         let no_component = || PackError::NoComponent { actor: s.from.clone(), reference: l.reference.clone() };
         let (reference, value) = match l.kind {
@@ -1454,7 +1456,8 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                     None => Err("cannot be read".to_owned()),
                     Some(text) => Patch::parse(&text).map_err(|e| e.to_string()),
                 };
-                let p = p.map_err(|why| PackError::Changes { reference: used.clone(), why })?;
+                let mut p = p.map_err(|why| PackError::Changes { reference: used.clone(), why })?;
+                left_out |= !p.without_absent(|file| read(&format!("has:{file}")).is_some()).is_empty();
                 patch_doc(&mut b, &mut comp, &p, &used, 0)?;
                 let name = renamed(&from_member, &s.name)
                     .ok_or_else(|| PackError::NoType { actor: s.from.clone(), member: from_member.clone() })?;
@@ -1505,7 +1508,12 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         Err(sarc::SarcError::TooLarge) => return Err(PackError::PackTooLarge),
         Err(_) => return Err(PackError::PackUnreadable),
     };
-    let archive = out.archive.ok_or(PackError::NothingPut)?;
+    let archive = match out.archive {
+        Some(archive) => archive,
+        // (a changed game actor whose changes all need a file that is not there: its pack as it is)
+        None if left_out => base.to_vec(),
+        None => return Err(PackError::NothingPut),
+    };
     // (a member the pack has with these bytes already is put: a changed game actor's ActorParam whose references all
     // stay the same, its own file changed in place under its own name)
     if let Some(i) = out.status.iter().position(|s| *s == PutStatus::Not) {

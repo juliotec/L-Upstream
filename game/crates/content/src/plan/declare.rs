@@ -356,15 +356,21 @@ pub(super) fn anim_from(v: &Json) -> Option<&str> {
     str_field(v, "from")
 }
 
+/// The animation file the mod makes on the player's PC an animation names (its "made": `Model/<name>.anim.bfres.zs`).
+pub(super) fn anim_made(v: &Json) -> Option<&str> {
+    v.as_object()?;
+    str_field(v, "made")
+}
+
 /// Whether an animation goes after the game's ("order": "last").
 pub(super) fn anim_last(v: &Json) -> bool {
     str_field(v, "order") == Some("last")
 }
 
 /// An actor's "animations": animation files of the mod's (.anim.bfres or .anim.bfres.zs, or `{ file, order }`), each
-/// served as `Model/<word>_<id>_A<n>.anim.bfres.zs`, or the game's (`{ game, order }` one file, `{ from, order }` another
-/// game actor's), at most 8, put in its AnimationParam's AnimationResources and its ActorInfo row's, before the game's
-/// ("first", when left out) or after them ("last").
+/// served as `Model/<word>_<id>_A<n>.anim.bfres.zs`, one its patches or aliases make (`{ made, order }`), or the game's
+/// (`{ game, order }` one file, `{ from, order }` another game actor's), at most 8, put in its AnimationParam's
+/// AnimationResources and its ActorInfo row's, before the game's ("first", when left out) or after them ("last").
 fn anims_ok(d: &Json, what: &str) -> R {
     let Some(a) = d.get("animations") else { return Ok(()) };
     let list = a.as_array().unwrap_or_default();
@@ -393,9 +399,9 @@ fn anims_ok(d: &Json, what: &str) -> R {
     }
     for m in list {
         if m.as_object().is_some() {
-            only(m, &["file", "game", "from", "order"], "an animation")?;
-            if ["file", "game", "from"].into_iter().filter(|k| m.get(k).is_some()).count() > 1 {
-                bail!("{what}'s animation has one of \"file\", \"game\" and \"from\"");
+            only(m, &["file", "game", "made", "from", "order"], "an animation")?;
+            if ["file", "game", "made", "from"].into_iter().filter(|k| m.get(k).is_some()).count() > 1 {
+                bail!("{what}'s animation has one of \"file\", \"game\", \"made\" and \"from\"");
             }
         }
         let f = if let Some(name) = anim_game(m).or_else(|| anim_from(m)) {
@@ -407,6 +413,15 @@ fn anims_ok(d: &Json, what: &str) -> R {
                 );
             }
             name
+        } else if let Some(name) = anim_made(m) {
+            if !game_name_ok(name) || names_a_word(name) {
+                bail!(
+                    "{what}'s animation \"{}\": \"made\" is the name of an animation file your mod makes on the \
+                     player's PC (Model/<name>.anim.bfres.zs), without its folder and ending",
+                    cut(name, 60)
+                );
+            }
+            name
         } else if let Some(f) =
             anim_file(m).filter(|f| file_ok(f) && (f.ends_with(".anim.bfres") || f.ends_with(".anim.bfres.zs")))
         {
@@ -414,7 +429,7 @@ fn anims_ok(d: &Json, what: &str) -> R {
         } else {
             bail!(
                 "{what}'s animations are .anim.bfres (or .anim.bfres.zs) files in the mod's folder, or {{ file, order }}, \
-                 {{ game, order }} or {{ from, order }}"
+                 {{ game, order }}, {{ made, order }} or {{ from, order }}"
             );
         };
         if opt_enum(m, "order", &["first", "last"]).is_none() {
@@ -2599,6 +2614,25 @@ mod tests {
         assert!(refused(&mut c, format!(r#"{{"id": "A", "from": "Npc_{word}_B"}}"#)).contains("declared before it"));
         let first = c.declare("actor", br#"{"id": "B", "from": "Npc_Villager"}"#).unwrap();
         c.declare("actor", format!(r#"{{"id": "A", "from": "{first}"}}"#).as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn an_animation_the_mod_makes_is_named_as_the_games_are() {
+        let of = |anims: &str| {
+            let def = format!(r#"{{"id": "A", "from": "Npc_Villager", "animations": [{anims}]}}"#);
+            Content::new("a/b", "").declare("actor", def.as_bytes()).map(drop).map_err(|e| e.to_string())
+        };
+        assert_eq!(of(r#"{"made": "Boss_Animation"}, {"made": "Other", "order": "last"}"#), Ok(()));
+        for bad in ["Model/Boss", "Boss.anim.bfres", "", "M14cee539_A_A0"] {
+            let e = of(&format!(r#"{{"made": "{bad}"}}"#)).unwrap_err();
+            assert!(e.contains("\"made\" is the name of an animation file your mod makes"), "{bad}: {e}");
+        }
+        for two in [r#""game": "X""#, r#""from": "Npc_Elder""#, r#""file": "a.anim.bfres""#] {
+            let e = of(&format!(r#"{{"made": "Boss", {two}}}"#)).unwrap_err();
+            assert!(e.contains("one of \"file\", \"game\", \"made\" and \"from\""), "{e}");
+        }
+        assert!(of(r#"{"made": "Boss", "order": "middle"}"#).unwrap_err().contains("\"order\" is \"first\""));
+        assert!(of(r#"{"made": 3}"#).is_err());
     }
 
     #[test]

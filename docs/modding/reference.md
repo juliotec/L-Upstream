@@ -4501,7 +4501,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 actor(def: value) -> string
 ```
 
-A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s.
+A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s.
 
 | | |
 |---|---|
@@ -11036,6 +11036,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.actor` | function |
 | `content.actor.character` | option |
 | `content.actor.gameAnimations` | option |
+| `content.actor.madeAnimations` | option |
 | `content.alias` | function |
 | `content.change` | function |
 | `content.changeActor` | function |

@@ -5,8 +5,8 @@ use std::f64::consts::PI;
 
 use super::curve;
 use super::declare::{
-    Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, hex_color, holds_hands, icon_file,
-    model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files, path_knots, path_stops,
+    Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, anim_made, hex_color, holds_hands,
+    icon_file, model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files, path_knots, path_stops,
     place_file, range_of, ref_stem, routine_actions, routine_door, routine_spot, routine_states, schedule_file,
     skin_file, skin_format, texture_name_of,
 };
@@ -427,12 +427,14 @@ fn text_for<'a>(v: Option<&'a Json>, archive: &str, dflt: &str) -> Option<&'a st
 }
 
 /// An animation file an actor gets: its name (its `ModelProjectName`), whether it goes after the actor's own, the file
-/// of the mod's it is (`None`: the game's), and the `RetargetModel` of a game file another actor plays retargeted.
+/// of the mod's it is (`None`: the game's, or one the mod makes), whether it is one the mod's patches or aliases make
+/// (the merge names it only when it is there), and the `RetargetModel` of a game file another actor plays retargeted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AnimOf<'c> {
     project: String,
     last: bool,
     file: Option<&'c str>,
+    made: bool,
     retarget: Option<String>,
 }
 
@@ -649,7 +651,10 @@ impl Content {
                 if files.reads_files() && !files.has(&animation_path(name)) {
                     return Err(format!("the game has no animation file {}", animation_path(name)));
                 }
-                out.push(AnimOf { project: name.to_owned(), last, file: None, retarget: None });
+                out.push(AnimOf { project: name.to_owned(), last, file: None, made: false, retarget: None });
+            } else if let Some(name) = anim_made(m) {
+                // (made after this stage: the merge says whether it is there)
+                out.push(AnimOf { project: name.to_owned(), last, file: None, made: true, retarget: None });
             } else if let Some(from) = anim_from(m) {
                 let files = game()?;
                 let theirs = files.animations_of(from)?;
@@ -670,18 +675,19 @@ impl Content {
                     }
                     // (a file it plays retargeted is retargeted in the copy too, from the same model)
                     let retarget = retargets.iter().find(|(p, _)| *p == project).map(|(_, m)| m.clone());
-                    out.push(AnimOf { project, last, file: None, retarget });
+                    out.push(AnimOf { project, last, file: None, made: false, retarget });
                 }
             } else {
                 let project = format!("{}_{}_A{k}", self.word, e.id);
-                out.push(AnimOf { project, last, file: anim_file(m), retarget: None });
+                out.push(AnimOf { project, last, file: anim_file(m), made: false, retarget: None });
             }
         }
         Ok(out)
     }
 
     /// The animation files the mod gives an actor: its own "animations", those of the actors of the mod's it copies
-    /// (their lists are copied with them), and a game actor's change's; and whether one of them is a file of the mod's.
+    /// (their lists are copied with them), and a game actor's change's; and whether one of them is a file of the mod's,
+    /// shipped or made.
     fn given(&self, anims: &Anims<'_>, actor: &str) -> (Vec<String>, bool) {
         let mut names: Vec<&str> = self.copied(actor).map(|e| e.name.as_str()).collect();
         if names.is_empty() {
@@ -691,7 +697,7 @@ impl Content {
         let mut brings = false;
         for (_, list) in anims.iter().filter(|(of, _)| names.contains(of)) {
             for a in list {
-                brings |= a.file.is_some();
+                brings |= a.file.is_some() || a.made;
                 out.push(a.project.clone());
             }
         }
@@ -699,8 +705,14 @@ impl Content {
     }
 
     /// Where each of an actor's animations goes in its list (`AnimationResources/<n>` before the game's, `/-` after),
-    /// and the animation.
+    /// and the animation. With one the mod makes, which the merge leaves out when it is not there, no place counts on
+    /// another: those before the game's go in at the start, the last of them first.
     fn animation_places<'a, 'c>(anims: &'a [AnimOf<'c>]) -> Vec<(String, &'a AnimOf<'c>)> {
+        if anims.iter().any(|a| a.made) {
+            let first = anims.iter().rev().filter(|a| !a.last).map(|a| ("AnimationResources/0".to_owned(), a));
+            let last = anims.iter().filter(|a| a.last).map(|a| ("AnimationResources/-".to_owned(), a));
+            return first.chain(last).collect();
+        }
         let mut first = 0;
         anims
             .iter()
@@ -717,7 +729,8 @@ impl Content {
     }
 
     /// An animation's entry in an `AnimationResources` list: its name, and a retargeted file's retargeting (the
-    /// component's entry names its model; the row's says only that it is one, as the game's rows do).
+    /// component's entry names its model; the row's says only that it is one, as the game's rows do). One the mod makes
+    /// has its op's condition after it: the file is there ([`crate::patch::IF_FILE`]).
     fn animation_entry(b: &mut Buf, a: &AnimOf<'_>, row: bool) {
         b.s("{\"ModelProjectName\": ");
         b.js(&a.project);
@@ -729,6 +742,10 @@ impl Content {
             }
         }
         b.s("}");
+        if a.made {
+            b.s(&format!(", \"{}\": ", crate::patch::IF_FILE));
+            b.js(&animation_path(&a.project));
+        }
     }
 
     /// What to say of a character that would look wrong without it: one that walks with no clip of a walk, or stands
@@ -1868,7 +1885,13 @@ impl Content {
             p.s(&format!("\n  {{\"op\": \"add\", \"path\": \"{path}\", \"value\": "));
             Self::animation_entry(&mut p, a, false);
             p.s("}");
-            spec.push_str(&format!("anim {}\n", animation_path(&a.project)));
+        }
+        for a in anims {
+            let path = animation_path(&a.project);
+            spec.push_str(&format!("anim {path}\n"));
+            if a.made {
+                spec.push_str(&format!("made {path}\n"));
+            }
         }
         p.s("\n]}\n");
         o.emit(format!("packs/{}/AnimationRef.json", e.name), p);
@@ -3395,7 +3418,7 @@ mod tests {
         let e = c.outputs(&Game::default()).unwrap_err();
         assert!(e.to_string().ends_with("this build reads no game files"), "{e}");
         let refused = |anims: &str| of(anims).map(|_| ()).unwrap_err().to_string();
-        assert!(refused(r#"{"game": "A", "from": "Npc_Elder"}"#).contains("one of \"file\", \"game\" and \"from\""));
+        assert!(refused(r#"{"game": "A", "from": "Npc_Elder"}"#).contains("one of \"file\", \"game\", \"made\" and"));
         assert!(refused(r#"{"game": "a/b"}"#).contains("the name of one of the game's animation files"));
         assert!(refused(r#"{"from": "Npc_M14cee539_Dancer"}"#).contains("a game actor whose animation files it takes"));
         // (none new: the actor is as it was)
@@ -3494,6 +3517,7 @@ mod tests {
         // (another actor's files have them; the mod's own may)
         assert_eq!(walker(r#", "animations": [{"from": "Npc_Elder"}]"#).notes(&tables(&game)), [""; 0]);
         assert_eq!(walker(r#", "animations": ["a.anim.bfres"]"#).notes(&tables(&game)), [""; 0]);
+        assert_eq!(walker(r#", "animations": [{"made": "Boss"}]"#).notes(&tables(&game)), [""; 0]);
         // (a copy of an actor with no schedule is no character, and with no game there is nothing to read)
         let mut pot = Content::new("a/b", "");
         pot.declare("actor", br#"{"id": "Pot", "from": "Obj_Pot"}"#).unwrap();
@@ -3534,6 +3558,8 @@ mod tests {
         };
         assert!(of("").unwrap_err().to_string().contains("has no run"));
         assert!(of(r#", "animations": [{"from": "Npc_Elder"}]"#).is_ok());
+        // (a file the mod makes may hold one, as one it ships may)
+        assert!(of(r#", "animations": [{"made": "Boss"}]"#).is_ok());
         // (an animation the game has not is the animations' error, not the patrol's)
         assert!(matches!(of(r#", "animations": [{"game": "Nobody"}]"#).unwrap_err(), OutputError::Animations { .. }));
         // (a game actor's run may be given by its change)

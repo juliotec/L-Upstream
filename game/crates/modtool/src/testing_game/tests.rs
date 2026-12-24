@@ -7844,6 +7844,48 @@ actor({ id: "Esc", from: "Enemy_Tilde", components: { Life: { "LifeParameters/A~
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// An animation file the mod makes on the player's PC is taken as made, in the actor's component and in its row: there
+/// is no game to make it from.
+#[test]
+fn a_made_animation_file_is_in_the_component_and_the_row_the_test_reads() {
+    let s = a_mod(
+        "content-made-animations",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+let n = 0;
+update.on(async () => {
+  if (++n !== 2) return;
+  for (const of of [await read.component(":Boss", "Animation"), await read.row("ActorInfo", ":Boss")]) {
+    log.info(`read ${of.AnimationResources.map((a) => a.ModelProjectName).join(" ")}`);
+  }
+});"#,
+        r#"export default { "both": async (game, assert) => {
+    const own = { AnimationResources: [{ IsRetarget: false, ModelProjectName: "Own", SubModelProjectNames: [] }] };
+    game.contentData({
+      tables: { ActorInfo: [{ __RowId: "Enemy_Octorok", ...own }] },
+      components: { Enemy_Octorok: { Animation: own } },
+    });
+    game.enterMap("test-field");
+    const said = () => game.logs.filter((l) => l.text.startsWith("read ")).map((l) => l.text);
+    await game.waitFor(() => said().length === 2, 60);
+    assert.deepEqual(said(), ["read First Own Last", "read First Own Last"]);
+  } };"#,
+    );
+    let perms = MANIFEST
+        .replace("\"ui.hud\"", "\"content.add\", \"content.read\"")
+        .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":");
+    s.write("mod.toml", crate::testing::toml_of(&perms));
+    s.write(
+        "src/content.js",
+        r#"import { actor } from "longshot/content";
+actor({ id: "Boss", from: "Enemy_Octorok", animations: [{ made: "First" }, { made: "Last", order: "last" }] });"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "both");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// The content module's sync reads (`read.rowSync`, `placementsSync`, `mapParamSync`, `mapPagesSync`) answer at the
 /// call from the test's `contentData`, as its entry's reads do, and the module declares from them; in the mod's own
 /// script they are a ContextError (docs/modding/content.md, "Reading the game's data").

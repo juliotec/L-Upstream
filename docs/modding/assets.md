@@ -8,9 +8,10 @@ game or one made from it.
 
 > **Preview, little of it run in the game yet.** The files are made after the game's own (read on a PC with the game: every
 > texture and model writer here re-makes the game's files byte for byte, or renames them leaving every other byte as it
-> was), and checked by game-free tests. One game run has shown [models from glTF](#models-from-gltf), with an image of the
-> mod's and with the game's textures; none has shown a skin on a game's own model, a `.bfres` model or a clip. What a run
-> must still confirm is in [docs/dev/reference/assets.md](../dev/reference/assets.md#what-a-game-run-has-to-confirm).
+> was), and checked by game-free tests. Game runs have shown [models from glTF](#models-from-gltf), with an image of the
+> mod's and with the game's textures, and a mod's [clips](#animations); none has shown a skin on a game's own model or a
+> `.bfres` model. What a run must still confirm is in
+> [docs/dev/reference/assets.md](../dev/reference/assets.md#what-a-game-run-has-to-confirm).
 
 The examples: [red-cucco](examples/red-cucco) (a skin) and [puffed-cucco](examples/puffed-cucco)
 (a clip).
@@ -238,7 +239,7 @@ import { actor } from "longshot/content";
 actor({
   id: "PuffedCucco",
   from: "Animal_Cucco",
-  animations: ["anims/puff.anim.bfres", { file: "anims/extra.anim.bfres", order: "last" }],
+  animations: ["anims/extra.anim.bfres", { file: "anims/puff.anim.bfres", order: "last" }],
 });
 ```
 
@@ -246,11 +247,11 @@ An actor's clips are in **animation files** its Animation component and its `Act
 `AnimationResources`; its animation state machine plays a clip **by name** (`Wait`, `Move_Walk`, `Jump`...).
 `animations` puts files in both lists for the new actor (at most 8; not with a change of its `Animation` component in
 `components`, which the list goes into): before the game's (`order: "first"`, when left out) or after them (`"last"`).
-Each is a file of the mod's (`.anim.bfres`, or `.anim.bfres.zs` already compressed), or one of the player's own game
-([below](#the-games-own-animations)). A clip of
-yours named as one the actor plays already can be played in its place, and the actor's other clips stay the game's. Which
-of two clips of one name the game plays (the first file's or the last's) is one of the things a game run has to say: try
-`"first"`, and `"last"` if yours is not the one played. New names are only played by a state machine that names them,
+Each is a file of the mod's (`.anim.bfres`, or `.anim.bfres.zs` already compressed), one of the player's own game
+([below](#the-games-own-animations)), or one your mod makes from the game's
+([below](#an-animation-file-your-mod-makes)). A clip of yours named as one the actor plays already is played in its
+place when your file is the last to have it (`order: "last"`: in a game run, of two clips of one name the last file's
+was played), and the actor's other clips stay the game's. New names are only played by a state machine that names them,
 which is not editable yet ([what is next](#what-is-not-yet)).
 
 The start checks each file (an animation file, inside its bounds) against the actor's model and says, in the log, which
@@ -294,6 +295,63 @@ of the game's ships, and a name the player's game does not have is the stage's e
   seen to stay where it was placed, though one of the game's floats along with none), and one of them, or a new actor
   with a schedule, with no way of standing (`Def_Wait`, `Wait`). An actor that brings animation files of the mod's is not
   looked at: they may hold the clip.
+
+### An animation file your mod makes
+
+A file changed from one of the game's cannot ship whole: it goes out as an [asset patch](files.md#asset-patches), and
+the player's PC makes it from their own game. To keep the game's own file as it is, make yours at a new path, with a
+patch that names [the game's files it is made from](files.md#a-file-made-from-several) (one is enough). With your
+finished file at `extracted-assets/Model/Boss_Animation.anim.bfres` in your mod's folder:
+
+```text
+Longshot.exe mod asset diff Model/Boss_Animation.anim.bfres.zs --from Model/SomeEnemy_Animation.anim.bfres
+```
+
+Then name it with `made`:
+
+```ts
+import { actor } from "longshot/content";
+
+actor({
+  id: "Boss",
+  from: "Enemy_SomeEnemy",
+  // Model/Boss_Animation.anim.bfres.zs, its clips played in place of the game's of the same names
+  animations: [{ made: "Boss_Animation", order: "last" }],
+});
+```
+
+- `made` is the file's name, without its folder and ending. `changeActor` takes it too. Ask for it in the manifest with
+  `content.actor.madeAnimations`, beside the patch's own `content.patch.assetSources`: an older Longshot refuses the
+  word, and none of your content is added there.
+- **A file that was not made is left out.** The game does not add an actor whose list names a file that is not there, so
+  Longshot looks once the asset patches are applied (a file that only a
+  [typed patch](files.md#typed-patches-changing-keys-not-whole-files) makes does not count). If the patch was refused (a
+  game update changed a file it is made from) or the name is mistyped, the actor is added with its other changes and
+  without the file, and the log says so: `Model/Boss_Animation.anim.bfres.zs is not there, and the actor does without
+  it`. It gets the file at the first start that makes it.
+- `made` has the file's own capital and small letters: with `boss_animation` the file above is left out as one that is
+  not there, and the log gives its right name.
+- A file at that path counts whoever has it: your mod's patch, [alias](content.md#a-game-file-at-another-path-alias) or
+  `romfs/`, another mod's, or the game's. An alias's copy is there even when a patch on it is refused, so the actor then
+  gets the game's clips as they are.
+- `mod test` has no game to make the file from, and takes it as made.
+
+**What a clip sets off is in another file.** The footsteps, weapon trails and other events of the game's clips are not in
+the animation file: they are in `AnimationEvent/Animation/<animation file's name>.anim.baev.zs`, by the clips' names. A
+file of clips under a new name has none until your mod puts one there. For clips that keep the game's names, that can be
+a copy of the game's own:
+
+```ts
+import { alias } from "longshot/content";
+
+alias({
+  from: "AnimationEvent/Animation/SomeEnemy_Animation.anim.baev.zs",
+  to: "AnimationEvent/Animation/Boss_Animation.anim.baev.zs",
+});
+```
+
+A game run loaded it beside the animation file; whether each sound and trail then plays was not checked. A clip with a
+new name has no events in it, and a clip whose timing you changed keeps the times of the game's.
 
 ### Making a clip: glTF and `mod anim`
 

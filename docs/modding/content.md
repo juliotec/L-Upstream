@@ -145,8 +145,9 @@ declared before it. It behaves as the actor it copies; what you change is its pa
   row and their values. Its rows are copies of the copied actor's, set where the row has the path, added where not; a
   relative value (`{ $mul: 2 }`, below) changes the copy's number.
 - **`model`**: a model of yours (below), in place of the copied one.
-- **`skin`**: images of yours in place of textures of the copied model, and **`animations`**: animation files it gets, yours
-  or the game's own: a character's that has no walk, say, from one that does ([Assets](assets.md#the-games-own-animations)).
+- **`skin`**: images of yours in place of textures of the copied model, and **`animations`**: animation files it gets: yours,
+  one your mod makes from the game's ([Assets](assets.md#an-animation-file-your-mod-makes)), or the game's own: a
+  character's that has no walk, say, from one that does ([Assets](assets.md#the-games-own-animations)).
 - **`name`**, **`holds`** and **`range`**: a character's, [below](#characters).
 
 It behaves as what it copies, unless you give it a behaviour of your own: a [scripted component](behaviour.md) (`scripts`)
