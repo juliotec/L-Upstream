@@ -1343,5 +1343,11 @@
   "Auto (FSR 4 FG)": "Auto (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "AMD FSR 4-framegeneratie (ML), gemaakt uit de diepte, beweging en camera van de scène (tot 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "FSR 4 FG kan niet draaien op deze configuratie: FSR 3.1 FG maakt de frames in plaats daarvan.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation draait op 2x."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation draait op 2x.",
+  "Lens of Truth eye": "Oog van de Lens der Waarheid",
+  "Match the reveal": "Zoals de onthulling",
+  "Fill the screen": "Scherm vullen",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "Het oog zo breed als wat de Lens laat zien: op een scherm breder dan 16:9 smaller dan het scherm.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "Het oog met het scherm uitgerekt, zoals bij 16:9: breder dan wat de Lens laat zien op een scherm breder dan 16:9, smaller bij 16:10 en 4:3.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "Het paarse oog dat de Lens der Waarheid tekent op een scherm dat niet 16:9 is. Zoals de onthulling houdt het zo breed als het gebied dat de Lens onthult, dat het spel voor 16:9 afmeet. Scherm vullen past het aan de breedte van je scherm aan, zoals het spel het bij 16:9 tekent: op een breder scherm verschijnen verborgen dingen alleen in het midden ervan, bij 16:10 en 4:3 ook net voorbij de zijkanten. Werkt na een herstart."
 }

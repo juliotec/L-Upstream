@@ -476,6 +476,25 @@ abi = ["renderer", "host"]
 place = { tab = "display", section = "output", order = 10 }
 
 [[settings]]
+# (the eye's fragment program as the game's, its ring and swirl too, where it is Fill the screen: vk_shader.cpp
+# lens_eye_left, gpu/vk/eden/shader_recompiler/ir_opt/lens_eye_pass.h; in the eye's program key, so only that program
+# is translated again)
+id = "lens_of_truth_eye"
+type = "choice"
+options = [
+  { label = "Match the reveal", hint = "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen." },
+  { label = "Fill the screen", hint = "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3." },
+]
+default = 0
+label = "Lens of Truth eye"
+help = "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "display", section = "output", order = 15 }
+
+[[settings]]
 id = "output_res"
 hintWhen = [
   { when = "value >= 1 && output.compare == 1", text = "Your own size, from Custom output size below." },

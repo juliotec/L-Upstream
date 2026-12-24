@@ -223,6 +223,7 @@ struct Code {
     // (longshot) a fragment stage: the words its code holds, for the mods' CURVE hooks' constants (curve_for)
     bool has_words = false;
     program_hooks::Words words;
+    bool lens_eye_scale = false;   // (longshot) a fragment stage: it holds the Lens of Truth's eye's scale (lens_eye_left)
     // (longshot) fragment: the program asks to run after its depth and stencil tests (GLSL's layout(early_fragment_tests)):
     // control section +0x5b. Set only in programs that write no depth (+0x58, +0x59 and +0x5f are set in those that do)
     bool early_fragment_tests = false;
@@ -321,6 +322,7 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t k
     std::memcpy(&st, ctl + 0x56, 2);
     c.key = key;
     c.stage = st;
+    if (st == 1) c.lens_eye_scale = Shader::Optimization::HoldsLensEyeScale(area.data(), area.size());
     if (st == 1) c.words = program_hooks::Words::of(area.data(), area.size()), c.has_words = true;
     c.early_fragment_tests = st == 1 && ctl[0x5b] != 0;
     if (st == 6 || st == 7) {
@@ -1015,15 +1017,29 @@ struct Translation {
     }
 };
 
-std::unique_ptr<Translation> translate(Env& env, bool graphics, bool one_exit = false) {
+/// (longshot) The Lens of Truth eye row (system/graphics:lens_of_truth_eye) at Fill the screen, as the run started (it
+/// applies after a restart): the eye's programs left as the game's, stretched with the picture (lens_eye_pass.h)
+bool lens_eye_fills() { return settings_start().lens_of_truth_eye == 1; }
+/// Whether this fragment stage's eye is left as the game's: the row fills, and the stage holds the eye's 16:9 / 1.4
+/// (HoldsLensEyeScale). Its program's key and its translation both ask this, so a program left as the game's is never kept
+/// under the default's key, whoever makes it (a draw, or the preparation from the seed). In the key only then: every other
+/// program keeps its key and its cache when the row changes
+bool lens_eye_left(const Code* fs) { return fs && fs->lens_eye_scale && lens_eye_fills(); }
+uint64_t lens_eye_keyed(uint64_t key, const Code* fs) {
+    return lens_eye_left(fs) ? hash_bytes("lens-fill", 9, key) : key;
+}
+std::unique_ptr<Translation> translate(Env& env, bool graphics, bool one_exit = false, bool eye_left = false) {
     auto t = std::make_unique<Translation>();
     // (NVN2 task / mesh programs get one exit: their counts are set there, as Eden's pipeline cache does)
     Shader::Maxwell::Flow::CFG cfg{env, t->pools->flow_blocks,
                                    env.StartAddress() + (graphics ? static_cast<u32>(sizeof(Shader::ProgramHeader)) : 0u),
                                    one_exit};
     t->program = Shader::Maxwell::TranslateProgram(t->pools->insts, t->pools->blocks, env, cfg, host_info());
-    // (longshot) the Lens of Truth's eye at the picture's shape (lens_eye_pass.h): its fragment program, whichever pipeline draws it
-    if (graphics && t->program.stage == Shader::Stage::Fragment && !Shader::Optimization::LensEyePass(t->program)) t->lens_eye = true;
+    // (longshot) the Lens of Truth's eye at the picture's shape (lens_eye_pass.h): its fragment program, whichever pipeline draws
+    // it. The Lens of Truth eye row at Fill the screen: found, left as the game's (eye_left: lens_eye_left, as in its key)
+    if (graphics && t->program.stage == Shader::Stage::Fragment &&
+        !Shader::Optimization::LensEyePass(t->program, !eye_left))
+        t->lens_eye = true;
     return t;
 }
 
@@ -1738,6 +1754,7 @@ uint64_t graphics_key(const Code& vs, const Code* fs, const uint32_t vattr[16], 
                       const program_hooks::Curve* curve = nullptr) {
     uint64_t key = vs.key ^ (fs ? fs->key * 31 : 0);
     if (curve) key = hash_bytes(&curve->hash, sizeof curve->hash, hash_bytes("curve", 5, key));
+    key = lens_eye_keyed(key, fs);
     for (int i = 0; i < 16; i++) {
         const auto used = header_of(vs).vtg.InputGeneric((size_t)i);
         const bool read = used[0] || used[1] || used[2] || used[3];
@@ -1751,6 +1768,7 @@ uint64_t mesh_key(const Code* task, const Code& mesh, const Code* fs, const Code
     uint64_t key = hash_bytes("mesh", 4, mesh.key);
     if (task) key = key * 1099511628211ull ^ task->key;
     if (fs) key = key * 1099511628211ull ^ fs->key;
+    key = lens_eye_keyed(key, fs);
     if (prim) key = hash_bytes(prim->sph, sizeof prim->sph, key);
     uint8_t written[8];
     written_types(fs, color_types, written);
@@ -2414,10 +2432,15 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             std::unique_ptr<Translation> fs;
             if (fsc) {
                 Env fs_env{s, *fsc, Shader::Stage::Fragment};
-                fs = translate(fs_env, true);
+                fs = translate(fs_env, true, false, lens_eye_left(fsc));
                 questions += fs_env.texture_questions;
             }
-            if (fs && fs->lens_eye) {   // (the eye's ring narrowed with it: lens_eye_pass.h)
+            if (fs && fs->lens_eye && lens_eye_left(fsc)) {   // (the row's Fill the screen: the ring stays the game's with the eye)
+                static std::atomic<int> told{0};
+                if (told++ < 4)
+                    logf("vk: program %016llx: the Lens of Truth's eye left as the game's, stretched with the picture (the Lens of "
+                         "Truth eye row is Fill the screen)", (unsigned long long)p.key);
+            } else if (fs && fs->lens_eye) {   // (the eye's ring narrowed with it: lens_eye_pass.h)
                 const char* swirl = nullptr;
                 const char* why = Shader::Optimization::LensEyeVertexPass(vs->program, &swirl);
                 static std::atomic<int> told{0};
@@ -2736,7 +2759,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
         }
         if (fsc) {
             Env fenv{s, *fsc, Shader::Stage::Fragment};
-            auto fs = translate(fenv, true);
+            auto fs = translate(fenv, true, false, lens_eye_left(fsc));
             questions += fenv.texture_questions;
             Shader::RuntimeInfo frt{};
             // (what the mesh program stores, and its per-primitive generics: Eden's MakeRuntimeInfo)
@@ -3337,6 +3360,7 @@ struct SeedStage {
     uint64_t key = 0;
     uint32_t stage = 0, end = 0;
     size_t control = 0, code = 0;
+    bool lens_eye_scale = false;   // (as Code's: parse_code)
     uint8_t sph[sizeof(Shader::ProgramHeader)]{};
 };
 struct Seed {
@@ -3404,6 +3428,7 @@ size_t seed_open() {
         if (seed_check) seed_keys.insert(st.key);
         seed.index.emplace(st.key, (uint32_t)(&st - seed.stages.data()));
         std::memcpy(st.sph, seed.blob.data() + st.code, std::min<size_t>(sizeof st.sph, st.end));
+        st.lens_eye_scale = (st.stage & 7) == 1 && Shader::Optimization::HoldsLensEyeScale(seed.blob.data() + st.code, st.end);
     }
     seed.programs.resize(nprograms);
     for (auto& list : seed.programs) {
@@ -3481,7 +3506,10 @@ std::unique_ptr<Program> seed_translate(const SeedStage* const by_stage[8], cons
     // the key first, from what the stages say of themselves: a program kept already is only read back
     Code head[8];   // (the back end's Code is a large object only once parsed)
     for (int k = 0; k < 8; k++)
-        if (by_stage[k]) head[k].key = by_stage[k]->key, std::memcpy(head[k].sph, by_stage[k]->sph, sizeof head[k].sph);
+        if (by_stage[k]) {
+            head[k].key = by_stage[k]->key, head[k].lens_eye_scale = by_stage[k]->lens_eye_scale;
+            std::memcpy(head[k].sph, by_stage[k]->sph, sizeof head[k].sph);
+        }
     const Code* fs_head = by_stage[1] ? &head[1] : nullptr;
     const uint64_t key = by_stage[5] ? by_stage[5]->key
                          : by_stage[7] ? mesh_key(by_stage[6] ? &head[6] : nullptr, head[7], fs_head, nullptr, color_types)
@@ -3965,6 +3993,7 @@ Code parse_code_head(const uint8_t* ctl, const std::vector<uint8_t>& area, uint6
     std::memcpy(&st, ctl + 0x56, 2);
     c.key = key;
     c.stage = st;
+    if (st == 1) c.lens_eye_scale = Shader::Optimization::HoldsLensEyeScale(area.data(), area.size());
     if (st == 1) c.words = program_hooks::Words::of(area.data(), area.size()), c.has_words = true;   // (as parse_code)
     const bool graphics = st != 5;
     if (graphics) std::memcpy(c.sph, area.data(), std::min<size_t>(sizeof c.sph, area.size()));

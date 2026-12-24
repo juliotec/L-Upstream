@@ -147,6 +147,7 @@ pub const LAYOUT_TEXT: &str = concat!(
     "gpu_device_id char 512\n",
     "headset int32_t 0\n",
     "ultrawide int32_t 0\n",
+    "lens_of_truth_eye int32_t 0\n",
     "output_res_w int32_t 0\n",
     "output_res_h int32_t 0\n",
     "handheld_profile int32_t 0\n",
@@ -513,6 +514,7 @@ pub struct LsSettings {
     pub gpu_device_id: [u8; 512],
     pub headset: i32,
     pub ultrawide: i32,
+    pub lens_of_truth_eye: i32,
     pub output_res_w: i32,
     pub output_res_h: i32,
     pub handheld_profile: i32,
@@ -714,7 +716,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 330] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 331] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -851,6 +853,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 330] = [
     ("gpu_device", "gpu", &["renderer"], true),
     ("headset", "int", &["renderer", "host"], true),
     ("ultrawide", "aspect", &["renderer", "host"], true),
+    ("lens_of_truth_eye", "int", &["renderer"], true),
     ("output_res", "size", &["renderer", "host"], true),
     ("handheld_profile", "int", &["renderer", "host"], true),
     ("quality_preset", "int", &["renderer"], false),
@@ -1197,6 +1200,7 @@ impl LsSettings {
             gpu_device_id: [0; 512],
             headset: 0,
             ultrawide: 0,
+            lens_of_truth_eye: 0,
             output_res_w: 0,
             output_res_h: 0,
             handheld_profile: 0,
@@ -1538,6 +1542,7 @@ impl LsSettings {
             "gpu_device" => self.gpu_device = v,
             "headset" => self.headset = v,
             "ultrawide" => self.ultrawide = v,
+            "lens_of_truth_eye" => self.lens_of_truth_eye = v,
             "handheld_profile" => self.handheld_profile = v,
             "quality_preset" => self.quality_preset = v,
             "memory_budget" => self.memory_budget = v,
@@ -1876,6 +1881,7 @@ impl LsSettings {
             "gpu_device" => self.gpu_device,
             "headset" => self.headset,
             "ultrawide" => self.ultrawide,
+            "lens_of_truth_eye" => self.lens_of_truth_eye,
             "handheld_profile" => self.handheld_profile,
             "quality_preset" => self.quality_preset,
             "memory_budget" => self.memory_budget,

@@ -27,11 +27,18 @@
 // the picture's width, so on a wider picture the eye's green swirl, which that noise moves, was stretched sideways (its
 // sparkles dashes, 1.75 times as wide as high at 32:9). Its u is given the vertex's place on the picture in half heights in
 // 16:9's terms, 0.5 + x (the ring's, narrowed) times the shape over 16:9 / 2: the noise as big on every shape, the game's at 16:9.
+//
+// The Lens of Truth eye row (system/graphics:lens_of_truth_eye) at Fill the screen leaves both programs as the game's: the
+// eye stretched with the picture, as at 16:9 (79 % of its width), past the reveal's sides on a wider one. LensEyePass then
+// only finds the eye (change false); vk_shader.cpp keys the eye's program by the row, so it alone is translated again.
 
 #pragma once
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <string>
 #include <unordered_map>
@@ -60,8 +67,22 @@ inline bool IsImm(const IR::Value& v, float f) {
 
 } // namespace lens_eye_detail
 
-/// The eye's x scale made the picture's shape over 1.4; nullptr when made, else why this program is not the eye's
-inline const char* LensEyePass(IR::Program& program) {
+/// Whether a fragment stage's bytes (its code and constants) hold the eye's 16:9 / 1.4 as an aligned word: exact, for the
+/// program's key. Every reader of a stage asks it of the same bytes, so a preparation's key is a draw's
+inline bool HoldsLensEyeScale(const std::uint8_t* bytes, std::size_t size) {
+    constexpr auto scale = std::bit_cast<std::uint32_t>(lens_eye_detail::kEyeScale);
+    for (std::size_t at = 0; at + sizeof scale <= size; at += sizeof scale) {
+        std::uint32_t word;
+        std::memcpy(&word, bytes + at, sizeof word);
+        if (word == scale) return true;
+    }
+    return false;
+}
+
+/// The eye's x scale made the picture's shape over 1.4; nullptr when made, else why this program is not the eye's.
+/// change false (the Lens of Truth eye row's Fill the screen): the eye only found, the program left as the game's, its eye
+/// stretched with the picture as at 16:9; nullptr when found
+inline const char* LensEyePass(IR::Program& program, bool change = true) {
     using namespace lens_eye_detail;
     if (program.stage != Stage::Fragment) return "not a fragment program";
     if (!((program.info.constant_buffer_mask >> kCameraBank) & 1)) return "no camera bank";
@@ -96,6 +117,7 @@ inline const char* LensEyePass(IR::Program& program) {
         }
     }
     if (!eye) return "no eye";
+    if (!change) return nullptr;
     // (the picture's shape, once at the program's start, where every use of it is reached from)
     IR::Block* const entry{program.post_order_blocks.empty() ? program.blocks.front() : program.post_order_blocks.back()};
     auto& list{entry->Instructions()};

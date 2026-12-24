@@ -146,5 +146,22 @@ why = "emit_spirv.h declares Wmma16Fits, which the network gate asks"
 # (test_lens_eye_pass: every graphics fragment translation runs the eye pass, and the eye's vertex program its ring)
 [[rule]]
 file = "gpu/vk/vk_shader.cpp"
-has = ["LensEyePass(t->program)", "graphics && t->program.stage == Shader::Stage::Fragment", "LensEyeVertexPass(vs->program, &swirl)"]
-why = "translate runs the Lens of Truth eye pass on graphics fragment programs, and the eye's vertex program gets its ring"
+has = ["LensEyePass(t->program, !eye_left)", "graphics && t->program.stage == Shader::Stage::Fragment", "LensEyeVertexPass(vs->program, &swirl)"]
+why = "translate runs the Lens of Truth eye pass on graphics fragment programs (only finding the eye where it is left as the game's), and the eye's vertex program gets its ring"
+
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["if (curve) key = hash_bytes(&curve->hash, sizeof curve->hash, hash_bytes(\"curve\", 5, key));\n    key = lens_eye_keyed(key, fs);",
+       "if (fs) key = key * 1099511628211ull ^ fs->key;\n    key = lens_eye_keyed(key, fs);",
+       "return lens_eye_left(fs) ? hash_bytes(\"lens-fill\", 9, key) : key;",
+       "fs = translate(fs_env, true, false, lens_eye_left(fsc));",
+       "auto fs = translate(fenv, true, false, lens_eye_left(fsc));",
+       "if (fs && fs->lens_eye && lens_eye_left(fsc)) {"]
+why = "graphics_key, mesh_key, both fragment translations and the ring ask the same question of the eye's stage: an eye left as the game's is never kept under the default's key"
+
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["st.lens_eye_scale = (st.stage & 7) == 1 && Shader::Optimization::HoldsLensEyeScale(seed.blob.data() + st.code, st.end);",
+       "head[k].key = by_stage[k]->key, head[k].lens_eye_scale = by_stage[k]->lens_eye_scale;",
+       "if (st == 1) c.lens_eye_scale = Shader::Optimization::HoldsLensEyeScale(area.data(), area.size());"]
+why = "the preparation's stages (seed_translate's key) know the eye's scale as a draw's do: without it the preparation kept the stretched eye under the default's key"

@@ -9,6 +9,8 @@
 #include <new>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/object_pool.h"
@@ -177,6 +179,42 @@ void build_ring(Ring& b, bool camera_bank, Stage stage = Stage::VertexB, bool no
 
 int main() {
     const float py = 2.14450693f;   // (50 degrees high, as the camera bank had it)
+    {   // (the Lens of Truth eye row's Fill the screen: the eye found, the program left as the game's, every instruction and size)
+        Built b;
+        build(b, Shape::Game);
+        std::vector<std::pair<IR::Opcode, size_t>> before;
+        for (IR::Inst& inst : b.program.blocks.front()->Instructions()) before.emplace_back(inst.GetOpcode(), inst.NumArgs());
+        const IR::Value scale_arg = b.scale->Arg(1), across_arg = b.across->Arg(1);
+        CHECK(Optimization::LensEyePass(b.program, false) == nullptr);
+        std::vector<std::pair<IR::Opcode, size_t>> after;
+        for (IR::Inst& inst : b.program.blocks.front()->Instructions()) after.emplace_back(inst.GetOpcode(), inst.NumArgs());
+        CHECK(before == after);
+        CHECK(b.scale->Arg(1).IsImmediate() && b.scale->Arg(1).Resolve().F32() == scale_arg.Resolve().F32());
+        CHECK(b.across->Arg(1).IsImmediate() && b.across->Arg(1).Resolve().F32() == across_arg.Resolve().F32());
+        CHECK(b.program.info.constant_buffer_used_sizes[13] == 0x30);
+        // (its eye stretched with the picture, as the game draws it: 1.4 half heights at 16:9, 1.4 x shape / 16:9 wider)
+        for (const float shape : {16.0f / 9.0f, 2.4f, 32.0f / 9.0f}) {
+            const float w = half_width(b, py / shape, py);
+            CHECK(std::fabs(w - 1.4f * shape / (16.0f / 9.0f)) <= 1e-4f);
+        }
+        // (and a program with no eye still none)
+        Built none;
+        build(none, Shape::NoScale);
+        CHECK(Optimization::LensEyePass(none.program, false) != nullptr);
+    }
+    {   // (the eye's scale in a stage's bytes, for its program's key: exact, aligned words only, never past the end)
+        const float scale = 16.0f / 9.0f / 1.4f;
+        std::vector<uint8_t> bytes(64, 0);
+        CHECK(!Optimization::HoldsLensEyeScale(bytes.data(), bytes.size()));
+        CHECK(!Optimization::HoldsLensEyeScale(nullptr, 0));
+        std::memcpy(bytes.data() + 60, &Optimization::lens_eye_detail::kEyeScale, 4);
+        CHECK(std::fabs(Optimization::lens_eye_detail::kEyeScale - scale) <= 1e-6f);
+        CHECK(Optimization::HoldsLensEyeScale(bytes.data(), bytes.size()));
+        CHECK(!Optimization::HoldsLensEyeScale(bytes.data(), 63));
+        CHECK(!Optimization::HoldsLensEyeScale(bytes.data(), 60));
+        bytes[60] ^= 1;   // (one bit off is another constant)
+        CHECK(!Optimization::HoldsLensEyeScale(bytes.data(), bytes.size()));
+    }
     {
         Built b;
         build(b, Shape::Game);

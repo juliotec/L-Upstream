@@ -21,12 +21,14 @@ enum class Stage { Task, Mesh };
 namespace program_hooks {
 struct Words { static Words of(const uint8_t*, size_t) { return {}; } };
 }   // namespace program_hooks
+namespace Shader::Optimization { inline bool HoldsLensEyeScale(const uint8_t*, size_t) { return false; } }   // (the Lens of Truth's eye, ir_opt/lens_eye_pass.h: none needed here)
 struct NvnState {};
 struct Code {
     uint64_t key = 0;
     int stage = -1;
     bool has_words = false;
     program_hooks::Words words;
+    bool lens_eye_scale = false;
     bool early_fragment_tests = false, isbe = false, header_only = false, ok = false;
     uint32_t mesh_threads = 0, payload_bytes = 0, max_vertices = 0, max_primitives = 0, topology = 0;
     uint8_t sph[sizeof(Shader::ProgramHeader)]{};

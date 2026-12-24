@@ -1352,5 +1352,11 @@
   "Auto (FSR 4 FG)": "Auto (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "Génération d'images AMD FSR 4 (ML), créée à partir de la profondeur, du mouvement et de la caméra de la scène (jusqu'à 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "FSR 4 FG ne peut pas s'exécuter sur cette configuration : FSR 3.1 FG génère les images à la place.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation fonctionne en 2x."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation fonctionne en 2x.",
+  "Lens of Truth eye": "Œil des lunettes de vérité",
+  "Match the reveal": "Comme la révélation",
+  "Fill the screen": "Remplir l'écran",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "L'œil aussi large que ce que montrent les lunettes : sur un écran plus large que 16:9, plus étroit que l'écran.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "L'œil étiré avec l'écran, comme en 16:9 : plus large que ce que montrent les lunettes sur un écran plus large que 16:9, plus étroit en 16:10 et 4:3.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "L'œil violet que dessinent les lunettes de vérité sur un écran qui n'est pas en 16:9. Comme la révélation le garde aussi large que la zone que révèlent les lunettes, que le jeu dimensionne pour le 16:9. Remplir l'écran l'ajuste à la largeur de votre écran, comme le jeu le dessine en 16:9 : sur un écran plus large, ce qui est caché n'apparaît qu'en son milieu, en 16:10 et 4:3 aussi juste au-delà de ses côtés. S'applique après un redémarrage."
 }

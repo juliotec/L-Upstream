@@ -1351,5 +1351,11 @@
   "Auto (FSR 4 FG)": "Auto (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "Generazione fotogrammi AMD FSR 4 (ML), creata dalla profondità, dal movimento e dalla telecamera della scena (fino a 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "FSR 4 FG non può essere eseguito su questa configurazione: FSR 3.1 FG genera i fotogrammi al suo posto.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation funziona a 2x."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation funziona a 2x.",
+  "Lens of Truth eye": "Occhio della Lente della Verità",
+  "Match the reveal": "Come la rivelazione",
+  "Fill the screen": "Riempi lo schermo",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "L'occhio largo quanto ciò che mostra la Lente: su uno schermo più largo di 16:9, più stretto dello schermo.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "L'occhio allungato con lo schermo, come a 16:9: più largo di ciò che mostra la Lente su uno schermo più largo di 16:9, più stretto a 16:10 e 4:3.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "L'occhio viola che la Lente della Verità disegna su uno schermo che non è 16:9. Come la rivelazione lo mantiene largo quanto l'area che la Lente rivela, che il gioco dimensiona per il 16:9. Riempi lo schermo lo adatta alla larghezza del tuo schermo, come il gioco lo disegna a 16:9: su uno schermo più largo ciò che è nascosto appare solo al suo centro, a 16:10 e 4:3 anche appena oltre i suoi lati. Si applica dopo un riavvio."
 }

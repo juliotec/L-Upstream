@@ -20,6 +20,7 @@ void logf(const char* fmt, ...) {
 }
 struct { bool native_mma = false; } dev;
 
+namespace Shader::Optimization { inline bool HoldsLensEyeScale(const uint8_t*, size_t) { return false; } }   // (the Lens of Truth's eye, ir_opt/lens_eye_pass.h: none needed here)
 #include "cut/shader_parse_code.inc"
 
 using Shader::Ampere::Instruction;

@@ -444,7 +444,7 @@ const PLACED: Record<string, readonly string[]> = {
   //  and colour vision, from Graphics; HDR's tuning on a page of its own)
   display: [
     "# screen", "fullscreen", "fullscreen_monitor", "fullscreen_mode", "vsync", "hdr", "> hdr_custom", "# output",
-    "ultrawide", "output_res", "custom_output_size", "upscaling", "nvidia_reflex", "amd_anti-lag_2", "# framegen",
+    "ultrawide", "lens_of_truth_eye", "output_res", "custom_output_size", "upscaling", "nvidia_reflex", "amd_anti-lag_2", "# framegen",
     "frame_generation", "frame_generation_multiplier", "frame_generation_target", "frame_generation_by",
     "dlss_fg_through", "# crt", "crt_filter", "crt_lines", "# picture", "picture_brightness", "picture_contrast",
     "picture_saturation", "picture_gamma", "reshade_preset", "reshade_user_pick", "reshade_rescan",

@@ -1350,5 +1350,11 @@
   "Auto (FSR 4 FG)": "Auto (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "Geração de quadros do AMD FSR 4 (ML), feita a partir da profundidade, do movimento e da câmera da cena (até 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "O FSR 4 FG não pode ser executado nesta configuração: o FSR 3.1 FG gera os quadros no lugar.",
-  "FSR 4 Frame Generation runs at 2x.": "O FSR 4 Frame Generation funciona em 2x."
+  "FSR 4 Frame Generation runs at 2x.": "O FSR 4 Frame Generation funciona em 2x.",
+  "Lens of Truth eye": "Olho da Lente da Verdade",
+  "Match the reveal": "Igual à revelação",
+  "Fill the screen": "Preencher a tela",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "O olho tão largo quanto o que a Lente mostra: numa tela mais larga que 16:9, mais estreito que a tela.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "O olho esticado com a tela, como em 16:9: mais largo que o que a Lente mostra numa tela mais larga que 16:9, mais estreito em 16:10 e 4:3.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "O olho roxo que a Lente da Verdade desenha numa tela que não é 16:9. Igual à revelação o mantém tão largo quanto a área que a Lente revela, que o jogo dimensiona para 16:9. Preencher a tela o ajusta à largura da sua tela, como o jogo o desenha em 16:9: numa tela mais larga, o que está oculto aparece só no meio dele; em 16:10 e 4:3, também logo além das laterais. Aplica-se após reiniciar."
 }

@@ -6,6 +6,7 @@
 #define _fseeki64 fseeko
 #define _ftelli64 ftello
 namespace Shader { struct ProgramHeader { uint8_t b[0x50]; }; }
+namespace Shader::Optimization { inline bool HoldsLensEyeScale(const uint8_t*, size_t) { return false; } }   // (the Lens of Truth's eye, ir_opt/lens_eye_pass.h: none needed here)
 constexpr size_t kControlSize = 8;
 static bool control_end(const uint8_t* c, uint32_t* end) { uint32_t v; std::memcpy(&v, c, 4); *end = v; return true; }
 static uint64_t code_key(const uint8_t* c, const uint8_t* code, uint32_t n) { (void)c; (void)code; return n; }
@@ -26,6 +27,7 @@ struct SeedStage {
     uint64_t key = 0;
     uint32_t stage = 0, end = 0;
     size_t control = 0, code = 0;
+    bool lens_eye_scale = false;
     uint8_t sph[sizeof(Shader::ProgramHeader)]{};
 };
 struct Seed {

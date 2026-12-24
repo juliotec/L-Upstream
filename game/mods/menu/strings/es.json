@@ -1358,5 +1358,11 @@
   "Auto (FSR 4 FG)": "Automático (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "Generación de fotogramas de AMD FSR 4 (ML), hecha a partir de la profundidad, el movimiento y la cámara de la escena (hasta 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "FSR 4 FG no puede ejecutarse en esta configuración: FSR 3.1 FG genera los fotogramas en su lugar.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation funciona a 2x."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation funciona a 2x.",
+  "Lens of Truth eye": "Ojo de las Gafas de la Verdad",
+  "Match the reveal": "Igual que lo revelado",
+  "Fill the screen": "Llenar la pantalla",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "El ojo tan ancho como lo que muestran las Gafas: en una pantalla más ancha que 16:9, más estrecho que la pantalla.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "El ojo estirado con la pantalla, como en 16:9: más ancho que lo que muestran las Gafas en una pantalla más ancha que 16:9, más estrecho en 16:10 y 4:3.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "El ojo morado que dibujan las Gafas de la Verdad en una pantalla que no es 16:9. Igual que lo revelado lo mantiene tan ancho como la zona que revelan las Gafas, que el juego mide para 16:9. Llenar la pantalla lo ajusta al ancho de tu pantalla, como lo dibuja el juego en 16:9: en una pantalla más ancha lo oculto solo aparece en su centro, en 16:10 y 4:3 también justo más allá de sus lados. Se aplica tras reiniciar."
 }

@@ -1350,5 +1350,11 @@
   "Auto (FSR 4 FG)": "Auto (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "AMD FSR 4-Frame-Generation (ML), erzeugt aus Tiefe, Bewegung und Kamera der Szene (bis zu 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "FSR 4 FG kann auf diesem System nicht laufen: Stattdessen erzeugt FSR 3.1 FG die Frames.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation läuft mit 2x."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation läuft mit 2x.",
+  "Lens of Truth eye": "Violettes Auge (Auge der Wahrheit)",
+  "Match the reveal": "Wie die Enthüllung",
+  "Fill the screen": "Bildschirm füllen",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "Das Auge so breit wie das, was das Auge der Wahrheit zeigt: auf einem Bildschirm breiter als 16:9 schmaler als der Bildschirm.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "Das Auge mit dem Bildschirm gestreckt, wie bei 16:9: breiter als das, was das Auge der Wahrheit zeigt, auf einem Bildschirm breiter als 16:9, schmaler bei 16:10 und 4:3.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "Das violette Auge, das das Auge der Wahrheit auf einem Bildschirm zeichnet, der nicht 16:9 ist. Wie die Enthüllung hält es so breit wie den Bereich, den es enthüllt und den das Spiel für 16:9 bemisst. Bildschirm füllen passt es an die Breite deines Bildschirms an, wie das Spiel es bei 16:9 zeichnet: Auf einem breiteren Bildschirm zeigt sich Verborgenes nur in seiner Mitte, bei 16:10 und 4:3 auch knapp neben seinen Seiten. Gilt nach einem Neustart."
 }

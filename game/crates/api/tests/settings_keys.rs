@@ -147,6 +147,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("fullscreen_monitor", "&monitor_pick"),
     ("fullscreen_mode", "&opts.fullscreen_mode"), // (new with the Fullscreen mode row, 2026-12-05)
     ("game_aa", "&opts.game_aa"),                 // (new with the Anti-aliasing row, 2026-12-05)
+    ("lens_of_truth_eye", "&opts.lens_of_truth_eye"), // (new with the Lens of Truth eye row, 2026-12-19)
     ("game_language", "&opts.game_lang"),
     ("game_queue_priority", "&opts.game_queue_priority"),
     ("game_speed", "&opts.realtime"),

@@ -1363,5 +1363,11 @@
   "Auto (FSR 4 FG)": "Авто (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "Генерация кадров AMD FSR 4 (ML) по глубине, движению и камере сцены (до 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "FSR 4 FG не может работать на этой системе: вместо него кадры создаёт FSR 3.1 FG.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation работает в режиме 2x."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation работает в режиме 2x.",
+  "Lens of Truth eye": "Глаз Линзы Истины",
+  "Match the reveal": "Как область раскрытия",
+  "Fill the screen": "На весь экран",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "Глаз шириной с то, что показывает Линза: на экране шире 16:9 он уже экрана.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "Глаз растянут вместе с экраном, как при 16:9: на экране шире 16:9 он шире того, что показывает Линза, при 16:10 и 4:3 — уже.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "Фиолетовый глаз, который Линза Истины рисует на экране не 16:9. «Как область раскрытия» оставляет его шириной с область, которую раскрывает Линза и которую игра рассчитывает для 16:9. «На весь экран» подгоняет его под ширину экрана, как игра рисует его при 16:9: на более широком экране скрытое видно только в его середине, при 16:10 и 4:3 — ещё и сразу за его краями. Применяется после перезапуска."
 }

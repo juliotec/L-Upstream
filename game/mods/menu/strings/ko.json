@@ -1362,5 +1362,11 @@
   "Auto (FSR 4 FG)": "자동 (FSR 4 FG)",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "AMD FSR 4 프레임 생성(ML)으로, 장면의 깊이, 움직임, 카메라로 만듭니다(최대 2x).",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "이 환경에서는 FSR 4 FG를 실행할 수 없습니다. 대신 FSR 3.1 FG가 프레임을 생성합니다.",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation이 2x로 동작합니다."
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 Frame Generation이 2x로 동작합니다.",
+  "Lens of Truth eye": "진실의 안경 눈",
+  "Match the reveal": "드러나는 범위에 맞춤",
+  "Fill the screen": "화면 채우기",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "눈의 너비를 안경으로 보이는 범위에 맞춥니다. 16:9보다 넓은 화면에서는 화면보다 좁습니다.",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "16:9에서처럼 눈을 화면에 맞춰 늘리거나 줄입니다. 16:9보다 넓은 화면에서는 안경으로 보이는 범위보다 넓고, 16:10과 4:3에서는 좁습니다.",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "16:9가 아닌 화면에서 진실의 안경이 그리는 보라색 눈입니다. 드러나는 범위에 맞춤은 게임이 16:9에 맞춰 정한, 안경이 드러내는 범위와 같은 너비로 유지합니다. 화면 채우기는 게임이 16:9에서 그리는 것처럼 화면 너비에 맞춥니다. 더 넓은 화면에서는 숨겨진 것이 눈의 가운데에서만 보이고, 16:10과 4:3에서는 눈의 양옆 바로 바깥에서도 보입니다. 다시 시작한 뒤 적용됩니다."
 }

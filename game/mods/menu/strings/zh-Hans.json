@@ -1359,5 +1359,11 @@
   "Auto (FSR 4 FG)": "自动（FSR 4 FG）",
   "AMD FSR 4 frame generation (ML), made from the scene's depth, motion and camera (up to 2x).": "AMD FSR 4 帧生成（ML）：根据场景的深度、运动和摄像机生成（最高 2x）。",
   "FSR 4 FG cannot run on this setup: FSR 3.1 FG makes the frames instead.": "当前环境无法运行 FSR 4 FG，改由 FSR 3.1 FG 生成帧。",
-  "FSR 4 Frame Generation runs at 2x.": "FSR 4 帧生成固定运行在 2x。"
+  "FSR 4 Frame Generation runs at 2x.": "FSR 4 帧生成固定运行在 2x。",
+  "Lens of Truth eye": "真实眼镜之眼",
+  "Match the reveal": "与显现范围一致",
+  "Fill the screen": "填满屏幕",
+  "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "眼睛与眼镜显现的范围一样宽：在比 16:9 更宽的屏幕上，比屏幕窄。",
+  "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "眼睛随屏幕拉伸，与 16:9 时一样：在比 16:9 更宽的屏幕上比眼镜显现的范围宽，在 16:10 和 4:3 上则更窄。",
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "真实眼镜在非 16:9 屏幕上画出的紫色眼睛。“与显现范围一致”让它与眼镜显现的区域一样宽，该区域由游戏按 16:9 确定。“填满屏幕”像游戏在 16:9 时那样让它适应屏幕宽度：在更宽的屏幕上，隐藏的东西只在它的中间显现；在 16:10 和 4:3 上，它两侧稍外的地方也会显现。重启后生效。"
 }
