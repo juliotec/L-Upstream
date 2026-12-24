@@ -1,0 +1,9 @@
+# Pieces of the crash report the checks compile (tests/README.md, "Cuts").
+[crash_report_lines]
+source = "host/mkw_glue.c"
+parts = [{block = "static uint64_t peek_guest(uint64_t a) {"}, {block = "static LONG WINAPI report_crash("}]
+
+[[crash_report_lines.mutant]]
+name = "the memory a register points to is logged"
+replace = [["        hos_log(\"%s\", bt);\n", "        hos_log(\"%s\", bt);\n        hos_log(\"CRASH: [x19] %016llx\", (unsigned long long)peek_guest(c->x[19]));\n"]]
+output = "the game's memory is in the log: CRASH: .x19."

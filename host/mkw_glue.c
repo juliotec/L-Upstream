@@ -734,17 +734,8 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
             fp = next;
         }
         hos_log("%s", bt);
-        /* the memory x0, x1 and x19 point to (the object a crash is usually about) */
-        static const int dumped[] = {0, 1, 19};
-        for (int k = 0; k < 3; k++) {
-            const int r = dumped[k];
-            const uint64_t base = c->x[r];
-            if (base < 0x100000 || (!peek_guest(base) && !peek_guest(base + 8) && !peek_guest(base + 0x100))) continue;
-            for (int row = 0; row < 0x120; row += 32)
-                hos_log("CRASH: [x%d+%#05x] %016llx %016llx %016llx %016llx", r, row,
-                        (unsigned long long)peek_guest(base + row), (unsigned long long)peek_guest(base + row + 8),
-                        (unsigned long long)peek_guest(base + row + 16), (unsigned long long)peek_guest(base + row + 24));
-        }
+        /* (never what the memory holds where a register points: players attach this log as it is, CONTRIBUTING.md, and only
+           the builder's own reports leave lines out) */
     }
     if (log_report) hos_log_crash_end();
     void hos_hostcall_crash_stats(void);

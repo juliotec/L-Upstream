@@ -520,6 +520,11 @@ it. A run that ended neither cleanly nor through its crash handler (killed, out 
 `unclean-<UTC time>.txt`. The newest 15 are kept. The builder then shows the
 [crash window](reference/crash-window.md).
 
+The log's `CRASH:` lines give the exception, the host and guest backtraces, the thread and the guest's registers
+(`x0` to `x30`), never what the game's memory holds: players attach the log as it is. The log of a build from before
+this rule also has up to 27 rows of memory (`CRASH: [x19+0x020] ...`): don't quote those anywhere. To read memory at a
+crash, use a debugger, or on Windows a minidump, on your own PC.
+
 | Switch | What it does |
 |---|---|
 | `HOS_CRASH_TEST=start` or `<seconds>` | Crash on purpose at the start or after that many seconds (environment only) |

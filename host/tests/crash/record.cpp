@@ -16,8 +16,7 @@ TEST_CASE("the report, fatal errors and the start keep their order") {
                           "GetModuleHandleExA("});
     CHECK(report.rfind("hos_log(") < report.find("if (log_report) hos_log_crash_end();"));
     src_has_all(report, {"CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", "CRASH: host backtrace:",
-                         "CRASH: thread %s, sp %#llx", "CRASH: guest backtrace: lr %#llx",
-                         "CRASH: [x%d+%#05x] %016llx %016llx %016llx %016llx"});
+                         "CRASH: thread %s, sp %#llx", "CRASH: guest backtrace: lr %#llx"});
     const std::string fatal = src_block(threads, "void hos_fatal(");
     src_in_order(fatal, {"hos_crash_record_fatal(", "vsnprintf("});
     src_has_all(fatal, {"log_flush();"});

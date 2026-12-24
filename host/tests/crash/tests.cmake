@@ -7,3 +7,6 @@ ls_test(report_run SOURCES report_run.cpp "${REPO}/host/hos_report_run.c" NO_DOC
 # (a stop in a mod's code module: which mod's, from the build's list)
 ls_test(mod_module SOURCES mod_module.c NO_DOCTEST INCLUDES "${REPO}/host" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix>
         FLAGS -std=gnu11 WARN)
+# (what a crash writes to the log: registers, addresses and frames, never what the game's memory holds)
+ls_test(crash_lines SOURCES crash_lines.c NO_DOCTEST CUTS crash_report_lines
+        INCLUDES $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> LIBS ${CMAKE_DL_LIBS} FLAGS -std=gnu11 WARN)
