@@ -11012,6 +11012,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.modelOf` | function |
 | `content.particleLimit` | function |
 | `content.patch` | function |
+| `content.patch.assetSources` | option |
 | `content.patch.flowActor` | option |
 | `content.patch.flowCalls` | option |
 | `content.patch.from` | option |

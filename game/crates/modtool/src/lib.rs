@@ -16,6 +16,7 @@ mod anim;
 mod apitypes;
 pub mod archive;
 pub mod args;
+mod asset_patches;
 pub mod bridge;
 mod cmd;
 pub mod compat;

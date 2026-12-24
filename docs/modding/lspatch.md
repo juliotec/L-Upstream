@@ -1,7 +1,8 @@
 # The asset patch format (`.lspatch`)
 
 An asset patch is a mod's change to one of the game's files, shipped as the change alone: a binary diff of the
-file's **decompressed** bytes against the game's own. A mod ships it as `romfs/<game path>.lspatch`
+file's **decompressed** bytes against the game's own, or against several files together ([version
+2](#version-2-several-sources)). A mod ships it as `romfs/<game path>.lspatch`
 ([files.md](files.md#asset-patches) says how Longshot serves it, [`mod asset`](tools.md#asset) makes one). This page is
 the format's specification, for anyone writing another tool or loader that reads or writes it. It is small on
 purpose: a reader is an afternoon's work.
@@ -21,7 +22,9 @@ patches (`romfs_ext/<path>.ips`, which Longshot also applies, [files.md](files.m
 
 ## Layout
 
-All integers are **little-endian**. A patch is a head of 100 bytes, then the body.
+All integers are **little-endian**. A patch is a head, then the body. Version 1's head is 100 bytes and names one
+original, the game's file at the patch's own path. Longshot writes version 1 for a patch of that file alone, which every
+Longshot with asset patches reads.
 
 | Offset | Size | Field |
 |---:|---:|---|
@@ -70,12 +73,53 @@ varint  copy_step      (only when copy_len > 0) zigzag of: copy_from - last_copy
 - **Zigzag** maps a signed 64-bit `n` to `(n << 1) ^ (n >> 63)` (arithmetic shift): 0, -1, 1, -2 ... become 0, 1, 2,
   3 ...; decoded as `(v >> 1) ^ -(v & 1)`.
 
+## Version 2: several sources
+
+A version 2 patch names the files it is made from: 1 to 16 **sources**, each a path. Its original is their plain bytes
+one after another, in the order the head lists them. The body is as in version 1.
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 8 | magic, as in version 1 |
+| 8 | 4 | version: `2` (u32) |
+| 12 | 8 | `result_len` (u64) |
+| 20 | 32 | `result_sha256` |
+| 52 | 8 | `body_len` (u64); the file's length is exactly `68 + sources_len + body_len` |
+| 60 | 4 | `sources_len`: the bytes of all the sources below (u32) |
+| 64 | 4 | `count`: the sources, 1 to 16 (u32) |
+| 68 | `sources_len` | the sources, one after another |
+| `68 + sources_len` | `body_len` | the body: one zstd frame |
+
+Each source:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 1 | `kind`: `0` the game's own file at the path, `1` the file the same mod's asset patch of the path makes |
+| 1 | 1 | `0`; anything else is refused |
+| 2 | 2 | `path_len` (u16) |
+| 4 | 8 | `len`: the source's length in bytes (u64) |
+| 12 | 32 | `sha256`: SHA-256 of the source's bytes |
+| 44 | `path_len` | the path in the RomFS, UTF-8, with `/` between its parts and its `.zs` when it has one |
+
+- `copy_from` is an offset in the sources joined. A copy stays **inside one source**: one that goes on into the next is
+  refused, so a reader need not join them.
+- The path is found in any case, as every path of a mod's is. It is at most 255 bytes and relative, with no part empty,
+  `.` or `..`, no `\`, `:` or NUL, and does not end in `.lspatch`. No two sources have the same kind and path.
+- The sources' lengths together are at most 256 MiB, as `result_len` is.
+- A kind a reader does not know is refused as an unknown version is (the patch needs a newer tool), before the rest of
+  that source is read.
+- A source of kind 1 may be made by a version 2 patch in turn, up to 16 deep, and through at most 256 of the mod's
+  other files, each counted once, 512 MiB of them together (so a reader can hold them while it makes one). A file made
+  from itself through others is refused, and so is one with a source that was not made.
+- The game need not have a file at the path a version 2 patch makes.
+
 ## Applying
 
-1. Read the head. Refuse it when the magic is not `LSPATCH\0` (not a patch), the version is not 1 (a newer format),
-   `original_len` or `result_len` is over 256 MiB (Longshot's limit; another reader may set a lower one, never a
-   higher one it cannot allocate), or `100 + body_len` is not the file's length.
-2. Check the original: its length is `original_len` and its SHA-256 is `original_sha256`. Otherwise refuse: **the
+1. Read the head. Refuse it when the magic is not `LSPATCH\0` (not a patch), the version is neither 1 nor 2 (a newer
+   format), a version 2 head's sources are not [as above](#version-2-several-sources), `original_len` or `result_len` is
+   over 256 MiB (Longshot's limit; another reader may set a lower one, never a higher one it cannot allocate), or the
+   head and `body_len` do not add up to the file's length.
+2. Check the original (in version 2, each source): its length and its SHA-256 are the head's. Otherwise refuse: **the
    patch was made from another version of the file**. Say so to the player; never apply it anyway.
 3. Read the body as a stream, never whole: first `ops_len`, refused when it is over `result_len + 64` (a writer keeps
    the ops within it; Longshot's writes a single add of the whole result past it), then the op stream, then each
@@ -84,15 +128,16 @@ varint  copy_step      (only when copy_len > 0) zigzag of: copy_from - last_copy
 4. Run the ops from the start of the op stream to its end. For each op: refuse an op whose `add_len` and `copy_len`
    are both 0; append `add_len` bytes of `added` (refuse when fewer are left, or when the result would pass
    `result_len`); then, when `copy_len > 0`, compute `copy_from`, and refuse when it is negative or
-   `copy_from + copy_len` is past the original's end, or the result would pass `result_len`; append the copy.
+   `copy_from + copy_len` is past the original's end (in version 2, the end of the source `copy_from` is in), or the
+   result would pass `result_len`; append the copy.
 5. Refuse when added bytes are left over, the op stream ends inside an op, or the frame does not end where the body
    does.
 6. Check the result: its length is `result_len` and its SHA-256 is `result_sha256`. Otherwise refuse (a damaged patch).
 7. Serve the result as the file at the game path: for a `.zs` path, compressed again as a zstd frame the game reads
    (Longshot writes one of raw blocks with its content size, which the game's decoder reads without dictionaries).
 
-A refused patch leaves the file as it would be without it. Every check is required: a patch comes from a mod and is
-untrusted.
+A refused patch leaves the file as it would be without it (one the game does not have is not made). Every check is
+required: a patch comes from a mod and is untrusted.
 
 ## Making one
 
@@ -129,11 +174,14 @@ step), then the added bytes `jello`.
 
 [game/crates/content/vectors/lspatch.json](../../game/crates/content/vectors/lspatch.json) holds made-up files and
 their patches, in hex: `apply`, each `original`, `patch` and the `result` it must make; `refuse`, patches a reader must
-refuse, each with the kind of error (`not_a_patch`, `version`, `other_original`, `too_large`, `corrupt`). Longshot's
-tests check the file against the code (`cargo test -p content the_vectors`); check your reader against it too. A
+refuse, each with the kind of error (`not_a_patch`, `version`, `other_original`, `too_large`, `corrupt`). For
+version 2, `format_sources`, `apply_sources` and `refuse_sources` do the same with each patch's sources, and two more
+kinds of error: `other_source` (a source is another file) and `source_kind` (one of a kind not known). Longshot's tests
+check the file against the code (`cargo test -p content the_vectors`); check your reader against it too. A
 writer's patches need not be byte for byte Longshot's: check that they apply to make the result.
 
 ## Versions
 
-Version 1 is this page. A new version gets a new number in the head; a reader refuses a version it does not know,
-and says the patch needs a newer tool.
+Version 1 is a patch of the game's file at its own path. Version 2 names its sources; a Longshot from before it leaves
+such a patch out, so a mod that ships one [requires a feature](files.md#a-file-made-from-several). A new version gets a
+new number in the head; a reader refuses a version it does not know, and says the patch needs a newer tool.

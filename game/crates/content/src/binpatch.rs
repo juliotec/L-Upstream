@@ -13,6 +13,13 @@
 //! and, when it copies, where from as a zigzag step from the end of the last copy) and after them the added bytes, in
 //! the ops' order. A copy is from the original; the ops rebuild the result front to back.
 //!
+//! **Several sources.** Version [`VERSION_SOURCES`] has the same body behind another head, which names each file the
+//! result is made from ([`Source`]): the game's own file at a path, or the file the same mod's asset patch of a path
+//! makes (a chain). A copy's place counts through the sources laid end to end, in the head's order, and lies in one of
+//! them: a copy that runs from one into the next is refused. [`crate::asset_patch`] finds the sources and the order
+//! chained patches are made in. A patch of the game's file at its own path is still written as version 1. Both, several
+//! sources and chains, are the idea of the modder hyraald.
+//!
 //! **The algorithm** (xdelta's, in short): the original is indexed by a hash of each aligned block of [`BLOCK`]
 //! bytes; the result is scanned with a rolling hash of the same width, and a window whose hash finds a block that
 //! holds the same bytes is a match, extended forward and backward as far as the bytes agree. What lies between two
@@ -25,7 +32,8 @@
 //! result, the body's unpacked size by the result's), every copy is checked inside the original and every op must
 //! make bytes, the result must be exactly its stated length and hash, and nothing panics. Applied to another
 //! original than the one it was made from (a game update), it is refused ([`Error::OtherOriginal`]): the hash of the
-//! original is in the head, so a patch never makes a damaged file.
+//! original is in the head, so a patch never makes a damaged file. A head of several sources is bounded too: at most
+//! [`SOURCES_MAX`] of them, together within [`RESULT_MAX`], each path a plain one of the RomFS, none named twice.
 
 use std::io::Read as _;
 
@@ -35,10 +43,21 @@ use sha2::{Digest, Sha256};
 pub const EXTENSION: &str = ".lspatch";
 /// The head's first bytes.
 pub const MAGIC: [u8; 8] = *b"LSPATCH\0";
-/// The format's version this writes and reads.
+/// The format's version for a patch of the one file at its path.
 pub const VERSION: u32 = 1;
-/// The head's bytes.
+/// The format's version whose head names its sources.
+pub const VERSION_SOURCES: u32 = 2;
+/// The bytes of a version 1 head.
 pub const HEAD: usize = 8 + 4 + 8 + 8 + 32 + 32 + 8;
+/// The bytes of a version 2 head before its sources: the magic, the version, the result's length and SHA-256, the
+/// body's length, the sources' bytes and their count.
+const HEAD_SOURCES: usize = 8 + 4 + 8 + 32 + 8 + 4 + 4;
+/// The bytes of a source before its path: its kind, a zero, its path's length, its own length and its SHA-256.
+const SOURCE: usize = 1 + 1 + 2 + 8 + 32;
+/// The most sources a patch names.
+pub const SOURCES_MAX: usize = 16;
+/// The feature a mod with a patch of several sources names in its manifest's `requires`.
+pub const FEATURE: &str = "content.patch.assetSources";
 /// The largest original or result: the merged-file step's largest read (`merge::PART_MAX`).
 pub const RESULT_MAX: usize = 256 << 20;
 /// The bytes a block of the original's index spans, and the rolling hash's window.
@@ -54,12 +73,45 @@ pub const WINDOW_MAX: u64 = 8 << 20;
 /// Why a patch could not be made or applied.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
+    /// The files given to make a patch from are none a patch can name.
+    #[error("{0}")]
+    Given(String),
     /// The bytes do not start with [`MAGIC`].
     #[error("not an asset patch (it does not start with LSPATCH)")]
     NotAPatch,
     /// A version this Longshot does not read.
-    #[error("an asset patch of format {0}, which this Longshot does not read (it reads {VERSION}): update Longshot")]
+    #[error(
+        "an asset patch of format {0}, which this Longshot does not read (it reads {VERSION} and {VERSION_SOURCES}): \
+         update Longshot"
+    )]
     Version(u32),
+    /// A source of a kind this Longshot does not know.
+    #[error("its source {at} is of kind {kind}, which this Longshot does not read: update Longshot")]
+    SourceKind {
+        /// Which source, from 1.
+        at: usize,
+        /// The kind's number.
+        kind: u8,
+    },
+    /// A source is another file than the patch was made from.
+    #[error(
+        "its source {at}, {what}, is another version than the patch was made from ({want_len} bytes, SHA-256 {want}; \
+         this one is {have_len} bytes, {have}): make the patch again from this one"
+    )]
+    OtherSource {
+        /// Which source, from 1.
+        at: usize,
+        /// Its name ([`Source::what`]).
+        what: String,
+        /// The length the patch was made from.
+        want_len: u64,
+        /// Its SHA-256, in hex.
+        want: String,
+        /// The given file's length.
+        have_len: u64,
+        /// Its SHA-256, in hex.
+        have: String,
+    },
     /// Made from another file than the one given: the game's file changed (an update), or another file's patch.
     #[error(
         "made from another version of the game's file ({want_len} bytes, SHA-256 {want}; this game's is {have_len} \
@@ -83,15 +135,60 @@ pub enum Error {
     Corrupt(&'static str),
 }
 
+/// Where a source of a patch comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// The game's own file at the path (never another mod's, nor one the build reworded).
+    Game,
+    /// The file the same mod's asset patch of the path makes.
+    Mine,
+}
+
+/// A file a patch is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// Where it comes from.
+    pub kind: Kind,
+    /// Its path in the RomFS, with its `.zs` when it has one. Empty in a version 1 head, whose one source is the file at
+    /// the patch's own path.
+    pub path: String,
+    /// Its length, decompressed.
+    pub len: u64,
+    /// Its SHA-256.
+    pub sha: [u8; 32],
+}
+
+impl Source {
+    /// The source as a person reads it.
+    #[must_use]
+    pub fn what(&self) -> String {
+        match self.kind {
+            Kind::Game => format!("the game's {}", self.path),
+            Kind::Mine => format!("this mod's {}", self.path),
+        }
+    }
+}
+
+/// A file given to [`make_from`].
+#[derive(Debug, Clone, Copy)]
+pub struct Given<'a> {
+    /// Where it comes from.
+    pub kind: Kind,
+    /// Its path in the RomFS, with its `.zs`.
+    pub path: &'a str,
+    /// Its bytes, decompressed.
+    pub data: &'a [u8],
+}
+
 /// A patch's head: what it was made from and what it makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Head {
-    /// The original's length.
-    pub original_len: u64,
+    /// The format's version ([`VERSION`] or [`VERSION_SOURCES`]).
+    pub version: u32,
+    /// What it was made from, in the order its copies count through them.
+    pub sources: Vec<Source>,
     /// The result's length.
     pub result_len: u64,
-    /// The original's SHA-256.
-    pub original_sha: [u8; 32],
     /// The result's SHA-256.
     pub result_sha: [u8; 32],
     /// The body's length (its zstd frame).
@@ -99,10 +196,16 @@ pub struct Head {
 }
 
 impl Head {
-    /// Whether `original` is the file the patch was made from (its length, then its hash).
+    /// Whether the head names its sources; else its one source is the file at the patch's own path.
+    #[must_use]
+    pub fn names_sources(&self) -> bool {
+        self.version == VERSION_SOURCES
+    }
+
+    /// Whether `original` is the one file the patch was made from (its length, then its hash).
     #[must_use]
     pub fn fits(&self, original: &[u8]) -> bool {
-        self.original_len == original.len() as u64 && self.original_sha == sha256(original)
+        self.sources.len() == 1 && self.check_source(0, original.len() as u64, sha256(original)).is_ok()
     }
 
     /// Whether `result` is the file the patch makes.
@@ -111,29 +214,48 @@ impl Head {
         self.result_len == result.len() as u64 && self.result_sha == sha256(result)
     }
 
-    /// `original` checked: [`Error::OtherOriginal`] when it is not the file the patch was made from.
-    pub fn check(&self, original: &[u8]) -> Result<(), Error> {
-        if self.fits(original) { Ok(()) } else { Err(self.other(original)) }
-    }
-
-    /// [`Error::OtherOriginal`] for `original`.
-    fn other(&self, original: &[u8]) -> Error {
-        Error::OtherOriginal {
-            want_len: self.original_len,
-            want: hex(&self.original_sha),
-            have_len: original.len() as u64,
-            have: hex(&sha256(original)),
+    /// Source `at` checked against a file of `len` bytes whose SHA-256 is `have`.
+    pub fn check_source(&self, at: usize, len: u64, have: [u8; 32]) -> Result<(), Error> {
+        let Some(s) = self.sources.get(at) else { return Err(Error::Corrupt("fewer sources than files given")) };
+        if s.len == len && s.sha == have {
+            return Ok(());
         }
+        let (want_len, want, have_len, have) = (s.len, hex(&s.sha), len, hex(&have));
+        Err(if self.names_sources() {
+            Error::OtherSource { at: at + 1, what: s.what(), want_len, want, have_len, have }
+        } else {
+            Error::OtherOriginal { want_len, want, have_len, have }
+        })
     }
 
     fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
-        out.extend_from_slice(&self.original_len.to_le_bytes());
+        out.extend_from_slice(&self.version.to_le_bytes());
+        if !self.names_sources() {
+            out.extend_from_slice(&self.sources[0].len.to_le_bytes());
+            out.extend_from_slice(&self.result_len.to_le_bytes());
+            out.extend_from_slice(&self.sources[0].sha);
+            out.extend_from_slice(&self.result_sha);
+            out.extend_from_slice(&self.body_len.to_le_bytes());
+            return;
+        }
         out.extend_from_slice(&self.result_len.to_le_bytes());
-        out.extend_from_slice(&self.original_sha);
         out.extend_from_slice(&self.result_sha);
         out.extend_from_slice(&self.body_len.to_le_bytes());
+        let bytes: usize = self.sources.iter().map(|s| SOURCE + s.path.len()).sum();
+        out.extend_from_slice(&(bytes as u32).to_le_bytes());
+        out.extend_from_slice(&(self.sources.len() as u32).to_le_bytes());
+        for s in &self.sources {
+            out.push(match s.kind {
+                Kind::Game => 0,
+                Kind::Mine => 1,
+            });
+            out.push(0);
+            out.extend_from_slice(&(s.path.len() as u16).to_le_bytes());
+            out.extend_from_slice(&s.len.to_le_bytes());
+            out.extend_from_slice(&s.sha);
+            out.extend_from_slice(s.path.as_bytes());
+        }
     }
 }
 
@@ -159,59 +281,151 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A patch's head read and checked (magic, version, lengths within [`RESULT_MAX`], the body's length the rest of the
-/// bytes). The body is not read.
+/// The bytes of a head as they are read, front to back.
+struct Fields<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Fields<'a> {
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8], Error> {
+        let b = self.at.checked_add(n).and_then(|end| self.data.get(self.at..end));
+        let b = b.ok_or(Error::Corrupt("its head is cut short"))?;
+        self.at += n;
+        Ok(b)
+    }
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        let mut out = [0; N];
+        out.copy_from_slice(self.bytes(N)?);
+        Ok(out)
+    }
+    fn u32(&mut self) -> Result<u32, Error> {
+        Ok(u32::from_le_bytes(self.array()?))
+    }
+    fn u64(&mut self) -> Result<u64, Error> {
+        Ok(u64::from_le_bytes(self.array()?))
+    }
+}
+
+/// A patch's head read and checked (magic, version, lengths within [`RESULT_MAX`], its sources, the body's length the
+/// rest of the bytes). The body is not read.
 pub fn head(patch: &[u8]) -> Result<Head, Error> {
+    head_body(patch).map(|(h, _)| h)
+}
+
+/// [`head`], and where the body starts.
+fn head_body(patch: &[u8]) -> Result<(Head, usize), Error> {
     if patch.len() < MAGIC.len() || patch[..MAGIC.len()] != MAGIC {
         return Err(Error::NotAPatch);
     }
-    if patch.len() < HEAD {
-        return Err(Error::Corrupt("its head is cut short"));
-    }
-    let u64_at = |at: usize| {
-        let mut b = [0; 8];
-        b.copy_from_slice(&patch[at..at + 8]);
-        u64::from_le_bytes(b)
+    let mut f = Fields { data: patch, at: MAGIC.len() };
+    let h = match f.u32()? {
+        VERSION => {
+            let (len, result_len) = (f.u64()?, f.u64()?);
+            let (sha, result_sha) = (f.array()?, f.array()?);
+            let sources = vec![Source { kind: Kind::Game, path: String::new(), len, sha }];
+            Head { version: VERSION, sources, result_len, result_sha, body_len: f.u64()? }
+        }
+        VERSION_SOURCES => head_sources(&mut f)?,
+        other => return Err(Error::Version(other)),
     };
-    let mut v = [0; 4];
-    v.copy_from_slice(&patch[8..12]);
-    let version = u32::from_le_bytes(v);
-    if version != VERSION {
-        return Err(Error::Version(version));
-    }
-    let sha_at = |at: usize| {
-        let mut b = [0; 32];
-        b.copy_from_slice(&patch[at..at + 32]);
-        b
-    };
-    let h = Head {
-        original_len: u64_at(12),
-        result_len: u64_at(20),
-        original_sha: sha_at(28),
-        result_sha: sha_at(60),
-        body_len: u64_at(92),
-    };
-    for n in [h.original_len, h.result_len] {
+    let total = h.sources.iter().fold(0u64, |n, s| n.saturating_add(s.len));
+    for n in [total, h.result_len] {
         if n > RESULT_MAX as u64 {
             return Err(Error::TooLarge(n));
         }
     }
-    if h.body_len != (patch.len() - HEAD) as u64 {
+    if h.body_len != (patch.len() - f.at) as u64 {
         return Err(Error::Corrupt("its body is not the length its head says"));
     }
-    Ok(h)
+    Ok((h, f.at))
 }
 
-/// The patch that makes `result` of `original`.
+/// The rest of a version 2 head.
+fn head_sources(f: &mut Fields<'_>) -> Result<Head, Error> {
+    let (result_len, result_sha, body_len) = (f.u64()?, f.array()?, f.u64()?);
+    let (bytes, count) = (f.u32()? as usize, f.u32()? as usize);
+    if count == 0 || count > SOURCES_MAX {
+        return Err(Error::Corrupt("it names no source, or more than 16"));
+    }
+    let start = f.at;
+    let mut sources: Vec<Source> = Vec::with_capacity(count);
+    for at in 1..=count {
+        // (the kind first: another one's fields may be laid out otherwise)
+        let kind = match f.array::<1>()? {
+            [0] => Kind::Game,
+            [1] => Kind::Mine,
+            [kind] => return Err(Error::SourceKind { at, kind }),
+        };
+        if f.array::<1>()? != [0] {
+            return Err(Error::Corrupt("a source's second byte is not 0"));
+        }
+        let path_len = usize::from(u16::from_le_bytes(f.array()?));
+        let (len, sha) = (f.u64()?, f.array()?);
+        let path = std::str::from_utf8(f.bytes(path_len)?).map_err(|_| Error::Corrupt("a source's path"))?;
+        if !path_ok(path) {
+            return Err(Error::Corrupt("a source's path is none of the game's RomFS"));
+        }
+        if sources.iter().any(|s| s.kind == kind && same_path(&s.path, path)) {
+            return Err(Error::Corrupt("a source named twice"));
+        }
+        sources.push(Source { kind, path: path.to_owned(), len, sha });
+    }
+    if f.at - start != bytes {
+        return Err(Error::Corrupt("its sources are not the length its head says"));
+    }
+    Ok(Head { version: VERSION_SOURCES, sources, result_len, result_sha, body_len })
+}
+
+/// Whether a source may name `path`: a path of the RomFS ([`crate::plan::romfs_path_ok`]) that is no asset
+/// patch's own.
+#[must_use]
+pub fn path_ok(path: &str) -> bool {
+    crate::plan::romfs_path_ok(path) && target_of(path).is_none()
+}
+
+/// Whether two paths are one to the RomFS, which takes a name in any case.
+fn same_path(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// The patch that makes `result` of `original`, the file at the patch's own path.
 pub fn make(original: &[u8], result: &[u8]) -> Result<Vec<u8>, Error> {
-    for d in [original, result] {
-        if d.len() > RESULT_MAX {
-            return Err(Error::TooLarge(d.len() as u64));
+    let sources = vec![source(Kind::Game, "", original)];
+    build(VERSION, sources, &[original], result)
+}
+
+/// The patch that makes `result` of the files `given`, each named in its head.
+pub fn make_from(given: &[Given<'_>], result: &[u8]) -> Result<Vec<u8>, Error> {
+    if given.is_empty() || given.len() > SOURCES_MAX {
+        return Err(Error::Given(format!("made from {} files: a patch is made from 1 to {SOURCES_MAX}", given.len())));
+    }
+    for (i, g) in given.iter().enumerate() {
+        if !path_ok(g.path) {
+            return Err(Error::Given(format!("{} is no path of the game's RomFS", g.path)));
+        }
+        if given[..i].iter().any(|o| o.kind == g.kind && same_path(o.path, g.path)) {
+            return Err(Error::Given(format!("{} is given twice to make it from", g.path)));
+        }
+    }
+    let sources = given.iter().map(|g| source(g.kind, g.path, g.data)).collect();
+    let data: Vec<&[u8]> = given.iter().map(|g| g.data).collect();
+    build(VERSION_SOURCES, sources, &data, result)
+}
+
+fn source(kind: Kind, path: &str, data: &[u8]) -> Source {
+    Source { kind, path: path.to_owned(), len: data.len() as u64, sha: sha256(data) }
+}
+
+fn build(version: u32, sources: Vec<Source>, data: &[&[u8]], result: &[u8]) -> Result<Vec<u8>, Error> {
+    for n in [data.iter().map(|d| d.len()).sum(), result.len()] {
+        if n > RESULT_MAX {
+            return Err(Error::TooLarge(n as u64));
         }
     }
     let mut ops = Vec::new();
     let mut added = Vec::new();
-    diff(original, result, &mut ops, &mut added);
+    diff(data, result, &mut ops, &mut added);
     if ops.len() > ops_max(result.len()) {
         // (never for a real file: the whole result added, which every reader takes)
         (ops, added) = (Vec::new(), result.to_vec());
@@ -224,27 +438,49 @@ pub fn make(original: &[u8], result: &[u8]) -> Result<Vec<u8>, Error> {
     body.extend_from_slice(&added);
     let frame = ruzstd::encoding::compress_to_vec(body.as_slice(), ruzstd::encoding::CompressionLevel::Fastest);
     let h = Head {
-        original_len: original.len() as u64,
+        version,
+        sources,
         result_len: result.len() as u64,
-        original_sha: sha256(original),
         result_sha: sha256(result),
         body_len: frame.len() as u64,
     };
-    let mut out = Vec::with_capacity(HEAD + frame.len());
+    let mut out = Vec::with_capacity(HEAD.max(HEAD_SOURCES) + frame.len());
     h.write(&mut out);
     out.extend_from_slice(&frame);
     Ok(out)
 }
 
-/// `original` patched: the result, checked against the head's length and hash.
+/// `original` patched, for a patch of one source: the result, checked against the head's length and hash.
 pub fn apply(original: &[u8], patch: &[u8]) -> Result<Vec<u8>, Error> {
+    apply_from(&[original], patch)
+}
+
+/// `sources` patched, in the head's order: each checked against the head, then [`rebuild`].
+pub fn apply_from(sources: &[&[u8]], patch: &[u8]) -> Result<Vec<u8>, Error> {
     let h = head(patch)?;
-    if !h.fits(original) {
-        return Err(h.other(original));
+    for (at, s) in sources.iter().enumerate() {
+        h.check_source(at, s.len() as u64, sha256(s))?;
+    }
+    rebuild(sources, patch)
+}
+
+/// The file `patch` makes of `sources`, which the caller has checked are those its head names
+/// ([`Head::check_source`]; their lengths are checked again). The result is checked against the head's length and hash.
+pub fn rebuild(sources: &[&[u8]], patch: &[u8]) -> Result<Vec<u8>, Error> {
+    let (h, body) = head_body(patch)?;
+    if sources.len() != h.sources.len() || sources.iter().zip(&h.sources).any(|(d, s)| d.len() as u64 != s.len) {
+        return Err(Error::Corrupt("the files given are not its sources"));
+    }
+    // (each source's bytes by where they end, laid end to end)
+    let mut ends = Vec::with_capacity(sources.len());
+    let mut total = 0u64;
+    for s in sources {
+        total += s.len() as u64;
+        ends.push(total);
     }
     // (lengths within RESULT_MAX, checked by head)
     let result_len = h.result_len as usize;
-    let mut frame = &patch[HEAD..];
+    let mut frame = &patch[body..];
     frame_window(frame)?;
     let mut dec =
         ruzstd::decoding::StreamingDecoder::new(&mut frame).map_err(|_| Error::Corrupt("its body is not zstd"))?;
@@ -257,8 +493,8 @@ pub fn apply(original: &[u8], patch: &[u8]) -> Result<Vec<u8>, Error> {
     let mut ops_bytes = vec![0; ops_len];
     dec.read_exact(&mut ops_bytes).map_err(|_| Error::Corrupt("its ops are cut short"))?;
     let mut ops = Reader { data: &ops_bytes, at: 0 };
-    // (no more reserved than the bytes in hand can make: the original copied and the body)
-    let mut out = Vec::with_capacity(result_len.min(original.len().saturating_add(patch.len()).saturating_mul(2)));
+    // (no more reserved than the bytes in hand can make: the sources copied and the body)
+    let mut out = Vec::with_capacity(result_len.min((total as usize).saturating_add(patch.len()).saturating_mul(2)));
     let mut last_end: u64 = 0;
     while ops.at < ops_len {
         let add = usize::try_from(ops.varint()?).map_err(|_| Error::Corrupt("an add's length"))?;
@@ -277,10 +513,16 @@ pub fn apply(original: &[u8], patch: &[u8]) -> Result<Vec<u8>, Error> {
             let from = i128::from(last_end) + i128::from(step);
             let from = u64::try_from(from).map_err(|_| Error::Corrupt("a copy before the original's start"))?;
             let end = from.checked_add(copy as u64).ok_or(Error::Corrupt("a copy's end"))?;
-            if end > original.len() as u64 || copy > result_len - out.len() {
+            if end > total || copy > result_len - out.len() {
                 return Err(Error::Corrupt("a copy past the original's end or the result's"));
             }
-            out.extend_from_slice(&original[from as usize..end as usize]);
+            // (the source `from` is in: the first that ends past it, as `copy` is not 0)
+            let s = ends.partition_point(|&e| e <= from);
+            if end > ends[s] {
+                return Err(Error::Corrupt("a copy that runs from one source into the next"));
+            }
+            let start = ends[s] - sources[s].len() as u64;
+            out.extend_from_slice(&sources[s][(from - start) as usize..(end - start) as usize]);
             last_end = end;
         }
     }
@@ -439,7 +681,8 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
     a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
 }
 
-/// The original's index: each aligned block by its hash, and a filter of bits that says which hashes are not there.
+/// The sources' index: each aligned block of each by its hash, and a filter of bits that says which hashes are not
+/// there. A block's number counts through the sources in their order.
 struct Index {
     slots: Vec<u32>,
     shift: u32,
@@ -450,8 +693,8 @@ struct Index {
 impl Index {
     const EMPTY: u32 = u32::MAX;
 
-    fn new(original: &[u8]) -> Index {
-        let blocks = original.len() / BLOCK;
+    fn new(sources: &[&[u8]]) -> Index {
+        let blocks: usize = sources.iter().map(|s| s.len() / BLOCK).sum();
         let bits = (blocks.max(1) * 2).next_power_of_two().trailing_zeros().max(10);
         // (8 bits a block: a window that matches nothing is told so by the filter 7 times in 8, from a few MB)
         let filter_bits = (blocks.max(1) * 8).next_power_of_two().trailing_zeros().max(12);
@@ -462,8 +705,10 @@ impl Index {
             filter_shift: 64 - filter_bits,
         };
         // (backward, so the first block of equal ones keeps the slot)
-        for i in (0..blocks).rev() {
-            let m = mixed(hash(&original[i * BLOCK..(i + 1) * BLOCK]));
+        let mut i = blocks;
+        for block in sources.iter().rev().flat_map(|s| s.as_chunks::<BLOCK>().0.iter().rev()) {
+            i -= 1;
+            let m = mixed(hash(block));
             ix.slots[(m >> ix.shift) as usize] = i as u32;
             let f = (m.rotate_left(32) >> ix.filter_shift) as usize;
             ix.filter[f >> 6] |= 1 << (f & 63);
@@ -483,8 +728,9 @@ impl Index {
     }
 }
 
-/// The ops and added bytes that make `result` of `original`.
-fn diff(original: &[u8], result: &[u8], ops: &mut Vec<u8>, added: &mut Vec<u8>) {
+/// The ops and added bytes that make `result` of `sources`. A match is found and extended within one source, so no copy
+/// runs from one into the next, and each still makes [`BLOCK`] bytes or more.
+fn diff(sources: &[&[u8]], result: &[u8], ops: &mut Vec<u8>, added: &mut Vec<u8>) {
     let mut emit = |pending: &[u8], copy: Option<(usize, usize)>, last_end: &mut u64| {
         varint(ops, pending.len() as u64);
         added.extend_from_slice(pending);
@@ -498,27 +744,42 @@ fn diff(original: &[u8], result: &[u8], ops: &mut Vec<u8>, added: &mut Vec<u8>) 
         }
     };
     let mut last_end = 0u64;
-    let (rlen, olen) = (result.len(), original.len());
+    let rlen = result.len();
+    // (each source with where its bytes, and its blocks' numbers, start)
+    let mut placed: Vec<(&[u8], usize, usize)> = Vec::with_capacity(sources.len());
+    let (mut bytes, mut blocks) = (0, 0);
+    for s in sources {
+        placed.push((s, bytes, blocks));
+        bytes += s.len();
+        blocks += s.len() / BLOCK;
+    }
     let mut pending = 0;
     let mut pos = 0;
     // (the common case first: the start agrees, and often the end)
-    let head = common_prefix(original, result);
-    if head >= BLOCK {
-        emit(&[], Some((0, head)), &mut last_end);
-        pos = head;
-        pending = head;
+    let mut head = (0, 0);
+    for &(s, start, _) in &placed {
+        let n = common_prefix(s, result);
+        if n > head.0 {
+            head = (n, start);
+        }
     }
-    if olen >= BLOCK && rlen >= BLOCK {
-        let ix = Index::new(original);
+    if head.0 >= BLOCK {
+        emit(&[], Some((head.1, head.0)), &mut last_end);
+        pos = head.0;
+        pending = pos;
+    }
+    if blocks > 0 && rlen >= BLOCK {
+        let ix = Index::new(sources);
         let mut h = if pos + BLOCK <= rlen { hash(&result[pos..pos + BLOCK]) } else { 0 };
         while pos + BLOCK <= rlen {
             if let Some(block) = ix.find(h) {
-                let s = block * BLOCK;
+                let (original, start, first) = placed[placed.partition_point(|p| p.2 <= block) - 1];
+                let s = (block - first) * BLOCK;
                 if original[s..s + BLOCK] == result[pos..pos + BLOCK] {
                     let back = common_suffix(&original[..s], &result[pending..pos]);
                     let fwd = BLOCK + common_prefix(&original[s + BLOCK..], &result[pos + BLOCK..]);
                     let (t0, s0) = (pos - back, s - back);
-                    emit(&result[pending..t0], Some((s0, back + fwd)), &mut last_end);
+                    emit(&result[pending..t0], Some((start + s0, back + fwd)), &mut last_end);
                     pos = t0 + back + fwd;
                     pending = pos;
                     if pos + BLOCK <= rlen {
@@ -646,8 +907,8 @@ mod tests {
         let p = make(&o, &r).unwrap();
         assert_eq!(apply(&o, b"nope"), Err(Error::NotAPatch));
         let mut v = p.clone();
-        v[8] = 2;
-        assert_eq!(apply(&o, &v), Err(Error::Version(2)));
+        v[8] = 3;
+        assert_eq!(apply(&o, &v), Err(Error::Version(3)));
         let mut big = p.clone();
         big[20..28].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(matches!(apply(&o, &big), Err(Error::TooLarge(_))));
@@ -682,9 +943,9 @@ mod tests {
         let craft = |body: &[u8], result: &[u8]| {
             let frame = ruzstd::encoding::compress_to_vec(body, ruzstd::encoding::CompressionLevel::Fastest);
             let h = Head {
-                original_len: o.len() as u64,
+                version: VERSION,
+                sources: vec![source(Kind::Game, "", &o)],
                 result_len: result.len() as u64,
-                original_sha: sha256(&o),
                 result_sha: sha256(result),
                 body_len: frame.len() as u64,
             };
@@ -738,6 +999,212 @@ mod tests {
         let n = (trailing.len() - HEAD) as u64;
         trailing[92..100].copy_from_slice(&n.to_le_bytes());
         assert_eq!(apply(&o, &trailing), Err(Error::Corrupt("bytes after its body's zstd frame")));
+    }
+
+    fn game<'a>(path: &'a str, data: &'a [u8]) -> Given<'a> {
+        Given { kind: Kind::Game, path, data }
+    }
+
+    fn mine<'a>(path: &'a str, data: &'a [u8]) -> Given<'a> {
+        Given { kind: Kind::Mine, path, data }
+    }
+
+    fn round_from(given: &[Given<'_>], result: &[u8]) -> Vec<u8> {
+        let p = make_from(given, result).unwrap();
+        let data: Vec<&[u8]> = given.iter().map(|g| g.data).collect();
+        assert_eq!(apply_from(&data, &p).unwrap(), result);
+        p
+    }
+
+    /// Every copy of a patch: where from, and how much.
+    fn copies(patch: &[u8]) -> Vec<(u64, u64)> {
+        let (_, at) = head_body(patch).unwrap();
+        let mut body = Vec::new();
+        ruzstd::decoding::StreamingDecoder::new(&patch[at..]).unwrap().read_to_end(&mut body).unwrap();
+        let mut r = Reader { data: &body, at: 0 };
+        let end = r.varint().unwrap() as usize;
+        let end = end + r.at;
+        let (mut out, mut last) = (Vec::new(), 0i64);
+        while r.at < end {
+            let (_, copy) = (r.varint().unwrap(), r.varint().unwrap());
+            if copy > 0 {
+                let from = last + unzigzag(r.varint().unwrap());
+                out.push((from as u64, copy));
+                last = from + copy as i64;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_file_put_together_from_several_is_copied_from_each() {
+        let (a, b, c) = (noise(40_000, 1), noise(30_001, 2), noise(20_000, 3));
+        let mut want = a[..25_000].to_vec();
+        want.extend_from_slice(b"a few bytes of the mod's own");
+        want.extend_from_slice(&b[3_000..29_000]);
+        want.extend_from_slice(&c);
+        want.extend_from_slice(&a[30_000..]);
+        let all = [game("Model/A.bfres.zs", &a), mine("Model/B.bin", &b), game("Model/C.bin", &c)];
+        let p = round_from(&all, &want);
+        assert!(p.len() < HEAD_SOURCES + 3 * (SOURCE + 16) + 100, "{} bytes", p.len());
+        // (the same made of the first alone holds the others' bytes)
+        assert!(make(&a, &want).unwrap().len() > 10 * p.len());
+        let h = head(&p).unwrap();
+        assert!(h.names_sources() && h.makes(&want));
+        assert_eq!(
+            h.sources.iter().map(|s| (s.kind, s.path.as_str(), s.len)).collect::<Vec<_>>(),
+            [
+                (Kind::Game, "Model/A.bfres.zs", 40_000),
+                (Kind::Mine, "Model/B.bin", 30_001),
+                (Kind::Game, "Model/C.bin", 20_000)
+            ]
+        );
+        // (one source, none of whose bytes are the result's; empty files; a result of nothing)
+        round_from(&[mine("a", &a)], &noise(500, 8));
+        round_from(&[game("a", &[]), game("b", &b), game("c", &[])], &b);
+        round_from(&[game("a", &[])], &[]);
+        round_from(&all, &[]);
+    }
+
+    #[test]
+    fn no_copy_runs_from_one_source_into_the_next() {
+        // (the sources laid end to end hold the whole result, in one run over every border)
+        let whole = noise(4_000, 4);
+        for cut in [5, 16, 700, 1_999, 2_000, 3_990] {
+            let (a, b) = whole.split_at(cut);
+            let p = round_from(&[game("a", a), game("b", b)], &whole);
+            let c = copies(&p);
+            assert!(c.iter().all(|&(from, n)| (from + n) as usize <= cut || from as usize >= cut), "{cut}: {c:?}");
+            assert!(c.iter().all(|&(_, n)| n >= BLOCK as u64), "{cut}: {c:?}");
+        }
+        // (many small sources: still within what a reader takes, with no source's bytes added)
+        let parts: Vec<&[u8]> = whole[..1_600].chunks(100).collect();
+        let names: Vec<String> = (0..parts.len()).map(|i| format!("p{i}")).collect();
+        let given: Vec<Given<'_>> = names.iter().zip(&parts).map(|(n, d)| game(n, d)).collect();
+        assert!(round_from(&given, &whole[..1_600]).len() < HEAD_SOURCES + 16 * (SOURCE + 3) + 120);
+    }
+
+    #[test]
+    fn a_source_that_is_another_file_is_named() {
+        let (a, b) = (noise(5_000, 1), noise(5_000, 2));
+        let want = [&a[..2_000], &b[..2_000]].concat();
+        let p = make_from(&[game("Model/A.bin", &a), mine("Model/B.bin", &b)], &want).unwrap();
+        let mut other = b.clone();
+        other[4_999] ^= 1;
+        let e = apply_from(&[&a, &other], &p).unwrap_err();
+        assert!(matches!(&e, Error::OtherSource { at: 2, what, .. } if what == "this mod's Model/B.bin"), "{e}");
+        assert!(e.to_string().starts_with("its source 2, this mod's Model/B.bin, is another version"), "{e}");
+        let e = apply_from(&[&b, &b], &p).unwrap_err();
+        assert!(e.to_string().contains("its source 1, the game's Model/A.bin"), "{e}");
+        // (too few files, too many, and files of other lengths given to the part that takes them as checked)
+        assert!(apply_from(&[&a], &p).is_err());
+        assert!(apply_from(&[&a, &b, &b], &p).is_err());
+        assert!(apply(&a, &p).is_err());
+        assert!(rebuild(&[&a, &b[1..]], &p).is_err());
+        assert!(rebuild(&[&b, &a], &p).is_err(), "the result is checked still");
+    }
+
+    /// A version 2 patch of `sources` as given, however wrong, with `body` behind it.
+    fn crafted(sources: Vec<Source>, result: &[u8], body: &[u8]) -> Vec<u8> {
+        let frame = ruzstd::encoding::compress_to_vec(body, ruzstd::encoding::CompressionLevel::Fastest);
+        let h = Head {
+            version: VERSION_SOURCES,
+            sources,
+            result_len: result.len() as u64,
+            result_sha: sha256(result),
+            body_len: frame.len() as u64,
+        };
+        let mut p = Vec::new();
+        h.write(&mut p);
+        p.extend_from_slice(&frame);
+        p
+    }
+
+    /// A body whose ops are the numbers `v`, adding nothing.
+    fn ops_of(v: &[u64]) -> Vec<u8> {
+        let mut ops = Vec::new();
+        for &x in v {
+            varint(&mut ops, x);
+        }
+        let mut b = Vec::new();
+        varint(&mut b, ops.len() as u64);
+        b.extend_from_slice(&ops);
+        b
+    }
+
+    #[test]
+    fn crafted_sources_are_refused() {
+        let (a, b) = (noise(100, 1), noise(100, 2));
+        let two = || vec![source(Kind::Game, "A", &a), source(Kind::Game, "B", &b)];
+        let joined = [&a[..], &b[..]].concat();
+        // (a copy over the border, and the two beside it that are right)
+        let over = crafted(two(), &joined[90..110], &ops_of(&[0, 20, zigzag(90)]));
+        let e = apply_from(&[&a, &b], &over).unwrap_err();
+        assert_eq!(e, Error::Corrupt("a copy that runs from one source into the next"));
+        let beside = crafted(two(), &joined[90..110], &ops_of(&[0, 10, zigzag(90), 0, 10, 0]));
+        assert_eq!(apply_from(&[&a, &b], &beside).unwrap(), &joined[90..110]);
+        let past = crafted(two(), &[0; 20], &ops_of(&[0, 20, zigzag(190)]));
+        assert!(apply_from(&[&a, &b], &past).is_err());
+
+        let bad = |s: Vec<Source>| head(&crafted(s, &[], &ops_of(&[]))).unwrap_err();
+        assert!(matches!(bad(Vec::new()), Error::Corrupt(_)));
+        assert!(matches!(bad((0..17).map(|i| source(Kind::Game, &format!("p{i}"), &a)).collect()), Error::Corrupt(_)));
+        assert_eq!(
+            bad(vec![source(Kind::Game, "Model/A", &a), source(Kind::Game, "model/a", &b)]),
+            Error::Corrupt("a source named twice")
+        );
+        // (the game's file and the mod's of one path are two)
+        assert!(head(&crafted(vec![source(Kind::Game, "A", &a), source(Kind::Mine, "A", &b)], &[], &[0])).is_ok());
+        for path in ["", "/a", "a/../b", "a//b", "a\\b", "c:/a", "a.lspatch", &"x".repeat(300)] {
+            assert!(matches!(bad(vec![source(Kind::Game, path, &a)]), Error::Corrupt(_)), "{path}");
+        }
+        // (lengths that are too much together, and that would run over)
+        let long = |n: u64, path: &str| Source { len: n, ..source(Kind::Game, path, &a) };
+        let half = RESULT_MAX as u64 / 2 + 1;
+        assert!(matches!(bad(vec![long(half, "A"), long(half, "B")]), Error::TooLarge(_)));
+        assert!(matches!(bad(vec![long(u64::MAX, "A"), long(2, "B")]), Error::TooLarge(_)));
+
+        // (a kind to come, the second byte, the sources' length)
+        let good = crafted(two(), &[], &[0]);
+        assert!(head(&good).is_ok());
+        let with = |at: usize, v: u8| {
+            let mut p = good.clone();
+            p[at] = v;
+            head(&p).unwrap_err()
+        };
+        assert_eq!(with(HEAD_SOURCES, 2), Error::SourceKind { at: 1, kind: 2 });
+        assert!(with(HEAD_SOURCES, 2).to_string().ends_with("update Longshot"));
+        assert!(matches!(with(HEAD_SOURCES + 1, 1), Error::Corrupt(_)));
+        assert!(matches!(with(60, 1), Error::Corrupt(_)));
+        // (and none of the writer's: it refuses the same)
+        assert!(make_from(&[], &a).is_err());
+        assert!(make_from(&[game("A", &a), game("a", &b)], &a).is_err());
+        assert!(make_from(&[game("../A", &a)], &a).is_err());
+        assert!(make_from(&vec![game("A", &a); 17], &a).is_err());
+    }
+
+    #[test]
+    fn damaged_patches_of_several_sources_are_refused_not_panicked_on() {
+        let (a, b) = (records(3_000), noise(2_000, 6));
+        let mut want = a[100..2_000].to_vec();
+        want.extend_from_slice(b"added");
+        want.extend_from_slice(&b[..1_500]);
+        let p = make_from(&[game("Data/A.bin", &a), mine("Data/B.bin", &b)], &want).unwrap();
+        for n in 0..p.len() {
+            assert!(apply_from(&[&a, &b], &p[..n]).is_err(), "cut at {n}");
+        }
+        let names = HEAD_SOURCES..HEAD_SOURCES + 2 * (SOURCE + 10);
+        for i in 0..p.len() {
+            for bit in [0x01, 0x80] {
+                let mut d = p.clone();
+                d[i] ^= bit;
+                if let Ok(out) = apply_from(&[&a, &b], &d) {
+                    // (a source's kind or path says where to find it: which bytes it is, its hash says)
+                    assert!(out == want || names.contains(&i), "flip at {i}");
+                    assert_eq!(out, want, "flip at {i}");
+                }
+            }
+        }
     }
 
     /// Sizes and times of a 50 MiB file: a local edit, then a file mostly new. Printed (`--nocapture`); the bounds are
@@ -803,7 +1270,7 @@ mod tests {
         let mut other = small.clone();
         other[0] = 1;
         let mut version = p.clone();
-        version[8] = 2;
+        version[8] = 3;
         let mut trailing = p.clone();
         trailing.push(0);
         let n = (trailing.len() - HEAD) as u64;
@@ -822,13 +1289,75 @@ mod tests {
             .iter()
             .map(|(name, o, p, e)| serde_json::json!({"name": name, "original": hexed(o), "patch": hexed(p), "error": e}))
             .collect();
+        let (good_from, bad_from) = vectors_of_sources(&small, &edited);
         serde_json::json!({
             "source": "game/crates/content/src/binpatch.rs (the_vectors_are_current); LONGSHOT_WRITE_VECTORS=1 \
                 cargo test -p content the_vectors writes this file again",
             "format": VERSION,
             "apply": good,
             "refuse": bad,
+            "format_sources": VERSION_SOURCES,
+            "apply_sources": good_from,
+            "refuse_sources": bad_from,
         })
+    }
+
+    /// The vectors of version 2: each patch with its sources, in the head's order.
+    fn vectors_of_sources(small: &[u8], edited: &[u8]) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let other: Vec<u8> = (0u16..600).map(|i| (i * 7 % 251) as u8).collect();
+        let both = [&small[..300], b"between", &other[100..]].concat();
+        let sources = |given: &[Given<'_>]| -> Vec<serde_json::Value> {
+            let kind = |k| if k == Kind::Game { "game" } else { "mine" };
+            given
+                .iter()
+                .map(|g| serde_json::json!({"kind": kind(g.kind), "path": g.path, "data": hexed(g.data)}))
+                .collect()
+        };
+        let two = [game("Data/Small.bin", small), mine("Data/Other.bin.zs", &other)];
+        let one = [mine("Data/Edited.bin", edited)];
+        let good: Vec<(&str, &[Given<'_>], &[u8])> = vec![
+            ("two files put together", &two, &both),
+            ("a file another patch of the mod made", &one, &edited[50..]),
+            ("neither file is used", &two, b"its own"),
+        ];
+        let good = good
+            .iter()
+            .map(|(name, g, r)| {
+                let p = make_from(g, r).unwrap();
+                serde_json::json!({"name": name, "sources": sources(g), "result": hexed(r), "patch": hexed(&p)})
+            })
+            .collect();
+        let p = make_from(&two, &both).unwrap();
+        let mut kind = p.clone();
+        kind[HEAD_SOURCES] = 2;
+        let named: Vec<Source> = two.iter().map(|g| source(g.kind, g.path, g.data)).collect();
+        let joined = [small, &other[..]].concat();
+        let twice = vec![named[0].clone(), Source { path: "data/small.bin".into(), ..named[0].clone() }];
+        let outside = vec![Source { path: "Data/../Small.bin".into(), ..named[0].clone() }];
+        let over = vec![Source { len: u64::MAX, ..named[0].clone() }, named[1].clone()];
+        let swapped = [game("Data/Small.bin", &other), mine("Data/Other.bin.zs", small)];
+        let bad: Vec<(&str, &[Given<'_>], Vec<u8>, &str)> = vec![
+            ("the sources in another order", &swapped, p.clone(), "other_source"),
+            ("a kind of source this reader does not know", &two, kind, "source_kind"),
+            (
+                "a copy that runs from one source into the next",
+                &two,
+                crafted(named, &joined[990..1010], &ops_of(&[0, 20, zigzag(990)])),
+                "corrupt",
+            ),
+            ("no source", &[], crafted(Vec::new(), &[], &ops_of(&[])), "corrupt"),
+            ("one source named twice, in another case", &two, crafted(twice, &[], &ops_of(&[])), "corrupt"),
+            ("a path out of the RomFS", &two[..1], crafted(outside, &[], &ops_of(&[])), "corrupt"),
+            ("lengths that run over", &two, crafted(over, &[], &ops_of(&[])), "too_large"),
+            ("cut short", &two, p[..p.len() - 1].to_vec(), "corrupt"),
+        ];
+        let bad = bad
+            .iter()
+            .map(|(name, g, p, e)| {
+                serde_json::json!({"name": name, "sources": sources(g), "patch": hexed(p), "error": e})
+            })
+            .collect();
+        (good, bad)
     }
 
     #[test]
@@ -861,14 +1390,28 @@ mod tests {
                 c["name"]
             );
         }
-        for c in have["refuse"].as_array().unwrap() {
-            let e = apply(&unhex(&c["original"]), &unhex(&c["patch"])).unwrap_err();
+        let data = |c: &serde_json::Value| -> Vec<Vec<u8>> {
+            c["sources"].as_array().unwrap().iter().map(|s| unhex(&s["data"])).collect()
+        };
+        for c in have["apply_sources"].as_array().unwrap() {
+            let (d, p) = (data(c), unhex(&c["patch"]));
+            let d: Vec<&[u8]> = d.iter().map(Vec::as_slice).collect();
+            assert_eq!(apply_from(&d, &p).unwrap(), unhex(&c["result"]), "{}", c["name"]);
+        }
+        let refused = have["refuse"].as_array().unwrap().iter().map(|c| (c, vec![unhex(&c["original"])]));
+        let refused_from = have["refuse_sources"].as_array().unwrap().iter().map(|c| (c, data(c)));
+        for (c, d) in refused.chain(refused_from) {
+            let d: Vec<&[u8]> = d.iter().map(Vec::as_slice).collect();
+            let e = apply_from(&d, &unhex(&c["patch"])).unwrap_err();
             let kind = match e {
                 Error::NotAPatch => "not_a_patch",
                 Error::Version(_) => "version",
+                Error::SourceKind { .. } => "source_kind",
                 Error::OtherOriginal { .. } => "other_original",
+                Error::OtherSource { .. } => "other_source",
                 Error::TooLarge(_) => "too_large",
                 Error::Corrupt(_) => "corrupt",
+                Error::Given(_) => "given",
             };
             assert_eq!(kind, c["error"], "{}", c["name"]);
         }

@@ -3240,6 +3240,171 @@ fn an_alias_of_a_reworded_file_is_patched_against_the_copy_it_makes() {
     }
 }
 
+/// One mod's asset patches, whole files and typed patches over a game, by path in its folder: what the merge serves at
+/// each of `paths`, which must be what a content module below reads there, finds there and sees listed.
+fn assets_served(game: &[(&str, &[u8])], files: &[(&str, Vec<u8>)], paths: &[&str]) -> Vec<Option<Vec<u8>>> {
+    use crate::services::served::Served as _;
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "maps");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/maps\",\"on\":true}]}");
+    for (path, data) in files {
+        disk.put(format!("/p/mods/maps/{path}"), data.clone());
+    }
+    let mut rom = boots_game(&disk);
+    rom.game.extend(game.iter().map(|(k, v)| ((*k).to_owned(), v.to_vec())));
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(&rom), None);
+    let sources = l.layer_sources();
+    assert_eq!(sources.len(), 1);
+    let merged: Vec<Option<Vec<u8>>> =
+        paths.iter().map(|p| served(&layers, &disk, p).or_else(|| content::merge::Rom::game(&rom, p))).collect();
+    // (each looked at by a view of its own, in the order given and from the last: what was asked before tells nothing;
+    // and by views that keep the last file made alone, so that the others are made again)
+    let forward: Vec<usize> = (0..paths.len()).collect();
+    let back: Vec<usize> = forward.iter().rev().copied().collect();
+    for (order, keep) in [(&forward, usize::MAX), (&back, usize::MAX), (&forward, 0), (&back, 0)] {
+        let view =
+            || super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources).keeping(keep);
+        let one = view();
+        for &i in order {
+            let (p, want) = (paths[i], &merged[i]);
+            let (dir, name) = p.rsplit_once('/').unwrap();
+            assert_eq!(view().exists(p), want.is_some(), "{p}: whether it is there");
+            assert_eq!(one.exists(p), want.is_some(), "{p}: whether it is there, after others");
+            assert_eq!(&one.file(p).map(|f| f.to_vec()), want, "{p}");
+            let listed = view().folder(dir).unwrap_or_default();
+            assert_eq!(listed.iter().any(|(n, _)| n == name), want.is_some(), "{p} in {listed:?}");
+            assert!(!listed.iter().any(|(n, _)| n.ends_with(".lspatch")), "{listed:?}");
+        }
+    }
+    merged
+}
+
+#[test]
+fn a_reader_below_sees_the_files_asset_patches_of_several_sources_make() {
+    use content::binpatch::{Given, Kind, make, make_from};
+    let game = |path, data| Given { kind: Kind::Game, path, data };
+    let mine = |path, data| Given { kind: Kind::Mine, path, data };
+    let a: Vec<u8> = (0..3000u32).flat_map(u32::to_le_bytes).collect();
+    let b: Vec<u8> = (7000..9000u32).flat_map(u32::to_le_bytes).collect();
+    let both = [&a[..5000], b"its own", &b[1000..]].concat();
+    let next = [b"more".as_slice(), &both].concat();
+    let edited = [b"edit".as_slice(), &a].concat();
+    let files: &[(&str, &[u8])] = &[("Made/A.bin.zs", &a), ("Made/B.bin", &b)];
+    let first = make_from(&[game("made/a.BIN.zs", &a), game("Made/B.bin", &b)], &both).unwrap();
+    let second = make_from(&[mine("made/BOTH.bin", &both)], &next).unwrap();
+    let paths = ["Made/Next.bin.zs", "Made/Both.bin", "Made/A.bin.zs"];
+
+    let all = [
+        ("romfs/Made/Both.bin.lspatch", first.clone()),
+        ("romfs/Made/Next.bin.zs.lspatch", second.clone()),
+        ("romfs/Made/A.bin.zs.lspatch", make(&a, &edited).unwrap()),
+    ];
+    assert_eq!(assets_served(files, &all, &paths), [Some(next.clone()), Some(both.clone()), Some(edited)]);
+    // (the source not there, another file, a whole file, and one made of itself: neither is made, for either)
+    assert_eq!(assets_served(files, &all[1..2], &paths), [None, None, Some(a.clone())]);
+    let changed: Vec<u8> = b.iter().map(|x| x ^ 1).collect();
+    let updated: &[(&str, &[u8])] = &[("Made/A.bin.zs", &a), ("Made/B.bin", &changed)];
+    assert_eq!(assets_served(updated, &all[..2], &paths), [None, None, Some(a.clone())]);
+    let whole = [all[0].clone(), all[1].clone(), ("romfs/Made/Both.bin", both.clone())];
+    assert_eq!(assets_served(files, &whole, &paths), [None, Some(both.clone()), Some(a.clone())]);
+    let round = [("romfs/Made/Both.bin.lspatch", make_from(&[mine("Made/Next.bin.zs", &next)], &both).unwrap())];
+    let round = [round[0].clone(), all[1].clone()];
+    assert_eq!(assets_served(files, &round, &paths), [None, None, Some(a.clone())]);
+    // (one made of two files the same mod makes, the one of them made of the other: where only the last file made is
+    // kept, each is made again)
+    let last = [&next[..], &both[..2000]].concat();
+    let third = make_from(&[mine("Made/Both.bin", &both), mine("Made/Next.bin.zs", &next)], &last).unwrap();
+    let chain = [all[0].clone(), all[1].clone(), ("romfs/Made/Last.bin.lspatch", third)];
+    let served = assets_served(files, &chain, &["Made/Last.bin", "Made/Both.bin", "Made/Next.bin.zs"]);
+    assert_eq!(served, [Some(last), Some(both.clone()), Some(next.clone())]);
+    // (in a folder named as an archive, whose files are the archive's members: no patch, and no source)
+    let member = [
+        ("romfs/Made/X.zs/Both.bin.lspatch", first),
+        ("romfs/Made/Next.bin.zs.lspatch", make_from(&[mine("Made/X.zs/Both.bin", &both)], &next).unwrap()),
+    ];
+    assert_eq!(assets_served(files, &member, &["Made/X.zs/Both.bin", "Made/Next.bin.zs"]), [None, None]);
+    // (a patch of the game's file where the game has none, as before: no file)
+    let bare = [("romfs/Made/Both.bin.lspatch", make(&a, &both).unwrap())];
+    assert_eq!(assets_served(files, &bare, &paths), [None, None, Some(a)]);
+}
+
+#[test]
+fn typed_patches_and_asset_patches_of_several_sources_make_files_of_each_other_as_merged() {
+    use content::binpatch::{Given, Kind, make_from};
+    let doc = |life: i32| {
+        let mut d = content::byml::Dict::default();
+        d.insert("Life", content::byml::Node::Int(life));
+        content::byml::Document { big_endian: false, version: 7, root: Some(content::byml::Node::Dict(d)) }
+            .write()
+            .unwrap()
+    };
+    let (a, b) = (doc(1), vec![9u8; 64]);
+    let new = doc(5);
+    let from = [
+        Given { kind: Kind::Game, path: "Data/A.byml", data: &a },
+        Given { kind: Kind::Game, path: "Data/B.bin", data: &b },
+    ];
+    let made = make_from(&from, &new).unwrap();
+    let patch = |target: &str, from: &str, life: i32| {
+        let ops = format!(r#"[{{"op": "set", "path": "Life", "value": {life}}}]"#);
+        format!(r#"{{"target": "{target}", "from": "{from}", "ops": {ops}}}"#).into_bytes()
+    };
+    let game: &[(&str, &[u8])] = &[("Data/A.byml", &a), ("Data/B.bin", &b)];
+    let paths = ["Data/New.byml", "Data/After.byml"];
+    // (a typed patch changes the file made, though it names another to make it from; and makes one from it)
+    let files = [
+        ("romfs/Data/New.byml.lspatch", made.clone()),
+        ("patches/a.json", patch("Data/New.byml", "Data/A.byml", 6)),
+        ("patches/b.json", patch("Data/After.byml", "Data/New.byml", 7)),
+    ];
+    assert_eq!(assets_served(game, &files, &paths), [Some(doc(6)), Some(doc(7))]);
+    // (the asset patch refused: the typed patch makes the file)
+    let other = doc(3);
+    let updated: &[(&str, &[u8])] = &[("Data/A.byml", &other), ("Data/B.bin", &b)];
+    assert_eq!(assets_served(updated, &files, &paths), [Some(doc(6)), Some(doc(7))]);
+}
+
+/// A content module's kept plan is run again when a file its read was made from changes, however far down the chain.
+#[test]
+fn a_change_of_a_source_changes_what_a_reader_below_is_keyed_by() {
+    use content::binpatch::{Given, Kind, make_from};
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "maps");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/maps\",\"on\":true}]}");
+    let mut rom = boots_game(&disk);
+    let a = vec![5u8; 300];
+    rom.game.insert("Made/A.bin".into(), a.clone());
+    let mut before = (Kind::Game, "Made/A.bin".to_owned(), a);
+    for i in 0..3 {
+        let next = [before.2.clone(), vec![i; 40]].concat();
+        let p = make_from(&[Given { kind: before.0, path: &before.1, data: &before.2 }], &next).unwrap();
+        disk.put(format!("/p/mods/maps/romfs/Made/{i}.bin.lspatch"), p);
+        before = (Kind::Mine, format!("Made/{i}.bin"), next);
+    }
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let sources = l.layer_sources();
+    let key = |rom: &DiskRom| {
+        super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources).identity("Made/2.bin")
+    };
+    let first = key(&rom);
+    assert_eq!(key(&rom), first);
+    let kept = disk.get("/p/mods/maps/romfs/Made/0.bin.lspatch").unwrap();
+    disk.put("/p/mods/maps/romfs/Made/0.bin.lspatch", kept[..kept.len() - 1].to_vec());
+    let damaged = key(&rom);
+    assert_ne!(damaged, first, "the first patch of the chain");
+    disk.put("/p/mods/maps/romfs/Made/0.bin.lspatch", kept);
+    assert_eq!(key(&rom), first);
+    disk.put("/p/mods/maps/romfs/Made/1.bin", "whole");
+    assert_ne!(key(&rom), first, "a source shipped whole");
+    let mut updated = rom.clone();
+    updated.game.insert("Made/A.bin".into(), vec![5u8; 301]);
+    assert_ne!(key(&updated), key(&rom), "the game's file");
+}
+
 /// A new map's placement file served by an alias and changed by an asset patch is a map file to a placement read, the
 /// patch applied or not: the alias's copy is served either way.
 #[test]

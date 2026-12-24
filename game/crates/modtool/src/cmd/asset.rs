@@ -1,5 +1,5 @@
-//! `mod asset <extract|diff|edit|status|to-patch|files|json> [path...] [--mod DIR] [--force] [--patch FILE]`: a
-//! mod's changed game files as asset patches (`romfs/<game path>.lspatch`, `content::binpatch`;
+//! `mod asset <extract|diff|edit|status|to-patch|files|json> [path...] [--mod DIR] [--force] [--patch FILE] [--from
+//! PATH]`: a mod's changed game files as asset patches (`romfs/<game path>.lspatch`, `content::binpatch`;
 //! docs/modding/files.md#asset-patches), made from copies of the player's own game files edited in the mod's
 //! `extracted-assets/`.
 //!
@@ -7,9 +7,13 @@
 //!   `.zs` left off) to edit: with the mod's patch of it (or its whole copy) applied, when it has one.
 //! - `diff [path...]`: each edited file of `extracted-assets/` (or those named) made the patch `romfs/<path>.lspatch`
 //!   against the game's file; a file the same as the game's again has its patch removed.
+//! - `diff <path> --from <game path> [--from ...]`: the file made the patch of several files, or a new file's: each
+//!   `--from` a game file, or `mine:<path>`, the file another asset patch of the mod's makes. The patch names them, and
+//!   a later `diff` of the path takes them from it. When the file is one other patches of the mod name, those are made
+//!   again from the new one, the files they make as before.
 //! - `edit <path>...`: `extracted-assets/<path>` made again from the game's file and the mod's patch (or whole copy).
-//! - `status`: every patch and whole game file in the mod's `romfs/`, whether each patch's original is the player's
-//!   game's file, and the extracted files whose edits no patch holds yet.
+//! - `status`: every patch and whole game file in the mod's `romfs/`, whether what each patch was made from is the
+//!   player's game's (each source's own state, for one that names them), and the extracted files whose edits no patch holds yet.
 //! - `to-patch <path>...`: a whole game file the mod ships in `romfs/` made a patch, and the whole file removed.
 //! - `files [prefix]`: the game's paths in the RomFS (those under `prefix`), to find a file to extract; no mod needed.
 //! - `json <path>`: a BYML file of the game's as JSON (the mod API's reader, at `mod data`'s whole-document limit);
@@ -35,16 +39,22 @@
 //!
 //! The result (`--output json`): `{"files": [{"path", "action" | "state", ...}]}`.
 
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 
 use build_assets::romfs::Romfs;
 use build_assets::zs::Decoder;
-use content::binpatch;
+use content::asset_patch::{Files, Found, Recent, Resolver, problems};
+use content::binpatch::{self, Given, Kind};
+use content::layers;
 use content::patch::{Patch, PatchKind, PatchUse};
 use serde_json::{Value, json};
 
 use crate::args::Args;
+use crate::asset_patches::Index;
 use crate::cx::{BuilderCx, OutputMode};
 use crate::error::{Error, Result};
 use crate::out::Out;
@@ -60,7 +70,7 @@ const PREVIEW: &str = ".preview";
 
 /// Runs `mod asset`.
 pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
-    let a = Args::parse("asset", args, &["--force"], &["--mod", "--patch"])?;
+    let a = Args::parse("asset", args, &["--force"], &["--mod", "--patch", "--from"])?;
     let Some((sub, paths)) = a.plain.split_first() else {
         return Err(Error::Usage(
             "mod asset <extract|diff|edit|status|to-patch|files|json> [path...] [--mod DIR]".into(),
@@ -69,6 +79,10 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     // (the options checked against the subcommand before anything is read)
     if a.values("--patch").next().is_some() && sub != "extract" {
         return Err(Error::Usage(format!("mod asset {sub}: --patch is extract's")));
+    }
+    let from: Vec<&str> = a.values("--from").collect();
+    if !from.is_empty() && (sub != "diff" || paths.len() != 1) {
+        return Err(Error::Usage("mod asset diff <path> --from <game path>: --from is diff's, of one path".into()));
     }
     // (the game's files alone: no mod folder read)
     match sub.as_str() {
@@ -112,8 +126,16 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
             each(paths, |p| m.extract(&game, p, a.has("--force"), "rebuilt"))?
         }
         "diff" => {
-            let named: Vec<String> = if paths.is_empty() { m.extracted_files()? } else { paths.to_vec() };
-            each(&named, |p| m.diff(&game, p))?
+            if paths.is_empty() {
+                m.diff_all(&game)?
+            } else {
+                let mut rows = Vec::new();
+                let mut own = m.own(&game)?;
+                for p in paths {
+                    rows.extend(m.diff(&game, &mut own, p, &from)?);
+                }
+                rows
+            }
         }
         "to-patch" => {
             need("to-patch")?;
@@ -138,7 +160,11 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     if rows.is_empty() {
         out.line("nothing to do: no asset patches, whole game files or edited files");
     }
+    let failed = rows.iter().filter(|r| r["action"] == "failed").count();
     out.result(json!({"files": rows}));
+    if failed > 0 {
+        return Err(Error::Failed(format!("{failed} of the files not saved (above)")));
+    }
     Ok(())
 }
 
@@ -243,30 +269,38 @@ fn typed(data: &[u8], rel: &str, patches: &[(String, Patch)]) -> Result<Vec<u8>>
 /// The player's game files, and a decoder of their `.zs`.
 struct Game {
     romfs: Box<dyn Romfs>,
-    decoder: std::cell::RefCell<Decoder>,
+    decoder: RefCell<Decoder>,
+    /// Every path, listed when one is not there as spelled.
+    paths: OnceCell<Vec<String>>,
+}
+
+/// A path as given: with `/`, and what it is under in the mod's folder and a patch's suffix taken off.
+fn plain_path(given: &str) -> Result<String> {
+    let mut p = given.replace('\\', "/");
+    for prefix in [EXTRACTED, "romfs", "romfslite"] {
+        if let Some(rest) = p.strip_prefix(prefix).and_then(|r| r.strip_prefix('/')) {
+            p = rest.to_owned();
+        }
+    }
+    if let Some(stem) = binpatch::target_of(&p) {
+        p = stem.to_owned();
+    }
+    if p.is_empty() || p.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return Err(Error::Usage(format!("mod asset: {given}: not a path in the RomFS")));
+    }
+    Ok(p)
 }
 
 impl Game {
     fn open(cx: &BuilderCx<'_>) -> Result<Game> {
         let romfs = super::data::open_romfs(cx)?;
         let decoder = super::data::decoder(romfs.as_ref())?;
-        Ok(Game { romfs, decoder: std::cell::RefCell::new(decoder) })
+        Ok(Game { romfs, decoder: RefCell::new(decoder), paths: OnceCell::new() })
     }
 
     /// The game's path for a path as given: the RomFS path, `.zs` added when the game has it so.
     fn path_of(&self, given: &str) -> Result<String> {
-        let mut p = given.replace('\\', "/");
-        for prefix in [EXTRACTED, "romfs", "romfslite"] {
-            if let Some(rest) = p.strip_prefix(prefix).and_then(|r| r.strip_prefix('/')) {
-                p = rest.to_owned();
-            }
-        }
-        if let Some(stem) = binpatch::target_of(&p) {
-            p = stem.to_owned();
-        }
-        if p.is_empty() || p.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
-            return Err(Error::Usage(format!("mod asset: {given}: not a path in the RomFS")));
-        }
+        let p = plain_path(given)?;
         if self.romfs.has(&p) {
             return Ok(p);
         }
@@ -277,6 +311,20 @@ impl Game {
         Err(Error::Failed(format!(
             "{given}: the game has no such file (nor {zs}) directly in the RomFS; a file inside a pack is not read"
         )))
+    }
+
+    /// The game's path that is `rel` in any case, as the game takes it.
+    fn spelled(&self, rel: &str) -> Option<String> {
+        if self.romfs.has(rel) {
+            return Some(rel.to_owned());
+        }
+        let all = self.paths.get_or_init(|| self.romfs.files().unwrap_or_default());
+        all.iter().find(|p| p.eq_ignore_ascii_case(rel)).cloned()
+    }
+
+    /// The game's file, decompressed; `None` when the game has none at the path.
+    fn original(&self, rel: &str) -> Result<Option<Vec<u8>>> {
+        if self.romfs.has(rel) { self.plain(rel).map(Some) } else { Ok(None) }
     }
 
     /// The game's file, decompressed.
@@ -302,12 +350,216 @@ fn plain_rel(rel: &str) -> &str {
     if is_zs(rel) { &rel[..rel.len() - 3] } else { rel }
 }
 
+/// The path that the copy at `copy` is of, to give to [`Mod::path_of`]: one whose copy still ends in `.zs` has two.
+fn of_copy(copy: &str) -> String {
+    if is_zs(copy) { format!("{copy}.zs") } else { copy.to_owned() }
+}
+
+/// What to do with `copy`, one that is no file's as its name ends in `.zs`.
+fn stray_zs(copy: &str) -> String {
+    let plain = plain_rel(copy);
+    format!("a copy is the file decompressed, its name without the .zs: put it there as {plain}, or remove this one")
+}
+
+/// The mod's asset patches as they are now, over the game's files: the files they make, by the game's own rules
+/// ([`content::asset_patch`]).
+struct Own<'a> {
+    game: &'a Game,
+    dir: &'a Path,
+    index: Index,
+    made: RefCell<Resolver<Weak<Vec<u8>>>>,
+    recent: Recent,
+}
+
+impl<'a> Own<'a> {
+    fn new(game: &'a Game, dir: &'a Path, index: Index) -> Own<'a> {
+        Own { game, dir, index, made: RefCell::default(), recent: Recent::default() }
+    }
+
+    /// The same patches, as if the mod shipped no file whole: what each makes, though a whole file is served in its
+    /// place, or in that of one it is made from.
+    fn patched(&self) -> Own<'a> {
+        Own::new(self.game, self.dir, Index { patches: self.index.patches.clone(), whole: BTreeSet::new() })
+    }
+
+    /// The file the mod's patch of `key` makes: why not, when not.
+    fn bytes(&self, key: &str) -> std::result::Result<Rc<Vec<u8>>, String> {
+        self.made.borrow_mut().bytes(self, 0, key)
+    }
+
+    fn head(&self, key: &str) -> Option<Rc<binpatch::Head>> {
+        self.made.borrow_mut().head(self, 0, key)
+    }
+
+    /// The mod's own paths the patch of `key` names, by key.
+    fn links(&self, key: &str) -> Vec<String> {
+        let own = |s: &binpatch::Source| (s.kind == Kind::Mine).then(|| layers::key(&s.path));
+        self.head(key).map(|h| h.sources.iter().filter_map(own).collect()).unwrap_or_default()
+    }
+
+    /// The patches that name the file of `key`, by their own keys.
+    fn made_of(&self, key: &str) -> Vec<String> {
+        self.index.patches.keys().filter(|k| self.links(k).iter().any(|l| l == key)).cloned().collect()
+    }
+
+    /// The patches made from the file of `key`, through others too, each after those made from it, and `key` last.
+    fn over(&self, key: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        // (a stack of its own: a patch is put in order once every one made from it is)
+        let mut todo = vec![(key.to_owned(), false)];
+        while let Some((k, done)) = todo.pop() {
+            if done {
+                out.push(k);
+            } else if seen.insert(k.clone()) {
+                todo.push((k.clone(), true));
+                todo.extend(self.made_of(&k).into_iter().map(|d| (d, false)));
+            }
+        }
+        out
+    }
+
+    /// The patch at `file` in the mod was written, the one of `key` the game applies now.
+    fn wrote(&mut self, key: &str, file: String) {
+        self.index.patches.insert(key.to_owned(), file);
+        self.made.get_mut().changed(0, key);
+    }
+
+    /// The mod's path as given: one it has a patch of, with or without its `.zs`.
+    fn path_of(&self, p: &str) -> Option<String> {
+        [p.to_owned(), format!("{p}.zs")].iter().find_map(|p| self.index.rel(&layers::key(p))).map(str::to_owned)
+    }
+
+    /// The other file whose copy to edit is `rel`'s too, as the copy's name leaves a `.zs` off: the game's or one the mod
+    /// has a patch of.
+    fn twin(&self, rel: &str) -> Option<String> {
+        let other = if is_zs(rel) { plain_rel(rel).to_owned() } else { format!("{rel}.zs") };
+        // (two `.zs`: the path with one of them has a copy of another name)
+        if is_zs(rel) && is_zs(&other) {
+            return None;
+        }
+        if let Some(mine) = self.index.rel(&layers::key(&other)) {
+            return Some(mine.to_owned());
+        }
+        // (the game's own files have no such pair, so only one that is new needs its every path, in any case)
+        if self.game.romfs.has(rel) {
+            return self.game.romfs.has(&other).then_some(other);
+        }
+        self.game.spelled(&other)
+    }
+
+    /// A source's bytes, read now.
+    fn source(&self, kind: Kind, path: &str) -> std::result::Result<Rc<Vec<u8>>, String> {
+        match kind {
+            Kind::Mine => self.bytes(&layers::key(path)),
+            Kind::Game => self.game(path).map(Rc::new).ok_or_else(|| format!("the game has no {path}")),
+        }
+    }
+
+    /// The patch that makes `result` of the sources named, `with` in the place of the mod's file of its key.
+    fn patch_from(
+        &self,
+        rel: &str,
+        sources: &[(Kind, String)],
+        with: Option<(&str, &[u8])>,
+        result: &[u8],
+    ) -> Result<Vec<u8>> {
+        let mut data = Vec::with_capacity(sources.len());
+        for (i, (kind, path)) in sources.iter().enumerate() {
+            data.push(match with {
+                Some((key, new)) if *kind == Kind::Mine && layers::key(path) == key => Rc::new(new.to_vec()),
+                _ => self
+                    .source(*kind, path)
+                    .map_err(|why| Error::Failed(format!("{rel}: its source {}, {path}: {why}", i + 1)))?,
+            });
+        }
+        let given: Vec<Given<'_>> =
+            sources.iter().zip(&data).map(|((kind, path), d)| Given { kind: *kind, path, data: d }).collect();
+        binpatch::make_from(&given, result).map_err(|e| Error::Failed(format!("{rel}: {e}")))
+    }
+
+    /// Whether `patch` makes `result` of the sources named, as they are now.
+    fn makes(&self, sources: &[(Kind, String)], patch: &[u8], result: &[u8]) -> bool {
+        let data: std::result::Result<Vec<_>, String> = sources.iter().map(|(k, p)| self.source(*k, p)).collect();
+        let Ok(data) = data else { return false };
+        let data: Vec<&[u8]> = data.iter().map(|d| d.as_slice()).collect();
+        binpatch::apply_from(&data, patch).is_ok_and(|d| d == result)
+    }
+
+    /// The patches the game applies at `keys`, `new` ones (by key) in the place of those there: what [`problems`]
+    /// reads.
+    fn with(&self, keys: &BTreeSet<String>, new: &[(String, String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+        let kept = keys.iter().filter(|k| !new.iter().any(|n| n.0 == **k));
+        let kept = kept.filter_map(|k| Some((self.index.rel(k)?.to_owned(), self.patch(0, k)?)));
+        kept.chain(new.iter().map(|(_, rel, p)| (rel.clone(), p.clone()))).collect()
+    }
+}
+
+impl Files for Own<'_> {
+    type Made = Weak<Vec<u8>>;
+    fn find(&self, _layer: usize, key: &str) -> Found {
+        Found { patch: self.index.rel(key).map(str::to_owned), whole: self.index.whole.contains(key) }
+    }
+    fn patch(&self, _layer: usize, key: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.dir.join(self.index.patches.get(key)?)).ok()
+    }
+    fn game(&self, rel: &str) -> Option<Vec<u8>> {
+        self.game.plain(&self.game.spelled(rel)?).ok()
+    }
+    fn keep(&self, _rel: &str, _patch: &[u8], data: Rc<Vec<u8>>) -> std::result::Result<Weak<Vec<u8>>, String> {
+        Ok(self.recent.keep(data))
+    }
+    fn load(&self, _rel: &str, made: &Weak<Vec<u8>>) -> Option<Rc<Vec<u8>>> {
+        made.upgrade()
+    }
+}
+
 /// The mod's folder.
 struct Mod {
     dir: PathBuf,
 }
 
 impl Mod {
+    /// The mod's asset patches as they are on disk now.
+    fn own<'a>(&'a self, game: &'a Game) -> Result<Own<'a>> {
+        let mut files = Vec::new();
+        for top in ["romfs", "romfslite"] {
+            if self.dir.join(top).is_dir() {
+                walk(&self.dir.join(top), top, &mut files)?;
+            }
+        }
+        Ok(Own::new(game, &self.dir, Index::of(files.iter().map(String::as_str))))
+    }
+
+    /// The path in the RomFS of a path as given: the game's ([`Game::path_of`]), else one the mod has an asset patch
+    /// of; with `new`, else the path itself, for a file that is new.
+    fn path_of(&self, own: &Own<'_>, given: &str, new: bool) -> Result<String> {
+        let p = plain_path(given)?;
+        // (a copy's own path, `extracted-assets/A.zs`: `A.zs.zs`'s copy, where the mod has a patch of that)
+        if given.replace('\\', "/").starts_with(&format!("{EXTRACTED}/"))
+            && is_zs(&p)
+            && !is_zs(plain_rel(&p))
+            && let Some(rel) = own.index.rel(&layers::key(&of_copy(&p)))
+        {
+            return Ok(rel.to_owned());
+        }
+        if !own.game.romfs.has(&p)
+            && let Some(rel) = own.index.rel(&layers::key(&p))
+        {
+            return Ok(rel.to_owned());
+        }
+        match own.game.path_of(given) {
+            Ok(rel) => Ok(rel),
+            Err(why) => match own.path_of(&p) {
+                Some(rel) => Ok(rel),
+                None if new => content::plan::new_path_ok(&p)
+                    .map(|()| p.clone())
+                    .map_err(|why| Error::Usage(format!("mod asset diff: {p} {why}"))),
+                None => Err(why),
+            },
+        }
+    }
+
     /// The mod's patch of `rel` the game applies: `romfs/`'s, else `romfslite/`'s (a layer's `romfs/` over its
     /// `romfslite/`, as the loader takes them), its suffix in any case; else where a new one goes, `romfs/`.
     fn patch_path(&self, rel: &str) -> Result<PathBuf> {
@@ -393,8 +645,22 @@ impl Mod {
         let lite = self.dir.join("romfslite").join(rel);
         if !romfs.is_file() && lite.is_file() { lite } else { romfs }
     }
-    fn extracted_path(&self, rel: &str) -> PathBuf {
-        self.dir.join(EXTRACTED).join(plain_rel(rel))
+    /// The copy to edit of `rel`; an error where it would be another file's too ([`Own::twin`]).
+    fn extracted_path(&self, own: &Own<'_>, rel: &str) -> Result<PathBuf> {
+        let plain = plain_rel(rel);
+        match own.twin(rel) {
+            None => Ok(self.dir.join(EXTRACTED).join(plain)),
+            Some(other) => {
+                // (the patch there of the one that is not the game's: a new file's, or one misnamed)
+                let new = [rel, &other].into_iter().filter(|p| own.game.spelled(p).is_none());
+                let there = new.filter_map(|p| own.index.patches.get(&layers::key(p))).next();
+                let or = there.map(|f| format!(", or rename or remove its patch, {f}")).unwrap_or_default();
+                Err(Error::Failed(format!(
+                    "{rel}: {other} has the same copy to edit, {EXTRACTED}/{plain}, so an edit cannot be told to be of \
+                     one or the other: give the mod's new file another name{or}"
+                )))
+            }
+        }
     }
 
     /// `extracted-assets/` kept out of git by a `.gitignore` of its own, `*`: git takes a deeper `.gitignore`'s
@@ -472,81 +738,98 @@ impl Mod {
     /// The file the mod makes of the game's at `rel` (decompressed), as the game serves it: its whole copy (which the
     /// game serves over its patch), else its patch applied, else `None` (the game's own). The patch's error when it
     /// is of another version of the game's file.
-    fn modded(&self, game: &Game, rel: &str, original: &[u8]) -> Result<Option<Vec<u8>>> {
-        self.modded_or_stale(game, rel, original)?.map_err(Error::Failed)
+    fn modded(&self, own: &Own<'_>, rel: &str, original: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+        self.modded_or_stale(own, rel, original)?.map_err(Error::Failed)
     }
 
     /// [`Mod::modded`], a patch made from another version of the game's file told apart (the inner `Err`, its
-    /// message) from every other error (a file that cannot be read, a damaged patch or copy: the outer one).
+    /// message) from every other error (a file that cannot be read, a damaged patch or copy, a patch whose sources are
+    /// not those it names: the outer one).
     fn modded_or_stale(
         &self,
-        game: &Game,
+        own: &Own<'_>,
         rel: &str,
-        original: &[u8],
+        original: Option<&[u8]>,
     ) -> Result<std::result::Result<Option<Vec<u8>>, String>> {
         let whole = self.whole_path(rel);
         if whole.is_file() {
             let raw = std::fs::read(&whole).map_err(|e| Error::io(&whole, e))?;
-            return game.unpack(&raw, rel).map(|d| Ok(Some(d)));
+            return own.game.unpack(&raw, rel).map(|d| Ok(Some(d)));
         }
         let patch = self.patch_path(rel)?;
         if patch.is_file() {
             let bytes = std::fs::read(&patch).map_err(|e| Error::io(&patch, e))?;
-            let what = |e: binpatch::Error| format!("{}: {e}", shown(&self.dir, &patch));
+            let what = |e: &dyn std::fmt::Display| format!("{}: {e}", shown(&self.dir, &patch));
+            let head = binpatch::head(&bytes).map_err(|e| Error::Failed(what(&e)))?;
+            if head.names_sources() {
+                // (nothing to fall back on: its file is no change of the game's at the path, and no `--force` makes it
+                // one)
+                let made = own.bytes(&layers::key(rel));
+                return made.map(|d| Ok(Some(d.to_vec()))).map_err(|why| Error::Failed(what(&why)));
+            }
+            let Some(original) = original else {
+                return Err(Error::Failed(what(&format!("the game has no {rel}, which it was made from"))));
+            };
             return match binpatch::apply(original, &bytes) {
                 Ok(d) => Ok(Ok(Some(d))),
-                Err(e @ binpatch::Error::OtherOriginal { .. }) => Ok(Err(what(e))),
-                Err(e) => Err(Error::Failed(what(e))),
+                Err(e @ binpatch::Error::OtherOriginal { .. }) => Ok(Err(what(&e))),
+                Err(e) => Err(Error::Failed(what(&e))),
             };
         }
         Ok(Ok(None))
     }
 
-    /// The file the mod makes of the game's ([`Mod::modded`]; `None`: the game's own), and whether the mod's patch is
-    /// left out of it, as made from another version of the game's file (only with `force`: an error without).
-    fn start(&self, game: &Game, rel: &str, original: &[u8], force: bool) -> Result<(Option<Vec<u8>>, bool)> {
+    /// The file to edit or preview, and what it is: what the mod makes of the game's ([`Mod::modded`]), or the game's
+    /// own, also when the mod's patch is of another version of it (only with `force`: an error without).
+    fn start(&self, own: &Own<'_>, rel: &str, force: bool) -> Result<(Vec<u8>, Start)> {
+        let original = own.game.original(rel)?;
         // (a patch of another version of the game's file, after an update: with --force the new file is extracted, the
         // old patch kept until `diff` writes the new one)
         // (only a patch of another version falls back; a damaged patch or copy, or one that cannot be read, is an error)
-        match self.modded_or_stale(game, rel, original)? {
-            Ok(m) => Ok((m, false)),
-            Err(_) if force => Ok((None, true)),
-            Err(why) => Err(Error::Failed(format!(
-                "{why}; --force extracts this game's file to edit again, the old patch kept until `mod asset diff`"
-            ))),
-        }
+        let (data, what) = match self.modded_or_stale(own, rel, original.as_deref())? {
+            Ok(Some(d)) => (Some(d), Start::Modded),
+            Ok(None) => (original, Start::Game),
+            Err(_) if force => (original, Start::Stale),
+            Err(why) => {
+                return Err(Error::Failed(format!(
+                    "{why}; --force extracts this game's file to edit again, the old patch kept until `mod asset diff`"
+                )));
+            }
+        };
+        data.map(|d| (d, what))
+            .ok_or_else(|| Error::Failed(format!("{rel}: neither the game nor the mod has the file")))
     }
 
     /// `extract --patch`: the file with `patches` applied on what the mod makes of it, written to the previews' folder
     /// over any preview there: never the copy being edited, nor taken for one by `diff` and `status`.
     fn preview(&self, game: &Game, given: &str, force: bool, patches: &[(String, Patch)]) -> Result<Value> {
-        let rel = game.path_of(given)?;
-        let original = game.plain(&rel)?;
-        let (modded, stale) = self.start(game, &rel, &original, force)?;
-        let made = typed(modded.as_deref().unwrap_or(&original), &rel, patches)?;
+        let own = self.own(game)?;
+        let rel = self.path_of(&own, given, false)?;
+        let (data, what) = self.start(&own, &rel, force)?;
+        let made = typed(&data, &rel, patches)?;
         let target = self.dir.join(EXTRACTED).join(PREVIEW).join(plain_rel(&rel));
         no_link_in(&self.dir, &target)?;
         write(&target, &made)?;
-        let note = if stale {
-            "this game's file with the typed patches applied; the mod's asset patch was made from another version and is \
-             left out"
-        } else if modded.is_some() {
-            "the game's file with the mod's changes, then the typed patches applied"
-        } else {
-            "the game's file with the typed patches applied"
+        let note = match what {
+            Start::Stale => {
+                "this game's file with the typed patches applied; the mod's asset patch was made from another version \
+                 and is left out"
+            }
+            Start::Modded => "the game's file with the mod's changes, then the typed patches applied",
+            Start::Game => "the game's file with the typed patches applied",
         };
         Ok(json!({"path": shown(&self.dir, &target), "action": "previewed", "note": note, "game_path": rel}))
     }
 
     /// `extract` and `edit`: the copy to edit written (`action` the row's word).
     fn extract(&self, game: &Game, given: &str, force: bool, action: &str) -> Result<Value> {
-        let rel = game.path_of(given)?;
-        let original = game.plain(&rel)?;
-        let target = self.extracted_path(&rel);
-        let (modded, stale) = self.start(game, &rel, &original, force)?;
+        let own = self.own(game)?;
+        let rel = self.path_of(&own, given, false)?;
+        let target = self.extracted_path(&own, &rel)?;
+        let (data, what) = self.start(&own, &rel, force)?;
         if target.is_file() && !force {
             let now = std::fs::read(&target).map_err(|e| Error::io(&target, e))?;
-            if now != *modded.as_deref().unwrap_or(&original) {
+            if now != data {
                 return Err(Error::Failed(format!(
                     "{}: it has edits no patch holds yet: `mod asset diff` saves them, --force writes over them",
                     shown(&self.dir, &target)
@@ -554,13 +837,14 @@ impl Mod {
             }
         }
         no_link_in(&self.dir, &target)?;
-        write(&target, modded.as_deref().unwrap_or(&original))?;
-        let from = if stale {
-            "this game's file: the mod's patch was made from another version; make your edits again, then diff"
-        } else if modded.is_some() {
-            "the game's file with the mod's changes"
-        } else {
-            "the game's file"
+        write(&target, &data)?;
+        let from = match what {
+            Start::Stale => {
+                "this game's file: the mod's patch was made from another version; make your edits again, then diff"
+            }
+            Start::Modded if !game.romfs.has(&rel) => "the mod's own file, made from those its patch names",
+            Start::Modded => "the game's file with the mod's changes",
+            Start::Game => "the game's file",
         };
         Ok(json!({"path": shown(&self.dir, &target), "action": action, "note": from, "game_path": rel}))
     }
@@ -579,36 +863,211 @@ impl Mod {
         Ok(out.into_iter().map(|p| format!("{EXTRACTED}/{p}")).collect())
     }
 
-    /// `diff`: one extracted file saved as its patch.
-    fn diff(&self, game: &Game, given: &str) -> Result<Value> {
-        let rel = game.path_of(given)?;
-        let target = self.extracted_path(&rel);
+    /// `diff` with no path: every extracted file, one that another's patch names before that one, as it is then made
+    /// from what this saves. One that cannot be saved is said and the others still are.
+    fn diff_all(&self, game: &Game) -> Result<Vec<Value>> {
+        let mut own = self.own(game)?;
+        let files = self.extracted_files()?;
+        let keys: Vec<Option<String>> =
+            files.iter().map(|f| self.path_of(&own, &of_copy(f), false).ok().map(|rel| layers::key(&rel))).collect();
+        let mut order = Vec::new();
+        let mut seen = BTreeSet::new();
+        for i in 0..files.len() {
+            // (each after what it names, by a stack of its own: a file is put in order once everything over it is)
+            let mut todo = vec![(i, false)];
+            while let Some((i, done)) = todo.pop() {
+                if done {
+                    order.push(i);
+                } else if seen.insert(i) {
+                    todo.push((i, true));
+                    let links = keys[i].as_deref().map(|k| own.links(k)).unwrap_or_default();
+                    let at = |l: &String| keys.iter().position(|k| k.as_ref() == Some(l));
+                    todo.extend(links.iter().filter_map(at).map(|i| (i, false)));
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        for i in order {
+            if keys[i].is_none() && is_zs(&files[i]) {
+                rows.push(json!({"path": files[i], "action": "failed", "note": stray_zs(&files[i])}));
+                continue;
+            }
+            match self.diff(game, &mut own, &of_copy(&files[i]), &[]) {
+                Ok(r) => rows.extend(r),
+                Err(e) => rows.push(json!({"path": files[i], "action": "failed", "note": e.to_string()})),
+            }
+        }
+        Ok(rows)
+    }
+
+    /// The files `--from` names: a game file, or `mine:<path>`, one the mod has an asset patch of.
+    fn sources_of(&self, own: &Own<'_>, from: &[&str]) -> Result<Vec<(Kind, String)>> {
+        from.iter()
+            .map(|f| match f.strip_prefix("mine:") {
+                Some(p) => own.path_of(&plain_path(p)?).map(|rel| (Kind::Mine, rel)).ok_or_else(|| {
+                    Error::Failed(format!("--from {f}: the mod has no asset patch of {p}: `mod asset diff` it first"))
+                }),
+                None => own.game.path_of(f).map(|rel| (Kind::Game, rel)),
+            })
+            .collect()
+    }
+
+    /// `diff`: one extracted file saved as its patch, made from the files `from` names, else from those the patch there
+    /// names, else from the game's file at the path. The patches of the mod's made from this file are made again from
+    /// the new one, so that they still apply: the files they make are as before. `own` is the mod's patches, kept as
+    /// this writes them.
+    fn diff<'a>(&'a self, game: &'a Game, own: &mut Own<'a>, given: &str, from: &[&str]) -> Result<Vec<Value>> {
+        let rel = self.path_of(own, given, !from.is_empty()).map_err(|e| match e {
+            Error::Failed(why) => Error::Failed(format!(
+                "{why}: a new file's patch names what it is made from, `mod asset diff <path> --from <game path>`"
+            )),
+            e => e,
+        })?;
+        let key = layers::key(&rel);
+        let target = self.extracted_path(own, &rel)?;
         let edited = std::fs::read(&target).map_err(|e| Error::io(&target, e))?;
-        let original = game.plain(&rel)?;
+        let original = game.original(&rel)?;
         let patch_path = self.patch_path(&rel)?;
         let shown_patch = shown(&self.dir, &patch_path);
         let whole = self.whole_path(&rel).is_file().then(|| {
-            format!("romfs/{rel} ships the whole file too, and it is served: remove it, or `mod asset to-patch`")
+            let or = if original.is_some() { ", or `mod asset to-patch`" } else { "" };
+            format!("romfs/{rel} ships the whole file too, and it is served: remove it{or}")
         });
-        if edited == original {
+        if original.as_ref() == Some(&edited) {
             // (every patch of it, not the one applied alone: another, romfslite/'s or another spelling's, would be
             // applied in its place)
             let all = self.patch_paths(&rel)?;
             if !all.is_empty() {
+                if let Some(other) = own.made_of(&key).iter().find_map(|k| own.index.patches.get(k)) {
+                    return Err(Error::Failed(format!(
+                        "{rel}: it is the game's file again, but its patch is kept: {other} names it; make that one from \
+                         the game's file first (`mod asset diff <path> --from {rel}`)"
+                    )));
+                }
                 self.remove_all(&all)?;
+                own.index.patches.remove(&key);
+                own.made.get_mut().changed(0, &key);
                 let names: Vec<String> = all.iter().map(|p| shown(&self.dir, p)).collect();
-                return Ok(json!({"path": shown_patch, "action": "removed", "removed": names,
-                    "note": format!("the file is the game's again; removed {}", names.join(", "))}));
+                return Ok(vec![json!({"path": shown_patch, "action": "removed", "removed": names,
+                    "note": format!("the file is the game's again; removed {}", names.join(", "))})]);
             }
-            return Ok(json!({"path": shown(&self.dir, &target), "action": "unchanged", "note": "the game's file"}));
+            return Ok(vec![
+                json!({"path": shown(&self.dir, &target), "action": "unchanged", "note": "the game's file"}),
+            ]);
         }
-        let patch = binpatch::make(&original, &edited).map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
-        if std::fs::read(&patch_path).is_ok_and(|p| binpatch::apply(&original, &p).is_ok_and(|r| r == edited)) {
-            return Ok(json!({"path": shown_patch, "action": "unchanged", "note": whole}));
+        let before = std::fs::read(&patch_path).ok();
+        let head = before.as_deref().and_then(|p| binpatch::head(p).ok());
+        let named = head.as_ref().filter(|h| h.names_sources());
+        let sources = match (from.is_empty(), named, &original) {
+            (false, ..) => self.sources_of(own, from)?,
+            (true, Some(h), _) => h.sources.iter().map(|s| (s.kind, s.path.clone())).collect(),
+            (true, None, Some(_)) => vec![(Kind::Game, rel.clone())],
+            (true, None, None) => {
+                return Err(Error::Failed(format!(
+                    "{rel}: the game has no such file, and its patch does not say what it is made from: `mod asset diff \
+                     {rel} --from <game path>` makes one that does"
+                )));
+            }
+        };
+        // (the game's own file at the path, alone: the patch every Longshot reads)
+        let plain = original.as_ref().filter(|_| *sources == [(Kind::Game, rel.clone())]);
+        let patch = match plain {
+            Some(o) => binpatch::make(o, &edited).map_err(|e| Error::Failed(format!("{rel}: {e}")))?,
+            None => own.patch_from(&rel, &sources, None, &edited)?,
+        };
+        let new = binpatch::head(&patch).map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
+        // (the same sources and result: only the bytes between may differ, an older version's or another tool's)
+        let same_names = |h: &binpatch::Head| {
+            h.version == new.version
+                && h.sources.len() == new.sources.len()
+                && h.sources
+                    .iter()
+                    .zip(&new.sources)
+                    .all(|(a, b)| a.kind == b.kind && a.path.eq_ignore_ascii_case(&b.path))
+        };
+        let same_result = |h: &binpatch::Head| (h.result_len, h.result_sha) == (new.result_len, new.result_sha);
+        let old = head.as_ref().filter(|h| same_names(h) && same_result(h));
+        let moved = old.and_then(|h| h.sources.iter().zip(&new.sources).find(|(a, b)| a.sha != b.sha));
+        if old.is_some() && moved.is_none() && before.is_some_and(|p| own.makes(&sources, &p, &edited)) {
+            return Ok(vec![json!({"path": shown_patch, "action": "unchanged", "note": whole})]);
         }
-        write(&patch_path, &patch)?;
-        let note = whole.unwrap_or_else(|| format!("{} bytes", patch.len()));
-        Ok(json!({"path": shown_patch, "action": "written", "note": note, "bytes": patch.len()}))
+        let mut writes = Vec::new();
+        let mut after = Vec::new();
+        // (those not applied before this, and what is made from them: this leaves them so)
+        let mut left = BTreeSet::new();
+        // (each after those made from it, and this patch last: a save cut short, by a power cut say, leaves this patch
+        // the old one, from which every one not written yet is made again by the next `diff`)
+        let over = own.over(&key);
+        // (what they make now, this file's old patch still there to make it from: a whole file served in the place of
+        // one does not hide it, as the patch, once written over, could never make it again)
+        let patched = own.patched();
+        for k in over.iter().filter(|k| **k != key) {
+            let (Some(h), Some(file)) = (own.head(k), own.index.patches.get(k)) else { continue };
+            let names = h.sources.iter().find(|s| s.kind == Kind::Mine && layers::key(&s.path) == key);
+            if names.is_none_or(|s| (s.len, s.sha) == (new.result_len, new.result_sha)) {
+                continue;
+            }
+            let made = match patched.bytes(k) {
+                Ok(d) => d,
+                Err(why) => {
+                    after.push(json!({"path": file, "action": "left",
+                        "note": format!("it names {rel}, and was not applied before this either: {why}")}));
+                    left.extend(own.over(k));
+                    continue;
+                }
+            };
+            let its_rel = own.index.rel(k).unwrap_or(k).to_owned();
+            let from: Vec<(Kind, String)> = h.sources.iter().map(|s| (s.kind, s.path.clone())).collect();
+            let again = patched.patch_from(&its_rel, &from, Some((&key, &edited)), &made)?;
+            after.push(json!({"path": file, "action": "remade", "bytes": again.len(),
+                "note": format!("made again from the new {rel}: its file is as before, without the new edit")}));
+            writes.push((k.clone(), its_rel, again));
+        }
+        let bytes = patch.len();
+        writes.push((key.clone(), rel.clone(), patch));
+        // (nothing is written that the game would refuse: a file made from itself through others, or through too many.
+        // Only this patch, those made from it and all they are made from can tell)
+        let mut near = BTreeSet::new();
+        let mut todo = over;
+        todo.extend(new.sources.iter().filter(|s| s.kind == Kind::Mine).map(|s| layers::key(&s.path)));
+        while let Some(k) = todo.pop() {
+            if !near.contains(&k) {
+                todo.extend(own.links(&k));
+                near.insert(k);
+            }
+        }
+        let is_whole = |k: &str| k != key && own.index.whole.contains(k);
+        let was = problems(&own.with(&near, &[]), &is_whole);
+        for (bad, why) in problems(&own.with(&near, &writes), &is_whole) {
+            if bad == rel || !(was.iter().any(|w| w.0 == bad) || left.contains(&layers::key(&bad))) {
+                return Err(Error::Failed(format!("{rel}: not saved: the game would not apply {bad}'s patch: {why}")));
+            }
+        }
+        let files: Vec<(String, String, Vec<u8>)> = writes
+            .into_iter()
+            .map(|(k, _, p)| (if k == key { shown_patch.clone() } else { own.index.patches[&k].clone() }, k, p))
+            .collect();
+        let paths: Vec<(PathBuf, &[u8])> = files.iter().map(|(f, _, p)| (self.dir.join(f), p.as_slice())).collect();
+        if let Err(e) = write_all(&paths) {
+            // (one that could not be put back is the new one)
+            if let Ok(now) = self.own(game) {
+                *own = now;
+            }
+            return Err(e);
+        }
+        for (file, k, _) in files {
+            own.wrote(&k, file);
+        }
+        let moved = moved.filter(|_| new.names_sources()).map(|(_, s)| {
+            format!(
+                "made from the {} there is now, its content as before: what changed in that file is not in it",
+                s.path
+            )
+        });
+        let note = whole.or(moved).unwrap_or_else(|| format!("{bytes} bytes"));
+        let mut rows = vec![json!({"path": shown_patch, "action": "written", "note": note, "bytes": bytes})];
+        rows.append(&mut after);
+        Ok(rows)
     }
 
     /// `to-patch`: a whole game file of the mod's made a patch.
@@ -628,6 +1087,23 @@ impl Mod {
                 "note": "the game's own file, unchanged: nothing to patch"}));
         }
         let patch = binpatch::make(&original, &edited).map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
+        // (one that names the file the patch there makes would no longer apply. `diff` makes it again, from the file as
+        // it was, which the whole one hides here)
+        let own = self.own(game)?;
+        let key = layers::key(&rel);
+        let sum = (edited.len() as u64, binpatch::sha256(&edited));
+        for k in own.made_of(&key) {
+            let head = own.head(&k);
+            let named =
+                head.iter().flat_map(|h| &h.sources).find(|s| s.kind == Kind::Mine && layers::key(&s.path) == key);
+            if named.is_some_and(|s| (s.len, s.sha) != sum) {
+                let other = &own.index.patches[&k];
+                return Err(Error::Failed(format!(
+                    "{rel}: {other} is made from the mod's {rel} as it was before this file: `mod asset extract {rel}`, \
+                     remove the whole file, then `mod asset diff {rel}`, which makes that patch again too"
+                )));
+            }
+        }
         write(&patch_path, &patch)?;
         std::fs::remove_file(&whole).map_err(|e| Error::io(&whole, e))?;
         Ok(json!({"path": shown(&self.dir, &patch_path), "action": "written",
@@ -636,6 +1112,7 @@ impl Mod {
 
     /// `status`: the mod's patches, whole game files and unsaved edits.
     fn status(&self, game: &Game) -> Result<Vec<Value>> {
+        let own = self.own(game)?;
         let mut rows = Vec::new();
         for top in ["romfs", "romfslite"] {
             let root = self.dir.join(top);
@@ -651,9 +1128,6 @@ impl Mod {
                     let applied = self.patch_path(rel)?;
                     let state = match binpatch::head(&bytes) {
                         Err(e) => json!({"path": shown_f, "state": "damaged", "note": e.to_string()}),
-                        Ok(_) if !game.romfs.has(rel) => {
-                            json!({"path": shown_f, "state": "no game file", "note": format!("the game has no {rel}")})
-                        }
                         Ok(_) if self.whole_path(rel).is_file() => {
                             json!({"path": shown_f, "state": "patch: not served",
                             "note": format!("the mod ships {rel} whole too, which the game serves")})
@@ -661,6 +1135,22 @@ impl Mod {
                         Ok(_) if applied != root.join(f) => json!({"path": shown_f,
                             "state": "patch: not served",
                             "note": format!("{} is applied instead", shown(&self.dir, &applied))}),
+                        Ok(h) if h.names_sources() => {
+                            let sources: Vec<Value> = (h.sources.iter().enumerate())
+                                .map(|(i, s)| json!({"from": s.what(), "path": s.path, "state": source_state(&own, &h, i)}))
+                                .collect();
+                            let from: Vec<String> = h.sources.iter().map(binpatch::Source::what).collect();
+                            match own.bytes(&layers::key(rel)) {
+                                Ok(_) => json!({"path": shown_f, "state": "patch: matches your game",
+                                    "note": format!("made from {}", from.join(", ")), "sources": sources}),
+                                Err(why) => {
+                                    json!({"path": shown_f, "state": "patch: not applied", "note": why, "sources": sources})
+                                }
+                            }
+                        }
+                        Ok(_) if !game.romfs.has(rel) => json!({"path": shown_f, "state": "no game file",
+                            "note": format!("the game has no {rel}: it applies only onto a file your content module makes \
+                                there (an alias's copy), which is not checked here")}),
                         Ok(h) if h.fits(&game.plain(rel)?) => {
                             json!({"path": shown_f, "state": "patch: matches your game"})
                         }
@@ -677,21 +1167,50 @@ impl Mod {
             }
         }
         for e in self.extracted_files()? {
-            let Ok(rel) = game.path_of(&e) else {
-                rows.push(json!({"path": e, "state": "no game file"}));
+            let Ok(rel) = self.path_of(&own, &of_copy(&e), false) else {
+                let new = "`mod asset diff <path> --from <game path>` makes it a new file of the mod's";
+                let note = if is_zs(&e) { stray_zs(&e) } else { new.to_owned() };
+                rows.push(json!({"path": e, "state": "no game file", "note": note}));
                 continue;
             };
-            let original = game.plain(&rel)?;
-            let target = self.extracted_path(&rel);
+            let target = match self.extracted_path(&own, &rel) {
+                Ok(t) => t,
+                Err(why) => {
+                    rows.push(json!({"path": e, "state": "the copy of one of two files", "note": why.to_string()}));
+                    continue;
+                }
+            };
+            let original = game.original(&rel)?;
             let now = std::fs::read(&target).map_err(|e| Error::io(&target, e))?;
-            let saved = match self.modded(game, &rel, &original) {
-                Ok(m) => now == *m.as_deref().unwrap_or(&original),
+            let saved = match self.modded(&own, &rel, original.as_deref()) {
+                Ok(m) => m.or(original).is_some_and(|d| d == now),
                 Err(_) => false,
             };
             rows.push(json!({"path": e, "state": if saved { "saved" } else { "unsaved changes" },
                 "note": (!saved).then_some("`mod asset diff` saves them")}));
         }
         Ok(rows)
+    }
+}
+
+/// What [`Mod::start`] gives.
+#[derive(Clone, Copy)]
+enum Start {
+    /// The game's file.
+    Game,
+    /// What the mod makes at the path.
+    Modded,
+    /// The game's file, the mod's patch made from another version of it.
+    Stale,
+}
+
+/// How a patch's source `i` is now: `status`'s word for it.
+fn source_state(own: &Own<'_>, h: &binpatch::Head, i: usize) -> String {
+    let s = &h.sources[i];
+    match own.source(s.kind, &s.path) {
+        Err(why) => why,
+        Ok(d) if h.check_source(i, d.len() as u64, binpatch::sha256(&d)).is_ok() => "matches".to_owned(),
+        Ok(_) => "another version".to_owned(),
     }
 }
 
@@ -703,25 +1222,103 @@ fn shown(dir: &Path, p: &Path) -> String {
 /// `data` written at `path`, its folders made: whole or not at all, a file there before kept until the new one is
 /// complete (written beside it, then moved over it, so another name of that file, a hard link, keeps the old one).
 pub(crate) fn write(path: &Path, data: &[u8]) -> Result<()> {
+    write_all(&[(path.to_owned(), data)])
+}
+
+/// Several files written, all or none, each as [`write`] writes one: every one complete beside its place, and the ones
+/// there before kept beside too, before the first is moved there, in the order given. When one cannot be moved (another
+/// program has the file there open, say), those moved before it are put back as they were; the error names one that
+/// cannot be, and where its old one is.
+fn write_all(files: &[(PathBuf, &[u8])]) -> Result<()> {
+    write_all_with(files, |a, b| std::fs::hard_link(a, b), |a, b| std::fs::rename(a, b))
+}
+
+/// [`write_all`], its links made by `link` and its moves by `rename`.
+fn write_all_with(
+    files: &[(PathBuf, &[u8])],
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut beside: Vec<PathBuf> = Vec::with_capacity(files.len());
+    let mut old: Vec<Option<PathBuf>> = Vec::with_capacity(files.len());
+    let mut done = files.iter().enumerate().try_for_each(|(i, (path, data))| {
+        beside.push(write_beside(path, data)?);
+        // (the last needs none: once it is moved, all are)
+        if i + 1 < files.len() {
+            old.push(keep_beside(path, &link)?);
+        }
+        Ok(())
+    });
+    let mut moved = 0;
+    if done.is_ok() {
+        done = files.iter().zip(&beside).try_for_each(|((path, _), tmp)| {
+            rename(tmp, path).map_err(|e| Error::io(path, e))?;
+            moved += 1;
+            Ok(())
+        });
+    }
+    if let Err(why) = &done {
+        let mut stuck = Vec::new();
+        for ((path, _), old) in files[..moved].iter().zip(&mut old).rev() {
+            let back = match &*old {
+                Some(o) => rename(o, path),
+                None => std::fs::remove_file(path),
+            };
+            if let Err(e) = back {
+                // (kept: the only copy of it)
+                let at = old.take().map(|o| format!(", its old one kept as {}", o.display())).unwrap_or_default();
+                stuck.push(format!("{} is the new one ({e}){at}", path.display()));
+            }
+        }
+        if !stuck.is_empty() {
+            done = Err(Error::Failed(format!(
+                "{why}; and some could not be put back, so they may not be applied: {}; rename each old one back by hand",
+                stuck.join("; ")
+            )));
+        }
+        moved = 0;
+    }
+    for tmp in beside[moved..].iter().chain(old.iter().flatten()) {
+        let _ = std::fs::remove_file(tmp);
+    }
+    done
+}
+
+/// The file at `path` kept under a new name beside it, `path` left as it is: linked by `link`, or copied where the file
+/// system makes no links. `None` where there is no file.
+fn keep_beside(path: &Path, link: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<Option<PathBuf>> {
+    let to = name_beside(path, "old");
+    match link(path, &to) {
+        Ok(()) => Ok(Some(to)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => write_beside(path, &std::fs::read(path).map_err(|e| Error::io(path, e))?).map(Some),
+    }
+}
+
+/// A new name beside `path`, for a file of this process's: `.<name>.<pid>-<time>.<ext>`.
+fn name_beside(path: &Path, ext: &str) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    path.with_file_name(format!(".{name}.{}-{nanos}.{ext}", std::process::id()))
+}
+
+/// `data` written whole to a new file beside `path`, its folders made: that file's path.
+fn write_beside(path: &Path, data: &[u8]) -> Result<PathBuf> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| Error::io(d, e))?;
     }
     // (a name of its own beside it, made new: never a file already there)
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let tmp = path.with_file_name(format!(".{name}.{}-{nanos}.tmp", std::process::id()));
+    let tmp = name_beside(path, "tmp");
     // (a name already there is not this write's: the error, and nothing removed)
     let mut file =
         std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| Error::io(&tmp, e))?;
-    let done = std::io::Write::write_all(&mut file, data).and_then(|()| file.sync_all()).and_then(|()| {
-        drop(file);
-        std::fs::rename(&tmp, path)
-    });
+    let done = std::io::Write::write_all(&mut file, data).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(e) = done {
         let _ = std::fs::remove_file(&tmp);
         return Err(Error::io(path, e));
     }
-    Ok(())
+    Ok(tmp)
 }
 
 /// `p` moved to a new name beside it (`.<name>.<pid>.<n>.removed`, the first `n` free) that the loader takes for no
@@ -879,6 +1476,8 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use content::binpatch::{self, Given, Kind};
+
     use crate::testing::{FakeBuilder, Scratch};
 
     /// Made-up "game" bytes: a table of rows.
@@ -1177,6 +1776,431 @@ mod tests {
         // (paths that are not the game's)
         assert!(b.run(&["asset", "extract", "../x", "--mod", &md]).0.is_err());
         assert!(b.run(&["asset", "extract", "No/Such.bin", "--mod", &md]).0.is_err());
+    }
+
+    /// A mod whose files are made from several of the game's: `Data/Table.bin.zs` and `UI/Plain.txt`.
+    struct Several(Previews);
+
+    impl Several {
+        fn new(name: &str) -> Several {
+            Several(Previews::new(name))
+        }
+        fn copy(&self, rel: &str, data: &[u8]) {
+            self.0.v.write(&format!("mod/extracted-assets/{rel}"), data);
+        }
+        fn copied(&self, rel: &str) -> Vec<u8> {
+            std::fs::read(self.0.m.join("extracted-assets").join(rel)).unwrap()
+        }
+        fn head(&self, rel: &str) -> content::binpatch::Head {
+            let p = std::fs::read(self.0.m.join("romfs").join(format!("{rel}.lspatch"))).unwrap();
+            content::binpatch::head(&p).unwrap()
+        }
+        fn status(&self, path: &str) -> String {
+            let text = self.0.ok(&["status"]);
+            text.lines().find(|l| l.contains(path)).unwrap_or_else(|| panic!("{path}: {text}")).to_owned()
+        }
+    }
+
+    #[test]
+    fn a_new_file_is_made_from_several_and_another_from_it() {
+        let s = Several::new("asset-from");
+        let first = [&table()[..40_000], b"plain game text", b"mine"].concat();
+        s.copy("Data/New.bin", &first);
+        // (a plain diff says how, and does the rest)
+        s.copy("UI/Plain.txt", b"plain game text, edited");
+        let (ok, why, text) = s.0.run(&["diff"]);
+        assert!(!ok && why.contains("1 of the files not saved") && text.contains("--from <game path>"), "{why} {text}");
+        assert!(s.0.m.join("romfs/UI/Plain.txt.lspatch").exists());
+
+        let text = s.0.ok(&["diff", "Data/New.bin.zs", "--from", "Data/Table.bin", "--from", "UI/Plain.txt"]);
+        assert!(text.contains("romfs/Data/New.bin.zs.lspatch: written"), "{text}");
+        let h = s.head("Data/New.bin.zs");
+        assert_eq!(
+            h.sources.iter().map(|x| x.path.as_str()).collect::<Vec<_>>(),
+            ["Data/Table.bin.zs", "UI/Plain.txt"]
+        );
+        assert!(s.status("New.bin.zs.lspatch").contains("matches your game (made from the game's Data/Table.bin.zs, "));
+        assert!(s.status("extracted-assets/Data/New.bin").contains(": saved"));
+
+        // (another from it; then the copies again, by the patches alone)
+        let second = [b"second", &first[..]].concat();
+        s.copy("Data/Next.bin", &second);
+        s.0.ok(&["diff", "Data/Next.bin", "--from", "mine:Data/New.bin"]);
+        std::fs::remove_dir_all(s.0.m.join("extracted-assets")).unwrap();
+        s.0.ok(&["extract", "Data/New.bin", "Data/Next.bin"]);
+        assert_eq!((s.copied("Data/New.bin"), s.copied("Data/Next.bin")), (first.clone(), second.clone()));
+        assert!(!s.0.ok(&["diff"]).contains("written"), "nothing edited");
+
+        // (the first edited: the second's file is as it was, made from the new one)
+        let mut edited = first.clone();
+        edited[7] = b'!';
+        s.copy("Data/New.bin", &edited);
+        let text = s.0.ok(&["diff", "Data/New.bin"]);
+        assert!(text.contains("Next.bin.lspatch: remade") && text.contains("without the new edit"), "{text}");
+        assert!(s.status("Next.bin.lspatch").contains("matches your game"));
+        s.0.ok(&["extract", "Data/Next.bin"]);
+        assert_eq!(s.copied("Data/Next.bin"), second);
+        // (both edited, and saved at once)
+        edited[8] = b'?';
+        let next = [b"both", &edited[..]].concat();
+        s.copy("Data/New.bin", &edited);
+        s.copy("Data/Next.bin", &next);
+        s.0.ok(&["diff"]);
+        s.0.ok(&["edit", "Data/New.bin", "Data/Next.bin", "--force"]);
+        assert_eq!((s.copied("Data/New.bin"), s.copied("Data/Next.bin")), (edited.clone(), next));
+
+        // (--from in the place of what the patch names)
+        s.0.ok(&["diff", "Data/New.bin", "--from", "UI/Plain.txt"]);
+        assert_eq!(s.head("Data/New.bin.zs").sources.len(), 1);
+    }
+
+    /// docs/modding/examples/made-from-two: its patches are those its README's commands make of the made-up game
+    /// files here (LONGSHOT_WRITE_VECTORS=1 writes them).
+    #[test]
+    fn the_example_made_from_two_is_what_its_readme_says() {
+        let s = Several::new("asset-example");
+        let stone = "A grey stone, cold and flat, left beside the path long ago.\n";
+        let moss = "Green moss, soft and damp, that grows on the north side.\n";
+        s.0.v.write("game/romfs/Example/Stone.txt", stone);
+        s.0.v.write("game/romfs/Example/Moss.txt", moss);
+        let one = format!("{stone}{moss}");
+        s.copy("Example/MossyStone.txt", one.as_bytes());
+        s.copy("Example/MossyWall.txt", format!("{one}{one}{one}").as_bytes());
+        let from = ["--from", "Example/Stone.txt", "--from", "Example/Moss.txt"];
+        s.0.ok(&[&["diff", "Example/MossyStone.txt"][..], &from].concat());
+        s.0.ok(&["diff", "Example/MossyWall.txt", "--from", "mine:Example/MossyStone.txt"]);
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples/made-from-two");
+        for name in ["romfs/Example/MossyStone.txt.lspatch", "romfs/Example/MossyWall.txt.lspatch"] {
+            let made = std::fs::read(s.0.m.join(name)).unwrap();
+            if std::env::var_os("LONGSHOT_WRITE_VECTORS").is_some() {
+                std::fs::create_dir_all(example.join("romfs/Example")).unwrap();
+                std::fs::write(example.join(name), &made).unwrap();
+            }
+            assert_eq!(std::fs::read(example.join(name)).unwrap(), made, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_game_update_of_a_source_is_named_and_no_copy_lost() {
+        let s = Several::new("asset-from-update");
+        let first = [&table()[..40_000], b"plain game text"].concat();
+        s.copy("Data/New.bin", &first);
+        s.0.ok(&["diff", "Data/New.bin", "--from", "Data/Table.bin", "--from", "UI/Plain.txt"]);
+        s.copy("Data/Next.bin", &first[9..]);
+        s.0.ok(&["diff", "Data/Next.bin", "--from", "mine:Data/New.bin"]);
+        s.0.v.write("game/romfs/UI/Plain.txt", "plain game text, updated");
+        let line = s.status("New.bin.lspatch");
+        assert!(line.contains("not applied (its source 2, the game's UI/Plain.txt, is another version"), "{line}");
+        assert!(s.status("Next.bin.lspatch").contains("this mod's Data/New.bin, was not made"));
+        let mine = [b"edited", &first[..]].concat();
+        s.copy("Data/New.bin", &mine);
+        for force in [&[][..], &["--force"]] {
+            let why = s.0.refused(&[&["extract", "Data/New.bin"], force].concat());
+            assert!(why.contains("UI/Plain.txt, is another version"), "{why}");
+        }
+        assert_eq!(s.copied("Data/New.bin"), mine, "the copy is left as it is");
+        // (saved again from the files as they are)
+        s.copy("Data/New.bin", &first);
+        let text = s.0.ok(&["diff", "Data/New.bin"]);
+        assert!(text.contains("made from the UI/Plain.txt there is now, its content as before"), "{text}");
+        assert!(s.status("Next.bin.lspatch").contains("matches your game"), "the same file as it names");
+
+        // (saved as another file: what is made from it was not applied before, is said, and is saved next)
+        s.0.v.write("game/romfs/UI/Plain.txt", "plain game text, updated again");
+        s.copy("Data/New.bin", &mine);
+        let text = s.0.ok(&["diff", "Data/New.bin"]);
+        assert!(text.contains("New.bin.lspatch: written") && text.contains("Next.bin.lspatch: left"), "{text}");
+        assert!(text.contains("was not applied before this either"), "{text}");
+        assert!(s.status("New.bin.lspatch").contains("matches your game"));
+        assert!(s.0.ok(&["diff", "Data/Next.bin"]).contains("written"));
+        assert!(s.status("Next.bin.lspatch").contains("matches your game"));
+    }
+
+    /// A patch of new file `rel` made from files of the mod's own, put in the mod as another tool would.
+    fn from_mine(s: &Several, rel: &str, of: &[(&str, &[u8])], result: &[u8]) {
+        let of: Vec<Given<'_>> = of.iter().map(|&(path, data)| Given { kind: Kind::Mine, path, data }).collect();
+        s.0.v.write(&format!("mod/romfs/{rel}.lspatch"), binpatch::make_from(&of, result).unwrap());
+    }
+
+    #[test]
+    fn files_written_together_are_all_ready_before_one_is_moved() {
+        let s = Scratch::new("asset-write-all");
+        let p = |n: &str| s.path().join(n);
+        s.write("one", "old");
+        s.write("folder/in/it", "");
+        let names = || {
+            let mut n: Vec<_> = std::fs::read_dir(s.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+            n.sort();
+            n
+        };
+        let before = names();
+        // (one that cannot be made: none is written)
+        let long = "n".repeat(250);
+        assert!(super::write_all(&[(p("one"), b"new"), (p(&long), b"x")]).is_err());
+        assert_eq!((std::fs::read(p("one")).unwrap(), names()), (b"old".to_vec(), before.clone()));
+        // (one that cannot be moved, onto a folder, last or not: those before it are as they were, one that is new
+        // gone again, and nothing is left beside)
+        // (nor where the file system makes no links)
+        let no_link = |_: &std::path::Path, _: &std::path::Path| Err(std::io::ErrorKind::Unsupported.into());
+        for files in [&["one", "new", "folder"][..], &["one", "folder", "two"]] {
+            let files: Vec<_> = files.iter().map(|n| (p(n), &b"new"[..])).collect();
+            for done in [super::write_all(&files), super::write_all_with(&files, no_link, |a, b| std::fs::rename(a, b))]
+            {
+                assert!(done.is_err());
+                assert_eq!((std::fs::read(p("one")).unwrap(), names()), (b"old".to_vec(), before.clone()));
+            }
+        }
+        // (one that cannot be put back either: the error names it and where its old one is)
+        let moves = std::cell::Cell::new(0);
+        let rename = |a: &std::path::Path, b: &std::path::Path| {
+            moves.set(moves.get() + 1);
+            if moves.get() == 1 { std::fs::rename(a, b) } else { Err(std::io::Error::other("in use")) }
+        };
+        let why =
+            super::write_all_with(&[(p("one"), b"new"), (p("two"), b"x")], |a, b| std::fs::hard_link(a, b), rename)
+                .unwrap_err()
+                .to_string();
+        let kept = names().into_iter().find(|n| !before.contains(n)).unwrap().into_string().unwrap();
+        assert!(why.contains("in use") && why.contains(&kept), "{why}");
+        assert_eq!(
+            (std::fs::read(p("one")).unwrap(), std::fs::read(p(&kept)).unwrap()),
+            (b"new".to_vec(), b"old".to_vec())
+        );
+        assert_eq!(names().len(), before.len() + 1);
+        super::write_all(&[(p("one"), b"1"), (p("deep/er/two"), b"2")]).unwrap();
+        assert_eq!(std::fs::read(p("deep/er/two")).unwrap(), b"2");
+    }
+
+    #[test]
+    fn a_save_that_cannot_write_all_writes_none() {
+        let s = Several::new("asset-from-half");
+        let (a, z, zz) = (&b"a file of its own"[..], &b"one made from it"[..], &b"one made from both"[..]);
+        s.copy("Data/A.bin", a);
+        s.0.ok(&["diff", "Data/A.bin", "--from", "UI/Plain.txt"]);
+        from_mine(&s, "Data/Z.bin", &[("Data/A.bin", a)], z);
+        from_mine(&s, "Data/Zz.bin", &[("Data/A.bin", a), ("Data/Z.bin", z)], zz);
+        // (a name so long that the file written beside it first cannot be made)
+        let long = format!("Data/{}.bin", "n".repeat(225));
+        from_mine(&s, &long, &[("Data/A.bin", a)], b"never written");
+        let before = s.head("Data/A.bin");
+        s.copy("Data/A.bin", b"a file of its own, edited");
+        s.0.refused(&["diff", "Data/A.bin"]);
+        assert_eq!(s.head("Data/A.bin"), before);
+        assert!(s.status("Data/Z.bin.lspatch").contains("matches your game"));
+        std::fs::remove_file(s.0.m.join(format!("romfs/{long}.lspatch"))).unwrap();
+        s.0.ok(&["diff", "Data/A.bin"]);
+        for rel in ["Data/A.bin", "Data/Z.bin", "Data/Zz.bin"] {
+            let line = s.status(&format!("{rel}.lspatch"));
+            assert!(line.contains("matches your game"), "{line}");
+        }
+        s.0.ok(&["extract", "Data/Zz.bin"]);
+        assert_eq!(s.copied("Data/Zz.bin"), zz);
+    }
+
+    /// The file's own patch held open by another program as the last is moved, which Windows then refuses: the patch
+    /// made from it is the old one again, and a save of another edit goes on from there.
+    #[cfg(windows)]
+    #[test]
+    fn a_save_whose_last_patch_is_in_use_puts_the_others_back() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let s = Several::new("asset-from-in-use");
+        s.copy("Data/A.bin", b"a file of its own");
+        s.0.ok(&["diff", "Data/A.bin", "--from", "UI/Plain.txt"]);
+        s.copy("Data/B.bin", b"one made from it");
+        s.0.ok(&["diff", "Data/B.bin", "--from", "mine:Data/A.bin"]);
+        let before = (s.head("Data/A.bin"), s.head("Data/B.bin"));
+        s.copy("Data/A.bin", b"a file of its own, edited");
+        // (read and write shared, not a delete: FILE_SHARE_READ | FILE_SHARE_WRITE)
+        let open = std::fs::OpenOptions::new().read(true).share_mode(3).open(s.0.m.join("romfs/Data/A.bin.lspatch"));
+        s.0.refused(&["diff", "Data/A.bin"]);
+        drop(open.unwrap());
+        assert_eq!((s.head("Data/A.bin"), s.head("Data/B.bin")), before);
+        assert_eq!(std::fs::read_dir(s.0.m.join("romfs/Data")).unwrap().count(), 2, "nothing left beside");
+        s.copy("Data/A.bin", b"a file of its own, edited another way");
+        assert!(s.0.ok(&["diff", "Data/A.bin"]).contains("B.bin.lspatch: remade"));
+        s.0.ok(&["extract", "Data/B.bin"]);
+        assert_eq!(s.copied("Data/B.bin"), b"one made from it");
+    }
+
+    #[test]
+    fn two_files_with_one_copy_to_edit_are_refused() {
+        // (a new file beside the game's of the same path but for the .zs, in any case)
+        let s = Several::new("asset-from-twin");
+        for new in ["UI/Plain.txt.zs", "ui/plain.TXT.zs"] {
+            s.copy("UI/Plain.txt", b"a new file");
+            let why = s.0.refused(&["diff", new, "--from", "Data/Table.bin"]);
+            assert!(why.contains("UI/Plain.txt ") && why.contains("extracted-assets/"), "{why}");
+            assert!(why.ends_with("another name"), "no patch there to name: {why}");
+        }
+        assert!(!s.0.m.join("romfs").exists(), "nothing written");
+        // (one there by another tool, and the other way round: neither is saved as the other)
+        for (new, game) in [("UI/Plain.txt.zs", "UI/Plain.txt"), ("Data/Table.bin", "Data/Table.bin.zs")] {
+            let s = Several::new("asset-from-twin-there");
+            let plain = new.strip_suffix(".zs").unwrap_or(new);
+            let of = [Given { kind: Kind::Game, path: "UI/Plain.txt", data: b"plain game text" }];
+            let patch = binpatch::make_from(&of, b"a new file").unwrap();
+            s.0.v.write(&format!("mod/romfs/{new}.lspatch"), &patch);
+            s.0.refused(&["extract", new]);
+            s.0.refused(&["extract", game]);
+            s.copy(plain, b"a new file, edited");
+            let (ok, _, text) = s.0.run(&["diff"]);
+            assert!(!ok && text.contains(new) && text.contains(game) && text.contains(": failed"), "{text}");
+            assert!(text.contains(&format!("remove its patch, romfs/{new}.lspatch")), "{text}");
+            assert!(s.status(&format!("extracted-assets/{plain}")).contains("one of two files"));
+            let files = s.0.m.join("romfs").join(new);
+            assert_eq!(std::fs::read_dir(files.parent().unwrap()).unwrap().count(), 1, "no patch of the other");
+            assert_eq!(std::fs::read(s.0.m.join(format!("romfs/{new}.lspatch"))).unwrap(), patch);
+        }
+        // (two new ones)
+        s.copy("Data/N.bin", b"new");
+        s.0.ok(&["diff", "Data/N.bin", "--from", "UI/Plain.txt"]);
+        s.0.refused(&["diff", "Data/N.bin.zs", "--from", "UI/Plain.txt"]);
+        assert!(s.0.ok(&["diff", "Data/N.bin"]).contains("unchanged"));
+    }
+
+    /// A copy leaves one `.zs` off, so a path with two shares none, and its copy is told from the path with one's.
+    #[test]
+    fn a_path_with_two_zs_has_a_copy_of_its_own() {
+        let s = Several::new("asset-from-two-zs");
+        s.copy("Data/Table.bin.zs", b"a new file");
+        let text = s.0.ok(&["diff", "Data/Table.bin.zs.zs", "--from", "UI/Plain.txt"]);
+        assert!(text.contains("romfs/Data/Table.bin.zs.zs.lspatch: written"), "{text}");
+        s.0.ok(&["extract", "Data/Table.bin.zs", "Data/Table.bin.zs.zs"]);
+        assert_eq!((s.copied("Data/Table.bin"), s.copied("Data/Table.bin.zs")), (table(), b"a new file".to_vec()));
+        // (both edited, and saved at once: each as its own)
+        let mut edited = table();
+        edited[0] = b'!';
+        s.copy("Data/Table.bin", &edited);
+        s.copy("Data/Table.bin.zs", b"a new file, half edited");
+        assert!(s.status("extracted-assets/Data/Table.bin.zs:").contains("unsaved"));
+        let text = s.0.ok(&["diff"]);
+        assert!(
+            text.contains("Table.bin.zs.lspatch: written") && text.contains("Table.bin.zs.zs.lspatch: written"),
+            "{text}"
+        );
+        assert!(s.status("extracted-assets/Data/Table.bin.zs:").contains(": saved"));
+        // (the copy's own path given, and the path in the RomFS)
+        s.copy("Data/Table.bin.zs", b"a new file, edited");
+        let text = s.0.ok(&["diff", "extracted-assets/Data/Table.bin.zs"]);
+        assert!(text.contains("Table.bin.zs.zs.lspatch: written"), "{text}");
+        assert!(s.0.ok(&["diff", "Data/Table.bin.zs"]).contains("Table.bin.zs.lspatch: unchanged"));
+        std::fs::remove_dir_all(s.0.m.join("extracted-assets")).unwrap();
+        s.0.ok(&["extract", "Data/Table.bin.zs", "Data/Table.bin.zs.zs"]);
+        assert_eq!(
+            (s.copied("Data/Table.bin"), s.copied("Data/Table.bin.zs")),
+            (edited, b"a new file, edited".to_vec())
+        );
+        // (one that is no file's copy, such as a game file put there as it is: said, never taken for the game's)
+        s.copy("Data/Raw.bin.zs", b"x");
+        s.copy("UI/Plain.txt.zs", b"x");
+        assert!(s.status("extracted-assets/UI/Plain.txt.zs:").contains("no game file"));
+        assert!(
+            s.status("extracted-assets/Data/Raw.bin.zs:").contains("put it there as extracted-assets/Data/Raw.bin,")
+        );
+        let (ok, _, text) = s.0.run(&["diff"]);
+        assert!(!ok && text.contains("put it there as extracted-assets/UI/Plain.txt,"), "{text}");
+        assert!(!s.0.m.join("romfs/UI").exists());
+    }
+
+    #[test]
+    fn an_unchanged_patch_is_left_where_the_file_is_shipped_whole_too() {
+        let s = Several::new("asset-from-whole");
+        s.copy("UI/Plain.txt", b"plain edited text");
+        s.copy("Data/A.bin", b"a file of its own");
+        s.0.ok(&["diff", "UI/Plain.txt"]);
+        s.0.ok(&["diff", "Data/A.bin", "--from", "Data/Table.bin"]);
+        s.0.v.write("mod/romfs/UI/Plain.txt", "shipped whole");
+        s.0.v.write("mod/romfs/Data/A.bin", "shipped whole");
+        for rel in ["UI/Plain.txt", "Data/A.bin"] {
+            let text = s.0.ok(&["diff", rel]);
+            assert!(text.contains("lspatch: unchanged") && text.contains("ships the whole file too"), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_a_patch_makes_is_kept_though_a_whole_file_hides_what_it_is_made_from() {
+        let s = Several::new("asset-from-hidden");
+        s.copy("UI/Plain.txt", b"plain edited text");
+        s.0.ok(&["diff", "UI/Plain.txt"]);
+        s.copy("Data/A.bin", b"a file of its own");
+        s.0.ok(&["diff", "Data/A.bin", "--from", "mine:UI/Plain.txt"]);
+        s.copy("Data/B.bin", b"another, from that one and the first");
+        s.0.ok(&["diff", "Data/B.bin", "--from", "mine:Data/A.bin", "--from", "mine:UI/Plain.txt"]);
+        // (the first, and one between, shipped whole)
+        s.0.v.write("mod/romfs/UI/Plain.txt", "shipped whole");
+        s.0.v.write("mod/romfs/Data/A.bin", "shipped whole");
+        s.copy("UI/Plain.txt", b"plain text, edited again");
+        let text = s.0.ok(&["diff", "UI/Plain.txt"]);
+        assert!(text.contains("A.bin.lspatch: remade") && text.contains("B.bin.lspatch: remade"), "{text}");
+        std::fs::remove_file(s.0.m.join("romfs/UI/Plain.txt")).unwrap();
+        std::fs::remove_file(s.0.m.join("romfs/Data/A.bin")).unwrap();
+        std::fs::remove_dir_all(s.0.m.join("extracted-assets")).unwrap();
+        s.0.ok(&["extract", "UI/Plain.txt", "Data/A.bin", "Data/B.bin"]);
+        assert_eq!(s.copied("UI/Plain.txt"), b"plain text, edited again");
+        assert_eq!(s.copied("Data/A.bin"), b"a file of its own");
+        assert_eq!(s.copied("Data/B.bin"), b"another, from that one and the first");
+    }
+
+    #[test]
+    fn a_whole_file_another_patch_is_made_from_is_no_patch_until_that_one_can_be() {
+        let s = Several::new("asset-from-to-patch");
+        s.copy("UI/Plain.txt", b"plain edited text");
+        s.0.ok(&["diff", "UI/Plain.txt"]);
+        s.copy("Data/A.bin", b"a file of its own");
+        s.0.ok(&["diff", "Data/A.bin", "--from", "mine:UI/Plain.txt"]);
+        s.0.v.write("mod/romfs/UI/Plain.txt", "shipped whole");
+        let before = s.head("UI/Plain.txt");
+        let why = s.0.refused(&["to-patch", "UI/Plain.txt"]);
+        assert!(why.contains("romfs/Data/A.bin.lspatch is made from the mod's UI/Plain.txt as it was"), "{why}");
+        assert_eq!(s.head("UI/Plain.txt"), before);
+        // (as it says)
+        let whole = s.0.m.join("romfs/UI/Plain.txt");
+        s.0.ok(&["extract", "UI/Plain.txt", "--force"]);
+        std::fs::remove_file(&whole).unwrap();
+        let text = s.0.ok(&["diff", "UI/Plain.txt"]);
+        assert!(text.contains("A.bin.lspatch: remade"), "{text}");
+        assert!(s.status("A.bin.lspatch").contains("matches your game"));
+        // (the same file, whole: nothing made from it is lost)
+        s.0.v.write("mod/romfs/UI/Plain.txt", "shipped whole");
+        s.0.ok(&["to-patch", "UI/Plain.txt"]);
+        assert!(!whole.exists() && s.status("A.bin.lspatch").contains("matches your game"));
+    }
+
+    #[test]
+    fn a_patch_the_game_would_refuse_is_not_written() {
+        let s = Several::new("asset-from-refused");
+        s.copy("Data/A.bin", b"a file of its own");
+        s.0.ok(&["diff", "Data/A.bin", "--from", "UI/Plain.txt"]);
+        s.copy("Data/B.bin", b"another file of its own");
+        s.0.ok(&["diff", "Data/B.bin", "--from", "mine:Data/A.bin"]);
+        let before = s.head("Data/A.bin");
+        let why = s.0.refused(&["diff", "Data/A.bin", "--from", "mine:Data/B.bin"]);
+        assert!(why.contains("not saved") && why.contains("in turn"), "{why}");
+        assert_eq!(s.head("Data/A.bin"), before);
+        assert!(
+            s.0.refused(&["diff", "Data/A.bin", "--from", "mine:Data/C.bin"]).contains("no asset patch of Data/C.bin")
+        );
+        assert!(s.0.refused(&["diff", "Data/A.bin", "--from", "Data/C.bin"]).contains("the game has no such file"));
+        let twice = ["diff", "Data/A.bin", "--from", "UI/Plain.txt", "--from", "UI/Plain.txt"];
+        let why = s.0.refused(&twice);
+        assert!(why.contains("is given twice to make it from") && !why.contains("damaged"), "{why}");
+        assert!(s.0.refused(&["diff", "--from", "UI/Plain.txt"]).contains("of one path"));
+        assert!(s.0.refused(&["extract", "Data/A.bin", "--from", "UI/Plain.txt"]).contains("diff's"));
+        s.copy("Data/CON/x.bin", b"no");
+        assert!(
+            s.0.refused(&["diff", "Data/CON/x.bin", "--from", "UI/Plain.txt"]).contains("no name every system holds")
+        );
+
+        // (a patch of the game's file is kept while another names what it makes)
+        s.copy("UI/Plain.txt", b"plain edited text");
+        s.0.ok(&["diff", "UI/Plain.txt"]);
+        s.0.ok(&["diff", "Data/A.bin", "--from", "mine:UI/Plain.txt"]);
+        s.copy("UI/Plain.txt", b"plain game text");
+        assert!(s.0.refused(&["diff", "UI/Plain.txt"]).contains("romfs/Data/A.bin.lspatch names it"));
+        assert_eq!(s.head("UI/Plain.txt").version, content::binpatch::VERSION, "every Longshot reads it");
+        s.0.ok(&["diff", "Data/A.bin", "--from", "UI/Plain.txt"]);
+        assert!(s.0.ok(&["diff", "UI/Plain.txt"]).contains("removed"));
     }
 
     #[test]

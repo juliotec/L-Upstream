@@ -616,8 +616,8 @@ impl Loader {
 
     /// A content module below the mod `id` in the list that read a file `id`'s files change (a whole copy, an asset or
     /// a typed patch of it, or a new entry of a folder it listed), and what it read: its read set's hashes over the
-    /// game with `id`'s layer alone and with none ([`StageView::identity`]: sizes, listings, patch texts, no game file
-    /// read). One that read more files than a plan keeps has no read set: it counts as having read every file, so any
+    /// game with `id`'s layer alone and with none ([`StageView::identity`]: sizes, listings, patch texts; a game file is
+    /// read only where an asset patch that names its sources makes a file the game has not). One that read more files than a plan keeps has no read set: it counts as having read every file, so any
     /// mod above it changes what it read. The layers between them are not looked at: a mod between that serves the
     /// path over `id`'s still counts.
     fn read_below(&mut self, host: &dyn LayersHost, id: &str) -> Option<(String, String)> {

@@ -186,6 +186,10 @@ The mod as the game would take it, without running it:
   keys, a flow's events) the game checks as it applies the patch. A patch the content module makes by a call
   ([`patch`](content.md#typed-patches)) is not checked here, as nothing of the mod runs: [`test`](#test) and the game
   check it at the call;
+- its [asset patches](files.md#asset-patches) (`romfs/<path>.lspatch`): that each one's head reads, that the mod makes
+  the files of its own a patch names, and that `requires` has the feature [such a
+  patch](files.md#a-file-made-from-several) asks for (`modpack check` checks this of the mods a pack bundles too).
+  Whether a game file is the one a patch names, [`asset status`](#asset) says;
 - that it holds no [`data`](#data) output;
 - with `--types`: the API's types written (as `types` writes them) and TypeScript 7's `tsgo --noEmit -p <folder>` run,
   the mod's own (`node_modules/.bin`) else the PATH's. Without tsgo it says so and exits 77.
@@ -382,6 +386,7 @@ Result: `{"model", "materials": [{"name", "shapes"}], "shapes": [{"name", "mater
 Longshot.exe mod asset extract <path>...   [--mod DIR] [--force]
 Longshot.exe mod asset extract <path> --patch FILE.json [--patch FILE.json]... [--mod DIR] [--force]
 Longshot.exe mod asset diff [path...]      [--mod DIR]
+Longshot.exe mod asset diff <path> --from <game path> [--from mine:<path>]... [--mod DIR]
 Longshot.exe mod asset edit <path>...      [--mod DIR] [--force]
 Longshot.exe mod asset status              [--mod DIR]
 Longshot.exe mod asset to-patch <path>...  [--mod DIR]
@@ -392,13 +397,15 @@ Longshot.exe mod asset json <path>
 A mod's changed game files as [asset patches](files.md#asset-patches) (`romfs/<path>.lspatch`, [the
 format](lspatch.md)), made from copies of **your own game's** files that you edit. A path is the file's in the RomFS,
 with or without its `.zs` (`Model/Link.bfres` or `Model/Link.bfres.zs`); a path under `extracted-assets/` or `romfs/`
-is taken too. The game's files are read as [`data`](#data) reads them. `--mod` is the mod's folder (default: here).
+is taken too. Two files, `X` and `X.zs`, are refused, as both would have the one copy to edit, `X`. The
+game's files are read as [`data`](#data) reads them. `--mod` is the mod's folder (default: here).
 
 - `extract`: the game's file, decompressed, written to `extracted-assets/<path>` (its `.zs` left off) to edit, as the
   game serves it with the mod: its whole copy (`romfs/`'s, else `romfslite/`'s) when it ships one, else its patch
   applied. A copy with edits no patch holds yet is not written over without `--force`. After a game update that
   changed the file, the old patch no longer applies: `--force` extracts this game's file and keeps the old patch until
-  `diff` writes the new one. Before any copy it writes `extracted-assets/.gitignore` (`*`), which git takes over every
+  `diff` writes the new one. A patch that names its sources has no one game file to go back to, so after such an update
+  `--force` is refused for it: put your finished file in `extracted-assets/` again, then `diff` it. Before any copy it writes `extracted-assets/.gitignore` (`*`), which git takes over every
   rule above it, so the copies are never committed whatever the mod's own `.gitignore` says (which it leaves as it is). A
   `.gitignore` inside `extracted-assets/`, or (where git is installed) a file there git already tracks, is refused
   first: run `git rm --cached -r extracted-assets` for the latter. When git is installed but cannot say (a damaged
@@ -406,14 +413,25 @@ is taken too. The game's files are read as [`data`](#data) reads them. `--mod` i
 - `diff`: each edited file of `extracted-assets/` (or those named) written as its patch (whole or not at all: a
   patch there before is kept until the new one is complete), against the game's file; a
   file that is the game's again has every patch of it removed (`romfs/`'s and `romfslite/`'s, so none is served in
-  its place). It says what it wrote.
+  its place). It says what it wrote. With no path, a file that cannot be saved is named and the others still are; the
+  command then ends as an error.
+- `diff <path> --from <game path>`: the file written as a patch that names [what it is made
+  from](files.md#a-file-made-from-several): each `--from` one of the game's files, or `mine:<path>`, a file another asset
+  patch of the mod makes, up to 16. The path may be one the game has no file at. A later `diff` of the path takes the
+  sources from the patch there; `--from` again replaces them all. Every `diff` of a file others are made from also makes
+  those patches again from the new one (`remade`): the files they make are as before, without the new edit. They are
+  written together: when one cannot be (another program has it open), all are put back as they were. A patch the
+  game would refuse (files made from each other, or [too deep or too many](files.md#a-file-made-from-several)) is not
+  written. One that did not apply before (its sources changed) is `left` as it was, and said: `diff` its own file next.
 - `edit`: `extracted-assets/<path>` made again from the game's file and the mod's patch (or whole copy).
 - `status`: each patch and whole game file in `romfs/` and `romfslite/` (a patch's suffix in any case, as the game
   takes it); for a patch, whether it was made from your game's file
-  (after a game update that changed the file it was not: extract and diff it again); and each extracted file whose
-  edits no patch holds yet.
+  (after a game update that changed the file it was not: extract and diff it again), and for one that names its sources,
+  each source's own state; and each extracted file whose edits no patch holds yet, or that is the copy of two files
+  (a path with and one without `.zs`).
 - `to-patch`: a whole game file the mod ships in `romfs/` (or `romfslite/`) made a patch, and the whole file removed (a file the same as
-  the game's is only removed).
+  the game's is only removed). Refused while another patch is made from what the patch there made, if the whole file is
+  another: the error says how to save both.
 - `files`: the game's paths in the RomFS (those starting with `prefix`), to find the file to extract or patch. No mod
   folder is read. A pack is listed as the one file it is, without its members.
 - `json`: a BYML file of the game's as JSON, as the mod API's [`content.read`](content.md#reading-the-games-data) reads
@@ -436,7 +454,7 @@ they are not listed, shown or previewed, though a typed patch changes them in th
 **`extracted-assets/` is your game's data**: `pack`, `check` and the store never ship it and the content hash leaves it
 out. No pristine copy is kept beside it: the original is always read from your game.
 
-Result: `{"files": [{"path", "action" | "state", "note"}]}`; `files`'s is `{"files": [path...]}`, `json`'s
+Result: `{"files": [{"path", "action" | "state", "note", "sources"?}]}`; `files`'s is `{"files": [path...]}`, `json`'s
 `{"path", "document"}`.
 
 ### sites port

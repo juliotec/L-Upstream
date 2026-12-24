@@ -1118,15 +1118,17 @@ out. One alias a path in a mod.
 To change the copy, ship your changes rather than the changed file: an [asset patch](files.md#asset-patches) at
 `romfs/<to>.lspatch` applies onto the copy (in place of the game's file at `to`, when the game has one), and a
 [typed patch](files.md#typed-patches-changing-keys-not-whole-files) of `to` applies to it as to any file of your mod.
-The asset tools work on game paths, so make the patch against `from` and move it:
+(To ship a changed copy at a new path without an alias, name `from` as the patch's source: [a file made from
+several](files.md#a-file-made-from-several) does it with one file too.) The asset tools work on game paths, so make the
+patch against `from` and move it:
 
 1. `Longshot.exe mod asset extract <from>`, edit `extracted-assets/<from>`, then `Longshot.exe mod asset diff <from>`.
    This writes `romfs/<from>.lspatch`.
 2. Rename it to `romfs/<to>.lspatch` (with `.zs` when `to` has it). Do not leave it at `<from>`: there it would
    change the game's own file.
 
-`mod asset status` looks for a game file at `<to>`, so it says `no game file` for this patch, though the
-game applies it. Check it in the log of a start instead: the line `mods: <id>: N RomFS files (M of them asset patches)`
+`mod asset status` looks for a game file at `<to>`, so it says `no game file` for this patch, and that it does not check
+what your content module makes, though the game applies it. Check it in the log of a start instead: the line `mods: <id>: N RomFS files (M of them asset patches)`
 counts it, and a patch that is not applied gets its own line, `mods: <id>: romfs/<to>.lspatch: not applied: <why>`
 (after a game update that changed `from`, for one). A file the PC build rewords (a text archive whose button names
 it changes) is copied as the player's game serves it, reworded, while `extract` gives the game's original: a patch

@@ -9,6 +9,8 @@
 //! - its own hook sites (`sites.toml`), by the builder's reader of them;
 //! - its typed patches (`patches/`), each read as the game reads it (one a package leaves out as a warning), and in an
 //!   event flow patch a warning for an op that names an id only a later op gives ([`content::evfl::later_ids`]);
+//! - its asset patches (`romfs/<path>.lspatch`): each patch's head, that the mod makes the files of its own a patch
+//!   names, and the feature such a patch asks for ([`crate::asset_patches`]);
 //! - with `--types`, its types: the API's types written (`mod types`) and TypeScript 7's `tsgo --noEmit -p <folder>`
 //!   run, when it is installed (the mod's `node_modules/.bin`, else the PATH); without it, it says so and exits 77.
 //!
@@ -115,6 +117,7 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     exefs(m, report);
     strings(m, report);
     patches(m, report);
+    asset_patches(m, &shipped, report);
     game_languages(m, report);
     themes(m, report);
     declarations(m, report);
@@ -259,6 +262,21 @@ fn strings(m: &ModDir, report: &mut Report) {
         match std::fs::read(m.dir.join(&rel)).map_err(|e| e.to_string()).and_then(|b| i18n::parse(&b)) {
             Ok(_) => {}
             Err(why) => report.error("strings.json", Some(rel.as_str()), why),
+        }
+    }
+}
+
+/// The mod's asset patches (`romfs/<path>.lspatch`, docs/modding/files.md#asset-patches), by what they and the
+/// manifest say. Whether a game file is the one a patch names needs the game: `mod asset status` says.
+fn asset_patches(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
+    let read = |rel: &str| std::fs::read(m.dir.join(rel)).map_err(|e| e.to_string());
+    let requires = m.manifest.as_ref().ok().map(|man| man.requires.as_slice());
+    for f in crate::asset_patches::judge(shipped.iter().map(|f| f.rel.as_str()), read, requires) {
+        let file = f.file.as_deref().or(Some(m.file_name()));
+        if f.error {
+            report.error(f.code, file, f.text);
+        } else {
+            report.warning(f.code, file, f.text);
         }
     }
 }
@@ -1190,6 +1208,23 @@ mod tests {
         assert!(has(&e, &["strings.json strings/pt-BR.json"]), "a number is no text: {e:#?}");
         assert!(has(&e, &["strings.file strings/english.txt"]), "{e:#?}");
         assert!(has(&e, &["strings.lang strings/x_y.json"]), "{e:#?}");
+    }
+
+    #[test]
+    fn an_asset_patch_that_names_its_sources_asks_for_its_feature_and_its_own_files() {
+        use content::binpatch::{FEATURE, Given, Kind, make_from};
+        let s = test_mod("check-asset-patches", json!({}), &[]);
+        let made = make_from(&[Given { kind: Kind::Mine, path: "Data/First.bin", data: b"first" }], b"second").unwrap();
+        let first = make_from(&[Given { kind: Kind::Game, path: "Data/G.bin", data: b"game" }], b"first").unwrap();
+        s.write("romfs/Data/Second.bin.lspatch", made);
+        let e = check_of(s.path());
+        assert!(has(&e, &["manifest.requires mod.toml", FEATURE]), "{e:#?}");
+        assert!(has(&e, &["romfs.patch romfs/Data/Second.bin.lspatch", "has no asset patch that makes it"]), "{e:#?}");
+        s.write("romfs/Data/First.bin.lspatch", first);
+        let toml = std::fs::read_to_string(s.path().join("mod.toml")).unwrap();
+        std::fs::write(s.path().join("mod.toml"), format!("requires = [\"{FEATURE}\"]\n{toml}")).unwrap();
+        let e = check_of(s.path());
+        assert!(!has(&e, &["lspatch"]) && !has(&e, &["manifest"]), "{e:#?}");
     }
 
     #[test]

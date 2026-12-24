@@ -324,6 +324,22 @@ impl Package {
         Ok(())
     }
 
+    /// The bundled mods' asset patches, for the pack's author (`modpack check`): a player's install takes a mod whose
+    /// patch is not applied, as the game does.
+    pub fn check_asset_patches(&self) -> Result<()> {
+        for m in &self.manifest.mods {
+            let (Some(path), Some(member)) = (&m.bundled, self.bundled.get(&m.id)) else { continue };
+            let files =
+                read_zip(&Archive::open_memory(self.files[path].clone(), None).map_err(failed)?, MANUAL_LIMIT, false)?;
+            let read = |name: &str| Ok(files[name].clone());
+            let judged = crate::asset_patches::judge(files.keys().map(String::as_str), read, Some(&member.requires));
+            if let Some(f) = judged.into_iter().find(|f| f.error) {
+                return Err(failed(format!("{}: {}: {}", m.id, f.file.as_deref().unwrap_or("mod.toml"), f.text)));
+            }
+        }
+        Ok(())
+    }
+
     pub fn summary(&self) -> Value {
         let mut v = json!(self.manifest);
         v["sha256"] = json!(self.hash);

@@ -477,6 +477,31 @@ fn adding_and_removing_a_bundled_sites_file_requires_a_build() {
     assert_eq!(run(&b, &["modpack", "plan", path.to_str().unwrap()])["rebuild"], true);
 }
 
+#[test]
+fn a_packs_check_reads_its_bundled_mods_asset_patches_and_an_install_does_not() {
+    use content::binpatch::{FEATURE, Given, Kind, make_from};
+    let (s, b) = setup("pack-asset-patches");
+    let patch = make_from(&[Given { kind: Kind::Game, path: "D/A.bin", data: b"game" }], b"made").unwrap();
+    let pack = |name: &str, requires: &str| {
+        let toml = format!("id='me/hud'\nname='Hud'\nversion='1.0.0'\n{requires}");
+        let files = [("mod.toml", toml.as_bytes()), ("romfs/D/B.bin.lspatch", patch.as_slice())];
+        let member = format!(
+            "[[mods]]\nid='me/hud'\nversion='1.0.0'\nsha256='{}'\nbundled='mods/hud.lsmod'\n",
+            crate::hash::of_files(files)
+        );
+        let head = "v=1\nid='me/a'\nname='A'\nversion='1.0.0'\nsummary=''\ndescription=''\nlongshot='>= 1'\n";
+        let (manifest, bundle) = (format!("{head}{member}"), crate::zip::make(files.into_iter()).unwrap());
+        let pack = [("modpack.toml", manifest.as_bytes()), ("mods/hud.lsmod", bundle.as_slice())];
+        s.write(name, crate::zip::make(pack.into_iter()).unwrap()).to_string_lossy().into_owned()
+    };
+    run(&b, &["modpack", "check", &pack("good.lsmodpack", &format!("requires=['{FEATURE}']\n"))]);
+    let bad = pack("bad.lsmodpack", "");
+    let (r, _) = b.run(&["modpack", "check", &bad]);
+    let why = r.unwrap_err().to_string();
+    assert!(why.contains("me/hud: mod.toml") && why.contains(FEATURE), "{why}");
+    run(&b, &["modpack", "install", &bad]);
+}
+
 fn accepted_source(b: &FakeBuilder, key: &str) -> sources::Source {
     let source = sources::Source {
         url: "https://site.example/longshot-repo.json".into(),

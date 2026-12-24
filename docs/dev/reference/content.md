@@ -338,8 +338,9 @@ the list were on.
   the list's: the stage already runs them in it.
 - **A file of the view.** The top whole copy among the layers above (a layer's `romfs/` over its `romfslite/` over its
   stage's `romfs/`, each path in any case; an asset patch where the layer's own folders have no whole copy, applied to
-  the file its stage made at the path when there is one, an alias's copy, else to the game's own file, and passed over
-  when it does not apply, the stage's file then served as it is), else the game's own; then the typed patches of it of that layer and
+  the file its stage made at the path when there is one, an alias's copy, else to the game's own file, or to the files
+  its head names (`content::asset_patch`, the resolver the merge uses too, so both make the same file or give the same
+  reason), and passed over when it does not apply, the stage's file then served as it is), else the game's own; then the typed patches of it of that layer and
   those after it, by layer and then by path, through the merge's applier (`content::merge::apply_patches`, what
   `apply_quiet` applies with). A copy lower in the list wins over the patches above it, as in the merge. Made at the
   read of a path; the last `view::RECENT` made are kept (not every file of the run: a module reading every map would
@@ -351,13 +352,13 @@ the list were on.
   gives the list as the mods above wrote it. `Banc/`'s folders and `RSDB/`'s tables are the game's
   and those the layers above add, found by `served::banc_folders` and `served::table_files` over the reader's
   `Served::folder`, as the game's reader finds them over the served layers (a new table a mod adds is read by both). A
-  file is there where the merge serves one: a whole copy, the game's own file (an asset patch alone makes none, and
-  one that does not apply leaves the game's), or a new file a typed patch makes from another (its `from`), made of that
+  file is there where the merge serves one: a whole copy, the game's own file (an asset patch alone makes none, unless
+  it names its sources and applies, and one that does not apply leaves the game's), or a new file a typed patch makes from another (its `from`), made of that
   file as the view serves it and listed in its folder (but an event flow, which no sync read reads); a path whose asset
   patch serves nothing is noted itself, so a repaired patch reads otherwise.
 - **The read set.** Every file the view serves, and the `Banc/` and `RSDB/` listings, is noted with the hash of its
   inputs (`StageView::identity`): the game's build (`Rom::game_build`, the main module's build id: a game update that
-  keeps a file's size still reads otherwise), each layer copy's and asset patch's mod, path, size and last write (its
+  keeps a file's size still reads otherwise), each layer copy's and asset patch's mod, path, size and last write, and those of what a patch's sources come from (its
   bytes when the last write is not known), the game file's size, and each patch of it with its mod, path and text (a file
   made from another: that file's inputs too); a folder by the build and its listing (each entry's name and kind). A file
   looked for and not there (a map's file in each `Banc/` folder until it is found) is noted by its folder's listing, once a folder, so a module reading many maps notes some hundred folders, not each map

@@ -1960,7 +1960,7 @@ fn alias_ok(c: &Content, d: &Json) -> R<String> {
              part, no '\\' or ':', at most {ROMFS_PATH} bytes"
         );
     }
-    if let Err(why) = alias_to_ok(to) {
+    if let Err(why) = new_path_ok(to) {
         bail!("an alias's \"to\" {}: {why}", cut(to, 60));
     }
     if from.eq_ignore_ascii_case(to) {
@@ -1992,17 +1992,18 @@ pub fn is_zs(p: &str) -> bool {
     p.len() >= 3 && p.as_bytes()[p.len() - 3..].eq_ignore_ascii_case(b".zs")
 }
 
-/// A path in the game's RomFS as an alias's `from` names it: relative, with `/` between its parts, none empty, `.` or
-/// `..`, and no `\`, `:` or NUL.
-fn romfs_path_ok(p: &str) -> bool {
+/// A path in the game's RomFS as an alias's `from` or an asset patch's source names it: relative, with `/` between its
+/// parts, none empty, `.` or `..`, and no `\`, `:` or NUL.
+pub(crate) fn romfs_path_ok(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= ROMFS_PATH
         && !p.contains(['\\', ':', '\0'])
         && p.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-/// Why an alias's `to` cannot be written and served, if it cannot.
-fn alias_to_ok(to: &str) -> Result<(), String> {
+/// Why a mod's new file (an alias's `to`, a file an asset patch makes) cannot be written and served at a path, if it
+/// cannot.
+pub fn new_path_ok(to: &str) -> Result<(), String> {
     if !romfs_path_ok(to) {
         return Err(format!(
             "is a path in the game's RomFS (\"Model/X.bfres.zs\"): no leading '/', no '.' or '..' part, no '\\' or ':', \

@@ -894,7 +894,7 @@ returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits."
 
 [[function]]
 name = "patch"
-features = ["content.patch.flowActor", "content.patch.flowCalls", "content.patch.from"]
+features = ["content.patch.flowActor", "content.patch.flowCalls", "content.patch.from", "content.patch.assetSources"]
 since = "0.1"
 permission = "content.patch"
 contexts = ["content"]

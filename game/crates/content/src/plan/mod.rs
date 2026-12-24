@@ -48,7 +48,8 @@ mod raw;
 #[cfg(test)]
 mod vectors;
 
-pub use declare::is_zs;
+pub(crate) use declare::romfs_path_ok;
+pub use declare::{is_zs, new_path_ok};
 pub use outputs::{
     Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS, WAIT_CLIPS,
     WALK_CLIPS, animation_path,

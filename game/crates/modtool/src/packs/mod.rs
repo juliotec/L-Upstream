@@ -128,6 +128,7 @@ pub(crate) fn run(command: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mu
         "fits" => versions::fits(cx, &dir, &a, words)?,
         "check" => {
             let p = disk::file(Path::new(arg()?), a.has("--check-index"))?;
+            p.check_asset_patches()?;
             let unchecked = versions::check(cx, &p, &a)?;
             let mut v = p.summary();
             if !unchecked.is_empty() {

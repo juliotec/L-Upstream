@@ -153,6 +153,39 @@ How it is served:
 - Two mods that patch or replace one path: the mod lower in the list is served, and the log says which.
 - The format is open: [the `.lspatch` format](lspatch.md), with test vectors, for other tools and loaders.
 
+### A file made from several
+
+An asset patch can name what it is made from: up to 16 files, each one of the game's or one **another asset patch of your
+mod** makes. It then holds only what is in none of them, and the file it makes may be new, at a path the game has no file
+at. For example, an animation file with one clip of one character's and one of another's, both copied from the player's
+game.
+
+1. Write the finished file, decompressed, in `extracted-assets/`, at the path it is to have
+   (`extracted-assets/Model/MyNpc_Animation.bfres`).
+2. Name what it is made from:
+
+   ```text
+   Longshot.exe mod asset diff Model/MyNpc_Animation.bfres.zs --from Model/Npc_A_Animation.bfres --from Model/Npc_B_Animation.bfres
+   ```
+
+3. Add `"content.patch.assetSources"` to [`requires`](manifest.md#dependencies): an older Longshot would run the mod
+   without the file. `mod check` and `mod pack` refuse a mod that ships such a patch and does not.
+
+`--from mine:<path>` names a file your mod makes with an asset patch, so a patch can start from what another made. Do that
+when the game reads both files, or when several of yours share the first. To change one file in steps, make its patch
+straight from the game's files: a file made only to start another from is served, and kept on the player's disk, for nothing.
+
+- Each source is checked by its hash, as a game file is. When one is not the file the patch names (a game update changed
+  it, or a patch it needs was not applied), the file is not made, and the log names the source and why.
+- A game source is **the game's own file**, never another mod's copy of it. A source of your mod's is the file as its
+  asset patch makes it, before typed patches and other mods.
+- After you change a file others are made from, `mod asset diff` makes their patches again for the new one. The files they
+  make stay as they were: a change in the first does not flow into them, as each patch is a finished file's.
+- Sources go 16 deep at most, through at most 256 of your mod's other files, 512 MiB of them together, and files that
+  name each other are not made.
+
+[made-from-two](examples/made-from-two) is an example of both.
+
 ## Emulator mods: `romfslite` and `romfs_ext`
 
 A mod in the emulators' layout (a folder with no `mod.toml`, or one [imported](tools.md#sources-and-the-store)) may

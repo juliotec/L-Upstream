@@ -853,8 +853,8 @@ mod tests {
     #[test]
     fn a_flow_patchs_new_ops_and_a_patchs_from_are_manifest_requirements() {
         // (a Longshot before them refuses the whole patch file and still loads the mod: #4528 review 8871)
-        for name in ["content.patch.flowCalls", "content.patch.from"] {
-            assert!(present(false, Drawn::default()).iter().any(|n| n == name), "{name}: a patches/ file's too");
+        for name in ["content.patch.flowCalls", "content.patch.from", content::binpatch::FEATURE] {
+            assert!(present(false, Drawn::default()).iter().any(|n| n == name), "{name}: a mod file's too");
             assert!(is_stage_declaration(name), "{name}");
         }
     }

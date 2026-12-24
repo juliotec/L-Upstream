@@ -1,0 +1,6 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/made-from-two"
+name = "Made From Two"
+version = "0.1.0"
+license = "CC0-1.0"
+requires = ["content.patch.assetSources"]
