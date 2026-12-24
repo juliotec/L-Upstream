@@ -91,7 +91,9 @@ mod apply;
 mod parse;
 pub(crate) mod value;
 
-pub(crate) use apply::{NOT_KEPT, glob};
+#[cfg(feature = "runtime")]
+pub(crate) use apply::NOT_KEPT;
+pub(crate) use apply::glob;
 pub use apply::{apply, apply_sound_list_op, sound_list_holds, sound_list_needs};
 
 use std::collections::BTreeMap;

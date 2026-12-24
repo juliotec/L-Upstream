@@ -51,6 +51,8 @@ locations! {
     /// The most of an item Link can hold now, which the pouch's add cuts its count to (the manager, a frame, 0, 0, as
     /// the count's): his largest bag's for ammunition, 0 with none.
     items_pouchMax = "items.pouchMax",
+    /// The sort of a table's index by its column (the index).
+    items_sortIndex = "items.sortIndex",
     /// The pouch itself.
     items_pouch = "items.pouch",
     /// The pouch's state.

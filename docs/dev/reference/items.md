@@ -33,6 +33,22 @@ Not pouch contents:
 - **Dungeon items** (`Item_Dungeon_<Map|Compass|BossKey|SmallKey>_<dungeon>`) are the game's `DungeonInfo.<dungeon>`
   flags, which give, held and take read and write. A dungeon the player's game has no flag for is no item.
 
+## An item's button value
+
+The pause menu and the item buttons know an item by its button value (`AssignableItem` in `Pouch/PouchActorInfo`), and
+turn it back into an actor with the first of the table's rows that have it, by an index the game sorts as it loads the
+table. Its sort keeps no order among rows of one value. A mod's item has the value of the item it is made from, so with
+its row first the menu asked whether Link holds the mod's item, and left the square of the game's empty; some thirty
+mod rows of any kind did the same to the Ice Arrows, whose rows lead to several actors.
+
+`game_core::pouch_rows` puts mods' rows (known by their names, `<Category>_M<8 hex digits>_<id>`) after the game's of the
+same value, the game's in the order they have with no mod (`items.pouchTableLoaded`, `items.pouchTableJoined`). Every
+look-up by value then answers what it does without mods. The Items page asks for a mod's item it picked for a square by
+that item's own name (`items.inventoryHeld`), and a button shows a mod's item when Link holds it and not the game's
+(`items.customHudName`). The game draws a button's icon again when its value changes, which giving or taking either item
+does not do, so a button with such a value is looked at again on each of its ticks (`items.customHudTick`). What the
+button does stays the game's item of that value.
+
 ## Checks
 
 A checked place (a heart taken, a collectible) is a `Bool64bitKey` flag named by the placement's id. The game's setter

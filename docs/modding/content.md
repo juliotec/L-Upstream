@@ -113,8 +113,10 @@ after `Pouch_` rows, so adding the item leaves their indices unchanged. Its pack
 `from`. Check that the pickup works with the new name since the game can use the prefix to identify actors. The default is `false`.
 
 If you set `lateName`, add `"content.item.lateName"` to `requires` in your mod manifest. Older builds can then flag
-the missing feature before loading your content. Before changing this option for an existing playthrough, migrate
-any stored references to the old actor name. If your mod cannot migrate them, keep the original setting for that save.
+the missing feature before loading your content. The order of mods' rows no longer decides which item a button has
+(the game's own come first), so a new mod does not need `lateName` for that. Before changing this option for an
+existing playthrough, migrate any stored references to the old actor name. If your mod cannot migrate them, keep the
+original setting for that save.
 
 Each declaration returns its game name, to use in the next: an item placed by a pot's `Drop__DropActor`, a model given to
 an actor. The runtime takes your ids too: `items.grant(":Rupee7")` (`:` and an id: your own mod's), or
@@ -514,11 +516,13 @@ const hook = item({
 ```
 
 `slot: { with }` puts the item in the pause menu's slot that holds the actor `with` names, as one more of that slot's
-actors (the slot of the hookshot and its upgrade holds both, and the menu shows the one Link has). The content stage
-finds the slot in the player's own pause-menu table (`UI/Pouch/PouchTable`) when it makes your content, and adds the
-item to that slot's list: a copy of `with`'s entry (its strings and switches: the pouch model it shows, the ages that may
-use it) under your item's name. A `with` no slot holds stops your content with the stage's error, naming it. A **new**
-grid button requires a corresponding pane in the layout.
+actors (the slot of the hookshot and its upgrade holds both, and the menu shows the one Link has). With the game's
+item and yours both in his bag, the square and the button show the game's; with yours alone, yours. For a square of
+its own whatever else Link has, use `slot: { id }` below. The content stage finds the slot in the player's own
+pause-menu table (`UI/Pouch/PouchTable`) when it makes your content, and adds the item to that slot's list: a copy of
+`with`'s entry (its strings and switches: the pouch model it shows, the ages that may use it) under your item's name.
+A `with` no slot holds stops your content with the stage's error, naming it. A **new** grid button requires a
+corresponding pane in the layout.
 
 Use `slot: { id: "Beacon" }` for an independent item. The ID belongs to the mod and follows the same naming rules as
 an item ID. The content stage appends a pouch row for both ages using the donor's pouch model. Quick Select Items displays
@@ -536,13 +540,9 @@ Any size; square, as the game's are. Your mod's own file at one of those paths (
 an [`alias`](#a-game-file-at-another-path-alias) to it, is used instead. On an older Longshot an item with no `icon` has
 an empty square.
 
-With two of a slot's items in Link's bag, the menu showed the game's hookshot and not the new one in the one game run
-that tried it (**Preview**). Items that need no slot (rupees, an item a script reads with `items.held`) work without either.
-
-Known limit: the square can be empty although Link has your item (seen with an item made from the boomerang), and your
-item can leave the square of the game's item it is made from empty while Link has only the game's (seen with the
-hookshot, also with no item of yours in the bag). Both are still in the bag. Which items it happens to changes with the
-number of new items the running mods add.
+Items that need no slot (rupees, an item a script reads with `items.held`) work without either. On an older Longshot an
+item with a slot could leave a square empty, its own or that of the game's item it is made from, although Link had the
+item.
 
 ## Models
 

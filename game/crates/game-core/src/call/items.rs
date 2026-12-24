@@ -41,6 +41,12 @@ pub fn ui_screen(caller: &mut impl Caller, frame: u64, manager: u64, key: u64) -
     Ok(caller.call_at(f, frame, &[manager, key])?)
 }
 
+/// Sorts an index of one of the game's tables by its column, over as many of its rows as its count says.
+pub fn sort_index(caller: &mut impl Caller, index: u64) -> Result<(), GameCallError> {
+    caller.call(func(Location::items_sortIndex)?, &[index])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

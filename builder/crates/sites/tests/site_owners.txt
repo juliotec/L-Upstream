@@ -394,6 +394,9 @@ items.usableCount	core
 items.usableStock	core
 items.usableSelected	core
 items.inventoryCurrent	core
+items.pouchTableLoaded	core
+items.pouchTableJoined	core
+items.inventoryHeld	core
 items.inventorySelected	core
 items.inventorySelectedFrame	core
 items.customFocusCurrent	core

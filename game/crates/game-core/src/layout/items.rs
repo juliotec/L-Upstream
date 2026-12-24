@@ -83,6 +83,23 @@ pub const FRAME_RETURN_ADDRESS: Field<u64> = Field::new(8);
 /// The Quick Select opener's resolved actor wrapper lies this far below its frame pointer.
 pub const WHEEL_ACTOR_BELOW_FP: u64 = 552;
 
+// ---- The pouch's actor table (`Pouch/PouchActorInfo`), as the game has it once loaded ----
+
+/// In the table: its rows' count, then ([`LIST_AT`]) where they are, one after the other.
+pub const TABLE_ROWS: Field<u32> = Field::new(32);
+/// In the table: its index by button value: a count, then ([`LIST_AT`]) the rows' addresses.
+pub const TABLE_BY_VALUE: u64 = 88;
+/// In a list: where its entries are.
+pub const LIST_AT: u64 = 8;
+/// A row's size.
+pub const ROW_SIZE: u64 = 256;
+/// In a row: its actor's name.
+pub const ROW_NAME: u64 = 0;
+/// In a row: its button value (`AssignableItem`).
+pub const ROW_VALUE: u64 = 40;
+/// In the frame of the Items page's refresh: the actor of a square's button value.
+pub const PAGE_ACTOR: u64 = 72;
+
 #[cfg(test)]
 mod tests {
     use super::*;

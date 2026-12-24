@@ -55,6 +55,7 @@ pub mod pause;
 pub mod pause_buttons;
 pub mod player;
 pub mod pose;
+mod pouch_rows;
 pub mod prompts;
 pub mod queries;
 pub mod quick_select;

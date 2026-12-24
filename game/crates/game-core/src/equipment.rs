@@ -427,7 +427,11 @@ pub(crate) fn custom_focus_match(site: &mut SiteCx<'_, '_>) -> i32 {
     0
 }
 pub(crate) fn custom_hud_tick(site: &mut SiteCx<'_, '_>) -> i32 {
-    let widget = site.guest().x(0);
+    let c = site.guest();
+    let widget = c.x(0);
+    if crate::pouch_rows::button_changed(c, widget) {
+        let _ = mem::write(widget, HUD_DIRTY, 1u8);
+    }
     if !primary(widget) {
         return 0;
     }
@@ -452,22 +456,42 @@ pub(crate) fn custom_hud_current(site: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) fn custom_hud_name(site: &mut SiteCx<'_, '_>) -> i32 {
     let c = site.guest();
     let frame = c.x(29);
-    if !primary(c.x(19)) || frame < 0x60 {
+    if frame < 0x60 {
         return 0;
     }
     let buf = frame - 0x54;
     if mem::read::<u64>(frame - 0x60, 0) != Some(buf) || mem::read::<u32>(frame - 0x58, 0) != Some(CAP as u32) {
         return 0;
     }
-    let r = registry();
-    if let Some(it) = r.current() {
+    let put = |name: &str| {
         let mut text = [0; CAP];
-        let len = it.name.len();
-        text[..len].copy_from_slice(it.name.as_bytes());
-        if mem::write_bytes(buf, 0, &text[..=len]) {
-            c.set_w(20, 0);
-            c.set_w(21, u32::from(it.count < 0));
+        let name = name.as_bytes();
+        name.len() < CAP && {
+            text[..name.len()].copy_from_slice(name);
+            mem::write_bytes(buf, 0, &text[..=name.len()])
         }
+    };
+    let widget = c.x(19);
+    if primary(widget) {
+        let r = registry();
+        if let Some(it) = r.current() {
+            crate::pouch_rows::button_other(widget);
+            if put(&it.name) {
+                c.set_w(20, 0);
+                c.set_w(21, u32::from(it.count < 0));
+            }
+            return 0;
+        }
+    }
+    // (w21 is 0 for an item's name)
+    let mut text = [0; CAP];
+    let name = name_at(buf, &mut text).filter(|_| c.w(21) == 0).and_then(|n| str::from_utf8(n).ok());
+    match name.map(|name| crate::pouch_rows::button(c, widget, name)) {
+        Some(Some(mods)) => {
+            put(&mods);
+        }
+        Some(None) => {}
+        None => crate::pouch_rows::button_other(widget),
     }
     0
 }

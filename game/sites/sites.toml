@@ -4038,6 +4038,39 @@ signature_offset = 0x5c
 signature = "f9400380 f90013e1 94000000/fc000000 f9400388 b90033e0"
 builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0x68 }
 
+# Mods' items beside the game's (game_core::pouch_rows).
+[[site]]
+name = "items.pouchTableLoaded"
+doc = "The pouch's actor table has its rows from one file, its indices sorted (x20 the table)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:table"]
+# e0f3ccfa: the table's two loads differ only in the functions they call: that is their fingerprint. The point is after
+# the second index is made.
+builds.e0f3ccfa = { fn = "f_80f7c9f0", fingerprint = { calls = ["f_80cbebe0", "f_80f7ca80"], size = [30, 36] }, point = { call = "f_80f7ca80", ordinal = 1, of = 2, shift = 1 } }
+
+[[site]]
+name = "items.pouchTableJoined"
+doc = "The pouch's actor table has its rows from several files, its indices sorted (x20 the table)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:table"]
+builds.e0f3ccfa = { fn = "f_8327c360", fingerprint = { calls = ["f_8327c3f0", "f_80f7ca80"], size = [30, 36] }, point = { call = "f_80f7ca80", ordinal = 1, of = 2, shift = 1 } }
+
+[[site]]
+name = "items.inventoryHeld"
+doc = "The Items page has the actor of a square's button value, to ask whether Link holds it (at sp + 72)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x25:ptr:actorName"]
+signature_offset = 0x2a8
+signature = "94000000/fc000000 3943eb7a 910123e0 94000000/fc000000 7100075f"   # (bl *; ldrb w26, [x27, #0xfa]; add x0, sp, #72; bl *; cmp w26, #1)
+guards = [{ offset = 0x260, signature = "aa1903e1" }]   # (mov x1, x25: the picked item's name)
+builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0x2ac }
+
 [[site]]
 name = "items.inventorySelected"
 doc = "The inventory slot's actor name identifies the equipped custom item"
@@ -4435,6 +4468,9 @@ builds.e0f3ccfa = { fn = "f_805b63e0" }
 [[location]]
 name = "items.pouchMax"           # (the most of one content Link can hold: what the pouch's add cuts its count to)
 builds.e0f3ccfa = { fn = "f_805b5cf0" }
+[[location]]
+name = "items.sortIndex"          # (the sort of a table's index by its column: game_core::pouch_rows)
+builds.e0f3ccfa = { fn = "f_8015e8a0" }
 [[location]]
 name = "items.pouch"              # (the pouch's slot: the add's x0)
 builds.e0f3ccfa = { data = 0x84c9e0d0 }
