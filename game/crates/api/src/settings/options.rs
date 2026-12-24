@@ -30,15 +30,22 @@ pub trait OptionsFile: Send + Sync {
     /// The mod whose setting `key`'s line is: the file keeps each mod's lines under its id (`settings.toml`). A file
     /// that groups nothing leaves it.
     fn owned_by(&self, _key: &str, _mod_id: &str) {}
-    /// Whether the run sets `key`'s line over the file (`--set`, `--settings`, `LONGSHOT_SET`): its row is locked,
-    /// [`SET_BY_RUN`] saying why.
+    /// Whether the run sets `key`'s line over the file (`--set`, `--settings`, `LONGSHOT_SET`, or the VR headset's
+    /// eye size as the Output resolution): its row is locked, [`OptionsFile::run_lock`] saying why.
     fn set_by_run(&self, _key: &str) -> bool {
         false
+    }
+    /// Why the run's `key` is locked: [`SET_BY_RUN`], or [`SET_BY_HEADSET`] for the headset's eye size; `None` when the
+    /// run does not set it.
+    fn run_lock(&self, key: &str) -> Option<&'static str> {
+        self.set_by_run(key).then_some(SET_BY_RUN)
     }
 }
 
 /// Why a row the run sets is locked.
 pub const SET_BY_RUN: &str = "Set by the command line (--set, --settings or LONGSHOT_SET) for this run: not saved.";
+/// Why the Output resolution is locked in a run the VR headset sized (its eye's size: longshot-game's `headset_size`).
+pub const SET_BY_HEADSET: &str = "Set by the VR headset (its eye's size) for this run: not saved.";
 
 /// An options file in memory, for tests and for a run with none.
 #[derive(Debug, Default)]

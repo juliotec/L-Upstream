@@ -45,7 +45,8 @@ on):
   there are set up with: Monado, WiVRn, SteamVR's), then the game folder's, only when the system has none that works. The
   [sandbox](sandbox.md) maps a shared object beside the executable, so it opens confined too.
 
-The log's `vk: headset: the OpenXR loader <file>` line names the file it took.
+The log's `vk: headset: the OpenXR loader <file>` line names the file it took. The start's ask for the eye's size
+([the picture](#the-picture), `host/headset_eye.c`) looks in the same places in the same order.
 
 ## The picture
 
@@ -54,7 +55,22 @@ with one blit in the frame's recording, at most as wide as an eye's recommended 
 thread takes the newest one the replay's timeline says is done, so it never waits for the game, and the game never waits
 for it: with no image free, that frame's picture is left out.
 
-With the row on, the game's picture may be narrower than 5:4, down to 3:4, an eye's shape, when the shape asked for is
+With the row on, the run's **Output resolution is the headset's eye size**, for that run only. The settings' first read
+(`game/crates/longshot-game/src/headset_size.rs`, from `settings_now.rs` `open`, before the start's snapshot) asks the
+runtime once (`host/headset_eye.c`: the loader, an instance with no extension, the HMD system, its PRIMARY_STEREO views,
+the instance destroyed; no session) and holds the larger of the two eyes' recommended sizes as `output_res` in the run's
+layer, where `--set` and `LONGSHOT_SET` put theirs: the host, the renderer and the Insert menu start with it, the file
+keeps the player's, and the row is locked for the run. The size is `wide_size::headset_output`'s: each side down to a
+multiple of 8, as narrow as 3:4 (narrower keeps its width with fewer rows), past 5120 x 2160's pixels (the most a
+picture takes by default) fewer with the shape kept. An output of a shape of its own draws that shape, so the picture
+is the eye's size and shape, on the monitor's window too. The row's lock says the headset set it (`SET_BY_HEADSET`).
+Not asked: the row off, a run that sets `output_res` itself, the Handheld profile, the builder's shader preparation.
+The log has a `headset: asking ...` line, then `headset: the eye size WxH ...` or `headset: no eye size (why)`. No
+loader, runtime or headset answering, or a size under 640 x 360: the Output resolution as the player has it. The
+renderer's start makes its own instance after, as without it; a start that then gives up (`vk: headset: ...: off this
+run`) leaves the run on the monitor at the eye's size.
+
+The game's picture may also be narrower than 5:4, down to 3:4, an eye's shape, when the shape asked for is
 (`HOS_ASPECT`, or the monitor's with the Aspect ratio following it); on a screen the narrowest is 5:4. The Insert menu's
 Output resolution list shows each size's picture at that shape, and the renderer is told the picture the run made, the
 game's own output too. The widescreen system mod's hidden HUD area (`hud_area_width`, `hud_area_height`) keeps the HUD's

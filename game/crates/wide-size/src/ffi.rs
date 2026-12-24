@@ -30,6 +30,13 @@ pub extern "C" fn hos_output_size_valid(w: u32, h: u32) -> c_int {
     c_int::from(crate::output_size_valid((w, h)))
 }
 
+/// [`crate::output_size_valid_for`]: 1 for a custom output size the game accepts, narrower than 5:4 too (down to 3:4)
+/// where `headset` is not 0 (the VR Headset row on as the run started).
+#[unsafe(no_mangle)]
+pub extern "C" fn hos_output_size_valid_for(w: u32, h: u32, headset: c_int) -> c_int {
+    c_int::from(crate::output_size_valid_for((w, h), headset != 0))
+}
+
 /// [`crate::output_default`]: the Output resolution when none is chosen, for a main screen of `sw` x `sh` (0 x 0: not
 /// known), to `*w` x `*h`.
 ///

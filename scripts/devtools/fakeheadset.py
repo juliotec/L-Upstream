@@ -510,6 +510,10 @@ def report(fake_log, game_log, recording, folder):
     rows = [
         ("Longshot fake headset" in game_log, "the game reached the fake runtime",
          "expected `vk: headset: OpenXR runtime Longshot fake headset` in its log, saw none"),
+        ("the Output resolution this run is the headset's" in game_log, "the run's Output resolution is the eye's",
+         "expected `game: the Output resolution this run is the headset's, ...` in its log (the start's ask of the "
+         "eye size: host/headset_eye.c), saw %s" % (next((l.strip() for l in game_log.splitlines()
+                                                          if "headset: no eye size" in l), "none"))),
         ("session state FOCUSED" in fake_log, "the headset's session reached FOCUSED",
          "expected `session state FOCUSED` in the runtime's log, saw none"),
         (ended > 0, "frames were ended", "expected 1 or more, saw %d" % ended),

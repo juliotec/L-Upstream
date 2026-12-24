@@ -43,3 +43,11 @@ parts = [{between = ["static const MkwVkRenderer *vk;", "/* The game registers i
 [output_resolution]
 source = "host/nn_applet.c"
 between = ["/* (longshot) The Output resolution's line as the run has it", "HLE(_ZN2nn2oe16GetOperationModeEv)"]
+
+[[output_resolution.mutant]]
+name = "a headset's run refuses its eye's size, narrower than 5:4"
+replace = [["hos_output_size_valid_for(a, b, headset)", "hos_output_size_valid_for(a, b, 0)"]]
+
+[[output_resolution.mutant]]
+name = "a screen's run takes a size narrower than 5:4"
+replace = [["hos_output_size_valid_for(a, b, headset)", "hos_output_size_valid_for(a, b, 1)"]]

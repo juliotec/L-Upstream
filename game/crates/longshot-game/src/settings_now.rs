@@ -109,6 +109,8 @@ pub struct DocOptions {
     first_start: bool,
     /// The file had an Output resolution at the start (else a new install's is the size the run started at).
     output_chosen: bool,
+    /// The run's Output resolution is the VR headset's eye size ([`crate::headset_size`]): its row's lock says so.
+    headset_held: AtomicBool,
     /// The renderer's facts as the game's rules last took them ([`DocOptions::take_facts`]).
     facts: Facts,
     /// Windows' Keyboard layout Auto is owed: no window of the game's was in front to say its keyboard yet
@@ -268,6 +270,7 @@ impl DocOptions {
             schema: settings_file::Schema::native(),
             first_start: !doc_has_settings,
             output_chosen,
+            headset_held: AtomicBool::new(false),
             facts: Facts::default(),
             keyboard_owed: AtomicBool::new(false),
         };
@@ -327,13 +330,14 @@ impl DocOptions {
             return false;
         }
         let Some(line) = self.line("output_res") else { return false };
-        let (w, h) = api::services::output::line_size(&line);
+        // (the VR Headset row as the run starts: a 16:9 size draws an eye's shape with the monitor's, and a size
+        // narrower than 5:4 is one the host takes)
+        let headset = self.line("headset").is_some_and(|t| options_store::atoi(&t) != 0);
+        let (w, h) = api::services::output::line_size_for(&line, headset);
         let ultrawide = self.line("ultrawide").is_none_or(|t| options_store::atoi(&t) != 0);
         // (the widening budget as the start read it: game_wide_picture's)
         let max = wide_size::max_switch(host_sys::paths::switch("HOS_WIDE_MAX_PX").as_deref());
         let max_px = max.unwrap_or(wide_size::WIDE_MAX_PX);
-        // (the VR Headset row as the run starts: a 16:9 size draws an eye's shape with the monitor's)
-        let headset = self.line("headset").is_some_and(|t| options_store::atoi(&t) != 0);
         let Some(on) = api::services::output::pair_move((w, h), r, ultrawide, headset, max_px, max.is_some()) else {
             return false;
         };
@@ -1570,6 +1574,11 @@ impl OptionsFile for DocOptions {
         lock(&self.overrides).contains_key(key) && !lock(&self.tuned_for_run).contains(key)
     }
 
+    fn run_lock(&self, key: &str) -> Option<&'static str> {
+        let headset = key == "output_res" && self.headset_held.load(Ordering::Acquire);
+        self.set_by_run(key).then_some(if headset { api::settings::SET_BY_HEADSET } else { api::settings::SET_BY_RUN })
+    }
+
     fn set_line(&self, key: &str, text: &str) {
         if sim_turf::ROWS.contains(&key) && self.line(sim_turf::PRESET).is_none_or(|v| v == "8") {
             let tier = api::settings::view_distance::tier(|k| self.line(k).map(|s| options_store::atoi(&s)));
@@ -1718,6 +1727,35 @@ type BeforeWrite = Box<dyn Fn(&Path) + Send>;
 #[cfg(test)]
 static BEFORE_WRITE: Mutex<Option<BeforeWrite>> = Mutex::new(None);
 
+impl DocOptions {
+    /// With the VR Headset row on, the headset's eye size held as this run's Output resolution
+    /// ([`crate::headset_size`]): in the run's layer, as `--set` holds a line (never written, its row locked), and said
+    /// in the log. Before the start's snapshot ([`open`]); `eye` asks the runtime, only when its answer is taken.
+    fn hold_headset_size(
+        &self,
+        prepare_only: bool,
+        eye: impl FnOnce() -> Option<wide_size::Size>,
+    ) -> crate::headset_size::Decision {
+        // (the two rows as the start's snapshot gives them to the host: HOS_SETTING_START(headset), (handheld_profile))
+        let start = self.snapshot();
+        let decision = crate::headset_size::for_run(
+            start.headset != 0,
+            start.handheld_profile != 0,
+            self.set_by_run("output_res"),
+            prepare_only,
+            eye,
+        );
+        if let Some(line) = decision.line() {
+            lock(&self.overrides).insert("output_res".to_owned(), line);
+            self.headset_held.store(true, Ordering::Release);
+        }
+        if let Some(said) = decision.said() {
+            host_sys::log::info(&said);
+        }
+        decision
+    }
+}
+
 /// The game's options file for the run, once [`open`] made it.
 static DOC: OnceLock<Arc<DocOptions>> = OnceLock::new();
 
@@ -1780,6 +1818,9 @@ pub fn open() -> Arc<DocOptions> {
             host_sys::paths::screen_aspect(),
             &overrides,
         );
+        // (the VR headset's eye size as the run's Output resolution, before the start's snapshot: the host, the
+        // renderer and the menu start with the one size)
+        doc.hold_headset_size(host_sys::paths::switch_on("LONGSHOT_PREPARE_ONLY"), host_sys::info::headset_eye);
         let _ = AT_START.set(doc.snapshot());
         let _ =
             LINES_AT_START.set(doc.keys().into_iter().filter_map(|k| Some((k.clone(), doc.file_line(&k)?))).collect());
@@ -2192,6 +2233,90 @@ mod tests {
         // (the slider's own line wins; an index past the old list is the default)
         let own = doc("stick_dead_zone=2\nstick_dead_zone_percent=33\ndrs_target=99\n", &[]);
         assert_eq!((own.snapshot().stick_dead_zone_percent, own.snapshot().drs_target_fps), (33, 0));
+    }
+
+    /// A headset's eye size is the run's Output resolution, in the start's snapshot, its row locked by the headset, and
+    /// never written: a change of another setting writes the file, which keeps the player's size; the next start
+    /// without the headset has it back.
+    #[test]
+    fn a_headsets_eye_size_is_held_for_the_run_and_never_saved() {
+        let dir = scratch("headset-held");
+        let file = dir.join("settings.toml");
+        let d = DocOptions::from_text(
+            "headset=1\noutput_res=3840x2160\n",
+            Some(file.clone()),
+            options_store::area_decls(),
+            None,
+            &[],
+        );
+        let decision = d.hold_headset_size(false, || Some((2064, 2208)));
+        assert_eq!(decision.line().as_deref(), Some("2064x2208"));
+        let snap = d.snapshot();
+        assert_eq!((snap.output_res_w, snap.output_res_h), (2064, 2208), "the snapshot the host and the renderer read");
+        let lines: &dyn api::settings::OptionsFile = &d;
+        assert_eq!(lines.line("output_res").as_deref(), Some("2064x2208"), "the menu's value");
+        assert_eq!(lines.run_lock("output_res"), Some(api::settings::SET_BY_HEADSET), "locked, the headset's reason");
+        assert_eq!(lines.run_lock("vsync"), None, "no other row locked");
+        d.set_line("vsync", "0");
+        assert!(d.flush(), "the file written for another change");
+        let text = std::fs::read_to_string(&file).expect("written");
+        assert!(!text.contains("2064"), "the headset's size never written\n{text}");
+        assert!(text.contains("3840x2160"), "the player's size kept\n{text}");
+        let next = DocOptions::from_file(&text, None, options_store::area_decls(), &[]);
+        assert_eq!((next.snapshot().output_res_w, next.snapshot().output_res_h), (3840, 2160), "the next start's");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new install started in the headset: the size the run started at is the headset's, so it is not saved as the
+    /// player's Output resolution (a screen's new install saves its own: the test above it).
+    #[test]
+    fn a_new_install_started_in_the_headset_saves_no_output_resolution() {
+        let _one = lock(&FAKE_LINK);
+        TEST_HANDHELD.set(Some(false));
+        use host_sys::settings_link::{LsCapabilities, fake_set};
+        let caps = LsCapabilities { boot_output_w: 2064, boot_output_h: 2208, ..Default::default() };
+        fake_set(Some(caps), None);
+        let d = doc("headset=1\n", &[]);
+        d.hold_headset_size(false, || Some((2064, 2208)));
+        d.take_facts();
+        assert!(d.file_line("output_res").is_none(), "no output_res saved: {}", d.file_text());
+        TEST_HANDHELD.set(None);
+    }
+
+    /// A row the command line sets keeps the command line's reason.
+    #[test]
+    fn a_row_the_command_line_sets_says_so() {
+        let d = doc("", &[("output_res".to_owned(), "1920x1080".to_owned())]);
+        let lines: &dyn api::settings::OptionsFile = &d;
+        assert_eq!(lines.run_lock("output_res"), Some(api::settings::SET_BY_RUN));
+    }
+
+    #[test]
+    fn a_headset_start_with_no_answer_or_its_row_off_keeps_the_saved_size() {
+        let d = doc("headset=1\noutput_res=3840x2160\n", &[]);
+        assert_eq!(d.hold_headset_size(false, || None), crate::headset_size::Decision::NoAnswer);
+        assert!(!d.set_by_run("output_res"), "nothing held");
+        assert_eq!((d.snapshot().output_res_w, d.snapshot().output_res_h), (3840, 2160));
+        let off = doc("headset=0\noutput_res=3840x2160\n", &[]);
+        let mut asked = false;
+        off.hold_headset_size(false, || {
+            asked = true;
+            Some((2064, 2208))
+        });
+        assert!(!asked, "the row off: the runtime is not opened");
+        assert_eq!((off.snapshot().output_res_w, off.snapshot().output_res_h), (3840, 2160));
+    }
+
+    #[test]
+    fn a_size_the_run_sets_holds_over_the_headsets_eye() {
+        let d = doc("headset=1\n", &[("output_res".to_owned(), "1920x1080".to_owned())]);
+        let mut asked = false;
+        d.hold_headset_size(false, || {
+            asked = true;
+            Some((2064, 2208))
+        });
+        assert!(!asked, "not asked");
+        assert_eq!((d.snapshot().output_res_w, d.snapshot().output_res_h), (1920, 1080), "the run's own");
     }
 
     /// Sprint's gamepad input, its key, the left stick press's input and B's key.

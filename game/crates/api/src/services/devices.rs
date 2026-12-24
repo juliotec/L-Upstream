@@ -457,6 +457,13 @@ pub fn output_made() -> bool {
     with_output(|o| o.is_some())
 }
 
+/// Whether the run started with the VR Headset row on, as its Output holds it: a change of the row applies at the next
+/// start. `None` before the Output is made ([`output_made`]).
+#[must_use]
+pub fn started_with_headset() -> Option<bool> {
+    with_output(|o| o.as_ref().map(output::Output::started_with_headset))
+}
+
 /// The Aspect ratio an Output resolution of `size` draws (`output::Output::output_aspect`).
 #[must_use]
 pub fn output_aspect(size: output::Size) -> Option<bool> {

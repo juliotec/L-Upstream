@@ -130,6 +130,32 @@ TEST_CASE("the output size from the options file and the run") {
     }
 }
 
+TEST_CASE("a headset's run takes an output narrower than 5:4, its eye's size") {
+    // (the run's output_res, as the start holds a headset's eye size for the run: game/crates/longshot-game settings_now.rs)
+    const struct { const char* run; int headset; int mode; unsigned w, h; const char* why; } cases[] = {
+        {"2064x2160", 1, 6, 2064, 2160, "a Quest 3's eye (2064x2162 on WiVRn) with the VR Headset row on: its own size"},
+        {"2064x2160", 0, 0, 2560, 1440, "the same without the row: no size a screen takes, the game's own"},
+        {"1080x1440", 1, 6, 1080, 1440, "3:4, the narrowest a headset's run takes"},
+        {"1072x1440", 1, 0, 2560, 1440, "narrower than 3:4: the game's own"},
+        {"2448x1904", 1, 6, 2448, 1904, "wider than tall, under 5:4"},
+        {"3440x1440", 1, 6, 3440, 1440, "a screen's size is the same with the row on"}};
+    TempDir t;
+    const std::string ini = t / "longshot_options.ini";
+    ScopedEnv opts("LS_OPTIONS", ini.c_str()), handheld("HOS_HANDHELD", nullptr), pool("HOS_RT_POOL_MB", nullptr), shadow("HOS_SHADOW_RES", nullptr);
+    for (const auto& c : cases) {
+        CAPTURE(c.why);
+        const std::string text = "handheld_profile=0\nheadset=" + std::to_string(c.headset) + "\n";
+        write_file(ini, text.data(), text.size());
+        ScopedEnv run("TEST_RUN_OUTPUT_RES", c.run);
+        char args[96];
+        // (each size has fewer pixels than 512 MB's pool is scaled for: the pool is 512 MB; what the game saves, the size)
+        snprintf(args, sizeof args, "%d %u %u 512 %s", c.mode, c.w, c.h, c.mode ? c.run : "2048x1152");
+        const SelfRun r = run_self(args);
+        CHECK(r.status == 0);
+        CHECK(r.out == "");
+    }
+}
+
 TEST_CASE("none chosen: the game's 2560x1440, or the screen's own size where that has fewer pixels") {
     const unsigned cases[][4] = {{1280, 800, 1280, 800}, {1920, 1080, 1920, 1080}, {1366, 768, 1360, 768}, {1920, 1200, 1920, 1200},
                                  {2560, 1080, 2560, 1080}, {2048, 1152, 2048, 1152}, {2560, 1440, 2560, 1440},
@@ -172,6 +198,8 @@ TEST_CASE("the picture's size from C: the crate's exports") {
     CHECK(hos_output_size_valid(7680, 2160) == 1);
     CHECK(hos_output_size_valid(7680, 4320) == 0);
     CHECK(hos_output_size_valid(1000, 900) == 0);
+    CHECK(hos_output_size_valid_for(1000, 900, 1) == 1);   // (a headset's eye, narrower than 5:4)
+    CHECK(hos_output_size_valid_for(1000, 900, 0) == 0);
     uint32_t num = 9, den = 9;
     CHECK(hos_wide_ratio_parse("21:9", &num, &den) == 1);
     CHECK((num == 7 && den == 3));

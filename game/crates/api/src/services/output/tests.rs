@@ -859,3 +859,43 @@ fn a_headsets_closed_row_is_the_picture_the_start_makes() {
     assert_eq!(at((1584, 1440), true).aspect_output((2560, 1440), 1), None);
     assert_eq!(at((1584, 1440), false).aspect_output((2560, 1440), 1), Some((1800, 1440)));
 }
+
+/// A headset's run starts at its eye's size (the start holds it as the run's Output resolution): the list shows it
+/// as the run's own, Custom, with its picture's shape in the Aspect ratio. A screen's run never takes a size narrower
+/// than 5:4.
+#[test]
+fn a_headsets_run_shows_its_eyes_size_as_its_own() {
+    let start = |headset: bool| {
+        let start = Start { headset, ultrawide: true, size: (2064, 2208), ..Start::default() };
+        Output::new(start, Screens { modes: Vec::new(), window: Some((1920, 1080)), main: Some((1920, 1080)) })
+    };
+    let custom = |o: &Output| {
+        let mut c = LsCapabilities::default();
+        o.capabilities(&mut c);
+        c.sizes().iter().find(|z| z.custom == 1).map(|z| (u32::from(z.w), u32::from(z.h)))
+    };
+    let mut eye = start(true);
+    assert_eq!(custom(&eye), Some((2064, 2208)), "the headset's run: its eye's size, Custom");
+    eye.chose((2064, 2208));
+    assert_eq!(eye.current, Some((2064, 2208)), "the run's size is the current one");
+    assert_eq!(
+        eye.aspect_value((2064, 2208)).map(|v| eye.aspect_shapes()[usize::try_from(v - 2).unwrap_or(0)].clone()),
+        Some(shape((2064, 2208))),
+        "the Aspect ratio names the eye's shape"
+    );
+    let mut screen = start(false);
+    assert_eq!(custom(&screen), Some((0, 0)), "a screen's run: no size narrower than 5:4, Custom empty");
+    screen.chose((2064, 2208));
+    assert_eq!(screen.current, None, "nor chosen");
+}
+
+/// An options line as the host reads it: a headset's run takes its eye's narrow size (host/nn_applet.c
+/// hos_output_parse with the VR Headset row on), a screen's run the game's own for it.
+#[test]
+fn a_headsets_narrow_line_reads_as_the_host_reads_it() {
+    assert_eq!(line_size_for("2064x2160", true), (2064, 2160), "the headset's run");
+    assert_eq!(line_size_for("2064x2162", true), (2064, 2160), "down to 8, as the host");
+    assert_eq!(line_size_for("1072x1440", true), GAME, "narrower than 3:4: the game's own");
+    assert_eq!(line_size("2064x2160"), GAME, "a screen's run: the game's own");
+    assert_eq!(line_size_for("3440x1440", true), line_size("3440x1440"), "a screen's size is the same either way");
+}

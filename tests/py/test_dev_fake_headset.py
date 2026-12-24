@@ -18,7 +18,8 @@ from tests.py.support import symlink
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-GAME_LOG = "vk: headset: OpenXR runtime Longshot fake headset 1.0.0\nhid: VR controllers in use, as a pad\n"
+GAME_LOG = ("game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved\n"
+            "vk: headset: OpenXR runtime Longshot fake headset 1.0.0\nhid: VR controllers in use, as a pad\n")
 FAKE_LOG = ("[fake xr] 0.4 s: session state FOCUSED\n"
             "[fake xr] 0.5 s: controllers bound: /interaction_profiles/oculus/touch_controller\n"
             "[fake xr] the session ends: 1800 frames ended (1800 layers: 1800 quad, 0 projection), 0 frames refused\n")
@@ -77,7 +78,7 @@ class Report(Run):
     def test_a_right_run_passes_every_check(self):
         rows = fakeheadset.report(self.fake_log, GAME_LOG, PRESSED, self.folder)
         self.assertEqual([what for ok, what, _ in rows if not ok], [])
-        self.assertEqual(len(rows), 7 + 2 * 6 + 3)   # (the session's seven, six a dump; the eyes' size, place and cells)
+        self.assertEqual(len(rows), 8 + 2 * 6 + 3)   # (the session's eight, six a dump; the eyes' size, place and cells)
         self.assertEqual(fakeheadset.verdict(self.fake_log, GAME_LOG, PRESSED, self.folder), [])
 
     def test_the_game_never_reached_the_runtime(self):
@@ -85,6 +86,14 @@ class Report(Run):
         for what in ("the game reached the fake runtime", "the headset's session reached FOCUSED", "frames were ended",
                      "the presses reached the game's controller No.1", "the left eye's dump was written"):
             self.assertIn(what, failed)
+
+    def test_the_start_must_take_the_eyes_size(self):
+        """A run whose start found no headset to ask fails "the run's Output resolution is the eye's", naming the host's line"""
+        log = GAME_LOG.replace("game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved\n",
+                               "headset: no eye size (no OpenXR loader), asked in 0 ms\n")
+        self.assertEqual(self.failed(game_log=log), {"the run's Output resolution is the eye's": (
+            "expected `game: the Output resolution this run is the headset's, ...` in its log (the start's ask of the eye "
+            "size: host/headset_eye.c), saw headset: no eye size (no OpenXR loader), asked in 0 ms")})
 
     def test_a_refused_call_fails_it_and_is_named(self):
         log = self.fake_log + "[fake xr] xrEndFrame refused: XR_ERROR_SWAPCHAIN_RECT_INVALID: layer 0: imageRect 0,0 17x9 of 16x9\n"
@@ -104,7 +113,7 @@ class Report(Run):
             self.assertEqual(list(self.failed(recording=rec)), ["the presses reached the game's controller No.1"])
         a_held = [json.dumps({"cmd": "pad", "buttons": "A+ZR", "ly": 32767})]   # (a Button mapping that makes it A)
         self.assertEqual(self.failed(recording=a_held), {})
-        self.assertEqual(list(self.failed(game_log="vk: headset: OpenXR runtime Longshot fake headset")),
+        self.assertEqual(list(self.failed(game_log=GAME_LOG.replace("hid: VR controllers in use, as a pad\n", ""))),
                          ["the game took the controllers as a pad"])
         unbound = self.fake_log.replace("controllers bound: /interaction_profiles/oculus/touch_controller", "controllers bound: none")
         self.assertEqual(list(self.failed(unbound)), ["the controllers were bound"])

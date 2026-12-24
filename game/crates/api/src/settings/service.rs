@@ -384,6 +384,15 @@ fn device_keys(codec: Codec) -> Option<(&'static str, Option<&'static str>)> {
     }
 }
 
+/// Whether the run is a headset's, whose Output resolution may be narrower than a screen's
+/// ([`crate::services::output::line_size_for`]): the VR Headset row as the run started, whatever it was changed to
+/// since (it applies at the next start); its line before the run's Output is made.
+#[cfg(feature = "runtime")]
+fn headset_run(options: &dyn OptionsFile) -> bool {
+    crate::services::devices::started_with_headset()
+        .unwrap_or_else(|| options.line("headset").and_then(|t| leading_int(&t)).unwrap_or(0) != 0)
+}
+
 /// A setting's value as the options file holds it, `None` for no line or not one of its values. The engine's settings
 /// (the area mods', [`super::AREA_MODS`]) keep the lines the renderer wrote, by their declaration's codec
 /// ([`decl::NativeUse`]): a choice's `first` added to its index, `output_res`'s `WxH` (its place among this PC's output
@@ -428,7 +437,7 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
         // as in the fake game, by the capabilities' shapes: caps_aspect_value)
         Codec::Aspect if choice => {
             use crate::services::{devices, output};
-            let size = options.line("output_res").map(|t| output::line_size(&t));
+            let size = options.line("output_res").map(|t| output::line_size_for(&t, headset_run(options)));
             let shown = size.and_then(|z| {
                 if devices::output_made() {
                     devices::aspect_value(z)
@@ -1043,8 +1052,10 @@ impl Settings {
         // (a setting the run sets over the file: shown locked, the player's value kept for the next start)
         for d in decls {
             let line = d.native.codec.binding_line(&d.key).unwrap_or_else(|| d.key.to_string());
-            if d.store == Store::Options && self.options.set_by_run(&line) {
-                let _ = self.set_locked(id, &d.key, Some(super::options::SET_BY_RUN));
+            if d.store == Store::Options
+                && let Some(why) = self.options.run_lock(&line)
+            {
+                let _ = self.set_locked(id, &d.key, Some(why));
             }
             if d.store == Store::Options && d.native.codec == Codec::Upscaler {
                 let encoded = self.encoded_legacy_upscaler(id, &d.key);
@@ -2310,7 +2321,8 @@ impl Settings {
         if handheld || host_sys::paths::switch("HOS_ASPECT").is_some() {
             return;
         }
-        let Some(size) = line("output_res").map(|t| output::line_size(&t)) else { return };
+        let headset = headset_run(&*self.options);
+        let Some(size) = line("output_res").map(|t| output::line_size_for(&t, headset)) else { return };
         let mut moved = None;
         let (other, value, said) = if key == "ultrawide" {
             let value = line("ultrawide").and_then(|t| leading_int(&t)).unwrap_or(1);
@@ -3098,6 +3110,63 @@ mod tests {
             pick("custom_output_size", SettingValue::Text("2560x1440".into())),
             ("2560x1440".into(), "1".into())
         );
+        devices::set_output_for_tests(None);
+        host_sys::settings_link::fake_set(None, None);
+    }
+
+    /// The VR Headset row turned off (or on) in the menu applies at the next start: until then the run's Output
+    /// resolution reads as it started. With the row turned off, a headset's run at its eye's 2064x2160 still shows the
+    /// eye's shape in the Aspect ratio, and the game's 16:9 picked there moves that size at its own height; with the row
+    /// turned on, a screen's run still takes no such size.
+    #[test]
+    fn the_headset_row_changed_in_a_run_leaves_the_eyes_shape_until_the_next_start() {
+        use crate::services::{devices, output};
+        host_sys::fake::reset();
+        let screen = (1920, 1080);
+        let started = |headset: bool| {
+            output::Output::new(
+                output::Start { headset, ultrawide: true, size: (2064, 2160), ..output::Start::default() },
+                output::Screens { modes: vec![screen], window: Some(screen), main: Some(screen) },
+            )
+        };
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
+        let shown = |row: &str| {
+            let opts = MemOptions::with(&[("ultrawide", "0"), ("output_res", "2064x2160"), ("headset", row)]);
+            options_value(&opts, spec)
+        };
+
+        // (a headset's run: the eye's shape, the row still on and turned off alike)
+        let run = started(true);
+        let eye = run.aspect_shapes().iter().position(|s| *s == output::shape((2064, 2160))).expect("the eye's shape");
+        let eye = 2 + i64::try_from(eye).unwrap();
+        devices::set_output_for_tests(Some(run));
+        assert_eq!(shown("1"), Some(J::from(eye)), "the row on: the eye's shape");
+        assert_eq!(shown("0"), Some(J::from(eye)), "the row turned off for the next start: still the eye's shape");
+        // (the pair, `pair_follows`: in the game the run's lock on the Output resolution holds it; here nothing does)
+        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
+        let main = MainThread::for_tests();
+        for row in ["1", "0"] {
+            let mut st = storage();
+            let opts = Arc::new(MemOptions::with(&[("output_res", "2064x2160"), ("ultrawide", "1"), ("headset", row)]));
+            let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
+            s.fire(&main, &mut st, &[]);
+            devices::forget_move();
+            s.menu().set("system/graphics", "ultrawide", SettingValue::Int(0));
+            s.fire(&main, &mut st, &[]);
+            assert_eq!(
+                opts.line("output_res").as_deref(),
+                Some("3840x2160"),
+                "headset={row}: 16:9 at the eye's height"
+            );
+        }
+        // (a screen's run: no size narrower than 5:4, so the line's own value, the row off and turned on alike)
+        devices::set_output_for_tests(Some(started(false)));
+        assert_eq!(shown("0"), Some(J::from(0)), "a screen's run: the game's 16:9, as saved");
+        assert_eq!(shown("1"), Some(J::from(0)), "the row turned on for the next start: still the game's 16:9");
         devices::set_output_for_tests(None);
         host_sys::settings_link::fake_set(None, None);
     }

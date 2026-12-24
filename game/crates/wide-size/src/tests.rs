@@ -268,3 +268,66 @@ fn only_a_headsets_picture_is_narrower_than_5_4() {
     assert_eq!(picture(Ratio::new(9, 10), (2560, 1440), WIDE_MAX_PX, false, true), Some((1296, 1440)));
     assert_eq!(picture(Ratio::new(9, 10), (2560, 1440), WIDE_MAX_PX, false, false), None, "a screen: the game's own");
 }
+
+/// A headset's eye as the run's Output resolution: the runtime's recommended size, each side down to a multiple of 8, as
+/// narrow as 3:4, at most a picture's default pixels (5120x2160's) with the shape kept, so the start's picture is that
+/// size itself; nothing for a size no headset has.
+#[test]
+fn a_headsets_eye_size_is_the_runs_output() {
+    let cases = [
+        // (the eye the runtime recommends, the Output resolution the run takes, why)
+        ((2064, 2162), Some((2064, 2160)), "a Quest 3 on WiVRn: its own size, the height down to a multiple of 8"),
+        ((2064, 2208), Some((2064, 2208)), "the fake headset's default: already whole 8s, its own size"),
+        ((1832, 1920), Some((1832, 1920)), "a Quest 2: its own size"),
+        ((1601, 1603), Some((1600, 1600)), "odd sides: each down to a multiple of 8"),
+        (
+            (2448, 1904),
+            Some((2448, 1904)),
+            "wider than tall but under 5:4: its own size, which only a headset's run takes",
+        ),
+        ((2880, 2880), Some((2880, 2880)), "square"),
+        ((1000, 2000), Some((1000, 1328)), "narrower than 3:4: the width kept, the rows 3:4 has (1333, down to 1328)"),
+        ((3500, 3700), Some((3232, 3416)), "between 5120x2160's pixels and 7680x2160's: fewer, the shape kept"),
+        ((4128, 4416), Some((3208, 3432)), "past 5120x2160's pixels (SteamVR at 200 %): fewer pixels, the shape kept"),
+        ((632, 700), None, "under 640 wide: no headset's eye"),
+        ((700, 352), None, "under 360 high"),
+        ((0, 0), None, "no size"),
+        ((u32::MAX, u32::MAX), Some((3320, 3320)), "past any size: 5120x2160's pixels, the shape kept, no overflow"),
+    ];
+    for (eye, want, why) in cases {
+        let seen = headset_output(eye);
+        assert_eq!(seen, want, "eye {eye:?} ({why}): expected {want:?}, seen {seen:?}");
+        if let Some(out) = seen {
+            assert!(output_size_valid_for(out, true), "{out:?} ({why}) is a size a headset's run takes");
+            assert!(u64::from(out.0) * u64::from(out.1) <= WIDE_MAX_PX, "{out:?} ({why}) within a picture's pixels");
+            // (the start's picture for that Output, as host/hos_main.c asks game_wide_picture: the Output itself)
+            let drawn = picture(Ratio::NONE, out, WIDE_MAX_PX, false, true).unwrap_or(out);
+            assert_eq!(drawn, out, "eye {eye:?} ({why}): the picture drawn is the Output resolution");
+        }
+    }
+    // (the shape kept when it has fewer pixels: 4128x4416 is 0.935, 3208x3432 0.935)
+    let (w, h) = headset_output((4128, 4416)).unwrap_or_default();
+    assert!(Ratio::new(4128, 4416).near((w, h), 1), "{w}x{h} keeps 4128x4416's shape within 1 %");
+}
+
+/// Only a headset's run takes an output narrower than 5:4, down to 3:4; for every other size the two checks agree.
+#[test]
+fn only_a_headsets_run_takes_an_output_narrower_than_5_4() {
+    for (size, screen, headset) in [
+        ((2064, 2208), false, true),
+        ((1080, 1440), false, true),  // (3:4 itself)
+        ((1072, 1440), false, false), // (just under 3:4)
+        ((1800, 1440), true, true),   // (5:4 itself)
+        ((1792, 1440), false, true),  // (just under 5:4)
+        ((7680, 2160), true, true),
+        ((7680, 4320), false, false), // (past the most pixels)
+        ((640, 360), true, true),
+        ((632, 856), false, false), // (under 640 wide)
+    ] {
+        assert_eq!(output_size_valid_for(size, false), screen, "{size:?} for a screen");
+        assert_eq!(output_size_valid(size), screen, "{size:?}: output_size_valid is the screen's");
+        assert_eq!(output_size_valid_for(size, true), headset, "{size:?} for a headset");
+        assert_eq!(ffi::hos_output_size_valid_for(size.0, size.1, 1), i32::from(headset), "{size:?}: the C side's");
+        assert_eq!(ffi::hos_output_size_valid_for(size.0, size.1, 0), i32::from(screen), "{size:?}: the C side's");
+    }
+}

@@ -253,6 +253,11 @@ unsafe extern "C" {
     /// host/hos_main.c: the main screen's shape, width over height, 0 when none; set before the game's settings are
     /// first read and not changed after it.
     pub static hos_screen_ratio: f32;
+    /// host/headset_eye.c: the VR headset's recommended eye size now (*w x *h, each side the larger of the two eyes'), asked
+    /// of the OpenXR runtime at each call (an instance made and destroyed): 1, or 0 (both 0) when no loader, runtime or
+    /// headset answers, said in the log. It reads no setting: the settings' first read asks it once, with the VR Headset
+    /// row on.
+    pub fn hos_headset_eye(w: *mut u32, h: *mut u32) -> c_int;
     /// host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
     /// `volatile uint64_t`).
     pub static hos_wide_out: AtomicU64;
@@ -816,6 +821,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_game_language_id() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_game_language_chosen() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_movie_stats(_: *mut i64) {}
+    pub unsafe extern "C" fn hos_headset_eye(_: *mut u32, _: *mut u32) -> c_int { 0 }
     pub unsafe extern "C" fn hos_game_folder() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_saves_root() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_saves_profile(_: *const c_char) {}

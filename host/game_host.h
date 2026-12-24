@@ -334,6 +334,11 @@ void hos_movie_stats(int64_t out[5]);
 /* host/hos_main.c: the main screen's shape, width over height, 0 when none; set before the game's settings are
    first read and not changed after it. */
 extern float hos_screen_ratio;
+/* host/headset_eye.c: the VR headset's recommended eye size now (*w x *h, each side the larger of the two eyes'), asked
+   of the OpenXR runtime at each call (an instance made and destroyed): 1, or 0 (both 0) when no loader, runtime or
+   headset answers, said in the log. It reads no setting: the settings' first read asks it once, with the VR Headset
+   row on. */
+int hos_headset_eye(uint32_t *w, uint32_t *h);
 /* host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
    `volatile uint64_t`). */
 extern volatile uint64_t hos_wide_out;

@@ -70,7 +70,7 @@ pub fn on_native_switched(f: fn()) {
 
 pub use decl::{Codec, Format, NativeUse, Reader, Section, SettingDecl, SettingKind, SettingValue, Store, choice_name};
 #[cfg(feature = "runtime")]
-pub use options::{OptionsFile, SET_BY_RUN};
+pub use options::{OptionsFile, SET_BY_HEADSET, SET_BY_RUN};
 #[cfg(feature = "runtime")]
 pub use service::{
     Keybind, MenuHandle, MenuRow, NotKeybind, Publish, Published, RowState, SettingRow, SettingSwitch, Settings,

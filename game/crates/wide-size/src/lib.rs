@@ -259,9 +259,45 @@ pub const LEAST_W: u32 = 640;
 /// Whether a custom output size is one the host and the menu accept: at least 640 x 360, at most [`MOST_PX`], from 5:4
 /// to 48:9.
 #[must_use]
-pub fn output_size_valid((w, h): Size) -> bool {
+pub fn output_size_valid(size: Size) -> bool {
+    output_size_valid_for(size, false)
+}
+
+/// [`output_size_valid`]'s, and for a `headset` (the VR Headset row on as the run starts) narrower than 5:4 too, down
+/// to 3:4 ([`Ratio::HEADSET_NARROWEST`]): an eye's size, which [`headset_output`] makes the run's.
+#[must_use]
+pub fn output_size_valid_for((w, h): Size, headset: bool) -> bool {
+    let narrowest = if headset { Ratio::HEADSET_NARROWEST } else { Ratio::NARROWEST };
     let (w, h) = (u64::from(w), u64::from(h));
-    w >= u64::from(LEAST_W) && h >= 360 && w * h <= MOST_PX && w * 4 >= h * 5 && w * 9 <= h * 48
+    let (n, d) = (u64::from(narrowest.num), u64::from(narrowest.den));
+    w >= u64::from(LEAST_W) && h >= 360 && w * h <= MOST_PX && w * d >= h * n && w * 9 <= h * 48
+}
+
+/// The Output resolution a headset's eye makes the run's: `eye`, the OpenXR runtime's recommended size for one eye
+/// (each side the larger of the two eyes'), as the start reads it. Past [`WIDE_MAX_PX`] (the most a picture takes by
+/// default, so the picture is the Output resolution itself) it has fewer pixels, the shape kept;
+/// each side is a whole multiple of 8, rounded down, as a saved size is read; narrower than 3:4 it keeps its width with
+/// fewer rows. `None` where that is no size a headset's run takes ([`output_size_valid_for`]: under 640 x 360, wider
+/// than 48:9): the Output resolution then as the player has it.
+#[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "sides under 2^32 scaled down by a factor under 1: exact enough in an f64, floored"
+)]
+pub fn headset_output(eye: Size) -> Option<Size> {
+    let (mut w, mut h) = (u64::from(eye.0), u64::from(eye.1));
+    if w * h > WIDE_MAX_PX {
+        let k = (WIDE_MAX_PX as f64 / (w * h) as f64).sqrt();
+        w = (w as f64 * k) as u64;
+        h = (h as f64 * k) as u64;
+    }
+    w &= !7;
+    // (narrower than 3:4: the rows 3:4 has at that width, a multiple of 8 below it)
+    h = h.min(w * 4 / 3) & !7;
+    let size = (u32::try_from(w).ok()?, u32::try_from(h).ok()?);
+    output_size_valid_for(size, true).then_some(size)
 }
 
 /// The Output resolution when none is chosen: the game's docked picture, 2560 x 1440, or the main screen's own size

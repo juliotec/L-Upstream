@@ -82,6 +82,14 @@ If you turned the sandbox on:
 
 The log's `vk: headset:` lines say whether it started, and why not.
 
+**The picture's size** in the headset is the headset's own: at the start the game asks the runtime for its eye size and
+uses it as the Output resolution for that run (a Quest 3 on WiVRn: 2064x2160, a little taller than wide), so the screen
+in the headset and the game's window on your monitor both take that shape. It is not saved: the Output resolution row
+shows it, locked, in every start with the VR Headset row on, and your own size comes back when you turn the VR Headset
+row off and restart. Render resolution and the upscalers work on it as on any size: lower them for speed. With no
+headset answering at the start, the Output resolution you chose is used. The log's `headset:` lines say what the
+runtime answered.
+
 **The headset's controllers** play as a gamepad: A and B on the right controller, X and Y on the left, the triggers ZL and
 ZR, the grips L and R, the sticks and their clicks, and the left Menu button Plus. They have no Minus and no D-pad: the
 Controls tab's **Bindings** page rebinds their buttons as it does any controller's, for example Minus (the map) onto a

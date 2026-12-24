@@ -35,6 +35,7 @@ pub mod engine_text;
 mod fog_palettes;
 mod fog_profiles;
 pub mod game_language;
+pub mod headset_size;
 pub mod host;
 pub mod hosts;
 pub mod in_play;

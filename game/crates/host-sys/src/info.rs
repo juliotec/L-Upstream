@@ -113,3 +113,14 @@ pub fn build_id() -> String {
         crate::fake::build_id()
     }
 }
+
+/// The VR headset's recommended eye size, each side the larger of the two eyes' (`hos_headset_eye`,
+/// host/headset_eye.c): asked of the OpenXR runtime at each call, `None` when no loader, runtime or headset answers (the
+/// host's log says which). It opens the runtime: ask it only with the VR Headset row on, once a run.
+#[must_use]
+pub fn headset_eye() -> Option<(u32, u32)> {
+    let (mut w, mut h) = (0u32, 0u32);
+    // SAFETY: two locals the host writes.
+    let got = unsafe { crate::host::hos_headset_eye(&raw mut w, &raw mut h) };
+    (got != 0 && w != 0 && h != 0).then_some((w, h))
+}

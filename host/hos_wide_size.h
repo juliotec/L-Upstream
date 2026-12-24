@@ -19,6 +19,11 @@ extern "C" {
    does not), from 5:4 to 48:9. 1 or 0. */
 int hos_output_size_valid(uint32_t w, uint32_t h);
 
+/* hos_output_size_valid's, and narrower than 5:4 too, down to 3:4, where headset is not 0 (the VR Headset row on as the
+   run started): a headset's eye size, which the start makes the run's Output resolution (game/crates/longshot-game
+   settings_now.rs, wide-size headset_output). 1 or 0. */
+int hos_output_size_valid_for(uint32_t w, uint32_t h, int headset);
+
 /* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked picture,
    2560 x 1440 (its display size at the full graphics scale: host/nn_applet.c hos_output_parse), or the main screen's
    own size (sw x sh, each side rounded down to 8) where that has fewer pixels (a Steam Deck's 1280 x 800, a 1080p

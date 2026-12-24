@@ -229,6 +229,13 @@ pub fn game_size(size: Size, r: Ratio) -> Option<Size> {
 /// game's own.
 #[must_use]
 pub fn line_size(text: &str) -> Size {
+    line_size_for(text, false)
+}
+
+/// [`line_size`]'s, and with the VR Headset row on (`headset`) a size narrower than 5:4 too, down to 3:4, as the host
+/// takes it then (`hos_output_size_valid_for`): a headset's eye size, which the start makes the run's.
+#[must_use]
+pub fn line_size_for(text: &str, headset: bool) -> Size {
     // (a C %u: blanks skipped, a sign, then digits, wrapped to 32 bits as glibc does (-1 is 4294967295); the rest
     // after them. `None` for no digits, or a number past 64 bits)
     fn number(t: &str) -> Option<(u32, &str)> {
@@ -248,7 +255,7 @@ pub fn line_size(text: &str) -> Size {
         Some((w, number(after)?.0))
     });
     match size {
-        Some(size) if valid(rounded(size)) => rounded(size),
+        Some(size) if wide_size::output_size_valid_for(rounded(size), headset) => rounded(size),
         Some(_) => GAME,
         None => number(text)
             .and_then(|(n, _)| BEFORE.get(usize::try_from(n).ok()?.checked_sub(1)?).copied())
@@ -441,7 +448,7 @@ impl Output {
             o.sizes = kept;
         }
         let started = rounded(o.start.size);
-        if valid(started) && !o.sizes.contains(&started) {
+        if o.takes(started) && !o.sizes.contains(&started) {
             o.custom = Some(started);
         }
         o
@@ -457,6 +464,19 @@ impl Output {
             self.sizes.len() + usize::from(self.custom.is_some()),
             shapes(&self.all()).join(", ")
         )
+    }
+
+    /// Whether the VR Headset row was on as the run started.
+    #[must_use]
+    pub fn started_with_headset(&self) -> bool {
+        self.start.headset
+    }
+
+    /// Whether this run takes `size` as its Output resolution: [`valid`]'s, and for a headset (the VR Headset row on
+    /// as the run started) one narrower than 5:4, an eye's, which the start makes the run's
+    /// (`wide_size::headset_output`; longshot-game's `headset_size`): the player's own size then, Custom.
+    fn takes(&self, size: Size) -> bool {
+        wide_size::output_size_valid_for(size, self.start.headset)
     }
 
     fn main(&self) -> Option<Size> {
@@ -524,10 +544,10 @@ impl Output {
     /// Custom entry), the one before kept for its shape. Its shape is offered from now on.
     pub fn chose(&mut self, size: Size) {
         let size = rounded(size);
-        if valid(size) {
+        if self.takes(size) {
             self.current = Some(size);
         }
-        if !valid(size) || self.sizes.contains(&size) {
+        if !self.takes(size) || self.sizes.contains(&size) {
             return;
         }
         if let Some(before) = self.custom.replace(size)
@@ -540,7 +560,7 @@ impl Output {
 
     /// A size whose shape is offered from now on.
     fn keep(&mut self, size: Size) {
-        if valid(size) && !self.all().contains(&size) {
+        if self.takes(size) && !self.all().contains(&size) {
             self.extras.push(size);
         }
     }
@@ -817,7 +837,7 @@ impl Output {
         };
         let started = rounded(size);
         // (None: Monitor's shape, a value of its own where the monitor's is not known)
-        let chosen = if valid(started) && own_shape(started) {
+        let chosen = if self.takes(started) && own_shape(started) {
             named(&shape(started))
         } else if !ultrawide {
             named("16:9")

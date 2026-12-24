@@ -42,3 +42,16 @@ has = [
 ]
 lacks = ["dlopen(\"libopenxr_loader", "LoadLibraryExA(\"openxr_loader"]
 why = "the loader is searched in loader_places' order by first_loader, a library without the entry point let go, and only by connect, which runs only when the Headset row is on"
+[[rule]]
+file = "host/headset_eye.c"
+has = [
+  'static const char name[] = "openxr_loader.dll";',
+  "HMODULE m = LoadLibraryExA(places[i], NULL, (i ? LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR : 0) | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);",
+  "FreeLibrary(m);",
+  'static const char name[] = "libopenxr_loader.so.1";',
+  "const char *places[2] = {name, NULL};",
+  "places[1] = path;",
+  "void *m = dlopen(places[i], RTLD_NOW | RTLD_LOCAL);",
+  "dlclose(m);",
+]
+why = "the start's eye-size ask looks for the loader where the renderer does: the system's, then the game folder's, a library without the entry point let go"
