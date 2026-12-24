@@ -855,7 +855,8 @@ pub fn guide_blocks(s: &Schema) -> Vec<(&'static str, String)> {
             if p.system { ", [system mods only](system-mods.md#system-only-permissions)" } else { "" }
         ));
     }
-    let feat = ticks(s.features.iter().map(|f| f.name.as_str()));
+    // (a name a line: on one line, any two changes that each add a feature would conflict)
+    let feat = s.features.iter().map(|f| format!("`{}`", f.name)).collect::<Vec<_>>().join(",\n");
     let mut errors = vec!["| Error | When | Fields |".to_owned(), "|---|---|---|".to_owned()];
     for e in &s.errors {
         errors.push(format!(

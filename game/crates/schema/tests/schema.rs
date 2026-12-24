@@ -459,7 +459,7 @@ fn the_guides_blocks_are_filled_and_the_rest_kept() {
     assert!(out.contains(
         "| `longshot/game` | The game as a whole. | `flag`, `mode`, `near`, `frame` | `none`, `state.read` |"
     ));
-    assert!(out.contains("<!-- generated:features -->\n`game`, `game.flag`, `game.frame`, `game.mode`, `game.near`\n<!-- /generated:features -->"));
+    assert!(out.contains("<!-- generated:features -->\n`game`,\n`game.flag`,\n`game.frame`,\n`game.mode`,\n`game.near`\n<!-- /generated:features -->"));
     assert!(out.ends_with("End.\n"));
     assert!(emit::guide(&s, "no blocks").is_err());
 }
