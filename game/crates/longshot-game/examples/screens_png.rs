@@ -94,6 +94,7 @@ fn main() {
             pad: glyphs != 0,
             dropdown: false,
             hints: Vec::new(),
+            unseen: false,
         };
         MenuFrame::default().tick(Some(f), &mut |m| msgs.push(m));
         shoot(msgs, glyphs, &dir.join(name));

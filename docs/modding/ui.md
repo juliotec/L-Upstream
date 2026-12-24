@@ -576,8 +576,11 @@ What each part gives, and where it lives:
   them.
 - **Page Up and Page Down** (engine): the previous and the next `Section`: its title comes to the top of the view (as far
   as the page scrolls) and has the focus, so the arrows go on from it. A shut section counts, and stays shut; the rows
-  before the first title are one too. A page with no sections scrolls by a view. While the focus is in a `Scroll` of a
-  mod's own page in the Mods tab that holds more than it shows, that one is paged, and the menu's page brings it into
+  before the first title are one too. A page with no sections scrolls by a view. A page with sections does too where a
+  part with no control in it is taller than the view (a long text, pictures), so all of it can be read. Where no control
+  shows, none is lit: Confirm, Left and Right do nothing, and Up and Down go to the nearest control over or under what
+  shows. (The control that had the focus keeps it meanwhile: it hears no `onBlur`.) While the focus is in a `Scroll` of
+  a mod's own page in the Mods tab that holds more than it shows, that one is paged, and the menu's page brings it into
   view. **Home and End** are the previous and the next tab, as Q and R. Not while a text field is typed into, a
   `Keybind` listens or a dropdown is open.
 - **Keys on a hosted page** (engine): W, A, S and D are the arrows, Q and R the tab keys, Space is Enter, by the

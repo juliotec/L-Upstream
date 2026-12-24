@@ -185,6 +185,7 @@ impl Core {
             || (inp.has(flag::PAD)
                 && self.widgets.popup.is_none()
                 && self.window_focus.is_some()
+                && !self.unseen()
                 && self
                     .focus
                     .is_some_and(|f| self.reorder_of(f).is_some() || waiting && self.reorder_item(f).is_some()))
@@ -214,7 +215,11 @@ impl Core {
         if !(pickup || inp.has(flag::CTRL) && inp.keys.contains(&SPACE)) {
             return false;
         }
-        let Some(key) = self.focus else { return false };
+        let Some(key) = self.focus.filter(|_| !self.unseen()) else { return false };
+        // (an item that Page Up or Page Down still scrolls to isn't taken before it shows)
+        if self.coming() {
+            return self.reorder_of(key).is_some();
+        }
         // A new footer row or a floating window can cover the focused item without moving focus.
         if self.in_pause_body(key)
             && !self.hosted.is_some_and(|(page, _)| {

@@ -8747,6 +8747,506 @@ fn the_pages_keys_leave_the_menu_where_a_mods_list_shows_whole() {
     }
 }
 
+/// A window with a Scroll (2) 130 high of `parts`, down the page: a control's id, height and focus key; a part with no
+/// key is a long text's Box (no control).
+fn paged_window(parts: &[(u32, f32, Option<&str>)]) -> Ui {
+    let mut u = Ui::new();
+    let mut b = vec![
+        json!(["create", 1, "Window", {"title": "W", "onClose": true}]),
+        json!(["style", 2, {"size": {"height": 130}, "flexShrink": 0}]),
+        json!(["create", 2, "Scroll", {"style": 2}]),
+        json!(["insert", 1, 2, 0]),
+    ];
+    for (id, height, key) in parts {
+        b.push(json!(["style", id, {"size": {"height": height}, "flexShrink": 0}]));
+        b.push(match key {
+            Some(key) => json!(["create", id, "Pressable",
+                {"onPress": true, "onReset": true, "style": id, "focusKey": key, "label": key}]),
+            None => json!(["create", id, "Box", {"style": id}]),
+        });
+        b.push(json!(["insert", 2, id, 0]));
+    }
+    b.push(json!(["mount", 1, "window", {"focus": true}]));
+    u.commit(Value::Array(b));
+    press_still(&mut u, 0);
+    u
+}
+
+/// `nav` pressed, and what scrolls at rest after it.
+fn press_still(u: &mut Ui, nav: u32) {
+    u.tick(&Input { nav, ..Input::default() });
+    for _ in 0..4 {
+        u.tick(&Input { dt: 0.5, ..Input::default() });
+    }
+}
+
+/// Page Up or Page Down (`key`) pressed in a [`paged_window`]: the offset it goes to.
+fn page_to(u: &mut Ui, key: u16) -> f32 {
+    u.tick(&Input { keys: vec![key], ..Input::default() });
+    press_still(u, 0);
+    u.core.scroll_of((1, 2)).0
+}
+
+/// Whether control `id` of a [`paged_window`] shows.
+fn on_view(u: &Ui, id: u32) -> bool {
+    let v = u.core.hit((1, id)).expect("a control").visible;
+    v[3] - v[1] > 25.0
+}
+
+/// The keys that act on the control with the focus do nothing, and nothing says what it is.
+fn nothing_to_press(u: &mut Ui, case: &str) {
+    let (focus, at) = (u.core.focused().1, u.core.scroll_of((1, 2)).0);
+    let o = u.core.output();
+    assert_eq!((o.label, o.focus, u.core.lit_row()), (None, None, None), "{case}: no control's name or light");
+    u.core.take_events();
+    for nav in [navb::CONFIRM, navb::RESET, navb::LEFT, navb::RIGHT] {
+        press_still(u, nav);
+        let acts = |e: &Event| matches!(e.kind, Ev::Press | Ev::Change | Ev::Reset | Ev::Focus);
+        assert!(!u.core.take_events().iter().any(acts), "{case}: {nav} acts on a control out of view");
+    }
+    assert_eq!((u.core.focused().1, u.core.scroll_of((1, 2)).0), (focus, at), "{case}: nothing moves");
+}
+
+const NEAR: f32 = 2.0;
+
+/// #4495: where only a long text shows, Page Down lights no control and no key acts on one out of view; Up and Down go on
+/// from what shows, also while the page still eases there.
+#[test]
+fn page_down_into_a_long_text_leaves_no_unseen_control_to_press() {
+    let parts = [(10, 60.0, Some("a")), (11, 400.0, None), (12, 60.0, Some("b"))];
+    let mut u = paged_window(&parts);
+    assert_eq!(u.core.focused().1, Some((1, 10)));
+    let at = page_to(&mut u, vk::NEXT);
+    assert!((at - 130.0).abs() < NEAR, "a view down: {at}");
+    nothing_to_press(&mut u, "in the text");
+    press_still(&mut u, navb::UP);
+    assert_eq!(u.core.focused().1, Some((1, 10)), "Up: the control over the text");
+    assert!(on_view(&u, 10), "scrolled back to");
+    u.core.take_events();
+    press_still(&mut u, navb::CONFIRM);
+    assert!(u.core.take_events().iter().any(|e| e.node == 10 && e.kind == Ev::Press), "pressed, now it shows");
+    for still in [true, false] {
+        for (nav, to) in [(navb::DOWN, 12), (navb::UP, 10)] {
+            let mut u = paged_window(&parts);
+            page_to(&mut u, vk::NEXT);
+            u.tick(&Input { keys: vec![vk::NEXT], ..Input::default() });
+            if still {
+                press_still(&mut u, 0);
+            }
+            press_still(&mut u, nav);
+            assert_eq!(u.core.focused().1, Some((1, to)), "{nav}, at rest {still}");
+            assert!(on_view(&u, to), "{nav}: scrolled to, at rest {still}");
+        }
+    }
+}
+
+/// #4495: at the end of a page that ends with a long text, and at the start of one that begins with it, no control out of
+/// view takes the keys.
+#[test]
+fn a_long_text_at_a_pages_end_or_start_leaves_no_unseen_control_to_press() {
+    let mut u = paged_window(&[(10, 60.0, Some("a")), (11, 60.0, Some("b")), (12, 400.0, None)]);
+    for _ in 0..6 {
+        page_to(&mut u, vk::NEXT);
+    }
+    let end = u.core.scroll_of((1, 2)).0;
+    assert!((end - 390.0).abs() < NEAR, "the page's end: {end}");
+    nothing_to_press(&mut u, "the end");
+    press_still(&mut u, navb::DOWN);
+    assert!((u.core.scroll_of((1, 2)).0 - end).abs() < NEAR, "Down finds none under it: the text stays");
+    press_still(&mut u, navb::UP);
+    assert_eq!(u.core.focused().1, Some((1, 11)), "Up: the nearest over it");
+    assert!(on_view(&u, 11));
+
+    let mut u = paged_window(&[(10, 400.0, None), (11, 60.0, Some("a")), (12, 60.0, Some("b"))]);
+    for _ in 0..6 {
+        page_to(&mut u, vk::PRIOR);
+    }
+    let top = u.core.scroll_of((1, 2)).0;
+    assert!(top.abs() < NEAR, "the page's start: {top}");
+    nothing_to_press(&mut u, "the start");
+    press_still(&mut u, navb::DOWN);
+    assert_eq!(u.core.focused().1, Some((1, 11)), "Down: the nearest under it");
+    assert!(on_view(&u, 11));
+}
+
+/// #4495: a section's long text is gone through by a view, both ways, and the next section's title still comes to the top.
+#[test]
+fn page_keys_go_through_a_sections_long_text_by_a_view() {
+    let mut u = paged_window(&[
+        (10, 60.0, Some("@section:A")),
+        (11, 60.0, Some("a")),
+        (12, 400.0, None),
+        (13, 60.0, Some("@section:B")),
+        (14, 60.0, Some("b")),
+        (15, 60.0, Some("c")),
+        (16, 60.0, Some("d")),
+    ]);
+    for _ in 0..3 {
+        page_to(&mut u, vk::PRIOR);
+    }
+    assert_eq!(u.core.focused().1, Some((1, 10)), "the page's first control");
+    for want in [130.0, 260.0, 390.0, 520.0] {
+        let at = page_to(&mut u, vk::NEXT);
+        assert!((at - want).abs() < NEAR, "down: {at}, not {want}");
+    }
+    assert_eq!(u.core.focused().1, Some((1, 13)), "the next section's title, at the top");
+    for want in [390.0, 260.0, 130.0, 0.0] {
+        let at = page_to(&mut u, vk::PRIOR);
+        assert!((at - want).abs() < NEAR, "up: {at}, not {want}");
+    }
+    assert_eq!(u.core.focused().1, Some((1, 10)), "the section's own title");
+}
+
+/// #4495: a page of sections that begins with a long text: Page Down goes through it from the top, to the first title.
+#[test]
+fn page_down_goes_through_a_long_text_over_the_first_section() {
+    let mut u = paged_window(&[
+        (10, 400.0, None),
+        (11, 60.0, Some("@section:A")),
+        (12, 60.0, Some("a")),
+        (13, 60.0, Some("b")),
+        (14, 60.0, Some("c")),
+    ]);
+    for _ in 0..6 {
+        page_to(&mut u, vk::PRIOR);
+    }
+    let top = u.core.scroll_of((1, 2)).0;
+    assert!(top.abs() < NEAR, "the page's top: {top}");
+    for want in [130.0, 260.0, 390.0] {
+        let at = page_to(&mut u, vk::NEXT);
+        assert!((at - want).abs() < NEAR, "down: {at}, not {want}");
+    }
+    assert_eq!(u.core.focused().1, Some((1, 11)), "the first section's title, once it shows");
+}
+
+/// Sections with rows alone, or a text that fits the view, keep their stops: from title to title.
+#[test]
+fn page_keys_go_from_title_to_title_where_no_long_text_is() {
+    let mut u = paged_window(&[
+        (10, 60.0, Some("@section:A")),
+        (11, 60.0, Some("a")),
+        (12, 60.0, Some("b")),
+        (13, 60.0, Some("c")),
+        (14, 100.0, None),
+        (15, 60.0, Some("@section:B")),
+        (16, 120.0, None),
+        (17, 60.0, Some("@section:C")),
+        (18, 60.0, Some("d")),
+        (19, 60.0, Some("e")),
+    ]);
+    press_still(&mut u, navb::UP);
+    let stops: Vec<Option<Key>> = [vk::NEXT, vk::NEXT, vk::NEXT, vk::PRIOR, vk::PRIOR]
+        .map(|key| {
+            page_to(&mut u, key);
+            u.core.focused().1
+        })
+        .to_vec();
+    assert_eq!(stops, [15, 17, 19, 15, 10].map(|id| Some((1, id))));
+}
+
+/// #4495: a `focusEnter` row left behind by Page Down is left: Back is the window's, not the unseen row's.
+#[test]
+fn page_down_past_an_entered_row_leaves_it() {
+    let mut u = paged_window(&[(10, 60.0, None), (11, 400.0, None)]);
+    u.commit(json!([["set", 10, {"style": 10, "focusRow": true, "focusEnter": true}],
+        ["style", 20, {"size": {"width": 50, "height": 50}}],
+        ["create", 20, "Pressable", {"onPress": true, "style": 20}], ["insert", 10, 20, 0]]));
+    press_still(&mut u, 0);
+    u.core.set_focus(Some((1, 20)));
+    press_still(&mut u, navb::CONFIRM);
+    assert!(u.core.entered.is_some(), "entered");
+    page_to(&mut u, vk::NEXT);
+    u.core.take_events();
+    press_still(&mut u, navb::BACK);
+    assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Close), "Back closes the window");
+}
+
+/// #4495: the controller's Y takes no item of a reorderable list paged out of view.
+#[test]
+fn the_controller_takes_no_item_paged_out_of_view() {
+    let mut u = paged_window(&[(10, 60.0, None), (11, 400.0, None)]);
+    u.commit(json!([["set", 10, {"style": 10, "onReorder": true, "onGrab": true}],
+        ["style", 20, {"size": {"width": 200, "height": 28}}],
+        ["create", 21, "Box", {"style": 20}], ["create", 22, "Box", {"style": 20}],
+        ["create", 31, "Pressable", {"onPress": true, "style": 20}],
+        ["create", 32, "Pressable", {"onPress": true, "style": 20}],
+        ["insert", 21, 31, 0], ["insert", 22, 32, 0], ["insert", 10, 21, 0], ["insert", 10, 22, 0]]));
+    press_still(&mut u, 0);
+    u.core.set_focus(Some((1, 31)));
+    let y = Input { nav: navb::COMPACT, flags: flag::PAD, ..Input::default() };
+    page_to(&mut u, vk::NEXT);
+    u.tick(&y);
+    assert!(u.core.reorder_held().is_none(), "out of view");
+    page_to(&mut u, vk::PRIOR);
+    u.tick(&y);
+    assert!(u.core.reorder_held().is_some(), "shown again");
+}
+
+/// #4495: a control that Page Down gives the focus to takes no key before it shows, the page still easing to it; after
+/// that a wheel's scroll changes nothing about the keys, as with any other focus.
+#[test]
+fn no_key_acts_on_a_control_that_page_down_still_scrolls_to() {
+    let mut u = paged_window(&[(10, 60.0, Some("a")), (11, 100.0, None), (12, 60.0, Some("b")), (13, 200.0, None)]);
+    let acts = |u: &mut Ui| {
+        let heard = u.core.take_events();
+        heard.iter().any(|e| matches!(e.kind, Ev::Press | Ev::Reset))
+    };
+    u.tick(&Input { keys: vec![vk::NEXT], ..Input::default() });
+    assert_eq!(u.core.focused().1, Some((1, 12)));
+    u.core.take_events();
+    for nav in [navb::CONFIRM, navb::RESET, navb::LEFT, navb::RIGHT] {
+        u.tick(&Input { nav, dt: 0.001, ..Input::default() });
+        assert!(!acts(&mut u), "{nav} before it shows");
+        assert_eq!(u.core.focused().1, Some((1, 12)));
+    }
+    press_still(&mut u, 0);
+    assert!(on_view(&u, 12));
+    press_still(&mut u, navb::CONFIRM);
+    assert!(acts(&mut u), "once it shows");
+    u.core.ease_scroll((1, 2), 0.0);
+    press_still(&mut u, 0);
+    assert!(!on_view(&u, 12), "scrolled away as by the wheel");
+    press_still(&mut u, navb::CONFIRM);
+    assert!(acts(&mut u), "as with any other focus");
+}
+
+/// #4495: a List half in view takes the focus only where its selected row shows: Confirm presses that row.
+#[test]
+fn page_down_focuses_a_list_only_where_its_selected_row_shows() {
+    for (selected, shown) in [(0, false), (3, true)] {
+        let mut u = paged_window(&[(10, 60.0, Some("a")), (13, 150.0, None), (11, 400.0, None)]);
+        u.commit(json!([["create", 20, "List", {"count": 5, "itemSize": 30, "selected": selected, "style": 21,
+                "onPress": true, "onChange": true}],
+            ["style", 21, {"size": {"width": "100%", "height": 150}}], ["insert", 13, 20, 0]]));
+        press_still(&mut u, 0);
+        page_to(&mut u, vk::NEXT);
+        assert_eq!(u.core.focused().1, Some((1, if shown { 20 } else { 10 })), "row {selected}");
+        u.core.take_events();
+        press_still(&mut u, navb::CONFIRM);
+        let pressed = u.core.take_events().iter().any(|e| e.node == 20 && e.kind == Ev::Press);
+        assert_eq!(pressed, shown, "row {selected}");
+    }
+}
+
+/// #4495: the rows of a List with a border start inside it: the selected one is looked for there.
+#[test]
+fn page_down_finds_the_selected_row_of_a_list_with_a_border() {
+    let mut u = paged_window(&[(10, 60.0, Some("a")), (13, 210.0, None), (11, 400.0, None)]);
+    u.commit(json!([["create", 20, "List", {"count": 5, "itemSize": 30, "selected": 0, "style": 21, "onPress": true,
+            "onChange": true}],
+        ["style", 21, {"size": {"width": "100%", "height": 210}, "border": {"top": 60}}], ["insert", 13, 20, 0]]));
+    press_still(&mut u, 0);
+    let at = page_to(&mut u, vk::NEXT);
+    assert!((at - 130.0).abs() < NEAR, "{at}: its first row, from 120 to 150, is at the view's top");
+    assert_eq!(u.core.focused().1, Some((1, 20)));
+}
+
+/// #4495: another tab and back, from the middle of a long text on a mod's page in the Mods tab: it is where it was, with
+/// nothing lit and nothing to press, though no name or key tells its rows (`named` false).
+#[test]
+fn a_mods_page_left_in_a_long_text_for_another_tab_is_still_there() {
+    for named in [true, false] {
+        let Value::Array(mut menu) = two_tabs(false) else { unreachable!() };
+        menu.retain(|op| *op != json!(["insert", 7, 3, 0]));
+        let mount = menu.pop().expect("the mount");
+        menu.extend([
+            json!(["create", 2, "Scroll", {"style": 1}]),
+            json!(["insert", 2, 3, 0]),
+            json!(["insert", 7, 2, 0]),
+            mount,
+        ]);
+        let mut page = ModPage::named(90, named.then_some("first"), 100..102);
+        page.extend([
+            json!(["style", 50, {"size": {"height": 2500}, "flexShrink": 0}]),
+            json!(["create", 95, "Box", {"style": 50}]),
+            json!(["insert", 90, 95, 101]),
+        ]);
+        if !named {
+            page.extend((100..102).map(|r| json!(["set", r, {"focusKey": null}])));
+        }
+        let mut m = ModPage::in_menu(Value::Array(menu), page);
+        // (the menu's ask for the focus as it opened is met by a row of its own first)
+        m.press(navb::TAB_NEXT);
+        m.press(navb::TAB_PREV);
+        m.u.core.set_focus(Some((3, 100)));
+        m.still();
+        m.input(0, vec![vk::NEXT], 0.016);
+        m.still();
+        let at = m.menu();
+        assert_eq!(
+            (at > 0.0, m.focus(), m.u.core.unseen()),
+            (true, Some((3, 100)), true),
+            "named {named}: in the text, at {at}"
+        );
+        for tabs in 1..=2 {
+            m.press(navb::TAB_NEXT);
+            assert_eq!(m.focus(), Some((1, 20)), "named {named}");
+            m.press(navb::TAB_PREV);
+            m.still();
+            assert_eq!((m.focus(), m.menu()), (Some((3, 100)), at), "named {named}, {tabs}: where it was");
+            assert_eq!(m.u.core.lit_row(), None, "named {named}, {tabs}: nothing lit");
+            m.events();
+            m.press(navb::CONFIRM);
+            assert!(!m.events().iter().any(|e| e.kind == Ev::Press), "named {named}, {tabs}: nothing pressed");
+        }
+        assert_eq!(m.settled(navb::DOWN), 101, "named {named}: Down goes on from the text");
+        assert!(m.whole((3, 101)), "named {named}");
+    }
+}
+
+/// #4495: a page whose only control is a `List` is paged through its long text too.
+#[test]
+fn page_keys_page_a_text_whose_page_has_only_a_list() {
+    let mut u = paged_window(&[(13, 60.0, None), (11, 400.0, None)]);
+    u.commit(json!([["create", 20, "List", {"count": 2, "itemSize": 30, "style": 21, "onChange": true}],
+        ["style", 21, {"size": {"width": "100%", "height": 60}}], ["insert", 13, 20, 0]]));
+    press_still(&mut u, 0);
+    u.core.set_focus(Some((1, 20)));
+    for (key, want) in [(vk::NEXT, 130.0), (vk::NEXT, 260.0), (vk::PRIOR, 130.0), (vk::PRIOR, 0.0)] {
+        let at = page_to(&mut u, key);
+        assert!((at - want).abs() < NEAR, "{at}, not {want}");
+    }
+}
+
+/// #4495: a strip left of a control paged out of view isn't lit: no key acts on that control.
+#[test]
+fn a_strip_of_a_control_paged_out_of_view_is_not_lit() {
+    let mut u = paged_window(&[(10, 100.0, None), (12, 40.0, Some("a")), (11, 400.0, None)]);
+    u.core.set_focus_still((1, 12));
+    u.core.ease_scroll((1, 2), 0.0);
+    press_still(&mut u, 0);
+    let focus = u.core.color("$focus").expect("the theme's focus colour");
+    let lit = |u: &mut Ui| {
+        let r = u.core.hit((1, 12)).expect("a control").rect;
+        u.core.set_ring(false);
+        u.core.set_ring(true);
+        let f = u.tick(&Input::default()).expect("a frame");
+        edged(&f, focus, r)
+    };
+    assert!(lit(&mut u), "in view: lit");
+    page_to(&mut u, vk::NEXT);
+    let v = u.core.hit((1, 12)).expect("a control").visible;
+    assert!(v[3] - v[1] > 5.0, "a strip shows: {v:?}");
+    assert!(!lit(&mut u), "the strip isn't");
+    assert_eq!(u.core.lit_row(), None);
+}
+
+/// #4495: in the Insert menu, Y while the page still eases to a reorderable item neither takes it nor makes the menu
+/// compact; where nothing is lit it is the bar's Compact, and takes no item out of view.
+#[test]
+fn y_in_the_menu_takes_no_reorderable_item_out_of_view() {
+    let mut u = Ui::new();
+    let mut ops = vec![
+        json!(["style", 1, {"size": {"width": 400, "height": 130}, "flexShrink": 0}]),
+        json!(["style", 2, {"size": {"width": 200, "height": 60}, "flexShrink": 0}]),
+        // (painted: a page with nothing drawn is not kept in view as its size changes)
+        json!(["style", 3, {"size": {"width": 200, "height": 400}, "flexShrink": 0, "background": "#445566"}]),
+        json!(["style", 4, {"flexDirection": "column", "flexShrink": 0}]),
+        json!(["create", 1, "Box", null]),
+        json!(["create", 2, "Scroll", {"style": 1}]),
+        json!(["insert", 1, 2, 0]),
+        json!(["create", 3, "Box", {"style": 4, "onReorder": true, "onGrab": true}]),
+    ];
+    for i in [10, 11, 12, 13] {
+        ops.push(json!(["create", i, "Box", {"style": 2}]));
+        ops.push(json!(["create", i + 10, "Pressable", {"onPress": true, "style": 2}]));
+        ops.push(json!(["insert", i, i + 10, 0]));
+        ops.push(json!(["insert", 3, i, 0]));
+    }
+    ops.extend([
+        json!(["insert", 2, 3, 0]),
+        json!(["create", 5, "Box", {"style": 3}]),
+        json!(["insert", 2, 5, 0]),
+        json!(["mount", 1, "settings", null]),
+    ]);
+    u.commit(json!(ops));
+    let tick = |u: &mut Ui, nav: u32, keys: Vec<u16>, dt: f32| {
+        let i = menu_input(is_compact(u), nav);
+        u.tick(&Input { keys, dt, flags: i.flags | flag::PAD, ..i });
+    };
+    let still = |u: &mut Ui| (0..60).for_each(|_| tick(u, 0, vec![], 1.0 / 60.0));
+    still(&mut u);
+    u.core.set_focus(Some((1, 20)));
+    tick(&mut u, 0, vec![vk::NEXT], 0.001);
+    assert_eq!(u.core.focused().1, Some((1, 23)), "the first whole one there");
+    tick(&mut u, navb::COMPACT, vec![], 0.001);
+    assert!(u.core.reorder_held().is_none() && !is_compact(&mut u), "on its way: neither");
+    still(&mut u);
+    for _ in 0..2 {
+        tick(&mut u, 0, vec![vk::NEXT], 1.0 / 60.0);
+        still(&mut u);
+    }
+    let at = u.core.scroll_of((1, 2)).0;
+    for compact in [true, false] {
+        tick(&mut u, navb::COMPACT, vec![], 1.0 / 60.0);
+        assert!(u.core.reorder_held().is_none() && is_compact(&mut u) == compact, "nothing lit: the bar's Compact");
+        still(&mut u);
+        assert!((u.core.scroll_of((1, 2)).0 - at).abs() < NEAR, "compact {compact}: the text stays where it was");
+        assert!(u.core.unseen() && u.core.lit_row().is_none(), "compact {compact}: still nothing lit");
+    }
+}
+
+/// #4495: a page left in the middle of a long text and come back to is where it was, and still no control out of view
+/// takes the keys.
+#[test]
+fn a_page_come_back_to_in_a_long_text_has_no_unseen_control_to_press() {
+    let mut u = paged_window(&[(10, 60.0, Some("a")), (11, 400.0, None), (12, 60.0, Some("b"))]);
+    u.commit(json!([["set", 2, {"style": 2, "page": "text"}], ["style", 40, {"display": "none"}],
+        ["style", 41, {"size": {"height": 60}}],
+        ["create", 41, "Pressable", {"onPress": true, "style": [41, 40], "focusKey": "other"}], ["insert", 1, 41, 0]]));
+    press_still(&mut u, navb::DOWN);
+    press_still(&mut u, navb::UP);
+    let at = page_to(&mut u, vk::NEXT);
+    u.commit(json!([["set", 2, {"style": [2, 40], "page": "text"}], ["set", 41, {"style": 41}]]));
+    press_still(&mut u, 0);
+    assert_eq!(u.core.focused().1, Some((1, 41)), "the other page's");
+    u.commit(json!([["set", 2, {"style": 2, "page": "text"}], ["set", 41, {"style": [41, 40]}]]));
+    press_still(&mut u, 0);
+    assert_eq!(u.core.focused().1, Some((1, 10)));
+    assert!((u.core.scroll_of((1, 2)).0 - at).abs() < NEAR, "where it was");
+    nothing_to_press(&mut u, "come back to");
+}
+
+/// #4495: where only a `List` shows, it takes the focus: it has rows to press.
+#[test]
+fn page_down_to_where_only_a_list_shows_focuses_it() {
+    let mut u = paged_window(&[(10, 60.0, Some("a")), (11, 70.0, None), (13, 300.0, None), (12, 60.0, Some("b"))]);
+    u.commit(json!([["create", 20, "List", {"count": 30, "itemSize": 30, "style": 21, "onChange": true}],
+        ["style", 21, {"size": {"width": "100%", "height": 130}}], ["insert", 13, 20, 0]]));
+    press_still(&mut u, 0);
+    page_to(&mut u, vk::NEXT);
+    assert_eq!(u.core.focused().1, Some((1, 20)));
+}
+
+/// #4495: in a mod's own list in the menu's page, and in the menu's page round it: a long text in the list lights no
+/// control out of view, and Down goes on to the row past the text.
+#[test]
+fn page_down_in_a_long_text_of_a_mods_list_leaves_no_unseen_control_to_press() {
+    for (titled, body) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("titled {titled}, {body}");
+        let mut m = list_past_the_menus_view(300, titled, Some(125), body);
+        m.scrolled(400.0, 0.0, (3, 124));
+        // (rows 120 to 124 are over the text, 900 high: its middle)
+        let mut paged = 0;
+        while m.u.core.scroll_now(LIST) < 400.0 {
+            m.input(0, vec![vk::NEXT], 0.016);
+            m.still();
+            paged += 1;
+            assert!(paged < 5, "{case}: the text is gone through");
+        }
+        assert!(m.u.core.scroll_now(LIST) < 900.0, "{case}: not passed over: {}", m.u.core.scroll_now(LIST));
+        m.events();
+        for nav in [navb::CONFIRM, navb::LEFT, navb::RIGHT] {
+            m.press(nav);
+            assert!(!m.events().iter().any(|e| matches!(e.kind, Ev::Press | Ev::Focus)), "{case}: {nav}");
+        }
+        m.press(navb::DOWN);
+        m.still();
+        assert_eq!(m.focus(), Some((3, 125)), "{case}: the row past the text");
+        assert!(m.whole((3, 125)), "{case}: and it shows");
+    }
+}
+
 /// Down in a `List` of a mod's page that the menu's view cuts: the row it goes to is in the menu's view too.
 #[test]
 fn down_in_a_list_the_menus_view_cuts_brings_its_row_into_it() {

@@ -92,6 +92,8 @@ pub struct FrameIn {
     /// The page's own hints (`hints` on its nodes, the focus's nearest): action ("confirm", "back", "updown",
     /// "leftright", "tabs", "key"), label, and a key's name; shown first, the built-in ones of other actions after.
     pub hints: Vec<(String, String, String)>,
+    /// The control with the focus was paged out of view, none lit (`Output::unseen`): no hint of what acts on it.
+    pub unseen: bool,
 }
 
 impl FrameIn {
@@ -521,8 +523,9 @@ fn build(f: &FrameIn) -> Built {
     // (the page's own first (not while a text field is typed into or a dropdown is open: theirs are the engine's), then
     //  the built-in ones of the other actions)
     let own: &[(String, String, String)] = if f.typing || f.dropdown || !f.hosted { &[] } else { &f.hints };
-    let mut prompts: Vec<(String, String, String)> = own.to_vec();
-    for (a, l) in builtin {
+    let acts = |a: &str| !(f.unseen && matches!(a, "confirm" | "leftright"));
+    let mut prompts: Vec<(String, String, String)> = own.iter().filter(|h| acts(&h.0)).cloned().collect();
+    for (a, l) in builtin.into_iter().filter(|(a, _)| acts(a)) {
         if !own.iter().any(|h| h.0 == a) {
             let key = if a == "compact" { f.compact_key.clone().unwrap_or_default() } else { String::new() };
             prompts.push((a.to_owned(), l, key));
@@ -726,6 +729,7 @@ mod tests {
             pad: false,
             dropdown: false,
             hints: Vec::new(),
+            unseen: false,
         }
     }
 
@@ -780,6 +784,16 @@ mod tests {
         assert!(at("\"Change\"") < at("\"Reset all\"") && at("\"Reset all\"") < at("\"Choose\""), "theirs first");
         assert!(!ops.contains("\"Select\""), "their confirm replaces the bar's");
         assert!(ops.contains("\"keyName\":\"R\""));
+    }
+
+    #[test]
+    fn a_control_paged_out_of_view_has_no_hint_of_what_acts_on_it() {
+        let hints = vec![("confirm".into(), "Change".into(), String::new())];
+        let f = FrameIn { keys: true, unseen: true, hints, ..input(true, false, 1920.0) };
+        let ops = build(&f).tree.ops();
+        for (action, shown) in [("confirm", false), ("leftright", false), ("updown", true), ("back", true)] {
+            assert_eq!(ops.contains(&format!("\"action\":\"{action}\"")), shown, "{action}");
+        }
     }
 
     #[test]

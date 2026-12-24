@@ -360,6 +360,7 @@ pub unsafe extern "C" fn game_ui_present(
                     (h.action.name().to_owned(), h.label.to_string(), h.key_name.as_deref().unwrap_or("").to_owned())
                 })
                 .collect(),
+            unseen: p.asked.unseen,
         }
     });
     // Place the page and its interactive header slots from this present's frame.

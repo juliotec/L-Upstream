@@ -346,6 +346,8 @@ struct PagePlace {
     /// page is as tall as its rows (a mod's page in the Mods tab, in the menu's).
     around: Vec<f32>,
     focus: Option<Arc<str>>,
+    /// Page Up or Page Down left that control out of view ([`Core::paged_past`]).
+    paged_past: bool,
 }
 
 /// A `page`: its mod's serial and its name.
@@ -517,11 +519,18 @@ pub struct Core {
     /// the panel shows it, unless the player moves the focus first.
     tab_focus: Option<(Key, u32)>,
     /// The controls the focus left as the slot each is in was hidden, the newest last, one for each root: come back to,
-    /// its page has the focus there again ([`Core::remembered`]).
-    hidden_focus: Vec<Key>,
+    /// its page has the focus there again ([`Core::remembered`]). With each, whether it was paged out of view then
+    /// ([`Core::paged_past`]).
+    hidden_focus: Vec<(Key, bool)>,
     /// The window whose focus is chosen once this frame is whole: the fillers of a slot it shows anew come in the next
     /// pass ([`Core::refocus`]).
     focus_waits: Option<Key>,
+    /// Page Up or Page Down went where no control shows (a long text), the focus left on the one it was on, until it
+    /// moves ([`Core::unseen`]).
+    paged_past: bool,
+    /// Page Up or Page Down gave the focus to a control that hasn't shown yet: the page still scrolls to it
+    /// ([`Core::coming`]).
+    paged_to: bool,
     /// How much of the hosted page's bottom the hint bar takes now (pixels), easing to its height or to none.
     bar_in: f32,
     /// The row the focus lights (keys and pad mode), as last painted: its mod's serial and id.
@@ -940,6 +949,8 @@ impl Core {
             tab_focus: None,
             hidden_focus: Vec::new(),
             focus_waits: None,
+            paged_past: false,
+            paged_to: false,
             bar_in: 0.0,
             lit_row: None,
             lit: None,
@@ -1812,7 +1823,7 @@ impl Core {
         self.hud_places.retain(|k, _| k.0 != s);
         self.slot_at.retain(|k, _| k.0 != s);
         self.slot_size.retain(|k, _| k.0 != s);
-        self.hidden_focus.retain(|k| k.0 != s);
+        self.hidden_focus.retain(|(k, _)| k.0 != s);
         self.pages.retain(|k, _| k.0 != s);
         self.page_in.retain(|k, p| k.0 != s && p.0 != s);
         if let Some(h) = &mut self.held {
@@ -2196,7 +2207,8 @@ impl Core {
             if let Some(h) = hosted {
                 self.dirty_root_of(h);
             }
-            if let Some(f) = self.focus {
+            // (not back to one that Page Up or Page Down left out of view)
+            if let Some(f) = self.focus.filter(|_| !self.unseen()) {
                 self.reveal(f);
             }
         }
@@ -2340,10 +2352,11 @@ impl Core {
             self.place_and_paint(&order, &fillers, hosted);
         }
         self.release_hidden();
-        let came_back = self.focus.is_some_and(|f| left.contains(&f));
+        let came_back = self.focus.is_some_and(|f| left.iter().any(|(k, _)| *k == f));
         self.settle_pages(&order, &fillers, hosted, came_back);
+        // (not back to one that Page Up or Page Down left out of view)
         if std::mem::take(&mut self.dense_reveal)
-            && let Some(f) = self.focus
+            && let Some(f) = self.focus.filter(|_| !self.unseen())
         {
             self.reveal(f);
         }
@@ -2479,11 +2492,13 @@ impl Core {
 
     /// The focused control while the window with the focus holds it, itself or in a filler of its slots (the hosted
     /// page's Mods tab, a mod's own page in that), or while it is a field typed into or a Keybind that listens: that
-    /// takes the keys whichever window has the focus, but one that leaves them to the game. The one lit.
+    /// takes the keys whichever window has the focus, but one that leaves them to the game. The one lit: none while it is
+    /// paged out of view.
     fn lit_focus(&self) -> Option<Key> {
         let w = self.window_focus?;
         let takes = |f| self.editor.as_ref().map(|e| e.0) == Some(f) || self.widgets.listening == Some(f);
-        self.focus.filter(|f| self.contains_control(w, *f) || takes(*f) && !self.passes_input(w))
+        let f = self.focus.filter(|f| self.contains_control(w, *f) || takes(*f) && !self.passes_input(w))?;
+        (!self.unseen()).then_some(f)
     }
 
     /// The look of the control lit follows it, whatever moved it (another window with the focus, or the same one that
@@ -4068,7 +4083,7 @@ impl Core {
         let now = self
             .help_over
             .filter(|_| !self.ring)
-            .or_else(|| self.window_focus.and(self.focus))
+            .or_else(|| self.window_focus.and(self.focus).filter(|_| !self.unseen()))
             .filter(|&k| !self.pause_body.is_some_and(|body| body.input_page.is_none() && self.in_pause_body(k)))
             .map(|k| (k, self.input_visit(k)));
         let mut new = std::mem::take(&mut self.help_new);
@@ -4201,7 +4216,8 @@ impl Core {
         // (the focused control's name and help, for a host that shows them: the Insert menu's help box; while the pointer
         //  is the input, those of the row under it)
         let props_of = |k: Key| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| Arc::clone(&n.props));
-        let props = self.window_focus.and(self.focus).and_then(props_of);
+        let unseen = self.unseen();
+        let props = self.window_focus.and(self.focus).filter(|_| !unseen).and_then(props_of);
         let helped = self.help_over.filter(|_| !self.ring).and_then(props_of).or_else(|| props.clone());
         let copy = self.copied.take().or_else(|| self.out.copy.take());
         f |= std::mem::take(&mut self.host_asks) | (self.out.flags & (out::BACK | out::CLOSE));
@@ -4243,6 +4259,7 @@ impl Core {
             focus: footer_label.map(Arc::from).or_else(|| props.as_ref().and_then(|p| focus_name(p))),
             hints: self.hints_in(),
             focused: footer_page.is_some() || self.window_focus.and(self.focus).is_some(),
+            unseen: footer_page.is_none() && unseen,
             compacts: self.compacts,
             popouts: self.pop_asks(),
             theme_resets: self.theme_resets,
@@ -4316,7 +4333,13 @@ impl Core {
     }
 
     fn hints_given(&self) -> Option<Arc<[crate::ops::Hint]>> {
-        let from = self.window_focus.and(self.focus).or(self.hosted.map(|h| h.0))?;
+        let mut from = self.window_focus.and(self.focus).or(self.hosted.map(|h| h.0))?;
+        // (the control with the focus paged out of view: its row's hints with it, those round what shows stay)
+        if self.unseen()
+            && let Some((at, _)) = self.view_in(&self.scrolls_of(from))
+        {
+            from = at;
+        }
         let doc = self.mods.get(&from.0)?;
         let mut id = from.1;
         for _ in 0..crate::caps::DEPTH {
@@ -4667,7 +4690,7 @@ impl Core {
         // (a tab the player switched to: its first control takes the focus once its panel shows, with the fillers of its
         //  slot in it: the player's row may be one of theirs)
         let waits = self.window_focus == Some(k) && self.fillers_come(k);
-        let left_comes = waits && self.hidden_focus.iter().any(|f| self.comes_with(k, *f));
+        let left_comes = waits && self.hidden_focus.iter().any(|(f, _)| self.comes_with(k, *f));
         if waits && self.tab_focus.is_some() {
             self.focus_waits = Some(k);
         } else if self.window_focus == Some(k) {
@@ -5253,7 +5276,7 @@ impl Core {
     fn left_at(&self, hits: &[Hit]) -> Option<Key> {
         let takes = |h: &Hit| h.takes_focus() && !h.props.disabled && (h.kind != Kind::List || h.props.count > 0);
         let there = |k: &&Key| hits.iter().any(|h| (h.serial, h.id) == **k && takes(h));
-        self.hidden_focus.iter().rev().find(there).copied()
+        self.hidden_focus.iter().rev().map(|(k, _)| k).find(there).copied()
     }
 
     /// The control the focus left as the menu hid it, shown again; else the one focused last in one of the pages that root
@@ -5448,7 +5471,9 @@ impl Core {
             self.follow_note(b.sc, b.to);
             moved.push(b.sc);
         }
+        // (one that Page Up or Page Down left out of view stays there)
         if row
+            && !self.unseen()
             && let Some(f) = self.focus
             && let Some(hit) = self.hit(f).filter(|h| self.ring || h.props.auto_focus)
         {
@@ -5538,14 +5563,24 @@ impl Core {
         // (any focus move settles a tab's pending first control: it is never taken later, unasked)
         self.tab_focus = None;
         if self.focus == to {
+            // (it may have been paged out of view)
+            if reveal && self.unseen() {
+                self.leave_paged_past(false);
+                if let Some(k) = to {
+                    self.reveal(k);
+                }
+            }
             return;
         }
         let mut rows = std::mem::take(&mut self.hidden_focus);
         let hidden = |k: Key| self.root_key(k).filter(|r| !self.placed(*r));
         let left = self.focus.and_then(|k| Some((k, hidden(k)?)));
-        rows.retain(|k| hidden(*k).is_some_and(|r| left.is_none_or(|l| l.1 != r)));
-        rows.extend(left.map(|l| l.0));
+        // (come back to as it was left, paged out of view)
+        let past = !reveal && rows.iter().any(|(k, past)| *past && Some(*k) == to);
+        rows.retain(|(k, _)| hidden(*k).is_some_and(|r| left.is_none_or(|l| l.1 != r)));
+        rows.extend(left.map(|l| (l.0, self.paged_past)));
         self.hidden_focus = rows;
+        (self.paged_past, self.paged_to) = (past, false);
         if let Some(was) = self.focus {
             self.post_if(was, want::BLUR, Ev::Blur, Payload::None);
             self.restyle_root_of(was);
@@ -5562,7 +5597,11 @@ impl Core {
             if let Some(key) = key.filter(|k| &**k != "@back")
                 && let Some(page) = self.page_of(now)
             {
-                self.pages.entry(page).or_default().focus = Some(key);
+                let place = self.pages.entry(page).or_default();
+                place.paged_past &= !reveal && place.focus.as_ref() == Some(&key);
+                place.paged_past |= past;
+                self.paged_past = place.paged_past;
+                place.focus = Some(key);
             }
             if reveal {
                 self.reveal(now);
@@ -5671,14 +5710,90 @@ impl Core {
 
     /// What `scrollers`, innermost first, show of what is `tall` high from `top` on (target px) once each is where it is
     /// going: from and to, from its top.
-    fn shown_in(&self, scrollers: &[Key], mut top: f32, tall: f32) -> [f32; 2] {
+    fn shown_in(&self, scrollers: &[Key], top: f32, tall: f32) -> [f32; 2] {
+        self.shown_when(scrollers, top, tall, true)
+    }
+
+    /// [`Self::shown_in`], or where each is now (not `rest`).
+    fn shown_when(&self, scrollers: &[Key], mut top: f32, tall: f32, rest: bool) -> [f32; 2] {
         let mut shown = [0.0, tall];
         for &sk in scrollers {
             let Some(view) = self.scroll_box(sk) else { continue };
-            top -= (self.scroll_rest(sk) - self.scroll_now(sk)) * self.scale_of(sk);
+            if rest {
+                top -= (self.scroll_rest(sk) - self.scroll_now(sk)) * self.scale_of(sk);
+            }
             shown = [shown[0].max(view[1] - top), shown[1].min(view[3] - top)];
         }
         shown.map(|y| y.clamp(0.0, tall.max(0.0)))
+    }
+
+    /// The Scrolls control `k` is in, innermost first, those round the slots it is in too.
+    fn scrolls_of(&self, k: Key) -> Vec<Key> {
+        let mut round = self.hit(k).map(|h| h.scrollers.to_vec()).unwrap_or_default();
+        round.extend(self.slot_scrollers(k));
+        round
+    }
+
+    /// Whether at least half of what the focus on control `h` acts on shows in `round`, the Scrolls round it, innermost
+    /// first, or fills half of their view: once each is where it is going (`rest`), or now. That is the control, but a
+    /// List's selected row.
+    fn acts_in_view(&self, h: &Hit, round: &[Key], rest: bool) -> bool {
+        let k = (h.serial, h.id);
+        let (mut top, mut tall) = (h.rect[1], h.rect[3] - h.rect[1]);
+        let mut scrollers = round.to_vec();
+        if h.kind == Kind::List
+            && let Some(row) = self.widgets.selected_of(k, &h.props)
+        {
+            #[allow(clippy::cast_precision_loss)]
+            let at = row as f32 * h.props.item_size - self.scroll_now(k);
+            (top, tall) = (h.inside[1] + at * h.scale, h.props.item_size * h.scale);
+            scrollers.insert(0, k);
+        }
+        let [from, to] = self.shown_when(&scrollers, top, tall, rest);
+        let room = scrollers.iter().filter_map(|sc| self.scroll_box(*sc)).map(|v| v[3] - v[1]).fold(tall, f32::min);
+        // (a pixel for the easing's rounding)
+        to - from > 0.0 && to - from >= room * 0.5 - if rest { 0.0 } else { 1.0 }
+    }
+
+    /// Whether the control with the focus shows ([`Self::acts_in_view`]); true with none drawn.
+    fn focus_shows(&self, rest: bool) -> bool {
+        self.focus.is_none_or(|f| self.hit(f).is_none_or(|h| self.acts_in_view(h, &self.scrolls_of(f), rest)))
+    }
+
+    /// Whether Page Up or Page Down left the control with the focus out of view, where no control showed: nothing is lit
+    /// then, and no key acts on that control.
+    fn unseen(&self) -> bool {
+        self.paged_past && !self.focus_shows(true)
+    }
+
+    /// Whether the control Page Up or Page Down gave the focus to is still out of view, the page scrolling to it: no key
+    /// acts on it before it shows.
+    fn coming(&self) -> bool {
+        self.paged_to && !self.focus_shows(false)
+    }
+
+    /// Whether the focus is left on a control paged out of view, kept with its page's place too: a page come back to is
+    /// where it was.
+    fn leave_paged_past(&mut self, past: bool) {
+        self.paged_past = past;
+        if let Some(f) = self.focus
+            && let Some(key) = self.focus_key(f)
+            && let Some(place) = self.page_of(f).and_then(|p| self.pages.get_mut(&p))
+            && place.focus == Some(key)
+        {
+            place.paged_past = past;
+        }
+    }
+
+    /// The innermost of `scrollers` (innermost first) that shows, and what does of its box once each is where it is
+    /// going: from and to, target px as the rows in it are painted now.
+    fn view_in(&self, scrollers: &[Key]) -> Option<(Key, [f32; 2])> {
+        scrollers.iter().enumerate().find_map(|(i, &sc)| {
+            let view = self.scroll_box(sc)?;
+            let [from, to] = self.shown_in(scrollers.get(i + 1..)?, view[1], view[3] - view[1]);
+            let top = view[1] + (self.scroll_rest(sc) - self.scroll_now(sc)) * self.scale_of(sc);
+            (to - from > 1.0).then_some((sc, [top + from, top + to]))
+        })
     }
 
     /// Where a Scroll's or List's offset comes to rest: [`Self::scroll_target`], a glide past an end stopped there.
@@ -5904,6 +6019,7 @@ impl Core {
     /// The player's input this tick: the pointer (hover, drags, presses, the wheel), then the keys and the controller
     /// for the window with the focus.
     fn input(&mut self, inp: &Input) {
+        self.paged_to = self.coming();
         let p = inp.pointer;
         // pause_controls chose the recipient before the pointer could transfer focus.
         let pause_owner = self.pause_body.map(|_| self.window_focus);
@@ -7109,6 +7225,18 @@ impl Core {
         if self.page_keys(&hits, cur.as_ref(), inp) {
             return;
         }
+        // (Confirm, Reset, Left and Right are not for a control the player can't see)
+        if let Some(h) = cur.as_ref().filter(|_| inp.nav & (navb::TAB_PREV | navb::TAB_NEXT) == 0 && self.unseen()) {
+            if let Some(dir @ (Dir::Up | Dir::Down)) =
+                nav_dir(inp.nav).filter(|_| inp.nav & (navb::CONFIRM | navb::RESET) == 0)
+            {
+                self.focus_from_view(hits.clone(), h, dir);
+            }
+            return;
+        }
+        if inp.nav & (navb::CONFIRM | navb::RESET | navb::LEFT | navb::RIGHT) != 0 && self.coming() {
+            return;
+        }
         if let Some(h) = &cur
             && (self.pause_clip(w).is_none() || (self.hit_enabled(w, h) && crate::draw::nonempty(h.visible)))
             && (self.nav_entered(w, &hits, h, inp) || self.nav_control(w, inp, h, &hits))
@@ -7172,10 +7300,44 @@ impl Core {
         }
     }
 
+    /// Up or Down with the focus, on `h`, paged out of view: from the edge of what shows, not from it. The control reached
+    /// may be the one with the focus.
+    fn focus_from_view(&mut self, mut hits: Vec<Hit>, h: &Hit, dir: Dir) {
+        let Some((sc, [from, to])) = self.view_in(&h.scrollers) else { return };
+        let y = if dir == Dir::Down { from } else { to };
+        // (a stand-in for the focus, as wide as the view; no node has its id)
+        let mut edge = h.clone();
+        edge.id = u32::MAX;
+        let view = self.scroll_box(sc).unwrap_or(h.rect);
+        edge.rect = [view[0], y, view[2], y];
+        edge.visible = [0.0; 4];
+        edge.scrollers = h.scrollers.iter().copied().skip_while(|x| *x != sc).collect();
+        hits.push(edge.clone());
+        self.move_focus(&hits, Some(&edge), dir);
+    }
+
+    /// The parts of a page from `page[0]` to `page[1]` higher than `room` with none of `controls` (each one's top and foot)
+    /// in them: a long text's, or pictures'.
+    fn long_gaps(mut controls: Vec<[f32; 2]>, page: [f32; 2], room: f32) -> Vec<[f32; 2]> {
+        controls.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        controls.push([page[1]; 2]);
+        let mut at = page[0];
+        let mut gaps = Vec::new();
+        for [top, foot] in controls {
+            if top - at > room + 1.0 {
+                gaps.push([at, top]);
+            }
+            at = at.max(foot);
+        }
+        gaps
+    }
+
     /// Page Up and Page Down: the window's page scrolled by a section, the section's title to the top of its view (as far
     /// as it scrolls) and focused, the rows before the first title a section of their own; a page with no titles by a
     /// view, its first control shown focused. A list that other Scrolls have partly out of their view (a mod's own, in the
-    /// menu's page) is brought into it first. True when one was pressed (not while a dropdown is open).
+    /// menu's page) is brought into it first. On the way to a section, a part with no control in it that is higher than the
+    /// view (a long text) is gone through by a view too. Where no control shows the focus stays where it was, not lit
+    /// ([`Self::unseen`]). True when one was pressed (not while a dropdown is open).
     fn page_keys(&mut self, hits: &[Hit], cur: Option<&Hit>, inp: &Input) -> bool {
         let down = inp.keys.contains(&vk::NEXT);
         if !down && !inp.keys.contains(&vk::PRIOR) || self.widgets.popup.is_some() {
@@ -7227,7 +7389,8 @@ impl Core {
         }
         // (where a control is once the scroll under way is done, from the list's top)
         let top = |h: &Hit| h.rect[1] - ahead - list[1];
-        if rows.is_empty() {
+        let lists = || hits.iter().filter(|h| h.kind == Kind::List && h.scrollers.contains(&sc) && in_view(h));
+        if rows.is_empty() && lists().next().is_none() {
             return true;
         }
         // (what shows of the list; and how much of it can, once the Scrolls round it have it in view)
@@ -7237,7 +7400,11 @@ impl Core {
         let high = to - from;
         // (what comes to the top of the view, from the list's top as it is now, and the control focused there)
         let at = cur.and_then(|c| rows.iter().position(|h| (h.serial, h.id) == (c.serial, c.id)));
+        let step = if down { was[1] } else { was[0] - high };
         let (line, to) = if rows.iter().any(|h| h.is_section_title()) {
+            let page = [-target * s, (most - target) * s + tall];
+            let spans = rows.iter().copied().chain(lists()).map(|h| [top(h), top(h) + h.rect[3] - h.rect[1]]);
+            let gaps = Self::long_gaps(spans.collect(), page, high);
             // (the sections' first controls: a title, and the page's first control when it is none)
             let starts: Vec<usize> =
                 rows.iter().enumerate().filter(|(i, h)| *i == 0 || h.is_section_title()).map(|(i, _)| i).collect();
@@ -7255,14 +7422,21 @@ impl Core {
                 (Some(i), false) => i.saturating_sub(1),
                 (None, _) => 0,
             };
-            match starts.get(next) {
-                Some(0) => (-target * s, Some(rows[0])),
+            // (a long text over the first section: Page Down goes on to its title, not back to the page's top)
+            let over_first = down && gaps.first().is_some_and(|g| g[1] <= top(rows[0]) + 0.5);
+            let (line, to) = match starts.get(next) {
+                Some(0) if !over_first => (page[0], Some(rows[0])),
                 Some(i) => (top(rows[*i]), Some(rows[*i])),
                 // (Page Down in the last section: its end, the page's last control, not back up to its title)
-                None => ((most - target) * s + tall, rows.last().copied()),
-            }
+                None => (page[1], rows.last().copied()),
+            };
+            // (some of a long text not shown yet on the way there: a view on, at most to there)
+            let unread = gaps.iter().any(|[from, to]| {
+                if down { *to > was[1] + 1.0 && *from < line } else { *from < was[0] - 1.0 && *to > line + 1.0 }
+            });
+            if unread && (if down { step < line } else { step > line }) { (step, None) } else { (line, to) }
         } else {
-            (if down { was[1] } else { was[0] - high }, None)
+            (step, None)
         };
         // (a list taller than the view round it: that part of it shown; what is left of the way, its own scroll's)
         let part = line.clamp(0.0, (tall - high).max(0.0));
@@ -7279,10 +7453,20 @@ impl Core {
                 rows.iter().find(|h| top(h) - moved >= part - 0.5).copied()
             }
         });
+        self.ease_scroll(sc, offset);
+        // (never one out of view there: else the first that shows, else none)
+        let shows = |h: &&Hit| self.acts_in_view(h, &h.scrollers, true);
+        let to = to.filter(shows).or_else(|| rows.iter().copied().chain(lists()).find(shows));
         if let Some(to) = to {
             self.set_focus_still((to.serial, to.id));
+            self.leave_paged_past(false);
+            self.paged_to = true;
+        } else if cur.is_some_and(|c| c.scrollers.contains(&sc)) {
+            self.leave_paged_past(true);
+            if self.unseen() {
+                self.enter(None);
+            }
         }
-        self.ease_scroll(sc, offset);
         true
     }
 

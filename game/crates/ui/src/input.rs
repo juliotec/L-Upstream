@@ -434,6 +434,9 @@ pub struct Output {
     pub focus: Option<Arc<str>>,
     /// A control has the focus (in the window with it): the host's hint bar shows only then.
     pub focused: bool,
+    /// Page Up or Page Down left that control out of view, where none shows (a long text): nothing is lit, and Confirm,
+    /// Left and Right do nothing, so the host's hint bar leaves their hints out.
+    pub unseen: bool,
     /// The system cursor's shape for what is under the pointer ([`cursor`]).
     pub cursor: u32,
     /// How many times the player asked for the compact menu, or the full one ([`nav::COMPACT`]), since the start: its
