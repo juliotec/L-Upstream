@@ -397,17 +397,25 @@ impl Profile {
     }
 }
 
-/// `path` as the fast check keys it: canonical when it exists (symbolic links and `..` resolved), else absolute.
+/// `path` as the fast check keys it: canonical when it exists (symbolic links and `..` resolved). Gone, it is what it
+/// was while it existed: the folders above it canonical, however many are gone with it, and a link followed to where
+/// its target was, so a copy moved away keys as the same path, not another spelling.
 fn stable_path(path: &Path) -> PathBuf {
-    if let Ok(p) = std::fs::canonicalize(path) {
-        return p;
+    /// `links`: how many links may still be followed (a loop of them ends).
+    fn follow(path: &Path, links: u32) -> PathBuf {
+        if let Ok(p) = std::fs::canonicalize(path) {
+            return p;
+        }
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let (Some(dir), Some(name)) = (abs.parent(), abs.file_name()) else { return abs };
+        let dir = follow(dir, links);
+        let at = dir.join(name);
+        match std::fs::read_link(&at) {
+            Ok(to) if links > 0 => follow(&dir.join(to), links - 1),
+            _ => at,
+        }
     }
-    // (gone: its folder canonical when that exists, so a copy removed keys as the same path, not another spelling)
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    match (abs.parent().and_then(|d| std::fs::canonicalize(d).ok()), abs.file_name()) {
-        (Some(dir), Some(name)) => dir.join(name),
-        _ => abs,
-    }
+    follow(path, 40)
 }
 
 /// The game folder of the version folder at `version` for the code mods' stamp `mods` (`game_files::code_mods::mods_stamp`):
@@ -898,6 +906,17 @@ fn retries_streamline(p: &Profile, get: &impl Fn(&str) -> Option<String>) -> boo
         && crate::runtimes::sl_retry_due(&crate::layout::cache_root(get), std::time::SystemTime::now())
 }
 
+/// Whether game folder `folder`, built from the copy `game`, plays with that copy gone: an unpacked dump's, whose romfs
+/// a build linked or copied into the game folder. Never a .nup's, nor one whose game reads the dump where it is
+/// ([`build_core::game_layout::ROMFS_NOTE`]): the game needs those.
+fn plays_without(folder: &Path, game: &GameSource) -> bool {
+    let in_place = build_core::game_layout::data(folder).join(build_core::game_layout::ROMFS_NOTE).exists();
+    matches!(game, GameSource::Folder { .. })
+        && !in_place
+        && nonempty_dir(&folder.join("romfs")).unwrap_or(false)
+        && crate::folder::romfs_made_here(folder)
+}
+
 /// Why the game folder `folder` is not current for stamp `now`, or `None`. `mods`: the profile's mods, found once for
 /// `now` ([`mods_of`]). `prepare`: whether the profile has its builds prepare the shaders: when it does not, the
 /// shaders' state is never a reason (it was: a profile built with preparation off was built again at every start, its
@@ -923,7 +942,11 @@ fn rebuild_reason(
     if was.profile != now.profile {
         return Some(RebuildReason::Profile);
     }
-    if now.game.is_empty() || was.game != now.game {
+    // (a copy the game plays without is no reason to build. Nor, with it gone, is a runtime left out of the last build:
+    // the build that adds it reads the copy, and would fail at every start. Gone: the copy the profile names now has no
+    // stamp, whatever path the record has for it)
+    let copy_gone = now.game.is_empty() && plays_without(folder, &rec.game);
+    if !copy_gone && (now.game.is_empty() || was.game != now.game) {
         return Some(RebuildReason::Game);
     }
     if now.mods.is_some() && was.mods != now.mods {
@@ -941,7 +964,7 @@ fn rebuild_reason(
     // quick, the game started after it either way; a developer's own Streamline SDK takes none, read as the build reads
     // it)
     let own_sl_sdk = get("LONGSHOT_SL_SDK").is_some_and(|s| !s.trim().is_empty());
-    if streamline && !own_sl_sdk && rec.streamline.as_deref() == Some(crate::runtimes::SL_SKIPPED) {
+    if streamline && !copy_gone && !own_sl_sdk && rec.streamline.as_deref() == Some(crate::runtimes::SL_SKIPPED) {
         return Some(RebuildReason::Streamline);
     }
     // (an upscaler the last build left out for its files: built in once they are on this PC, put there by `runtimes
@@ -949,7 +972,8 @@ fn rebuild_reason(
     // (only once every upscaler the profile asks for has its files here, so the rebuild needs no download and can't
     // leave out one that works: a play never waits on the network for it)
     let cache = crate::layout::cache_root(|k| get(k));
-    if !rec.left_out.is_empty()
+    if !copy_gone
+        && !rec.left_out.is_empty()
         && rec.left_out.iter().chain(&rec.upscalers).all(|u| crate::runtimes::files_valid(*u, windows, &cache))
     {
         return Some(RebuildReason::Upscaler);
@@ -971,7 +995,7 @@ fn rebuild_reason(
 pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Result<BuildOptions> {
     let stamp = stamp(profile, p, builder);
     let folder = game_folder(version, stamp.mods.as_deref());
-    options_for(profile, p, stamp, folder)
+    options_for(profile, p, stamp, folder, false)
 }
 
 /// Whether profile `p`'s game folder in the version folder at `version` was built with an upscaler left out (its
@@ -1020,8 +1044,9 @@ pub fn ensure_built(
     });
     checked(stale, t.elapsed());
     if let Some(why) = stale {
-        let mut o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;
-        o.shaders_only = why == RebuildReason::Shaders;
+        let shaders_only = why == RebuildReason::Shaders;
+        let mut o = options_for(profile, p, current, folder, shaders_only).map_err(|e| e.to_string())?;
+        o.shaders_only = shaders_only;
         // (a play's recovery of an upscaler left out: from the cache alone, as the check found it there; a Rebuild's,
         // forced, may download)
         o.cache_only = why == RebuildReason::Upscaler && force.is_none();
@@ -1030,7 +1055,9 @@ pub fn ensure_built(
     Ok(stale)
 }
 
-fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Result<BuildOptions> {
+/// [`options`], the stamp and the game folder found already. `shaders_only`: the shaders' preparation reads nothing of
+/// the copy, so one that is gone is named as the folder's record has it.
+fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shaders_only: bool) -> Result<BuildOptions> {
     let Some(game) = p.game_in(profile) else {
         return Err(Error::player(
             "profile_unreadable",
@@ -1040,7 +1067,10 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Re
             ),
         ));
     };
-    let game = GameSource::from_path(&game)?;
+    let game = match GameSource::from_path(&game) {
+        Err(_) if shaders_only => Record::read(&folder)?.game,
+        found => found?,
+    };
     let mut o = BuildOptions::new(game, crate::layout::game_folder(&folder));
     o.update = Record::read(&folder).is_ok();
     o.language = p.language.clone();
@@ -1775,6 +1805,99 @@ mod tests {
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), Some(RebuildReason::NotBuilt));
         std::fs::remove_file(folder.join(crate::folder::RECORD_FILE)).unwrap();
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), Some(RebuildReason::NotBuilt));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// An unpacked dump moved away after its build (#4061): a game folder with the dump's romfs in it is current, and
+    /// only its shaders are prepared again. One that reads the dump where it is, one with no romfs left, and one a
+    /// build must change need the copy.
+    #[test]
+    fn a_dump_moved_away_is_no_reason_to_build_when_its_romfs_is_in_the_game_folder() {
+        let d = scratch("play-dump-moved");
+        let prof = d.join(PROFILE);
+        let (dump, folder) = (d.join("games/mine/dump"), game_folder(&d, None));
+        for dir in [prof.clone(), dump.join("romfs"), dump.join("exefs"), folder.join("romfs")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(dump.join("exefs/main"), b"main").unwrap();
+        std::fs::write(dump.join("romfs/a"), b"a").unwrap();
+        std::fs::hard_link(dump.join("romfs/a"), folder.join("romfs/a")).unwrap();
+        std::fs::write(game_program(&folder), b"game").unwrap();
+        let p = Profile::new(dump.clone());
+        p.write(&prof).unwrap();
+        let source = GameSource::from_path(&dump).unwrap();
+        let mut rec = Record::new("v1", &source, &[]);
+        rec.stamp = Some(stamp(&prof, &p, "b1"));
+        rec.write(&folder).unwrap();
+        crate::folder::note_romfs_made(&folder);
+        let now = || check(&d, &prof, &p, "b1", no_prepare);
+        assert_eq!(now(), None, "built");
+        // (the dump whole and changed: built again)
+        std::fs::write(dump.join("romfs/b"), b"b").unwrap();
+        assert_eq!(now(), Some(RebuildReason::Game), "changed");
+        // (its files moved away and the folder left, as reported; then the folder, and those it was in, gone too)
+        std::fs::remove_dir_all(dump.join("romfs")).unwrap();
+        assert_eq!(now(), None, "the romfs moved away");
+        std::fs::remove_dir_all(dump.join("exefs")).unwrap();
+        assert_eq!(now(), None, "both moved away");
+        std::fs::remove_dir_all(d.join("games")).unwrap();
+        assert_eq!(now(), None, "the dump's folder gone with those above it");
+        // (what a build must change still asks for the copy; the shaders alone need none)
+        assert_eq!(check(&d, &prof, &p, "b2", no_prepare), Some(RebuildReason::Builder));
+        let mut asked = Vec::new();
+        let mut build = |o: &BuildOptions, why: RebuildReason| {
+            asked.push((why, o.shaders_only, o.game.clone()));
+            Ok(())
+        };
+        let r = ensure_built(&d, &prof, &p, "b1", None, &|_| None, &mut |_, _| {}, &mut build);
+        assert_eq!(r, Ok(Some(RebuildReason::Shaders)));
+        let e = ensure_built(&d, &prof, &p, "b2", None, &no_prepare, &mut |_, _| {}, &mut build).unwrap_err();
+        assert!(e.contains("was not found"), "{e}");
+        assert_eq!(asked, [(RebuildReason::Shaders, true, source)]);
+        // (Streamline's runtime, left out of the last build: the build that adds it waits for the copy too)
+        rec.streamline = Some(crate::runtimes::SL_SKIPPED.into());
+        rec.write(&folder).unwrap();
+        let mods = mods_of(&prof);
+        let current = stamp_of(&prof, &p, "b1", &mods);
+        assert_eq!(rebuild_reason(&current, &folder, &prof, &mods, true, true, no_prepare), None, "Streamline");
+        // (built through a link since removed, the profile naming the same dump itself: the dump is there, and changed)
+        #[cfg(unix)]
+        {
+            let link = d.join("link");
+            for dir in ["romfs", "exefs"] {
+                std::fs::create_dir_all(dump.join(dir)).unwrap();
+            }
+            std::fs::write(dump.join("exefs/main"), b"main").unwrap();
+            std::fs::write(dump.join("romfs/a"), b"a").unwrap();
+            std::os::unix::fs::symlink(&dump, &link).unwrap();
+            let linked = Profile::new(link.clone());
+            rec.game = GameSource::from_path(&link).unwrap();
+            rec.stamp = Some(stamp(&prof, &linked, "b1"));
+            rec.write(&folder).unwrap();
+            std::fs::remove_file(&link).unwrap();
+            assert_eq!(now(), None, "the link gone, the dump named itself");
+            std::fs::write(dump.join("romfs/b"), b"b").unwrap();
+            assert_eq!(now(), Some(RebuildReason::Game), "changed, the link gone");
+            // (the profile naming the link, which leads nowhere once the dump is moved; relative, as a player's may be)
+            std::os::unix::fs::symlink("games/mine/dump", &link).unwrap();
+            std::fs::remove_dir_all(d.join("games")).unwrap();
+            assert_eq!(check(&d, &prof, &linked, "b1", no_prepare), None, "a link to a dump moved away");
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("link", &link).unwrap();
+            assert_eq!(check(&d, &prof, &linked, "b1", no_prepare), Some(RebuildReason::Profile), "a link to itself");
+        }
+        // (a dump the game reads where it is)
+        let note = build_core::game_layout::data(&folder).join(build_core::game_layout::ROMFS_NOTE);
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        std::fs::write(&note, b"dump/romfs").unwrap();
+        assert_eq!(now(), Some(RebuildReason::Game), "read in place");
+        std::fs::remove_file(&note).unwrap();
+        assert_eq!(now(), None);
+        // (the game folder's own romfs emptied, then gone)
+        std::fs::remove_file(folder.join("romfs/a")).unwrap();
+        assert_eq!(now(), Some(RebuildReason::Game), "an empty romfs");
+        std::fs::remove_dir(folder.join("romfs")).unwrap();
+        assert_eq!(now(), Some(RebuildReason::Game), "no romfs");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

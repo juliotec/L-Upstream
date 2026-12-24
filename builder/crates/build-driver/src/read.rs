@@ -270,6 +270,8 @@ fn place_dump(
     let mut remove: Vec<String> = own.iter().map(|f| f.to_string()).collect();
     // (linked whole already, by an earlier build: nothing to make, so an update that changes nothing stays quick)
     if !files.is_empty() && files.iter().all(|rel| fsx::same_file(&from.join(rel), &dir.join(rel))) {
+        // (a folder from before the note said whose it is: said now, while its links can be compared with the dump)
+        crate::folder::note_romfs_made(out);
         return Ok(RomfsPlaced { files: files.len(), remove, ..RomfsPlaced::default() });
     }
     let files = files.len();
@@ -456,6 +458,15 @@ mod tests {
         assert!(crate::folder::romfs_made_here(&out));
         assert!(fsx::same_file(&out.join("romfs/Pack/ZsDic.pack.zs"), &dump.join("Pack/ZsDic.pack.zs")));
         build();
+        // (linked by a builder before the note said whose it is: a build that keeps it notes it, so it is known for the
+        // builder's with the dump gone)
+        swapped(&out, RomfsPlaced { romfs_dir: RomfsDir::Remove, ..RomfsPlaced::default() });
+        crate::folder::Record::new("v1", &game, &[]).write(&out).unwrap();
+        fsx::link_tree(&dump, &out.join("romfs")).unwrap();
+        build();
+        std::fs::rename(&dump, dump.with_extension("away")).unwrap();
+        assert!(crate::folder::romfs_made_here(&out), "noted by the build that kept it");
+        std::fs::rename(dump.with_extension("away"), &dump).unwrap();
         // (an empty one, as a stopped build or the player's mkdir leaves it: nothing to lose, made the builder's)
         fsx::remove_tree(&out.join("romfs")).unwrap();
         std::fs::remove_file(out.join(crate::folder::RECORD_FILE)).unwrap(); // (its note: the record's files)

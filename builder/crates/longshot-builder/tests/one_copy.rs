@@ -168,3 +168,80 @@ fn installed_versions_reuse_their_own_builds_with_one_profile() {
     }
     fs::remove_dir_all(home).unwrap();
 }
+
+/// A dump moved away after its build (#4061): a game folder with the dump's romfs in it is played as it is, with
+/// nothing said; a .nup moved away, and a dump the game reads where it is, are still asked for.
+#[cfg(unix)]
+#[test]
+fn a_play_goes_on_without_a_dump_whose_romfs_is_in_the_game_folder() {
+    use build_driver::{GameSource, folder, folder::Record, play};
+    use serde_json::{Value, json};
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+    let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dump-moved");
+    let _ = fs::remove_dir_all(&home);
+    let (version, profile) = (home.join("version"), home.join("profile"));
+    let build = version.join("builds/default");
+    let (dump, nup) = (home.join("dump"), home.join("game.nup"));
+    for dir in [&profile, &build.join("romfs"), &dump.join("romfs"), &dump.join("exefs")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(dump.join("exefs/main"), b"main").unwrap();
+    fs::write(dump.join("romfs/a"), b"a").unwrap();
+    fs::write(&nup, b"nup").unwrap();
+    fs::hard_link(dump.join("romfs/a"), build.join("romfs/a")).unwrap();
+    let builder = version.join("Longshot");
+    fs::hard_link(env!("CARGO_BIN_EXE_longshot-builder"), &builder).unwrap();
+    let program = play::game_program(&build);
+    fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let meta = fs::metadata(&builder).unwrap();
+    let mtime = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let stamp = format!("dev {} {} {mtime}", env!("CARGO_PKG_VERSION"), meta.len());
+
+    let built_from = |game: &Path| {
+        let text = json!({"v":1,"game":game,"prepare_shaders":false}).to_string();
+        fs::write(profile.join("profile.json"), text).unwrap();
+        let p = play::Profile::read(&profile).unwrap().unwrap();
+        let mut record = Record::new("test", &GameSource::from_path(game).unwrap(), &[]);
+        record.stamp = Some(play::stamp(&profile, &p, &stamp));
+        record.write(&build).unwrap();
+        folder::note_romfs_made(&build);
+    };
+    let played = || {
+        let out = Command::new(&builder)
+            .args(["play", "--output", "json", "--builds-dir", "builds", "--profile"])
+            .arg(&profile)
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("LONGSHOT_CACHE", home.join("cache"))
+            .env("HOS_HEADLESS", "1")
+            .output()
+            .unwrap();
+        let events: Vec<Value> =
+            String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let of = |kind: &str| events.iter().filter(|e| e["type"] == kind).cloned().collect::<Vec<_>>();
+        let rebuild = of("play_plan").first().map(|e| e["rebuild"].clone());
+        let notices = events.iter().filter(|e| e["code"] == "play_notice").count();
+        (out.status.code(), rebuild, notices)
+    };
+    let as_built = (Some(0), Some(Value::Null), 0);
+    built_from(&dump);
+    assert_eq!(played(), as_built, "the dump there");
+    // (its two folders moved away, as reported; then the dump's folder too)
+    fs::remove_dir_all(dump.join("romfs")).unwrap();
+    fs::remove_dir_all(dump.join("exefs")).unwrap();
+    assert_eq!(played(), as_built, "its folders moved away");
+    fs::remove_dir(&dump).unwrap();
+    assert_eq!(played(), as_built, "the dump gone");
+    // (read where it is: the game needs it)
+    let note = build_core::game_layout::data(&build).join(build_core::game_layout::ROMFS_NOTE);
+    fs::create_dir_all(note.parent().unwrap()).unwrap();
+    fs::write(&note, dump.join("romfs").to_str().unwrap()).unwrap();
+    assert_eq!(played().0, Some(121), "a dump read in place");
+    fs::remove_file(&note).unwrap();
+    built_from(&nup);
+    assert_eq!(played(), as_built, "the .nup there");
+    fs::remove_file(&nup).unwrap();
+    assert_eq!(played().0, Some(121), "the .nup gone");
+    fs::remove_dir_all(home).unwrap();
+}

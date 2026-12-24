@@ -1141,9 +1141,11 @@ pub fn run_with(
         }
     };
     // (the copy the profile names gone (moved, renamed, its drive not there): said before anything reads it, and in
-    // the builder's windows chosen again, the profile's other choices kept)
+    // the builder's windows chosen again, the profile's other choices kept; not when the game folder plays without it,
+    // a dump's romfs being in it)
     if let Some(game) = p.game_in(&profile)
         && !game.exists()
+        && !plays_as_built(&version, &profile, modpack.as_deref(), &p, upscalers.as_deref(), builder)
     {
         match crate::after::game_missing(&version, &game, &p, upscalers.as_deref()) {
             SetUp::Chosen(set) => match profile_for(&profile, &set, &|| SetUp::NoWindow) {
@@ -1261,6 +1263,28 @@ pub fn run_with(
         ),
         None => status,
     }
+}
+
+/// Whether a play of profile `p` (at `profile`, or its mod pack `modpack`), with the version's own upscalers when it
+/// has them, reads nothing of the player's copy: its game folder is current, or only its shaders are not.
+fn plays_as_built(
+    version: &Path,
+    profile: &Path,
+    modpack: Option<&str>,
+    p: &Profile,
+    upscalers: Option<&[Upscaler]>,
+    builder: &str,
+) -> bool {
+    let dir = match modpack.map(|name| modhook::packs::resolve(profile, name)) {
+        None => profile.to_path_buf(),
+        Some(Ok(dir)) => dir,
+        Some(Err(_)) => return false,
+    };
+    let mut p = p.clone();
+    if let Some(modules) = upscalers {
+        p.upscalers = modules.to_vec();
+    }
+    matches!(play::check(version, &dir, &p, builder, build_driver::env), None | Some(RebuildReason::Shaders))
 }
 
 /// The same check as the launcher's version picker, using the selected builder and store.

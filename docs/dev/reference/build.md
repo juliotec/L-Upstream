@@ -55,8 +55,9 @@ longshot-builder dev image | index | compile ...                 # one stage at 
 `dev.py builder -- build --game ... --out ...` puts the `dev` in itself.
 
 `--game` is a .nup, a .nx with an [executable tree](builder.md#the-romfs-read-in-place), or a folder with `romfs/` and `exefs/` in it (an unpacked dump: a developer's; its romfs is
-hard-linked into the game folder, or, where it can't be, as across drives, read from the dump in place, which then has
-to stay where it is: never copied, but from a Windows network share, which the game's sandbox can't read). A game folder built from a .nup reads its romfs from the .nup
+hard-linked into the game folder, which then plays with the dump moved away, or, where it can't be, as across drives,
+read from the dump in place, which then has to stay where it is: never copied, but from a Windows network share, which
+the game's sandbox can't read). A game folder built from a .nup reads its romfs from the .nup
 in place: **keep the .nup where it was**, or the game stops with `nup_moved`. The same .nup moved elsewhere is
 pointed at with `longshot-builder dev index --game <its new place> --out <the game folder>`: the index is made again for
 it and the folder's record names it, once its size and table of contents are found to be the ones the folder was built
@@ -355,7 +356,10 @@ command first, the builder plays:
    time; the key of the profile's copy (by its canonical path), upscalers and language, and of Streamline's runtime
    when the profile takes it; the copy's size and time; the code mods' stamp when the Mod API gives one), and it
    is compared with now, then the shaders' key with this PC's drivers and GPUs (`shaders::would_prepare`, no Vulkan
-   call; with `prepare_shaders` off, never a reason). A few stats and small reads (the fast check's line on stderr
+   call; with `prepare_shaders` off, never a reason). An unpacked dump that is gone, or lacks its `romfs` or its
+   `exefs/main`, is no reason to build while the game folder has the dump's romfs in it. Any other reason to build
+   still needs the dump back, and says so; Streamline's runtime or an upscaler left out of the last build waits for it.
+   A few stats and small reads (the fast check's line on stderr
    gives its time from the program's start).
 3. `build_driver::play::ensure_built` acts only when the check says so (not built, built for no profile, another
    builder, the profile's copy, upscalers, language or Streamline choice changed, the copy itself changed, Streamline's
