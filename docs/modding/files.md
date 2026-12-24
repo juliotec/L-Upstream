@@ -400,7 +400,7 @@ content module writes one for every language the game has. Where no mod serves t
 the PC (the microphone hint), so that wording stays.
 
 **Flags** (`"flags"`): the game's flag list (`GameData/GameDataList.Product.<n>.byml.zs`) keeps its flags in a list for
-each kind, each named by the MurmurHash3 x86 32 of its name. Only `add`:
+each kind, each named by the MurmurHash3 x86 32 of its name. `add` puts one more in:
 
 ```json
 { "target": "GameData/GameDataList.Product.110.byml.zs",
@@ -426,9 +426,35 @@ has already does not add. `"saved"` on any other kind is refused: such a flag wo
 not yet seen in a game run ([content.md](content.md#saved-flags)). A content module's `patch` with one needs the permission
 `save.flags`; [`flag`](content.md#saved-flags) with `saved: true` writes one for your own placement.
 
+`item` gives a new item the flags of the game's item it is made from:
+
+```json
+{ "op": "item", "name": "Weapon_M37444242_Blade", "from": "Weapon_Sword_Kokiri", "saved": true }
+```
+
+The pouch looks an item up in the list's structs (`IsGet`, which names each item's `IsGet.<item>` flag, and others), and
+takes no item they do not name. In each struct that names `from`, the op adds a member named `name` that holds a copy of
+`from`'s flag, kept in the save as that one is: `IsGet.<name>` in `IsGet`, else `<name>.<the struct's hash in hex>`, and
+a struct flag's members copied the same way. When one of the flags cannot be copied, or the list has a flag of a copy's name already,
+the op adds nothing and the log says why. An item has the flags of one item: the same op again adds nothing, and one
+with another `from` for an item the list has already is refused. `item` ops apply after the file's other ops, so an item a
+mod adds to the structs with `ops` of its own keeps those flags. A `from` that no struct names fails the op, unless it
+has `"optional": true`: many of the game's own items, `Obj_Bomb` or `Obj_Dungeon_SmallKey`, are in none, and a copy of
+one is then known no better than it.
+
+`"saved": true` says that the op adds to what the game saves: only a content module's `patch` may have it, with the
+permission `save.flags`, and a file in your own `patches/` with it is not used. Without it the op adds nothing, and the
+log says that the bag cannot hold the item. An item with flags of the session alone would go in the bag and be gone after
+a load, while the item button, which the game saves, still let Link use the item it is made from.
+
+A content module's [`item`](content.md#items) writes the op for its items. A mod that uses the op itself adds
+`"content.patch.flagItem"` to [`requires`](manifest.md#dependencies): an older Longshot refuses the whole patch file and
+still loads the mod.
+
 Conflicts are as for keys: two mods adding one row's key, setting one path of one row, placement or rail, one label,
 or adding one flag's name, to different values are named, the lower mod's used. Two mods giving one placement different
-rails are one too; two links of one placement to different placements both apply.
+rails are one too; two links of one placement to different placements both apply. Two mods' `item` ops that give one
+item two different `from`s are one too, and there the higher mod's is used.
 
 ### Deferred ops: `where` and relative values
 
@@ -595,7 +621,8 @@ new values for their params, by the flow's own event names, so the mod ships no 
 - A mod that uses `switch`, `subflow`, `entry` or `actor` adds `"content.patch.flowCalls"` to
   [`requires`](manifest.md#dependencies), as with `"content.patch.flowActor"` above: an older Longshot refuses the whole
   patch file and still loads the mod, whose talk would then be the game's own, or none. A mod whose `action` or `params`
-  op names a content flag by its id adds it too: an older Longshot writes that text into the flow as it is.
+  op names a content flag by its id adds it too: an older Longshot writes that text into the flow as it is. (The
+  nightlies from 1900 to 1912 have these ops and not yet the name.)
 - An event is named by its name in the flow (`"Event171"`), by an `id` an op before it in the same patch gave, or by
   `"@<entry point>"`: where that entry point starts (`"@Talk"`, an NPC's talk, whatever its first event's name; after
   a check put before it, the check). Each op's
@@ -628,7 +655,7 @@ and a content module lower in the list reads it as any other. It may be made fro
 files that name each other are not made, and the log says so. When two mods make one target from different files, the
 file of the mod higher in the list is used for both, and the log names them. A mod that uses `from` adds
 `"content.patch.from"` to [`requires`](manifest.md#dependencies): an older Longshot refuses the whole patch file and
-still loads the mod.
+still loads the mod. (The nightlies from 1900 to 1912 have `from` and not yet the name.)
 
 An NPC that talks through a flow of its own starts from a game talk whose only character is the one who started it
 (`Npc_EventStarter`), so that no other character of the game is cast in, its `entry` op starting `Talk` at its own

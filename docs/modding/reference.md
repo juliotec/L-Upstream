@@ -4483,7 +4483,7 @@ Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `change
 item(def: value) -> string
 ```
 
-A new item: an actor copied from an existing item (`from`) with its own parameters, model, name and description, and the pouch's row for it. Its game name is what `items.grant` and `items.held` take (or its id, `owner/name:local`). `slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC: **Preview**, not yet seen in a game run. `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu).
+A new item: an actor copied from an existing item (`from`) with its own parameters, model, name and description, and the pouch's row for it. Its game name is what `items.grant` and `items.held` take (or its id, `owner/name:local`). Link's bag takes it only when the mod holds `save.flags`. `slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC (left out, the icon of the item it is made from). `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu).
 
 | | |
 |---|---|
@@ -11051,6 +11051,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.particleLimit` | function |
 | `content.patch` | function |
 | `content.patch.assetSources` | option |
+| `content.patch.flagItem` | option |
 | `content.patch.flowActor` | option |
 | `content.patch.flowCalls` | option |
 | `content.patch.from` | option |

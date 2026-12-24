@@ -48,9 +48,11 @@
 //! - `"texts"`: entries of a message file inside a text archive, by `"label"`: `"file"` names the member; `set` gives the
 //!   label `"text"`, `remove` takes it out; `"create": true` makes the file when the archive lacks it. Applied by
 //!   [`crate::text`], not here.
-//! - `"flags"`: new flags in the game's flag list (only `add`): `"name"`, `"kind"` (bool, int, float, uint, enum, string,
+//! - `"flags"`: new flags in the game's flag list: `add`, `"name"`, `"kind"` (bool, int, float, uint, enum, string,
 //!   bool64), `"default"`, `"values"` (an enum's names), `"reset"`; a bool64 is a saved flag (`"saved": true`) named by
-//!   its 64-bit key. See [`FlagKind`] and the C header's long comment, kept in docs/modding/files.md.
+//!   its 64-bit key; `item`, `"name"`, `"from"` and `"saved": true`, gives a new item the flags of the game's item it is
+//!   made from. See
+//!   [`FlagKind`] and the C header's long comment, kept in docs/modding/files.md.
 //!
 //! - `"flow"`: new events in an event flow (`Event/EventFlow/<name>.bfevfl.zs`), by the flow's own event names:
 //!   `action` (`"id"`, `"actor"`, `"action"`, `"params"`, `"next"`), `branch` (`"id"`, `"before"`, `"flag"`,
@@ -89,7 +91,7 @@ mod apply;
 mod parse;
 pub(crate) mod value;
 
-pub(crate) use apply::glob;
+pub(crate) use apply::{NOT_KEPT, glob};
 pub use apply::{apply, apply_sound_list_op, sound_list_holds, sound_list_needs};
 
 use std::collections::BTreeMap;
@@ -523,11 +525,14 @@ pub fn check(text: &[u8]) -> Result<(), PatchError> {
     Patch::parse(text).map(|_| ())
 }
 
-/// The saved flags (kind bool64) of a patch file: how many, 0 when it is not one.
+/// The ops of a patch file that add to what the game saves (a bool64 flag, an item's saved flags): how many, 0 when it is
+/// not a patch file.
 #[must_use]
 pub fn saved_flags(text: &[u8]) -> usize {
     match Patch::parse(text) {
-        Ok(p) if p.kind == PatchKind::Flags => p.ops.iter().filter(|o| o.flag == Some(FlagKind::Bool64)).count(),
+        Ok(p) if p.kind == PatchKind::Flags => {
+            p.ops.iter().filter(|o| o.flag == Some(FlagKind::Bool64) || item_saved(o)).count()
+        }
         _ => 0,
     }
 }
@@ -669,10 +674,14 @@ fn conflicts_in_up_to(
                     let list = both_add && read.map_or_else(|| appends(oa), |d| apply::into_list(d, a, oa));
                     // (into a map, two adds have one effect only of one value: "-" is a key there)
                     let same = if both_add && read.is_some() { same_value(oa, ob) } else { same_effect(oa, ob) };
+                    // (two item ops of one item: the same when from the same item, else the first's flags stay)
+                    let items = item_from(a, oa).zip(item_from(b, ob));
+                    let same = items.map_or(same, |(x, y)| x == y);
                     if list || same {
                         continue;
                     }
-                    let (loser, winner) = if both_add && read.is_some() { (j, i) } else { (i, j) };
+                    let first = items.is_some() || both_add && read.is_some();
+                    let (loser, winner) = if first { (j, i) } else { (i, j) };
                     let path = if oa.parts.len() <= ob.parts.len() { &oa.path } else { &ob.path };
                     if out.iter().any(|c| c.loser == loser && c.winner == winner && &c.path == path) {
                         continue;
@@ -683,6 +692,21 @@ fn conflicts_in_up_to(
         }
     }
     out
+}
+
+/// The game's item an item op of a flags patch copies the flags of; `None` for any other op.
+fn item_from<'a>(p: &Patch, o: &'a PatchOp) -> Option<&'a str> {
+    let raw = o
+        .raw
+        .as_deref()
+        .filter(|r| p.kind == PatchKind::Flags && r.get("op").and_then(Value::as_str) == Some("item"))?;
+    raw.get("from").and_then(Value::as_str)
+}
+
+/// Whether an op is an item op that adds its item's flags, which the game then saves (`"saved": true`).
+pub(crate) fn item_saved(o: &PatchOp) -> bool {
+    let is = |r: &&Value| r.get("op").and_then(Value::as_str) == Some("item");
+    o.raw.as_deref().filter(is).is_some_and(|r| r.get("saved") == Some(&Value::Bool(true)))
 }
 
 /// `a`'s path is `b`'s or one of its parents.
@@ -1293,8 +1317,10 @@ mod tests {
     fn saved_flags_counts_bool64s() {
         let t = br#"{"target": "GameData/GameDataList.Product.1.byml.zs", "flags": [
             {"op": "add", "name": "0x1a2b3c4d5e6f7081", "kind": "bool64", "saved": true},
+            {"op": "item", "name": "Item_M1_X", "from": "Item_Hookshot", "saved": true},
+            {"op": "item", "name": "Item_M1_Y", "from": "Item_Hookshot"},
             {"op": "add", "name": "M1.X", "kind": "bool"}]}"#;
-        assert_eq!(saved_flags(t), 1);
+        assert_eq!(saved_flags(t), 2);
         assert_eq!(saved_flags(b"{"), 0);
         assert!(check(t).is_ok());
     }

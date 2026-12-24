@@ -78,8 +78,7 @@ impl<'a> Recipe<'a> {
 /// name ends in `.ktx2`) made a BNTX whose texture is named for the output `rel` (its file name without `.bntx.zs`),
 /// encoded as the recipe says. Or why not, naming the file.
 pub fn make_bntx(rel: &str, bc7: bool, srgb: bool, file: &str, image: &[u8]) -> Result<Vec<u8>, String> {
-    let base = rel.rsplit('/').next().unwrap_or(rel);
-    let name = base.strip_suffix(".bntx.zs").or_else(|| base.strip_suffix(".bntx")).unwrap_or(base);
+    let name = texture_name(rel);
     let img = if file.to_ascii_lowercase().ends_with(".ktx2") {
         ktx2::decode_rgba(image, SIDE).map_err(|e| format!("{file}: {e}"))?
     } else {
@@ -92,6 +91,21 @@ pub fn make_bntx(rel: &str, bc7: bool, srgb: bool, file: &str, image: &[u8]) -> 
         (false, false) => bntx::format::RGBA8_UNORM,
     };
     bntx::from_rgba(name, format, [2, 3, 4, 5], &img.rgba, img.width, img.height).map_err(|e| format!("{file}: {e}"))
+}
+
+/// The texture an output's file holds: its file name without `.bntx.zs`.
+fn texture_name(rel: &str) -> &str {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    base.strip_suffix(".bntx.zs").or_else(|| base.strip_suffix(".bntx")).unwrap_or(base)
+}
+
+/// A game's one-texture BNTX (`file`) with its texture named for the output `rel`, its picture as it is: the game's icons
+/// are each named as their file. `None` when it is not one this writes (not a plain 2D texture, or another layout).
+#[must_use]
+pub fn renamed_bntx(rel: &str, file: &[u8]) -> Option<Vec<u8>> {
+    let t = bntx::info(file).filter(|t| t.depth == 1 && t.layers == 1)?;
+    let data = file.get(t.data as usize..(t.data + t.size) as usize)?;
+    bntx::write_tiled(texture_name(rel), t.format, t.width, t.height, t.levels, t.bh_log2, t.comp, data).ok()
 }
 
 #[cfg(test)]
@@ -135,6 +149,15 @@ mod tests {
         let b = make_bntx("romfs/Tex/Mine_1.bntx.zs", true, false, "skin.KTX2", &ktx).unwrap();
         assert_eq!(bntx::info(&b).unwrap().format, bntx::format::BC7_UNORM);
         assert!(make_bntx("romfs/Tex/X.bntx.zs", true, true, "skin.png", b"no").unwrap_err().starts_with("skin.png: "));
+    }
+
+    #[test]
+    fn a_games_texture_is_named_for_its_output_and_its_picture_kept() {
+        let px: Vec<u8> = (0..20 * 12 * 4).map(|i| (i * 31 % 256) as u8).collect();
+        let named = |name| bntx::from_rgba(name, bntx::format::BC7_SRGB, [2, 3, 4, 5], &px, 20, 12).unwrap();
+        let b = renamed_bntx("romfs/UI/Tex/Icon/Item_M1_Hook.bntx.zs", &named("Item_Hookshot")).unwrap();
+        assert!(b == named("Item_M1_Hook"), "the same file as the texture written under that name");
+        assert_eq!(renamed_bntx("romfs/UI/Tex/Icon/X.bntx.zs", b"no texture"), None);
     }
 
     #[test]

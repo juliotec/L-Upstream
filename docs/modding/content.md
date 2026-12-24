@@ -481,6 +481,27 @@ shows it after the get message) and `getMessage` (its `_GetMessage`; the name wh
 `ActorMsg/PouchContent.msbt` of every language. An item with none of the three has no texts at all, and a chest that
 gives it may wait for them for ever (not tried in a game run): give it a name.
 
+**An item for Link's bag needs the permission [`save.flags`](permissions.md)**: put it in your `permissions`. The game
+remembers what Link has by flags in its save, and the bag takes an item like the Kokiri Sword only when the game's flag
+list knows it. With `save.flags`, your item gets a copy of each flag the list has for the item it is made from (an
+[`item` op](files.md#rows-placements-texts-flags-and-rails)): it goes in the bag as that one does and is saved as that
+one is. The game then plays in [a save folder of your mod's own](storage.md#a-mods-own-save-folder), so the player's own
+saves stay as they are, and a player who adds your mod starts on a new save there.
+
+Without `save.flags` your item gets no flag. The bag refuses it (`items.grant` waits, `items.held` stays 0), and the log
+names it at each start: `Link's bag cannot hold Weapon_M37444242_Blade: that needs save.flags`. The
+rest of the item is still made: its actor, texts, model and icon. An item made from one the list has no flags for, such
+as `Obj_Bomb`, needs none, and is as it was.
+
+On an older Longshot the bag refuses the item with the permission too: a mod that needs it there adds
+`"content.patch.flagItem"` to [`requires`](manifest.md#dependencies).
+
+If your mod adds these flags with a patch of its own, as the API guide once said to, you can drop that patch. A mod that
+keeps it still works as before: an item with members of its own in the list gets no copies.
+
+With your mod off, the game plays in another save folder: the save with your items stays as it was, and is there again
+when your mod is back on.
+
 ### A slot and an icon in the pause menu
 
 ```ts
@@ -506,13 +527,22 @@ looks for `Pa_<mod word>_Beacon`. Until the layout supplies that button, the ite
 the donor keeps its own button. Require `content.item.independentSlot` in the manifest. When migrating a hand-written
 selector patch, remove its extra row for the item.
 
-`icon` is a PNG of yours, made the game's icon texture on the player's PC as a [skin](#components)'s images are, under
-your item's name: the menu finds an item's icon by its actor's name (`UI/Tex/Icon/<name>` and its shadow
-`UI/Tex/IconSh/<name>_Sh`). `shadow` is the shadow's own image (the icon's when left out). Any size; square, as the
-game's are.
+Left out, your item has the icon of the item it is made `from` (the game's file, or the image of an item of yours). Give
+`icon` to tell the two apart: a PNG of yours, made the game's icon texture on the player's PC as a [skin](#components)'s
+images are, under your item's name. The menu finds an item's icon by its actor's name (`UI/Tex/Icon/<name>` and its
+shadow `UI/Tex/IconSh/<name>_Sh`; the arrows, the hammer and `Item_Ocarina_Time` have a second one,
+`<name>_PouchIcon`, which your image is used for too). `shadow` is the shadow's own image (the icon's when left out).
+Any size; square, as the game's are. Your mod's own file at one of those paths (`romfs/UI/Tex/Icon/<name>.bntx.zs`), or
+an [`alias`](#a-game-file-at-another-path-alias) to it, is used instead. On an older Longshot an item with no `icon` has
+an empty square.
 
-**Preview**: no game run has shown an item of a mod in a slot with its icon, nor which of a slot's actors the menu shows
-when Link has two. Items that need no slot (rupees, an item a script reads with `items.held`) work without either.
+With two of a slot's items in Link's bag, the menu showed the game's hookshot and not the new one in the one game run
+that tried it (**Preview**). Items that need no slot (rupees, an item a script reads with `items.held`) work without either.
+
+Known limit: the square can be empty although Link has your item (seen with an item made from the boomerang), and your
+item can leave the square of the game's item it is made from empty while Link has only the game's (seen with the
+hookshot, also with no item of yours in the bag). Both are still in the bag. Which items it happens to changes with the
+number of new items the running mods add.
 
 ## Models
 
@@ -1600,6 +1630,5 @@ Not in the game at all yet:
 - More than one path a schedule ([Paths and patrols](#not-yet-for-paths)).
 - Control tags the game has no tag for (`{pause}`, `{name}`), and colours other than the key-word highlight: the numbered
   form (`{tag:...}`) writes any tag the game's own texts use.
-- Saved flags of the kinds other than `bool64` (`save.flags`): a new item the game would remember by a flag of its own
-  (`IsGet.<actor>`). A saved flag of those kinds moves the save's offsets, which needs a fix-up of the save's layout and
-  a game run first. Your other flags are the session's.
+- Saved flags of your own of the kinds other than `bool64` (`save.flags`). Your other flags are the session's; the flags
+  of your [items](#items) are saved.

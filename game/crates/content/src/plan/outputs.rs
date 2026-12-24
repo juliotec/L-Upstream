@@ -87,6 +87,19 @@ pub fn animation_path(name: &str) -> String {
     format!("Model/{name}.anim.bfres.zs")
 }
 
+/// What starts the `from` of an item's icon made of the game's: the RomFS path of the game's file after it, served with its
+/// texture named for the new file.
+pub const GAME_ICON: &str = "game-icon:";
+
+/// The RomFS path of an item's icon, or of its shadow; `second` is `"_PouchIcon"` for its other icon, else empty.
+fn icon_path(item: &str, second: &str, shadow: bool) -> String {
+    if shadow {
+        format!("UI/Tex/IconSh/{item}{second}_Sh.bntx.zs")
+    } else {
+        format!("UI/Tex/Icon/{item}{second}.bntx.zs")
+    }
+}
+
 /// The clip a run plays: every one of the game's actors whose schedule asks for `MovingAS: "Run"` has one of these in
 /// its animation files (its people `Def_Move_Run`, its animals `Move_Run`), and most of its people have neither.
 pub const RUN_CLIPS: [&str; 2] = ["Def_Move_Run", "Move_Run"];
@@ -532,6 +545,7 @@ impl Content {
         self.tree_specs(&mut o);
         self.assets(&mut o);
         self.aliases(&mut o);
+        self.base_icons(&mut o, g);
         if let Some(p) = pouch {
             o.emit("patches/pouch.json", p);
         }
@@ -1572,6 +1586,22 @@ impl Content {
             any += 1;
             flag_op(&mut b, e.src(), &e.name);
         }
+        // (each new item given every member its game item has in the flag list's structs, each holding a copy of that
+        // item's flag: the pouch's add looks an item up in them (IsGet's and the others'), and takes nothing of an item
+        // they do not name. Optional: many of the game's items, Obj_Bomb or Obj_Dungeon_SmallKey, are in none of them,
+        // and a copy of one is then as that one is. The flags are saved as that item's are, so they are added only for a mod
+        // that may add to what the game saves; for another the op adds nothing, and its line in the log says why)
+        let saved = if self.saved_allowed { ", \"saved\": true" } else { "" };
+        for e in self.decls.iter().filter(|e| e.kind == Kind::Item) {
+            b.s(if any > 0 { ",\n  " } else { "\n  " });
+            any += 1;
+            b.s("{\"op\": \"item\", \"name\": ");
+            b.js(&e.name);
+            b.s(", \"from\": ");
+            b.js(str_field(&e.json, "from").unwrap_or_default());
+            b.s(saved);
+            b.s(", \"optional\": true}");
+        }
         b.s("\n]}\n");
         if any > 0 {
             o.emit("patches/flags.json", b);
@@ -1820,6 +1850,28 @@ impl Content {
         }
     }
 
+    /// The icon files the game has for the item each new one is made from, under the new item's name: the menu finds an
+    /// item's icon by its name, and shows an empty square for one with none. Of an item with an "icon", or made from one
+    /// of the mod's with one, that image. Last: a path the mod's declarations make already is theirs.
+    fn base_icons(&self, o: &mut Out<'_>, g: &Game<'_>) {
+        let Some(files) = g.files else { return };
+        for e in self.decls.iter().filter(|e| e.kind == Kind::Item) {
+            let icon = self.copied(&e.name).find_map(|own| own.json.get("icon"));
+            let base = self.base_of(&e.name);
+            // (a few of the game's items have a second icon, `<name>_PouchIcon`: the arrows, the hammer, the ocarina)
+            for (second, shadow) in [("", false), ("", true), ("_PouchIcon", false), ("_PouchIcon", true)] {
+                let game = icon_path(base, second, shadow);
+                let path = format!("romfs/{}", icon_path(&e.name, second, shadow));
+                let own = icon.and_then(|i| icon_file(i, shadow));
+                if (second.is_empty() && own.is_some() || files.has(&game))
+                    && !o.files.iter().any(|f| f.path.eq_ignore_ascii_case(&path))
+                {
+                    o.copy(path, own.map_or_else(|| format!("{GAME_ICON}{game}"), |f| format!("bntx:bc7-srgb:{f}")));
+                }
+            }
+        }
+    }
+
     /// The mod's own files the outputs copy (or make by a recipe).
     fn assets(&self, o: &mut Out<'_>) {
         for e in &self.decls {
@@ -1854,11 +1906,11 @@ impl Content {
                         // (the icon and its shadow, each a PNG made a BNTX named as its file)
                         let (main, shadow) = (icon_file(icon, false), icon_file(icon, true));
                         o.copy(
-                            format!("romfs/UI/Tex/Icon/{}.bntx.zs", e.name),
+                            format!("romfs/{}", icon_path(&e.name, "", false)),
                             format!("bntx:bc7-srgb:{}", main.unwrap_or_default()),
                         );
                         o.copy(
-                            format!("romfs/UI/Tex/IconSh/{}_Sh.bntx.zs", e.name),
+                            format!("romfs/{}", icon_path(&e.name, "", true)),
                             format!("bntx:bc7-srgb:{}", shadow.unwrap_or_default()),
                         );
                     }
@@ -3755,6 +3807,105 @@ mod tests {
                 .outputs(&Game { files: Some(&stand_in), ..Game::default() })
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_new_item_gets_the_flags_the_pouch_knows_its_game_item_by() {
+        // (the pouch's add looks an item up in the structs of the game's flag list, IsGet and others: an item they do
+        // not name is not taken, as if the pouch were full)
+        let mut c = Content::new("me/blades", "");
+        let name = c.declare("item", br#"{"id": "Blade", "from": "Weapon_Sword_Kokiri"}"#).unwrap();
+        let list = "GameData/GameDataList.Product.1.byml.zs";
+        let out = c.outputs(&Game { game_data_list: Some(list), ..Game::default() }).unwrap();
+        let flags = text_of(&out, "patches/flags.json");
+        let op = |saved: &str| {
+            format!(r#"{{"op": "item", "name": "{name}", "from": "Weapon_Sword_Kokiri"{saved}, "optional": true}}"#)
+        };
+        assert!(flags.contains(&op(r#", "saved": true"#)), "{flags}");
+        crate::patch::check(flags.as_bytes()).unwrap();
+        // (a mod that may not add to what the game saves: the op adds no flag, and the log says why)
+        c.allow_saved(false);
+        let out = c.outputs(&Game { game_data_list: Some(list), ..Game::default() }).unwrap();
+        let flags = text_of(&out, "patches/flags.json");
+        assert!(flags.contains(&op("")), "{flags}");
+        assert_eq!(crate::patch::saved_flags(flags.as_bytes()), 0);
+        // (an actor that is no item: none)
+        let mut c = Content::new("me/blades", "");
+        c.declare("actor", br#"{"id": "Guard", "from": "Npc_Villager"}"#).unwrap();
+        let out = c.outputs(&Game { game_data_list: Some(list), ..Game::default() }).unwrap();
+        assert!(!out.iter().any(|o| o.path == "patches/flags.json"));
+    }
+
+    /// A game that has these files, and nothing in them.
+    struct Has(&'static [&'static str]);
+
+    impl GameFiles for Has {
+        fn model_of(&self, name: &str) -> Result<GameModel, String> {
+            Err(format!("no model {name}"))
+        }
+        fn file(&self, path: &str) -> Option<Vec<u8>> {
+            self.0.contains(&path).then(Vec::new)
+        }
+        fn schedule_of(&self, actor: &str) -> Result<GameSchedule, String> {
+            Err(format!("no actor {actor}"))
+        }
+        fn animations_of(&self, actor: &str) -> Result<Vec<String>, String> {
+            Err(format!("no actor {actor}"))
+        }
+        fn plays(&self, _: &[String], _: &[&str]) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_new_item_with_no_icon_shows_its_game_items() {
+        // (the menu finds an item's icon by its name: a new item with no file of its name is an empty square)
+        const GAME: Has = Has(&[
+            "UI/Tex/Icon/Item_Hammer.bntx.zs",
+            "UI/Tex/Icon/Item_Hammer_PouchIcon.bntx.zs",
+            "UI/Tex/IconSh/Item_Hammer_Sh.bntx.zs",
+        ]);
+        let icons = |defs: &[(&str, &str)]| {
+            let mut c = Content::new("me/tools", "");
+            for (kind, def) in defs {
+                c.declare(kind, def.as_bytes()).unwrap();
+            }
+            let word = c.word().to_owned();
+            let out = c.outputs(&Game { files: Some(&GAME), ..Game::default() }).unwrap();
+            let icons = out.into_iter().filter(|f| f.path.starts_with("romfs/UI/Tex/Icon"));
+            let from = |f: OutputFile| if let OutputFile::Copy { from } = f { from } else { panic!("a copy") };
+            icons.map(|f| (f.path.replace(&word, "W"), from(f.file))).collect::<Vec<_>>()
+        };
+        let own = |v: &[(&str, &str)]| v.iter().map(|(p, f)| ((*p).to_owned(), (*f).to_owned())).collect::<Vec<_>>();
+        let hammer = ("item", r#"{"id": "Maul", "from": "Item_Hammer"}"#);
+        assert_eq!(
+            icons(&[hammer]),
+            own(&[
+                ("romfs/UI/Tex/Icon/Item_W_Maul.bntx.zs", "game-icon:UI/Tex/Icon/Item_Hammer.bntx.zs"),
+                ("romfs/UI/Tex/IconSh/Item_W_Maul_Sh.bntx.zs", "game-icon:UI/Tex/IconSh/Item_Hammer_Sh.bntx.zs"),
+                (
+                    "romfs/UI/Tex/Icon/Item_W_Maul_PouchIcon.bntx.zs",
+                    "game-icon:UI/Tex/Icon/Item_Hammer_PouchIcon.bntx.zs"
+                ),
+            ]),
+            "each the game has, and no other"
+        );
+        // (its own image wins, for the item's second icon too, and an item made from it shows it)
+        let painted = ("item", r#"{"id": "Maul", "from": "Item_Hammer", "icon": "maul.png"}"#);
+        let copy = |defs: &[(&str, &str)], id: &str| {
+            icons(defs).into_iter().filter(|(p, _)| p.contains(id)).map(|(_, f)| f).collect::<Vec<_>>()
+        };
+        assert_eq!(copy(&[painted], "Maul"), ["bntx:bc7-srgb:maul.png"; 3]);
+        let word = Content::new("me/tools", "").word().to_owned();
+        let second = format!(r#"{{"id": "Twin", "from": "Item_{word}_Maul"}}"#);
+        assert_eq!(copy(&[painted, ("item", &second)], "Twin"), ["bntx:bc7-srgb:maul.png"; 3]);
+        // (an alias to its icon's path is the mod's choice)
+        let to =
+            format!(r#"{{"from": "UI/Tex/Icon/Item_Bomb.bntx.zs", "to": "UI/Tex/Icon/Item_{word}_Maul.bntx.zs"}}"#);
+        assert_eq!(copy(&[hammer, ("alias", &to)], "Maul.")[0], "game:UI/Tex/Icon/Item_Bomb.bntx.zs");
+        // (an item the game has no icon of, and an actor that is no item: none)
+        assert!(icons(&[("item", r#"{"id": "Pebble", "from": "Item_Pebble"}"#)]).is_empty());
+        assert!(icons(&[("actor", r#"{"id": "Prop", "from": "Item_Hammer"}"#)]).is_empty());
     }
 
     #[test]

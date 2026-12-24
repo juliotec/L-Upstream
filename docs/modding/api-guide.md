@@ -326,7 +326,9 @@ returns `false`. `HostError` is a bug in Longshot, not in your mod: report it.
 To try the selector on a build with `items.registerUsable`, create a folder mod with
 `Longshot.exe mod init signal-stone`. In its `mod.toml`, keep the generated script entry, add
 `content = "src/content.ts"`, set `multiplayer = "all"` and include `content.add`, `state.read`,
-`items.grant`, `items.read` and `input.write` in `permissions`. See [Getting started](getting-started.md).
+`items.grant`, `items.read`, `input.write` and `save.flags` in `permissions`: Link's bag takes a new item only with
+`save.flags`, and the game then plays in a save folder of your mod's own ([Items](content.md#items)). See
+[Getting started](getting-started.md).
 
 In `src/content.ts`, give the item its own actor. Clearing the donor's assignable action lets the real
 Hookshot keep its native behavior. Require `content.item.independentSlot` in the manifest to use a dedicated slot.
@@ -346,20 +348,10 @@ const actor = item({
 log.info(actor);
 ```
 
-The slot declaration adds the Quick Select Items row. Prepare independent ownership and icon textures for your game build
-using the actor name returned above. For mod ID `local/signal-stone` it is `Item_M9f6ca3e9_SignalStone`.
+The slot declaration adds the Quick Select Items row, and the item gets its own copy of the Hookshot's flags, by which the
+game knows that Link has it, and the Hookshot's icon. Give it an [`icon`](content.md#a-slot-and-an-icon-in-the-pause-menu)
+of its own to tell the two apart. For mod ID `local/signal-stone` it is `Item_M9f6ca3e9_SignalStone`.
 Use that generated name in game data and `:SignalStone` in script calls. [How game names are formed](content.md#names-ids-and-game-names).
-
-1. In your build's `GameData/GameDataList.Product.<version>.byml.zs`, find the `Data/Struct` records whose
-   `DefaultValue` contains the donor actor's key (MurmurHash3 x86 32-bit of the actor name, seed zero).
-   For each match, add a member keyed by the generated actor's hash. Give it its own copy of the record
-   referenced by the donor member's `Value`. Recursively copy any values referenced by that record's struct
-   members, keeping their field keys. Append the copies to their original type tables with unique,
-   mod-namespaced hashes and point the new references at those copies. Preserve unsigned BYML types for
-   hashes and references. For this session-only test use `ResetTypeValue = 0` and `SaveFileIndex = -1` on
-   the copies. Generate these patch operations against your own dump so both ownership and quantity resolve.
-2. Supply your own icon textures at `romfs/UI/Tex/Icon/<actor>.bntx.zs` and
-   `romfs/UI/Tex/IconSh/<actor>_Sh.bntx.zs`. A distinct silhouette makes a stale donor icon easy to spot.
 
 In `src/main.ts`, register the item, give Link one when his inventory is available, and display seven charges.
 Inventory ownership controls whether the row appears. The displayed charge count is chosen by the script.

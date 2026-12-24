@@ -1067,8 +1067,40 @@ fn reset_ok(reset: Option<&Value>) -> Result<(), Why> {
     }
 }
 
+/// An item op: a new item (`name`) given every member the game's item it is made from (`from`) has in the structs of the
+/// flag list, each holding a new flag copied from that item's and kept in the save as it is (`saved`, a content module's
+/// only: `merge` refuses it in a mod's own `patches/`; without it the op adds nothing and says why); `optional`: no
+/// failure when no struct names that item. It has no kind of flag, which tells it from an add. Its path is the new item,
+/// so that two mods' ops for one meet
+/// ([`super::conflicts`]).
+fn read_item_op(o: &Value) -> Result<PatchOp, Why> {
+    keys_only(o, &["op", "name", "from", "saved", "optional"], "op, name, from, saved, optional")?;
+    let text = |k: &str| o.get(k).and_then(Value::as_str).filter(|s| name_ok(s, KEY_MAX));
+    let (Some(name), Some(_)) = (text("name"), text("from")) else {
+        return Err(format!(
+            "an item op names the new item (\"name\") and the game's item it is made from (\"from\"): each 1 to {} \
+             bytes of text",
+            KEY_MAX - 1
+        ));
+    };
+    if !matches!(o.get("optional"), None | Some(Value::Bool(_))) {
+        return Err("an item op's \"optional\" is true or false".to_owned());
+    }
+    if !matches!(o.get("saved"), None | Some(Value::Bool(true))) {
+        return Err("an item op's \"saved\" is true, or left out (no flag is added then)".to_owned());
+    }
+    let mut op = new_op(OpKind::Add);
+    op.hash = u64::from(flag_hash(name.as_bytes()));
+    set_value(&mut op, o);
+    key_path(&mut op, &format!("item {name}"), None)?;
+    Ok(op)
+}
+
 /// A flags op.
 fn read_flag_op(o: &Value) -> Result<PatchOp, Why> {
+    if o.get("op").and_then(Value::as_str) == Some("item") {
+        return read_item_op(o);
+    }
     keys_only(
         o,
         &["op", "name", "kind", "default", "values", "reset", "saved"],

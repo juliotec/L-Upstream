@@ -3060,6 +3060,66 @@ fn an_item_whose_mesh_is_not_made_has_no_name_in_the_session() {
     assert!(services.content_item(&lamp) && services.content_declares(&lamp));
 }
 
+/// A new item gets the flags the pouch knows an item by, and the save keeps, only when the mod holds save.flags and the run
+/// plays in its own save folder: by the module's run and by the plan kept of it.
+#[test]
+fn a_content_mods_items_get_flags_only_in_its_own_save_folder() {
+    use crate::profiles::{Profile, Run};
+    let disk = Arc::new(MemDisk::new());
+    let item = "item {\"id\": \"boots\", \"from\": \"Item_Boots_Iron\"}";
+    content_mod(&disk, "mooki/boots", item, "\"content.add\", \"save.flags\"");
+    let granted = "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\",\"save.flags\"]}]}";
+    disk.put("/p/profile.json", granted);
+    let mut rom = boots_game(&disk);
+    rom.game.insert("GameData/GameDataList.Product.1.byml.zs".to_owned(), Vec::new());
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut saved = |own: bool| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        if own {
+            let owners = [("mooki/boots".to_owned(), None)].into();
+            let profile = Profile { folder: Some("mooki~boots".into()), owners, vanilla_compatible: false };
+            stage.set_saves(Run { base: Some("/u".into()), profile });
+        }
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+        let made = l.rows[0].content_out.clone().expect("its outputs").join("patches/flags.json");
+        content::patch::saved_flags(&disk.get(&made).expect("the flags patch"))
+    };
+    for _ in 0..2 {
+        assert_eq!(saved(false), 0, "the player's own saves");
+        assert_eq!(saved(true), 1);
+    }
+    assert_eq!(run.ran.len(), 2, "the second time each from the plan kept");
+}
+
+/// A new item with no icon of its own: the game's icon of the item it is made from, served under its name and named for it.
+#[test]
+fn a_content_item_with_no_icon_is_served_its_game_items() {
+    use content::assets::bntx;
+    let disk = Arc::new(MemDisk::new());
+    content_mod(&disk, "mooki/boots", "item {\"id\": \"boots\", \"from\": \"Item_Boots_Iron\"}", "\"content.add\"");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = boots_game(&disk);
+    let icon = |name| bntx::from_rgba(name, bntx::format::RGBA8_SRGB, [2, 3, 4, 5], &[7; 8 * 8 * 4], 8, 8).unwrap();
+    rom.game.insert("UI/Tex/Icon/Item_Boots_Iron.bntx.zs".to_owned(), icon("Item_Boots_Iron"));
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    let name = stage.content_resolve(&ModId::new("mooki/boots"), ":boots").expect("the stage's name");
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(&rom), None);
+    let made = served(&layers, &disk, &format!("UI/Tex/Icon/{name}.bntx.zs")).expect("its icon is served");
+    assert!(made == icon(&name), "the game's picture, its texture named for the item");
+    assert_eq!(
+        served(&layers, &disk, &format!("UI/Tex/IconSh/{name}_Sh.bntx.zs")),
+        None,
+        "no shadow: the game has none"
+    );
+}
+
 /// A WAV file of 16-bit mono PCM at `rate`: `frames` samples of a ramp.
 fn wav(rate: u32, frames: usize) -> Vec<u8> {
     let data: Vec<u8> = (0..frames).flat_map(|i| ((i as i16).wrapping_mul(64)).to_le_bytes()).collect();

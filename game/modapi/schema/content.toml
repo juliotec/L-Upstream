@@ -186,7 +186,8 @@ export type ContentItem = Omit<ContentActor, "name" | "holds" | "range"> & {
   /** Paths in its row of the pouch's table (`PouchActorInfo`) and their values: `{ BundleActorNum: 7 }`. */
   readonly pouch?: { readonly [path: string]: Value };
   /** Its icon in the pause menu: a .png of the mod's, made the game's icon texture under the item's name, or
-   *  `{ file, shadow }` (the shadow's own image). Preview (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu). */
+   *  `{ file, shadow }` (the shadow's own image). Left out, the icon of the item it is made `from`
+   *  (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu). */
   readonly icon?: string | { readonly file: string; readonly shadow?: string };
   /** Share the named actor's pause slot, or assign an independent mod-local slot ID.
    *  An independent item has a Quick Select Items row. Its + menu button appears when the layout supplies its pane. */
@@ -543,6 +544,12 @@ export type ContentPatchFlagOp = {
   readonly values?: readonly string[]; readonly reset?: number;
   /** A bool64 flag's (its `name` the key, "0x" and 16 hex digits), and only its: kept in the save. Needs `save.flags`. */
   readonly saved?: true;
+} | {
+  /** A new item (`name`, its actor) given every flag the game's item `from` has in the list's structs, by which the
+   *  pouch knows an item: `content.item` writes it for its items. `optional`: no failure when no struct names `from`.
+   *  `saved`: those flags are kept in the save as `from`'s are, which needs `save.flags`; without it none is added, and
+   *  the log says that the bag cannot hold the item. For the op, require `content.patch.flagItem` in the manifest. */
+  readonly op: "item"; readonly name: string; readonly from: string; readonly saved?: true; readonly optional?: boolean;
 };
 /** An event flow's new event, or new values for an event's params (docs/modding/files.md#event-flows): `id` the mod's
  *  own name for a new event; events named as the flow names them ("Event171") or by an earlier op's id. For `switch`,
@@ -595,9 +602,9 @@ permission = "content.add"
 contexts = ["content"]
 doc = """A new item: an actor copied from an existing item (`from`) with its own parameters, model, name and \
 description, and the pouch's row for it. Its game name is what `items.grant` and `items.held` take (or its id, \
-`owner/name:local`). `slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the \
-slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC: **Preview**, not \
-yet seen in a game run. `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane \
+`owner/name:local`). Link's bag takes it only when the mod holds `save.flags`. \
+`slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC (left out, the icon \
+of the item it is made from). `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane \
 (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu)."""
 params = [
   { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, icon?, slot? }` \
@@ -894,7 +901,7 @@ returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits."
 
 [[function]]
 name = "patch"
-features = ["content.patch.flowActor", "content.patch.flowCalls", "content.patch.from", "content.patch.assetSources"]
+features = ["content.patch.flagItem", "content.patch.flowActor", "content.patch.flowCalls", "content.patch.from", "content.patch.assetSources"]
 since = "0.1"
 permission = "content.patch"
 contexts = ["content"]

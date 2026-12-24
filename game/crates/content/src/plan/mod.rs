@@ -51,8 +51,8 @@ mod vectors;
 pub(crate) use declare::romfs_path_ok;
 pub use declare::{is_zs, new_path_ok};
 pub use outputs::{
-    Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS, WAIT_CLIPS,
-    WALK_CLIPS, animation_path,
+    GAME_ICON, Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS,
+    WAIT_CLIPS, WALK_CLIPS, animation_path,
 };
 
 use strict_json::JsonError;
@@ -592,7 +592,8 @@ impl Content {
     }
 
     /// Saved flags (content.flag's `"saved": true`, a patch's bool64 flags) change what the game saves: allowed (a new
-    /// `Content`'s), or refused at their declaration (a mod that lacks the permission save.flags).
+    /// `Content`'s), or refused at their declaration (a mod that lacks the permission save.flags). The mod's items
+    /// get flags, which the pouch knows them by, only when allowed: a plan read back is told anew.
     pub fn allow_saved(&mut self, allow: bool) {
         self.saved_allowed = allow;
     }

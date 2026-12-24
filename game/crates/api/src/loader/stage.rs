@@ -311,7 +311,7 @@ fn recipe_file(from: &str) -> &str {
     if let Some(f) = from.strip_prefix("zs:") {
         return f;
     }
-    if let Some(f) = from.strip_prefix("game:") {
+    if let Some((f, _)) = game_copy(from) {
         return f;
     }
     for r in ["bntx:", "bwav:"] {
@@ -322,8 +322,12 @@ fn recipe_file(from: &str) -> &str {
     from
 }
 
-/// The `from` of an alias's output: the game's RomFS path after it, read from the player's own game.
-const GAME_COPY: &str = "game:";
+/// The game's RomFS path of an output made of one of the player's own game files, and whether its texture is named for
+/// the output: an alias's (`game:<path>`, the file as it is) or an item's icon's ([`content::plan::GAME_ICON`]).
+fn game_copy(from: &str) -> Option<(&str, bool)> {
+    let icon = from.strip_prefix(content::plan::GAME_ICON).map(|f| (f, true));
+    icon.or_else(|| from.strip_prefix("game:").map(|f| (f, false)))
+}
 
 /// The last writes that say nothing of a file: before 1981, in 100 ns ticks (none known, and the 1980-01-01 a package's
 /// entries all have, which some programs that unpack one give its files).
@@ -372,7 +376,7 @@ fn made_key(
     let key = mix(mix_str(SEED, "longshot content made"), &content::plan::VERSION.to_le_bytes());
     let mut key = mix_str(mix_str(mix_str(key, rel), from), &root.to_string_lossy());
     // (a game file by its bytes, as the stage's key has it: a game update that changes it, at any size, makes it again)
-    if let Some(file) = from.strip_prefix(GAME_COPY) {
+    if let Some((file, _)) = game_copy(from) {
         return Some(format!("{:016x}", mix(key, &games.get(file)?.to_le_bytes())));
     }
     if from.starts_with("bwav:") {
@@ -904,7 +908,8 @@ impl Loader {
             Err(_) => None,
         };
         let ran = kept.is_none();
-        let c = if let Some(c) = kept {
+        let c = if let Some(mut c) = kept {
+            c.allow_saved(allow_saved);
             services.content_added(&id, c.clone());
             c
         } else {
@@ -1029,7 +1034,7 @@ impl Loader {
                 OutputFile::Bytes(b) => key = mix(key, b),
                 OutputFile::Copy { from } => {
                     key = mix_str(key, from);
-                    if let Some(game) = from.strip_prefix(GAME_COPY) {
+                    if let Some((game, _)) = game_copy(from) {
                         // (an alias's game file by its bytes: a game update that changes it makes the copy again, and
                         // a file the game lacks, or cannot be read, is not one that is empty)
                         key = match rom.game(game) {
@@ -1215,7 +1220,7 @@ impl Loader {
                                 // (the rest is still made: a missing model leaves the actor with its own)
                                 warn(&format!("mods: {id}: content: {} is not made: {why}", o.path));
                                 again |= why == NOT_WRITTEN
-                                    || from.starts_with(GAME_COPY)
+                                    || game_copy(from).is_some()
                                     || o.path.starts_with("meshes/")
                                     || o.path.starts_with("skins/");
                                 continue;
@@ -1341,8 +1346,8 @@ impl Loader {
         removed
     }
 
-    /// One copied or made output: one of the player's own game files (`game:<RomFS path>`, an alias), a file of the
-    /// mod's as it is (`<file>`), as a zstd frame (`zs:<file>`), a PNG or KTX2
+    /// One copied or made output: one of the player's own game files (`game:<RomFS path>`, an alias, or an
+    /// item's icon: [`game_copy`]), a file of the mod's as it is (`<file>`), as a zstd frame (`zs:<file>`), a PNG or KTX2
     /// made a BNTX texture (`bntx:<bc7|rgba8>-<srgb|unorm>:<file>`), or a WAV or Ogg Vorbis sound made the game's
     /// stream at `rel` (`bwav:<game|none|sample>:<file>`: its channels, and its loop as asked).
     fn make_copy(
@@ -1360,12 +1365,16 @@ impl Loader {
         if !path.parent().is_some_and(|p| disk.make_dirs(p)) {
             return Err(NOT_WRITTEN.into());
         }
-        if let Some(game) = from.strip_prefix(GAME_COPY) {
-            // (an alias: the player's own game file, decoded and written again as it was, a zstd frame for a .zs)
-            let data = rom.game(game).ok_or_else(|| match rom.game_size(game) {
+        if let Some((game, icon)) = game_copy(from) {
+            // (the player's own game file, decoded and written again, a zstd frame for a .zs: an alias's as it was, an
+            // item's icon with its texture named for the item)
+            let mut data = rom.game(game).ok_or_else(|| match rom.game_size(game) {
                 Some(n) => format!("the game's {game} ({n} bytes) cannot be read or decoded"),
                 None => format!("the game has no {game} to serve at {rel}"),
             })?;
+            if icon {
+                data = content::assets::recipe::renamed_bntx(rel, &data).unwrap_or(data);
+            }
             return if put(rom, path, &data, content::plan::is_zs(game)) { Ok(()) } else { Err(NOT_WRITTEN.into()) };
         }
         if let Some(file) = from.strip_prefix("zs:") {

@@ -78,10 +78,19 @@ sees half of one.
 A content module's `flag` adds an entry to the game's flag list for the session. A **saved** flag (`saved: true`) is a
 `bool64` flag only: a `Bool64bitKey` entry whose key is the id of the mod's placement of its id. The list is sorted by
 key and the save writes the keys set of that list, 8 bytes each, in the room the save keeps for every entry, so the
-stage puts the new entry in at its sorted place (`apply_flag64` in `patch/apply.rs`) and no offset of the save moves. A
-key of 0 is refused (the game takes it for no flag). A saved flag of another kind is refused, since it would move the
-save's offsets. Declaring a saved flag needs `save.flags`. A name whose hash the list already has is not added, and the
-log says so.
+stage puts the new entry in at its sorted place (`apply_flag64` in `patch/apply.rs`) and no offset of the save moves.
+A key of 0 is refused (the game takes it for no flag). A saved flag of another kind is refused. Declaring a saved flag
+needs `save.flags`. A name whose hash the list already has is not added, and the log says so.
+
+**A new item's flags** are always saved, so an item has them only when its mod holds `save.flags` (the `item` op's
+`saved`, `apply_item` in `patch/apply.rs`). With flags of the session alone, a load took the item from Link and left the
+button it was on, which the game saves as its donor's: ZR then used a donor Link did not have, in the player's own save.
+The game writes a save file as a table of 8 bytes a flag (its hash, then its value or where its value is in the file)
+for each flag of the list with that file's `SaveFileIndex`, a section a kind, and then the
+values that do not fit in the table, from the list's `SaveDataOffsetPos` on. So each copy adds 8 to its file's
+`SaveDataOffsetPos`, and 8 and what its value takes to `SaveDataSize`; the op is refused when the list does not have
+them. The game reads the table by the hashes and where the file itself says the values are: a hash its list does not
+have is passed over, and it sets no flag the file does not have.
 
 `has("content.flag.saved")` stays false until a game run has shown the cases below.
 

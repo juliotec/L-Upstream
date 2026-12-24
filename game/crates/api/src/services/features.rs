@@ -859,6 +859,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_new_items_flags_are_a_manifest_requirement() {
+        // (a Longshot before it refuses a patch file with the op, and its pouch refuses a content.item)
+        let name = "content.patch.flagItem";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "a patches/ file's too, with no script");
+        assert!(is_stage_declaration(name));
+    }
+
     /// A mod whose settings page needs a launcher's layout (`group`, `developer`, `experimental`) names it in `requires`:
     /// every build that reads those fields has it, whatever the game placed.
     #[test]

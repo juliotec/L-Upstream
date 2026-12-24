@@ -1997,10 +1997,21 @@ impl Step<'_, '_, '_> {
         }
         let mut failed: BTreeSet<usize> = BTreeSet::new();
         for f in &failures {
+            let p = &parts.patches[reads[f.patch].file];
+            // (nothing wrong with the patch: each of the mod's items the bag cannot hold, by its name)
+            if f.why == crate::patch::NOT_KEPT {
+                let item = uses[f.patch].patch.ops[f.op].path.trim_start_matches("item ");
+                let line = format!(
+                    "{}: Link's bag cannot hold {item}: that needs save.flags in mod.toml's permissions (the game then plays \
+                     in a save folder of the mod's own)",
+                    (self.names)(p.layer)
+                );
+                self.say(&line);
+                continue;
+            }
             if !failed.insert(f.patch) {
                 continue;
             }
-            let p = &parts.patches[reads[f.patch].file];
             let line = format!(
                 "{}'s {}: op {} does not apply to {target}: {}",
                 (self.names)(p.layer),
@@ -2066,6 +2077,17 @@ impl Step<'_, '_, '_> {
             }
             .filter(|t| t.len() < PATCH_MAX);
             match text.as_deref().map(Patch::parse) {
+                // (what the game saves changes only by a content module's declaration, where save.flags is asked for)
+                Some(Ok(patch)) if f.name.starts_with("patches/") && patch.ops.iter().any(crate::patch::item_saved) => {
+                    self.count(f.layer).patch_bad += 1;
+                    let line = format!(
+                        "{}'s {} is not used: an item op's \"saved\" is a content module's (its patch, with the permission \
+                         save.flags)",
+                        (self.names)(f.layer),
+                        f.name
+                    );
+                    self.say(&line);
+                }
                 Some(Ok(patch)) => {
                     let uses_new = patch.ops.iter().any(|op| actor_used(patch.kind, op, new).is_some());
                     reads.push(Read { file: i, patch, text: text.unwrap_or_default(), uses_new });
@@ -7059,5 +7081,39 @@ mod tests {
         let out = merge(&mut b, &Parts::default(), &rom, Path::new("/g/modcache"), &name);
         assert_eq!(out, Merged::default());
         assert_eq!(rom.writes.get(), 0);
+        // (an item's saved flags are a content module's, whose save.flags was asked for: a mod's own patch has none)
+        let saved = r#"{"target": "GameData/GameDataList.Product.1.byml.zs", "flags": [
+            {"op": "item", "name": "Item_M1_X", "from": "Item_Hookshot", "saved": true}]}"#;
+        for (file, bad) in [("patches/own.json", 1), ("content/patches/flags.json", 0)] {
+            let mut parts = Parts::default();
+            patch(&rom, &mut parts, 1, file, saved);
+            let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            assert_eq!((out.counts[&1].patch_files, out.counts[&1].patch_bad), (1, bad), "{file}");
+            assert_eq!(rom.writes.get() == 0, bad == 1, "{file}");
+        }
+        // (one the save would not keep: nothing is made, and the patch is no failure of its mod's)
+        let list = "GameData/GameDataList.Product.1.byml.zs";
+        let h = |n: &str| Node::UInt(crate::patch::flag_hash(n.as_bytes()));
+        let dict = |v: Vec<(&str, Node)>| {
+            let mut d = Dict::new();
+            for (k, n) in v {
+                d.insert(k, n);
+            }
+            Node::Dict(d)
+        };
+        let member = dict(vec![("Hash", h("Item_Hookshot")), ("Value", h("IsGet.Item_Hookshot"))]);
+        let is_get = dict(vec![("Hash", h("IsGet")), ("DefaultValue", Node::Array(vec![member]))]);
+        let got = dict(vec![("Hash", h("IsGet.Item_Hookshot")), ("DefaultValue", Node::Bool(false))]);
+        let data = dict(vec![("Bool", Node::Array(vec![got])), ("Struct", Node::Array(vec![is_get]))]);
+        let flags = Document { big_endian: false, version: 7, root: Some(dict(vec![("Data", data)])) };
+        let mut rom = rebalance_game();
+        rom.game.insert(list.into(), flags.write().unwrap());
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "content/patches/flags.json", &saved.replace(", \"saved\": true", ""));
+        let layers = Layers::new();
+        let out = merge(&mut layers.builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!((out.counts[&1].patch_failed, out.counts[&1].patched, rom.writes.get()), (0, 0, 0));
+        let said = "mods: mod1: Link's bag cannot hold Item_M1_X: that needs save.flags in mod.toml";
+        assert!(host_sys::fake::log_lines().iter().any(|(_, l)| l.starts_with(said)));
     }
 }
