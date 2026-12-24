@@ -1,6 +1,8 @@
 // The props and the event's two editors, on the fake game (cargo test -p modtool runs these too).
 import type { FakeGame, Tests } from "longshot/testing";
 import shipped from "../data/props.json" with { type: "json" };
+import lights from "../data/lights.json" with { type: "json" };
+import rooms from "../data/rooms.json" with { type: "json" };
 
 const day = (game: FakeGame, text: string) => game.systemMod("seasonal-events").setSetting("mock_now", text);
 const flying = (game: FakeGame) => game.camera.view?.overridden === true;
@@ -32,6 +34,36 @@ export default {
     const high = (shipped as { id?: string; map: string; prop: string; y?: number }[])
       .filter((p) => p.map === "Market_Child" && p.prop === "wreath" && (p.y ?? 0) > 103);
     assert.deepEqual(high.map((p) => p.id), [], "no Market_Child wreath hangs high above the street");
+  },
+
+  // (the Adult village's Christmas stays in its Alternative scene too: Kakariko after the fire)
+  "KakarikoVillage_Adult_Alternative carries everything KakarikoVillage_Adult has": async (_game, assert) => {
+    type Placed = { id: string; map: string; [field: string]: unknown };
+    const all = shipped as Placed[];
+    const adult = all.filter((p) => p.map === "KakarikoVillage_Adult");
+    const alt = all.filter((p) => p.map === "KakarikoVillage_Adult_Alternative");
+    const rest = (p: Placed) => {
+      const copy = { ...p };
+      delete copy.id;
+      delete copy.map;
+      return copy;
+    };
+    assert.ok(adult.length > 0, "the Adult village has props");
+    const sorted = (rows: object[]) => rows.map((p) => JSON.stringify(p)).sort();
+    assert.deepEqual(sorted(alt.map(rest)), sorted(adult.map(rest)), "every Adult prop stands in the Alternative map too");
+    const ids = all.map((p) => p.id);
+    assert.equal(new Set(ids).size, ids.length, "prop ids are unique");
+    type StringLight = { map: string; from: number[]; to: number[]; bulbs: number; sag: number };
+    const key = (s: StringLight) => JSON.stringify([s.from, s.to, s.bulbs, s.sag]);
+    const strings = (lights as { strings: StringLight[] }).strings;
+    const adultLights = strings.filter((s) => s.map === "KakarikoVillage_Adult").map(key).sort();
+    const altLights = strings.filter((s) => s.map === "KakarikoVillage_Adult_Alternative").map(key).sort();
+    assert.ok(adultLights.length > 0, "the Adult village has string lights");
+    assert.deepEqual(altLights, adultLights, "every Adult string light hangs in the Alternative map too");
+    const roomTable = rooms as unknown as Record<string, unknown>;
+    assert.ok(roomTable.KakarikoVillage_Adult, "the Adult village has rooms");
+    assert.deepEqual(roomTable.KakarikoVillage_Adult_Alternative, roomTable.KakarikoVillage_Adult,
+      "the Alternative map's rooms are the Adult map's");
   },
 
   "Build mode does not start while the event is off, and has no button": async (game, assert) => {

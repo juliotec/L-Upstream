@@ -37,6 +37,21 @@ export default {
     assert.equal(lying(game), 1);
   },
 
+  // (Kakariko's post-fire scene is the same village, with the same snow)
+  "KakarikoVillage_Adult_Alternative snows like the Adult village": async (game, assert) => {
+    on(game, "2026-12-25");
+    game.enterMap("KakarikoVillage_Adult_Alternative");
+    await game.frames(3);
+    assert.equal(lying(game), 1);
+    game.enterMap("KakarikoVillage_Adult");
+    await game.frames(3);
+    assert.equal(lying(game), 1);
+    // (the other Alternative scene, Zora's Domain, is enclosed and stays bare)
+    game.enterMap("ZoraDomain_Adult_Alternative");
+    await game.frames(3);
+    assert.equal(lying(game), 0);
+  },
+
   "its switch fades it where Link stands": async (game, assert) => {
     await snowyMap(game);
     game.setSetting("lie_snow", false);

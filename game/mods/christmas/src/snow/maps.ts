@@ -14,7 +14,8 @@ const SNOWY_MAPS = new Set([
 // adult's Zora's Fountain is frozen and snowing until the Water Temple is done, and thaws after)
 const ONLY_AFTER: Record<string, string> = { ZoraFountain_Adult: "SageOfWater_IsCompleted_Exp" };
 function snowy(map: string): boolean {
-  if (!SNOWY_MAPS.has(map.replace(/_(Child|Adult)$/, ""))) return false;
+  // (a map with an alternative scene, such as Kakariko after the fire, snows as its own map does)
+  if (!SNOWY_MAPS.has(map.replace(/_(Child|Adult)(_Alternative)?$/, ""))) return false;
   const after = ONLY_AFTER[map];
   if (!after) return true;
   try {
