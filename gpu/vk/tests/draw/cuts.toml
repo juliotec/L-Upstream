@@ -899,6 +899,10 @@ parts = [{block = "static void vrs_note_upscale_pair("}, {block = "static void v
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "void vrs_collect_retired("}, {block = "bool vrs_frag_keeps_1x1("}]
 
+[vrs_is_skinned_draw]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool vrs_is_skinned_draw("
+
 [vrs_mask_math]
 source = "gpu/vk/shaders/vrs_mask.comp"
 between = ["const uint kRate1x1", "vec2 px_to_uv("]

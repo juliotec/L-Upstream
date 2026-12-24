@@ -2,6 +2,7 @@
 // gameplay upscale (menus/movies/loading), holds true for up to 2 frames after one, and vrs_note_upscale_dispatch
 // stamps post_bloom = true and last_gameplay_frame for both known gameplay networks and matching dlss=0 scene upscales.
 #include "check.h"
+#include "gpu/render/rx_nvn.h"
 #include "std_all.h"
 #include "vrs_adaptive.h"
 #include <vulkan/vulkan_core.h>
@@ -69,7 +70,15 @@ static uint64_t vk_timeline_completed() { return g_timeline_done; }
 static void vrs_drain_retired(std::vector<VrsRetiredImage>& ready) {
     g_drained.insert(g_drained.end(), ready.begin(), ready.end());
 }
-struct NvnState {};
+struct NvnState {
+    uint32_t vattr[16]{};
+    int nvattr = 0;
+    nvn_vs_st vstream[16]{};
+    NVNbufferRange vbuf[16]{};
+};
+#include "cut/hm_draw_args.inc"
+;
+#include "cut/vrs_is_skinned_draw.inc"
 enum class ViewUse { Sample, Storage };
 
 static bool g_temporal_scene = false;
@@ -489,4 +498,89 @@ TEST_CASE("mode_from_setting and preset_from_setting map all 5 UI options and cl
     CHECK(preset_from_setting(2) == 1);   // Balanced
     CHECK(preset_from_setting(3) == 2);   // Performance
     CHECK(preset_from_setting(4) == 1);   // Fixed focal (unused, balanced default)
+}
+
+TEST_CASE("skin_override_rate protects skinned draws at 1x1 and should_emit_rate deduplicates state") {
+    using mkwvk::vrs_adaptive::should_emit_rate;
+    using mkwvk::vrs_adaptive::skin_override_rate;
+
+    // Skinned character draws override pipeline 2x2 (1) and attachment mask (2) to 1x1 {KEEP, KEEP} (0).
+    CHECK(skin_override_rate(0, true) == 0);
+    CHECK(skin_override_rate(1, true) == 0);
+    CHECK(skin_override_rate(2, true) == 0);
+
+    // Non-skinned draws preserve their base rate (attachment mask or 2x2).
+    CHECK(skin_override_rate(0, false) == 0);
+    CHECK(skin_override_rate(1, false) == 1);
+    CHECK(skin_override_rate(2, false) == 2);
+
+    // State-dedup skips redundant vkCmdSetFragmentShadingRateKHR calls when valid, same cmd, and unchanged rate.
+    CHECK(should_emit_rate(false, true, 0, 0));
+    CHECK(should_emit_rate(true, false, 0, 0));
+    CHECK(!should_emit_rate(true, true, 0, 0));
+    CHECK(!should_emit_rate(true, true, 2, 2));
+    CHECK(should_emit_rate(true, true, 2, 0));
+    CHECK(should_emit_rate(true, true, 0, 2));
+}
+
+TEST_CASE("vrs_is_skinned_draw matches set-0 skinning layouts and rejects non-skin/invalid draws") {
+    const auto set_attr = [](NvnState& s, int i, uint32_t fmt, uint32_t offset, uint32_t stream = 0) {
+        nvn_va_st a{};
+        a.fmt = fmt;
+        a.offset = offset;
+        a.stream = stream;
+        std::memcpy(&s.vattr[i], &a, sizeof a);
+    };
+    const auto make_base = [&]() {
+        NvnState s{};
+        s.nvattr = 9;
+        s.vstream[0].stride = 48;
+        s.vbuf[0].address = 0x100000;
+        set_attr(s, 0, NVN_FORMAT_RGB32F, 0);
+        set_attr(s, 4, NVN_FORMAT_RGBA8, 24);
+        set_attr(s, 6, NVN_FORMAT_RGBA16UI, 32);
+        return s;
+    };
+    DrawArgs d{};
+    d.indexed = true;
+    d.instances = 1;
+
+    // Positive: quad0 (RGBA8 + RGBA16UI / RGBA8UI), half-float pos, pair0 (RG8 + RG8UI), single0 (rigid bone, no weight).
+    CHECK(vrs_is_skinned_draw(make_base(), d));
+    {
+        NvnState s = make_base();
+        set_attr(s, 0, NVN_FORMAT_RGBA16F, 0);
+        set_attr(s, 6, NVN_FORMAT_RGBA8UI, 32);
+        CHECK(vrs_is_skinned_draw(s, d));
+    }
+    {
+        NvnState s = make_base();
+        set_attr(s, 4, NVN_FORMAT_RG8, 24);
+        set_attr(s, 6, NVN_FORMAT_RG8UI, 26);
+        CHECK(vrs_is_skinned_draw(s, d));
+    }
+    {
+        NvnState s = make_base();
+        set_attr(s, 4, 0, 0);
+        set_attr(s, 6, NVN_FORMAT_R8UI, 24);
+        CHECK(vrs_is_skinned_draw(s, d));
+        set_attr(s, 6, NVN_FORMAT_R16UI, 24);
+        CHECK(vrs_is_skinned_draw(s, d));
+    }
+
+    // Negative: mesh/non-indexed/indirect/instanced, missing attrs/vbuf, bad stride/stream/alignment, non-skin attrs.
+    { DrawArgs x = d; x.mesh = true; CHECK(!vrs_is_skinned_draw(make_base(), x)); }
+    { DrawArgs x = d; x.indexed = false; CHECK(!vrs_is_skinned_draw(make_base(), x)); }
+    { DrawArgs x = d; x.indirect = true; CHECK(!vrs_is_skinned_draw(make_base(), x)); }
+    { DrawArgs x = d; x.instances = 2; CHECK(!vrs_is_skinned_draw(make_base(), x)); }
+    { NvnState s = make_base(); s.nvattr = 6; CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); s.vbuf[0].address = 0; CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); s.vstream[0].stride = 0; CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); s.vstream[0].stride = 46; CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); set_attr(s, 0, NVN_FORMAT_RGB32F, 2); CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); set_attr(s, 0, NVN_FORMAT_RGB32F, 0, 1); CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); set_attr(s, 4, NVN_FORMAT_RGBA8, 26); CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); set_attr(s, 6, NVN_FORMAT_RGBA16UI, 34); CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); set_attr(s, 4, NVN_FORMAT_RGB32F, 24); CHECK(!vrs_is_skinned_draw(s, d)); }
+    { NvnState s = make_base(); set_attr(s, 4, 0, 0); set_attr(s, 6, NVN_FORMAT_R8UI, 24, 1); CHECK(!vrs_is_skinned_draw(s, d)); }
 }

@@ -66,8 +66,8 @@ ls_test(u8_notes SOURCES u8_notes.cpp NO_DOCTEST CUTS u8_notes)
 ls_test(u8_gpu_write SOURCES u8_gpu_write.cpp NO_DOCTEST CUTS u8_gpu_write)
 ls_test(u8_live SOURCES u8_live.cpp NO_DOCTEST CUTS u8_live INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function -Wno-unused-variable)
-ls_test(vrs_gameplay SOURCES vrs_gameplay.cpp CUTS vrs_state_struct vrs_gameplay_active vrs_note_upscale vrs_retired_and_memwrite vrs_adaptive_image_struct vrs_overlay_mask NEEDS vulkan_headers
-        INCLUDES "${REPO}/gpu/vk" FLAGS -Wno-unused-parameter -Wno-unused-variable WARN)
+ls_test(vrs_gameplay SOURCES vrs_gameplay.cpp CUTS vrs_state_struct vrs_gameplay_active vrs_note_upscale vrs_retired_and_memwrite vrs_is_skinned_draw hm_draw_args vrs_adaptive_image_struct vrs_overlay_mask NEEDS vulkan_headers
+        INCLUDES "${REPO}/gpu/vk" "${REPO}" FLAGS -Wno-unused-parameter -Wno-unused-variable WARN)
 ls_test(vrs_adaptive SOURCES vrs_adaptive.cpp CUTS vrs_mask_math INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function -Wno-unused-variable WARN)
 ls_test(material_decision SOURCES material_decision.cpp CUTS draw_writes_memory material_ready material_reductions material_decision NEEDS vulkan_headers WARN)

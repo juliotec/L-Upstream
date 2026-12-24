@@ -79,4 +79,14 @@ inline bool consume_focal_cut(bool have_focal, uint64_t cut_gen, uint64_t& last_
     return true;
 }
 
+// Forces coarse/attachment draw rates (1 or 2) to 1x1 {KEEP, KEEP} (rate 0) for skinned character draws.
+inline uint32_t skin_override_rate(uint32_t rate, bool is_skin) {
+    return (is_skin && (rate == 1u || rate == 2u)) ? 0u : rate;
+}
+
+// State-dedup predicate avoiding redundant vkCmdSetFragmentShadingRateKHR calls.
+inline bool should_emit_rate(bool valid, bool same_cmd, uint32_t prev_rate, uint32_t next_rate) {
+    return !valid || !same_cmd || prev_rate != next_rate;
+}
+
 } // namespace mkwvk::vrs_adaptive

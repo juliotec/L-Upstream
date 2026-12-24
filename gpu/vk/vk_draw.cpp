@@ -10345,6 +10345,7 @@ VrsState& vrs_state() {
 }
 std::atomic<uint64_t> g_vrs_draws_1x1{0}, g_vrs_draws_2x2_3d{0}, g_vrs_draws_2x2_lm{0}, g_vrs_draws_2x2_fs{0},
     g_vrs_draws_fov{0}, g_vrs_draws_adaptive{0}, g_vrs_draws_postbloom_excl{0}, g_vrs_draws_1x1_excl{0},
+    g_vrs_draws_skin_1x1{0},
     g_vrs_draws_demote{0}, g_vrs_set_calls{0}, g_vrs_attach_passes{0}, g_vrs_adaptive_dispatches{0},
     g_vrs_adaptive_motion{0}, g_vrs_adaptive_fallback{0}, g_vrs_focal_active{0}, g_vrs_focal_ellipses{0},
     g_vrs_focal_cuts{0};
@@ -10464,6 +10465,27 @@ bool vrs_frag_keeps_1x1(const Program& p) {
     return false;
 }
 
+// Generic vertex-layout skinning check matching skin_check() without temporal_wanted() / lean_mode gates,
+// so skinned character meshes (including binding-4 palettes like Link's largest mesh) stay sharp at 1x1.
+bool vrs_is_skinned_draw(const NvnState& s, const DrawArgs& d) {
+    if (d.mesh || !d.indexed || d.indirect || d.instances != 1 || s.nvattr < 7 || !s.vbuf[0].address) return false;
+    const auto attr = [&](int i) {
+        nvn_va_st a{};
+        std::memcpy(&a, &s.vattr[i], sizeof a);
+        return a;
+    };
+    const nvn_va_st pos = attr(0);
+    if ((pos.fmt != NVN_FORMAT_RGB32F && pos.fmt != NVN_FORMAT_RGBA16F) || pos.stream != 0 || pos.offset % 4) return false;
+    const uint32_t stride = s.vstream[0].stride;
+    if (!stride || stride % 4) return false;
+    const nvn_va_st w0 = attr(4), j0 = attr(6);
+    const bool single0 = !w0.fmt && (j0.fmt == NVN_FORMAT_R8UI || j0.fmt == NVN_FORMAT_R16UI) && !j0.stream;
+    const bool pair0 = w0.fmt == NVN_FORMAT_RG8 && j0.fmt == NVN_FORMAT_RG8UI && !w0.stream && !j0.stream;
+    const bool quad0 = w0.fmt == NVN_FORMAT_RGBA8 && (j0.fmt == NVN_FORMAT_RGBA16UI || j0.fmt == NVN_FORMAT_RGBA8UI) &&
+                       !w0.stream && !j0.stream && w0.offset % 4 == 0 && j0.offset % 4 == 0;
+    return single0 || pair0 || quad0;
+}
+
 bool vrs_frag_uses_demote(const Program& p) {
     for (const Stage& st : p.stages) {
         if (st.vk_stage == VK_SHADER_STAGE_FRAGMENT_BIT && st.info.uses_demote_to_helper_invocation) return true;
@@ -10483,7 +10505,7 @@ void vrs_log_stats(const char* why, int mode, uint64_t frame) {
     }
     const int preset = g_vrs_last_preset.load(std::memory_order_relaxed);
     logf("vk: vrs_stats (%s): mode=%s(%d) preset=%s(%d) frame=%llu draws_1x1=%llu draws_2x2_3d=%llu draws_2x2_lm=%llu draws_2x2_fs=%llu "
-         "draws_fov=%llu draws_adaptive=%llu draws_postbloom_excl=%llu draws_1x1_excl=%llu draws_demote=%llu set_calls=%llu vrs_attach_passes=%llu "
+         "draws_fov=%llu draws_adaptive=%llu draws_postbloom_excl=%llu draws_1x1_excl=%llu draws_skin_1x1=%llu draws_demote=%llu set_calls=%llu vrs_attach_passes=%llu "
          "adaptive_dispatches=%llu adaptive_motion=%llu adaptive_fallback=%llu vrs_recorder_fallbacks=%llu "
          "cache=%zu evicted=%llu pending_retire=%zu mode_frames=[%llu,%llu,%llu,%llu,%llu,%llu,%llu]",
          why, vrs_mode_name(mode), mode, vrs_preset_name(preset), preset, (unsigned long long)frame,
@@ -10495,6 +10517,7 @@ void vrs_log_stats(const char* why, int mode, uint64_t frame) {
          (unsigned long long)g_vrs_draws_adaptive.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_postbloom_excl.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_1x1_excl.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_draws_skin_1x1.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_demote.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_set_calls.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_attach_passes.load(std::memory_order_relaxed),
@@ -11586,7 +11609,7 @@ void vrs_begin_recording() {
         vrs_log_stats("mode", m, texture_frame_no());
 }
 
-void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const Targets& at) {
+void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const Targets& at, const NvnState& s, const DrawArgs& d) {
     // Fast-path VRS Off after the first draw of a command buffer sets rate=0 and syncs frame stats.
     if (g_vrs_last_mode.load(std::memory_order_relaxed) == 0 && cb.vrs_valid && cb.vrs_cmd == cmd && cb.vrs_rate == 0)
         return;
@@ -11675,6 +11698,10 @@ void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const T
         rate = 0;
         g_vrs_draws_1x1_excl.fetch_add(1, std::memory_order_relaxed);
     }
+    if (cls == 1 && (rate == 1 || rate == 2) && vrs_is_skinned_draw(s, d)) {
+        rate = vrs_adaptive::skin_override_rate(rate, true);
+        g_vrs_draws_skin_1x1.fetch_add(1, std::memory_order_relaxed);
+    }
     if ((rate == 1 || rate == 2) && vrs_frag_uses_demote(p)) {
         g_vrs_draws_demote.fetch_add(1, std::memory_order_relaxed);
     }
@@ -11690,7 +11717,7 @@ void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const T
         g_vrs_draws_1x1.fetch_add(1, std::memory_order_relaxed);
     }
 
-    if (!cb.vrs_valid || cb.vrs_cmd != cmd || cb.vrs_rate != rate) {
+    if (vrs_adaptive::should_emit_rate(cb.vrs_valid, cb.vrs_cmd == cmd, cb.vrs_rate, rate)) {
         const VkExtent2D sz{rate == 1 ? 2u : 1u, rate == 1 ? 2u : 1u};
         const VkFragmentShadingRateCombinerOpKHR ops[2] = {
             VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR,
@@ -19885,7 +19912,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
     }
     if (glass) [[unlikely]] glass_check_depth(cb, at);
-    if (dev.vrs) vrs_apply_draw(cmd, cb, p, at);
+    if (dev.vrs) vrs_apply_draw(cmd, cb, p, at, s, d);
     if (trace_tex_hit && texture_frame_no() % 30 == 0) {
         static std::atomic<int> told{0};
         if (told++ < 600) {
