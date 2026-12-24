@@ -101,6 +101,7 @@
 #include "vk_world_depth.h"   // (longshot: the mods' World roots tested against the scene's depth, temporal_world_depth)
 #include "vk_world_layer.h"   // (longshot: the mods' world layer, world_layer_any and temporal_world_scene)
 #include "vk_sharpen.h"       // (longshot: sharpen_depth_wanted)
+#include "vk_program_hooks.h"
 #include "vk_effects.h"       // (longshot: fx_depth_wanted, the mods' screen effects that sample the scene's depth)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
@@ -2184,7 +2185,7 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
                          !temporal_sharpen_pair(color0->format, color0->format)))
         return;
     if (!sharpen_only && !temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs() && !framegen_on() &&
-        !world_depth_wanted() && !world_layer_any() && !fx_depth_wanted() && !sharpen_depth_wanted() &&
+        !world_depth_wanted() && !world_layer_any() && !fx_depth_wanted() && !material_depth_wanted() && !sharpen_depth_wanted() &&
         !reshade::depth_requested.load(std::memory_order_relaxed))
         return;
     State& s = st();

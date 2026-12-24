@@ -421,6 +421,7 @@ const uint8_t* replay_handle(VkCommandBuffer, const uint8_t* op, const TurfActor
         if (may_stop && hdr.op == NOP_WAIT_EVENT && op != met_resumed_at) return op;
     }
 }
+void glass_flush(VkCommandBuffer, const char*) {}   // No deferred material draws in this submission.
 #include "cut/occ_run_head.inc"
 ) {
     VkCommandBuffer cmd = 0;

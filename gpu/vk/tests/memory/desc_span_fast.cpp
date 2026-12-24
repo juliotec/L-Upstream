@@ -529,6 +529,8 @@ static uint64_t test_alloc(uint64_t, uint64_t) {
     g_alloc_calls++;
     return 0;
 }
+static thread_local uint64_t ub_gen = 0;
+static bool env_on(const char* name) { return !std::strcmp(name, "RX_VK_UB_CUR_ONLY"); }
 #include "cut/ds_ub_overlay.inc"
 
 TEST_CASE("ub_overlay leaves at once with nothing to overlay") {
@@ -548,6 +550,28 @@ TEST_CASE("ub_overlay leaves at once with nothing to overlay") {
     EXPECT(ub_overlay(0x2000, 16, buf, test_alloc, 16, true) == 0);
     EXPECT(g_alloc_calls == 1);
     EXPECT(buf[0] == 1 && buf[1] == 2 && buf[2] == 3 && buf[3] == 4 && buf[4] == 0xAA);
+}
+
+TEST_CASE("a delayed material overlays only this recording's writes through its own draw") {
+    uint8_t buf[16]{};
+    ++rec_value_now;
+    ub_updates.clear();
+    ub_updates.push_back({1, 0x3000, {1, 2, 3, 4}});
+    ub_first_of_recording = ub_updates.size();
+    ub_updates.push_back({2, 0x4000, {5, 6, 7, 8}});
+    const size_t draw = glass_uniform_end();
+    ub_updates.push_back({2, 0x4000, {9, 10, 11, 12}});
+    const uint64_t before = ub_gen;
+    const size_t saved = glass_uniform_limit(draw);
+    EXPECT(ub_overlay(0x3000, sizeof buf, buf, test_alloc, 16, true) == UINT64_MAX);
+    EXPECT(ub_overlay(0x4000, sizeof buf, buf, test_alloc, 16, true) == 0);
+    EXPECT(buf[0] == 5 && buf[3] == 8 && buf[15] == 0xAA);
+    glass_uniform_limit(saved);
+    EXPECT(ub_gen == before + 2);
+    EXPECT(ub_overlay(0x4000, sizeof buf, buf, test_alloc, 16, true) == 0);
+    EXPECT(buf[0] == 9 && buf[3] == 12);
+    ub_first_of_recording = 0;
+    ub_updates.clear();
 }
 
 TEST_CASE("program hooks use private copies of shared uniform overlays") {

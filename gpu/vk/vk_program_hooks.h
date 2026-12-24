@@ -1,9 +1,10 @@
 // (longshot) The mods' program hooks in the renderer (game/game.h's game_program_hooks, MkwVkHost version 72; the game side's
 // gfx.programs): the current table (program_hooks.h's, taken once a present when the list's generation moved), the watched
 // programs' draws marked and reported, and what the draw path asks of it. Nothing is asked of a draw while no mod has a hook:
-// program_hooks_now() is one relaxed load. The rules: docs/dev/reference/architecture.md#program-hooks
+// program_hooks_now() is one acquire load. The rules: docs/dev/reference/architecture.md#program-hooks
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include "program_hooks.h"
@@ -15,7 +16,17 @@ namespace mkwvk {
 void program_hooks_poll();
 /// The table now (null: no hook). A table is kept 16 generations after it was current: a draw that took it may use it
 /// for its whole recording
-const program_hooks::Table* program_hooks_now();
+inline const program_hooks::Table* program_hooks_now() {
+    // The draw path also asks about depth for the scene. Keep a null check
+    // to one load, even in a renderer built without link-time optimization.
+    extern std::atomic<const program_hooks::Table*> published_program_hooks;
+    return published_program_hooks.load(std::memory_order_acquire);
+}
+/// Hold a verified scene depth for glass even without a temporal upscaler.
+inline bool material_depth_wanted() {
+    const auto* hooks = program_hooks_now();
+    return hooks && !hooks->materials.empty();
+}
 /// Program key drawn or dispatched now (a watched program's last draw: any thread; nothing with none watched)
 void program_hooks_drawn(uint64_t key);
 /// Whether program key is the world's lighting composite, as the game side told it (never before it has): the opaque

@@ -290,6 +290,7 @@ void copy_b2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_bt& p, bool to
         warn(5, "copy of a buffer into a depth-stencil texture: skipped");
         return;
     }
+    if (!to_image) glass_before_write(cmd, p.buf, size);
     // (longshot, SegXfer) A buffer side across a segment's cut goes through the recording's arena: its current bytes gathered in
     // first (a B2T's source; a T2B's row padding and every byte the image does not write keep the guest's bytes), the image
     // copied from or to it there (bufferOffset re-based onto the arena, a multiple of the texel block), and a T2B's bytes then

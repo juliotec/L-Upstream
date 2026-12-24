@@ -21,6 +21,46 @@ replace = [["if (ci->flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT) return
 source = "gpu/vk/vk_texture.cpp"
 block = "VkResult texture_compute_pipeline(const VkComputePipelineCreateInfo& ci, VkPipeline& out) {"
 
+# Material replacement and preloading use the same guarded modules and graphics pipeline gate.
+[material_fault_records]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "void driver_fault_note(uint64_t key) {"},
+         {block = "bool driver_faulted_program(uint64_t key) {"},
+         {block = "void driver_faulted_module(uint64_t key) {"}]
+
+[material_fault_module]
+source = "gpu/vk/vk_shader.cpp"
+block = "VkShaderModule make_module("
+
+[material_fault_variant]
+source = "gpu/vk/vk_rt_lit.cpp"
+between = ["struct Replacement {", "// The cache owns the immutable program"]
+
+[[material_fault_variant.mutant]]
+name = "a replacement module fault quarantines the game program"
+replace = [["material_keys::fault_key(*v)", "plain.key"]]
+output = "make_module.*plain.key"
+
+[[material_fault_variant.mutant]]
+name = "retain fragment samplers that cannot be resolved at deferred replay"
+replace = [["st.info.texture_descriptors.clear();", ""]]
+output = "fs.texture_descriptors.empty"
+
+[material_fault_pipeline]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const bool lib_cached = (part == 1 || part == 2) && gpl_libs_cached();", "    if (part >= 0) {"]
+end_first = true
+
+[[material_fault_pipeline.mutant]]
+name = "a replacement pipeline fault quarantines the game program"
+replace = [["material_keys::fault_key(p)", "p.key"]]
+output = "build_graphics.*plain"
+
+[material_fault_preload]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "VkPipeline pipeline_from_caches(const Program& p, const PipeNote& n, bool* cold) {"},
+         {block = "bool prepare_glass_pipeline(const Program& plain, const Program& glass) {"}]
+
 # (test_fallback_pipeline_state: build_graphics and the draw's pipeline and vertex binds, #mesh fallback)
 [pstate_targets]
 source = "gpu/vk/vk_draw.cpp"

@@ -27,6 +27,10 @@ pub const GAME_HOOK_HISTORY: u32 = 5;
 pub const GAME_HOOK_WORLD: u32 = 6;
 /// A program's graphics draws omitted.
 pub const GAME_HOOK_SKIP_DRAWS: u32 = 7;
+/// A replacement fragment shader on compatible indexed draws.
+pub const GAME_HOOK_MATERIAL: u32 = 8;
+/// Prepare a material variant without replacing the shader on any draws.
+pub const GAME_HOOK_MATERIAL_PRELOAD: u32 = 9;
 /// A `GameTargetShape` field that matches anything.
 pub const GAME_HOOK_ANY: u32 = 0xFFFF_FFFF;
 
@@ -111,6 +115,13 @@ pub struct GameProgramHook {
     history_weight: f32,
     history_radius: u32,
     history_channels: u32,
+    material_spirv: *const u32,
+    material_words: u32,
+    material_indices: u32,
+    material_stride: u32,
+    material_flags: u32,
+    material_hash: u64,
+    material_params: [f32; 32],
     owner: *const c_char,
 }
 
@@ -164,10 +175,33 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
         history_weight: 0.0,
         history_radius: 0,
         history_channels: 0,
+        material_spirv: core::ptr::null(),
+        material_words: 0,
+        material_indices: 0,
+        material_stride: 0,
+        material_flags: 0,
+        material_hash: 0,
+        material_params: [0.0; 32],
         owner,
     };
     match &h.kind {
         ProgramHookKind::Watch { program } => (e.kind, e.program) = (GAME_HOOK_WATCH, *program),
+        ProgramHookKind::Material { program, material: m } => {
+            (e.kind, e.program) = (GAME_HOOK_MATERIAL, *program);
+            e.material_spirv = m.spirv.as_ptr();
+            e.material_words = u32::try_from(m.spirv.len()).unwrap_or(0);
+            e.material_indices = m.indices;
+            e.material_stride = m.stride;
+            e.material_flags = m.flags;
+            e.material_hash = m.index_hash;
+            e.material_params = m.params;
+            (e.buffer, e.word) = (m.buffer, m.word);
+        }
+        ProgramHookKind::MaterialPreload { program, spirv } => {
+            (e.kind, e.program) = (GAME_HOOK_MATERIAL_PRELOAD, *program);
+            e.material_spirv = spirv.as_ptr();
+            e.material_words = u32::try_from(spirv.len()).unwrap_or(0);
+        }
         ProgramHookKind::SkipDraws { program } => (e.kind, e.program) = (GAME_HOOK_SKIP_DRAWS, *program),
         ProgramHookKind::Pipeline { draws, constant, slope, clamp, replace } => {
             e.kind = GAME_HOOK_PIPELINE;
@@ -324,6 +358,44 @@ mod tests {
 
     fn hook(id: u64, kind: ProgramHookKind) -> ProgramHook {
         ProgramHook { id, owner: "m".into(), kind }
+    }
+
+    #[test]
+    fn a_material_preload_holds_the_shader_without_a_draw_selector() {
+        let spirv: Arc<[u32]> = Arc::from([0x0723_0203, 17]);
+        let words = Arc::downgrade(&spirv);
+        let p = make(1, &[hook(1, ProgramHookKind::MaterialPreload { program: 7, spirv })], 0);
+        let e = &p._hooks[0];
+        assert_eq!((e.kind, e.program, e.material_words), (GAME_HOOK_MATERIAL_PRELOAD, 7, 2));
+        assert_eq!(e.material_spirv, words.upgrade().expect("held by the list").as_ptr());
+        assert_eq!((e.material_indices, e.material_stride, e.material_hash), (0, 0, 0));
+        assert_eq!((e.material_flags, e.buffer, e.word, e.material_params), (0, 0, 0, [0.0; 32]));
+        drop(p);
+        assert!(words.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_material_publication_owns_the_shader_and_forwards_the_selector() {
+        let shader: Arc<[u32]> = Arc::from([0x0723_0203, 17]);
+        let words = Arc::downgrade(&shader);
+        let material = Arc::new(api::services::host::Material {
+            spirv: shader,
+            indices: 36,
+            stride: 32,
+            index_hash: 77,
+            flags: 3,
+            buffer: 5,
+            word: 8,
+            params: [0.25; 32],
+        });
+        let p = make(1, &[hook(1, ProgramHookKind::Material { program: 7, material })], 0);
+        let e = &p._hooks[0];
+        assert_eq!((e.kind, e.program, e.material_words), (GAME_HOOK_MATERIAL, 7, 2));
+        assert_eq!(e.material_spirv, words.upgrade().expect("held by the list").as_ptr());
+        assert_eq!((e.material_indices, e.material_stride, e.material_hash), (36, 32, 77));
+        assert_eq!((e.material_flags, e.buffer, e.word, e.material_params), (3, 5, 8, [0.25; 32]));
+        drop(p);
+        assert!(words.upgrade().is_none());
     }
 
     /// game.h's curve operations are the API's (`curve::NAMES`, in their order from 1), and its inputs too.

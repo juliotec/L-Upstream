@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "vk_internal.h"
+#include "vk_rt.h"
 
 namespace mkwvk {
 
@@ -21,17 +22,17 @@ struct Held {
     std::unique_ptr<program_hooks::Seen> seen;
 };
 
-std::atomic<const program_hooks::Table*> now_table{nullptr};
 std::atomic<program_hooks::Seen*> now_seen{nullptr};
 std::atomic<uint64_t> world_key{0};
 std::mutex mu;
 std::deque<Held> held;   // (the current last; the ones before kept while a draw thread may still read them)
 uint64_t taken_gen = 0;
+uint64_t material_wake = UINT64_MAX;
 bool ever = false;
 
 } // namespace
 
-const program_hooks::Table* program_hooks_now() { return now_table.load(std::memory_order_acquire); }
+std::atomic<const program_hooks::Table*> published_program_hooks{nullptr};
 
 void program_hooks_drawn(uint64_t key) {
     if (program_hooks::Seen* s = now_seen.load(std::memory_order_acquire)) s->mark(key, presents_now);
@@ -62,20 +63,28 @@ void program_hooks_poll() {
     }
     const GameProgramHookList* l = host->game_program_hooks();
     const uint64_t gen = l ? l->generation : 0;
-    if (gen == taken_gen && (ever || !gen)) return;
+    if (gen == taken_gen && (ever || !gen)) {
+        if (uint64_t(presents_now) >= material_wake) material_wake = rt::material_poll(nullptr, uint64_t(presents_now));
+        return;
+    }
     taken_gen = gen, ever = true;
     Held h;
-    h.table = program_hooks::take(l);
+    h.table = program_hooks::take(l, held.empty() ? nullptr : held.back().table.get());
+    // Preloads may be the only hooks. Submit them before hiding an empty
+    // draw table from every draw and replay path.
+    material_wake = rt::material_poll(h.table.get(), uint64_t(presents_now));
     for (const char* why : h.table->refused) logf("vk: program hooks: a hook is left out: %s", why);
     if (!h.table->watched.empty()) {
         h.seen = std::make_unique<program_hooks::Seen>(h.table->watched);
         if (!held.empty() && held.back().seen) h.seen->carry(*held.back().seen);
     }
-    logf("vk: program hooks: generation %llu: %zu watched, %zu pipeline, %zu constant, %zu curve, %zu history, %zu draw skips",
+    logf("vk: program hooks: generation %llu: %zu watched, %zu pipeline, %zu constant, %zu curve, %zu history, "
+         "%zu draw skips, %zu materials, %zu material preloads",
          (unsigned long long)gen, h.table->watched.size(), h.table->pipelines.size(), h.table->constants.size(),
-         h.table->curves.size(), h.table->histories.size(), h.table->skipped_draws.size());
+         h.table->curves.size(), h.table->histories.size(), h.table->skipped_draws.size(), h.table->materials.size(),
+         h.table->material_preloads.size());
     world_key.store(h.table->world, std::memory_order_relaxed);
-    now_table.store(h.table->empty() ? nullptr : h.table.get(), std::memory_order_release);
+    published_program_hooks.store(h.table->empty() ? nullptr : h.table.get(), std::memory_order_release);
     now_seen.store(h.seen.get(), std::memory_order_release);
     held.push_back(std::move(h));
     while (held.size() > 16) held.pop_front();

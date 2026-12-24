@@ -40,6 +40,7 @@
 #include "vk_effects.h"   // (longshot: fx_poll, once a present)
 #include "vk_world_layer.h"   // (longshot: world_layer_poll, once a present)
 #include "vk_program_hooks.h"   // (longshot: program_hooks_poll, once a present)
+#include "vk_reactive.h"
 #include "vk_coat.h"   // (longshot: a mod's coat, taken once a present)
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline)
 #include "vk_fsr3_inputs.h"   // (the camera jitter while AMD FSR 3.1 upscales)
@@ -2472,6 +2473,17 @@ void ub_prune(uint64_t done) {
 uint64_t ub_generation() {
     return ub_gen;
 }
+size_t glass_uniform_end() {
+    return std::min(ub_limit, ub_updates.size());
+}
+size_t glass_uniform_limit(size_t limit) {
+    const size_t previous = ub_limit;
+    if (previous != limit) {
+        ub_limit = limit;
+        ++ub_gen;
+    }
+    return previous;
+}
 const uint64_t* state_ubo_gen(const NvnState& s) {
     if (&s == cur_state) return cur_ubo_gen;
     if (&s == &state) return state_ubo_gen_arr.data();
@@ -3306,8 +3318,9 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
         case NOP_BEGIN: case NOP_JUMP: case NOP_CALL: break;
         // ---- memory the stream writes: on the GPU timeline ----
         case NOP_SIGNAL_EVENT: {
-            op_admit(cmd, {{payload<nvn_p_signal>(a, avail).gpu, 4, DemandClass::Gather, true}});   // (gpu_write below)
             const auto e = payload<nvn_p_signal>(a, avail);
+            glass_before_write(cmd, e.gpu, 4);
+            op_admit(cmd, {{e.gpu, 4, DemandClass::Gather, true}});   // (gpu_write below)
             {   // (in stream order)
                 ev_cpu_apply();
                 auto it = ev_values.find(e.gpu);
@@ -3390,6 +3403,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             // after the clear resets it). A GPU-timeline write left the 1 in place for the stream's later conditions on
             // the same words, depending on how far the GPU was: extra clears of the HDR target, black frames at random;
             // and its late write could undo the game's next request. No pass ends for it either.)
+            glass_before_write(cmd, flag_written ? c.addr + 8 : c.addr, flag_written ? 8 : sizeof rec);
             if (flag_written) guest_cpu_write(c.addr + 8, rec + 1, 8);
             else guest_cpu_write(c.addr, rec, sizeof rec);
             memory_cpu_owned(host->gpu_guest(c.addr), sizeof rec);   // (vk_memory.cpp: kept out of the mirrors' write-backs)
@@ -3408,11 +3422,9 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             break;
         }
         case NOP_COPY_B2B: {
-            {
-                const auto c = payload<nvn_p_copy_bb>(a, avail);
-                op_admit(cmd, {{c.src, c.size, DemandClass::Gather, false}, {c.dst, c.size, DemandClass::Gather, true}});
-            }
             const auto c = payload<nvn_p_copy_bb>(a, avail);
+            if (c.size) glass_before_write(cmd, c.dst, c.size);
+            op_admit(cmd, {{c.src, c.size, DemandClass::Gather, false}, {c.dst, c.size, DemandClass::Gather, true}});
             BufferRef src = gpu_buffer_bind(c.src, c.size, false), dst = gpu_buffer_bind(c.dst, c.size, true);
             // (longshot, SegXfer) a side across a segment's cut is bound piece by piece, the other as its one piece, and the copy
             // goes as regions between them; a side in no live import leaves both empty: on the CPU, as before
@@ -3462,6 +3474,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
         }
         case NOP_CLEAR_BUF: {   // (longshot) nvnCommandBufferClearBuffer: on the GPU in order, as a fill (gpu_fill)
             const auto c0 = payload<nvn_p_clear_buf>(a, avail);
+            if (c0.size) glass_before_write(cmd, c0.dst, c0.size);
             // (the small ones are the counters the reports and conditions use, which happen here on the CPU in stream order. Left
             // to the GPU, a clear earlier in the stream reached guest memory after a later report and wiped it, as far as the GPU
             // was behind: lights and whole rooms switched off by their conditions for a frame. clear_cpu_max_bytes=1, the value plus one: on the GPU)
@@ -3509,10 +3522,29 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             break;
         }
         // (a buffer<->texture copy admits its texture first (texture_admit) and its buffer in copy_b2t, once the texture is resolved)
-        case NOP_COPY_B2T: texture_admit(cmd, {payload<nvn_p_copy_bt>(a, avail).tex}); copy_b2t(cmd, s, payload<nvn_p_copy_bt>(a, avail), true); break;
-        case NOP_COPY_T2B: texture_admit(cmd, {payload<nvn_p_copy_bt>(a, avail).tex}); copy_b2t(cmd, s, payload<nvn_p_copy_bt>(a, avail), false); break;
-        case NOP_COPY_T2T: texture_admit(cmd, {payload<nvn_p_copy_tt>(a, avail).src, payload<nvn_p_copy_tt>(a, avail).dst}); copy_t2t(cmd, s, payload<nvn_p_copy_tt>(a, avail)); break;
-        case NOP_CLEAR_TEX: texture_admit(cmd, {payload<nvn_p_clear_tex>(a, avail).tex}); clear_tex(cmd, s, payload<nvn_p_clear_tex>(a, avail)); break;
+        case NOP_COPY_B2T:
+        case NOP_COPY_T2B: {
+            const auto c = payload<nvn_p_copy_bt>(a, avail);
+            const bool to_image = h.op == NOP_COPY_B2T;
+            if (to_image && c.tex) glass_before_target(cmd, c.tex);
+            texture_admit(cmd, {c.tex});
+            copy_b2t(cmd, s, c, to_image);   // (T2B checks the destination once its byte extent is known)
+            break;
+        }
+        case NOP_COPY_T2T: {
+            const auto c = payload<nvn_p_copy_tt>(a, avail);
+            if (c.dst) glass_before_target(cmd, c.dst);
+            texture_admit(cmd, {c.src, c.dst});
+            copy_t2t(cmd, s, c);
+            break;
+        }
+        case NOP_CLEAR_TEX: {
+            const auto c = payload<nvn_p_clear_tex>(a, avail);
+            if (c.tex) glass_before_target(cmd, c.tex);
+            texture_admit(cmd, {c.tex});
+            clear_tex(cmd, s, c);
+            break;
+        }
         case NOP_UPDATE_UB: {
             const auto u = payload<nvn_p_update_ub>(a, avail);
             if (dump_on() && u.size && u.size <= avail - sizeof u) {   // (in a dump: each update, its first words)
@@ -3546,12 +3578,15 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
         case NOP_CLEAR_COLOR:
             if (s.render_enabled) {
                 const auto c = payload<nvn_p_clear_color>(a, avail);
+                if ((c.mask & 0xF) && c.index >= 0 && c.index < s.rt.n && c.index < 8 && s.rt.color[c.index])
+                    glass_before_target(cmd, s.rt.color[c.index]);
                 clear_color_target(cmd, s, c.index, c.rgba, (uint32_t)c.mask);
             }
             break;
         case NOP_CLEAR_DS:
             if (s.render_enabled) {
                 const auto c = payload<nvn_p_clear_ds>(a, avail);
+                if ((c.depth_mask || c.stencil_mask) && s.rt.depth) glass_before_target(cmd, s.rt.depth);
                 clear_depth_stencil(cmd, s, c.depth, c.depth_mask != 0, (uint32_t)c.stencil, (uint32_t)c.stencil_mask);
             }
             break;
@@ -3718,6 +3753,7 @@ bool part_ends_before_draw() {
 /// draws or dispatches long, and wherever it is at kPartMax (512), for the rare run with none. In the Market this was faster
 /// than a part every 240 in all of 9 rounds paired (median standing +4%, walking +15%, turning +2.5%; walking's 99th
 /// percentile 26.8 ms against 36.7, frames over 50 ms 20 against 44), and no part ended inside a pass but at the ceiling.
+/// Only a pending material can extend that threshold to twice kPartMax to reach scene lighting.
 /// RX_VK_PART_MIN, RX_VK_PART_MAX, RX_VK_PART_FIRST
 }   // namespace
 bool draw_pass_open();   // (vk_draw.cpp)
@@ -3798,9 +3834,13 @@ void maybe_split(VkCommandBuffer& cmd) {
     if (++part_work < need || !can_split) return;
     const bool ceiling = part_work >= kPartMax;
     if (!ceiling && pass_open()) return;   // (the next place the game ends its pass)
+    // The usual cut can land just before lighting (Hyrule Field). Give the
+    // scene at most one more part's worth of work while a material waits.
+    // Once drained the next op splits as usual. Never alter the diagnostic plan.
+    if (glass_pending() && part_work < 2 * kPartMax && !part_plan_mode()) return;
     (ceiling ? part_st.ceiling : part_st.at_pass_end)++;
     if ((part_st.ceiling + part_st.at_pass_end) % 20000 == 0)
-        logf("vk: a submission's parts ended: %lld where the game had ended its render pass, %lld at %lld draws",
+        logf("vk: a submission's parts ended: %lld where the game had ended its render pass, %lld at or past %lld draws",
              (long long)part_st.at_pass_end, (long long)part_st.ceiling, (long long)kPartMax);
     if (part_ends_before_draw()) {   // (at the next plain draw: replay(). The submission's end comes first when none follows)
         part_end_wanted = true;
@@ -4063,6 +4103,9 @@ void split_part(VkCommandBuffer& cmd) {
     // again at the next draw it would cut after)
     if (!rec_cur || rec_parts + 1 >= kMaxParts || dump_on()) return;
     if (fallback_batch_pending()) fallback_batch_flush(cmd);   // (RX_VK_FALLBACK_OVERLAP: its draws go out in this part)
+    // A prepared draw belongs to this recording. In particular its descriptors and
+    // buffer bindings cannot cross submission or the writeback of uniform updates.
+    glass_flush(cmd, "recording split");
     // (said after the flush: a pass it ends is not this split's)
     perf_lines::why(perf_lines::PassEnd::PartSplit);
     end_pass(cmd);
@@ -4141,6 +4184,9 @@ void early_split(VkCommandBuffer& cmd) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("early_split");
 #endif
+    // Leave early_split_pending set. Replay retries after each op until the
+    // material has its lit scene or a mandatory boundary drains this part.
+    if (glass_pending()) return;
     early_end_asked = true;
     if (part_ends_before_draw()) {   // (at the next plain draw: replay())
         part_end_wanted = true;
@@ -4179,6 +4225,7 @@ VkCommandBuffer admission_handoff(size_t ub_end = SIZE_MAX) {
     const auto t0 = std::chrono::steady_clock::now();
     Recording& old = *rec_cur;
     const VkCommandBuffer cmd = old.cmd;
+    glass_flush(cmd, "handoff");
     perf_lines::why(perf_lines::PassEnd::Handoff);
     end_pass(cmd);
     // (the uniform updates before this place: only those up to ub_end, a caller's bound; the rest go into guest memory at their
@@ -4300,6 +4347,7 @@ void bench_replay(const CapturedSubmit& submit, Texture* hash_tex = nullptr) {
             replay(cmd, *cur_state, reinterpret_cast<const uint8_t*>(h), submit.turf_actor, submit.focal_state);
             occ_end_buffer(*cur_state);
         }
+    glass_flush(cmd, "benchmark submission");
     Recording& r = *rec_cur;
     rec_cur = nullptr;
     rec_ending = &r;
@@ -4995,6 +5043,7 @@ bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, 
         stop = replay_handle(cmd, p ? p : reinterpret_cast<const uint8_t*>(handles[cb]), turf_actor, focal_state, may_stop);
         if (stop) break;
     }
+    glass_flush(cmd, "submission end");
     if (stop) {
         QueueRun& q = qruns[queue];
         q.waiting = true;
@@ -8222,6 +8271,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     VkImage headless_fx = VK_NULL_HANDLE;   // the output effects' picture at the capture pixel grid, reused by both screenshot routes
     {
         std::lock_guard lk(replay_mu);
+        reactive::material_collect(material_depth_wanted());
         bench_frame(presents, t);
         SlowWatch slow("present");
         frame_submits.clear();

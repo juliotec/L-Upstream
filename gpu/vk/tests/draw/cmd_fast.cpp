@@ -47,6 +47,7 @@ struct Targets {
     VkImageView depth_view = VK_NULL_HANDLE;
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    bool private_depth = false;
     int n = 0;
     bool has_block_images = false;
     uint32_t width = 0, height = 0;

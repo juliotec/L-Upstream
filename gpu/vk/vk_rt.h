@@ -24,6 +24,11 @@
 #include "vk_internal.h"
 #include "vk_state.h"
 
+namespace program_hooks {
+struct Material;
+struct Table;
+}
+
 namespace mkwvk {
 
 struct Texture;
@@ -325,6 +330,13 @@ static_assert([] {
             if (lit_mark(a) == lit_mark(b)) return false;
     return true;
 }(), "each kind of lit variant has a number of its own");
+
+/// Independent replacement of a compatible fragment stage. A miss starts a
+/// worker build. The original draw remains available until the variant is ready.
+Program* material_variant(const Program& plain, const program_hooks::Material& material);
+/// Called on a new hook generation or a retry deadline (changed == nullptr).
+/// Returns the next possible retry present, UINT64_MAX when settled.
+uint64_t material_poll(const program_hooks::Table* changed, uint64_t now);
 
 // ---- vk_rt_refl.cpp ---------------------------------------------------------------------------------------------------
 // RX_VK_RT bit 8: ray-traced specular reflections. A ray is traced inside the game's lit programs,

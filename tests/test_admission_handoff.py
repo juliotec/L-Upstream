@@ -46,6 +46,7 @@ static thread_local VkCommandBuffer handoff_cmd = VK_NULL_HANDLE;
 static bool admission = true;
 static Admit next = Admit::Handoff;
 static std::string name(VkCommandBuffer c) { return std::to_string((uintptr_t)c); }
+static void glass_flush(VkCommandBuffer c, const char* why) { calls.push_back("glass " + name(c) + " " + why); }
 static void end_pass(VkCommandBuffer c) { calls.push_back("end_pass " + name(c)); }
 static void flush_ub_updates(VkCommandBuffer c, size_t end = SIZE_MAX) { calls.push_back("flush_ub " + name(c) + " " + std::to_string(end == SIZE_MAX ? 0 : end)); }
 static void memory_end_submission(VkCommandBuffer c, uint64_t) { calls.push_back("memory_end " + name(c)); }
@@ -76,7 +77,7 @@ int main() {
     using namespace mkwvk;
     const BufferDemand d{0x1000000000ull, 4096, DemandClass::Storage, true};
     VkCommandBuffer got = replay_admit(slots[0].cmd, &d, 1);
-    const std::vector<std::string> want = {"admit 1", "end_pass 1", "flush_ub 1 3", "memory_end 1", "full_barrier 1", "to_host 1",
+    const std::vector<std::string> want = {"admit 1", "glass 1 handoff", "end_pass 1", "flush_ub 1 3", "memory_end 1", "full_barrier 1", "to_host 1",
                                            "submit 1", "wait 1", "begin", "memory_begin", "imports", "from_host 2", "full_barrier 2"};
     for (size_t i = 0; i < calls.size(); i++) std::printf("%s\n", calls[i].c_str());
     check(calls == want, "the handoff's order");

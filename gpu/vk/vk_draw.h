@@ -193,6 +193,15 @@ void pass_traces_log(uint64_t frame_lo, uint64_t frame_hi);   // (RX_VK_PASS_TRA
 uint64_t linux_pressure_shortfall(uint64_t* seq = nullptr);
 /// Changes with every uniform update the stream makes (vk_replay.cpp): descriptors bound before may be stale
 uint64_t ub_generation();
+/// A delayed glass draw sees uniform updates only up to the original draw.
+size_t glass_uniform_end();
+size_t glass_uniform_limit(size_t limit);
+/// A committed material may sample the lit scene later in this recording.
+/// Drain before mutating a resource it still needs, splitting or handing off.
+bool glass_pending();
+void glass_before_write(VkCommandBuffer cmd, uint64_t gpu, uint64_t size);
+void glass_before_target(VkCommandBuffer cmd, const nvn_tex* target);
+void glass_flush(VkCommandBuffer cmd, const char* reason);
 // (vk_draw.cpp, RX_VK_FALLBACK_OVERLAP: the mesh fallback's draws waiting in a batch, for the replay's loop. fallback_overlap.h)
 bool fallback_batch_pending();
 bool fallback_batch_able();

@@ -35,6 +35,23 @@ struct Mask {
 /// RX_VK_REACTIVE=1, and the device can make the mask
 bool wanted();
 
+/// Outside a pass under replay_mu, once per frame. Copy the camera's current depth into a private
+/// attachment for verified material prepass draws. The caller borrows its texture and view this frame.
+Texture* material_depth_begin(VkCommandBuffer cmd, Texture* camera, VkImageView& view);
+/// After the camera becomes read-only, merge its final depth with the material attachment for this
+/// frame's screen-space depth reductions. Returns a sampled R32 view in GENERAL or null on failure.
+VkImageView material_depth_merge(VkCommandBuffer cmd, Texture* camera, VkImageView view);
+
+/// Reserve a material's view without recording commands. Up to two scene targets per frame.
+VkImageView material_background(VkCommandBuffer cmd, Texture* color, uint32_t level, uint32_t layer, uint32_t width,
+                                uint32_t height);
+/// Capture the reserved scene once, before the first draw that uses the view. Can end the current pass.
+void material_capture(VkCommandBuffer cmd, VkImageView view);
+/// After draining pending draws, forget only this view's snapshot and retain its fenced allocation.
+void material_invalidate(VkImageView view);
+/// At present under replay_mu, retire unused material copies and poll in-flight releases.
+void material_collect(bool active);
+
 /// Before a transparent draw into the scene's colour target (reactive_policy.h says which): its level's colour as it is
 /// now, copied aside. Called outside a pass. False when it is not a target this can copy (the reason is logged once)
 bool copy_scene(VkCommandBuffer cmd, Texture* color, uint32_t level, uint32_t layer, uint32_t width, uint32_t height);

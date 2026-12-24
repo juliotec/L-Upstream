@@ -1,0 +1,21 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/material-bands"
+name = "Material Bands"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+permissions = ["gfx.material", "gfx.shader"]
+requires = ["gfx.programs.preloadMaterial", "gfx.programs.replaceMaterial"]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "mode"
+type = "choice"
+label = "Material"
+options = ["Original", "Preload only", "Exact program", "Wildcard", "Wrong hash"]
+default = 0
+help = "Exact program colours ordinary rupees. Wildcard also matches other programs using the same mesh. Wrong hash should leave them all unchanged."

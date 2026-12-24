@@ -105,6 +105,7 @@ mod op {
 mod sc {
     pub const UNIFORM_CONSTANT: u8 = 0;
     pub const INPUT: u8 = 1;
+    pub const UNIFORM: u8 = 2;
     pub const OUTPUT: u8 = 3;
     pub const PRIVATE: u8 = 6;
     pub const FUNCTION: u8 = 7;
@@ -528,8 +529,18 @@ fn loop_count(cmp: u32, mut init: i64, bound: &mut i64, step: i64) -> R<u64> {
 
 /// Checks a module against the template: its params and the GLSL source it keeps, or why it is refused (one line for
 /// the mod's author).
-#[allow(clippy::too_many_lines)]
 pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
+    check_template(words, false)
+}
+
+/// Check a replacement material. Keep the effect instruction, resource-size and loop limits,
+/// but admit only the renderer-owned material descriptors and the local-position varying.
+pub fn check_material(words: &[u32]) -> Result<ShaderInfo, String> {
+    check_template(words, true)
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_template(words: &[u32], material: bool) -> Result<ShaderInfo, String> {
     let nwords = words.len();
     if nwords < 5 || words[0] != 0x0723_0203 {
         return Err("not SPIR-V".into());
@@ -674,6 +685,7 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
                     dec::BINDING if len >= 4 => t.binding = value()?,
                     dec::SET if len >= 4 => t.set = value()?,
                     dec::BUILTIN if len >= 4 => t.builtin = value()?,
+                    31 | 32 if material => return Err("material inputs and outputs use whole locations".into()),
                     1 | 3 => {
                         return Err(
                             "the shader has a specialization constant or a buffer: neither is in the template".into()
@@ -759,10 +771,10 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
                         "the shader declares memory of a kind the template does not have (storage class {c}): no buffers, storage images or shared memory"
                     ));
                 };
-                if !matches!(
-                    c8,
-                    sc::UNIFORM_CONSTANT | sc::INPUT | sc::OUTPUT | sc::PRIVATE | sc::FUNCTION | sc::PUSH_CONSTANT
-                ) {
+                let block_class = if material { sc::UNIFORM } else { sc::PUSH_CONSTANT };
+                if c8 != block_class
+                    && !matches!(c8, sc::UNIFORM_CONSTANT | sc::INPUT | sc::OUTPUT | sc::PRIVATE | sc::FUNCTION)
+                {
                     return Err(format!(
                         "the shader declares memory of a kind the template does not have (storage class {c}): no buffers, storage images or shared memory"
                     ));
@@ -810,7 +822,7 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
                 match c8 {
                     sc::UNIFORM_CONSTANT => images += 1,
                     sc::OUTPUT => outputs += 1,
-                    sc::PUSH_CONSTANT => {
+                    sc::PUSH_CONSTANT | sc::UNIFORM => {
                         pushes += 1;
                         push_struct = pt.a;
                     }
@@ -880,7 +892,7 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
                     // (a store into the push block, the picture or an input, through a variable or a pointer into one:
                     // not writable)
                     match s.pointer_sc(words[w + 1]) {
-                        Some(sc::PUSH_CONSTANT | sc::UNIFORM_CONSTANT | sc::INPUT) => {
+                        Some(sc::PUSH_CONSTANT | sc::UNIFORM | sc::UNIFORM_CONSTANT | sc::INPUT) => {
                             return Err("the shader writes to its params, its picture or its input".into());
                         }
                         None => return Err("a damaged store".into()),
@@ -960,11 +972,25 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
     if pushes > 1 {
         return Err("the shader declares more than one params block".into());
     }
+    let mut position = false;
     for v in s.ids.iter().skip(1) {
         if v.op != op::VARIABLE || !v.global {
             continue;
         }
         match v.sc {
+            sc::UNIFORM_CONSTANT if material => {
+                if v.set != 2
+                    || v.binding != 1
+                    || inputs != 0
+                    || !s.id(v.a).is_some_and(|t| t.op == op::TYPE_SAMPLED_IMAGE)
+                {
+                    return Err("a material may sample only a sampler2D at set 1 binding 0".into());
+                }
+                inputs = 1;
+            }
+            sc::UNIFORM if v.set != 2 || v.binding != 2 => {
+                return Err("the material uniform block belongs at set 1 binding 1".into());
+            }
             sc::UNIFORM_CONSTANT => {
                 let bit = v.binding.checked_sub(1).filter(|b| *b < INPUTS_MAX as u32).map(|b| 1u32 << b);
                 if !s.id(v.a).is_some_and(|t| t.op == op::TYPE_SAMPLED_IMAGE)
@@ -987,6 +1013,13 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
                 if v.builtin == 15 + 1 && s.float_vec(v.a) == Some(4) {
                     continue;
                 }
+                if material {
+                    if position || v.location != 9 || v.builtin != 0 || s.float_vec(v.a) != Some(4) {
+                        return Err("material inputs are a vec4 at location 8 and gl_FragCoord".into());
+                    }
+                    position = true;
+                    continue;
+                }
                 if v.location != 1 || v.builtin != 0 || s.float_vec(v.a) != Some(2) {
                     return Err("the inputs are `layout(location = 0) in vec2 uv` and gl_FragCoord".into());
                 }
@@ -994,10 +1027,37 @@ pub fn check(words: &[u32]) -> Result<ShaderInfo, String> {
             _ => {}
         }
     }
-    // ---- the params: the push block's members ----
+    // The material block is fixed. It cannot expose the game's own descriptors or arbitrary memory.
+    if material && pushes != 0 {
+        let t = s
+            .id(push_struct)
+            .filter(|t| t.op == op::TYPE_STRUCT && t.is_block)
+            .ok_or("the material parameters are a uniform block")?;
+        let at = t.a as usize;
+        const MEMBERS: usize = 13;
+        if (words[at] >> 16) as usize != MEMBERS + 2 || !(0..MEMBERS).all(|m| s.float_vec(words[at + 2 + m]) == Some(4))
+        {
+            return Err("the material block has 13 vec4 members".into());
+        }
+        let mut offsets = [false; MEMBERS];
+        for &nw in &names_at {
+            if words[nw] & 0xFFFF != op::MEMBER_DECORATE || words[nw + 1] != push_struct {
+                continue;
+            }
+            let m = words[nw + 2] as usize;
+            if m >= MEMBERS || offsets[m] || words[nw + 4] as usize != m * 16 {
+                return Err("material vec4s must be contiguous at offsets 0 through 192".into());
+            }
+            offsets[m] = true;
+        }
+        if offsets.contains(&false) {
+            return Err("a material vec4 has no offset".into());
+        }
+    }
+    // ---- the effect params: the push block's members ----
     let mut params: Vec<ShaderParam> = Vec::new();
     let mut block_bytes = 0usize;
-    if pushes > 0 {
+    if !material && pushes > 0 {
         let t = s
             .id(push_struct)
             .filter(|t| t.op == op::TYPE_STRUCT && t.is_block)

@@ -86,7 +86,7 @@ enum {
     FXS_OP_LABEL = 248, FXS_OP_BRANCH = 249, FXS_OP_BRANCH_CONDITIONAL = 250, FXS_OP_SWITCH = 251, FXS_OP_RETURN = 253,
     FXS_OP_RETURN_VALUE = 254, FXS_OP_UNREACHABLE = 255, FXS_OP_NO_LINE = 317, FXS_OP_MODULE_PROCESSED = 330
 };
-enum { FXS_SC_UNIFORM_CONSTANT = 0, FXS_SC_INPUT = 1, FXS_SC_OUTPUT = 3, FXS_SC_PRIVATE = 6, FXS_SC_FUNCTION = 7,
+enum { FXS_SC_UNIFORM_CONSTANT = 0, FXS_SC_INPUT = 1, FXS_SC_UNIFORM = 2, FXS_SC_OUTPUT = 3, FXS_SC_PRIVATE = 6, FXS_SC_FUNCTION = 7,
        FXS_SC_PUSH_CONSTANT = 9 };
 enum { FXS_DEC_BLOCK = 2, FXS_DEC_BUILTIN = 11, FXS_DEC_LOCATION = 30, FXS_DEC_BINDING = 33, FXS_DEC_SET = 34,
        FXS_DEC_OFFSET = 35 };
@@ -373,7 +373,9 @@ static inline uint64_t fxs_cost(Fxs *s, int fi) {
 
 /* Checks the module (nwords words) against the template: 1 with info filled, or 0 with why (one line for the mod's
    author). Allocates while it runs and frees what it allocated */
-static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderInfo *info, char *why, size_t cap) {
+/* Materials share the arithmetic and loop checker, but have a separate
+   descriptor set and a fixed, read-only host block. Set 0 is game-owned. */
+static inline int fxs_check_template(const uint32_t *words, size_t nwords, FxShaderInfo *info, char *why, size_t cap, int material) {
     Fxs st, *s = &st;
     memset(s, 0, sizeof st);
     memset(info, 0, sizeof *info);
@@ -496,6 +498,10 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
                 fxs_no(s, "a decoration's value is too large (%s%lld)", "", (long long)words[w + 3]);
                 goto done;
             }
+            if (material && (d == 31 || d == 32)) { // Component or Index
+                fxs_no(s, "material inputs and outputs use whole locations%s", "", 0);
+                goto done;
+            }
             if (d == FXS_DEC_BLOCK) t->is_block = 1;
             else if (d == FXS_DEC_LOCATION && len >= 4) t->location = words[w + 3] + 1;
             else if (d == FXS_DEC_BINDING && len >= 4) t->binding = words[w + 3] + 1;
@@ -568,7 +574,7 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
             NEED(4);
             const uint32_t sc = words[w + 2];
             if (sc != FXS_SC_UNIFORM_CONSTANT && sc != FXS_SC_INPUT && sc != FXS_SC_OUTPUT && sc != FXS_SC_PRIVATE &&
-                sc != FXS_SC_FUNCTION && sc != FXS_SC_PUSH_CONSTANT) {
+                sc != FXS_SC_FUNCTION && sc != (material ? FXS_SC_UNIFORM : FXS_SC_PUSH_CONSTANT)) {
                 fxs_no(s, "the shader declares memory of a kind the template does not have (storage class %s%lld): no "
                        "buffers, storage images or shared memory", "", (long long)sc);
                 goto done;
@@ -610,7 +616,7 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
             }
             if (sc == FXS_SC_UNIFORM_CONSTANT) images++;
             else if (sc == FXS_SC_OUTPUT) outputs++;
-            else if (sc == FXS_SC_PUSH_CONSTANT) pushes++, push_struct = pt->a;
+            else if (sc == FXS_SC_PUSH_CONSTANT || sc == FXS_SC_UNIFORM) pushes++, push_struct = pt->a;
             else if (sc == FXS_SC_INPUT) inputs++;
             break;
         }
@@ -669,7 +675,7 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
                 /* (a store into the push block, the picture or an input, through a variable or a pointer into one: not
                    writable, refused here as well as by the driver) */
                 const int psc = fxs_pointer_sc(s, words[w + 1]);
-                if (psc == FXS_SC_PUSH_CONSTANT || psc == FXS_SC_UNIFORM_CONSTANT || psc == FXS_SC_INPUT) {
+                if (psc == FXS_SC_PUSH_CONSTANT || psc == FXS_SC_UNIFORM || psc == FXS_SC_UNIFORM_CONSTANT || psc == FXS_SC_INPUT) {
                     fxs_no(s, "the shader writes to its params, its picture or its input%s", "", 0);
                     goto done;
                 }
@@ -727,14 +733,20 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
         FxsId *t = fxs_id(s, v->a);
         uint32_t n = 0;
         if (v->sc == FXS_SC_UNIFORM_CONSTANT) {
-            if (!t || t->op != FXS_OP_TYPE_SAMPLED_IMAGE || v->set != 1 || v->binding < 1 || v->binding > FX_INPUTS_MAX ||
+            if (!t || t->op != FXS_OP_TYPE_SAMPLED_IMAGE || v->set != (material ? 2u : 1u) ||
+                v->binding < 1 || v->binding > (material ? 1u : FX_INPUTS_MAX) ||
                 (info->inputs >> (v->binding - 1) & 1)) {
+                if (material) { fxs_no(s, "the only material sampler is set 1 binding 0%s", "", 0); goto done; }
                 fxs_no(s, "the picture is `layout(set = 0, binding = 0) uniform sampler2D scene`%s, one sampler, no array "
                           "(an output effect's pass reads its other inputs at bindings 1 to 3, one sampler each)", "", 0);
                 goto done;
             }
             info->inputs |= 1u << (v->binding - 1);
             if (v->binding == 1) info->samples_scene = 1;
+        } else if (v->sc == FXS_SC_UNIFORM) {
+            if (!material || v->set != 2 || v->binding != 2) {
+                fxs_no(s, "the material block belongs at set 1 binding 1%s", "", 0); goto done;
+            }
         } else if (v->sc == FXS_SC_OUTPUT) {
             if (v->location != 1 || v->builtin || !fxs_float_vec(s, v->a, &n) || n != 4) {
                 fxs_no(s, "the output is `layout(location = 0) out vec4 color`%s", "", 0);
@@ -742,6 +754,13 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
             }
         } else if (v->sc == FXS_SC_INPUT) {
             if (v->builtin == 15 + 1 && fxs_float_vec(s, v->a, &n) && n == 4) continue;   /* gl_FragCoord */
+            if (material) {
+                if (v->location != 9 || v->builtin || !fxs_float_vec(s, v->a, &n) || n != 4 || info->has_uv) {
+                    fxs_no(s, "the material input is a vec4 at location 8%s", "", 0); goto done;
+                }
+                info->has_uv = 1;
+                continue;
+            }
             if (v->location != 1 || v->builtin || !fxs_float_vec(s, v->a, &n) || n != 2) {
                 fxs_no(s, "the inputs are `layout(location = 0) in vec2 uv` and gl_FragCoord%s", "", 0);
                 goto done;
@@ -756,11 +775,18 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
         if (!t || t->op != FXS_OP_TYPE_STRUCT || !t->is_block) { fxs_no(s, "the params are a `layout(push_constant) uniform` block%s", "", 0); goto done; }
         const size_t at = t->a;
         const uint32_t nm = (words[at] >> 16) - 2;
+        if (material && nm != 13) { fxs_no(s, "the material block has 13 vec4 members%s", "", 0); goto done; }
         if (nm > FX_PARAMS_MAX) { fxs_no(s, "the params block has more than 16 members%s", "", 0); goto done; }
         for (int k = 0; k < nnames; k++) {
             const size_t w = names_at[k];
-            if (words[w + 1] != push_struct || words[w + 2] >= nm) continue;
+            if (words[w + 1] != push_struct) continue;
             const uint32_t m = words[w + 2];
+            if (material && (words[w] & 0xFFFF) == FXS_OP_MEMBER_DECORATE &&
+                (m >= nm || member_has_offset[m])) {
+                fxs_no(s, "each material member must have one offset%s", "", 0);
+                goto done;
+            }
+            if (m >= nm) continue;
             if ((words[w] & 0xFFFF) == FXS_OP_MEMBER_NAME) {
                 member_names[m] = words + w, member_name_at[m] = w + 3, member_name_end[m] = w + (words[w] >> 16);
             } else {
@@ -772,6 +798,12 @@ static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderI
             if (!fxs_float_vec(s, words[at + 2 + m], &n)) {
                 fxs_no(s, "the params are floats and vec2, vec3 or vec4 (member %s%lld is not)", "", (long long)m);
                 goto done;
+            }
+            if (material) {
+                if (n != 4 || !member_has_offset[m] || member_offset[m] != 16 * m) {
+                    fxs_no(s, "material parameters are contiguous vec4 members%s", "", 0); goto done;
+                }
+                continue;
             }
             const char *name = member_names[m] ? fxs_string(s, member_name_at[m], member_name_end[m]) : NULL;
             if (!name || !*name || strlen(name) >= FX_PARAM_NAME) {
@@ -847,6 +879,13 @@ done:
     free(s->ids);
     if (!ok) memset(info, 0, sizeof *info);
     return ok;
+}
+
+static inline int fx_spirv_check(const uint32_t *words, size_t nwords, FxShaderInfo *info, char *why, size_t cap) {
+    return fxs_check_template(words, nwords, info, why, cap, 0);
+}
+static inline int material_spirv_check(const uint32_t *words, size_t nwords, FxShaderInfo *info, char *why, size_t cap) {
+    return fxs_check_template(words, nwords, info, why, cap, 1);
 }
 
 /* The GLSL source a module made with glslang's -g keeps (OpSource and its OpSourceContinued), after the lines glslang adds

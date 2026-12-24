@@ -1,4 +1,4 @@
-// A draw's readiness decision (vk_draw.cpp draw(), its block from always_wait on, cut whole) over a fake worker: no metadata
+// A draw's readiness decision (vk_draw.cpp draw(), including pending glass) over a fake worker: no metadata
 // read before publication, a translated writer waited for, a hot draw scanning no stages, an unknown translation waited out
 // by default and, with RX_VK_TRANSLATE_WAIT_MS, within a frame's bound and then left out on persistent targets (0: no
 // wait; a non-number ignored); RX_VK_PIPE_SKIP=0 waits for every pipeline, 2 restores the old skip; and the quick path
@@ -14,12 +14,15 @@ int skips;   // (every SKIP_HERE: counted in vk_draw.cpp too)
 constexpr int lean_mode = 0;
 inline void draw_lean_note_check(const char*, bool, bool = false, uint64_t = 0, uint64_t = 0) {}
 using VkPipeline = int;
+constexpr int VK_SHADER_STAGE_FRAGMENT_BIT = 2;
 struct Desc { bool is_written = false; };
 struct Info {
     bool stores_global_memory = false;
+    bool stores_frag_color[8] = {true};
+    uint32_t frag_color_components[8]{};
     std::vector<Desc> storage_buffers_descriptors, image_buffer_descriptors, image_descriptors;
 };
-struct Stage { Info info; };
+struct Stage { Info info; int vk_stage = VK_SHADER_STAGE_FRAGMENT_BIT; };
 int scans, early_reads, translation_waits, bounded_waits, pipeline_waits, draws, output, st_waits, st_pending_skips;
 bool fast_translation, actor_turf;   // (whether the bounded wait sees translation finish; whether this draw is Longshot turf)
 double st_wait_ms;
@@ -36,6 +39,7 @@ struct Stages {
     auto end() const { return values.end(); }
 };
 struct Program {
+    uint64_t key = 1;
     std::atomic<bool> ready{false};
     bool failed = false, fallback = false, fallback_task = false, compute = false;
     int coat_set = 0;   // (a lit variant's: none here)
@@ -54,8 +58,45 @@ struct Targets {
     bool persistent = true;
     int n = 0, color_format[1] = {}, width = 0, height = 0;   // (what coat::takes is asked with: never here)
 };
-struct NvnState {};
-struct DrawArgs { bool indirect = true; uint64_t count_addr = 0; int max = 1; int groups[3]{1, 1, 1}; int first_task = 0; void* occ_pool = nullptr; };
+struct NvnState {
+    struct { unsigned mask = 15; } chmask;
+    struct { unsigned blend_en = 0; } color;
+    struct { bool dw = false; } ds;
+};
+struct DrawArgs {
+    bool indirect = true, mesh = false;
+    uint64_t count_addr = 0;
+    int count = 3, max = 1, groups[3]{1, 1, 1}, first_task = 0;
+    void* occ_pool = nullptr;
+};
+// A pending glass draw watches for later color writes to its target.
+struct Hooks {
+    std::vector<int> materials{1};
+    bool skips_draws(uint64_t) const { return false; }
+    bool material(uint64_t, uint32_t) const { return false; }
+} hooks;
+struct {
+    std::vector<int> draws;
+    bool replaying = false, composited = false;
+    uint64_t composite_frame = 0;
+    int behind = 0;
+    void finish_lighting(const NvnState&, const Targets&) { composited = true; }
+    bool same_color(const Targets&) const { return true; }
+    bool bloom = false;
+    bool begins_bloom(const Targets&) const { return bloom; }
+    bool can_use_scene_depth(const NvnState&, const Targets&, uint64_t) const { return false; }
+} glass_batch;
+const Hooks* program_hooks_now() { return glass_batch.draws.empty() ? nullptr : &hooks; }
+bool program_is_world_composite(uint64_t) { return false; }
+bool program_world_composite_told() { return glass_batch.bloom; }
+bool captured_scene = false, checked_scene = false;
+bool glass_tracked() { return captured_scene || !glass_batch.draws.empty(); }
+void glass_before_shader(int, const NvnState&, const Program&) { checked_scene = true; }
+void glass_flush(int, const char*) {
+    if (!glass_batch.bloom) std::abort();
+    glass_batch.draws.clear();
+}
+void flush_materials(int, const char*, const Targets*) { std::abort(); }
 #define VK_NULL_HANDLE nullptr
 enum OccNotBegun { kOccTaskBatches };   // (vk_draw.cpp's occlusion query guard: the task batches leave it unbegun)
 struct OccGuard { OccGuard(int, const DrawArgs&) {} void drop(OccNotBegun) {} };
@@ -179,6 +220,7 @@ int replay_handoff_cmd(int cmd) { return cmd; }
 #include "cut/draw_writes_memory.inc"
 void decision(const Program* cp, const Targets& at) {
     NvnState s; DrawArgs d; int cmd = 0, topo = 0; unsigned char types[8]{};
+    void* glass = VK_NULL_HANDLE;   // No replacement descriptors in this readiness check.
 #include "cut/draw_readiness.inc"
     // Fake draw/consumer witness only: not actual GPU shader execution or resource binding.
     ++draws;
@@ -238,6 +280,33 @@ static int run_case(const char*) {
     for (int kind = 0; kind <= 4; ++kind)
         for (bool hot : {false, true}) scenario(kind, false, hot, true, false);
     actor_turf = true; scenario(0, false, false, true, false); actor_turf = false;
+    // The following draw is already on a hot pipeline, but its translation may
+    // still be pending. Only a published draw can contribute a color write.
+    glass_batch.draws.push_back(1);
+    for (bool fast : {false, true}) {
+        glass_batch.behind = 0;
+        scenario(0, false, true, true, fast, false);
+        fx_check(!early_reads, "pending glass inspected stages before publication");
+        fx_check(draws + st_pending_skips == 1, "the following draw was drawn or skipped");
+        fx_check(glass_batch.behind == draws, "pending glass counted only completed color writes");
+    }
+    Program failed;
+    failed.failed = true;
+    failed.ready.store(true, std::memory_order_release);
+    scans = 0;
+    decision(&failed, {});
+    fx_check(!scans, "pending glass inspected a failed translation");
+    // A view change can omit a composite after the previous frame had one.
+    glass_batch.bloom = true;
+    scenario(0, true, true, false, true, false);
+    fx_check(glass_batch.draws.empty(), "pending material missed bloom on a transition frame");
+    glass_batch.bloom = false;
+    glass_batch.draws.clear();
+    captured_scene = true;
+    checked_scene = false;
+    scenario(4, true, true, true, true, false);
+    fx_check(checked_scene, "image writer missed a captured scene after the queue drained");
+    captured_scene = false;
     if (!std::getenv("RX_VK_PIPE_SKIP") && !std::getenv("RX_VK_TRANSLATE_WAIT_MS")) {
         const auto quick_case = [](const char* label, int kind, bool translated, bool gives, double brief, bool fast, int want_draws,
                                    int want_quick, bool want_must, int want_hurries, int want_pwaits, int want_twaits) {

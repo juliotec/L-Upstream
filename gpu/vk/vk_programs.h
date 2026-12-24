@@ -45,6 +45,8 @@ void programs_frames_note();
 void programs_index(std::vector<NoteRef> notes, const std::unordered_set<uint64_t>& compute_keys);
 /// A deferred draw missed with its live blend state. Ask the caches with the prepared note, as at program creation.
 VkPipeline programs_retry_deferred(const Program& p, uint64_t key, const NvnState& s);
+/// A verified scene note for this exact source variant when the index is ready.
+bool programs_material_note(const Program& plain, PipeNote& out);
 /// (program_cache_load, shader_mu held) a load queued for that program key is run here if no worker has begun it, or waited for,
 /// and what it read is published before this returns
 void programs_load_wait(uint64_t key);

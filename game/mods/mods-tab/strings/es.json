@@ -147,6 +147,7 @@
  "Can read all of the running game's memory. Full access to the running game: only for mods you trust": "Puede leer toda la memoria del juego en marcha. Acceso total al juego en marcha: solo para mods de tu confianza",
  "Can read the game's own files on this PC (never with the network)": "Puede leer los propios archivos del juego en este PC (nunca con la red)",
  "Can read the names and data of the game's actors and texts": "Puede leer los nombres y datos de los actores y textos del juego",
+ "Can replace the surface shading of matching objects with a shader supplied by the mod": "Puede sustituir el sombreado de la superficie de los objetos coincidentes por un sombreador del mod",
  "Can restart your other mods and switch them on and off": "Puede reiniciar tus otros mods y activarlos o desactivarlos",
  "Can run its own graphics effects on the game's images while it draws": "Puede ejecutar sus propios efectos gráficos sobre las imágenes del juego mientras dibuja",
  "Can run its own graphics effects on your GPU": "Puede ejecutar sus propios efectos gráficos en tu GPU",

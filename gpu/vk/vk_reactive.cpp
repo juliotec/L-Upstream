@@ -4,6 +4,7 @@
 // One copy is kept, the last made: the draws after it are the scene's last run of transparent ones (reactive_policy.h).
 // The copy and the mask are recorded in the frame's order.
 #include "vk_reactive.h"
+#include "material_keys.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include "settings/settings.h"   // (settings_start: the reactive mask's scale and limit)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
+#include "shaders/material_depth_comp_spv.h"
 #include "shaders/reactive_mask_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
@@ -29,12 +31,22 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
+    bool ready = false;
+};
+
+struct Compute {
+    VkDescriptorSetLayout set = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkSampler point = VK_NULL_HANDLE;
+    bool tried = false;
 };
 
 struct State {
     std::mutex mu;
     Image opaque;             // (the scene's colour before its transparent draws, in the scene's format)
     Image mask;
+    material_keys::SceneCopies<VkImage, Image> backgrounds;
     // (the copy in `opaque`: the target it is of, and when)
     Texture* scene = nullptr;
     uint32_t level = 0, layer = 0, width = 0, height = 0;
@@ -44,11 +56,11 @@ struct State {
     Image scene_view;         // (a view of the target's level for the mask's pass: .image is the target's, not ours)
     uint32_t view_level = 0, view_layer = 0;
     uint64_t view_gen = 0;
-    VkDescriptorSetLayout set = VK_NULL_HANDLE;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkPipeline pipe = VK_NULL_HANDLE;
-    VkSampler point = VK_NULL_HANDLE;
-    bool tried = false;
+    Compute reactive, merge;
+    Image material_depth, merged_depth;
+    Texture attachment;   // Non-owning layout tracking for material_depth. Never registered as guest storage.
+    uint64_t depth_frame = ~0ull;
+    uint32_t camera_id = 0;
     // (value: vk_retirement_value when let go. The frames counted are the replay's: with no window (HOS_HEADLESS, as test runs
     // use) nothing waits for the present ring, and only the 48-slot recording ring bounds how far behind the GPU is, many frames
     // when a frame has few recordings, so 4 frames on did not prove the GPU done with it. Freed once both have passed; never at 0)
@@ -91,18 +103,19 @@ void free_dead() {
     }
 }
 
-/// An image of ours, made again when its format or size changes, cleared when made (the mask's is larger than what is
-/// written of it)
-bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage) {
+void retire_image(Image& im) {
+    if (!im.image) return;
+    later([old = im] {
+        vkDestroyImageView(dev.device, old.view, nullptr);
+        destroy_image(old.image, old.memory);
+    });
+    im = {};
+}
+
+/// An image of ours, made again when its format or size changes. Allocation records no commands.
+bool reserve_image(Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage) {
     if (im.image && im.format == format && im.width == w && im.height == h) return true;
-    if (im.image) {
-        const Image old = im;
-        later([old] {
-            vkDestroyImageView(dev.device, old.view, nullptr);
-            destroy_image(old.image, old.memory);
-        });
-        im = {};
-    }
+    retire_image(im);
     VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1;
     ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -111,28 +124,42 @@ bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uin
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = im.image, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = format;
     vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (format == VK_FORMAT_D32_SFLOAT) vc.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
     if (vkCreateImageView(dev.device, &vc, nullptr, &im.view) != VK_SUCCESS) {
         destroy_image(im.image, im.memory);
         return im = {}, false;
     }
     im.format = format, im.width = w, im.height = h;
+    return true;
+}
+
+void prepare_image(VkCommandBuffer cmd, Image& im, bool clear) {
+    if (im.ready) return;
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};   // (UNDEFINED -> GENERAL, once)
     b.srcStageMask = VK_PIPELINE_STAGE_2_NONE, b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.image = im.image, b.subresourceRange = vc.subresourceRange;
+    b.image = im.image, b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
     vkCmdPipelineBarrier2(cmd, &di);
-    const VkClearColorValue zero{};
-    vkCmdClearColorImage(cmd, im.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &vc.subresourceRange);
+    if (clear) {
+        const VkClearColorValue zero{};
+        vkCmdClearColorImage(cmd, im.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &b.subresourceRange);
+    }
+    im.ready = true;
+}
+
+// The mask can be larger than the written region. Keep its initial clear.
+bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage) {
+    if (!reserve_image(im, format, w, h, usage)) return false;
+    prepare_image(cmd, im, true);
     return true;
 }
 
-/// reactive_mask.comp's pipeline, once: two sampled inputs, the mask and the upscaler's colour as storage images
-bool make_pipeline() {
-    State& s = st();
+/// Both passes sample two images. Only the reactive mask uses push constants and a second output.
+bool make_pipeline(Compute& s, bool depth) {
     if (s.pipe) return true;
     if (s.tried || !dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
     s.tried = true;
@@ -142,20 +169,30 @@ bool make_pipeline() {
                 VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-    li.bindingCount = 4, li.pBindings = b;
+    li.bindingCount = depth ? 3 : 4, li.pBindings = b;
     if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &s.set) != VK_SUCCESS) return false;
     const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pi.setLayoutCount = 1, pi.pSetLayouts = &s.set, pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
-    if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &s.layout) != VK_SUCCESS) return false;
+    pi.setLayoutCount = 1, pi.pSetLayouts = &s.set, pi.pushConstantRangeCount = depth ? 0 : 1, pi.pPushConstantRanges = &pr;
+    if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &s.layout) != VK_SUCCESS) {
+        vkDestroyDescriptorSetLayout(dev.device, s.set, nullptr);
+        return false;
+    }
+    const auto fail_pipeline = [&] {
+        vkDestroyPipelineLayout(dev.device, s.layout, nullptr);
+        vkDestroyDescriptorSetLayout(dev.device, s.set, nullptr);
+        s = {};
+        s.tried = true;
+        return false;
+    };
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    const auto spv = BUILTIN_SPV(REACTIVE_MASK_COMP_SPV);
+    const auto spv = depth ? BUILTIN_SPV(MATERIAL_DEPTH_COMP_SPV) : BUILTIN_SPV(REACTIVE_MASK_COMP_SPV);
     mi.codeSize = spv.size, mi.pCode = spv.code;
     VkShaderModule m = VK_NULL_HANDLE;
     VkResult r;
     {
         IntelDriverGate gate;
-        if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) return false;
+        if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) return fail_pipeline();
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main",
                     nullptr};
@@ -164,17 +201,28 @@ bool make_pipeline() {
     }
     vkDestroyShaderModule(dev.device, m, nullptr);
     if (r != VK_SUCCESS) {
-        logf("vk: reactive mask: its pipeline was not made (%d)", (int)r);
-        return s.pipe = VK_NULL_HANDLE, false;
+        logf("vk: %s: its pipeline was not made (%d)", depth ? "material depth" : "reactive mask", (int)r);
+        return fail_pipeline();
     }
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     if (vkCreateSampler(dev.device, &si, nullptr, &s.point) != VK_SUCCESS) {
         vkDestroyPipeline(dev.device, s.pipe, nullptr);
-        return s.pipe = VK_NULL_HANDLE, false;
+        return fail_pipeline();
     }
     return true;
+}
+
+void bind_images(VkCommandBuffer cmd, const Compute& pass, const VkDescriptorImageInfo* info, uint32_t count) {
+    VkWriteDescriptorSet w[4]{};
+    for (uint32_t i = 0; i < count; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
+        w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pass.pipe);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pass.layout, 0, count, w);
 }
 
 /// A view of the scene target's level, for sampling: kept while the target, the level and the textures alive are the same
@@ -217,6 +265,136 @@ bool wanted() {
     return on;
 }
 
+Texture* material_depth_begin(VkCommandBuffer cmd, Texture* camera, VkImageView& view) {
+    view = VK_NULL_HANDLE;
+    if (!camera || !camera->image || !camera->id || !camera->width || !camera->height ||
+        camera->type != VK_IMAGE_TYPE_2D || camera->format != VK_FORMAT_D32_SFLOAT ||
+        camera->samples != VK_SAMPLE_COUNT_1_BIT || camera->levels != 1 || camera->layers != 1 ||
+        !(camera->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) || !(camera->usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+        return nullptr;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const uint32_t w = camera->width, h = camera->height;
+    if (!make_pipeline(s.merge, true) ||
+        !reserve_image(s.material_depth, VK_FORMAT_D32_SFLOAT, w, h,
+                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+        !reserve_image(s.merged_depth, VK_FORMAT_R32_SFLOAT, w, h, VK_IMAGE_USAGE_STORAGE_BIT)) return nullptr;
+
+    // Keep the existing occluders for the material draws' own tests and queries. The camera
+    // continues receiving terrain and other opaque writes independently of this attachment.
+    Texture& z = s.attachment;
+    z.image = s.material_depth.image;
+    z.format = VK_FORMAT_D32_SFLOAT;
+    z.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    z.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    z.width = w, z.height = h;
+    full_barrier(cmd);
+    texture_transition_layout(cmd, camera, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    texture_transition_layout(cmd, &z, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+    VkImageCopy r{};
+    r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    r.extent = {w, h, 1};
+    vkCmdCopyImage(cmd, camera->image, camera->layout, z.image, z.layout, 1, &r);
+    full_barrier(cmd);
+    s.camera_id = camera->id;
+    s.depth_frame = texture_frame_no();
+    view = s.material_depth.view;
+    return &z;
+}
+
+VkImageView material_depth_merge(VkCommandBuffer cmd, Texture* camera, VkImageView view) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    constexpr auto read = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    if (!camera || !view || !s.material_depth.view || !s.merged_depth.view || camera->layout != read ||
+        s.depth_frame != texture_frame_no() || s.camera_id != camera->id ||
+        camera->width != s.attachment.width || camera->height != s.attachment.height) return VK_NULL_HANDLE;
+    full_barrier(cmd);
+    texture_transition_layout(cmd, &s.attachment, read);
+    prepare_image(cmd, s.merged_depth, false);
+    const VkDescriptorImageInfo info[] = {{s.merge.point, view, read}, {s.merge.point, s.material_depth.view, read},
+                                          {VK_NULL_HANDLE, s.merged_depth.view, VK_IMAGE_LAYOUT_GENERAL}};
+    bind_images(cmd, s.merge, info, 3);
+    vkCmdDispatch(cmd, (camera->width + 7) / 8, (camera->height + 7) / 8, 1);
+    full_barrier(cmd);
+    return s.merged_depth.view;
+}
+
+VkImageView material_background(VkCommandBuffer cmd, Texture* color, uint32_t level, uint32_t layer, uint32_t width,
+                                uint32_t height) {
+    (void)cmd;   // Reserve only. Capture in the same recording after lighting.
+    if (!color || !color->image || !width || !height || !temporal_scene_format(color->format) ||
+        color->type != VK_IMAGE_TYPE_2D || color->samples != VK_SAMPLE_COUNT_1_BIT || level >= color->levels ||
+        layer >= color->layers || std::max(1u, color->width >> level) != width ||
+        std::max(1u, color->height >> level) != height || !(color->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+        return VK_NULL_HANDLE;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const uint64_t now = texture_frame_no();
+    const auto* background = s.backgrounds.get(now,
+        {color->image, color->id, level, layer, width, height, uint32_t(color->format)}, [&](Image& image) {
+            free_dead();
+            return reserve_image(image, color->format, width, height, 0);
+        });
+    if (!background) {
+        static unsigned misses = 0;
+        if (misses < 4) {
+            ++misses;
+            logf("vk: material: no scene copy for target %u level %u layer %u (%ux%u), frame %llu",
+                 color->id, level, layer, width, height, (unsigned long long)now);
+        }
+    }
+    return background ? background->view : VK_NULL_HANDLE;
+}
+
+void material_capture(VkCommandBuffer cmd, VkImageView view) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const uint64_t now = texture_frame_no();
+    s.backgrounds.capture(now, [view](const Image& image) { return image.view == view; },
+        [&](const auto& src, Image& image) {
+            end_pass(cmd);
+            flush_pending_clears(cmd);
+            full_barrier(cmd);
+            prepare_image(cmd, image, false);   // The copy covers the entire image.
+            VkImageCopy r{};
+            r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, src.level, src.layer, 1};
+            r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            r.extent = {src.width, src.height, 1};
+            vkCmdCopyImage(cmd, src.image, VK_IMAGE_LAYOUT_GENERAL, image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+            full_barrier(cmd);
+            static uint64_t last_frame = ~0ull;
+            static unsigned pairs = 0;
+            if (now == last_frame && pairs < 4) {
+                ++pairs;
+                logf("vk: material: second scene copy for target %u (%ux%u), frame %llu",
+                     uint32_t(src.id), src.width, src.height, (unsigned long long)now);
+            }
+            last_frame = now;
+        });
+}
+
+void material_invalidate(VkImageView view) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    s.backgrounds.invalidate([view](const Image& image) { return image.view == view; });
+}
+
+void material_collect(bool active) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (!active) {
+        s.backgrounds.release(retire_image);
+        retire_image(s.material_depth);
+        retire_image(s.merged_depth);
+        s.attachment.image = VK_NULL_HANDLE;
+        s.depth_frame = ~0ull;
+    }
+    // There may never be another material draw or reactive mask to poll these.
+    if (!s.dead.empty()) free_dead();
+}
+
 bool copy_scene(VkCommandBuffer cmd, Texture* color, uint32_t level, uint32_t layer, uint32_t width, uint32_t height) {
     State& s = st();
     std::lock_guard lk(s.mu);
@@ -252,7 +430,7 @@ bool mask(VkCommandBuffer cmd, uint32_t width, uint32_t height, uint32_t image_w
     if (!color || !width || !height || image_width < width || image_height < height) return fail("no colour input");
     if (s.scene_gen != texture_destroy_generation()) return fail("the scene's target may be gone");
     if (s.width != width || s.height != height) return fail("the copy is not the upscaler's input's size");
-    if (!make_pipeline()) return fail("its pipeline was not made");
+    if (!make_pipeline(s.reactive, false)) return fail("its pipeline was not made");
     const VkImageView now = scene_view(s.scene, s.level, s.layer);
     if (!now) return fail("no view of the scene's target");
     struct Disturbed {   // (from here commands are recorded: the program's descriptor pushes are pushed again after)
@@ -272,19 +450,12 @@ bool mask(VkCommandBuffer cmd, uint32_t width, uint32_t height, uint32_t image_w
     static_assert(sizeof pc == 20, "reactive_mask.comp's push constants");
     full_barrier(cmd);   // (the scene's target and the copy, written before; the colour input, by the upscaler's own pass)
     {
-        const VkDescriptorImageInfo info[4] = {{s.point, s.opaque.view, VK_IMAGE_LAYOUT_GENERAL},
-                                               {s.point, now, VK_IMAGE_LAYOUT_GENERAL},
+        const VkDescriptorImageInfo info[4] = {{s.reactive.point, s.opaque.view, VK_IMAGE_LAYOUT_GENERAL},
+                                               {s.reactive.point, now, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.mask.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, color, VK_IMAGE_LAYOUT_GENERAL}};
-        VkWriteDescriptorSet w[4]{};
-        for (uint32_t i = 0; i < 4; i++) {
-            w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
-            w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipe);
-        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0, 4, w);
-        vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        bind_images(cmd, s.reactive, info, 4);
+        vkCmdPushConstants(cmd, s.reactive.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
         vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
     }
     full_barrier(cmd);

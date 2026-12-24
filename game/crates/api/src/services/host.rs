@@ -457,6 +457,27 @@ pub enum PipelineMatch {
     Shape(TargetShape),
 }
 
+/// A checked fragment shader and its draw selector. No buffer data is returned to the mod.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Material {
+    /// Validated fragment module, shared across draws and publications.
+    pub spirv: Arc<[u32]>,
+    /// Exact index count.
+    pub indices: u32,
+    /// First vertex stream's byte stride, or zero to match any.
+    pub stride: u32,
+    /// Optional FNV-1a hash of the submitted uint16 indices, zero when unused.
+    pub index_hash: u64,
+    /// Permit blended draws (bit 0) and supply a rigid view transform (bit 1).
+    pub flags: u32,
+    /// Fragment constant buffer for RGB, or zero for no tint.
+    pub buffer: u32,
+    /// First of three consecutive RGB words.
+    pub word: u32,
+    /// The mod's eight vec4s, zero padded.
+    pub params: [f32; 32],
+}
+
 /// What a program hook asks of the renderer (`game.h`'s `GameProgramHook`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProgramHookKind {
@@ -464,6 +485,20 @@ pub enum ProgramHookKind {
     Watch {
         /// Its key.
         program: u64,
+    },
+    /// A replacement fragment shader on matching indexed draws.
+    Material {
+        /// Graphics program, or zero for a geometry-only match.
+        program: u64,
+        /// Validated material held by the publication.
+        material: Arc<Material>,
+    },
+    /// Ask the renderer to prepare a material variant without selecting any draws.
+    MaterialPreload {
+        /// A specific graphics program.
+        program: u64,
+        /// The same validated fragment module used by a replacement.
+        spirv: Arc<[u32]>,
     },
     /// Omit a program's graphics draws while the hook is live.
     SkipDraws {

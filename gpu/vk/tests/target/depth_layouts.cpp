@@ -186,6 +186,7 @@ struct Targets {
   VkImageView depth_view = VK_NULL_HANDLE;
   VkFormat depth_format = VK_FORMAT_UNDEFINED;
   VkImageLayout depth_layout = ATT;
+  bool private_depth = false;
   int n = 0;
   bool has_block_images = false;
   uint32_t width = 1280, height = 720;
@@ -475,6 +476,11 @@ void vkCmdClearColorImage(VkCommandBuffer, VkImage, VkImageLayout l, const VkCle
 void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) { if (ri->pDepthAttachment) rend_ds = ri->pDepthAttachment->imageLayout; }
 void vkCmdClearAttachments(VkCommandBuffer, uint32_t, const VkClearAttachment*, uint32_t, const VkClearRect*) {}
 void vkCmdEndRendering(VkCommandBuffer) {}
+static uint64_t glass_dst, glass_n;
+void glass_before_write(VkCommandBuffer, uint64_t dst, uint64_t size) {
+  glass_dst = dst;
+  glass_n = size;
+}
 #include "cut/depth_xfer.inc"
 }  // namespace xfer
 
@@ -488,9 +494,12 @@ TEST_CASE("vk_xfer: depth copies and clears in TRANSFER_SRC/DST, a same-image co
   nvn_tex nt_d1{reinterpret_cast<uintptr_t>(&d1), {}}, nt_d2{reinterpret_cast<uintptr_t>(&d2), {}}, nt_c1{reinterpret_cast<uintptr_t>(&c1), {}};
   const NVNcopyRegion full{0, 0, 0, 64, 64, 1}, half{0, 0, 0, 32, 32, 1};
   nvn_p_copy_bt bt{0x1000, &nt_d1, {}, 0, full, 0}, btc{0x1000, &nt_c1, {}, 0, full, 0};
+  glass_dst = glass_n = 0;
   copy_b2t(cmd, st, bt, true);
+  CHECK(glass_n == 0);
   CHECK((b2t == DST && d1.layout == DST));
   copy_b2t(cmd, st, bt, false);
+  CHECK((glass_dst == bt.buf && glass_n == 64 * 64 * 4));
   CHECK((t2b == SRC && d1.layout == SRC));
   copy_b2t(cmd, st, btc, true);
   CHECK(b2t == GEN);

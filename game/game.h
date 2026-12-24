@@ -226,6 +226,12 @@ struct MkwUiOutput;
 // A program's graphics draws omitted.
 #define GAME_HOOK_SKIP_DRAWS 7
 
+// A replacement fragment shader on compatible indexed draws.
+#define GAME_HOOK_MATERIAL 8
+
+// Prepare a material variant without replacing the shader on any draws.
+#define GAME_HOOK_MATERIAL_PRELOAD 9
+
 // A `GameTargetShape` field that matches anything.
 #define GAME_HOOK_ANY 4294967295
 
@@ -512,6 +518,13 @@ typedef struct GameProgramHook {
     float history_weight;
     uint32_t history_radius;
     uint32_t history_channels;
+    const uint32_t *material_spirv;
+    uint32_t material_words;
+    uint32_t material_indices;
+    uint32_t material_stride;
+    uint32_t material_flags;
+    uint64_t material_hash;
+    float material_params[32];
     const char *owner;
 } GameProgramHook;
 

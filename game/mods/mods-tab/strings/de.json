@@ -147,6 +147,7 @@
  "Can read all of the running game's memory. Full access to the running game: only for mods you trust": "Kann den gesamten Speicher des laufenden Spiels lesen. Voller Zugriff auf das laufende Spiel: nur für Mods, denen du vertraust",
  "Can read the game's own files on this PC (never with the network)": "Kann die eigenen Dateien des Spiels auf diesem PC lesen (nie mit dem Netzwerk)",
  "Can read the names and data of the game's actors and texts": "Kann die Namen und Daten der Akteure und Texte des Spiels lesen",
+ "Can replace the surface shading of matching objects with a shader supplied by the mod": "Kann die Oberflächenschattierung passender Objekte durch einen Shader der Mod ersetzen",
  "Can restart your other mods and switch them on and off": "Kann deine anderen Mods neu starten und ein- und ausschalten",
  "Can run its own graphics effects on the game's images while it draws": "Kann eigene Grafikeffekte auf den Bildern des Spiels ausführen, während es zeichnet",
  "Can run its own graphics effects on your GPU": "Kann eigene Grafikeffekte auf deiner GPU ausführen",

@@ -155,6 +155,11 @@ static void op_admit(VkCommandBuffer, std::initializer_list<OpDemand>) {}   // (
 #include "cut/inline_write.inc"
 #include "cut/wo_fill.inc"
 #include "cut/occ_payload.inc"
+static uint64_t glass_dst, glass_n;
+static void glass_before_write(VkCommandBuffer, uint64_t dst, uint64_t size) {
+    glass_dst = dst;
+    glass_n = size;
+}
 static void clear_buf(VkCommandBuffer cmd, uint64_t dst, uint64_t size, uint32_t value) {   // (replay()'s NOP_CLEAR_BUF case)
     nvn_p_clear_buf p{};
     p.dst = dst, p.size = size, p.value = value;
@@ -280,7 +285,9 @@ TEST_CASE("NOP_CLEAR_BUF keeps command order; small clears also on the CPU, in s
         stream_full = c.full;
         if (c.read) draw_reads(c.at, c.n);
         u8_clear_writes.clear();
+        glass_dst = glass_n = 0;
         clear_buf(kCb, c.at, c.n, c.value);
+        if (c.n) CHECK((glass_dst == c.at && glass_n == c.n));
         if (c.n <= 256 && c.fills > 0) CHECK(covers(u8_clear_writes, c.at, c.n));
         submit();
         if (c.read) CHECK(read_old(c.at));

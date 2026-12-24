@@ -10,6 +10,8 @@
 //! knows a program by its key alone: what a key draws is the mod's to know (a system mod's feature). Each hook is a
 //! live effect in the journal: a stopped mod's are taken off.
 
+use std::sync::Arc;
+
 use game_sites::MainThread;
 
 use crate::bindings::{EffectPoint, GfxProgramsApi, HandleType, Permission, ProgramHookApi};
@@ -20,14 +22,16 @@ use crate::value::{Handle, Json};
 
 use super::Services;
 use super::curve::{self, CurveOp};
-use super::gfx::ShaderFiles;
-use super::host::{PipelineMatch, ProgramHook, ProgramHookKind, TargetShape};
+use super::gfx::{GLSL_MAX, ShaderFiles};
+use super::host::{Material, PipelineMatch, ProgramHook, ProgramHookKind, TargetShape};
 use super::slots::Slots;
 
 /// Hooks a mod has at once.
 pub const HOOKS_PER_MOD: usize = 256;
 /// Every mod's together.
 pub const HOOKS_MAX: usize = 1024;
+const MATERIALS_PER_MOD: usize = 16;
+const MATERIALS_MAX: usize = 64;
 /// A constant hook's factor, at most this far from 1 either way (`gpu/vk/program_hooks.h`'s `kFactorMax`).
 pub const FACTOR_MAX: f64 = 1024.0;
 /// `seen`'s presents, at most.
@@ -44,16 +48,30 @@ struct Hook {
     live: LiveKey,
 }
 
+// One validated module can serve several selectors, including on a live settings change.
+struct CachedMaterial {
+    owner: ModId,
+    path: String,
+    source: String,
+    words: Arc<[u32]>,
+}
+
 /// The program hooks' state.
 pub(crate) struct ProgramsService {
     hooks: Slots<Hook>,
     dirty: bool,
     published: bool,
+    material_cache: Vec<CachedMaterial>,
 }
 
 impl Default for ProgramsService {
     fn default() -> Self {
-        Self { hooks: Slots::new(HandleType::ProgramHook, HOOKS_MAX), dirty: false, published: false }
+        Self {
+            hooks: Slots::new(HandleType::ProgramHook, HOOKS_MAX),
+            dirty: false,
+            published: false,
+            material_cache: Vec::new(),
+        }
     }
 }
 
@@ -218,6 +236,74 @@ pub fn curve_of(v: &serde_json::Value) -> ApiResult<CurvePatch> {
     Ok(CurvePatch { find, weights, ops })
 }
 
+fn shader_path(o: &serde_json::Map<String, serde_json::Value>) -> ApiResult<&str> {
+    o.get("shader")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| s.ends_with(".material.glsl"))
+        .ok_or_else(|| ApiError::argument("options.shader is a .material.glsl file in the mod's folder"))
+}
+
+fn material_preload_of<'a>(key: &str, v: &'a serde_json::Value) -> ApiResult<(u64, &'a str)> {
+    let program = program_key(key)?;
+    if program == 0 {
+        return Err(ApiError::argument("a material preload needs a nonzero program key"));
+    }
+    Ok((program, shader_path(object(v, "options", &["shader"])?)?))
+}
+
+/// Validate the selector and parameters before opening any file or compiling GLSL.
+fn material_of<'a>(key: &str, v: &'a serde_json::Value) -> ApiResult<(u64, &'a str, Material)> {
+    let o = object(
+        v,
+        "options",
+        &["shader", "params", "indices", "stride", "indexHash", "blend", "rigidView", "buffer", "word"],
+    )?;
+    let shader = shader_path(o)?;
+    let program = if key == "*" {
+        0
+    } else {
+        let p = program_key(key)?;
+        if p == 0 {
+            return Err(ApiError::argument("a material needs a nonzero program key or * with a geometry selector"));
+        }
+        p
+    };
+    let indices = count(o, "options", "indices", 65535)?
+        .filter(|&n| n >= 3)
+        .ok_or_else(|| ApiError::argument("options.indices is 3 to 65535"))?;
+    let stride = match count(o, "options", "stride", 2048)? {
+        Some(0) => return Err(ApiError::argument("options.stride is 1 to 2048")),
+        value => value.unwrap_or(0),
+    };
+    let index_hash = match o.get("indexHash") {
+        Some(h) => h
+            .as_str()
+            .and_then(|v| program_key(v).ok())
+            .filter(|&n| n != 0)
+            .ok_or_else(|| ApiError::argument("options.indexHash is a nonzero FNV-1a hash of 16 hex digits"))?,
+        None => 0,
+    };
+    if (program == 0 && index_hash == 0) || (index_hash != 0 && stride == 0) {
+        return Err(ApiError::argument("indexHash needs stride, and * requires both indexHash and stride"));
+    }
+    let (buffer, word) = match (count(o, "options", "buffer", 18)?, count(o, "options", "word", 16381)?) {
+        (None, None) => (0, 0),
+        (Some(b @ 3..=18), Some(w)) => (b, w),
+        _ => return Err(ApiError::argument("provide buffer (3 to 18) and word (0 to 16381) together")),
+    };
+    let flags = u32::from(flag(o, "options", "blend")?.unwrap_or(false))
+        | (u32::from(flag(o, "options", "rigidView")?.unwrap_or(false)) << 1);
+    let mut params = [0.0; 32];
+    if let Some(v) = o.get("params") {
+        let bad = || ApiError::argument("options.params is a list of up to 32 finite floats");
+        let list = v.as_array().filter(|a| a.len() <= params.len()).ok_or_else(bad)?;
+        for (dst, n) in params.iter_mut().zip(list) {
+            *dst = n.as_f64().map(|f| f as f32).filter(|f| f.is_finite()).ok_or_else(bad)?;
+        }
+    }
+    Ok((program, shader, Material { spirv: Arc::from([]), indices, stride, index_hash, flags, buffer, word, params }))
+}
+
 /// `scaleConstant`'s options as a hook.
 pub fn constant_of(program: u64, v: &serde_json::Value) -> ApiResult<ProgramHookKind> {
     let o = object(v, "options", &["buffer", "word", "factor", "reciprocal"])?;
@@ -268,7 +354,77 @@ pub fn history_of(program: u64, v: &serde_json::Value) -> ApiResult<ProgramHookK
     Ok(ProgramHookKind::History { program, weight: weight as f32, radius, channels })
 }
 
+impl ProgramsService {
+    // A preload and a replacement have independent budgets. Every handle counts, even when
+    // several requests share one shader. Only a replacement reserves a draw selector.
+    fn material_available(&self, id: &ModId, selector: Option<(u64, u32)>) -> ApiResult<()> {
+        let (mut mine, mut total) = (0, 0);
+        for (_, owner, hook) in self.hooks.iter() {
+            match (&hook.kind, selector) {
+                (ProgramHookKind::Material { program, material }, Some((key, indices))) => {
+                    if *program == key && material.indices == indices {
+                        return Err(ApiError::argument(format!(
+                            "a material already owns program {key:016x} with {indices} indices"
+                        )));
+                    }
+                }
+                (ProgramHookKind::MaterialPreload { .. }, None) => {}
+                _ => continue,
+            }
+            total += 1;
+            if owner == id {
+                mine += 1;
+            }
+        }
+        if mine >= MATERIALS_PER_MOD || total >= MATERIALS_MAX {
+            let what = if selector.is_some() { "materials" } else { "material preloads" };
+            return Err(ApiError::limit(format!("at most 16 {what} per mod and 64 across all mods")));
+        }
+        Ok(())
+    }
+
+    fn prune_material_cache(&mut self) {
+        self.material_cache.retain(|cached| {
+            self.hooks.iter().any(|(_, id, h)| {
+                let words = match &h.kind {
+                    ProgramHookKind::Material { material, .. } => &material.spirv,
+                    ProgramHookKind::MaterialPreload { spirv, .. } => spirv,
+                    _ => return false,
+                };
+                id == &cached.owner && Arc::ptr_eq(words, &cached.words)
+            })
+        });
+    }
+}
+
 impl Services {
+    fn material_shader(&self, id: &ModId, rel: &str) -> ApiResult<Arc<[u32]>> {
+        if let Some(cached) = self.programs.borrow().material_cache.iter().find(|c| &c.owner == id && c.path == rel)
+            && self.mod_file(id, rel, GLSL_MAX).is_ok_and(|bytes| bytes == cached.source.as_bytes())
+        {
+            return Ok(Arc::clone(&cached.words));
+        }
+        let (words, source) = self.shader_compiled(id, rel, ShaderFiles::Folder)?;
+        let info =
+            crate::spirv::check_material(&words).map_err(|why| ApiError::argument(format!("{rel:.200}: {why}")))?;
+        if info.source.is_none_or(|kept| kept.replace("\r\n", "\n") != source.replace("\r\n", "\n")) {
+            return Err(ApiError::argument(format!("{rel:.200}: the compiled material does not match its GLSL")));
+        }
+        let mut g = self.programs.borrow_mut();
+        // Bound the cache even when a mod releases and replaces many shaders in a single frame.
+        if g.material_cache.len() >= 2 * MATERIALS_MAX {
+            g.prune_material_cache();
+        }
+        g.material_cache.retain(|c| &c.owner != id || c.path != rel);
+        g.material_cache.push(CachedMaterial {
+            owner: id.clone(),
+            path: rel.to_owned(),
+            source,
+            words: Arc::clone(&words),
+        });
+        Ok(words)
+    }
+
     fn program_hook_add(
         &self,
         main: &MainThread,
@@ -499,6 +655,7 @@ impl Services {
             return;
         }
         g.dirty = false;
+        g.prune_material_cache();
         let out: Vec<ProgramHook> = g
             .hooks
             .iter()
@@ -556,6 +713,36 @@ impl GfxProgramsApi for Services {
         self.program_curve(main, cx.mod_id, &patch)
     }
 
+    fn preload_material(&self, cx: &mut CallCx<'_>, program: &str, options: &Json) -> ApiResult<Handle> {
+        if !self.holds_p(cx.mod_id, Permission::GfxShader) {
+            return Err(ApiError::permission("gfx.shader"));
+        }
+        let main = cx.main()?;
+        self.sink_ok()?;
+        let o = options.to_value()?;
+        let (program, path) = material_preload_of(program, &o)?;
+        self.programs.borrow().material_available(cx.mod_id, None)?;
+        let id = cx.mod_id.clone();
+        let spirv = self.compiles_uncounted(cx, || self.material_shader(&id, path))?;
+        let kind = ProgramHookKind::MaterialPreload { program, spirv };
+        self.program_hook_add(main, &id, kind, format!("material preload for program {program:016x}"))
+    }
+
+    fn replace_material(&self, cx: &mut CallCx<'_>, program: &str, options: &Json) -> ApiResult<Handle> {
+        if !self.holds_p(cx.mod_id, Permission::GfxShader) {
+            return Err(ApiError::permission("gfx.shader"));
+        }
+        let main = cx.main()?;
+        self.sink_ok()?;
+        let o = options.to_value()?;
+        let (program, path, mut material) = material_of(program, &o)?;
+        self.programs.borrow().material_available(cx.mod_id, Some((program, material.indices)))?;
+        let id = cx.mod_id.clone();
+        material.spirv = self.compiles_uncounted(cx, || self.material_shader(&id, path))?;
+        let kind = ProgramHookKind::Material { program, material: Arc::new(material) };
+        self.program_hook_add(main, &id, kind, format!("material on program {program:016x}"))
+    }
+
     fn scale_constant(&self, cx: &mut CallCx<'_>, program: &str, options: &Json) -> ApiResult<Handle> {
         let main = cx.main()?;
         let o = options.to_value()?;
@@ -578,6 +765,108 @@ impl ProgramHookApi for Services {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_material_preload_only_takes_an_exact_key_and_shader_path() {
+        let options = json!({"shader":"effects/sample.material.glsl"});
+        let key = "1234567890abcdef";
+        assert_eq!(
+            material_preload_of(key, &options).unwrap(),
+            (0x1234_5678_90ab_cdef, "effects/sample.material.glsl")
+        );
+        for bad in ["*", "", "0000000000000000", "0123456789abcdeg"] {
+            assert!(material_preload_of(bad, &options).is_err());
+        }
+        for bad in [
+            json!({}),
+            json!({"shader":false}),
+            json!({"shader":"screen.glsl"}),
+            json!({"shader":"sample.material.glsl","params":[]}),
+            json!({"shader":"sample.material.glsl","indices":36}),
+        ] {
+            assert!(material_preload_of(key, &bad).is_err());
+        }
+    }
+
+    #[test]
+    fn duplicate_preloads_consume_their_own_budget_and_reserve_no_draws() {
+        let mut g = ProgramsService::default();
+        let mut journal = crate::journal::Journal::new();
+        let words: Arc<[u32]> = Arc::from([1, 2]);
+        let preload = ProgramHookKind::MaterialPreload { program: 7, spirv: Arc::clone(&words) };
+        let owner = ModId::new("test/0");
+        let other = ModId::new("test/other");
+        g.material_cache.push(CachedMaterial {
+            owner: owner.clone(),
+            path: "x.material.glsl".into(),
+            source: String::new(),
+            words: Arc::clone(&words),
+        });
+        for i in 0..4 {
+            let id = ModId::new(format!("test/{i}"));
+            for _ in 0..16 {
+                g.material_available(&id, None).unwrap();
+                g.hooks.insert(&id, Hook { kind: preload.clone(), live: journal.live_key() }).unwrap();
+            }
+            assert!(g.material_available(&id, None).is_err());
+            g.material_available(&id, Some((7, 36))).unwrap();
+        }
+        assert!(g.material_available(&other, None).is_err());
+        g.prune_material_cache();
+        assert_eq!(g.material_cache.len(), 1);
+        let options = json!({"shader":"x.material.glsl","indices":36});
+        let (_, _, mut material) = material_of("0000000000000007", &options).unwrap();
+        material.spirv = Arc::clone(&words);
+        let kind = ProgramHookKind::Material { program: 7, material: Arc::new(material) };
+        let handle = g.hooks.insert(&owner, Hook { kind, live: journal.live_key() }).unwrap();
+        assert!(g.material_available(&other, Some((7, 36))).is_err());
+        assert_eq!(g.hooks.remove_owner(&ModId::new("test/1")).len(), 16);
+        g.material_available(&other, None).unwrap();
+        g.hooks.remove(&owner, handle).unwrap();
+        g.prune_material_cache();
+        assert_eq!(g.material_cache.len(), 1);
+        assert_eq!(g.hooks.remove_owner(&owner).len(), 16);
+        g.prune_material_cache();
+        assert!(g.material_cache.is_empty());
+    }
+
+    #[test]
+    fn material_selectors_require_a_program_or_exact_geometry() {
+        let options = json!({"indices": 12, "shader":"surface.material.glsl", "buffer":5, "word":16381,
+            "params":[-3, 0.125], "blend":true, "rigidView":true});
+        let key = "1234567890abcdef";
+        let (program, _, m) = material_of(key, &options).unwrap();
+        assert_eq!(program, 0x1234_5678_90ab_cdef);
+        assert_eq!((m.indices, m.buffer, m.word, m.flags), (12, 5, 16381, 3));
+        assert_eq!(&m.params[..3], &[-3.0, 0.125, 0.0]);
+        assert!(material_of("*", &options).is_err());
+        assert!(material_of("0000000000000000", &options).is_err());
+        for (k, v) in [
+            ("indices", json!(0)),
+            ("indices", json!(65536)),
+            ("stride", json!(0)),
+            ("stride", json!(2049)),
+            ("word", json!(16382)),
+            ("buffer", json!(2)),
+            ("params", json!([1.0e100])),
+            ("params", json!(vec![0; 33])),
+            ("blend", json!(1)),
+            ("rigidView", json!("yes")),
+            ("indexHash", json!(key)),
+            ("shader", json!("effect.glsl")),
+            ("unknown", json!(true)),
+        ] {
+            let mut bad = options.clone();
+            bad[k] = v;
+            assert!(material_of(key, &bad).is_err(), "{k}");
+        }
+        let mut mesh = json!({"shader":"mesh.material.glsl","indices":36,"stride":24,"indexHash":key});
+        let (program, _, m) = material_of("*", &mesh).unwrap();
+        assert_eq!((program, m.index_hash, m.stride), (0, 0x1234_5678_90ab_cdef, 24));
+        assert_eq!((m.buffer, m.word, m.flags), (0, 0, 0));
+        mesh["buffer"] = json!(5);
+        assert!(material_of("*", &mesh).is_err());
+    }
 
     #[test]
     fn a_program_key_is_16_hex_digits() {

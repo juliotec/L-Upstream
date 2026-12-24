@@ -137,8 +137,8 @@ TEST_CASE("the guards answer a fault with kDriverFault; build_graphics gates the
     std::string build = draw.substr(src_at(draw, "VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, "
                                                  "VkPrimitiveTopology topo, int part, bool* cold) {"));
     build = build.substr(0, build.find("\n}\n"));
-    const size_t i_begin = build.find("fault_quarantine().begin(p.key, !cold && !quick_build)"),
-                 i_end = build.find("fault_quarantine().end(p.key, r == kDriverFault)");
+    const size_t i_begin = build.find("fault_quarantine().begin(fault_key, !cold && !quick_build)"),
+                 i_end = build.find("fault_quarantine().end(fault_key, r == kDriverFault)");
     // (the driver is reached through guarded_graphics, or graphics_with, which goes to it through the play caches, #1772)
     std::vector<size_t> calls;
     const std::regex call_re(R"(\b(?:guarded_graphics|graphics_with)\()");
@@ -147,7 +147,7 @@ TEST_CASE("the guards answer a fault with kDriverFault; build_graphics gates the
     CHECK((i_begin != std::string::npos && i_begin < calls.front()));
     CHECK((i_end != std::string::npos && calls.back() < i_end));   // (the AMD retry too, #1747)
     REQUIRE(i_end != std::string::npos);
-    CHECK(src_has(build.substr(i_end), "driver_fault_note(p.key)"));
+    CHECK(src_has(build.substr(i_end), "driver_fault_note(fault_key)"));
     CHECK_MESSAGE(std::regex_search(build, std::regex(R"(kBusy\) return gate_busy = true, cold \? \(\*cold = true, VK_NULL_HANDLE\) : VK_NULL_HANDLE;)")),
                   "a busy program answers a cold probe as cold, and a quick build with none, both saying busy");
     // (#1747's retry without the optimizer followed the guard's VK_ERROR_UNKNOWN, which a fault was then: it still does)

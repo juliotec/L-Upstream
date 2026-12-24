@@ -117,6 +117,7 @@ static bool temporal_fg_inputs() { return temporal_mode() == ur::GAME && (fsr3fi
 static bool sharpen_depth_wanted() { return false; }
 static bool world_layer_any() { return false; }
 static bool world_depth_wanted() { return false; }
+static bool material_depth_wanted() { return false; }
 static bool fx_depth_wanted() { return false; }
 static bool pre_bloom_wanted(int) { return false; }
 namespace reshade { static std::atomic<bool> depth_requested{false}; }

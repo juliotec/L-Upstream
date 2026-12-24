@@ -854,6 +854,10 @@
             "description": "Can tell which of the game's graphics programs were drawn lately"
           },
           {
+            "const": "gfx.material",
+            "description": "Can replace the surface shading of matching objects with a shader supplied by the mod"
+          },
+          {
             "const": "gfx.afterdraw",
             "description": "Can run its own graphics effects on the game's images while it draws"
           },
@@ -1118,6 +1122,10 @@
           {
             "const": "gfx.seen",
             "description": "Can tell which of the game's graphics programs were drawn lately"
+          },
+          {
+            "const": "gfx.material",
+            "description": "Can replace the surface shading of matching objects with a shader supplied by the mod"
           },
           {
             "const": "gfx.afterdraw",

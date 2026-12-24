@@ -615,7 +615,10 @@ TEST_CASE("the wiring: every draw takes its query before it is recorded; each dr
     std::string before = fn.substr(0, guard);
     for (size_t at; (at = before.find("batch.occ_pool")) != std::string::npos;) before.erase(at, 14);
     CHECK(!src_has(fn, "vkCmdBeginQuery"));
-    CHECK(!src_has(before, "d.occ_pool"));
+    // Both inline and deferred materials must decline a query before preparing a replacement. No other access before OccGuard.
+    src_in_order(before, {"if (material && !glass && !d.occ_pool && !d.pause_body) {",
+                          "rt::material_variant(*cp, *material)", "glass_set(cmd,", "glass_batch.hold(cmd,"});
+    CHECK(src_count(before, "d.occ_pool") == 1);
     CHECK(src_has(fn, "if (!vertex_complete) occ.drop(kOccVertexInput);"));
     const std::string body = fn.substr(std::min(guard, fn.size()));
     std::vector<size_t> calls, issues;

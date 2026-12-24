@@ -32,9 +32,112 @@ block = "struct Pushed {"
 source = "gpu/vk/vk_draw.cpp"
 block = "bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {"
 
+[material_set]
+source = "gpu/vk/vk_draw.cpp"
+between = ["// Allocate the material descriptors", "\nvoid draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {"]
+
+[[material_set.mutant]]
+name = "a short binding passes because the fragment declaration is large enough"
+replace = [[" || u.size < end", ""]]
+
+[[material_set.mutant]]
+name = "a failed uniform read supplies a valid black tint"
+replace = [["if (!ub_read(u.addr + offset, tint, 12))", "if (!ub_read(u.addr + offset, tint, 12) && false)"]]
+
+[[material_set.mutant]]
+name = "a full descriptor pool drops the material instead of trying an extra pool"
+replace = [["const VkDescriptorPool pool = make_pool();", "const VkDescriptorPool pool = VK_NULL_HANDLE;"]]
+
 [tdm_bank]
 source = "gpu/vk/vk_bank.cpp"
 block = "uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint32_t offset)"
+
+[material_track]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{ between = ["    struct Background { uint64_t frame, address, bytes;", "    uint64_t camera_depth = 0;"] }]
+
+[[material_track.mutant]]
+name = "reusing a view takes the first free slot before looking for a match"
+replace = [["if (b.view == view)", "if (!b.view || b.view == view)"]]
+
+[[material_track.mutant]]
+name = "accept a matching mesh from a previous prepass"
+replace = [["r.material.index_hash, frame,", "r.material.index_hash, glass_depth.pending_frame,"]]
+
+[material_composite]
+source = "gpu/vk/vk_draw.cpp"
+between = ["        if (program_is_world_composite(cp->key)) glass_batch.", "        // The first view after a scene change"]
+
+[[material_composite.mutant]]
+name = "keep writing lighting depth until the first transparent draw"
+replace = [["glass_batch.finish_lighting(s, at);", "glass_batch.composited = true;"]]
+
+[material_writes]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{ between = ["bool glass_pending() {", "// Keep the pre-pass draw (including its occlusion query)"] }]
+
+[[material_writes.mutant]]
+name = "the first conflicting write drains the queue and skips the second image"
+replace = [["k < d.count && glass_tracked()", "k < d.count && glass_pending()"]]
+
+[[material_writes.mutant]]
+name = "unresolved writes leave stale captures"
+replace = [["else glass_before_write(cmd, 0, 0);", "else glass_flush(cmd, \"unresolved\");"]]
+
+[[material_writes.mutant]]
+name = "let the water copy run before the submerged draws"
+replace = [["batch.lighting_bytes && glass_overlaps", "false && glass_overlaps"]]
+
+[material_dispatch]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{ between = ["    if (cp && !cp->ready.load(std::memory_order_acquire)) {", "    if (!cp || cp->failed) {   // (longshot) the program's resources"] }]
+
+[[material_dispatch.mutant]]
+name = "dispatch ignores writes once pending draws finish"
+replace = [["if (glass_tracked() && cp", "if (glass_pending() && cp"]]
+
+[material_scene]
+source = "gpu/vk/vk_reactive.cpp"
+parts = [
+  { between = ["void later(std::function", "/// Both passes sample two images"] },
+  { between = ["Texture* material_depth_begin(", "\nbool copy_scene("] },
+]
+
+[[material_scene.mutant]]
+name = "merge a material attachment from the previous frame"
+replace = [["s.depth_frame != texture_frame_no() || ", ""]]
+
+[[material_scene.mutant]]
+name = "merge into the wrong camera of the same size"
+replace = [["s.camera_id != camera->id ||", ""]]
+
+[[material_scene.mutant]]
+name = "drop the last partial workgroup of the depth reduction"
+replace = [["(camera->width + 7) / 8", "camera->width / 8"]]
+
+[[material_scene.mutant]]
+name = "reserving an image interrupts the current pass before the material draws"
+replace = [["return reserve_image(image,", "end_pass(cmd); return reserve_image(image,"]]
+
+[[material_scene.mutant]]
+name = "material invalidation leaves an earlier scene snapshot visible"
+replace = [["s.backgrounds.invalidate([view](const Image& image) { return image.view == view; });", "(void)view;"]]
+
+[[material_scene.mutant]]
+name = "a conflict invalidates the other scene as well"
+replace = [["s.backgrounds.invalidate([view](const Image& image) { return image.view == view; });", "s.backgrounds.invalidate([view](const Image&) { return view != VK_NULL_HANDLE; });"]]
+
+[[material_scene.mutant]]
+name = "the material captures the first layer instead of the reserved layer"
+replace = [["src.level, src.layer, 1", "src.level, 0, 1"]]
+
+[[material_scene.mutant]]
+name = "the last material releases images without waiting for the timeline"
+replace = [["done >= s.dead[i].value", "done + 1 >= s.dead[i].value"]]
+
+[[material_scene.mutant]]
+name = "no draw polls retirement after the last material is removed"
+replace = [["if (!s.dead.empty()) free_dead();", "if (active && !s.dead.empty()) free_dead();"]]
 
 [uniform_used]
 source = "gpu/vk/vk_draw.cpp"

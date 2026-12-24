@@ -267,7 +267,6 @@ inline bool patch(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, c
     std::unordered_map<uint32_t, uint32_t> builtin_var, module_var_type;   // (a built-in -> the module's variable of it; a variable -> its type)
     size_t entry_at = 0, entry_end = 0, last_capability_end = 0, last_decorate_end = 0, first_function = 0;
     bool fragment = false, early_tests = false, fixed_f0 = false;
-    uint32_t glsl_seen = 0;
     std::unordered_set<uint32_t> f0_constants;   // (float constants 0.04: the F0 of a dielectric)
     std::vector<std::vector<uint32_t>> extensions;   // (the module's extensions, by their names' words)
     uint32_t entry_id = 0;

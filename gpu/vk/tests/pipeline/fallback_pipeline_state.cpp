@@ -9,6 +9,9 @@
 #include "std_all.h"
 #include <utility>
 #include "compat/longshot_env.h"
+#include "gpu/vk/material_keys.h"
+
+namespace material_keys = mkwvk::material_keys;
 
 // Only the collaborators outside pipeline-state construction are stood in.
 namespace Shader {
@@ -25,8 +28,8 @@ struct Stage {
     Shader::Info info{};
 };
 struct Program {
-    uint64_t key = 1;
-    bool mesh = false, fallback = false;
+    uint64_t key = 1, variant = 0;
+    bool mesh = false, fallback = false, refractive = false;
     std::vector<Stage> stages;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkShaderStageFlags push_stages = 0;

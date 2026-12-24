@@ -10,13 +10,35 @@ name = "gfx.programs"
 since = "0.1"
 doc = """Hooks on the game's own graphics programs, each named by its program key (16 hex digits, as the renderer's log \
 and dumps give it: `"1a7482c0ec9991ea"`): whether one was drawn lately (`watch`, `seen`), an effect of the mod's run on \
-a program's colour target after each of its draws (`afterDraw`), that target evened out over frames with its own last \
+a program's colour target after each of its draws (`afterDraw`), a fragment shader on matching indexed draws \
+(`replaceMaterial`, with optional preparation via `preloadMaterial`), that target evened out over frames with its own last \
 result (`blendHistory`), a depth bias on its draws (`overridePipeline`), one word of its uniform buffers scaled as it is \
 uploaded (`scaleConstant`), and a curve of the mod's in place of a tone map fit's, in every program of the fit's shape \
 (`patchCurve`, matched by what the program's code holds, not by key). Each is its own permission. A hook lives until it \
 is released or the mod stops; nothing is applied to a program no draw uses. A mod has at most 256 hooks, the mods 1,024 \
 together."""
 ts_types = """
+/** A fragment shader on compatible direct indexed triangle draws. */
+export interface MaterialReplacement {
+  /** Path of the mod's *.material.glsl fragment shader. */
+  readonly shader: string;
+  /** Up to 32 finite floats for the first eight vec4s, zero padded. */
+  readonly params?: readonly number[];
+  /** Exact index count, 3 to 65535. */
+  readonly indices: number;
+  /** First vertex stream's byte stride, 1 to 2048. Required with indexHash. */
+  readonly stride?: number;
+  /** Nonzero FNV-1a 64-bit hash of the submitted uint16 index bytes, 16 hex digits. */
+  readonly indexHash?: string;
+  /** Fragment material constant buffer, 3 to 18. Supply together with word. */
+  readonly buffer?: number;
+  /** First of three consecutive RGB float words, 0 to 16381. */
+  readonly word?: number;
+  /** Also match blended draws. Default false. */
+  readonly blend?: boolean;
+  /** Ask the renderer to supply a rigid view transform where available. Default false. */
+  readonly rigidView?: boolean;
+}
 /** A draw's targets, for a pipeline hook by shape: each field left out matches any. */
 export interface TargetShape {
   /** The colour targets bound (0 for a depth-only pass). */
@@ -122,6 +144,42 @@ params = [
   { name = "options", type = "value", doc = "`{ shader, params? }`." },
 ]
 returns = { type = "Effect", doc = "The effect, live until it is released or the mod stops." }
+throws = ["LimitError"]
+
+[[function]]
+name = "preloadMaterial"
+since = "0.1"
+permission = "gfx.material"
+contexts = ["mod"]
+doc = """Ask the renderer to prepare a replacement fragment shader for one known program ahead of use. Requires \
+`gfx.shader` as well. This request owns no draws and leaves the current material in place. Preparation is best \
+effort. `replaceMaterial` also requests it automatically for exact program keys. Duplicate requests each count \
+toward a separate limit of 16 live preloads per mod and 64 across all mods. Release the handle to end the request."""
+ts = "preloadMaterial(program: string, options: { shader: string }): ProgramHook"
+params = [
+  { name = "program", type = "string", doc = "A nonzero program key of 16 hex digits." },
+  { name = "options", type = "value", doc = "`{ shader }`, the path of a `*.material.glsl` file in the mod's folder." },
+]
+returns = { type = "ProgramHook", doc = "The preload request, live until released or the mod stops." }
+throws = ["LimitError"]
+
+[[function]]
+name = "replaceMaterial"
+since = "0.1"
+permission = "gfx.material"
+contexts = ["mod"]
+doc = """Replace the fragment shader of matching indexed draws, keeping the original mesh and vertex processing. \
+Requires `gfx.shader` as well. The material template offers local position at location 8, the scene sampler at set 1 \
+binding 0 and a uniform block at set 1 binding 1 (eight vec4 parameters, tint, three axes and camera). \
+Use `"*"` with both `stride` and `indexHash` to match geometry across programs. Incompatible draws retain their \
+original material. One hook per program and index count, up to 16 materials per mod and 64 across all mods. \
+Release the hook to restore the original material."""
+ts = "replaceMaterial(program: string, options: MaterialReplacement): ProgramHook"
+params = [
+  { name = "program", type = "string", doc = "A nonzero program key of 16 hex digits or `*` with a geometry match." },
+  { name = "options", type = "value", doc = "Shader path, draw selector, optional tint location and shader parameters." },
+]
+returns = { type = "ProgramHook", doc = "The hook, live until it is released or the mod stops." }
 throws = ["LimitError"]
 
 [[function]]

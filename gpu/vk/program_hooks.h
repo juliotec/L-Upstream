@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "../../game/game.h"
+#include "fx_spirv.h"
 
 namespace program_hooks {
 
@@ -176,6 +177,24 @@ inline const char* curve_ops_refuse(const uint32_t* ops, uint32_t n) {
     return nullptr;
 }
 
+/// The renderer owns the validated code. A preload stops here, with no
+/// draw selector, parameters or authority to replace anything.
+struct MaterialShader {
+    uint64_t program = 0, shader_id = 0;
+    std::shared_ptr<const std::vector<uint32_t>> words;
+};
+
+struct Material : MaterialShader {
+    uint32_t indices = 0, stride = 0, buffer = 0, word = 0;
+    uint64_t index_hash = 0;
+    bool blend = false, rigid_view = false;
+    float params[32]{};
+
+    bool matches(uint32_t count, uint32_t step, int type) const {
+        return count == indices && (!stride || stride == step) && (!index_hash || type == 1);
+    }
+};
+
 /// A HISTORY hook: the program's first colour target blended with its own last result after each of its draws
 struct History {
     uint64_t program = 0;
@@ -198,13 +217,15 @@ struct Table {
     std::vector<std::shared_ptr<const Curve>> curves;   // (shared: a program being translated keeps its own)
     uint64_t curves_hash = 0;   // (of every curve's: 0 none; a change drops the programs picked before it)
     std::vector<History> histories;
+    std::vector<Material> materials;
+    std::vector<MaterialShader> material_preloads;   // worker requests only, deliberately absent from empty()
     uint64_t world = 0;   // (the world's lighting composite, a WORLD hook's program; 0 none told. Not in empty(): no draw asks the table for it)
     bool pipelines_by_program = false;   // (a PIPELINE hook by program: one the draw's packed state does not hold)
     std::vector<const char*> refused;   // (a reason for each hook left out, for the log)
 
     bool empty() const {
         return watched.empty() && skipped_draws.empty() && pipelines.empty() && constants.empty() && curves.empty() &&
-               histories.empty();
+               histories.empty() && materials.empty();
     }
 
     bool is_watched(uint64_t key) const { return std::binary_search(watched.begin(), watched.end(), key); }
@@ -257,6 +278,16 @@ struct Table {
         return n;
     }
 
+    // Exact program selectors take precedence over a mesh-only selector.
+    const Material* material(uint64_t key, uint32_t count) const {
+        const Material* mesh = nullptr;
+        for (const auto& m : materials) {
+            if (m.indices != count) continue;
+            if (m.program == key) return &m;
+            if (!m.program) mesh = &m;
+        }
+        return mesh;
+    }
     /// The history blend after program key's draws, or null
     const History* history(uint64_t key) const {
         for (const History& h : histories)
@@ -272,6 +303,142 @@ struct Table {
     }
 };
 
+template<class Read>
+inline bool matches_indices(const Material& m, uint64_t address, Read read);
+template<class Read>
+inline uint64_t submitted_index_hash(uint64_t address, uint32_t count, Read read);
+
+// The camera depth pass uses a shared program, so its program key cannot
+// identify a refractive draw. Learn the geometry from a bound material or
+// a verified, pipeline-ready color draw waiting for a usable background.
+// Keep no texture references or handles owned by the game.
+struct GlassDepth {
+    struct Mesh {
+        uint64_t vertices, indices;
+        uint32_t count, stride, width, height;
+        int base, type;
+        bool operator==(const Mesh&) const = default;
+        bool valid() const { return vertices && indices && count && stride && width >= 320 && height >= 180; }
+    };
+    struct Target {
+        uint64_t id;
+        uint32_t level, layer;
+        bool operator==(const Target&) const = default;
+    };
+    struct Recent {
+        Mesh mesh{};
+        uint64_t program = 0, frame = 0, index_hash = 0;
+    };
+    Recent seen[128]{};
+    size_t used = 0;
+
+    // History identifies a mesh. A deferred write belongs to one draw of
+    // that mesh and must survive updates or eviction of the history entry.
+    struct Held {
+        Mesh mesh;
+        Target target;
+        uint64_t index_hash;
+    };
+    Held held[128]{};
+    size_t pending = 0;
+    uint64_t pending_frame = 0;
+
+    // A cold pipeline can become available after an ordinary prepass.
+    // These meshes can delay replacement for this frame only. They never
+    // authorize suppressing a depth write or redirecting an attachment.
+    Mesh native[128]{};
+    size_t written = 0;
+
+    bool wrote_native(const Mesh& mesh, uint64_t frame) const {
+        if (frame != pending_frame) return false;
+        for (size_t i = 0; i < written; ++i)
+            if (native[i] == mesh) return true;
+        return false;
+    }
+
+    void remember(const Mesh& mesh, uint64_t program, uint64_t frame, uint64_t index_hash) {
+        // A program-only selector can shade the color pass, but cannot tell us
+        // which geometry to repair if the next frame uses an unknown program.
+        if (!mesh.valid() || !program || !index_hash) return;
+        size_t oldest = 0;
+        for (size_t i = 0; i < used; ++i) {
+            if (seen[i].mesh == mesh && seen[i].program == program) {
+                seen[i].frame = frame;
+                seen[i].index_hash = index_hash;
+                return;
+            }
+            if (seen[i].frame < seen[oldest].frame) oldest = i;
+        }
+        const auto i = used < std::size(seen) ? used++ : oldest;
+        seen[i] = {mesh, program, frame, index_hash};
+    }
+
+    template<class Read>
+    uint64_t suppress(const Mesh& mesh, const Table& active, uint64_t frame, Target target, Read read) {
+        if (!mesh.valid() || !target.id) return 0;
+        if (frame != pending_frame) {
+            pending_frame = frame;
+            pending = written = 0;
+        }
+        if (pending == std::size(held)) return 0;
+        for (size_t i = 0; i < used; ++i) {
+            auto& e = seen[i];
+            if (frame < e.frame || frame - e.frame > 2 || !(e.mesh == mesh)) continue;
+            const auto* hook = active.material(e.program, mesh.count);
+            if (!hook || hook->index_hash != e.index_hash || !hook->matches(mesh.count, mesh.stride, mesh.type) ||
+                !matches_indices(*hook, mesh.indices, read)) continue;
+            held[pending++] = {mesh, target, e.index_hash};
+            return e.program;
+        }
+        if (written < std::size(native)) native[written++] = mesh;
+        return 0;
+    }
+
+    // A queued colour draw can identify the camera attachment it still owes
+    // a depth write to, even without a temporal upscaler recording the view.
+    bool holds(const Mesh& mesh, uint64_t hash, uint64_t frame, Target target) const {
+        if (!hash || !target.id || frame != pending_frame) return false;
+        for (size_t i = 0; i < pending; ++i) {
+            const auto& e = held[i];
+            if (e.target == target && e.index_hash == hash && e.mesh == mesh) return true;
+        }
+        return false;
+    }
+
+    // The color pass can switch to an unhooked fade. In that case (or for
+    // an unhashed hook), verify the submitted indices independently, once
+    // and only if a write is pending for this mesh and depth subresource.
+    template<class Read>
+    bool take_held(const Mesh& mesh, const Material* matched, uint64_t frame, Target target, Read read) {
+        if (!target.id || frame != pending_frame) return false;
+        uint64_t hash = matched ? matched->index_hash : 0;
+        for (size_t i = 0; i < pending; ++i) {
+            const auto& e = held[i];
+            if (e.target != target || e.mesh != mesh) continue;
+            if (!hash) {
+                hash = submitted_index_hash(mesh.indices, mesh.count, read);
+                if (!hash) return false;
+            }
+            if (e.index_hash != hash) continue;
+            held[i] = held[--pending];
+            return true;
+        }
+        return false;
+    }
+
+    // Both views are single-sample D32 of the same extent. Change only the
+    // resolved target of a successfully bound material, never queued NVN state.
+    template<class Attachments>
+    static void select_attachment(Attachments& at, const Attachments* scene, bool bound) {
+        if (!bound || !scene) return;
+        at.depth = scene->depth;
+        at.depth_view = scene->depth_view;
+        at.depth_level = scene->depth_level;
+        at.depth_layer = scene->depth_layer;
+        at.rt_serial = ~0ull; // the original target serial can no longer identify this view
+    }
+};
+
 /// FNV-1a's start, its offset basis, in decimal: the renderer names no 16-digit program key in hex
 /// (gpu/vk/tests/program/hooks.cpp)
 inline constexpr uint64_t hash_start = 14695981039346656037ull;
@@ -281,6 +448,27 @@ inline uint64_t hash_on(const void* p, size_t n, uint64_t h) {
     const auto* b = static_cast<const unsigned char*>(p);
     for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
     return h;
+}
+
+// Hash the actual submitted index list. A reused GPU buffer address
+// or another mesh with the same number of triangles does not suffice.
+template<class Read>
+inline uint64_t submitted_index_hash(uint64_t address, uint32_t count, Read read) {
+    if (!address || address + 2ull * count < address) return 0;
+    uint16_t chunk[512];
+    uint64_t h = hash_start;
+    for (uint32_t i = 0; i < count;) {
+        const uint32_t n = std::min<uint32_t>(uint32_t(std::size(chunk)), count - i);
+        if (!read(address + 2ull * i, chunk, 2u * n)) return 0;
+        h = hash_on(chunk, 2u * n, h);
+        i += n;
+    }
+    return h;
+}
+
+template<class Read>
+inline bool matches_indices(const Material& m, uint64_t address, Read read) {
+    return !m.index_hash || submitted_index_hash(address, m.indices, read) == m.index_hash;
 }
 
 /// Why hook h is left out (null: it is taken)
@@ -312,6 +500,26 @@ inline const char* refuse(const GameProgramHook& h) {
         if (!(h.factor >= 1.0f / kFactorMax && h.factor <= kFactorMax)) return "its factor is out of range";
         if (h.power < -1 || h.power > 1) return "its power must be -1, 0 or 1";
         return nullptr;
+    case GAME_HOOK_MATERIAL_PRELOAD:
+    case GAME_HOOK_MATERIAL:
+        if (!h.material_spirv || h.material_words < 5 || h.material_words > FX_SPIRV_MAX_WORDS)
+            return "invalid material shader size";
+        if (h.kind == GAME_HOOK_MATERIAL_PRELOAD) {
+            if (!h.program) return "a material preload needs an exact program";
+            if (h.material_indices || h.material_stride || h.material_hash || h.material_flags || h.buffer || h.word)
+                return "a material preload takes no draw selector";
+            for (float v : h.material_params)
+                if (v != 0) return "a material preload takes no parameters";
+            return nullptr;
+        }
+        if ((!h.program && !h.material_hash) || (h.material_hash && !h.material_stride) ||
+            h.material_indices < 3 || h.material_indices > 65535 || h.material_stride > 2048 || h.material_flags > 3)
+            return "invalid material selector";
+        if (h.buffer ? (h.buffer < 3 || h.buffer > 18 || h.word > 16381) : h.word != 0)
+            return "invalid material tint selector";
+        for (const float v : h.material_params)
+            if (!std::isfinite(v)) return "nonfinite material parameter";
+        return nullptr;
     case GAME_HOOK_HISTORY:
         if (!h.program) return "it names no program";
         if (!(h.history_weight > 0.0f && h.history_weight <= kHistoryWeightMax)) return "its weight is not above 0 and at most 0.95";
@@ -326,7 +534,7 @@ inline const char* refuse(const GameProgramHook& h) {
 }
 
 /// The table of list l (null: none)
-inline std::shared_ptr<const Table> take(const GameProgramHookList* l) {
+inline std::shared_ptr<const Table> take(const GameProgramHookList* l, const Table* previous = nullptr) {
     auto t = std::make_shared<Table>();
     if (!l) return t;
     t->generation = l->generation;
@@ -359,6 +567,59 @@ inline std::shared_ptr<const Table> take(const GameProgramHookList* l) {
             break;
         }
         case GAME_HOOK_CONSTANT: t->constants.push_back({h.program, h.buffer, h.word, h.factor, h.power}); break;
+        case GAME_HOOK_MATERIAL_PRELOAD:
+        case GAME_HOOK_MATERIAL: {
+            const bool preload = h.kind == GAME_HOOK_MATERIAL_PRELOAD;
+            if ((preload ? t->material_preloads.size() : t->materials.size()) >= 64) {
+                t->refused.push_back(preload ? "too many material preloads" : "too many material hooks");
+                break;
+            }
+            const auto* old = preload ? nullptr : t->material(h.program, h.material_indices);
+            if (old && old->program == h.program) {
+                t->refused.push_back("another hook already shades this target");
+                break;
+            }
+            Material m;
+            const size_t bytes = h.material_words * sizeof(uint32_t);
+            const auto reuse = [&](const auto& shaders) {
+                for (const auto& candidate : shaders) {
+                    if (candidate.words->size() != h.material_words ||
+                        std::memcmp(candidate.words->data(), h.material_spirv, bytes)) continue;
+                    m.words = candidate.words;
+                    m.shader_id = candidate.shader_id;
+                    return true;
+                }
+                return false;
+            };
+            for (const Table* pool : {static_cast<const Table*>(t.get()), previous}) {
+                if (pool && (reuse(pool->materials) || reuse(pool->material_preloads))) break;
+            }
+            if (!m.words) {
+                auto words = std::make_shared<std::vector<uint32_t>>(h.material_spirv, h.material_spirv + h.material_words);
+                FxShaderInfo info{};
+                if (!material_spirv_check(words->data(), words->size(), &info, nullptr, 0)) {
+                    t->refused.push_back("shader does not match the material template");
+                    break;
+                }
+                m.shader_id = hash_on(words->data(), bytes, hash_start);
+                m.words = std::move(words);
+            }
+            m.program = h.program;
+            if (preload) {
+                t->material_preloads.push_back(std::move(m));
+                break;
+            }
+            m.indices = h.material_indices;
+            m.stride = h.material_stride;
+            m.index_hash = h.material_hash;
+            m.buffer = h.buffer;
+            m.word = h.word;
+            m.blend = (h.material_flags & 1u) != 0;
+            m.rigid_view = (h.material_flags & 2u) != 0;
+            std::copy_n(h.material_params, 32, m.params);
+            t->materials.push_back(std::move(m));
+            break;
+        }
         case GAME_HOOK_HISTORY:
             if (t->history(h.program)) {   // (one history a program: the first in the list's order)
                 t->refused.push_back("another hook blends the same program's history");

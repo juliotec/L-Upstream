@@ -1000,6 +1000,108 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    (`settings/options.h scene_rgba16f`), and where the ray tracing parts do (`rt::scene_format`,
    [ray tracing](ray-tracing.md#hdr)).
 
+### Material replacement
+
+[`gfx.programs.replaceMaterial`](../../modding/gfx.md#replacing-a-material) publishes `GAME_HOOK_MATERIAL`.
+[`gfx.programs.preloadMaterial`](../../modding/gfx.md#preloading-a-material) publishes
+`GAME_HOOK_MATERIAL_PRELOAD` with an exact program key and the same validated shader. Preloads have their own
+limit of 16 live requests per mod and 64 across all mods. A preload alone leaves draw selection, depth,
+scene copies and replay untouched.
+The mod owns the draw selectors, shader source and parameters. The renderer owns the Vulkan modules, scene
+copy and per-draw descriptors. No program keys, mesh signatures or shading formulas are built into this hook.
+
+1. **Publication and checks.** `api::services::gfx_programs` checks both permissions (`gfx.material` and
+   `gfx.shader`), validates the selector and reserves one (program, index count) pair across all mods. A mod
+   may hold 16 materials, all mods 64. The host compiles the mod's `*.material.glsl`, checks that the embedded
+   source matches and runs `api::spirv::check_material`. The published list keeps the SPIR-V alive through
+   the owning hook's `Arc`. `program_hooks::take` validates the fields and copies the words, running
+   `material_spirv_check` in `fx_spirv.h`. Byte-identical shaders can share an already checked copy from
+   the new or previous table. Both validators apply the effect instruction and loop limits with a separate
+   material interface.
+2. **The variant.** `vk_rt_lit.cpp` reads the original vertex and fragment SPIR-V. `material_spirv::prepare`
+   requires a two-stage program with matching whole `vec4` varyings, location 8 free, a position at vertex
+   input 0 and a single fragment output at location 0. It rejects incompatible interfaces, including native
+   discard and image writes. The vertex copy exports the original input position at location 8, preserving
+   clip position and the existing varyings. The mod's module replaces the entire fragment stage, including
+   alpha. Only the original vertex stage uses set 0. A bound replacement takes precedence over GI and
+   reflection variants and works with global ray tracing off.
+3. **Preloading.** `program_hooks_poll` calls `rt::material_poll` on a new hook generation and at the
+   next scheduled retry. A table containing only preloads stays out of the draw path. A settled request
+   needs no per-frame scan.
+   Preloads and exact-key replacements share one request per program and shader. Each remains live
+   independently, so a handoff from preload to replacement can reuse a queued job or a ready variant.
+   Workers borrow cached programs and prepare modules and layouts. When
+   `programs_material_note` finds a compatible saved draw for the same program and variant,
+   `prepare_glass_pipeline` also warms the graphics pipeline with the replacement's depth state.
+   Translations, preloads and replacement pipelines use the late job queue behind the game's own builds.
+   Missing cache records get bounded retries. Wildcards and cold caches can build on demand from a draw's
+   snapshot. Draws keep the original shading while work is pending. `material_keys.h` keys variants by
+   program, source variant and shader, checking the words on a hash hit. Selectors and parameters do not
+   change the compiled module. Releasing a hook drops its selection and pending request when the table
+   updates. Session-owned variants remain valid for workers and in-flight draws. The preload and draw
+   paths share a limit of 256 distinct material variants per session, including failures. At capacity
+   existing entries remain available, and new keys use the original material with a single log warning.
+4. **Selection and depth.** `vk_draw.cpp` considers direct, single-instance indexed triangle lists on a
+   single-sample scene target with D32 float depth. An exact program and count take precedence over a
+   wildcard (program zero). A wildcard requires stride and the FNV-1a 64-bit hash of the submitted 16-bit
+   index bytes. Blended draws require opt-in. `GlassDepth` learns verified geometry on a successful bind
+   or from an eligible, pipeline-ready color draw waiting for lighting or an unobstructed background.
+   A mesh that wrote native prepass depth while the pipeline warmed up waits one frame. This keeps
+   the first frame native and lets the next frame see the scenery through the mesh. Program-only
+   selectors leave the camera prepass intact. For a recently matched mesh with an active selector,
+   the prepass rechecks the hash before deferring a write.
+   Each deferred draw reserves one of 128 slots for its frame, mesh and depth subresource. A full table
+   leaves further writes intact. A matching color draw consumes one slot, including a stock fade with no
+   replacement. If the color selection did not verify a hash, the renderer checks the submitted indices
+   once for that candidate before consuming the slot. Pipeline lookup uses a temporary depth state.
+   A bound replacement enables LEQUAL and writes depth. A fallback keeps its original state unless
+   it owes a suppressed write. It restores the state on exit. Depth-only shadows are outside the match.
+
+   For a verified forward-Z mesh, the first held draw copies camera depth to a private D32 attachment.
+   The original prepass draw and its occlusion query run there. Terrain can then fill in the camera
+   image behind that mesh. At the full-resolution R32 depth pass, `material_depth.comp` takes the nearer
+   depth at each pixel. This gives ambient occlusion and water the silhouette without obscuring the
+   terrain in the forward pass. The full and half resolution passes must sample that camera twice through
+   plain 2D float views. Only their local descriptors change. The second pass reuses the first result.
+   This costs one copy and one compute dispatch for the camera, plus eight bytes per pixel across the
+   two images. Without a compatible attachment, push descriptors or the expected reads, the renderer
+   can still defer the camera write. Both images retire on the GPU timeline after the last hook leaves.
+5. **Replay.** When the game names a world composite, the renderer keeps the native colour and depth
+   passes until it sees that program draw in the current or previous frame. A blended draw after lighting
+   can use its replacement inline. Otherwise `GlassBatch` can hold up to 128 draws for one target pair.
+   At the original draw the renderer checks the pipeline, reserves a scene slot and prepares the material
+   descriptors (set 1). For a deferred draw it also prepares the vertex uniform descriptors (set 0) as a
+   pooled set or saved push ranges. The replacement needs none of the original fragment bindings.
+   The renderer saves NVN state and copies the indices, used vertex streams and mutable vertex uniforms
+   into recording-owned storage. Uniform uploads already owned by the recording need no second copy.
+   The copies cost a pass break and transfer barriers and are limited to 1 MiB per draw. Failure before
+   acceptance keeps the native draw in place. Replay uses the prepared inputs with no late native fallback.
+
+   The game may reuse lighting depth for the scene copy that water refracts. At the world composite,
+   the queue can switch to camera depth if a held write for a queued mesh verifies that attachment
+   in this frame. Replay still precedes writes to either allocation. This puts submerged surfaces
+   in the copy and lets water test the depth of nearer surfaces. Otherwise the queue can drain
+   before scene transparency using a camera depth view verified independently of the incoming draw.
+   It also drains before bloom even if the composite disappears on a view change. An optional pass split
+   or early readback waits for pending materials. A waiting material can postpone a split request up to
+   twice the usual threshold (512 to 1,024 draws or dispatches by default, 256 to 512 on some devices).
+   Normal split rules still apply. Intel can wait for the next plain draw and the final part cannot split.
+   Actual splits, conflicting attachment writes, handoff and submission end drain the queue even if
+   lighting has yet to run. Nothing in the queue survives a recording split.
+
+   `vk_reactive.cpp` reserves up to two independent scene images per frame and copies each at first use.
+   Reuse requires the exact source image, lifetime ID, level, layer, dimensions and format. A conflicting
+   view or third target stays native. Overlapping writes invalidate captured images even after the queue
+   empties. Once the last replacement is released, the next present retires both images through `later()`
+   so in-flight commands finish before destruction. Neither copy uses the upscaler mask.
+6. **Fragment ABI.** `glass_set` binds the scene sampler at set 1 binding 0 and a fenced 208-byte uniform
+   allocation at binding 1. Its 13 contiguous `std140` `vec4` members are eight parameter vectors (32 floats,
+   zero padded), the optional fragment constant-buffer RGB with validity in `w`, three normalised local
+   axes in view space with lengths in `w`, and the two half-angle tangents and projection offsets.
+   `glass_view` derives the optional rigid transform from vertex camera c3 and first bone c6. Unsupported
+   transforms leave the last four vectors zero. The fragment may read the local position and `gl_FragCoord`
+   and write one `vec4` at location 0. Scripts receive no scene pixels or per-draw uniform values.
+
 ## The coat
 
 A mod's coat over whatever faces the sky (`gfx.coat`: the Christmas mod's snow). The game side eases the amount and

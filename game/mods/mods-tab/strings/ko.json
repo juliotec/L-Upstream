@@ -147,6 +147,7 @@
  "Can read all of the running game's memory. Full access to the running game: only for mods you trust": "실행 중인 게임의 메모리를 모두 읽을 수 있습니다. 실행 중인 게임에 대한 완전한 접근: 신뢰하는 모드에만",
  "Can read the game's own files on this PC (never with the network)": "이 PC에 있는 게임 자체의 파일을 읽을 수 있습니다(네트워크와 함께 쓰지 않음)",
  "Can read the names and data of the game's actors and texts": "게임의 액터와 텍스트의 이름과 데이터를 읽을 수 있습니다",
+ "Can replace the surface shading of matching objects with a shader supplied by the mod": "조건에 맞는 오브젝트의 표면 셰이딩을 모드가 제공하는 셰이더로 바꿀 수 있습니다",
  "Can restart your other mods and switch them on and off": "다른 모드를 재시작하고 켜고 끌 수 있습니다",
  "Can run its own graphics effects on the game's images while it draws": "게임이 그리는 동안 그 이미지에 자체 그래픽 효과를 실행할 수 있습니다",
  "Can run its own graphics effects on your GPU": "GPU에서 자체 그래픽 효과를 실행할 수 있습니다",

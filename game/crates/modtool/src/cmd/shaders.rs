@@ -1,11 +1,11 @@
-//! `mod shaders [folder] [--check]`: a mod's screen effects compiled, each `.glsl` in the mod's folder (outside
+//! `mod shaders [folder] [--check]`: a mod's effects and materials compiled, each `.glsl` in its folder (outside
 //! dot folders, `node_modules` and `dist`) into a `.glsl.spv` beside it, with the game's own compiler (the
 //! `effect-compiler` crate: shaderc, glslang inside): the GLSL as a fragment shader, SPIR-V for Vulkan 1.0, keeping
 //! its source (glslang's `-g`). (naga's GLSL reader takes no combined `sampler2D`, the template's picture.)
 //!
 //! The game compiles a mod's `.glsl` itself when the mod asks for the effect, so a mod needs no `.spv` and its package
 //! carries none (docs/modding/gfx.md): this command is the author's quick check that each shader compiles and that the
-//! effect template takes it (`api::spirv::check`, with the game's reason), and a look at the SPIR-V. `--check`
+//! matching template takes it (`api::spirv::check_material` for `*.material.glsl`, `api::spirv::check` otherwise). `--check`
 //! compares each `.spv` with a fresh compile instead of writing it.
 
 use std::ffi::OsString;
@@ -92,12 +92,16 @@ fn shader_files(dir: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// One screen effect's GLSL as SPIR-V, keeping its source under `file_name` (the file's own name, never this PC's
-/// path), and checked against the effect template. The error is one line per error, each `line: error: why` or
+/// A fragment shader compiled to SPIR-V, keeping its source under `file_name` (the file's own name, never this PC's
+/// path), and checked against its template. The error is one line per error, each `line: error: why` or
 /// ` why` when it has no place in the source.
 pub(crate) fn compile(source: &str, file_name: &str) -> Result<Vec<u32>, String> {
     let words = effect_compiler::compile(source, file_name)?;
-    api::spirv::check(&words).map_err(|why| format!(" the effect template refuses it: {why}"))?;
+    if file_name.ends_with(".material.glsl") {
+        api::spirv::check_material(&words).map_err(|why| format!(" the material template refuses it: {why}"))?;
+    } else {
+        api::spirv::check(&words).map_err(|why| format!(" the effect template refuses it: {why}"))?;
+    }
     Ok(words)
 }
 
@@ -120,8 +124,45 @@ mod tests {
     }
 
     #[test]
+    fn a_material_keeps_its_own_template_and_the_effect_sandbox() {
+        let source = r#"#version 460
+layout(set=1,binding=0) uniform sampler2D scene;
+layout(set=1,binding=1,std140) uniform Material {
+    vec4 p0, p1, p2, p3, p4, p5, p6, p7;
+    vec4 tint, axisX, axisY, axisZ, camera;
+} m;
+layout(location=8) in vec4 position;
+layout(location=0) out vec4 color;
+void main() {
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(scene,0));
+    color = texture(scene,uv)*m.tint + dFdx(position)*m.p0;
+}
+"#;
+        let name = "trial.material.glsl";
+        let module = compile(source, name).expect("material compiles");
+        let info = api::spirv::check_material(&module).expect("material passes");
+        assert_eq!(info.source.as_deref(), Some(source));
+        assert_eq!(info.inputs, 1);
+        assert!(api::spirv::check(&module).is_err());
+        assert!(compile(source, "trial.glsl").is_err());
+        for (old, new) in [
+            ("binding=0", "binding=2"),
+            ("set=1", "set=0"),
+            ("location=8", "location=7"),
+            ("axisY, axisZ", "axisY"),
+            ("axisY, axisZ, camera", "axisY; vec3 axisZ; vec4 camera"),
+            ("axisZ, camera", "axisZ; layout(offset=208) vec4 camera"),
+            ("color = texture", "discard; color = texture"),
+            ("color = texture", "for(int i=0;i<1025;i++) color=position; color = texture"),
+        ] {
+            assert!(compile(&source.replace(old, new), name).is_err(), "{old} -> {new}");
+        }
+    }
+
+    #[test]
     fn every_examples_shader_compiles_and_the_template_takes_it() {
-        let mut n = 0;
+        let mut effects = 0;
+        let mut materials = 0;
         for e in std::fs::read_dir(examples()).expect("examples") {
             let dir = e.expect("entry").path();
             if !dir.is_dir() {
@@ -131,13 +172,21 @@ mod tests {
                 let source = std::fs::read_to_string(dir.join(&rel)).expect("read");
                 let name = rel.rsplit('/').next().expect("a name");
                 let w = compile(&source, name).unwrap_or_else(|e| panic!("{}/{rel}:{e}", dir.display()));
-                let info = api::spirv::check(&w).expect("the template takes it");
+                let info = if name.ends_with(".material.glsl") {
+                    materials += 1;
+                    assert!(api::spirv::check(&w).is_err(), "{rel} passed as a screen effect");
+                    api::spirv::check_material(&w)
+                } else {
+                    effects += 1;
+                    api::spirv::check(&w)
+                }
+                .unwrap_or_else(|e| panic!("{}/{rel}: {e}", dir.display()));
                 // (the source kept, as the game compares it with the .glsl)
                 assert_eq!(info.source.as_deref(), Some(source.as_str()), "{rel}");
-                n += 1;
             }
         }
-        assert!(n > 0, "the examples have shaders");
+        assert!(effects > 0, "the examples have screen effects");
+        assert!(materials > 0, "the examples have material shaders");
     }
 
     #[test]

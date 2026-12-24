@@ -42,9 +42,10 @@ struct Program {
     uint64_t variant = 0;
     bool fallback = false;
     bool rt_gi = false;       // (a Ray tracing row's lit variant, vk_rt_lit.cpp: none here)
+    bool refractive = false;
     uint8_t rt_refl = 0;
     uint8_t coat_set = 0;     // (a mod's coat, vk_coat.h)
-    bool lit_made() const { return rt_gi || rt_refl || coat_set; }
+    bool lit_made() const { return rt_gi || rt_refl || coat_set || refractive; }
     bool modules_dropped = false;
     bool mesh = false;
     struct StageStub {

@@ -7,11 +7,31 @@ block = "struct DepthDummyFamily "
 
 [draw_writes_memory]
 source = "gpu/vk/vk_draw.cpp"
-between = ["static bool writes_memory(const Program& p) {", "enum class FallbackRole"]
+parts = [{block = "static bool writes_memory(const Program& p) {"},
+         {block = "uint32_t target_write_mask(const Program& p, const NvnState& s, int i) {"}]
 
 [draw_readiness]
 source = "gpu/vk/vk_draw.cpp"
-between = ["    static const bool always_wait =", "    dlss_trace_draw(s, p, d, at);"]
+# Keep pending glass and the translation wait in source order. No replacement is selected in this check.
+parts = [
+    {between = ["    const auto* material_hooks = program_hooks_now();", "    static const bool kHasSkipFile ="]},
+    {between = ["    static const bool always_wait =", "    VkDescriptorSet glass = VK_NULL_HANDLE;"]},
+    {between = ["    const bool coated = coat::wanted()", "    dlss_trace_draw(s, p, d, at);"]},
+]
+
+[[draw_readiness.mutant]]
+name = "miss bloom on the first frame without a composite"
+replace = [["else if (!d.mesh && glass_batch.begins_bloom(at))", "else if (glass_batch.composited && !d.mesh && glass_batch.begins_bloom(at))"]]
+output = "pending material missed bloom on a transition frame"
+
+[[draw_readiness.mutant]]
+name = "pending glass reads the next draw's write mask before translation"
+replace = [
+    ["else if (glass_batch.same_color(at) && target_write_mask(*cp, s, 0)) {", "else if (glass_color) {"],
+    ["const auto* material_hooks = program_hooks_now();",
+     "const auto* material_hooks = program_hooks_now();\n    const bool glass_color = !glass_batch.draws.empty() && glass_batch.same_color(at) && target_write_mask(*cp, s, 0);"],
+]
+output = "pending glass inspected stages before publication"
 
 [stats_meta]
 source = "gpu/vk/vk_draw.cpp"
@@ -603,6 +623,10 @@ replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;"
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool pass_keeps("}, {block = "void begin_pass("}]
 
+[[clo_begin.mutant]]
+name = "report a private depth attachment as a game texture"
+replace = [["if (!at.private_depth) {", "if (true) {"]]
+
 [clo_pending_clears]
 source = "gpu/vk/vk_draw.cpp"
 block = "PendingClears& pending_clears("
@@ -685,7 +709,7 @@ replace = [["if (pass().pending.active) end_pass(cmd);", "(void)cmd;"]]
 
 [clo_depth_loop]
 source = "gpu/vk/vk_draw.cpp"
-between = ["    for (Texture* t : gfx_depth_sampled()) {", "    BufferRef mesh_args{};"]
+between = ["    for (Texture* t : gfx_depth_sampled()) {", "    const bool private_samples ="]
 
 [[clo_depth_loop.mutant]]
 name = "a sampled depth's layout checked with its clear still waiting"
@@ -882,3 +906,86 @@ block = "struct VrsAdaptiveImage {"
 [vrs_overlay_mask]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "VkImageView vrs_adaptive_view("}, {block = "bool vrs_debug_pick_mask_locked("}]
+
+[material_reductions]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct GlassReductions {", "static GlassReductions glass_reductions;"]
+
+[[material_reductions.mutant]]
+name = "replace an unrelated depth sample"
+replace = [["tap.tex != source || ", ""]]
+
+[[material_reductions.mutant]]
+name = "reuse stale depth across frames"
+replace = [["finished || frame != texture_frame_no() ||", "finished ||"]]
+
+[[material_reductions.mutant]]
+name = "replace comparison samples with a plain float view"
+replace = [["if (d.is_depth || d.is_integer ||", "if (d.is_integer ||"]]
+
+[material_decision]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    VkDescriptorSet glass = VK_NULL_HANDLE;", "    const bool coated = coat::wanted()"]
+
+[[material_decision.mutant]]
+name = "treat naming a composite as observing it"
+replace = [["!program_world_composite_told() || (glass_batch.composite_frame", "true || (glass_batch.composite_frame"]]
+
+[[material_decision.mutant]]
+name = "replace a writer and suppress its native depth"
+replace = [["const bool writer = writes_memory(*cp);", "const bool writer = false;"]]
+
+[[material_decision.mutant]]
+name = "queue before validating descriptors"
+replace = [["if (const auto set = glass_set(cmd, *v, s, at, *material, &view))", "if (const auto set = glass_set(cmd, *v, s, at, *material, &view); !inline_fade || set)"]]
+
+[[material_decision.mutant]]
+name = "let a replacement consume a draw with an occlusion query"
+replace = [[" && !d.occ_pool && !d.pause_body", " && !d.pause_body"]]
+
+[[material_decision.mutant]]
+name = "forget the verified mesh until its first replacement"
+replace = [["glass_depth.remember(glass_mesh, cp->key, texture_frame_no(), material->index_hash);", "(void)0;"]]
+
+[[material_decision.mutant]]
+name = "learn an unusable material on the native return frame"
+replace = [["!material->buffer || glass_tint(*v, s, *material, tint)", "true || glass_tint(*v, s, *material, tint)"]]
+
+[[material_decision.mutant]]
+name = "replace immediately over a native prepass after a cold pipeline"
+replace = [["glass_depth.wrote_native(glass_mesh, texture_frame_no())", "false"]]
+
+[material_ready]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct GlassReady {", "struct GlassDraw {"]
+
+[material_arena_ref]
+source = "gpu/vk/vk_internal.h"
+block = "struct SegArenaRef {"
+
+[material_inputs]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["struct GlassInputs {", "static VkDescriptorSet glass_allocate(VkDescriptorSetLayout,"]},
+         {between = ["struct UbReadsScope {", "\n///"]},
+         {block = "uint64_t stream_alloc(uint64_t n, uint64_t align) {"},
+         {block = "uint64_t index_bytes(const DrawArgs& d) {"},
+         {block = "static VkDescriptorSet glass_allocate(VkDescriptorSetLayout layout,"},
+         {block = "static bool glass_snapshot("},
+         {block = "static bool glass_can_defer("},
+         {block = "static bool glass_overlaps("}]
+
+[[material_inputs.mutant]]
+name = "keep uniforms pointing into mutable guest storage"
+replace = [["if (u.buffer == cur->stream) continue;", "if (u.buffer) continue;"]]
+
+[[material_inputs.mutant]]
+name = "compare virtual GPU addresses without resolving aliases"
+replace = [["if (gpu < (1ull << 40)) return gpu;", "if (gpu) return gpu;"]]
+
+[[material_inputs.mutant]]
+name = "accept a deferred draw after the vertex set allocation failed"
+replace = [["if (!out.set) return false;", "if (!out.set) return true;"]]
+
+[[material_inputs.mutant]]
+name = "alias nonconsecutive vertex banks in descriptor writes"
+replace = [["&uniforms[bank.index]", "&uniforms[bank.index % 2]"]]

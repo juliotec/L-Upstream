@@ -11,6 +11,8 @@ ls_test(pipeline_cold_cache_check SOURCES cold_cache_check.cpp CUTS notes_lost_b
 ls_test(driver_cache_env SOURCES driver_cache_env.cpp NO_DOCTEST WARN)
 ls_test(driver_cache_env_source SOURCES driver_cache_env_source.cpp)
 ls_test(driver_faults SOURCES driver_faults.cpp WARN)
+ls_test(material_faults SOURCES material_faults.cpp CUTS material_fault_records material_fault_module material_fault_variant
+        material_fault_pipeline material_fault_preload DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 # The pipeline notes and module identifiers kept between runs: their packed records, layout stamp, one walk a start
 ls_test(note_pack SOURCES note_pack.cpp DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(notes_format SOURCES notes_format.cpp)

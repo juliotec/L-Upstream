@@ -29,6 +29,21 @@ replace = [["if (part_ends_before_draw()) {   // (at the next plain draw: replay
 name = "ignore direct submissions when estimating backlog"
 replace = [["sent = rec::parts_wanted() ? rec_seq_sent.load(std::memory_order_acquire) : rec_seq;", "sent = rec_seq_sent.load(std::memory_order_acquire); (void)rec::parts_wanted(); (void)rec_seq;"]]
 
+[[replay_split_parts.mutant]]
+name = "a writer drains a queued material before scene lighting"
+replace = [["if (glass_pending()) return;", ""]]
+output = "a writer waits with the material until lighting"
+
+[[replay_split_parts.mutant]]
+name = "a waiting material suppresses the hard part ceiling"
+replace = [["if (glass_pending() && part_work < 2 * kPartMax && !part_plan_mode()) return;", "if (glass_pending() && !part_plan_mode()) return;"]]
+output = "a pending material drains at the hard ceiling"
+
+[[replay_split_parts.mutant]]
+name = "cut off the scene just before lighting"
+replace = [["part_work < 2 * kPartMax", "part_work < kPartMax"]]
+output = "a material can reach lighting just past the normal ceiling"
+
 [replay_split_loop_before]
 source = "gpu/vk/vk_replay.cpp"
 between = ["// (the part's end maybe_split asked for", "switch (h.op) {"]
@@ -37,6 +52,11 @@ end_first = true
 [replay_split_loop_after]
 source = "gpu/vk/vk_replay.cpp"
 block = "if (early) {"
+
+[material_boundary_ops]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["        case NOP_COPY_B2T:", "        case NOP_UPDATE_UB: {"], end_first = true},
+         {between = ["        case NOP_CLEAR_COLOR:\n            if (s.render_enabled)", "        case NOP_DRAW: {"]}]
 
 # (test_flash_sampling: RX_VK_FLASH's 64x36 sampling of a shot, its detector and its decision)
 [flash_sampling]

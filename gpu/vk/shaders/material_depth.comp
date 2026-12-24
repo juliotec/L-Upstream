@@ -1,0 +1,15 @@
+#version 450
+// The terrain can arrive after the camera prepass. Combine its final depth with the
+// material prepass only for the game's depth reductions. Opaque shading still needs
+// the terrain behind the glass. Both inputs use the same forward-Z projection.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D camera;
+layout(binding = 1) uniform sampler2D materials;
+layout(binding = 2, r32f) uniform writeonly image2D merged;
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(at, imageSize(merged)))) return;
+    float z = min(texelFetch(camera, at, 0).r, texelFetch(materials, at, 0).r);
+    imageStore(merged, at, vec4(z));
+}

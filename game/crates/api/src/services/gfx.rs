@@ -1375,7 +1375,12 @@ impl Services {
     }
 
     /// A shader's SPIR-V (compiled now, or a system mod's prebuilt `.glsl.spv`) and its source.
-    fn shader_compiled(&self, id: &ModId, rel: &str, files: ShaderFiles<'_>) -> ApiResult<(Arc<[u32]>, String)> {
+    pub(super) fn shader_compiled(
+        &self,
+        id: &ModId,
+        rel: &str,
+        files: ShaderFiles<'_>,
+    ) -> ApiResult<(Arc<[u32]>, String)> {
         if !path_ok(rel) {
             return Err(ApiError::argument(format!(
                 "{rel:.200}: not a path inside the mod's folder ('/'-separated, no '..')"

@@ -18,16 +18,24 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "coat_view.h"   // (kFades)
 #include "vk_coat.h"
 #include "vk_internal.h"
+#include "material_spirv.h"
+#include "material_keys.h"
 #include "vk_jobs.h"
+#include "vk_pipelines.h"
 #include "vk_progcache.h"
 #include "vk_shader.h"
 #include "vk_texture.h"   // (texture_frame_no)
 #include "vk_work.h"   // (after the others: its module destructions drain the recorder first, RX_VK_RECORDER=defer)
+
+namespace mkwvk {
+extern int64_t presents_now;   // vk_replay.cpp, read by material_variant on the draw thread
+}
 
 namespace mkwvk::rt {
 namespace {
@@ -61,6 +69,7 @@ std::unique_ptr<Program> snapshot(const Program& plain) {
     c->stages = plain.stages;
     c->workgroup = plain.workgroup, c->shared_memory = plain.shared_memory;
     c->mesh = plain.mesh, c->curve = plain.curve;
+    c->presence_words = plain.presence_words;
     c->fallback = plain.fallback, c->fallback_task = plain.fallback_task, c->fallback_topology = plain.fallback_topology;
     c->fallback_vertices_per_workgroup = plain.fallback_vertices_per_workgroup;
     c->fallback_record_words = plain.fallback_record_words, c->fallback_payload_words = plain.fallback_payload_words;
@@ -70,8 +79,13 @@ std::unique_ptr<Program> snapshot(const Program& plain) {
     return c;
 }
 
-/// The variant for `bits` of plain (a snapshot), or null: the program takes no patch, or a stage's SPIR-V is not to be had
-std::unique_ptr<Program> make(const Program& plain, int bits) {
+struct Replacement {
+    const std::vector<uint32_t>& words;
+    uint64_t variant;
+    bool missing = false;   // the program cache may not have saved its stage yet
+};
+
+std::unique_ptr<Program> make(const Program& plain, int bits, Replacement* material = nullptr) {
     if (plain.failed || plain.compute || plain.stages.empty()) return nullptr;
     size_t fragment = plain.stages.size();
     for (size_t k = 0; k < plain.stages.size(); k++)
@@ -79,42 +93,66 @@ std::unique_ptr<Program> make(const Program& plain, int bits) {
     if (fragment == plain.stages.size()) return nullptr;
     // (the fragment stage first: most programs are not lit, and take no patch)
     std::vector<uint32_t> code;
-    if (!program_cache_stage_code(plain, fragment, code)) return nullptr;
-    // (the coat first: the traced light goes into the ambient where the game has made it, and the coat's part of the ambient, its hue
-    // taken out, stands on what they made of it. After them it finds the ambient of one program in three)
-    const bool coated = (bits & kCoat) && coat::patch_fragment(code, plain.mesh || plain.fallback);
+    if (!program_cache_stage_code(plain, fragment, code)) {
+        if (material) material->missing = true;
+        return nullptr;
+    }
     bool gi = false;
     uint32_t refl = 0;
-    if (bits & 1) gi = gi_patch_fragment(code);
-    if (bits & 2) refl = refl_patch_fragment(code, gi);
-    if (!gi && !refl && !coated) return nullptr;
-    const uint32_t coat = 1 + (gi ? 1u : 0u) + (refl ? 1u : 0u);   // (its set, after the others: 1, 2 or 3)
-    if (coated && !coat::patched_set(code, coat)) return nullptr;
-
-    auto v = std::make_unique<Program>();
-    v->key = plain.key;
-    v->stages = plain.stages;
-    v->workgroup = plain.workgroup, v->shared_memory = plain.shared_memory;
-    v->mesh = plain.mesh, v->curve = plain.curve;
-    v->fallback = plain.fallback, v->fallback_task = plain.fallback_task, v->fallback_topology = plain.fallback_topology;
-    v->fallback_vertices_per_workgroup = plain.fallback_vertices_per_workgroup;
-    v->fallback_record_words = plain.fallback_record_words, v->fallback_payload_words = plain.fallback_payload_words;
-    v->fallback_task_threads = plain.fallback_task_threads;
-    v->answers = plain.answers, v->questions = plain.questions;
-    std::copy(std::begin(plain.codes), std::end(plain.codes), std::begin(v->codes));
-    v->rt_gi = gi, v->rt_refl = (uint8_t)refl, v->coat_set = coated ? (uint8_t)coat : (uint8_t)0;
-    // (a number of its own: its pipelines are keyed by it)
-    v->variant = plain.variant ^ lit_mark(bits);
+    std::vector<uint32_t> vertex;
+    uint8_t coat_set = 0;
+    if (material) {
+        if (plain.stages.size() != 2 || plain.stages[1 - fragment].vk_stage != VK_SHADER_STAGE_VERTEX_BIT) return nullptr;
+        if (!program_cache_stage_code(plain, 1 - fragment, vertex)) {
+            material->missing = true;
+            return nullptr;
+        }
+        // Keep the vertex transform and its binding numbers. Only the validated
+        // replacement words execute in the fragment stage.
+        if (!material_spirv::prepare(vertex, code)) {
+            logf("vk: material: program %016llx has an incompatible interface", (unsigned long long)plain.key);
+            return nullptr;
+        }
+    } else {
+        // (the coat first: the traced light goes into the ambient where the game has made it, and the coat's part of the ambient, its hue
+        // taken out, stands on what they made of it. After them it finds the ambient of one program in three)
+        const bool coated = (bits & kCoat) && coat::patch_fragment(code, plain.mesh || plain.fallback);
+        if (bits & 1) gi = gi_patch_fragment(code);
+        if (bits & 2) refl = refl_patch_fragment(code, gi);
+        if (!gi && !refl && !coated) return nullptr;
+        const uint32_t coat = 1 + (gi ? 1u : 0u) + (refl ? 1u : 0u);   // (its set, after the others: 1, 2 or 3)
+        if (coated && !coat::patched_set(code, coat)) return nullptr;
+        if (coated) coat_set = uint8_t(coat);
+    }
+    auto v = snapshot(plain);
+    v->rt_gi = gi, v->rt_refl = (uint8_t)refl;
+    v->coat_set = coat_set;
+    v->refractive = material != nullptr;
+    v->variant = material ? material->variant : plain.variant ^ lit_mark(bits);
+    const uint64_t fault_key = material_keys::fault_key(*v);
     bool ok = true;
     for (size_t k = 0; k < v->stages.size() && ok; k++) {
         Stage& st = v->stages[k];
         std::vector<uint32_t> own;
         const std::vector<uint32_t>* words = &code;
-        if (k != fragment) {
+        if (material) {
+            words = k == fragment ? &material->words : &vertex;
+            // The replacement reads set 1 only. When the vertex bindings come
+            // first, remove the obsolete fragment bindings from set 0 without
+            // renumbering the vertex shader. Keep the bank sizes for glass_set.
+            if (k == fragment && fragment == 1) {
+                st.info.constant_buffer_descriptors.clear();
+                st.info.storage_buffers_descriptors.clear();
+                st.info.texture_buffer_descriptors.clear();
+                st.info.image_buffer_descriptors.clear();
+                st.info.texture_descriptors.clear();
+                st.info.image_descriptors.clear();
+            }
+        } else if (k != fragment) {
             ok = program_cache_stage_code(plain, k, own);
             words = &own;
         }
-        st.module = ok ? make_module(*words, plain.key, nullptr) : VK_NULL_HANDLE;
+        st.module = ok ? make_module(*words, fault_key, nullptr) : VK_NULL_HANDLE;
         ok = ok && st.module != VK_NULL_HANDLE;
         st.code_at = 0, st.code_words = 0;   // (its module stays: nothing lets it go or makes it again)
     }
@@ -127,7 +165,132 @@ std::unique_ptr<Program> make(const Program& plain, int bits) {
     return v;
 }
 
+// The cache owns the immutable program for the session, just as for lit
+// variants. Pipeline workers and recorded draws may still refer to it after
+// a hook is removed. Only active hooks can select it or request more work.
+using material_keys::Key;
+struct MaterialSlot : Slot {
+    uint64_t id = 0, retry = 0;
+};
+material_keys::VariantCache<MaterialSlot> modules;
+std::unordered_map<uint64_t, std::unordered_set<uint64_t>> claimed;
+material_keys::Preloads requests;
+
+// Both paths hold mu. A full session cache must still serve exact hits.
+MaterialSlot* material_slot(const Key& key) {
+    auto* slot = modules.acquire(key);
+    static bool warned = false;
+    if (!slot && !warned) {
+        warned = true;
+        logf("vk: material: session limit of %zu variants reached, new variants keep the game material",
+             material_keys::kSessionVariants);
+    }
+    return slot;
+}
+
+// Under mu. Both the first draw and the prewarm take this path. Entries are
+// never erased, so a worker can finish outside the lock using a stable pointer.
+bool begin_material(MaterialSlot& slot, const Key& key, uint64_t now) {
+    if (slot.made != Made::None || now < slot.retry) return false;
+    if (!slot.id) slot.id = material_keys::claim(key, claimed[key.program], lit_mark);
+    slot.retry = now + 30; // only consulted after a transient missing stage
+    slot.made = Made::Building;
+    return true;
+}
+
+// The original may be a borrowed cache record, or a draw's private snapshot.
+// Do not publish a half-built layout to a draw racing the worker.
+bool build_material(MaterialSlot& slot, const Program& plain, const Key& key, bool early) {
+    Replacement replacement{*key.words, slot.id};
+    std::unique_ptr<Program> v;
+    bool warm = false;
+    try {
+        v = make(plain, 0, &replacement);
+        if (v) {
+            program_layout(*v);
+            if (v->failed || !v->layout) {
+                for (auto& s : v->stages) vkDestroyShaderModule(dev.device, s.module, nullptr);
+                if (v->layout) vkDestroyPipelineLayout(dev.device, v->layout, nullptr);
+                if (v->set_layout) vkDestroyDescriptorSetLayout(dev.device, v->set_layout, nullptr);
+                v.reset();
+            } else if (early) {
+                warm = prepare_glass_pipeline(plain, *v);
+            }
+        }
+    } catch (...) {
+        std::lock_guard lk(mu);
+        slot.made = Made::Impossible;
+        throw;
+    }
+    std::lock_guard lk(mu);
+    if (replacement.missing) {
+        slot.made = Made::None;
+        return false;
+    }
+    slot.made = v ? Made::Ready : Made::Impossible;
+    slot.program = std::move(v);
+    if (slot.program)
+        logf("vk: material: %016llx variant %016llx shader %016llx: %s", (unsigned long long)key.program,
+             (unsigned long long)key.variant, (unsigned long long)key.shader,
+             warm ? "pipeline prewarmed" : early ? "modules prewarmed, pipeline on demand" : "modules ready on demand");
+    return true;
+}
+
+void warm_material(const Key& target, const material_keys::Preloads::Ticket& request, uint64_t now) {
+    if (request.expired()) return;
+    bool found = false, retry = false;
+    program_cache_borrow(target.program, [&](Program& plain) {
+        if (request.expired()) return;
+        found = true;
+        if (plain.failed || plain.compute || plain.stages.size() != 2) return;
+        Key key = target;
+        key.variant = plain.variant;
+        MaterialSlot* slot;
+        {
+            std::lock_guard lk(mu);
+            slot = material_slot(key);
+            if (!slot) return;
+            if (!begin_material(*slot, key, now)) {
+                if (slot->made == Made::None || slot->made == Made::Building) retry = true;
+                return;
+            }
+        }
+        if (!build_material(*slot, plain, key, true)) retry = true;
+    });
+    // Early startup can precede the cache. Avoid continuous disk probes on
+    // an empty install. A real draw always has its own path, even after this.
+    std::lock_guard lk(mu);
+    requests.finish(request, !found || retry);
+}
+
 }   // namespace
+
+uint64_t material_poll(const program_hooks::Table* changed, uint64_t now) {
+    std::lock_guard lk(mu);
+    if (changed) requests.update(*changed);
+    return requests.poll(now, [now](const Key& target, material_keys::Preloads::Ticket ticket) {
+        jobs_push_late([target, ticket, now] { warm_material(target, ticket, now); }, nullptr, [ticket] {
+            std::lock_guard failed_lk(mu);
+            requests.finish(ticket, false);
+        });
+    });
+}
+
+Program* material_variant(const Program& plain, const program_hooks::Material& m) {
+    if ((m.program && m.program != plain.key) || !m.words || m.words->empty() ||
+        !plain.ready.load(std::memory_order_acquire) || plain.compute || plain.failed || plain.stages.size() != 2)
+        return nullptr;
+    const Key key{plain.key, plain.variant, m.shader_id, m.words};
+    std::lock_guard lk(mu);
+    auto* entry = material_slot(key);
+    if (!entry) return nullptr;
+    MaterialSlot& slot = *entry;
+    if (slot.made == Made::Ready) return slot.program.get();
+    if (!begin_material(slot, key, uint64_t(presents_now))) return nullptr;
+    std::shared_ptr<Program> snap = snapshot(plain);
+    jobs_push_late([&slot, snap, key] { build_material(slot, *snap, key, false); });
+    return nullptr;
+}
 
 Program* lit_variant(const Program& plain, bool coated, bool ask) {
     const int m = mode();

@@ -18,3 +18,8 @@ ls_test(tex_desc_memo SOURCES tex_desc_memo.cpp CUTS tdm_bank hb_handle_of tdm_m
 ls_test(descriptors_bank_range SOURCES bank_range.cpp CUTS bank_cache bank_cache_range bank_texture_fill WARN)
 # (a storage buffer's binding from the banks: a simulated-turf descriptor at its original offset)
 ls_test(descriptors_storage_binding SOURCES storage_binding.cpp CUTS sim_turf_storage storage_binding resolver_skips WARN)
+ls_test(descriptors_material_set SOURCES material_set.cpp CUTS material_set NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers WARN)
+ls_test(descriptors_material_scene SOURCES material_scene.cpp CUTS material_scene NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers WARN)
+ls_test(descriptors_material_writes SOURCES material_writes.cpp CUTS material_track material_composite material_writes material_dispatch WARN)

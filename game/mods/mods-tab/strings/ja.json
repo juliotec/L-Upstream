@@ -147,6 +147,7 @@
  "Can read all of the running game's memory. Full access to the running game: only for mods you trust": "実行中のゲームのメモリをすべて読めます。実行中のゲームへの完全なアクセス: 信頼できるMODだけに",
  "Can read the game's own files on this PC (never with the network)": "このPC上のゲーム本体のファイルを読めます（ネットワークとは併用しません）",
  "Can read the names and data of the game's actors and texts": "ゲームのアクターとテキストの名前やデータを読めます",
+ "Can replace the surface shading of matching objects with a shader supplied by the mod": "条件に合うオブジェクトの表面のシェーディングを、このModが提供するシェーダーに置き換えることができます",
  "Can restart your other mods and switch them on and off": "他のMODを再起動し、オン・オフできます",
  "Can run its own graphics effects on the game's images while it draws": "ゲームの描画中に、その画像へ独自のグラフィック効果を実行できます",
  "Can run its own graphics effects on your GPU": "GPUで独自のグラフィック効果を実行できます",

@@ -46,6 +46,7 @@ struct Targets {
     VkImageView depth_view = VK_NULL_HANDLE;
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    bool private_depth = false;
     int n = 0;
     bool has_block_images = false;
     uint32_t width = 0, height = 0;
@@ -670,6 +671,30 @@ TEST_CASE("6d. The same for a fresh depth target a queued depth clear names.") {
     EXPECT((samples & (1u << 8)) && g_begins.size() == 1 && g_ends.size() == 1 && !g_pass.pending.active,
            "6k: the draw sampling the fresh cleared depth flushed the clear before its own pass");
     g_gfx_sampled.clear();
+}
+
+TEST_CASE("a private depth attachment renders without notifying the game's texture tracker") {
+    for (bool private_depth : {false, true}) {
+        g_pass = Pass{};
+        reset_log();
+        Texture color = c0, depth = d32;
+        color.gpu_written = depth.gpu_written = false;
+        color.rendered = depth.rendered = 0;
+        depth.pack = true;
+        auto at = make_mrt(&color, nullptr, &depth, 1280, 720, 16);
+        at.private_depth = private_depth;
+        begin_pass(cmd, at);
+        REQUIRE(g_begins.size() == 1);
+        CHECK(g_begins[0].has_depth);
+        CHECK(g_begins[0].depth_view == at.depth_view);
+        CHECK(g_begins[0].depth_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        CHECK(color.gpu_written);
+        CHECK(color.rendered == 1);
+        CHECK(depth.gpu_written == !private_depth);
+        CHECK(depth.pack == private_depth);
+        CHECK(depth.rendered == (private_depth ? 0 : 1));
+        end_pass(cmd);
+    }
 }
 
 // 6e. A queued depth clear and a draw to OTHER targets that samples that depth, already READ_ONLY from the frame

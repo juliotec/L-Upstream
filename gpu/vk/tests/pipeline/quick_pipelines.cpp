@@ -353,7 +353,7 @@ TEST_CASE("build_graphics and draw() take the quick path as they should") {
     for (const char* rule : {"env_on(\"RX_VK_NOOPT\")", "if (amd && !mesh_opt)", "VK_DRIVER_ID_AMD_PROPRIETARY"}) CHECK(src_at(build, rule) < at);
     CHECK(at < src_at(build, "fault_quarantine().begin("));
     CHECK(at < src_at(build, "graphics_with("));
-    for (const char* n : {"fault_quarantine().begin(p.key, !cold && !quick_build)", "if (gate == driver_faults::Quarantine::kBusy) return gate_busy = true,",
+    for (const char* n : {"fault_quarantine().begin(fault_key, !cold && !quick_build)", "if (gate == driver_faults::Quarantine::kBusy) return gate_busy = true,",
                           "const VkPipelineCache cache = quick_build ? VK_NULL_HANDLE", "pcache_built_since_save += !driver_cache_only && !quick_build;"})
         CHECK_MESSAGE(src_has(build, n), n);
     const size_t slow = src_at(build, "if (slow_full_build && test_slow_ms() > 0) std::this_thread::sleep_for(");

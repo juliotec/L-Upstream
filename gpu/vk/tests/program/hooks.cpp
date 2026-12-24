@@ -7,6 +7,8 @@
 #include <regex>
 #include <set>
 #include "gpu/vk/program_hooks.h"
+#include "gpu/vk/material_keys.h"
+#include "gpu/vk/material_spirv.h"
 #define T(...) CHECK((__VA_ARGS__))
 using program_hooks::Bias;
 using program_hooks::Targets;
@@ -56,6 +58,459 @@ std::shared_ptr<const program_hooks::Table> table(const std::vector<GameProgramH
 TEST_CASE("no list is an empty table") {
     T(program_hooks::take(nullptr)->empty());
     T(table({})->empty());
+}
+
+// Tiny constant material. The renderer must own validated bytes even if
+// a mod releases its handle while the worker is preparing a pipeline.
+static std::vector<uint32_t> constant_material(bool params = false, int extra_offset = -1) {
+    using namespace rt_refl_spirv::detail;
+    std::vector<uint32_t> data{kMagic, 0x10000, 0, 10, 0};
+    Out o{data};
+    o.op(OpCapability, {1});
+    o.op(OpMemoryModel, {0, 1});
+    o.op(OpEntryPoint, {kFragment, 1, 0x6e69616d, 0, 5});
+    o.op(OpExecutionMode, {1, 7});
+    o.op(OpDecorate, {5, 30, 0});
+    if (params) {
+        data[3] = 13;
+        o.op(OpDecorate, {10, 2}); // Block
+        o.op(OpDecorate, {12, 34, 1}); // DescriptorSet
+        o.op(OpDecorate, {12, 33, 1}); // Binding
+        for (uint32_t m = 0; m < 13; ++m) o.op(OpMemberDecorate, {10, m, 35, m * 16});
+        if (extra_offset >= 0) o.op(OpMemberDecorate, {10, uint32_t(extra_offset), 35, 0});
+    }
+    o.op(OpTypeVoid, {2});
+    o.op(OpTypeFloat, {3, 32});
+    o.op(OpTypeVector, {4, 3, 4});
+    if (params) {
+        o.op(OpTypeStruct, {10, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4});
+        o.op(OpTypePointer, {11, 2, 10});
+        o.op(OpVariable, {11, 12, 2});
+    }
+    o.op(OpTypePointer, {6, 3, 4});
+    o.op(OpVariable, {6, 5, 3});
+    o.op(OpTypeFunction, {7, 2});
+    o.op(OpConstantNull, {4, 8});
+    o.op(OpFunction, {2, 1, 0, 7});
+    o.op(OpLabel, {9});
+    o.op(OpStore, {5, 8});
+    o.op(OpReturn, {});
+    o.op(OpFunctionEnd, {});
+    return data;
+}
+
+TEST_CASE("a material has exactly one offset for each of its thirteen members") {
+    const auto accepted = [](const std::vector<uint32_t>& code) {
+        FxShaderInfo info{};
+        return material_spirv_check(code.data(), code.size(), &info, nullptr, 0) != 0;
+    };
+    REQUIRE(accepted(constant_material(true)));
+    CHECK_FALSE(accepted(constant_material(true, 0)));  // even a repeat of the correct offset
+    CHECK_FALSE(accepted(constant_material(true, 13))); // no fourteenth member
+}
+
+static GameProgramHook material_hook(uint64_t program, uint32_t indices) {
+    static const auto code = constant_material();
+    auto h = hook(GAME_HOOK_MATERIAL, program);
+    h.material_spirv = code.data();
+    h.material_words = uint32_t(code.size());
+    h.material_indices = indices;
+    return h;
+}
+
+static GameProgramHook preload_hook(uint64_t program) {
+    auto h = material_hook(program, 0);
+    h.kind = GAME_HOOK_MATERIAL_PRELOAD;
+    return h;
+}
+
+static bool zero_indices(uint64_t, void* dst, size_t n) {
+    std::memset(dst, 0, n);
+    return true;
+}
+
+static uint64_t owner(program_hooks::GlassDepth& depth, const program_hooks::GlassDepth::Mesh& mesh,
+                      const program_hooks::Table& active, uint64_t frame) {
+    return depth.suppress(mesh, active, frame, {1, 0, 0}, zero_indices);
+}
+
+TEST_CASE("a preload owns validated shader code but never publishes a draw hook") {
+    auto h = preload_hook(17);
+    auto code = constant_material();
+    h.material_spirv = code.data();
+    const auto t = table({h, h});
+    CHECK(t->empty());
+    CHECK(t->refused.empty());
+    CHECK(t->materials.empty());
+    CHECK_FALSE(t->material(17, 0));
+    CHECK_FALSE(t->material(17, 36));
+    REQUIRE(t->material_preloads.size() == 2);
+    CHECK(t->material_preloads[0].words == t->material_preloads[1].words);
+    code[0] = 0;
+    CHECK(*t->material_preloads[0].words == constant_material());
+    CHECK(table({h})->refused.size() == 1);
+    auto malformed = preload_hook(0);
+    CHECK(table({malformed})->refused.size() == 1);
+    malformed.program = 17;
+    malformed.material_indices = 36;
+    CHECK(table({malformed})->refused.size() == 1);
+    malformed.material_indices = 0;
+    malformed.material_spirv = nullptr;
+    CHECK(table({malformed})->refused.size() == 1);
+
+    program_hooks::GlassDepth depth;
+    const program_hooks::GlassDepth::Mesh mesh{1024, 2048, 36, 24, 3440, 1440, 0, 1};
+    const uint16_t indices[36]{};
+    const auto hash = program_hooks::hash_on(indices, sizeof indices, program_hooks::hash_start);
+    depth.remember(mesh, 17, 100, hash);
+    CHECK(owner(depth, mesh, *t, 101) == 0);
+    auto replacement = material_hook(17, 36);
+    replacement.material_hash = hash;
+    replacement.material_stride = mesh.stride;
+    const GameProgramHookList l{2, 1, &replacement};
+    const auto enabled = program_hooks::take(&l, t.get());
+    REQUIRE(enabled->material(17, 36));
+    CHECK(enabled->material(17, 36)->words == t->material_preloads[0].words);
+    CHECK(owner(depth, mesh, *enabled, 101) == 17);
+}
+
+TEST_CASE("preloads have an independent limit from material replacements") {
+    std::vector<GameProgramHook> hooks(65, preload_hook(17));
+    for (uint32_t count = 3; count < 68; ++count) hooks.push_back(material_hook(17, count));
+    const auto t = table(hooks);
+    CHECK(t->material_preloads.size() == 64);
+    CHECK(t->materials.size() == 64);
+    CHECK(t->refused.size() == 2);
+}
+
+TEST_CASE("preloads and keyed replacements share work across generations until the last release") {
+    using mkwvk::material_keys::Preloads;
+    Preloads requests;
+    std::vector<Preloads::Ticket> jobs;
+    const auto submit = [&](const auto& k, auto ticket) {
+        CHECK(k.program == 17);
+        jobs.push_back(ticket);
+    };
+    auto h = preload_hook(17);
+    auto body = material_hook(17, 36);
+    auto mesh = material_hook(0, 12);
+    mesh.material_hash = 9;
+    mesh.material_stride = 16;
+    requests.update(*table({h, h, body, material_hook(17, 12), mesh}));
+    CHECK(requests.poll(0, submit) == 30);
+    REQUIRE(jobs.size() == 1);
+    body.material_params[1] = 0.6f;
+    requests.update(*table({body}, 2));
+    CHECK(requests.poll(30, submit) == 60); // worker still busy
+    REQUIRE(jobs.size() == 1);
+    CHECK_FALSE(jobs.front().expired());
+    Preloads::finish(jobs.front(), false);
+    requests.update(*table({h}, 3));
+    CHECK(requests.poll(60, submit) == UINT64_MAX);
+    CHECK(jobs.size() == 1);
+    requests.update(*table({mesh}, 4));
+    CHECK(jobs.front().expired());
+    CHECK(requests.poll(61, submit) == UINT64_MAX);
+
+    requests.update(*table({h}, 5));
+    CHECK(requests.poll(70, submit) == 100);
+    REQUIRE(jobs.size() == 2);
+    requests.update(*table({}, 6));
+    CHECK(jobs.back().expired());
+    Preloads::finish(jobs.back(), true);
+    CHECK(requests.poll(100, submit) == UINT64_MAX);
+}
+
+TEST_CASE("an empty cache retries only three times even with changing parameters") {
+    using mkwvk::material_keys::Preloads;
+    Preloads requests;
+    unsigned queued = 0;
+    Preloads::Ticket job;
+    const auto submit = [&](const auto&, auto ticket) { job = ticket; ++queued; };
+    requests.update(*table({preload_hook(17)}));
+    CHECK(requests.poll(0, submit) == 30);
+    Preloads::finish(job, true);
+    requests.update(*table({material_hook(17, 36)}, 2));
+    CHECK(requests.poll(29, submit) == 30);
+    CHECK(requests.poll(30, submit) == 150);
+    Preloads::finish(job, true);
+    CHECK(requests.poll(150, submit) == 750);
+    Preloads::finish(job, true);
+    CHECK(requests.poll(750, submit) == UINT64_MAX);
+    Preloads::finish(job, true);
+    CHECK(requests.poll(4096, submit) == UINT64_MAX);
+    CHECK(queued == 4);
+}
+
+TEST_CASE("a material owns its shader and selectors, not a game's sampler") {
+    auto h = material_hook(17, 36);
+    h.material_params[1] = 0.6f;
+    h.buffer = 5;
+    h.word = 16381;
+    const auto t = table({h, h});
+    REQUIRE(t->materials.size() == 1);
+    CHECK(t->refused.size() == 1);
+    REQUIRE(t->material(17, 36));
+    CHECK(t->material(17, 36)->params[1] == 0.6f);
+    CHECK_FALSE(t->material(18, 36));
+    CHECK_FALSE(t->material(17, 12));
+    auto other = material_hook(17, 12);
+    auto both = table({h, other});
+    REQUIRE(both->materials.size() == 2);
+    CHECK(both->materials[0].words == both->materials[1].words);
+    h.material_params[1] = 0;
+    GameProgramHookList l{2, 1, &h};
+    auto changed = program_hooks::take(&l, t.get());
+    REQUIRE(changed->materials.size() == 1);
+    CHECK(changed->materials[0].words == t->materials[0].words);
+    CHECK(changed->materials[0].params[1] == 0);
+    h.word++;
+    CHECK(table({h})->empty());
+    h.word = 0;
+    h.material_params[0] = std::nanf("");
+    CHECK(table({h})->empty());
+    h.material_params[0] = 0;
+    h.material_words--;
+    CHECK(table({h})->empty());
+    h.material_words++;
+    h.program = 0;
+    CHECK(table({h})->empty());
+    h.material_hash = 42;
+    CHECK(table({h})->empty());
+    h.material_stride = 16;
+    auto mesh = table({h});
+    REQUIRE(mesh->material(7, 36));
+    CHECK(mesh->material(7, 36)->matches(36, 16, 1));
+    CHECK_FALSE(mesh->material(7, 36)->matches(36, 20, 1));
+    CHECK_FALSE(mesh->material(7, 36)->matches(36, 16, 2));
+}
+
+TEST_CASE("depth suppression verifies live indices and repairs only the matching depth subresource once") {
+    using namespace program_hooks;
+    uint16_t data[] = {0, 1, 2, 0, 2, 3};
+    auto h = material_hook(17, 6);
+    h.material_stride = 24;
+    h.material_hash = hash_on(data, sizeof data, hash_start);
+    const auto t = table({h});
+    GlassDepth depth;
+    const GlassDepth::Mesh m{4096, 8192, 6, 24, 1920, 1080, 0, 1};
+    const GlassDepth::Target target{7, 0, 0};
+    auto read = [&](uint64_t address, void* dst, size_t n) {
+        if (address != m.indices || n != sizeof data) return false;
+        std::memcpy(dst, data, n);
+        return true;
+    };
+    const auto* matched = t->material(17, m.count);
+    REQUIRE(matched);
+    depth.remember(m, 17, 10, h.material_hash);
+    const auto unreadable = [](uint64_t, void*, size_t) { return false; };
+    CHECK_FALSE(depth.take_held(m, matched, 10, target, read));
+    CHECK_FALSE(depth.suppress(m, *t, 11, target, unreadable));
+    data[3] = 1;
+    CHECK(depth.suppress(m, *t, 11, target, read) == 0);
+    CHECK_FALSE(depth.take_held(m, matched, 11, target, read));
+    data[3] = 0;
+    CHECK(depth.suppress(m, *t, 11, target, read) == 17);
+    CHECK_FALSE(depth.take_held(m, matched, 12, target, read));
+    CHECK_FALSE(depth.take_held(m, matched, 11, {7, 0, 1}, read));
+    CHECK_FALSE(depth.take_held(m, matched, 11, {8, 0, 0}, read));
+    CHECK_FALSE(depth.take_held(m, nullptr, 11, target, unreadable));
+    auto other = *matched;
+    other.index_hash ^= 1;
+    CHECK_FALSE(depth.take_held(m, &other, 11, target, read));
+    CHECK(depth.take_held(m, matched, 11, target, unreadable)); // already verified by color selection
+    CHECK_FALSE(depth.take_held(m, matched, 11, target, read));
+}
+
+TEST_CASE("unhashed and unselected fades preserve depth even when the game changes programs") {
+    using namespace program_hooks;
+    const GlassDepth::Mesh mesh{1024, 2048, 3, 24, 1920, 1080, 0, 1};
+    const GlassDepth::Target target{7, 0, 0};
+    uint16_t data[]{0, 1, 2};
+    const auto hash = hash_on(data, sizeof data, hash_start);
+    unsigned reads = 0;
+    const auto read = [&](uint64_t address, void* dst, size_t n) {
+        ++reads;
+        if (address != mesh.indices || n != sizeof data) return false;
+        std::memcpy(dst, data, n);
+        return true;
+    };
+    auto body = material_hook(17, mesh.count);
+    auto fade = material_hook(18, mesh.count);
+    fade.id++;
+    fade.material_flags = 1;
+    const auto generic = table({body, fade});
+    GlassDepth depth;
+    depth.remember(mesh, 17, 9, 0);
+    CHECK_FALSE(depth.suppress(mesh, *generic, 10, target, read));
+    CHECK_FALSE(depth.take_held(mesh, generic->material(18, mesh.count), 10, target, read));
+    CHECK_FALSE(depth.take_held(mesh, nullptr, 10, target, read));
+    CHECK(reads == 0);
+
+    // Prior opaque draws used a hash. The current program either has no
+    // hook at all or uses an unhashed hook whose pipeline can be cold.
+    body.material_stride = mesh.stride;
+    body.material_hash = hash;
+    const auto hooks = table({body, fade});
+    REQUIRE(hooks->material(18, mesh.count));
+    REQUIRE_FALSE(hooks->material(19, mesh.count));
+    depth.remember(mesh, 17, 10, hash);
+    for (unsigned program : {18u, 19u}) {
+        const auto* selected = hooks->material(program, mesh.count);
+        REQUIRE(depth.suppress(mesh, *hooks, 11, target, read) == 17);
+        data[1] = 2;
+        CHECK_FALSE(depth.take_held(mesh, selected, 11, target, read));
+        data[1] = 1;
+        CHECK(depth.take_held(mesh, selected, 11, target, read));
+        const auto before = reads;
+        CHECK_FALSE(depth.take_held(mesh, selected, 11, target, read));
+        CHECK(reads == before);
+    }
+}
+
+TEST_CASE("each instance of a shared mesh retains its own depth write through a fade") {
+    using namespace program_hooks;
+    GlassDepth depth;
+    const GlassDepth::Mesh mesh{1024, 2048, 3, 24, 1920, 1080, 0, 1};
+    const GlassDepth::Target a{7, 0, 0}, b{7, 1, 0};
+    const uint16_t data[]{0, 1, 2};
+    auto body = material_hook(17, 3);
+    body.material_stride = 24;
+    const auto hash = body.material_hash = hash_on(data, sizeof data, hash_start);
+    auto fade = body;
+    fade.id++;
+    fade.program = 18;
+    fade.material_flags = 1;
+    const auto active = table({body, fade});
+    const auto* opaque = active->material(17, mesh.count);
+    REQUIRE(opaque);
+    const auto* fading = active->material(18, mesh.count);
+    REQUIRE(fading);
+    auto read = [&](uint64_t address, void* dst, size_t n) {
+        if (address != mesh.indices || n != sizeof data) return false;
+        std::memcpy(dst, data, n);
+        return true;
+    };
+    depth.remember(mesh, 17, 9, hash);
+    REQUIRE(depth.suppress(mesh, *active, 10, a, read) == 17);
+    REQUIRE(depth.suppress(mesh, *active, 10, b, read) == 17);
+    REQUIRE(depth.suppress(mesh, *active, 10, a, read) == 17);
+    CHECK(depth.take_held(mesh, fading, 10, a, read));
+    CHECK(depth.take_held(mesh, opaque, 10, a, read));
+    CHECK_FALSE(depth.take_held(mesh, opaque, 10, a, read));
+    CHECK(depth.take_held(mesh, fading, 10, b, read));
+    CHECK_FALSE(depth.take_held(mesh, fading, 10, b, read));
+    // At capacity, leave subsequent prepasses intact. The next frame starts empty.
+    for (unsigned i = 0; i < 128; ++i) REQUIRE(depth.suppress(mesh, *active, 10, a, read) == 17);
+    CHECK_FALSE(depth.suppress(mesh, *active, 10, a, read));
+    CHECK_FALSE(depth.take_held(mesh, opaque, 11, a, read));
+    CHECK(depth.suppress(mesh, *active, 11, a, read) == 17);
+    CHECK(depth.take_held(mesh, fading, 11, a, read));
+    CHECK_FALSE(depth.take_held(mesh, opaque, 11, a, read));
+}
+
+TEST_CASE("a failed material bind leaves the queued attachment and view untouched") {
+    struct Attachment {
+        int depth, depth_view;
+        unsigned depth_level, depth_layer;
+        uint64_t rt_serial;
+    };
+    const Attachment water{8, 2, 1, 3, 5};
+    Attachment original{7, 1, 0, 0, 4};
+    program_hooks::GlassDepth::select_attachment(original, &water, false);
+    CHECK(original.depth == 7);
+    CHECK(original.depth_view == 1);
+    CHECK(original.depth_level == 0);
+    CHECK(original.depth_layer == 0);
+    CHECK(original.rt_serial == 4);
+    program_hooks::GlassDepth::select_attachment(original, &water, true);
+    CHECK(original.depth == 8);
+    CHECK(original.depth_view == 2);
+    CHECK(original.depth_level == 1);
+    CHECK(original.depth_layer == 3);
+    CHECK(original.rt_serial == ~0ull);
+}
+
+TEST_CASE("camera depth matches only recent draws whose material is still enabled") {
+    auto body = material_hook(17, 96);
+    const uint16_t indices[96]{};
+    body.material_stride = 24;
+    body.material_hash = program_hooks::hash_on(indices, sizeof indices, program_hooks::hash_start);
+    auto metals = body;
+    metals.id++;
+    metals.program = 18;
+    const auto both = table({body, metals});
+    const auto one = table({body});
+    const auto none = table({});
+    using Mesh = program_hooks::GlassDepth::Mesh;
+    program_hooks::GlassDepth pass;
+    const Mesh a{1024, 2048, 96, 24, 3440, 1440, 0, 1};
+    const Mesh b{4096, 8192, 96, 24, 3440, 1440, 0, 1};
+    CHECK(owner(pass, a,*both,100) == 0);
+    pass.remember(a,17,100,body.material_hash);
+    pass.remember(b,18,100,body.material_hash);
+    CHECK(owner(pass, a,*both,101) == 17);
+    CHECK(owner(pass, b,*both,101) == 18);
+    CHECK(pass.take_held(a, both->material(17, a.count), 101, {1, 0, 0}, zero_indices));
+    CHECK(owner(pass, b,*one,101) == 0);
+    CHECK(owner(pass, a,*none,101) == 0);
+    CHECK(owner(pass, a,*both,99) == 0);
+    CHECK(owner(pass, a,*both,103) == 0);
+    auto no = [&](Mesh mesh) { CHECK(owner(pass, mesh,*both,101) == 0); };
+    auto other = a;
+    other.vertices++; no(other);
+    other = a; other.indices++; no(other);
+    other = a; other.stride++; no(other);
+    other = a; other.count = 312; no(other);
+    other = a; other.type++; no(other);
+    other = a; other.base++; no(other);
+    other = a; other.width--; no(other);
+    other = a; other.height--; no(other);
+    other = a; other.width = other.height = 128;
+    pass.remember(other,17,101,body.material_hash); no(other);
+    other = a; other.vertices = 0;
+    pass.remember(other,17,101,body.material_hash); no(other);
+    pass.remember(a,17,102,body.material_hash);
+    CHECK(owner(pass, a,*both,103) == 17);
+    CHECK(owner(pass, b,*both,103) == 0);
+    body.material_indices = 312;
+    CHECK(owner(pass, a,*table({body}),103) == 0);
+}
+
+TEST_CASE("the original vertex transform can relay position without overwriting a varying") {
+    using namespace rt_refl_spirv::detail;
+    const auto stage = [](bool vertex, uint32_t loc) {
+        material_spirv::Words data{kMagic, 0x10600, 0, 100, 0};
+        Out o{data};
+        o.op(OpEntryPoint, {vertex ? 0u : kFragment, 1, 0});
+        o.op(OpDecorate, {9, 30, 0});
+        o.op(OpDecorate, {10, 30, loc});
+        o.op(OpTypeFloat, {2, 32});
+        o.op(OpTypeVector, {3, 2, 4});
+        o.op(OpTypePointer, {4, 1, 3});
+        o.op(OpTypePointer, {5, 3, 3});
+        o.op(OpVariable, {vertex ? 4u : 5u, 9, vertex ? 1u : 3u});
+        o.op(OpVariable, {vertex ? 5u : 4u, 10, vertex ? 3u : 1u});
+        o.op(OpFunction, {11, 1, 0, 12});
+        o.op(OpLabel, {13});
+        o.op(OpReturn, {});
+        o.op(OpFunctionEnd, {});
+        return data;
+    };
+    auto vs = stage(true, 3);
+    const auto initial = vs, fs = stage(false, 3);
+    CHECK_FALSE(material_spirv::prepare(vs, stage(false, 4)));
+    auto occupied = stage(true, 8);
+    CHECK_FALSE(material_spirv::prepare(occupied, stage(false, 8)));
+    auto kill = fs;
+    Out{kill}.op(OpKill, {});
+    CHECK_FALSE(material_spirv::prepare(vs, kill));
+    CHECK(vs == initial);
+    REQUIRE(material_spirv::prepare(vs, fs));
+    CHECK(vs[3] == 102);
+    const auto once = vs;
+    CHECK_FALSE(material_spirv::prepare(vs, fs));
+    CHECK(vs == once);
 }
 
 TEST_CASE("draw skips follow the current hooks") {

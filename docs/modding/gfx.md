@@ -318,7 +318,9 @@ to get round it.
 `gfx.shader` is **medium**: *Can run its own graphics effects on your GPU*. It is not higher because a shader can only
 change the picture: it reads the picture and its own params, writes the picture, and no script ever sees its output, so
 it cannot copy your screen anywhere. What it adds is exposure to the GPU driver's shader compiler, checked first against
-the template (as a browser checks WebGL's shaders), and GPU time, which the renderer measures and caps.
+the template (as a browser checks WebGL's shaders), and GPU time, which the renderer measures and caps for
+screen effects. [Material replacements](#replacing-a-material) require an additional permission and run on
+individual draws outside that budget.
 
 ## Program hooks
 
@@ -331,6 +333,8 @@ frame. A mod has at most 256 hooks.
 | Call | Permission | What it does |
 |---|---|---|
 | `watch(program)`, `seen(program, presents)` | `gfx.seen` (low) | whether a watched program was drawn or dispatched in the last `presents` presents (1 to 600) |
+| [`preloadMaterial(program, { shader })`](#preloading-a-material) | `gfx.material` (medium) and `gfx.shader` | prepare a material ahead of use while leaving every draw unchanged |
+| [`replaceMaterial(program, options)`](#replacing-a-material) | `gfx.material` (medium) and `gfx.shader` | run the mod's fragment shader on matching indexed draws, keeping the game's mesh and vertex transform |
 | `afterDraw(program, { shader, params? })` | `gfx.afterdraw` (medium), and `gfx.shader` | an effect (as `gfx.effect`'s, the same template) run on the program's first colour target after each of its draws; an `Effect`, at `afterDraw` |
 | `blendHistory(program, { weight, radius?, channels? })` | `gfx.afterdraw` (medium) | the program's first colour target, when RGBA8, blended with its own last result after each of its draws: `weight` of the last (above 0, at most 0.95), bounded by the pixel's (2r+1)² neighbourhood with `radius` (1 to 4), in `channels` (some of `"rgba"`; the others kept as drawn) |
 | `overridePipeline({ program \| target, depthBias, replace? })` | `gfx.pipeline` (low) | a depth bias on a program's draws, or on every draw into targets of a shape (`{ colors, depth, square, minSide, maxSide }`), added to the game's or in its place |
@@ -356,7 +360,182 @@ words in the fragment shader. The log reports when a curve reaches 100,000 shade
 within the current generation of the hook list.
 
 An `afterDraw` effect is drawn only on a target that is one plain 2D image in B10G11R11 or RGBA16F the renderer can
-store into; on another, `info()` says why it is not drawn. A system mod (Rust) has the same calls on `ModApi::gfx()`.
+store into. On other targets, `info()` explains why the renderer skipped it.
+
+`preloadMaterial` and `replaceMaterial` are available only to script mods. A system mod (Rust) can use
+the other program hooks through `ModApi::gfx()`. Try [Material Bands](examples/material-bands) to switch
+an existing pickup between its original shader and the bands below, or test a preload on its own.
+
+### Preloading a material
+
+If a player can turn a material on later, call `gfx.programs.preloadMaterial` once as the mod starts.
+It accepts a nonzero 16-digit hexadecimal program key and a mod-local `*.material.glsl` path. It leaves
+the current shading in place and reserves no draws. If the replacement is always enabled, just call
+[`replaceMaterial`](#replacing-a-material). It requests the same preparation automatically for exact keys.
+
+This example uses the shader from the next section. List both functions in `requires` if you depend
+on both, and grant the mod `gfx.material` and `gfx.shader`.
+
+```ts
+import gfx from "longshot/gfx";
+
+const program = "0123456789abcdef";
+const shader = "effects/bands.material.glsl";
+const pending = gfx.programs.preloadMaterial(program, { shader });
+
+// Call once when the player enables the material. Keep the returned hook to turn it off.
+function enableBands() {
+  const active = gfx.programs.replaceMaterial(program, {
+    shader, indices: 36, stride: 32, params: [0.12, 0.42, 0.85, 0.6],
+  });
+  pending.release();
+  return active;
+}
+```
+
+The game compiles and validates the shader at registration. The renderer prepares compatible variants
+asynchronously using cached game programs and draw state. The handle controls the request. It does not
+signal that the pipeline is ready. A cold cache can still require a first draw. A wildcard lacks a
+specific program to prepare, so only `replaceMaterial` accepts `"*"`.
+
+You can keep a preload across several switches. Its lifetime is independent of every replacement.
+Releasing the last request stops further retries when the renderer receives the update. A replacement
+for the same key and shader can continue using the work. Identical requests share preparation, though
+each handle counts towards the separate preload limit of 16 per mod and 64 overall. Stopping the mod
+releases its handles.
+
+### Replacing a material
+
+`gfx.programs.replaceMaterial` runs your fragment shader on the game's own mesh. You supply the whole surface
+colour, including alpha. The original fragment shader, textures and lighting do not run underneath it. The game
+still positions the vertices and draws its shadow passes. Add both permissions to `mod.toml`, and list the call
+in `requires` if the mod depends on it.
+
+The renderer applies the replacement only if it has drawn the world's lighting composite in the current
+or previous frame. For example, when you close the Equipment menu, the game's own material can appear
+for one frame before your replacement returns. You can leave the same handle active through the transition.
+
+```toml
+permissions = ["gfx.material", "gfx.shader"]
+requires = ["gfx.programs.replaceMaterial"]
+```
+
+This example gives a surface translucent blue bands fixed to its local Y axis. The program key, index count
+and vertex stride are illustrative. Substitute values from the draw you want to change.
+
+```ts
+import gfx from "longshot/gfx";
+
+const bands = gfx.programs.replaceMaterial("0123456789abcdef", {
+  shader: "effects/bands.material.glsl",
+  indices: 36,
+  stride: 32,
+  params: [0.12, 0.42, 0.85, 0.6],  // p0.rgb colour, p0.a maximum coverage
+});
+// Call bands.release() to restore the game's material, even on existing objects.
+```
+
+Save this source as `effects/bands.material.glsl`. The suffix selects the material template in
+`Longshot.exe mod shaders [folder]`. Ship the source in your mod. The game compiles it on registration and
+caches the result as for [screen effects](#compiling).
+
+```glsl
+#version 460
+layout(set = 1, binding = 0) uniform sampler2D scene;
+layout(set = 1, binding = 1, std140) uniform Material {
+    vec4 p0, p1, p2, p3, p4, p5, p6, p7;
+    vec4 tint, axisX, axisY, axisZ, camera;
+} m;
+layout(location = 8) in vec4 localPosition;
+layout(location = 0) out vec4 colour;
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(scene, 0));
+    vec3 behind = texture(scene, uv).rgb;
+    float band = 0.75 + 0.25 * sin(12.0 * localPosition.y);
+    colour = vec4(mix(behind, m.p0.rgb, band * clamp(m.p0.a, 0.0, 1.0)), 1.0);
+}
+```
+
+#### Choosing the draw
+
+- Use a **nonzero 16-digit hexadecimal program key** and the exact `indices` count (3 to 65,535).
+  One program can shade several meshes. Narrow the match with `stride`, the first vertex stream's byte stride
+  (1 to 2,048), and optionally `indexHash`, a nonzero 16-digit hex FNV-1a 64-bit hash of the submitted
+  16-bit index bytes in order. A hash requires a stride. It identifies the index list, so meshes that share
+  that list and stride can still match.
+- Use `"*"` in place of the key only with **both** `stride` and `indexHash`. An exact key and count take
+  precedence over a wildcard of that count, even if the exact hook's further checks fail.
+- `blend: true` admits blended draws as well as opaque ones. It keeps the draw's blend state. The default
+  excludes blended draws. Check which program the game uses during fades. If a fade uses source alpha,
+  your shader must supply that alpha. An output alpha of one makes a source-alpha fade opaque.
+- Provide `indexHash` for materials that need to see the background through a mesh in the camera depth
+  prepass. Without a verified hash the renderer leaves the game's prepass write intact. A stock fade
+  on the same verified geometry can restore a deferred depth write even if it uses a different program.
+  The renderer keeps a separate depth image for ambient occlusion and water where it recognizes the
+  game's depth passes. If the device lacks push descriptors or those passes do not match, refraction
+  still works but ambient occlusion may be lighter and water may pick up the edge of a nearby mesh.
+  The game's cast shadows stay active.
+- Each (program, index count) pair has one owner across all mods, including one wildcard per count.
+  A duplicate raises `ArgumentError`. Up to 16 materials per mod and 64 across all mods count towards
+  the program hook limits. Release the returned `ProgramHook` before registering new parameters for the same pair.
+  Stopping the mod releases its hooks.
+
+#### Material inputs
+
+The shader may read `gl_FragCoord` and the interpolated local position from the original vertex input at location 0,
+passed to the fragment shader at location 8. Write one `vec4` at location 0. The only sampler is the scene
+copy at set 1 binding 0, with linear filtering and clamped edges. It uses the scene target's own encoding.
+The [loop and instruction restrictions](#the-template) still apply. There are no push constants, game samplers,
+depth texture, storage writes or `discard`.
+
+If you declare the block at set 1 binding 1, keep all **13 consecutive `vec4` members** in this order, even
+when some are unused. Names are yours. An array does not fit the template.
+
+| Members | Source |
+|---|---|
+| `p0` to `p7` | `params`, up to 32 finite floats in order, padded with zeroes |
+| `tint` | Optional `buffer` (fragment `c3` to `c18`) and `word` (0 to 16,381, byte offset divided by four). Supply both to read three consecutive floats into RGB, with `w = 1`. Omit both for four zeroes. The renderer passes the values through unchanged. |
+| `axisX`, `axisY`, `axisZ` | With `rigidView: true`, the rigid mesh's local axes in view space, normalised in `xyz` with scale in `w`. Check for a positive scale before use. |
+| `camera` | With a valid rigid view, the horizontal and vertical half-angle tangents in `xy` and projection offsets in `zw`. The axes and camera are zero if the transform is unavailable or the option is off. |
+
+#### When the material runs
+
+The Vulkan path supports direct, single-instance indexed triangle lists with a compatible vertex and fragment
+program, one single-sample scene target (B10G11R11 or supported RGBA16F) of at least 320 × 180 and D32 float
+depth. The Mac path, shadow maps, and shaders that write storage, images or global memory keep their
+usual shading. A requested tint needs three finite, readable words within both the declared and bound
+buffer ranges. Missing data, an unavailable scene image or a failed descriptor allocation keeps the
+original draw in place. A full descriptor pool is retried once with a fresh pool.
+
+Register early. For explicit keys the renderer tries to prepare the shader and pipeline from cached programs
+and draw state. Wildcards need a real draw to identify the program. While a pipeline is still building the
+game can show its original material. A `vk: material: bound shader` log entry confirms an actual binding.
+A driver fault during material preparation or pipeline creation is tracked separately from the original
+program, including after a restart.
+
+Preloads and draws share a session budget of 256 distinct material variants across all mods. A variant
+combines a game program, its source variant and the compiled material. A slider change can reuse one.
+Changing shader source can consume a new entry. Failed entries count too. At capacity, existing entries
+remain available and new variants keep the game material. Restarting the game clears this budget.
+
+To sample the lit world, the renderer can postpone a compatible draw within one recording. The vertex
+shader must use direct streams and uniform banks only. The renderer copies the required vertex, index
+and uniform data at the original draw, with a 1 MiB copy limit per draw and up to 128 draws waiting.
+Unbounded vertex streams, 8-bit indices and draws requiring a provoking-vertex rewrite stay native
+on this path. An attachment clear or overwrite, a recording split or a handoff drains the queue.
+
+**Ray-traced reflections.** The renderer can capture the lit scene for reflections before it draws
+a replacement material. An object can appear correctly above water while its replacement colour
+is missing from the reflection. The depth pass that keeps water from distorting the object preserves
+its silhouette, but does not add its colour to the reflection.
+
+Materials on the same target share a full-resolution scene copy taken before its first replacement.
+The renderer keeps two independent copies so opaque and fading draws can use different targets.
+Clearing a target invalidates its copy. Each capture interrupts a render pass and omits later draws.
+Additional targets, conflicting views and unsupported passes can fall back to the game material.
+This hook has no screen-effect timer or automatic GPU time cutoff. Keep the shader inexpensive and
+check it with many matching objects in view.
 
 ## A coat
 

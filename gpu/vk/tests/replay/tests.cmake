@@ -24,6 +24,7 @@ ls_test(occ_report_list_refused SOURCES occ_report_list.cpp NO_DOCTEST CUTS occ_
         FLAGS -O2 -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers WARN)
 ls_test(hold_gpu SOURCES hold_gpu.cpp WARN)
 ls_test(replay_copies SOURCES replay_copies.cpp CUTS occ_payload FLAGS -O1 WARN)
+ls_test(material_boundaries SOURCES material_boundaries.cpp CUTS occ_payload material_boundary_ops WARN)
 # (batch 19-20: the replay's own writes of guest memory in command order)
 ls_test(replay_write_order SOURCES replay_write_order.cpp NEEDS vulkan_headers FLAGS -O1 -Wno-missing-field-initializers
         CUTS dw_buffer_ref memory_guest_pool wo_pool_piece inline_write wo_fill occ_payload wo_clear)

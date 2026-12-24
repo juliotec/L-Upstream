@@ -3989,7 +3989,7 @@ A model the mod loaded (`gfx.model`) drawn in the scene with its origin at `at`,
 
 ### programs
 
-A namespace: `programs` and its members. Hooks on the game's own graphics programs, each named by its program key (16 hex digits, as the renderer's log and dumps give it: `"1a7482c0ec9991ea"`): whether one was drawn lately (`watch`, `seen`), an effect of the mod's run on a program's colour target after each of its draws (`afterDraw`), that target evened out over frames with its own last result (`blendHistory`), a depth bias on its draws (`overridePipeline`), one word of its uniform buffers scaled as it is uploaded (`scaleConstant`), and a curve of the mod's in place of a tone map fit's, in every program of the fit's shape (`patchCurve`, matched by what the program's code holds, not by key). Each is its own permission. A hook lives until it is released or the mod stops; nothing is applied to a program no draw uses. A mod has at most 256 hooks, the mods 1,024 together. Since 0.1. Feature `gfx.programs`.
+A namespace: `programs` and its members. Hooks on the game's own graphics programs, each named by its program key (16 hex digits, as the renderer's log and dumps give it: `"1a7482c0ec9991ea"`): whether one was drawn lately (`watch`, `seen`), an effect of the mod's run on a program's colour target after each of its draws (`afterDraw`), a fragment shader on matching indexed draws (`replaceMaterial`, with optional preparation via `preloadMaterial`), that target evened out over frames with its own last result (`blendHistory`), a depth bias on its draws (`overridePipeline`), one word of its uniform buffers scaled as it is uploaded (`scaleConstant`), and a curve of the mod's in place of a tone map fit's, in every program of the fit's shape (`patchCurve`, matched by what the program's code holds, not by key). Each is its own permission. A hook lives until it is released or the mod stops; nothing is applied to a program no draw uses. A mod has at most 256 hooks, the mods 1,024 together. Since 0.1. Feature `gfx.programs`.
 
 ### programs.watch()
 
@@ -4045,6 +4045,44 @@ Runs one of the mod's shaders on the program's first colour target right after e
 | `program` | `string`: The program's key, 16 hex digits. |
 | `options` | [`value`](#values): `{ shader, params? }`. |
 | Returns | [Effect](#effect-handle): The effect, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### programs.preloadMaterial()
+
+```
+programs.preloadMaterial(program: string, options: value) -> ProgramHook
+```
+
+Ask the renderer to prepare a replacement fragment shader for one known program ahead of use. Requires `gfx.shader` as well. This request owns no draws and leaves the current material in place. Preparation is best effort. `replaceMaterial` also requests it automatically for exact program keys. Duplicate requests each count toward a separate limit of 16 live preloads per mod and 64 across all mods. Release the handle to end the request.
+
+| | |
+|---|---|
+| Permission | `gfx.material` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.programs.preloadMaterial` |
+| `program` | `string`: A nonzero program key of 16 hex digits. |
+| `options` | [`value`](#values): `{ shader }`, the path of a `*.material.glsl` file in the mod's folder. |
+| Returns | [ProgramHook](#programhook-handle): The preload request, live until released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### programs.replaceMaterial()
+
+```
+programs.replaceMaterial(program: string, options: value) -> ProgramHook
+```
+
+Replace the fragment shader of matching indexed draws, keeping the original mesh and vertex processing. Requires `gfx.shader` as well. The material template offers local position at location 8, the scene sampler at set 1 binding 0 and a uniform block at set 1 binding 1 (eight vec4 parameters, tint, three axes and camera). Use `"*"` with both `stride` and `indexHash` to match geometry across programs. Incompatible draws retain their original material. One hook per program and index count, up to 16 materials per mod and 64 across all mods. Release the hook to restore the original material.
+
+| | |
+|---|---|
+| Permission | `gfx.material` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.programs.replaceMaterial` |
+| `program` | `string`: A nonzero program key of 16 hex digits or `*` with a geometry match. |
+| `options` | [`value`](#values): Shader path, draw selector, optional tint location and shader parameters. |
+| Returns | [ProgramHook](#programhook-handle): The hook, live until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### programs.blendHistory()
@@ -11105,6 +11143,8 @@ A field's feature is the path of the function returning its record (or a list of
 | `gfx.programs.blendHistory` | function |
 | `gfx.programs.overridePipeline` | function |
 | `gfx.programs.patchCurve` | function |
+| `gfx.programs.preloadMaterial` | function |
+| `gfx.programs.replaceMaterial` | function |
 | `gfx.programs.scaleConstant` | function |
 | `gfx.programs.seen` | function |
 | `gfx.programs.watch` | function |

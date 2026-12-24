@@ -64,6 +64,7 @@
 #include "settings/options.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
 #include "settings/settings.h"         // (settings_now().game_aa: the Anti-aliasing row)
 #include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
+#include "material_keys.h"
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
 #include "dlss_turf.h"   // (longshot, #1449: the simulated turf's motion, turf_motion_note)
@@ -1395,6 +1396,31 @@ size_t build_desc_template_entries(const std::vector<VkDescriptorSetLayoutBindin
     return offset;
 }
 
+// A normal descriptor set after the program's own set (which may already use push descriptors).
+static VkDescriptorSetLayout glass_layout() {
+    static const VkDescriptorSetLayout layout = []() -> VkDescriptorSetLayout {
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VkSampler sampler = VK_NULL_HANDLE;
+        if (vkCreateSampler(dev.device, &si, nullptr, &sampler) != VK_SUCCESS) return VK_NULL_HANDLE;
+        VkDescriptorSetLayoutBinding bindings[] = {
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &sampler},
+            {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        };
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount = 2;
+        info.pBindings = bindings;
+        VkDescriptorSetLayout out = VK_NULL_HANDLE;
+        if (vkCreateDescriptorSetLayout(dev.device, &info, nullptr, &out) != VK_SUCCESS) {
+            vkDestroySampler(dev.device, sampler, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        return out;
+    }();
+    return layout;
+}
+
 void ensure_layout(Program& p) {
     if (p.layout) return;
     static std::mutex layout_mu;
@@ -1448,6 +1474,7 @@ void ensure_layout(Program& p) {
     uint32_t rt_set_count = p.rt_gi ? 2 : 1;
     if (p.rt_refl) rt_sets[rt_set_count++] = rt::refl_set_layout();
     if (p.coat_set) rt_sets[rt_set_count++] = coat::set_layout();
+    if (p.refractive) rt_sets[rt_set_count++] = glass_layout();
     // (longshot, #1449: the mesh capture's copy samples a set of its own, mesh_capture_spirv.h kSet. A copy has no ray
     // tracing set, so that is set 1; a program with one would put it elsewhere, and is not drawn with)
     if (p.mesh_cap) {
@@ -2649,6 +2676,7 @@ struct Targets {
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     int n = 0;
     bool has_block_images = false;
+    bool private_depth = false;  // A material attachment has no guest storage.
     uint32_t width = 0, height = 0;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     uint64_t rt_serial = ~0ull;
@@ -5427,13 +5455,14 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
     // probe does not wait: another build of its program under way is, for it, a compile that is required. Nor does a quick
     // build: behind the program's full build it would be no quicker; the draw goes on without it
     const bool gated = driver_faults_on();
+    const uint64_t fault_key = material_keys::fault_key(p);
     if (gated) {
-        const auto gate = fault_quarantine().begin(p.key, !cold && !quick_build);
+        const auto gate = fault_quarantine().begin(fault_key, !cold && !quick_build);
         if (gate == driver_faults::Quarantine::kBusy) return gate_busy = true, cold ? (*cold = true, VK_NULL_HANDLE) : VK_NULL_HANDLE;
         if (gate == driver_faults::Quarantine::kFaulted) {
             static std::atomic<int> told{0};
             if (told++ < 10)
-                logf("vk: a pipeline of %016llx left out: the driver faulted on that program (%s)", (unsigned long long)p.key,
+                logf("vk: a pipeline of %016llx left out: the driver faulted on that program (%s)", (unsigned long long)fault_key,
                      driver_faults_path().c_str());
             return VK_NULL_HANDLE;
         }
@@ -5456,10 +5485,10 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
             logf("vk: graphics pipeline for %016llx recovered with optimization disabled", (unsigned long long)p.key);
     }
     build_graphics_result = r;
-    if (gated && fault_quarantine().end(p.key, r == kDriverFault)) {
+    if (gated && fault_quarantine().end(fault_key, r == kDriverFault)) {
         logf("vk: the driver faulted building a pipeline of %016llx: that program is not asked of it again (%s)",
-             (unsigned long long)p.key, driver_faults_path().c_str());
-        driver_fault_note(p.key);
+             (unsigned long long)fault_key, driver_faults_path().c_str());
+        driver_fault_note(fault_key);
     }
     if (cold && r == VK_PIPELINE_COMPILE_REQUIRED) return *cold = true, VK_NULL_HANDLE;
     if (part >= 0) {
@@ -9501,8 +9530,10 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
         da.clearValue.depthStencil = depth_clear_val;
         sa = da;
         sa.loadOp = (depth_clear_aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        if (!ro) texture_written(at.depth, "a pass's depth target");
-        texture_rendered(at.depth);
+        if (!at.private_depth) {
+            if (!ro) texture_written(at.depth, "a pass's depth target");
+            texture_rendered(at.depth);
+        }
     }
     ps.depth = at.depth_view;
     ps.depth_layout = at.depth ? at.depth_layout : VK_IMAGE_LAYOUT_UNDEFINED;
@@ -17420,7 +17451,7 @@ bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, P
 /// (temporal_note_scene_draw) at a size the upscale's picture comes from (temporal_note_picture), with the game's own
 /// upscaler too: draw() asks for the scene for them, upscale_stub and dispatch note the picture. Four relaxed loads
 static bool scene_takers_no_engine() {
-    return world_layer_any() || world_depth_wanted() || fx_depth_wanted() || sharpen_depth_wanted();
+    return world_layer_any() || world_depth_wanted() || fx_depth_wanted() || material_depth_wanted() || sharpen_depth_wanted();
 }
 // ---- (RX_VK_PROG_MEMO) Per-thread 512x4-way program lookup memo (~160 KiB entries alone, plus vattr_cold, compiled
 // answers, 64 KiB FastSlotAns, and 1-slot ProgFastMru); all cold miss/slow-validate logic is split out into noinline
@@ -17902,6 +17933,613 @@ TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
                                   serial, sig, ct64, vhash, fnv, set);
 }
 
+// Shared across the replay threads under replay_mu, as for hidden meshes.
+// A depth-only draw and its forward draw may run on different threads.
+static program_hooks::GlassDepth glass_depth;
+
+// Keep the original depth-only geometry and its occlusion query. Its private
+// depth starts with the camera's occluders. Terrain is added to camera depth
+// later, so merge the two only for the full and half resolution depth reads.
+// The forward pass needs the original terrain depth for its EQUAL test.
+struct GlassReductions {
+    uint64_t frame = ~0ull, camera = 0;
+    uint32_t width = 0, height = 0;
+    Texture* attachment = nullptr;
+    VkImageView view = VK_NULL_HANDLE, merged = VK_NULL_HANDLE;
+    bool finished = false;
+
+    bool redirect(VkCommandBuffer cmd, const NvnState& s, Targets& at) {
+        if (s.ds.st || (s.ds.df != NVN_DEPTH_FUNC_LESS && s.ds.df != NVN_DEPTH_FUNC_LEQUAL) ||
+            at.depth_level || at.depth_layer || at.width != at.depth->width || at.height != at.depth->height)
+            return false;
+        if (frame != texture_frame_no()) {
+            frame = texture_frame_no();
+            camera = at.depth->id;
+            width = at.width;
+            height = at.height;
+            finished = false;
+            merged = VK_NULL_HANDLE;
+            end_pass(cmd);
+            attachment = reactive::material_depth_begin(cmd, at.depth, view);
+        }
+        if (!attachment || !view || finished || merged || camera != at.depth->id) return false;
+        at.depth = attachment;
+        at.depth_view = view;
+        at.private_depth = true;
+        at.rt_serial = ~0ull;
+        return true;
+    }
+
+    bool reduction(const Targets& at, const Program& p) const {
+        if (!at.n || at.color_format[0] != VK_FORMAT_R32_SFLOAT || !at.color[0] ||
+            !attachment || finished || frame != texture_frame_no() || at.samples != VK_SAMPLE_COUNT_1_BIT ||
+            at.color_level[0] || at.color_layer[0]) return false;
+        // A 2D float image cannot stand in for a depth comparison, an
+        // integer sampler or an array view, even of this exact texture.
+        for (const auto& stage : p.stages)
+            for (const auto& d : stage.info.texture_descriptors)
+                if (d.is_depth || d.is_integer || d.type != Shader::TextureType::Color2D) return false;
+        if (!merged) return at.n == 1 && !at.depth && at.width == width && at.height == height;
+        return at.n == 3 && !at.color[1] && at.color[2] && at.color_format[2] == VK_FORMAT_R16_SFLOAT &&
+               at.depth && at.width == width / 2 && at.height == height / 2;
+    }
+
+    // Both taps read the same camera depth. Only override this draw's
+    // resolved descriptors, leaving guest handles and the view cache alone.
+    bool substitute(VkCommandBuffer cmd, DescWriter& out) {
+        if (out.depth_samples.size() != 2) return false;
+        Texture* source = out.depth_samples.front().tex;
+        if (!source || source->id != camera || source->layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+            return false;
+        for (const auto& tap : out.depth_samples) {
+            if (tap.tex != source || tap.img_index >= out.imgs.size()) return false;
+            const auto& image = out.imgs[tap.img_index];
+            if (!image.imageView || image.imageLayout != source->layout) return false;
+        }
+        if (!merged) {
+            end_pass(cmd);
+            merged = reactive::material_depth_merge(cmd, source, out.imgs[out.depth_samples.front().img_index].imageView);
+            descriptors_disturbed();
+            if (!merged) return false;
+        } else finished = true;
+        for (const auto& tap : out.depth_samples) {
+            auto& image = out.imgs[tap.img_index];
+            image.imageView = merged;
+            image.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        }
+        return true;
+    }
+};
+static GlassReductions glass_reductions;
+
+// For a deferred variant set 0 contains only the vertex banks (vk_rt_lit.cpp).
+// Allocate and populate a pooled set at admission. Push descriptors need only
+// the saved buffer ranges. Form the pointers at use, since the queue can move.
+struct GlassInputs {
+    static constexpr uint32_t max_banks = 19;
+    SegArenaRef vertex[15]{}, indices{};
+    VkDescriptorBufferInfo uniforms[max_banks]{};
+    VkDescriptorSet set{};
+
+    void write(VkCommandBuffer cmd, const Program& p) const {
+        VkWriteDescriptorSet writes[max_banks];
+        uint32_t n = 0;
+        for (const auto& bank : p.stages[0].info.constant_buffer_descriptors) {
+            writes[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, n, 0, 1,
+                         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &uniforms[bank.index], nullptr};
+            ++n;
+        }
+        if (set) vkUpdateDescriptorSets(dev.device, n, writes, 0, nullptr);
+        else if (n) vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, n, writes);
+    }
+
+    void bind(VkCommandBuffer cmd, const Program& p) const {
+        if (set) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 0, nullptr);
+        else if (p.push) write(cmd, p);
+    }
+};
+static VkDescriptorSet glass_allocate(VkDescriptorSetLayout, uint32_t, uint32_t);
+
+// Commit the material at its original draw. Only the scene copy and actual
+// draw wait for lighting. The prepared set belongs to this recording: drain
+// before a split or handoff. The replay lock protects the queue.
+struct GlassReady {
+    const Program* original;
+    Program* variant;
+    PipeEntry* pipe;
+    VkDescriptorSet set;
+    VkImageView view;
+    program_hooks::Material material;
+    program_hooks::GlassDepth::Mesh mesh;
+};
+struct GlassDraw {
+    NvnState state;
+    DrawArgs args;
+    size_t uniforms;
+    GlassReady ready;
+    GlassInputs inputs{};
+};
+
+// A replacement vertex shader may only read direct vertex/index streams
+// and ordinary uniforms. Reserve all slices before issuing the first copy.
+// GPU copies preserve writes that preceded the draw, even on a GPU-only mirror.
+static bool glass_snapshot(VkCommandBuffer cmd, const Program& p, const NvnState& s,
+                           const DrawArgs& d, GlassInputs& out) {
+    if (p.stages[0].vk_stage != VK_SHADER_STAGE_VERTEX_BIT) return false; // set 0 would still include fragment bindings
+    const auto banks = p.stages[0].info.constant_buffer_descriptors.size();
+    if (banks > std::size(out.uniforms)) return false;
+    struct Copy { VkBuffer src, dst; VkBufferCopy region; };
+    Copy copies[1 + 15 + 19];
+    size_t count = 0;
+    uint64_t bytes = 0;
+    constexpr uint64_t limit = 1u << 20;
+    const auto copy = [&](VkBuffer src, uint64_t offset, uint64_t size, uint64_t align, SegArenaRef& result) {
+        if (!src || !size || size > limit - bytes || count >= std::size(copies)) return false;
+        const uint64_t at = stream_alloc(size, align);
+        if (at == UINT64_MAX) return false;
+        result = {cur->stream, at, size, 0};
+        copies[count++] = {src, cur->stream, {offset, at, size}};
+        bytes += size;
+        return true;
+    };
+    const auto geometry = [&](uint64_t addr, uint64_t size, SegArenaRef& dst) {
+        if (!addr || !size || size > limit - bytes) return false;
+        const auto src = gpu_buffer_bind(addr, size, false);
+        return copy(src.buffer, src.offset, size, 16, dst);
+    };
+    if (!geometry(d.ibuf, index_bytes(d), out.indices)) return false;
+    for (const auto& st : p.stages) {
+        if (st.vk_stage != VK_SHADER_STAGE_VERTEX_BIT) continue;
+        for (int i = 0; i < s.nvattr && i < 16; ++i) {
+            if (!st.info.loads.Generic(i)) continue;
+            const auto a = *reinterpret_cast<const nvn_va_st*>(&s.vattr[i]);
+            if (a.stream >= 15 || vertex_format(a.fmt) == VK_FORMAT_UNDEFINED || out.vertex[a.stream]) continue;
+            const auto& vb = s.vbuf[a.stream];
+            if (!geometry(vb.address, vb.size, out.vertex[a.stream])) return false;
+        }
+        const uint64_t align = std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16);
+        const UbReadsScope ub_reads;   // Complete batched guest uploads at the original draw, including on failure.
+        for (const auto& bank : st.info.constant_buffer_descriptors) {
+            ub_prog_key = p.key;
+            auto& u = out.uniforms[bank.index];
+            u = uniform_range(s, st, bank.index);
+            ub_prog_key = 0;
+            if (!u.buffer || !u.range) return false;
+            if (u.buffer == cur->stream) continue;  // already a recording-owned upload
+            SegArenaRef at;
+            if (!copy(u.buffer, u.offset, u.range, align, at)) return false;
+            u = {at.buffer, at.offset, at.size};
+        }
+    }
+    if (!p.push && banks) {
+        out.set = glass_allocate(p.set_layout, uint32_t(banks), 0);
+        if (!out.set) return false;
+        out.write(cmd, p);
+    }
+    end_pass(cmd);
+    full_barrier(cmd);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& c = copies[i];
+        vkCmdCopyBuffer(cmd, c.src, c.dst, 1, &c.region);
+    }
+    full_barrier(cmd);
+    return true;
+}
+
+struct GlassBatch {
+    std::vector<GlassDraw> draws;
+    const GlassDraw* active = nullptr;
+    struct Background { uint64_t frame, address, bytes; VkImageView view; } backgrounds[2]{};
+    void track(VkImageView view, const nvn_tex& t) {
+        const auto now = texture_frame_no();
+        Background* available = nullptr;
+        for (auto& b : backgrounds) {
+            // A hole before this view must not turn its next use into two entries.
+            if (b.view == view) {
+                available = &b;
+                break;
+            }
+            if (!available && (!b.view || b.frame != now)) available = &b;
+        }
+        if (available) *available = {now, t.gpu, t.L.size, view};
+    }
+
+    // Water refracts a reduced scene copy which reuses the lighting depth
+    // allocation. Keep that write boundary so the copy includes submerged
+    // meshes, but write depth where water tests the meshes in front of it.
+    uint64_t lighting_address = 0, lighting_bytes = 0;
+    void finish_lighting(const NvnState& s, const Targets& at) {
+        if (frame != texture_frame_no() || !same_color(at)) return;
+        composited = true;
+        if (lighting_bytes || !s.rt.depth || !at.depth || at.depth->id == depth_id || at.depth_level || at.depth_layer ||
+            at.width != width || at.height != height || at.depth->width != width || at.depth->height != height ||
+            at.samples != VK_SAMPLE_COUNT_1_BIT || at.depth->samples != VK_SAMPLE_COUNT_1_BIT ||
+            at.depth_format != VK_FORMAT_D32_SFLOAT) return;
+        // The composite cannot nominate its own depth. Match a verified
+        // prepass write held for this batch, including the actual index hash.
+        if (std::none_of(draws.begin(), draws.end(), [&](const auto& item) {
+            const auto& r = item.ready;
+            return glass_depth.holds(r.mesh, r.material.index_hash, frame, {at.depth->id, 0, 0});
+        })) return;
+
+        // Each pending state already points to our copy of depth. Keep no
+        // live texture or view handles. Replay resolves and checks the ID.
+        lighting_address = depth.gpu;
+        lighting_bytes = depth.L.size;
+        depth = *s.rt.depth;
+        depth_id = at.depth->id;
+        depth_level = depth_layer = 0;
+        for (auto& item : draws) {
+            item.state.rt.has_dview = s.rt.has_dview;
+            if (s.rt.has_dview) item.state.rt.dview = s.rt.dview;
+        }
+    }
+    uint64_t camera_depth = 0;
+    nvn_tex color{}, depth{};
+    uint64_t frame = 0, color_id = 0, depth_id = 0;
+    uint32_t width = 0, height = 0;
+    uint32_t level = 0, layer = 0, depth_level = 0, depth_layer = 0;
+    unsigned behind = 0, bound_count = 0;
+    uint64_t composite_frame = ~0ull;
+    bool replaying = false, composited = false;
+    const Targets* scene = nullptr; // borrowed only for the synchronous transparency flush
+
+    bool same_color(const Targets& at) const {
+        return at.n && at.color[0] && at.color[0]->id == color_id &&
+               at.color_level[0] == level && at.color_layer[0] == layer;
+    }
+
+    // The camera depth used by water can differ from the lighting depth.
+    // A transparency pass can also follow without a known composite.
+    bool can_use_scene_depth(const NvnState& s, const Targets& at, uint64_t program) const {
+        if (!at.depth || !s.rt.depth || !s.ds.dt || at.width != width || at.height != height ||
+            at.depth->width != width || at.depth->height != height || at.depth->samples != VK_SAMPLE_COUNT_1_BIT ||
+            at.samples != VK_SAMPLE_COUNT_1_BIT || at.depth_format != VK_FORMAT_D32_SFLOAT) return false;
+        static unsigned notes = 0;
+        static uint64_t last_program = 0;
+        if (notes < 4 || (last_program != program && notes < 24)) {
+            ++notes;
+            last_program = program;
+            logf("vk: material: glass before %016llx, replay depth %llu, scene depth %llu, surface writes=%d",
+                 (unsigned long long)program, (unsigned long long)depth_id, (unsigned long long)at.depth->id,
+                 int(s.ds.dw));
+        }
+        return true;
+    }
+
+    bool begins_bloom(const Targets& at) const {
+        // Earlier scene copies are half/quarter size, or use a mask as
+        // their second target. Stop before the first small HDR pair.
+        return at.n == 2 && !at.depth && at.width <= width / 6 && at.height <= height / 6 &&
+               temporal_scene_format(at.color_format[0]) && temporal_scene_format(at.color_format[1]);
+    }
+
+    bool hold(VkCommandBuffer cmd, const NvnState& s, const DrawArgs& d, const Targets& at, const GlassReady& ready) {
+        if (replaying || d.occ_pool || d.pause_body || s.rt.n != 1 || !s.rt.color[0] || !s.rt.depth ||
+            draws.size() >= 128) return false;
+        if (draws.empty()) {
+            frame = texture_frame_no();
+            color = *s.rt.color[0];
+            depth = *s.rt.depth;
+            color_id = at.color[0]->id;
+            depth_id = at.depth->id;
+            camera_depth = lighting_address = lighting_bytes = 0;
+            width = at.width, height = at.height;
+            level = at.color_level[0], layer = at.color_layer[0];
+            depth_level = at.depth_level, depth_layer = at.depth_layer;
+            behind = 0;
+            composited = composite_frame == frame;
+        } else if (!same_color(at) || at.depth->id != depth_id || at.depth_level != depth_level ||
+                   at.depth_layer != depth_layer || frame != texture_frame_no()) return false;
+        GlassInputs inputs;
+        if (!glass_snapshot(cmd, *ready.variant, s, d, inputs)) return false;
+        auto& pending = draws.emplace_back(s, d, glass_uniform_end(), ready, inputs);
+        pending.args.op = nullptr;
+        for (auto& tex : pending.state.rt.color) tex = nullptr;
+        pending.state.rt.color[0] = &color;
+        pending.state.rt.depth = &depth;
+        return true;
+    }
+};
+static GlassBatch glass_batch;
+
+static void flush_materials(VkCommandBuffer cmd, const char* reason, const Targets* scene) {
+    auto& batch = glass_batch;
+    if (batch.draws.empty() || batch.replaying) return;
+    const auto outer_mesh = mesh_conv_buf;
+    const auto outer_offset = mesh_conv_off;
+    batch.replaying = true;
+    // A matching extent alone does not identify a camera depth attachment.
+    // The prospective transparency draw must not nominate its own depth.
+    batch.scene = !batch.lighting_bytes && scene && scene->depth && scene->depth->id == batch.camera_depth &&
+                  !scene->depth_level && !scene->depth_layer ? scene : nullptr;
+    batch.bound_count = 0;
+    end_pass(cmd);
+    draw_state_disturbed();
+    targets_serial = ~0ull;
+    unsigned submitted = 0;
+    for (auto& item : batch.draws) {
+        // Resolve views in this recording. An unrelated eviction can change
+        // the texture generation, so check the two target identities directly.
+        auto& s = item.state;
+        const Targets at = targets(s);
+        if (batch.frame != texture_frame_no() || !batch.same_color(at) || !at.depth ||
+            at.depth->id != batch.depth_id || at.depth_level != batch.depth_level ||
+            at.depth_layer != batch.depth_layer) continue;
+        const size_t saved = glass_uniform_limit(item.uniforms);
+        batch.active = &item;
+        draw(cmd, s, item.args);
+        batch.active = nullptr;
+        glass_uniform_limit(saved);
+        ++submitted;
+    }
+    end_pass(cmd);
+    targets_serial = ~0ull;
+    draw_state_disturbed();
+    static unsigned reports = 0;
+    static int last_composite = -1;
+    static unsigned incomplete = 0;
+    if (reports++ < 6 || (reports % 1800) == 0 || (last_composite != int(batch.composited) && reports < 30) ||
+        (batch.bound_count < batch.draws.size() && incomplete++ < 8))
+        logf("vk: material: glass at %s, world composite seen=%d, %u/%zu submitted after %u other opaque draws on scene, %u bound",
+             reason, int(batch.composited), submitted, batch.draws.size(), batch.behind, batch.bound_count);
+    last_composite = int(batch.composited);
+    batch.draws.clear();
+    batch.scene = nullptr;
+    batch.replaying = false;
+    mesh_conv_buf = outer_mesh;
+    mesh_conv_off = outer_offset;
+}
+
+void glass_flush(VkCommandBuffer cmd, const char* reason) {
+    flush_materials(cmd, reason, nullptr);
+}
+
+// Only vertex streams, direct indices and the captured uniform history can
+// follow the draw. A vertex shader sampling another resource stays in place.
+static bool glass_can_defer(const Program& p) {
+    for (const Stage& st : p.stages) {
+        if (st.vk_stage == VK_SHADER_STAGE_FRAGMENT_BIT) continue;
+        const auto& info = st.info;
+        if (st.vk_stage != VK_SHADER_STAGE_VERTEX_BIT || info.uses_global_memory || !info.storage_buffers_descriptors.empty() ||
+            !info.texture_descriptors.empty() || !info.image_descriptors.empty() ||
+            !info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty()) return false;
+        for (const auto& bank : info.constant_buffer_descriptors)
+            if (bank.index >= 19 || bank.count != 1) return false;
+    }
+    return true;
+}
+
+bool glass_pending() {
+    return !glass_batch.draws.empty() && !glass_batch.replaying;
+}
+
+// A later draw may reuse a captured scene after the last queued draw consumed it.
+static bool glass_tracked() {
+    return !glass_batch.replaying && (glass_batch.backgrounds[0].view || glass_batch.backgrounds[1].view);
+}
+
+// Compare guest ranges, including aliases through a virtual NVN pool. An
+// unresolved address or an unbounded stream cannot prove disjointness.
+static bool glass_overlaps(uint64_t a, uint64_t n, uint64_t b, uint64_t m) {
+    if (!a || !b || !n || !m) return true;
+    const auto guest = [](uint64_t gpu, uint64_t bytes) -> uint64_t {
+        if (gpu < (1ull << 40)) return gpu;
+        uint64_t avail = 0;
+        return host->gpu_ptr(gpu, &avail) && avail >= bytes ? host->gpu_guest(gpu) : 0;
+    };
+    a = guest(a, n);
+    b = guest(b, m);
+    if (!a || !b) return true;
+    return a <= b ? b - a < n : a - b < m;
+}
+
+void glass_before_write(VkCommandBuffer cmd, uint64_t gpu, uint64_t size) {
+    auto& batch = glass_batch;
+    if (!glass_tracked()) return;
+    if (glass_pending() && (glass_overlaps(batch.color.gpu, batch.color.L.size, gpu, size) ||
+                            glass_overlaps(batch.depth.gpu, batch.depth.L.size, gpu, size) ||
+                            (batch.lighting_bytes && glass_overlaps(batch.lighting_address, batch.lighting_bytes, gpu, size))))
+        glass_flush(cmd, "attachment write");
+    for (auto& b : batch.backgrounds) {
+        if (!b.view) continue;
+        if (b.frame != texture_frame_no()) b = {};
+        else if (glass_overlaps(b.address, b.bytes, gpu, size)) {
+            reactive::material_invalidate(b.view);
+            b = {};
+        }
+    }
+}
+
+void glass_before_target(VkCommandBuffer cmd, const nvn_tex* target) {
+    if (target) glass_before_write(cmd, target->gpu, target->L.size);
+}
+
+// All buffer reads are private copies now. A storage image may still
+// overwrite the actual colour or depth attachment.
+static void glass_before_shader(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
+    for (const Stage& st : p.stages) {
+        const auto& info = st.info;
+        const auto images = [&](const auto& descriptors) {
+            for (const auto& d : descriptors) {
+                if (!d.is_written) continue;
+                for (uint32_t k = 0; k < d.count && glass_tracked(); ++k) {
+                    const auto h = handle_of(s, st, d, k);
+                    nvn_tex t;
+                    nvn_view v;
+                    bool has_view;
+                    if (h && texture_of(int(h & 0xFFFFF), &t, &v, &has_view)) glass_before_target(cmd, &t);
+                    else glass_before_write(cmd, 0, 0);   // unresolved: every tracked source may alias
+                }
+            }
+        };
+        images(info.image_buffer_descriptors);
+        images(info.image_descriptors);
+    }
+}
+
+// Keep the pre-pass draw (including its occlusion query) and temporarily
+// change only the depth state. Both the packed and generation-based dynamic
+// state caches must see the change and its restoration, even on early exits.
+struct ScopedGlassDepth {
+    NvnState* state = nullptr;
+    nvn_ds_st saved{};
+    void set(NvnState& s, bool color) {
+        state = &s;
+        saved = s.ds;
+        s.ds.dw = color;
+        if (color) s.ds.dt = 1, s.ds.df = NVN_DEPTH_FUNC_LEQUAL;
+        bound().dyn_fast.on = false;
+    }
+    void restore() {
+        if (state) {
+            state->ds = saved;
+            bound().dyn_fast.on = false;
+            state = nullptr;
+        }
+    }
+    ~ScopedGlassDepth() { restore(); }
+};
+
+// Optional rigid transform convention: camera c3 and first bone c6.
+// Zero axes flag unsupported transforms. The vertex shader still owns clip W.
+static bool glass_view(const NvnState& s, float* out) {
+    const auto& camera = s.ubo[0][0];
+    const auto& bones = s.ubo[0][3];
+    float view[0xb0 / 4], bone[12];
+    if (!camera.addr || camera.size < sizeof view || !bones.addr || bones.size < sizeof bone ||
+        !ub_read(camera.addr, view, sizeof view) || !ub_read(bones.addr, bone, sizeof bone)) return false;
+    if (view[40] != 0 || view[41] != 0 || view[42] != -1 || view[43] != 0 ||
+        !(view[28] > 0.01f && view[28] < 100 && view[33] > 0.01f && view[33] < 100) ||
+        !(std::abs(view[30]) < 2 && std::abs(view[34]) < 2)) return false;
+    // Both matrices are row major 3x4. Emit normalized columns for GLSL.
+    float data[16]{};
+    for (int j = 0; j < 3; ++j) {
+        float* v = data + j * 4;
+        for (int i = 0; i < 3; ++i)
+            v[i] = view[i*4] * bone[j] + view[i*4+1] * bone[4+j] + view[i*4+2] * bone[8+j];
+        const float length = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+        if (!(length > 1e-7f && length < 1e6f)) return false;
+        for (int i = 0; i < 3; ++i) v[i] /= length;
+        v[3] = length;
+        for (int k = 0; k < j; ++k) {
+            const float* u = data + k * 4;
+            if (std::abs(u[0]*v[0] + u[1]*v[1] + u[2]*v[2]) > 0.005f) return false;
+        }
+    }
+    data[12] = 1.0f / view[28], data[13] = 1.0f / view[33];
+    data[14] = view[30], data[15] = view[34];
+    std::copy_n(data, 16, out);
+    return true;
+}
+
+// Only a committed replacement can reach these paths. Keep the diagnostics
+// and descriptor writes out of the ordinary command recording loop.
+[[gnu::noinline, gnu::cold]] static void glass_bind(VkCommandBuffer cmd, const Program& p, VkDescriptorSet glass,
+                                                   const program_hooks::Material& material,
+                                                   const program_hooks::GlassDepth::Mesh& mesh, int count, bool blended) {
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 1, 1, &glass, 0, nullptr);
+    if (glass_batch.replaying) ++glass_batch.bound_count;
+    glass_depth.remember(mesh, p.key, texture_frame_no(), material.index_hash);
+    // Keep diagnostics bounded when a selector matches many programs.
+    static std::unordered_set<uint64_t> told;
+    if (told.size() < 128 && told.insert(p.variant ^ p.key ^ (uint64_t(mesh.count) << 1) ^ blended).second)
+        logf("vk: material: bound shader %016llx to program %016llx, %d indices, blended=%d",
+             (unsigned long long)material.shader_id, (unsigned long long)p.key, count, int(blended));
+}
+
+[[gnu::noinline, gnu::cold]] static void glass_check_depth(const CmdBound& cb, const Targets& at) {
+    static unsigned checks = 0;
+    const bool ok = cb.dyn.dt && cb.dyn.dw && cb.dyn.dop == VK_COMPARE_OP_LESS_OR_EQUAL &&
+                    pass().depth_tex == at.depth && pass().depth_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    if (checks < 3 || (!ok && checks < 12)) {
+        ++checks;
+        logf("vk: material: glass depth %llu, writable LEQUAL=%d, test=%d write=%d layout=%d",
+             (unsigned long long)at.depth->id, int(ok), int(cb.dyn.dt), int(cb.dyn.dw), int(pass().depth_layout));
+    }
+}
+
+// Allocate the material descriptors in the same fenced recording slot as the original draw.
+static VkDescriptorSet glass_allocate(VkDescriptorSetLayout layout, uint32_t uniforms, uint32_t samplers) {
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr,
+                                      cur->extra.empty() ? cur->pool : cur->extra.back(), 1, &layout};
+    if (!alloc.descriptorPool) return VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    const VkResult result = vkAllocateDescriptorSets(dev.device, &alloc, &set);
+    if (result != VK_SUCCESS) {
+        if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) return VK_NULL_HANDLE;
+        const VkDescriptorPool pool = make_pool();
+        if (!pool) return VK_NULL_HANDLE;
+        alloc.descriptorPool = pool;
+        if (vkAllocateDescriptorSets(dev.device, &alloc, &set) != VK_SUCCESS) {
+            vkDestroyDescriptorPool(dev.device, pool, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        try {
+            cur->extra.push_back(pool);
+        } catch (const std::exception&) {
+            vkDestroyDescriptorPool(dev.device, pool, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        pools_extra.fetch_add(1, std::memory_order_relaxed);
+    }
+    // The pool owns this allocation until reset, even if the scene view later fails.
+    ++cur->pool_sets;
+    cur->pool_descs[0] += uniforms;
+    cur->pool_descs[2] += samplers;
+    return set;
+}
+
+// Check the tint without allocating a descriptor or capturing the unlit scene.
+static bool glass_tint(const Program& p, const NvnState& s, const program_hooks::Material& hook, float* tint) {
+    const Stage* fs = nullptr;
+    for (const Stage& stage : p.stages)
+        if (stage.vk_stage == VK_SHADER_STAGE_FRAGMENT_BIT) fs = &stage;
+    const uint64_t offset = uint64_t(hook.word) * 4, end = offset + 12;
+    if (!fs || fs->nvn_stage < 0 || fs->nvn_stage >= kNvnStages || hook.buffer < 3 || hook.buffer >= 3 + 16 ||
+        hook.buffer >= std::size(fs->info.constant_buffer_used_sizes) ||
+        fs->info.constant_buffer_used_sizes[hook.buffer] < end) return false;
+    // A declared range can exceed this draw's binding. Read all three words at
+    // the replay cursor so an unavailable tint cannot become a valid black one.
+    const auto& u = s.ubo[fs->nvn_stage][hook.buffer - 3];
+    if (!u.addr || u.size < end || u.addr > UINT64_MAX - end) return false;
+    if (!ub_read(u.addr + offset, tint, 12)) return false;
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(tint[i])) return false;
+    tint[3] = 1;
+    return true;
+}
+
+// Bind nothing on failure so the caller can still select the unmodified program.
+static VkDescriptorSet glass_set(VkCommandBuffer cmd, const Program& p, const NvnState& s,
+                                 const Targets& at, const program_hooks::Material& hook, VkImageView* reserved = nullptr) {
+    // Set 1 binding 1: eight authored vec4s, tint (w=valid), three
+    // normalized local axes in view space and the projection parameters.
+    float values[52]{};
+    std::copy_n(hook.params, 32, values);
+    if (hook.rigid_view) glass_view(s, values + 36);
+    if (hook.buffer && !glass_tint(p, s, hook, values + 32)) return VK_NULL_HANDLE;
+    const auto layout = glass_layout();
+    const auto alignment = std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16);
+    if (!layout || !cur || !stream_reserve(sizeof values, alignment)) return VK_NULL_HANDLE;
+    const auto set = glass_allocate(layout, 1, 1);
+    if (!set) return VK_NULL_HANDLE;
+    const auto view = reactive::material_background(cmd, at.color[0], at.color_level[0], at.color_layer[0], at.width, at.height);
+    if (!view) return VK_NULL_HANDLE;
+    const auto offset = stream_alloc(sizeof values, alignment);
+    if (offset == UINT64_MAX) return VK_NULL_HANDLE;
+    std::memcpy(cur->mapped + offset, values, sizeof values);
+    VkDescriptorImageInfo image{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorBufferInfo params{cur->stream, offset, sizeof values};
+    VkWriteDescriptorSet writes[] = {
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 1, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &params},
+    };
+    vkUpdateDescriptorSets(dev.device, 2, writes, 0, nullptr);
+    if (reserved) *reserved = view;
+    return set;
+}
+
 void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("draw");
@@ -17978,6 +18616,11 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         dlssg_loaded();
     // (the Upscaler row as it runs, vk_temporal.h: with Streamline's loader the row can wait for a restart)
     const int upscaler_row = temporal_row();
+    if (glass_pending() && (s.color.blend_en & 1) && glass_batch.same_color(at)) {
+        TemporalScene camera{};
+        glass_batch.camera_depth = at.depth && temporal_scene_depth_is(at.depth) &&
+            temporal_scene_depth(at.color[0], camera) && camera.depth == at.depth ? at.depth->id : 0;
+    }
     if (at.n && at.color[0] && at.depth) {
         // (asked only for a draw with a depth target, the only kind that can be the scene; with no upscaler or frame
         //  generation the scene's other takers too: scene_takers_no_engine, temporal_note_scene_draw's own list)
@@ -18005,7 +18648,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (!ubo_ok || !temporal_scene_on) {
                 // (temporal_note_scene_draw's own list of takers, against the fast one)
                 const bool leg = ubo_ok && (temporal_wanted() || temporal_spatial() || temporal_fg_inputs() || framegen_on() ||
-                                            world_depth_wanted() || world_layer_any() || fx_depth_wanted() ||
+                                            world_depth_wanted() || world_layer_any() || fx_depth_wanted() || material_depth_wanted() ||
                                             sharpen_depth_wanted() || reshade::depth_requested.load(std::memory_order_relaxed));
                 draw_lean_note_check("temporal_note_scene", !leg || (ubo_ok && temporal_scene_on), true, 0, leg);
             }
@@ -18042,6 +18685,10 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     uint8_t types[8];
     color_types_of(at, types);
     const bool actor_turf = d.mesh && turf_mesh_uses_actor(d.indirect);
+    // The replay lock keeps this item alive for the entire synchronous draw.
+    // Its program and frozen inputs must always come from the same item.
+    const GlassDraw* const active = glass_batch.active;
+    const GlassReady* const replay = active ? &active->ready : nullptr;
     const Program* cp;
     ProgramUse use(s.prog, s.has_prog, false);   // (the program's first draw, for the census: vk_programs.h)
     {
@@ -18049,7 +18696,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
         HT_SCOPE_DRAW("program_for");   // (here, not in vk_shader.cpp: that file is part of the shader caches' stamp)
 #endif
-        cp = program_for_fast(s, d.mesh ? ProgramKind::Mesh : ProgramKind::Graphics, types, actor_turf);
+        cp = replay ? replay->original :
+             program_for_fast(s, d.mesh ? ProgramKind::Mesh : ProgramKind::Graphics, types, actor_turf);
     }
     if (use.on) use.program(cp, cp && cp->ready.load(std::memory_order_acquire));
     {   // (longshot, a test) RX_VK_NO_MESH=1: task / mesh draws left out, to see what they draw; =2: the others left out
@@ -18072,7 +18720,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                  (unsigned long long)cp->key);
         end_pass(cmd);
     }
-    if (const auto* hooks = program_hooks_now(); hooks && hooks->skips_draws(cp->key)) return;
+    const auto* material_hooks = program_hooks_now();
+    if (material_hooks && material_hooks->skips_draws(cp->key)) return;
     static const bool kHasSkipFile = [] { const char* p = getenv("RX_VK_SKIP_FILE"); return p && *p; }();
     if (lean_mode == 1) {
         if (kHasSkipFile && skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)
@@ -18228,6 +18877,28 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (exp_on && cp) exposure_note(s, *cp);
     }
     if (cp->failed) SKIP_HERE();
+    // A frame can start with only blended draws. Observe the composite
+    // even when nothing opaque is waiting in the glass queue.
+    if (material_hooks && !material_hooks->materials.empty() && !rt_capture_only && !glass_batch.replaying &&
+        program_is_world_composite(cp->key))
+        glass_batch.composite_frame = texture_frame_no();
+    if (!rt_capture_only && glass_tracked() && writes_memory(*cp)) glass_before_shader(cmd, s, *cp);
+    if (!glass_batch.draws.empty() && !glass_batch.replaying && !rt_capture_only) {
+        // Wait for scene lighting, then draw before the water background
+        // copy or, if there is no intervening write, before transparency.
+        if (program_is_world_composite(cp->key)) glass_batch.finish_lighting(s, at);
+        // The first view after a scene change can omit last frame's composite.
+        // Never let bloom consume the scene with its accepted draws missing.
+        else if (!d.mesh && glass_batch.begins_bloom(at))
+            glass_flush(cmd, "before bloom");
+        else if (glass_batch.same_color(at) && target_write_mask(*cp, s, 0)) {
+            if (!(s.color.blend_en & 1)) {
+                if (!material_hooks || !material_hooks->material(cp->key, uint32_t(d.count))) ++glass_batch.behind;
+            } else if (!d.mesh && (glass_batch.composited || (!program_world_composite_told() && !s.ds.dw)) &&
+                       glass_batch.can_use_scene_depth(s, at, cp->key))
+                flush_materials(cmd, "before scene transparency", &at);
+        }
+    }
     // (the Ray tracing rows that change the game's own lighting, global illumination and reflections: a lit program's variant,
     // vk_rt_lit.cpp, drawn with once everything it needs is made on a worker, its full pipeline and, for the mesh fallback, its
     // compute pipelines; the program's own until then, so a row switched on shows no gap and the draw never waits for it. And a
@@ -18235,9 +18906,120 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const Program* const unlit = cp;   // (the game's own: what is asked of its code is asked of this one, a variant is in no program cache)
     PipeEntry* lit_pipe = nullptr;   // (the variant's pipeline, found here: not looked up again below)
     VkPrimitiveTopology lit_topo = topo;
+    VkDescriptorSet glass = VK_NULL_HANDLE;
+    ScopedGlassDepth glass_scope;
+    const program_hooks::Material* material = nullptr;
+    program_hooks::GlassDepth::Mesh glass_mesh;   // read only for a matching mesh or an accepted replay
+    if (replay || (material_hooks && !material_hooks->materials.empty())) [[unlikely]] {
+        // Keep selection, admission and their scratch storage off the native
+        // draw path. An accepted replay can outlive the registering hook.
+        const auto defer_material = [&]() __attribute__((noinline, cold)) {
+            bool glass_surface = false;
+            // The first world frame after a menu can lack a recent composite.
+            const bool lit = !program_world_composite_told() || (glass_batch.composite_frame != ~0ull &&
+                                                                 texture_frame_no() - glass_batch.composite_frame <= 1);
+            const auto read_indices = [](uint64_t address, void* data, size_t length) {
+                return memory_read_as_submitted(address, data, length);
+            };
+            const bool glass_blended = (s.color.blend_en & 1) != 0;
+            if (const GlassReady* ready = replay) {
+                // Never repeat selector, descriptor or pipeline lookup at the late
+                // position. In particular a failed lookup must not shade natively here.
+                material = &ready->material;
+                glass_mesh = ready->mesh;
+                glass_surface = true;
+                glass = ready->set;
+                cp = ready->variant;
+                lit_pipe = ready->pipe;
+                lit_topo = pipeline_topology(*cp, topo);
+                reactive::material_capture(cmd, ready->view);
+            } else if (!rt_capture_only && !cp->compute && !kMacPaths &&
+                d.indexed && !d.indirect && !d.mesh && d.count > 0 && d.instances == 1 &&
+                topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && at.n == 1 && at.depth && at.color[0] &&
+                at.samples == VK_SAMPLE_COUNT_1_BIT && at.depth_format == VK_FORMAT_D32_SFLOAT &&
+                at.width >= 320 && at.height >= 180 && temporal_scene_format(at.color_format[0])) {
+                const auto& hooks = material_hooks->materials;
+                if (std::any_of(hooks.begin(), hooks.end(), [&](const auto& h) { return h.indices == uint32_t(d.count); })) {
+                    glass_mesh = {s.vbuf[0].address, d.ibuf, uint32_t(d.count), uint32_t(s.vstream[0].stride),
+                                  at.width, at.height, d.base_vertex, d.itype};
+                    const bool color = target_write_mask(*cp, s, 0) != 0;
+                    // A writer stays native, but a prior prepass may still owe it a
+                    // verified depth write when switching between programs.
+                    glass_surface = color;
+                    const bool writer = writes_memory(*cp);
+                    if (lit && !writer && !color && s.ds.dt && s.ds.dw) {
+                        if (const auto owner = glass_depth.suppress(glass_mesh, *material_hooks, texture_frame_no(),
+                                                                  {at.depth->id, at.depth_level, at.depth_layer}, read_indices)) {
+                            // Allow terrain to win the camera depth test underneath
+                            // this mesh. Depth-only shadow maps never reach this path.
+                            if (!glass_reductions.redirect(cmd, s, at)) glass_scope.set(s, false);
+                            static unsigned noted = 0;
+                            if (noted < 4) {
+                                ++noted;
+                                logf("vk: material: camera depth write held for %016llx, prepass %016llx, %d indices, %ux%u",
+                                     (unsigned long long)owner, (unsigned long long)cp->key, d.count, at.width, at.height);
+                            }
+                        }
+                    } else if (!writer && color) {
+                        const auto* h = material_hooks->material(cp->key, glass_mesh.count);
+                        if (h && (lit || h->index_hash) && (!glass_blended || h->blend) &&
+                            h->matches(glass_mesh.count, glass_mesh.stride, d.itype) &&
+                            program_hooks::matches_indices(*h, d.ibuf, read_indices)) material = h;
+                    }
+                }
+            }
+            if (material && !glass && !d.occ_pool && !d.pause_body) {
+                if (Program* v = rt::material_variant(*cp, *material)) {
+                    if (!v->layout) ensure_layout(*v);
+                    // Look up the replacement pipeline using its own depth state.
+                    // Restore the original depth state before any possible failure.
+                    glass_scope.set(s, true);
+                    auto* pipe = v->failed ? nullptr : graphics_pipeline(*v, s, at, pipeline_topology(*v, topo), types);
+                    glass_scope.restore();
+                    if (pipe && pipe->ready.load(std::memory_order_acquire) && pipe->pipeline.load(std::memory_order_acquire)) {
+                        // Replace a blended draw in place after lighting. If an alpha
+                        // draw arrives early, queue it with the opaque draws so it
+                        // cannot seed everyone's refraction with an unlit image.
+                        const bool inline_fade = glass_blended && (glass_batch.composite_frame == texture_frame_no() ||
+                                                                 !program_world_composite_told());
+                        VkImageView view = VK_NULL_HANDLE;
+                        if (s.rt.color[0] && (inline_fade || (d.itype != 0 && !provoking_may(*v, d, topo) && glass_can_defer(*cp)))) {
+                            // Lighting and the pipeline can become ready on different
+                            // frames. If depth was already written, the background still
+                            // contains sky. Learn the mesh now and replace it next frame.
+                            if (!lit || (!inline_fade && material->index_hash &&
+                                         glass_depth.wrote_native(glass_mesh, texture_frame_no()))) {
+                                float tint[4];
+                                if (!material->buffer || glass_tint(*v, s, *material, tint))
+                                    glass_depth.remember(glass_mesh, cp->key, texture_frame_no(), material->index_hash);
+                                return false;
+                            }
+                            if (const auto set = glass_set(cmd, *v, s, at, *material, &view)) {
+                                glass_batch.track(view, *s.rt.color[0]);
+                                if (inline_fade) {
+                                    reactive::material_capture(cmd, view);
+                                    glass = set, cp = v, lit_pipe = pipe, lit_topo = pipeline_topology(*v, topo);
+                                } else if (glass_batch.hold(cmd, s, d, at, {cp, v, pipe, set, view, *material, glass_mesh})) return true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (glass_surface) {
+                // A stock fade without a selector can owe a depth write too. Consume
+                // it on the original subresource before selecting the water view.
+                const bool held = glass_depth.take_held(glass_mesh, material, texture_frame_no(),
+                                                        {at.depth->id, at.depth_level, at.depth_layer}, read_indices);
+                program_hooks::GlassDepth::select_attachment(at, glass_batch.scene, glass != VK_NULL_HANDLE);
+                if (glass || held) glass_scope.set(s, true);
+            }
+            return false;
+        };
+        if (defer_material()) return;
+    }
     const bool coated = coat::wanted() && coat::takes(s, at.n, at.color_format[0], at.width, at.height);
     const bool rows = rt::on() && (rt::mode() & (rt::kGI | rt::kRefl));
-    if ((coated || rows) && !rt_capture_only && !cp->compute) {
+    if (!glass && (coated || rows) && !rt_capture_only && !cp->compute) {
         for (int nth = 0; nth < 3 && !lit_pipe; nth++) {
             Program* variant = rt::lit_choice(*unlit, coated, rows, nth);
             if (!variant || (variant->coat_set && !coat::drawable())) continue;
@@ -18378,6 +19160,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (!pl) SKIP_HERE();
         }
     }
+    if (seg) glass = VK_NULL_HANDLE;   // segmented descriptors use the game program and its own layout
     Program& p = seg ? *seg : plain;
     // (whose stages' code is looked up by the program's number, for the ray tracing scene and the mesh capture: a lit variant is in no
     // program cache, and has the vertex and mesh stages of the game's own)
@@ -18547,7 +19330,10 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool may_depth_fb = depth_w && at.depth &&
                               std::find(gfx_depth_sampled().begin(), gfx_depth_sampled().end(), at.depth) !=
                                   gfx_depth_sampled().end();
-    const bool same_desc = !no_reuse && !early_rebind && !prev_depth_fb && !may_depth_fb &&
+    const GlassInputs* const glass_inputs = active ? &active->inputs : nullptr;
+    const bool reduction = material_hooks && !material_hooks->materials.empty() && !glass_inputs &&
+                           !rt_capture_only && !d.mesh && !p.compute && glass_reductions.reduction(at, p);
+    const bool same_desc = !glass_inputs && !no_reuse && !early_rebind && !reduction && !prev_depth_fb && !may_depth_fb &&
                            cb.desc.valid && cb.desc.prog == &p &&
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
                            cb.desc.ub == ub_gen && cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
@@ -18555,7 +19341,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                            (!p.fallback || dw().prog == &p) &&
                            // (SegBind: never a set holding a gathered snapshot, nor one over pieces since gpu_bind_stamp() moved)
                            (!kMacPaths || (!cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp())));
-    const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !early_rebind &&
+    const bool ubo_delta = !glass_inputs && !same_desc && desc_delta_on() && !no_reuse && !early_rebind && !reduction &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
                            cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
@@ -18568,7 +19354,15 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     if (same_desc && slotgen && cb.desc.reg != reg_gen) st_desc_slotgen_saves++;   // (the global check would have rebuilt)
     std::vector<uint32_t>& dirty_ubo_writes = dw().dirty_ubo_writes;
-    if (ubo_delta) {
+    if (glass_inputs) [[unlikely]] {
+        // No guest descriptor resolution at replay. The deferred program
+        // samples no set 0 images, including the previous draw's depth.
+        dw().reset();
+        draw_sampled().clear();
+        dump_written().clear();
+        dump_inputs().clear();
+        trace_tex_hit = nullptr, trace_tex_mask = 0;
+    } else if (ubo_delta) {
         PROF_HOT(PROF_DESC);
         dirty_ubo_writes.clear();
         const UbReadsScope ub_reads;
@@ -18678,6 +19472,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (t->layout != want) end_pass(cmd);
         texture_transition_layout(cmd, t, want);
     }
+    const bool private_samples = reduction && glass_reductions.substitute(cmd, dw());
     BufferRef mesh_args{};
     uint32_t mesh_args_at = 0;
     // (RX_VK_MESH_ARGS=1: rewritten {count, 1, 1, first}. Off: it did not bring the canopies back, and it ends the pass at each draw)
@@ -18759,6 +19554,14 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     SegArenaRef seg_vb[16], seg_ib, seg_args;
     uint64_t seg_vb_bytes[16]{};
     bool seg_vertex = false;
+    if (glass_inputs) [[unlikely]] {
+        seg_ib = glass_inputs->indices;
+        for (int i = 0; i < 15; ++i) {
+            seg_vb[i] = glass_inputs->vertex[i];
+            seg_vb_bytes[i] = seg_vb[i].size;
+        }
+        seg_vertex = true;
+    }
     // (nothing built: no gather, and no refusal, of an earlier build or signature that was left out; its lost flag would leave this
     // draw out too)
     if (kMacPaths && same_desc) seg_build().reset();   // (mac_paths.h: nothing of SegBind is built off Apple)
@@ -18957,14 +19760,17 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
     }
     if (pre_recorded || cb.coat_prog != &p) cb.coat_prog = nullptr;   // (another program's layout below: what was bound past its own set is gone)
-    if (!same_desc || pre_recorded) {   // (longshot: after DLAA's commands, its pushes are gone: temporal_pre_bloom)
+    if (glass_inputs) [[unlikely]] {
+        glass_inputs->bind(cmd, p);
+        pushed()[0].cmd = VK_NULL_HANDLE;   // the normal descriptor cache cannot reuse this binding
+    } else if (!same_desc || pre_recorded) {   // (longshot: after DLAA's commands, its pushes are gone: temporal_pre_bloom)
         FINE_SCOPE(FT_BINDDESC);
         if (ubo_delta && !pre_recorded) {
             if (!bind_descriptors_ubo_delta(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p, dirty_ubo_writes)) SKIP_HERE();
         } else {
             if (!(lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
         }
-        cb.desc.valid = true, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
+        cb.desc.valid = !private_samples, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
         if (!ubo_delta || pre_recorded) cb.desc.depth_sampled = !dw().depth_samples.empty();   // (a delta keeps the images)
         cb.desc.ub = ub_gen, cb.desc.dgen = dgen, cb.desc.pgen = pgen;
         cb.desc.depth_feedback = depth_fb;
@@ -18981,6 +19787,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (p.rt_gi) rt::gi_bind_set(cmd, p, rt_guard.at, (s.color.blend_en & 1) != 0);   // (vk_rt.h: its set 1, once its own set is bound; blended: the water takes none of the surface behind it)
     if (p.rt_refl) rt::refl_bind_set(cmd, p, rt_guard.at);   // (and the traced reflection lookup's set)
     if (p.coat_set) coat::bind_set(cmd, s, p, at.width, at.height, cb.coat_prog == &p), cb.coat_prog = &p;   // (vk_coat.h: a mod's coat's)
+    if (glass) [[unlikely]] glass_bind(cmd, p, glass, *material, glass_mesh, d.count, (s.color.blend_en & 1) != 0);
     {
         FINE_SCOPE(FT_PUSHC);
         push_constants(cmd, p, &at);
@@ -19007,6 +19814,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (!dynamic_state_gen_hit(s, at, topo, d.mesh && !p.fallback, p))
             dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
     }
+    if (glass) [[unlikely]] glass_check_depth(cb, at);
     if (dev.vrs) vrs_apply_draw(cmd, cb, p, at);
     if (trace_tex_hit && texture_frame_no() % 30 == 0) {
         static std::atomic<int> told{0};
@@ -23358,6 +24166,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         st_waits++;
         st_wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
+    if (glass_tracked() && cp && !cp->failed && writes_memory(*cp))
+        glass_before_shader(cmd, s, *cp);
     if (!cp || cp->failed) {   // (longshot) the program's resources, once a control section: what a rejected dispatch reads/writes
         static std::mutex mu2;
         static std::unordered_set<uint64_t> seen2;
@@ -24225,6 +25035,23 @@ VkPipeline pipeline_from_caches(const Program& p, const PipeNote& n, bool* cold)
     const VkPipeline pl = build_graphics(p, n.s, note_targets(n), (VkPrimitiveTopology)n.topo, -1, cold);
     ask_start_first = false;
     return pl;
+}
+// Worker path. Only the original program has a saved note. Its target and
+// vertex state also describe the replacement, but the variant key is new.
+bool prepare_glass_pipeline(const Program& plain, const Program& glass) {
+    auto n = std::make_unique<PipeNote>();
+    if (!glass.refractive || !glass.layout || !programs_material_note(plain, *n)) return false;
+    const Targets at = note_targets(*n);
+    if (!temporal_scene_format(at.color_format[0])) return false;
+    const auto topo = VkPrimitiveTopology(n->topo);
+    n->s.ds.dt = n->s.ds.dw = 1;
+    n->s.ds.df = NVN_DEPTH_FUNC_LEQUAL;
+    const uint64_t key = pipeline_key(glass, n->s, at, topo);
+    if (!key || key == n->key) return false;
+    bool cold = false;
+    VkPipeline pl = pipeline_from_caches(glass, *n, &cold);
+    if (!pl) pl = build_graphics(glass, n->s, at, topo);
+    return pl && pipeline_keep_ready(key, pl);
 }
 VkPipeline compute_pipeline_from_caches(const Program& p) {
     ask_start_first = true;

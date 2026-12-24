@@ -38,6 +38,8 @@ bool pipe_note_at(FILE* f, int64_t at, PipeNote* out);
 /// A note's pipeline for its program from the caches alone, nothing compiled: the start's cache first (what the prepare built is
 /// in memory there), then the driver's own. Null: no cache has it (*cold), or it failed
 VkPipeline pipeline_from_caches(const Program& p, const PipeNote& n, bool* cold);
+/// Warm a replacement's graphics pipeline from the original program's scene state.
+bool prepare_glass_pipeline(const Program& plain, const Program& material);
 /// A compute program's pipeline the same way
 VkPipeline compute_pipeline_from_caches(const Program& p);
 /// The same for a program read without its code (no module): by its module's identifier. Null: no cache has it

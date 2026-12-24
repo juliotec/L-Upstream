@@ -48,6 +48,7 @@ manifest's permissions](manifest.md#permissions)).
 | `gfx.coat` | Can cover the game's world with a coat of one colour (snow) | low | 0.1 | `coat()` (`longshot/gfx`), [`Coat`](reference.md#coat-handle)`.set()` |
 | `gfx.capture` | Can save screenshots of the game to your screenshots folder | medium | 0.1 | `screenshot()` (`longshot/gfx`) |
 | `gfx.seen` | Can tell which of the game's graphics programs were drawn lately | low | 0.1 | `programs.watch()` (`longshot/gfx`), `programs.seen()` (`longshot/gfx`) |
+| `gfx.material` | Can replace the surface shading of matching objects with a shader supplied by the mod | medium | 0.1 | `programs.preloadMaterial()` (`longshot/gfx`), `programs.replaceMaterial()` (`longshot/gfx`) |
 | `gfx.afterdraw` | Can run its own graphics effects on the game's images while it draws | medium | 0.1 | `programs.afterDraw()` (`longshot/gfx`), `programs.blendHistory()` (`longshot/gfx`) |
 | `gfx.pipeline` | Can change how the game's graphics are drawn (depth bias) | low | 0.1 | `programs.overridePipeline()` (`longshot/gfx`) |
 | `gfx.curve` | Can change the colours of the game's picture (its tone map) | low | 0.1 | `programs.patchCurve()` (`longshot/gfx`) |

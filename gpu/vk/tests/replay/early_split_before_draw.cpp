@@ -56,6 +56,13 @@ static Recording& begin_recording(uint64_t) {
 static void end_pass(VkCommandBuffer&) {}
 static bool fallback_batch_pending() { return false; }   // (RX_VK_FALLBACK_OVERLAP: no batch here)
 static void fallback_batch_flush(VkCommandBuffer&) {}
+static bool pending_glass = false;
+static int glass_at = -1;
+static bool glass_pending() { return pending_glass; }
+static void glass_flush(VkCommandBuffer cmd, const char*) {
+    if (pending_glass) glass_at = cmd;
+    pending_glass = false;
+}
 static void flush_ub_updates(VkCommandBuffer&) {}
 static void memory_end_submission(VkCommandBuffer&, uint64_t) {}
 static void memory_begin_submission() {}
@@ -113,7 +120,7 @@ static const char* name(uint32_t op) {
     return op == NOP_DRAW ? "draw" : op == NOP_DRAW_MESH ? "mesh" : op == NOP_DISPATCH ? "dispatch" : "?";
 }
 // (a stream: 'd' a plain draw, 'm' a mesh draw, 'c' a dispatch, 'W' a dispatch writing a range a read has waited for).
-// Returns the part the writer was recorded in
+// 'L' is a dispatch after which the lit scene is ready and the material drained. Returns the writer's part.
 static int replay_stream(const std::string& stream) {
     parts.clear(), part_work = 0, rec_parts = 0, part_end_wanted = false, early_split_pending = false, split_asked = false;
     st_early_splits = 0, early_end_asked = false;
@@ -130,6 +137,7 @@ static int replay_stream(const std::string& stream) {
 #include "cut/replay_split_loop_before.inc"
         parts[cmd].push_back(h.op);   // (the op, recorded in the part being recorded)
         if (c == 'W') writer_part = cmd, split_asked = true;
+        if (c == 'L') glass_flush(cmd, "lit scene");
         maybe_split(cmd);   // (replay(): after every draw or dispatch)
 #include "cut/replay_split_loop_after.inc"
         (void)split_after;
@@ -193,8 +201,31 @@ static int run_case(const char* m) {
         expect(parts.size() == 1 && st_early_splits == 0, "no part ends after the writer");
         replay_stream(std::string(2 * kEvery + 10, 'd'));
         expect(parts.size() == 3 && parts[0].size() == kEvery && parts[1].size() == kEvery, "maybe_split's ends, every 512 draws with a pass open");
+        pending_glass = true;
+        pass_open = false;
+        replay_stream(std::string(kEvery - 1, 'd'));
+        expect(parts.size() == 1 && pending_glass && !part_end_wanted, "a discretionary cut waits for the late material pass");
+        // In the field, lighting arrived just after the usual 512-draw cut.
+        replay_stream(std::string(kEvery + 25, 'd') + "Ld");
+        expect(parts.size() == 2 && parts[0].size() == kEvery + 26 && !pending_glass && glass_at == 0,
+               "a material can reach lighting just past the normal ceiling");
+        pending_glass = true;
+        replay_stream(std::string(2 * kEvery + 1, 'd'));
+        expect(parts.size() == 2 && parts[0].size() == 2 * kEvery && !pending_glass && glass_at == 0,
+               "a pending material drains at the hard ceiling in its own recording");
     } else {
         expect(false, "a mode: before-draw, at-once or off");
+    }
+    if (mode == "at-once" || mode == "before-draw") {
+        pending_glass = true;
+        replay_stream(gap + "Wdm");
+        expect(parts.size() == 1 && pending_glass && early_split_pending && !part_end_wanted,
+               "a writer waits with the material until lighting");
+        pending_glass = true;
+        replay_stream(gap + "WdmLcd");
+        const size_t end = gap.size() + (mode == "at-once" ? 4 : 5);
+        expect(parts.size() == 2 && parts[0].size() == end && glass_at == 0 && st_early_splits == 1 && !early_split_pending,
+               "the held writer still ends its part once after lighting under the device's split policy");
     }
     for (size_t i = 0; i < parts.size() && fails; i++) {
         printf("  part %zu:", i);

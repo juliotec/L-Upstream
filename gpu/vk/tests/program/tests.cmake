@@ -12,6 +12,7 @@ ls_test(program_cache_record OPTIMIZE SOURCES cache_record.cpp CUTS pc_stage pc_
         FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter DEFINES _CRT_SECURE_NO_WARNINGS)
 ls_test(program_stamp_knobs OPTIMIZE SOURCES stamp_knobs.cpp)
 ls_test(program_hooks OPTIMIZE SOURCES hooks.cpp WARN)
+ls_test(material_keys SOURCES material_keys.cpp WARN)
 foreach(v "" "_strict" "_capture1")
   set(d "")
   set(e "")

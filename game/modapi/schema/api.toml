@@ -718,6 +718,12 @@ since = "0.1"
 # as "drawn in the last n presents"; nothing of what was drawn.
 
 [[permission]]
+name = "gfx.material"
+risk = "medium"
+told = "Can replace the surface shading of matching objects with a shader supplied by the mod"
+since = "0.1"
+
+[[permission]]
 name = "gfx.afterdraw"
 risk = "medium"
 told = "Can run its own graphics effects on the game's images while it draws"

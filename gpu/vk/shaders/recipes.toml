@@ -89,6 +89,7 @@ builtin = [
     { name = "paint_frag", source = "paint.frag", target = "vulkan1.2" },
     { name = "paint_gradient_frag", source = "paint_gradient.frag", target = "vulkan1.2" },
     { name = "paint_vert", source = "paint.vert", target = "vulkan1.2" },
+    { name = "material_depth_comp", source = "material_depth.comp", target = "vulkan1.3" },
     { name = "reactive_mask_comp", source = "reactive_mask.comp", target = "vulkan1.3" },
     { name = "rt_ao_apply_comp", source = "rt_ao_apply.comp", target = "vulkan1.3" },
     { name = "rt_ao_ssao_comp", source = "rt_ao_ssao.comp", target = "vulkan1.3" },

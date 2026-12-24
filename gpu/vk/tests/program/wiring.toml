@@ -11,6 +11,7 @@ why = "vk_host fills version 66's, 72's and 73's members"
 file = "game/game.h"
 has = ["#define GAME_HOOK_WATCH 1\n", "#define GAME_HOOK_PIPELINE 2\n", "#define GAME_HOOK_CURVE 3\n", "#define GAME_HOOK_CONSTANT 4\n",
        "#define GAME_HOOK_HISTORY 5\n", "#define GAME_HOOK_WORLD 6\n", "#define GAME_HOOK_SKIP_DRAWS 7\n",
+       "#define GAME_HOOK_MATERIAL 8\n", "#define GAME_HOOK_MATERIAL_PRELOAD 9\n",
        "#define GAME_PASS_AFTER_DRAW 4\n", "const struct GameProgramHookList *game_program_hooks(void);"]
 why = "the hooks' kinds and list as the mods' ABI numbers them"
 

@@ -147,6 +147,7 @@
  "Can read all of the running game's memory. Full access to the running game: only for mods you trust": "可以读取运行中游戏的全部内存。对运行中游戏的完全访问：只给你信任的模组",
  "Can read the game's own files on this PC (never with the network)": "可以读取本机上游戏自身的文件（绝不与网络同用）",
  "Can read the names and data of the game's actors and texts": "可以读取游戏中角色和文本的名称与数据",
+ "Can replace the surface shading of matching objects with a shader supplied by the mod": "可使用模组提供的着色器替换符合条件的物体的表面着色效果",
  "Can restart your other mods and switch them on and off": "可以重启你的其他模组并开启或关闭它们",
  "Can run its own graphics effects on the game's images while it draws": "可以在游戏绘制时对其图像运行自己的图形效果",
  "Can run its own graphics effects on your GPU": "可以在你的 GPU 上运行自己的图形效果",

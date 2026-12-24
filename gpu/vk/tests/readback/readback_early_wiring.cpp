@@ -70,7 +70,7 @@ TEST_CASE("every write in place noted; RX_VK_LOG_EARLY_CHECK's reads and pages")
   CHECK(src_has(gpu_write.substr(0, gpu_write.find("for (auto it = imported")), "early_in_place_write(guest, guest + size, mem_rec_value);"));
   CHECK(src_has(gpu_write, "ec_kind = 2;\n    early_in_place_write(guest, guest + size, mem_rec_value);\n    ec_kind = 0;"));
   const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
-  for (const char* s : {"if (b && d.is_written && (bare || wide_n)) memory_note_gpu_write(base, n);", "const bool same_desc = !no_reuse && !early_rebind && ",
+  for (const char* s : {"if (b && d.is_written && (bare || wide_n)) memory_note_gpu_write(base, n);", "const bool same_desc = !glass_inputs && !no_reuse && !early_rebind && ",
                         "if (d.is_written) return true;", "const bool early_rebind = early && memory_readback_early_active() && [&] {"})
     CHECK(src_has(draw, s));   // (a draw of a program that writes storage buffers builds its descriptors)
   CHECK(src_has(src_block(memory, "void early_in_place_write("), "early_check_gpu_write(lo, hi, value, part,"));
