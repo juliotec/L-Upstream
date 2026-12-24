@@ -113,12 +113,20 @@ static int menu_open;   /* window-thread only */
    window-thread only) */
 static int focus_reported;
 static void *window;
-/* SDL window operations run on the main thread. One game frame requests the reveal. */
-static int launcher_window;
+/* SDL window operations run on the main thread. The first game frame of a launcher's start asks it for the hidden window and
+   goes on to the renderer once SDL has shown it (#3808, #3409). On Wayland the window's surface takes no picture before its
+   first configure, which SDL_ShowWindow waits for: a present before that is a protocol error that ends the connection, or
+   its picture is dropped and a FIFO present waits for ever. So the frame is held however long the compositor takes: a late
+   window is better than none. The window's thread ends the wait or the game (SDL refuses, the game is closed). */
+static int launcher_window;   /* 1: hidden, 2: asked for, 0: neither */
+static HANDLE window_shown;   /* (a launcher's start: set once SDL has shown the window) */
+enum { WINDOW_SHOWN_WARN_MS = 5000 };
 void hos_display_first_frame(void) {
     int hidden = 1;
-    if (__atomic_load_n(&launcher_window, __ATOMIC_RELAXED) == hidden)
-        __atomic_compare_exchange_n(&launcher_window, &hidden, 2, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&launcher_window, __ATOMIC_RELAXED) != hidden ||
+        !__atomic_compare_exchange_n(&launcher_window, &hidden, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+    for (int waits = 1; WaitForSingleObject(window_shown, WINDOW_SHOWN_WARN_MS) == WAIT_TIMEOUT; waits++)
+        hos_log_at(HOS_LOG_WARN, "display: the window is not shown after %d s: the first frame waits for it", waits * (WINDOW_SHOWN_WARN_MS / 1000));
 }
 
 /* (longshot, tests) the control bridge's pointer (hos_display_pointer): while on, its point and buttons stand for the real
@@ -1356,7 +1364,8 @@ void hos_display_loop(void) {
     }
     gm_mouse_init();   /* establish the point before the first motion, even if the pads are used first */
     pointer_update(0, 0);
-    __atomic_store_n(&launcher_window, managed, __ATOMIC_RELAXED);
+    if (managed) window_shown = CreateEventA(NULL, TRUE, FALSE, NULL);
+    __atomic_store_n(&launcher_window, managed, __ATOMIC_RELEASE);
     CloseHandle(CreateThread(NULL, 0, renderer_main, NULL, 0, NULL));
     DWORD refresh_asked = GetTickCount();
     int text_on = 0;
@@ -1371,6 +1380,8 @@ void hos_display_loop(void) {
                 hos_crash_clean_end();
                 ExitProcess(1);
             }
+            hos_log("display: the window is shown");
+            SetEvent(window_shown);   /* (before fullscreen: the compositor may want a picture first) */
             if (hos_monitor_start_fullscreen()) set_fullscreen(1);
             launcher_game_ready();
         }

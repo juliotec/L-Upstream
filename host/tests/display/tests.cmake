@@ -7,6 +7,7 @@ ls_test(display_pointer OPTIMIZE SOURCES pointer.cpp NO_DOCTEST CUTS dp_win dp_s
 ls_test(display_startup_failure SOURCES startup_failure.cpp NO_DOCTEST CUTS ds_display ds_loop ds_main
         FLAGS -std=c++20 -O0 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" "SHELL:-include \"${REPO}/host/hos_video_order.h\""
         DEFINES _CRT_SECURE_NO_WARNINGS WARN TIMEOUT 120)
+ls_test(first_frame_reveal SOURCES first_frame_reveal.c NO_DOCTEST CUTS ffr_first_frame ffr_start ffr_turn FLAGS -std=gnu11 WARN)
 foreach(n policy:fsm_common startup:fsm_common windows:fsm_common,fsm_windows sdl:fsm_sdl request:fsm_request)
   string(REGEX REPLACE "[:,]" ";" n "${n}")
   list(POP_FRONT n name)

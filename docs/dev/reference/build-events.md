@@ -50,8 +50,9 @@ A command line it does not take (an argument that is not valid Unicode among the
 With `--output json` (a launcher's Play and Reload), play gives the game its launcher start-up: it sets
 `LONGSHOT_LAUNCHER_STARTUP=1` for the game only when the game folder's build record has the `launcher_startup`
 feature and `HOS_HEADLESS` is not set. The builder reads no such variable from its own environment. The game runs the normal preparation without the built-in
-loading screen, then shows its window as it sends its first frame. Standalone launches and older
-builds use their usual startup.
+loading screen, then shows its window as it sends its first frame. On Linux and macOS that frame waits until the window
+is shown, however long that takes (a warning in the log every 5 s): a Wayland compositor takes no picture before that.
+Standalone launches and older builds use their usual startup.
 
 ## The events
 
@@ -64,7 +65,7 @@ builds use their usual startup.
 | `play_plan` | `rebuild` (reason, or `null`) | The fast check found whether Play or a game-requested reload needs a build. A rebuild is followed by `build_plan` if build setup succeeds. |
 | `game_starting` | — | The builder negotiated launcher-managed startup and is about to spawn the game. |
 | `startup_progress` | `stage` (`shaders` or `pipelines`), `permille` (0 to 1000), optional `seconds` | The builder forwards renderer startup progress from the game. The percentage and estimate cover the remaining game startup work reported by the renderer. |
-| `game_ready` | — | The game window thread has revealed the window as the first game frame is handed to the renderer. |
+| `game_ready` | — | The game window thread has completed the window reveal requested by the first game frame. |
 | `game_started` | — | The builder successfully spawned the game. Managed launches complete the handoff at `game_ready`. |
 | `compile_plan` | `changed`, `total` | Once the compile knows how many units it compiles of all of them (the others come from the store). |
 | `unit` | `name`, `seconds`, `result`: `compiled`, `cached`, `retried` (compiled again alone after failing among others) or `failed` | A unit of the compile done. |

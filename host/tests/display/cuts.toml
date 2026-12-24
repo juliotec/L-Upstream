@@ -200,3 +200,28 @@ replace = [["if (builder && foreground && foreground_pid() == GetCurrentProcessI
 [[restart_foreground.mutant]]
 name = "Restart now does not wait for Enter's key-up"
 replace = [["restart_waiting_for_enter = 1;\n            return 0;", "return 0;"]]
+
+# (first_frame_reveal: the launcher's hidden window: the first frame's side, the start's lines, the window thread's turn)
+[ffr_first_frame]
+source = "host/posix/display_sdl.c"
+between = ["static int launcher_window;", "/* (longshot, tests) the control bridge's pointer"]
+
+[[ffr_first_frame.mutant]]
+name = "the first frame does not wait for the window"
+replace = [["WaitForSingleObject(window_shown, WINDOW_SHOWN_WARN_MS) == WAIT_TIMEOUT;", "0;"]]
+
+[[ffr_first_frame.mutant]]
+name = "the first frame goes on without the window after a while"
+replace = [["WaitForSingleObject(window_shown, WINDOW_SHOWN_WARN_MS) == WAIT_TIMEOUT;", "waits < 2 && WaitForSingleObject(window_shown, WINDOW_SHOWN_WARN_MS) == WAIT_TIMEOUT;"]]
+
+[ffr_start]
+source = "host/posix/display_sdl.c"
+between = ["    gm_mouse_init();   /* establish the point", "    CloseHandle(CreateThread(NULL, 0, renderer_main"]
+
+[ffr_turn]
+source = "host/posix/display_sdl.c"
+block = "        if (__atomic_load_n(&launcher_window, __ATOMIC_ACQUIRE) == 2) {"
+
+[[ffr_turn.mutant]]
+name = "the first frame let go before the window is shown"
+replace = [["            if (!hos_sdl_show_window(window)) {", "            SetEvent(window_shown);\n            if (!hos_sdl_show_window(window)) {"]]
