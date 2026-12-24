@@ -161,6 +161,9 @@ pub struct LoadingMod {
     /// What the trust file's entry of it must name in its `"from"` to count (`api::loader::trust::entry`), as the
     /// loader read the copy itself; `None`: no entry counts.
     pub from: Option<String>,
+    /// Where the copy is when it is a development mod's (in a folder of `dev`), which stands in for the profile's mod
+    /// of its id; `None`: the profile's copy.
+    pub dev: Option<PathBuf>,
 }
 
 /// The player's mods the game's next start loads, as its loader decides it (installed, switched on in the profile, not
@@ -181,6 +184,7 @@ pub fn loading_mods(cx: &BuilderCx<'_>, dev: Vec<PathBuf>, list: Option<Vec<u8>>
             id: c.id.to_owned(),
             manifest: if taken == 1 { l.manifest(c.id) } else { None },
             from: l.from_of(c.id).map(str::to_owned),
+            dev: l.rows().iter().find(|r| r.id == c.id && r.dev).map(|r| r.path.clone()),
         });
     }
     out

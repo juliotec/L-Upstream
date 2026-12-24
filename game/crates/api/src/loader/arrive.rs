@@ -66,7 +66,8 @@ impl Loader {
         let saved = self.saved_unsafe(&id);
         let mut granted = trust::granted(entry.and_then(|e| e.raw("granted")), saved.as_deref());
         let r = &mut self.rows[i];
-        r.version = entry.and_then(|e| e.string("version")).flatten();
+        // (the profile's pin is its own copy's: a development mod in its place is another version of it)
+        r.version = entry.filter(|_| !r.dev).and_then(|e| e.string("version")).flatten();
         if r.system {
             // (a system mod: granted what its manifest lists, whatever profile.json says, never pinned)
             r.version = None;

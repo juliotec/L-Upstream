@@ -263,8 +263,26 @@ requests; [dev](dev.md)). What follows `--` is passed to the game as it is.
 
 Reloading is the game's own: the loader watches every running folder mod where its folder is, and a folder outside the
 profile's `mods/` is walked **every 2 seconds**, so saving a file reloads the mod with nothing more from you. A change
-of `mod.toml`, its sites or its `exefs/` waits for the next start, as for any mod. `HOS_MODS_WATCH=0` turns the watch
-off.
+of `mod.toml` waits for the next start, as for any mod. `HOS_MODS_WATCH=0` turns the watch off.
+
+**When the profile has the mod too** (installed from a source, or in its `mods/`), the folder plays in its place for
+this run, whether the installed copy is on or off and whatever version the profile pins. The log says
+`mods: <id>: the profile's copy (...) is left out of this run: the development mod counts`. The installed copy, its
+switch, version, place in the list and permissions stay as they were, and the next ordinary start plays it again.
+
+- **Permissions** are as for an update of the mod: those the player granted the installed copy hold, and the game asks
+  for what more the folder requires. The unsafe tier (`memory.write`, `hooks.unsafe`, ...) was granted to the installed
+  copy alone, so a folder whose `mod.toml`, scripts or sites differ is asked for it. What you answer lasts the run.
+  While the question is open the folder's files are in the game and its script waits: a development mod is not [held
+  whole](scripting.md#the-permission-prompt), as an installed one is.
+- **Settings and stored data** are kept by the mod's `id`, so the run reads and writes the same ones as the installed
+  copy. What a folder with a higher `version` stores, the installed copy cannot read afterwards
+  ([`NewerDataError`](storage.md)) until it is updated to that version. To keep the two apart, run in another profile
+  (`--profile`) or give the folder another `id`.
+- **Its own code** (`sites.toml`, `exefs/`) is never built from a linked folder: the build takes the profile's mods
+  alone. A folder with code the game was not built with is held, and the log says so. To run it, take the installed copy out of
+  the profile, put the folder in the profile's `mods/`, accept its warning in the Mods tab and restart. An
+  [observe-only](unsafe.md) mod runs while its `sites.toml` is the installed copy's.
 
 The game's [control bridge](#the-running-game) is on, at an address of the profile's own (a socket in a private
 folder of `$XDG_RUNTIME_DIR` on Linux, a named pipe on Windows; the second line says it), so the commands below find

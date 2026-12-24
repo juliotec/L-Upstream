@@ -306,6 +306,8 @@ pub struct Row {
     pub system: bool,
     /// A development mod (`LONGSHOT_DEV_MODS`, the test mode's): on, and never written into the profile's list.
     pub dev: bool,
+    /// (dev) It took the place of the profile's copy of its id ([`Loader::dev_over_profile`]).
+    over: bool,
     /// The player cannot switch it off.
     pub required: bool,
     /// Its state.
@@ -417,6 +419,7 @@ impl Row {
             kept_out: None,
             system: false,
             dev: false,
+            over: false,
             required: false,
             state: State::Off,
             why: String::new(),
@@ -725,6 +728,12 @@ fn native_not_here(man: &crate::mods::Manifest) -> Option<String> {
 /// Why a mod with code of its own is held back while the game's build does not have it as it is now.
 const WAITS_BUILD: &str = "it waits for a build: its code goes into the game when the game is built again (Restart to \
                            apply in the Mods tab; a game Longshot Builder did not start, at its next start from the builder)";
+
+/// Why a development mod with code of its own is held back while the game's build does not have it: no restart brings
+/// it in, as the builder reads the profile's mods alone.
+const DEV_CODE: &str = "its own code is not in the game: the builder builds in the code of the profile's mods alone, \
+                        never a development folder's (to run it: take any installed copy out of the profile, put this \
+                        folder in the profile's mods/, turn it on, accept its warning in the Mods tab and restart)";
 
 /// What became of a [`TrustChange`] ([`Loader::trust_grant`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1415,7 +1424,9 @@ impl Loader {
     pub fn switch_on(&self, id: &str) -> bool {
         self.row(id).is_some_and(|i| {
             let r = &self.rows[i];
-            let taken = r.is_manifest() || (r.code_hash.is_some() && !r.asks);
+            // (a development mod with no code of its own: the build's is the profile's copy's, which it stands in for)
+            let code = r.code_hash.is_some();
+            let taken = if r.is_manifest() { code || !r.dev } else { code && !r.asks };
             taken && r.start_enabled && r.held.is_none() && r.kept_out.is_none()
         })
     }
@@ -1657,12 +1668,14 @@ impl Loader {
                 .iter()
                 .find(|f| f[2] == "*" || f.last().is_some_and(|n| !n.is_empty()))
                 .map(|f| (f[2] == "*", f.last().map_or("", |n| n.trim()).to_owned()));
+            let stands_in = self.stands_in(&self.rows[i]);
             let r = &mut self.rows[i];
             r.observe_only = observe_only;
             r.asks = !accepted;
             r.code_hash = Some(hash);
             r.code_grants = grants;
-            r.waits_build = accepted && !(sites_in && patches_in);
+            let built = sites_in && patches_in;
+            r.waits_build = accepted && !built && !r.dev;
             // (left out whole for another mod's code: neither its script nor its files load, of either kind)
             if let Some(why) = whole {
                 r.held = Some(why);
@@ -1675,7 +1688,10 @@ impl Loader {
             }
             // (its code is the start's: its switch never takes effect while the game runs)
             r.fixed = true;
-            if r.asks {
+            if r.dev && (!built || (r.asks && stands_in)) {
+                // (a yes to one that stands in for the profile's copy does not last to the next start either)
+                r.held = Some(DEV_CODE.into());
+            } else if r.asks {
                 r.held = Some("its own code changes the game's code: it waits for the player to accept its warning in the Mods tab".into());
             } else if r.waits_build {
                 r.held = Some(WAITS_BUILD.into());
@@ -1702,7 +1718,7 @@ impl Loader {
         let due: Vec<TrustChange> = self
             .rows
             .iter()
-            .filter(|r| !r.asks && !r.observe_only && !r.code_grants.is_empty())
+            .filter(|r| !r.asks && !r.observe_only && !r.code_grants.is_empty() && !self.stands_in(r))
             .filter_map(|r| {
                 let hash = r.code_hash.clone()?;
                 let had = trust::names(
@@ -1801,12 +1817,13 @@ impl Loader {
         services.perms.get_mut().accepted(id, &grants);
         let r = &mut self.rows[i];
         r.asks = false;
-        r.waits_build = true;
+        r.waits_build = !r.dev;
+        let why = if r.dev { DEV_CODE } else { WAITS_BUILD };
         if r.held.is_some() {
-            r.held = Some(WAITS_BUILD.into());
+            r.held = Some(why.into());
         }
         if r.state == State::Held {
-            r.set(State::Held, WAITS_BUILD);
+            r.set(State::Held, why);
         }
     }
 
@@ -2160,6 +2177,7 @@ impl Loader {
                 log(&format!("mods: {} mods from the profile ({})", self.rows.len(), dir.display()));
             }
         }
+        let (own_rows, own_found) = (self.rows.len(), self.found.len());
         for dir in self.cfg.dev_mods.clone() {
             let before = self.rows.len();
             let rel = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2177,7 +2195,47 @@ impl Loader {
                 r.enabled = true;
             }
         }
+        self.dev_over_profile(own_rows, own_found);
         self.merge_ids();
+    }
+
+    /// A development mod stands in for the profile's mod of its id, wherever that one is and whether it is on: of the
+    /// first `rows` rows and `found` copies (the profile's), those of a development mod's id are taken out, so no rule
+    /// between copies ([`Loader::copy_left_out`]) weighs them against it. Run before anything keeps a place in either.
+    fn dev_over_profile(&mut self, rows: usize, found: usize) {
+        let dev: Vec<String> = self.rows[rows..].iter().map(|r| r.id.clone()).collect();
+        if dev.is_empty() {
+            return;
+        }
+        let own: Vec<String> = self.rows[..rows].iter().map(|r| r.id.clone()).collect();
+        for r in &mut self.rows[rows..] {
+            r.over = own.contains(&r.id);
+        }
+        let mut k = 0;
+        self.rows.retain(|r| {
+            let out = k < rows && dev.contains(&r.id);
+            k += 1;
+            if out {
+                log(&format!(
+                    "mods: {}: the profile's copy ({}) is left out of this run: the development mod counts",
+                    r.id,
+                    r.path.display()
+                ));
+            }
+            !out
+        });
+        let mut k = 0;
+        self.found.retain(|f| {
+            let out = k < found && dev.contains(&f.id);
+            k += 1;
+            !out
+        });
+    }
+
+    /// Whether `r` is a development mod of an id the profile has (a copy it took the place of, or an entry of its list):
+    /// what the player answers about it holds for the run, and the profile's files keep what they say of its own copy.
+    fn stands_in(&self, r: &Row) -> bool {
+        r.dev && (r.over || self.list.entry(&r.id).is_some())
     }
 
     /// The profile's entries checked: a manual mod's entry whose folder is not in `mods/`, and an entry of neither
@@ -2639,7 +2697,9 @@ impl Loader {
     fn put_last(&mut self) {
         for i in 0..self.rows.len() {
             let id = &self.rows[i].id;
-            let pin = self.list.entry(id).and_then(|e| e.string("version")).flatten();
+            // (the profile's pin is its own copy's, never a development mod's)
+            let entry = self.list.entry(id).filter(|_| !self.rows[i].dev);
+            let pin = entry.and_then(|e| e.string("version")).flatten();
             self.rows[i].loads_last = self.rows[i].is_manifest() && self.asks_last(id, pin.as_deref());
         }
         self.rows.sort_by_key(|r| r.loads_last);
@@ -2697,7 +2757,8 @@ impl Loader {
         let mut seen = text.clone();
         let mut changed = Vec::new();
         for (k, c) in changes.iter().enumerate() {
-            let Some(from) = self.row(&c.id).and_then(|i| self.rows[i].from.clone()) else { continue };
+            let Some(i) = self.row(&c.id).filter(|&i| !self.stands_in(&self.rows[i])) else { continue };
+            let Some(from) = self.rows[i].from.clone() else { continue };
             match trust_change(text.as_deref(), c, &from) {
                 Ok(Some(t)) => {
                     text = Some(t.into_bytes());
@@ -2729,6 +2790,13 @@ impl Loader {
     /// in the order asked; what came of it is said at a later frame ([`Loader::trust_answers`]).
     fn trust_keep(&mut self, id: &str, key: &str, value: &str, before: &str) {
         let Some(path) = self.trust_path.clone().filter(|_| !self.cfg.safe_start && !self.tests_on()) else { return };
+        if self.row(id).is_some_and(|i| self.stands_in(&self.rows[i])) {
+            log(&format!(
+                "mods: {id}: a development mod in place of the profile's: the change of its unsafe permissions holds for \
+                 this run, and the trust file keeps what it says of the profile's copy"
+            ));
+            return;
+        }
         let Some(from) = self.row(id).and_then(|i| self.rows[i].from.clone()) else {
             log(&format!("mods: {id}: {key} not kept: no copy of it the trust file can name"));
             return;
@@ -2928,12 +2996,9 @@ impl Loader {
 
     /// A grant of the player's (the prompt's yes, a switch on the mod's page): its `"granted"` list kept for every
     /// write from now on, and written now: the unsafe tier's in the trust file, the rest in `profile.json`, with the
-    /// entry's `"unasked"` and `"takenBack"` (`extras`, [`crate::perms::Perms::extras_json`]).
+    /// entry's `"unasked"` and `"takenBack"` (`extras`, [`crate::perms::Perms::extras_json`]). A development mod's are
+    /// never `profile.json`'s.
     fn grants_save(&mut self, id: &str, all: &str, extras: GrantExtras) {
-        match self.extras_now.iter_mut().find(|(g, _)| g == id) {
-            Some(g) => g.1 = extras,
-            None => self.extras_now.push((id.to_owned(), extras)),
-        }
         let unsafe_now = trust::granted(None, Some(all)).unwrap_or_else(|| "[]".into());
         // (the last change asked of the trust file while one is on its way, which the file has not reached yet; else the
         // file)
@@ -2945,6 +3010,14 @@ impl Loader {
         };
         if unsafe_now != had {
             self.trust_keep(id, "granted", &unsafe_now, &had);
+        }
+        // (a development mod's hold for the run: an entry of its id in the list is the profile's own copy's)
+        if self.row(id).is_some_and(|i| self.rows[i].dev) {
+            return;
+        }
+        match self.extras_now.iter_mut().find(|(g, _)| g == id) {
+            Some(g) => g.1 = extras,
+            None => self.extras_now.push((id.to_owned(), extras)),
         }
         let Some(json) = trust::granted(Some(all), None) else { return };
         match self.granted_now.iter_mut().find(|(g, _)| g == id) {
@@ -3871,6 +3944,10 @@ impl Loader {
         for e in &now.mods {
             let pin = (e.string("version").flatten(), e.string("hash").flatten());
             let row = self.rows.iter().position(|r| r.id == e.id);
+            // (a development mod stands in for it in this run: the profile's pin and switch of it are not the row's)
+            if row.is_some_and(|i| self.rows[i].dev) {
+                continue;
+            }
             if let (Some(store), (Some(v), Some(h))) = (&store, &pin) {
                 let dir = crate::store_disk::pin_dir(store, &e.id, v, h);
                 // (a mod not here yet is added while the game runs where the folder is watched: sync_mods)

@@ -1,12 +1,13 @@
 //! `mod run [folder] [-- game arguments]`: the dev loop. The mod is checked as `mod check` checks it (without
 //! `--types`), then the profile is played through the builder's own play path with the mod's folder linked in as a dev
 //! mod: [`PlayRequest::extra_mod_dirs`], which reaches the game as `LONGSHOT_DEV_MODS`. The game reads the folder where
-//! it is (the loader's `find_dev_mods`: in place of a mod of the same id in the profile, on with no list entry), and
+//! it is (the loader's `dev_over_profile`: in place of a mod of the same id in the profile, on with no list entry), and
 //! its sandbox reads it too. The game starts in dev mode (`--mod-dev`).
 //!
 //! Reloading on a change is the game's own: the loader watches every running folder script mod where its folder is
 //! (a folder outside the mods folder is walked every 2 s), so an edit reloads the mod with nothing more from here; a
-//! change of `mod.toml`, its sites or its `exefs/` waits for the next start, as for any mod. `HOS_MODS_WATCH=0` turns
+//! change of `mod.toml` waits for the next start, as for any mod (its own code, `sites.toml` or `exefs/`, is not built
+//! from here: the loader holds it). `HOS_MODS_WATCH=0` turns
 //! the watch off.
 //!
 //! The control bridge is on (`HOS_CONTROL`) at the profile's own address ([`crate::bridge::dev_address`]), so `mod

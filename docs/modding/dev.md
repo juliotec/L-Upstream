@@ -23,7 +23,7 @@ instead of being told by the builder.
 
 `Longshot.exe mod run [folder]` ([run](tools.md#run)) checks the mod, then plays the launcher profile through the
 builder with the mod's folder **linked in, not copied**: the game reads the folder where it is, in place of a mod of the
-same id in the profile. The game starts in dev mode (`--mod-dev`). The game reloads the mod when a file changes: a
+same id in the profile, which stays as it was ([what the two share](tools.md#run)). The game starts in dev mode (`--mod-dev`). The game reloads the mod when a file changes: a
 folder outside the profile's `mods/` is walked every 2 s. The command ends when the game does. `Longshot.exe mod reload`,
 `restart`, `log`, `status`, `eval` and `test --live` reach the running game ([the running game](tools.md#the-running-game)).
 

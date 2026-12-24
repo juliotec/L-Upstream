@@ -29,15 +29,14 @@ pub type Loading = Vec<modtool::LoadingMod>;
 /// What says the network permissions the player confirmed for a mod's copy (its id, its `"from"`).
 type Confirmed = dyn Fn(&str, &str) -> Vec<String> + Send + Sync;
 
-/// The mods the start loads, and which of them are development mods.
-pub type Read = (Loading, Vec<String>);
-
 /// The grants' bounds: the mods the start loads, read once and again when they change.
 pub struct Bounds {
-    /// What reads the mods the start loads ([`modtool::loading_mods`] for a profile) and the development mods' ids.
-    read: Box<dyn Fn() -> Read + Send + Sync>,
+    /// What reads the mods the start loads ([`modtool::loading_mods`] for a profile).
+    read: Box<dyn Fn() -> Loading + Send + Sync>,
+    /// The development mods' folders: a copy the reading chose in one of them has its network taken as confirmed.
+    dev: Vec<PathBuf>,
     /// The last reading (`None`: not read yet, or stale).
-    cached: std::sync::Mutex<Option<Read>>,
+    cached: std::sync::Mutex<Option<Loading>>,
     /// Told the id of a loaded mod whose required network the player has not confirmed (the builder asks).
     unconfirmed: Box<dyn Fn(&str) + Send + Sync>,
     /// The development mods said in the log.
@@ -108,12 +107,14 @@ impl GrantBounds for Bounds {
             return (self.system && take(&t, id, true, &mut b)).then_some(b);
         }
         let mut cached = self.cached.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (loading, dev) = cached.get_or_insert_with(|| (self.read)());
+        let loading = cached.get_or_insert_with(|| (self.read)());
         let l = loading.iter().find(|l| l.id == id)?;
         // (two copies of one id: refused, whichever the game would say it loads)
         let m = l.manifest.as_ref()?;
         let wanted = net_permissions(m);
-        let confirmed = if dev.iter().any(|d| d == id) {
+        // (by where the chosen copy is, never by its id: the profile's copy of a development mod's id, read while the
+        // folder's manifest was away in a save, is asked about as any other)
+        let confirmed = if l.dev.as_ref().is_some_and(|at| self.dev.iter().any(|d| at.starts_with(d))) {
             let mut said = self.dev_said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !wanted.is_empty() && !said.iter().any(|d| d == id) {
                 said.push(id.to_owned());
@@ -203,6 +204,7 @@ impl Bounds {
             let text = std::fs::read(&trust).ok().filter(|t| t.len() < api::loader::list::LIST_MAX);
             api::loader::trust::net_confirmed(text.as_deref(), id, from)
         };
+        let all: Vec<PathBuf> = dev.iter().chain(tested.iter().filter(|t| !dev.contains(t))).cloned().collect();
         Bounds::with(
             move || {
                 let play = |_: modtool::PlayRequest| std::process::ExitCode::FAILURE;
@@ -219,32 +221,24 @@ impl Bounds {
                     confirm: &confirm,
                 };
                 let list = list.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                let all = dev.iter().chain(tested.iter().filter(|t| !dev.contains(t))).cloned().collect();
-                let with = modtool::loading_mods(&cx, all, list.clone());
-                // (the development mods: the ids the profile alone does not load)
-                let devs = if dev.is_empty() {
-                    Vec::new()
-                } else {
-                    let own: Vec<String> =
-                        modtool::loading_mods(&cx, Vec::new(), list.clone()).into_iter().map(|l| l.id).collect();
-                    let named = modtool::loading_mods(&cx, dev.clone(), list).into_iter().map(|l| l.id);
-                    named.filter(|i| !own.contains(i)).collect()
-                };
-                (with, devs)
+                modtool::loading_mods(&cx, all.clone(), list)
             },
+            dev,
             confirmed,
             true,
         )
     }
 
-    /// Bounds over what `read` says the start loads (and which are development mods).
+    /// Bounds over what `read` says the start loads, with the development mods' folders `dev`.
     pub fn with(
-        read: impl Fn() -> Read + Send + Sync + 'static,
+        read: impl Fn() -> Loading + Send + Sync + 'static,
+        dev: Vec<PathBuf>,
         confirmed: impl Fn(&str, &str) -> Vec<String> + Send + Sync + 'static,
         system: bool,
     ) -> Bounds {
         Bounds {
             read: Box::new(read),
+            dev,
             cached: std::sync::Mutex::new(None),
             unconfirmed: Box::new(|_| {}),
             dev_said: std::sync::Mutex::new(Vec::new()),
@@ -426,7 +420,13 @@ mod tests {
         };
         put(&d.join("profile/mods/on"), "mooki/on");
         put(&d.join("dev/hud"), "mooki/hud");
-        std::fs::write(d.join("profile/profile.json"), r#"{"v":1,"mods":[{"id":"mooki/on","on":true}]}"#).unwrap();
+        // (installed too, and on: the development mod stands in for it)
+        put(&d.join("profile/mods/mooki/hud"), "mooki/hud");
+        std::fs::write(
+            d.join("profile/profile.json"),
+            r#"{"v":1,"mods":[{"id":"mooki/on","on":true},{"id":"mooki/hud","on":true}]}"#,
+        )
+        .unwrap();
         let list = Arc::new(std::sync::Mutex::new(std::fs::read(d.join("profile/profile.json")).ok()));
         let told = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let t2 = told.clone();
@@ -444,6 +444,45 @@ mod tests {
         assert!(b.bound_of("mooki/hud").is_some_and(|x| x.any), "a development mod: confirmed by the developer");
         assert_eq!(*told.lock().unwrap(), ["mooki/on"], "a development mod is never asked about");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A development mod's network is confirmed for the copy in its folder alone: a reading that chose the profile's
+    /// copy of the id (the folder's manifest away for a moment, in a save) asks about it, though the folder is named and
+    /// is a mod again by now.
+    #[test]
+    fn the_profiles_copy_never_has_a_dev_mods_network() {
+        let api = api::bindings::API_VERSION;
+        let text = format!(
+            r#"{{"id":"mooki/hud","name":"X","version":"1.0.0","api":"{api}","runtime":"js","entry":"main.js","permissions":["net:*"]}}"#
+        );
+        let manifest = Arc::new(api::manifest::parse(text.as_bytes(), api::manifest::Reader::Player).unwrap());
+        let named = std::env::temp_dir().join("dev").join("hud");
+        let chosen = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+        let told = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (c2, t2) = (chosen.clone(), told.clone());
+        let b = Bounds::with(
+            move || {
+                vec![modtool::LoadingMod {
+                    id: "mooki/hud".into(),
+                    manifest: Some(manifest.clone()),
+                    from: Some("content:1".into()),
+                    dev: c2.lock().unwrap().clone(),
+                }]
+            },
+            vec![named.clone()],
+            |_, _| Vec::new(),
+            false,
+        )
+        .on_unconfirmed(move |id| t2.lock().unwrap().push(id.to_owned()));
+        assert!(b.bound_of("mooki/hud").is_some_and(|x| !x.any), "the profile's copy: not confirmed");
+        assert_eq!(*told.lock().unwrap(), ["mooki/hud"], "asked about");
+        *chosen.lock().unwrap() = Some(named.with_file_name("hud2"));
+        b.stale();
+        assert!(b.bound_of("mooki/hud").is_some_and(|x| !x.any), "a folder only under test: not confirmed");
+        *chosen.lock().unwrap() = Some(named);
+        b.stale();
+        assert!(b.bound_of("mooki/hud").is_some_and(|x| x.any), "the folder's copy: confirmed by the developer");
+        assert_eq!(told.lock().unwrap().len(), 2, "which is not asked about");
     }
 
     /// A mod the test mode tests (`HOS_MOD_TESTS`) is known by its manifest and asked about, as a player's mod is: no
@@ -502,7 +541,7 @@ mod tests {
         let trust = api::loader::trust::path(&d.join("profile"));
         let from = {
             let mut g = b.cached.lock().unwrap();
-            let (loading, _) = g.get_or_insert_with(|| (b.read)());
+            let loading = g.get_or_insert_with(|| (b.read)());
             loading.iter().find(|l| l.id == "mooki/one").and_then(|l| l.from.clone()).expect("its copy's")
         };
         let yes = api::loader::trust::edit(None, "mooki/one", &from, "net", r#"["net:*"]"#).unwrap();

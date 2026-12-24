@@ -3120,6 +3120,282 @@ fn a_development_mod_loads_and_is_never_the_profiles() {
     assert!(text.contains("\"on\": false") && !text.contains("a/hud"), "{text}");
 }
 
+/// A start with the development mod in `dir` beside the profile's, its prompt drawn, its first frame done.
+fn mod_run(disk: &Arc<MemDisk>, dir: &str) -> (Loader, Services, Scripts) {
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(LoaderConfig { dev_mods: vec![dir.into()], ..config(disk, &[]) });
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    l.frame(&main, &mut services, &mut s);
+    (l, services, s)
+}
+
+/// #4482: `mod run <folder>` plays the folder, whatever the profile has of its id: a mod installed from a source, on or
+/// off, pinned to another version, and still when the launcher switches, updates or removes that one meanwhile. The
+/// profile's list stays as its writers left it.
+#[test]
+fn a_development_mod_stands_in_for_the_installed_mod_of_its_id() {
+    let (store, v12, v13) = pin_store();
+    for on in [true, false] {
+        let list = |version: &str, hash: &str, on: bool| {
+            pinned_profile(version, hash).replacen("\"on\": true", &format!("\"on\": {on}"), 1)
+        };
+        let mem = Arc::new(MemDisk::new());
+        mem.put("/p/mods/a/dev/mod.toml", script_mod("a/dev", ""));
+        mem.put("/p/mods/a/dev/main.js", "");
+        mem.put("/dev/copy/mod.toml", script_mod("owner/pinned", "").replace("1.0.0", "1.4.0"));
+        mem.put("/dev/copy/main.js", "");
+        mem.put("/p/profile.json", list("1.2.0", v12, on));
+        let disk: Arc<dyn Disk> = Arc::new(crate::store_disk::StoreDisk::new(Arc::clone(&mem) as Arc<dyn Disk>, store));
+        let main = MainThread::for_tests();
+        let mut services = Services::for_tests(Arc::clone(&disk));
+        let mut l = Loader::new(LoaderConfig {
+            disk,
+            switch: pin_switch,
+            dev_mods: vec!["/dev/copy".into()],
+            ..config(&mem, &[])
+        });
+        l.start(&main, &mut services);
+        let mut s = Scripts::default();
+        l.frame(&main, &mut services, &mut s);
+        l.frame(&main, &mut services, &mut s);
+        let plays = |l: &Loader, when: &str| {
+            let rows: Vec<&Row> = l.rows().iter().filter(|r| r.id == "owner/pinned").collect();
+            assert_eq!(rows.len(), 1, "installed on: {on}, {when}: one row of the id");
+            let r = rows[0];
+            assert_eq!(r.path, Path::new("/dev/copy"), "installed on: {on}, {when}: the folder given");
+            assert!(
+                r.dev && r.enabled && r.state == State::Running,
+                "installed on: {on}, {when}: {:?} {}",
+                r.state,
+                r.why
+            );
+            assert_eq!(l.manifest("owner/pinned").unwrap().version, Version::new(1, 4, 0));
+        };
+        plays(&l, "at the start");
+        assert_eq!(mem.text("/p/profile.json").unwrap(), list("1.2.0", v12, on), "the list as it was");
+
+        // (the launcher, while the game runs)
+        let removed = "{\"v\": 1, \"mods\": [{\"id\": \"a/dev\", \"path\": \"mods/a/dev\", \"on\": true}]}";
+        for (when, now) in [
+            ("switched", list("1.2.0", v12, !on)),
+            ("updated", list("1.3.0", v13, on)),
+            ("removed", removed.to_owned()),
+        ] {
+            mem.put("/p/profile.json", now.as_str());
+            l.tab().edit(Edit::ProfileChanged);
+            l.frame(&main, &mut services, &mut s);
+            l.frame(&main, &mut services, &mut s);
+            plays(&l, when);
+            assert!(l.profile_moved.is_empty(), "{when}: no restart offered for it: {:?}", l.profile_moved);
+            assert_eq!(mem.text("/p/profile.json").unwrap(), now, "{when}: the list as the launcher left it");
+        }
+        assert!(s.stopped.is_empty(), "{:?}", s.stopped);
+    }
+}
+
+/// #4482: the profile's entry of the mod a development mod stands in for keeps its place, switch and grants when the
+/// player switches the development mod, moves another mod, or is given a grant for the run.
+#[test]
+fn a_development_mod_leaves_the_profiles_entry_of_its_id_alone() {
+    let disk = Arc::new(MemDisk::new());
+    for id in ["a/one", "a/hud", "a/two"] {
+        disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, ""));
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    // (state.read, which the profile did not grant, is of the low risk: given with no prompt)
+    disk.put("/dev/hud/mod.toml", script_mod("a/hud", "\"state.read\", \"storage\""));
+    disk.put("/dev/hud/main.js", "");
+    let hud = "{\"id\":\"a/hud\",\"path\":\"mods/a/hud\",\"on\":false,\"granted\":[\"storage\"],\"x\":1}";
+    let text = format!("{{\"mods\":[{{\"id\":\"a/one\",\"on\":true}},{hud},{{\"id\":\"a/two\",\"on\":true}}]}}");
+    disk.put("/p/profile.json", text.as_str());
+    let (mut l, mut services, mut s) = mod_run(&disk, "/dev/hud");
+    let i = l.row("a/hud").unwrap();
+    assert!(l.rows()[i].dev && l.rows()[i].state != State::Waits, "{}", l.rows()[i].why);
+    assert_eq!(disk.text("/p/profile.json").as_deref(), Some(text.as_str()), "a run alone writes nothing");
+    let main = MainThread::for_tests();
+    let entry = |l: &str| {
+        let list = list::ModsList::parse(l.as_bytes()).unwrap();
+        let ids: Vec<String> = list.mods.iter().map(|m| m.id.clone()).collect();
+        let e = list.entry("a/hud").expect("the entry stays");
+        let raw = |k: &str| e.raw(k).map(str::to_owned);
+        (ids, e.enabled, raw("path"), raw("granted"), raw("unasked"), raw("x"))
+    };
+    let was = entry(&text);
+    let mut edit = |l: &mut Loader, e: Edit| {
+        l.tab().edit(e);
+        l.frame(&main, &mut services, &mut s);
+        entry(&disk.text("/p/profile.json").unwrap())
+    };
+    let switch = |on| Edit::Switch { id: "a/hud".into(), on };
+    assert_eq!(edit(&mut l, switch(false)), was);
+    assert_eq!(edit(&mut l, switch(true)), was);
+    let take = Edit::Permission { id: "a/hud".into(), name: "storage".into(), on: false };
+    assert_eq!(edit(&mut l, take), was, "a grant taken back lasts the run");
+    let now = edit(&mut l, Edit::MoveTo { id: "a/two".into(), to: "a/one".into() });
+    assert_eq!(now.0, ["a/two", "a/hud", "a/one"], "the player's move is kept, the entry in its place");
+    assert_eq!((now.1, &now.2, &now.3, &now.4, &now.5), (was.1, &was.2, &was.3, &was.4, &was.5));
+}
+
+/// #4482: a development mod in place of the profile's has the grants the profile keeps by id, as an update has: what
+/// more it requires is asked, and the unsafe tier, bound to a copy by the trust file, is asked for a changed one. The
+/// yes lasts the run: neither file changes.
+#[test]
+fn a_development_mod_is_granted_as_an_update_and_its_yes_lasts_the_run() {
+    let disk = Arc::new(MemDisk::new());
+    let perms = "\"input.write\", \"memory.write\"";
+    disk.put("/p/mods/a/hud/mod.toml", script_mod("a/hud", perms));
+    disk.put("/p/mods/a/hud/main.js", "1");
+    disk.put("/dev/hud/mod.toml", script_mod("a/hud", perms));
+    disk.put("/dev/hud/main.js", "2");
+    let list = "{\"mods\":[{\"id\":\"a/hud\",\"on\":true,\"granted\":[\"input.write\"]}]}";
+    let from = disk_from(&*disk, "/p/mods/a/hud");
+    let trust = format!("{{\"mods\":[{{\"id\":\"a/hud\",\"from\":\"{from}\",\"granted\":[\"memory.write\"]}}]}}");
+    disk.put("/p/profile.json", list);
+    disk.put("/p/trust.json", trust.as_str());
+    let (mut l, mut services, mut s) = mod_run(&disk, "/dev/hud");
+    assert!(l.rows()[0].dev && s.started.is_empty(), "{:?}", s.started);
+    let prompt = l.tab().snapshot(false).prompt.clone().expect("the game asks");
+    assert_eq!(prompt.asked.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["memory.write"]);
+    services.perms.borrow().answer(prompt.serial, true);
+    let main = MainThread::for_tests();
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started, ["a/hud"]);
+    l.trust_close(std::time::Duration::from_secs(5));
+    assert_eq!(disk.text("/p/profile.json").as_deref(), Some(list));
+    assert_eq!(disk.text("/p/trust.json").as_deref(), Some(trust.as_str()), "the installed copy's yes stays");
+}
+
+/// #4482: the profile's copy lacks a grant it requires, so an ordinary start holds it whole, and the mod that needs it
+/// too. The development mod in its place asks for nothing: both load, and nothing is asked for the copy left out.
+#[test]
+fn a_development_mod_is_not_held_for_the_installed_copys_missing_grant() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/hud/mod.toml", script_mod("a/hud", "\"memory.write\""));
+    disk.put("/p/mods/a/hud/main.js", "1");
+    disk.put("/p/mods/a/needs/mod.toml", script_mod("a/needs", "") + "dependencies = [\"a/hud\"]\n");
+    disk.put("/p/mods/a/needs/main.js", "");
+    disk.put("/dev/hud/mod.toml", script_mod("a/hud", ""));
+    disk.put("/dev/hud/main.js", "2");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/hud\",\"on\":true},{\"id\":\"a/needs\",\"on\":true}]}");
+    let (mut l, mut services, mut s) = mod_run(&disk, "/dev/hud");
+    // (a mod starts a frame after the one it needs)
+    l.frame(&MainThread::for_tests(), &mut services, &mut s);
+    for r in l.rows() {
+        assert!(r.kept_out.is_none() && l.row_loads(r), "{}: {:?} {}", r.id, r.state, r.why);
+    }
+    assert_eq!(s.started, ["a/hud", "a/needs"]);
+    assert!(l.tab().snapshot(false).prompt.is_none(), "nothing is asked for the copy left out");
+}
+
+/// #4482: a development mod with code of its own (`sites.toml`) in place of the profile's: held, as no build takes a
+/// development folder's code, and the row says what to do; an Accept leaves the installed copy's acceptance. One with no
+/// code runs, and the installed copy's patches, in the build behind its switch, are off with it.
+#[test]
+fn a_development_mods_own_code_is_held_and_says_what_to_do() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/hook/mod.toml", script_mod("a/hook", ""));
+    disk.put("/p/mods/a/hook/main.js", "1");
+    disk.put("/p/mods/a/hook/sites.toml", "[sites.one]\n");
+    disk.put("/dev/hook/mod.toml", script_mod("a/hook", ""));
+    disk.put("/dev/hook/main.js", "2");
+    disk.put("/dev/hook/sites.toml", "[sites.two]\n");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/hook\",\"on\":true}]}");
+    let hash = format!("sha256:{}", crate::system::hex(&crate::system::sha256(b"[sites.one]\n")));
+    let from = disk_from(&*disk, "/p/mods/a/hook");
+    let trust = format!("{{\"mods\":[{{\"id\":\"a/hook\",\"from\":\"{from}\",\"accepted\":\"{hash}\"}}]}}");
+    disk.put("/p/trust.json", trust.as_str());
+    disk.put(
+        "/g/mod_sites.txt",
+        format!("# mod_sites.txt 2: test\na/hook\t{hash}\tone\t3\tworker\tevent\tafter\t0\t-\t-\t-\t\n"),
+    );
+    let (mut l, mut services, mut s) = mod_run(&disk, "/dev/hook");
+    let held = |l: &Loader| {
+        let r = &l.rows()[0];
+        assert!(r.dev && r.state == State::Held, "{:?} {}", r.state, r.why);
+        assert!(r.why.contains("never a development folder's") && r.why.contains("the profile's mods/"), "{}", r.why);
+        assert!(!l.switch_on("a/hook"), "the installed copy's code is not switched on for it");
+        assert!(l.rebuild_needed().is_empty(), "no restart builds it in");
+    };
+    held(&l);
+    l.tab().edit(Edit::Accept { id: "a/hook".into() });
+    l.frame(&MainThread::for_tests(), &mut services, &mut s);
+    held(&l);
+    assert_eq!(disk.text("/p/trust.json").as_deref(), Some(trust.as_str()), "the installed copy's acceptance stays");
+
+    disk.put("/dev/plain/mod.toml", script_mod("a/hook", ""));
+    disk.put("/dev/plain/main.js", "3");
+    let (l, _, s) = mod_run(&disk, "/dev/plain");
+    assert_eq!(s.started, ["a/hook"], "{}", l.rows()[0].why);
+    assert!(!l.switch_on("a/hook"), "the installed copy's code is off with it");
+
+    // (an observe-only one, its sites the build's: it needs no yes and no build)
+    disk.put("/dev/watch/mod.toml", script_mod("a/hook", "\"hooks.observe\""));
+    disk.put("/dev/watch/main.js", "4");
+    disk.put("/dev/watch/sites.toml", "[sites.one]\n");
+    let (l, _, _) = mod_run(&disk, "/dev/watch");
+    assert!(l.rows()[0].dev && l.rows()[0].state != State::Held, "{}", l.rows()[0].why);
+}
+
+/// #4482: the mods that need the one replaced get the development mod: at its version, in either direction.
+#[test]
+fn a_mod_that_needs_the_one_replaced_gets_the_development_mod() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/lib/mod.toml", script_mod("a/lib", ""));
+    disk.put("/p/mods/a/lib/main.js", "");
+    for (id, need) in [("a/new", ">= 1.1.0"), ("a/old", "< 1.1.0")] {
+        disk.put(
+            format!("/p/mods/{id}/mod.toml"),
+            script_mod(id, "") + &format!("dependencies = [\"a/lib {need}\"]\n"),
+        );
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    disk.put("/dev/lib/mod.toml", script_mod("a/lib", "").replace("1.0.0", "1.1.0"));
+    disk.put("/dev/lib/main.js", "");
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"a/lib\",\"on\":false},{\"id\":\"a/new\",\"on\":true},{\"id\":\"a/old\",\"on\":true}]}",
+    );
+    let (l, _, _) = mod_run(&disk, "/dev/lib");
+    let state = |id: &str| l.rows()[l.row(id).unwrap()].state;
+    assert!(l.loads("a/lib") && l.loads("a/new"), "{:?} {:?}", state("a/lib"), state("a/new"));
+    assert_eq!(state("a/old"), State::NotLoaded, "the development mod's version is the one judged");
+}
+
+/// #4482: a folder of the emulators' layout too: one row of its id, the development one.
+#[test]
+fn a_development_mod_stands_in_for_an_emulators_layout_mod() {
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "grass");
+    disk.put("/dev/grass/romfs/x.bin", "x");
+    let (l, _, _) = mod_run(&disk, "/dev/grass");
+    let rows: Vec<(&str, &Path, bool)> = l.rows().iter().map(|r| (r.id.as_str(), r.path.as_path(), r.dev)).collect();
+    assert_eq!(rows, [("local/grass", Path::new("/dev/grass"), true)]);
+}
+
+/// #4482: two development folders of one id: neither loads, and the row names both, with an installed copy too (it is no
+/// way to choose between them).
+#[test]
+fn two_development_mods_of_one_id_are_refused() {
+    let disk = Arc::new(MemDisk::new());
+    for dir in ["/p/mods/a/hud", "/dev/first", "/dev/second"] {
+        disk.put(format!("{dir}/mod.toml"), script_mod("a/hud", ""));
+        disk.put(format!("{dir}/main.js"), "");
+    }
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/hud\",\"on\":true}]}");
+    let dev_mods = vec!["/dev/first".into(), "/dev/second".into()];
+    let mut l = Loader::new(LoaderConfig { dev_mods, ..config(&disk, &[]) });
+    l.scan();
+    assert_eq!(l.rows().len(), 1);
+    let r = &l.rows()[0];
+    assert_eq!(r.state, State::Broken, "{}", r.why);
+    assert!(r.why.contains("first") && r.why.contains("second"), "{}", r.why);
+}
+
 /// Without the builder's mod store (`LONGSHOT_MOD_STORE`) there are no source mods: one is left out, its entry kept,
 /// and nothing is unpacked or read for it.
 #[test]
