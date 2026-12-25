@@ -141,6 +141,7 @@ preset.
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
+| | View | Screen in the room, Third person: how the game is shown in the headset (shown with VR Headset on; [Headset](advanced.md#headset)) | Screen in the room |
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |

@@ -376,6 +376,9 @@ void empty_check() {
 
 struct TurfActorSnapshot {};
 struct FocalSnapshot {};
+namespace headset {   // (Third person's stamp, as vk_headset.h has it: the cut's job carries one)
+struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
+}
 #include "cut/occ_queues.inc"
 
 std::mutex replay_mu, ev_cpu_mu, submit_order_mu;

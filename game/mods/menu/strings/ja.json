@@ -1365,5 +1365,10 @@
   "Fill the screen": "画面いっぱい",
   "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "目の幅をメガネで見える範囲に合わせます。16:9より横長の画面では画面より狭くなります。",
   "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "目を16:9と同じように画面に合わせて伸縮します。16:9より横長の画面ではメガネで見える範囲より広く、16:10と4:3では狭くなります。",
-  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "16:9ではない画面で、まことのメガネが描く紫の目。見える範囲に合わせるは、ゲームが16:9用に決めたメガネで見える範囲と同じ幅に保ちます。画面いっぱいは、ゲームが16:9で描くように画面の幅に合わせます。より横長の画面では隠れたものが見えるのは目の中央だけで、16:10と4:3では目の両端のすぐ外側でも見えます。再起動後に適用されます。"
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "16:9ではない画面で、まことのメガネが描く紫の目。見える範囲に合わせるは、ゲームが16:9用に決めたメガネで見える範囲と同じ幅に保ちます。画面いっぱいは、ゲームが16:9で描くように画面の幅に合わせます。より横長の画面では隠れたものが見えるのは目の中央だけで、16:10と4:3では目の両端のすぐ外側でも見えます。再起動後に適用されます。",
+  "Screen in the room": "部屋のスクリーン",
+  "Third person": "三人称",
+  "The game on a screen in front of you.": "目の前のスクリーンにゲームを表示します。",
+  "The game around you: the game's camera turns and moves with your head.": "ゲームがあなたを囲みます：ゲームのカメラが頭の動きに合わせて回り、動きます。",
+  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "VRヘッドセット使用時：ゲームの表示方法。三人称では、次回の起動からヘッドセットの片目のサイズで描画します。"
 }

@@ -124,3 +124,42 @@ pub fn headset_eye() -> Option<(u32, u32)> {
     let got = unsafe { crate::host::hos_headset_eye(&raw mut w, &raw mut h) };
     (got != 0 && w != 0 && h != 0).then_some((w, h))
 }
+
+/// Third person's head for the game's camera (`hos_headset_head`, host/rx_backend.c; docs/dev/reference/headset.md#third-person).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeadsetHead {
+    /// Its number, from 1: the drawn picture is told by it ([`headset_drawn`]).
+    pub pose: u64,
+    /// Its turn in the room (x y z w): x right, y up, -z ahead.
+    pub turn: [f32; 4],
+    /// Its place in the room, metres from where the head was at the session's start or the last recenter.
+    pub place: [f32; 3],
+    /// The lens both eyes fit in, the margin with them: its half-width and half-height in tangents.
+    pub tan_x: f32,
+    /// See `tan_x`.
+    pub tan_y: f32,
+}
+
+/// The head's newest pose from the renderer's headset thread; `None` when the View is not Third person, no session runs,
+/// or there is no renderer. No OpenXR call, a short lock: any thread, at each camera update.
+#[must_use]
+pub fn headset_head() -> Option<HeadsetHead> {
+    let mut pose = 0u64;
+    let mut out = [0f32; 9];
+    // SAFETY: a local and nine floats the host writes.
+    let got = unsafe { crate::host::hos_headset_head(&raw mut pose, out.as_mut_ptr()) };
+    (got != 0 && pose != 0).then_some(HeadsetHead {
+        pose,
+        turn: [out[0], out[1], out[2], out[3]],
+        place: [out[4], out[5], out[6]],
+        tan_x: out[7],
+        tan_y: out[8],
+    })
+}
+
+/// The game's scene camera now copied for the GPU was drawn with `pose` (0: none, the game's own camera), its projection's
+/// `p00` and `p11`: the renderer gives the next present's picture that pose.
+pub fn headset_drawn(pose: u64, p00: f32, p11: f32) {
+    // SAFETY: plain values.
+    unsafe { crate::host::hos_headset_drawn(pose, p00, p11) }
+}

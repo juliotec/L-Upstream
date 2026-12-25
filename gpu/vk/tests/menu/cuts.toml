@@ -492,7 +492,7 @@ output = "commands == expected"
 [[pause_present.mutant]]
 name = "the headset takes the clean picture before the body is restored"
 replace = [
-  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);", ""],
-  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);\n        if (!present_pause_display && tex"],
+  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);", ""],
+  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);\n        if (!present_pause_display && tex"],
 ]
 output = "commands == expected"

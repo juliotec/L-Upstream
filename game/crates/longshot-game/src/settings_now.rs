@@ -1728,7 +1728,7 @@ type BeforeWrite = Box<dyn Fn(&Path) + Send>;
 static BEFORE_WRITE: Mutex<Option<BeforeWrite>> = Mutex::new(None);
 
 impl DocOptions {
-    /// With the VR Headset row on, the headset's eye size held as this run's Output resolution
+    /// With the VR Headset row on and its View Third person, the headset's eye size held as this run's Output resolution
     /// ([`crate::headset_size`]): in the run's layer, as `--set` holds a line (never written, its row locked), and said
     /// in the log. Before the start's snapshot ([`open`]); `eye` asks the runtime, only when its answer is taken.
     fn hold_headset_size(
@@ -1740,6 +1740,7 @@ impl DocOptions {
         let start = self.snapshot();
         let decision = crate::headset_size::for_run(
             start.headset != 0,
+            start.headset_view == 1,
             start.handheld_profile != 0,
             self.set_by_run("output_res"),
             prepare_only,
@@ -2243,7 +2244,7 @@ mod tests {
         let dir = scratch("headset-held");
         let file = dir.join("settings.toml");
         let d = DocOptions::from_text(
-            "headset=1\noutput_res=3840x2160\n",
+            "headset=1\nheadset_view=1\noutput_res=3840x2160\n",
             Some(file.clone()),
             options_store::area_decls(),
             None,
@@ -2276,7 +2277,7 @@ mod tests {
         use host_sys::settings_link::{LsCapabilities, fake_set};
         let caps = LsCapabilities { boot_output_w: 2064, boot_output_h: 2208, ..Default::default() };
         fake_set(Some(caps), None);
-        let d = doc("headset=1\n", &[]);
+        let d = doc("headset=1\nheadset_view=1\n", &[]);
         d.hold_headset_size(false, || Some((2064, 2208)));
         d.take_facts();
         assert!(d.file_line("output_res").is_none(), "no output_res saved: {}", d.file_text());
@@ -2293,7 +2294,7 @@ mod tests {
 
     #[test]
     fn a_headset_start_with_no_answer_or_its_row_off_keeps_the_saved_size() {
-        let d = doc("headset=1\noutput_res=3840x2160\n", &[]);
+        let d = doc("headset=1\nheadset_view=1\noutput_res=3840x2160\n", &[]);
         assert_eq!(d.hold_headset_size(false, || None), crate::headset_size::Decision::NoAnswer);
         assert!(!d.set_by_run("output_res"), "nothing held");
         assert_eq!((d.snapshot().output_res_w, d.snapshot().output_res_h), (3840, 2160));
@@ -2307,9 +2308,31 @@ mod tests {
         assert_eq!((off.snapshot().output_res_w, off.snapshot().output_res_h), (3840, 2160));
     }
 
+    /// The View Screen in the room keeps the player's Output resolution (main's 16:9 by default): the runtime is not
+    /// asked, nothing is held for the run, the row is not locked.
+    #[test]
+    fn screen_in_the_room_keeps_the_saved_size() {
+        for file in ["headset=1\noutput_res=3840x2160\n", "headset=1\nheadset_view=0\noutput_res=3840x2160\n"] {
+            let d = doc(file, &[]);
+            let mut asked = false;
+            let decision = d.hold_headset_size(false, || {
+                asked = true;
+                Some((2064, 2208))
+            });
+            assert!(!asked, "{file:?}: expected the runtime not opened, seen it asked");
+            assert_eq!(decision, crate::headset_size::Decision::ScreenInTheRoom, "{file:?}");
+            assert!(!d.set_by_run("output_res"), "{file:?}: expected nothing held for the run");
+            assert_eq!(
+                (d.snapshot().output_res_w, d.snapshot().output_res_h),
+                (3840, 2160),
+                "{file:?}: expected the saved size in the start's snapshot"
+            );
+        }
+    }
+
     #[test]
     fn a_size_the_run_sets_holds_over_the_headsets_eye() {
-        let d = doc("headset=1\n", &[("output_res".to_owned(), "1920x1080".to_owned())]);
+        let d = doc("headset=1\nheadset_view=1\n", &[("output_res".to_owned(), "1920x1080".to_owned())]);
         let mut asked = false;
         d.hold_headset_size(false, || {
             asked = true;

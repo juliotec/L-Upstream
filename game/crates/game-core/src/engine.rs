@@ -456,7 +456,8 @@ fn jitter_rows(g: &mut GuestCtx<'_>, rows: (Option<usize>, Option<usize>)) {
 /// A mod camera's lens (`camera.override`'s `lens`) put on the gameplay projection's rows in the registers, before the
 /// jitter: one load while no lens is on. The game's own projection in memory is kept, so culling sees its whole view.
 fn lens_rows(g: &mut GuestCtx<'_>, rows: (Option<usize>, Option<usize>), projection: u64) {
-    if !crate::camera::lens_on() {
+    // (Third person's lens is the eyes': an override's lens gives way, as its angle does: camera::head)
+    if !crate::camera::lens_on() || crate::camera::head::lens().is_some() {
         return;
     }
     let mut p = [0f32; 16];
@@ -492,7 +493,11 @@ fn add_jitter(g: &mut GuestCtx<'_>, rows: (Option<usize>, Option<usize>), j: [f3
 
 /// `jitter.viewRows` (after `ldp q21, q22`: rows 0 and 1 are in q19 and q20).
 fn on_jitter_view_rows(cx: &mut SiteCx<'_, '_>) -> i32 {
-    jitter_rows(cx.guest(), layout::JITTER_ROWS);
+    let g = cx.guest();
+    jitter_rows(g, layout::JITTER_ROWS);
+    // (Third person: the record's pose and the lens drawn, for the picture it makes: camera::head)
+    let record = g.x(layout::JITTER_VIEW_REG);
+    crate::camera::head::on_fill(g, record, layout::JITTER_ROWS);
     0
 }
 

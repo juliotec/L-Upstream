@@ -33,6 +33,7 @@ LIBRARY = "libfake_openxr.so"
 MANIFEST = "fake_openxr.json"
 LOADER = os.path.join("loader", "libopenxr_loader.so.1")
 HEADSET_ON = "system/graphics:headset=1"
+THIRD_PERSON = "system/graphics:headset_view=1"   # (smoke --headset --view third: docs/dev/reference/headset.md#third-person)
 
 
 def say(text, err=False):
@@ -296,6 +297,7 @@ LIT = 16             # (a pixel is lit when a channel is over this: the room is 
 SCREEN_MIN = 0.02    # (the screen covers at least this share of an eye: main's is 70 degrees wide, about 0.2)
 ROOM_LIT_MAX = 0.005  # (round the screen's rectangle the room is black: at most this share lit)
 PICTURE_LIT_MIN = 0.25  # (the game's picture lights at least this share of the screen; a fade from black lights almost none)
+EYE_COVERED_MIN = 0.99   # (Third person: a projection view covers each eye whole, the margin round it)
 COLOURS_MIN = 16     # (and has at least this many colours, at 32 levels a channel: not one flat colour)
 SPREAD_MIN = 6.0     # (and its brightness spreads at least this much, its standard deviation in 0-255)
 ROOM_MIN = 0.10      # (the room is seen round the screen: at least this share of the eye outside its rectangle)
@@ -474,6 +476,37 @@ def picture_rows(fake_log, folder):
     return rows
 
 
+def third_picture_rows(fake_log, folder):
+    """The report's rows for the dumps of each eye in Third person: the game's world over the whole eye (a projection
+    layer, no room round it), lit, many colours"""
+    rows = []
+    info = dumps_of(fake_log)
+    for eye in ("left", "right"):
+        d = info.get(eye)
+        path = os.path.join(folder, "dump1-%s.ppm" % eye)
+        pic = read_ppm(path)
+        rows.append((bool(d and pic), "the %s eye's dump was written" % eye,
+                     "expected %s and the runtime's line about it, saw %s" % (path, "the file" if pic else "no file")
+                     + ("" if d else ", no line")))
+        if not (d and pic):
+            continue
+        views = [x for x in d["layers"] if x["kind"] == "projection"]
+        share = sum(x["pixels"] for x in views) / (d["w"] * d["h"])
+        rows.append((share >= EYE_COVERED_MIN, "the %s eye: the game's world all over it (a projection view)" % eye,
+                     "expected a projection layer over %.0f%% of the eye or more, saw %s over %.1f%%"
+                     % (EYE_COVERED_MIN * 100, "+".join(x["kind"] for x in d["layers"]) or "no layer", share * 100)))
+        whole = {"pixels": d["w"] * d["h"], "x0": 0, "x1": d["w"] - 1, "y0": 0, "y1": d["h"] - 1,
+                 "u0": 0, "u1": 1, "v0": 0, "v1": 1}
+        p = screen_picture(pic, whole)
+        rows.append((p["lit"] >= PICTURE_LIT_MIN, "the %s eye: the world is lit, not black" % eye,
+                     "expected at least %.0f%% of the eye lit, saw %.1f%%" % (PICTURE_LIT_MIN * 100, p["lit"] * 100)))
+        rows.append((p["colours"] >= COLOURS_MIN and p["spread"] >= SPREAD_MIN,
+                     "the %s eye: the world is a picture, not one flat colour" % eye,
+                     "expected %d colours or more and a brightness spread of %.0f or more, saw %d and %.1f"
+                     % (COLOURS_MIN, SPREAD_MIN, p["colours"], p["spread"])))
+    return rows
+
+
 def pad_presses(lines):
     """From an input recording's lines (ls-input-recording: JSON a line), the pad lines with a face button and ZR held and
     the left stick pushed up: what the test's presses make of the game's controller No.1. The right controller's lower
@@ -493,9 +526,10 @@ def pad_presses(lines):
     return out
 
 
-def report(fake_log, game_log, recording, folder):
+def report(fake_log, game_log, recording, folder, third=False):
     """A headset smoke run's report, game-free: fake_log and game_log the text of the runtime's and the game's logs,
-    recording the input recording's lines, folder where the dumps are. A list of (passed, what, expected and seen)"""
+    recording the input recording's lines, folder where the dumps are; third: the View Third person. A list of (passed,
+    what, expected and seen)"""
     totals = [line for line in fake_log.splitlines() if " frames ended (" in line]
     ended = 0
     if totals:   # (every 10 s and when the session ends; a short run that ends untidily may have none: the first frame's line)
@@ -510,10 +544,8 @@ def report(fake_log, game_log, recording, folder):
     rows = [
         ("Longshot fake headset" in game_log, "the game reached the fake runtime",
          "expected `vk: headset: OpenXR runtime Longshot fake headset` in its log, saw none"),
-        ("the Output resolution this run is the headset's" in game_log, "the run's Output resolution is the eye's",
-         "expected `game: the Output resolution this run is the headset's, ...` in its log (the start's ask of the "
-         "eye size: host/headset_eye.c), saw %s" % (next((l.strip() for l in game_log.splitlines()
-                                                          if "headset: no eye size" in l), "none"))),
+        # (the start's picture: Screen in the room keeps the saved Output resolution, Third person takes the eye's size)
+        start_row(game_log, third),
         ("session state FOCUSED" in fake_log, "the headset's session reached FOCUSED",
          "expected `session state FOCUSED` in the runtime's log, saw none"),
         (ended > 0, "frames were ended", "expected 1 or more, saw %d" % ended),
@@ -527,9 +559,37 @@ def report(fake_log, game_log, recording, folder):
          "expected a face button, ZR and the left stick up together in its input recording, saw %s"
          % ("%d lines" % len(pressed) if pressed else "none")),
     ]
-    return rows + picture_rows(fake_log, folder)
+    if not third:
+        return rows + picture_rows(fake_log, folder)
+    projections = 0
+    if totals:
+        try:
+            projections = int(totals[-1].split(" quad, ")[1].split(" projection")[0])
+        except (IndexError, ValueError):
+            projections = 0
+    rows += [
+        ("camera: third person: the head on camera zero" in game_log, "the head drives the game's camera",
+         "expected `camera: third person: the head on camera zero` in its log, saw %s"
+         % next((l.strip() for l in game_log.splitlines() if "camera: third person" in l), "none")),
+        (projections > 0, "the eyes were shown as projection views", "expected 1 or more projection layers ended, saw %d"
+         % projections),
+    ]
+    return rows + third_picture_rows(fake_log, folder)
 
 
-def verdict(fake_log, game_log, recording, folder):
+def start_row(game_log, third):
+    """The start's Output resolution: the eye's size in Third person, the saved one on the screen in the room"""
+    seen = next((l.strip() for l in game_log.splitlines() if "game: the " in l and "Output resolution" in l), "none")
+    if third:
+        return ("the Output resolution this run is the headset's" in game_log, "the run's Output resolution is the eye's",
+                "expected `game: the Output resolution this run is the headset's, ...` in its log (the start's ask of the "
+                "eye size: host/headset_eye.c), saw %s" % seen)
+    return ("with the View Screen in the room: the Output resolution as saved" in game_log,
+            "the start keeps the saved Output resolution (Screen in the room)",
+            "expected `game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved` "
+            "in its log, saw %s" % seen)
+
+
+def verdict(fake_log, game_log, recording, folder, third=False):
     """The report's failures, each "<what>: <expected and seen>"; [] is a PASS"""
-    return ["%s: %s" % (what, detail) for ok, what, detail in report(fake_log, game_log, recording, folder) if not ok]
+    return ["%s: %s" % (what, detail) for ok, what, detail in report(fake_log, game_log, recording, folder, third) if not ok]

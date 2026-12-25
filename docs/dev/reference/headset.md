@@ -1,7 +1,7 @@
 # Headset
 
-The **VR Headset** row (key `headset`) shows the game in an OpenXR headset: on a screen set in the room, at the headset's own rate, whatever
-the game's. The code is `gpu/vk/vk_headset.cpp` (the runtime, the session and its thread), `gpu/vk/vk_headset_picture.cpp`
+The **VR Headset** row (key `headset`) shows the game in an OpenXR headset: on a screen set in the room, or around the player
+([Third person](#third-person)), at the headset's own rate, whatever the game's. The code is `gpu/vk/vk_headset.cpp` (the runtime, the session and its thread), `gpu/vk/vk_headset_picture.cpp`
 (the game's picture, copied on the thread that presents) and `gpu/vk/headset_rules.h` (the decisions, checked without a
 game by `gpu/vk/tests/headset/headset_rules.cpp`). `gpu/vk/vk_headset.h` is all the rest of the renderer calls.
 
@@ -55,7 +55,8 @@ with one blit in the frame's recording, at most as wide as an eye's recommended 
 thread takes the newest one the replay's timeline says is done, so it never waits for the game, and the game never waits
 for it: with no image free, that frame's picture is left out.
 
-With the row on, the run's **Output resolution is the headset's eye size**, for that run only. The settings' first read
+With the row on and the [View](#third-person) **Third person**, the run's **Output resolution is the headset's eye size**, for that run
+only (Screen in the room keeps the player's, 16:9 by default: a screen in the room is a screen). The settings' first read
 (`game/crates/longshot-game/src/headset_size.rs`, from `settings_now.rs` `open`, before the start's snapshot) asks the
 runtime once (`host/headset_eye.c`: the loader, an instance with no extension, the HMD system, its PRIMARY_STEREO views,
 the instance destroyed; no session) and holds the larger of the two eyes' recommended sizes as `output_res` in the run's
@@ -64,7 +65,9 @@ keeps the player's, and the row is locked for the run. The size is `wide_size::h
 multiple of 8, as narrow as 3:4 (narrower keeps its width with fewer rows), past 5120 x 2160's pixels (the most a
 picture takes by default) fewer with the shape kept. An output of a shape of its own draws that shape, so the picture
 is the eye's size and shape, on the monitor's window too. The row's lock says the headset set it (`SET_BY_HEADSET`).
-Not asked: the row off, a run that sets `output_res` itself, the Handheld profile, the builder's shader preparation.
+Not asked: the row off, the View Screen in the room (`game: the VR Headset row is on with the View Screen in the room:
+the Output resolution as saved`), a run that sets `output_res` itself, the Handheld profile, the builder's shader
+preparation. The View is the start's: a change takes the picture's shape at the next start.
 The log has a `headset: asking ...` line, then `headset: the eye size WxH ...` or `headset: no eye size (why)`. No
 loader, runtime or headset answering, or a size under 640 x 360: the Output resolution as the player has it. The
 renderer's start makes its own instance after, as without it; a start that then gives up (`vk: headset: ...: off this
@@ -79,6 +82,71 @@ sides and corners in the middle of the picture instead of out at its edges ([its
 What is drawn at the window is not in it: the Insert menu, mod overlays, the Window scaling filter and the mods'
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
 the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation, and V-Sync Auto is Off.
+
+## Third person
+
+The **View** row (key `headset_view`, beside VR Headset, shown with it on): **Screen in the room** (0, the default) is the
+screen above; **Third person** (1) puts the game around the player, the game's camera turned and moved by the head, each
+eye cut from the one picture. Read live by the headset's thread (each frame) and the game's camera (each update): a change
+shows at once. The picture's shape is the start's: the eye's in Third person ([the picture](#the-picture)). With the VR
+Headset row off the View's line is left alone and nothing of it runs. `dev.py smoke --headset --view third` runs it with
+[the fake headset](fake-headset.md): the eye's size at the start, the head on the camera, projection views ended, each eye's
+dump the world over the whole eye.
+
+**The head, numbered.** At each frame it runs, the headset's thread locates the head for when a picture drawn now will be
+shown: the frame's display time plus a lead (`headset_rules.h lead_step`: after each new picture is first shown, a quarter
+of the way to the gap between its display and the time its pose was located for; 0 to 100 ms). It numbers the pose and
+keeps the last 64, with the lens both eyes fit in: each eye's FOV as a box in the head's tangent space (`eye_box`; an eye
+turned from the head, a canted display, by its four corner rays turned into the head's frame), the widest side each way
+of both (`enclosing`), times `kThirdMargin` (1.05: what a turn may show before its picture). `mkwvk_headset_head` hands
+the newest to the game (`host/rx_backend.c hos_headset_head`): a short lock and no OpenXR call, so a runtime that stalls
+holds no game thread. While the session does not render (the headset taken off) the game has no pose: its camera is the
+game's again.
+
+**The game's camera** (`game/crates/game-core/src/camera/head.rs`). At the end of `camera.view`'s chain
+(`debug::free_view`, after a mod's override and the free camera, before the matrix is recorded for the mods), camera
+zero's view takes the newest pose on top of whatever won: its eye, yaw and pitch kept, its roll left out, the head's turn
+after them and its place, metre for metre, along the camera's level axes. At `camera.lens` camera zero (an event's
+camera too) takes the lens both eyes fit in, whole (`exact_angle`: the half-height the taller of the lens's and its
+half-width over the picture's shape, at most the game's 140 degrees, said once in a warn line): no mods' factor, no
+override's angle or lens, not opened for a taller picture; the mods watching the camera are told the angle drawn. The
+game builds its projection and culls with that angle, so what it culls holds both eyes' views and their margin. A camera
+update that finds the head's own matrix in the view (the site run again before the game built it anew) keeps it, never
+putting the head on top of itself. Not in a movie, at the title or the file select, nor while a map loads: the game's
+camera is drawn as it is. Play, events and cutscenes, and the pause menu are drawn from the game's camera with the head on
+it (the game's state's play, event and paused modes; an event in which Link does not update for 90 s reads as the title
+there, and the head lets go). The log says when the head starts and stops driving and why
+(`camera: third person: ...`), and every 10 s the camera's turn from the game's and the lens.
+
+**Which picture has which head.** Each camera update of camera zero's view is kept, its pose (0: the game's own) and the
+matrix written, in a ring of 8. At the fill that copies each view record for the GPU (`jitter.viewRows`, x28 the record,
+its draw view the 3x4 at +0x00) a record whose draw view is bit for bit one of the ring's is camera zero's: its pose and
+the projection's P00 and P11 (the lens drawn) go to the renderer (`mkwvk_headset_drawn`). The game's present takes the
+newest one (`stamp_now`; older than 250 ms, `headset_rules.h stamp_fresh`: none) into its job; `headset::present` keeps it
+with the picture's copy, and the headset's thread finds its pose once as the picture comes, so a picture keeps its pose
+however long it is shown (a stall). The game's 10 s line counts the fills that found the newest decision and those that
+found an older one, and warns when none was found; the renderer's counts presents that took a pose a present before had
+and poses no present took (each a picture posed a frame off).
+
+**The eyes.** A picture with a pose that is still kept is shown as a projection layer of two views on its swapchain: each
+view posed where that head was, at its eye's place; its rectangle the eye's box of the picture widened by the margin and
+kept inside it, whole pixels outward; its FOV those pixels' (`eye_cut`). The runtime turns it to the head at display. Both
+eyes see the same picture (no parallax): stereo is later. A runtime whose FOV is fixed (`fovMutable` false) gets each
+eye's located FOV exactly, its rectangle to the nearest pixel; when its eyes are also turned no rectangle of one picture is
+an eye's view: said once (`vk: headset: third person: the runtime fixes each eye's FOV and the eyes are turned ...`), and
+the game stays on the screen in the room that run. A picture with no pose (the game's own camera, a stale stamp, a pose
+no longer kept) is the screen in the room, put in front of the head when the views end.
+
+Every 10 s: `vk: headset: third person: 900 frames head-tracked, 0 on the screen; pictures shown 3.3 ms after their pose's
+time (lead 33.5 ms), turned 0.04 degrees on average to their display (most 0.14), past an eye's view in 0 frames; presents
+that took a pose again 0, poses no present took 0` (the fake headset's numbers). The first is what the lead missed by; a
+frame past an eye's view shows black at that edge: the head turned past the margin before its picture was shown. A runtime
+that fixes the FOV has no margin: any turn before display shows its edge. A recenter moves the room: the two or three
+pictures in flight from before it are shown once from the old room, one jump.
+
+The culling's apex is the drawn camera's: in mono it culls, draws and is each eye's view, which the runtime turns and
+never shifts, so nothing at an eye's edge is culled that the picture holds. Stereo's two eyes beside it will need the
+apex pulled back by half their distance over the lens's tangent.
 
 ## The controllers
 
@@ -172,7 +240,8 @@ atomically (`hos_headset_rumble_side`), headset or not.
 
 ## The thread
 
-It ends a frame each time the runtime asks for one, with one quad layer: the screen, 70 degrees wide from 3.5 m, level, set
+It ends a frame each time the runtime asks for one, with one layer: in Third person a projection layer of the eyes while
+the picture has a pose ([Third person](#third-person)), else a quad: the screen, 70 degrees wide from 3.5 m, level, set
 in front of the head when the first frame is shown, after the headset was taken off, and after a recenter. The quad's
 swapchain is written only when there is a newer picture; a runtime shows the image released last. Before the first picture
 the screen is black, so a frame always has a layer.

@@ -339,6 +339,15 @@ extern float hos_screen_ratio;
    headset answers, said in the log. It reads no setting: the settings' first read asks it once, with the VR Headset
    row on. */
 int hos_headset_eye(uint32_t *w, uint32_t *h);
+/* host/rx_backend.c: Third person (docs/dev/reference/headset.md#third-person): the head's newest pose for the game's
+   camera, from the renderer's headset thread: its number in *pose (from 1), and in out its turn in the room (x y z w: x
+   right, y up, -z ahead), its place (x y z, metres) and the lens both eyes fit in (its half-width and half-height in
+   tangents). 1 filled, 0 none (the View not Third person, no session running, no renderer). No OpenXR call: a short
+   lock, held elsewhere only to copy. */
+int hos_headset_head(uint64_t *pose, float out[9]);
+/* host/rx_backend.c: the game's scene camera now copied for the GPU was drawn with pose (0: none, the game's own camera),
+   and the projection's P00 and P11: the next present's picture is that pose's. */
+void hos_headset_drawn(uint64_t pose, float p00, float p11);
 /* host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
    `volatile uint64_t`). */
 extern volatile uint64_t hos_wide_out;

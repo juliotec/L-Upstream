@@ -104,6 +104,26 @@ struct State {
     XrTime place_at = 0;         // (and again from then on: the runtime's recenter; 0 none)
     XrTime aims_jump_at = 0;     // (the same recenter, for the controllers: their poses jump from then on; 0 none)
     rules::Pose place{{}, {0, 0, -rules::kScreenMetres}};
+    // Third person (the headset's thread's): the eyes as located for the frame, their boxes, the picture in the swapchain's
+    // pose, whether the frame before projected, and what the 10 s line says
+    bool fov_fixed = false;      // (the runtime's FOV is not mutable: every view at exactly the located FOV)
+    bool fixed_turned = false;   // (and an eye is turned: no rectangle cuts it: Third person on the screen this run)
+    rules::Fov eye_fov[2];
+    rules::Quat eye_turn[2];
+    rules::Vec3 eye_place[2];    // (each eye's place from the head, metres)
+    bool eyes_known = false;
+    Stamp shown_head;            // (the picture in the screen's swapchain: its stamp, and the pose it names, found once as it
+    rules::Pose shown_pose;      // came, so it keeps it while it is shown however long the game stalls)
+    XrTime shown_pose_at = 0;
+    bool shown_posed = false;
+    bool projecting = false;
+    uint64_t first_shown = 0;    // (the newest pose a picture of it was shown for: the lead learns from each new one)
+    int64_t lead = 0;            // (how far ahead of a frame's display the pose is located, ns)
+    struct {
+        int frames = 0, past = 0, flat = 0;
+        double after_ms = 0, turned = 0, turned_most = 0;
+        std::chrono::steady_clock::time_point at{};
+    } said;
 };
 State& st() {
     static State& s = *new State;   // (never destroyed: the thread may outlive a close that gave up)
@@ -335,6 +355,7 @@ bool make_session() {
         s.blend = rules::pick<XrEnvironmentBlendMode>({XR_ENVIRONMENT_BLEND_MODE_OPAQUE}, {modes, modes + n}, modes[0]);
     XrViewConfigurationProperties vp{XR_TYPE_VIEW_CONFIGURATION_PROPERTIES};
     xrGetViewConfigurationProperties(s.instance, s.system, kViews, &vp);
+    s.fov_fixed = !vp.fovMutable;   // (Third person: each eye's view at exactly its located FOV)
     XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES};
     if (XR_FAILED(xrGetSystemProperties(s.instance, s.system, &sp))) return give_up("no system properties");
     // (the screen is narrower than an eye's view, so a picture as wide as the eye's recommended one is finer than the display)
@@ -345,6 +366,175 @@ bool make_session() {
          views[0].recommendedImageRectWidth, views[0].recommendedImageRectHeight, vp.fovMutable ? "mutable" : "fixed", (int)s.format,
          formats.size(), dev.headset_queue ? "on a queue of its own" : "on the replay's queue");
     return true;
+}
+
+// ---- Third person: the head's pose for the game's camera, numbered (docs/dev/reference/headset.md#third-person) ----
+
+constexpr int kPoses = 64;                       // (the poses kept: a picture's pose is found here by its number)
+
+struct HeadPose {
+    uint64_t n = 0;
+    rules::Pose head;   // (in the room, LOCAL)
+    XrTime at = 0;      // (the time it was located for)
+};
+/// What the game's threads and the headset's share: a leaf lock, never held across an OpenXR call
+struct Third {
+    std::mutex mu;
+    HeadPose poses[kPoses];   // (pose n at n % kPoses)
+    uint64_t newest = 0;
+    rules::Lens lens;         // (both eyes' lens with the margin: the game's camera is drawn with it)
+    bool driving = false;     // (the View is Third person, the session running, a pose located: mkwvk_headset_head answers)
+    Stamp drawn;              // (the newest fill's: mkwvk_headset_drawn)
+    int64_t drawn_at = 0;     // (its time, ns: now_ns)
+    // (for the 10 s line: whether each present took the fill of its own frame. taken: the pose the last present took;
+    // repeats: presents that took a pose a present before had; skips: fills of a pose no present took before the next)
+    uint64_t taken = 0;
+    int repeats = 0, skips = 0;
+};
+Third& third() {
+    static Third& t = *new Third;   // (never destroyed: a game thread may ask at exit)
+    return t;
+}
+int64_t now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+rules::Quat quat(const XrQuaternionf& q) { return {q.x, q.y, q.z, q.w}; }
+rules::Vec3 vec(const XrVector3f& v) { return {v.x, v.y, v.z}; }
+XrQuaternionf xr(const rules::Quat& q) { return {q.x, q.y, q.z, q.w}; }
+XrFovf xr(const rules::Fov& f) { return {f.left, f.right, f.up, f.down}; }
+
+/// Is the View Third person now (the row, read live)
+bool third_asked() { return settings_now().headset_view == 1; }
+
+/// The game's camera has no head this frame: the View is Screen in the room, the session not running, or no eyes
+void third_off() {
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    t.driving = false;
+}
+
+/// Each eye as located at time, in the head's space: its FOV, turn and place; false when the runtime has none
+bool locate_eyes(XrTime time) {
+    State& s = st();
+    XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+    li.viewConfigurationType = kViews;
+    li.displayTime = time;
+    li.space = s.head;
+    XrViewState vs{XR_TYPE_VIEW_STATE};
+    XrView v[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    uint32_t n = 0;
+    if (XR_FAILED(xrLocateViews(s.session, &li, &vs, 2, &n, v)) || n != 2 || !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT))
+        return s.eyes_known;   // (the ones before, if any: the eyes do not move in the head)
+    for (int e = 0; e < 2; e++) {
+        s.eye_fov[e] = {v[e].fov.angleLeft, v[e].fov.angleRight, v[e].fov.angleUp, v[e].fov.angleDown};
+        s.eye_turn[e] = quat(v[e].pose.orientation);
+        s.eye_place[e] = vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT ? vec(v[e].pose.position) : rules::Vec3{};
+    }
+    return s.eyes_known = true;
+}
+
+/// The head for the game's camera, located for when a picture drawn now is shown (the frame's display time plus the lead; period
+/// the runtime's frame period, the lead's start): a
+/// new numbered pose, and the lens both eyes fit in. A fixed FOV with a turned eye cannot be cut: said once, the game's camera
+/// as it is
+void third_head(XrTime display, XrDuration period) {
+    State& s = st();
+    // (before any picture was shown: a pose two frames ahead, about what a picture takes, so the first pictures are near
+    // their display; the lead then learns from each new one)
+    if (!s.first_shown && !s.lead) s.lead = 2 * std::clamp<XrDuration>(period, 0, rules::kLeadMostNs / 2);
+    if (!locate_eyes(display)) return third_off();
+    if (s.fov_fixed && (rules::eye_turned(s.eye_turn[0]) || rules::eye_turned(s.eye_turn[1]))) {
+        if (!s.fixed_turned)
+            logf_at(log_warn, "vk: headset: third person: the runtime fixes each eye's FOV and the eyes are turned from the head (canted "
+                              "displays): no rectangle of one picture is an eye's view; the game stays on the screen in the room this run");
+        s.fixed_turned = true;
+        return third_off();
+    }
+    XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
+    const XrTime at = display + s.lead;
+    if (XR_FAILED(xrLocateSpace(s.head, s.room, at, &l)) || !(l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
+        return third_off();
+    rules::Pose head{quat(l.pose.orientation), {}};
+    if (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) head.place = vec(l.pose.position);
+    const rules::Lens lens = rules::enclosing(rules::eye_box(s.eye_fov[0], s.eye_turn[0]), rules::eye_box(s.eye_fov[1], s.eye_turn[1]),
+                                              rules::kThirdMargin);
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    const uint64_t n = ++t.newest;
+    t.poses[n % kPoses] = {n, head, at};
+    t.lens = lens;
+    t.driving = true;
+}
+
+/// Pose n, if it is still kept
+bool pose_of(uint64_t n, HeadPose& out) {
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    const HeadPose& p = t.poses[n % kPoses];
+    if (!n || p.n != n) return false;
+    return out = p, true;
+}
+
+/// The picture in the screen's swapchain as each eye's view of it: two projection views, posed where the picture's head was
+/// (each at its eye's place), each the eye's rectangle of the picture and the FOV of it. false: it has no pose (the game's own
+/// camera, a pose no longer kept), or an eye cannot be cut from it: the screen in the room instead
+bool third_views(XrTime display, XrCompositionLayerProjectionView views[2]) {
+    State& s = st();
+    const Stamp& h = s.shown_head;
+    if (!s.eyes_known || s.fixed_turned || !s.shown_posed || !(h.p00 > 0.05f) || !(h.p11 > 0.05f)) return false;
+    const HeadPose drawn{h.pose, s.shown_pose, s.shown_pose_at};
+    const rules::Lens pic{1 / h.p00, 1 / h.p11};
+    rules::Cut cut[2];
+    for (int e = 0; e < 2; e++) {
+        cut[e] = rules::eye_cut(rules::eye_box(s.eye_fov[e], s.eye_turn[e]), s.eye_fov[e], rules::kThirdMargin, pic, s.screen.w,
+                                s.screen.h, s.fov_fixed);
+        if (!cut[e].ok) return false;
+    }
+    for (int e = 0; e < 2; e++) {
+        const rules::Vec3 at = rules::eye_place(drawn.head, s.eye_place[e]);
+        views[e] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+        views[e].pose = {xr(drawn.head.turn), {at.x, at.y, at.z}};
+        views[e].fov = xr(cut[e].fov);
+        views[e].subImage.swapchain = s.screen.chain;
+        views[e].subImage.imageRect = {{cut[e].x, cut[e].y}, {cut[e].w, cut[e].h}};
+    }
+    // (what the line says: how long after its pose's time the picture is shown (the lead's miss), the turn since, and whether
+    // an eye sees past its view)
+    XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
+    if (XR_SUCCEEDED(xrLocateSpace(s.head, s.room, display, &l)) && (l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+        const rules::Quat since = rules::turn_after(rules::turn_back(drawn.head.turn), quat(l.pose.orientation));
+        const double turned = rules::turn_degrees(since);
+        bool past = false;
+        for (int e = 0; e < 2; e++) past = past || rules::past_edge(s.eye_fov[e], rules::turn_after(since, s.eye_turn[e]), cut[e].fov);
+        s.said.past += past, s.said.turned += turned, s.said.turned_most = std::max(s.said.turned_most, turned);
+    }
+    s.said.after_ms += (display - drawn.at) / 1e6, s.said.frames++;
+    if (h.pose > s.first_shown) s.first_shown = h.pose, s.lead = rules::lead_step(s.lead, display - drawn.at);
+    return true;
+}
+
+/// Every 10 s while Third person draws: the frames, how long after their pose's time the pictures were shown (what the lead
+/// missed by), the turn to their display, the frames an eye saw past its view (black at its edge), and the presents that
+/// took another frame's pose
+void third_line() {
+    State& s = st();
+    const auto now = std::chrono::steady_clock::now();
+    if (s.said.at == std::chrono::steady_clock::time_point{}) s.said.at = now;
+    if (now - s.said.at < std::chrono::seconds(10) || !(s.said.frames + s.said.flat)) return;
+    int repeats, skips;
+    {
+        Third& t = third();
+        std::lock_guard lk(t.mu);
+        repeats = t.repeats, skips = t.skips, t.repeats = t.skips = 0;
+    }
+    const int n = std::max(s.said.frames, 1);
+    logf("vk: headset: third person: %d frames head-tracked, %d on the screen; pictures shown %.1f ms after their pose's time "
+         "(lead %.1f ms), turned %.2f degrees on average to their display (most %.2f), past an eye's view in %d frames; presents "
+         "that took a pose again %d, poses no present took %d",
+         s.said.frames, s.said.flat, s.said.after_ms / n, s.lead / 1e6, s.said.turned / n, s.said.turned_most, s.said.past,
+         repeats, skips);
+    s.said = {};
+    s.said.at = now;
 }
 
 // ---- the headset's thread ----
@@ -469,6 +659,10 @@ bool show_newest() {
     if (!show(&p)) return false;   // (not given back: the GPU may still read it)
     picture_give();
     s.shown = p.value;
+    s.shown_head = p.head;
+    HeadPose hp;
+    s.shown_posed = pose_of(p.head.pose, hp);
+    s.shown_pose = hp.head, s.shown_pose_at = hp.at;
     return true;
 }
 
@@ -513,10 +707,35 @@ bool frame() {
     if (!ok(xrWaitFrame(s.session, &wi, &fs), "xrWaitFrame")) return false;
     const XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     if (!ok(HELD(xrBeginFrame, s.session, &bi), "xrBeginFrame")) return false;
+    const bool third_on = third_asked();
+    // (not rendering: the headset taken off, the session not visible. The game's camera is the game's then, not the head's
+    // last place)
+    if (third_on && fs.shouldRender) third_head(fs.predictedDisplayTime, fs.predictedDisplayPeriod);
+    else third_off();
     if (fs.shouldRender) place(fs.predictedDisplayTime), say_eyes(fs.predictedDisplayTime);
     if (s.aims_jump_at && fs.predictedDisplayTime >= s.aims_jump_at) s.aims_jump_at = 0, controls::recentred();
     controls::frame(s.room, fs.predictedDisplayTime);
     if ((fs.shouldRender || !s.screen.chain) && !show_newest()) return false;
+    // (Third person: the picture as each eye's view of it, when it has a pose; else the screen in the room, put in front of the
+    // head again when the views end)
+    XrCompositionLayerProjectionView views[2];
+    const bool projecting = third_on && s.screen.chain && third_views(fs.predictedDisplayTime, views);
+    if (s.projecting && !projecting) s.placing = true, place(fs.predictedDisplayTime);
+    s.projecting = projecting;
+    if (third_on) s.said.flat += !projecting, third_line();
+    if (projecting) {
+        XrCompositionLayerProjection pl{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        pl.space = s.room;
+        pl.viewCount = 2;
+        pl.views = views;
+        const XrCompositionLayerBaseHeader* const layers[] = {(const XrCompositionLayerBaseHeader*)&pl};
+        XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
+        ei.displayTime = fs.predictedDisplayTime;
+        ei.environmentBlendMode = s.blend;
+        ei.layerCount = 1;
+        ei.layers = layers;
+        return ok(HELD(xrEndFrame, s.session, (const XrFrameEndInfo*)&ei), "xrEndFrame");
+    }
     XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
     q.space = s.room;
     q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -548,6 +767,7 @@ void session_state(XrSessionState state) {
     case rules::Act::End:
         ok(HELD(xrEndSession, s.session), "xrEndSession");
         s.running = false;
+        third_off();   // (the game's camera as it is while the headset is off)
         controls::stopped();
         break;
     case rules::Act::Quit:
@@ -599,6 +819,7 @@ void run() {
             else if (!frame()) break;
         }
     picture_wanted(false);
+    third_off();
     // (a copy the GPU may still be making into the screen's swapchain, a close's or a lost device's: the session, which owns
     // the swapchain, and the copy's pool and fence are left for the process's exit, which follows)
     if (s.in_flight && vkWaitForFences(dev.device, 1, &s.fence, VK_TRUE, 0) != VK_SUCCESS) {
@@ -668,5 +889,57 @@ void close() {
     logf_at(log_warn, "vk: headset: the OpenXR runtime did not close in time: the game closes anyway");
 }
 
+// doc: docs/dev/reference/headset.md#third-person
+Stamp stamp_now() {
+    if (!on()) return {};
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    if (!rules::stamp_fresh(now_ns(), t.drawn_at)) return {};
+    if (t.drawn.pose) {
+        if (t.drawn.pose == t.taken) t.repeats++;
+        t.taken = t.drawn.pose;
+    }
+    return t.drawn;
+}
+
 }  // namespace headset
 }  // namespace mkwvk
+
+// doc: docs/dev/reference/headset.md#third-person
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+int mkwvk_headset_head(MkwVkHeadsetHead* out) {
+    using namespace mkwvk::headset;
+    if (!on()) return 0;   // (the row off: one test)
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    if (!t.driving || !t.newest) return 0;
+    const HeadPose& p = t.poses[t.newest % kPoses];
+    *out = {};
+    out->pose = p.n;
+    out->turn[0] = p.head.turn.x, out->turn[1] = p.head.turn.y, out->turn[2] = p.head.turn.z, out->turn[3] = p.head.turn.w;
+    out->place[0] = p.head.place.x, out->place[1] = p.head.place.y, out->place[2] = p.head.place.z;
+    out->tan_x = t.lens.x, out->tan_y = t.lens.y;
+    return 1;
+}
+
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+void mkwvk_headset_drawn(uint64_t pose, float p00, float p11) {
+    using namespace mkwvk::headset;
+    if (!on()) return;
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    // (a fill of another pose while the last one's was never taken by a present: a frame's picture went with another's)
+    if (pose != t.drawn.pose && t.drawn.pose && t.drawn.pose != t.taken) t.skips++;
+    t.drawn = {pose, std::fabs(p00), std::fabs(p11)};
+    t.drawn_at = now_ns();
+}

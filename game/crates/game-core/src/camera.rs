@@ -26,6 +26,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64,
 
 use crate::layout::camera as layout;
 
+pub mod head;
 pub mod lens;
 pub mod mouse;
 
@@ -880,6 +881,14 @@ pub fn rolled(axes: [[f64; 3]; 3], roll: f64) -> [[f64; 3]; 3] {
     let right = core::array::from_fn(|i| r[i] * c - u[i] * s);
     let up = core::array::from_fn(|i| u[i] * c + r[i] * s);
     [right, up, b]
+}
+
+/// The lens site's angle (radians) recorded for the mods watching the camera, where nothing of theirs may change it (Third
+/// person's lens: [`head`]): as `fov_hook` records the angle drawn.
+pub fn angle_drawn(angle: f32) {
+    if let Some(w) = CAMERA.watched() {
+        CAMERA.record(w, None, Some(angle));
+    }
 }
 
 /// The lens site's call with the vertical angle (radians) the gameplay projection is built with this time: what

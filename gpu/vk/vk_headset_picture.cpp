@@ -23,6 +23,7 @@ struct Slot {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation memory = nullptr;
     uint32_t w = 0, h = 0, layers = 0;
+    Stamp head;   // (the picture's pose: under State::mu with its value)
 };
 
 struct State {
@@ -111,6 +112,7 @@ void present(VkCommandBuffer cmd, const Source& src, uint64_t value) {
     {
         std::lock_guard lk(s.mu);
         s.values[k] = value;
+        sl.head = src.head;
     }
     s.any.store(true, std::memory_order_release);
 }
@@ -124,7 +126,7 @@ bool picture_take(uint64_t after, Picture& out) {
     if (k < 0 || s.values[k] <= after) return false;
     s.reading = k;
     const Slot& sl = s.slots[k];
-    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline()};
+    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline(), sl.head};
     return true;
 }
 void picture_give() {

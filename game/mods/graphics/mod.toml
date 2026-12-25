@@ -437,6 +437,25 @@ presetExempt = true
 abi = ["renderer", "host"]
 place = { tab = "graphics", section = "more", after = "gpu_device" }
 
+# (the headset's view: docs/dev/reference/headset.md#third-person. The renderer reads it at each headset frame, the
+# game's camera at each update (game_core::camera::head), so a change shows at once; the picture's shape is the
+# start's: the eye's in Third person, game/crates/longshot-game/src/headset_size.rs)
+[[settings]]
+id = "headset_view"
+type = "choice"
+options = [
+  { label = "Screen in the room", hint = "The game on a screen in front of you." },
+  { label = "Third person", hint = "The game around you: the game's camera turns and moves with your head." },
+]
+default = 0
+label = "View"
+help = "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start."
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0"
+abi = ["renderer", "host"]
+place = { tab = "graphics", section = "more", after = "headset" }
+
 [[settings]]
 id = "ultrawide"
 hintWhen = [

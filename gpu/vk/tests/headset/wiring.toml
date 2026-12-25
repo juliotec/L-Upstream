@@ -55,3 +55,27 @@ has = [
   "dlclose(m);",
 ]
 why = "the start's eye-size ask looks for the loader where the renderer does: the system's, then the game folder's, a library without the entry point let go"
+
+# (Third person: the head's pose to the game's camera, and which pose each picture was drawn with, back to the headset)
+[[rule]]
+file = "host/rx_backend.c"
+has = ['GetProcAddress(m, "mkwvk_headset_head")', 'GetProcAddress(m, "mkwvk_headset_drawn")']
+why = "the host looks Third person's two exports up by name when the back end loads"
+[[rule]]
+file = "gpu/vk/vk_headset.cpp"
+has = ["int mkwvk_headset_head(MkwVkHeadsetHead* out) {", "void mkwvk_headset_drawn(uint64_t pose, float p00, float p11) {",
+       "s.shown_posed = pose_of(p.head.pose, hp);"]
+why = "the renderer exports them under the names the host looks up, and a picture keeps the pose it came with"
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["j.head = headset::stamp_now();", "present_head = headset::stamp_now();", "present_head = held_present.head;",
+       "present_head = j.head;", "headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);"]
+why = "every present, sync, async or held, carries the pose its picture was drawn with to the headset's copy"
+[[rule]]
+file = "game/crates/game-core/src/debug.rs"
+has = ["crate::camera::head::on_view(view);\n    record_matrix(view);"]
+why = "the head is the last writer of camera zero's view, before the matrix is recorded for the mods"
+[[rule]]
+file = "game/crates/game-core/src/engine.rs"
+has = ["crate::camera::head::on_fill(g, record, layout::JITTER_ROWS);"]
+why = "the fill tells the renderer which pose its view record was drawn with"

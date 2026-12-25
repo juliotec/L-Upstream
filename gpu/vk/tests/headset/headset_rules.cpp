@@ -153,3 +153,85 @@ TEST_CASE("the headset's rules") {
     RULE("one queue: the replay's", session_queue(1, 1) == -1);
     RULE("three queues, the gate's taken: the third", session_queue(3, 2) == 2);
 }
+
+// Third person: each eye cut from one picture (docs/dev/reference/headset.md#third-person). A Quest 3-like eye (left: 52 out,
+// 48 in, 44 up, 55 down degrees; the right eye its mirror image), and a canted pair (each eye turned 10 degrees out)
+static Fov deg(float l, float r, float u, float d) { return {l / 57.29578f, r / 57.29578f, u / 57.29578f, d / 57.29578f}; }
+static bool near_t(float a, float b) { return std::fabs(a - b) < 2e-3f; }
+
+TEST_CASE("Third person's eye cut") {
+    const Fov left = deg(-52, 48, 44, -55), right = deg(-48, 52, 44, -55);
+    const Tangents lb = eye_box(left, {}), rb = eye_box(right, {});
+    RULE("a straight eye's box is its FOV's tangents", near_t(lb.l, std::tan(-52 / 57.29578f)) && near_t(lb.u, std::tan(44 / 57.29578f)));
+    // the lens: the widest side of either eye, both ways, times the margin
+    const Lens lens = enclosing(lb, rb, kThirdMargin);
+    RULE("the lens holds the outer sides (52 degrees) and the lower one (55), with the margin",
+         near_t(lens.x, std::tan(52 / 57.29578f) * kThirdMargin) && near_t(lens.y, std::tan(55 / 57.29578f) * kThirdMargin));
+    // a canted eye's box: turned out (the left eye to the left), its outer side wider than its FOV's and its inner side narrower
+    const Quat out_left = about(0, 1, 0, 10);   // (a turn left: +y)
+    const Tangents canted = eye_box(left, out_left);
+    RULE("a canted left eye reaches further left than its own FOV", canted.l < std::tan(-52 / 57.29578f) - 0.1f);
+    RULE("and less far right", canted.r < std::tan(48 / 57.29578f) - 0.1f);
+    RULE("and a little more up and down (its corners turned)", canted.u >= std::tan(44 / 57.29578f) - 1e-3f);
+    RULE("an eye turned past 90 degrees has no box ahead", !usable(eye_box(left, about(0, 1, 0, 120))));
+    // the cut: inside the picture, whole pixels outward, its FOV the pixels'
+    const uint32_t w = 2064, h = 2208;
+    // (the picture as the game draws it to hold the lens at its shape: game_core::camera::head::exact_angle)
+    const float pic_y = std::max(lens.y, lens.x * h / w);
+    const Lens pic{pic_y * w / h, pic_y};
+    const Cut c = eye_cut(lb, left, kThirdMargin, pic, w, h, false);
+    RULE("the left eye's cut is inside the picture", c.ok && c.x >= 0 && c.y >= 0 && c.x + c.w <= (int32_t)w && c.y + c.h <= (int32_t)h);
+    RULE("it holds the eye's own FOV and the margin", std::tan(c.fov.left) <= std::tan(left.left) * kThirdMargin + 1e-3f &&
+                                                          std::tan(c.fov.right) >= std::tan(left.right) * kThirdMargin - 1e-3f &&
+                                                          std::tan(c.fov.up) >= std::tan(left.up) * kThirdMargin - 1e-3f &&
+                                                          std::tan(c.fov.down) <= std::tan(left.down) * kThirdMargin + 1e-3f);
+    // (a pixel is 2 pic.x / w = 0.0014 across here: the FOV must be the whole pixels', far closer than that)
+    const auto exactly = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    RULE("its FOV is its pixels': the left edge at x", exactly(std::tan(c.fov.left), (2.0f * c.x / w - 1) * pic.x));
+    RULE("its FOV is its pixels': the right edge at x + w", exactly(std::tan(c.fov.right), (2.0f * (c.x + c.w) / w - 1) * pic.x));
+    RULE("its FOV is its pixels': the top edge at y", exactly(std::tan(c.fov.up), (1 - 2.0f * c.y / h) * pic.y));
+    RULE("its FOV is its pixels': the bottom edge at y + h", exactly(std::tan(c.fov.down), (1 - 2.0f * (c.y + c.h) / h) * pic.y));
+    RULE("the outer side is the lens's (the eye's outer side and the margin), to a pixel",
+         std::fabs(std::tan(c.fov.left) + lens.x) <= 2 * pic.x / (float)w);
+    RULE("the inner side stops short of it", c.x + c.w < (int32_t)w - 50);
+    // a runtime that fixes the FOV: the eye's own FOV, to the nearest pixel, no margin
+    const Cut e = eye_cut(lb, left, kThirdMargin, pic, w, h, true);
+    RULE("fixed FOV: the eye's own FOV exactly", e.ok && e.fov.left == left.left && e.fov.right == left.right && e.fov.up == left.up &&
+                                                      e.fov.down == left.down);
+    const auto px_x = [&](float t) { return (int32_t)std::lround((t / pic.x + 1) * 0.5f * w); };
+    const auto px_y = [&](float t) { return (int32_t)std::lround((1 - t / pic.y) * 0.5f * h); };
+    RULE("fixed FOV: its rectangle to the nearest pixel", e.x == px_x(lb.l) && e.y == px_y(lb.u) && e.x + e.w == px_x(lb.r) &&
+                                                               e.y + e.h == px_y(lb.d));
+    RULE("fixed FOV: a picture too narrow for the eye refuses it", !eye_cut(lb, left, 1, {0.5f, 0.5f}, w, h, true).ok);
+    // an eye wider than the picture (a 16:9 picture drawn with the game's own lens, the first frames after the View changes):
+    // the whole width, the picture's own FOV that way
+    const Lens game{0.82f, 0.47f};
+    const Cut whole = eye_cut(lb, left, kThirdMargin, game, 1920, 1080, false);
+    RULE("an eye wider than the picture gets all of it, at the picture's FOV", whole.ok && whole.x == 0 && whole.w == 1920 &&
+                                                                                  whole.y == 0 && whole.h == 1080 &&
+                                                                                  near_t(std::tan(whole.fov.left), -game.x) &&
+                                                                                  near_t(std::tan(whole.fov.up), game.y));
+    RULE("no picture, no cut", !eye_cut(lb, left, kThirdMargin, {}, w, h, false).ok && !eye_cut(lb, left, kThirdMargin, pic, 8, 8, false).ok);
+    // past the edge: a still head sees none; a turn inside the margin none; a turn past it some
+    RULE("a still head is inside its view", !past_edge(left, {}, c.fov));
+    RULE("a 1 degree turn is inside the margin", !past_edge(left, about(0, 1, 0, 1), c.fov));
+    RULE("a 10 degree turn left is past the left eye's edge", past_edge(left, about(0, 1, 0, 10), c.fov));
+    RULE("a 10 degree turn down is past the edge too", past_edge(left, about(1, 0, 0, -10), c.fov));
+    // the lead: a quarter of the way to where the picture was shown, within 0 and 100 ms
+    RULE("a picture shown 20 ms after its pose's time: the lead grows by 5 ms", lead_step(22000000, 20000000) == 27000000);
+    RULE("shown before it: the lead shrinks", lead_step(22000000, -8000000) == 20000000);
+    RULE("never below 0", lead_step(1000000, -40000000) == 0);
+    RULE("never past 100 ms", lead_step(99000000, 40000000) == kLeadMostNs);
+    // an eye's place: the head's, plus the eye's place in the head turned with it
+    const Pose turned_left{about(0, 1, 0, 90), {1, 1.6f, 0}};
+    const Vec3 right_eye = eye_place(turned_left, {0.032f, 0, 0});
+    RULE("a head turned 90 degrees left has its right eye ahead of it", near(right_eye.x, 1) && near(right_eye.z, -0.032f) &&
+                                                                          near(right_eye.y, 1.6f));
+    // a fill's stamp: a present takes it for 250 ms
+    RULE("a stamp of now is fresh", stamp_fresh(1000000000, 1000000000) && stamp_fresh(1000000000, 1000000000 - kStampStaleNs));
+    RULE("a stamp older than 250 ms is not", !stamp_fresh(1000000000, 1000000000 - kStampStaleNs - 1));
+    RULE("no stamp is not", !stamp_fresh(1000000000, 0));
+    // the turns
+    RULE("a turn and its turn back make none", turn_degrees(turn_after(turn_back(about(0, 1, 0, 30)), about(0, 1, 0, 30))) < 0.05f);
+    RULE("two turns add", near(turn_degrees(turn_after(about(0, 1, 0, 30), about(0, 1, 0, 15))), 45));
+}

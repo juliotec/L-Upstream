@@ -82,11 +82,16 @@ If you turned the sandbox on:
 
 The log's `vk: headset:` lines say whether it started, and why not.
 
-**The picture's size** in the headset is the headset's own: at the start the game asks the runtime for its eye size and
-uses it as the Output resolution for that run (a Quest 3 on WiVRn: 2064x2160, a little taller than wide), so the screen
-in the headset and the game's window on your monitor both take that shape. It is not saved: the Output resolution row
-shows it, locked, in every start with the VR Headset row on, and your own size comes back when you turn the VR Headset
-row off and restart. Render resolution and the upscalers work on it as on any size: lower them for speed. With no
+**The View** row (beside VR Headset, shown with it on) says how the game is shown in the headset. **Screen in the room**
+(the default) puts it on a screen 3.5 m ahead of you. **Third person** puts it around you: the game's camera turns and
+moves with your head, on top of where the game points it, in play, in cutscenes and in the pause menu. Movies, the title,
+the file select and loads stay on the screen. A change shows at once.
+
+**The picture's size** in Third person is the headset's own: at the start the game asks the runtime for its eye size and
+uses it as the Output resolution for that run (a Quest 3 on WiVRn: 2064x2160, a little taller than wide), so the picture
+around you and the game's window on your monitor both take that shape. It is not saved: the Output resolution row
+shows it, locked, in every start in Third person, and your own size comes back with Screen in the room or the VR
+Headset row off, at the next start. Render resolution and the upscalers work on it as on any size: lower them for speed. With no
 headset answering at the start, the Output resolution you chose is used. The log's `headset:` lines say what the
 runtime answered.
 

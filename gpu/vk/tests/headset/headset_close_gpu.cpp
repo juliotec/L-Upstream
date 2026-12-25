@@ -85,6 +85,7 @@ void SetThreadDescription(HANDLE, const wchar_t*) {}
 bool make_commands() { State& s = st(); s.pool = &objects[0], s.cmd = &objects[1], s.fence = &objects[2]; return true; }
 void events() { State& s = st(); s.running = true; if (!frames_left) s.closing = true; }
 bool close_wait_over() { return true; }
+void third_off() {}   // (Third person's head let go at the thread's end: nothing of it here)
 bool submit_and_wait(const Picture* p);
 const Picture picture{&objects[8], 16, 9, 41, &objects[9]};
 bool frame() { --frames_left; return submit_and_wait(&picture); }

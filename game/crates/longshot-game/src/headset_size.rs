@@ -7,18 +7,24 @@
 //! resolution row locked for the run, as any setting the run sets. The picture is then the eye's size and shape
 //! (`wide_size::picture`: an output of a shape of its own draws that shape, as narrow as 3:4 for a headset).
 //!
-//! Not asked, and the Output resolution as the player has it, as before: the row off, an `output_res` the run sets
+//! Only for the View **Third person** (`headset_view`): there the picture is around the player, each eye cut from it
+//! (docs/dev/reference/headset.md#third-person). With **Screen in the room** the picture is a screen in front of them,
+//! and keeps the player's Output resolution (the game's 16:9 by default), as without a headset.
+//!
+//! Not asked, and the Output resolution as the player has it, as before: the row off, the View Screen in the room, an
+//! `output_res` the run sets
 //! itself (`--set`, `LONGSHOT_SET`, a benchmark preset's), the Handheld profile (the Output resolution is docked
 //! only), and the builder's shader preparation (`LONGSHOT_PREPARE_ONLY`, no game). Nor held when no headset answers.
 
 use wide_size::Size;
 
-/// What the start does with the headset's eye size (`headset` the VR Headset row and `handheld` the Handheld profile,
-/// each as the run has it, as the start's snapshot gives them to the host; `run_sets_output` whether the run sets
-/// `output_res` itself; `prepare_only` the builder's shader preparation). `eye` asks the runtime: called only when the
-/// start would take its answer.
+/// What the start does with the headset's eye size (`headset` the VR Headset row, `third_person` its View Third person
+/// and `handheld` the Handheld profile, each as the run has it, as the start's snapshot gives them to the host;
+/// `run_sets_output` whether the run sets `output_res` itself; `prepare_only` the builder's shader preparation). `eye`
+/// asks the runtime: called only when the start would take its answer.
 pub fn for_run(
     headset: bool,
+    third_person: bool,
     handheld: bool,
     run_sets_output: bool,
     prepare_only: bool,
@@ -26,6 +32,9 @@ pub fn for_run(
 ) -> Decision {
     if !headset || prepare_only {
         return Decision::NotAsked;
+    }
+    if !third_person {
+        return Decision::ScreenInTheRoom;
     }
     if handheld {
         return Decision::Handheld;
@@ -44,6 +53,9 @@ pub fn for_run(
 pub enum Decision {
     /// The row off (or the builder's shader preparation): nothing asked, nothing said.
     NotAsked,
+    /// The View Screen in the room: the picture is a screen in front of the player, at the Output resolution the run has
+    /// otherwise (the saved one, or the run's own `output_res`).
+    ScreenInTheRoom,
     /// The Handheld profile: the Output resolution is docked only.
     Handheld,
     /// The run sets `output_res` itself: that size holds.
@@ -76,6 +88,9 @@ impl Decision {
     pub fn said(self) -> Option<String> {
         let line = match self {
             Decision::NotAsked => return None,
+            Decision::ScreenInTheRoom => {
+                "the VR Headset row is on with the View Screen in the room: the Output resolution as saved".to_owned()
+            }
             Decision::Handheld => {
                 "the VR Headset row is on with the Handheld profile: the Output resolution as saved".to_owned()
             }
@@ -100,14 +115,45 @@ impl Decision {
 mod tests {
     use super::*;
 
-    /// The start as a test gives it: the two rows as the run has them, and whether the eye was asked.
+    /// The start as a test gives it, the View Third person: the two rows as the run has them, and whether the eye was
+    /// asked.
     fn start(headset: bool, handheld: bool, run_sets: bool, prepare: bool, eye: Option<Size>) -> (Decision, bool) {
+        start_in(true, headset, handheld, run_sets, prepare, eye)
+    }
+
+    /// The same with the View as the test gives it (`third_person` false: Screen in the room).
+    fn start_in(
+        third_person: bool,
+        headset: bool,
+        handheld: bool,
+        run_sets: bool,
+        prepare: bool,
+        eye: Option<Size>,
+    ) -> (Decision, bool) {
         let mut asked = false;
-        let d = for_run(headset, handheld, run_sets, prepare, || {
+        let d = for_run(headset, third_person, handheld, run_sets, prepare, || {
             asked = true;
             eye
         });
         (d, asked)
+    }
+
+    /// Screen in the room keeps the player's Output resolution (main's 16:9 by default): the runtime is not asked, the
+    /// log says why, and nothing is held for the run. The same start in Third person holds the eye's size.
+    #[test]
+    fn only_third_person_takes_the_eyes_size() {
+        let (d, asked) = start_in(false, true, false, false, false, Some((2064, 2208)));
+        assert!(!asked, "Screen in the room: expected the runtime not opened, seen it asked");
+        assert_eq!((d, d.line()), (Decision::ScreenInTheRoom, None), "Screen in the room: expected nothing held");
+        assert_eq!(
+            d.said().as_deref(),
+            Some("game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved")
+        );
+        let (d, asked) = start_in(true, true, false, false, false, Some((2064, 2208)));
+        assert!(asked, "Third person: expected the runtime asked");
+        assert_eq!(d.line().as_deref(), Some("2064x2208"), "Third person: expected the eye's size held, seen {d:?}");
+        let (d, asked) = start_in(false, false, false, false, false, Some((2064, 2208)));
+        assert!(!asked && d == Decision::NotAsked, "the row off: nothing asked or said whatever the View, seen {d:?}");
     }
 
     #[test]

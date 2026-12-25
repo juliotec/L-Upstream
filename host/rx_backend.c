@@ -933,7 +933,7 @@ static HMODULE vk_module;   /* (the last back end loaded: rx_close_asked) */
    minutes (the shaders prepared) */
 static void *texture_decoder;
 /* (longshot) its headset's controllers (gpu/vk/vk_headset_controls.cpp, looked up by name as the decoder is): host/headset_pad.c */
-static void *headset_pad_fn, *headset_rumble_fn;
+static void *headset_pad_fn, *headset_rumble_fn, *headset_head_fn, *headset_drawn_fn;
 /* (longshot) its mkwvk_gpu_writers, looked up by name too: the crash report's (hos_log_gpu_writers) */
 static void *gpu_writers_fn;
 /* (#2434) the renderer from just before its start, for rx_startup_view: the start-up screen is presented from inside the
@@ -1029,6 +1029,8 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
     (void)InterlockedExchangePointer((PVOID *)&headset_pad_fn, (void *)GetProcAddress(m, "mkwvk_headset_pad"));
     (void)InterlockedExchangePointer((PVOID *)&headset_rumble_fn, (void *)GetProcAddress(m, "mkwvk_headset_rumble"));
     (void)InterlockedExchangePointer((PVOID *)&gpu_writers_fn, (void *)GetProcAddress(m, "mkwvk_gpu_writers"));
+    (void)InterlockedExchangePointer((PVOID *)&headset_head_fn, (void *)GetProcAddress(m, "mkwvk_headset_head"));
+    (void)InterlockedExchangePointer((PVOID *)&headset_drawn_fn, (void *)GetProcAddress(m, "mkwvk_headset_drawn"));
     mkwvk_init_fn init = (mkwvk_init_fn)(void *)GetProcAddress(m, "mkwvk_init");
     if (!init) {
         hos_log("rx: %s has no mkwvk_init: nothing is drawn", path);
@@ -1135,6 +1137,25 @@ void hos_log_gpu_writers(const char *reg, uint64_t lo, uint64_t hi) {
                 "%llu frames ago, %llu times", reg, (unsigned long long)lo, (unsigned long long)w[i].program,
                 (unsigned long long)w[i].lo, (unsigned long long)w[i].hi, w[i].guessed ? " (a guessed length)" : "",
                 (unsigned long long)w[i].age, (unsigned long long)w[i].count);
+}
+/* (longshot) Third person: the head's newest pose for the game's camera (vk_api.h mkwvk_headset_head_fn): its number in *pose,
+   and in out its turn (x y z w), place (x y z, metres) and the lens both eyes fit in (half-width, half-height in tangents).
+   1 filled, 0 none (no renderer yet, an older one, the View not Third person, no session running). Any thread */
+int hos_headset_head(uint64_t *pose, float out[9]) {
+    void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_head_fn, NULL, NULL);
+    MkwVkHeadsetHead h;
+    if (!f || !((mkwvk_headset_head_fn)f)(&h)) return 0;
+    *pose = h.pose;
+    for (int i = 0; i < 4; i++) out[i] = h.turn[i];
+    for (int i = 0; i < 3; i++) out[4 + i] = h.place[i];
+    out[7] = h.tan_x, out[8] = h.tan_y;
+    return 1;
+}
+/* (longshot) the scene camera now copied for the GPU was drawn with pose (0: none), its projection's P00 and P11
+   (vk_api.h mkwvk_headset_drawn_fn). Any thread */
+void hos_headset_drawn(uint64_t pose, float p00, float p11) {
+    void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_drawn_fn, NULL, NULL);
+    if (f) ((mkwvk_headset_drawn_fn)f)(pose, p00, p11);
 }
 void rx_resize(int width, int height) { vk ? vk->resize(width, height) : wgr_resize(width, height); }
 const char *rx_describe(void) { return vk ? vk->describe() : wgr_describe(); }

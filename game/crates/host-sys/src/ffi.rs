@@ -258,6 +258,15 @@ unsafe extern "C" {
     /// headset answers, said in the log. It reads no setting: the settings' first read asks it once, with the VR Headset
     /// row on.
     pub fn hos_headset_eye(w: *mut u32, h: *mut u32) -> c_int;
+    /// host/rx_backend.c: Third person (docs/dev/reference/headset.md#third-person): the head's newest pose for the game's
+    /// camera, from the renderer's headset thread: its number in *pose (from 1), and in out its turn in the room (x y z w: x
+    /// right, y up, -z ahead), its place (x y z, metres) and the lens both eyes fit in (its half-width and half-height in
+    /// tangents). 1 filled, 0 none (the View not Third person, no session running, no renderer). No OpenXR call: a short
+    /// lock, held elsewhere only to copy.
+    pub fn hos_headset_head(pose: *mut u64, out: *mut f32) -> c_int;
+    /// host/rx_backend.c: the game's scene camera now copied for the GPU was drawn with pose (0: none, the game's own camera),
+    /// and the projection's P00 and P11: the next present's picture is that pose's.
+    pub fn hos_headset_drawn(pose: u64, p00: f32, p11: f32);
     /// host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
     /// `volatile uint64_t`).
     pub static hos_wide_out: AtomicU64;
@@ -822,6 +831,8 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_game_language_chosen() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_movie_stats(_: *mut i64) {}
     pub unsafe extern "C" fn hos_headset_eye(_: *mut u32, _: *mut u32) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_headset_head(_: *mut u64, _: *mut f32) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_headset_drawn(_: u64, _: f32, _: f32) {}
     pub unsafe extern "C" fn hos_game_folder() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_saves_root() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_saves_profile(_: *const c_char) {}

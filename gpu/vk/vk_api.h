@@ -734,6 +734,28 @@ typedef struct MkwVkGpuWriter {
 /* the writers of the storage bindings kept that reach guest [lo, hi), the last bound first, at most max: their number. Any thread,
    the crash handler's included: no lock, no allocation */
 typedef int (*mkwvk_gpu_writers_fn)(uint64_t lo, uint64_t hi, MkwVkGpuWriter *out, int max);
+
+/* (longshot) Third person (docs/dev/reference/headset.md#third-person), looked up by name as mkwvk_headset_pad is:
+   mkwvk_headset_head and mkwvk_headset_drawn. The head's pose for the game's camera, numbered, and the lens its picture must
+   have so both eyes fit in it */
+typedef struct MkwVkHeadsetHead {
+    uint64_t pose;       /* its number, from 1: the drawn picture is told by it (mkwvk_headset_drawn) */
+    float turn[4];       /* the head's turn in the room (x y z w): x right, y up, -z ahead; the room's LOCAL space */
+    float place[3];      /* its place in the room, metres from the room's origin (where the head was at the start or a recenter) */
+    float tan_x, tan_y;  /* the lens both eyes fit in, the margin with them: its half-width and half-height in tangents */
+    uint32_t reserved;
+} MkwVkHeadsetHead;
+#ifdef __cplusplus
+static_assert(sizeof(MkwVkHeadsetHead) == 48, "MkwVkHeadsetHead's layout is the export's");
+#else
+_Static_assert(sizeof(MkwVkHeadsetHead) == 48, "MkwVkHeadsetHead's layout is the export's");
+#endif
+/* the newest pose for the game's camera: 1 filled, 0 none (the View is not Third person, the session not running, no pose yet).
+   No OpenXR call (the headset's thread locates the head): a short lock the headset's thread holds only to copy. Any thread */
+typedef int (*mkwvk_headset_head_fn)(MkwVkHeadsetHead *out);
+/* the game's scene camera now copied for the GPU was drawn with pose (0: none, the game's own camera), with the projection's
+   P00 and P11 it was drawn with: the next present's picture is that pose's. Any thread */
+typedef void (*mkwvk_headset_drawn_fn)(uint64_t pose, float p00, float p11);
 #ifdef MKWVK_BUILDING
 #ifdef _WIN32
 __declspec(dllexport) const MkwVkRenderer *mkwvk_init(const MkwVkHost *host);

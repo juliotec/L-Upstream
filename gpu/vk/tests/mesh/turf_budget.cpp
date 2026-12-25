@@ -24,6 +24,9 @@ float max(float a, float b) { return std::max(a, b); }
 namespace mkwvk::cxx_escape {
 void spawn_needed(const char*, void(*)()) {}
 }
+namespace headset {   // (Third person's stamp, as vk_headset.h has it: the cut's job carries one)
+struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
+}
 namespace snapshot_test {
 #include "cut/turf_actor_struct.inc"
 ;

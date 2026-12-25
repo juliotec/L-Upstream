@@ -18,6 +18,9 @@
 //! the angle is opened here ([`framed`]), after everything else: a field-of-view factor, an event's lens and an override's
 //! angle all say what the 16:9 frame shows, and mean the same on every screen. It is done before the game makes its
 //! projection, so what it culls by is opened with what it draws. A camera of another ratio (a portrait) is left alone.
+//!
+//! With the VR headset's View Third person, camera zero takes the lens both eyes fit in instead, whole
+//! ([`super::head::lens`]): the picture is cut into the eyes, so it must hold exactly what they see.
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -191,6 +194,17 @@ pub fn lens_by(g: &mut GuestCtx<'_>, k: f32, taller: f32) {
     let activation = OWN_KEPT.load(Ordering::Acquire);
     if activation != 0 {
         keep(activation, camera, g.x(crate::layout::camera::LENS_PROJECTION_REG), g.vreg_f32(layout::ANGLE_VREG));
+    }
+    // (Third person: camera zero, an event's camera too, takes the lens both eyes fit in, whole: no factor, no override's
+    // angle or lens, not opened for a taller picture. Outside events, as gameplay() has it, a rig's near plane still goes
+    // in and the mods watching hear the angle drawn: camera::head)
+    if let Some(exact) = super::head::lens().filter(|_| is_camera_zero(camera)) {
+        if super::active() && is_gameplay_camera(camera) {
+            super::near_hook(g.x(crate::layout::camera::LENS_PROJECTION_REG));
+            super::angle_drawn(exact);
+        }
+        g.set_vreg_f32(layout::ANGLE_VREG, exact);
+        return;
     }
     let taller = if taller != 1.0 && is_sixteen_nine(camera) { taller } else { 1.0 };
     gameplay(g, camera, k, taller);
@@ -377,6 +391,42 @@ mod tests {
         let w = world();
         fake::write_u32(w.camera + layout::CAMERA_RATIO.offset(), SIXTEEN_NINE.to_bits());
         w
+    }
+
+    /// Third person: camera zero (an event's too) is drawn with the eyes' lens whatever the mods' factor and the picture's
+    /// shape; the game's own angle is still kept first for the steady rows; another camera keeps the game's rules.
+    #[test]
+    fn third_persons_lens_is_the_eyes_whole() {
+        keep_own(true);
+        let w = wide_world();
+        let projection = 0x9000_0c00;
+        let update = |camera: u64, angle: f32, k: f32, ratio: f32| {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[layout::CAMERA_REG] = camera;
+            raw.x[crate::layout::camera::LENS_PROJECTION_REG] = projection;
+            raw.vreg[layout::ANGLE_VREG] = game(angle);
+            lens_by(&mut GuestCtx::new(&mut raw), k, taller(ratio));
+            angle_of(raw.vreg[layout::ANGLE_VREG])
+        };
+        super::super::head::set_lens(Some((1.3, 1.4)));
+        let exact = super::super::head::lens().expect("the eyes' lens");
+        let seen = update(w.camera, 0.8, 1.5, 4.0 / 3.0);
+        assert_eq!(
+            seen, exact,
+            "camera zero: expected the eyes' {exact}, not scaled by 1.5 nor opened for 4:3, seen {seen}"
+        );
+        assert_eq!(own_lens(), Some((projection, 0.8)), "the game's own angle kept first");
+        fake::write_u64(EVENT_ACTIVE + w.events, 1);
+        assert_eq!(update(w.camera, 0.6, 1.0, SIXTEEN_NINE), exact, "an event's camera zero: the eyes' lens too");
+        let w = wide_world();
+        fake::write_u64(w.zero + layout::CAMERA_VIEW.offset(), w.view + 8);
+        let portrait = update(w.camera, 0.3, 1.0, SIXTEEN_NINE);
+        assert!((portrait - 0.3).abs() < 1e-6, "another camera: expected its own 0.3, seen {portrait}");
+        super::super::head::set_lens(None);
+        let w = wide_world();
+        let back = update(w.camera, 0.8, 1.0, SIXTEEN_NINE);
+        assert!((back - 0.8).abs() < 1e-6, "the lens let go: expected the game's 0.8, seen {back}");
+        keep_own(false);
     }
 
     #[test]

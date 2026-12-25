@@ -18,7 +18,7 @@ from tests.py.support import symlink
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-GAME_LOG = ("game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved\n"
+GAME_LOG = ("game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved\n"
             "vk: headset: OpenXR runtime Longshot fake headset 1.0.0\nhid: VR controllers in use, as a pad\n")
 FAKE_LOG = ("[fake xr] 0.4 s: session state FOCUSED\n"
             "[fake xr] 0.5 s: controllers bound: /interaction_profiles/oculus/touch_controller\n"
@@ -87,13 +87,14 @@ class Report(Run):
                      "the presses reached the game's controller No.1", "the left eye's dump was written"):
             self.assertIn(what, failed)
 
-    def test_the_start_must_take_the_eyes_size(self):
-        """A run whose start found no headset to ask fails "the run's Output resolution is the eye's", naming the host's line"""
-        log = GAME_LOG.replace("game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved\n",
-                               "headset: no eye size (no OpenXR loader), asked in 0 ms\n")
-        self.assertEqual(self.failed(game_log=log), {"the run's Output resolution is the eye's": (
-            "expected `game: the Output resolution this run is the headset's, ...` in its log (the start's ask of the eye "
-            "size: host/headset_eye.c), saw headset: no eye size (no OpenXR loader), asked in 0 ms")})
+    def test_the_start_must_keep_the_saved_size_on_the_screen(self):
+        """A run whose start took the eye's size on the screen in the room (the View not gated) fails "the start keeps the
+        saved Output resolution", naming the line it saw"""
+        log = GAME_LOG.replace("game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved\n",
+                               "game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved\n")
+        self.assertEqual(self.failed(game_log=log), {"the start keeps the saved Output resolution (Screen in the room)": (
+            "expected `game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved` in "
+            "its log, saw game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved")})
 
     def test_a_refused_call_fails_it_and_is_named(self):
         log = self.fake_log + "[fake xr] xrEndFrame refused: XR_ERROR_SWAPCHAIN_RECT_INVALID: layer 0: imageRect 0,0 17x9 of 16x9\n"
@@ -310,6 +311,63 @@ class Runtime(unittest.TestCase):
         line = fakeheadset.INPUT.strip()
         self.assertEqual(line, "press 0:RA+RTRIGGER+LUP/1500", "the presses the report's press check looks for")
         self.assertEqual(fakeheadset.DUMP.strip(), "dump")
+
+
+THIRD_LOG = ("game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved\n"
+             "vk: headset: OpenXR runtime Longshot fake headset 1.0.0\nhid: VR controllers in use, as a pad\n"
+             "camera: third person: the head on camera zero\n")
+THIRD_FAKE = FAKE_LOG.replace("(1800 layers: 1800 quad, 0 projection)", "(1800 layers: 200 quad, 1600 projection)")
+
+
+def view_line(folder, eye, kind="projection", pixels=W * H):
+    """The runtime's line about an eye's dump in Third person: one layer (a projection view) over the whole eye"""
+    return ("[fake xr] 32.4 s: dump 1, the %s eye: %s (%dx%d), head turned 7.9 degrees; layer 0 %s: %d pixels in x 0..%d, "
+            "y 0..%d\n" % (eye, os.path.join(folder, "dump1-%s.ppm" % eye), W, H, kind, pixels, W - 1, H - 1))
+
+
+class ThirdPerson(unittest.TestCase):
+    """smoke --headset --view third's report: the eye's size at the start, the head on the camera, projection views ended,
+    and each eye's dump the game's world over the whole eye (a ramp of colours here), lit and not flat"""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.folder = self._dir.name
+        for eye in ("left", "right"):
+            write_dump(self.folder, eye, pixel=lambda x, y: (40 + x * 2, 30 + y * 2, 120), everywhere=True)
+        self.fake_log = THIRD_FAKE + view_line(self.folder, "left") + view_line(self.folder, "right")
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def failed(self, fake_log=None, game_log=THIRD_LOG):
+        rows = fakeheadset.report(self.fake_log if fake_log is None else fake_log, game_log, PRESSED, self.folder, third=True)
+        return {what: detail for ok, what, detail in rows if not ok}
+
+    def test_a_right_third_person_run_passes_every_check(self):
+        self.assertEqual(self.failed(), {})
+
+    def test_the_start_must_take_the_eyes_size(self):
+        """A Third person run that kept the saved size (the gate wrong) fails "the run's Output resolution is the eye's\""""
+        log = THIRD_LOG.replace("game: the Output resolution this run is the headset's, 2064x2208 (its eye's 2064x2208), not saved",
+                                "game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved")
+        self.assertIn("the run's Output resolution is the eye's", self.failed(game_log=log))
+
+    def test_the_head_must_drive_the_camera(self):
+        failed = self.failed(game_log=THIRD_LOG.replace("camera: third person: the head on camera zero\n", ""))
+        self.assertEqual(failed, {"the head drives the game's camera": "expected `camera: third person: the head on camera "
+                                  "zero` in its log, saw none"})
+
+    def test_no_projection_view_fails(self):
+        """A run that only ever showed the screen in the room: no projection layer ended, and each eye a quad"""
+        fake = (FAKE_LOG + view_line(self.folder, "left", "quad", 2000) + view_line(self.folder, "right", "quad", 2000))
+        failed = self.failed(fake_log=fake)
+        self.assertEqual(failed["the eyes were shown as projection views"], "expected 1 or more projection layers ended, saw 0")
+        self.assertEqual(failed["the left eye: the game's world all over it (a projection view)"],
+                         "expected a projection layer over 99% of the eye or more, saw quad over 0.0%")
+
+    def test_a_black_eye_fails(self):
+        write_dump(self.folder, "left", pixel=lambda x, y: (0, 0, 0), everywhere=True)
+        self.assertIn("the left eye: the world is lit, not black", self.failed())
 
 
 class Plan(unittest.TestCase):

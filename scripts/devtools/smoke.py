@@ -50,15 +50,18 @@ def plan_of(a, fake=None):
     # (absolute: the game resolves the paths the run hands it, its input file and dumps, from its own folder)
     folder = os.path.abspath(os.path.join(common.dev_path("runs"), "smoke", time.strftime("%Y%m%d-%H%M%S-") + os.path.basename(runtime)))
     headset = bool(getattr(a, "headset", False))
-    desc = a.desc or "smoke%s: %s, save %s" % (" with the fake headset" if headset else "", os.path.basename(runtime), a.save)
+    third = headset and getattr(a, "view", "screen") == "third"
+    desc = a.desc or "smoke%s: %s, save %s" % (" with the fake headset" + (" in Third person" if third else "") if headset else "",
+                                               os.path.basename(runtime), a.save)
     env = dict(gametests.COMMON_ENV, LONGSHOT_SET=SKIP_TITLE, RX_VK_SHOT_MENU="1")
     if headset:
         env.update(fakeheadset.env_of(fake or os.path.join(fakeheadset.folder(), "<build>")))
-        env.update(LONGSHOT_SET=runset.joined(SKIP_TITLE, [fakeheadset.HEADSET_ON]), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
+        sets = [fakeheadset.HEADSET_ON] + ([fakeheadset.THIRD_PERSON] if third else [])
+        env.update(LONGSHOT_SET=runset.joined(SKIP_TITLE, sets), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
                    FAKE_XR_DUMP=folder, FAKE_XR_INPUT=os.path.join(folder, "fake_xr_input.txt"),
                    HOS_INPUT_RECORD=os.path.join(folder, "input.jsonl"))
     return {"runtime": runtime, "folder": folder, "save": a.save, "frames": a.frames, "timeout": a.timeout,
-            "headless": not a.window, "desc": desc, "env": env, "headset": headset}
+            "headless": not a.window, "desc": desc, "env": env, "headset": headset, "third": third}
 
 
 def bad_lines(log):
@@ -148,7 +151,7 @@ def run(plan):
     fails = verdict(in_play, play, menu, bad_lines(log) if log else [], frames=frames, shot=shot)
     if plan["headset"] and in_play:   # (the headset's checks, a line each, and where the pictures are)
         failed = 0
-        for ok, what, detail in headset_report(plan["folder"]):
+        for ok, what, detail in headset_report(plan["folder"], plan.get("third", False)):
             say("ok: %s" % what if ok else "FAIL: %s: %s" % (what, detail), err=not ok)
             failed += not ok
         say("the pictures: %s (dump1-left.ppm, dump1-right.ppm: game frames, they stay on this PC)" % plan["folder"])
@@ -171,15 +174,16 @@ def fake_input(plan, text):
     os.replace(path + ".new", path)
 
 
-def headset_report(folder):
-    """A --headset run's own checks, from what it left in its folder (fakeheadset.report): (passed, what, expected and seen)"""
+def headset_report(folder, third=False):
+    """A --headset run's own checks, from what it left in its folder (fakeheadset.report; third: --view third): (passed,
+    what, expected and seen)"""
     def text(name):
         try:
             with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
                 return f.read()
         except OSError:
             return ""
-    return fakeheadset.report(text("fake_xr.txt"), text("longshot_log.txt"), text("input.jsonl").splitlines(), folder)
+    return fakeheadset.report(text("fake_xr.txt"), text("longshot_log.txt"), text("input.jsonl").splitlines(), folder, third)
 
 
 def cmd_smoke(a):
@@ -209,5 +213,7 @@ def add_commands(sub):
     p.add_argument("--window", action="store_true", help="a window to watch (default: none, HOS_HEADLESS=1)")
     p.add_argument("--headset", action="store_true", help="the VR Headset row on, the fake OpenXR runtime its headset, "
                                                          "and its session, presses and dumps checked too (Linux)")
+    p.add_argument("--view", choices=("screen", "third"), default="screen",
+                   help="with --headset: its View, Screen in the room (default) or Third person, whose eyes are checked")
     p.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
     p.set_defaults(func=cmd_smoke)

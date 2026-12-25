@@ -24,6 +24,10 @@ static void dlssg_hold(int64_t game_at, int64_t game_wait) {
 struct QueueLock { void lock() {} void unlock() {} };
 int64_t present_game_at = 0;
 int64_t present_perf_host = 0;   // (PerfInstr T1: carried with the present, as game_at)
+namespace headset {   // (Third person's stamp, as vk_headset.h has it: taken with game_at)
+struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
+}
+headset::Stamp present_head;
 int64_t present_game_wait = 0;
 int64_t present_signal_wait = 0;   // (the present pacer's part of it)
 #include "cut/hold_decls.inc"
@@ -36,7 +40,7 @@ void do_present(VkImage src) {
 #include "cut/hold_scope.inc"
     {
 #include "cut/hold_take.inc"
-        recorded += game_at + game_wait;
+        recorded += game_at + game_wait + static_cast<long long>(head.pose);
     }
     present_image_with_trial(src);
 }

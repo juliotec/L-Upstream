@@ -26,11 +26,22 @@ void start();
 /// The game closes: the session ended, its thread joined
 void close();
 
-/// The picture the game presents (in GENERAL); layers: 1, an eye each where it has more
+/// (Third person) The pose a picture was drawn with, as the game's fill told it (mkwvk_headset_drawn): pose 0 none (the game's own
+/// camera), and the projection's P00 and P11 it was drawn with
+struct Stamp {
+    uint64_t pose = 0;
+    float p00 = 0, p11 = 0;
+};
+/// The stamp for the picture the game presents now: the newest fill's, none with the headset off or when it is older than a
+/// picture of play can be (a load, a screen with no camera). The game's presenting thread
+Stamp stamp_now();
+
+/// The picture the game presents (in GENERAL); layers: 1, an eye each where it has more; head: its stamp (stamp_now at its present)
 struct Source {
     VkImage image;
     uint32_t w, h, layers;
     const int* crop;
+    Stamp head = {};
 };
 /// Copied for the headset, recorded into the frame's own recording, which signals the replay's timeline at value
 void present(VkCommandBuffer cmd, const Source& src, uint64_t value);

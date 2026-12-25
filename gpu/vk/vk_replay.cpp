@@ -8037,6 +8037,7 @@ int64_t present_game_at = 0;  // (the present job's game_at, frame generation's 
 int64_t present_perf_host = 0;   // (PerfInstr T1: the present job's game present call on T1's CPU clock; 0: not known)
 int64_t present_game_wait = 0;  // (its game_wait: how long the game's thread was held in that present)
 int64_t present_signal_wait = 0;   // (its signal_wait: the part of game_wait for the main thread's signal, the present pacer's)
+headset::Stamp present_head;    // (Third person: the pose its picture was drawn with, taken at the game's present: vk_headset.h)
 // (longshot) The present do_present makes on this thread, for the hold in present_image_with_trial: its job's time and
 // wait as do_present took them; 0 outside do_present, so a present made anywhere else (present_image) is never held
 thread_local int64_t present_shown_at = 0, present_shown_wait = 0;
@@ -8340,6 +8341,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         present_game_at = 0;
         const int64_t game_wait = present_game_wait;
         present_game_wait = 0;
+        const headset::Stamp head = present_head;
+        present_head = {};
         present_shown_at = game_at;
         present_shown_wait = game_wait;
         present_shown_signal = present_signal_wait;
@@ -8530,7 +8533,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         // The headset takes the live game image too, after the clean copies and before window effects.
-        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);
+        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);
         memory_end_submission(r.cmd, r.part);
         full_barrier(r.cmd);
         submit_recording(r);   // (nothing is stopped at a present: drain)
@@ -10876,6 +10879,7 @@ struct Job {
     int64_t game_wait = 0;      // (and how long it was held there, until the job was in the queue: below its cap, long)
     int64_t signal_wait = 0;    // (and the part of game_wait for the main thread's signal, present_tagged: the present pacer's)
     int64_t perf_host = 0;      // (PerfInstr T1: a present's game call on T1's CPU clock, perf_present_called; 0: not known)
+    headset::Stamp head;        // (a present: the pose its picture was drawn with, at the game's present: vk_headset.h stamp_now)
     std::vector<uint64_t> occ_list;   // (a submit's samples-passed reports, listed at the submit: occ_visible_ahead)
     bool occ_listed = false;          // (a complete list, which may be empty; otherwise replay walks)
 };
@@ -11835,6 +11839,7 @@ void replay_thread_main() {
         present_perf_host = held_present.perf_host;
         present_game_wait = held_present.game_wait;
         present_signal_wait = held_present.signal_wait;
+        present_head = held_present.head;
         fo_present.store(held_present.value, std::memory_order_release);   // (frame overlap: its recording ends the frame)
         do_present(held_present.has_tex ? &held_present.tex : nullptr, held_present.has_crop ? held_present.crop : nullptr,
                    held_present.output_generation);
@@ -11911,6 +11916,7 @@ void replay_thread_main() {
             present_perf_host = j.perf_host;
             present_game_wait = j.game_wait;
             present_signal_wait = j.signal_wait;
+            present_head = j.head;
             fo_present.store(j.value, std::memory_order_release);   // (frame overlap: its recording ends the frame)
             do_present(j.has_tex ? &j.tex : nullptr, j.has_crop ? j.crop : nullptr, j.output_generation);
             bh_shown(j.queued);
@@ -12266,6 +12272,7 @@ void present_tagged(const nvn_tex* t, const int crop[4], uint64_t generation) {
         ReplayPin pin;   // (the frame's last replays and the present on the replay's core)
         present_game_at = game_at;
         present_perf_host = perf_host;
+        present_head = headset::stamp_now();
         if (sync_waits_on()) {
             drain(0);   // (the frame's work whole before it is shown)
             update_blocked();
@@ -12303,6 +12310,7 @@ void present_tagged(const nvn_tex* t, const int crop[4], uint64_t generation) {
     }
     Job j{JOB_PRESENT};
     j.output_generation = generation;
+    j.head = headset::stamp_now();   // (Third person: the pose of the picture presented now, the newest fill's)
     if (t) j.tex = *t, j.has_tex = true;
     if (crop) std::memcpy(j.crop, crop, sizeof j.crop), j.has_crop = true;
     j.game_at = game_at;

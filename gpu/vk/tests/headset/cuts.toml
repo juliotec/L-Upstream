@@ -134,6 +134,60 @@ replace = [
   ["list[end] != ' ' && list[end]", "list[end] != ' '"],
 ]
 
+[[headset_rules.mutant]]
+name = "the lens without the lower side"
+replace = [
+  ["most(a.u, a.d, b.u, b.d) * margin", "std::max(a.u, b.u) * margin"],
+]
+
+[[headset_rules.mutant]]
+name = "a canted eye's box not turned"
+replace = [
+  ["if (eye_turned(turn)) return box_turned(fov, turn);", "if (false) return box_turned(fov, turn);"],
+]
+
+[[headset_rules.mutant]]
+name = "the cut not kept inside the picture"
+replace = [
+  ["const float l = std::max(box.l * margin, -pic.x), r = std::min(box.r * margin, pic.x);", "const float l = box.l * margin * 1.5f, r = box.r * margin;"],
+]
+
+[[headset_rules.mutant]]
+name = "the cut's FOV not its pixels'"
+replace = [
+  ["c.fov = {std::atan((2 * (float)x0 / W - 1) * pic.x)", "c.fov = {std::atan(l)"],
+]
+
+[[headset_rules.mutant]]
+name = "a fixed FOV widened by the margin"
+replace = [
+  ["const float x0 = at_x(box.l), x1 = at_x(box.r), y0 = at_y(box.u), y1 = at_y(box.d);", "const float x0 = at_x(box.l * margin), x1 = at_x(box.r * margin), y0 = at_y(box.u * margin), y1 = at_y(box.d * margin);"],
+]
+
+[[headset_rules.mutant]]
+name = "past the edge: the head's turn since the picture left out"
+replace = [
+  ["const Tangents b = box_turned(fov, turn);\n    if (!usable(b)) return true;", "const Tangents b = box_turned(fov, Quat{});\n    if (!usable(b)) return true;"],
+]
+
+[[headset_rules.mutant]]
+name = "the lead taken whole"
+replace = [
+  ["lead + gap / 4", "lead + gap"],
+]
+
+[[headset_rules.mutant]]
+name = "the eye's place not turned with the head"
+replace = [
+  ["const Vec3 o = rotate(head.turn, eye);", "const Vec3 o = eye;"],
+]
+
+[[headset_rules.mutant]]
+name = "a stale stamp taken"
+replace = [
+  ["return at != 0 && now - at <= kStampStaleNs;", "return at != 0;"],
+]
+
 [headset_close_gpu]
 source = "gpu/vk/vk_headset.cpp"
 parts = [

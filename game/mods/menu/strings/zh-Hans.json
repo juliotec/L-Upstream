@@ -1365,5 +1365,10 @@
   "Fill the screen": "填满屏幕",
   "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen.": "眼睛与眼镜显现的范围一样宽：在比 16:9 更宽的屏幕上，比屏幕窄。",
   "The eye stretched with the screen, as at 16:9: wider than what the Lens shows on a screen wider than 16:9, narrower on 16:10 and 4:3.": "眼睛随屏幕拉伸，与 16:9 时一样：在比 16:9 更宽的屏幕上比眼镜显现的范围宽，在 16:10 和 4:3 上则更窄。",
-  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "真实眼镜在非 16:9 屏幕上画出的紫色眼睛。“与显现范围一致”让它与眼镜显现的区域一样宽，该区域由游戏按 16:9 确定。“填满屏幕”像游戏在 16:9 时那样让它适应屏幕宽度：在更宽的屏幕上，隐藏的东西只在它的中间显现；在 16:10 和 4:3 上，它两侧稍外的地方也会显现。重启后生效。"
+  "The purple eye the Lens of Truth draws on a screen that is not 16:9. Match the reveal keeps it as wide as the area the Lens reveals, which the game sizes for 16:9. Fill the screen fits it to your screen's width, as the game draws it at 16:9: on a wider screen hidden things show only in the middle of it, on 16:10 and 4:3 also just past its sides. Applies after a restart.": "真实眼镜在非 16:9 屏幕上画出的紫色眼睛。“与显现范围一致”让它与眼镜显现的区域一样宽，该区域由游戏按 16:9 确定。“填满屏幕”像游戏在 16:9 时那样让它适应屏幕宽度：在更宽的屏幕上，隐藏的东西只在它的中间显现；在 16:10 和 4:3 上，它两侧稍外的地方也会显现。重启后生效。",
+  "Screen in the room": "房间中的屏幕",
+  "Third person": "第三人称",
+  "The game on a screen in front of you.": "游戏显示在你面前的屏幕上。",
+  "The game around you: the game's camera turns and moves with your head.": "游戏环绕着你：游戏的镜头随你的头部转动和移动。",
+  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "开启 VR 头显时：游戏在其中的显示方式。第三人称从下次启动起以头显的单眼尺寸绘制画面。"
 }

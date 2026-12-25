@@ -20,8 +20,8 @@ extern "C" {
 int hos_output_size_valid(uint32_t w, uint32_t h);
 
 /* hos_output_size_valid's, and narrower than 5:4 too, down to 3:4, where headset is not 0 (the VR Headset row on as the
-   run started): a headset's eye size, which the start makes the run's Output resolution (game/crates/longshot-game
-   settings_now.rs, wide-size headset_output). 1 or 0. */
+   run started): a headset's eye size, which the start makes the run's Output resolution in Third person
+   (game/crates/longshot-game settings_now.rs, wide-size headset_output). 1 or 0. */
 int hos_output_size_valid_for(uint32_t w, uint32_t h, int headset);
 
 /* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked picture,

@@ -139,7 +139,8 @@ Attachment texture_attachment(Texture* tex, int, const void*) {
     return {view, format, VK_NULL_HANDLE};
 }
 namespace headset {
-struct Source { int image; uint32_t w, h, layers; const int* crop; };
+struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };   // (Third person's, as vk_headset.h has it)
+struct Source { int image; uint32_t w, h, layers; const int* crop; Stamp head; };
 bool enabled;
 bool on() { return enabled; }
 void present(VkCommandBuffer c, const Source& src, uint64_t read) {
@@ -159,6 +160,7 @@ void present(bool interpolated = false, const int* crop = nullptr) {
     const int t = 0;
     struct { bool offscreen = false; } dev;
     const int headless_fx = 0, src = 1, full[4] = {};
+    const headset::Stamp head{};   // (the picture's pose: do_present takes it with the present)
     if (!crop) crop = full;
     constexpr uint32_t kShotW = 1280, kShotH = 720;
     bool shot_ui_lock = false;

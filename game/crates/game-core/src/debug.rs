@@ -1367,7 +1367,8 @@ pub fn view_matrix(eye: [f64; 3], axes: [[f64; 3]; 3]) -> [f32; 12] {
     m
 }
 
-fn write_matrix(out: u64, m: &[f32; 12]) {
+/// A view matrix (12 f32s) written at `out`.
+pub(crate) fn write_matrix(out: u64, m: &[f32; 12]) {
     let mut b = [0u8; 48];
     for (i, v) in m.iter().enumerate() {
         b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
@@ -1461,11 +1462,7 @@ fn record_matrix(view: u64) {
     if !want_mod && !want_focal {
         return;
     }
-    let mut m = [0f32; 12];
-    for (i, v) in m.iter_mut().enumerate() {
-        let Some(f) = mem::read::<f32>(view, layout::VIEW_MATRIX + 4 * i as u64) else { return };
-        *v = f;
-    }
+    let Some(m) = read_matrix(view + layout::VIEW_MATRIX) else { return };
     if want_mod {
         crate::camera::matrix_hook(&m);
     }
@@ -1474,9 +1471,19 @@ fn record_matrix(view: u64) {
     }
 }
 
+/// The view matrix (12 f32s) at `at`; `None` when it cannot be read.
+pub(crate) fn read_matrix(at: u64) -> Option<[f32; 12]> {
+    let mut m = [0f32; 12];
+    for (i, v) in m.iter_mut().enumerate() {
+        *v = mem::read::<f32>(at, 4 * i as u64)?;
+    }
+    Some(m)
+}
+
 /// camera.view (`hos_game_free_view`): each view the game builds, after its own camera update. Only camera zero's
 /// gameplay view (the same matrix routine serves other cameras): a mod's view wins over the free camera (which starts
-/// again after it), then the free camera's, then the matrix is recorded for the mods.
+/// again after it), then the free camera's, then the VR headset's head goes on whichever won (Third person:
+/// [`crate::camera::head`]), then the matrix is recorded for the mods.
 pub fn free_view(view: u64) {
     if !is_gameplay_view(view) || gameplay_view() != Some(view) {
         return;
@@ -1489,6 +1496,7 @@ pub fn free_view(view: u64) {
         fc.step(if free_camera() { view } else { 0 }, out);
     }
     drop(fc);
+    crate::camera::head::on_view(view);
     record_matrix(view);
 }
 

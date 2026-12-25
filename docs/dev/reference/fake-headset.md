@@ -14,6 +14,7 @@ and the runtime holds every call to OpenXR's rules, so a call a real runtime may
 
 ```sh
 python -I scripts/dev.py smoke --headset             # the smoke run with it: PASS or FAIL
+python -I scripts/dev.py smoke --headset --view third   # the same in Third person: the head on the camera, the eyes' views
 python -I scripts/dev.py fake-headset build          # compile it (only when it changed): the development folder's fake-headset/
 eval "$(python -I scripts/dev.py fake-headset env)"  # this shell's game runs use it (then turn the Headset row on)
 ```
@@ -266,6 +267,12 @@ each from its own side.
 | Both eyes see the same screen, place by place | yes | the part of the screen both eyes show cut into 12 x 8 cells, found in each eye by the part of the screen's image its rectangle shows (so a screen one eye's edge cuts compares like with like); each cell's colour within 4 a channel of the other eye's on average and 24 at most: a picture mirrored, another, a patch gone or its colours swapped fails, though its means are the same; eyes that show no common part of the screen (a quarter of its image each way) fail |
 | It is the save's place, the right way up, sharp; the screen where the head put it | for a person | open the PPMs |
 | It is the game live, not a picture frozen on the screen from earlier | for a person | the run's screenshot and log: the dump is one frame |
+
+With `--view third` ([Third person](headset.md#third-person)) the start must take the eye's size (`game: the Output
+resolution this run is the headset's`), the game's log say `camera: third person: the head on camera zero`, the runtime
+have ended projection layers, and each eye's dump be the game's world over the whole eye: one projection layer over 99%
+of it or more, 25% of it lit at least, 16 colours or more and a brightness spread of 6 or more. No room is seen: the views
+fill the eye with their margin.
 
 Each check has its must-fail cases in `tests/py/test_dev_fake_headset.py`. The runtime's own dump, composed from the
 layers, has its picture checked by `fake_headset.cpp` at chosen pixels and by the screen's rectangle (within 2 px of
