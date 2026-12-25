@@ -207,3 +207,9 @@ TEST_CASE("the bone-count cache is keyed by the model and the influences its dra
     const std::string chain = read_repo_file("gpu/vk/vk_temporal.cpp");
     CHECK(src_has(chain, "mb = s.model_bones.emplace(counted, bones_used(taken)).first;"));
 }
+
+TEST_CASE("the most bones taken of a palette hold Link's 281") {
+    CHECK(dlss_actor::kMaxBones >= 281);   // (his eyes' mesh uses the last one)
+    CHECK(src_has(read_repo_file("gpu/vk/vk_temporal.cpp"), "std::min<uint64_t>(k.bones_size / 48, dlss_actor::kMaxBones)"));
+    CHECK(src_has(read_repo_file("gpu/vk/vk_rt_scene.cpp"), "std::min<uint64_t>(bones.size / 48, dlss_actor::kMaxBones)"));
+}

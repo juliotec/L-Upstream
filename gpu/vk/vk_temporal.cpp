@@ -2611,7 +2611,7 @@ void temporal_note_skinned_draw(const SkinnedDraw& k) {
     {
         take();
         std::lock_guard lk(s.mu, std::adopt_lock);
-        // (only the bones its vertices use are taken: a palette holds up to 280, a model uses a few dozen)
+        // (only the bones its vertices use are taken: Link's palette holds 281, most models use a few dozen)
         // (by the model and the influences this draw takes: bones_used counts those slots, and another draw of the
         // model that takes more of them, or one whose block was not read, uses more bones)
         const uint64_t counted = dlss_actor::bones_key(model, taken.formats);
@@ -2620,7 +2620,7 @@ void temporal_note_skinned_draw(const SkinnedDraw& k) {
             if (s.model_bones.size() > 4096) s.model_bones.clear();
             mb = s.model_bones.emplace(counted, bones_used(taken)).first;
         }
-        nbones = (uint32_t)std::min<uint64_t>(mb->second, std::min<uint64_t>(k.bones_size / 48, 280));
+        nbones = (uint32_t)std::min<uint64_t>(mb->second, std::min<uint64_t>(k.bones_size / 48, dlss_actor::kMaxBones));
         if (!nbones) return spent();
     }
     // (its pose as this draw sees it: the origin and bones at the stream's place (ub_read: the submission's memory with the

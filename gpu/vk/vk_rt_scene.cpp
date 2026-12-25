@@ -1044,7 +1044,7 @@ bool skin_layout(const NvnState& s, int slot, Skin& k) {
     const nvn_va_st pos = attr(s, 0);
     if (pos.stream != 0) return false;
     const nvn_p_bind_buf& bones = s.ubo[0][slot];
-    k.bones = bones.addr, k.nbones = (uint32_t)std::min<uint64_t>(bones.size / 48, 280);
+    k.bones = bones.addr, k.nbones = (uint32_t)std::min<uint64_t>(bones.size / 48, dlss_actor::kMaxBones);
     k.formats = pos.fmt == NVN_FORMAT_RGBA16F ? dlss_actor::kHalfPosition : 0;
     for (int set = 0; set < 2 && 6 + set < s.nvattr; set++) {
         const nvn_va_st w = attr(s, 4 + set), j = attr(s, 6 + set);
