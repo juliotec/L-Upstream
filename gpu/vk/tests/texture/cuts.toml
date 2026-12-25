@@ -453,7 +453,7 @@ parts = [{block = "void reap_mirrors("}, {between = ["void imports_give_back() {
 
 [[tbo_memory_fns.mutant]]
 name = "an import buffer destroyed before its texel views"
-replace = [["    release_texel_buffer_views(buffer);\n    vkDestroyBuffer(dev.device, buffer, nullptr);", "    vkDestroyBuffer(dev.device, buffer, nullptr);\n    release_texel_buffer_views(buffer);"]]
+replace = [["    release_texel_buffer_views(buffer);\n    fault_place::buffer_gone((uint64_t)buffer);\n    vkDestroyBuffer(dev.device, buffer, nullptr);", "    fault_place::buffer_gone((uint64_t)buffer);\n    vkDestroyBuffer(dev.device, buffer, nullptr);\n    release_texel_buffer_views(buffer);"]]
 
 # (batch 23-24: a texture past the GPU's image limits is not made)
 [tex_size_ok]

@@ -333,7 +333,7 @@ block = "static int key("
 
 [[ko_key.mutant]]
 name = "the keyboard read while the menu holds the input"
-replace = [["return !hos_input_held() && keyboard_counts(vk)", "return keyboard_counts(vk)"]]
+replace = [["return !hos_input_held() && !hos_popout_focused()", "return !hos_popout_focused()"]]
 
 [[kmo_policy.mutant]]
 name = "Auto counts the keyboard beside a pad"
