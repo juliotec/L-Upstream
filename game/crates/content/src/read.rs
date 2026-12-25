@@ -869,8 +869,8 @@ pub fn placements_json(
 pub const MAP_MENU_FILE: &str = "Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml";
 /// The top-down captures the map screen's pictures were made by (not compressed): its root's `MapCaptureParamArray`,
 /// entry for entry the places of [`MAP_MENU_FILE`], each with `CameraPos` (`{ X, Y, Z }`, the picture's middle in the
-/// world) and `Height` (what the picture shows, metres: along Z an area's, across X a dungeon's), `IsDungeon` for a
-/// dungeon's.
+/// world) and `Height` (metres: along Z what an area's capture shows, its picture [`AREA_SHOWN`] of it; across X what a
+/// dungeon's picture shows), `IsDungeon` for a dungeon's.
 pub const MAP_CAPTURE_FILE: &str = "Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml";
 
 /// The files the map picture `name` (a [`MapFrame`]'s `picture`, a [`MapFloor`]'s, `<Image map>`'s name) may be, as
@@ -1020,6 +1020,11 @@ pub fn drawn_part(w: u32, h: u32, rgba: &[u8]) -> Option<[f64; 4]> {
     (l < r).then(|| [l as f64 / wu as f64, t as f64 / hu as f64, r as f64 / wu as f64, b as f64 / hu as f64])
 }
 
+/// How much of its capture's `Height` an area's picture shows: the map screen's pictures are the middle of the capture
+/// (1440 of its 2160 lines), so a map's drawing is half as large again as the whole height would have it. A dungeon's
+/// `Height` is its picture's own width.
+const AREA_SHOWN: f64 = 2.0 / 3.0;
+
 /// What one of the game's map pictures shows of the world ([`map_frame`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapFrame {
@@ -1032,8 +1037,8 @@ pub struct MapFrame {
     pub x: f64,
     /// Its middle in the world, Z.
     pub z: f64,
-    /// What it shows (the capture's `Height`), metres: along Z for an area's picture (its height), across X for a
-    /// dungeon's (its width).
+    /// The capture's `Height`, metres: along Z for an area's, whose picture shows [`AREA_SHOWN`] of it, across X for a
+    /// dungeon's, its picture's width.
     pub depth: f64,
     /// A dungeon's (the capture's `IsDungeon`): its pictures are its floors'.
     pub dungeon: bool,
@@ -1042,9 +1047,10 @@ pub struct MapFrame {
 impl MapFrame {
     /// As `content.read.mapFrame` gives it, the picture being `w` x `h` pixels: `{"location", "picture", "left",
     /// "right", "top", "bottom", "floors"}`, the world's X at the picture's left and right edges and its Z at the
-    /// picture's top and bottom edges (metres; the picture's pixels square, so an area's picture is `depth` along Z,
-    /// its height, and `depth * w / h` across X, a dungeon's `depth` across X, its width, and `depth * h / w` along
-    /// Z): a top-down view, the world's -Z at its top and -X at its left, as the game's map screen shows it. An area's
+    /// picture's top and bottom edges (metres; the picture's pixels square, so an area's picture is [`AREA_SHOWN`] of
+    /// `depth` along Z, its height, and `w / h` times that across X, a dungeon's `depth` across X, its width, and
+    /// `depth * h / w` along Z): a top-down view, the world's -Z at its top and -X at its left, as the game's map
+    /// screen shows it. An area's
     /// `picture` is its own and its `floors` empty; a dungeon's `picture` is `all`, the whole dungeon's (null when it
     /// has none), and `floors` each `{"name", "back", "main", "y", "places", "rooms"}` (a picture or a height missing:
     /// null; `places` the ids as `placements` writes them). `drawn` is the part of the picture the map is drawn on
@@ -1066,7 +1072,8 @@ impl MapFrame {
             // (a dungeon's capture: its Height is its picture's width, the X extent, the Z one by its ratio)
             (self.depth / 2.0, self.depth * f64::from(h) / f64::from(w) / 2.0)
         } else {
-            (self.depth * f64::from(w) / f64::from(h) / 2.0, self.depth / 2.0)
+            let shown = self.depth * AREA_SHOWN;
+            (shown * f64::from(w) / f64::from(h) / 2.0, shown / 2.0)
         };
         let mut o = Out::new(JSON);
         let name = |o: &mut Out, s: Option<&str>| match s {
@@ -2470,8 +2477,9 @@ mod tests {
     #[test]
     fn a_frames_edges_are_its_middle_and_extents_as_the_picture_lies() {
         let mut f =
-            MapFrame { location: "M".into(), picture: "M_00".into(), x: 10.5, z: -20.0, depth: 100.0, dungeon: false };
-        // (a picture twice as wide as high: it shows 200 m across, 100 m along Z)
+            MapFrame { location: "M".into(), picture: "M_00".into(), x: 10.5, z: -20.0, depth: 150.0, dungeon: false };
+        // (an area's picture is the middle two thirds of its capture's height, 100 m of 150; twice as wide as high, it
+        //  shows 200 m across)
         let (l, r, t, b) = (-89.5, 110.5, -70, 30);
         let edges = format!(r#""left":{l},"right":{r},"top":{t},"bottom":{b}"#);
         let whole = r#""drawn":{"left":0,"top":0,"right":1,"bottom":1}"#;
@@ -2486,7 +2494,7 @@ mod tests {
         );
         assert_eq!(f.json(0, 100, None, None, &[]), None);
         // (a dungeon's: its capture's Height is its picture's width, 100 m, so it shows 50 m along Z)
-        f.dungeon = true;
+        (f.dungeon, f.depth) = (true, 100.0);
         let (l, r, t, b) = (-39.5, 60.5, -45, 5);
         let edges = format!(r#""left":{l},"right":{r},"top":{t},"bottom":{b}"#);
         let floor = |name: &str, back: Option<&str>, main: Option<&str>| MapFloor {

@@ -860,23 +860,25 @@ fn the_know_it_all_brothers_skulltula_waits_for_a_night_after_the_field() {
     );
 }
 
-/// Goron City's grotto brings out one chest of two, by the order its signs are cut (the event flow): one line, done
-/// whichever chest is open, and it takes the Hookshot or the Longshot.
+/// Goron City's grotto brings out one chest at a time, by the order its signs are cut (the event flow), and the other after
+/// the city is entered again: a line for each, done by its own chest alone, both taking the Hookshot or the Longshot.
 #[test]
-fn goron_citys_grotto_is_one_line_done_by_either_chest() {
+fn goron_citys_grotto_has_a_line_for_each_of_its_chests() {
     let c = shipped();
-    assert!(c.line("chest.goron_city.goron_city_grotto_chest_1").is_none(), "one line for the two chests");
-    let (_, grotto) = c.line("chest.goron_city.goron_city_grotto_chest_2").unwrap();
     let chest =
         |rank| hash(format!("IsTreasureBoxOpen.{}", placed("GoronCity_Adult:Obj_TBox_A_01_NoBake", rank)).as_bytes());
     let (master, hook, long) =
         (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_Hookshot"), hash(b"IsGet.Item_Longshot"));
-    let state = |flags: &[(u32, u32)]| grotto.state(&Save::read(&save(flags, &[], &[])).unwrap());
-    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult with neither hookshot");
-    assert_eq!(state(&[(master, 1), (hook, 1)]), State::Available, "with the Hookshot");
-    assert_eq!(state(&[(master, 1), (long, 1)]), State::Available, "with the Longshot");
-    assert_eq!(state(&[(chest(1), 1)]), State::Done, "the Green Rupee chest");
-    assert_eq!(state(&[(chest(2), 1)]), State::Done, "the Purple Rupee chest");
+    for (mine, other) in [(1, 2), (2, 1)] {
+        let (_, line) = c.line(&format!("chest.goron_city.goron_city_grotto_chest_{mine}")).unwrap();
+        let state = |flags: &[(u32, u32)]| line.state(&Save::read(&save(flags, &[], &[])).unwrap());
+        assert_eq!(state(&[(master, 1)]), State::Locked, "chest {mine}: an adult with neither hookshot");
+        assert_eq!(state(&[(master, 1), (hook, 1)]), State::Available, "chest {mine}: with the Hookshot");
+        assert_eq!(state(&[(master, 1), (long, 1)]), State::Available, "chest {mine}: with the Longshot");
+        assert_eq!(state(&[(chest(mine), 1)]), State::Done, "chest {mine}: open");
+        let after = state(&[(master, 1), (hook, 1), (chest(other), 1)]);
+        assert_eq!(after, State::Available, "chest {mine}: still to get once chest {other} is open");
+    }
 }
 
 /// Five rewards sit behind a rock bombs do not break (Obj_BrokenRock_A_02, seen in play): each of their ways needs the
