@@ -28,8 +28,8 @@ will. That includes:
   (`HOS_INPUT_RECORD`, the Insert menu's Record input) holds the game's memory words and stays on your PC;
 - saves (`user/`), `longshot_options.ini`, `longshot_env.txt` and `language.txt` (an old file: no build writes it now). The one exception: scrubbed saves
   under `assets/saves/` ([the rules](assets/saves/README.md)): one slot each (`progress.sav` and `caption.sav` only),
-  its picture made grey and its date reset by `scripts/longshot_saves.py scrub`, passing `check-repo-saves`, made fresh
-  for the farm (never someone's own adventure), and added through a pull request two maintainers approve.
+  its picture made grey and its date reset by `scripts/longshot_saves.py scrub`, passing `check-repo-saves`, and
+  added through a pull request two maintainers approve.
   `account.sav`, `option.sav`, `longshot_options.ini`, `longshot_env.txt` and the rest of `user/` stay banned.
 
 Don't ask in an issue, a pull request or the chat where to get the game, how to decrypt it, or for someone else's

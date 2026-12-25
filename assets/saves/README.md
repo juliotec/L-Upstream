@@ -6,8 +6,9 @@ files" in [CONTRIBUTING.md](../../CONTRIBUTING.md#the-rule-with-no-exceptions), 
 
 ## The rules
 
-- **Made fresh for the farm.** A repo save starts from a new profile (an empty data folder, or `--user` with a new
-  folder) and is played only as far as the save needs. Never one of your own adventures.
+- **From a new profile, or your own game.** For a spot that is quick to reach, start from a new profile (an empty data
+  folder, or `--user` with a new folder) and play only as far as the save needs. For one that isn't, such as a finished
+  game, a save of your own adventure is fine. Its README says which it is.
 - **Scrubbed** with `python -I scripts/longshot_saves.py scrub`: its Load-screen picture is replaced by a plain mid-grey
   one of the same size, and the date it was saved (in `caption.sav`) is set to 2026-01-01 00:00. The game's saves hold
   no player name.
@@ -42,5 +43,6 @@ assets/saves/
 | `kokiri-start` | Kokiri Forest, Link's house, right after the opening (a new game, control just given) |
 | `market-entrance` | Castle Town Market, child Link in the town's gate facing the Market, by day |
 | `castle-gate` | Hyrule Field at Castle Town's gate, child Link on the drawbridge's town end facing the Field, by day |
+| `humanbean-100` | HumanBean 100%: Kokiri Forest, Link's house, adult Link, everything done and the game finished |
 
 How to make one: [docs/dev/reference/saves.md](../../docs/dev/reference/saves.md#saves-in-the-repository).

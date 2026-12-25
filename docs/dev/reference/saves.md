@@ -140,7 +140,8 @@ including the Windows rules run on Linux.
 (`scripts/longshot_ctl.py launch <game folder> --repo-save <name>`, see [control bridge](control-bridge.md)). The
 rules and layout are in [assets/saves/README.md](../../../assets/saves/README.md). To make one:
 
-1. Start the game with a new, empty user folder, play to the spot, save and quit.
+1. Start the game with a new, empty user folder, play to the spot, save and quit. For a spot that takes long to reach,
+   a save of your own game does too.
 2. `python -I scripts/longshot_saves.py scrub <save folder> --slot NN --out assets/saves/<name>` (`<name>`: a-z, 0-9,
    `-`). It writes `slot_00/progress.sav`, `slot_00/caption.sav` and a `README.md` to fill in, prints every change, and
    writes nothing if a step fails.
