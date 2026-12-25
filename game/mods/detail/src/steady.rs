@@ -35,10 +35,12 @@
 //!
 //! Which snapshots are camera zero's is told by address: `lod.snapshotBuilt` (the snapshot builder's entry) is given the
 //! projection a snapshot is built from, and the core keeps camera zero's (`game_core::camera::lens::own_lens`). No angle
-//! or matrix is compared. The handlers are on the sites only while the setting is on (`lib.rs`).
+//! or matrix is compared. The handlers are on the sites only while the setting is on (`lib.rs`), or while the camera's
+//! pose source asks for steady decisions (the VR headset's head in Third person: `game_core::camera::steady`). While it
+//! asks, the held check ([`AGAIN`]) says in the line whether the rule held as the view turned.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use game_core::camera::lens;
@@ -232,8 +234,9 @@ pub fn kept_cot(snapshot: u64) -> Option<f32> {
     })
 }
 
-/// A new activation, as the setting turns on: every snapshot forgotten (while it was off, nothing was told the builds).
-/// The handlers put on now are given what this returns. The count of builds goes on from where it was.
+/// A new activation, as the handlers go on: every snapshot and watched model forgotten (while they were off, nothing
+/// was told the builds). The handlers put on now are given what this returns. The count of builds goes on from where it
+/// was.
 pub fn forget() -> u64 {
     let _writing = writers();
     for s in &OURS {
@@ -244,6 +247,7 @@ pub fn forget() -> u64 {
         at.store(0, Ordering::Relaxed);
         cot.store(0, Ordering::Relaxed);
     }
+    *SEEN.lock().unwrap_or_else(PoisonError::into_inner) = [Seen::default(); SEEN_SLOTS];
     ROUND.fetch_add(1, Ordering::AcqRel) + 1
 }
 
@@ -349,14 +353,137 @@ fn apply_with(item: u64, snapshot: u64, place: u64, own: f32, round: u64) {
         if let Some((d, s)) = steady(depth, size, across, cot, own) {
             hold(s, Some(d));
             count(0);
+            if WATCHING.0.load(Ordering::Relaxed) {
+                // (the game's value kept a number: a size huge enough to make it infinite would never compare equal)
+                watch([x, y, z, radius], snapshot, s * -d / own, (size * -d).min(f32::MAX), round);
+            }
             return;
         }
     } else if let Some(s) = steady_behind(depth, radius, across, own) {
         hold(s, None);
         count(1);
+        if WATCHING.0.load(Ordering::Relaxed) {
+            // (the game's value is its largest size itself: a product with it would be no number, counted as moved)
+            let distance = (depth * depth + across[0] * across[0] + across[1] * across[1]).sqrt();
+            watch([x, y, z, radius], snapshot, s * distance / own, f32::MAX, round);
+        }
         return;
     }
     UNREAD.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The held check, which says in the line whether the steady rule holds while the head turns the camera: on only while
+/// the head asks for steady decisions ([`set_watching`]). About one in 64 of camera zero's model looks is watched,
+/// chosen by a hash of the model's place, radius and snapshot (so the same model in the same snapshot every time), and
+/// is compared each time it comes again with the values it had when it was last counted (a kept baseline: a slow turn
+/// adds up). Two values, each the model's size on screen times its distance, which leaves out how far away it is:
+/// - the steady one (its steady size x distance / the game's own lens's cotangent: the radius the game sized it with),
+///   which the rule keeps whatever the view's angle; [`MOVED`] counts it changed by more than 0.1 % (well above a
+///   float's rounding, well below any step between levels);
+/// - the game's own (the size the game worked out x distance), which changes with the angle off the view's axis and
+///   with the lens; [`GAME_MOVED`] counts it changed by more than 1 %: how often the game's own rule moved the size the
+///   level is picked from (not how often a level changed: the levels' steps are not read).
+///
+/// So while the head turns, `MOVED` 0 and `GAME_MOVED` above 0 say that the steady rule held where the game's did not.
+/// [`AGAIN`] 0 says nothing either way. The values are the ones the handler worked out for the level picks, not the
+/// level the game then picked.
+pub static AGAIN: AtomicU64 = AtomicU64::new(0);
+pub static MOVED: AtomicU64 = AtomicU64::new(0);
+pub static GAME_MOVED: AtomicU64 = AtomicU64::new(0);
+/// The held check is on (the Detail mod sets it while the head asks for steady decisions). On a cache line of its own,
+/// as [`PERIOD`]: every worker reads it for every model, and the counts and the table beside it are written.
+#[repr(align(128))]
+struct Watching(AtomicBool);
+static WATCHING: Watching = Watching(AtomicBool::new(false));
+/// A model look is watched when the hash's top bits are all 0: one in 64.
+const WATCH_BITS: u32 = 6;
+/// The watched models kept, by their hash; another watched model with the same slot takes it over.
+const SEEN_SLOTS: usize = 256;
+
+/// The held check on or off ([`AGAIN`]); off, no model look is watched.
+pub fn set_watching(on: bool) {
+    WATCHING.0.store(on, Ordering::Relaxed);
+}
+
+/// A watched model's baseline: its key (0: an empty slot), and the steady and game's values when last counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Seen {
+    pub key: u64,
+    pub steady: f32,
+    pub game: f32,
+}
+static SEEN: Mutex<[Seen; SEEN_SLOTS]> = Mutex::new([Seen { key: 0, steady: 0.0, game: 0.0 }; SEEN_SLOTS]);
+
+/// The hash of a model's place (x y z and radius) and snapshot, each value mixed in whole: its top six bits say whether
+/// it is watched ([`WATCH_BITS`]), bits 32 on its slot.
+#[must_use]
+fn place_hash(place: [f32; 4], snapshot: u64) -> u64 {
+    const K: u64 = 0x9e37_79b9_7f4a_7c15;
+    place.iter().fold(snapshot.wrapping_mul(K), |h, v| (h.rotate_left(23) ^ u64::from(v.to_bits())).wrapping_mul(K))
+}
+
+/// Whether two values differ by more than `rel` of the larger (or either is not a number).
+fn differs(a: f32, b: f32, rel: f32) -> bool {
+    let d = (a - b).abs();
+    d.is_nan() || d > rel * a.abs().max(b.abs())
+}
+
+/// A watched model seen again (`was` its slot's baseline, `now` this look): `None` when the slot held another model or
+/// none, else (its steady value changed, the game's changed) against the baseline.
+#[must_use]
+pub fn compare(was: Seen, now: Seen) -> Option<(bool, bool)> {
+    (was.key != 0 && was.key == now.key)
+        .then(|| (differs(was.steady, now.steady, 1e-3), differs(was.game, now.game, 1e-2)))
+}
+
+/// What a watched model's slot holds after a look `now`: the baseline kept, each value replaced only where it was
+/// counted as changed; another model's or an empty slot taken over.
+#[must_use]
+pub fn after(was: Seen, now: Seen) -> Seen {
+    match compare(was, now) {
+        Some((moved, game_moved)) => Seen {
+            key: was.key,
+            steady: if moved { now.steady } else { was.steady },
+            game: if game_moved { now.game } else { was.game },
+        },
+        None => now,
+    }
+}
+
+/// The held check for one steady model at `place` (x y z, radius) in `snapshot` ([`AGAIN`]), in activation `round`. A
+/// worker never waits for the table: a look that finds it taken is skipped, and so is one of an activation that ended
+/// (checked with the table held: [`forget`] empties it before the activation moves on).
+fn watch(place: [f32; 4], snapshot: u64, steady: f32, game: f32, round: u64) {
+    let h = place_hash(place, snapshot);
+    if h >> (64 - WATCH_BITS) != 0 {
+        return;
+    }
+    let now = Seen { key: h | 1, steady, game };
+    let mut seen = match SEEN.try_lock() {
+        Ok(seen) => seen,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    if ROUND.load(Ordering::Acquire) != round {
+        return;
+    }
+    #[allow(clippy::cast_possible_truncation, reason = "a slot index below SEEN_SLOTS")]
+    let slot = &mut seen[((h >> 32) % SEEN_SLOTS as u64) as usize];
+    if let Some((moved, game_moved)) = compare(*slot, now) {
+        AGAIN.fetch_add(1, Ordering::Relaxed);
+        if moved {
+            MOVED.fetch_add(1, Ordering::Relaxed);
+        }
+        if game_moved {
+            GAME_MOVED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    *slot = after(*slot, now);
+}
+
+/// The held check's counts since the last call ([`AGAIN`], [`MOVED`], [`GAME_MOVED`]).
+pub fn take_watched() -> [u64; 3] {
+    [&AGAIN, &MOVED, &GAME_MOVED].map(|c| c.swap(0, Ordering::Relaxed))
 }
 
 /// `lod.modelSize`, the shared level routine's entry (x0 the item, x1 the context), in activation `round`.
@@ -770,6 +897,193 @@ mod tests {
         assert!((s - own / distance).abs() < 1e-5, "the game's own lens at that distance: {s}");
     }
 
+    /// The watched-model counts now: seen again, changed steady size, changed the game's size.
+    fn watched() -> [u64; 3] {
+        [&AGAIN, &MOVED, &GAME_MOVED].map(|c| c.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_model_that_stays_put_keeps_its_steady_size_as_the_head_pitches_and_the_line_says_so() {
+        // A model 10 m ahead and 10 m up (radius 1) seen through a wide lens (cotangent half the game's own) as the
+        // view pitches 0, 30, 45 and -20 degrees about its x axis: 45, 15, 0 and 65 degrees off its axis. The game's
+        // size x distance changes each time by more than 1 %; the steady one stays the radius x the game's own lens.
+        let _t = TABLE.lock().unwrap();
+        let at = [0.0f32, 10.0, -10.0, 1.0];
+        let snapshot = (0..).map(|i| 0x9800_0000 + 0x1000 * i).find(|&s| place_hash(at, s) >> (64 - WATCH_BITS) == 0);
+        let snapshot = snapshot.expect("a snapshot address whose model is watched");
+        set_watching(true);
+        let (place, item) = (0x9f00_0000, 0x9f00_1000);
+        fake::reset();
+        fake::map(snapshot, 0x200);
+        fake::map(place, 0x10);
+        fake::map(item, 0x20);
+        for (k, v) in at.iter().enumerate() {
+            assert!(mem::write(place, 4 * k as u64, *v));
+        }
+        let own = 1.0 / (25.0 * DEG).tan();
+        let cot = own * 0.5;
+        assert!(mem::write(snapshot, COT_HALF, cot));
+        // (rows x, y, z of a view pitched up by `pitch`; the game's depth and size for it)
+        let look = |pitch: f32| {
+            let (s, c) = pitch.sin_cos();
+            for (row, r) in [[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]].iter().enumerate() {
+                for (k, v) in r.iter().chain(&[0.0f32]).enumerate() {
+                    assert!(mem::write(snapshot, VIEW_ROWS + 16 * row as u64 + 4 * k as u64, *v));
+                }
+            }
+            let depth = -s * at[1] + c * at[2];
+            assert!(mem::write(item, ITEM_DEPTH, depth) && mem::write(item, ITEM_SIZE, cot / -depth));
+        };
+        let round = forget();
+        let before = watched();
+        for pitch in [0.0, 30.0, 45.0, -20.0] {
+            look(pitch * DEG);
+            apply_with(item, snapshot, place, own, round);
+            let (d, s) = picked(item);
+            assert!(
+                (s * -d - own).abs() < 1e-4,
+                "steady at {pitch} degrees: size x distance {} is not the own lens {own}",
+                s * -d
+            );
+        }
+        let seen: Vec<u64> = watched().iter().zip(before).map(|(a, b)| a - b).collect();
+        assert_eq!(seen, [3, 0, 3], "seen again 3 times: steady size changed 0 times, the game's 3 times");
+        // (the game's size not its rule for that radius: the radius as the game sees it changed, so the line says so)
+        look(0.0);
+        assert!(mem::write(item, ITEM_SIZE, 2.0 * cot / 10.0));
+        apply_with(item, snapshot, place, own, round);
+        assert_eq!(watched()[1] - before[1], 1, "a size the game made from another radius changes the steady size");
+        // (forgotten: the next look is a first look, not one seen again)
+        let round = forget();
+        let before = watched();
+        look(0.0);
+        apply_with(item, snapshot, place, own, round);
+        assert_eq!(watched()[0] - before[0], 0, "after forget: expected no model seen again, seen one");
+        look(0.0);
+        apply_with(item, snapshot, place, own, round);
+        assert_eq!(watched()[0] - before[0], 1, "the next look: expected it seen again, seen not");
+        // (the check off: nothing watched)
+        set_watching(false);
+        for _ in 0..2 {
+            look(0.0);
+            apply_with(item, snapshot, place, own, round);
+        }
+        assert_eq!(watched()[0] - before[0], 1, "the check off: expected no more seen again, seen a look counted");
+        forget();
+    }
+
+    #[test]
+    fn a_slow_drift_is_counted_once_it_adds_up() {
+        // (four looks, the game's value 0.5 % apart each: the second and third are within 1 % of the baseline, the
+        // fourth is 1.5 % from it and is counted, then becomes the baseline)
+        let mut slot = Seen::default();
+        let mut counted = 0;
+        for k in 0..4u8 {
+            let now = Seen { key: 7, steady: 2.0, game: 3.0 * (1.0 + 0.005 * f32::from(k)) };
+            if let Some((_, game_moved)) = compare(slot, now) {
+                counted += u32::from(game_moved);
+            }
+            slot = after(slot, now);
+        }
+        assert_eq!(counted, 1, "expected the drift counted once, seen {counted}");
+        assert!((slot.game - 3.045).abs() < 1e-5, "the baseline is the look counted: {}", slot.game);
+        assert_eq!(slot.steady, 2.0, "the steady value, never counted, keeps its baseline");
+    }
+
+    #[test]
+    fn models_at_mirrored_places_or_with_another_radius_are_told_apart() {
+        let s = 0x9800_0000;
+        let key = |p: [f32; 4]| place_hash(p, s);
+        assert_ne!(
+            key([1.0, 2.0, 3.0, 1.0]),
+            key([1.0, 2.0, -3.0, 1.0]),
+            "mirrored across z = 0: expected different keys"
+        );
+        assert_ne!(key([1.0, 2.0, 3.0, 1.0]), key([1.0, 2.0, 6.0, 1.0]), "z and 2z: expected different keys");
+        assert_ne!(
+            key([1.0, 2.0, 3.0, 1.0]),
+            key([1.0, 2.0, 3.0, 2.0]),
+            "the same place, another radius: expected different keys"
+        );
+        assert_ne!(
+            key([1.0, 2.0, 3.0, 1.0]),
+            place_hash([1.0, 2.0, 3.0, 1.0], s + 0x1000),
+            "another snapshot: expected different keys"
+        );
+        assert_eq!(key([1.0, 2.0, 3.0, 1.0]), key([1.0, 2.0, 3.0, 1.0]), "the same model: expected the same key");
+    }
+
+    #[test]
+    fn a_watched_look_from_the_last_activation_is_not_kept() {
+        let _t = TABLE.lock().unwrap();
+        let at = [0.0f32, 10.0, -10.0, 1.0];
+        let snapshot = (0..).map(|i| 0x9a80_0000 + 0x1000 * i).find(|&s| place_hash(at, s) >> (64 - WATCH_BITS) == 0);
+        let snapshot = snapshot.expect("a snapshot address whose model is watched");
+        #[allow(clippy::cast_possible_truncation, reason = "a slot index below SEEN_SLOTS")]
+        let slot = || SEEN.lock().unwrap()[((place_hash(at, snapshot) >> 32) % SEEN_SLOTS as u64) as usize];
+        let old = forget();
+        let round = forget();
+        // (a worker inside a site as the setting turns off and on again: it finishes with the old activation's look)
+        watch(at, snapshot, 2.0, 3.0, old);
+        assert_eq!(slot(), Seen::default(), "a look of the last activation leaves no baseline");
+        watch(at, snapshot, 2.0, 3.0, round);
+        assert_eq!(slot().steady, 2.0, "this activation's look is the baseline");
+        forget();
+    }
+
+    #[test]
+    fn a_watched_slot_compares_only_the_same_model() {
+        let was = Seen { key: 7, steady: 2.0, game: 3.0 };
+        assert_eq!(compare(was, Seen { key: 7, steady: 2.0, game: 3.0 }), Some((false, false)), "the same");
+        assert_eq!(
+            compare(was, Seen { key: 7, steady: 2.0005, game: 3.02 }),
+            Some((false, false)),
+            "under 0.1 % and 1 %"
+        );
+        assert_eq!(compare(was, Seen { key: 7, steady: 2.01, game: 3.0 }), Some((true, false)), "steady changed 0.5 %");
+        assert_eq!(
+            compare(was, Seen { key: 7, steady: 2.0, game: 3.1 }),
+            Some((false, true)),
+            "the game's changed 3 %"
+        );
+        assert_eq!(compare(was, Seen { key: 9, ..was }), None, "another model in the slot");
+        assert_eq!(compare(Seen::default(), Seen { key: 0, ..was }), None, "an empty slot");
+        assert_eq!(compare(was, Seen { steady: f32::NAN, ..was }), Some((true, false)), "not a number: changed");
+    }
+
+    #[test]
+    fn a_model_behind_the_cameras_plane_is_watched_with_the_games_largest_size() {
+        // (the game gives a model whose middle is on or behind the view's plane its largest size: f32::MAX for the
+        // game's value, which against itself reads unchanged, and against a size in front reads changed)
+        let max = Seen { key: 7, steady: 30.0, game: f32::MAX };
+        assert_eq!(compare(max, max), Some((false, false)), "behind, then behind again: expected unchanged");
+        let front = Seen { game: 5.0, ..max };
+        assert_eq!(compare(front, max), Some((false, true)), "in front, then behind: expected the game's size changed");
+        // (in the game: a model 4 m behind the plane and 10 m up, radius 30, looked at twice)
+        let _t = TABLE.lock().unwrap();
+        let at = [0.0f32, 10.0, 4.0, 30.0];
+        let snapshot = (0..).map(|i| 0x9b00_0000 + 0x1000 * i).find(|&s| place_hash(at, s) >> (64 - WATCH_BITS) == 0);
+        let snapshot = snapshot.expect("a snapshot address whose model is watched");
+        let (place, item) = (0x9e00_0000, 0x9e00_1000);
+        world(snapshot, place, item, 2.0);
+        assert!(mem::write(place, 8, at[2]) && mem::write(place, 12, at[3]), "4 m behind the plane, radius 30");
+        let own = 1.0 / (25.0 * DEG).tan();
+        let round = forget();
+        set_watching(true);
+        let before = watched();
+        for _ in 0..2 {
+            assert!(
+                mem::write(item, ITEM_DEPTH, at[2]) && mem::write(item, ITEM_SIZE, f32::MAX),
+                "as the game stores it"
+            );
+            apply_with(item, snapshot, place, own, round);
+        }
+        set_watching(false);
+        let seen: Vec<u64> = watched().iter().zip(before).map(|(a, b)| a - b).collect();
+        assert_eq!(seen, [1, 0, 0], "expected seen again once, its steady size and the game's both unchanged");
+        forget();
+    }
+
     #[test]
     fn a_place_that_does_not_give_the_games_depth_is_left_alone() {
         let _t = TABLE.lock().unwrap();
@@ -808,6 +1122,7 @@ mod tests {
 
     #[test]
     fn no_site_changes_the_size_or_the_depth_the_game_stored() {
+        let _t = TABLE.lock().unwrap();
         // (the culls after an inlined copy's site read the item too: the occlusion test would take a steady depth, the
         // distance, for the depth the view's depth grid holds, and judge models hidden that the game draws)
         let own = 1.0 / (25.0 * DEG).tan();

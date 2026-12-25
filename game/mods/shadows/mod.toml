@@ -31,8 +31,8 @@ type = "choice"
 label = "Steady sun shadows"
 help = "Keeps the sun's nearest shadow map fixed in the world, so the edges of thin shadows near you (fences, chains, ivy, grass) no longer shimmer and crawl as the camera moves. Applies at once."
 options = [
-  { label = "Off", hint = "The game's own fit at every size, as on the console: the shadows near you crawl while the camera turns." },
-  { label = "With Highest", hint = "Kept steady when the shadow map is 3072 pixels or more (Shadow resolution Highest); the game's own fit below it." },
+  { label = "Off", hint = "The game's own fit at every size, as on the console: the shadows near you crawl while the camera turns. The same in the VR headset's Third person view." },
+  { label = "With Highest", hint = "Kept steady when the shadow map is 3072 pixels or more (Shadow resolution Highest); the game's own fit below it. In the VR headset's Third person view, kept steady at every size." },
   { label = "Always", hint = "Kept steady at every size. Below Highest thin shadows near you are softer standing still." },
 ]
 default = 1

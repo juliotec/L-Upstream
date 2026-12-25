@@ -6,7 +6,7 @@ use api::mods::{Mod, ModCx, ModError};
 use api::services::LogLevel;
 use api::services::native::SiteHandler;
 use api::settings::{SettingValue, view_distance as view};
-use game_core::camera::lens;
+use game_core::camera::{lens, steady as ask};
 use game_core::mem;
 use game_sites::{SharedSiteFn, SiteCx, SiteId};
 use guest::GuestCtx;
@@ -129,21 +129,49 @@ pub struct Detail {
     effects: [Arc<AtomicU32>; 2],
     factors: [Arc<AtomicU32>; 3],
     dof_off: Option<SiteHandler>,
-    /// Steady model detail's handlers, on the sites only while the setting is on, and when its line was last said (ns).
+    /// Steady model detail's handlers, on the sites only while the setting is on or the head asks ([`wanted`]), and
+    /// when its line was last said (ns).
     steady: Vec<SiteHandler>,
     steady_told: i64,
+    /// The camera's pose source asked for steady decisions at the last refresh (`game_core::camera::steady`).
+    asked: bool,
+    /// The line "on while the head drives the camera" was said, and its pair is owed when the ask ends.
+    said_on: bool,
+}
+
+/// Whether Steady model detail's handlers are wanted: the row's own choice, on while the camera's pose source asks for
+/// steady decisions (the headset's head in Third person: `game_core::camera::steady`).
+#[must_use]
+fn wanted(row: bool, asked: bool) -> bool {
+    row || asked
 }
 
 /// Steady model detail's setting.
 const STEADY: &str = "steady_detail";
-/// How often steady model detail's line is said while it is on.
+/// How often steady model detail's line is said while its handlers are on.
 const STEADY_EVERY_NS: i64 = 30_000_000_000;
 impl Detail {
     fn refresh(&mut self, cx: &mut ModCx<'_>) {
         self.revision = view::revision();
-        let steady = matches!(cx.settings().get(STEADY), Ok(SettingValue::Bool(true)));
+        let row = matches!(cx.settings().get(STEADY), Ok(SettingValue::Bool(true)));
+        let asked = ask::asked();
+        let changed = asked != self.asked;
+        if changed {
+            self.asked = asked;
+            steady::set_watching(asked);
+        }
+        let steady = wanted(row, asked);
         if steady != !self.steady.is_empty() {
             self.set_steady(cx, steady);
+        }
+        // (the pair of lines: "on" once the head's ask put the handlers on that the row would not, "again" when that
+        // ask ends)
+        if changed && asked && !row && !self.steady.is_empty() {
+            self.said_on = true;
+            cx.api.log(LogLevel::Info, "steady model detail: on while the head drives the camera");
+        } else if changed && !asked && self.said_on {
+            self.said_on = false;
+            cx.api.log(LogLevel::Info, "steady model detail: the row's own choice again");
         }
         for ((key, _), factor) in EFFECTS.into_iter().zip(&self.effects) {
             let value = match cx.settings().get(key) {
@@ -176,8 +204,9 @@ impl Detail {
     }
 }
 impl Detail {
-    /// Steady model detail on or off: its handlers put on the sites or taken off, so with it off nothing of it
-    /// runs at the sites, and the core keeps camera zero's lens only while it is on.
+    /// Steady model detail's handlers on or off (the row, or the head's ask: [`wanted`]): put on the sites or taken
+    /// off, so with them off nothing of it runs at the sites, and the core keeps camera zero's lens only while they are
+    /// on.
     fn set_steady(&mut self, cx: &mut ModCx<'_>, on: bool) {
         for handler in self.steady.drain(..) {
             cx.api.site_handler_remove(handler);
@@ -188,8 +217,9 @@ impl Detail {
             return;
         }
         let round = steady::forget();
-        // (the counts start with the line: none left from before the setting went off)
+        // (the counts start with the line: none left from before the handlers went off)
         steady::take();
+        steady::take_watched();
         let mut sites: Vec<(&'static str, SharedSiteFn)> = vec![
             ("lod.snapshotBuilt", Arc::new(move |scx: &mut SiteCx<'_, '_>| steady::on_built(scx, round))),
             ("lod.modelSize", Arc::new(move |scx: &mut SiteCx<'_, '_>| steady::on_routine(scx, round))),
@@ -220,7 +250,7 @@ impl Detail {
             Err((name, e)) => {
                 lens::keep_own(false);
                 steady::retire();
-                cx.api.log(LogLevel::Warn, &format!("steady model detail: {name}: {e}; the setting does nothing"));
+                cx.api.log(LogLevel::Warn, &format!("steady model detail: {name}: {e}; it does nothing"));
             }
         }
     }
@@ -281,7 +311,7 @@ impl Mod for Detail {
         Ok(())
     }
     fn frame(&mut self, cx: &mut ModCx<'_>) {
-        if self.revision != view::revision() {
+        if self.revision != view::revision() || self.asked != ask::asked() {
             self.refresh(cx);
         }
         if self.steady.is_empty() {
@@ -291,13 +321,23 @@ impl Mod for Detail {
         if now - self.steady_told >= STEADY_EVERY_NS {
             self.steady_told = now;
             let [steady, behind, other, unlike, unread, full, picked, missed] = steady::take();
+            let [again, moved, game_moved] = steady::take_watched();
+            // (the held check's part only while it runs: the head asks)
+            let held = if self.asked || again > 0 {
+                format!(
+                    "; of {again} watched models seen again, {moved} changed their steady size, \
+                     {game_moved} their size by the game's rule"
+                )
+            } else {
+                String::new()
+            };
             cx.api.log(
                 LogLevel::Info,
                 &format!(
                     "steady model detail: {steady} models by distance, {behind} more with their middle on or \
                      behind the view's plane, {picked} level picks given them; {other} of other views left; \
                      {unlike} not read as their place, {unread} with a value missing or unusable, {missed} picks \
-                     given the game's value, {full} views with no slot"
+                     given the game's value, {full} views with no slot{held}"
                 ),
             );
         }
@@ -311,6 +351,10 @@ impl Mod for Detail {
     }
     fn stop(&mut self, _cx: &mut ModCx<'_>) {
         self.dof_off = None;
+        // (a start after this sees the ask as new: the check and its line come back with it)
+        self.asked = false;
+        self.said_on = false;
+        steady::set_watching(false);
         self.steady.clear();
         lens::keep_own(false);
         steady::retire();
@@ -320,6 +364,13 @@ api::native_mod!(Detail::default(), keys: [
     "lod_distance", "foliage_distance", "ground_detail_distance", "view_distance_preset", "bloom_resolution", "depth_of_field", "fog_resolution_limit",
     "steady_detail"
 ]);
+#[test]
+fn the_head_turns_steady_model_detail_on_and_the_row_keeps_its_own_otherwise() {
+    // (the row, the head asking) -> the handlers wanted
+    for (row, asked, want) in [(false, false, false), (true, false, true), (false, true, true), (true, true, true)] {
+        assert_eq!(wanted(row, asked), want, "row {row}, head asking {asked}: expected {want}");
+    }
+}
 #[test]
 fn a_registration_that_fails_takes_off_every_handler_put_on_before_it() {
     // (handlers put on and taken off, in a log; the third of five fails)

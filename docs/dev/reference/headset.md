@@ -148,6 +148,17 @@ The culling's apex is the drawn camera's: in mono it culls, draws and is each ey
 never shifts, so nothing at an eye's edge is culled that the picture holds. Stereo's two eyes beside it will need the
 apex pulled back by half their distance over the lens's tangent.
 
+**Steady while the head drives.** The game picks a model's level of detail by its depth along the view and the lens, and
+fits the sun's nearest shadow map to the view each frame: with the head on its camera, every look would change levels
+and crawl the shadow map. So while the head drives camera zero it asks for steady decisions
+(`game/crates/game-core/src/camera/steady.rs`; [the camera](camera.md#steady-decisions)): the Detail mod's Steady model
+detail acts as on, and the Shadows mod's Steady sun shadows runs at every size (With Highest as Always; Off stays Off).
+The player's rows are not written. The ask stands for a second after the last pose, so a short stall does not swap
+levels back and forth, and lapses by itself where no camera update comes (the title, a load); leaving Third person in
+play ends it at once. While it stands, the Detail mod's 30 s line ends with a check: of about one in 64 of camera zero's
+model looks seen again, how many changed their steady size and how many their size by the game's own rule (its README
+says what each counts).
+
 ## The controllers
 
 The headset's controllers are one more controller, beside the pads SDL and XInput read. `gpu/vk/vk_headset_controls.cpp`

@@ -249,6 +249,8 @@ pub struct SteadyFit {
     stored: Option<[[f32; 4]; 2]>,
     /// The map's size at cascade 0's last fit, steady or not; 0 before the first.
     size_was: u32,
+    /// The steady fit ran at cascade 0's last fit.
+    ran: bool,
 }
 
 /// What a fit asks its user to log (its lines).
@@ -295,6 +297,13 @@ impl SteadyFit {
         Self::default()
     }
 
+    /// The steady fit runs at Always but not at With Highest at the map's size cascade 0 last had (below Highest's);
+    /// false before the first fit.
+    #[must_use]
+    pub fn below_highest(&self) -> bool {
+        self.size_was != 0 && self.size_was < FIT_MIN_SIZE
+    }
+
     /// The map's size when the steady fit runs at it, else `None` (the game's fit). A new size starts the fit afresh.
     fn fit_size(&mut self, size: u32, mode: FitMode, notes: &mut Vec<FitNote>) -> Option<u32> {
         if mode == FitMode::Off {
@@ -311,7 +320,17 @@ impl SteadyFit {
             }
             self.size_was = size;
         }
-        (mode == FitMode::Always || size >= FIT_MIN_SIZE).then_some(size)
+        let runs = mode == FitMode::Always || size >= FIT_MIN_SIZE;
+        if runs && !self.ran {
+            // (the fit runs again after fits it did not run (With Highest below Highest, then Always while the head
+            // asks): what it kept is from before them, and it starts afresh, as at a new size)
+            self.held = 0.0;
+            self.under = 0;
+            self.carried = false;
+            self.stored = None;
+        }
+        self.ran = runs;
+        runs.then_some(size)
     }
 
     /// `shadow.fitBasis` (`hos_shadow_fit_basis`), after the game's light basis for the sun's cascade 0 (`size` from
@@ -585,5 +604,30 @@ mod tests {
         put(layout::CASCADE_BASIS, &[1.0]);
         let mut b2 = [-3.0f32, 2.0, -1.0, 1.5];
         assert!(!f.fit_box(c, 3072, FitMode::Highest, &mut b2).0);
+    }
+
+    #[test]
+    fn the_fit_starts_afresh_only_when_it_runs_again_after_fits_it_did_not_run() {
+        // (what a fit keeps, made up: a held box and carried rows)
+        let kept = |f: &mut SteadyFit| {
+            f.held = 5.0;
+            f.carried = true;
+            f.stored = Some([[0.0; 4]; 2]);
+        };
+        let fresh = |f: &SteadyFit| f.held == 0.0 && !f.carried && f.stored.is_none();
+        let mut notes = Vec::new();
+        // (below Highest: With Highest does not run, then the head's Always does: afresh)
+        let mut f = SteadyFit::new();
+        assert_eq!(f.fit_size(1600, FitMode::Always, &mut notes), Some(1600));
+        kept(&mut f);
+        assert_eq!(f.fit_size(1600, FitMode::Highest, &mut notes), None, "With Highest below Highest: the game's fit");
+        assert_eq!(f.fit_size(1600, FitMode::Always, &mut notes), Some(1600));
+        assert!(fresh(&f), "running again after a fit it did not run: expected afresh, seen what it kept before");
+        // (at Highest the fit runs either way: With Highest to Always keeps what it has)
+        let mut f = SteadyFit::new();
+        assert_eq!(f.fit_size(3072, FitMode::Highest, &mut notes), Some(3072));
+        kept(&mut f);
+        assert_eq!(f.fit_size(3072, FitMode::Always, &mut notes), Some(3072));
+        assert!(!fresh(&f), "running on at the same size: expected what it kept, seen it started afresh");
     }
 }

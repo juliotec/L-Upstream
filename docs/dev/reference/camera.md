@@ -130,6 +130,17 @@ jitter site costs one load. A game run (2026-11-30) took 2 x 2 tiles and the who
 by side are the whole view's geometry, row 0 the top (clip space's y is up), each at the output's size; the game's
 screen-space lighting (its light shafts, its bloom) is worked out per tile, so it differs at the seams.
 
+### Steady decisions
+
+A pose the game did not choose (the VR headset's head in [Third person](headset.md#third-person)) turns and pitches
+camera zero all the time; decisions the game makes from where its camera points and how wide it draws would follow it.
+While such a pose source drives camera zero it asks for steady decisions: `game_core::camera::steady::asked()` (a
+relaxed load and the host's clock) is true for a second after the last camera update that put a pose on camera zero
+(`steady::posed`), with or without camera updates since, and false at once when the source lets go for good during play
+(`steady::stop`). The Detail mod then runs Steady model detail and the Shadows mod its steady fit at every size (Off
+stays Off), without writing the player's rows. The game's camera, the free camera and a mod's override ask nothing
+today.
+
 ### Not yet
 
 - A rig attached to a bone (Link's head for a first-person view): there is no known bone-matrix layout and no site

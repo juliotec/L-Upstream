@@ -12,7 +12,8 @@ shadows from the next frame: nothing is left written.
   at 16:9 and narrower and grows with a wider picture (4512 at 21:9, 5120 at 32:9) when the render targets' pool has room for it
   (host/nn_applet.c, host/shadow_res.h); with none it is the game's 3072.
 - `shadow_steady_fit` (choice: Off, With Highest, Always; With Highest): where the steady fit of the nearest cascade
-  runs.
+  runs. While the VR headset's head drives the camera (the View Third person: `game_core::camera::steady`), With Highest
+  runs it at every size, as Always does: the head turns the camera all the time. Off stays Off.
 
 Both are kept in `longshot_options.ini`. No keys.
 

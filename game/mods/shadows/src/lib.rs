@@ -11,7 +11,8 @@
 //! (3072). The handlers read the resolved size from an atomic the main thread stores at each change.
 //!
 //! **Steady sun shadows** (`shadow_steady_fit`, new): where the steady fit of the nearest cascade runs: Off, With
-//! Highest (the default) or Always.
+//! Highest (the default) or Always. While the camera's pose source asks for steady decisions (the VR headset's head in
+//! Third person, `game_core::camera::steady`), With Highest runs at every size ([`fit_now`]); Off stays Off.
 //!
 //! **Wide pictures** (issue 2274, [`wide`] and [`splits`]): Highest is the game's 3072 at 16:9 and grows with a wider picture
 //! (5120 at 32:9) when the render targets' pool was given room for it at boot (host/nn_applet.c), and the sun's
@@ -125,6 +126,17 @@ pub fn fit_mode(choice: i64) -> FitMode {
     }
 }
 
+/// The fit's mode the hooks use: `mode`, Steady sun shadows' choice, except that With Highest runs at every size while
+/// the camera's pose source asks for steady decisions (`asked`: the headset's head in Third person,
+/// `game_core::camera::steady`). Off stays Off: the player's way back to the game's own fit.
+#[must_use]
+pub fn fit_now(mode: FitMode, asked: bool) -> FitMode {
+    match mode {
+        FitMode::Highest if asked => FitMode::Always,
+        m => m,
+    }
+}
+
 /// The memory tier for Auto: the one the renderer's Quality preset or Auto picked (`menu_shadow_res` read the same),
 /// `None` before it knows one.
 #[must_use]
@@ -204,7 +216,13 @@ impl Shared {
         res_of(self.res.load(Ordering::Relaxed))
     }
 
-    /// The fit's mode now.
+    /// The fit's mode the hooks use now: the row's, made Always from With Highest while the head asks ([`fit_now`]).
+    #[must_use]
+    pub fn mode_now(&self) -> FitMode {
+        fit_now(self.mode(), game_core::camera::steady::asked())
+    }
+
+    /// The fit's mode now, as the row has it.
     #[must_use]
     pub fn mode(&self) -> FitMode {
         match self.mode.load(Ordering::Relaxed) {
@@ -257,7 +275,7 @@ impl Shared {
 
     /// `shadow.fitBasis`: the sun's cascade 0's basis rows made the carried ones.
     pub fn fit_basis(&self, g: &mut GuestCtx<'_>) {
-        let mode = self.mode();
+        let mode = self.mode_now();
         if mode == FitMode::Off {
             return;
         }
@@ -269,7 +287,7 @@ impl Shared {
 
     /// `shadow.fitBox`: the sun's cascade 0's box made the steady square, written back when it changed.
     pub fn fit_box(&self, g: &mut GuestCtx<'_>) {
-        let mode = self.mode();
+        let mode = self.mode_now();
         if mode == FitMode::Off {
             return;
         }
@@ -297,13 +315,17 @@ pub struct Shadows {
     shared: Arc<Shared>,
     /// The renderer's hooks made for the settings ([`draw::requests`]).
     hooks: Vec<Handle>,
+    /// The camera's pose source asked for steady decisions at the last frame (`game_core::camera::steady`).
+    asked: bool,
+    /// The "kept steady ... while the head drives" line was said, and its pair is owed when the ask ends.
+    said_on: bool,
 }
 
 impl Shadows {
     /// The mod, not started.
     #[must_use]
     pub fn new() -> Self {
-        Self { revision: 0, shared: Arc::new(Shared::new()), hooks: Vec::new() }
+        Self { revision: 0, shared: Arc::new(Shared::new()), hooks: Vec::new(), asked: false, said_on: false }
     }
 
     fn draw_settings(cx: &mut ModCx<'_>) -> ApiResult<draw::DrawSettings> {
@@ -423,6 +445,24 @@ impl Mod for Shadows {
             lock(&self.shared.splits).distance = choice;
             self.revision = revision;
         }
+        // (the pair of lines: "kept steady" once the head's ask makes the fit run where the row's would not, With
+        // Highest below Highest's size, known from the fit's first run; "as chosen again" when that ask ends)
+        let asked = game_core::camera::steady::asked();
+        if asked != self.asked {
+            self.asked = asked;
+            if !asked && self.said_on {
+                self.said_on = false;
+                cx.api.log(api::services::LogLevel::Info, "shadow: Steady sun shadows as chosen again");
+            }
+        }
+        let mode = self.shared.mode();
+        if asked && !self.said_on && fit_now(mode, true) != mode && lock(&self.shared.fit).below_highest() {
+            self.said_on = true;
+            cx.api.log(
+                api::services::LogLevel::Info,
+                "shadow: the sun's nearest cascade kept steady at every size while the head drives the camera",
+            );
+        }
         for line in self.shared.take_notes() {
             cx.api.log(api::services::LogLevel::Info, &line);
         }
@@ -488,6 +528,21 @@ mod tests {
         assert_eq!(fit_mode(7), FitMode::Highest);
         let SettingValue::Int(d) = manifest().settings[1].default else { panic!("a choice") };
         assert_eq!(fit_mode(d), FitMode::default(), "the default is the unset switch's");
+    }
+
+    #[test]
+    fn the_head_makes_with_highest_steady_at_every_size_and_leaves_off_and_always_alone() {
+        // (Steady sun shadows' choice, the head asking) -> the fit the hooks run
+        for (mode, asked, want) in [
+            (FitMode::Off, false, FitMode::Off),
+            (FitMode::Off, true, FitMode::Off),
+            (FitMode::Highest, false, FitMode::Highest),
+            (FitMode::Highest, true, FitMode::Always),
+            (FitMode::Always, false, FitMode::Always),
+            (FitMode::Always, true, FitMode::Always),
+        ] {
+            assert_eq!(fit_now(mode, asked), want, "{mode:?}, head asking {asked}: expected {want:?}");
+        }
     }
 
     #[test]

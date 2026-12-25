@@ -47,7 +47,8 @@ portraits keep the game's levels. Each change is checked first: the depth worked
 the game's own, or the model is left alone. While it is on, the log says every 30 s how many models it made steady, how
 many level picks took their values, how many of other views it left, and each reason a camera zero's model or pick was
 left as the game has it
-(`system/detail: steady model detail: ...`); off, its handlers are not on the sites at all and the core keeps nothing.
+(`system/detail: steady model detail: ...`); off (and the head not asking: below), its handlers are not on the sites
+at all and the core keeps nothing.
 
 What it changes against the game's own levels: at the game's own lens, a model off the view's axis is measured by its
 distance, which is longer than its depth, so it takes a lower level near the picture's edges (in a 16:9 picture's
@@ -58,6 +59,24 @@ the coefficient scaling #3929 exempts them from multiplied it. Of the eight plac
 six are in the routine and the three functions with an inlined copy (three in `f_8009bb80`, one after each copy); the
 two in `f_831f48b0` and `f_831f4d80` (`lod.modelCoefRead5`, `6`) work their size out another way, which this does not
 change.
+
+## While the head drives the camera
+
+In the VR headset's **Third person** view the head turns and pitches camera zero all the time, so the game's own rule
+would change model levels with every look. While the head drives the camera it asks for steady decisions
+(`game_core::camera::steady`: a pose within the last second), and Steady model detail acts as on, whatever the row is
+set to; the row is not written, and its own choice holds again when the head lets go (the View Screen in the room, a
+movie, the title, a load). When that changes anything, the log says so: `system/detail: steady model detail: on while
+the head drives the camera`, then, when the head lets go, `system/detail: steady model detail: the row's own choice
+again`.
+
+While the head asks, the 30 s line ends with a check of the rule (`src/steady.rs`, `AGAIN`): about one in 64 of camera
+zero's model looks, chosen by the model's place, radius and snapshot, is compared each time it comes again with the
+values it had when last counted. The line says how many of those seen again changed their steady size (size x distance
+over the game's own lens, by more than 0.1 %) and how many changed their size by the game's own rule (size x distance,
+by more than 1 %: the angle off the view's axis or the lens moved it). While the head turns, 0 and some say the steady
+rule held where the game's did not; 0 seen again says nothing. It counts the values the handler works out for the level
+picks, not the levels the game then picks.
 
 ## Effect resolution and depth of field
 

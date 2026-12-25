@@ -29,6 +29,7 @@ use crate::layout::camera as layout;
 pub mod head;
 pub mod lens;
 pub mod mouse;
+pub mod steady;
 
 /// A view built within this long ago (in ns of the host's clock) is the camera now; none is (a title screen, a load)
 /// when the last is older.

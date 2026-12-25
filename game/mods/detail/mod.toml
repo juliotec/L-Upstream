@@ -52,7 +52,7 @@ place = { tab = "sim_turf_settings", section = "world", order = 1 }
 id = "steady_detail"
 type = "toggle"
 label = "Steady model detail"
-help = "Picks each model's detail by its distance from the camera and the game's own field of view, so turning the camera or widening the view does not change it. Off keeps the game's choice."
+help = "Picks each model's detail by its distance from the camera and the game's own field of view, so turning the camera or widening the view does not change it. Off keeps the game's choice. In the VR headset's Third person view it is always on."
 default = false
 store = "options"
 presetExempt = true

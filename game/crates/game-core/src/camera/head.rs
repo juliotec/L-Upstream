@@ -16,6 +16,9 @@
 //!   (`host_sys::info::headset_drawn`), whose next present's picture is that pose's. The headset then shows the picture
 //!   posed where that head was, and the runtime turns it to where the head is.
 //!
+//! - **Steady decisions**: while the head drives camera zero it asks for them ([`super::steady`]): model detail by
+//!   distance and the sun's nearest shadow map steady (the Detail and Shadows mods).
+//!
 //! With the View Screen in the room (or no headset) [`on_view`] and [`on_fill`] are one relaxed load each.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -239,6 +242,14 @@ fn decide(
     }
 }
 
+/// Whether a camera update's decision asks for steady decisions ([`super::steady`]): the head's pose is on camera zero,
+/// whether or not it changed the game's matrix (a head at rest that leaves every bit as it was still drives the
+/// camera). The game's own camera (pose 0: no head, not now, or a head that is no turn) asks nothing.
+#[must_use]
+fn asks_steady(d: &Decision) -> bool {
+    d.pose != 0
+}
+
 /// `camera.view`'s last writer (`debug::free_view`, before the matrix is recorded for the mods): with the View Third person,
 /// the head on camera zero's view at `view`, and the decision kept for the fills.
 pub fn on_view(view: u64) {
@@ -247,6 +258,7 @@ pub fn on_view(view: u64) {
     if !third {
         if was {
             set_lens(None);
+            super::steady::stop();
             lock().why_not = "-";
         }
         return;
@@ -261,9 +273,12 @@ pub fn on_view(view: u64) {
         debug::write_matrix(out, m);
     }
     set_lens(head.filter(|_| d.pose != 0).map(|h| (h.tan_x, h.tan_y)));
+    let now = host_sys::time::now_ns();
+    if asks_steady(&d) {
+        super::steady::posed(now);
+    }
     // (what the head does: when it changes, and every SAY_NS while it drives; said once the lock is let go)
     let why_not = why.unwrap_or(if d.pose != 0 { "" } else { "the headset gives no pose" });
-    let now = host_sys::time::now_ns();
     let mut say = Vec::new();
     {
         let mut r = lock();
@@ -494,6 +509,23 @@ mod tests {
 
     fn head(pose: u64, deg: f64) -> host_sys::info::HeadsetHead {
         host_sys::info::HeadsetHead { pose, turn: about([0.0, 1.0, 0.0], deg), place: [0.0; 3], tan_x: 1.3, tan_y: 1.4 }
+    }
+
+    #[test]
+    fn only_a_camera_update_the_head_drove_asks_for_steady_decisions() {
+        let (_, game_only) = decide(&game(), None, None);
+        assert!(!asks_steady(&game_only), "no head: expected no ask, seen one");
+        let (_, headed) = decide(&game(), Some(&head(41, 20.0)), None);
+        assert!(asks_steady(&headed), "the head on camera zero (pose 41): expected an ask, seen none");
+        let at_rest = Decision { pose: 43, matrix: bits(&game()), turned: false };
+        assert!(
+            asks_steady(&at_rest),
+            "a head at rest that left the game's matrix bit for bit (pose 43): expected an ask"
+        );
+        let mut broken = game();
+        broken[0] = f32::NAN;
+        let (_, refused) = decide(&broken, Some(&head(42, 20.0)), None);
+        assert!(!asks_steady(&refused), "a head that could not be put on the view (pose 0): expected no ask, seen one");
     }
 
     #[test]

@@ -85,7 +85,9 @@ The log's `vk: headset:` lines say whether it started, and why not.
 **The View** row (beside VR Headset, shown with it on) says how the game is shown in the headset. **Screen in the room**
 (the default) puts it on a screen 3.5 m ahead of you. **Third person** puts it around you: the game's camera turns and
 moves with your head, on top of where the game points it, in play, in cutscenes and in the pause menu. Movies, the title,
-the file select and loads stay on the screen. A change shows at once.
+the file select and loads stay on the screen. A change shows at once. While your head drives the camera, model detail
+stays steady as you look around (as Steady model detail does), and so does the sun's nearest shadow map (as Steady sun
+shadows' Always does, unless it is Off); your rows are not changed.
 
 **The picture's size** in Third person is the headset's own: at the start the game asks the runtime for its eye size and
 uses it as the Output resolution for that run (a Quest 3 on WiVRn: 2064x2160, a little taller than wide), so the picture
