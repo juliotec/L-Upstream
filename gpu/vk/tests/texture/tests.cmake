@@ -32,6 +32,8 @@ ls_test(bc_storage_views SOURCES bc_storage_views.cpp CUTS tex_bc_view_flags tex
         LABELS gpu)
 ls_test(evict_reason SOURCES evict_reason.cpp WARN)
 ls_test(evict_retire SOURCES evict_retire.cpp WARN)
+ls_test(write_texels_guest SOURCES write_texels_guest.cpp CUTS tex_written_ever tex_flush_to_guest tex_read_texels
+        tex_texels_written INCLUDES "${REPO}/gpu/vk" WARN)
 # (batch 04: block-compressed textures over render targets' storage, cube compatibility)
 ls_test(compressed_over_rt SOURCES compressed_over_rt.cpp CUTS tex_compressed_decision FLAGS -Wno-unused-function WARN)
 ls_test(gpu_owned_since SOURCES gpu_owned_since.cpp CUTS tex_gpu_owned_since WARN)

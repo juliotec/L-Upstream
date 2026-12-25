@@ -200,3 +200,44 @@ TEST_CASE("after CPU writes the diff leaves guest memory as the whole copy does,
         CHECK(st_cw_fast.mismatches.load() == 0);
     }
 }
+
+// A WriteTexels with the render thread (vk_replay.cpp write_texels): the texels go into guest memory on the game's thread
+// while a submit made before it may still have its write-back to come; the shadows hear of it from a later job.
+constexpr uint64_t kTexels = 3 * 1024 + 10;
+const uint32_t page3 = (uint32_t)((kLo >> 12) + 3);
+static void texels(uint32_t v) {
+    const uint32_t four[4] = {v, v, v, v};
+    CHECK(Host::gpu_write(kLo + kTexels * 4, four, sizeof four) == 1);
+}
+static void texels_job() { guest_cpu_wrote(kLo + 3 * 4096, 4096); }
+static void submit_synced() {   // (a submit's capture of the page, told to the shadows, and its mirror sync)
+    shadow_written(&page3, 1);
+    std::copy(guest.begin() + 3 * 1024, guest.begin() + 4 * 1024, mirror.begin() + 3 * 1024);
+}
+static uint32_t two_writes(bool second_waits) {   // (a submit between two WriteTexels; what guest memory holds in the end)
+    reset();
+    texels(1), texels_job();
+    submit_synced();
+    if (second_waits) write_back(3 * 4096, 4096);   // (all GPU work first)
+    texels(2);
+    if (!second_waits) write_back(3 * 4096, 4096);
+    texels_job();
+    submit_synced();
+    write_back(3 * 4096, 4096);
+    return guest[kTexels];
+}
+
+TEST_CASE("a WriteTexels' texels and the write-back of a submit made before it") {
+    for (int mode : {0, 1, 2}) {
+        CAPTURE(mode);
+        cw_mode = mode;
+        reset();   // (the page known and not captured since: the diff finds nothing of that submit's to write there)
+        texels(1);
+        mirror[kTexels + 100] = 5;   // (its GPU work, elsewhere in the page)
+        write_back(3 * 4096, 4096);
+        CHECK(guest[kTexels] == 1);
+        CHECK(guest[kTexels + 100] == 5);
+        CHECK(two_writes(true) == 2);    // (a page written back before: write_texels waits, the later texels stay)
+        CHECK(two_writes(false) == 1);   // (why it waits: the submit between puts the first texels over them)
+    }
+}

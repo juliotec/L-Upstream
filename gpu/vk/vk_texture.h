@@ -418,8 +418,12 @@ void texture_stats(int64_t* uploads, int64_t* astc_gpu, int64_t* bytes_uploaded)
 /// stays within avail bytes of the data it is given (overflow-checked: the stride is the game's)
 bool texels_fit(const nvn_tex* t, const NVNcopyRegion* r, uint64_t row, uint64_t avail);
 /// ReadTexels / WriteTexels: the CPU's copy of a region of the texture in guest memory (vk_texture.cpp)
-void texture_read_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* dst,
-                         uint64_t row, uint64_t img, bool write);
+/// (bookkeeping false: the texels alone, texture_texels_written left to the caller: write_texels' render-thread job).
+/// False: nothing copied (no texture, region or block size), and no bookkeeping due
+bool texture_read_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* dst,
+                         uint64_t row, uint64_t img, bool write, bool bookkeeping = true);
+/// A texel write's bookkeeping: the write-back diff's shadows, the page stamp, the textures' flags (replay_mu held)
+void texture_texels_written(const nvn_tex* t);
 
 /// (longshot) Called first on a thread that the replaying thread may have made: on Linux a new thread inherits its maker's
 /// affinity, the replay's one core inside a ReplayPin (vk_replay.cpp), until it registers with host/posix/win32_posix.c,

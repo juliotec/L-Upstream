@@ -679,3 +679,53 @@ replace = [["        t_queue_call = nullptr, t_queue_call_ns = 0, t_hold_said_ns
 [[qhw_watch.mutant]]
 name = "a long hold said before the lock is let go"
 replace = [["if (ns >= kQueueHoldLongMs * 1000000) t_hold_said_ns = ns;", "if (ns >= kQueueHoldLongMs * 1000000) queue_hold_said(ns, t_queue_call, t_queue_call_ns);"]]
+
+# (write_texels_no_wait: the switch read at every call, so one process plays each mode)
+[write_texels]
+source = "gpu/vk/vk_replay.cpp"
+block = "void write_texels(const nvn_tex* t, unsigned level,"
+replace = [["static const bool no_wait", "const bool no_wait"]]
+
+[[write_texels.mutant]]
+name = "the render thread's write waits for the GPU too"
+replace = [["if (no_wait && !gpu_wrote) {", "finish();\n    if (no_wait && !gpu_wrote) {"]]
+
+[[write_texels.mutant]]
+name = "the write's bookkeeping is never queued"
+replace = [["true, false)) texels_written_job(t);", "true, false)) {}"]]
+
+[[write_texels.mutant]]
+name = "a texture written back before does not wait"
+replace = [["if (no_wait && !gpu_wrote) {", "(void)gpu_wrote;\n    if (no_wait) {"]]
+
+[[write_texels.mutant]]
+name = "only a drawn texture waits"
+replace = [["memory_writeback_ever(host->gpu_guest(t->gpu), t->L.size) ||", ""]]
+
+[[write_texels.mutant]]
+name = "a texture the GPU drew does not wait"
+replace = [["texture_gpu_written_ever(t->gpu, t->L.size)", "false"]]
+
+[[write_texels.mutant]]
+name = "no wait without the render thread either"
+replace = [[" && async_on()", ""]]
+
+[texels_written_job]
+source = "gpu/vk/vk_replay.cpp"
+block = "void texels_written_job(const nvn_tex* t) {"
+
+[texels_written_case]
+source = "gpu/vk/vk_replay.cpp"
+block = "case JOB_TEXELS_WRITTEN: {"
+
+[[texels_written_case.mutant]]
+name = "the bookkeeping runs without replay_mu"
+replace = [["std::lock_guard lk(replay_mu);", ""]]
+
+[[texels_written_case.mutant]]
+name = "a first write-back in between is not logged"
+replace = [["memory_writeback_ever(guest, j.tex.L.size)", "false"]]
+
+[[texels_written_case.mutant]]
+name = "a GPU write in place is logged as a write-back"
+replace = [["pools_mirrored() && ", ""]]

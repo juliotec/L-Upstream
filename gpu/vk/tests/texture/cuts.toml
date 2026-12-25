@@ -629,3 +629,40 @@ replace = [["    memory_capture_moves();\n", "    captures.push_back({});\n"]]
 [[tm_replay.mutant]]
 name = "the line takes every mark, as a submit does"
 replace = [["    memory_capture_moves();\n", "    memory_capture_submit();\n"]]
+
+# (write_texels_guest: the texture side of a WriteTexels that does not wait)
+[tex_written_ever]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool texture_gpu_written_ever(uint64_t lo, uint64_t size) {"
+
+[[tex_written_ever.mutant]]
+name = "a virtual pool's texture not known"
+replace = [["return true;", "return false;"]]
+
+[tex_flush_to_guest]
+source = "gpu/vk/vk_texture.cpp"
+block = "int texture_flush_to_guest(uint64_t lo, uint64_t size) {"
+
+[[tex_flush_to_guest.mutant]]
+name = "a texture copied in part no longer the GPU's"
+replace = [["|| t->gpu + t->guest_size > hi) continue;   // (a part", "&& t->gpu + t->guest_size > hi) continue;   // (a part"]]
+
+[tex_read_texels]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool texture_read_texels("
+
+[[tex_read_texels.mutant]]
+name = "the bookkeeping done on the game's thread all the same"
+replace = [["if (write && bookkeeping) texture_texels_written(t);", "(void)bookkeeping;\n    if (write) texture_texels_written(t);"]]
+
+[[tex_read_texels.mutant]]
+name = "a write told as nothing copied"
+replace = [["texture_texels_written(t);\n    return true;", "texture_texels_written(t);\n    return false;"]]
+
+[tex_texels_written]
+source = "gpu/vk/vk_texture.cpp"
+block = "void texture_texels_written(const nvn_tex* t) {"
+
+[[tex_texels_written.mutant]]
+name = "the texture still the GPU's after the write"
+replace = [["it->second->gpu_written = false, ", ""]]

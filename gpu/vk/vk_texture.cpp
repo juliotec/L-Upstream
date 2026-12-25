@@ -10706,25 +10706,25 @@ bool texels_fit(const nvn_tex* t, const NVNcopyRegion* r, uint64_t row, uint64_t
 
 /// ReadTexels / WriteTexels: the CPU's copy of a region in guest memory (block linear, the Switch 2 GOB swizzle).
 /// A write also stamps the pages, so the image is uploaded again; a texture the GPU wrote is read from guest memory
-/// as it is (its newest texels are in the image: not yet read back).
-void texture_read_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* data,
-                         uint64_t row, uint64_t img, bool write) {
-    if (!t || !t->gpu || !r) return;
+/// as it is (its newest texels are in the image: not yet read back). False: nothing copied (no texture, region or block size)
+bool texture_read_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* data,
+                         uint64_t row, uint64_t img, bool write, bool bookkeeping) {
+    if (!t || !t->gpu || !r) return false;
     {   // (RX_VK_WATCH_RANGE: ReadTexels / WriteTexels of textures overlapping it, 400 lines)
         static const std::pair<uint64_t, uint64_t> range = [] {
             unsigned long long a = 0, b = 0;
             if (const char* e = getenv("RX_VK_WATCH_RANGE")) sscanf(e, "%llx:%llx", &a, &b);
             return std::pair<uint64_t, uint64_t>{a, b};
         }();
-        static int logged;
-        if (range.second && t->gpu < range.second && t->gpu + std::max<uint64_t>(t->L.size, 1) > range.first && logged++ < 400)
+        static std::atomic<int> logged{0};
+        if (range.second && t->gpu < range.second && t->gpu + std::max<uint64_t>(t->L.size, 1) > range.first && logged.fetch_add(1, std::memory_order_relaxed) < 400)
             logf("vk: watch range %s %#llx %ux%u NVN %#x level %u layer %u region (%d,%d %dx%d) mapped %s", write ? "WriteTexels" : "ReadTexels",
                  (unsigned long long)t->gpu, t->d.width, t->d.height, t->d.format, level, layer0, r->xoffset, r->yoffset,
                  r->width, r->height, host->gpu_guest(t->gpu + host->tex_level_offset(&t->d, level)) ? "(level start yes)" : "(level start no)");
     }
     int bw = 1, bh = 1;
     const int bpb = nvn_block_size(t->d.format, &bw, &bh);
-    if (bpb <= 0) return;
+    if (bpb <= 0) return false;
     const nvn_texdesc& d = t->d;
     const uint32_t lw = (std::max(1u, d.width >> level) + bw - 1) / bw;
     const uint32_t lh = d.target == NVN_TEXTURE_TARGET_1D || d.target == NVN_TEXTURE_TARGET_1D_ARRAY
@@ -10769,13 +10769,15 @@ void texture_read_texels(const nvn_tex* t, unsigned level, unsigned layer0, cons
             }
         }
     }
-    if (write) {
-        guest_cpu_wrote(t->gpu, t->L.size);   // (the write-back diff's shadows: one report for the 16-byte runs above)
-        const uint64_t guest = host->gpu_guest(t->gpu);
-        if (guest) memory_stamp(guest, t->L.size);
-        auto [a, b] = by_gpu.equal_range(t->gpu);
-        for (auto it = a; it != b; ++it) it->second->gpu_written = false, it->second->checked_epoch = 0;
-    }
+    if (write && bookkeeping) texture_texels_written(t);
+    return true;
+}
+void texture_texels_written(const nvn_tex* t) {
+    guest_cpu_wrote(t->gpu, t->L.size);   // (the write-back diff's shadows: one report for the 16-byte runs above)
+    const uint64_t guest = host->gpu_guest(t->gpu);
+    if (guest) memory_stamp(guest, t->L.size);
+    auto [a, b] = by_gpu.equal_range(t->gpu);
+    for (auto it = a; it != b; ++it) it->second->gpu_written = false, it->second->checked_epoch = 0;
 }
 
 void texture_btree_fast_close() {

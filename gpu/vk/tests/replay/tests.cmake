@@ -64,3 +64,5 @@ ls_test(sync_watch_event SOURCES sync_watch_event.cpp CUTS swe_kick swe_fns swe_
 ls_test(sync_watch_switch SOURCES sync_watch_switch.cpp CUTS swe_switch NO_DOCTEST)
 ls_test(queue_hold_watch SOURCES queue_hold_watch.cpp CUTS qhw_queue_mutex qhw_watch FLAGS -Wall -Wextra -Wno-unused-parameter
         -Wno-unused-function)
+# (RX_VK_TEXELS_NO_WAIT: a WriteTexels with the render thread waits for no GPU work)
+ls_test(write_texels_no_wait SOURCES write_texels_no_wait.cpp CUTS write_texels texels_written_job texels_written_case WARN)

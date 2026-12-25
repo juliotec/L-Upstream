@@ -1408,7 +1408,8 @@ void rx_nvn_program_released(const nvn_prog *p) { vk ? vk->nvn_program_released(
 void rx_nvn_program_created(const nvn_prog *p) {
     if (vk && vk->nvn_program_created) vk->nvn_program_created(p);
 }
-/* (longshot) A texture's texels read or written by the CPU (nvnTextureReadTexels / WriteTexels) wait in the Vulkan back end
+/* (longshot) A texture's texels read or written by the CPU (nvnTextureReadTexels; WriteTexels where it waits:
+   RX_VK_TEXELS_NO_WAIT) wait in the Vulkan back end
    for the GPU to finish everything submitted before (vk_replay.cpp finish), and that work can itself wait for a signal the
    game's main thread makes later (seen with the next frame's work held at the game's frame limiter). The calling thread held its
    virtual core through that wait, and the main thread's frame needed a worker allowed on that core only: SceneLowPriority's
