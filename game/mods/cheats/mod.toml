@@ -183,7 +183,7 @@ shownIf = "debug_tools"
 id = "teleport"
 type = "button"
 label = "Teleport"
-help = "Takes Link to the place you choose. Close the menu to see him arrive. Gerudo Fortress: adult only."
+help = "Takes Link to the place you choose. Close the menu to see him arrive. Gerudo Fortress, Kakariko Village (alternative): adult only."
 picks = "teleport_to"
 place = { tab = "cheats", section = "world", order = 10 }
 store = "run"
@@ -194,11 +194,12 @@ shownIf = "debug_tools"
 id = "teleport_to"
 type = "choice"
 label = "Teleport to"
-help = "The place Teleport takes Link to. Choose with Left or Right. Gerudo Fortress: adult only."
+help = "The place Teleport takes Link to. Choose with Left or Right. Gerudo Fortress, Kakariko Village (alternative): adult only."
 options = [
   "Kokiri Forest",
   "Hyrule Field",
   "Kakariko Village",
+  "Kakariko Village (alternative)",
   "Market",
   "Hyrule Castle",
   "Lost Woods",
@@ -229,7 +230,7 @@ options = [
   "Gerudo Training Ground",
   "Ganon's Castle",
 ]
-headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 20 }]
+headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 21 }]
 default = 0
 place = { tab = "cheats", section = "world", order = 11 }
 store = "run"

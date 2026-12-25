@@ -333,7 +333,8 @@ mod tests {
     fn the_buttons_make_the_old_panels_actions() {
         let at = |k: &str| match k {
             CLOCK_HOUR => 7,
-            TELEPORT_TO => 4,
+            // (place 5, the sixth: Hyrule Castle, destination 4; the alternative Kakariko shifted the later places)
+            TELEPORT_TO => 5,
             _ => 0,
         };
         assert_eq!(action_of(MARK_POSITION, at), Some(2));
