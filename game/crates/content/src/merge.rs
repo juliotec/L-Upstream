@@ -1904,8 +1904,16 @@ impl Step<'_, '_, '_> {
 
     /// The patches of one target applied to `base` (a BYML document, a text archive, an event flow or the sound
     /// links): the bytes made, `None` when nothing applied. Says the conflicts and the ops that failed, and counts each
-    /// file.
-    fn apply(&mut self, target: &str, base: &[u8], reads: &[&Read], parts: &Parts) -> Option<Vec<u8>> {
+    /// file. `source`: the file `base` was read from (another than the target, for one made from it). With the bytes, the
+    /// actors of an event flow its patches ask for ([`crate::evfl::Applied::asked`]).
+    fn apply(
+        &mut self,
+        target: &str,
+        source: &str,
+        base: &[u8],
+        reads: &[&Read],
+        parts: &Parts,
+    ) -> Option<(Vec<u8>, BTreeSet<usize>)> {
         let uses: Vec<PatchUse<'_>> = reads
             .iter()
             .map(|r| PatchUse {
@@ -1950,6 +1958,9 @@ impl Step<'_, '_, '_> {
         // (a "where" resolved as it applied: its matches are what conflicts are read from)
         let mut resolved: Vec<Option<Patch>> = Vec::new();
         let mut unmatched: Vec<(usize, usize)> = Vec::new();
+        // (a flow patch's ops that name a character without saying whether to bring it in)
+        let mut unsaid: Vec<(usize, usize)> = Vec::new();
+        let mut asked = BTreeSet::new();
         // (a BYML file's own document before the patches: its conflicts read with it, two adds at one path going into a
         //  list, or one of them into a map)
         let mut before: Option<Document> = None;
@@ -1960,6 +1971,7 @@ impl Step<'_, '_, '_> {
         } else if flow {
             // (each mod's new events named after it)
             let out = crate::evfl::apply(base, &fit, &mod_id);
+            (unsaid, asked) = (out.unsaid, out.asked);
             (out.flow, out.failures)
         } else if links {
             // (each op judged by the lists as the links stand when it applies: the lists before their patches, with
@@ -2025,6 +2037,29 @@ impl Step<'_, '_, '_> {
             );
             self.say(&line);
         }
+        for (k, op) in unsaid {
+            let p = &parts.patches[reads[index[k]].file];
+            let value = uses[index[k]].patch.ops[op].value.as_ref();
+            let text = |key: &str| value.and_then(|v| v.get(key)).and_then(Json::as_str);
+            let actor = text("actor");
+            // (in a talk made from a character's own, that name is whoever starts it; one by its own name in the scene
+            // is another)
+            if source != target
+                && actor == Some(crate::evfl::flow_name(source))
+                && text("instance").unwrap_or_default().is_empty()
+            {
+                continue;
+            }
+            let line = format!(
+                "{}'s {}: op {} names {} in {target}, who takes part only when they are on the map already \
+                 (\"create\": true on the op brings them in when they are not, \"create\": false says this is meant)",
+                (self.names)(p.layer),
+                p.name,
+                op + 1,
+                actor.unwrap_or("a character")
+            );
+            self.say(&line);
+        }
         for c in crate::patch::conflicts_in(&checked, before.as_ref(), &mod_id) {
             let (lose, win) = (parts.patches[reads[c.loser].file].layer, parts.patches[reads[c.winner].file].layer);
             let (a, b) = ((self.names)(lose), (self.names)(win));
@@ -2073,7 +2108,7 @@ impl Step<'_, '_, '_> {
                 self.count(layer).patched += 1;
             }
         }
-        made
+        made.map(|made| (made, asked))
     }
 
     /// The patches whose layer is below `top` are taken by that layer's whole copy: left out, and said and counted
@@ -2283,14 +2318,26 @@ impl Step<'_, '_, '_> {
         if kept.is_empty() {
             return;
         }
-        let Some(mut made) = self.apply(target, &base, &kept, parts) else { return };
+        let Some((mut made, asked)) = self.apply(target, source, &base, &kept, parts) else { return };
         // (a flow made from another file is named after its own file: the game finds a flowchart by the name its
         // event's row gives, `Work/Event/EventFlow/<name>.evfc`)
         if source != target && crate::evfl::is_flow(&made) {
-            let name = target.rsplit('/').next().unwrap_or(target);
-            let name = name.split('.').next().unwrap_or(name);
-            match crate::evfl::renamed(&made, name) {
-                Some(m) => made = m,
+            let name = crate::evfl::flow_name(target);
+            // (and in one made from a character's own talk, whoever starts it speaks, not that character)
+            let of = crate::evfl::flow_name(source);
+            match crate::evfl::made_from(&made, name, of, &asked) {
+                Some(m) => {
+                    made = m.flow;
+                    if !m.others.is_empty() {
+                        let line = format!(
+                            "{target}: made from {of}'s own flow, it also names {}, who take part only when they are \
+                             on the map already (\"create\": true on an op that names one brings them in when they are \
+                             not)",
+                            m.others.join(", ")
+                        );
+                        self.say(&line);
+                    }
+                }
                 None => {
                     let line = format!("{target}: its flowchart cannot be named {name}: the game may not find it");
                     self.say(&line);
@@ -2478,7 +2525,7 @@ impl Step<'_, '_, '_> {
                 apply_quiet(&base, &kept, parts)
             } else {
                 said = true;
-                self.apply(member, &base, &kept, parts)
+                self.apply(member, member, &base, &kept, parts).map(|(made, _)| made)
             };
             if let Some(made) = made {
                 self.put(&pack, member, made.into(), true, None);
@@ -5544,7 +5591,7 @@ mod tests {
             let file = Node::string(&format!("Work/Event/EventFlow/{flow}.evfc"));
             row(id, &[("FlowchartFileName", file), ("EntryPointName", Node::string("Talk"))])
         };
-        let flow = |name: &str| crate::evfl::renamed(&crate::evfl::tests::made_up_flow(), name).unwrap();
+        let flow = |name: &str| crate::evfl::tests::made_up_named(name);
         let mut rom = MemRom::default();
         for name in ["MadeUp", "Third", "Quiet"] {
             rom.game.insert(format!("Event/EventFlow/{name}.bfevfl.zs"), flow(name));
@@ -5618,7 +5665,7 @@ mod tests {
                 .as_bytes(),
             )
             .unwrap();
-            let flow = crate::evfl::renamed(&crate::evfl::tests::made_up_flow(), name).unwrap();
+            let flow = crate::evfl::tests::made_up_named(name);
             crate::evfl::apply(&flow, &[PatchUse { patch: &p, layer: 1 }], &|_| "mod1".to_owned()).flow.unwrap()
         };
         // (the game's flow MadeUp calls Second; the mod starts a talk of its own there, by a row in one of the tables,
@@ -5626,7 +5673,7 @@ mod tests {
         for shipped in [INFO, SETTINGS] {
             let mut rom = MemRom::default();
             rom.game.insert("Event/EventFlow/MadeUp.bfevfl.zs".into(), calls("MadeUp", "Second"));
-            let second = crate::evfl::renamed(&crate::evfl::tests::made_up_flow(), "Second").unwrap();
+            let second = crate::evfl::tests::made_up_named("Second");
             rom.game.insert("Event/EventFlow/Second.bfevfl.zs".into(), second);
             let with = (table(vec![row("New_T", &[])]), table(vec![starts("New_T", "MadeUp")]));
             let of_game = |rel: &str, with: &[u8]| if rel == shipped { table(vec![]) } else { with.to_vec() };
@@ -5666,6 +5713,158 @@ mod tests {
         let second = second[0].as_ref().expect("the flow is made");
         assert!(has(second, "second1.Tune") && !has(second, "first1.Tune"), "its own events, not the first mod's");
         assert!(has(second, &format!("{}.Sung", crate::plan::word("second1"))), "and its own flag");
+    }
+
+    #[test]
+    fn the_log_names_the_character_a_flow_patch_does_not_bring_in() {
+        let target = "Event/EventFlow/MadeUp.bfevfl.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), crate::evfl::tests::made_up_flow());
+        let mut parts = Parts::default();
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/guest.json",
+            r#"{"target": "Event/EventFlow/MadeUp.bfevfl.zs", "flow": [
+                {"op": "action", "id": "Look", "actor": "Npc_Made_Guest", "action": "EventMadeLook"},
+                {"op": "action", "id": "Come", "actor": "Npc_Made_Friend", "create": true, "action": "EventMadeLook"},
+                {"op": "action", "id": "Stay", "actor": "Npc_Made_Shy", "create": false, "action": "EventMadeLook"}]}"#,
+        );
+        host_sys::fake::reset();
+        assert!(run_named(&rom, &parts, &[], &[target], &|l| format!("mod{l}"))[0].is_some());
+        let lines: Vec<String> = host_sys::fake::log_lines().into_iter().map(|(_, t)| t).collect();
+        let told: Vec<&String> = lines.iter().filter(|l| l.contains("\"create\"")).collect();
+        assert_eq!(told.len(), 1, "one line, of the one no op says a word of: {lines:?}");
+        assert!(told[0].contains("mod1's patches/guest.json: op 1 names Npc_Made_Guest in"), "{}", told[0]);
+    }
+
+    #[test]
+    fn a_talk_made_from_a_characters_own_brings_in_neither_them_nor_a_friend_unasked() {
+        // (the game's talk of the boss, who says his lines to a friend; a mod gives it to one of the game's villagers,
+        // with a line it still calls the boss's)
+        let game = {
+            let mut parts = Parts::default();
+            let mut rom = MemRom::default();
+            rom.game.insert("Event/EventFlow/Npc_Boss.bfevfl.zs".into(), crate::evfl::tests::made_up_flow());
+            patch(
+                &rom,
+                &mut parts,
+                1,
+                "patches/game.json",
+                r#"{"target": "Event/EventFlow/Npc_Boss.bfevfl.zs", "flow": [
+                    {"op": "action", "id": "Reply", "actor": "Npc_Friend", "create": true, "action": "Nod", "next": "End1"},
+                    {"op": "action", "id": "Hello", "actor": "Npc_Boss", "create": true, "action": "Talk", "next": "Reply"},
+                    {"op": "entry", "id": "Go", "entry": "Talk", "to": "Hello"}]}"#,
+            );
+            let made = run(&rom, &parts, &[], &["Event/EventFlow/Npc_Boss.bfevfl.zs"]);
+            made.into_iter().next().flatten().expect("the game's talk")
+        };
+        let target = "Event/EventFlow/Npc_Villager_Mine.bfevfl.zs";
+        let made_of = |game: &[u8], ops: &str| {
+            let mut rom = MemRom::default();
+            rom.game.insert("Event/EventFlow/Npc_Boss.bfevfl.zs".into(), game.to_vec());
+            let mut parts = Parts::default();
+            let text = format!(
+                r#"{{"target": "{target}", "from": "Event/EventFlow/Npc_Boss.bfevfl.zs", "flow": [
+                    {{"op": "action", "id": "More", "actor": "Npc_Boss", {ops}"action": "Shout", "next": "@Talk"}},
+                    {{"op": "entry", "id": "Start", "entry": "Talk", "to": "More"}}]}}"#
+            );
+            patch(&rom, &mut parts, 1, "patches/mine.json", &text);
+            host_sys::fake::reset();
+            let made = run(&rom, &parts, &[], &[target]).into_iter().next().flatten();
+            let lines: Vec<String> = host_sys::fake::log_lines().into_iter().map(|(_, t)| t).collect();
+            (made.map(|m| crate::evfl::tests::cast_of(&m)).unwrap_or_default(), lines)
+        };
+        let made = |ops: &str| made_of(&game, ops);
+        let events_of = |cast: &[(String, _, Vec<String>)], who: &str| {
+            cast.iter().filter(|c| c.0 == who).map(|c| c.2.len()).collect::<Vec<_>>()
+        };
+        // (an op that names the boss: the villager's line, as the boss's others)
+        let (cast, lines) = made("");
+        assert!(!lines.iter().any(|l| l.contains("names Npc_Boss in")), "he is who starts it: {lines:?}");
+        assert_eq!(
+            (events_of(&cast, "Npc_EventStarter"), events_of(&cast, "Npc_Boss")),
+            (vec![2], vec![0]),
+            "{cast:?}"
+        );
+        let told: Vec<_> = lines.iter().filter(|l| l.contains("made from Npc_Boss's own flow")).collect();
+        assert!(told.len() == 1 && told[0].contains("also names Npc_Friend,") && told[0].contains("\"create\": true"));
+        // (the same where the game's flow has no such actor: a talk its starter alone is in)
+        let alone = crate::evfl::tests::made_up_named("Npc_Boss");
+        let (cast, lines) = made_of(&alone, "");
+        assert_eq!(
+            (events_of(&cast, "Npc_EventStarter"), events_of(&cast, "Npc_Boss")),
+            (vec![1], vec![0]),
+            "{cast:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("names Npc_Boss in")), "he is who starts it: {lines:?}");
+        // (one that asks for him: he is in it, and says them all)
+        let (cast, _) = made(r#""create": true, "#);
+        assert_eq!((events_of(&cast, "Npc_EventStarter"), events_of(&cast, "Npc_Boss")), (vec![], vec![2]), "{cast:?}");
+        // (and one that would leave him out, where the flow has him: refused and told, as in the game's own flow)
+        let (_, lines) = made(r#""create": false, "#);
+        assert!(lines.iter().any(|l| l.contains("op 1 does not apply") && l.contains("Npc_Boss")), "{lines:?}");
+    }
+
+    const BOSS: &str = "Event/EventFlow/Npc_Boss.bfevfl.zs";
+    /// Each actor of a flow of that name: how the game brings it in, and how many events it has.
+    fn cast_as(b: &[u8], who: &str) -> Vec<(String, usize)> {
+        let cast = crate::evfl::tests::cast_of(b);
+        cast.iter().filter(|c| c.0 == who).map(|c| (format!("{:?}", c.1), c.2.len())).collect()
+    }
+    /// A flow patch of `ops` for `target` (with `from`, or none), the game's `BOSS` being `game`: the flow, and the log.
+    fn boss_patched(game: Vec<u8>, target: &str, from: &str, ops: &str) -> (Vec<u8>, Vec<String>) {
+        let mut rom = MemRom::default();
+        rom.game.insert(BOSS.into(), game);
+        let mut parts = Parts::default();
+        let text = format!(r#"{{"target": "{target}", {from}"flow": [{ops}]}}"#);
+        patch(&rom, &mut parts, 1, "patches/mine.json", &text);
+        host_sys::fake::reset();
+        let made = run(&rom, &parts, &[], &[target]).into_iter().next().flatten().expect("made");
+        (made, host_sys::fake::log_lines().into_iter().map(|(_, t)| t).collect())
+    }
+    /// A villager's talk made from the boss's, in which a friend answers him, by a patch of `ops`.
+    fn villagers_talk(ops: &str) -> (Vec<u8>, Vec<String>) {
+        let game = r#"{"op": "action", "id": "Reply", "actor": "Npc_Friend", "create": true, "action": "Nod", "next": "End1"},
+            {"op": "action", "id": "Hello", "actor": "Npc_Boss", "create": true, "action": "Talk", "next": "Reply"},
+            {"op": "entry", "id": "Go", "entry": "Talk", "to": "Hello"}"#;
+        let (talk, _) = boss_patched(crate::evfl::tests::made_up_flow(), BOSS, "", game);
+        let from = format!(r#""from": "{BOSS}", "#);
+        boss_patched(talk, "Event/EventFlow/Npc_Villager_Mine.bfevfl.zs", &from, ops)
+    }
+
+    #[test]
+    fn an_op_that_does_not_apply_asks_for_nobody() {
+        let (made, lines) = villagers_talk(
+            r#"{"op": "action", "id": "Bad", "actor": "Npc_Boss", "create": true, "action": "Shout", "next": "Nowhere"},
+               {"op": "action", "id": "Bad2", "actor": "Npc_Friend", "create": true, "action": "Nod", "next": "Nowhere"},
+               {"op": "action", "id": "More", "actor": "Npc_Boss", "action": "Shout", "next": "@Talk"},
+               {"op": "entry", "id": "Start", "entry": "Talk", "to": "More"}"#,
+        );
+        assert!(lines.iter().any(|l| l.contains("op 1 does not apply")), "{lines:?}");
+        assert_eq!(cast_as(&made, "Npc_EventStarter").iter().map(|c| c.1).collect::<Vec<_>>(), [2], "both his lines");
+        assert_eq!(cast_as(&made, "Npc_Boss"), [("I(3)".to_owned(), 0)]);
+        assert_eq!(cast_as(&made, "Npc_Friend"), [("I(3)".to_owned(), 1)]);
+        assert!(lines.iter().any(|l| l.contains("also names Npc_Friend,")), "{lines:?}");
+    }
+
+    #[test]
+    fn asking_for_one_by_their_own_name_in_the_scene_asks_for_no_other_of_that_name() {
+        let (made, lines) = villagers_talk(
+            r#"{"op": "action", "id": "Two", "actor": "Npc_Boss", "instance": "2", "create": true, "action": "Shout",
+                "next": "@Talk"},
+               {"op": "action", "id": "Pal", "actor": "Npc_Friend", "instance": "2", "create": true, "action": "Nod",
+                "next": "Two"},
+               {"op": "action", "id": "Three", "actor": "Npc_Boss", "instance": "3", "action": "Shout", "next": "Pal"},
+               {"op": "entry", "id": "Start", "entry": "Talk", "to": "Three"}"#,
+        );
+        let want = |all: &[(&str, usize)]| all.iter().map(|&(m, n)| (m.to_owned(), n)).collect::<Vec<_>>();
+        assert_eq!(cast_as(&made, "Npc_EventStarter").iter().map(|c| c.1).collect::<Vec<_>>(), [1], "the boss's line");
+        assert_eq!(cast_as(&made, "Npc_Boss"), want(&[("I(3)", 0), ("I(2)", 1), ("I(3)", 1)]));
+        assert_eq!(cast_as(&made, "Npc_Friend"), want(&[("I(3)", 1), ("I(2)", 1)]));
+        // (the third is told, as any character no op says a word of: he is not who starts the talk)
+        assert!(lines.iter().any(|l| l.contains("op 3 names Npc_Boss in")), "{lines:?}");
     }
 
     #[test]

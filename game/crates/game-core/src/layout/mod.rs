@@ -10,6 +10,7 @@ pub mod anim;
 pub mod attach;
 pub mod bridge;
 pub mod camera;
+pub mod cast;
 pub mod debug;
 pub mod engine;
 pub mod fixes;

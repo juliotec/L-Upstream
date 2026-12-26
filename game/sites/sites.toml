@@ -1482,6 +1482,36 @@ signature_offset = 0x18
 signature = "aa0003f5 f84d0ea8 b4001388 b9400109 72003d3f"
 builds.e0f3ccfa = { fn = "f_8102dd80" }
 
+# Who a talk brings in when a mod's copy of a character starts it (game_core::cast).
+[[site]]
+name = "event.castStarter"
+engine = "hos_site_event_cast_starter"
+doc = "A talk's flow casts an actor that is made when it is not there (x9 the flow's actor, x1 who started the talk): an answer of non-zero makes it the one who started the talk"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x9:ptr:member", "x1:ptr:starter"]
+# e0f3ccfa: f_8085ee90 answers how one actor of an event's flow is cast: 6 the event's own (who started it), 0 made, 1
+# searched for and made when not found, 2 searched for, 3 searched for in another way. Here the create method is 0, the
+# event is no cutscene and someone started it (the cbz x1 before): the names are compared next.
+signature_offset = 0x3c0
+signature = "b4000521 f9400128 f941302a 91000908 eb0a011f"
+guards = [
+    { offset = 0x10, signature = "528000c8 2a0803e0 d65f03c0" },
+    { offset = 0x400, signature = "52800048" },
+]
+builds.e0f3ccfa = { fn = "f_8085ee90", offset = 0x3c4, to = 0x10 }   # (ldr x8, [x9]) # (mov w8, #6)
+
+[[site]]
+name = "event.castOther"
+engine = "hos_site_event_cast_other"
+doc = "The same, for an actor that did not start the talk: an answer of non-zero takes the one in the scene and makes none"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x9:ptr:member", "x1:ptr:starter"]
+builds.e0f3ccfa = { fn = "f_8085ee90", within = "event.castStarter", offset = 0x3c8, to = 0x400 }   # (ldr x10, [x1, #0x260]) # (mov w8, #2)
+
 # The texture data heap's compaction asked for once in a while (game_core::fixes::tex_compact, HOS_TEX_COMPACT_MS).
 [[site]]
 name = "texture.compactAsk"

@@ -31,6 +31,7 @@ pub mod anim;
 pub mod attach;
 pub mod bridge;
 pub mod camera;
+pub mod cast;
 pub mod controls;
 pub mod debug;
 pub mod edits;

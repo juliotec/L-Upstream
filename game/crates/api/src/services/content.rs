@@ -84,6 +84,14 @@ fn names_of(c: &content::plan::Content) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The mods' copies of the game's characters in the game now, handed to the game side: who their talks bring in
+/// ([`game_core::cast`]).
+fn hand_copies(s: &ContentService) {
+    let copies = s.added.values().flat_map(|c| c.copies());
+    let copies = copies.filter(|(name, _)| !s.not_added.contains(*name));
+    game_core::cast::copies(copies.map(|(name, from)| (name.to_owned(), from.to_owned())));
+}
+
 /// What the reader thread waits on while it sends parts: the promises let go, and a settle's wake.
 #[derive(Default)]
 struct PartGate {
@@ -236,6 +244,7 @@ impl Services {
         let mut s = self.content.borrow_mut();
         s.names.write().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), names_of(&c));
         s.added.insert(id.clone(), c);
+        hand_copies(&s);
     }
 
     /// What a worker's services share with these ([`Services::for_worker`]): the mods' items' and actors' game names
@@ -249,7 +258,9 @@ impl Services {
     /// The new actors and items the layers leave out now (`content::merge::Merged::not_added`), in the place of those
     /// before: declared, but with nothing of theirs in the game, so their names do not resolve.
     pub fn content_not_added(&self, names: BTreeSet<String>) {
-        self.content.borrow_mut().not_added = names;
+        let mut s = self.content.borrow_mut();
+        s.not_added = names;
+        hand_copies(&s);
     }
 
     /// The game's hashes of the running mods' content flags bound to `to` (`content.flag`'s `bind`, such as
@@ -276,6 +287,7 @@ impl Services {
         let mut s = self.content.borrow_mut();
         s.names.write().unwrap_or_else(PoisonError::into_inner).remove(id);
         s.added.remove(id);
+        hand_copies(&s);
     }
 
     /// The `[type, component]` pairs of a mod's content declarations (content.actor's `scripts`): each new actor's
@@ -785,6 +797,31 @@ mod tests {
         assert!(!main.content_reads_settle(Duration::ZERO), "a worker's read waits in its mod's count");
         drop(hold);
         assert!(main.content_reads_settle(Duration::ZERO));
+    }
+
+    #[test]
+    fn the_game_side_knows_each_copy_and_the_game_actor_it_comes_from() {
+        use game_core::cast::copied_from;
+        let main = Services::for_tests(Arc::new(MemDisk::new()));
+        let (me, other) = (ModId::new("me/people"), ModId::new("me/others"));
+        let mut c = content::plan::Content::new("me/people", "en");
+        let boss = c.declare("actor", br#"{"id":"Boss","from":"Npc_Boss"}"#).expect("an actor");
+        let twin = c.declare("actor", format!(r#"{{"id":"Twin","from":"{boss}"}}"#).as_bytes()).expect("its copy");
+        c.declare("changeActor", br#"{"actor":"Npc_Worker","range":90}"#).expect("a change");
+        main.content_added(&me, c);
+        assert_eq!(copied_from(&boss).as_deref(), Some("Npc_Boss"));
+        assert_eq!(copied_from(&twin).as_deref(), Some("Npc_Boss"), "a copy's copy: the game's own at its start");
+        assert_eq!(copied_from("Npc_Worker"), None, "the game's own, changed, is no copy");
+        // (another mod's come beside them, one left out of the game does not, and a mod let go takes its own away)
+        let mut c = content::plan::Content::new("me/others", "en");
+        let cow = c.declare("actor", br#"{"id":"Cow","from":"Animal_Cow"}"#).expect("an actor");
+        main.content_added(&other, c);
+        main.content_not_added(BTreeSet::from([twin.clone()]));
+        assert_eq!(copied_from(&cow).as_deref(), Some("Animal_Cow"));
+        assert_eq!((copied_from(&boss).is_some(), copied_from(&twin)), (true, None));
+        main.content_forget(&me);
+        assert_eq!((copied_from(&boss), copied_from(&cow).is_some()), (None, true));
+        main.content_forget(&other);
     }
 
     #[test]

@@ -182,7 +182,8 @@ The mod as the game would take it, without running it:
 - its [typed patches](files.md#typed-patches-changing-keys-not-whole-files) (`patches/`), each read as the game reads
   it (a file under `node_modules`, which a package leaves out, as a warning); in an
   [event flow patch](files.md#event-flows), a warning for an op that names an id only a later op gives (the ops apply in
-  order, so the game leaves it out unless the flow has an event of that name). What needs the game's own file (its
+  order, so the game leaves it out unless the flow has an event of that name), and one for a character it names without
+  a `"create"` (they take part only when they are on the map). What needs the game's own file (its
   keys, a flow's events) the game checks as it applies the patch. A patch the content module makes by a call
   ([`patch`](content.md#typed-patches)) is not checked here, as nothing of the mod runs: [`test`](#test) and the game
   check it at the call;

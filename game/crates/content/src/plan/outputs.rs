@@ -533,7 +533,8 @@ impl Content {
                 }
             }
         }
-        self.ranges_ok(g)?;
+        let game_rows = GameRows::new(g);
+        self.ranges_ok(&game_rows)?;
         let sounds = self.sounds_patches(g)?;
         // (the glTF models' donors, read from the player's game too; a stand-in without it takes `from` as both names)
         let mut meshes = Vec::new();
@@ -564,7 +565,7 @@ impl Content {
         let mut o = Out { models, anims, meshes, files: Vec::new() };
         for (path, table) in [g.actor_info, g.game_actor_info, g.pouch_actor_info].into_iter().zip(TABLES) {
             if let Some(path) = path {
-                self.rows_patch(&mut o, path, table)?;
+                self.rows_patch(&mut o, path, table, &game_rows)?;
             }
         }
         self.texts_patches(&mut o, g);
@@ -812,7 +813,13 @@ impl Content {
 
     /// The actor table's rows patch: each actor and item copying its row (and its overrides of it), each changed game
     /// actor's row's paths set.
-    fn rows_patch(&self, o: &mut Out<'_>, target: &str, table: &str) -> Result<(), OutputError> {
+    fn rows_patch(
+        &self,
+        o: &mut Out<'_>,
+        target: &str,
+        table: &str,
+        game_rows: &GameRows<'_>,
+    ) -> Result<(), OutputError> {
         let mut b = Buf::default();
         let mut any = 0;
         b.s("{\"description\": \"the content stage: new actors' rows\", \"target\": ");
@@ -885,7 +892,10 @@ impl Content {
             b.js(&e.name);
             b.s(", \"from\": ");
             b.js(str_field(&e.json, "from").unwrap_or_default());
-            let kit = kit_rows(e, table);
+            let mut kit = kit_rows(e, table);
+            if let Some(of) = actor_info.then(|| self.keeps_name_of(e, game_rows)).flatten() {
+                kit.push(("ActorName", json_str(of.as_bytes())));
+            }
             if set.is_some() || !kit.is_empty() || ((model.is_some() || skin) && actor_info) {
                 b.s(", \"set\": {");
                 let mut n = 0;
@@ -2175,14 +2185,66 @@ const _: () = assert!(PATCH_OPS < crate::patch::OPS && PLACEMENTS < crate::patch
 const _: () = assert!(PATCH_BYTES < crate::patch::MAX && 3 * super::DEF_MAX + 4096 < crate::patch::MAX);
 const _: () = assert!(super::PATH_POINTS * 512 + 4096 < crate::patch::MAX);
 
+/// The game's own ActorInfo rows, read from the player's copy once something asks for one.
+struct GameRows<'g> {
+    from: Option<(&'g dyn GameFiles, &'g str)>,
+    table: std::cell::OnceCell<Option<Document>>,
+}
+
+impl<'g> GameRows<'g> {
+    fn new(g: &Game<'g>) -> Self {
+        Self { from: g.files.filter(|f| f.reads_files()).zip(g.actor_info), table: std::cell::OnceCell::new() }
+    }
+    /// An actor's row; `None` when the game has none, or no table to read.
+    fn row(&self, actor: &str) -> Option<&Node> {
+        let (files, path) = self.from?;
+        let doc = self.table.get_or_init(|| files.file(path).and_then(|b| Document::read(&b).ok()));
+        let rows = doc.as_ref()?.root.as_ref()?.as_array()?;
+        rows.iter().find(|r| r.get("__RowId").and_then(Node::as_bytes) == Some(actor.as_bytes()))
+    }
+}
+
+/// A character copied with no word on its name.
+impl Content {
+    /// The actor whose name a character's row must say, for the copy to be shown under the name of the one it was
+    /// copied from: a row's add makes a copied `ActorName` that names the copied row name the new one
+    /// ([`crate::patch::apply`]: what an item's texts are found by), whose text no file has. `None` when it says its
+    /// name (`name`, its own `ActorName` row or its own text), and when the copied row names another or no one, which
+    /// the copy keeps.
+    fn keeps_name_of<'a>(&'a self, e: &'a Decl, rows: &GameRows<'_>) -> Option<&'a str> {
+        if e.kind != Kind::Actor || self.says_name(e).is_some() {
+            return None;
+        }
+        let from = str_field(&e.json, "from")?;
+        if let Some(own) = own_actor(self, from) {
+            // (one that says no name either has the game's in its row by now)
+            return self.says_name(own).filter(|named| *named == own.name);
+        }
+        let named = rows.row(from).filter(|_| crate::evfl::is_character(from))?.get("ActorName")?.as_bytes()?;
+        (named == from.as_bytes()).then_some(from)
+    }
+
+    /// The actor whose `_Name` text an actor's declaration has shown over its lines; `None` when it says nothing of it.
+    fn says_name<'a>(&'a self, e: &'a Decl) -> Option<&'a str> {
+        if let Some(name) = e.json.get("name") {
+            return Some(if *name == Json::Bool(false) { "" } else { &e.name });
+        }
+        let rows = e.json.get("rows").and_then(|r| r.get("ActorInfo")).and_then(Json::as_object).unwrap_or_default();
+        if let Some((_, v)) = rows.iter().find(|(k, _)| k.trim_start_matches('/') == "ActorName") {
+            return Some(v.as_str().unwrap_or_default());
+        }
+        let label = format!("{}_Name", e.name);
+        let texts = |d: &&Decl| d.kind == Kind::Text && str_field(&d.json, "label") == Some(&label);
+        self.decls.iter().any(|d| texts(&d)).then_some(&e.name)
+    }
+}
+
 /// The actors' "range", read against the game's own row: the distances a row ends up with are the game's (or the
 /// copied actor's), the actor's own `rows` over them, and its range over those, and its files are read (`LoadRadius`)
 /// no sooner than it is active and drawn (`CalcRadius`, `DisplayRadius`). A declaration alone cannot see what the row
 /// has already. Rows the game's table lacks, or a game with no table to read, are not checked.
 impl Content {
-    fn ranges_ok(&self, g: &Game<'_>) -> Result<(), OutputError> {
-        let (Some(files), Some(path)) = (g.files.filter(|f| f.reads_files()), g.actor_info) else { return Ok(()) };
-        let mut table = None;
+    fn ranges_ok(&self, rows: &GameRows<'_>) -> Result<(), OutputError> {
         for e in self
             .decls
             .iter()
@@ -2190,12 +2252,7 @@ impl Content {
         {
             let base = if e.kind == Kind::ChangeActor { Some(e.name.as_str()) } else { str_field(&e.json, "from") };
             let Some(base) = base.filter(|b| !names_a_word(b)) else { continue };
-            let doc = table.get_or_insert_with(|| files.file(path).and_then(|b| Document::read(&b).ok()));
-            let Some(row) = doc.as_ref().and_then(|d| d.root.as_ref()).and_then(Node::as_array).and_then(|rows| {
-                rows.iter().find(|r| r.get("__RowId").and_then(Node::as_bytes) == Some(base.as_bytes()))
-            }) else {
-                continue;
-            };
+            let Some(row) = rows.row(base) else { continue };
             let mut now: Vec<Option<f64>> = RANGE_KEYS.iter().map(|k| row.get(k).and_then(Node::as_f64)).collect();
             // (the actor's own rows over the game's: a leading slash is the same path, and a relative value, `$add`,
             // `$mul` or `$atLeast`, changes the row's)
@@ -3864,6 +3921,74 @@ mod tests {
         let mut c = Content::new("a/b", "");
         c.declare("changeActor", br#"{"actor": "Npc_Villager", "range": {"loaded": 50}}"#).unwrap();
         assert!(matches!(c.outputs(&tables(&game)).unwrap_err(), OutputError::Range { .. }));
+    }
+
+    /// A character copied with no `name` is shown under the name of the one it was copied from, in every language: its
+    /// row keeps naming the game's actor, where the row's add would have it name the copy, whose text no file has.
+    #[test]
+    fn a_character_copied_with_no_name_keeps_the_name_of_the_one_it_was_copied_from() {
+        let row = |id: &str, name: Option<&str>| {
+            let name = name.map(|n| ("ActorName", Node::string(n)));
+            dict([("__RowId", Node::string(id))].into_iter().chain(name).collect())
+        };
+        let table = Node::Array(vec![
+            row("Npc_Boss", Some("Npc_Boss")),
+            row("Npc_Boss_Night", Some("Npc_Boss")),
+            row("Npc_Nobody", None),
+            row("Obj_Lamp", Some("Obj_Lamp")),
+        ]);
+        let mut game = village();
+        game.table = byml(table.clone()).write().unwrap();
+        // (what each copy's row says once the patch made of the declarations has gone into the game's table)
+        let named = |defs: &[(&str, &str, &str)], texts: &[&str]| -> Vec<Option<String>> {
+            let mut c = Content::new("a/b", "");
+            let mut names: Vec<String> = Vec::new();
+            for (id, from, more) in defs {
+                let from = from.parse::<usize>().map_or((*from).to_owned(), |i| names[i].clone());
+                names.push(
+                    c.declare("actor", format!(r#"{{"id": "{id}", "from": "{from}"{more}}}"#).as_bytes()).unwrap(),
+                );
+            }
+            for of in texts {
+                let of = names.iter().find(|n| n.ends_with(of)).unwrap();
+                let def = format!(r#"{{"file": "ActorMsg/Npc.msbt", "label": "{of}_Name", "text": "Said"}}"#);
+                c.declare("text", def.as_bytes()).unwrap();
+            }
+            let out = c.outputs(&tables(&game)).unwrap();
+            let p = crate::patch::Patch::parse(text_of(&out, "patches/rows-ActorInfo.json").as_bytes()).unwrap();
+            let mut doc = byml(table.clone());
+            let used = crate::patch::PatchUse { patch: &p, layer: 1 };
+            let applied = crate::patch::apply(&mut doc, &[used]);
+            assert!(applied.failures.is_empty(), "{:?}", applied.failures);
+            let rows = doc.root.as_ref().unwrap().as_array().unwrap();
+            let of = |n: &String| rows.iter().find(|r| r.get("__RowId").and_then(Node::text) == Some(n)).unwrap();
+            let said = |n: &String| of(n).get("ActorName").and_then(Node::text).map(|t| t.replace(&c.word, "W"));
+            names.iter().map(said).collect()
+        };
+        let boss = Some("Npc_Boss".to_owned());
+        assert_eq!(named(&[("A", "Npc_Boss", "")], &[]), std::slice::from_ref(&boss), "the original's");
+        assert_eq!(named(&[("A", "Npc_Boss", ""), ("B", "0", "")], &[]), [boss.clone(), boss.clone()], "a copy's copy");
+        assert_eq!(
+            named(&[("A", "Npc_Boss_Night", "")], &[]),
+            std::slice::from_ref(&boss),
+            "the one the original is named by"
+        );
+        assert_eq!(named(&[("A", "Npc_Nobody", "")], &[]), [None], "a character of no name: none");
+        // (said: its own, as before, and what is copied from it says that)
+        let own = named(&[("A", "Npc_Boss", r#", "name": "Bob""#), ("B", "0", "")], &[]);
+        assert!(own[0] == own[1] && own[0].as_deref().is_some_and(|n| n.ends_with("_A")), "{own:?}");
+        let own = named(&[("A", "Npc_Boss", "")], &["_A"]);
+        assert!(own[0].as_deref().is_some_and(|n| n.ends_with("_A")), "its own text: {own:?}");
+        let rows = r#", "rows": {"ActorInfo": {"/ActorName": "Npc_Nobody"}}"#;
+        assert_eq!(named(&[("A", "Npc_Boss", rows)], &[]), [Some("Npc_Nobody".to_owned())], "its own row");
+        // (anything but a character is named after itself, as before: an item's texts are found by it)
+        let own = named(&[("A", "Obj_Lamp", "")], &[]);
+        assert!(own[0].as_deref().is_some_and(|n| n.ends_with("_A")), "{own:?}");
+        let mut c = Content::new("a/b", "");
+        let item = c.declare("item", br#"{"id": "Lamp2", "from": "Obj_Lamp"}"#).unwrap();
+        let rows = c.outputs(&tables(&game)).unwrap();
+        let rows = text_of(&rows, "patches/rows-ActorInfo.json");
+        assert!(rows.contains(&item) && !rows.contains("ActorName"), "{rows}");
     }
 
     #[test]

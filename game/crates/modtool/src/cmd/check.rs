@@ -9,7 +9,8 @@
 //!   module names, as the content stage does: its mesh alone, no image read);
 //! - its own hook sites (`sites.toml`), by the builder's reader of them;
 //! - its typed patches (`patches/`), each read as the game reads it (one a package leaves out as a warning), and in an
-//!   event flow patch a warning for an op that names an id only a later op gives ([`content::evfl::later_ids`]);
+//!   event flow patch a warning for an op that names an id only a later op gives ([`content::evfl::later_ids`]) and for
+//!   a character it names without saying whether they come ([`content::evfl::unsaid_characters`]);
 //! - its asset patches (`romfs/<path>.lspatch`): each patch's head, that the mod makes the files of its own a patch
 //!   names, and the feature such a patch asks for ([`crate::asset_patches`]);
 //! - with `--types`, its types: the API's types written (`mod types`) and TypeScript 7's `tsgo --noEmit -p <folder>`
@@ -289,7 +290,8 @@ fn asset_patches(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
 /// The mod's typed patches (`patches/`, docs/modding/files.md#typed-patches-changing-keys-not-whole-files): each
 /// `.json` file there, at any depth, as the game finds them (a link or a name starting with `.` left out), read as the game reads
 /// it. An event flow patch's op that names an id only a later op gives is named too: the game leaves it out (the ops
-/// apply in order). What needs the game's own file (its keys, a flow's events) is checked as the game applies it.
+/// apply in order). So is a character it names without a word on whether they come when they are not on the map. What
+/// needs the game's own file (its keys, a flow's events) is checked as the game applies it.
 fn patches(m: &ModDir, report: &mut Report) {
     const DIR: &str = "patches";
     let mut found = Vec::new();
@@ -317,6 +319,14 @@ fn patches(m: &ModDir, report: &mut Report) {
                 // (a warning: the patch alone can't tell whether the flow has an event of that name)
                 for (i, why) in content::evfl::later_ids(&p.ops) {
                     report.warning("patches.flow", Some(rel.as_str()), format!("op {}: {why}", i + 1));
+                }
+                for (i, who) in content::evfl::unsaid_characters(&p.ops, p.from.as_deref()) {
+                    let text = format!(
+                        "op {}: {who} takes part only when they are on the map, unless the flow has them already: say \
+                         \"create\": true to bring them in when they are not, \"create\": false when this is meant",
+                        i + 1
+                    );
+                    report.warning("patches.flow", Some(rel.as_str()), text);
                 }
             }
             Ok(_) => {}
@@ -1286,6 +1296,13 @@ mod tests {
             r#"{"op": "action", "id": "First", "actor": "A", "action": "B", "next": "Second"}"#,
             r#"{"op": "action", "id": "Second", "actor": "A", "action": "B", "next": "Event1"}"#,
         );
+        // (a talk made from a character's own: that name is whoever starts it, no guest)
+        let own = r#"{"target": "Event/EventFlow/Npc_Mine.bfevfl.zs", "from": "Event/EventFlow/Npc_Made_Boss.bfevfl.zs",
+            "flow": [{"op": "action", "id": "Mine", "actor": "Npc_Made_Boss", "action": "B"}]}"#;
+        let guests =
+            [("Guest", ""), ("Friend", r#", "create": true"#), ("Shy", r#", "create": false"#)].map(|(n, create)| {
+                format!(r#"{{"op": "action", "id": "{n}", "actor": "Npc_Made_{n}"{create}, "action": "B"}}"#)
+            });
         let s = test_mod(
             "check-patches",
             json!({}),
@@ -1296,6 +1313,8 @@ mod tests {
                 ),
                 ("patches/Event/Good.json", &flow(&format!("{second}, {first}"))),
                 ("patches/Event/Order.JSON", &flow(&format!("{first}, {second}"))),
+                ("patches/Event/Guest.json", &flow(&guests.join(", "))),
+                ("patches/Event/Own.json", own),
                 ("patches/Deep/Broken.json", r#"{"target": "Event/EventFlow/A.bfevfl.zs", "flow": [{"op": "bogus"}]}"#),
                 ("patches/NoJson.json", "{"),
                 ("patches/.hidden/Broken.json", "{"),
@@ -1316,6 +1335,16 @@ mod tests {
             "{w:#?}"
         );
         assert!(!has(&e, &["patches.flow"]), "{e:#?}");
+        // (a character no op says a word of: she takes part only when she is there already)
+        assert!(
+            has(
+                &w,
+                &["patches.flow patches/Event/Guest.json", "op 1: Npc_Made_Guest takes part only", "\"create\": true"]
+            ),
+            "{w:#?}"
+        );
+        assert!(!has(&w, &["Npc_Made_Friend"]) && !has(&w, &["Npc_Made_Shy"]), "both said: {w:#?}");
+        assert!(!has(&w, &["Npc_Made_Boss"]), "who starts it: {w:#?}");
         assert!(has(&e, &["patches.read patches/Big.json", "1024 KiB or more"]), "{e:#?}");
         // (read as the game reads a folder mod, but a package leaves it out: never an error)
         assert!(has(&w, &["patches.json patches/node_modules/dep/package.json", "a package leaves it out"]), "{w:#?}");

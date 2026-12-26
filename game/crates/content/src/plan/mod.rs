@@ -61,7 +61,7 @@ use crate::fnv;
 use crate::json::{self, Json};
 
 /// The outputs' rules' version: a change makes every mod's outputs again.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// Bytes of a declaration's id, at most.
 pub const ID: usize = 24;
 /// What a content flag may be bound to (`content.flag`'s `bind`): `"ocarina.sung"`, set as the ocarina recognises a
@@ -575,6 +575,20 @@ impl Content {
     /// Every declaration's kind, id and result, in their order.
     pub fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
         self.decls.iter().map(|e| Entry { kind: e.kind, id: &e.id, name: &e.name })
+    }
+
+    /// Its actors that are copies (`content.actor`), in their order: each one's name and the game's actor it comes
+    /// from, a copy of one of this mod's own followed to that one's.
+    pub fn copies(&self) -> impl Iterator<Item = (&str, &str)> {
+        let own = |name: &str| self.decls.iter().find(|e| e.kind == Kind::Actor && e.name == name);
+        self.decls.iter().filter(|e| e.kind == Kind::Actor).filter_map(move |e| {
+            let mut from = str_field(&e.json, "from")?;
+            // (each copies one declared before it: the way back ends)
+            while let Some(next) = own(from).and_then(|d| str_field(&d.json, "from")) {
+                from = next;
+            }
+            Some((e.name.as_str(), from))
+        })
     }
 
     /// Whether an item declares a shortcut row whose pause-menu widget is optional.

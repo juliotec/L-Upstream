@@ -230,6 +230,7 @@ fn features() -> Vec<EngineCallback> {
         crate::fixes::box_light::ENGINE_CALLBACKS,
         crate::fixes::owned_horse::ENGINE_CALLBACKS,
         crate::fixes::text_flags::ENGINE_CALLBACKS,
+        crate::cast::ENGINE_CALLBACKS,
         crate::menus::ENGINE_CALLBACKS,
         crate::layouts::ENGINE_CALLBACKS,
         crate::action_prompt::ENGINE_CALLBACKS,

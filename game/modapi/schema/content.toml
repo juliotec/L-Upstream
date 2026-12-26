@@ -90,8 +90,8 @@ export type ContentActor = {
    *  name a game run played the last file's, so one after its own takes the place of the actor's, and one it has no clip
    *  of is played from either (docs/modding/assets.md#animations). */
   readonly animations?: readonly ContentAnimation[];
-  /** Its name where it speaks: the name over its texts. `false`: none. Left out, as the copied actor: none of its own
-   *  where that one has a name of its own. */
+  /** Its name where it speaks: the name over its texts. `false`: none. Left out: the copied actor's name, in every
+   *  language. */
   readonly name?: ContentLocalized | false;
   /** What it holds (docs/modding/content.md#what-a-character-holds). */
   readonly holds?: ContentHolds;
@@ -587,8 +587,9 @@ export type ContentPatchFlagOp = {
  *  `content.patch.flowCalls` in the manifest. */
 export type ContentPatchFlowOp =
   /** An action of an actor, its params, then `next` (none: its branch ends there). An actor the flow lacks is added to
-   *  it: `create: false` leaves it out while it is not in the scene, where the game would make it. `instance` names one
-   *  actor by its own name in the scene (Link's own horse: the actor's name and `_Owned`). For either, require
+   *  it. A character (`Npc_`, `Animal_`, `Enemy_`) takes part only when in the scene: `create: true` has the game make
+   *  one who is not. Any other actor is made: `create: false` leaves it out while it is not in the scene. `instance`
+   *  names one actor by its own name in the scene (Link's own horse: the actor's name and `_Owned`). For either, require
    *  `content.patch.flowActor` in the manifest. A `GameDataName` param and the `ChoiceExcludeGameData1` to `5` params
    *  (the flags that hide the next question's answers) name a game flag, or a content flag by its id (`":Said"`). An
    *  event is named by its name in the flow, an op's `id`, or `"@<entry point>"` (`"@Talk"`: where that entry point

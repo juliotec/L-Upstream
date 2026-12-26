@@ -21,7 +21,7 @@
 # lod.modelSize, lod.modelSizeInline1-5 and its level picks' loads (lod.pickRoutine* and lod.pickInline1-5*) after
 # lod.modelCoefRead8, 2026-12-23; menu.optionsScroll (the mouse over the Options screen, #4594) after
 # menu.pauseGuideSet, 2026-12-24; the text flags' list (flags.textSetUp, flags.update, #4380) after light.boxAcquired,
-# 2026-12-24.
+# 2026-12-24; event.castStarter and event.castOther (who a mod's copy's talk brings in) after owned.horseWait, 2026-12-25.
 
 text.letterStep	system/text
 opening.request	core
@@ -422,6 +422,8 @@ light.boxAcquired	core
 flags.textSetUp	core
 flags.update	core
 owned.horseWait	core
+event.castStarter	core
+event.castOther	core
 ui.listSetup	system/widescreen
 fog.paletteLinked	system/fog
 layout.build	core

@@ -14,9 +14,10 @@
 //! number: a float, text: a string; none: no params), then `next` (an event, or none: the end of the branch). Its name
 //! in the flow is `<mod>.<id>` (the mod's id, then the op's id). An actor the flow lacks is added to it (bound with the
 //! game's params for an actor of the scene found by its name), and an action or query one of its actors lacks is added
-//! to that actor's list, after the game's. The game makes an added actor that is not in the scene as soon as it loads the
-//! flow, or a flow that calls it, whether its events are reached or not; `"create": false` on the op that adds it binds
-//! it only when it is there (an event of an actor that is not does nothing). `"instance"` names the one of that actor the
+//! to that actor's list, after the game's. The game brings in an added actor as it starts the flow, or a flow that calls
+//! it. A character ([`is_character`]) is bound only when it is in the scene (an event of an actor that is not does
+//! nothing), unless an op that names it says `"create": true`: it is then made when it is not there. Another actor is made
+//! when it is not there, unless the op that adds it says `"create": false`. `"instance"` names the one of that actor the
 //! op means, by its own name in the scene (Link's own horse is `<actor>_Owned`), as the flow's actors of one name differ.
 //!
 //! ```json
@@ -545,15 +546,19 @@ struct NewActor {
     name: String,
     /// Its own name in the scene (the game's second name); empty: any of that actor.
     instance: String,
-    /// The game makes it when it is not in the scene ([`CREATE`]); if not, it is bound only when it is ([`BIND_ONLY`]).
-    create: bool,
+    /// How the game brings it in: [`CREATE`], [`FIND_OR_CREATE`] or [`BIND_ONLY`].
+    method: i32,
     verbs: [Vec<String>; 2],
 }
 
 /// How the game brings in a flow's actor as it loads the flow.
 const CREATE_METHOD: &str = "EventMemberCreateMethod";
-/// [`CREATE_METHOD`]: found in the scene, made when it is not there (most of the game's actors).
+/// [`CREATE_METHOD`]: found in the scene, made when it is not there, and always made in a cutscene (most of the game's
+/// actors).
 const CREATE: i32 = 0;
+/// [`CREATE_METHOD`]: found in the scene, made when it is not there, in a cutscene too (`Dm_Kokiri_0045`'s Kokiri): what
+/// `"create": true` asks for. The core's `event.cast*` sites never see it, so it is made in a copy's talk as well.
+const FIND_OR_CREATE: i32 = 2;
 /// [`CREATE_METHOD`]: found in the scene, or left out (`Dm_SY_Ocarina_SariaSong`'s Saria).
 const BIND_ONLY: i32 = 3;
 
@@ -566,6 +571,16 @@ const NEW_ACTOR_PARAMS: [(&str, &str); 5] = [
     ("UseEventModelAnime", "\u{4f7f}\u{7528}\u{3057}\u{306a}\u{3044}"),
     ("UseEventAS", "\u{4f7f}\u{7528}\u{3057}\u{306a}\u{3044}"),
 ];
+
+/// Whether an actor is a character, by its name: a person, a creature or an enemy. A flow patch that only names one
+/// brings nobody in. Not who starts the event (`Npc_EventStarter`), nor Navi, who is with Link everywhere.
+/// (`game_core::cast` has the same rule for the talks of a mod's copies.)
+pub(crate) fn is_character(name: &str) -> bool {
+    ["Npc_", "Animal_", "Enemy_"].iter().any(|kind| name.starts_with(kind)) && !matches!(name, STARTER | "Npc_Navi")
+}
+
+/// Who starts an event, by the name the game's flows give them.
+const STARTER: &str = "Npc_EventStarter";
 
 struct Work<'a> {
     f: Flow<'a>,
@@ -587,6 +602,8 @@ struct Work<'a> {
     prefix: &'a str,
     /// The checks earlier patches added (their names in the flow): the loop guard counted on each one's flag.
     checks: &'a std::collections::BTreeSet<String>,
+    /// The characters added with no word on `"create"`, by their place in the flow, and the op that added each.
+    unsaid: Vec<(usize, usize)>,
 }
 
 /// A flag named as the mod names its content (`":Sung"` the patching mod's own, `"<mod>:Sung"` another's): its game
@@ -671,6 +688,37 @@ pub fn later_ids(ops: &[PatchOp]) -> Vec<(usize, String)> {
     out
 }
 
+/// The flow a file holds, by its path: its name with no folder and no ending.
+pub(crate) fn flow_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.split('.').next().unwrap_or(name)
+}
+
+/// The characters a flow patch names without a word on whether they come: in none of the patch's ops that name them
+/// is there a `"create"`. The first op of each, and the character. Read from the patch alone, so it can't tell whether
+/// the flow has them already (they are then brought in as the flow says); one it adds takes part only when it is on
+/// the map. Not the one whose own flow the target is made `from`: there that name is whoever starts it ([`made_from`]).
+#[must_use]
+pub fn unsaid_characters<'a>(ops: &'a [PatchOp], from: Option<&str>) -> Vec<(usize, &'a str)> {
+    let speaker = from.map(flow_name);
+    let mut out: Vec<(usize, &str, &str)> = Vec::new();
+    let mut said = std::collections::BTreeSet::new();
+    for (i, op) in ops.iter().enumerate() {
+        let Some(j) = op.value.as_ref().filter(|j| op_str(j, "op") != Some("subflow")) else { continue };
+        let instance = op_str(j, "instance").unwrap_or_default();
+        // (one of the speaker's name by its own name in the scene is another one)
+        let starts = |n: &str| Some(n) == speaker && instance.is_empty();
+        let Some(name) = op_str(j, "actor").filter(|n| is_character(n) && !starts(n)) else { continue };
+        if j.get("create").is_some() {
+            said.insert((name, instance));
+        } else if !out.iter().any(|&(_, n, of)| (n, of) == (name, instance)) {
+            out.push((i, name, instance));
+        }
+    }
+    out.retain(|&(_, name, instance)| !said.contains(&(name, instance)));
+    out.into_iter().map(|(i, name, _)| (i, name)).collect()
+}
+
 impl Work<'_> {
     /// An actor by its name: one of the flow's, or one a patch added (numbered after them).
     ///
@@ -727,42 +775,76 @@ impl Work<'_> {
         out
     }
 
-    /// Whether the flow's actor `i` is bound only when it is in the scene.
-    fn bind_only(&self, i: usize) -> bool {
-        if i >= self.f.nactors {
-            return !self.actors[i - self.f.nactors].create;
-        }
-        // (the actors are before the relocation table: their bytes in the file are never changed)
+    /// Where the flow's own actor `i` keeps its create method in the file; `None` when it says none.
+    fn method_at(&self, i: usize) -> Option<usize> {
+        // (the actors are before the relocation table: where they are in the file is never changed)
         let at = r64(&self.file, self.f.actors + i * ACTOR_SIZE + ACTOR_PARAMS);
-        let Some(c) = self.container(at) else { return false };
-        c.names.iter().position(|n| *n == CREATE_METHOD.as_bytes()).is_some_and(|k| {
-            let item = r64(&self.file, at as usize + 16 + k * 8) as usize;
-            c.types[k] == CT_INT && self.file.len() >= item + 20 && r32(&self.file, item + 16) == BIND_ONLY as u32
-        })
+        let c = self.container(at)?;
+        let k = c.names.iter().position(|n| *n == CREATE_METHOD.as_bytes())?;
+        let item = r64(&self.file, at as usize + 16 + k * 8) as usize;
+        (c.types[k] == CT_INT && self.file.len() >= item + 20).then_some(item + 16)
     }
-    /// An actor by its name, added to the flow when it has none of that name. `create` is what the op says of an actor
-    /// that is not in the scene: an actor the flow has is as it is, so `false` is refused for one the game makes.
-    fn actor_or_add(&mut self, name: &str, instance: Option<&str>, create: Option<bool>) -> Result<usize, String> {
+    /// How the game brings in the flow's actor `i`, `None` when the flow does not say.
+    fn method(&self, i: usize) -> Option<i32> {
+        match i.checked_sub(self.f.nactors) {
+            Some(j) => Some(self.actors[j].method),
+            None => self.method_at(i).map(|at| r32(&self.file, at) as i32),
+        }
+    }
+    /// An actor by its name, added to the flow when it has none of that name (`op`: the op's place in the patch).
+    /// `create` is what the op says of an actor that is not in the scene. `true` asks for it, of a character the flow has
+    /// too; `false` is refused for one the flow has that the game makes; an op that does not say leaves it as it is, and
+    /// adds a character as one that nobody asked for.
+    fn actor_or_add(
+        &mut self,
+        op: usize,
+        name: &str,
+        instance: Option<&str>,
+        create: Option<bool>,
+    ) -> Result<usize, String> {
         if let Some(a) = self.actor_find(name, instance) {
-            if create == Some(false) && !self.bind_only(a) {
+            let method = self.method(a);
+            if create == Some(false) && method != Some(BIND_ONLY) {
                 return Err(format!(
                     "the flow has the actor \"{}\" already, made when it is not there (\"create\": false goes on the \
                      op that adds an actor)",
                     cut(name, 80)
                 ));
             }
+            if create == Some(true) && is_character(name) && matches!(method, Some(CREATE | BIND_ONLY)) {
+                if let Some(j) = a.checked_sub(self.f.nactors) {
+                    self.actors[j].method = FIND_OR_CREATE;
+                } else if let Some(at) = self.method_at(a) {
+                    w32(&mut self.file, at, FIND_OR_CREATE as u32);
+                }
+            }
             return Ok(a);
         }
         if self.f.nactors + self.actors.len() >= usize::from(NONE) - 1 {
             return Err("the flow has as many actors as it can".to_owned());
         }
+        let method = match create {
+            Some(false) => BIND_ONLY,
+            Some(true) if is_character(name) => FIND_OR_CREATE,
+            None if is_character(name) => {
+                self.unsaid.push((self.f.nactors + self.actors.len(), op));
+                BIND_ONLY
+            }
+            _ => CREATE,
+        };
         self.actors.push(NewActor {
             name: name.to_owned(),
             instance: instance.unwrap_or_default().to_owned(),
-            create: create.unwrap_or(true),
+            method,
             verbs: [Vec::new(), Vec::new()],
         });
         Ok(self.f.nactors + self.actors.len() - 1)
+    }
+    /// What an op that applied says of `"create"`: the actor it names, by its place in the flow, and its word.
+    fn said(&self, op: &PatchOp) -> Option<(usize, bool)> {
+        let j = op.value.as_ref()?;
+        let create = j.get("create")?.as_bool()?;
+        Some((self.actor_find(op_str(j, "actor")?, op_str(j, "instance"))?, create))
     }
     /// An action (queries: a query) of an actor by its name, added to the actor when it has none of that name. The
     /// limits are checked before a name is added, so an op refused here leaves the lists as they were.
@@ -810,6 +892,99 @@ impl Work<'_> {
         }
         let list = usize::try_from(list).ok()?;
         (0..n).find(|&i| self.f.pstr(r64(self.f.b, list + i * 8)) == Some(name.as_bytes()))
+    }
+    /// The name of the actor's action (queries: query) `i`.
+    fn verb_name(&self, actor: usize, queries: bool, i: usize) -> Option<String> {
+        let a = self.f.actors + actor * ACTOR_SIZE;
+        let list = usize::try_from(r64(self.f.b, a + if queries { ACTOR_QUERIES } else { ACTOR_ACTIONS })).ok()?;
+        let n = usize::from(r16(self.f.b, a + if queries { ACTOR_NQUERIES } else { ACTOR_NACTIONS }));
+        if i >= n || !self.f.holds(list as u64, (n * 8) as u64) {
+            return None;
+        }
+        self.f.pstr(r64(self.f.b, list + i * 8)).map(|t| String::from_utf8_lossy(t).into_owned())
+    }
+    /// The flow made from the character `speaker`'s own, for another to speak in ([`made_from`]): `speaker`'s events go
+    /// to [`STARTER`], and an event that passes `speaker` on by name (an actor's identifier, or a text param named as
+    /// one that holds an actor's: `ActorName`, `LookAtActorName`) passes that. Each other character is bound only when
+    /// they are in the scene. Not those `asked` for. `None` when the flow's links are not its own.
+    fn recast(&mut self, speaker: &str, asked: &std::collections::BTreeSet<usize>) -> Option<Recast> {
+        self.check_links().ok()?;
+        let mut out = Recast::default();
+        let name = |w: &Self, i: usize, at: usize| {
+            w.f.pstr(r64(&w.file, w.f.actors + i * ACTOR_SIZE + at)).map(|t| String::from_utf8_lossy(t).into_owned())
+        };
+        // (one of that character by its own name in the scene is another one)
+        let is_speaker = |w: &Self, i: usize| {
+            name(w, i, 0).as_deref() == Some(speaker) && name(w, i, ACTOR_INSTANCE).is_none_or(|n| n.is_empty())
+        };
+        let me = (0..self.f.nactors).find(|&i| is_speaker(self, i)).filter(|i| !asked.contains(i));
+        if let Some(me) = me {
+            for i in 0..self.f.nevents {
+                let e = i * self.f.es;
+                let kind = self.ev[e + EV_TYPE];
+                if matches!(kind, EV_ACTION | EV_SWITCH) && usize::from(r16(&self.ev, e + EV_B)) == me {
+                    let queries = kind == EV_SWITCH;
+                    let verb = self.verb_name(me, queries, usize::from(r16(&self.ev, e + EV_C)))?;
+                    let starter = self.actor_or_add(0, STARTER, Some(""), None).ok()?;
+                    let verb = self.verb_or_add(starter, queries, &verb).ok()?;
+                    w16(&mut self.ev, e + EV_B, u16_of(starter));
+                    w16(&mut self.ev, e + EV_C, u16_of(verb));
+                    out.changed = true;
+                }
+                if matches!(kind, EV_ACTION | EV_SWITCH | EV_SUBFLOW | EV_SUBFLOW_SWITCH) {
+                    let named = self.texts_naming(r64(&self.ev, e + EV_PARAMS), speaker);
+                    out.starts.extend(named);
+                }
+            }
+            out.starts.sort_unstable();
+            out.starts.dedup();
+            out.changed |= !out.starts.is_empty();
+        }
+        // (the character who spoke has no event left: bound only too, so nothing brings them in)
+        let cast = self.cast();
+        for i in (0..self.f.nactors).filter(|i| !asked.contains(i)) {
+            let Some(who) = name(self, i, 0).filter(|n| is_character(n)) else { continue };
+            let Some(at) = self.method_at(i).filter(|&at| r32(&self.file, at) != BIND_ONLY as u32) else { continue };
+            w32(&mut self.file, at, BIND_ONLY as u32);
+            out.changed = true;
+            if cast.contains(&i) && !out.others.contains(&who) {
+                out.others.push(who);
+            }
+        }
+        Some(out)
+    }
+    /// Where the params at `at` keep the pointer of each text that names the actor `who`: an actor's identifier, or a
+    /// text param whose own name says it holds an actor's name.
+    fn texts_naming(&self, at: u64, who: &str) -> Vec<usize> {
+        let Some(c) = self.container(at) else { return Vec::new() };
+        let holds = |k: usize| {
+            let actors = c.names[k].windows(9).any(|n| n == b"ActorName");
+            let item = r64(&self.file, at as usize + 16 + k * 8) as usize;
+            let text = c.types[k] == CT_ACTOR || (c.types[k] == CT_STRING && actors);
+            (text && self.file.len() >= item + 24).then_some(item + 16)
+        };
+        let named = |&slot: &usize| self.f.pstr(r64(&self.file, slot)) == Some(who.as_bytes());
+        (0..c.names.len()).filter_map(holds).filter(named).collect()
+    }
+    /// The flow's own actors that take part in it: those of an event an entry point comes to.
+    fn cast(&self) -> std::collections::BTreeSet<usize> {
+        let n = self.f.nevents;
+        let mut seen = vec![false; n];
+        let mut todo: Vec<u16> =
+            (0..self.f.nentries).map(|k| r16(&self.file, self.f.entries + k * ENTRY_SIZE + ENTRY_MAIN)).collect();
+        let mut out = std::collections::BTreeSet::new();
+        while let Some(i) = todo.pop().map(usize::from) {
+            if i >= n || std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            let e = i * self.f.es;
+            if matches!(self.ev[e + EV_TYPE], EV_ACTION | EV_SWITCH) {
+                out.insert(usize::from(r16(&self.ev, e + EV_B)));
+            }
+            todo.extend(self.links(i).into_iter().map(|(x, _)| self.slot(x)));
+            todo.extend(self.fork_join(i).map(u16_of));
+        }
+        out
     }
     /// The entry point named `name`'s index.
     fn entry_index(&self, name: &str) -> Option<usize> {
@@ -1116,7 +1291,7 @@ impl Work<'_> {
     }
 
     /// One op on the work, or why it does not apply.
-    fn op(&mut self, op: &PatchOp) -> Result<(), String> {
+    fn op(&mut self, index: usize, op: &PatchOp) -> Result<(), String> {
         let (Some(j), Some(id)) = (op.value.as_ref(), op.key.as_deref()) else {
             return Err("an op is checked as the file is read: this one was not".to_owned());
         };
@@ -1141,7 +1316,8 @@ impl Work<'_> {
         if kind == "actor" {
             // (no event made: the actor, and the verbs it lacks, for the events of this patch's ops after it)
             let actor = op_str(j, "actor").unwrap_or("");
-            let a = self.actor_or_add(actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
+            let a =
+                self.actor_or_add(index, actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
             for (key, queries) in [("actions", false), ("queries", true)] {
                 for v in j.get(key).and_then(Json::as_array).unwrap_or(&[]).iter().filter_map(Json::as_str) {
                     self.verb_or_add(a, queries, v)?;
@@ -1168,7 +1344,8 @@ impl Work<'_> {
             }
             let params = self.flag_params(params_of(op, "params"))?;
             // (an actor or query the flow lacks is added, as an action's: checked last)
-            let a = self.actor_or_add(actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
+            let a =
+                self.actor_or_add(index, actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
             let v = self.verb_or_add(a, true, query)?;
             self.nw.push(New {
                 name,
@@ -1211,7 +1388,8 @@ impl Work<'_> {
             let params = self.flag_params(params_of(op, "params"))?;
             // (an actor or action the flow lacks is added to it, as the game's own flows name them: checked last, so an
             // op that does not apply adds nothing)
-            let a = self.actor_or_add(actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
+            let a =
+                self.actor_or_add(index, actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
             let v = self.verb_or_add(a, false, action)?;
             self.nw.push(New {
                 name,
@@ -1247,7 +1425,7 @@ impl Work<'_> {
             ));
         }
         // (the game's own check of a flag: GameDataActor's query, added to a flow that lacks it)
-        let a = self.actor_or_add("GameDataActor", None, None)?;
+        let a = self.actor_or_add(index, "GameDataActor", None, None)?;
         let v = self.verb_or_add(a, true, "EventQueryIsGameDataBool")?;
         self.nw.push(New {
             name,
@@ -1652,7 +1830,7 @@ fn write_actors(w: &Work<'_>, o: &mut Out, old: &[u32]) -> Result<(), TooLarge> 
         for q in 0..2 {
             grow(o, a, q, &x.verbs[q])?;
         }
-        let method = (CREATE_METHOD.to_owned(), Param::Int(if x.create { CREATE } else { BIND_ONLY }));
+        let method = (CREATE_METHOD.to_owned(), Param::Int(x.method));
         let params: Vec<_> = std::iter::once(method).chain(others.iter().cloned()).collect();
         let c = write_container(o, &params)?;
         w64(&mut o.b, a + ACTOR_PARAMS, c as u64);
@@ -1668,11 +1846,12 @@ fn write_actors(w: &Work<'_>, o: &mut Out, old: &[u32]) -> Result<(), TooLarge> 
 /// The flow written again with the work's new events: every byte of the game's file before its relocation table, the
 /// events' longer array, the new data, a new table.
 fn write(w: &Work<'_>, old: &[u32]) -> Result<Vec<u8>, TooLarge> {
-    write_named(w, old, None)
+    write_named(w, old, None, &[])
 }
 
-/// [`write`], the flowchart named `name` when one is given (its name's pointer set to a new text).
-fn write_named(w: &Work<'_>, old: &[u32], name: Option<&str>) -> Result<Vec<u8>, TooLarge> {
+/// [`write`], the flowchart named `name` when one is given (its name's pointer set to a new text), and the texts at
+/// `starts` (their pointers' places, before the relocation table) [`STARTER`].
+fn write_named(w: &Work<'_>, old: &[u32], name: Option<&str>, starts: &[usize]) -> Result<Vec<u8>, TooLarge> {
     let f = &w.f;
     let mut o = Out { b: Vec::new(), ptrs: Vec::new(), texts: Vec::new() };
     // the game's bytes up to the relocation table, then the events' longer array
@@ -1789,6 +1968,9 @@ fn write_named(w: &Work<'_>, old: &[u32], name: Option<&str>) -> Result<Vec<u8>,
     if let Some(name) = name {
         o.text_at(f.fc + FC_NAME, name.as_bytes());
     }
+    for &slot in starts {
+        o.text_at(slot, STARTER.as_bytes());
+    }
     // the texts, as pascal strings (each pointer at its length)
     for (slot, s) in std::mem::take(&mut o.texts) {
         o.align(2)?;
@@ -1873,24 +2055,42 @@ pub fn calls(bytes: &[u8]) -> Option<Calls> {
     Some(out)
 }
 
-/// The flow in `bytes` (decompressed) with its flowchart named `name`, as the file's header names it too: a flow made
-/// from another file (a patch's `from`) is found by the game under its own file's name. `None` when it cannot be read
-/// or would be too large; the bytes as they are when the name is its name already.
+/// A flow made from another file ([`made_from`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct MadeFrom {
+    /// The flow, written again.
+    pub flow: Vec<u8>,
+    /// The other characters its events name, who take part only when they are in the scene.
+    pub others: Vec<String>,
+}
+
+/// The flow in `bytes` (decompressed), made from the file named `source` (a patch's `from`), as the flow `name`: its
+/// flowchart is named so, as the file's header names it too (the game finds a flow under its own file's name). `None`
+/// when it cannot be read or would be too large; the bytes as they are when nothing of it changes.
+///
+/// A character's own talk (`Npc_Hylia_012_Child`'s file) names that character as the one who speaks. Another character
+/// speaks in the flow made of it, so there it is whoever starts the talk, as the game's own flows say it
+/// (`Npc_EventStarter`: [`Work::recast`]): the game would else make the first one beside them. Another character it
+/// names is found in the scene or left out. A patch asks for either (`asked`: [`Applied::asked`] of the patches that
+/// made `bytes`), and they are then as the flow has them. A flow that is no character's (a cutscene's) names who it did.
 #[must_use]
-pub fn renamed(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+pub fn made_from(
+    bytes: &[u8],
+    name: &str,
+    source: &str,
+    asked: &std::collections::BTreeSet<usize>,
+) -> Option<MadeFrom> {
     if bytes.len() > MAX || name.is_empty() || name.len() > TEXT_MAX {
         return None;
     }
     let f = flow_read(bytes).ok()?;
-    if f.pstr(r64(bytes, f.fc + FC_NAME)) == Some(name.as_bytes()) {
-        return Some(bytes.to_vec());
-    }
+    let named = f.pstr(r64(bytes, f.fc + FC_NAME)) == Some(name.as_bytes());
     let old = relt_read(&f)?;
     let ev = bytes[f.events..f.events + f.nevents * f.es].to_vec();
     let file = bytes[..f.relt].to_vec();
     let checks = std::collections::BTreeSet::new();
     let game_actors = f.nactors;
-    let w = Work {
+    let mut w = Work {
         f,
         game_actors,
         actors: Vec::new(),
@@ -1901,13 +2101,42 @@ pub fn renamed(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
         sets: std::collections::BTreeMap::new(),
         prefix: "",
         checks: &checks,
+        unsaid: Vec::new(),
     };
-    let mut made = write_named(&w, &old, Some(name)).ok()?;
+    let cast = if is_character(source) { w.recast(source, asked)? } else { Recast::default() };
+    if named && !cast.changed {
+        return Some(MadeFrom { flow: bytes.to_vec(), others: cast.others });
+    }
+    let mut made = write_named(&w, &old, Some(name), &cast.starts).ok()?;
     // (the header's name: the offset of the flowchart's name's characters, past its length)
     let fc = usize::try_from(r64(&made, usize::try_from(r64(&made, HDR_FLOWCHART_PTR)).ok()?)).ok()?;
     let at = usize::try_from(r64(&made, fc + FC_NAME)).ok()?;
     w32(&mut made, HDR_NAME, u32_of(at + 2));
-    Some(made)
+    Some(MadeFrom { flow: made, others: cast.others })
+}
+
+/// What [`Work::recast`] came to.
+#[derive(Default)]
+struct Recast {
+    /// The flow is no longer as it was.
+    changed: bool,
+    /// The texts that name whoever starts the event from now on: where each one's pointer is.
+    starts: Vec<usize>,
+    /// See [`MadeFrom::others`].
+    others: Vec<String>,
+}
+
+/// What one patch made of a flow.
+struct Made {
+    flow: Vec<u8>,
+    /// How many of its ops applied.
+    done: usize,
+    /// The checks it added, by their names in the flow.
+    checks: Vec<String>,
+    /// The characters it added with no word on `"create"`, by their place in the flow, and the op that added each.
+    unsaid: Vec<(usize, usize)>,
+    /// What its ops that applied say of `"create"`: each one's actor, by its place in the flow.
+    said: Vec<(usize, bool)>,
 }
 
 /// One patch's ops applied to the flow in `bytes` (decompressed), its new events named after `prefix` (its mod's id):
@@ -1921,7 +2150,7 @@ fn apply_one(
     checks: &std::collections::BTreeSet<String>,
     game_actors: Option<usize>,
     failed: &mut dyn FnMut(usize, String),
-) -> Result<(Vec<u8>, usize, Vec<String>), String> {
+) -> Result<Made, String> {
     if bytes.len() > MAX {
         return Err(format!("an event flow over {MAX} bytes"));
     }
@@ -1942,12 +2171,17 @@ fn apply_one(
         sets: std::collections::BTreeMap::new(),
         prefix,
         checks,
+        unsaid: Vec::new(),
     };
     w.check_links()?;
     let mut done = 0;
+    let mut said = Vec::new();
     for (i, op) in ops.iter().enumerate() {
-        match w.op(op) {
-            Ok(()) => done += 1,
+        match w.op(i, op) {
+            Ok(()) => {
+                done += 1;
+                said.extend(w.said(op));
+            }
             Err(why) => failed(i, why),
         }
     }
@@ -1955,8 +2189,8 @@ fn apply_one(
         return Err("no op applies".to_owned());
     }
     let made = write(&w, &old).map_err(|TooLarge| format!("the flow would be over {MAX} bytes"))?;
-    let added = w.nw.iter().filter(|x| matches!(x.kind, Kind::Branch { .. })).map(|x| format!("{prefix}.{}", x.id));
-    Ok((made, done, added.collect()))
+    let checks = w.nw.iter().filter(|x| matches!(x.kind, Kind::Branch { .. })).map(|x| format!("{prefix}.{}", x.id));
+    Ok(Made { flow: made, done, checks: checks.collect(), unsaid: w.unsaid, said })
 }
 
 /// What applying a target's flow patches came to.
@@ -1968,6 +2202,11 @@ pub struct Applied {
     pub applied: usize,
     /// Each op that did not apply, and why (a patch that did not apply at all: its first op, with why).
     pub failures: Vec<OpFailure>,
+    /// Each op that brought a character into the flow without a word on whether it is made when it is not in the scene
+    /// (it is not), and no op of any patch says one: its patch's index and its own.
+    pub unsaid: Vec<(usize, usize)>,
+    /// The actors an op that applied asks for (`"create": true`), by their place in the flow.
+    pub asked: std::collections::BTreeSet<usize>,
 }
 
 /// The event flow `bytes` (a decompressed BFEVFL) with the flow patches of `uses` applied in their order, each on what
@@ -1979,16 +2218,21 @@ pub fn apply(bytes: &[u8], uses: &[PatchUse<'_>], mod_id: &dyn Fn(i32) -> String
     let mut cur: Option<Vec<u8>> = None;
     let mut checks = std::collections::BTreeSet::new();
     let game_actors = flow_read(bytes).ok().map(|f| f.nactors);
+    // (an actor's place in the flow stays its own: each patch's come after those before)
+    let (mut unsaid, mut said) = (Vec::new(), std::collections::BTreeSet::new());
     for (u, used) in uses.iter().enumerate() {
         let prefix = mod_id(used.layer);
         let mut failures = Vec::new();
         let base = cur.as_deref().unwrap_or(bytes);
         let failed = &mut |op, why| failures.push(OpFailure { patch: u, op, why });
         match apply_one(base, &used.patch.ops, &prefix, &checks, game_actors, failed) {
-            Ok((made, done, added)) => {
-                cur = Some(made);
-                checks.extend(added);
-                out.applied += done;
+            Ok(made) => {
+                cur = Some(made.flow);
+                checks.extend(made.checks);
+                unsaid.extend(made.unsaid.into_iter().map(|(actor, op)| (actor, (u, op))));
+                said.extend(made.said.iter().map(|&(actor, _)| actor));
+                out.asked.extend(made.said.iter().filter(|&&(_, create)| create).map(|&(actor, _)| actor));
+                out.applied += made.done;
                 out.failures.extend(failures);
             }
             Err(why) => {
@@ -1999,6 +2243,7 @@ pub fn apply(bytes: &[u8], uses: &[PatchUse<'_>], mod_id: &dyn Fn(i32) -> String
             }
         }
     }
+    out.unsaid = unsaid.into_iter().filter(|(actor, _)| !said.contains(actor)).map(|(_, op)| op).collect();
     out.flow = cur;
     out
 }
@@ -2307,7 +2552,7 @@ pub(crate) mod tests {
         (node.3 == key).then_some(idx)
     }
     #[derive(Debug, Clone, PartialEq)]
-    enum P {
+    pub(crate) enum P {
         I(i32),
         B(bool),
         F(f32),
@@ -3150,7 +3395,8 @@ pub(crate) mod tests {
 
     #[test]
     fn an_added_actor_is_bound_only_when_it_is_there_if_its_op_says_so() {
-        // (the method the game reads as it loads the flow: 0 makes an actor that is not in the scene, 3 leaves it out)
+        // (the method the game reads as it casts the flow: 0 and 2 make an actor that is not in the scene, 3 leaves it
+        // out)
         let method = |b: &[u8], name: &str| {
             let i = actors_of(b).iter().position(|a| a.0 == name).unwrap();
             let actors = r64(b, r64(b, r64(b, 0x28) as usize) as usize + 0x28) as usize;
@@ -3175,6 +3421,98 @@ pub(crate) mod tests {
         let refused: Vec<_> = out.failures.iter().map(|f| (f.patch, f.op)).collect();
         assert_eq!(refused, [(0, 3), (0, 4), (1, 1)], "an actor the game makes stays so: {:?}", out.failures);
         assert!(out.failures.iter().all(|f| f.why.contains("made when it is not there")), "{:?}", out.failures);
+    }
+
+    #[test]
+    fn a_character_a_patch_only_names_is_never_made() {
+        let method = |b: &[u8], name: &str| {
+            let i = actors_of(b).iter().position(|a| a.0 == name).unwrap();
+            let actors = r64(b, r64(b, r64(b, 0x28) as usize) as usize + 0x28) as usize;
+            params(b, r64(b, actors + i * 0x38 + 0x28) as usize)["EventMemberCreateMethod"].clone()
+        };
+        let a = patch(
+            r#"{"op": "action", "id": "Look", "actor": "Npc_Made_Guest", "action": "EventMadeLook"},
+               {"op": "switch", "id": "Ask", "actor": "Animal_Made_Dog", "query": "EventMadeAsk", "cases": ["A", "B"]},
+               {"op": "actor", "id": "Foe", "actor": "Enemy_Made_Poe", "actions": ["EventMadeFloat"]},
+               {"op": "action", "id": "Come", "actor": "Npc_Made_Friend", "create": true, "action": "EventMadeLook"},
+               {"op": "action", "id": "Stay", "actor": "Npc_Made_Shy", "create": false, "action": "EventMadeLook"},
+               {"op": "action", "id": "Late", "actor": "Npc_Made_Late", "action": "EventMadeLook"},
+               {"op": "action", "id": "Late2", "actor": "Npc_Made_Late", "create": true, "action": "EventMadeLook"},
+               {"op": "action", "id": "Who", "actor": "Npc_EventStarter", "action": "EventMadeLook"},
+               {"op": "action", "id": "Navi", "actor": "Npc_Navi", "action": "EventMadeLook"},
+               {"op": "action", "id": "Pot", "actor": "Obj_Made_Pot", "action": "EventMadeBreak"}"#,
+        );
+        let flow = made_up_flow();
+        let out = apply(&flow, &[PatchUse { patch: &a, layer: 1 }], &names);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+        let made = out.flow.expect("a flow written");
+        for (name, want) in [
+            ("Npc_Made_Guest", 3),
+            ("Animal_Made_Dog", 3),
+            ("Enemy_Made_Poe", 3),
+            ("Npc_Made_Friend", 2),
+            ("Npc_Made_Shy", 3),
+            ("Npc_Made_Late", 2),
+            ("Npc_EventStarter", 0),
+            ("Npc_Navi", 0),
+            ("Obj_Made_Pot", 0),
+        ] {
+            assert_eq!(method(&made, name), P::I(want), "{name}");
+        }
+        assert_eq!(out.unsaid, [(0, 0), (0, 1), (0, 2)], "told: those no op says a word of");
+        let alone = [(0, "Npc_Made_Guest"), (1, "Animal_Made_Dog"), (2, "Enemy_Made_Poe")];
+        assert_eq!(unsaid_characters(&a.ops, None), alone, "and from the patch alone");
+        // (in a talk made from the guest's own, that name is whoever starts it; a guest by their own name is another)
+        let from = Some("Event/EventFlow/Npc_Made_Guest.bfevfl.zs");
+        assert_eq!(unsaid_characters(&a.ops, from), alone[1..]);
+        let two = patch(
+            r#"{"op": "action", "id": "One", "actor": "Npc_Made_Guest", "action": "EventMadeLook"},
+               {"op": "action", "id": "Two", "actor": "Npc_Made_Guest", "instance": "2", "action": "EventMadeLook"}"#,
+        );
+        assert_eq!(unsaid_characters(&two.ops, from), [(1, "Npc_Made_Guest")]);
+        // (a later mod may ask for one an earlier one only named: it is the same actor of the flow)
+        let b = patch(
+            r#"{"op": "action", "id": "Ask", "actor": "Npc_Made_Guest", "create": true, "action": "EventMadeLook"},
+               {"op": "action", "id": "Dog", "actor": "Animal_Made_Dog", "action": "EventMadeBark"}"#,
+        );
+        let out = apply(&flow, &[PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &b, layer: 2 }], &names);
+        let made = out.flow.expect("a flow written");
+        assert_eq!((method(&made, "Npc_Made_Guest"), method(&made, "Animal_Made_Dog")), (P::I(2), P::I(3)));
+        assert_eq!(actors_of(&made).iter().filter(|x| x.0 == "Npc_Made_Guest").count(), 1);
+        assert_eq!(out.unsaid, [(0, 1), (0, 2)], "not told of the guest: a later mod brings them in");
+        assert_eq!(out.asked.len(), 3, "the friend, the late one and the guest");
+        // (a later mod's `false` is a word on them too; that of an op that does not apply is none)
+        let c = patch(
+            r#"{"op": "action", "id": "No", "actor": "Npc_Made_Guest", "create": false, "action": "EventMadeLook"},
+               {"op": "action", "id": "Bad", "actor": "Animal_Made_Dog", "create": true, "action": "EventMadeBark",
+                "next": "Nowhere"}"#,
+        );
+        let out = apply(&flow, &[PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &c, layer: 2 }], &names);
+        assert_eq!(out.failures.iter().map(|f| (f.patch, f.op)).collect::<Vec<_>>(), [(1, 1)]);
+        assert_eq!(out.unsaid, [(0, 1), (0, 2)], "the dog is still told");
+        assert_eq!(out.asked.len(), 2, "the friend and the late one");
+        assert_eq!(method(&out.flow.unwrap(), "Animal_Made_Dog"), P::I(3));
+    }
+
+    #[test]
+    fn a_thing_a_patch_asks_for_is_made_as_the_game_makes_it() {
+        // (0: made even when one is there, in a cutscene. 2, what a character asked for gets, would find that one)
+        let p = patch(
+            r#"{"op": "action", "id": "Pot", "actor": "Obj_Made_Pot", "create": true, "action": "EventMadeBreak"},
+               {"op": "action", "id": "Off", "actor": "Obj_Made_Door", "create": false, "action": "EventMadeShut"},
+               {"op": "action", "id": "On", "actor": "Obj_Made_Door", "create": true, "action": "EventMadeOpen"},
+               {"op": "action", "id": "Own", "actor": "EventSystemActor", "create": true, "action": "EventWait"},
+               {"op": "action", "id": "Who", "actor": "Npc_Made_Guest", "create": true, "action": "EventMadeLook"}"#,
+        );
+        let flow = made_up_flow();
+        let out = apply(&flow, &[PatchUse { patch: &p, layer: 1 }], &names);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+        let cast = cast_of(&out.flow.unwrap());
+        let of = |cast: &[(String, P, Vec<String>)], who: &str| cast.iter().find(|c| c.0 == who).unwrap().1.clone();
+        assert_eq!(of(&cast, "Obj_Made_Pot"), P::I(0));
+        assert_eq!(of(&cast, "Obj_Made_Door"), P::I(3), "as its first op has it");
+        assert_eq!(of(&cast, "EventSystemActor"), of(&cast_of(&flow), "EventSystemActor"), "the flow's own: as it was");
+        assert_eq!(of(&cast, "Npc_Made_Guest"), P::I(2));
     }
 
     #[test]
@@ -3335,7 +3673,8 @@ pub(crate) mod tests {
     #[test]
     fn a_flow_named_after_its_own_file() {
         let flow = made_up_flow();
-        let made = super::renamed(&flow, "Mod_Talk_smith").unwrap();
+        let renamed = |b: &[u8], name: &str| super::made_from(b, name, "Dm_Made", &BTreeSet::new()).map(|m| m.flow);
+        let made = renamed(&flow, "Mod_Talk_smith").unwrap();
         let f = flow_read(&made).unwrap();
         assert_eq!(f.pstr(r64(&made, f.fc + FC_NAME)), Some(b"Mod_Talk_smith".as_slice()), "the flowchart's name");
         let at = r32(&made, HDR_NAME) as usize;
@@ -3345,9 +3684,105 @@ pub(crate) mod tests {
         let (new_at, new_ptrs) = relt(&made);
         assert!(old_ptrs.is_subset(&new_ptrs) && new_ptrs.iter().all(|p| p + 8 <= new_at) && old_at <= new_at);
         assert_eq!(events(&made).0.len(), events(&flow).0.len(), "its events as they were");
-        let again = super::renamed(&made, "Mod_Talk_smith").unwrap();
+        let again = renamed(&made, "Mod_Talk_smith").unwrap();
         assert_eq!(again, made, "a flow of that name already: as it is");
-        assert!(super::renamed(b"nope", "X").is_none());
+        assert!(renamed(b"nope", "X").is_none());
+    }
+
+    /// The made-up flow under the name `name`.
+    pub(crate) fn made_up_named(name: &str) -> Vec<u8> {
+        super::made_from(&made_up_flow(), name, "Dm_Made", &BTreeSet::new()).expect("a flow").flow
+    }
+
+    /// An actor's own talk as the game's files have one: `more` ops on the made-up flow (its entry point `Talk` sent to
+    /// their `Hello`), each character made when not there.
+    fn talk_of(more: &str) -> Vec<u8> {
+        let p = patch(&format!(r#"{more}, {{"op": "entry", "id": "Go", "entry": "Talk", "to": "Hello"}}"#));
+        let out = apply(&made_up_flow(), &[PatchUse { patch: &p, layer: 1 }], &names);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+        out.flow.expect("a flow written")
+    }
+    const BOSS_TALK: &str = r#"
+        {"op": "switch", "id": "Ask", "actor": "Npc_Boss", "create": true, "query": "EventMadeAsk", "cases": ["End0", "End1"]},
+        {"op": "subflow", "id": "Give", "flowchart": "Dm_Give", "entry": "Give", "next": "Ask",
+         "params": {"NpcActor": {"actor": "Npc_Boss"}, "NpcActorName": "Npc_Boss", "Speaker": "Npc_Boss"}},
+        {"op": "action", "id": "Reply", "actor": "Npc_Friend", "create": true, "action": "EventMadeNod", "next": "Give"},
+        {"op": "action", "id": "Hello", "actor": "Npc_Boss", "action": "EventMadeTalk", "next": "Reply",
+         "params": {"LookAtActorName": "Npc_Boss", "TargetActorName": "Npc_Friend", "GameDataName": "Npc_Boss"}}"#;
+    /// Each actor of a flow by its name, how the game brings it in, and the events it has.
+    pub(crate) fn cast_of(b: &[u8]) -> Vec<(String, P, Vec<String>)> {
+        let table = r64(b, r64(b, r64(b, 0x28) as usize) as usize + 0x28) as usize;
+        let ev = events(b).0;
+        let of = |i: usize| ev.iter().filter(move |e| e.kind < 2 && usize::from(e.actor) == i).map(|e| e.name.clone());
+        let method = |i: usize| {
+            let at = r64(b, table + i * 0x38 + 0x28) as usize;
+            (at != 0).then(|| params(b, at).remove("EventMemberCreateMethod")).flatten().unwrap_or(P::I(-1))
+        };
+        actors_of(b).into_iter().enumerate().map(|(i, a)| (a.0, method(i), of(i).collect())).collect()
+    }
+
+    #[test]
+    fn a_talk_made_from_a_characters_own_is_whoever_starts_its() {
+        let no = BTreeSet::new();
+        let starts = r#"{"op": "action", "id": "Turn", "actor": "Npc_EventStarter", "action": "EventMadeTurn", "next": "End1"},
+            {"op": "action", "id": "Wait", "actor": "Npc_EventStarter", "action": "EventMadeTalk", "next": "Turn"}"#;
+        // (the flow names who starts it already, as most do; and one that doesn't)
+        for (source, starter_verbs) in [
+            (talk_of(&format!("{starts}, {BOSS_TALK}")), vec!["EventMadeTurn", "EventMadeTalk"]),
+            (talk_of(BOSS_TALK), vec!["EventMadeTalk"]),
+        ] {
+            let made = super::made_from(&source, "Npc_M1a2b3c4d_Smith", "Npc_Boss", &no).expect("a flow");
+            assert_eq!(made.others, ["Npc_Friend"], "told: who comes only when there");
+            let made = made.flow;
+            let cast = cast_of(&made);
+            let of = |who: &str| cast.iter().filter(|c| c.0 == who).collect::<Vec<_>>();
+            let [starter] = of("Npc_EventStarter")[..] else { panic!("one who starts it: {cast:?}") };
+            assert!(["modA.Hello", "modA.Ask"].iter().all(|e| starter.2.iter().any(|s| s == e)), "{starter:?}");
+            assert_eq!(
+                (&of("Npc_Boss")[0].1, of("Npc_Boss")[0].2.len()),
+                (&P::I(3), 0),
+                "the first one: no part, not made"
+            );
+            assert_eq!(of("Npc_Friend")[0].1, P::I(3), "another: when there");
+            assert_eq!(of("Npc_Friend")[0].2, ["modA.Reply"]);
+            // (each event does what it did: the action and the query found in the starter's own lists)
+            let (ev, _) = events(&made);
+            let at = actors_of(&made).iter().position(|a| a.0 == "Npc_EventStarter").unwrap();
+            assert_eq!(actors_of(&made)[at].1, starter_verbs);
+            let hello = event(&ev, "modA.Hello");
+            assert_eq!(actors_of(&made)[at].1[usize::from(hello.verb)], "EventMadeTalk");
+            // (who is passed on by name: the starter. Another's name, a flag of that name and a text of another kind: kept)
+            assert_eq!(
+                hello.params.as_ref().unwrap(),
+                &ps(&[
+                    ("LookAtActorName", P::S("Npc_EventStarter".into())),
+                    ("TargetActorName", P::S("Npc_Friend".into())),
+                    ("GameDataName", P::S("Npc_Boss".into())),
+                ])
+            );
+            let give = event(&ev, "modA.Give").params.clone().unwrap();
+            assert_eq!(give["NpcActorName"], P::S("Npc_EventStarter".into()));
+            assert_eq!(give["Speaker"], P::S("Npc_Boss".into()));
+            assert_ne!(give["NpcActor"], event(&events(&source).0, "modA.Give").params.clone().unwrap()["NpcActor"]);
+            // (the file: every pointer of the first kept, none outside the data; made again, the same)
+            let ((_, old), (end, new)) = (relt(&source), relt(&made));
+            assert!(old.is_subset(&new) && new.iter().all(|p| p + 8 <= end));
+            let again = super::made_from(&made, "Npc_M1a2b3c4d_Smith", "Npc_Boss", &no).unwrap();
+            assert_eq!((again.flow == made, again.others.len()), (true, 0), "nothing left to change");
+        }
+        // (asked for by a patch: that character is in it as before, and so is the friend)
+        let source = talk_of(BOSS_TALK);
+        let asked = |who: &str| BTreeSet::from([actors_of(&source).iter().position(|a| a.0 == who).unwrap()]);
+        let made = super::made_from(&source, "Npc_Smith", "Npc_Boss", &asked("Npc_Boss")).expect("a flow").flow;
+        let boss = cast_of(&made).into_iter().find(|c| c.0 == "Npc_Boss").unwrap();
+        assert_eq!((boss.1, boss.2.len()), (P::I(2), 2), "her own lines, made when not there");
+        assert!(cast_of(&made).iter().all(|c| c.0 != "Npc_EventStarter"));
+        let made = super::made_from(&source, "Npc_Smith", "Npc_Boss", &asked("Npc_Friend")).expect("a flow");
+        assert!(made.others.is_empty() && cast_of(&made.flow).iter().any(|c| c.0 == "Npc_Friend" && c.1 == P::I(2)));
+        // (a cutscene's flow is no character's: whom it names is made, as the game does)
+        let made = super::made_from(&source, "Dm_Mine", "Dm_Theirs", &no).expect("a flow");
+        assert!(made.others.is_empty());
+        assert_eq!(cast_of(&made.flow), cast_of(&source));
     }
 
     #[test]
@@ -4080,7 +4515,7 @@ pub(crate) mod tests {
             let out = apply(&f, &[PatchUse { patch: &p, layer: 1 }], &names);
             assert!(out.flow.is_none(), "not written");
             assert!(out.failures[0].why.contains("list of subflows"), "{:?}", out.failures);
-            assert!(calls(&f).is_none() && super::renamed(&f, "Other").is_none());
+            assert!(calls(&f).is_none() && super::made_from(&f, "Other", "Dm_Made", &BTreeSet::new()).is_none());
         }
         // (the made-up flow itself, as it is: written)
         assert!(apply(&made_up_flow(), &[PatchUse { patch: &p, layer: 1 }], &names).flow.is_some());

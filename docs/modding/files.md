@@ -535,17 +535,28 @@ new values for their params, by the flow's own event names, so the mod ships no 
   does not have is added to that actor's list, after the game's own. Nothing is added for an op that does not apply. The
   name must be one the game knows for that actor: an action the game has no code for does nothing, or stops the event.
 
-  The game brings in a flow's actors as it loads the flow, before any of its events run, and loads with it every flow
-  it calls: an actor you add to a song's flow is brought in as Link takes out the ocarina, whichever song he plays. By
-  default the game makes the actor then if it is not in the scene, so it appears. `"create": false` beside `actor`
-  leaves it out instead, and its events do nothing while it is not there (as Saria's Song does with Saria):
+  The game brings in the actors of a flow's events before the first of them runs, and those of every flow it calls: an
+  actor you add to a song's flow is brought in as Link takes out the ocarina, whichever song he plays. A **character** (an
+  actor named `Npc_`, `Animal_` or `Enemy_`) takes part only when they are in the scene: with nobody there, their events
+  do nothing (as Saria's Song does with Saria). A flow that only names someone brings nobody in. `"create": true` beside
+  `actor` asks for them: the game then makes them when they are not there, and takes them away as the event ends.
+  Whoever starts the event (`Npc_EventStarter`) and Navi are always there. The log and [`mod check`](tools.md#check)
+  name a character no op says a word of, so say `false` where that is what you mean:
 
   ```json
   { "op": "action", "id": "Off", "actor": "Animal_Epona_Adult", "create": false, "action": "EventGoOffstageForUser",
     "params": { "IsWaitEnd": true } }
   ```
 
-  It goes on the first op that names the actor. It is refused for an actor the flow has already that the game makes.
+  Any other actor (an item, a door, the game's systems) is made when it is not there, unless `"create": false` is on
+  the first op that names it. For a character the flow has already, `true` has the game make them when they are not
+  there; for any actor it has, `false` is refused if the game makes it. (Before this, a character no op said a word of
+  was made too.)
+
+  In a talk that **a mod's copy of a character** starts ([`content.actor`](content.md#characters)), the copy speaks the
+  lines of the one it was copied from, and nobody else is made for it: another character the flow names takes part only
+  when they are on the map, or when `"create": true` asks for them. In a cutscene the game makes everyone its own flow
+  names, as before.
 
   `"instance"` beside `actor` names one actor by its own name in the scene, where several may be loaded: Link's own horse
   is the actor's name and `_Owned` (`"actor": "Animal_Epona_Adult", "instance": "Animal_Epona_Adult_Owned"`). Every op
@@ -615,8 +626,8 @@ new values for their params, by the flow's own event names, so the mod ships no 
   flows name it: `"ChallengeSystemActor"`, the quest log's), `"actions"` and `"queries"` the verbs its events call (at
   most 16 of each). The flow's own actor of that name gets the verbs it lacks; else a new actor is added, as an
   `action` adds one (an `action` or a `switch` adds what it names by itself: this op names them ahead). No event is
-  made. An actor that is a character is cast as the flow starts: the game makes one where it finds none, so add a system
-  actor, or give the op `"create": false` (`"instance"` works as an `action`'s too).
+  made. A character takes part only when they are in the scene, unless the op says `"create": true`; `"instance"` works
+  as an `action`'s too.
 - Each op takes the keys named here and no other: a `subflow` with a `"create"`, say, is refused when the file is read.
 - A mod that uses `switch`, `subflow`, `entry` or `actor` adds `"content.patch.flowCalls"` to
   [`requires`](manifest.md#dependencies), as with `"content.patch.flowActor"` above: an older Longshot refuses the whole
@@ -657,9 +668,13 @@ file of the mod higher in the list is used for both, and the log names them. A m
 `"content.patch.from"` to [`requires`](manifest.md#dependencies): an older Longshot refuses the whole patch file and
 still loads the mod. (The nightlies from 1900 to 1912 have `from` and not yet the name.)
 
-An NPC that talks through a flow of its own starts from a game talk whose only character is the one who started it
-(`Npc_EventStarter`), so that no other character of the game is cast in, its `entry` op starting `Talk` at its own
-events, and an EventSetting row (`RSDB/EventSetting.*`) naming the new flow (`Work/Event/EventFlow/<name>.evfc`).
+An NPC that talks through a flow of its own starts from a game talk, its `entry` op starting `Talk` at its own events,
+and an EventSetting row (`RSDB/EventSetting.Product.111.rstbl.byml.zs` in the game's 1.1.1) naming the new flow
+(`Work/Event/EventFlow/<name>.evfc`). In a flow made from a character's own talk (`Npc_Hylia_001_Adult.bfevfl.zs`),
+**whoever starts the talk speaks that character's lines**: an op that names them means `Npc_EventStarter`. Another
+character the flow names takes part only when they are on the map, and the log names them: with nobody there, their
+lines are passed over. `"create": true` on an op that names one, the talk's first owner included, has the game bring
+that one in, with their own lines (that one alone: a second one of the name, by its `"instance"`, is another).
 `from` goes with every kind of patch but `texts` (whose `"create"` makes a message file).
 
 ```json

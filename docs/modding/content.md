@@ -188,7 +188,7 @@ const guard = actor({
 **A name** is the one shown over the character's texts, in every language you give
 ([texts](#texts)). The game shows the text `<actor>_Name` of `ActorMsg/Npc.msbt` for the actor its ActorInfo row's
 `ActorName` says, when its GameActorInfo row has `HasSpeakerName`; `name` writes the three, and `false` takes the last
-away. A copy of a character that has a name has none of that name's text, so say its name, or `false`.
+away. A character copied with neither goes by the name of the one it was copied from, in every language.
 
 #### What a character holds
 
