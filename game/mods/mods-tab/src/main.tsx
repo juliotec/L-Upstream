@@ -447,12 +447,12 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const asked = settingOfFocus(cx.st.target) ?? "";
   const read = useHost(() => host.settings(r.id, wanted, asked), [host.stateChanged, host.profileChanged],
     [r.id, wanted, asked]);
-  // (the part read before kept while the same part is read again (the search's ask over): its rows not gone for a frame,
-  //  which would take the focus off the control the search led to)
-  const last = useRef<{ id: string; part: number; got: NonNullable<typeof read> } | null>(null);
+  // (the part read before kept while the same mod is read again (a search's ask over, or another part on its way): its
+  //  rows and buttons not gone for a frame, which would take the focus off them and jump to the mod's switch)
+  const last = useRef<{ id: string; got: NonNullable<typeof read> } | null>(null);
   if (read !== undefined)
-    last.current = { id: r.id, part: wanted, got: read };
-  const got = read ?? (last.current?.id === r.id && last.current.part === wanted ? last.current.got : undefined);
+    last.current = { id: r.id, got: read };
+  const got = read ?? (last.current?.id === r.id ? last.current.got : undefined);
   const settings = got?.settings ?? [];
   // (a search led to the switch of a mod whose switch cannot be pressed: the focus on the next thing that can)
   if (cx.st.target === "@switch" && ((r.required && r.enabled) || !cx.writable)) {

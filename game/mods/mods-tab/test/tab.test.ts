@@ -703,15 +703,29 @@ export default {
     await start(game, { mods: [{ id: "local/many", name: "Many", page: { settings } }] });
     await press(game, "local/many");
     const shown = () => keys(game).filter((k) => k.startsWith("@setting:"));
+    // (a page turn keeps the buttons and rows mounted on every frame until the new part arrives, or UI repaint moves
+    //  focus off Next/Previous page onto the mod's On switch: #4550; new rows stream in without dropping to 0)
+    const turn = async (k: string) => {
+      const id = key(game, k).id;
+      game.ui.activate(key(game, k));
+      for (let f = 0; f < 10; f++) {
+        await game.frames(1);
+        const found = all(game, { focusKey: k });
+        assert.equal(found.length, 1, `${k} stays mounted on frame ${f + 1}`);
+        assert.equal(found[0].id, id, `${k} keeps its node id on frame ${f + 1}`);
+        assert.ok(shown().length > 0, `frame ${f + 1}: ${shown().length} rows`);
+      }
+      await drawn(game);
+    };
     assert.equal(shown().length, 48, "the first part");
     assert.equal(shown()[0], "@setting:s0");
     assert.ok(key(game, "@part-previous").props.disabled, "nothing before the first");
-    await press(game, "@part-next");
+    await turn("@part-next");
     assert.deepEqual([shown()[0], shown().length], ["@setting:s48", 48], "the second part");
-    await press(game, "@part-next");
+    await turn("@part-next");
     assert.deepEqual([shown()[0], shown().length], ["@setting:s96", 4], "the last part");
     assert.ok(key(game, "@part-next").props.disabled, "nothing after the last");
-    await press(game, "@part-previous");
+    await turn("@part-previous");
     assert.equal(shown()[0], "@setting:s48");
   },
 
