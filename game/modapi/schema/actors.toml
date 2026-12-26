@@ -332,11 +332,12 @@ throws = ["ArgumentError", "LimitError"]
 [[function]]
 name = "clearPose"
 since = "0.1"
-permission = "actors.pose"
+permission = "none"
 contexts = ["mod"]
 method = true
 doc = """Ends this mod's pose of the actor (`poseBone`), every bone of it: its bones are the game's own again from its next frame, a bone \
-no animation moves put back as it was."""
+no animation moves put back as it was. It needs no permission: a mod whose `actors.pose` the player takes back gives the game \
+its actors back."""
 params = [{ name = "actor", type = "Actor", doc = "The posed actor." }]
 returns = { type = "bool", doc = "True when the actor was this mod's to clear; false otherwise." }
 
@@ -585,10 +586,10 @@ throws = ["ArgumentError", "LimitError"]
 [[function]]
 name = "clearAnimRate"
 since = "0.1"
-permission = "actors.animate"
+permission = "none"
 contexts = ["mod"]
 method = true
-doc = "Ends this mod's held speed of one slot of the actor (`options.slot`), or of every slot it held on it: what the slot held before is written back from the actor's next update (the game puts back only Link's first slots' speeds itself)."
+doc = "Ends this mod's held speed of one slot of the actor (`options.slot`), or of every slot it held on it: what the slot held before is written back from the actor's next update (the game puts back only Link's first slots' speeds itself). It needs no permission: a mod whose `actors.animate` the player takes back gives the game its speeds back."
 params = [
   { name = "actor", type = "Actor", doc = "The actor." },
   { name = "options", type = "AnimRateOptions", optional = true, doc = "Which slot; left out, all of them." },

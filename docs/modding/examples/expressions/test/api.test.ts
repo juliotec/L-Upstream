@@ -118,6 +118,24 @@ export default {
     assert.throws(() => setAnimRate(link, 0, Number.NaN), /finite/);
   },
 
+  "actors.animate taken back while a speed is held: clearAnimRate still puts it back": async (game, assert) => {
+    scene(game);
+    await game.frames(2);
+    const pot = actor("Pot");
+    play(pot, 0, "Walk");
+    await game.frames(2);
+    assert.equal(setAnimRate(pot, 0, 0.25), true);
+    await game.frames(3);
+    assert.equal(slot(game, "pot", 0).rate, 0.25);
+    game.revoke("actors.animate");
+    await game.frames(2);
+    assert.throws(() => setAnimRate(pot, 0, 0.5), /PermissionError/);
+    assert.equal(clearAnimRate(pot), true, "clearing needs no permission");
+    await game.frames(8);
+    assert.equal(slot(game, "pot", 0).rate, 1, "put back");
+    assert.equal(clearAnimRate(pot), false, "none left");
+  },
+
   "rules cancel, replace and change the game's plays, and the event says what was done": async (game, assert) => {
     scene(game);
     await game.frames(2);

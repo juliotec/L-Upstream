@@ -3082,17 +3082,17 @@ Poses many of the actor's bones at once: the whole pose, in place of every bone 
 clearPose(actor: Actor) -> bool
 ```
 
-Ends this mod's pose of the actor (`poseBone`), every bone of it: its bones are the game's own again from its next frame, a bone no animation moves put back as it was.
+Ends this mod's pose of the actor (`poseBone`), every bone of it: its bones are the game's own again from its next frame, a bone no animation moves put back as it was. It needs no permission: a mod whose `actors.pose` the player takes back gives the game its actors back.
 
 | | |
 |---|---|
-| Permission | `actors.pose` |
+| Permission | `none` |
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `actors.clearPose` |
 | `actor` | [Actor](#actor-handle): The posed actor. |
 | Returns | `bool`: True when the actor was this mod's to clear; false otherwise. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
 
 ### freeze()
 
@@ -3347,18 +3347,18 @@ Holds the speed of one slot of the actor's animations: `rate` times the animatio
 clearAnimRate(actor: Actor, options?: AnimRateOptions) -> bool
 ```
 
-Ends this mod's held speed of one slot of the actor (`options.slot`), or of every slot it held on it: what the slot held before is written back from the actor's next update (the game puts back only Link's first slots' speeds itself).
+Ends this mod's held speed of one slot of the actor (`options.slot`), or of every slot it held on it: what the slot held before is written back from the actor's next update (the game puts back only Link's first slots' speeds itself). It needs no permission: a mod whose `actors.animate` the player takes back gives the game its speeds back.
 
 | | |
 |---|---|
-| Permission | `actors.animate` |
+| Permission | `none` |
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `actors.clearAnimRate` |
 | `actor` | [Actor](#actor-handle): The actor. |
 | `options` | [AnimRateOptions](#animrateoptions-record): Which slot; left out, all of them. |
 | Returns | `bool`: True when this mod held one to end. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
 
 ### setAnimVar()
 

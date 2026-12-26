@@ -1,6 +1,7 @@
 // Statues' tests, against the fake game: every actor of the fake game has a skeleton of three bones (Root, Spine_2 and
 // Head), which game.bones reads, with whether the actor's last update was skipped (held).
 
+import { clearPose, list, setPose } from "longshot/actors";
 import type { FakeGame, Tests } from "longshot/testing";
 
 const said = (game: FakeGame) => game.logs.map((l) => l.text);
@@ -26,6 +27,22 @@ export default {
     assert.deepEqual(said(game), ["1 statues", "they move again"]);
     assert.ok(!game.bones("near").held, "it moves again");
     assert.ok(Math.abs(game.bones("link").bones.Head.rotation.roll) < 0.01, "his head as the game has it");
+  },
+
+  "actors.pose taken back while his head is tilted: clearPose still gives it back": async (game, assert) => {
+    scene(game);
+    await game.frames(1);
+    const [link] = list({ type: "Player", limit: 1 });
+    assert.equal(setPose(link.actor, [{ bone: "head", rotation: { roll: 15 } }]), true);
+    await game.frames(2);
+    assert.ok(Math.abs(game.bones("link").bones.Head.rotation.roll - 15) < 0.01, "tilted");
+    game.revoke("actors.pose");
+    await game.frames(2);
+    assert.throws(() => setPose(link.actor, [{ bone: "head", rotation: { roll: 20 } }]), /PermissionError/);
+    assert.equal(clearPose(link.actor), true, "clearing needs no permission");
+    await game.frames(2);
+    assert.ok(Math.abs(game.bones("link").bones.Head.rotation.roll) < 0.01, "his head as the game has it");
+    assert.equal(clearPose(link.actor), false, "none left");
   },
 
   "no enemy near: nothing stands still and his head is his own": async (game, assert) => {

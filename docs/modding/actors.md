@@ -571,7 +571,8 @@ if (link && bones?.some((b) => b.name === "Head")) {
 - **Arbitration**: one mod poses an actor at once: another mod's `poseBone` of it is ArgumentError, naming the first.
   Any actor may be posed, **Link too**. A mod poses at most 16 actors at once, all mods together 64, and at most 64 actors are posed, held or read at once (LimitError).
 - **It ends** with `clearPose(actor)` (a bone no animation moves is put back as it was, at the actor's next step, even after it was held), when the actor goes (a map
-  change), and when the mod stops or reloads. In play only: outside play, or for an actor gone, `poseBone` returns
+  change), and when the mod stops or reloads. `clearPose` needs no permission: with `actors.pose` taken back, a mod still
+  ends its pose. In play only: outside play, or for an actor gone, `poseBone` returns
   false.
 - **Preview**: the hook, the names and the bones' transforms were confirmed in a game run (Link's head turned and
   scaled, his arm raised, put back on `clearPose`); what `set` does with each of the game's models, and which of the
@@ -737,7 +738,8 @@ clearAnimRate(link.actor);
   to 1 at the start of each of his updates, so the engine writes the held speed every frame, after that and right
   before the controller advances the animations. Cleared, the slot gets back the speed it had before the hold at the
   next animation step of the controller it was written in, however late (a hold cleared before any was written puts
-  nothing back). One mod holds a slot's speed at once; at most 64 a mod.
+  nothing back). One mod holds a slot's speed at once; at most 64 a mod. `clearAnimRate` needs no permission: with
+  `actors.animate` taken back, a mod still ends its hold.
 - **`stopAnimation(actor, slot, { blend? })`** removes the slot's animation with a cross-fade, as the game's own
   nodes do: the slot reads as the game's empty state (`Wait`, for Link's face) from the actor's next update, and the
   game's behaviour plays its own again at once, as for `play`: cancel its plays of the slot to keep it empty. A slot the
