@@ -1009,7 +1009,8 @@ class PipelineTour(unittest.TestCase):
         version = subprocess.run([cp, "--version"], capture_output=True, timeout=5, check=False)
         if version.returncode or b"GNU coreutils" not in version.stdout:
             self.skipTest("copying and hard-linking the fixture requires GNU cp")
-        game_copy(self.tour)
+        with mock.patch.object(self.tour.shutil, "disk_usage", return_value=mock.Mock(free=10 << 30)):
+            game_copy(self.tour)
 
     def test_game_copy_refuses_low_space(self):
         with tempfile.TemporaryDirectory() as d:
