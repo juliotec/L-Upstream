@@ -1,7 +1,7 @@
 /* host/prompts.c mod_layouts (cut) with host/prompts_cache.c's own key: a mod's own layouts with ours put in, made once:
    a start with the mod's file and the controls as at the last unpacks nothing and writes nothing; another file of the
    mod's, other controls, a file gone from cache/prompts/ and a stop half way are made again; what cannot be read or
-   written, and a file with nothing of ours, leave the mod's as it is. argv[1]: a folder for the files. */
+   written, and a file with nothing of ours, leave the mod's as it is. argv[1]: where to make a folder for the files. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,11 +10,11 @@
 #include <windows.h>
 #include "c_check.h"
 #include "host/prompts_parts.h"
+#include "own_folder.h"
+static FILE *held;   /* (the key open elsewhere: Windows does not delete it then) */
 #ifndef _WIN32
-#include <sys/stat.h>
-#include <unistd.h>
 DWORD GetFileAttributesA(LPCSTR p) { return access(p, F_OK) ? INVALID_FILE_ATTRIBUTES : 0; }
-BOOL DeleteFileA(LPCSTR p) { return unlink(p) == 0; }
+BOOL DeleteFileA(LPCSTR p) { return !held && unlink(p) == 0; }
 #define CreateDirectoryA(p, a) (mkdir(p, 0777) == 0)
 #define RemoveDirectoryA(p) (rmdir(p) == 0)
 BOOL MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) { (void)flags; return rename(a, b) == 0; }
@@ -107,10 +107,11 @@ static int start(uint64_t h, const char *did, const char *served, const char *wh
 
 int main(int argc, char **argv) {
     CHECK(argc == 2);
-    snprintf(lay_mod, sizeof lay_mod, "%s/mod.blarc.zs", argv[1]);
-    snprintf(out, sizeof out, "%s/Common.mod.blarc.zs", argv[1]);
-    snprintf(keypath, sizeof keypath, "%s/Common.mod.blarc.key", argv[1]);
-    snprintf(keep, sizeof keep, "%s/Common.mod.blarc.base", argv[1]);
+    const char *folder = own_folder(argv[1]);
+    snprintf(lay_mod, sizeof lay_mod, "%s/mod.blarc.zs", folder);
+    snprintf(out, sizeof out, "%s/Common.mod.blarc.zs", folder);
+    snprintf(keypath, sizeof keypath, "%s/Common.mod.blarc.key", folder);
+    snprintf(keep, sizeof keep, "%s/Common.mod.blarc.base", folder);
     remove(out), remove(keypath);
     put("a mod's own layouts");
     CHECK(start(1, "1 1 1", "a mod'##own layouts", "the first start"));
@@ -139,14 +140,24 @@ int main(int argc, char **argv) {
     CHECK(start(2, "1 0 0", NULL, "a key that stays") && freed == 3);
     remove(inside);
     CHECK(RemoveDirectoryA(keypath));
+    /* (the same with another file of the mod's: its places are kept now, the key and the file written are the last one's.
+       The next start, on the same controls, makes the file again) */
+    CHECK(start(2, "1 0 1", "a mod'##new layouts", "the key away"));
+    put("a mod's next layouts");
+    CHECK((held = fopen(keypath, "r")) != NULL);
+    CHECK(start(2, "1 1 0", NULL, "a key that stays, another file") && freed == 4);
+    if (held) fclose(held), held = NULL;
+    CHECK(start(2, "1 0 1", "a mod'##next layouts", "the start after a key that stayed"));
     /* (the mod's own, as it is) */
     put("an odd file, of none");
     unreadable = 1;
     CHECK(start(2, "0 0 0", NULL, "a file that is no archive"));
     unreadable = 0, foreign = 1;
-    CHECK(start(2, "1 1 0", NULL, "a file with nothing of ours") && freed == 4);
-    CHECK(start(2, "0 0 0", NULL, "the next start with it") && freed == 5);
+    CHECK(start(2, "1 1 0", NULL, "a file with nothing of ours") && freed == 5);
+    CHECK(start(2, "0 0 0", NULL, "the next start with it") && freed == 6);
     remove(lay_mod);
-    CHECK(start(2, "0 0 0", NULL, "no file") && freed == 5);
+    CHECK(start(2, "0 0 0", NULL, "no file") && freed == 6);
+    remove(out), remove(keypath);
+    CHECK(own_folder_gone());
     return LS_DONE();
 }

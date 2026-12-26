@@ -101,7 +101,7 @@ A check that can't run here prints a line starting `SKIP:` and exits at once: ct
 judges a `SKIP:` line ahead of the exit status, so it hides every failure of that run: a check that goes on after
 leaving one part out (an older tool) prints `NOTE:` instead, and its exit status still reports the rest. A `gpu` check
 skips only without `LS_GPU=1`; with it, a missing loader or device prints `UNAVAILABLE:` and fails. `check.h` also
-gives `read_repo_file`, `TempDir` (write files there, never in the checkout: under `--strict` a check that leaves a new file in the checkout fails the run), `run_command`, `spirv_valid` and `ScopedEnv`.
+gives `read_repo_file`, `TempDir` (write files there, never in the checkout: under `--strict` a check that leaves a new file in the checkout fails the run; a C check has `own_folder.h`: its must-fail variants run at the same time and must not share files), `run_command`, `spirv_valid` and `ScopedEnv`.
 
 Include the code you test. When a function is stuck inside a large source file (`vk_draw.cpp`, `hos_main.c`), the right
 fix is to move it into a small header the source and the check both include. Until then, cut it.

@@ -176,6 +176,7 @@ parts = [{block = "static const void *mod_layouts("}]
 [[prompts_mod_layouts.mutant]]
 name = "a mod's changed layouts not seen"
 replace = [["h = fnv(h, &key, sizeof key);", ""]]
+output = "the start after a key that stayed: did 0 0 0"
 
 [[prompts_mod_layouts.mutant]]
 name = "a mod's layouts made again at each start"

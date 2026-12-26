@@ -10,8 +10,8 @@
 #include <windows.h>
 #include "c_check.h"
 #include "host/prompts_parts.h"
+#include "own_folder.h"
 #ifndef _WIN32
-#include <unistd.h>
 DWORD GetFileAttributesA(LPCSTR p) { return access(p, F_OK) ? INVALID_FILE_ATTRIBUTES : 0; }
 BOOL DeleteFileA(LPCSTR p) { return unlink(p) == 0; }
 BOOL MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) { (void)flags; return rename(a, b) == 0; }
@@ -93,7 +93,7 @@ static int holds(const char *path, const char *text) {
 
 int main(int argc, char **argv) {
     CHECK(argc == 2);
-    folder = argv[1];
+    folder = own_folder(argv[1]);
     char file[MAX_PATH], key[MAX_PATH], out[MAX_PATH], was[32];
     snprintf(file, sizeof file, "%s/Common.bntx.zs", folder);
     snprintf(key, sizeof key, "%s/Common.key", folder);
@@ -156,5 +156,8 @@ int main(int argc, char **argv) {
     CHECK(build_textures_for(out, sizeof out, NULL) && patched == 4 && holds(file, "LYc-") && !holds(key, poisoned));
     CHECK(build_textures_for(out, sizeof out, NULL) && patched == 4 && holds(file, "LYc-"));   /* (kept) */
     use_legacy = 0;
+    static const char *const made[] = {"Common.bntx.zs", "Common.key", "Common.guide.bntx.zs", "Common.guide.key"};
+    for (int i = 0; i < 4; i++) snprintf(file, sizeof file, "%s/%s", folder, made[i]), remove(file);
+    CHECK(own_folder_gone());
     return LS_DONE();
 }
