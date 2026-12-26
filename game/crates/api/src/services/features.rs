@@ -893,6 +893,24 @@ mod tests {
         assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
     }
 
+    /// A flow patch's vector param (`[x, y, z]`: the game's `WorldPos`, `PosOffset`) is a feature of `patch`, so a mod
+    /// asks for it before giving one (an older Longshot refuses the patch whole).
+    #[test]
+    fn a_flow_patchs_vector_param_is_a_feature() {
+        let name = "content.patch.vector";
+        assert!(Feature::ALL.iter().any(|f| f.name() == name), "{name} is not a feature");
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "{name}: the game runs the stage");
+    }
+
+    /// A flow patch's `case` op is a feature of `patch`, so a mod asks for it before giving one (an older Longshot refuses
+    /// the patch whole).
+    #[test]
+    fn a_flow_patchs_case_op_is_a_feature() {
+        let name = "content.patch.flowCase";
+        assert!(Feature::ALL.iter().any(|f| f.name() == name), "{name} is not a feature");
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "{name}: the game runs the stage");
+    }
+
     #[test]
     fn a_content_declaration_is_absent_until_a_stage_begins() {
         assert!(is_stage_declaration("content.item") && is_stage_declaration("content.patch"));

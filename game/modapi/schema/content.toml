@@ -581,6 +581,9 @@ export type ContentPatchFlagOp = {
    *  the log says that the bag cannot hold the item. For the op, require `content.patch.flagItem` in the manifest. */
   readonly op: "item"; readonly name: string; readonly from: string; readonly saved?: true; readonly optional?: boolean;
 };
+/** A flow event's param: a bool, a number (a whole one is the game's int), text, or a vector `[x, y, z]` (the game's
+ *  `WorldPos`, `PosOffset`: a float array of 3; `has("content.patch.vector")`). */
+export type ContentFlowParam = boolean | number | string | readonly [number, number, number];
 /** An event flow's new event, or new values for an event's params (docs/modding/files.md#event-flows): `id` the mod's
  *  own name for a new event; events named as the flow names them ("Event171") or by an earlier op's id. For `switch`,
  *  `subflow`, `entry` or `actor`, or a content flag's id in an `action`'s or a `params` op's values, require
@@ -596,7 +599,7 @@ export type ContentPatchFlowOp =
    *  starts). */
   | { readonly op: "action"; readonly id: string; readonly actor: string; readonly instance?: string;
       readonly create?: boolean; readonly action: string;
-      readonly params?: { readonly [name: string]: boolean | number | string }; readonly next?: string }
+      readonly params?: { readonly [name: string]: ContentFlowParam }; readonly next?: string }
   /** A bool flag checked before `before` (what went to it goes to the check): set, on to `then`; clear, to `before`.
    *  The game's flag by its name, or a content flag by its id (`":Sung"`, `"owner/name:Sung"`). */
   | { readonly op: "branch"; readonly id: string; readonly before: string; readonly flag: string; readonly then: string }
@@ -608,15 +611,20 @@ export type ContentPatchFlowOp =
    *  `EventQueryTalkChoice2` after an `EventTalk` with `ChoiceNumber` 2. `instance` and `create` as an action's. */
   | { readonly op: "switch"; readonly id: string; readonly actor: string; readonly instance?: string;
       readonly create?: boolean; readonly query: string;
-      readonly params?: { readonly [name: string]: boolean | number | string }; readonly cases: readonly string[] }
+      readonly params?: { readonly [name: string]: ContentFlowParam }; readonly cases: readonly string[] }
   /** A call of an entry point (`entry`) of a flow (`flowchart`: its own or another's, `"Dm_SY_GetInEvent"`), then
    *  `next` (none: its branch ends there). `params` are what the entry point reads, also an actor it binds
    *  (`{ actor: "Npc_EventStarter" }`). Longshot adds the flows a talk calls to its event row (its `SubFlowList`). */
   | { readonly op: "subflow"; readonly id: string; readonly flowchart: string; readonly entry: string;
-      readonly params?: { readonly [name: string]: boolean | number | string | { readonly actor: string; readonly sub?: string } };
+      readonly params?: { readonly [name: string]: ContentFlowParam | { readonly actor: string; readonly sub?: string } };
       readonly next?: string }
   /** The entry point `entry` starts at `to` (an event of the flow, or an op's id) from now on: no event is made. */
   | { readonly op: "entry"; readonly id: string; readonly entry: string; readonly to: string }
+  /** The flow's switch `switch` (its name, or `"@<entry point>"`) sends its `answer` (a whole number from 0) where it
+   *  sends the answer `like`, or `to` an event: its case for that answer replaced, or added. No event is made.
+   *  `has("content.patch.flowCase")`. */
+  | { readonly op: "case"; readonly id: string; readonly switch: string; readonly answer: number;
+      readonly like?: number; readonly to?: string }
   /** The actor `actor` the flow's events may name (`"ChallengeSystemActor"`), with the `actions` and `queries` (at most
    *  16 of each) the ops after it call: added to the flow's own actor of that name, else a new actor. No event is made.
    *  `instance` and `create` as an action's. */
@@ -937,8 +945,10 @@ features = [
   "content.patch.flagItem",
   "content.patch.flowActor",
   "content.patch.flowCalls",
+  "content.patch.flowCase",
   "content.patch.from",
   "content.patch.assetSources",
+  "content.patch.vector",
 ]
 since = "0.1"
 permission = "content.patch"
@@ -955,7 +965,9 @@ file's would be. For a patch made at the start from the mod's settings marked `r
 entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope \
 `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the \
 value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The \
-content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet."""
+content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet. \
+A flow patch's param may be a vector, `[x, y, z]` (the game's `WorldPos`, `PosOffset`): `has("content.patch.vector")` \
+(docs/modding/files.md#event-flows)."""
 params = [
   { name = "def", type = "value", doc = "The patch: `{ target, ops | rows | placements | texts | flags | rails | flow, column?, file?, create?, description? }` (docs/modding/content.md#typed-patches)" },
 ]

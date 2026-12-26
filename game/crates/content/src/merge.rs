@@ -74,7 +74,7 @@ use crate::byml::Document;
 use crate::fnv::{SEED, mix, mix_str};
 use crate::json::Json;
 use crate::layers::{self, Builder};
-use crate::patch::{OpFailure, OpKind, Patch, PatchKind, PatchOp, PatchUse};
+use crate::patch::{Conflict, OpFailure, OpKind, Patch, PatchKind, PatchOp, PatchUse};
 use crate::sarc::{self, Put, PutStatus};
 use crate::text::{self, Tags};
 
@@ -1968,12 +1968,19 @@ impl Step<'_, '_, '_> {
         let mut before: Option<Document> = None;
         let names = self.names;
         let mod_id = |layer: i32| usize::try_from(layer).map(names).unwrap_or_default();
+        // (two mods' flow ops that send one answer to two places: known as they apply)
+        let mut sent: Vec<Conflict> = Vec::new();
         let (made, failures) = if fit.is_empty() {
             (None, Vec::new())
         } else if flow {
             // (each mod's new events named after it)
             let out = crate::evfl::apply(base, &fit, &mod_id);
             (unsaid, asked) = (out.unsaid, out.asked);
+            sent = out
+                .conflicts
+                .into_iter()
+                .map(|c| Conflict { loser: index[c.loser], winner: index[c.winner], ..c })
+                .collect();
             (out.flow, out.failures)
         } else if links {
             // (each op judged by the lists as the links stand when it applies: the lists before their patches, with
@@ -2073,7 +2080,7 @@ impl Step<'_, '_, '_> {
             );
             self.say(&line);
         }
-        for c in crate::patch::conflicts_in(&checked, before.as_ref(), &mod_id) {
+        for c in crate::patch::conflicts_in(&checked, before.as_ref(), &mod_id).into_iter().chain(sent) {
             let (lose, win) = (parts.patches[reads[c.loser].file].layer, parts.patches[reads[c.winner].file].layer);
             let (a, b) = ((self.names)(lose), (self.names)(win));
             let words =
@@ -5622,6 +5629,30 @@ mod tests {
         assert!(has("mod1.Tune") && has("mod1.TuneIfSung"), "the first mod's events, named after it");
         assert!(has("mod2.Check"), "the second mod's, on what the first made");
         assert!(has(&format!("{}.Sung", crate::plan::word("mod1"))), "\":Sung\": the patching mod's own flag");
+    }
+
+    #[test]
+    fn two_mods_that_send_one_answer_of_a_switch_to_two_places_are_told() {
+        let target = "Event/EventFlow/MadeUp.bfevfl.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), crate::evfl::tests::made_up_flow());
+        let mut parts = Parts::default();
+        // (the first mod's patch is no flow patch: it fails alone, and the others keep their own mods' names)
+        for (layer, text) in [
+            (1, r#""ops": [{"op": "set", "path": "Life", "value": 12}]"#),
+            (2, r#""flow": [{"op": "case", "id": "C", "switch": "Choice", "answer": 2, "like": 0}]"#),
+            (3, r#""flow": [{"op": "case", "id": "C", "switch": "Choice", "answer": 2, "to": "End1"}]"#),
+            (4, r#""flow": [{"op": "case", "id": "C", "switch": "Choice", "answer": 2, "like": 1}]"#),
+        ] {
+            let text = format!(r#"{{"target": "{target}", {text}}}"#);
+            patch(&rom, &mut parts, layer, &format!("patches/p{layer}.json"), &text);
+        }
+        let out = run_out(&rom, &parts, &[], &[target], &name).0;
+        let told = out.counts[&2].conflict.as_str();
+        assert!(told.starts_with("Both mod2 and mod3 set MadeUp.bfevfl"), "{told}");
+        assert!(told.ends_with("'s Choice/case 2: mod3's is used"), "{told}");
+        assert_eq!(out.counts[&3].conflict, told);
+        assert_eq!(out.counts[&4].conflict, "", "answer 1 goes to End1, where mod3 sent it");
     }
 
     #[test]

@@ -625,7 +625,7 @@ fn name_at<'v>(o: &'v Value, key: &str) -> Option<&'v str> {
 
 /// A flow op's params, as an `action` op gives them or a `params` op sets them (`what`: "an action op's params", "a
 /// params op's \"set\""): at most 32, each named, a bool, a number (a whole one fits 32 bits) or text; `least` of them
-/// at least.
+/// at least. An action op's may be a vector too ([`vector_ok`]).
 /// (`whole32`: a whole number must fit 32 bits, an action op's, whose number's form gives its param's type; a params
 /// op's takes any number, the event's param saying its type as it is applied)
 fn flow_params(v: &Value, what: &str, least: usize, whole32: bool) -> Result<(), Why> {
@@ -641,32 +641,44 @@ fn flow_params(v: &Value, what: &str, least: usize, whole32: bool) -> Result<(),
         let fits = match v {
             Value::Bool(_) | Value::Str(_) => true,
             Value::Num(n) => !whole32 || n.int.is_none() || (-2_147_483_648.0..=2_147_483_647.0).contains(&n.value),
+            Value::Arr(_) => whole32 && vector_ok(v),
             _ => false,
         };
         if !name_ok(k, KEY_MAX) || !fits {
-            let number = if whole32 { "a number (a whole one fits 32 bits)" } else { "a number" };
-            return Err(format!("{what} are named, each a bool, {number} or text: \"{}\" is not", cut(k, 60)));
+            let kinds = if whole32 {
+                "a number (a whole one fits 32 bits), text or a vector ([x, y, z]: three numbers)"
+            } else {
+                "a number or text"
+            };
+            return Err(format!("{what} are named, each a bool, {kinds}: \"{}\" is not", cut(k, 60)));
         }
     }
     Ok(())
 }
 
 /// The flow ops, each with the keys it takes: another op's is refused, so none is written and silently unused.
-const FLOW_OPS: [(&str, &str, &[&str]); 7] = [
+const FLOW_OPS: [(&str, &str, &[&str]); 8] = [
     ("action", "an", &["op", "id", "actor", "instance", "create", "action", "params", "next"]),
     ("branch", "a", &["op", "id", "before", "flag", "then"]),
     ("params", "a", &["op", "event", "set"]),
     ("switch", "a", &["op", "id", "actor", "instance", "create", "query", "params", "cases"]),
     ("subflow", "a", &["op", "id", "flowchart", "entry", "params", "next"]),
     ("entry", "an", &["op", "id", "entry", "to"]),
+    ("case", "a", &["op", "id", "switch", "answer", "like", "to"]),
     ("actor", "an", &["op", "id", "actor", "instance", "create", "actions", "queries"]),
 ];
+
+/// A vector param: `[x, y, z]`, three numbers a float holds (the game's `WorldPos`, `PosOffset`).
+fn vector_ok(v: &Value) -> bool {
+    matches!(v, Value::Arr(a) if a.len() == 3
+        && a.iter().all(|x| x.as_f64().is_some_and(|f| f.abs() <= f64::from(f32::MAX))))
+}
 
 /// A flow op ([`crate::evfl`]): its keys, and each one's type and text, checked; its id is its path (a params op's:
 /// the event it changes). What the flow has (its events, actors, actions, an event's params) is checked as it is
 /// applied.
 fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
-    const KEYS: [&str; 20] = [
+    const KEYS: [&str; 23] = [
         "op",
         "id",
         "actor",
@@ -687,14 +699,17 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
         "query",
         "cases",
         "flowchart",
+        "switch",
+        "answer",
+        "like",
     ];
     keys_only(o, &KEYS, &KEYS.join(", "))?;
     let name = o.get("op").and_then(Value::as_str).unwrap_or("");
     let Some(&(op, a, own)) = FLOW_OPS.iter().find(|(op, ..)| *op == name) else {
         return Err("a flow op is \"action\" (a new action event), \"branch\" (a flag checked before an event), \
                     \"params\" (an event's params changed), \"switch\" (a query's answer choosing the next event), \
-                    \"subflow\" (a call of another flow's entry point), \"entry\" (where an entry point starts) or \
-                    \"actor\" (an actor the flow's events can name)"
+                    \"subflow\" (a call of another flow's entry point), \"entry\" (where an entry point starts), \
+                    \"case\" (where a switch's answer goes) or \"actor\" (an actor the flow's events can name)"
             .to_owned());
     };
     if let Some(other) = KEYS.iter().find(|k| !own.contains(k) && o.get(k).is_some()) {
@@ -749,6 +764,7 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
                 );
             }
         }
+        "case" => check_case_op(o)?,
         _ => check_actor_op(o)?,
     }
     let mut op = new_op(OpKind::Add);
@@ -904,6 +920,7 @@ fn check_subflow_params(params: &Value) -> Result<(), Why> {
         let fits = match v {
             Value::Bool(_) | Value::Str(_) => true,
             Value::Num(n) => n.int.is_none() || (-2_147_483_648.0..=2_147_483_647.0).contains(&n.value),
+            Value::Arr(_) => vector_ok(v),
             Value::Obj(a) => {
                 a.iter().all(|(k, _)| k == "actor" || k == "sub")
                     && a.iter().all(|(_, v)| v.as_str().is_some_and(|s| s.is_empty() || name_ok(s, KEY_MAX)))
@@ -913,8 +930,8 @@ fn check_subflow_params(params: &Value) -> Result<(), Why> {
         };
         if !name_ok(k, KEY_MAX) || !fits {
             return Err(format!(
-                "a subflow op's params are named, each a bool, a number (a whole one fits 32 bits) or text (or an actor \
-                 it passes, {{ \"actor\": name, \"sub\"?: name }}): \"{}\" is not",
+                "a subflow op's params are named, each a bool, a number (a whole one fits 32 bits), text or a vector \
+                 ([x, y, z]: three numbers) (or an actor it passes, {{ \"actor\": name, \"sub\"?: name }}): \"{}\" is not",
                 cut(k, 60)
             ));
         }
@@ -952,6 +969,30 @@ fn check_subflow_op(o: &Value) -> Result<(), Why> {
         );
     }
     o.get("params").map_or(Ok(()), check_subflow_params)
+}
+
+/// A whole number from 0 that a switch's answer is (a u32).
+fn answer_ok(v: Option<&Value>) -> bool {
+    matches!(v, Some(Value::Num(n)) if n.int.is_some() && (0.0..=4_294_967_295.0).contains(&n.value))
+}
+
+/// A case op: the `switch` (an event of the flow's that is a switch, by its name or `"@<entry point>"`) sends its
+/// `answer` where it sends the answer `like`, or `to` an event (a name or an id): one of the two. No event is made.
+fn check_case_op(o: &Value) -> Result<(), Why> {
+    let where_to = match (o.get("like"), o.get("to")) {
+        (Some(_), None) => answer_ok(o.get("like")),
+        (None, Some(_)) => flow_name(o, "to"),
+        _ => false,
+    };
+    if !flow_name(o, "switch") || !answer_ok(o.get("answer")) || !where_to {
+        return Err(
+            "a case op names its \"switch\" (an event's name, or \"@<entry point>\"), the \"answer\" it sends (a \
+                    whole number from 0), and where: \"like\" (another answer of the switch) or \"to\" (an event's \
+                    name or an id)"
+                .to_owned(),
+        );
+    }
+    Ok(())
 }
 
 /// An actor op: the actor the flow names (`ChallengeSystemActor`), and the actions and queries its events may call, added

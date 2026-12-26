@@ -4868,7 +4868,7 @@ A placed character's day, by the hour: a list of actions, each a path walked (`w
 patch(def: value) -> void
 ```
 
-A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet.
+A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet. A flow patch's param may be a vector, `[x, y, z]` (the game's `WorldPos`, `PosOffset`): `has("content.patch.vector")` (docs/modding/files.md#event-flows).
 
 | | |
 |---|---|
@@ -11192,7 +11192,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.patch.flagItem` | option |
 | `content.patch.flowActor` | option |
 | `content.patch.flowCalls` | option |
+| `content.patch.flowCase` | option |
 | `content.patch.from` | option |
+| `content.patch.vector` | option |
 | `content.path` | function |
 | `content.patrol` | function |
 | `content.place` | function |

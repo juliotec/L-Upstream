@@ -529,11 +529,22 @@ new values for their params, by the flow's own event names, so the mod ships no 
 ```
 
 - **`action`** adds an action event: an `actor` and its `action`, by their names (the game's own, as its flows name
-  them), its `params` (a bool, a whole number, another number or text each; none: no params), then `next` (an event;
-  none: its branch ends there). An actor the flow does not have is added to it, bound as the game binds the actors of a
-  scene it finds by name (`"actor": "Animal_Epona_Adult"` in a flow that never named her); an action an actor of the flow
-  does not have is added to that actor's list, after the game's own. Nothing is added for an op that does not apply. The
-  name must be one the game knows for that actor: an action the game has no code for does nothing, or stops the event.
+  them), its `params` (a bool, a whole number, another number, text, or a vector `[x, y, z]` each; none: no params),
+  then `next` (an event; none: its branch ends there). An actor the flow does not have is added to it, bound as the game
+  binds the actors of a scene it finds by name (`"actor": "Animal_Epona_Adult"` in a flow that never named her); an action
+  an actor of the flow does not have is added to that actor's list, after the game's own. Nothing is added for an op that
+  does not apply. The name must be one the game knows for that actor: an action the game has no code for does nothing, or
+  stops the event.
+
+  A vector is the game's float array of 3, as its `WorldPos` and `PosOffset` are (`has("content.patch.vector")`; an
+  older Longshot refuses the patch). A character's whole body turned to Link is `Npc_EventStarter`'s
+  `EventNPCTurnToTarget` with `"Target": 2`, `"IsConfront": true` and both vectors `[0, 0, 0]` (its other params as
+  the game's talks give them: `IsWaitEnd` true, `FaceControlType` 1, `ActorName`, `InstanceName`,
+  `LookingControllerName` and `LookIKParameterVariationName` `""`, `Direction` 0, `OffsetBase` 0, `IsReleaseThreaten`
+  false, `EnableAutomaticallyPlayWaitASAfterTurn` true). Seen in a game run: with `IsConfront` true the character ends
+  facing Link, from behind too; false (most of the game's own uses) turns it until Link is some 60° off its front and
+  stops. `EventTriggerLookAtObject` (`"Target": 2`) turns the head and shoulders only, and the game's greeting turn
+  (`EventNPCTurnToObjectGreeting`) does nothing outside its talks' start.
 
   The game brings in the actors of a flow's events before the first of them runs, and those of every flow it calls: an
   actor you add to a song's flow is brought in as Link takes out the ocarina, whichever song he plays. A **character** (an
@@ -622,6 +633,18 @@ new values for their params, by the flow's own event names, so the mod ships no 
   reach, so you need not list them; the log names each row it completes, and a call of a flow that does not exist.
 - **`entry`** starts an entry point (`"entry": "Talk"`) at another event (`"to"`, an event of the flow or an op's
   `id`) from now on: no event is made, and what the entry point started at before is left for the events that go to it.
+- **`case`** sends one answer of a switch of the flow's somewhere else: `"switch"` the switch (its name in the flow, or
+  `"@<entry point>"` when the entry point starts with it), `"answer"` the answer (a whole number from 0), and either
+  `"like"` (another answer of the switch: the new one goes where that one goes now) or `"to"` (an event, or an op's
+  `id`). The switch's case for that answer is replaced, or added when it has none; no event is made, and its other
+  answers stay as they are. An answer may go back to its own switch only through an action (a message that asks again):
+  with none on the way (checks, switches and subflows are none) the flow would ask the same questions forever, so the op
+  is refused. Two mods that send one answer to two places are a conflict, however each names the switch and the place: the
+  one lower in the list is used, and the log names both. A villager's talk that asks its
+  action first (`EventQueryAIScheduleCheckActorActionAll`) has two answers an action: 0 on the way to `Action1` and 1
+  at its place, 2 and 3 for `Action2`, and so on. `{ "op": "case", "id": "There", "switch": "@Talk", "answer": 5, "like": 1 }` has it
+  say at its `Action3` place what it says at its `Action1` place (and 4 like 0 on the way there). Ask
+  `has("content.patch.flowCase")` first.
 - **`actor`** gives the flow an actor its events can name, for the ops after it: `"actor"` its name (the game's, as its
   flows name it: `"ChallengeSystemActor"`, the quest log's), `"actions"` and `"queries"` the verbs its events call (at
   most 16 of each). The flow's own actor of that name gets the verbs it lacks; else a new actor is added, as an
@@ -656,7 +679,8 @@ new values for their params, by the flow's own event names, so the mod ships no 
   that file's other patches still apply. A flow whose flowchart or events are not before its relocation table (a
   damaged file, or one in its place) takes no flow patch. The patches of one flow are applied in the order of the mods in the list, each on
   what the ones before it made. Their new events are never a conflict: each mod's events are its own. Two mods whose
-  `params` ops set one param of one event to different values are: the log names it, and the later mod's value is used.
+  `params` ops set one param of one event to different values are, and so are two whose `case` ops send one
+  answer of a switch to different places: the log names it, and the later mod's value is used.
   Each mod's value is the last its patch files and ops set, as they apply.
 
 **A flow of your own.** `"from"` beside `"target"` makes a new file: when neither the game nor a mod has the target, it
