@@ -40,8 +40,8 @@ const GLSLANG: [&str; 2] = ["glslangValidator", "glslang"];
 /// A set of shaders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Set {
-    /// AMD's FSR 3.1 upscaler, frame interpolation and optical flow passes from third_party/fidelityfx-sdk (frame
-    /// interpolation's GPU headers patched on a copy): `gpu/vk/shaders/fsr3_*_comp_spv.h`.
+    /// AMD's FSR 3.1 upscaler, frame interpolation and optical flow passes from third_party/fidelityfx-sdk (upscaler
+    /// and frame interpolation GPU headers patched on a copy): `gpu/vk/shaders/fsr3_*_comp_spv.h`.
     Fsr3,
     /// The renderer's texture shaders (Eglantine's, nx2): `gpu/vk/host_shaders/*_comp_spv.h`, each opening with its
     /// `<name>.notice` (the shader's authors and licenses).
@@ -295,8 +295,8 @@ fn recipes(root: &Path) -> Result<Recipes, String> {
     toml::from_str(&read_text(&at(root, RECIPES))?).map_err(|e| format!("{RECIPES}: {e}"))
 }
 
-/// Frame interpolation's GPU headers with `patches` applied, in `dst`: the folder goes ahead of the SDK's on the include
-/// path, so "frameinterpolation/..." and the headers' own includes of each other find these.
+/// FidelityFX GPU headers with `patches` applied, in `dst`: the folder goes ahead of the SDK's on the include
+/// path, so "<subdir>/..." and the headers' own includes of each other find these.
 fn patch_headers(src: &Path, dst: &Path, patches: &[Patch]) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| said(dst, e))?;
     let mut texts = BTreeMap::new();
@@ -347,10 +347,35 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                 let gpu = at(root, FFX_GPU);
                 let patched = scratch.join("patched-gpu");
                 let headers = patched.join("frameinterpolation");
-                patch_headers(&gpu.join("frameinterpolation"), &headers, &r.fsr3.patches)?;
+                let (mut fi_patches, mut up_patches) = (Vec::new(), Vec::new());
+                for p in &r.fsr3.patches {
+                    if let Some(file) = p.file.strip_prefix("fsr3upscaler/") {
+                        up_patches.push(Patch {
+                            file: file.into(),
+                            old: p.old.clone(),
+                            new: p.new.clone(),
+                            count: p.count,
+                        });
+                    } else {
+                        fi_patches.push(Patch {
+                            file: p.file.clone(),
+                            old: p.old.clone(),
+                            new: p.new.clone(),
+                            count: p.count,
+                        });
+                    }
+                }
+                patch_headers(&gpu.join("frameinterpolation"), &headers, &fi_patches)?;
+                let patched_upscaler = patched.join("fsr3upscaler");
                 let (upscaler, flow) = (gpu.join("fsr3upscaler"), gpu.join("opticalflow"));
+                let up_includes = if up_patches.is_empty() {
+                    vec![&gpu, &upscaler]
+                } else {
+                    patch_headers(&upscaler, &patched_upscaler, &up_patches)?;
+                    vec![&patched, &gpu, &patched_upscaler, &upscaler]
+                };
                 for (family, includes, default) in [
-                    (&r.fsr3.upscaler, vec![&gpu, &upscaler], SHARPENS),
+                    (&r.fsr3.upscaler, up_includes, SHARPENS),
                     (&r.fsr3.interpolation, vec![&patched, &gpu, &headers, &flow], ""),
                     (&r.fsr3.optical_flow, vec![&gpu, &flow], ""),
                 ] {

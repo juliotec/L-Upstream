@@ -28,11 +28,11 @@ fn every_source_the_recipes_name_is_there() {
     assert_eq!(read_text(&patched).unwrap().matches("FfxBoolean LongshotHud(").count(), 1);
     // accumulate_fp16 overrides REPROJECT_USE_LANCZOS_TYPE=0 -> 2 without passing both -D flags, while pyramids stay FP32.
     let accum_fp16 = jobs.iter().find(|j| j.out == "gpu/vk/shaders/fsr3_accumulate_fp16_comp_spv.h").unwrap();
-    let has = |j: &Job, flag: &str| j.args.iter().any(|a| a == flag);
-    assert!(has(accum_fp16, "-DFFX_HALF=1"));
-    assert!(has(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=2"));
-    assert!(!has(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=0"));
-    assert!(has(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1"));
+    let has_flag = |j: &Job, flag: &str| j.args.iter().any(|a| a == flag);
+    assert!(has_flag(accum_fp16, "-DFFX_HALF=1"));
+    assert!(has_flag(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=2"));
+    assert!(!has_flag(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=0"));
+    assert!(has_flag(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1"));
     for pyr in [
         "gpu/vk/shaders/fsr3_luma_pyramid_comp_spv.h",
         "gpu/vk/shaders/fsr3_luma_pyramid_nowave_comp_spv.h",
@@ -40,8 +40,17 @@ fn every_source_the_recipes_name_is_there() {
         "gpu/vk/shaders/fsr3_shading_change_pyramid_nowave_comp_spv.h",
     ] {
         let j = jobs.iter().find(|j| j.out == pyr).unwrap();
-        assert!(!has(j, "-DFFX_HALF=1"), "{pyr} must stay FP32 (empty SpdLoadH/SpdStoreH stubs)");
+        assert!(!has_flag(j, "-DFFX_HALF=1"), "{pyr} must stay FP32 (empty SpdLoadH/SpdStoreH stubs)");
     }
+    let patched_inputs = at(&scratch.0, "patched-gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_inputs.h");
+    assert_eq!(read_text(&patched_inputs).unwrap().matches("s_DepthTile[10][10]").count(), 1);
+    let patched_react = at(&scratch.0, "patched-gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h");
+    assert_eq!(read_text(&patched_react).unwrap().matches("LONGSHOT_FSR3_NO_REACTIVE").count(), 2);
+    let has = |out: &str, flag: &str| jobs.iter().find(|j| j.out == out).unwrap().args.iter().any(|a| a == flag);
+    assert!(has("gpu/vk/shaders/fsr3_prepare_inputs_lds_comp_spv.h", "-DLONGSHOT_FSR3_LDS_DEPTH=1"));
+    assert!(!has("gpu/vk/shaders/fsr3_prepare_inputs_comp_spv.h", "-DLONGSHOT_FSR3_LDS_DEPTH=1"));
+    assert!(has("gpu/vk/shaders/fsr3_prepare_reactivity_no_reactive_comp_spv.h", "-DLONGSHOT_FSR3_NO_REACTIVE=1"));
+    assert!(!has("gpu/vk/shaders/fsr3_prepare_reactivity_comp_spv.h", "-DLONGSHOT_FSR3_NO_REACTIVE=1"));
 }
 
 #[test]

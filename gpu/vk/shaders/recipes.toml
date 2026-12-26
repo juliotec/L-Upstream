@@ -168,7 +168,7 @@ builtin = [
 ]
 
 # ---- fsr3: AMD's FSR 3.1 passes (gpu/vk/shaders/fsr3_<name>_comp_spv.h) ----
-# The FidelityFX SDK ships each pass as GLSL that includes the SDK's own GPU headers, so the upscaler's twelve variants are
+# The FidelityFX SDK ships each pass as GLSL that includes the SDK's own GPU headers, so the upscaler's fourteen variants are
 # its eight passes compiled with different options; frame interpolation's ten and optical flow's seven follow.
 
 # The option set the renderer records these passes under. Each one is a promise about the inputs:
@@ -190,12 +190,14 @@ options = [
 # that does not set APPLY_SHARPENING is compiled with it 0.
 variants = [
     { name = "prepare_inputs", source = "ffx_fsr3upscaler_prepare_inputs_pass.glsl" },
+    { name = "prepare_inputs_lds", source = "ffx_fsr3upscaler_prepare_inputs_pass.glsl", defines = ["LONGSHOT_FSR3_LDS_DEPTH=1"] },
     { name = "luma_pyramid", source = "ffx_fsr3upscaler_luma_pyramid_pass.glsl" },
     { name = "luma_pyramid_nowave", source = "ffx_fsr3upscaler_luma_pyramid_pass.glsl", defines = ["FFX_SPD_NO_WAVE_OPERATIONS=1"] },
     { name = "shading_change_pyramid", source = "ffx_fsr3upscaler_shading_change_pyramid_pass.glsl" },
     { name = "shading_change_pyramid_nowave", source = "ffx_fsr3upscaler_shading_change_pyramid_pass.glsl", defines = ["FFX_SPD_NO_WAVE_OPERATIONS=1"] },
     { name = "shading_change", source = "ffx_fsr3upscaler_shading_change_pass.glsl" },
     { name = "prepare_reactivity", source = "ffx_fsr3upscaler_prepare_reactivity_pass.glsl" },
+    { name = "prepare_reactivity_no_reactive", source = "ffx_fsr3upscaler_prepare_reactivity_pass.glsl", defines = ["LONGSHOT_FSR3_NO_REACTIVE=1"] },
     { name = "luma_instability", source = "ffx_fsr3upscaler_luma_instability_pass.glsl" },
     { name = "accumulate", source = "ffx_fsr3upscaler_accumulate_pass.glsl" },
     { name = "accumulate_fp16", source = "ffx_fsr3upscaler_accumulate_pass.glsl", defines = ["FFX_HALF=1", "FFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=2", "FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1"] },
@@ -603,4 +605,131 @@ void LongshotStaticPixel(FfxInt32x2 iPx, FfxFloat32 fVelocity, inout FfxFloat32x
 }
 
 void updateInPaintingWeight(inout FfxFloat32 fInPaintingWeight, FfxFloat32 fFactor)
+'''
+
+# (longshot) Secondary FSR 3.1 upscaler pass variants (default on, disable with RX_VK_FSR3_SEC_FAST=0):
+#  a) prepare_inputs_lds (LONGSHOT_FSR3_LDS_DEPTH): 10x10 cooperative LDS depth tile in FindDepthExtents (576 -> 100 fetches/WG).
+#  b) prepare_reactivity_no_reactive (LONGSHOT_FSR3_NO_REACTIVE): fold 9+1 fetches on the 1x1 zero default_reactive texture to 0.
+[[fsr3.patches]]
+file = "fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h"
+old = '''
+FfxFloat32 DilateReactiveMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
+{
+    FfxFloat32 fDilatedReactiveMasks = 0.0f;
+'''
+new = '''
+FfxFloat32 DilateReactiveMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
+{
+#if LONGSHOT_FSR3_NO_REACTIVE
+    return 0.0f;
+#else
+    FfxFloat32 fDilatedReactiveMasks = 0.0f;
+'''
+
+[[fsr3.patches]]
+file = "fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h"
+old = '''
+    return fDilatedReactiveMasks;
+}
+
+FfxFloat32 DilateTransparencyAndCompositionMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
+{
+    const FfxFloat32x2 fUvTransparencyAndCompositionMask = ClampUv(fUv, RenderSize(), GetTransparencyAndCompositionMaskResourceDimensions());
+    return SampleTransparencyAndCompositionMask(fUvTransparencyAndCompositionMask);
+}
+'''
+new = '''
+    return fDilatedReactiveMasks;
+#endif
+}
+
+FfxFloat32 DilateTransparencyAndCompositionMasks(FfxInt32x2 iPxPos, FfxFloat32x2 fUv)
+{
+#if LONGSHOT_FSR3_NO_REACTIVE
+    return 0.0f;
+#else
+    const FfxFloat32x2 fUvTransparencyAndCompositionMask = ClampUv(fUv, RenderSize(), GetTransparencyAndCompositionMaskResourceDimensions());
+    return SampleTransparencyAndCompositionMask(fUvTransparencyAndCompositionMask);
+#endif
+}
+'''
+
+[[fsr3.patches]]
+file = "fsr3upscaler/ffx_fsr3upscaler_prepare_inputs.h"
+old = '''
+DepthExtents FindDepthExtents(FFX_PARAMETER_IN FfxInt32x2 iPxPos)
+{
+    DepthExtents extents;
+    const FfxInt32 iSampleCount = 9;
+    const FfxInt32x2 iSampleOffsets[iSampleCount] = {
+        FfxInt32x2(+0, +0),
+        FfxInt32x2(+1, +0),
+        FfxInt32x2(+0, +1),
+        FfxInt32x2(+0, -1),
+        FfxInt32x2(-1, +0),
+        FfxInt32x2(-1, +1),
+        FfxInt32x2(+1, +1),
+        FfxInt32x2(-1, -1),
+        FfxInt32x2(+1, -1),
+    };
+
+    // pull out the depth loads to allow SC to batch them
+    FfxFloat32 depth[9];
+    FfxInt32 iSampleIndex = 0;
+    FFX_UNROLL
+    for (iSampleIndex = 0; iSampleIndex < iSampleCount; ++iSampleIndex) {
+
+        FfxInt32x2 iPos     = iPxPos + iSampleOffsets[iSampleIndex];
+        depth[iSampleIndex] = LoadInputDepth(iPos);
+    }
+'''
+new = '''
+#if LONGSHOT_FSR3_LDS_DEPTH
+FFX_GROUPSHARED FfxFloat32 s_DepthTile[10][10];
+#endif
+
+DepthExtents FindDepthExtents(FFX_PARAMETER_IN FfxInt32x2 iPxPos)
+{
+    DepthExtents extents;
+    const FfxInt32 iSampleCount = 9;
+    const FfxInt32x2 iSampleOffsets[iSampleCount] = {
+        FfxInt32x2(+0, +0),
+        FfxInt32x2(+1, +0),
+        FfxInt32x2(+0, +1),
+        FfxInt32x2(+0, -1),
+        FfxInt32x2(-1, +0),
+        FfxInt32x2(-1, +1),
+        FfxInt32x2(+1, +1),
+        FfxInt32x2(-1, -1),
+        FfxInt32x2(+1, -1),
+    };
+
+    FfxFloat32 depth[9];
+    FfxInt32 iSampleIndex = 0;
+#if LONGSHOT_FSR3_LDS_DEPTH
+    const FfxInt32x2 iTileOrigin = FfxInt32x2(gl_WorkGroupID.xy) * FfxInt32x2(8, 8) - FfxInt32x2(1, 1);
+    const FfxUInt32 uLid = gl_LocalInvocationIndex;
+    for (FfxUInt32 i = uLid; i < 100u; i += 64u) {
+        const FfxInt32 ty = FfxInt32(i / 10u);
+        const FfxInt32 tx = FfxInt32(i - FfxUInt32(ty) * 10u);
+        const FfxInt32x2 iTilePos = iTileOrigin + FfxInt32x2(tx, ty);
+        s_DepthTile[ty][tx] = IsOnScreen(iTilePos, RenderSize()) ? LoadInputDepth(iTilePos) : 0.0f;
+    }
+    FFX_GROUP_MEMORY_BARRIER;
+    const FfxInt32 iLx = FfxInt32(gl_LocalInvocationID.x) + 1;
+    const FfxInt32 iLy = FfxInt32(gl_LocalInvocationID.y) + 1;
+    FFX_UNROLL
+    for (iSampleIndex = 0; iSampleIndex < iSampleCount; ++iSampleIndex) {
+        const FfxInt32x2 off = iSampleOffsets[iSampleIndex];
+        depth[iSampleIndex] = s_DepthTile[iLy + off.y][iLx + off.x];
+    }
+#else
+    // pull out the depth loads to allow SC to batch them
+    FFX_UNROLL
+    for (iSampleIndex = 0; iSampleIndex < iSampleCount; ++iSampleIndex) {
+
+        FfxInt32x2 iPos     = iPxPos + iSampleOffsets[iSampleIndex];
+        depth[iSampleIndex] = LoadInputDepth(iPos);
+    }
+#endif
 '''

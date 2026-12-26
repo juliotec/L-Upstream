@@ -10,9 +10,20 @@ GPU = ROOT / "third_party/fidelityfx-sdk/include/FidelityFX/gpu"
 CONDITION = re.compile(r"^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif)\b(.*)$", re.M)
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
 
-def asked(*files):
-    return {n for p in files for m in CONDITION.finditer(p.read_text(encoding="utf-8").replace("\\\n", " "))
+def asked_text(*texts):
+    return {n for t in texts for m in CONDITION.finditer(t.replace("\\\n", " "))
             for n in re.findall(r"[A-Za-z_]\w*", m.group(1))}
+
+def asked(*files):
+    return asked_text(*(p.read_text(encoding="utf-8") for p in files))
+
+def patch_texts(family):
+    patches = FSR3.get("patches", [])
+    if family == "upscaler":
+        return [p["new"] for p in patches if p["file"].startswith("fsr3upscaler/")]
+    if family == "interpolation":
+        return [p["new"] for p in patches if not p["file"].startswith("fsr3upscaler/")]
+    return []
 
 def compiled_files(passes):
     roots = [GPU] + sorted(d for d in GPU.iterdir() if d.is_dir())
@@ -36,7 +47,7 @@ class OptionNameTests(unittest.TestCase):
                     for k, f in FSR3.items() if k != "patches"]
         families.append(("upscaler", ["FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=0"], ROOT / FSR3["upscaler"]["passes"]))
         for family, options, passes in families:
-            read = asked(*compiled_files(passes))
+            read = asked(*compiled_files(passes)) | asked_text(*patch_texts(family))
             self.assertTrue(read, family)
             for name in names(options):
                 with self.subTest(family=family, option=name):

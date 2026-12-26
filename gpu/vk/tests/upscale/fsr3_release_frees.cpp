@@ -28,7 +28,7 @@ static void destroy_image(VkImage image, VmaAllocation) {
     b.images++;
 }
 namespace fsr3 {
-constexpr size_t kPassCount = 10;
+constexpr size_t kPassCount = 12;
 namespace {
 #include "cut/fsr3_drs_pipeline.inc"
 ;

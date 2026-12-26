@@ -82,18 +82,20 @@ static void flush_mapped_range(VmaAllocation, VkDeviceSize, VkDeviceSize) {}
 namespace {
 enum PassId : size_t {
     P_PREPARE_INPUTS,
+    P_PREPARE_INPUTS_LDS,
     P_LUMA_PYRAMID,
     P_LUMA_PYRAMID_NOWAVE,
     P_SHADING_CHANGE_PYRAMID,
     P_SHADING_CHANGE_PYRAMID_NOWAVE,
     P_SHADING_CHANGE,
     P_PREPARE_REACTIVITY,
+    P_PREPARE_REACTIVITY_NO_REACTIVE,
     P_LUMA_INSTABILITY,
     P_ACCUMULATE,
     P_ACCUMULATE_FP16,
     kPassCount
 };
-static constexpr int PASSES[kPassCount]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+static constexpr int PASSES[kPassCount]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 static bool g_want_accum_fp16 = false;
 static bool g_fail_accum_fp16 = false;
 static size_t g_last_accum_pass = 0;
@@ -118,9 +120,13 @@ struct AllocEvent { Image* slot; uint32_t w, h, levels; VkFormat fmt; };
 static std::vector<AllocEvent> allocs;
 static std::vector<Image*> drops;
 static std::vector<VkImage> barrier_images;
+static std::vector<VkImage> cleared_images;
 static int clear_calls = 0;
 static int lut_copies = 0;
 static int dispatch_passes = 0;
+static std::vector<size_t> dispatched;
+static bool test_sec_fast = true;
+static bool sec_fast() { return test_sec_fast; }
 static int fail_alloc_at = -1;
 static int alloc_counter = 0;
 
@@ -128,9 +134,11 @@ static void reset_spies() {
     allocs.clear();
     drops.clear();
     barrier_images.clear();
+    cleared_images.clear();
     clear_calls = 0;
     lut_copies = 0;
     dispatch_passes = 0;
+    dispatched.clear();
     fail_alloc_at = -1;
     alloc_counter = 0;
 }
@@ -171,15 +179,18 @@ static bool make_image(Image& t, VkFormat fmt, uint32_t w, uint32_t h, uint32_t 
 
 static void memory_barrier(VkCommandBuffer, VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2) {}
 static void record_pass(VkCommandBuffer, size_t pass, const Resource*, size_t, uint32_t, uint32_t) {
+    EXPECT(g.passes[pass].pipeline != VK_NULL_HANDLE);
     dispatch_passes++;
+    dispatched.push_back(pass);
     if (pass == P_ACCUMULATE || pass == P_ACCUMULATE_FP16) g_last_accum_pass = pass;
 }
 static void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo* di) {
     for (uint32_t i = 0; i < di->imageMemoryBarrierCount; i++)
         barrier_images.push_back(di->pImageMemoryBarriers[i].image);
 }
-static void vkCmdClearColorImage(VkCommandBuffer, VkImage, VkImageLayout, const VkClearColorValue*, uint32_t,
+static void vkCmdClearColorImage(VkCommandBuffer, VkImage image, VkImageLayout, const VkClearColorValue*, uint32_t,
                                  const VkImageSubresourceRange*) {
+    cleared_images.push_back(image);
     clear_calls++;
 }
 static void vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t, const VkBufferImageCopy*) {
@@ -225,7 +236,8 @@ TEST_CASE("FSR 3.1's resources at the largest render size: a resize within it ma
     EXPECT(barrier_images.size() == 22);
     EXPECT(lut_copies == 1);
     EXPECT(dispatch_passes == 7);
-    EXPECT(clear_calls > 22);
+    EXPECT(clear_calls == 27);   // 22 first-frame + previous_nearest_depth + spd_atomic + 2 reset + spd_atomic between pyramids
+    EXPECT(std::count(cleared_images.begin(), cleared_images.end(), g.spd_mips.image) == 1);
     EXPECT(!g.first_evaluation && g.lut_uploaded);
     {
         Constants k{};
@@ -248,7 +260,10 @@ TEST_CASE("FSR 3.1's resources at the largest render size: a resize within it ma
     EXPECT(upscale(cmd, make_inputs(1440, 810, 1920, 1080)));
     EXPECT(allocs.size() == 0 && drops.size() == 0);
     EXPECT(barrier_images.size() == 0 && lut_copies == 0);
-    EXPECT(dispatch_passes == 7 && clear_calls == 4);
+    EXPECT(dispatch_passes == 7 && clear_calls == 3);   // sec_fast skips spd_mips clear on step-up
+    EXPECT(std::count(cleared_images.begin(), cleared_images.end(), g.spd_mips.image) == 0);
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_INPUTS_LDS) != dispatched.end());
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_REACTIVITY_NO_REACTIVE) != dispatched.end());
     {
         Constants k{};
         std::memcpy(&k, g_uniform_mem, sizeof k);
@@ -259,11 +274,17 @@ TEST_CASE("FSR 3.1's resources at the largest render size: a resize within it ma
     }
 
     // 3. DRS step UP to 100% (1920x1080) and step DOWN to 58% (1114x626): still 0 allocs, 0 drops, history intact.
+    // The step-down clears spd_mips once so luma_pyramid's unbounded mip-5 tail reads never see stale texels;
+    // the next frame at the same reduced size skips the spd_mips clear again.
     reset_spies();
     EXPECT(prepare_sizes(1920, 1080, 1920, 1080) == 1);
     EXPECT(upscale(cmd, make_inputs(1920, 1080, 1920, 1080)));
+    EXPECT(clear_calls == 3);
+    reset_spies();
     EXPECT(prepare_sizes(1114, 626, 1920, 1080) == 1);
     EXPECT(upscale(cmd, make_inputs(1114, 626, 1920, 1080)));
+    EXPECT(clear_calls == 4);
+    EXPECT(std::count(cleared_images.begin(), cleared_images.end(), g.spd_mips.image) == 1);
     EXPECT(allocs.size() == 0 && drops.size() == 0);
     EXPECT(barrier_images.size() == 0 && lut_copies == 0);
     {
@@ -274,6 +295,46 @@ TEST_CASE("FSR 3.1's resources at the largest render size: a resize within it ma
         EXPECT(k.max_render_size[0] == 1920 && k.max_render_size[1] == 1080);
         EXPECT(k.frame_index == 3.0f);
     }
+    reset_spies();
+    EXPECT(upscale(cmd, make_inputs(1114, 626, 1920, 1080)));
+    EXPECT(clear_calls == 3);
+    EXPECT(std::count(cleared_images.begin(), cleared_images.end(), g.spd_mips.image) == 0);
+    // Single-axis shrink (spd_x down 18 -> 16 while spd_y up 10 -> 12) must still clear spd_mips.
+    reset_spies();
+    EXPECT(prepare_sizes(1024, 768, 1920, 1080) == 1);
+    EXPECT(upscale(cmd, make_inputs(1024, 768, 1920, 1080)));
+    EXPECT(clear_calls == 4);
+    EXPECT(std::count(cleared_images.begin(), cleared_images.end(), g.spd_mips.image) == 1);
+    // 3b. With a reactive mask bound, sec_fast auto-falls back to stock prepare_reactivity.
+    reset_spies();
+    Inputs with_reactive = make_inputs(1024, 768, 1920, 1080);
+    with_reactive.reactive = (VkImageView)(uintptr_t)0xA004;
+    EXPECT(upscale(cmd, with_reactive));
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_INPUTS_LDS) != dispatched.end());
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_REACTIVITY) != dispatched.end());
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_REACTIVITY_NO_REACTIVE) == dispatched.end());
+    // 3c. Escape hatch (RX_VK_FSR3_SEC_FAST=0) on a fresh prepare(): builds stock passes and clears spd_mips every frame.
+    test_sec_fast = false;
+    g.tried = false;
+    g.ok = false;
+    for (Pipeline& p : g.passes) p = Pipeline{};
+    reset_spies();
+    EXPECT(prepare_sizes(1024, 768, 1920, 1080) == 1);
+    EXPECT(g.passes[P_PREPARE_INPUTS].pipeline != VK_NULL_HANDLE);
+    EXPECT(g.passes[P_PREPARE_REACTIVITY].pipeline != VK_NULL_HANDLE);
+    EXPECT(g.passes[P_PREPARE_INPUTS_LDS].pipeline == VK_NULL_HANDLE);
+    EXPECT(g.passes[P_PREPARE_REACTIVITY_NO_REACTIVE].pipeline == VK_NULL_HANDLE);
+    EXPECT(upscale(cmd, make_inputs(1024, 768, 1920, 1080)));
+    EXPECT(clear_calls == 4);
+    EXPECT(std::count(cleared_images.begin(), cleared_images.end(), g.spd_mips.image) == 1);
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_INPUTS) != dispatched.end());
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_REACTIVITY) != dispatched.end());
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_INPUTS_LDS) == dispatched.end());
+    EXPECT(std::find(dispatched.begin(), dispatched.end(), P_PREPARE_REACTIVITY_NO_REACTIVE) == dispatched.end());
+    test_sec_fast = true;
+    g.tried = false;
+    g.ok = false;
+    for (Pipeline& p : g.passes) p = Pipeline{};
 
     // 4. Upscale size change (1920x1080 -> 2560x1440) MUST rebuild all 22 images and reset history.
     reset_spies();
