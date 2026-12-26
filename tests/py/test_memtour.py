@@ -59,7 +59,11 @@ class Sampling(unittest.TestCase):
             fake_proc(Path(d))
             s = mt.Sampler(42, Path(d) / "mem.csv", 0.05, proc=d)
             s.start()
-            time.sleep(0.4)
+            # (until its heading and two rows are there, however long this machine takes for them)
+            file, until = Path(d) / "mem.csv", time.monotonic() + 30
+            while not file.exists() or file.read_text().count("\n") < 3:
+                self.assertLess(time.monotonic(), until, "two rows within 30 s")
+                time.sleep(0.01)
             for p in (Path(d) / "42").iterdir():
                 p.unlink()
             (Path(d) / "42").rmdir()

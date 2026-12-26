@@ -9,6 +9,29 @@
 (function longshotFakeGame(native) {
   "use strict";
 
+  // game.cpuScale's fixed piece of work (cpu_ref.rs), what a mod's drawing is made of: small objects, closures, texts,
+  // arrays and a map, in the engine that runs the mods. cpu_ref.rs's REFERENCE_NS is calibrated for it: change both
+  // together.
+  const scriptWork = () => {
+    const make = (depth, n) => ({
+      kind: depth & 1 ? "Box" : "Text",
+      props: { key: `k${depth}-${n}`, width: n * 1.5, style: { left: n, top: depth, color: "#" + (n * 4099).toString(16) },
+        press: () => n },
+      kids: depth ? Array.from({ length: 4 }, (_, i) => make(depth - 1, n * 4 + i)) : [],
+    });
+    const seen = new Map();
+    let sum = 0;
+    const walk = (node) => {
+      for (const [k, v] of Object.entries(node.props)) {
+        if (typeof v === "number") sum += v;
+        else seen.set(k + node.props.key, sum);
+      }
+      node.kids.filter((kid) => kid.kind !== node.kind).map((kid) => ({ ...kid, at: sum })).forEach(walk);
+    };
+    walk(make(4, 1));
+    return sum + seen.size;
+  };
+
   // A call of the fake game's: its arguments and result as JSON; a failure's text comes back after a "!"
   const call = (op, args) => {
     const r = native.fake(op, args === undefined ? "null" : JSON.stringify(args));
@@ -1231,7 +1254,19 @@
       /** The tested mod's script CPU each frame since it started, as its runtime counts it for the budgets:
        *  { frames: [ms, ...] (oldest first), maxMs } */
       get scriptTime() { return call("scriptTime"); },
-      get cpuScale() { return call("cpuScale"); },
+      get cpuScale() {
+        // (refused, or a debug build's: said before anything is timed)
+        const known = call("cpuScale", null);
+        if (known !== null) return known;
+        scriptWork();   // (a warm-up)
+        let least = Infinity;
+        for (let i = 0; i < 9; i++) {
+          const from = call("threadCpuNs");
+          scriptWork();
+          least = Math.min(least, call("threadCpuNs") - from);
+        }
+        return call("cpuScale", least);
+      },
       get optimized() { return call("optimized"); },
       allowTextShown() { call("allowTextShown"); return self(); },
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },

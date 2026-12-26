@@ -945,14 +945,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "menuReads" => Ok(super::menu::reads()),
         // (a cost test's ceiling is applied in the test, not here: it reduces scriptTime's frames itself (a median, or
         //  the least of several samples' most) and compares that with its ceiling times cpuScale, read once after the
-        //  samples. cpuScale is cpu_ref's: the reference work's least thread CPU time now over QUIET_NS, at least 1, so
-        //  it only ever loosens a ceiling, by as much as this PC is slower now than the dev PC was quiet)
+        //  samples. cpuScale is cpu_ref's: a script's least thread CPU time now (fake.js runs it) over its calibrated
+        //  REFERENCE_NS, at least 1, so it only ever loosens a ceiling)
         //  (refused where the tests run beside others, tests.rs's shards: there a CPU time says nothing of the mod)
         "cpuScale" if super::cpu_ref::refused() => Err(
             "game.cpuScale: this test times its CPU beside other tests: name it in tests.rs's TIMED, which runs alone"
                 .into(),
         ),
-        "cpuScale" => Ok(json!(super::cpu_ref::scale())),
+        // (asked with nothing: a scale there is without timing, or null; then with fake.js's least time of the work)
+        "cpuScale" => {
+            Ok(a.as_i64().map(super::cpu_ref::scale_of).or_else(super::cpu_ref::untimed).map_or(J::Null, J::from))
+        }
+        "threadCpuNs" => Ok(J::from(host_sys::time::os_thread_cpu_ns())),
         // (an unoptimised build's script engine: its times are not the mod's cost, a ceiling set for the release's
         //  engine means nothing there)
         "optimized" => Ok(J::Bool(!cfg!(debug_assertions))),

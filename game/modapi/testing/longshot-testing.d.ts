@@ -1114,9 +1114,9 @@ declare module "longshot/testing" {
      *  budgets (its callbacks', its UI flushes' (a first flush's too) and its collector's), on the OS's thread CPU clock:
      *  the fake game's own clocks are the test's. On this PC: a ceiling on it, times cpuScale, is a cost check. */
     readonly scriptTime: { readonly frames: readonly number[]; readonly maxMs: number };
-    /** How much slower this PC runs a fixed piece of work now than the project's dev PC does quiet, at least 1 (its
-     *  least thread CPU time of several runs, once a run): a cost test's ceiling times it holds on a busy PC (a CI
-     *  runner, a build beside) and still fails a real 2x slowdown. */
+    /** The fastest of several runs of a fixed script (thread CPU time, measured at each read) divided by a calibrated
+     *  reference time, at least 1: a cost test's ceiling times it holds on a busy PC (a CI runner, a build beside). A
+     *  mod well over its ceiling fails on a quiet PC; a heavily loaded one may miss it now and then. */
     readonly cpuScale: number;
     /** Whether the fake game, its script engine with it, is an optimised build. A debug build's engine runs a script
      *  several times slower than the release's, which cpuScale does not measure: a cost test's ceiling holds only here

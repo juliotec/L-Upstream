@@ -361,9 +361,9 @@ const shows = (game: Game, text: string | RegExp): boolean => page(game).some((n
  *  How a ceiling is applied: game.scriptTime is the runtime's own count of the mod's script time each frame, on the
  *  OS's thread CPU clock (not the wall's: time the thread is not running is not counted). A cost is reduced from its
  *  samples first (steady: the median of STEADY_FRAMES frames; a start or a switch: the least of SAMPLES, each its most
- *  frame), then compared with `ceiling * game.cpuScale`. cpuScale (testing_game/cpu_ref.rs) is how much slower this
- *  PC runs a fixed piece of work now than the dev PC did quiet, when the ceilings were set (least of 9 runs, on the
- *  thread CPU clock, at least 1): a busy or slower PC raises it, so 2.95 ms passes 2.5 at a scale of 1.18 or more. The
+ *  frame), then compared with `ceiling * game.cpuScale`. cpuScale (testing_game/cpu_ref.rs) is the fastest of 9
+ *  runs of a fixed script now (on the thread CPU clock) over a calibrated reference time, at least 1: a busy
+ *  or slower PC raises it, so 2.95 ms passes 2.5 at a scale of 1.18 or more. The
  *  log line prints the scale, so a pass near the ceiling shows by how much it was scaled. */
 const STEADY_MS = 1;
 /** An idle frame's (the menu open, nothing changed): nothing is rendered or read, the script hardly runs. */

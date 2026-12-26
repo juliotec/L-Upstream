@@ -549,8 +549,8 @@ export default {
     //  the render thread's lane, the Dev lines and the footer. scriptTime is the runtime's own count of the mod's
     //  script time each frame, on the OS's thread CPU clock. Every frame, its first drawings and a change of level and
     //  size among them, must stay under 2 ms (a callback may run 5; the real game ran this mod's flush up to 2.5x the
-    //  fake game's time, so 2 here is under 5 there), times game.cpuScale (how much slower this PC runs a fixed piece
-    //  of work now than the dev PC did quiet, at least 1), read after each run. The least of SAMPLES runs' worst frames,
+    //  fake game's time, so 2 here is under 5 there), times game.cpuScale (the fastest of several runs of a fixed
+    //  script now over a calibrated reference, at least 1), read after each run. The least of SAMPLES runs' worst frames,
     //  each over its own run's scale, so a busy PC's slow frame is not the mod's)
     // (the window's size is not the script's: it draws in virtual px, and the game scales its triangles to 3840x2160)
     // (the graph as in play: a column moves on every 4 frames (62.5 ms at 60 fps), the scroll sliding between)
