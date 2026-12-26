@@ -33,6 +33,7 @@
 //! - [`read`]: what content.read reads of the game's data: table rows, documents, placements and texts.
 //! - [`ainb`]: behaviour trees (AINB) read, shown as JSON and changed in place, and a content stage's tree with its new nodes.
 //! - [`pack`]: a new actor's pack (or a game actor's, changed in place) made from its content-stage spec.
+//! - [`phive`]: a map's collision (its static compounds) following the patches of its placements.
 //! - [`plan`]: the content stage: a mod's declarations checked and named, and the patches, pack specs and files made of them.
 
 pub mod ainb;
@@ -60,6 +61,7 @@ pub mod layers;
 pub mod merge;
 pub mod pack;
 pub mod patch;
+pub mod phive;
 pub mod plan;
 pub mod read;
 #[cfg(feature = "runtime")]

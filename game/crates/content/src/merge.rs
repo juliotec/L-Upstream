@@ -48,8 +48,9 @@
 //! patch's: the patch's bytes, which name the original's and the result's SHA-256; a patched file's: the file it was made of and the patches' texts; an archive's: its members put; a new pack's: its bytes),
 //! so a start with the same files finds it made and writes nothing. Which of the game's packs carry which members is
 //! read once, when a member file, a member's patch or a whole pack's change first needs it, and kept in
-//! `modcache/members.txt` (by the packs' paths and sizes, and the game's build). With no part and no pack in any mod
-//! this step reads and writes nothing.
+//! `modcache/members.txt` (by the packs' paths and sizes, and the game's build). Which of a map's compounds hold the
+//! actors its patches remove or move is kept the same way, in `modcache/files/<key>.<map>.tiles`. With no part and no
+//! pack in any mod this step reads and writes nothing.
 //!
 //! An archive made of several copies has a record beside it (`<file>.txt`: the made file's size and hash, what each
 //! copy gave and the conflicts). The copies are still named by their sizes and times of writing, not by their bytes. A
@@ -1010,6 +1011,15 @@ impl Step<'_, '_, '_> {
         }
         kept.push_back((key, Rc::clone(&read)));
         Some(read)
+    }
+
+    /// A folder of the game's RomFS as the game spells it, its letters in any case in `dir`; `None` when it has none.
+    fn game_folder(&self, dir: &str) -> Option<String> {
+        let rest = dir.strip_prefix(COMPOUNDS)?;
+        rest.split('/').filter(|part| !part.is_empty()).try_fold(COMPOUNDS.to_owned(), |at, part| {
+            let (name, _) = (self.rom.game_list(&at)?.into_iter()).find(|(n, d)| *d && n.eq_ignore_ascii_case(part))?;
+            Some(format!("{at}/{name}"))
+        })
     }
 
     /// Whether the layers or the game have a file at a RomFS path.
@@ -2383,6 +2393,9 @@ impl Step<'_, '_, '_> {
         key = mix(key, &made);
         if self.serve(target, key, &made) {
             self.record_lists(target, &base, &made, &kept);
+            // (a patch taken by a whole copy above it too: its mod's own compound is its answer to it all the same)
+            let by: BTreeSet<usize> = group.iter().map(|r| parts.patches[r.file].layer).collect();
+            self.follow_compounds(target, (&base, top), &made, &by);
         }
     }
 
@@ -2496,6 +2509,167 @@ impl Step<'_, '_, '_> {
         }
         let (Ok(base), Ok(made)) = (Document::read(base), Document::read(made)) else { return };
         self.lists.insert(product(target), SoundLists { base, made, ops });
+    }
+
+    /// A map's placements patched (`target` its Static or Dynamic placements, `whole` what they were made from and the
+    /// layer of the mod that ships it, `made` after): the bodies its compounds baked of the placements removed or moved
+    /// follow them ([`crate::phive::edit`]), each compound file (one a tile of a field) served edited.
+    ///
+    /// The game's compounds have their bodies where the game's own placements are, so what changed is told from the
+    /// game's file, never from another mod's whole copy of it. A compound a mod ships has them where that mod's
+    /// placements are: the copy the patches apply to, when it ships it; any other copy of its own, or a patch of these
+    /// (`by`, their layers, used or not), is its own answer to them, and its compound is served as it is.
+    fn follow_compounds(
+        &mut self,
+        target: &str,
+        (base, whole): (&[u8], Option<usize>),
+        made: &[u8],
+        by: &BTreeSet<usize>,
+    ) {
+        let Some((folder, map)) = compounds_of(target) else { return };
+        // (a map of a mod's own: its folder as the target spells it)
+        let dir = self.game_folder(&folder).unwrap_or(folder);
+        // (its cost at the start, said with what it did: none for a map whose placements no mod patched, as this runs
+        //  only for a placement file a mod's patch made)
+        let began = std::time::Instant::now();
+        let Some(made) = Document::read(made).ok().and_then(|d| d.root) else { return };
+        let changed = |from: &[u8]| {
+            let from = Document::read(from).ok().and_then(|d| d.root)?;
+            Some(crate::phive::edit::placements_changed(&from, &made))
+        };
+        // (a placement file the game has not: none of its bodies either, only those of the mod that ships it)
+        let of_game = match self.rom.game_original(target) {
+            Some(game) => match changed(&game) {
+                Some(edits) => edits,
+                None => return,
+            },
+            None => Vec::new(),
+        };
+        let mut of_whole: Option<Vec<crate::phive::edit::Edit>> = None;
+        // (the game's, and those only a mod has: a tile its own placement file needs, under a name the game has not.
+        //  Each once, by its key, as the game spells it when it has it)
+        let mut files: BTreeMap<String, String> = (self.rom.game_list(&dir).unwrap_or_default().into_iter())
+            .filter(|(n, d)| !d && compound_of_map(n, &map))
+            .map(|(n, _)| format!("{dir}/{n}"))
+            .map(|rel| (layers::key(&rel), rel))
+            .collect();
+        let under = format!("{}/", layers::key(&dir));
+        for (key, e) in self.b.table().iter().filter(|(_, e)| !e.is_dir() && e.top().is_some()) {
+            if key.strip_prefix(&under).is_some_and(|n| !n.contains('/') && compound_of_map(n, &map)) {
+                files.entry(key.to_owned()).or_insert_with(|| e.rel().to_owned());
+            }
+        }
+        // (a field has hundreds of tiles, most of a second to read them all: the first start after a change of what is
+        //  removed or moved reads them and keeps which hold one, a later one reads those only; none moved, none read.
+        //  Kept under a name of all it is told from: the game's build, its tiles' names and sizes, and every placement
+        //  removed or moved, whichever mods' patches did it)
+        let record = {
+            let key = mix_str(mix_str(mix_str(SEED, TILES_RECORD), &self.build), &map);
+            let key = files
+                .values()
+                .fold(key, |h, rel| mix(mix_str(h, rel), &self.rom.game_size(rel).unwrap_or(0).to_le_bytes()));
+            let key = of_game.iter().fold(key, |h, e| mix(h, &e.hash.to_le_bytes()));
+            self.files_dir.join(format!("{key:016x}.{map}.tiles"))
+        };
+        let known: Option<BTreeSet<String>> = if of_game.is_empty() {
+            Some(BTreeSet::new())
+        } else {
+            self.rom.host(&record, false).and_then(|text| tiles_kept(&text))
+        };
+        let mut held = String::new();
+        let (mut tiles, mut bodies, mut followed) = (0, 0, BTreeSet::new());
+        for (key, rel) in files {
+            let shipped = self.b.find(&key).is_some_and(|e| e.top().is_some());
+            if !shipped && known.as_ref().is_some_and(|k| !k.contains(&rel)) {
+                continue;
+            }
+            let read = self.served(&rel);
+            // (a mod's own in the game's place, or one that could not be read: not known, so read again next time)
+            if shipped || read.as_ref().is_none_or(|(data, _)| crate::phive::edit::holds_any(data, &of_game)) {
+                held.push_str(&rel);
+                held.push('\n');
+            }
+            let Some((data, top)) = read else {
+                let line = format!("{rel}: cannot be read: its bodies do not follow {}'s placements", leaf(target));
+                self.say(&line);
+                continue;
+            };
+            let its_own = |layer: usize| {
+                by.contains(&layer)
+                    || whole != Some(layer)
+                        && (self.b.find(&layers::key(target)))
+                            .is_some_and(|e| e.copies().iter().any(|c| c.layer == layer))
+            };
+            if top.is_some_and(its_own) {
+                let line = format!("{rel}: shipped by a mod that changes {} itself: served as it is", leaf(target));
+                self.say(&line);
+                continue;
+            }
+            // (a mod's tile with an actor that only another mod's whole file places: where the tile's own mod put it is
+            //  not known, so its body is not moved)
+            if top.is_some() && top != whole {
+                let more = of_whole.get_or_insert_with(|| changed(base).unwrap_or_default()).iter();
+                let more: Vec<_> = more.filter(|e| !of_game.iter().any(|g| g.hash == e.hash)).copied().collect();
+                if !more.is_empty() && crate::phive::edit::holds_any(&data, &more) {
+                    let line = format!(
+                        "{rel}: it has bodies of placements the game's {} has not, which another mod's has: they stay \
+                         where they were",
+                        leaf(target)
+                    );
+                    self.say(&line);
+                }
+            }
+            let edits = if top.is_some() && top == whole {
+                &*of_whole.get_or_insert_with(|| changed(base).unwrap_or_default())
+            } else {
+                &of_game
+            };
+            match crate::phive::edit::edit(&data, edits) {
+                Ok(Some(e)) => {
+                    for (hash, why) in &e.left {
+                        let line = format!(
+                            "{rel}: the bodies of {}'s placement {hash:#x} stay where they were: {why}",
+                            leaf(target)
+                        );
+                        self.say(&line);
+                    }
+                    if e.actors.is_empty() {
+                        continue;
+                    }
+                    let key = mix(
+                        mix_str(mix(SEED, b"longshot compound follows 1"), &rel),
+                        &mix(SEED, &e.file).to_le_bytes(),
+                    );
+                    if self.serve(&rel, key, &e.file) {
+                        tiles += 1;
+                        bodies += e.instances;
+                        followed.extend(e.actors);
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    let line = format!("{rel}: its bodies cannot follow {}'s placements: {why}", leaf(target));
+                    self.say(&line);
+                }
+            }
+        }
+        if known.is_none() && !self.rom.write(&record, tiles_record(&held).as_bytes(), false) {
+            host_sys::log::warn(&format!(
+                "mods: cannot write {}: every compound of {map} is read again at the next start",
+                record.display()
+            ));
+        }
+        if !of_game.is_empty() {
+            self.out.used.insert(record);
+        }
+        if tiles > 0 {
+            let line = format!(
+                "{map}: {bodies} baked bodies follow {} placements removed or moved, in {tiles} compound files ({} ms)",
+                followed.len(),
+                began.elapsed().as_millis()
+            );
+            self.say(&line);
+        }
     }
 
     fn patch_member(&mut self, member: &str, group: &[&Read], parts: &Parts) {
@@ -3144,6 +3318,56 @@ impl Step<'_, '_, '_> {
         self.say(&line);
         true
     }
+}
+
+/// The compounds' folder and the map of a map's placement file (`Banc/<folder>/<map>_Static.bcett.byml.zs` or
+/// `_Dynamic`, its letters in any case, as a patch's target is found): `Phive/StaticCompoundBody/<folder>` and `<map>`.
+fn compounds_of(target: &str) -> Option<(String, String)> {
+    const BANC: &str = "Banc/";
+    let is = |s: Option<&str>, what: &str| s.is_some_and(|s| s.eq_ignore_ascii_case(what));
+    let without = |s: &str, end: &str| {
+        let at = s.len().checked_sub(end.len())?;
+        is(s.get(at..), end).then(|| s[..at].to_owned())
+    };
+    if !is(target.get(..BANC.len()), BANC) {
+        return None;
+    }
+    let (folder, file) = target[BANC.len()..].rsplit_once('/')?;
+    let stem = without(file, ".bcett.byml.zs").or_else(|| without(file, ".bcett.byml"))?;
+    let map = without(&stem, "_Static").or_else(|| without(&stem, "_Dynamic"))?;
+    Some((format!("{COMPOUNDS}/{folder}"), map))
+}
+
+/// The first line of a record of which of a map's compounds hold the actors removed or moved
+/// ([`Step::follow_compounds`]).
+const TILES_RECORD: &str = "longshot compound tiles 1";
+
+/// That record: its first line, the hash of its lines, then `held`, a compound's path a line.
+fn tiles_record(held: &str) -> String {
+    format!("{TILES_RECORD}\n{:016x}\n{held}", mix_str(SEED, held))
+}
+
+/// The compounds a record names; `None` when it is not one whole, so that they are all read again.
+fn tiles_kept(text: &[u8]) -> Option<BTreeSet<String>> {
+    let text = std::str::from_utf8(text).ok()?;
+    let (_, held) = text.strip_prefix(TILES_RECORD)?.strip_prefix('\n')?.split_once('\n')?;
+    (tiles_record(held) == text).then(|| held.lines().map(str::to_owned).collect())
+}
+
+/// The folder of the maps' compounds.
+const COMPOUNDS: &str = "Phive/StaticCompoundBody";
+
+/// Whether a file of the compounds' folder is one of `map`'s: `<map>.<...>.bphsc.zs`, or a tile `<map>_X<i>_Z<j>.<...>`.
+/// Its letters in any case, as a mod may name its own.
+fn compound_of_map(name: &str, map: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let Some(rest) = name.strip_prefix(&map.to_ascii_lowercase()) else { return false };
+    let tile = rest.strip_prefix("_x").and_then(|r| r.split_once("_z")).is_some_and(|(x, z)| {
+        !x.is_empty()
+            && x.bytes().all(|c| c.is_ascii_digit())
+            && z.split('.').next().is_some_and(|z| !z.is_empty() && z.bytes().all(|c| c.is_ascii_digit()))
+    });
+    (rest.starts_with('.') || tile) && name.contains(".bphsc")
 }
 
 /// Whether several layers ship a whole copy of a file that may be an archive (its path ends in `.zs`), none made yet.
@@ -7802,5 +8026,445 @@ mod tests {
         assert_eq!((out.counts[&1].patch_failed, out.counts[&1].patched, rom.writes.get()), (0, 0, 0));
         let said = "mods: mod1: Link's bag cannot hold Item_M1_X: that needs save.flags in mod.toml";
         assert!(host_sys::fake::log_lines().iter().any(|(_, l)| l.starts_with(said)));
+    }
+
+    /// A village's compound (a floor, a crate and a torch, one cube each, where the placements put them) and its
+    /// placements, as the game keeps them: `Banc/Mc1/<map>_Static.bcett.byml.zs`, the compound a tile of it.
+    fn village_game(rom: &mut MemRom) {
+        let compound = village_compound([4.0, 98.5, 4.0], [-4.0, 98.5, 2.0]);
+        let actors = village_actors(&[(0xc0, [4.0, 98.5, 4.0]), (0x70, [-4.0, 98.5, 2.0])]);
+        rom.game.insert("Banc/Mc1/Village_Static.bcett.byml.zs".into(), actors);
+        rom.game.insert("Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs".into(), compound.clone());
+        // (a tile of another map, whose name begins as this one's, holding the same hashes: left alone)
+        rom.game.insert("Phive/StaticCompoundBody/Mc1/Village_Annex_X0_Z0.Nin_Ounce_NVN2.bphsc.zs".into(), compound);
+    }
+
+    /// The village's placement file with these actors, each by its hash where it is.
+    fn village_actors(actors: &[(u64, [f32; 3])]) -> Vec<u8> {
+        let actor = |&(hash, at): &(u64, [f32; 3])| {
+            let mut d = Dict::new();
+            d.insert("Hash", Node::UInt64(hash));
+            d.insert("Translate", Node::Array(at.iter().map(|x| Node::Float(*x)).collect()));
+            Node::Dict(d)
+        };
+        byml(&[("Actors", Node::Array(actors.iter().map(actor).collect()))])
+    }
+
+    /// The village's compound with the bodies of its crate (0xc0) and its torch (0x70) there.
+    fn village_compound(crate_at: [f64; 3], torch_at: [f64; 3]) -> Vec<u8> {
+        use crate::phive::{Placed, Solid, shapes, static_compound};
+        let cube = |at: [f64; 3]| {
+            let c: Vec<[f64; 3]> =
+                (0..8).map(|i| [0, 1, 2].map(|k| at[k] + if i >> k & 1 == 1 { 0.5 } else { -0.5 })).collect();
+            let surface = shapes::Surface { material: 14, sub: 0, tags: 0, layers: 0x39_afff, sublayers: 0xffff };
+            vec![shapes::Body { quads: shapes::hull(&c), surface, layer: 2, persistence: 1 }]
+        };
+        let floor = [Solid::ground([0.0, 97.5, 0.0], [40.0, 1.0, 40.0], 0.0)];
+        let placed = [Placed { hash: 0xc0, bodies: cube(crate_at) }, Placed { hash: 0x70, bodies: cube(torch_at) }];
+        static_compound("Village", 1, &floor, &placed, &[]).unwrap()
+    }
+
+    /// How far the bodies of the village's `hash` went from one compound to another.
+    fn body_moved(from: &[u8], to: &[u8], hash: u64) -> [f32; 3] {
+        let at = |b: &[u8]| {
+            let c = crate::phive::edit::Compound::read(b).unwrap();
+            let (g, k) = c.instances_of(b, hash).unwrap()[0];
+            c.instance(b, g, k).unwrap().translation
+        };
+        let (a, b) = (at(from), at(to));
+        [0, 1, 2].map(|k| b[k] - a[k])
+    }
+
+    /// Review 8873 (#4531): a mod ships the village's whole placements (the torch moved, the crate gone), another
+    /// patches them. The game's compound has its bodies where the game put them, so they go from there to where the
+    /// patched placements are; the first mod's own compound has them at its own places, so they go from those.
+    #[test]
+    fn baked_bodies_follow_from_the_games_places_under_another_mods_whole_copy() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        host_sys::fake::reset();
+        let banc = "Banc/Mc1/Village_Static.bcett.byml.zs";
+        // (and an enemy, with no baked body, which the whole copy moves)
+        let actors = [(0xc0, [4.0, 98.5, 4.0]), (0x70, [-4.0, 98.5, 2.0]), (0x99, [0.0, 98.5, 0.0])];
+        rom.game.insert(banc.into(), village_actors(&actors));
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        rom.put("/mods/1/romfs/banc", &village_actors(&[(0x70, [10.0, 98.5, 2.0]), (0x99, [1.0, 98.5, 0.0])]));
+        rom.put("/mods/1/romfs/tile", &village_compound([4.0, 88.5, 4.0], [10.0, 98.5, 2.0]));
+        let mut parts = Parts::default();
+        // (the target's letters in another case, as a patch may write it)
+        patch(
+            &rom,
+            &mut parts,
+            2,
+            "patches/village.json",
+            r#"{"target": "banc/mc1/village_static.bcett.byml.zs", "placements": [
+              {"op": "set", "hash": "0x70", "path": "Translate", "value": [20, 98.5, 9]}]}"#,
+        );
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        let whole = (banc, 1, "/mods/1/romfs/banc");
+        let made = run(&rom, &parts, &[whole], &[tile])[0].clone().expect("the game's tile is served edited");
+        let torch = body_moved(&rom.game[tile], &made, 0x70);
+        assert!(near(torch, [24.0, 0.0, 7.0]), "from the game's -4 to 20, not from the mod's 10: {torch:?}");
+        let gone = body_moved(&rom.game[tile], &made, 0xc0);
+        assert!(gone[1] < -9000.0, "the crate the whole copy left out: {gone:?}");
+        let said =
+            host_sys::fake::log_lines().into_iter().any(|(_, t)| t.contains("2 baked bodies follow 2 placements"));
+        assert!(said, "the enemy, which has none, is not counted: {:?}", host_sys::fake::log_lines());
+        let its_tile = (tile, 1, "/mods/1/romfs/tile");
+        let made = run(&rom, &parts, &[whole, its_tile], &[tile])[0].clone().expect("its tile is served edited");
+        let from = rom.host.borrow()[Path::new("/mods/1/romfs/tile")].clone();
+        let torch = body_moved(&from, &made, 0x70);
+        assert!(near(torch, [10.0, 0.0, 7.0]), "from the mod's own 10 to 20: {torch:?}");
+        assert!(near(body_moved(&from, &made, 0xc0), [0.0; 3]), "its other bodies where it put them");
+    }
+
+    #[test]
+    fn a_map_s_placements_moved_or_removed_have_their_baked_bodies_follow_in_its_compounds() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        let mut parts = Parts::default();
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/village.json",
+            r#"{"target": "Banc/Mc1/Village_Static.bcett.byml.zs", "placements": [
+              {"op": "remove", "hash": "0xc0"},
+              {"op": "set", "hash": "0x70", "path": "Translate", "value": [-6, 98.5, 9]}]}"#,
+        );
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let annex = "Phive/StaticCompoundBody/Mc1/Village_Annex_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let served = run(&rom, &parts, &[], &[tile, annex]);
+        let made = served[0].as_ref().expect("the village's tile is served edited");
+        assert!(served[1].is_none(), "another map's tile is the game's own");
+        let game = &rom.game[tile];
+        assert_eq!(made.len(), game.len());
+        let (c0, c1) =
+            (crate::phive::edit::Compound::read(game).unwrap(), crate::phive::edit::Compound::read(made).unwrap());
+        let one = |c: &crate::phive::edit::Compound, b: &[u8], h: u64| {
+            let (g, k) = c.instances_of(b, h).unwrap()[0];
+            c.instance(b, g, k).unwrap().translation
+        };
+        let (gone0, gone1) = (one(&c0, game, 0xc0), one(&c1, made, 0xc0));
+        assert!(gone1[1] < gone0[1] - 9000.0, "the crate's body far below: {gone1:?}");
+        let (t0, t1) = (one(&c0, game, 0x70), one(&c1, made, 0x70));
+        assert!(
+            (t1[0] - t0[0] + 2.0).abs() < 1e-4 && (t1[2] - t0[2] - 7.0).abs() < 1e-4,
+            "the torch's body moved by (-2, 0, 7): {t0:?} -> {t1:?}"
+        );
+    }
+
+    /// A field has hundreds of tiles: the first start with a patch reads them all, a later one only the tile that holds
+    /// what it moved, and a patch that moves nothing reads none. A mod's own tile is read at each start.
+    #[test]
+    fn a_later_start_reads_only_the_compounds_that_hold_a_moved_actor() {
+        use crate::phive::{Solid, static_compound};
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        let floor = [Solid::ground([0.0, 97.5, 0.0], [40.0, 1.0, 40.0], 0.0)];
+        let bare = static_compound("Village", 1, &floor, &[], &[]).unwrap();
+        for x in 1..9 {
+            let tile = format!("Phive/StaticCompoundBody/Mc1/Village_X{x}_Z0.Nin_Ounce_NVN2.bphsc.zs");
+            rom.game.insert(tile, bare.clone());
+        }
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let moves = |path: &str, value: &str| {
+            let mut parts = Parts::default();
+            let row = format!(r#"{{"op": "set", "hash": "0x70", "path": "{path}", "value": {value}}}"#);
+            let text = format!(r#"{{"target": "Banc/Mc1/Village_Static.bcett.byml.zs", "placements": [{row}]}}"#);
+            patch(&rom, &mut parts, 1, "patches/village.json", &text);
+            parts
+        };
+        // (what a start reads of the game: the placements, then the tiles)
+        let start = |parts: &Parts, copies: &[(&str, usize, &str)]| {
+            let before = rom.game_reads.get();
+            let served = run(&rom, parts, copies, &[tile])[0].clone();
+            (served, rom.game_reads.get() - before)
+        };
+        let (nothing, reads) = start(&moves("Gyaml", r#""Work/Actor/Lamp.engine__actor__ActorParam.gyml""#), &[]);
+        assert!(nothing.is_none() && reads == 1, "nothing moved: {reads} files read");
+        let parts = moves("Translate", "[-6, 98.5, 9]");
+        let (first, reads) = start(&parts, &[]);
+        assert!(first.is_some() && reads == 1 + 9, "every tile once: {reads} files read");
+        let (again, reads) = start(&parts, &[]);
+        assert!(again == first && reads == 1 + 1, "its own tile only: {reads} files read");
+        // (what is known is of the game's tiles: a mod's own elsewhere on the map, holding the torch too, follows)
+        let theirs = "Phive/StaticCompoundBody/Mc1/Village_X5_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        rom.put("/mods/2/romfs/tile", &rom.game[tile].clone());
+        let copies = [(theirs, 2, "/mods/2/romfs/tile")];
+        assert_eq!(run(&rom, &parts, &copies, &[theirs])[0], first, "the mod's tile follows");
+        assert_eq!(start(&parts, &[]).0, first, "and the game's own once that mod is off");
+        // (a record cut short, whatever its first lines say, or not there, is not believed)
+        let records = |rom: &MemRom| -> Vec<PathBuf> {
+            rom.host.borrow().keys().filter(|p| p.extension().is_some_and(|e| e == "tiles")).cloned().collect()
+        };
+        for damage in [|d: &mut Vec<u8>| d.truncate(d.len() - 20), |d: &mut Vec<u8>| d.clear()] {
+            for path in records(&rom) {
+                damage(rom.host.borrow_mut().get_mut(&path).unwrap());
+            }
+            let (again, reads) = start(&parts, &[]);
+            assert!(again == first && reads == 1 + 9, "read anew: {reads} files read");
+        }
+    }
+
+    /// What a start keeps of the compounds never leaves a body behind: a patch edited, another mod's patch added or
+    /// taken off, and the game's own files changed each have the newly moved placement's body follow.
+    #[test]
+    fn a_change_after_the_first_start_has_the_newly_moved_bodies_follow_too() {
+        use crate::phive::{Placed, Solid, shapes, static_compound};
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        // (a well in a tile of its own, which the torch's record does not name)
+        let banc = "Banc/Mc1/Village_Static.bcett.byml.zs";
+        let actors = [(0xc0, [4.0, 98.5, 4.0]), (0x70, [-4.0, 98.5, 2.0]), (0xe0, [44.0, 98.5, 4.0])];
+        rom.game.insert(banc.into(), village_actors(&actors));
+        let tile = |x: i32| format!("Phive/StaticCompoundBody/Mc1/Village_X{x}_Z0.Nin_Ounce_NVN2.bphsc.zs");
+        let holding = |hash: u64, at: [f64; 3]| {
+            let c: Vec<[f64; 3]> =
+                (0..8).map(|i| [0, 1, 2].map(|k| at[k] + if i >> k & 1 == 1 { 0.5 } else { -0.5 })).collect();
+            let surface = shapes::Surface { material: 14, sub: 0, tags: 0, layers: 0x39_afff, sublayers: 0xffff };
+            let bodies = vec![shapes::Body { quads: shapes::hull(&c), surface, layer: 2, persistence: 1 }];
+            let floor = [Solid::ground([at[0], 97.5, 0.0], [40.0, 1.0, 40.0], 0.0)];
+            static_compound("Village", 1, &floor, &[Placed { hash, bodies }], &[]).unwrap()
+        };
+        rom.game.insert(tile(1), holding(0xe0, [44.0, 98.5, 4.0]));
+        rom.game.insert(tile(2), holding(0x99, [84.0, 98.5, 4.0]));
+        let moves = |parts: &mut Parts, rom: &MemRom, layer: usize, hashes: &[&str]| {
+            let row =
+                |h: &&str| format!(r#"{{"op": "set", "hash": "{h}", "path": "Translate/2", "value": {{"$add": 3}}}}"#);
+            let rows = hashes.iter().map(row).collect::<Vec<_>>().join(", ");
+            let text = format!(r#"{{"target": "{banc}", "placements": [{rows}]}}"#);
+            // (a file of its own for each patch, so that one put back is what it was)
+            patch(rom, parts, layer, &format!("patches/{}.json", hashes.join("-")), &text);
+        };
+        let followed = |rom: &MemRom, parts: &Parts| -> Vec<bool> {
+            run(rom, parts, &[], &[&tile(0), &tile(1), &tile(2)]).iter().map(Option::is_some).collect()
+        };
+        let (mut torch, mut both, mut two_mods) = (Parts::default(), Parts::default(), Parts::default());
+        moves(&mut torch, &rom, 1, &["0x70"]);
+        assert_eq!(followed(&rom, &torch), [true, false, false], "the torch's tile, kept");
+        assert_eq!(followed(&rom, &torch), [true, false, false], "a later start");
+        moves(&mut both, &rom, 1, &["0x70", "0xe0"]);
+        assert_eq!(followed(&rom, &both), [true, true, false], "the patch edited: the well's too");
+        assert_eq!(followed(&rom, &torch), [true, false, false], "and back");
+        moves(&mut two_mods, &rom, 1, &["0x70"]);
+        moves(&mut two_mods, &rom, 2, &["0xe0"]);
+        assert_eq!(followed(&rom, &two_mods), [true, true, false], "another mod's patch of the same map");
+        assert_eq!(followed(&rom, &torch), [true, false, false], "that mod off");
+        // (the game's files changed: the torch baked in another tile, its build the same or not)
+        rom.game.insert(tile(2), village_compound([84.0, 98.5, 4.0], [-4.0, 98.5, 2.0]));
+        assert_eq!(followed(&rom, &torch), [true, false, true], "a tile of another size");
+        rom.build = "another build".to_owned();
+        let (was, now) = (rom.game[&tile(1)].len(), holding(0x70, [44.0, 98.5, 4.0]));
+        assert_eq!(now.len(), was, "only the build tells them apart");
+        rom.game.insert(tile(1), now);
+        assert_eq!(followed(&rom, &torch), [true, true, true], "another build of the game");
+    }
+
+    /// Review 8594 (#3945): a mod that patches a map's placements and ships the map's compound with the bodies already
+    /// where they belong has it served as it is, never moved a second time. Another mod's compound still follows.
+    #[test]
+    fn baked_bodies_follow_in_another_mods_compound_never_in_the_patching_mods_own() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let mut parts = Parts::default();
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/village.json",
+            r#"{"target": "Banc/Mc1/Village_Static.bcett.byml.zs", "placements": [
+              {"op": "set", "hash": "0x70", "path": "Translate", "value": [-6, 98.5, 9]}]}"#,
+        );
+        let moved = run(&rom, &parts, &[], &[tile])[0].clone().expect("the game's tile follows the patch");
+        for layer in [1, 2] {
+            rom.put(&format!("/mods/{layer}/romfs/{tile}"), &moved);
+        }
+        let own = run(&rom, &parts, &[(tile, 1, &format!("/mods/1/romfs/{tile}"))], &[tile]);
+        assert!(own[0].as_ref().is_none_or(|b| *b == moved), "its own compound, not moved twice");
+        let other = run(&rom, &parts, &[(tile, 2, &format!("/mods/2/romfs/{tile}"))], &[tile]);
+        assert!(other[0].as_ref().is_some_and(|b| *b != moved), "a compound of a mod that patches nothing follows");
+    }
+
+    /// BeanBot's review 9119 (#4531): a mod's whole placement file puts an actor in a tile the game has not, and ships that
+    /// tile (its name's letters as it likes). Another mod's patch of that actor has its body follow there, at the first start
+    /// and at later ones, as on a map that is all the mod's own.
+    #[test]
+    fn baked_bodies_follow_in_a_tile_only_a_mod_has() {
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        // (the game's village with a tile more, then a map the game knows nothing of)
+        for (folder, map) in [("Mc1", "Village"), ("Mine", "Hamlet")] {
+            let mut rom = MemRom::default();
+            village_game(&mut rom);
+            let banc = format!("Banc/{folder}/{map}_Static.bcett.byml.zs");
+            let theirs =
+                format!("Phive/StaticCompoundBody/{folder}/{}_x7_Z0.Nin_Ounce_NVN2.bphsc.zs", map.to_lowercase());
+            rom.put("/mods/1/romfs/banc", &village_actors(&[(0xc0, [4.0, 98.5, 4.0]), (0x71, [9.0, 98.5, 2.0])]));
+            rom.put("/mods/1/romfs/tile", &hashed(&village_compound([4.0, 98.5, 4.0], [9.0, 98.5, 2.0]), 0x70, 0x71));
+            let mut parts = Parts::default();
+            let row = r#"{"op": "set", "hash": "0x71", "path": "Translate", "value": [9, 98.5, 12]}"#;
+            let text = format!(r#"{{"target": "{banc}", "placements": [{row}]}}"#);
+            patch(&rom, &mut parts, 2, "patches/village.json", &text);
+            let copies = [(&*banc, 1, "/mods/1/romfs/banc"), (&*theirs, 1, "/mods/1/romfs/tile")];
+            let from = rom.host.borrow()[Path::new("/mods/1/romfs/tile")].clone();
+            for start in ["the first start", "a later one"] {
+                let made = run(&rom, &parts, &copies, &[&theirs])[0].clone();
+                let made = made.unwrap_or_else(|| panic!("{map}, {start}: the mod's own tile is served edited"));
+                let went = body_moved(&from, &made, 0x71);
+                assert!(near(went, [0.0, 0.0, 10.0]), "{map}, {start}: {went:?}");
+                assert!(near(body_moved(&from, &made, 0xc0), [0.0; 3]), "{map}, {start}: the crate stays");
+            }
+        }
+    }
+
+    /// One mod ships only the tile, another the placement file that puts the actor in it, and a patch moves it: where the
+    /// first mod meant the actor to be is not known, so its body stays, and the log says so.
+    #[test]
+    fn a_body_in_one_mods_tile_of_a_placement_only_another_mod_has_stays_and_is_said() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        host_sys::fake::reset();
+        let banc = "Banc/Mc1/Village_Static.bcett.byml.zs";
+        let theirs = "Phive/StaticCompoundBody/Mc1/Village_X7_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let actors = [(0xc0, [4.0, 98.5, 4.0]), (0x70, [-4.0, 98.5, 2.0]), (0x71, [9.0, 98.5, 2.0])];
+        let baked = hashed(&village_compound([4.0, 98.5, 4.0], [9.0, 98.5, 2.0]), 0x70, 0x71);
+        rom.put("/mods/1/romfs/banc", &village_actors(&actors));
+        rom.put("/mods/3/romfs/tile", &baked);
+        let mut parts = Parts::default();
+        let row = r#"{"op": "set", "hash": "0x71", "path": "Translate", "value": [9, 98.5, 12]}"#;
+        let text = format!(r#"{{"target": "{banc}", "placements": [{row}]}}"#);
+        patch(&rom, &mut parts, 2, "patches/village.json", &text);
+        let copies = [(banc, 1, "/mods/1/romfs/banc"), (theirs, 3, "/mods/3/romfs/tile")];
+        let made = run(&rom, &parts, &copies, &[theirs])[0].clone();
+        assert!(made.is_none_or(|b| b == baked), "its body where its mod baked it");
+        let lines = host_sys::fake::log_lines();
+        assert!(lines.iter().any(|(_, t)| t.contains(theirs) && t.contains("they stay where they were")), "{lines:?}");
+    }
+
+    /// A compound with the actor `from` under the hash `to`.
+    fn hashed(compound: &[u8], from: u64, to: u64) -> Vec<u8> {
+        let mut out = compound.to_vec();
+        // (its actors: the second section, 32 bytes each, the hash the second eight)
+        let actors = u32::from_le_bytes(out[16..20].try_into().unwrap()) as usize;
+        let hash = |k: usize| actors + 32 * k + 8;
+        let at = (0..8).map(hash).find(|&at| out[at..at + 8] == from.to_le_bytes()).unwrap();
+        out[at..at + 8].copy_from_slice(&to.to_le_bytes());
+        assert!(crate::phive::edit::Compound::read(&out).unwrap().instances_of(&out, to).unwrap().len() == 1);
+        out
+    }
+
+    /// A mod's own compound is its answer to the placements it patches, though another mod's whole copy above takes its
+    /// patch: served as it is when a third mod's patch moves them on, never moved from the game's places.
+    #[test]
+    fn a_patching_mods_own_compound_is_left_alone_though_its_patch_is_taken() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        host_sys::fake::reset();
+        let banc = "Banc/Mc1/Village_Static.bcett.byml.zs";
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let baked = village_compound([4.0, 98.5, 4.0], [-6.0, 98.5, 2.0]);
+        rom.put("/mods/1/romfs/tile", &baked);
+        rom.put("/mods/2/romfs/banc", &village_actors(&[(0xc0, [4.0, 98.5, 4.0]), (0x70, [-4.0, 98.5, 2.0])]));
+        let mut parts = Parts::default();
+        for (layer, x) in [(1, -6), (3, 20)] {
+            let row = format!(r#"{{"op": "set", "hash": "0x70", "path": "Translate", "value": [{x}, 98.5, 2]}}"#);
+            let text = format!(r#"{{"target": "{banc}", "placements": [{row}]}}"#);
+            patch(&rom, &mut parts, layer, "patches/village.json", &text);
+        }
+        let copies = [(tile, 1, "/mods/1/romfs/tile"), (banc, 2, "/mods/2/romfs/banc")];
+        let made = run(&rom, &parts, &copies, &[tile])[0].clone();
+        assert!(made.is_none_or(|b| b == baked), "the torch's body where its mod baked it");
+        let lines = host_sys::fake::log_lines();
+        assert!(lines.iter().any(|(_, t)| t.contains("served as it is")), "said: {lines:?}");
+    }
+
+    /// A compound that cannot be read (a mod's, cut short) is named in the log: why a wall's body stayed.
+    #[test]
+    fn a_compound_that_cannot_be_read_is_said() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        host_sys::fake::reset();
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let mut parts = Parts::default();
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/village.json",
+            r#"{"target": "Banc/Mc1/Village_Static.bcett.byml.zs", "placements": [{"op": "remove", "hash": "0xc0"}]}"#,
+        );
+        // (its file there, nothing read from it: as a frame that does not decode)
+        run(&rom, &parts, &[(tile, 2, "/mods/2/romfs/cut")], &[tile]);
+        let lines = host_sys::fake::log_lines();
+        let said =
+            format!("{tile}: cannot be read: its bodies do not follow Village_Static.bcett.byml.zs's placements");
+        assert!(lines.iter().any(|(_, t)| t.contains(&said)), "{lines:?}");
+    }
+
+    /// A map's Static and Dynamic placements share its compounds: with both files patched, by one mod or by two, the
+    /// second's edit is made on the first's, so the bodies of both follow. A mod's own compound is left alone for the
+    /// file that mod patches, and follows for the other one.
+    #[test]
+    fn a_maps_static_and_dynamic_files_both_patched_have_the_bodies_of_both_follow() {
+        let mut rom = MemRom::default();
+        village_game(&mut rom);
+        // (the crate placed by the Static file, the torch by the Dynamic one, both baked in the one tile)
+        let file = |kind: &str| format!("Banc/Mc1/Village_{kind}.bcett.byml.zs");
+        rom.game.insert(file("Static"), village_actors(&[(0xc0, [4.0, 98.5, 4.0])]));
+        rom.game.insert(file("Dynamic"), village_actors(&[(0x70, [-4.0, 98.5, 2.0])]));
+        let tile = "Phive/StaticCompoundBody/Mc1/Village_X0_Z0.Nin_Ounce_NVN2.bphsc.zs";
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        // (the crate 2 m further by the mod of the first layer, the torch 3 m by that of the second)
+        let both = |crate_by: usize, torch_by: usize| {
+            let mut parts = Parts::default();
+            for (kind, by, hash, value) in
+                [("Static", crate_by, "0xc0", "[6, 98.5, 4]"), ("Dynamic", torch_by, "0x70", "[-4, 98.5, 5]")]
+            {
+                let row = format!(r#"{{"op": "set", "hash": "{hash}", "path": "Translate", "value": {value}}}"#);
+                let text = format!(r#"{{"target": "{}", "placements": [{row}]}}"#, file(kind));
+                patch(&rom, &mut parts, by, &format!("patches/{kind}.json"), &text);
+            }
+            parts
+        };
+        let (crate_moved, torch_moved) = ([2.0, 0.0, 0.0], [0.0, 0.0, 3.0]);
+        for (crate_by, torch_by) in [(1, 1), (1, 2), (2, 1)] {
+            let parts = both(crate_by, torch_by);
+            // (a later start reads what the first one noted of each file)
+            for start in ["the first start", "a later one"] {
+                let made = run(&rom, &parts, &[], &[tile])[0].clone().expect("the tile is served edited");
+                let (c, t) = (body_moved(&rom.game[tile], &made, 0xc0), body_moved(&rom.game[tile], &made, 0x70));
+                let who = format!("mods {crate_by} and {torch_by}, {start}");
+                assert!(near(c, crate_moved) && near(t, torch_moved), "{who}: crate {c:?}, torch {t:?}");
+            }
+        }
+        // (the first mod ships the tile, its own patch's crate moved in it already)
+        rom.put("/mods/1/romfs/tile", &village_compound([6.0, 98.5, 4.0], [-4.0, 98.5, 2.0]));
+        let made = run(&rom, &both(1, 2), &[(tile, 1, "/mods/1/romfs/tile")], &[tile])[0].clone();
+        let made = made.expect("the first mod's tile is served edited");
+        let (c, t) = (body_moved(&rom.game[tile], &made, 0xc0), body_moved(&rom.game[tile], &made, 0x70));
+        assert!(near(c, crate_moved), "the crate where its mod baked it, not moved twice: {c:?}");
+        assert!(near(t, torch_moved), "the torch follows the other mod's patch: {t:?}");
+    }
+
+    #[test]
+    fn a_compound_is_found_by_its_map_s_placement_file() {
+        assert_eq!(
+            compounds_of("Banc/KakarikoVillage/KakarikoVillage_Child_Dynamic.bcett.byml.zs"),
+            Some(("Phive/StaticCompoundBody/KakarikoVillage".to_owned(), "KakarikoVillage_Child".to_owned()))
+        );
+        assert_eq!(
+            compounds_of("Banc/Mc1/Room_Static.bcett.byml"),
+            Some(("Phive/StaticCompoundBody/Mc1".to_owned(), "Room".to_owned()))
+        );
+        assert_eq!(compounds_of("Banc/Mc1/Room.bcett.byml.zs"), None, "not a Static or Dynamic file");
+        assert_eq!(compounds_of("Param/Room_Static.bcett.byml.zs"), None);
+        let map = "KakarikoVillage_Child";
+        assert!(compound_of_map("KakarikoVillage_Child_X3_Z4.Nin_Ounce_NVN2.bphsc.zs", map));
+        assert!(compound_of_map("KakarikoVillage_Child.Nin_Ounce_NVN2.bphsc.zs", map));
+        assert!(!compound_of_map("KakarikoVillage_Child_Alternative_X0_Z0.Nin_Ounce_NVN2.bphsc.zs", map));
+        assert!(!compound_of_map("KakarikoVillage_Adult_X0_Z0.Nin_Ounce_NVN2.bphsc.zs", map));
+        assert!(compound_of_map("kakarikovillage_child_x3_z4.nin_ounce_nvn2.bphsc.zs", map), "in any letters");
+        assert!(!compound_of_map("KakarikoVillage_Child_X3_Z4.Nin_Ounce_NVN2.bphsh.zs", map), "not a compound");
     }
 }

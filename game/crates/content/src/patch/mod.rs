@@ -93,7 +93,7 @@ pub(crate) mod value;
 
 #[cfg(feature = "runtime")]
 pub(crate) use apply::NOT_KEPT;
-pub(crate) use apply::{COPIES, TOO_MUCH, apply_counting, glob};
+pub(crate) use apply::{COPIES, TOO_MUCH, apply_counting, glob, place_hash};
 pub use apply::{apply, apply_sound_list_op, sound_list_holds, sound_list_needs};
 
 use std::collections::BTreeMap;

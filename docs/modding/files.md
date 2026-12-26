@@ -332,6 +332,29 @@ changes a path inside the placement (a `Translate`, `Rotate` or `Scale` it lacks
 first), `remove` takes it out. Choose a hash no other mod will: a content module's
 placements get one made of the mod's id.
 
+**Its collision follows.** The game bakes the bodies of a map's actors that do not move (a house's walls, a fence, a
+torch, even one of the Dynamic file) into the map's compounds (`Phive/StaticCompoundBody/<map>/<map>*.bphsc.zs`, one a
+tile of a field). When a map's placements are patched, the bodies of each placement removed or moved follow it
+(`content/src/phive/edit.rs`): a removed one's go far below, a moved one's are moved, turned and sized with it, and
+each compound that holds one is served edited (the log: `<map>: N baked bodies follow M placements removed or moved,
+in K compound files (T ms)`, T its cost as the game starts). The first start after a change of what is removed or
+moved reads every compound of the map (up to a second for the largest field) and keeps which hold one of them (in
+`modcache/files/`, told anew when any mod's patch removes or moves another placement, or the game's files change);
+later starts read only those, and a patch that removes and moves nothing reads none. A scale changed follows a body
+laid at its placement, as the game's are; on another that placement's bodies stay where they were, said in the log
+with the placement's hash, and the others in the compound follow all the same. A hash that several placements of a
+mod's whole file have is left the same way once one of them moves or goes: which one its bodies are for is not known. A
+body stays in the file it was baked in: in a field, a placement moved into another tile keeps its body in its first
+tile's compound. A compound that a patching mod ships itself (its own `romfs/` file) is served as it is, even when
+another mod's whole file takes its patch: put the bodies where your placements are. What follows is told from the
+game's own placements, so a wall another mod's whole file moved or left out follows too once the map has a patch; in a
+compound that mod ships beside its whole file, a tile the game has not among them, it follows from that file's places
+(in one a third mod ships, a body of a placement the game has not stays where it is, said in the log). A mod's whole
+placement file with no patch on it gets no following at all. A placement whose `Gyaml` is changed keeps the old
+actor's collision. A
+placement **added** gets no baked body: an actor that makes its own (a pot, a box, a chest) is solid, one the game
+only bakes (a wall piece) is not yet.
+
 A `set` with `"rail"` in place of `path` and `value` makes the placement **follow a rail** of the same file (below):
 
 ```json
