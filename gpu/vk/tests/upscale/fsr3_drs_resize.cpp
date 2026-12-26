@@ -90,9 +90,13 @@ enum PassId : size_t {
     P_PREPARE_REACTIVITY,
     P_LUMA_INSTABILITY,
     P_ACCUMULATE,
+    P_ACCUMULATE_FP16,
     kPassCount
 };
-static int PASSES[kPassCount]{};
+static constexpr int PASSES[kPassCount]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+static bool g_want_accum_fp16 = false;
+static bool g_fail_accum_fp16 = false;
+static size_t g_last_accum_pass = 0;
 constexpr uint32_t kSpdStoredMips = 6;
 constexpr VkImageSubresourceRange ALL_LEVELS{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
 #include "cut/fsr3_drs_pipeline.inc"
@@ -137,7 +141,12 @@ static void make_uniform_layout() {
     g.frame_stride = 1024;
 }
 static bool make_samplers() { return true; }
-static bool make_pipeline(Pipeline& p, int) { p.pipeline = (VkPipeline)(uintptr_t)0x6000; return true; }
+static bool make_pipeline(Pipeline& p, int pass_id) {
+    if (g_fail_accum_fp16 && pass_id == (int)P_ACCUMULATE_FP16) return false;
+    p.pipeline = (VkPipeline)(uintptr_t)0x6000;
+    return true;
+}
+static bool accum_fp16_wanted() { return g_want_accum_fp16; }
 static void free_dead() {}
 
 static void drop_image(Image& t) {
@@ -161,7 +170,10 @@ static bool make_image(Image& t, VkFormat fmt, uint32_t w, uint32_t h, uint32_t 
 }
 
 static void memory_barrier(VkCommandBuffer, VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2) {}
-static void record_pass(VkCommandBuffer, size_t, const Resource*, size_t, uint32_t, uint32_t) { dispatch_passes++; }
+static void record_pass(VkCommandBuffer, size_t pass, const Resource*, size_t, uint32_t, uint32_t) {
+    dispatch_passes++;
+    if (pass == P_ACCUMULATE || pass == P_ACCUMULATE_FP16) g_last_accum_pass = pass;
+}
 static void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo* di) {
     for (uint32_t i = 0; i < di->imageMemoryBarrierCount; i++)
         barrier_images.push_back(di->pImageMemoryBarriers[i].image);
@@ -390,4 +402,38 @@ TEST_CASE("FSR 3.1's resources at the largest render size: a resize within it ma
 
     CAPTURE(checks);
     CHECK(failures == 0);
+}
+
+TEST_CASE("FSR 3.1 accumulate_fp16 gate, selection and FP32 fallback") {
+    // Verify the exact capability + switch predicate across all (float16, int16) pairs and env_on=false.
+    CHECK(!accum_fp16_allowed(true, false, false));
+    CHECK(!accum_fp16_allowed(true, true, false));
+    CHECK(!accum_fp16_allowed(true, false, true));
+    CHECK(accum_fp16_allowed(true, true, true));
+    CHECK(!accum_fp16_allowed(false, true, true));
+
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    // Reset pipeline init state via a fresh pass run for each case: off, on, and on with pipeline failure fallback.
+    struct Case { bool want; bool fail_fp16; bool expect_fp16; size_t expect_pass; };
+    const Case cases[] = {
+        {false, false, false, P_ACCUMULATE},
+        {true, false, true, P_ACCUMULATE_FP16},
+        {true, true, false, P_ACCUMULATE},
+    };
+    for (const Case& c : cases) {
+        release();
+        g = State{};
+        g_want_accum_fp16 = c.want;
+        g_fail_accum_fp16 = c.fail_fp16;
+        g_last_accum_pass = 0;
+        reset_spies();
+        REQUIRE(prepare_sizes(1280, 720, 1920, 1080) == 2);
+        CHECK(g.accum_fp16 == c.expect_fp16);
+        CHECK(g.passes[P_ACCUMULATE].pipeline == (c.expect_pass == P_ACCUMULATE ? (VkPipeline)(uintptr_t)0x6000 : VK_NULL_HANDLE));
+        CHECK(g.passes[P_ACCUMULATE_FP16].pipeline == (c.expect_pass == P_ACCUMULATE_FP16 ? (VkPipeline)(uintptr_t)0x6000 : VK_NULL_HANDLE));
+        REQUIRE(upscale(cmd, make_inputs(1280, 720, 1920, 1080)));
+        CHECK(g_last_accum_pass == c.expect_pass);
+    }
+    g_want_accum_fp16 = false;
+    g_fail_accum_fp16 = false;
 }

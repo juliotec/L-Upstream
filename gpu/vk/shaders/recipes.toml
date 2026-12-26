@@ -168,7 +168,7 @@ builtin = [
 ]
 
 # ---- fsr3: AMD's FSR 3.1 passes (gpu/vk/shaders/fsr3_<name>_comp_spv.h) ----
-# The FidelityFX SDK ships each pass as GLSL that includes the SDK's own GPU headers, so the upscaler's eleven variants are
+# The FidelityFX SDK ships each pass as GLSL that includes the SDK's own GPU headers, so the upscaler's twelve variants are
 # its eight passes compiled with different options; frame interpolation's ten and optical flow's seven follow.
 
 # The option set the renderer records these passes under. Each one is a promise about the inputs:
@@ -198,6 +198,7 @@ variants = [
     { name = "prepare_reactivity", source = "ffx_fsr3upscaler_prepare_reactivity_pass.glsl" },
     { name = "luma_instability", source = "ffx_fsr3upscaler_luma_instability_pass.glsl" },
     { name = "accumulate", source = "ffx_fsr3upscaler_accumulate_pass.glsl" },
+    { name = "accumulate_fp16", source = "ffx_fsr3upscaler_accumulate_pass.glsl", defines = ["FFX_HALF=1", "FFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=2", "FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1"] },
     { name = "accumulate_sharpen", source = "ffx_fsr3upscaler_accumulate_pass.glsl", defines = ["FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=1"] },
     { name = "rcas", source = "ffx_fsr3upscaler_rcas_pass.glsl" },
 ]

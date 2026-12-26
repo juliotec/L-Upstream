@@ -26,6 +26,22 @@ fn every_source_the_recipes_name_is_there() {
     }
     let patched = at(&scratch.0, "patched-gpu/frameinterpolation/ffx_frameinterpolation.h");
     assert_eq!(read_text(&patched).unwrap().matches("FfxBoolean LongshotHud(").count(), 1);
+    // accumulate_fp16 overrides REPROJECT_USE_LANCZOS_TYPE=0 -> 2 without passing both -D flags, while pyramids stay FP32.
+    let accum_fp16 = jobs.iter().find(|j| j.out == "gpu/vk/shaders/fsr3_accumulate_fp16_comp_spv.h").unwrap();
+    let has = |j: &Job, flag: &str| j.args.iter().any(|a| a == flag);
+    assert!(has(accum_fp16, "-DFFX_HALF=1"));
+    assert!(has(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=2"));
+    assert!(!has(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=0"));
+    assert!(has(accum_fp16, "-DFFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1"));
+    for pyr in [
+        "gpu/vk/shaders/fsr3_luma_pyramid_comp_spv.h",
+        "gpu/vk/shaders/fsr3_luma_pyramid_nowave_comp_spv.h",
+        "gpu/vk/shaders/fsr3_shading_change_pyramid_comp_spv.h",
+        "gpu/vk/shaders/fsr3_shading_change_pyramid_nowave_comp_spv.h",
+    ] {
+        let j = jobs.iter().find(|j| j.out == pyr).unwrap();
+        assert!(!has(j, "-DFFX_HALF=1"), "{pyr} must stay FP32 (empty SpdLoadH/SpdStoreH stubs)");
+    }
 }
 
 #[test]

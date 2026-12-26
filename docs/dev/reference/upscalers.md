@@ -826,6 +826,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | Switch | Effect |
 |---|---|
 | `RX_VK_DLSS`, `RX_VK_FSR`, `RX_VK_FSR4`, `RX_VK_XESS` | Force or forbid an engine for one run, over the Upscaler row |
+| `RX_VK_FSR3_ACCUM_FP16=0` | FSR 3.1 accumulate in FP32 with reference Lanczos2 instead of FP16 with approximate Lanczos2 |
 | `RX_VK_FSR3_CHAIN=0` | FSR 3.1 on its own inputs instead of the chain |
 | `RX_VK_DLSS_PRESET` | A DLSS preset letter (or `0`) over the DLSS model row ([models](#dlss-models)) |
 | `RX_VK_DLSS_LOG=1` | NGX's own lines in the game's log ([which are harmless](#dlsss-log-and-memory)) |

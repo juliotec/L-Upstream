@@ -29,3 +29,8 @@ why = "cached compute programs run the one-shot WMMA16 fit check when read from 
 file = "gpu/vk/vk_coopmat.cpp"
 has = ["dev.coopmat_ready.store(true, std::memory_order_release);"]
 why = "left_out_path() and program_software_known() wait until coopmat_init() has finalized device matrix settings"
+
+[[rule]]
+file = "gpu/vk/vk_fsr3.cpp"
+has = ['env_on_or("RX_VK_FSR3_ACCUM_FP16", 1)', "accum_fp16_allowed(enabled, dev.vk12.shaderFloat16, dev.features.shaderInt16)"]
+why = "accumulate_fp16 respects all bool off values of RX_VK_FSR3_ACCUM_FP16 and gates on both Float16 and Int16 capabilities"

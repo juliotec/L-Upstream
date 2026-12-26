@@ -359,7 +359,15 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                         let rel = format!("{}/{}", family.passes, v.source);
                         let mut args: Vec<OsString> = vec!["-S".into(), "comp".into()];
                         args.extend(includes.iter().cloned());
-                        args.extend(defines(&family.options));
+                        let overridden: BTreeSet<&str> =
+                            v.defines.iter().map(|d| d.split('=').next().unwrap_or(d)).collect();
+                        args.extend(
+                            family
+                                .options
+                                .iter()
+                                .filter(|o| !overridden.contains(o.split('=').next().unwrap_or(o)))
+                                .map(|d| format!("-D{d}").into()),
+                        );
                         args.extend(defines(&v.defines));
                         if !default.is_empty() && !v.defines.iter().any(|d| d.starts_with(default)) {
                             args.push(format!("-D{default}=0").into());

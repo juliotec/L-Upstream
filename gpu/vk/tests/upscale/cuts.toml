@@ -30,7 +30,7 @@ block = "struct State {"
 [fsr3_drs_prepare]
 source = "gpu/vk/vk_fsr3.cpp"
 parts = [{block = "std::vector<Image*> all_images()"}, {block = "bool dynamic_render_size()"}, {block = "bool reusable("},
-         {block = "bool prepare("}]
+         {block = "bool accum_fp16_allowed("}, {block = "bool prepare("}]
 
 [fsr3_drs_upscale]
 source = "gpu/vk/vk_fsr3.cpp"
