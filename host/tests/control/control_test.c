@@ -366,7 +366,11 @@ typedef struct {
     size_t n;
 } Client;
 
+static const char *hear_why = "ok";
+static int hear_err;
+static long long hear_elapsed_ms;
 #ifdef _WIN32
+static long long mono_ms(void) { return (long long)GetTickCount64(); }
 static Client *dial(void) {
     Client *c = (Client *)calloc(1, sizeof *c);
     for (int i = 0; i < 500; i++) {   /* (the bridge has one instance waiting at a time: busy ones are waited for) */
@@ -382,24 +386,50 @@ static void say_raw(Client *c, const void *p, size_t n) {
     DWORD wrote = 0;
     CHECK(WriteFile(c->h, p, (DWORD)n, &wrote, NULL) && wrote == n);
 }
-/* bytes waiting, ms at most: 1 some, 0 none yet, -1 the bridge's end closed */
+/* bytes waiting, ms at most: 1 some, 0 none yet, -1 the bridge's end closed or errored */
 static int wait_readable(Client *c, int ms) {
-    for (int waited = 0;; waited++) {
+    const long long t0 = mono_ms();
+    for (;;) {
         DWORD avail = 0;
-        if (!PeekNamedPipe(c->h, NULL, 0, NULL, &avail, NULL)) return -1;
+        if (!PeekNamedPipe(c->h, NULL, 0, NULL, &avail, NULL)) {
+            const DWORD err = GetLastError();
+            hear_err = (int)err;
+            hear_why = err == ERROR_BROKEN_PIPE ? "eof" : "poll_err";
+            return -1;
+        }
         if (avail) return 1;
-        if (waited >= ms) return 0;
+        if (mono_ms() - t0 >= ms) return 0;
         sleep_ms(1);
     }
 }
 static long read_some(Client *c, void *p, size_t n) {
     DWORD avail = 0, got = 0;
-    if (!PeekNamedPipe(c->h, NULL, 0, NULL, &avail, NULL) || !avail) return -1;
-    if (!ReadFile(c->h, p, (DWORD)(avail < n ? avail : n), &got, NULL)) return -1;
+    if (!PeekNamedPipe(c->h, NULL, 0, NULL, &avail, NULL)) {
+        const DWORD err = GetLastError();
+        hear_err = (int)err;
+        hear_why = err == ERROR_BROKEN_PIPE ? "eof" : "read_err";
+        return -1;
+    }
+    if (!avail) {
+        hear_err = 0;
+        hear_why = "empty_peek";
+        return -1;
+    }
+    if (!ReadFile(c->h, p, (DWORD)(avail < n ? avail : n), &got, NULL)) {
+        const DWORD err = GetLastError();
+        hear_err = (int)err;
+        hear_why = err == ERROR_BROKEN_PIPE ? "eof" : "read_err";
+        return -1;
+    }
     return (long)got;
 }
 static void hangup(Client *c) { CloseHandle(c->h), free(c); }
 #else
+static long long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
 static Client *dial(void) {
     Client *c = (Client *)calloc(1, sizeof *c);
     c->fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -413,14 +443,32 @@ static void say_raw(Client *c, const void *p, size_t n) { CHECK(write(c->fd, p, 
 static int wait_readable(Client *c, int ms) {
     struct pollfd p = {c->fd, POLLIN, 0};
     const int r = poll(&p, 1, ms);
-    return r < 0 ? -1 : r > 0;
+    if (r < 0) {
+        hear_err = errno;
+        hear_why = "poll_err";
+        return -1;
+    }
+    return r > 0;
 }
-static long read_some(Client *c, void *p, size_t n) { return (long)read(c->fd, p, n); }
+static long read_some(Client *c, void *p, size_t n) {
+    const long r = (long)read(c->fd, p, n);
+    if (r == 0) {
+        hear_err = 0;
+        hear_why = "eof";
+    } else if (r < 0) {
+        hear_err = errno;
+        hear_why = "read_err";
+    }
+    return r;
+}
 static void hangup(Client *c) { close(c->fd), free(c); }
 #endif
 static void say(Client *c, const char *s) { say_raw(c, s, strlen(s)); }
-/* one line (without the newline), waiting ms at most: 0 when none came */
+/* one line (without the newline), waiting ms at most: 0 when none came (hear_why/hear_err/hear_elapsed_ms set) */
 static int hear(Client *c, char *out, size_t cap, int ms) {
+    const long long t0 = mono_ms();
+    hear_why = "ok";
+    hear_err = 0;
     for (;;) {
         char *nl = (char *)memchr(c->pend, '\n', c->n);
         if (nl) {
@@ -430,24 +478,51 @@ static int hear(Client *c, char *out, size_t cap, int ms) {
             out[n] = 0;
             memmove(c->pend, nl + 1, c->n - n - 1);
             c->n -= n + 1;
+            hear_elapsed_ms = mono_ms() - t0;
             return 1;
         }
-        if (wait_readable(c, ms) <= 0) return 0;
+        const long long left = ms - (mono_ms() - t0);
+        if (left <= 0) {
+            hear_why = "timeout", hear_err = 0;
+            hear_elapsed_ms = mono_ms() - t0;
+            return 0;
+        }
+        const int w = wait_readable(c, (int)left);
+        if (w <= 0) {
+            if (w == 0) hear_why = "timeout", hear_err = 0;
+            hear_elapsed_ms = mono_ms() - t0;
+            return 0;
+        }
         const long r = read_some(c, c->pend + c->n, sizeof c->pend - c->n);
-        if (r <= 0) return 0;
+        if (r <= 0) {
+            hear_elapsed_ms = mono_ms() - t0;
+            return 0;
+        }
         c->n += (size_t)r;
     }
 }
+/* receive one line with a busy-runner floor of 10 s, printing label, elapsed time, and failure cause on error */
+static void hear_reply(Client *c, char *out, size_t cap, int ms, const char *label, int line) {
+    const int wait_ms = ms < 10000 ? 10000 : ms;
+    if (!hear(c, out, cap, wait_ms)) {
+        char msg[256];
+        snprintf(msg, sizeof msg, "hear(%s, %lld ms / limit %d ms): %s (err %d)", label, hear_elapsed_ms, wait_ms,
+                 hear_why, hear_err);
+        check_failed(line, msg);
+    }
+}
+#define HEAR_REPLY(c, out, cap, ms, label) hear_reply(c, out, cap, ms, label, __LINE__)
 /* the reply with this id (events and other replies skipped) */
-static void ask(Client *c, const char *req, const char *id_text, char *out, size_t cap, int ms) {
+static void ask_at(Client *c, const char *req, const char *id_text, char *out, size_t cap, int ms, int line) {
     say(c, req);
     char want[64];
     snprintf(want, sizeof want, "{\"id\":%s,", id_text);
     for (;;) {
-        CHECK(hear(c, out, cap, ms));
+        hear_reply(c, out, cap, ms, id_text, line);
         if (!strncmp(out, want, strlen(want))) return;
     }
 }
+#define ask(c, req, id_text, out, cap, ms) ask_at(c, req, id_text, out, cap, ms, __LINE__)
 /* status until its line has want (and want2, if given), asked again for at most ms: its game state is the one the
    bridge's thread samples every 100 ms, so a change shows within that, not at the next frame */
 static void status_until(Client *c, const char *id_text, const char *want, const char *want2, char *out, size_t cap,
@@ -461,17 +536,20 @@ static void status_until(Client *c, const char *id_text, const char *want, const
     }
 }
 /* the replies with these two ids, whichever comes first (events and other replies skipped) */
-static void hear_two(Client *c, const char *id_a, char *a, const char *id_b, char *b, size_t cap, int ms) {
-    char want_a[64], want_b[64], line[8192];
+static void hear_two_at(Client *c, const char *id_a, char *a, const char *id_b, char *b, size_t cap, int ms, int line) {
+    char want_a[64], want_b[64], line_buf[8192], label[128];
     snprintf(want_a, sizeof want_a, "{\"id\":%s,", id_a);
     snprintf(want_b, sizeof want_b, "{\"id\":%s,", id_b);
+    snprintf(label, sizeof label, "ids=%s,%s", id_a, id_b);
     a[0] = b[0] = 0;
     while (!a[0] || !b[0]) {
-        CHECK(hear(c, line, sizeof line, ms));
-        if (!strncmp(line, want_a, strlen(want_a))) snprintf(a, cap, "%s", line);
-        if (!strncmp(line, want_b, strlen(want_b))) snprintf(b, cap, "%s", line);
+        const char *waiting = a[0] ? id_b : b[0] ? id_a : label;
+        hear_reply(c, line_buf, sizeof line_buf, ms, waiting, line);
+        if (!strncmp(line_buf, want_a, strlen(want_a))) snprintf(a, cap, "%s", line_buf);
+        if (!strncmp(line_buf, want_b, strlen(want_b))) snprintf(b, cap, "%s", line_buf);
     }
 }
+#define hear_two(c, id_a, a, id_b, b, cap, ms) hear_two_at(c, id_a, a, id_b, b, cap, ms, __LINE__)
 static long long num_after(const char *s, const char *key) {
     const char *p = strstr(s, key);
     CHECK(p);
@@ -859,7 +937,8 @@ int main(int argc, char **argv) {
 
     /* malformed requests: an error, and the connection goes on */
     say(c, "{not json\n");
-    CHECK(hear(c, line, sizeof line, 2000) && strstr(line, "\"id\":null") && strstr(line, "\"error\":\"bad_json\""));
+    HEAR_REPLY(c, line, sizeof line, 2000, "bad_json");
+    CHECK(strstr(line, "\"id\":null") && strstr(line, "\"error\":\"bad_json\""));
     ask(c, "{\"id\":\"x\",\"cmd\":\"fly\"}\n", "\"x\"", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"unknown_cmd\""));
     /* (a game that cannot start again: relaunch refused, and the connection goes on) */
@@ -905,7 +984,8 @@ int main(int argc, char **argv) {
     ask(c, "{\"id\":\"p7\",\"cmd\":\"pointer\",\"x\":1,\"y\":1,\"button\":\"side\"}\n", "\"p7\"", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"bad_request\"") && ptr_calls == calls);
     say(c, "[1,2]\n");
-    CHECK(hear(c, line, sizeof line, 2000) && strstr(line, "\"error\":\"bad_request\""));
+    HEAR_REPLY(c, line, sizeof line, 2000, "bad_request");
+    CHECK(strstr(line, "\"error\":\"bad_request\""));
     ask(c, "{\"id\":{\"a\":[1,true]}}\n", "{\"a\":[1,true]}", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"bad_request\""));
     ask(c, "{\"id\":2,\"cmd\":\"press\",\"buttons\":\"A+NOPE\"}\n", "2", line, sizeof line, 2000);
@@ -942,7 +1022,8 @@ int main(int argc, char **argv) {
         memset(big, 'x', sizeof big);
         say_raw(c, big, sizeof big);
         say(c, "\n");
-        CHECK(hear(c, line, sizeof line, 2000) && strstr(line, "\"error\":\"too_long\""));
+        HEAR_REPLY(c, line, sizeof line, 2000, "too_long");
+        CHECK(strstr(line, "\"error\":\"too_long\""));
         ask(c, "{\"id\":4,\"cmd\":\"status\"}\n", "4", line, sizeof line, 2000);
         CHECK(strstr(line, "\"ok\":true"));
     }
@@ -1020,7 +1101,8 @@ int main(int argc, char **argv) {
         CHECK(seen_buttons[fake_frame() - 2] == ((1u << 2) | (1u << 9)));   /* (X and ZR still held, Y let go) */
         ask(c, "{\"id\":1402,\"cmd\":\"release\",\"all\":true}\n", "1402", line, sizeof line, 2000);
         CHECK(strstr(line, "\"released\":2,\"all\":true"));
-        CHECK(hear(other, line, sizeof line, 2000) && strstr(line, "\"id\":2") && strstr(line, "\"error\":\"cancelled\""));
+        HEAR_REPLY(other, line, sizeof line, 2000, "id=2 cancelled");
+        CHECK(strstr(line, "\"id\":2") && strstr(line, "\"error\":\"cancelled\""));
         wait_frames(3);
         CHECK(seen_buttons[fake_frame() - 2] == 0);
         hangup(other);
@@ -1031,7 +1113,8 @@ int main(int argc, char **argv) {
         Client *half = dial();
         say(half, "{\"id\":1,\"cmd\":\"wait\",\"event\":\"present\",\"frames\":20}\n");
         CHECK(shutdown(half->fd, SHUT_WR) == 0);
-        CHECK(hear(half, line, sizeof line, 3000) && strstr(line, "\"id\":1,\"ok\":true"));
+        HEAR_REPLY(half, line, sizeof line, 3000, "half-close id=1");
+        CHECK(strstr(line, "\"id\":1,\"ok\":true"));
         char rest[16];
         CHECK(wait_readable(half, 2000) > 0 && read_some(half, rest, sizeof rest) == 0);   /* (then closed) */
         hangup(half);
@@ -1050,14 +1133,17 @@ int main(int argc, char **argv) {
     ask(c, "{\"id\":14,\"cmd\":\"wait\",\"event\":\"state\",\"state\":\"menu\",\"timeout\":5}\n", "14", line, sizeof line, 6000);
     CHECK(strstr(line, "\"ok\":true"));
     draws_per_frame = 900;   /* play */
-    CHECK(hear(c, line, sizeof line, 6000) && strstr(line, "\"id\":13") && strstr(line, "\"state\":\"play\""));
+    HEAR_REPLY(c, line, sizeof line, 6000, "id=13 play");
+    CHECK(strstr(line, "\"id\":13") && strstr(line, "\"state\":\"play\""));
     say(c, "{\"id\":15,\"cmd\":\"wait\",\"event\":\"loading_start\",\"timeout\":5}\n");
     say(c, "{\"id\":16,\"cmd\":\"wait\",\"event\":\"loading_end\",\"timeout\":5}\n");
     sleep_ms(100);
     draws_per_frame = 5;   /* loading */
-    CHECK(hear(c, line, sizeof line, 6000) && strstr(line, "\"id\":15") && strstr(line, "\"state\":\"loading\""));
+    HEAR_REPLY(c, line, sizeof line, 6000, "id=15 loading");
+    CHECK(strstr(line, "\"id\":15") && strstr(line, "\"state\":\"loading\""));
     draws_per_frame = 1000;
-    CHECK(hear(c, line, sizeof line, 6000) && strstr(line, "\"id\":16") && strstr(line, "\"state\":\"play\""));
+    HEAR_REPLY(c, line, sizeof line, 6000, "id=16 play");
+    CHECK(strstr(line, "\"id\":16") && strstr(line, "\"state\":\"play\""));
     ask(c, "{\"id\":17,\"cmd\":\"wait\",\"event\":\"sunrise\"}\n", "17", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"bad_request\""));
 
@@ -1241,14 +1327,16 @@ int main(int argc, char **argv) {
         CHECK(strstr(r75, "\"ok\":true") && strstr(r75, "\"teleport\":1") && strstr(r75, "\"child\":\"HyruleField_Child\"") &&
               strstr(r75, "\"sent\":true,\"map\":\"HyruleField_Child\",\"accepted\":true"));
         CHECK(strstr(r74, "\"ok\":true") && strstr(r74, "\"map\":\"HyruleField_Child\""));
-        CHECK(hear(sub, line, sizeof line, 2000) && strstr(line, "\"event\":\"map\"") &&
+        HEAR_REPLY(sub, line, sizeof line, 2000, "event map");
+        CHECK(strstr(line, "\"event\":\"map\"") &&
               strstr(line, "\"map\":\"HyruleField_Child\",\"from\":null"));
         say(c, "{\"id\":76,\"cmd\":\"wait\",\"event\":\"map\",\"timeout\":5}\n");   /* (any other map) */
         say(c, "{\"id\":77,\"cmd\":\"teleport\",\"to\":0}\n");
         hear_two(c, "76", r74, "77", r75, sizeof r74, 5000);
         CHECK(strstr(r74, "\"ok\":true") && strstr(r74, "\"map\":\"KokiriForest_Child\""));
         CHECK(strstr(r75, "\"sent\":true"));
-        CHECK(hear(sub, line, sizeof line, 2000) && strstr(line, "\"from\":\"HyruleField_Child\""));
+        HEAR_REPLY(sub, line, sizeof line, 2000, "event map from");
+        CHECK(strstr(line, "\"from\":\"HyruleField_Child\""));
         /* refused by the game (no child map there): said, with the game's reason, not left to a wait map's timeout */
         ask(c, "{\"id\":771,\"cmd\":\"teleport\",\"to\":2}\n", "771", line, sizeof line, 3000);
         CHECK(strstr(line, "\"error\":\"refused\"") && strstr(line, "no map for the child"));
@@ -1262,7 +1350,8 @@ int main(int argc, char **argv) {
         sleep_ms(30);
         ask(c, "{\"id\":774,\"cmd\":\"teleport\",\"to\":0,\"wait\":false}\n", "774", line, sizeof line, 3000);
         CHECK(strstr(line, "\"ok\":true") && strstr(line, "\"sent\":null"));
-        CHECK(hear(c, line, sizeof line, 3000) && strstr(line, "\"id\":773") && strstr(line, "\"error\":\"cancelled\""));
+        HEAR_REPLY(c, line, sizeof line, 3000, "id=773 cancelled");
+        CHECK(strstr(line, "\"id\":773") && strstr(line, "\"error\":\"cancelled\""));
         teleport_held = 0;
         wait_frames(5);
         ask(c, "{\"id\":78,\"cmd\":\"status\"}\n", "78", line, sizeof line, 2000);
@@ -1302,7 +1391,8 @@ int main(int argc, char **argv) {
         say(c, "{\"id\":795,\"cmd\":\"age\"}\n");
         sleep_ms(30);
         ask(c, "{\"id\":796,\"cmd\":\"teleport\",\"to\":0,\"wait\":false}\n", "796", line, sizeof line, 3000);
-        CHECK(hear(c, line, sizeof line, 3000) && strstr(line, "\"id\":795") && strstr(line, "\"error\":\"cancelled\""));
+        HEAR_REPLY(c, line, sizeof line, 3000, "id=795 cancelled");
+        CHECK(strstr(line, "\"id\":795") && strstr(line, "\"error\":\"cancelled\""));
         teleport_held = 0;
         wait_frames(5);
         /* without waiting, the reply is at once; the switch back to the child then happens at the next update */
