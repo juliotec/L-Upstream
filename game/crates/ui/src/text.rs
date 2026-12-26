@@ -5,8 +5,12 @@
 //!
 //! **Fonts.** Atkinson Hyperlegible Next (regular and bold, `third_party/fonts/atkinson-hyperlegible-next`, the
 //! Launcher's body font) is built in and first, Libertinus Sans (regular and bold, `third_party/fonts/libertinus`) built
-//! in after it for the letters it lacks. A font the host adds ([`Fonts::add`]: the game's menu font) joins the family
-//! list after them, so a letter neither has is looked up in the next; a text whose style asks for [`TextFont::Game`]
+//! in after it for the letters it lacks, Noto Color Emoji (`third_party/noto-color-emoji`) last for the emoji no other
+//! font has (drawn from its CBDT bitmap strikes, in colour, onto the [`Atlas`](crate::atlas::Atlas)'s RGBA8 pages), and
+//! kept last however many fonts join later (4355: its own map has digits, © and ™, so a text's fonts are all tried
+//! before it). A font the host adds ([`Fonts::add`]: the game's menu font) joins the family list after them, so a
+//! letter neither has
+//! is looked up in the next; a text whose style asks for [`TextFont::Game`]
 //! has the host's fonts first instead (the game's menu fonts, the one nearest its weight first). The system's fonts for CJK, Arabic and Hebrew
 //! ([`Fonts::add_system_fallbacks`], the paths `gpu/vk/vk_paint.cpp`'s `kScriptFonts` reads and a few more) are read
 //! once, the first time a text needs them, and are fontique's fallbacks for their scripts only, tried after the family
@@ -39,6 +43,9 @@ const LONGSHOT_DISPLAY: &[u8] = include_bytes!("../../../../builder/crates/ui/fo
 const LIBERTINUS: &[u8] = include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSans-Regular.ttf");
 /// Libertinus Sans, bold.
 const LIBERTINUS_BOLD: &[u8] = include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSans-Bold.ttf");
+/// Noto Color Emoji: the emoji, built in last (`third_party/noto-color-emoji`: CBDT bitmap strikes the
+/// [`Atlas`](crate::atlas::Atlas) draws onto its RGBA8 pages); a letter another font has stays that font's.
+const EMOJI: &[u8] = include_bytes!("../../../../third_party/noto-color-emoji/NotoColorEmoji.ttf");
 
 /// A CJK font's language: the shapes it gives a Han letter, and the scripts it is tried first for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +205,8 @@ pub struct Fonts {
     host: Vec<(String, Vec<f32>)>,
     /// How many of [`host_fonts`]' fonts were added ([`Fonts::sync_host`]).
     host_seen: usize,
+    /// Noto Color Emoji's family: kept the last of [`families`], however the host's fonts join (4355).
+    emoji: Option<String>,
     /// The system's fallbacks were read (or tried).
     system_read: bool,
     /// They may be read when a text needs them.
@@ -246,6 +255,7 @@ impl Fonts {
             display: None,
             host: Vec::new(),
             host_seen: 0,
+            emoji: None,
             system_read: false,
             system_auto: true,
             density: 1.0,
@@ -255,6 +265,8 @@ impl Fonts {
         f.register(Blob::new(Arc::new(ATKINSON_BOLD)));
         f.register(Blob::new(Arc::new(LIBERTINUS)));
         f.register(Blob::new(Arc::new(LIBERTINUS_BOLD)));
+        f.register(Blob::new(Arc::new(EMOJI)));
+        f.emoji = f.families.last().cloned();
         f
     }
 
@@ -371,6 +383,15 @@ impl Fonts {
             {
                 self.families.push(name);
             }
+        }
+        // (4355): the emoji font stays the last family every text is given, whatever joins later. A family
+        // before the host's answers the host's letters from its own map first, and Noto has digits, (c) and (TM).
+        if let Some(emoji) = self.emoji.clone()
+            && let Some(i) = self.families.iter().position(|n| *n == emoji)
+            && i + 1 != self.families.len()
+        {
+            let name = self.families.remove(i);
+            self.families.push(name);
         }
         self.stack = FontFamily::List(Cow::Owned(
             self.families.iter().map(|n| FontFamilyName::Named(Cow::Owned(n.clone()))).collect(),
@@ -1289,7 +1310,7 @@ mod tests {
     #[test]
     fn atkinson_then_libertinus_are_built_in_and_a_layout_has_a_stable_size() {
         let mut f = fonts();
-        assert_eq!(f.families(), ["Atkinson Hyperlegible Next", "Libertinus Sans"]);
+        assert_eq!(f.families(), ["Atkinson Hyperlegible Next", "Libertinus Sans", "Noto Color Emoji"]);
         let a = layout(&mut f, "Hello, Hyrule", &style(), 1.0);
         let b = layout(&mut f, "Hello, Hyrule", &style(), 2.0);
         let (w, h) = a.size();
@@ -1332,6 +1353,56 @@ mod tests {
         // (a letter the host's lack: from the UI's, as any text's; the rupee sign is Atkinson's alone)
         let (names, missing) = run_families(&layout(&mut f, "Tune \u{20b9}", &game(&bold), 1.0));
         assert!(!missing && names.contains(&"Atkinson Hyperlegible Next".to_string()), "{names:?}");
+    }
+
+    /// A mounted HUD `Text` and a notice's card both go through this stack: emoji must draw, not fall to
+    /// the missing glyph (issue #4355).
+    #[test]
+    fn emoji_come_from_the_bundled_emoji_font() {
+        let mut f = fonts();
+        let (names, missing) = run_families(&layout(&mut f, "\u{1F384} test \u{2744}", &style(), 1.0));
+        assert!(!missing, "an emoji no font has is drawn as a box: {names:?}");
+        assert!(names.contains(&"Noto Color Emoji".to_string()), "{names:?}");
+        assert!(names.contains(&"Atkinson Hyperlegible Next".to_string()), "the words stay the body font's: {names:?}");
+        // (and in a text that asks for the game's own fonts, which a notice's card is: the host's first,
+        //  the emoji reached after them)
+        f.add(SERIF_600.to_vec());
+        let game = TextStyle { font: TextFont::Game, ..style() };
+        let (names, missing) = run_families(&layout(&mut f, "\u{1F384} tune", &game, 1.0));
+        assert!(!missing, "{names:?}");
+        assert!(names.contains(&"Noto Color Emoji".to_string()), "reached after the host's: {names:?}");
+    }
+
+    /// The family list of a text of `font`, in the order they are tried (what `stack_for` gives).
+    fn stack_names(f: &mut Fonts, font: TextFont) -> Vec<String> {
+        let FontFamily::List(names) = f.stack_for(font, 400.0) else {
+            panic!("every text gets a list");
+        };
+        names
+            .iter()
+            .map(|n| match n {
+                FontFamilyName::Named(name) => name.to_string(),
+                FontFamilyName::Generic(g) => format!("{g:?}"),
+            })
+            .collect()
+    }
+
+    /// The promise (`docs/modding/ui.md`): the emoji font is the family every text is tried last. It is registered
+    /// last, but the host's fonts join the list too (the game's menu font) — and a family that ends up before them
+    /// answers their letters first, since Noto has digits, © and ™ of its own (review 4680 F1).
+    #[test]
+    fn the_emoji_font_stays_last_when_the_host_adds_fonts() {
+        let mut f = fonts();
+        f.add(SERIF_600.to_vec());
+        assert_eq!(
+            f.families(),
+            ["Atkinson Hyperlegible Next", "Libertinus Sans", "Libertinus Serif", "Noto Color Emoji"],
+            "the host's font joins before the emoji, not after it"
+        );
+        for font in [TextFont::Ui, TextFont::Display, TextFont::Game] {
+            let stack = stack_names(&mut f, font);
+            assert_eq!(stack.last().map(String::as_str), Some("Noto Color Emoji"), "{font:?}: {stack:?}");
+        }
     }
 
     #[test]

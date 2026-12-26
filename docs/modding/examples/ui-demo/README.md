@@ -7,7 +7,9 @@ What it shows:
 - `styles()` with state blocks (`hover`, `focus`, `selected`) and the theme's tokens (`$accent`, `$space.3`), and
   logical properties (`inlineSize`, `paddingInline`);
 - a HUD root mounted with `{ surface: "hud", region: "top-left" }`, an Arabic label right to left (`direction: "rtl"`)
-  and a Japanese one, shaped by the game;
+  and a Japanese one, shaped by the game, and a label of emoji (the tree, the flake, the heart) drawn in colour from
+  the game's emoji font;
+- `notify(text, { key })` from a button: a notice, with an emoji in it, as every mod's notices look;
 - a window of the kit's `Card`, `Section`, `Checkbox`, `Button`, `TextInput`, and a virtualised `List` of 10,000 rows,
   each a `Pressable` (only the rows that show are rendered);
 - [test/ui.test.ts](test/ui.test.ts): `game.ui`'s real layout, the list's rows, the D-pad, and a snapshot.

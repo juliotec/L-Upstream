@@ -184,7 +184,8 @@ game/DESIGN.md, "Styles"; the types say each):
   `wordSpacing`, `font`, `textAlign`, `textWrapMode`. `font` is which fonts come first: `"ui"`, the UI's own (Atkinson
   Hyperlegible Next, the default), or `"game"`, the game's menu fonts, read from the player's own files (the one
   nearest the text's weight first: its DemiBold for a bold text); where those files have none, the UI's. A letter the
-  first lacks comes from the rest, as any text's. A mod never gets the fonts themselves, only the choice.
+  first lacks comes from the rest, as any text's. Emoji are drawn in colour from the bundled Noto Color Emoji, which
+  comes last: a letter any other font has stays that font's. A mod never gets the fonts themselves, only the choice.
   `fontVariantNumeric: "tabular"` makes every digit as wide as the others (the font's tabular figures, where it has
   them), so a number that changes does not shift;
 - **the visual**: `background`, `borderColor`, `borderRadius` (one length, or `{ topLeft, topRight, bottomRight,

@@ -9,9 +9,12 @@
 //!   pixel), sub-pixel x position (in quarters of a pixel: 4 buckets), faux bold, and the font's variation coordinates.
 //!   Hinting is off: the glyphs keep their shapes at any size, as the layout measured them. Faux bold moves each
 //!   contour's points out along their corners' bisectors (FreeType's `FT_Outline_EmboldenXY`, as swash did).
-//! - **One font reader.** The outlines are skrifa's, the same version parley shapes with, so the binary carries one
-//!   font reader. A colour glyph (COLR layers, a bitmap strike) is drawn as its outline glyph, a coverage mask in the
-//!   text's colour: no font the game reads has colour glyphs, and the RGBA8 pages wait for one that does.
+//! - **One font reader.** The outlines and the bitmap strikes are skrifa's, the same version parley shapes with, so
+//!   the binary carries one font reader. A colour glyph (COLR layers, a bitmap strike) of a font that also has
+//!   outlines is drawn as its outline glyph, a coverage mask in the text's colour. A glyph with no outline at all —
+//!   an emoji of the bundled Noto Color Emoji — is drawn from its bitmap strike instead: decoded (a PNG, or a raw
+//!   32-bit picture), scaled from the strike's one ppem to the size drawn, and put on an RGBA8 page for an IMAGE
+//!   quad.
 //! - **Eviction.** Each page remembers the frame it was last drawn from ([`Atlas::begin_frame`]). With every page of a
 //!   format full and the cap of pages reached, the page drawn from longest ago, and not this frame, is cleared and taken
 //!   again under a new id (the old id listed as dropped, so the renderer lets its texture go); its glyphs are forgotten
@@ -338,6 +341,10 @@ pub struct Atlas {
     /// The same, by key: a glyph that found no room in a frame finds none later in it (every page is drawn from in the
     /// frame, and fills), so it is not rasterised again.
     missing: HashMap<Key, Miss>,
+    /// Font glyphs found to have no outline at all: the ones drawn from bitmap strikes. Their pictures care for
+    /// none of the sub-pixel bucket, the synthetic bold or the variation coordinates, so once a glyph is known
+    /// here its key folds those parts away: a scrolled line of emoji caches one entry, not one per bucket.
+    bitmap_only: HashSet<(u64, u32, u32)>,
 }
 
 impl std::fmt::Debug for Atlas {
@@ -379,6 +386,7 @@ impl Atlas {
             repacks: 0,
             misses: Vec::new(),
             missing: HashMap::new(),
+            bitmap_only: HashSet::new(),
         }
     }
 
@@ -635,6 +643,14 @@ impl Atlas {
             bold,
             coords: hash_coords(coords),
         };
+        // (a glyph known to draw from bitmap strikes has one picture for every sub-pixel bucket, bold state
+        //  and coordinate set: fold those key parts away for it, or a scrolled line of emoji would hold one
+        //  entry per bucket each crowding the colour pages)
+        let key = if self.bitmap_only.contains(&(key.blob, key.index, key.glyph)) {
+            Key { x: 0, bold: false, coords: 0, ..key }
+        } else {
+            key
+        };
         self.lookup(key, |a| a.rasterise(&key, font, coords))
     }
 
@@ -675,9 +691,14 @@ impl Atlas {
     /// (the font unreadable, the glyph too large, or no room).
     fn rasterise(&mut self, key: &Key, font: &parley::FontData, coords: &[i16]) -> Option<Entry> {
         let fref = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
-        let glyph = fref.outline_glyphs().get(GlyphId::new(key.glyph))?;
         #[allow(clippy::cast_precision_loss)]
         let size = key.size as f32 / 4.0;
+        // (the emoji and its like: a glyph with no outline at all draws from its font's bitmap strikes, if it has
+        //  them; a font that has outlines keeps drawing its colour glyphs as outlines, in the text's colour)
+        let Some(glyph) = fref.outline_glyphs().get(GlyphId::new(key.glyph)) else {
+            self.bitmap_only.insert((key.blob, key.index, key.glyph));
+            return self.rasterise_bitmap(key, &fref, size);
+        };
         let coords: Vec<NormalizedCoord> = coords.iter().map(|&c| NormalizedCoord::from_bits(c)).collect();
         self.outline.clear();
         glyph.draw(DrawSettings::unhinted(Size::new(size), LocationRef::new(&coords)), &mut self.outline).ok()?;
@@ -720,6 +741,63 @@ impl Atlas {
         page.glyphs += 1;
         page.area += texels(w, h);
         Some(Entry { page: page.id, x, y, w, h, left: placement.left, top: placement.top, colour: false })
+    }
+
+    /// Glyph `key`'s bitmap strike, of a font with no outline for it, at `size` pixels: decoded, scaled from the
+    /// strike's ppem and put on a colour page — its entry (`page` 0 when the strike has no pixels), `None` when the
+    /// font has no strikes, its glyph has no strike at any size, its picture cannot be read, or it fits nowhere. A
+    /// strike draws as it is: the sub-pixel buckets and faux bold of the [`Key`] are ignored (they cost a further
+    /// copy of the same picture, never a further shape).
+    fn rasterise_bitmap(&mut self, key: &Key, fref: &skrifa::FontRef, size: f32) -> Option<Entry> {
+        // (a bitmap strike is one picture for every sub-pixel bucket, bold state and coordinate set: work off
+        //  the folded key, so the first ask, however oddly placed, is the only one that decodes and packs)
+        let base = Key { x: 0, bold: false, coords: 0, ..*key };
+        if let Some(&seen) = self.glyphs.get(&base) {
+            return Some(seen);
+        }
+        let bmp = skrifa::bitmap::BitmapStrikes::new(fref).glyph_for_size(Size::new(size), GlyphId::new(key.glyph))?;
+        // (the strike's picture at its own ppem: CBDT and sbix strikes are PNGs; a 32-bit CBDT strike that is not
+        //  one is raw premultiplied BGRA; a 1- to 8-bit mask strike is no picture these pages hold)
+        let (pw, ph, src) = match &bmp.data {
+            skrifa::bitmap::BitmapData::Png(bytes) => png_rgba(bytes)?,
+            skrifa::bitmap::BitmapData::Bgra(bytes) => (bmp.width, bmp.height, bgra_rgba(bytes)?),
+            skrifa::bitmap::BitmapData::Mask(_) => return None,
+        };
+        if pw == 0 || ph == 0 {
+            return Some(Entry { page: 0, x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, colour: true });
+        }
+        // (a strike is its box at one ppem: scale the box and its bearings to the size the text draws at; the
+        //  bitmap's top sits `inner_bearing_y` pixels above the baseline)
+        let (kx, ky) = (size / bmp.ppem_x.max(1.0), size / bmp.ppem_y.max(1.0));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let (w, h) = (((pw as f32 * kx).round() as u32).max(1), ((ph as f32 * ky).round() as u32).max(1));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        let (left, top) = ((bmp.inner_bearing_x * kx).round() as i32, (bmp.inner_bearing_y * ky).round() as i32);
+        if w > GLYPH_MAX || h > GLYPH_MAX {
+            self.skipped += 1;
+            return None;
+        }
+        let Some((pi, x, y)) = self.room(format::RGBA8, w, h) else {
+            self.miss(*key, format::RGBA8, w, h);
+            return None;
+        };
+        let px = scale_rgba(&src, pw, ph, w, h);
+        let page = &mut self.pages[pi];
+        let row = w as usize * 4;
+        if px.len() < row * h as usize {
+            return None;
+        }
+        for r in 0..h as usize {
+            let at = ((y as usize + r) * PAGE_SIZE as usize + x as usize) * 4;
+            page.pixels[at..at + row].copy_from_slice(&px[r * row..(r + 1) * row]);
+        }
+        page.mark_dirty(x, y, x + w, y + h);
+        page.glyphs += 1;
+        page.area += texels(w, h);
+        let entry = Entry { page: page.id, x, y, w, h, left, top, colour: true };
+        // (the folded key carries the one cell: `lookup` adds the asked key as an alias, no second copy)
+        self.glyphs.insert(base, entry);
+        Some(entry)
     }
 
     /// A page of `fmt` with room for a `w` x `h` glyph: its index and the glyph's top-left. A new page while under
@@ -987,6 +1065,151 @@ fn embolden_contour(points: &mut [Point], winding_out: bool, strength: f32) {
     }
 }
 
+/// A CBDT or sbix PNG strike decoded to RGBA8 texels (straight alpha, sRGB-encoded, as the pages keep them):
+/// (width, height, pixels). `None` for a PNG that is not a picture at all, or a truecolour or gray one that
+/// is not 8-bit; a palette picture's index depth is the decoder's business, not ours.
+fn png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
+    let header = reader.info();
+    // (a palette PNG hands back indices whatever their width: the bundled emoji font stores 71 of its
+    //  pictures, among them the heavy plus, on four bits. Only truecolour and gray are taken at 8 bits)
+    let indexed = header.color_type == png::ColorType::Indexed;
+    if header.width == 0 || header.height == 0 || (!indexed && header.bit_depth != png::BitDepth::Eight) {
+        return None;
+    }
+    // (palette PNGs hand the indices back as they are, so PLTE and tRNS are applied by hand; an RGB or gray
+    //  PNG carries no alpha and is opaque)
+    let palette = if reader.info().color_type == png::ColorType::Indexed {
+        reader.info().palette.as_ref().map(|p| p.to_vec())?
+    } else {
+        Vec::new()
+    };
+    let trns = reader.info().trns.as_ref().map(|t| t.to_vec()).unwrap_or_default();
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let n = usize::try_from(u64::from(info.width) * u64::from(info.height)).ok()?;
+    let px = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => {
+            let mut p = Vec::with_capacity(n * 4);
+            for c in buf.chunks(3) {
+                p.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+            p
+        }
+        png::ColorType::Grayscale => {
+            let mut p = Vec::with_capacity(n * 4);
+            for &g in buf.iter().take(n) {
+                p.extend_from_slice(&[g, g, g, 255]);
+            }
+            p
+        }
+        png::ColorType::Indexed => {
+            // (the decoder keeps indices packed when they sit on fewer than eight bits: widen them back
+            //  to one index per texel before the palette is applied)
+            let bits: u32 = match info.bit_depth {
+                png::BitDepth::One => 1,
+                png::BitDepth::Two => 2,
+                png::BitDepth::Four => 4,
+                png::BitDepth::Eight => 0,
+                _ => return None,
+            };
+            let idx = if bits == 0 {
+                buf
+            } else {
+                let (w_n, h_n) = (usize::try_from(info.width).ok()?, usize::try_from(info.height).ok()?);
+                let (bits_us, mask) = (bits as usize, (1u8 << bits) - 1);
+                let row = (w_n * bits_us).div_ceil(8);
+                let mut v: Vec<u8> = Vec::with_capacity(n);
+                for y in 0..h_n {
+                    let line = buf.get(y * row..y * row + row)?;
+                    for x in 0..w_n {
+                        let bit = x * bits_us;
+                        v.push((line[bit / 8] >> (8 - bits - u32::try_from(bit % 8).unwrap())) & mask);
+                    }
+                }
+                v
+            };
+            let mut p = Vec::with_capacity(n * 4);
+            for &i in idx.iter().take(n) {
+                let at = usize::from(i) * 3;
+                let rgb = |k: usize| palette.get(at + k).copied().unwrap_or(0);
+                let a = trns.get(usize::from(i)).copied().unwrap_or(255);
+                p.extend_from_slice(&[rgb(0), rgb(1), rgb(2), a]);
+            }
+            p
+        }
+        _ => return None,
+    };
+    Some((info.width, info.height, px))
+}
+
+/// A raw 32-bit CBDT strike (premultiplied BGRA, sRGB-encoded) as the pages keep their pictures:
+/// straight-alpha RGBA8. `None` when the bytes are not whole texels.
+fn bgra_rgba(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut px = Vec::with_capacity(bytes.len());
+    for q in bytes.chunks(4) {
+        let a = u16::from(q[3]);
+        let straight = |v: u8| u8::try_from((u16::from(v) * 255 / a.max(1)).min(255)).unwrap_or(255);
+        px.extend_from_slice(&[straight(q[2]), straight(q[1]), straight(q[0]), q[3]]);
+    }
+    Some(px)
+}
+
+/// `src`'s RGBA8 texels (straight alpha) at `pw` x `ph`, resampled to `w` x `h`: every source texel overlapping an
+/// output texel's box counts, weighted by the area of the overlap and on premultiplied texels, so scaling a
+/// picture keeps its edge colours instead of darkening them. The same size: a copy.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, clippy::too_many_lines)]
+fn scale_rgba(src: &[u8], pw: u32, ph: u32, w: u32, h: u32) -> Vec<u8> {
+    if w == pw && h == ph {
+        return src.to_vec();
+    }
+    let (pw, ph) = (f64::from(pw), f64::from(ph));
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    for oy in 0..h {
+        let (y0, y1) = (f64::from(oy) * ph / f64::from(h), f64::from(oy + 1) * ph / f64::from(h));
+        for ox in 0..w {
+            let (x0, x1) = (f64::from(ox) * pw / f64::from(w), f64::from(ox + 1) * pw / f64::from(w));
+            let (mut acc, mut area) = ([0f64; 4], 0f64);
+            for sy in (y0.floor() as u32).min(ph as u32 - 1)..(y1.ceil() as u32).min(ph as u32) {
+                let wy = (f64::from(sy + 1).min(y1) - f64::from(sy).max(y0)).max(0.0);
+                for sx in (x0.floor() as u32).min(pw as u32 - 1)..(x1.ceil() as u32).min(pw as u32) {
+                    let wx = (f64::from(sx + 1).min(x1) - f64::from(sx).max(x0)).max(0.0);
+                    let k = wx * wy;
+                    if k <= 0.0 {
+                        continue;
+                    }
+                    let at = (sy as usize * pw as usize + sx as usize) * 4;
+                    let a = f64::from(src[at + 3]);
+                    // (premultiplied: rgb travels with its alpha through the average)
+                    for c in 0..3 {
+                        acc[c] += k * a * f64::from(src[at + c]) / 255.0;
+                    }
+                    acc[3] += k * a;
+                    area += k;
+                }
+            }
+            let at = (oy as usize * w as usize + ox as usize) * 4;
+            if area <= 0.0 {
+                continue;
+            }
+            // (straight again: the pages keep straight alpha, and the sampler premultiplies. The divide happens
+            // on the accumulated alpha, before it is quantized: dividing by a rounded alpha shifts the colour
+            // of a faint texel, so a half-covered red averaged with a transparent one would halve its red)
+            if acc[3] > 0.0 {
+                for c in 0..3 {
+                    out[at + c] = (acc[c] * 255.0 / acc[3]).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            out[at + 3] = (acc[3] / area).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
 /// FNV-1a over the coordinates' bits (0 for none).
 fn hash_coords(coords: &[i16]) -> u64 {
     if coords.is_empty() {
@@ -1011,6 +1234,117 @@ mod tests {
         let bytes: &'static [u8] =
             include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSans-Regular.ttf");
         parley::FontData::new(parley::fontique::Blob::new(std::sync::Arc::new(bytes)), 0)
+    }
+
+    fn noto_color_emoji() -> parley::FontData {
+        let bytes: &'static [u8] = include_bytes!("../../../../third_party/noto-color-emoji/NotoColorEmoji.ttf");
+        parley::FontData::new(parley::fontique::Blob::new(std::sync::Arc::new(bytes)), 0)
+    }
+
+    /// The scaler unpremultiplies with the accumulated alpha before it is quantized: a red texel half in the
+    /// output box, averaged with a transparent one, keeps its red at full strength and lands at half alpha.
+    /// (Dividing by the rounded alpha instead would give a red of 254, dimming faint emoji edges.)
+    #[test]
+    fn a_half_covered_texel_keeps_its_colour_through_the_scaler() {
+        let src = [255u8, 0, 0, 255, 0, 0, 0, 0]; // (2 x 1: full red, then nothing)
+        assert_eq!(scale_rgba(&src, 2, 1, 1, 1), vec![255, 0, 0, 128]);
+    }
+
+    /// Issue #4355: an emoji of the bundled emoji font is a colour glyph off a bitmap strike, drawn from an
+    /// RGBA8 page, not a failed outline.
+    #[test]
+    fn an_emoji_glyph_is_a_colour_quad_off_a_bitmap_strike() {
+        let f = noto_color_emoji();
+        let mut a = Atlas::new();
+        // (the Christmas tree: glyph id 376 of the bundled font, mapped from U+1F384)
+        let g = a.glyph(&f, &[], false, 376, 20.0, 0.0).expect("the tree has a bitmap strike");
+        assert!(g.colour, "a colour glyph: drawn as an IMAGE quad");
+        // (the font's one strike is 109 ppem: at 20 px the picture is the strike's box scaled by 20/109)
+        assert!((10.0..26.0).contains(&g.size[0]), "scaled at the size it draws: {:?}", g.size);
+        assert!((10.0..26.0).contains(&g.size[1]), "{:?}", g.size);
+        let page = a.pages.iter().find(|p| p.id == g.page).expect("the glyph's page");
+        assert_eq!(page.format, format::RGBA8, "a colour page");
+        // (the page really holds a drawn, coloured bitmap: the tree's green, not a blank cell)
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (x, y, w, h) = (
+            (g.uv[0] * (PAGE_SIZE as f32)).round() as usize,
+            (g.uv[1] * (PAGE_SIZE as f32)).round() as usize,
+            g.size[0] as usize,
+            g.size[1] as usize,
+        );
+        let (mut lit, mut green) = (0, 0);
+        for r in 0..h {
+            for c in 0..w {
+                let at = ((y + r) * usize::try_from(PAGE_SIZE).unwrap() + x + c) * 4;
+                let (r8, g8, b8, a8) = (page.pixels[at], page.pixels[at + 1], page.pixels[at + 2], page.pixels[at + 3]);
+                if a8 > 0 {
+                    lit += 1;
+                    if i32::from(g8) - i32::from(r8.max(b8)) > 20 {
+                        green += 1;
+                    }
+                }
+            }
+        }
+        // (the strike's box is a canvas, not the ink bounds: a 20 px tree inks a good part of its cell)
+        assert!(lit * 4 > w * h, "a drawn bitmap, not a blank: {lit} of {}", w * h);
+        assert!(green > 10, "and coloured: {green} green texels");
+    }
+
+    /// The bundled font stores 71 of its pictures on four palette bits, among them the heavy plus (U+2795,
+    /// glyph 169): index width is no reason to drop a strike, and the glyph must land as solid ink like any
+    /// other. (The bundled font draws this plus in dark gray, so the colour probe is the gray, not a red.)
+    #[test]
+    fn a_four_bit_palette_strike_draws_too() {
+        let f = noto_color_emoji();
+        let mut a = Atlas::new();
+        let g = a.glyph(&f, &[], false, 169, 20.0, 0.0).expect("the heavy plus has a bitmap strike");
+        assert!(g.colour, "a colour glyph: drawn as an IMAGE quad");
+        let page = a.pages.iter().find(|p| p.id == g.page).expect("the glyph's page");
+        assert_eq!(page.format, format::RGBA8, "a colour page");
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (x, y, w, h) = (
+            (g.uv[0] * (PAGE_SIZE as f32)).round() as usize,
+            (g.uv[1] * (PAGE_SIZE as f32)).round() as usize,
+            g.size[0] as usize,
+            g.size[1] as usize,
+        );
+        let (mut lit, mut ink) = (0, 0);
+        for r in 0..h {
+            for c in 0..w {
+                let at = ((y + r) * usize::try_from(PAGE_SIZE).unwrap() + x + c) * 4;
+                let (r8, g8, b8, a8) = (page.pixels[at], page.pixels[at + 1], page.pixels[at + 2], page.pixels[at + 3]);
+                if a8 > 0 {
+                    lit += 1;
+                }
+                // (the plus's dark gray: near-neutral channels, mid strength)
+                let (hi, lo) = (r8.max(g8).max(b8), r8.min(g8).min(b8));
+                if a8 > 200 && i32::from(hi) - i32::from(lo) <= 8 && (60..=180).contains(&i32::from(r8)) {
+                    ink += 1;
+                }
+            }
+        }
+        assert!(lit * 4 > w * h, "a drawn bitmap, not a blank: {lit} of {}", w * h);
+        assert!(ink > 10, "and its own gray ink: {ink} texels");
+    }
+
+    /// A bitmap strike is one picture whatever sub-pixel bucket, bold state or coordinates the text asks with —
+    /// including when the first ask of all is the oddly placed one: a scrolled line of emoji must reuse one
+    /// atlas entry, not decode the same strike into a page cell per bucket and crowd the colour pages out.
+    #[test]
+    fn a_bitmap_strike_is_one_entry_whatever_the_sub_pixel_and_bold() {
+        let f = noto_color_emoji();
+        let mut a = Atlas::new();
+        // (the awkward first ask: fractional, bold, with coordinates — the store must fold to what every
+        //  later plain ask will look for)
+        let first = a.glyph(&f, &[100, -50], true, 376, 20.0, 0.37).expect("the tree, asked oddly first");
+        for (bold, fract) in [(false, 0.0), (false, 0.9), (true, 0.0)] {
+            let also = a.glyph(&f, &[], bold, 376, 20.0, fract).expect("the tree, asked otherwise");
+            assert_eq!(also.uv, first.uv, "the same place in the atlas: no second copy");
+            assert_eq!(also.size, first.size, "the same picture");
+            assert_eq!(also.offset, first.offset, "the same place on the line");
+        }
+        let s = a.stats();
+        assert_eq!(s.skipped, 0, "nothing dropped along the way");
     }
 
     #[test]

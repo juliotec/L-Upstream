@@ -28,6 +28,16 @@ export default {
     assert.ok(arabic.width > 0, "the Arabic label is shaped");
   },
 
+  "emoji ride the same text path as letters": async (game, assert) => {
+    await game.frames(1);
+    const line = all(game.ui.tree()).find((n) => n.kind === "Text" && (n.text ?? "").includes("🎄"));
+    assert.ok(line, "the emoji label is mounted");
+    // (game.ui.layout takes text, as its own tests' do: what is asked is that the emoji line has a size at all,
+    // the way the Arabic label's does, not that one node is looked up by its content)
+    const box = game.ui.layout("A tree 🎄, a flake ❄️, a heart 🧡");
+    assert.ok(box.width > 100 && box.height > 10, JSON.stringify(box));
+  },
+
   "the list renders only the rows that show": async (game, assert) => {
     await game.frames(3);
     const rows = all(game.ui.tree()).filter((n) => n.kind === "Text" && /^Row \d+$/.test(n.text ?? ""));

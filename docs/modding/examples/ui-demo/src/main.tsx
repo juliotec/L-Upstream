@@ -1,8 +1,8 @@
 // The UI demo (docs/modding/ui.md): a HUD and a window over longshot/ui's primitives, styled by styles() and
-// the theme's tokens, with the kit's controls, a virtualised List of 10,000 rows, a TextInput, and labels in Arabic
-// (right to left) and Japanese, shaped by the game.
+// the theme's tokens, with the kit's controls, a virtualised List of 10,000 rows, a TextInput, labels in Arabic
+// (right to left) and Japanese, shaped by the game, emoji of the game's emoji font, and a notice.
 
-import { Box, List, Pressable, Text, Window, mount, styles, useState } from "longshot/ui";
+import { Box, List, Pressable, Text, Window, mount, notify, styles, useState } from "longshot/ui";
 import { Badge, Button, Card, Checkbox, Column, Row, Section, TextInput } from "longshot/ui/kit";
 
 const ROWS = 10_000;
@@ -28,6 +28,7 @@ function Hud() {
       <Text style={s.title}>Kokiri Forest</Text>
       <Box style={s.rtl}><Text>غابة كوكيري</Text><Badge tone="accent">١٢</Badge></Box>
       <Text>コキリの森</Text>
+      <Text>A tree 🎄, a flake ❄️, a heart 🧡</Text>
     </Box>
   );
 }
@@ -58,7 +59,10 @@ function Tools() {
         </Card>
         <List count={ROWS} itemSize={44} selected={picked} onChange={(i: number) => setPicked(i)} style={s.list}
           render={(i: number) => <Row10k index={i} selected={i === picked} onPick={setPicked} />} />
-        <Row justify="end"><Button onPress={() => setPicked(0)}>Back to the top</Button></Row>
+        <Row justify="end">
+          <Button onPress={() => notify("Merry modding 🎄", { key: "demo" })}>Say it</Button>
+          <Button onPress={() => setPicked(0)}>Back to the top</Button>
+        </Row>
       </Column>
     </Window>
   );

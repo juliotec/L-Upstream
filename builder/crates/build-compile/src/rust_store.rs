@@ -56,6 +56,8 @@ const EXTRA: &[&str] = &[
     // (game/crates/renhdrum's sources)
     "third_party/renhdrum/src",
     "third_party/fonts",
+    // (the game UI's emoji face is embedded directly)
+    "third_party/noto-color-emoji",
     "third_party/oxc-runtime",
     "docs/modding/template",
     "assets/longshot.png",
@@ -779,6 +781,147 @@ mod tests {
         assert!(i.manifest.contains("serde"), "a registry dependency stays");
         let g = &i.members["game/crates/g/Cargo.toml"];
         assert!(g.contains("core") && !g.contains("dev-dependencies") && !g.contains("lift"), "{g}");
+    }
+
+    /// Every `include_bytes!` and `include_str!` with a plain path in code a base's pack build compiles lands
+    /// inside an [`EXTRA`] entry: a full checkout compiles either way, so only a pack build misses what EXTRA
+    /// leaves out, and it misses late, in a store shared across checkouts. A crate's tests and examples are not
+    /// compiled by that build (`cargo build -p longshot-rs`), so their includes of anything are not its inputs.
+    #[test]
+    fn the_game_includes_are_all_in_extra() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+        let mut missed: Vec<String> = Vec::new();
+        let mut folders = vec![root.join("game")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    if name != "tests" && name != "examples" {
+                        folders.push(path);
+                    }
+                    continue;
+                }
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                if path.extension().is_none_or(|x| x != "rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
+                    continue;
+                }
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                let text = strip_cfg_test(&text);
+                let from = path.strip_prefix(&root).unwrap();
+                let from_dir = from.parent().unwrap_or(Path::new("")).to_string_lossy().replace('\\', "/");
+                missed.extend(missed_includes(&from_dir, &text).into_iter().map(|j| format!("{j} (in {from_dir})")));
+            }
+        }
+        assert!(missed.is_empty(), "EXTRA misses: {missed:?}");
+    }
+
+    /// The plain-path includes of `text` (a file whose folder is `from_dir`) that no [`EXTRA`] entry covers:
+    /// each one reported as the repository-relative path it resolves to. `text` already has its `cfg(test)`
+    /// items stripped. Multiline calls count: rustfmt moves a long literal onto its own line, and the pack
+    /// build misses such an include just the same. A macro given anything but a plain literal (`concat!`
+    /// and friends) has nothing here to resolve, so it is skipped.
+    fn missed_includes(from_dir: &str, text: &str) -> Vec<String> {
+        let mut missed: Vec<String> = Vec::new();
+        for mac in ["include_bytes!(", "include_str!("] {
+            let mut at = 0;
+            while let Some(found) = text[at..].find(mac) {
+                at += found + mac.len();
+                let rest = text[at..].trim_start();
+                // (no plain path right after the macro, nothing to resolve)
+                let Some(end) = rest.strip_prefix('"').and_then(|r| r.find('"')) else { continue };
+                let mut parts: Vec<&str> = Vec::new();
+                for c in from_dir.split('/').chain(rest[1..=end].split('/')) {
+                    match c {
+                        "." | "" => {}
+                        ".." => {
+                            parts.pop();
+                        }
+                        c => parts.push(c),
+                    }
+                }
+                let joined = parts.join("/");
+                if !EXTRA.iter().any(|e| joined == *e || joined.starts_with(&format!("{e}/"))) {
+                    missed.push(joined);
+                }
+            }
+        }
+        missed
+    }
+
+    /// The scan reads a literal even when rustfmt moved it to the next line: a guard that only answered
+    /// single-line calls would let the next embedded font pass the check and still break pack builds.
+    #[test]
+    fn a_multiline_include_is_scanned_too() {
+        let dangling =
+            "static FONT: &[u8] = include_bytes!(\n    \"../../../../third_party/made-up-font/font.ttf\",\n);\n";
+        assert_eq!(missed_includes("game/crates/ui/src", dangling), vec!["third_party/made-up-font/font.ttf"]);
+        let covered =
+            "static FONT: &[u8] = include_str!(\n    \"../../../../third_party/noto-color-emoji/OFL.txt\",\n);\n";
+        assert!(missed_includes("game/crates/ui/src", covered).is_empty());
+        assert!(
+            missed_includes("game/crates/ui/src", "static S: &str = include_str!(concat!(\"a\", \"b\"));").is_empty()
+        );
+    }
+
+    /// Every [`EXTRA`] entry still names something in the tree: a stale or misspelled one hides a build script's
+    /// input, which the include scan above cannot see. Two entries are made by the repository's own steps (its
+    /// test pipeline's vectors, the shader stage's folder), so their absence in a plain checkout is allowed;
+    /// once present, even those must be where the entry says.
+    #[test]
+    fn extra_entries_name_something_there() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let made_by_steps = ["tests/mod_vectors", "gen/shaders"];
+        for e in EXTRA {
+            if made_by_steps.contains(e) && !root.join(e).exists() {
+                continue;
+            }
+            assert!(root.join(e).exists(), "EXTRA names {e}, which is not there");
+        }
+    }
+
+    /// `text` with every `#[cfg(test...)]` item's lines blanked: a text scan's cheap stand-in for what cargo
+    /// leaves out of the library's build (the attribute, then its item; an item whose braces open on a later
+    /// line is counted from there, and `mod tests;` bodies live in files the scan already skips).
+    fn strip_cfg_test(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            out.push('\n');
+            if !line.trim_start().starts_with("#[cfg(test") {
+                out.push_str(line);
+                continue;
+            }
+            let mut item = None;
+            for next in lines.by_ref() {
+                let t = next.trim_start();
+                if t.is_empty() || t.starts_with('#') || t.starts_with('/') {
+                    continue;
+                }
+                item = Some(next);
+                break;
+            }
+            let Some(mut line) = item else { break };
+            let mut depth = 0i32;
+            loop {
+                for c in line.chars() {
+                    if c == '{' {
+                        depth += 1;
+                    } else if c == '}' {
+                        depth -= 1;
+                    }
+                }
+                if depth <= 0 && line.contains('{') {
+                    break;
+                }
+                if !line.contains('{') && depth == 0 {
+                    break; // (`mod tests;`: no body here)
+                }
+                let Some(next) = lines.next() else { break };
+                line = next;
+            }
+        }
+        out
     }
 
     /// A test's dependency neither keys the library nor is copied: cargo is given the manifests without them.

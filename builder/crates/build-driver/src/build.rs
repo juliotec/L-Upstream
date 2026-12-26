@@ -394,18 +394,23 @@ fn finished_files(
     // (shaderc's: linked into the game's Rust, for the mods' screen effects)
     let shaderc = ["LICENSE.shaderc", "LICENSE.glslang", "LICENSE.spirv-tools", "LICENSE.spirv-headers"];
     // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c. OpenXR's: its headers compiled into every
-    // renderer, and on Windows and Linux the loader beside the game, with the JsonCpp it includes)
-    for (vendor, licences) in [
-        ("reshade_fx", &["LICENSE.md"][..]),
-        ("stb_image", &["LICENSE"][..]),
-        ("shaderc", &shaderc[..]),
-        ("renhdrum", &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"][..]),
-        ("openxr", &["Apache-2.0.txt", "src/external/jsoncpp/LICENSE"][..]),
+    // renderer, and on Windows and Linux the loader beside the game, with the JsonCpp it includes. The fonts' too:
+    // game/crates/ui compiles them into the game, and clause 2 of their licence asks its text with every bundled
+    // copy (their parts sit under third_party/fonts/; their notices land like every other part's))
+    for (part, dest, licences) in [
+        ("reshade_fx", "reshade_fx", &["LICENSE.md"][..]),
+        ("stb_image", "stb_image", &["LICENSE"][..]),
+        ("shaderc", "shaderc", &shaderc[..]),
+        ("renhdrum", "renhdrum", &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"][..]),
+        ("openxr", "openxr", &["Apache-2.0.txt", "src/external/jsoncpp/LICENSE"][..]),
+        ("fonts/atkinson-hyperlegible-next", "atkinson-hyperlegible-next", &["OFL.txt"][..]),
+        ("fonts/libertinus", "libertinus", &["OFL.txt"][..]),
+        ("noto-color-emoji", "noto-color-emoji", &["OFL.txt"][..]),
     ] {
         for name in licences.iter().copied().chain(["PROVENANCE.md"]) {
-            let src = p.root.join("third_party").join(vendor).join(name);
+            let src = p.root.join("third_party").join(part).join(name);
             if src.is_file() {
-                files.push((src, p.out.join("data/licenses").join(vendor).join(name)));
+                files.push((src, p.out.join("data/licenses").join(dest).join(name)));
             }
         }
     }
@@ -1458,6 +1463,38 @@ echo '@@done shaders'
             let (files, _) = finished_files(&places, &built, windows).unwrap();
             assert!(!into(&files).contains(&PathBuf::from(other)), "{windows}: the other system's loader is not taken");
             std::fs::remove_file(places.work.build.join(other)).unwrap();
+        }
+    }
+
+    /// The body, serif and emoji fonts are compiled into the game by game/crates/ui; clause 2 of their licence
+    /// (third_party/noto-color-emoji/OFL.txt) asks its text with every bundled copy, so each part's OFL.txt goes
+    /// into the game folder with the rest of the notices (review 4680 F2).
+    #[test]
+    fn the_compiled_in_fonts_ship_their_ofl_texts_in_the_game_folder() {
+        let root = crate::scratch("font-notices");
+        let places = Places {
+            root: root.join("tree"),
+            out: root.join("game"),
+            work: Work::at(root.join("work")),
+            stores: Stores { root: root.join("stores") },
+            cache: root.join("cache"),
+            jobs: 1,
+        };
+        for part in ["fonts/atkinson-hyperlegible-next", "fonts/libertinus", "noto-color-emoji"] {
+            let at = places.root.join("third_party").join(part);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("OFL.txt"), format!("the {part} OFL")).unwrap();
+        }
+        std::fs::create_dir_all(&places.work.build).unwrap();
+        let exe = places.work.build.join(build_core::game_layout::program_name(false));
+        std::fs::write(&exe, b"the game").unwrap();
+        let built = build_compile::Built { game: Some(exe), ..build_compile::Built::default() };
+        let (files, _) = finished_files(&places, &built, false).unwrap();
+        let placed: Vec<PathBuf> =
+            files.iter().map(|(_, to)| to.strip_prefix(&places.out).unwrap().to_path_buf()).collect();
+        for dest in ["atkinson-hyperlegible-next", "libertinus", "noto-color-emoji"] {
+            let at = Path::new("data/licenses").join(dest).join("OFL.txt");
+            assert!(placed.contains(&at), "{}: {placed:?}", at.display());
         }
     }
 

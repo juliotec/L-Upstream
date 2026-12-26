@@ -51,8 +51,9 @@ const struct MkwUiFrame *game_ui_present(const struct MkwUiInput *in, uint32_t w
 - `*out` says what the UI asks of the renderer, as of that frame (below, [Input](#input-and-what-the-ui-asks)).
 - `game_ui_theme(int)` (the Menu theme's place among the themes: 0 Modern dark, 1 Classic, 2 Modern blue, then the
   mods') and `game_ui_font(bytes, len)` (a font the renderer
-  can read, copied: the game's own menu font from the player's files) are any thread's. The game side has Atkinson Hyperlegible Next and Libertinus of
-  its own; a renderer that has no other font calls neither.
+  can read, copied: the game's own menu font from the player's files) are any thread's. The game side has Atkinson
+  Hyperlegible Next, Libertinus and, last, Noto Color Emoji (an emoji of it has no outline: it draws from its bitmap
+  strike, scaled, on an RGBA8 page as an IMAGE quad); a renderer that has no other font calls neither.
 
 ## The frame
 

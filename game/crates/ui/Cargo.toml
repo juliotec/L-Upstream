@@ -22,17 +22,17 @@ parley.workspace = true
 skrifa.workspace = true
 zeno.workspace = true
 lyon_tessellation.workspace = true
-
-# (the reference renderer, `reference`: the draw list drawn on the CPU with the shaders' own formulas, for the
-# snapshot tests and `mod test`; png writes its pictures)
-png = { workspace = true, optional = true }
+# (CBDT and sbix bitmap strikes, atlas.rs `rasterise_bitmap`: an emoji's PNG picture, decoded to RGBA8)
+png.workspace = true
 
 [features]
 default = ["complex-scripts"]
 # (parley's dictionary line breaking for CJK, Thai, Khmer, Lao and Myanmar: its binary-size cost is the spike's
 # metrics', ui_metrics)
 complex-scripts = ["parley/complex-scripts"]
-reference = ["dep:png"]
+# (the reference renderer, `reference`: the draw list drawn on the CPU with the shaders' own formulas, for the
+# snapshot tests and `mod test`; png writes its pictures)
+reference = []
 
 [dev-dependencies]
 game-ui = { path = ".", features = ["reference"] }
