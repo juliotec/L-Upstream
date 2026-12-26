@@ -301,7 +301,8 @@ export default {
       said(game).some((l) => l.startsWith("scenes: data/scenes/broken/scene.json left out: ")),
       all(game),
     );
-    assert.ok(await plays(game), all(game));
+    // (the folder is read from the disk: on a slow one the scene may have played before this looks)
+    assert.ok(await until(game, () => own(game).SeenGood === 1), all(game));
   },
 
   "an item, whichever way Link gets it; not one he had and puts back": async (game: FakeGame, assert) => {
