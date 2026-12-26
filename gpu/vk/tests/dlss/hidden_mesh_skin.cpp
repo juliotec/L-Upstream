@@ -1,5 +1,5 @@
 // #1529: vk_draw.cpp skin_check and the lines of draw() that hand its answer to the hidden-mesh rule and actor motion, on
-// synthetic draws: skinned by its vertices' joints wherever the palette is bound; actor motion from binding 3 alone; a draw
+// synthetic draws: skinned by its vertices' joints wherever the palette is bound; actor motion from binding 3, else 4; a draw
 // left out skipped first; nothing skinned with the Upscaler at Off; every RX_VK_DRAW_OVERHEAD_LEAN mode the same.
 #include "check.h"
 #include "gpu/render/rx_nvn.h"
@@ -160,13 +160,21 @@ TEST_CASE("skinned draws for the rule by their vertices, wherever the palette is
     }
     {   // (a draw with an extra single influence and its palette in binding 4, as in #1529)
         DRAW(4, extra_influence, 28, object, view_block, palette);
-        NEED(told == 1);
-        NEED(motions == 0);   // (and gets no actor motion: its bones are not in binding 3)
+        NEED(told == 1 && motions == 1);   // (#1449: and gets actor motion, its bones taken from binding 4)
+        NEED(motion.bones == palette.addr && motion.bones_size == palette.size && motion.object == object.addr);
+        NEED(motion.sets == 2 && motion.formats == (dlss_actor::kByteJoints | (dlss_actor::kSingle | dlss_actor::kByteJoints) << 1));
+    }
+    {   // (a palette in neither binding: skinned for the rule, no bones for actor motion)
+        DRAW(6, extra_influence, 28, object, view_block, view_block);
+        NEED(told == 1 && motions == 0);
+        DRAW(6, extra_influence, 28, object, view_block, (Ub{}));
+        NEED(told == 1 && motions == 0);
     }
     {   // (a single set of four influences with its palette in binding 4)
         const Va va[] = {{NVN_FORMAT_RGB32F, 4}, {}, {}, {}, {NVN_FORMAT_RGBA8, 16}, {}, {NVN_FORMAT_RGBA8UI, 20}};
         DRAW(5, va, 24, object, view_block, (Ub{0x24000, 7 * 48}));
-        NEED(told == 1 && motions == 0);
+        NEED(told == 1 && motions == 1);
+        NEED(motion.bones == 0x24000 && motion.bones_size == 7 * 48 && motion.sets == 1);
     }
     {   // (the Upscaler row at Off, no frame generation: nothing takes the scene's skinned draws, so in every mode, the
         // lean path's gate included, the rule is told of none and actor motion gets none)

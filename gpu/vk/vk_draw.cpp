@@ -16338,8 +16338,11 @@ static void dlss_trace_draw(const NvnState& s, const Program& p, const DrawArgs&
 /// motion only after hidden_depth_draw: a draw left out there has no motion to draw again.
 /// (longshot) Returns whether the draw is a skinned one into the scene by its vertices (the position, joints and weights
 /// below), wherever its program takes the bone palette from: what hidden_depth_draw counts as skinned. Some programs take
-/// it from binding 4, with a block of the view's in binding 3 (Link's largest mesh and a mesh of another character).
-/// Actor motion reads the bones from binding 3, so `k` stays empty for those draws.
+/// it from binding 4, with the wind's block in binding 3 (Link's hair, and the hair and other parts of many other characters:
+/// #1449). Binding 3 is asked first, then 4, as vk_rt_scene.cpp's skinned() does. The sway such a program adds to the bones
+/// in its vertex stage is not followed: a pixel it moves off the bones' place fails actor motion's depth test and keeps the
+/// camera's motion, or gets the motion capture's (vk_temporal.cpp capture_motion, drawn after). `k` stays empty when neither
+/// binding holds a palette.
 static bool skin_check(const NvnState& s, const Program& p, const DrawArgs& d, const Targets& at, SkinnedDraw& k) {
     k = SkinnedDraw{};
     if (d.mesh || !d.indexed || d.indirect || d.instances != 1 || !at.n || !at.color[0] || !at.depth ||
@@ -16381,8 +16384,9 @@ static bool skin_check(const NvnState& s, const Program& p, const DrawArgs& d, c
     }
     const uint32_t stride = s.vstream[0].stride;
     if (!k.sets || !stride || stride % 4 || pos.offset % 4 || !s.vbuf[0].address) return k = SkinnedDraw{}, false;
-    const nvn_p_bind_buf& bones = s.ubo[0][3];
-    if (!bones.addr || bones.size < 48 || bones.size % 48) return k = SkinnedDraw{}, true;   // (no actor motion)
+    const auto palette = [](const nvn_p_bind_buf& b) { return b.addr && b.size >= 48 && b.size % 48 == 0; };
+    const nvn_p_bind_buf& bones = palette(s.ubo[0][3]) ? s.ubo[0][3] : s.ubo[0][4];
+    if (!palette(bones)) return k = SkinnedDraw{}, true;   // (no actor motion)
     k.depth = at.depth, k.vbuf = s.vbuf[0].address, k.vsize = s.vbuf[0].size, k.stride = stride, k.pos = pos.offset;
     k.ibuf = d.ibuf, k.itype = d.itype, k.count = d.count, k.base_vertex = d.base_vertex;
     k.bones = bones.addr, k.bones_size = bones.size, k.object = s.ubo[0][1].addr, k.object_size = s.ubo[0][1].size;
@@ -19285,7 +19289,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool skin_on = draw_overhead_lean::skin_check_needed(
         kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF, upscaler_rows::MAKO);
     // (longshot) `skin`: a skinned draw into the scene by its vertices, wherever its palette is bound, which the hidden-mesh
-    // rule follows; actor motion takes only the draws `skinned` describes (the palette in binding 3)
+    // rule follows; actor motion takes only the draws `skinned` describes (a palette in binding 3 or 4)
     bool skin = false;
     if (lean_mode == 1) {
         if (skin_on) [[unlikely]] skin = skin_check(s, p, d, at, skinned);

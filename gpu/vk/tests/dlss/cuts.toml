@@ -164,6 +164,12 @@ block = "struct DrawArgs {"
 source = "gpu/vk/vk_draw.cpp"
 block = "static bool skin_check("
 
+[[hm_skin_check.mutant]]
+name = "the bones looked for in binding 3 alone: a mesh with them in 4 keeps the camera's motion"
+replace = [
+  ["palette(s.ubo[0][3]) ? s.ubo[0][3] : s.ubo[0][4]", "s.ubo[0][3]"],
+]
+
 [hm_draw_part]
 source = "gpu/vk/vk_draw.cpp"
 between = ["SkinnedDraw skinned;", "temporal_note_skinned_draw(skinned);"]
