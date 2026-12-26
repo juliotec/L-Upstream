@@ -276,9 +276,11 @@ pub mod tex_compact {
     pub const MOVE_REG: usize = 8;
     /// ... the texture's new address (x10).
     pub const TO_REG: usize = 10;
-    /// ... the texture (x21), and its flags: registered in the texture pool (f_807982f0 keeps its id then).
+    /// ... the texture (x21).
     pub const TEXTURE_REG: usize = 21;
+    /// The texture's flags.
     pub const TEXTURE_FLAGS: Field<u8> = Field::new(2);
+    /// ... registered in the texture pool (f_807982f0 keeps its id then).
     pub const TEXTURE_REGISTERED: u8 = 1 << 1;
     /// A move: the storage's address before it.
     pub const MOVE_FROM: Field<u64> = Field::new(0);
