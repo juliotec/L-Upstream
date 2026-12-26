@@ -32,7 +32,7 @@ use api::manifest::{DepKind, DepOp, ManifestPermission, ModManifest, permission}
 use crate::files::Shipped;
 use crate::moddir::{self, ModDir};
 use crate::report::{Report, Severity};
-use crate::scan::{Imported, Scan};
+use crate::scan::{Binding, Imported, Scan, Use};
 
 /// A package's scripts at most (spec 13).
 pub(crate) const SCRIPT_BYTES: u64 = 2 << 20;
@@ -205,6 +205,93 @@ fn member(path: &str) -> Option<(String, Option<&'static str>)> {
 #[must_use]
 pub(crate) fn api_module(name: &str) -> bool {
     b::MODULES.iter().any(|m| m.name == name && !m.reserved)
+}
+
+/// What a use of an API import is: a member of a longshot/* module the schema knows, or a JS module's own export.
+enum Used<'a> {
+    Member(String, Option<&'static str>),
+    Js(&'a str, Option<&'static str>),
+}
+
+/// The API's member or export that use `u` of `bind` is, with the permission it asks; `None`: neither.
+fn used_of<'a>(bind: &'a Binding, u: &'a Use) -> Option<Used<'a>> {
+    if let Some(prefix) = members().prefixes.get(bind.specifier.as_str()) {
+        let mut parts: Vec<&str> = Vec::new();
+        if !prefix.is_empty() {
+            parts.push(prefix);
+        }
+        if let Imported::Name(n) = &bind.imported {
+            parts.push(n);
+        }
+        parts.extend(u.members.iter().map(String::as_str));
+        let (path, perm) = member(&parts.join("."))?;
+        return Some(Used::Member(path, perm));
+    }
+    let (_, js) = JS_MEMBERS.iter().find(|(name, _)| *name == bind.specifier)?;
+    let name = match &bind.imported {
+        Imported::Name(n) => n.as_str(),
+        Imported::Default | Imported::Namespace => u.members.first()?.as_str(),
+    };
+    Some(Used::Js(name, js.iter().find(|(n, _)| *n == name).map(|(_, perm)| *perm)))
+}
+
+/// The permission a surface of longshot/ui asks, by its component's name.
+fn surface_perm(bind: &Binding, name: &str) -> Option<&'static str> {
+    let (_, perm) = UI_SURFACES.iter().find(|(n, _)| bind.specifier == "longshot/ui" && *n == name)?;
+    Some(*perm)
+}
+
+/// The permissions a module may use where its source does not prove it: a handle's method by its name alone, the
+/// surface a mount of its own names in its options (a component root's), and all of a scene module's it imports. Each
+/// explains a grant, and never proves one missing.
+fn may_use(scan: &Scan) -> Vec<&'static str> {
+    let mut perms = Vec::new();
+    // (what a scene does, or ends early, is in its file, not in the code: any of them may be what a declared
+    // permission is for)
+    for imp in scan.imports.iter().filter(|i| !i.type_only) {
+        let spec = imp.specifier.as_str();
+        if spec == "longshot/cinematics" || spec == "longshot/cinematics/content" {
+            perms.extend(b::MODULES.iter().filter(|m| m.name == spec).flat_map(|m| m.permissions).map(|p| p.name()));
+        }
+    }
+    if scan.bindings.iter().any(|b| b.specifier.starts_with("longshot")) {
+        perms.extend(members().handle_methods.iter().filter(|(name, _)| scan.calls_method(name)).map(|(_, p)| *p));
+    }
+    let mounts = scan.uses().iter().any(|u| {
+        let bind = &scan.bindings[u.binding];
+        bind.specifier == "longshot/ui" && matches!(used_of(bind, u), Some(Used::Js("mount", _)))
+    });
+    if mounts {
+        perms.extend(scan.literal_properties("surface").filter_map(|name| match name.as_str() {
+            "hud" => Some("ui.hud"),
+            "pause" => Some("ui.pausemenu"),
+            "window" => Some("ui.window"),
+            "debug" | "settings" => Some("ui.settings"),
+            _ => None,
+        }));
+    }
+    perms
+}
+
+/// Every permission a module's code may use: its calls of the API, its surfaces of longshot/ui, and `may_use`'s.
+fn permissions_reached(scan: &Scan) -> Vec<&'static str> {
+    let mut perms = may_use(scan);
+    for u in scan.uses() {
+        let bind = &scan.bindings[u.binding];
+        match used_of(bind, &u) {
+            Some(Used::Member(_, perm)) => perms.extend(perm),
+            Some(Used::Js(name, perm)) => {
+                perms.extend(perm);
+                perms.extend(surface_perm(bind, name));
+                // (a Window is a debug page's root too)
+                if surface_perm(bind, name) == Some("ui.window") {
+                    perms.push("ui.settings");
+                }
+            }
+            None => {}
+        }
+    }
+    perms
 }
 
 /// The modules lint reads: the mod's shipped scripts, but what it vendored.
@@ -432,12 +519,6 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                     format!("imports \"{spec}\", which API {} does not have", b::API_VERSION),
                 );
             }
-            // (what a scene does, or ends early, is in its file, not in the code: any of them may be what a declared
-            // permission is for)
-            if spec == "longshot/cinematics" || spec == "longshot/cinematics/content" {
-                possibly_used
-                    .extend(b::MODULES.iter().filter(|m| m.name == spec).flat_map(|m| m.permissions).map(|p| p.name()));
-            }
             if let Some(id) = spec.strip_prefix("mod:") {
                 match deps.get(id) {
                     None => report.at(
@@ -471,30 +552,15 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                 }
             }
         }
-        if scan.bindings.iter().any(|b| b.specifier.starts_with("longshot")) {
-            for (name, perm) in &members().handle_methods {
-                if scan.calls_method(name) {
-                    possibly_used.insert(*perm);
-                }
-            }
-        }
-        let mut mounts_ui = false;
+        possibly_used.extend(may_use(&scan));
         for u in scan.uses() {
             let bind = &scan.bindings[u.binding];
             let line = scan.pos(u.at);
             let uses_perm = |path: &str, perm: &str, used: &mut Uses| {
                 used.entry(perm.to_owned()).or_default().push(format!("{rel}:{} {path}", line.line));
             };
-            if let Some(prefix) = members().prefixes.get(bind.specifier.as_str()) {
-                let mut parts: Vec<&str> = Vec::new();
-                if !prefix.is_empty() {
-                    parts.push(prefix);
-                }
-                if let Imported::Name(n) = &bind.imported {
-                    parts.push(n);
-                }
-                parts.extend(u.members.iter().map(String::as_str));
-                let Some((path, perm)) = member(&parts.join(".")) else { continue };
+            let Some(what) = used_of(bind, &u) else { continue };
+            if let Used::Member(path, perm) = what {
                 if let Some(perm) = perm {
                     uses_perm(&path, perm, &mut used);
                 }
@@ -524,19 +590,13 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                         report.at(Severity::Error, "files.path", rel, line, format!("files.{func}({lit:?}): {p}"));
                     }
                 }
-            } else if let Some((_, js)) = JS_MEMBERS.iter().find(|(name, _)| *name == bind.specifier) {
-                let name = match &bind.imported {
-                    Imported::Name(n) => Some(n.as_str()),
-                    Imported::Default | Imported::Namespace => u.members.first().map(String::as_str),
-                };
-                let Some(name) = name else { continue };
+            } else if let Used::Js(name, perm) = what {
                 let short = bind.specifier.trim_start_matches("longshot/");
-                if let Some((_, perm)) = js.iter().find(|(n, _)| *n == name) {
+                if let Some(perm) = perm {
                     uses_perm(&format!("{short}.{name}"), perm, &mut used);
                 }
                 if bind.specifier == "longshot/ui" {
-                    mounts_ui |= name == "mount";
-                    if let Some((_, perm)) = UI_SURFACES.iter().find(|(n, _)| *n == name) {
+                    if let Some(perm) = surface_perm(bind, name) {
                         // (a Window is also a debug page's root, mounted on "debug" with ui.settings: the source's
                         //  mount options are not read here, so a mod that asks ui.settings alone has its Window so)
                         let perm: &str =
@@ -551,20 +611,6 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                         frame_uses += 1;
                     }
                 }
-            }
-        }
-        if mounts_ui {
-            // A component root can specify its surface in the mount options. A literal in
-            // the same file can explain a grant, but cannot prove a missing permission.
-            for name in scan.literal_properties("surface") {
-                let perm = match name.as_str() {
-                    "hud" => "ui.hud",
-                    "pause" => "ui.pausemenu",
-                    "window" => "ui.window",
-                    "debug" | "settings" => "ui.settings",
-                    _ => continue,
-                };
-                possibly_used.insert(perm);
             }
         }
         for at in scan.endless_loops() {
@@ -614,6 +660,13 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                 script::limits::MOD_FRAME_FAULT_NS / 1_000_000
             ),
         );
+    }
+    // (a package the mod vendored, `mod vendor`'s vendor/: its calls explain a permission the mod declares, as a
+    //  mount's literal does; the mod may not reach each of them, so they never make one undeclared)
+    for f in shipped.iter().filter(|f| is_module(&f.rel) && f.rel.starts_with("vendor/")) {
+        let Ok(src) = std::fs::read_to_string(&f.path) else { continue };
+        let Ok(scan) = Scan::read(&src, &f.rel) else { continue };
+        possibly_used.extend(permissions_reached(&scan));
     }
     for (perm, wheres) in &used {
         // (a hooks tier is held by itself or a tier above it)
@@ -880,6 +933,85 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         assert!(has(&l, &["error", "uses state.write", "main.js:3 player.set"]), "{l:#?}");
         assert!(has(&l, &["error", "uses state.read", "game.update"]), "{l:#?}");
         assert!(has(&l, &["warning mod.toml", "declares storage, which the code does not seem to use"]), "{l:#?}");
+    }
+
+    #[test]
+    fn a_permission_only_its_vendored_package_uses_is_not_unused_and_never_undeclared() {
+        let s = test_mod(
+            "lint-vendored",
+            json!({"permissions": ["storage"]}),
+            &[
+                ("main.js", "import { watch } from \"./vendor/@x/flags@1.0.0/dist/client.js\";\nwatch();\n"),
+                (
+                    "vendor/@x/flags@1.0.0/dist/client.js",
+                    "import { save } from \"longshot/storage\";\nimport player from \"longshot/player\";\n\
+                     export function watch() { save.flagChanged.on(() => {}); }\n\
+                     export function heal() { player.set({ life: 4 }); }\n",
+                ),
+            ],
+        );
+        let l = lint_of(s.path());
+        assert!(!l.iter().any(|x| x.contains("does not seem to use")), "{l:#?}");
+        assert!(!l.iter().any(|x| x.starts_with("error")), "{l:#?}");
+    }
+
+    /// A surface, a mount's `surface` option and a handle's method of the vendored package count too,
+    /// as they do in the mod's own code.
+    #[test]
+    fn a_vendored_packages_surfaces_and_handle_methods_explain_a_permission_too() {
+        let method = members().handle_methods[0];
+        let s = test_mod(
+            "lint-vendored-ui",
+            json!({"permissions": ["ui.hud", "ui.pausemenu", method.1]}),
+            &[
+                ("main.js", "import { show } from \"./vendor/@x/ui@1.0.0/dist/show.js\";\nshow();\n"),
+                (
+                    "vendor/@x/ui@1.0.0/dist/show.js",
+                    &format!(
+                        "import {{ Hud, mount }} from \"longshot/ui\";\n\
+                         export function show(h) {{ mount(Hud); mount(show, {{ surface: \"pause\" }}); h.{}(1); }}\n",
+                        method.0
+                    ),
+                ),
+            ],
+        );
+        let l = lint_of(s.path());
+        assert!(!l.iter().any(|x| x.contains("does not seem to use")), "{l:#?}");
+        assert!(!l.iter().any(|x| x.starts_with("error")), "{l:#?}");
+    }
+
+    /// What a scene ends early is in its file for a vendored package too: its import explains the grants, whether it
+    /// calls the module, passes it on or only loads it. An import of its types alone loads nothing and explains none.
+    #[test]
+    fn a_vendored_packages_scene_import_explains_its_permissions() {
+        let unused = |name: &str, code: &str| {
+            let s = test_mod(
+                name,
+                json!({
+                    "content": "content.js", "multiplayer": "all", "permissions": ["content.add", "content.patch"],
+                }),
+                &[
+                    ("content.js", "import \"./vendor/@x/scenes@1.0.0/dist/ends.ts\";\n"),
+                    ("vendor/@x/scenes@1.0.0/dist/ends.ts", code),
+                ],
+            );
+            let l = lint_of(s.path());
+            assert!(!l.iter().any(|x| x.starts_with("error")), "{code}: {l:#?}");
+            l.iter().filter(|x| x.contains("does not seem to use")).count()
+        };
+        for (name, code) in [
+            (
+                "lint-vendored-ends",
+                "import { declareEnds } from \"longshot/cinematics/content\";\n\
+                 declareEnds(\"data/scenes/gate/scene.json\");\n",
+            ),
+            ("lint-vendored-passed-on", "export { declareEnds } from \"longshot/cinematics/content\";\n"),
+            ("lint-vendored-bare", "import \"longshot/cinematics/content\";\n"),
+        ] {
+            assert_eq!(unused(name, code), 0, "{code}");
+        }
+        // (content.add alone: content.patch is never called unused, `UNSEEN`)
+        assert_eq!(unused("lint-vendored-types", "import type { Scene } from \"longshot/cinematics/content\";\n"), 1);
     }
 
     #[test]

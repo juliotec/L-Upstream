@@ -108,6 +108,10 @@ package that offers only `require`, files the game cannot load, and CommonJS tha
 never run, and npm is never contacted. `vendor/` ships with the mod (`node_modules/` never does), and a mod's
 [details](publishing.md#vendored-npm-packages) list its vendored packages and their licences for players.
 
+Declare the permissions a package's calls need in your `mod.toml`, as for your own code. `mod check` reads `vendor/` too: a
+permission that only a vendored package uses is not reported as unused. It never asks you for one on a package's account,
+since your mod may not reach that part of it.
+
 ## What the reader checks
 
 The whole archive is checked **before anything is unpacked**. A single problem refuses the whole archive, with one
