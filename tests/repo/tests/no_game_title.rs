@@ -1,8 +1,10 @@
 //! No file of the tree names the game's title: docs, comments, identifiers, log lines, tests and strings say "the
 //! game", and no path carries it. The title's words are spelled in pieces here so this file does not name them. The
-//! exceptions are the few places that must name it, each with its reason (ALLOWED_FILES, allowed_spans).
+//! exceptions are the few places that must name it, each with its reason (ALLOWED_FILES, NAMED_ENTRIES, allowed_spans).
 use regex::Regex;
-use repo_checks::{root, tracked};
+use repo_checks::{read, root, tracked};
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::fmt;
 
 const O: &str = concat!("Ocar", "ina");
 const Z: &str = concat!("Zel", "da");
@@ -35,6 +37,14 @@ const ALLOWED_FILES: [(&str, &str); 13] = [
 
 const SKIP_DIRS: [&str; 9] =
     [".git", ".jj", "third_party", "node_modules", "target", "work", ".venv", "dist", "__pycache__"];
+
+/// The menu's table keys its texts by the English the mods declare, and three of those labels name the title as the
+/// cheats mod names its items. Those three entries — each label and its text — are left out of the table's scan by
+/// their decoded key; every other entry of the table is still checked, and reported by its key.
+const NAMED_ENTRIES: (&str, [&str; 3]) = (
+    "game/mods/menu/strings/",
+    [concat!("Ocar", "ina", " of Time"), concat!("Zel", "da", "'s Letter"), concat!("Zel", "da", "'s Lullaby")],
+);
 
 /// Spans allowed anywhere: names that are not ours to change.
 fn allowed_spans() -> Regex {
@@ -83,9 +93,20 @@ impl Title {
     /// letter or digit before, no lower-case letter or digit after).
     fn hits(&self, rel: &str, text: &str) -> Vec<String> {
         let text = self.allowed.replace_all(text, "");
+        self.at(&text).into_iter().map(|(i, s)| format!("{rel}:{}: {s}", text[..i].matches('\n').count() + 1)).collect()
+    }
+
+    /// The namings of the title in `text` as words, the allowed spans left out.
+    fn named(&self, text: &str) -> Vec<String> {
+        let text = self.allowed.replace_all(text, "");
+        self.at(&text).into_iter().map(|(_, s)| s.to_owned()).collect()
+    }
+
+    /// Where and what names the title in `text`, allowed spans already left out.
+    fn at<'a>(&self, text: &'a str) -> Vec<(usize, &'a str)> {
         let b = text.as_bytes();
-        let mut at: Vec<(usize, &str)> = self.words.find_iter(&text).map(|m| (m.start(), m.as_str())).collect();
-        for m in self.initials.find_iter(&text) {
+        let mut at: Vec<(usize, &str)> = self.words.find_iter(text).map(|m| (m.start(), m.as_str())).collect();
+        for m in self.initials.find_iter(text) {
             let before = m.start().checked_sub(1).map(|i| b[i]);
             let after = b.get(m.end()).copied();
             if !before.is_some_and(|c| c.is_ascii_alphanumeric())
@@ -95,8 +116,118 @@ impl Title {
             }
         }
         at.sort();
-        at.into_iter().map(|(i, s)| format!("{rel}:{}: {s}", text[..i].matches('\n').count() + 1)).collect()
+        at
     }
+}
+
+/// A JSON value whose objects, at any depth, name no property twice. `serde_json`'s own `Value` keeps only the last of
+/// a repeated name, so an earlier value that names the title would go unseen; reading fails instead.
+struct Strict(serde_json::Value);
+
+impl<'de> Deserialize<'de> for Strict {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Strict, D::Error> {
+        struct StrictVisitor;
+
+        impl<'de> Visitor<'de> for StrictVisitor {
+            type Value = Strict;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value whose objects name no property twice")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<Strict, E> {
+                Ok(Strict(value.into()))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Strict, E> {
+                Ok(Strict(value.into()))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Strict, E> {
+                Ok(Strict(value.into()))
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Strict, E> {
+                Ok(Strict(value.into()))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Strict, E> {
+                Ok(Strict(value.into()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Strict, E> {
+                Ok(Strict(value.into()))
+            }
+
+            fn visit_unit<E>(self) -> Result<Strict, E> {
+                Ok(Strict(serde_json::Value::Null))
+            }
+
+            fn visit_none<E>(self) -> Result<Strict, E> {
+                Ok(Strict(serde_json::Value::Null))
+            }
+
+            fn visit_some<D2: Deserializer<'de>>(self, deserializer: D2) -> Result<Strict, D2::Error> {
+                Strict::deserialize(deserializer)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Strict, A::Error> {
+                let mut out = Vec::new();
+                while let Some(item) = seq.next_element::<Strict>()? {
+                    out.push(item.0);
+                }
+                Ok(Strict(serde_json::Value::Array(out)))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Strict, A::Error> {
+                let mut out = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if out.contains_key(&key) {
+                        return Err(de::Error::custom(format!("the property {key:?} appears twice")));
+                    }
+                    out.insert(key, map.next_value::<Strict>()?.0);
+                }
+                Ok(Strict(serde_json::Value::Object(out)))
+            }
+        }
+
+        deserializer.deserialize_any(StrictVisitor)
+    }
+}
+
+/// The table's entries, or why the text is not a JSON object whose property names are unique.
+fn parse_table(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    match serde_json::from_str::<Strict>(text).map_err(|e| e.to_string())?.0 {
+        serde_json::Value::Object(entries) => Ok(entries),
+        _ => Err("the table is not a JSON object".to_owned()),
+    }
+}
+
+/// The title-naming entries of one of the menu's tables, read as the JSON object the table is: the three entries it
+/// keys by the title are left out by their decoded key, and every other key and its text is checked. A table that
+/// cannot be read — not an object, or a property named twice anywhere inside it — is refused, so a broken file cannot
+/// hide a naming.
+fn table_hits(t: &Title, rel: &str, text: &str) -> Vec<String> {
+    let (_, names) = NAMED_ENTRIES;
+    let entries = match parse_table(text) {
+        Ok(entries) => entries,
+        Err(e) => return vec![format!("{rel}: not a table of uniquely named entries: {e}")],
+    };
+    let mut out = Vec::new();
+    for (key, value) in &entries {
+        if names.contains(&key.as_str()) {
+            continue;
+        }
+        let mut words = t.named(key);
+        match value {
+            serde_json::Value::String(value) => words.extend(t.named(value)),
+            other => words.extend(t.named(&other.to_string())),
+        }
+        for word in words {
+            out.push(format!("{rel}: entry {key:?} names the title: {word}"));
+        }
+    }
+    out
 }
 
 #[test]
@@ -147,7 +278,8 @@ fn no_file_names_the_title() {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(root().join(rel)) else { continue };
-        found.extend(t.hits(rel, &text));
+        let (folder, _) = NAMED_ENTRIES;
+        found.extend(if rel.starts_with(folder) { table_hits(&t, rel, &text) } else { t.hits(rel, &text) });
     }
     assert!(
         found.is_empty(),
@@ -160,4 +292,64 @@ fn no_file_names_the_title() {
 fn allowed_files_exist() {
     let missing: Vec<&str> = ALLOWED_FILES.iter().map(|(f, _)| *f).filter(|f| !root().join(f).is_file()).collect();
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn named_entries_exist() {
+    let (folder, names) = NAMED_ENTRIES;
+    let tables: Vec<String> = tracked().into_iter().filter(|f| f.starts_with(folder)).collect();
+    assert!(!tables.is_empty(), "the menu's tables: {tables:?}");
+    for table in &tables {
+        let text = read(table);
+        let entries = parse_table(&text).unwrap_or_else(|e| panic!("{table}: {e}"));
+        for name in names {
+            assert!(entries.contains_key(name), "{table} has no {name} entry");
+        }
+    }
+}
+
+/// The table's three title entries are left out by their decoded key, whatever their value: a string with an escaped
+/// quote, an object, an array. Another entry is reported by its key, even when the same label is spelled again inside
+/// its value; a file that is not a table is refused.
+#[test]
+fn the_exception_is_the_tables_own_entries() {
+    let rel = "game/mods/menu/strings/xx.json";
+    let t = Title::new();
+    let own = format!("{{\"{Z}'s Letter\": \"say \\\"{Z}\\\"\", \"{O} of Time\": {{\"x\": \"{Z}\"}}}}");
+    let own_hits = table_hits(&t, rel, &own);
+    assert!(own_hits.is_empty(), "{own} -> {own_hits:?}");
+    let again = format!("{{\"{Z}'s Letter\": \"x\", \"Note\": {{\"{Z}'s Letter\": \"{Z}\"}}}}");
+    let hits = table_hits(&t, rel, &again);
+    assert!(!hits.is_empty(), "{again} -> {hits:?}");
+    assert!(hits.iter().all(|h| h.contains("\"Note\"")), "{hits:?}");
+    let neighbour = format!("{{\"Note\": \"the {Z} of the story\"}}");
+    let hits = table_hits(&t, rel, &neighbour);
+    assert!(hits.iter().any(|h| h.contains("\"Note\"")), "{neighbour} -> {hits:?}");
+    let broken = format!("not json {{\"{Z}\"}}");
+    assert!(!table_hits(&t, rel, &broken).is_empty(), "{broken}");
+}
+
+/// A table that names a property twice is refused instead of read as its last value, where the title in the earlier
+/// value would go unseen; the refusal says which property repeats. A repeated name with an innocuous earlier value is
+/// refused just the same, and so is one inside a value.
+#[test]
+fn the_table_is_refused_when_a_property_repeats() {
+    let rel = "game/mods/menu/strings/xx.json";
+    let t = Title::new();
+    let hidden = format!("{{\"Note\": \"{Z}\", \"Note\": \"none\", \"Other\": \"x\"}}");
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&hidden).is_ok_and(|v| v["Note"] == "none"),
+        "the plain parser keeps only the last value"
+    );
+    let hits = table_hits(&t, rel, &hidden);
+    assert!(hits.iter().any(|h| h.contains("\"Note\"") && h.contains("twice")), "{hits:?}");
+    assert!(parse_table(&hidden).is_err(), "{hidden}");
+    let harmless = r#"{"Note": "none", "Note": "x"}"#;
+    assert!(parse_table(harmless).is_err(), "{harmless}");
+    let escaped = format!("{{\"No\\u0074e\": \"{Z}\", \"Note\": \"none\"}}");
+    assert!(parse_table(&escaped).is_err(), "{escaped}");
+    let inside = format!("{{\"Note\": {{\"inner\": \"{Z}\", \"inner\": \"none\"}}}}");
+    assert!(parse_table(&inside).is_err(), "{inside}");
+    let hits = table_hits(&t, rel, &inside);
+    assert!(hits.iter().any(|h| h.contains("\"inner\"") && h.contains("twice")), "{hits:?}");
 }

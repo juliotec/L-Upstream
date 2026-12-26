@@ -110,8 +110,8 @@ The log says when a request fails and why (`save now: failed (...)`), and names 
 in the menu's language from the calling mod's strings, as its `t(key, vars)` would (`Services::text_for`). The menu's
 `test/text-keys.test.ts` checks every label the area mods and the layout give has a translation in every file, and
 `game/crates/api/tests/i18n_complete.rs` every text a shown row declares (label, help, choices, hints, the `*When` sentences,
-confirm), the menu's and Mods tab's `t()` texts, the permissions' words and the engine's texts (a name, a developer
-tool's row and the cheats' place and item names stay English). What the
+confirm), the menu's and Mods tab's `t()` texts, the permissions' words and the engine's texts (a name and a
+developer tool's row stay English). What the
 engine draws itself (the menu frame's prompts, the start-up screen, the fallback menu) comes from
 `game/strings/<lang>.json`, built into longshot-game (`engine_text.rs`); the renderer asks through
 `MkwVkHost.engine_text`. A new engine text needs a line in every language's file: `cargo test -p longshot-game`

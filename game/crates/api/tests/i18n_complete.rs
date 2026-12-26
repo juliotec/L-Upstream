@@ -3,8 +3,8 @@
 //! mod's strings/; the t("...") texts of the menu and Mods tab mods in their own strings/; the permissions' words
 //! (game/modapi/schema/api.toml `told`, and the risk names) and the host's own rows of a mod's page (Sound volume, Open
 //! debug page) in the Mods tab's; the engine's tr("...") texts
-//! (game/crates/longshot-game) in game/strings. Left in English on purpose: NAMES, the developer tools' rows, the
-//! cheats' place and item names, and the same word in the languages SAME_WORD lists.
+//! (game/crates/longshot-game) in game/strings. Left in English on purpose: NAMES, the developer tools' rows, and the
+//! same word in the languages SAME_WORD lists.
 mod common;
 use regex::Regex;
 use serde_json::Value;
@@ -122,9 +122,6 @@ fn paragraphs(text: &str) -> Vec<String> {
 
 /// {text: [where]}: every text of a shown row that is not a developer tool's.
 fn row_texts() -> BTreeMap<String, Vec<String>> {
-    // (the cheats' choices that are the game's own place and item names: Teleport's places and the inventory's rows)
-    let named_choices = Regex::new(r"^(teleport_to|inv_.*)$").unwrap();
-    let named_rows = Regex::new(r"^inv_").unwrap();
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (folder, m) in common::manifests() {
         if DEVELOPER_MODS.contains(&folder.as_str()) {
@@ -136,18 +133,12 @@ fn row_texts() -> BTreeMap<String, Vec<String>> {
             if s.get("hidden") == Some(&Value::Bool(true)) || tab.is_some_and(|t| DEVELOPER_TABS.contains(&t)) {
                 continue;
             }
-            let mut texts: Vec<String> = TEXT_FIELDS
-                .iter()
-                .filter(|f| !(**f == "label" && named_rows.is_match(id)))
-                .filter_map(|f| common::str_of(&s, f).map(str::to_owned))
-                .collect();
+            let mut texts: Vec<String> =
+                TEXT_FIELDS.iter().filter_map(|f| common::str_of(&s, f).map(str::to_owned)).collect();
             for h in s.get("headings").and_then(Value::as_array).into_iter().flatten() {
                 texts.extend(common::str_of(h, "label").map(str::to_owned));
             }
             for f in LIST_FIELDS {
-                if f == "options" && named_choices.is_match(id) {
-                    continue;
-                }
                 texts.extend(
                     s.get(f)
                         .and_then(Value::as_array)
