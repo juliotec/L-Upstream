@@ -605,6 +605,8 @@ pub struct Loader {
     archives: SharedArchives,
     /// The mods' new actors the layers leave out (`content::merge::Merged::not_added`).
     not_added: BTreeSet<String>,
+    /// The conflicts two mods are in, for both mods' lines of the Mods tab.
+    conflicts: Conflicts,
     tab: TabHandle,
     tab_dirty: bool,
     edits_done: u64,
@@ -1319,6 +1321,7 @@ impl Loader {
             reverted: Vec::new(),
             archives: SharedArchives::new(),
             not_added: BTreeSet::new(),
+            conflicts: Conflicts::new(),
             tab: TabHandle::default(),
             tab_dirty: true,
             edits_done: 0,
@@ -1875,9 +1878,10 @@ impl Loader {
             }
             (b, built, fit) = build(&sources);
         }
-        let Built { files, layer, merged, archives, hold, arrivals } = built;
+        let Built { files, layer, merged, archives, conflicts, hold, arrivals } = built;
         self.files_from = self.files_sources();
         self.archives = archives;
+        self.conflicts = conflicts;
         self.not_added = merged.as_ref().map(|m| m.not_added.clone()).unwrap_or_default();
         // Read-time pack fixes can leave interrupted writes even without file mods.
         if layer == 0
@@ -4614,7 +4618,7 @@ impl Loader {
             } else if r.enabled != r.start_enabled {
                 all.push_str("Applies at the next start.");
             }
-            self.push_archive(&mut all, &r.id);
+            self.push_shared(&mut all, &r.id);
             return (format!("A mod of the emulators' layout: {}.", has.join(", ")), all.trim_end().to_owned());
         }
         let f = r.chosen.map(|c| &self.found[c]).or_else(|| self.found.iter().find(|f| f.id == r.id));
@@ -4702,14 +4706,14 @@ impl Loader {
         } else {
             &note
         });
-        self.push_archive(&mut all, &r.id);
+        self.push_shared(&mut all, &r.id);
         (detail.trim_end().to_owned(), all.trim_end().to_owned())
     }
 
     /// The Mods tab's sentences for archives the mod `id` shares with another, as the layers serve them now: how many
-    /// are served as one, and how many files inside them a mod lower in the list took. A space before them when the
-    /// note so far does not end on one.
-    fn push_archive(&self, note: &mut String, id: &str) {
+    /// are served as one, and how many files inside them a mod lower in the list took; then its conflicts. A space
+    /// before them when the note so far does not end on one.
+    fn push_shared(&self, note: &mut String, id: &str) {
         let (mut merged, mut lost) = (0usize, 0usize);
         for (_, n) in self.archives.values().flatten().filter(|(of, _)| of == id) {
             merged += 1;
@@ -4723,6 +4727,15 @@ impl Loader {
         if lost > 0 {
             let (noun, verb) = if lost == 1 { ("file", "is") } else { ("files", "are") };
             more.push_str(&format!("{lost} {noun} inside them {verb} taken by a mod lower in the list. "));
+        }
+        let mut conflicts = self.conflicts.values().flatten().filter(|(of, _)| of.iter().any(|m| m == id));
+        if let Some((_, words)) = conflicts.next() {
+            let also = match conflicts.count() {
+                0 => String::new(),
+                1 => "It is in 1 more conflict. ".to_owned(),
+                n => format!("It is in {n} more conflicts. "),
+            };
+            more.push_str(&format!("{}. {also}", fit(words, stage::WHY_BYTES)));
         }
         if more.is_empty() {
             return;
@@ -4914,6 +4927,10 @@ struct LayerSource {
 /// own (`content::merge::Merged::archives`, by the mods' ids).
 type SharedArchives = std::collections::BTreeMap<String, Vec<(String, usize)>>;
 
+/// The conflicts of two mods, by the key in the layers of the file they are in: the two mods, and the log's words
+/// (`content::merge::Merged::conflicts`, by the mods' ids). Kept path by path as [`SharedArchives`] is.
+type Conflicts = std::collections::BTreeMap<String, Vec<([String; 2], String)>>;
+
 /// Whether a file of a package (its path in it) is one the layers serve, or a texts or theme file read from its
 /// unpacked folder: a package with one is unpacked for them.
 fn package_file_served(n: &str) -> bool {
@@ -5010,6 +5027,8 @@ struct Built {
     merged: Option<content::merge::Merged>,
     /// The archives it serves as one.
     archives: SharedArchives,
+    /// The conflicts of two mods.
+    conflicts: Conflicts,
     /// Whether the map hold is in it, whole ([`crate::map_hold`]).
     hold: bool,
     /// The travels' arrivals that hold is on, when it is in it.
@@ -5196,7 +5215,15 @@ fn build_layers(
             (key.clone(), of.collect())
         })
         .collect();
-    Built { files, layer, merged, archives, hold, arrivals: arrivals.filter(|_| hold) }
+    let conflicts: Conflicts = merged
+        .iter()
+        .flat_map(|m| &m.conflicts)
+        .map(|(key, all)| {
+            let of = |l: usize| names.get(l).cloned().unwrap_or_default();
+            (key.clone(), all.iter().map(|c| (c.layers.map(of), c.words.clone())).collect())
+        })
+        .collect();
+    Built { files, layer, merged, archives, conflicts, hold, arrivals: arrivals.filter(|_| hold) }
 }
 
 /// Every file and folder under `dir` added to the table being built as layer `layer`'s (`rel`: `dir`'s RomFS path,

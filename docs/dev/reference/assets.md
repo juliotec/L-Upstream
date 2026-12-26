@@ -13,6 +13,7 @@ made from the mod's own files and the player's own game the first time the game 
 | A mod's sound made one of the game's streams (BWAV) | `game/crates/content/src/assets/bwav.rs` |
 | The output recipes (`bntx:`, `bwav:`, `zs:`; an alias's `game:` is the stage's, `make_copy`) | `game/crates/content/src/assets/recipe.rs`, `game/crates/api/src/loader/stage.rs` |
 | An animation file of the game's clips (`animationFile`): the copy, the clips' events, the writer it shares with `mod anim` | `game/crates/content/src/assets/{clips,animevents,resfile}.rs`; made by `make_clips`, `game/crates/api/src/loader/stage.rs` |
+| What an actor's commands play (`commands`): the actor's command file (ASB) copied and changed | `game/crates/content/src/asb.rs`; made and served by `Step::commands`, `merge.rs` |
 | A mod's glTF model, drawn by the world layer (not a game file) | `game/crates/content/src/assets/gltf.rs`; [World](world.md#shapes-and-models-in-the-scene) |
 | The checks | `cargo test -p content` |
 
@@ -43,6 +44,17 @@ sRGB colour. Every other texture and byte of the model is the game's.
   of its own (bones of 0x38 bytes, their base values, curves of 0x30, the curves' frames and keys), which no other clip
   shares. A curve's value is `key * scale (+0x24) + offset (+0x28)`; with flag 0x0800, as in nearly all, its keys start
   with two floats, the scale and the offset of the slopes. `rootScale` multiplies all four on the root's scale curves.
+- **Command files** (`asb.rs`, `AS/*.root.asb`, version 0x41B): a header, the commands (0x30 bytes from 0x80: the
+  name, the node each starts at), the nodes (36 bytes: a type, the place of their data, a 16-byte number of their own),
+  their data, other tables, the names last. A node of type 3 plays one clip: eight words, the second its clip's name,
+  then a count and a start for each of six kinds of links, then the links' places. Several commands may reach one node, so
+  no node of the game's is changed. A command given a clip starts at its own node when that plays it, else at the first
+  of the game's nodes that does (never one made here for another mod's change). Where none does, it gets a node of
+  its own, a copy of the one it started at when that plays a clip (its links kept): the node table is written again
+  after everything else, with the new nodes, their data and the names after it, and the header says where. The copy is
+  `AS/<actor>.root.asb` for a new actor, `AS/<actor>_Ls.root.asb` for a changed one, the actor's `ASRef` names it, and
+  `AnimationEvent/AsNode/<it>.root.baev` is a copy of the game's, which goes by the nodes' numbers. Checked on every
+  command file of the game (919): each written again with half its commands changed, and read back.
 - **Animation events** (`animevents.rs`, `AnimationEvent/Animation/*.baev`): a `BFFH` header, the same in all but its
   sizes, then a record for each clip by the FNV-1a 32 of its name, sorted; its groups, tracks (`FloorContact`,
   `WeaponBlur`), events and their parameters. The game loads the file only for an animation file that embeds an empty

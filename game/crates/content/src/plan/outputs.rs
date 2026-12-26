@@ -1,14 +1,15 @@
 //! The files the content stage makes of a mod's declarations ([`Content::outputs`]), byte for byte the C's
 //! (`mod_content_outputs` and its writers in `host/mod_content.c`): the fake game and the vectors expect them so.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use super::curve;
 use super::declare::{
-    Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, anim_made, hex_color, holds_hands,
-    icon_file, model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files, path_knots, path_stops,
-    place_file, range_of, ref_stem, root_scale, routine_actions, routine_door, routine_spot, routine_states,
-    schedule_file, skin_file, skin_format, texture_name_of,
+    Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, anim_made, clip_name, command_clip,
+    hex_color, holds_hands, icon_file, model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files,
+    path_knots, path_stops, place_file, range_of, ref_stem, root_scale, routine_actions, routine_door, routine_spot,
+    routine_states, schedule_file, skin_file, skin_format, texture_name_of,
 };
 use super::raw::Src;
 use super::{Content, Decl, Kind, WAIT_FRAMES, anchor_hash, count, path_hash, path_point_hash, place_hash, str_field};
@@ -64,6 +65,11 @@ pub trait GameFiles {
     fn has(&self, path: &str) -> bool {
         self.file(path).is_some()
     }
+    /// A game file's path as the game spells it, `path`'s letters in any case; `None` when the game has none. What the
+    /// outputs name is spelled so: the game finds no other spelling, and the actor is not there.
+    fn spelled(&self, path: &str) -> Option<String> {
+        self.has(path).then(|| path.to_owned())
+    }
     /// The animation files of one of the game's actors, by name (its Animation component's `AnimationResources`, each
     /// `Model/<name>.anim.bfres.zs`), in its order; or why not (no such actor, or one with no Animation component: it has
     /// no list to add to). A component with no list has none.
@@ -86,6 +92,11 @@ pub trait GameFiles {
 #[must_use]
 pub fn animation_path(name: &str) -> String {
     format!("Model/{name}.anim.bfres.zs")
+}
+
+/// The name of a game animation file, by its path as the game spells it ([`animation_path`]).
+fn animation_name(path: &str) -> Option<&str> {
+    path.strip_prefix("Model/")?.strip_suffix(".anim.bfres.zs")
 }
 
 /// The path of the events of an animation file's clips, by the animation file's name.
@@ -472,6 +483,8 @@ struct Out<'c> {
     anims: Anims<'c>,
     /// The glTF models: each one's name and the game model it is made of (its material's).
     meshes: Vec<(&'c str, GameModel)>,
+    /// The game's actors that actors hold, by the name the mod gave: the game's spelling of it.
+    hands: BTreeMap<&'c str, String>,
     files: Vec<Output>,
 }
 
@@ -548,14 +561,20 @@ impl Content {
             let m = m.map_err(|why| OutputError::ModelOf { of: e.name.clone(), why })?;
             models.push((e.name.as_str(), m));
         }
+        let mut hands = BTreeMap::new();
         for e in self.decls.iter().filter(|e| e.kind.packed()) {
             let Some(h) = e.json.get("holds") else { continue };
             for of in [str_field(h, "from").unwrap_or_default()].into_iter().chain(holds_hands(h)) {
                 let Some(f) = g.files.filter(|f| f.reads_files()) else { continue };
-                if !of.is_empty() && own_actor(self, of).is_none() && !f.has(&format!("Pack/Actor/{of}.pack.zs")) {
+                if of.is_empty() || own_actor(self, of).is_some() {
+                    continue;
+                }
+                let Some(spelled) = f.spelled(&format!("Pack/Actor/{of}.pack.zs")) else {
                     let why = format!("the game has no actor {of}");
                     return Err(OutputError::Holds { actor: e.name.clone(), why });
-                }
+                };
+                let name = spelled.strip_prefix("Pack/Actor/").and_then(|n| n.strip_suffix(".pack.zs"));
+                hands.extend(name.map(|name| (of, name.to_owned())));
             }
         }
         let game_rows = GameRows::new(g);
@@ -587,7 +606,7 @@ impl Content {
             };
             meshes.push((e.name.as_str(), m));
         }
-        let mut o = Out { models, anims, meshes, files: Vec::new() };
+        let mut o = Out { models, anims, meshes, hands, files: Vec::new() };
         for (path, table) in [g.actor_info, g.game_actor_info, g.pouch_actor_info].into_iter().zip(TABLES) {
             if let Some(path) = path {
                 self.rows_patch(&mut o, path, table, &game_rows)?;
@@ -674,10 +693,15 @@ impl Content {
             let last = anim_last(m);
             if let Some(name) = anim_game(m) {
                 let files = game()?;
-                if files.reads_files() && !files.has(&animation_path(name)) {
-                    return Err(format!("the game has no animation file {}", animation_path(name)));
+                let mut project = name.to_owned();
+                if files.reads_files() {
+                    let path = animation_path(name);
+                    let Some(spelled) = files.spelled(&path) else {
+                        return Err(format!("the game has no animation file {path}"));
+                    };
+                    project = animation_name(&spelled).unwrap_or(name).to_owned();
                 }
-                out.push(AnimOf { project: name.to_owned(), last, file: None, made: false, retarget: None });
+                out.push(AnimOf { project, last, file: None, made: false, retarget: None });
             } else if let Some(name) = anim_made(m) {
                 // (made after this stage: the merge says whether it is there)
                 out.push(AnimOf { project: name.to_owned(), last, file: None, made: true, retarget: None });
@@ -1865,6 +1889,7 @@ impl Content {
             self.model_patch(o, e, &mut spec, (mp.as_str(), mf.as_str(), *game), mi);
         }
         Self::animation_patch(o, e, &mut spec);
+        self.commands(o, e, &mut spec);
         if skin.is_some() || mesh {
             self.skin_patch(o, e, &mut spec, skin.unwrap_or_default(), mi);
         }
@@ -2017,6 +2042,34 @@ impl Content {
         o.emit(format!("packs/{}/AnimationRef.json", e.name), p);
     }
 
+    /// What an actor's commands play: `packs/<name>/commands.json`, for the pack's step ([`crate::asb::changes`]).
+    fn commands(&self, o: &mut Out<'_>, e: &Decl, spec: &mut String) {
+        let Some(list) = e.json.get("commands").and_then(Json::as_object) else { return };
+        let file = format!("packs/{}/commands.json", e.name);
+        spec.push_str(&format!("commands ASRef {file}\n"));
+        let mut p = Buf::default();
+        let mut n = 0;
+        p.s("{");
+        for (command, play) in list {
+            p.sep(&mut n, ",");
+            p.js(command);
+            match (play.as_str(), str_field(play, "clip")) {
+                (Some(other), _) => {
+                    p.s(": {\"as\": ");
+                    p.js(other);
+                }
+                (None, clip) => {
+                    p.s(": {\"clip\": ");
+                    // (checked when it was declared)
+                    p.js(&command_clip(self, &e.json, clip.unwrap_or_default()).unwrap_or_default());
+                }
+            }
+            p.s("}");
+        }
+        p.s("\n}\n");
+        o.emit(file, p);
+    }
+
     /// A skin's or a mesh's ModelInfo component: its project, the params' changes of it, the mesh's shape and each
     /// texture's image.
     fn skin_patch(&self, o: &mut Out<'_>, e: &Decl, spec: &mut String, skin: &[(String, Json)], mi: Option<&Json>) {
@@ -2120,7 +2173,7 @@ impl Content {
             .map(|m| Pick {
                 game: text(m, "game"),
                 clip: text(m, "clip"),
-                name: str_field(m, "id").map_or_else(|| text(m, "clip"), |id| format!("{}_{id}", e.name)),
+                name: clip_name(e, m),
                 root_scale: root_scale(m).unwrap_or([1.0; 3]),
             })
             .collect()
@@ -2575,6 +2628,7 @@ fn holds_spec(o: &mut Out<'_>, e: &Decl, spec: &mut String, h: &Json) {
     let mut p = Buf::default();
     p.s("{\"target\": \"component\", \"ops\": [");
     for (k, (path, actor)) in HANDS.into_iter().zip(holds_hands(h)).enumerate() {
+        let actor = o.hands.get(actor).map_or(actor, String::as_str);
         p.s(if k > 0 { "," } else { "" });
         p.s(&format!("\n  {{\"op\": \"set\", \"path\": \"{path}\", \"value\": \"{actor}\"}}"));
     }

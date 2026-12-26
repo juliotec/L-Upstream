@@ -34,7 +34,7 @@ const NAMES_SAID: usize = 2000;
 const EVENTS_FLAG: &str = "LoadAnimEventSet.flag";
 
 /// Names for a note, up to [`NAMES_SAID`], and how many more there are.
-fn listed(names: &[String]) -> String {
+pub(crate) fn listed(names: &[String]) -> String {
     let mut n = 0;
     let fit = names
         .iter()
@@ -45,6 +45,18 @@ fn listed(names: &[String]) -> String {
         .count();
     let more = if fit < names.len() { format!(" and {} more", names.len() - fit) } else { String::new() };
     names[..fit].join(", ") + &more
+}
+
+/// What a note says a file has of `names`, for one it has not: `it has ...`, those that start like it first (there may be
+/// hundreds), or the one alone that differs only in capital and small letters.
+pub(crate) fn like(names: &[String], asked: &str) -> String {
+    if let Some(same) = names.iter().find(|n| n.eq_ignore_ascii_case(asked)) {
+        return format!("it has {same}");
+    }
+    let alike = |n: &str| n.bytes().zip(asked.bytes()).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count();
+    let mut names = names.to_vec();
+    names.sort_unstable_by(|a, b| alike(b).cmp(&alike(a)).then_with(|| a.cmp(b)));
+    format!("it has {}", listed(&names))
 }
 
 /// One clip to copy.
@@ -305,18 +317,8 @@ fn make_within<B: Deref<Target = [u8]>>(
         let mut others: Vec<String> = Vec::new();
         for p in mine {
             let Some(&a) = clip_at.get(&p.clip) else {
-                match clip_at.keys().find(|c| c.eq_ignore_ascii_case(&p.clip)) {
-                    Some(c) => out(&mut made, p, &format!("is not a clip it has (it has {c})")),
-                    None => {
-                        // (those that start like it first: a file may have hundreds)
-                        let alike = |c: &str| {
-                            c.bytes().zip(p.clip.bytes()).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count()
-                        };
-                        let mut has: Vec<String> = clip_at.keys().cloned().collect();
-                        has.sort_unstable_by(|a, b| alike(b).cmp(&alike(a)).then_with(|| a.cmp(b)));
-                        out(&mut made, p, &format!("is not a clip it has (it has {})", listed(&has)));
-                    }
-                }
+                let has: Vec<String> = clip_at.keys().cloned().collect();
+                out(&mut made, p, &format!("is not a clip it has ({})", like(&has, &p.clip)));
                 continue;
             };
             let hash = fnv::hash32(p.name.as_bytes());

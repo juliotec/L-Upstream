@@ -93,7 +93,7 @@ pub(crate) mod value;
 
 #[cfg(feature = "runtime")]
 pub(crate) use apply::NOT_KEPT;
-pub(crate) use apply::{COPIES, TOO_MUCH, apply_counting, glob, place_hash};
+pub(crate) use apply::{COPIES, TOO_MUCH, apply_counting, glob, is_value, made, make_in, node_at, place_hash};
 pub use apply::{apply, apply_sound_list_op, sound_list_holds, sound_list_needs};
 
 use std::collections::BTreeMap;
@@ -824,7 +824,7 @@ fn same_effect(a: &PatchOp, b: &PatchOp) -> bool {
 }
 
 /// Two ops write the same value (or copy the same thing).
-fn same_value(a: &PatchOp, b: &PatchOp) -> bool {
+pub(crate) fn same_value(a: &PatchOp, b: &PatchOp) -> bool {
     a.from == b.from && a.value_type == b.value_type && a.flag == b.flag && a.raw == b.raw
 }
 

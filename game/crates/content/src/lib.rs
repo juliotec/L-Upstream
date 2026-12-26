@@ -39,6 +39,7 @@
 pub mod ainb;
 /// A mod's package read and unpacked (the `mod-archive` crate, which the builder reads packages with too).
 pub use mod_archive as archive;
+pub mod asb;
 #[cfg(feature = "runtime")]
 pub mod asset_patch;
 pub mod assets;

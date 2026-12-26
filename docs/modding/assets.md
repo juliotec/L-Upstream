@@ -49,8 +49,12 @@ other actor using that model keep their textures: only this copy's references ch
   the game texture's colour space (sRGB for colour, linear for data). Supply logical RGBA in the PNG, including red and green for normal X and Y. `"rgba8"`: not compressed, exact. Encoding is done once (a 1024x1024 BC7 texture
   takes about a second at the first start), then kept.
 - **Not with `model`**, and an actor's id that is also a `content.model`'s id is refused (they would share a name).
-- A skin applies to an actor of the mod's own (`actor` or `item`): the game's own actors are changed by a
-  [texture pack](textures.md) instead.
+- A skin applies to one actor: of the mod's own (`actor` or `item`), or of the game's through
+  [`changeActor`](content.md#changing-the-games-actors). To change a texture for every actor that has it, use a
+  [texture pack](textures.md).
+- **Two mods' skins of one of the game's actors** both show; a texture both replace is the one of the mod lower in the
+  list. A skin whose texture the actor's model has not is not made, nor is anything else of that `changeActor` (its
+  `components`, `commands` and `rows` too): the actor stays as the mods above made it, and the log says so.
 
 ## Static meshes
 
@@ -252,8 +256,8 @@ Each is a file of the mod's (`.anim.bfres`, or `.anim.bfres.zs` already compress
 ([below](#clips-of-the-games-animationfile)), or one your mod makes from the game's with a patch
 ([below](#an-animation-file-your-mod-makes)). A clip of yours named as one the actor plays already is played in its
 place when your file is the last to have it (`order: "last"`: in a game run, of two clips of one name the last file's
-was played), and the actor's other clips stay the game's. New names are only played by a state machine that names them,
-which is not editable yet ([what is next](#what-is-not-yet)).
+was played), and the actor's other clips stay the game's. A clip with a new name is played by the
+[command](#what-a-command-plays) you give it to.
 
 The start checks each file (an animation file, inside its bounds) against the actor's model and says, in the log, which
 clips it holds and the bones it moves that the model lacks (the game moves the bones it finds by name and leaves the
@@ -285,7 +289,7 @@ of the game's ships, and a name the player's game does not have is the stage's e
 - `from` is a game actor: each animation file it has and the copied actor lacks is put in, in its order (one the copied
   actor's own copies were given already counts as had). A file it plays retargeted (`IsRetarget`) is retargeted in yours
   too, from the same model. A file it names that the player's game lacks is the stage's error. `game` is a file's name
-  (`Model/<name>.anim.bfres.zs`); `read.component(actor, "Animation")` gives an actor's, as `AnimationResources`.
+  (`Model/<name>.anim.bfres.zs`), its capital and small letters as you like; `read.component(actor, "Animation")` gives an actor's, as `AnimationResources`.
 - **Both lists.** The files go into the actor's Animation component and its `ActorInfo` row, each list made where it has
   none. The actor needs an Animation component (one without is the stage's error), and `rows.ActorInfo` may not write
   `AnimationResources` beside `animations`.
@@ -324,8 +328,8 @@ update.
   one it has not: the log lists them, those that start alike first.
 - **With no `id`** the clip keeps its name, and plays wherever the actor plays its own clip of that name, when the file
   is the last to have it: give the file `order: "last"`. **With an `id`** it is `<the file's name>_<id>`, a name of the
-  mod's that no clip of the game's has. **No actor plays such a clip by itself yet**: only a state machine that names it
-  does, and the game's name their own ([what is not yet](#what-is-not-yet)).
+  mod's that no clip of the game's has. No actor plays such a clip by itself: give it to one of the actor's
+  [commands](#what-a-command-plays).
 - **`rootScale`** multiplies the scale of the clip's root bone, along its x, y and z, each 0.01 to 100: the character's
   size while the clip plays. A clip that changes that scale as it plays keeps its changes, multiplied.
 - **The events come with the clip**: its footsteps, its weapon trails and what else it sets off, at the same frames.
@@ -344,10 +348,68 @@ update.
   from, and takes it as made.
 - Ask for it in the manifest with `content.animationFile`, and `content.actor.madeAnimations` for the actor's `made`.
 
-A clip can only be changed by hand (its frames, its keys) in a file that is patched:
+### What a command plays
+
+```ts
+import { actor, animationFile } from "longshot/content";
+
+const moves = animationFile({
+  id: "Moves",
+  clips: [
+    { id: "RunF", game: "Enemy_SomeThief_Animation", clip: "Run_F", rootScale: [1.5, 1.5, 1.5] },
+    { id: "Stand", game: "Enemy_SomeThief_Animation", clip: "Wait" },
+  ],
+});
+actor({
+  id: "Boss",
+  from: "Enemy_SomeBoss",
+  animations: [{ made: moves }],
+  commands: {
+    Run: { clip: ":RunF" },             // a clip of the mod's file, by its id
+    Wait: { clip: ":Stand" },
+    SmallDamage: { clip: "Parry_St" },  // a clip the boss has, by its name
+    Flee: "Run",                        // what another command plays: Run's new clip here
+  },
+});
+```
+
+A character's behaviour asks for its animations by **command** (`Run`, `Wait`, `SmallDamage`), and the actor's state
+machine (`AS/<actor>.root.asb`) says what each one plays: a clip, or a group of them. `commands` changes that for the
+commands you name, in an `actor()` or, for the game's own, a `changeActor()`. **No other command changes**, not one that
+played the same clip or group, and no other actor that has the same state machine.
+
+- **`{ clip: ":RunF" }`** is a clip of an `animationFile` of the mod's, by the `id` it has there (by its name when it has
+  none). The file is one of this actor's `animations`, or of those of the actor of yours it copies.
+- **`{ clip: "Parry_St" }`** is a clip of any animation file the actor has, by its name there, with its capital and
+  small letters. When the actor's state machine plays that clip somewhere, the command plays it as it does there: with
+  the hits, the sounds and the effects that go with it. A clip it plays nowhere takes the place of the clip the command
+  plays in the game, and keeps what that one sets off; where the command plays a group, only the clip's own events come
+  with it.
+- **The actor's files come from the actor it copies and `animations`**: a `{ clip }` does not go with a change of its
+  Animation component (`components`, `add`, `remove`).
+- **`"Run"`** is what that command plays in the actor it is copied from, or the new clip these `commands` give it. Two
+  commands may take each other's place: `{ Run: "Walk", Walk: "Run" }`.
+- **What is not there changes nothing**: a command or a clip the actor has not is named in the log, with the names it
+  has that start alike, and that command plays what it did. The other commands change. A `:` name that no file has, or two
+  have, is an error in the content module.
+- **A group becomes one clip.** Where the game's command blends clips or picks one by the speed (a walk that turns into
+  a run), a command given a `{ clip }` plays that one alone, from its start. Give the group's clips new ones by name
+  instead (an `animationFile` clip with no `id`, `order: "last"`) to keep the group.
+- **Two mods may change one actor's commands**, one over the other. Where both give one command something
+  different, the mod lower in the list is used, and the log and both mods' Mods tab lines say so.
+  A mod lower in the list that sets the actor's whole list of animations takes the clips above it away: add to the
+  list with `animations` instead.
+- At most 256 commands an actor, not in an `item()`. The state machine is copied on the player's PC at the first start,
+  as the game has it: the mod ships nothing of it. Nothing runs in a frame for it.
+- Ask for it in the manifest with `content.actor.commands` (`content.changeActor.commands` for `changeActor`).
+
+To see an actor's commands, ask for one it has not: the log lists them, those that start alike first.
+[`setAnimationRules`](actors.md#animations) works on the same names while the game runs: it stops, slows or replaces a
+command's play by another command, and cannot give one a new clip.
 
 ### An animation file your mod makes
 
+A clip can only be changed by hand (its frames, its keys) in a file that is patched.
 A file changed from one of the game's cannot ship whole: it goes out as an [asset patch](files.md#asset-patches), and
 the player's PC makes it from their own game. To keep the game's own file as it is, make yours at a new path, with a
 patch that names [the game's files it is made from](files.md#a-file-made-from-several) (one is enough). With your
@@ -431,16 +493,16 @@ which one could not.
 `skin-model` and `skin` lines in `packs/<actor>.txt`; a model's PNG texture as `romfs/Tex/<name>.bntx.zs` with `{ from:
 "bntx:bc7-srgb:<file>" }`; an animation as `romfs/Model/<word>_<id>_A<n>.anim.bfres.zs` and its place in
 `packs/<actor>/AnimationRef.json`; an `animationFile` as `romfs/Model/<its name>.anim.bfres.zs` with `{ clips: [{ game,
-clip, name, rootScale }] }`. The fake game makes no texture or model: what the files look like in the game is for a
+clip, name, rootScale }] }`; `commands` as `packs/<actor>/commands.json`. The fake game makes no texture or model: what the files look like in the game is for a
 run of it.
 
 ## What is not yet
 
-- **New clips with new names** (a state the actor's animation state machine does not have, a command for it): the state
-  machine (ASB version 0x41B) is not read or written yet.
+- **New states**: a command the actor's animation state machine does not have, a group of clips of your own. What a
+  command it has plays can be changed ([commands](#what-a-command-plays)).
 - **glTF models** of several materials, skinned models and their animations (a mesh of one material: [Models from glTF](#models-from-gltf)).
 - **New skeletons**: a model with bones of its own needs a clip for every state the copied state machine uses.
-- Skins and animations of the game's own actors: a mod's own actors only (texture packs replace the game's textures).
-  A game actor can be given another game actor's animation files with a [typed patch](files.md#typed-patches-changing-keys-not-whole-files)
-  of its Animation component, retargeted, when the skeleton they were made for is beside them
+- **Retargeting** in `animations`: a file of another skeleton is not fitted to the actor's, but for one its `from` plays
+  so already. A [typed patch](files.md#typed-patches-changing-keys-not-whole-files) of the actor's Animation component
+  can give it one, retargeted, when the skeleton it was made for is beside it
   ([alias](content.md#a-game-file-at-another-path-alias)).

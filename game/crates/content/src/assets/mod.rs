@@ -727,23 +727,22 @@ pub struct AnimFile {
     pub missing: Vec<String>,
 }
 
-/// Whether an animation file (a BFRES 10's skeletal animations, as the game's own `Model/<name>.anim.bfres` are) has an
-/// animation of one of these names. False for a file that is not one.
+/// The names of an animation file's animations (a BFRES 10's skeletal ones, as the game's own `Model/<name>.anim.bfres`
+/// are), read one at a time. None for a file that is not one.
+pub fn anim_names(b: &[u8]) -> impl Iterator<Item = String> + '_ {
+    let is = b.len() >= 0x100 && &b[..8] == b"FRES    " && r32(b, 0x1C) as usize <= b.len();
+    let (n, count, arr) = if is { (u64::from(r32(b, 0x1C)), u64::from(r16(b, 0xE2)), r64(b, 0x58)) } else { (0, 0, 0) };
+    let count = if count > 4096 || !fits(n, arr, FSKA_SIZE * count) { 0 } else { count };
+    (0..count).filter_map(move |i| {
+        let a = arr + FSKA_SIZE * i;
+        (&b[a as usize..a as usize + 4] == b"FSKA").then(|| name_at(b, n, r64(b, a + 8))).flatten()
+    })
+}
+
+/// Whether an animation file has an animation of one of these names. False for a file that is not one.
 #[must_use]
 pub fn anim_named(b: &[u8], names: &[&str]) -> bool {
-    if b.len() < 0x100 || &b[..8] != b"FRES    " || r32(b, 0x1C) as usize > b.len() {
-        return false;
-    }
-    let n = u64::from(r32(b, 0x1C));
-    let (count, arr) = (u64::from(r16(b, 0xE2)), r64(b, 0x58));
-    if count > 4096 || !fits(n, arr, FSKA_SIZE * count) {
-        return false;
-    }
-    (0..count).any(|i| {
-        let a = arr + FSKA_SIZE * i;
-        &b[a as usize..a as usize + 4] == b"FSKA"
-            && name_at(b, n, r64(b, a + 8)).is_some_and(|nm| names.contains(&nm.as_str()))
-    })
+    anim_names(b).any(|n| names.contains(&n.as_str()))
 }
 
 /// A curve's flag: its keys begin with the scale and the offset of their slopes (two floats). Without it a slope has

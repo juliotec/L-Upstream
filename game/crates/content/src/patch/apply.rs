@@ -274,7 +274,7 @@ pub(crate) fn glob(pat: &[u8], name: &[u8]) -> bool {
 }
 
 /// The node at `parts` under `n`.
-fn node_at<'n>(n: &'n Node, parts: &[String]) -> Option<&'n Node> {
+pub(crate) fn node_at<'n>(n: &'n Node, parts: &[String]) -> Option<&'n Node> {
     parts.iter().try_fold(n, |n, part| n.child(child_at(n, part)?))
 }
 
@@ -670,6 +670,29 @@ fn apply_at(root: &mut Node, op: OpKind, parts: &[String], value: Option<&Value>
             Ok(())
         }
     }
+}
+
+/// The value a keys set puts in a file, where the op alone says its type: an object, a list, or one with a `"type"`.
+/// Another takes the type of the value there.
+pub(crate) fn made(op: &PatchOp) -> Option<Node> {
+    let v = op.raw.as_deref()?;
+    let ty = op.value_type.or_else(|| matches!(v, Value::Arr(_) | Value::Obj(_)).then(|| infer(v)))?;
+    convert(v, ty).ok()
+}
+
+/// A keys op made at `parts` of `n`, a value from [`made`]: a set of what it lacks is an add, as for a component.
+/// `false`: it cannot be, and `n` is as it was.
+pub(crate) fn make_in(n: &mut Node, op: &PatchOp, parts: &[String]) -> bool {
+    if let Some(rel) = op.relative {
+        return relative_at(n, parts, rel).is_ok();
+    }
+    let mut make = |kind| apply_at(n, kind, parts, op.raw.as_deref(), op.value_type).is_ok();
+    make(op.op) || (op.op == OpKind::Set && make(OpKind::Add))
+}
+
+/// Whether a set of `n` to `v` would leave it as it is.
+pub(crate) fn is_value(n: &Node, v: &Value) -> bool {
+    convert(v, n.kind()).is_ok_and(|v| v == *n)
 }
 
 // ---- rows: the root an array of dictionaries, sorted by the key column

@@ -70,6 +70,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::asb::{Game, Note, Play};
 use crate::asset_patch::{Found, Resolver};
 use crate::byml::Document;
 use crate::fnv::{SEED, mix, mix_str};
@@ -626,8 +627,15 @@ pub struct Count {
     pub archives_merged: usize,
     /// Its changes of members of those archives that another copy's change won.
     pub archive_lost: usize,
-    /// The first conflict it is in, in words.
-    pub conflict: String,
+}
+
+/// A place two mods change, where one's change is not used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clashed {
+    /// The two mods' layers.
+    pub layers: [usize; 2],
+    /// What it is and whose is used, as the log says it.
+    pub words: String,
 }
 
 /// What the step did.
@@ -646,6 +654,8 @@ pub struct Merged {
     /// copy's layer, and its changes of members that another copy's change won. What [`Count::archives_merged`] and
     /// [`Count::archive_lost`] add up, path by path.
     pub archives: BTreeMap<String, Vec<(usize, usize)>>,
+    /// The conflicts of two mods, by the key in the layers of the file they are in.
+    pub conflicts: BTreeMap<String, Vec<Clashed>>,
     /// The new actors left out (a mesh whose model is not made), by their game names: no row, placement or pack of
     /// theirs is served, so a mod's name for one must not resolve either.
     pub not_added: BTreeSet<String>,
@@ -716,6 +726,20 @@ struct Step<'a, 'l, 'b> {
     /// The new actors that draw a mesh, or copy one that does, and have no pack ([`Step::new_packs`]): not added, nor
     /// the rows and placements the patches give them ([`Step::withhold`]).
     unmade: BTreeSet<String>,
+    /// The game's actors a mod's changes of are not made, by its layer: its rows of them, which may name its model, are
+    /// left out too.
+    refused: BTreeMap<usize, BTreeSet<String>>,
+    /// Those whose skin names a texture the model the actor has by then has not.
+    no_texture: BTreeSet<(usize, String)>,
+    /// The models the skins made so far, by path: what each names the textures of the model it was first a copy of
+    /// now, so a later mod's skin of the actor finds them.
+    skinned: BTreeMap<String, BTreeMap<String, String>>,
+    /// The game's actors a mod's change of the model is made of, by its layer: whether it is a skin on the model there,
+    /// whose row's `ModelProjectName` is over those of the mods it is made on, no conflict.
+    models: BTreeMap<(usize, String), bool>,
+    /// The commands a pack's spec changes that play what they did, by the spec ([`Step::commands`]; "" for them all):
+    /// no other mod's change of one is over it, nor it over that.
+    kept_commands: BTreeSet<(PathBuf, String)>,
     /// What [`Step::named`] said of each file, by its path as it was asked.
     named: RefCell<BTreeMap<String, bool>>,
 }
@@ -854,6 +878,30 @@ fn record_path(made: &Path) -> PathBuf {
     let mut p = made.as_os_str().to_owned();
     p.push(".txt");
     PathBuf::from(p)
+}
+
+/// The places of a conflict, in at most 200 bytes and how many more: whose is used is said after them, and the Mods tab
+/// cuts a long line's end.
+fn clash_places(names: &[String]) -> String {
+    let mut n = 0;
+    let fit = names.iter().take_while(|p| {
+        n += p.len() + 2;
+        n <= 200
+    });
+    let fit = fit.count().max(1).min(names.len());
+    let more = if fit < names.len() { format!(" and {} more", names.len() - fit) } else { String::new() };
+    names[..fit].join(", ") + &more
+}
+
+/// A mod's change of one of the game's actors, in the order they are made.
+struct Changed {
+    /// The actor.
+    name: String,
+    /// The pack, by its place in [`Parts::packs`], and its spec.
+    pack: usize,
+    spec: Vec<u8>,
+    /// Whether its pack was made.
+    made: bool,
 }
 
 /// One member to put into a pack.
@@ -1016,6 +1064,18 @@ impl Step<'_, '_, '_> {
         self.lines = self.lines.saturating_add(1);
     }
 
+    /// A conflict of two mods in the file `rel` said, and kept for both mods' lines of the Mods tab.
+    fn conflict(&mut self, rel: &str, lose: usize, win: usize, words: &str) {
+        self.conflict_kept(rel, lose, win, words);
+        self.say(words);
+    }
+
+    /// A conflict kept for both mods' lines of the Mods tab.
+    fn conflict_kept(&mut self, rel: &str, lose: usize, win: usize, words: &str) {
+        let of = self.out.conflicts.entry(layers::key(rel)).or_default();
+        of.push(Clashed { layers: [lose, win], words: words.to_owned() });
+    }
+
     /// The bytes the layers serve for a RomFS path, decoded, and the layer of its top copy (`None`: the game's own).
     fn served(&self, rel: &str) -> Option<(Vec<u8>, Option<usize>)> {
         let zs = is_zs(rel);
@@ -1096,6 +1156,13 @@ impl Step<'_, '_, '_> {
     /// A made file written into the cache (unless it is there already) under a name of `key`, and served at `rel` in
     /// the place of what the layers had there.
     fn serve(&mut self, rel: &str, key: u64, data: &[u8]) -> bool {
+        let Some(path) = self.store(rel, key, data) else { return false };
+        self.serve_made(rel, &path);
+        true
+    }
+
+    /// [`Step::serve`]'s file, written and not served yet: `None` when it cannot be.
+    fn store(&mut self, rel: &str, key: u64, data: &[u8]) -> Option<PathBuf> {
         let path = self.made_path(rel, key);
         if !self.rom.exists(&path) {
             if !put(self.rom, &path, data, is_zs(rel)) {
@@ -1103,12 +1170,11 @@ impl Step<'_, '_, '_> {
                     "mods: cannot write {}: {rel} is served as the layers have it",
                     path.display()
                 ));
-                return false;
+                return None;
             }
             self.out.written += 1;
         }
-        self.serve_made(rel, &path);
-        true
+        Some(path)
     }
 
     /// The path in `modcache/files/` of the file made for `rel` of the content `key`.
@@ -1559,12 +1625,7 @@ impl Step<'_, '_, '_> {
             let (Some(lo), Some(win)) = (copies.get(*loser), copies.get(*winner)) else { continue };
             let (a, b) = ((self.names)(lo.layer), (self.names)(win.layer));
             let words = format!("{rel}: {member} is changed by both {a} and {b}: {b}'s is used (lower in the list)");
-            for layer in [lo.layer, win.layer] {
-                let c = self.count(layer);
-                if c.conflict.is_empty() {
-                    c.conflict.clone_from(&words);
-                }
-            }
+            self.conflict_kept(rel, lo.layer, win.layer, &words);
             if k < CLASH_LINES {
                 self.say(&words);
             } else if k == CLASH_LINES {
@@ -2123,16 +2184,15 @@ impl Step<'_, '_, '_> {
         }
         for c in crate::patch::conflicts_in(&checked, before.as_ref(), &mod_id).into_iter().chain(sent) {
             let (lose, win) = (parts.patches[reads[c.loser].file].layer, parts.patches[reads[c.winner].file].layer);
+            let model = c.path.strip_suffix("/ModelProjectName").filter(|_| target.starts_with("RSDB/ActorInfo."));
+            let model = |of: usize| self.models.get(&(of, model?.to_owned())).copied();
+            if model(win) == Some(true) && model(lose).is_some() {
+                continue;
+            }
             let (a, b) = ((self.names)(lose), (self.names)(win));
             let words =
                 format!("Both {a} and {b} set {}'s {}: {b}'s is used", leaf(target), c.path.trim_start_matches('/'));
-            for layer in [lose, win] {
-                let k = self.count(layer);
-                if k.conflict.is_empty() {
-                    k.conflict.clone_from(&words);
-                }
-            }
-            self.say(&words);
+            self.conflict(target, lose, win, &words);
         }
         let mut failed: BTreeSet<usize> = BTreeSet::new();
         for f in &failures {
@@ -2749,6 +2809,10 @@ impl Step<'_, '_, '_> {
             } else {
                 said = true;
                 let made = self.apply(member, member, &base, &kept, parts).map(|(made, _)| made);
+                // (its conflicts are the pack's, the file the layers serve)
+                if let Some(of) = self.out.conflicts.remove(&layers::key(member)) {
+                    self.out.conflicts.entry(layers::key(&pack)).or_default().extend(of);
+                }
                 if made.is_some() {
                     self.count_patched(&kept, parts);
                 }
@@ -2807,9 +2871,10 @@ impl Step<'_, '_, '_> {
     /// of it and those that give it, its pause-menu slots. A placement whose actor a patch changes to it keeps the actor
     /// it had, and what the patch sets in it after that, made for the new actor, goes too, up to the patch's next change
     /// of that placement's actor (a later declaration's), which applies as it is. The content stage's changes of one map
-    /// file are one patch here, however many files they are in ([`changes_stem`]).
+    /// file are one patch here, however many files they are in ([`changes_stem`]). And a mod's rows of a game's actor
+    /// whose changes of it are not made.
     fn withhold(&self, reads: &mut [Read], parts: &Parts) {
-        if self.unmade.is_empty() {
+        if self.unmade.is_empty() && self.refused.is_empty() {
             return;
         }
         // (the placements whose last change of actor was taken out, in the patch or the stage's changes `last`)
@@ -2827,7 +2892,9 @@ impl Step<'_, '_, '_> {
             r.patch.ops.retain(|op| {
                 let set = kind == PatchKind::Placements && op.op == OpKind::Set;
                 let swap = set && op.parts.len() == 2 && op.parts[1] == "Gyaml";
-                if let Some(name) = actor_used(kind, op, &self.unmade) {
+                let rows = self.refused.get(&file.layer).filter(|_| kind == PatchKind::Rows);
+                let used = actor_used(kind, op, &self.unmade).or_else(|| actor_used(kind, op, rows?));
+                if let Some(name) = used {
                     out.push(name.to_owned());
                     if swap {
                         left.insert(op.hash);
@@ -2870,6 +2937,8 @@ impl Step<'_, '_, '_> {
                 Some((name, uses))
             })
             .collect();
+        // (the changes of the game's actors, each with its spec and whether it was made, for what two mods both change)
+        let mut changed: Vec<Changed> = Vec::new();
         for i in copy_order(&wants) {
             let np = &parts.packs[i];
             let Some(spec) = self.rom.host(&np.spec, false) else {
@@ -2887,9 +2956,28 @@ impl Step<'_, '_, '_> {
             let mesh = crate::pack::skin(&spec).is_ok_and(|sk| sk.mesh.is_some() || sk.gltf.is_some());
             if self.new_pack(np, &spec, &name, &from, mesh) {
                 self.count(np.layer).packs += 1;
+                if name == from {
+                    let words = String::from_utf8_lossy(&spec);
+                    if words.lines().any(|l| matches!(l.split(' ').nth(1), Some("ModelInfo" | "ModelInfoRef"))) {
+                        let skin = crate::pack::skin(&spec).is_ok_and(|sk| sk.on_model());
+                        self.models.insert((np.layer, name.clone()), skin);
+                    }
+                    changed.push(Changed { name, pack: i, spec, made: true });
+                }
                 continue;
             }
             self.count(np.layer).packs_failed += 1;
+            if name == from {
+                // (the game's own actor stays, with the other mods' changes; this one's rows of it go with its pack)
+                let line = format!(
+                    "{}: content: {name} stays as it was, without this mod's rows of it too",
+                    (self.names)(np.layer)
+                );
+                self.say(&line);
+                self.refused.entry(np.layer).or_default().insert(name.clone());
+                changed.push(Changed { name, pack: i, spec, made: false });
+                continue;
+            }
             if mesh || self.unmade.contains(&from) {
                 let line = format!(
                     "{}: content: {name}'s rows, placements and slots are left out with it",
@@ -2899,6 +2987,126 @@ impl Step<'_, '_, '_> {
                 self.unmade.insert(name);
             }
         }
+        // (an actor one mod changes is looked at no further)
+        let mut of: BTreeMap<&str, Vec<&Changed>> = BTreeMap::new();
+        for c in &changed {
+            of.entry(&c.name).or_default().push(c);
+        }
+        for (name, changes) in of.iter().filter(|(_, changes)| changes.len() > 1) {
+            let mut said = self.actor_clashes(parts, name, changes);
+            for c in self.command_clashes(parts, name, changes) {
+                // (a mod's own AS changed and its commands, both lost with one removal: one line)
+                if !said.contains(&c) {
+                    said.push(c);
+                }
+            }
+            for (lose, win, words) in said.iter().filter(|(lose, win, _)| lose != win) {
+                self.conflict(&format!("Pack/Actor/{name}.pack.zs"), *lose, *win, words);
+            }
+        }
+    }
+
+    /// What several mods' changes of the game's actor `name`, in the order they were made, lose to one another: a line
+    /// for each two mods (the loser's layer, the winner's, the words), with the places and whose is used. One that was
+    /// not made as another took away what it changes is said with that one.
+    fn actor_clashes(&self, parts: &Parts, name: &str, changes: &[&Changed]) -> Vec<(usize, usize, String)> {
+        use crate::pack::clash::{Changes, clashes};
+        let read = |c: &Changed| {
+            let dir = &parts.packs[c.pack].dir;
+            Changes::of(&c.spec, &mut |rel| match rel.strip_prefix("has:") {
+                Some(file) => self.named(file).then(Vec::new),
+                None => rel_ok(rel).then(|| self.rom.host(&dir.join(rel), false)).flatten(),
+            })
+        };
+        let all: Vec<Changes> = changes.iter().map(|c| read(c)).collect();
+        let layer = |i: usize| parts.packs[changes[i].pack].layer;
+        let made: Vec<usize> = (0..changes.len()).filter(|i| changes[*i].made).collect();
+        let mut said: Vec<(usize, usize, String)> = Vec::new();
+        for c in clashes(&made.iter().map(|i| &all[*i]).collect::<Vec<_>>()) {
+            let (lose, win) = (layer(made[c.loser]), layer(made[c.winner]));
+            let (a, b) = ((self.names)(lose), (self.names)(win));
+            let is = if c.places.len() == 1 { "is" } else { "are" };
+            let places = clash_places(&c.places);
+            said.push((lose, win, format!("Both {a} and {b} change {name}'s {places}: {b}'s {is} used")));
+        }
+        for i in (0..changes.len()).filter(|i| !changes[*i].made) {
+            let before: Vec<usize> = made.iter().copied().filter(|k| *k < i).collect();
+            let no_texture = self.no_texture.contains(&(layer(i), name.to_owned()));
+            let over: Vec<&Changes> = before.iter().map(|k| &all[*k]).collect();
+            for (place, by, gone) in all[i].needs_gone(&over, no_texture) {
+                let (lose, win) = (layer(i), layer(before[by]));
+                let (a, b) = ((self.names)(win), (self.names)(lose));
+                let does = if gone { "takes it away" } else { "gives it another" };
+                let words = format!(
+                    "Both {a} and {b} change {name}'s {place}: {a} {does}, so none of {b}'s changes of {name} are made"
+                );
+                said.push((lose, win, words));
+            }
+        }
+        said
+    }
+
+    /// The commands of the game's actor `name` that several mods give different plays: for each mod whose play is not
+    /// used a line with the mod whose is, the last that gave the command one; and a mod's commands lost with the
+    /// actor's command file, which another mod takes away or gives another.
+    fn command_clashes(&self, parts: &Parts, name: &str, changes: &[&Changed]) -> Vec<(usize, usize, String)> {
+        // (each pack so far, and what it gave each command)
+        let mut packs: Vec<(usize, Vec<(String, Play)>)> = Vec::new();
+        // (the pack that took the file away, the last)
+        let mut gone: Option<usize> = None;
+        let mut said: Vec<(usize, usize, String)> = Vec::new();
+        let layer = |i: usize| parts.packs[i].layer;
+        for Changed { pack: i, spec, .. } in changes.iter().filter(|c| c.made) {
+            // (by its name with or without `Ref`, as the mod wrote it)
+            let is_as = |l: &String| matches!(l.split(' ').next(), Some("AS" | "ASRef"));
+            let whole = |word: &str| spec_lines_of(spec, word).iter().any(is_as);
+            let (removed, given) =
+                (whole("remove "), ["add-file ", "add-from ", "component-from "].into_iter().any(whole));
+            if removed || given {
+                // (another command file or none: what the mods before it gave the commands is not used)
+                for (lost, _) in packs.drain(..).filter(|(_, plays)| !plays.is_empty()) {
+                    let (a, b) = ((self.names)(layer(lost)), (self.names)(layer(*i)));
+                    said.push((layer(lost), layer(*i), format!("Both {a} and {b} change {name}'s AS: {b}'s is used")));
+                }
+                gone = removed.then_some(*i);
+            }
+            let np = &parts.packs[*i];
+            let Some(file) = spec_lines_of(spec, "commands ASRef ").pop() else { continue };
+            if let Some(by) = gone {
+                let (a, b) = ((self.names)(layer(by)), (self.names)(np.layer));
+                let words =
+                    format!("Both {a} and {b} change {name}'s AS: {a} takes it away, so {b}'s commands are not used");
+                said.push((np.layer, layer(by), words));
+            }
+            let text = rel_ok(&file).then(|| self.rom.host(&np.dir.join(&file), false)).flatten();
+            let mut plays = text.and_then(|t| crate::asb::changes(&t)).unwrap_or_default();
+            // (a command it could not change is the other mods' alone)
+            let kept = |c: &str| self.kept_commands.contains(&(np.spec.clone(), c.to_owned()));
+            plays.retain(|(command, _)| !kept("") && !kept(command));
+            packs.push((*i, plays));
+        }
+        let used: BTreeMap<&str, (usize, &Play)> =
+            packs.iter().flat_map(|(i, plays)| plays.iter().map(move |(c, p)| (c.as_str(), (*i, p)))).collect();
+        for (i, plays) in &packs {
+            let mut lost: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+            for (command, play) in plays {
+                let (by, wins) = used[command.as_str()];
+                if wins != play {
+                    lost.entry(by).or_default().push(format!("commands/{command}"));
+                }
+            }
+            for (by, places) in lost {
+                let (a, b) = ((self.names)(layer(*i)), (self.names)(layer(by)));
+                let is = if places.len() == 1 { "is" } else { "are" };
+                let places = clash_places(&places);
+                said.push((
+                    layer(*i),
+                    layer(by),
+                    format!("Both {a} and {b} change {name}'s {places}: {b}'s {is} used"),
+                ));
+            }
+        }
+        said
     }
 
     /// One new pack, `name` of a copy of `from`, made and served: whether it is. What is wrong is said.
@@ -2917,6 +3125,7 @@ impl Step<'_, '_, '_> {
             }
         }
         let rel = format!("Pack/Actor/{name}.pack.zs");
+        let commands = self.commands(np, spec, name, from, &base);
         let made = {
             let step = &*self;
             let mut read = |rel: &str| -> Option<Vec<u8>> {
@@ -2925,6 +3134,9 @@ impl Step<'_, '_, '_> {
                 }
                 if let Some(file) = rel.strip_prefix("has:") {
                     return step.named(file).then(Vec::new);
+                }
+                if rel.starts_with("commands:") {
+                    return commands.as_ref().map(|c| c.path.clone().into_bytes());
                 }
                 if let Some(actor) = rel.strip_prefix("pack:") {
                     return step.pack_now(&format!("Pack/Actor/{actor}.pack.zs"));
@@ -3003,14 +3215,20 @@ impl Step<'_, '_, '_> {
                 (self.names)(np.layer)
             ));
         }
-        // (the skin before the pack: a mesh actor's pack names the model its skin makes)
-        if !self.skin(np, spec, name, from, &base) && mesh {
-            let line = format!("{}: content: {name} is not added: its model is not made", (self.names)(np.layer));
+        // (the skin before the pack: a mesh actor's pack names the model its skin makes; one of the game's own actors
+        // keeps the model it has)
+        if !self.skin(np, spec, name, from, &base) && (mesh || name == from) {
+            let not = if name == from { "changed" } else { "added" };
+            let line = format!("{}: content: {name} is not {not}: its model is not made", (self.names)(np.layer));
             self.say(&line);
             return false;
         }
         if !self.serve(&rel, key, &pack) {
             return false;
+        }
+        // (only now: another mod's pack below may name a file at the same path, and is what is used without this one)
+        for (rel, made) in commands.iter().flat_map(|c| &c.files) {
+            self.serve_made(rel, made);
         }
         if existed || self.rom.write(&record, format!("{CHECK_RECORD}\nnote {note}\n").as_bytes(), false) {
             self.out.used.insert(record);
@@ -3161,6 +3379,145 @@ impl Step<'_, '_, '_> {
         Ok(notes.join("; "))
     }
 
+    /// The command file made for an actor whose spec changes some of its commands ([`crate::asb`]), to serve once its
+    /// pack is: `None` for one that keeps the file it has. What keeps what it played is said.
+    fn commands(&mut self, np: &NewPack, spec: &[u8], name: &str, from: &str, base: &[u8]) -> Option<CommandFile> {
+        let file = spec_lines_of(spec, "commands ASRef ").pop()?;
+        let (made, notes) = self.commands_made(np, spec, &file, name, from, base).unwrap_or_else(|why| {
+            let says = format!("its commands play what they did: {why}");
+            (None, vec![Note { command: String::new(), kept: true, says }])
+        });
+        for note in notes.iter().take(COMMAND_NOTES) {
+            let line = format!("{}: content: {name}: {}", (self.names)(np.layer), note.says);
+            self.say(&line);
+        }
+        if let Some(more) = notes.len().checked_sub(COMMAND_NOTES).filter(|more| *more > 0) {
+            let line = format!("{}: content: {name}: and {more} commands more like these", (self.names)(np.layer));
+            self.say(&line);
+        }
+        self.kept_commands.extend(notes.into_iter().filter(|n| n.kept).map(|n| (np.spec.clone(), n.command)));
+        made
+    }
+
+    /// [`Step::commands`]: the file, and what to say. Later starts read neither the game's file nor an animation file:
+    /// what is made is kept by what it is made of, with what there is to say.
+    fn commands_made(
+        &mut self,
+        np: &NewPack,
+        spec: &[u8],
+        file: &str,
+        name: &str,
+        from: &str,
+        base: &[u8],
+    ) -> Result<(Option<CommandFile>, Vec<Note>), String> {
+        let text = rel_ok(file).then(|| self.rom.host(&np.dir.join(file), false)).flatten();
+        let text = text.ok_or("the list of them cannot be read")?;
+        let changes = crate::asb::changes(&text).ok_or("the list of them is not one")?;
+        let was = crate::pack::reference(base, from, "ASRef").ok_or_else(|| format!("{from} has none"))?;
+        let stem = was
+            .strip_prefix("AS/")
+            .and_then(|w| w.strip_suffix(".root.asb"))
+            .ok_or_else(|| format!("{from}'s command file is {was}, of a kind Longshot does not know"))?;
+        // (a file of its own: the game's may be other actors' too)
+        let own = if name == from { format!("{name}_Ls") } else { name.to_owned() };
+        let path = format!("AS/{own}.root.asb");
+        let (asb, to) = (format!("{was}.zs"), format!("{path}.zs"));
+        let events = |of: &str| format!("AnimationEvent/AsNode/{of}.root.baev.zs");
+        let mut anims: Vec<String> =
+            Self::anim_projects(base, from).iter().map(|n| crate::plan::animation_path(n)).collect();
+        // (its new ones, but for those its list leaves out: a made file that is not there)
+        let made = spec_lines_of(spec, "made ");
+        anims.extend(spec_lines_of(spec, "anim ").into_iter().filter(|a| !made.contains(a) || self.named(a)));
+        let mut seen = BTreeSet::new();
+        anims.retain(|a| seen.insert(a.clone()));
+        let mut key = mix(mix_str(SEED, COMMANDS_RECORD), &text);
+        for rel in [asb.as_str(), &events(stem)].into_iter().chain(anims.iter().map(String::as_str)) {
+            key = mix(mix_str(key, rel), &self.identity(rel).to_le_bytes());
+        }
+        let mut made = self.made_path(&to, key);
+        let mut record = record_path(&made);
+        let kept = self.rom.host(&record, false).and_then(|t| commands_record(&t));
+        let (game, notes) = match kept.filter(|(game, _)| game.is_none() || self.rom.exists(&made)) {
+            Some(kept) => kept,
+            None => {
+                let (b, _) = self.served(&asb).ok_or_else(|| format!("{asb} is not there"))?;
+                // (made here before, for another mod or the actor it copies: what of it is the game's)
+                let before = self.b.find(&layers::key(&asb)).and_then(|e| e.made()).map(record_path);
+                let before = match before.filter(|r| self.rom.exists(r)) {
+                    Some(r) => commands_record(&self.rom.host(&r, false).ok_or("what is kept of it cannot be read")?),
+                    None => None,
+                };
+                let asked: BTreeSet<&str> = changes
+                    .iter()
+                    .filter_map(|(_, play)| match play {
+                        Play::Clip(clip) => Some(clip.as_str()),
+                        Play::As(_) => None,
+                    })
+                    .collect();
+                let mut has: BTreeSet<String> = BTreeSet::new();
+                let mut unread: Vec<&str> = Vec::new();
+                for rel in &anims {
+                    if asked.iter().all(|clip| has.contains(*clip)) {
+                        break;
+                    }
+                    match self.served(rel) {
+                        Some((b, _)) => has.extend(crate::assets::anim_names(&b)),
+                        None if self.is_there(rel) => unread.push(rel),
+                        None => {}
+                    }
+                }
+                if asked.iter().all(|clip| has.contains(*clip)) {
+                    unread.clear();
+                }
+                let mut new =
+                    crate::asb::change(&b, &changes, &has, before.as_ref().and_then(|(game, _)| game.as_ref()))
+                        .map_err(str::to_owned)?;
+                for note in &mut new.notes {
+                    // (a name of a file's may hold anything, and each note is a line of the record and the log)
+                    note.says = note.says.replace(char::is_control, "?");
+                }
+                if !unread.is_empty() {
+                    // (what is made without them is this start's alone: the next one looks for what is made of them all)
+                    made = self.made_path(&to, unread.iter().fold(key, |key, rel| mix_str(key, rel)));
+                    record = record_path(&made);
+                    let files =
+                        crate::assets::clips::listed(&unread.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>());
+                    let says = format!("{files} cannot be read now: the next start looks for the clips again");
+                    new.notes.insert(0, Note { command: String::new(), kept: false, says });
+                }
+                let game = new.file.is_some().then_some(new.game);
+                // (the record first: no file is there without what the next one needs of the game's)
+                let recorded = put(self.rom, &record, commands_text(game.as_ref(), &new.notes).as_bytes(), false);
+                if let Some(data) = &new.file
+                    && !(recorded && put(self.rom, &made, data, true))
+                {
+                    return Err("the file cannot be written".into());
+                }
+                self.out.written += usize::from(new.file.is_some());
+                (game, new.notes)
+            }
+        };
+        self.out.used.insert(record);
+        if game.is_none() {
+            return Ok((None, notes));
+        }
+        let mut files = vec![(to, made)];
+        // (what its nodes set off, by each node's number, which the copy keeps)
+        let (from_events, to_events) = (events(stem), events(&own));
+        if from_events != to_events && self.is_there(&from_events) {
+            let key = mix(mix_str(SEED, &to_events), &self.identity(&from_events).to_le_bytes());
+            let copy = self.made_path(&to_events, key);
+            if !self.rom.exists(&copy) {
+                let (data, _) = self.served(&from_events).ok_or_else(|| format!("{from_events} cannot be read"))?;
+                self.store(&to_events, key, &data).ok_or_else(|| format!("{to_events} cannot be written"))?;
+            }
+            files.push((to_events, copy));
+        }
+        // (kept with its record, whether the pack is made or not)
+        self.out.used.extend(files.iter().map(|(_, made)| made.clone()));
+        Ok((Some(CommandFile { path, files }), notes))
+    }
+
     /// The model a pack's actor names (its ModelInfo's ModelProjectName and FmdbName) as its RomFS path.
     fn model_rel_of(&self, pack: &[u8], actor: &str) -> Option<String> {
         let (doc, _) = crate::pack::component(pack, actor, "ModelInfo").ok()?;
@@ -3170,20 +3527,23 @@ impl Step<'_, '_, '_> {
         Some(format!("Model/{project}.{fmdb}.bfres.zs"))
     }
 
-    /// The animation files the actor's Animation component names (its AnimationResources' projects, as the layers
-    /// serve them, decompressed), [`crate::assets::ANIMS`] at most.
+    /// The animation files the actor's Animation component names (its AnimationResources' projects), in its order.
+    fn anim_projects(pack: &[u8], actor: &str) -> Vec<String> {
+        let Ok((doc, _)) = crate::pack::component(pack, actor, "Animation") else { return Vec::new() };
+        let list = doc.root.as_ref().and_then(|r| r.get("AnimationResources")).and_then(|l| l.as_array());
+        let name = |e: &crate::byml::Node| e.get("ModelProjectName").and_then(|n| n.text()).map(str::to_owned);
+        list.into_iter().flatten().filter_map(name).collect()
+    }
+
+    /// Those animation files ([`Step::anim_projects`]) as the layers serve them, decompressed, [`crate::assets::ANIMS`]
+    /// at most.
     fn anim_files(&self, pack: &[u8], actor: &str) -> Vec<(String, Vec<u8>)> {
         let mut out = Vec::new();
-        let Ok((doc, _)) = crate::pack::component(pack, actor, "Animation") else { return out };
-        let Some(list) = doc.root.as_ref().and_then(|r| r.get("AnimationResources")).and_then(|l| l.as_array()) else {
-            return out;
-        };
-        for e in list {
+        for n in Self::anim_projects(pack, actor) {
             if out.len() >= crate::assets::ANIMS {
                 break;
             }
-            let Some(n) = e.get("ModelProjectName").and_then(|n| n.text()) else { continue };
-            let n = cut_str(n, 63);
+            let n = cut_str(&n, 63);
             if let Some((d, _)) = self.served(&format!("Model/{n}.anim.bfres.zs")) {
                 out.push((n.to_owned(), d));
             }
@@ -3241,6 +3601,12 @@ impl Step<'_, '_, '_> {
         let (game, lacking): (Vec<_>, Vec<_>) =
             std::mem::take(&mut sk.game).into_iter().partition(|(_, t)| self.is_file(&format!("Tex/{t}.bntx.zs")));
         sk.game = game;
+        // (named as the file is: the game finds it by no other spelling)
+        for (_, t) in &mut sk.game {
+            let spelled = self.spelling(&format!("Tex/{t}.bntx.zs"));
+            let name = spelled.as_deref().and_then(|s| s.get("Tex/".len()..)?.strip_suffix(".bntx.zs"));
+            *t = name.unwrap_or(t).to_owned();
+        }
         for (own, t) in lacking {
             let line = format!("{who}: content: {name}'s skin: the game has no texture {t}: {own} kept");
             self.say(&line);
@@ -3249,6 +3615,23 @@ impl Step<'_, '_, '_> {
             // (nothing left to make: the actor shows the copied model as it is)
             return true;
         }
+        // (each texture by the name another mod's skin of the actor gave it)
+        let model_made = format!("Model/{}.{fmdb}.bfres.zs", sk.project);
+        let mut now = self.skinned.get(&model_rel).cloned().unwrap_or_default();
+        let mut given = Vec::new();
+        for (i, t) in sk.textures.iter_mut().enumerate() {
+            given.push((t.texture.clone(), format!("{}_{i}", sk.project)));
+            if let Some(name) = now.get(&t.texture) {
+                t.texture.clone_from(name);
+            }
+        }
+        for (own, game) in &mut sk.game {
+            given.push((own.clone(), game.clone()));
+            if let Some(name) = now.get(own) {
+                own.clone_from(name);
+            }
+        }
+        now.extend(given);
         // (the game textures taken, each as served: one a mod gives or takes away since makes the model again)
         for (own, t) in &sk.game {
             key = mix(mix_str(mix_str(key, own), t), &self.identity(&format!("Tex/{t}.bntx.zs")).to_le_bytes());
@@ -3276,12 +3659,13 @@ impl Step<'_, '_, '_> {
             key = mix(key, &self.identity(&format!("Tex/{}.bntx.zs", t.texture)).to_le_bytes());
         }
         let mut rels: Vec<String> = (0..sk.textures.len()).map(|i| format!("Tex/{}_{i}.bntx.zs", sk.project)).collect();
-        rels.push(format!("Model/{}.{fmdb}.bfres.zs", sk.project));
+        rels.push(model_made.clone());
         if rels.iter().all(|r| self.rom.exists(&self.made_path(r, key))) {
             for r in &rels {
                 let path = self.made_path(r, key);
                 self.serve_made(r, &path);
             }
+            self.skinned.insert(model_made, now);
             return true;
         }
         let t0 = host_sys::time::now_ns();
@@ -3319,6 +3703,11 @@ impl Step<'_, '_, '_> {
         let made = match made {
             Ok(m) => m,
             Err(e) => {
+                use crate::assets::{AssetsError::CopiedModelRename, bfres::BfresError::NoSuchTexture};
+                // (not of a model of its own, which no other mod gave)
+                if sk.donor.is_none() && matches!(e, CopiedModelRename { why: NoSuchTexture { .. }, .. }) {
+                    self.no_texture.insert((np.layer, name.to_owned()));
+                }
                 let line = format!("{who}: content: {name}'s skin is not made: {e}");
                 self.say(&line);
                 return false;
@@ -3341,6 +3730,7 @@ impl Step<'_, '_, '_> {
         for (rel, path) in &paths {
             self.serve_made(rel, path);
         }
+        self.skinned.insert(model_made, now);
         let line = format!(
             "{who}: content: {name}'s skin made: {} textures{} and the model {}.{fmdb}, {} ms",
             sk.textures.len(),
@@ -3463,6 +3853,57 @@ pub(crate) use crate::pack::rel_ok;
 
 /// The first line of the record beside a new pack: what its checks said when it was made.
 const CHECK_RECORD: &str = "longshot content pack check 1";
+
+/// A made command file's record's first line; the second says whether a file was made and how many of its nodes are the
+/// game's, then a line for each command changed says where it starts in the game's file, the others what to say. With the
+/// changes and what they are made to, the file's key: raised when [`crate::asb`] makes another file of the same.
+const COMMANDS_RECORD: &str = "longshot commands 1";
+
+/// The most lines said of one actor's commands.
+const COMMAND_NOTES: usize = 16;
+
+/// An actor's own command file, made and not served yet.
+struct CommandFile {
+    /// What the actor's reference gets.
+    path: String,
+    /// The files, each with its path in the cache: it, and the events its nodes set off.
+    files: Vec<(String, PathBuf)>,
+}
+
+/// The text of a made command file's record, which [`commands_record`] reads.
+fn commands_text(game: Option<&Game>, notes: &[Note]) -> String {
+    let mut text = format!("{COMMANDS_RECORD}\n{}\n", game.map_or("none".into(), |g| format!("made {}", g.nodes)));
+    for (command, node) in game.iter().flat_map(|g| &g.starts) {
+        text.push_str(&format!("start\t{command}\t{node}\n"));
+    }
+    for Note { command, kept, says } in notes {
+        text.push_str(&format!("{}\t{command}\t{says}\n", if *kept { "kept" } else { "note" }));
+    }
+    text
+}
+
+/// A made command file's record: what of it is the game's (`None`: no file was made), and what to say.
+/// `None` when it is not one.
+fn commands_record(text: &[u8]) -> Option<(Option<Game>, Vec<Note>)> {
+    let mut lines = std::str::from_utf8(text).ok()?.lines();
+    (lines.next()? == COMMANDS_RECORD).then_some(())?;
+    let mut game = match lines.next()? {
+        "none" => None,
+        made => Some(Game { nodes: made.strip_prefix("made ")?.parse().ok()?, ..Game::default() }),
+    };
+    let mut notes = Vec::new();
+    for line in lines {
+        let (kind, rest) = line.split_once('\t')?;
+        let (command, rest) = rest.split_once('\t')?;
+        let command = command.to_owned();
+        match kind {
+            "start" => drop(game.as_mut()?.starts.insert(command, rest.parse().ok()?)),
+            "kept" | "note" => notes.push(Note { command, kept: kind == "kept", says: rest.to_owned() }),
+            _ => return None,
+        }
+    }
+    Some((game, notes))
+}
 
 /// A new pack's record's note ("" none), `None` when it is not one.
 fn check_note(text: &[u8]) -> Option<String> {
@@ -3644,8 +4085,9 @@ pub fn sweep(rom: &dyn Rom, cache_dir: &Path, used: &BTreeSet<PathBuf>, cap: u64
         }
         if let Some(file) = f.name.strip_suffix(".txt")
             && !names.contains(file)
+            && !used.contains(&path)
         {
-            // (a record without its file)
+            // (a record without its file, but for one this start used: a record that nothing was to be made)
             rom.remove(&path);
             continue;
         }
@@ -3820,6 +4262,11 @@ pub fn merge(
         unpacked: RefCell::new(VecDeque::new()),
         lists: BTreeMap::new(),
         unmade: BTreeSet::new(),
+        refused: BTreeMap::new(),
+        no_texture: BTreeSet::new(),
+        skinned: BTreeMap::new(),
+        models: BTreeMap::new(),
+        kept_commands: BTreeSet::new(),
         named: RefCell::default(),
     };
     // (kept with the table: removed while the layers are held, what was made of them goes too, Builder::drop_gone)
@@ -3891,6 +4338,8 @@ mod tests {
         /// A `.zs` is written as the host writes it, a zstd frame of raw blocks ([`raw_frame`]), and [`Rom::host`]
         /// of it with `zs` reads its content.
         framed: Cell<bool>,
+        /// This file, of the game's or the host's, cannot be read, though it is there.
+        unread: RefCell<Option<String>>,
         /// Files [`Rom::game`] serves in the game's place (as the host's PC-reworded text archives), which
         /// [`Rom::game_original`] does not.
         reworded: BTreeMap<String, Vec<u8>>,
@@ -3949,6 +4398,9 @@ mod tests {
     impl Rom for MemRom {
         fn game(&self, rel: &str) -> Option<Vec<u8>> {
             self.game_reads.set(self.game_reads.get() + 1);
+            if self.unread.borrow().as_deref() == Some(rel) {
+                return None;
+            }
             if let Some(d) = self.reworded.get(rel) {
                 return Some(d.clone());
             }
@@ -3987,6 +4439,9 @@ mod tests {
         fn host(&self, path: &Path, zs: bool) -> Option<Vec<u8>> {
             if self.trap.borrow().as_deref() == Some(path) {
                 self.reads.set(self.reads.get() + 1);
+            }
+            if self.unread.borrow().as_deref().is_some_and(|p| Path::new(p) == path) {
+                return None;
             }
             let data = self.host.borrow().get(path).cloned()?;
             if zs && self.framed.get() && data.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) {
@@ -4136,7 +4591,7 @@ mod tests {
         let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
         let made = rom.host(b.find(&layers::key(OCTOROK)).unwrap().made().unwrap(), false).unwrap();
         assert_eq!(field(&made, "Life"), Node::Int(14), "the mod lower in the list wins");
-        assert_eq!(out.counts[&1].conflict, "Both mod1 and mod2 set Octorok.bgyml's Life: mod2's is used");
+        assert_eq!(told(&out, 1), "Both mod1 and mod2 set Octorok.bgyml's Life: mod2's is used");
         // (a third mod serves the whole file: the patches of the mods above it are not used)
         rom.put("/mods/3/romfs/Param/Octorok.bgyml", &byml(&[("Life", Node::Int(99))]));
         let served = run(&rom, &parts, &[(OCTOROK, 3, "/mods/3/romfs/Param/Octorok.bgyml")], &[OCTOROK]);
@@ -4159,7 +4614,7 @@ mod tests {
             let mut b = layers.builder();
             let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
             let made = rom.host(b.find(&layers::key(OCTOROK)).unwrap().made().unwrap(), false).unwrap();
-            (field(&made, "Life"), out.counts[&1].conflict.clone())
+            (field(&made, "Life"), told(&out, 1).to_owned())
         };
         // (the game's Life is 4)
         assert_eq!(life(&[r#"{"$add": 2}"#, r#"{"$mul": 3}"#]), (Node::Int(18), String::new()), "both apply");
@@ -4247,6 +4702,39 @@ mod tests {
         let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
         assert_eq!(out.counts[&1].patch_taken, 1, "one patch file, taken in both packs");
         assert!(copies.iter().all(|(rel, ..)| b.find(&layers::key(rel)).unwrap().made().is_none()), "mod2's served");
+    }
+
+    #[test]
+    fn two_mods_patches_of_a_member_conflict_in_the_pack_that_is_served() {
+        let member = "Component/EnemyParam/X.game__component__EnemyParam.bgyml";
+        let param = byml(&[("Life", Node::Int(4))]);
+        let mut rom = MemRom::default();
+        for p in ["Pack/Actor/Enemy_A.pack.zs", "Pack/Actor/Enemy_B.pack.zs"] {
+            rom.game.insert(p.into(), sarc::build(&[(member, &param)]).unwrap());
+        }
+        let mut parts = Parts::default();
+        for (layer, value) in [(1, 20), (2, 30)] {
+            let text =
+                format!(r#"{{"target": "{member}", "ops": [{{"op": "set", "path": "Life", "value": {value}}}]}}"#);
+            patch(&rom, &mut parts, layer, "patches/x.json", &text);
+        }
+        let layers = Layers::new();
+        let out = merge(&mut layers.builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+        let of: Vec<(&str, usize)> = out.conflicts.iter().map(|(k, c)| (k.as_str(), c.len())).collect();
+        assert_eq!(
+            of,
+            [(layers::key("Pack/Actor/Enemy_A.pack.zs").as_str(), 1)],
+            "said once, by a file that is served"
+        );
+    }
+
+    #[test]
+    fn a_long_list_of_places_leaves_room_for_whose_is_used() {
+        let places = |n: usize| (0..n).map(|i| format!("Life/LifeParameters/{i:04}")).collect::<Vec<_>>();
+        assert_eq!(clash_places(&places(2)), "Life/LifeParameters/0000, Life/LifeParameters/0001");
+        let many = clash_places(&places(20));
+        assert!(many.len() < 220 && many.ends_with(" and 13 more"), "{many}");
+        assert_eq!(clash_places(&["x".repeat(300)]).len(), 300, "one is always named");
     }
 
     #[test]
@@ -5930,11 +6418,11 @@ mod tests {
             patch(&rom, &mut parts, layer, &format!("patches/p{layer}.json"), &text);
         }
         let out = run_out(&rom, &parts, &[], &[target], &name).0;
-        let told = out.counts[&2].conflict.as_str();
-        assert!(told.starts_with("Both mod2 and mod3 set MadeUp.bfevfl"), "{told}");
-        assert!(told.ends_with("'s Choice/case 2: mod3's is used"), "{told}");
-        assert_eq!(out.counts[&3].conflict, told);
-        assert_eq!(out.counts[&4].conflict, "", "answer 1 goes to End1, where mod3 sent it");
+        let both = told(&out, 2);
+        assert!(both.starts_with("Both mod2 and mod3 set MadeUp.bfevfl"), "{both}");
+        assert!(both.ends_with("'s Choice/case 2: mod3's is used"), "{both}");
+        assert_eq!(told(&out, 3), both);
+        assert_eq!(told(&out, 4), "", "answer 1 goes to End1, where mod3 sent it");
     }
 
     #[test]
@@ -6276,6 +6764,63 @@ mod tests {
         rom
     }
 
+    /// Several mods' changes of one game actor: what is lost is said once, with the mod whose is used, and counted for
+    /// both; what goes on top of another's, or is the same, is not. What another mod took away is not changed.
+    #[test]
+    fn several_mods_changes_of_one_game_actor_are_compared() {
+        let rom = animated_game();
+        let change = |def: &str| format!(r#"{{"actor": "Obj_A", {def}}}"#);
+        let run = |mods: &[&str]| -> (Merged, Vec<String>) {
+            let defs: Vec<String> = mods.iter().map(|m| change(m)).collect();
+            let one: Vec<[(&str, &str); 1]> = defs.iter().map(|d| [("changeActor", d.as_str())]).collect();
+            let (parts, _) = staged(&rom, &one.iter().map(|m| &m[..]).collect::<Vec<_>>());
+            host_sys::fake::reset();
+            let layers = Layers::new();
+            let out = merge(&mut layers.builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+            let lines = host_sys::fake::log_lines().into_iter().map(|(_, l)| l);
+            (out, lines.filter_map(|l| l.find("Both ").map(|at| l[at..].to_owned())).collect())
+        };
+        let speed = |v: &str| format!(r#""components": {{"Animation": {{"Speed": {v}}}}}"#);
+        let (two, three, twice) = (speed("2"), speed("3"), speed(r#"{"$mul": 2}"#));
+        let gone = r#""remove": ["Animation"]"#;
+
+        let (out, lines) = run(&[&two, &three]);
+        let words = "Both mod1 and mod2 change Obj_A's Animation/Speed: mod2's is used";
+        assert_eq!(lines, [words]);
+        for l in [1, 2] {
+            assert_eq!((told(&out, l), out.conflicts.values().map(Vec::len).sum::<usize>()), (words, 1));
+        }
+        assert_eq!(run(&[&two, &three]).1, [words], "at each start");
+        // (the same value: both are made, and a third's is told to both)
+        let (out, lines) = run(&[&two, &two]);
+        assert_eq!((lines.len(), out.counts[&1].packs, out.counts[&2].packs), (0, 1, 1));
+        assert_eq!(run(&[&two, &two, &three]).1.len(), 2);
+        assert_eq!(run(&[&two, &twice]).1, [""; 0]);
+        assert_eq!(run(&[&two]).1, [""; 0]);
+        let (out, lines) = run(&[&two, &twice, &three]);
+        let with = |m: u8| format!("Both mod{m} and mod3 change Obj_A's Animation/Speed: mod3's is used");
+        assert_eq!(lines, [with(1), with(2)]);
+        let of = |l| out.conflicts.values().flatten().filter(|c| c.layers.contains(&l)).count();
+        assert_eq!([1, 2, 3].map(of), [1, 1, 2]);
+        assert_eq!(told(&out, 3), with(1), "its first");
+
+        // (taken away: by the lower mod, by both, and by the upper one, whose is then not the one used)
+        assert_eq!(run(&[&two, gone]).1, ["Both mod1 and mod2 change Obj_A's Animation: mod2's is used"]);
+        let (out, lines) = run(&[gone, gone]);
+        assert_eq!((lines.len(), out.counts[&1].packs, out.counts[&2].packs), (0, 1, 1));
+        let (out, lines) = run(&[gone, &two]);
+        assert_eq!((out.counts[&1].packs, out.counts[&2].packs_failed), (1, 1));
+        let words = "Both mod1 and mod2 change Obj_A's Animation: mod1 takes it away, so none of mod2's changes of \
+                     Obj_A are made";
+        assert_eq!(lines, [words]);
+        assert_eq!((told(&out, 1), told(&out, 2)), (words, words));
+    }
+
+    /// The first conflict the mod of `layer` is in, in words ("" for none).
+    fn told(out: &Merged, layer: usize) -> &str {
+        out.conflicts.values().flatten().find(|c| c.layers.contains(&layer)).map_or("", |c| &c.words)
+    }
+
     const ACTOR_INFO: &str = "RSDB/ActorInfo.byml.zs";
 
     /// A game with one actor, `Obj_A`, that plays the animation file `Own`, and its row.
@@ -6292,7 +6837,13 @@ mod tests {
         let pack = sarc::build(&[
             (
                 "Actor/Obj_A.engine__actor__ActorParam.bgyml",
-                &byml(&[("Components", node(&[("AnimationRef", Node::string(&format!("?{animation}")))]))]),
+                &byml(&[(
+                    "Components",
+                    node(&[
+                        ("AnimationRef", Node::string(&format!("?{animation}"))),
+                        ("ASRef", Node::string("?AS/Obj.root.asb")),
+                    ]),
+                )]),
             ),
             (animation, &byml(&[("AnimationResources", own.clone())])),
         ])
@@ -6458,6 +7009,246 @@ mod tests {
 
         // gone again: so are both names
         assert_eq!(both(&rom, &Parts::default(), &[], NEW).1, ["Own"]);
+    }
+
+    /// One merge of `mods`' outputs with `copies`, and the command file the last actor's pack names, with what each of
+    /// its commands plays.
+    fn commanded(rom: &MemRom, copies: &[(&str, usize, &str)], mods: &[&[(&str, &str)]]) -> (String, Vec<String>) {
+        let (parts, actor) = staged(rom, mods);
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        for (rel, layer, host) in copies {
+            b.add(&layers::key(rel), Path::new(host), rel, 1, 1, false, *layer);
+        }
+        let out = merge(&mut b, &parts, rom, Path::new("/g/modcache"), &name);
+        assert_eq!(
+            out.counts.values().map(|c| c.packs).sum::<usize>(),
+            parts.packs.len(),
+            "every actor's pack is made"
+        );
+        let served = |rel: &str| {
+            let made = b.find(&layers::key(rel)).and_then(|e| e.made()).and_then(|m| rom.host(m, false));
+            made.or_else(|| rom.game.get(rel).cloned()).unwrap_or_else(|| panic!("{rel}"))
+        };
+        let pack = served(&format!("Pack/Actor/{actor}.pack.zs"));
+        let path = crate::pack::reference(&pack, &actor, "ASRef").unwrap();
+        // (what the nodes set off goes with the file, and the game's own file, other actors' too, is as it was)
+        let stem = path.strip_prefix("AS/").and_then(|p| p.strip_suffix(".root.asb")).unwrap();
+        assert_eq!(served(&format!("AnimationEvent/AsNode/{stem}.root.baev.zs")), b"events by node");
+        assert!(b.find(&layers::key("AS/Obj.root.asb.zs")).is_none());
+        let plays = crate::asb::testkit::plays(&served(&format!("{path}.zs")));
+        (path, plays)
+    }
+
+    #[test]
+    fn an_actors_commands_are_changed_in_a_file_of_its_own() {
+        use crate::assets::clips::testkit::animation;
+        const WAS: [&str; 5] = ["Run: node 0", "Flee: node 0", "Wait: Wait [9, 6, 7]", "Stop: Wait [7]", "Hit: node 6"];
+        host_sys::fake::reset();
+        let mut rom = animated_game();
+        rom.game.insert("Model/Own.anim.bfres.zs".into(), animation("Own", &["Wait", "Swing", "Idle", "Odd\nName"]));
+        rom.game.insert("AS/Obj.root.asb.zs".into(), crate::asb::testkit::file());
+        rom.game.insert("AnimationEvent/AsNode/Obj.root.baev.zs".into(), b"events by node".to_vec());
+        let word = crate::plan::word("a/b1");
+        let (moves, host) = (format!("Model/{word}_Moves.anim.bfres.zs"), "/g/stage1/moves");
+        rom.put(host, &animation("Moves", &[&format!("{word}_Moves_Go")]));
+        let copies = [(moves.as_str(), 1, host)];
+        let says = |text: &str| host_sys::fake::log_lines().iter().filter(|(_, l)| l.contains(text)).count();
+
+        // a new actor: a clip picked, one of its own files' that a node plays already, another command's, one not there
+        let new: &[(&str, &str)] = &[
+            ("animationFile", r#"{"id": "Moves", "clips": [{"id": "Go", "game": "X", "clip": "Run_F"}]}"#),
+            (
+                "actor",
+                r#"{"id": "N", "from": "Obj_A", "animations": [{"made": "{}"}], "commands": {
+                    "Run": {"clip": ":Go"}, "Hit": {"clip": "Swing"}, "Stop": "Flee", "Wait": {"clip": "Gone"}}}"#,
+            ),
+        ];
+        let go = format!("Run: {word}_Moves_Go []");
+        let want = vec![go.as_str(), WAS[1], WAS[2], "Stop: node 0", "Hit: Swing [6]"];
+        let path = format!("AS/Obj_{word}_N.root.asb");
+        assert_eq!(commanded(&rom, &copies, &[new]), (path.clone(), want.iter().map(|s| (*s).to_owned()).collect()));
+        const GONE: &str = "_N: Wait plays what it did: no animation file of the actor's has the clip Gone";
+        assert_eq!(says(GONE), 1);
+        assert_eq!(says("Odd?Name"), 1, "a name of a file's, one line of the log and the record");
+
+        // the next start: the same file, nothing written, and what is wrong said again
+        let writes = rom.writes.get();
+        assert_eq!(commanded(&rom, &copies, &[new]).1, want);
+        assert_eq!((rom.writes.get(), says(GONE)), (writes, 2));
+
+        // the picked clips' file not made: the command keeps what it played, the others change
+        assert_eq!(commanded(&rom, &[], &[new]).1, [WAS[0], WAS[1], WAS[2], "Stop: node 0", "Hit: Swing [6]"]);
+
+        // two mods change the game's own actor: one over the other, the lower one's where both change one, and said
+        let one: &[(&str, &str)] =
+            &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Run": {"clip": "Swing"}, "Stop": "Run"}}"#)];
+        let two: &[(&str, &str)] =
+            &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Run": "Hit", "Flee": {"clip": "Swing"}}}"#)];
+        let both = commanded(&rom, &[], &[one, two]);
+        let want = ["Run: node 6", "Flee: Swing [6]", WAS[2], "Stop: Swing [6]", "Hit: node 6"];
+        assert_eq!((both.0.as_str(), both.1), ("AS/Obj_A_Ls.root.asb", want.map(str::to_owned).to_vec()));
+        const BOTH: &str = "Both mod1 and mod2 change Obj_A's commands/Run: mod2's is used";
+        assert_eq!(says(BOTH), 1);
+        // (one the upper mod could not change is the lower one's alone)
+        let gone: &[(&str, &str)] =
+            &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Run": {"clip": "Gone"}, "Hit": "Flee"}}"#)];
+        let want = ["Run: Swing [6]", WAS[1], WAS[2], "Stop: Swing [6]", "Hit: node 0"];
+        assert_eq!(commanded(&rom, &[], &[one, gone]).1, want);
+        assert_eq!(commanded(&rom, &[], &[gone, one]).1, want);
+        assert_eq!(says(BOTH), 1);
+        // (a clip only the lower mod's change plays: no command gets what that one sets off with it, at any start)
+        let low: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Wait": {"clip": "Idle"}}}"#)];
+        let up: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Stop": {"clip": "Idle"}}}"#)];
+        for _ in 0..2 {
+            let want = [WAS[0], WAS[1], "Wait: Idle [9, 6, 7]", "Stop: Idle [7]", WAS[4]];
+            assert_eq!(commanded(&rom, &[], &[low, up]).1, want);
+        }
+        // (nor does one get what the clip the lower mod gave that very command sets off)
+        let low: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Wait": {"clip": "Swing"}}}"#)];
+        let up: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Wait": {"clip": "Idle"}}}"#)];
+        for _ in 0..2 {
+            let want = [WAS[0], WAS[1], "Wait: Idle [9, 6, 7]", WAS[3], WAS[4]];
+            assert_eq!(commanded(&rom, &[], &[low, up]).1, want);
+        }
+        assert_eq!(says("Both mod1 and mod2 change Obj_A's commands/Wait: mod2's is used"), 2);
+        // (two that give a command the same are no conflict)
+        assert_eq!(commanded(&rom, &[], &[one, one]).1, ["Run: Swing [6]", WAS[1], WAS[2], "Stop: Swing [6]", WAS[4]]);
+        assert_eq!((says(BOTH), says("Both mod1 and mod2 change")), (1, 3));
+        // (of three, each of the others with the last that gave the command a play)
+        let hit: &[(&str, &str)] =
+            &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Run": "Wait", "Flee": {"clip": "Swing"}}}"#)];
+        let said = says("Both mod");
+        let want = ["Run: Wait [9, 6, 7]", "Flee: Swing [6]", WAS[2], "Stop: Swing [6]", "Hit: node 6"];
+        assert_eq!(commanded(&rom, &[], &[one, two, hit]).1, want);
+        let lines = ["mod1 and mod3", "mod2 and mod3"]
+            .map(|m| says(&format!("Both {m} change Obj_A's commands/Run: mod3's is used")));
+        assert_eq!((lines, says("Both mod")), ([1, 1], said + 2));
+        // (the last one's is the first one's play again)
+        commanded(&rom, &[], &[one, two, one]);
+        assert_eq!(
+            (says("Both mod2 and mod3 change Obj_A's commands/Run: mod3's is used"), says("Both mod")),
+            (2, said + 3)
+        );
+        // (the last one takes the file away: neither's is used)
+        for bare in [r#"{"actor": "Obj_A", "remove": ["ASRef"]}"#, r#"{"actor": "Obj_A", "remove": ["AS"]}"#] {
+            let (parts, _) = staged(&rom, &[one, two, &[("changeActor", bare)]]);
+            let layers = Layers::new();
+            let out = merge(&mut layers.builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+            assert_eq!(out.counts[&3].packs, 1, "{bare}");
+        }
+        for lost in ["mod1", "mod2"] {
+            assert_eq!(says(&format!("Both {lost} and mod3 change Obj_A's AS: mod3's is used")), 2);
+        }
+        assert_eq!(says("Both mod"), said + 7);
+        // (the lower mod takes the file away: there is nothing of the upper one's to be used)
+        let bare: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "remove": ["ASRef"]}"#)];
+        let (parts, _) = staged(&rom, &[bare, one]);
+        let layers = Layers::new();
+        let out = merge(&mut layers.builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!((out.counts[&1].packs, out.counts[&2].packs), (1, 1));
+        assert_eq!(
+            (
+                says("its commands play what they did: Obj_A has none"),
+                says("Both mod1 and mod2 change Obj_A's AS: mod1 takes it away, so mod2's commands are not used")
+            ),
+            (1, 1)
+        );
+        // (the upper mod's change refused: its commands go with it)
+        let refused: &[(&str, &str)] = &[(
+            "changeActor",
+            r#"{"actor": "Obj_A", "remove": ["NotThereRef"], "commands": {"Run": "Hit", "Flee": {"clip": "Swing"}}}"#,
+        )];
+        let (parts, _) = staged(&rom, &[one, refused]);
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!((out.counts[&1].packs, out.counts[&2].packs, out.counts[&2].packs_failed), (1, 0, 1));
+        let used = |end: &str| out.used.iter().filter(|p| p.to_string_lossy().ends_with(end)).count();
+        assert_eq!(
+            (used("Obj_A_Ls.root.asb.zs"), used("Obj_A_Ls.root.asb.zs.txt")),
+            (2, 2),
+            "kept, not made each start"
+        );
+        let made = b.find(&layers::key("AS/Obj_A_Ls.root.asb.zs")).and_then(|e| e.made()).unwrap();
+        let want = ["Run: Swing [6]", WAS[1], WAS[2], "Stop: Swing [6]", WAS[4]];
+        assert_eq!(crate::asb::testkit::plays(&rom.host(made, false).unwrap()), want);
+
+        // nothing that can be changed: the actor keeps the game's file
+        let none: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Run": {"clip": "Gone"}}}"#)];
+        assert_eq!(commanded(&rom, &[], &[none]), ("AS/Obj.root.asb".to_owned(), WAS.map(str::to_owned).to_vec()));
+        // (found out once: the next start reads no file for it, as its record is one the sweep keeps)
+        let start = || {
+            let (parts, _) = staged(&rom, &[none]);
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            let reads = rom.game_reads.get();
+            let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            sweep(&rom, Path::new("/g/modcache"), &out.used, 0);
+            (rom.game_reads.get() - reads, rom.writes.get())
+        };
+        let first = start();
+        assert_eq!(first, start(), "nothing read or written again");
+        // (what is kept of the lower mod's file cannot be read at one start: the upper one's waits for the next)
+        let low: &[(&str, &str)] =
+            &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Hit": "Wait", "Wait": {"clip": "Swing"}}}"#)];
+        let up: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Wait": {"clip": "Idle"}}}"#)];
+        let records = || -> BTreeSet<PathBuf> {
+            rom.host.borrow().keys().filter(|p| p.to_string_lossy().ends_with(".asb.zs.txt")).cloned().collect()
+        };
+        let before = records();
+        let lower = commanded(&rom, &[], &[low]).1;
+        let kept = records().difference(&before).next().unwrap().to_string_lossy().into_owned();
+        *rom.unread.borrow_mut() = Some(kept);
+        assert_eq!(commanded(&rom, &[], &[low, up]).1, lower);
+        *rom.unread.borrow_mut() = None;
+        assert_eq!(commanded(&rom, &[], &[low, up]).1[2], "Wait: Idle [9, 6, 7]");
+        // (an animation file that is there and cannot be read at one start: the next one looks again)
+        let odd: &[(&str, &str)] =
+            &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Hit": "Flee", "Run": {"clip": "Idle"}}}"#)];
+        let alone: &[(&str, &str)] = &[("changeActor", r#"{"actor": "Obj_A", "commands": {"Run": {"clip": "Idle"}}}"#)];
+        let own = "Model/Own.anim.bfres.zs";
+        *rom.unread.borrow_mut() = Some(own.to_owned());
+        assert_eq!(commanded(&rom, &[], &[odd]).1, [WAS[0], WAS[1], WAS[2], WAS[3], "Hit: node 0"]);
+        assert_eq!(commanded(&rom, &[], &[alone]).1, WAS);
+        assert_eq!(says(&format!("{own} cannot be read now: the next start looks for the clips again")), 2);
+        *rom.unread.borrow_mut() = None;
+        assert_eq!(commanded(&rom, &[], &[odd]).1, ["Run: Idle []", WAS[1], WAS[2], WAS[3], "Hit: node 0"]);
+        assert_eq!(commanded(&rom, &[], &[alone]).1, ["Run: Idle []", WAS[1], WAS[2], WAS[3], WAS[4]]);
+        // (a spec that names a file outside its folder: not read)
+        let (parts, _) = staged(&rom, &[one]);
+        let np = &parts.packs[0];
+        let spec = String::from_utf8(rom.host(&np.spec, false).unwrap()).unwrap();
+        let file = spec.lines().find_map(|l| l.strip_prefix("commands ASRef ")).unwrap();
+        let list = rom.host(&np.dir.join(file), false).unwrap();
+        rom.host.borrow_mut().insert(np.dir.join("../out.json"), list);
+        let out = spec.replace(&format!("commands ASRef {file}"), "commands ASRef ../out.json");
+        rom.host.borrow_mut().insert(np.spec.clone(), out.into_bytes());
+        merge(&mut Layers::new().builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!(says("its commands play what they did: the list of them cannot be read"), 1);
+        rom.game.insert("AS/Obj.root.asb.zs".into(), b"ASB of another version".to_vec());
+        let (parts, _) = staged(&rom, &[one]);
+        let layers = Layers::new();
+        let out = merge(&mut layers.builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!(out.counts[&1].packs, 1);
+        assert_eq!(says("its commands play what they did: its command file is not of the version Longshot reads"), 1);
+    }
+
+    #[test]
+    fn a_command_files_record_is_read_as_it_was_written() {
+        let note = |command: &str, kept| Note { command: command.into(), kept, says: format!("{command} plays: so") };
+        let game = Game { nodes: 8, starts: [("Big Hit".to_owned(), 6), ("Run".to_owned(), 0)].into() };
+        for (game, notes) in
+            [(Some(game), vec![note("Run", true), note("Big Hit", false)]), (None, vec![note("", true)])]
+        {
+            let text = commands_text(game.as_ref(), &notes);
+            assert_eq!(commands_record(text.as_bytes()), Some((game, notes)));
+        }
+        let first = COMMANDS_RECORD;
+        for rest in ["", "\nmade", "\nmade x", "\nnone\nRun plays what it did", "\nmade 8\nstart\tRun\tx"] {
+            assert_eq!(commands_record(format!("{first}{rest}").as_bytes()), None, "{rest}");
+        }
+        assert_eq!(commands_record(b"longshot commands 0\nmade 8"), None);
     }
 
     #[test]
@@ -7238,7 +8029,7 @@ mod tests {
         assert_eq!(sarc::find(&arc, b"c").unwrap(), [&b"C2"[..]], "both changed it: the lower in the list wins");
         assert_eq!((out.counts[&1].archives_merged, out.counts[&1].archive_lost), (1, 1));
         assert_eq!(
-            out.counts[&1].conflict,
+            told(&out, 1),
             "Pack/Actor/A.pack.zs: c is changed by both mod1 and mod2: mod2's is used (lower in the list)"
         );
         assert!(
@@ -7255,7 +8046,7 @@ mod tests {
         let again = merge(&mut b, &Parts::default(), &rom, Path::new("/g/modcache"), &name);
         assert_eq!(b.find(&layers::key(PACK_A)).unwrap().made(), Some(made.as_path()));
         assert_eq!(rom.writes.get(), writes, "nothing made again");
-        assert_eq!(again.counts[&2].conflict, out.counts[&2].conflict);
+        assert_eq!(told(&again, 2), told(&out, 2));
     }
 
     #[test]
@@ -7682,6 +8473,128 @@ mod tests {
         assert_eq!((out.counts[&1].packs, &served[1]), (1, &None));
     }
 
+    /// Two mods' skins of one of the game's actors: the lower one's goes on the model the upper one's made, and replaces
+    /// a texture both do. One that cannot be made leaves the actor as the upper mod has it, its rows with it.
+    #[test]
+    fn two_mods_skins_of_one_game_actor_are_both_made() {
+        let mut rom = actor_game();
+        let mut row = Dict::new();
+        for (k, v) in [("FmdbName", "Body"), ("ModelProjectName", "Game"), ("__RowId", "Obj_A")] {
+            row.insert(k, Node::string(v));
+        }
+        let rows = Document { big_endian: false, version: 7, root: Some(Node::Array(vec![Node::Dict(row)])) };
+        rom.game.insert(ACTOR_INFO.into(), rows.write().unwrap());
+        let else_ = crate::assets::bfres::make::bfres("Body", "Else.Body", &["Tex_E"], &["Root"], 64);
+        rom.game.insert("Model/Else.Body.bfres.zs".into(), else_);
+        // (the textures of the model the actor has in the end, the conflicts, and each mod's packs made)
+        let run = |mods: &[&str]| -> (Vec<String>, Vec<String>, Vec<usize>) {
+            let defs: Vec<String> = mods.iter().map(|m| format!(r#"{{"actor": "Obj_A", {m}}}"#)).collect();
+            let one: Vec<[(&str, &str); 1]> = defs.iter().map(|d| [("changeActor", d.as_str())]).collect();
+            let (parts, _) = staged(&rom, &one.iter().map(|m| &m[..]).collect::<Vec<_>>());
+            for l in 1..=mods.len() {
+                for k in 0..2 {
+                    let image = crate::assets::png::make::rgba(1, 1, &[u8::try_from(l).unwrap(), k, 0, 255]);
+                    rom.put(&format!("/g/stage{l}/skins/Obj_A/{k}.png"), &image);
+                }
+            }
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            let made = |rel: &str| {
+                let made = b.find(&layers::key(rel)).and_then(|e| e.made()).map(|m| rom.host(m, false).unwrap());
+                made.unwrap_or_else(|| rom.game[rel].clone())
+            };
+            let text = |of: &Node, key: &str| of.get(key).and_then(Node::text).unwrap().to_owned();
+            let info = crate::pack::component(&made("Pack/Actor/Obj_A.pack.zs"), "Obj_A", "ModelInfo").unwrap().0;
+            let project = text(&info.root.unwrap(), "ModelProjectName");
+            let table = Document::read(&made(ACTOR_INFO)).unwrap().root.unwrap();
+            assert_eq!(text(&table.as_array().unwrap()[0], "ModelProjectName"), project, "the row's too");
+            let model = made(&format!("Model/{project}.Body.bfres.zs"));
+            let told = out.conflicts.values().flatten().map(|c| c.words.clone()).collect();
+            (
+                crate::assets::bfres::textures(&model).unwrap(),
+                told,
+                (1..=mods.len()).map(|l| out.counts[&l].packs).collect(),
+            )
+        };
+        let a = r#""skin": {"Tex_A": "a.png"}"#;
+        let b = r#""skin": {"Tex_B": "b.png"}"#;
+        let both = r#""skin": {"Tex_B": "b.png", "Tex_A": "a.png"}"#;
+        let alone = run(&[a]).0;
+        assert!(alone[0].ends_with("_0") && alone[1] == "Tex_B", "{alone:?}");
+        for _ in 0..2 {
+            let (textures, told, packs) = run(&[a, b]);
+            assert_eq!((&textures[0], told.len(), &packs[..]), (&alone[0], 0, &[1, 1][..]), "{told:?}");
+            assert!(textures[1].ends_with("_0") && textures[1] != textures[0], "{textures:?}");
+            // (a texture both replace is the lower one's)
+            let (textures, told, packs) = run(&[a, both]);
+            assert!(textures[0].ends_with("_1") && textures[1].ends_with("_0"), "{textures:?}");
+            assert_eq!(told, ["Both mod1 and mod2 change Obj_A's ModelInfo/Tex_A: mod2's is used"]);
+            assert_eq!(packs, [1, 1]);
+            // (a third's, over both)
+            let third = run(&[a, b, both]);
+            assert!(third.0[0].ends_with("_1") && third.0[1].ends_with("_0"), "{:?}", third.0);
+            assert_eq!((third.1.len(), &third.2[..]), (2, &[1, 1, 1][..]), "{:?}", third.1);
+        }
+        // (another model has no such texture: the actor keeps that model)
+        let other = r#""components": {"ModelInfo": {"ModelProjectName": "Else"}},
+            "rows": {"ActorInfo": {"ModelProjectName": "Else"}}"#;
+        let (textures, told, packs) = run(&[other, a]);
+        assert_eq!((&textures[..], &packs[..]), (&["Tex_E".to_owned()][..], &[1, 0][..]));
+        let words = "Both mod1 and mod2 change Obj_A's ModelInfo: mod1 gives it another, so none of mod2's changes of \
+                     Obj_A are made";
+        assert_eq!(told, [words]);
+        // (a skin that fits that model goes on it)
+        let (textures, told, packs) = run(&[other, r#""skin": {"Tex_E": "a.png"}"#]);
+        assert!(textures[0].ends_with("_0"), "{textures:?}");
+        assert_eq!((told.len(), &packs[..]), (0, &[1, 1][..]), "{told:?}");
+        // (a row alone, which changes no model, is lost to a skin's)
+        let row = r#""rows": {"ActorInfo": {"ModelProjectName": "Else"}}"#;
+        assert_eq!(
+            run(&[row, a]).1,
+            ["Both mod1 and mod2 set ActorInfo.byml.zs's Obj_A/ModelProjectName: mod2's is used"]
+        );
+        // (one that cannot be made for something else is not laid at the other's door)
+        let (textures, told, packs) =
+            run(&[other, r#""skin": {"Tex_E": "a.png"}, "components": {"NoSuch": {"X": 1}}"#]);
+        assert_eq!((&textures[..], told.len(), &packs[..]), (&["Tex_E".to_owned()][..], 0, &[1, 0][..]), "{told:?}");
+        // (and one alone whose texture the game's model has not leaves the game's look)
+        let bad = run(&[r#""skin": {"Tex_No": "a.png"}"#]);
+        assert_eq!((&bad.0[..], &bad.2[..]), (&["Tex_A".to_owned(), "Tex_B".to_owned()][..], &[0][..]));
+    }
+
+    /// A model of the mod's own (`skin-donor`) with a texture it has not is that mod's mistake: the mod above, which gave
+    /// the actor another model, is not named for it.
+    #[test]
+    fn a_model_of_its_own_that_is_not_made_is_not_laid_at_another_mods_door() {
+        let run = |donor: &str| {
+            let mut rom = actor_game();
+            let else_ = crate::assets::bfres::make::bfres("Body", "Else.Body", &["Tex_E"], &["Root"], 64);
+            rom.game.insert("Model/Else.Body.bfres.zs".into(), else_);
+            let set = |to: &str| {
+                format!(
+                    r#"{{"target": "component", "ops": [{{"op": "set", "path": "ModelProjectName", "value": "{to}"}}]}}"#
+                )
+            };
+            let mut parts = Parts::default();
+            let skin = format!("skin-model M_W\n{donor}skin Tex_No rgba8 a.png\n");
+            for (layer, to, more) in [(1, "Else", ""), (2, "M_W", skin.as_str())] {
+                let dir = format!("/g/stage{layer}");
+                rom.put(&format!("{dir}/a.png"), &crate::assets::png::make::rgba(1, 1, &[255, 0, 0, 255]));
+                rom.put(&format!("{dir}/m.json"), set(to).as_bytes());
+                let spec =
+                    format!("longshot content pack 1\nname Obj_A\nfrom Obj_A\ncomponent ModelInfoRef m.json\n{more}");
+                rom.put(&format!("{dir}/a.txt"), spec.as_bytes());
+                parts.packs.push(NewPack { layer, spec: format!("{dir}/a.txt").into(), dir: dir.into() });
+            }
+            let out = merge(&mut Layers::new().builder(), &parts, &rom, Path::new("/g/modcache"), &name);
+            assert_eq!((out.counts[&1].packs, out.counts[&2].packs_failed), (1, 1));
+            told(&out, 2).to_owned()
+        };
+        assert!(run("").contains("mod1 gives it another"), "a skin on the model that is there");
+        assert_eq!(run("skin-donor Model/Game.Body.bfres.zs\n"), "");
+    }
+
     /// A skin naming a game texture (`skin-game`) the game lacks keeps the model's own; once the texture is there (an
     /// update, or a mod giving it), the model is made again, naming it.
     #[test]
@@ -7696,6 +8609,9 @@ mod tests {
         rom.game.insert("Tex/Tex_Z.bntx.zs".into(), vec![1, 2, 3]);
         let (_, after) = stage_pack(&rom, spec, &[]);
         assert!(names(&after[1]).iter().any(|t| t == "Tex_Z"), "made again: {:?}", names(&after[1]));
+        // (its name in another case: the model names it as the file is)
+        let (_, other) = stage_pack(&rom, &spec.replace("Tex_Z", "tex_z"), &[]);
+        assert_eq!(names(&other[1]), names(&after[1]));
     }
 
     /// #4530 review 8872: two actors of one glTF model: it is made once, and both packs' model is that file. Another
@@ -8160,10 +9076,11 @@ mod tests {
         rom.put("/g/modcache/files/c.zs", &big);
         rom.put("/g/modcache/files/half.zs.new", b"x");
         rom.put("/g/modcache/files/lone.zs.txt", b"r");
-        let used: BTreeSet<PathBuf> = [PathBuf::from("/g/modcache/files/b.zs")].into();
-        assert_eq!(sweep(&rom, Path::new("/g/modcache"), &used, 700), 2);
+        rom.put("/g/modcache/files/none.zs.txt", b"r");
+        let used = ["b.zs", "none.zs.txt"].map(|n| PathBuf::from(format!("/g/modcache/files/{n}")));
+        assert_eq!(sweep(&rom, Path::new("/g/modcache"), &used.clone().into(), 700), 2);
         let left: Vec<PathBuf> = rom.host.borrow().keys().cloned().collect();
-        assert_eq!(left, [PathBuf::from("/g/modcache/files/b.zs")], "the used one stays, whatever its age");
+        assert_eq!(left, used, "the used ones stay, whatever their age, a record with no file too");
         // (under the cap: nothing more goes)
         rom.put("/g/modcache/files/d.zs", b"small");
         assert_eq!(sweep(&rom, Path::new("/g/modcache"), &BTreeSet::new(), 700), 0);

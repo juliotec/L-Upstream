@@ -4699,7 +4699,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 actor(def: value) -> string
 ```
 
-A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that `animationFile`, an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s.
+A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that `animationFile`, an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). `commands` changes what its commands play (`content.actor.commands`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s.
 
 | | |
 |---|---|
@@ -4707,7 +4707,7 @@ A new actor (an enemy, a character, an object): a copy of an existing actor's pa
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.actor` |
-| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors) |
+| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, commands?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors) |
 | Returns | `string`: The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4807,7 +4807,7 @@ Changes one of the game's own placements in a map: its actor (what is placed the
 changeActor(def: value) -> string
 ```
 
-Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes (docs/modding/content.md#changing-the-games-actors); and `sounds`, another game actor's sounds, its own kept for what that one has none of (docs/modding/content.md#sounds-of-another-actor). Not `change.actor`: `change` is the function that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is changed in its `actor()`.
+Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, its rows, animations, what its commands play) applied to the game's actor's own pack under its own name, so every one the game places changes (docs/modding/content.md#changing-the-games-actors); and `sounds`, another game actor's sounds, its own kept for what that one has none of (docs/modding/content.md#sounds-of-another-actor). Not `change.actor`: `change` is the function that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is changed in its `actor()`.
 
 | | |
 |---|---|
@@ -4815,7 +4815,7 @@ Changes one of the game's own actors: `actor()`'s kit (a model, a skin, componen
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.changeActor` |
-| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, gameParams?, rows?, animations?, holds?, range?, sounds? }` (docs/modding/content.md#changing-the-games-actors) |
+| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, gameParams?, rows?, animations?, commands?, holds?, range?, sounds? }` (docs/modding/content.md#changing-the-games-actors) |
 | Returns | `string`: The actor's name, as given. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -11368,6 +11368,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content` | namespace |
 | `content.actor` | function |
 | `content.actor.character` | option |
+| `content.actor.commands` | option |
 | `content.actor.gameAnimations` | option |
 | `content.actor.gameParams` | option |
 | `content.actor.madeAnimations` | option |
@@ -11376,6 +11377,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.animationFile` | function |
 | `content.change` | function |
 | `content.changeActor` | function |
+| `content.changeActor.commands` | option |
 | `content.changeActor.gameParams` | option |
 | `content.changeActor.sounds` | option |
 | `content.flag` | function |

@@ -20,7 +20,8 @@
 //! **A spec.** Text, a line a fact: `longshot content pack 1` first, then `name <name>`, `from <actor>`, and lines
 //! `component <ref> <patch file>`, `add-file <ref> <member>`, `add-from <ref> <actor>`, `component-from <ref> <actor>
 //! <patch file>`, `remove <ref>`, `param <entry> <actor|-> <patch file|->`,
-//! `tree <id> <spec file> <member>`, plus `model ...`, `game-model ...`, `skin-model <project>` and
+//! `tree <id> <spec file> <member>`, `commands ASRef <file>` ([`crate::asb`]), plus `model ...`, `game-model ...`,
+//! `skin-model <project>` and
 //! `skin <texture> <format> <file>` lines that other steps read. A line is at most 699 bytes (the rest is cut, as the
 //! C cut it: the stage writes none so long).
 //!
@@ -28,7 +29,8 @@
 //! bytes, `None` when there is none): a patch file by its path in the stage's folder, `"pack:<actor>"` that actor's
 //! pack (decompressed) for an `add-from` or a `component-from`, and `"schema:ainb"` the player's game's tree schema for a tree that adds
 //! nodes ([`crate::ainb`]). `"has:<path>"` asks whether the layers or the game have a RomFS file (`Some`, empty, when
-//! they do), for a component change that needs one ([`patch::IF_FILE`]).
+//! they do), for a component change that needs one ([`patch::IF_FILE`]), and `"commands:<file>"` for the path of the
+//! command file made for a `commands` line (`None` when none was: the actor keeps the one it has).
 //!
 //! The behaviour-tree lines (`tree`) are Phase 5's behaviour-tree calls: ported from C that never ran in the game.
 
@@ -39,6 +41,8 @@ use crate::byml::{Dict, Document, Node};
 use crate::patch::{self, OpKind, Patch, PatchOp, PatchUse, Relative};
 use crate::sarc::{self, Put, PutStatus};
 use std::collections::HashMap;
+
+pub(crate) mod clash;
 
 /// A reader of the stage's files (see the module's doc): a file's bytes by its name, `None` when there is none.
 pub type Read<'r> = dyn FnMut(&str) -> Option<Vec<u8>> + 'r;
@@ -342,6 +346,9 @@ enum LineKind {
     Param,
     /// `tree <id> <spec file> <member>`: a behaviour tree copied and changed.
     Tree,
+    /// `commands ASRef <file>`: a command file of the actor's own, some commands in it changed (no member of the pack:
+    /// the packs share those, and the merge makes it).
+    Commands,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,7 +393,7 @@ impl Spec {
     /// of 300 bytes or more, a reference of 80 or more. Other lines (`model ...`, `skin ...`) are passed over.
     #[must_use]
     pub fn parse(text: &[u8]) -> Option<Spec> {
-        const KINDS: [(&str, LineKind, usize); 7] = [
+        const KINDS: [(&str, LineKind, usize); 8] = [
             ("component ", LineKind::Component, 2),
             ("add-file ", LineKind::AddFile, 2),
             ("add-from ", LineKind::AddFrom, 2),
@@ -394,6 +401,7 @@ impl Spec {
             ("remove ", LineKind::Remove, 1),
             ("param ", LineKind::Param, 3),
             ("tree ", LineKind::Tree, 3),
+            ("commands ", LineKind::Commands, 2),
         ];
         let mut lines = spec_lines(text);
         if lines.next()?? != "longshot content pack 1" {
@@ -496,6 +504,13 @@ pub struct Skin {
     pub color: Option<[u8; 4]>,
 }
 
+impl Skin {
+    /// Whether it is a copy of the model the actor has with textures of it replaced, no model of its own.
+    pub(crate) fn on_model(&self) -> bool {
+        !self.project.is_empty() && self.donor.is_none() && self.mesh.is_none() && self.gltf.is_none()
+    }
+}
+
 /// A path inside a stage's folder that stays inside it: parts between `/`, none empty, `.` or `..`, no `\` or `:`.
 pub(crate) fn rel_ok(rel: &str) -> bool {
     !rel.is_empty() && !rel.contains(['\\', ':']) && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
@@ -581,74 +596,6 @@ pub fn skin(spec: &[u8]) -> Result<Skin, PackError> {
         return Err(PackError::BadSkin);
     }
     Ok(out)
-}
-
-// ---- two mods' changes of one game actor
-
-/// One place a spec changes: the component's word, and the change's path inside it ("" for the reference itself).
-struct Touch {
-    stem: String,
-    path: String,
-    /// All under the path too: the reference itself (an add or a remove), an entry copied from another actor.
-    whole: bool,
-}
-
-impl Touch {
-    /// Whether what it changes holds the place `o` changes.
-    fn holds(&self, o: &Touch) -> bool {
-        let under = |rest: &str| rest.is_empty() || (self.whole && (self.path.is_empty() || rest.starts_with('/')));
-        self.stem == o.stem && o.path.strip_prefix(&*self.path).is_some_and(under)
-    }
-}
-
-fn touches(spec: &[u8], read: &mut Read<'_>) -> Vec<Touch> {
-    let Some(s) = Spec::parse(spec) else { return Vec::new() };
-    let mut out = Vec::new();
-    for l in s.lines.iter().filter(|l| l.kind != LineKind::Tree) {
-        let stem = l.reference.strip_suffix("Ref").filter(|_| l.reference.len() > 3).unwrap_or(&l.reference);
-        // (an entry of the GameParameterTable, by its path in that component: copied from another actor, or its own
-        // changed in places, where two mods' changes of other places both apply)
-        let (stem, at, patch) = match l.kind {
-            LineKind::Param => {
-                let at = format!("Components/{}", l.reference);
-                if l.arg != "-" {
-                    out.push(Touch { stem: TABLE_STEM.to_owned(), path: at, whole: true });
-                    continue;
-                }
-                (TABLE_STEM, format!("{at}/"), &l.arg2)
-            }
-            LineKind::Component => (stem, String::new(), &l.arg),
-            _ => {
-                out.push(Touch { stem: stem.to_owned(), path: String::new(), whole: true });
-                continue;
-            }
-        };
-        let Some(p) = read(patch).and_then(|text| Patch::parse(&text).ok()) else { continue };
-        // (an add into a list is not a clash: both apply)
-        for op in p.ops.iter().filter(|o| matches!(o.op, OpKind::Set)) {
-            out.push(Touch { stem: stem.to_owned(), path: format!("{at}{}", op.path), whole: false });
-        }
-    }
-    out
-}
-
-/// Two mods' specs of one game actor changed in place (`content.changeActor`: a spec whose name is its from), `a`
-/// lower in the list (applied first) and `b`, each read with its own reader: each place both change, once, in `a`'s
-/// order: `"Life/LifeParameters/MaxLife"` (the component's reference without `Ref`, then the path a component change
-/// sets), or the reference alone for one both add or remove, or one takes away that the other changes; a
-/// GameParameterTable's entry as `"GameParameterTable/Components/<entry>"`, then the path changed in it. Adds into a
-/// list (an animation's) are not one: both apply.
-pub fn clashes(a: &[u8], read_a: &mut Read<'_>, b: &[u8], read_b: &mut Read<'_>) -> Vec<String> {
-    let (ta, tb) = (touches(a, read_a), touches(b, read_b));
-    let mut out = Vec::new();
-    for (i, x) in ta.iter().enumerate() {
-        let hit = tb.iter().any(|y| x.holds(y) || y.holds(x));
-        let first = !ta[..i].iter().any(|q| q.stem == x.stem && q.path == x.path);
-        if hit && first {
-            out.push(if x.path.is_empty() { x.stem.clone() } else { format!("{}/{}", x.stem, x.path) });
-        }
-    }
-    out
 }
 
 // ---- a pack's members
@@ -1559,7 +1506,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                 add = Some(plan);
             }
             LineKind::Tree => reserved.push(l.arg2.clone()),
-            LineKind::AddFile | LineKind::Remove | LineKind::Param => {}
+            LineKind::AddFile | LineKind::Remove | LineKind::Param | LineKind::Commands => {}
         }
         adds.push(add);
     }
@@ -1621,19 +1568,30 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         .filter(|(_, (l, _))| !matches!(l.kind, LineKind::Tree | LineKind::Param))
         .partition(|(_, (l, _))| matches!(l.kind, LineKind::AddFrom | LineKind::ComponentFrom));
     let mut sets: Vec<(usize, String, String)> = Vec::with_capacity(s.lines.len());
-    let mut left_out = false;
     for (i, (l, add)) in others.into_iter().chain(add_lines) {
         let no_component = || PackError::NoComponent { actor: s.from.clone(), reference: l.reference.clone() };
         let (reference, value) = match l.kind {
             LineKind::Remove => {
-                let (_, used) = resolve_ref_in(&base_ix, &s.from, &l.reference)
-                    .filter(|(m, _)| !m.is_empty())
-                    .ok_or_else(no_component)?;
+                let (member, used) = resolve_ref_in(&base_ix, &s.from, &l.reference).ok_or_else(no_component)?;
+                if member.is_empty() {
+                    // (taken away already, by another mod's change of the game's actor: both ask the same)
+                    if !in_place {
+                        return Err(no_component());
+                    }
+                    continue;
+                }
                 if let Some((node, file)) = tree_uses_in(&base_members, &used) {
                     return Err(PackError::RemoveUsed { actor: s.from.clone(), reference: used, file, node });
                 }
                 // (the game's own way: "" takes a parent's component away)
                 (used, String::new())
+            }
+            LineKind::Commands => {
+                let made = read(&format!("commands:{}", l.arg)).and_then(|p| String::from_utf8(p).ok());
+                let Some(path) = made else {
+                    continue;
+                };
+                (l.reference.clone(), format!("?{path}"))
             }
             LineKind::AddFile => {
                 if base_ix.get(&l.arg).is_none() {
@@ -1690,7 +1648,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                     Some(text) => Patch::parse(&text).map_err(|e| e.to_string()),
                 };
                 let mut p = p.map_err(|why| PackError::Changes { reference: used.clone(), why })?;
-                left_out |= !p.without_absent(|file| read(&format!("has:{file}")).is_some()).is_empty();
+                p.without_absent(|file| read(&format!("has:{file}")).is_some());
                 patch_doc(&mut b, &mut comp, &p, &used, 0)?;
                 let name = renamed(&from_member, &s.name)
                     .ok_or_else(|| PackError::NoType { actor: s.from.clone(), member: from_member.clone() })?;
@@ -1748,8 +1706,9 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
     };
     let archive = match out.archive {
         Some(archive) => archive,
-        // (a changed game actor whose changes all need a file that is not there: its pack as it is)
-        None if left_out => base.to_vec(),
+        // (a changed game actor whose changes are all there already, the game's or another mod's (its command file's
+        // path too), or need a file that is not there: its pack as it is)
+        None if in_place => base.to_vec(),
         None => return Err(PackError::NothingPut),
     };
     // (a member the pack has with these bytes already is put: a changed game actor's ActorParam whose references all
@@ -2564,55 +2523,6 @@ add-from Grip Obj_C
         let (model, _) = component(&base, "Obj_A", "ModelInfoRef").unwrap();
         assert!(model.root.unwrap().get("Name").is_some(), "through the actor's parent");
         assert!(matches!(component(&base, "Obj_A", "Nope"), Err(PackError::NoSuchComponent { .. })));
-    }
-
-    #[test]
-    fn finds_clashes_between_two_changes() {
-        let a = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\ncomponent LifeRef a.json\nremove Gone\n";
-        let b = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\ncomponent Life b.json\nadd-file Gone x.bgyml\n";
-        let mut fa = HashMap::new();
-        let a_ops = br#"{"target": "x", "ops": [{"op": "set", "path": "Life", "value": 1}]}"#;
-        fa.insert("a.json".to_owned(), a_ops.to_vec());
-        let mut fb = HashMap::new();
-        fb.insert(
-            "b.json".to_owned(),
-            br#"{"target": "x", "ops": [{"op": "set", "path": "Life", "value": 2},
-                {"op": "set", "path": "Other", "value": 2}]}"#
-                .to_vec(),
-        );
-        let found = clashes(a, &mut reader(fa), b, &mut reader(fb));
-        assert_eq!(found, ["Life/Life", "Gone"]);
-    }
-
-    /// Two mods' `gameParams` of one game actor: other entries, or other places of one entry, both apply; the same
-    /// place, an entry either copies from another actor, and a table either takes away are clashes, in both orders.
-    #[test]
-    fn finds_clashes_between_two_changes_of_a_game_parameter_table() {
-        let spec = |lines: &str| format!("longshot content pack 1\nname Obj_A\nfrom Obj_A\n{lines}\n");
-        let set = |path: &str| {
-            format!(r#"{{"target": "component", "ops": [{{"op": "set", "path": "{path}", "value": 1}}]}}"#).into_bytes()
-        };
-        let files = HashMap::from([
-            ("radius.json".to_owned(), set("Radius")),
-            ("height.json".to_owned(), set("Height")),
-            ("table.json".to_owned(), set("Components/Terror")),
-        ]);
-        let both = |a: &str, b: &str| {
-            let (a, b) = (spec(a), spec(b));
-            let one = clashes(a.as_bytes(), &mut reader(files.clone()), b.as_bytes(), &mut reader(files.clone()));
-            let other = clashes(b.as_bytes(), &mut reader(files.clone()), a.as_bytes(), &mut reader(files.clone()));
-            assert_eq!(one.len(), other.len(), "{a}{b}");
-            one
-        };
-        let own = "param Terror - radius.json";
-        assert_eq!(both(own, "param Terror - height.json"), [""; 0]);
-        assert_eq!(both(own, "param Near - radius.json"), [""; 0]);
-        assert_eq!(both(own, "param TerrorNear Npc_T -"), [""; 0], "another entry, whose name begins the same");
-        assert_eq!(both(own, own), ["GameParameterTable/Components/Terror/Radius"]);
-        assert_eq!(both(own, "param Terror Npc_T -"), ["GameParameterTable/Components/Terror/Radius"]);
-        assert_eq!(both("param Terror Npc_T -", "param Terror Npc_U -"), ["GameParameterTable/Components/Terror"]);
-        assert_eq!(both("param Terror Npc_T -", "component GameParameterTableRef table.json").len(), 1);
-        assert_eq!(both("remove GameParameterTableRef", own), ["GameParameterTable"]);
     }
 
     #[test]

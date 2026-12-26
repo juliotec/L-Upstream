@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use super::view::{PassPatches, StageView};
-use super::{Built, LayerSource, Loader, NO_ROOM, SharedArchives, build_layers, log, same_path};
+use super::{Built, Conflicts, LayerSource, Loader, NO_ROOM, SharedArchives, build_layers, log, same_path};
 use crate::call::ModId;
 use crate::disk::Disk;
 use crate::services::Services;
@@ -150,6 +150,8 @@ struct Serving {
     archives: SharedArchives,
     /// The mods' new actors the layers leave out.
     not_added: BTreeSet<String>,
+    /// The conflicts the mods are in, for the Mods tab: a held path's stay what they were.
+    conflicts: Conflicts,
 }
 
 /// What a job is for.
@@ -297,7 +299,7 @@ impl Inputs {
             }
         };
         let running = Some((serving.from.as_slice(), self.start_hold));
-        let Built { merged, mut archives, hold, arrivals, .. } =
+        let Built { merged, mut archives, mut conflicts, hold, arrivals, .. } =
             build_layers(disk, &self.cache_dir, sources, running, &mut b, Some(host.rom()));
         let changes = b.changes();
         let held: Vec<Held> = self
@@ -339,6 +341,7 @@ impl Inputs {
             let gone = was.is_some_and(|p| disk.kind(p).is_none());
             let left = mode == Rebuild::Leaving && was.is_some() && !serving.held.iter().any(|h| h.key == *key);
             archives.remove(key);
+            conflicts.remove(key);
             if gone || left || serving.reverted.contains(key) {
                 b.drop_to_game(key);
                 reverted.push(key.clone());
@@ -346,6 +349,9 @@ impl Inputs {
                 b.keep(key);
                 if let Some(copies) = serving.archives.get(key) {
                     archives.insert(key.clone(), copies.clone());
+                }
+                if let Some(of) = serving.conflicts.get(key) {
+                    conflicts.insert(key.clone(), of.clone());
                 }
             }
         }
@@ -395,6 +401,7 @@ impl Inputs {
         serving.held = held;
         serving.reverted = reverted;
         serving.archives = archives;
+        serving.conflicts = conflicts;
         serving.not_added = merged.map(|m| m.not_added).unwrap_or_default();
         done.served += served;
         log(&format!(
@@ -684,6 +691,7 @@ impl Loader {
         }
         for c in gone {
             self.archives.remove(&c.key);
+            self.conflicts.remove(&c.key);
             if !self.reverted.contains(&c.key) {
                 self.reverted.push(c.key);
             }
@@ -719,6 +727,7 @@ impl Loader {
                 reverted: self.reverted.clone(),
                 archives: self.archives.clone(),
                 not_added: self.not_added.clone(),
+                conflicts: self.conflicts.clone(),
             },
             what,
         };
@@ -806,6 +815,7 @@ impl Loader {
         self.reverted = serving.reverted;
         self.archives = serving.archives;
         self.not_added = serving.not_added;
+        self.conflicts = serving.conflicts;
         services.content_not_added(self.not_added.clone());
         // (a texture pack's numbers are those of the files served: worked out again over the new ones)
         self.textures_changed |= !self.textures_from.is_empty() && served > 0;

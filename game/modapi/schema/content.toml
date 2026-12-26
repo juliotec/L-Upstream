@@ -104,6 +104,9 @@ export type ContentActor = {
    *  name a game run played the last file's, so one after its own takes the place of the actor's, and one it has no clip
    *  of is played from either (docs/modding/assets.md#animations). */
   readonly animations?: readonly ContentAnimation[];
+  /** What its commands play, the names its behaviour asks an animation by (`{ Run: { clip: ":RunF" }, Flee: "Run" }`),
+   *  at most 256 (docs/modding/assets.md#what-a-command-plays). */
+  readonly commands?: ContentCommands;
   /** Its name where it speaks: the name over its texts. `false`: none. Left out: the copied actor's name, in every
    *  language. */
   readonly name?: ContentLocalized | false;
@@ -122,6 +125,10 @@ export type ContentAnimation = string | ({ readonly order?: "first" | "last" } &
   | { readonly game: string; readonly file?: never; readonly made?: never; readonly from?: never }
   | { readonly made: string; readonly file?: never; readonly game?: never; readonly from?: never }
   | { readonly from: string; readonly file?: never; readonly game?: never; readonly made?: never }));
+/** What an actor's commands play, by the command's name (docs/modding/assets.md#what-a-command-plays): what another of its commands
+ *  plays (that one's name), or one clip: `{ clip: ":RunF" }` the clip with the `id` `RunF` of an `animationFile` in the
+ *  actor's `animations`, `{ clip: "Run_F" }` one of any of its animation files, by its own name. */
+export type ContentCommands = { readonly [command: string]: string | { readonly clip: string } };
 /** A skin's image: a PNG file in the mod's folder, or the file and how it is kept: `"auto"` (when left out: BC7, in the
  *  game texture's colour space), `"bc7"`, or `"rgba8"` (not compressed: 4 bytes a pixel, exact). At most 4096 a side. */
 export type ContentSkinImage = string | { readonly file: string; readonly format?: "auto" | "bc7" | "rgba8" };
@@ -191,7 +198,7 @@ export type ContentTree = {
   /** Its changes, in order (at most 256), after its new nodes are added: they may name them by their ids. */
   readonly patch?: readonly ContentTreeChange[];
 };
-export type ContentItem = Omit<ContentActor, "name" | "holds" | "range" | "talk"> & {
+export type ContentItem = Omit<ContentActor, "name" | "holds" | "range" | "talk" | "commands"> & {
   /** For a copy of an Obj_ actor, use Zed_ in its game name so its rows sort after Pouch_ rows.
    *  Require content.item.lateName in the manifest. Migrate stored actor names before changing this option. Defaults to false. */
   readonly lateName?: boolean;
@@ -411,6 +418,8 @@ export type ContentActorChange = {
   /** Animation files it gets (at most 8): the mod's, one its asset patches make, the game's or another game actor's, as
    *  `actor()`'s. */
   readonly animations?: readonly ContentAnimation[];
+  /** What its commands play, as `actor()`'s. */
+  readonly commands?: ContentCommands;
   /** What it holds, in place of what it held. */
   readonly holds?: ContentHolds;
   /** How far from the player it lives and is drawn. */
@@ -693,7 +702,10 @@ returns = { type = "string", doc = "The item's game name, such as `Obj_M1a2b3c4d
 
 [[function]]
 name = "actor"
-features = ["content.actor.gameAnimations", "content.actor.madeAnimations", "content.actor.character", "content.actor.talk", "content.actor.gameParams"]
+features = [
+  "content.actor.gameAnimations", "content.actor.madeAnimations", "content.actor.commands", "content.actor.character",
+  "content.actor.talk", "content.actor.gameParams",
+]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -701,12 +713,13 @@ doc = """A new actor (an enemy, a character, an object): a copy of an existing a
 with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its \
 textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the \
 game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that \
-`animationFile`, an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A \
+`animationFile`, an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). \
+`commands` changes what its commands play (`content.actor.commands`). A \
 character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` \
 Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) \
 `content.actor.gameParams`'s."""
 params = [
-  { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors)" },
+  { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, commands?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors)" },
 ]
 ts = "actor(def: ContentActor): string"
 returns = { type = "string", doc = "The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`." }
@@ -794,19 +807,19 @@ returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits."
 
 [[function]]
 name = "changeActor"
-features = ["content.changeActor.sounds", "content.changeActor.gameParams"]
+features = ["content.changeActor.sounds", "content.changeActor.commands", "content.changeActor.gameParams"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
 doc = """Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, \
-its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes \
+its rows, animations, what its commands play) applied to the game's actor's own pack under its own name, so every one the game places changes \
 (docs/modding/content.md#changing-the-games-actors); and `sounds`, another game actor's sounds, its own kept for what \
 that one has none of (docs/modding/content.md#sounds-of-another-actor). Not `change.actor`: `change` is the function \
 that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the \
 log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is \
 changed in its `actor()`."""
 params = [
-  { name = "def", type = "value", doc = """The change: `{ actor, model?, skin?, components?, add?, remove?, gameParams?, rows?, animations?, holds?, range?, sounds? }` \
+  { name = "def", type = "value", doc = """The change: `{ actor, model?, skin?, components?, add?, remove?, gameParams?, rows?, animations?, commands?, holds?, range?, sounds? }` \
 (docs/modding/content.md#changing-the-games-actors)""" },
 ]
 ts = "changeActor(def: ContentActorChange): string"

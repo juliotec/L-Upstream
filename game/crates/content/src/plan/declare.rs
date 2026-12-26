@@ -7,6 +7,7 @@ use super::{
     Content, Decl, DeclareError, ID, Kind, NAME, PATH_POINTS, PATH_SPACING, PATH_WAIT, SCHEDULE_ACTIONS,
     SCHEDULE_PLACES, SCHEDULE_STATES, count, cut, path_hash, place_hash, str_field,
 };
+use crate::asb;
 use crate::assets::clips;
 use crate::json::Json;
 
@@ -493,6 +494,107 @@ fn anims_ok(c: &Content, d: &Json, what: &str) -> R {
     Ok(())
 }
 
+/// An actor's "commands": what each command its behaviour asks plays in the mod's actor, what another command does
+/// (its name) or one clip (`{ clip }`, `":<id>"` one an animationFile of the actor's makes), at most
+/// [`asb::COMMANDS_MAX`].
+fn commands_ok(c: &Content, d: &Json, what: &str) -> R {
+    let Some(v) = d.get("commands") else { return Ok(()) };
+    let list = v.as_object().unwrap_or_default();
+    if list.is_empty() || list.len() > asb::COMMANDS_MAX {
+        bail!(
+            "{what}'s \"commands\" is an object of 1 to {} of its commands, each with the command it plays as (\"Walk\") \
+             or {{ clip }}",
+            asb::COMMANDS_MAX
+        );
+    }
+    for key in ["params", "components"] {
+        if d.get(key).and_then(Json::as_object).unwrap_or_default().iter().any(|(k, _)| ref_stem(k) == "AS") {
+            bail!("{what} changes its AS component and has \"commands\", which go into that file: one of them");
+        }
+    }
+    let of = |a: &Json| str_field(a, "ref").or_else(|| a.as_str()).is_some_and(|r| ref_stem(r) == "AS");
+    if ["add", "remove"].iter().any(|k| d.get(k).and_then(Json::as_array).unwrap_or_default().iter().any(of)) {
+        bail!("{what} adds or removes its AS component and has \"commands\", which go into that file: one of them");
+    }
+    // (which clips it has is asked of the actor copied and the "animations")
+    let clips = list.iter().any(|(_, play)| play.as_object().is_some());
+    if clips && kit_names(d, "Animation") {
+        bail!(
+            "{what} changes, adds or removes its Animation component and has \"commands\" with a {{ clip }}: give it the \
+             files with \"animations\" instead"
+        );
+    }
+    let name_ok = |n: &str| !n.is_empty() && n.len() <= 127 && !n.bytes().any(|c| c < 0x20 || c == 0x7f);
+    for (command, play) in list {
+        if !name_ok(command) {
+            bail!("{what}'s \"commands\": a command's name is 1 to 127 bytes");
+        }
+        let which = format!("{what}'s command {}", cut(command, 60));
+        if let Some(other) = play.as_str() {
+            if other == command {
+                bail!("{which} is set to itself: leave it out to keep what it plays");
+            }
+            if !name_ok(other) {
+                bail!("{which}: the command it plays as is a name of 1 to 127 bytes");
+            }
+            continue;
+        }
+        if play.as_object().is_none() {
+            bail!("{which} is the name of the command it plays as, or {{ clip }}");
+        }
+        only(play, &["clip"], &which)?;
+        match str_field(play, "clip") {
+            Some(clip) if name_ok(clip) => command_clip(c, d, clip).map_err(|why| format!("{which}: {why}"))?,
+            _ => bail!("{which}: \"clip\" is a clip's name, 1 to 127 bytes"),
+        };
+    }
+    Ok(())
+}
+
+/// The name of the clip a command's `{ clip }` is: as it is, or for `":<id>"` the made name of the clip that one of
+/// the `animationFile`s in the actor's "animations", or in those of the mod's own actors it copies, has under it.
+pub(super) fn command_clip(c: &Content, d: &Json, clip: &str) -> R<String> {
+    let Some(id) = clip.strip_prefix(':') else { return Ok(clip.to_owned()) };
+    let mut files: Vec<&Decl> = Vec::new();
+    let mut actor = Some(d);
+    for _ in 0..=c.decls.len() {
+        let Some(d) = actor else { break };
+        for name in d.get("animations").and_then(Json::as_array).unwrap_or_default().iter().filter_map(anim_made) {
+            let file = c.decls.iter().find(|e| e.kind == Kind::AnimationFile && e.name == name);
+            files.extend(file.filter(|f| !files.iter().any(|g| g.name == f.name)));
+        }
+        actor = str_field(d, "from").and_then(|from| own_actor(c, from)).map(|e| &e.json);
+    }
+    let has = |e: &&Decl| clip_made(e, id).map(|name| (e.id.clone(), name));
+    let found: Vec<(String, String)> = files.iter().filter_map(has).collect();
+    match found.as_slice() {
+        [(_, name)] => Ok(name.clone()),
+        [] if files.is_empty() => bail!(
+            "\"{}\" is a clip of an animationFile() in the actor's \"animations\", and it has none there",
+            cut(clip, 60)
+        ),
+        [] => {
+            let all: Vec<&str> = files.iter().map(|f| f.id.as_str()).collect();
+            bail!("no clip of {} is \"{}\"", all.join(" or "), cut(id, 60))
+        }
+        [(a, _), (b, _), ..] => bail!("both {a} and {b} have a clip \"{}\": give one another \"id\"", cut(id, 60)),
+    }
+}
+
+/// The name an `animationFile`'s clip has in the file made, by its "id", or by its name for one with none.
+fn clip_made(e: &Decl, id: &str) -> Option<String> {
+    let clips = e.json.get("clips").and_then(Json::as_array).unwrap_or_default();
+    let one = clips.iter().find(|m| str_field(m, "id") == Some(id));
+    let one = one.or_else(|| clips.iter().find(|m| m.get("id").is_none() && str_field(m, "clip") == Some(id)))?;
+    Some(clip_name(e, one))
+}
+
+/// The name of an `animationFile`'s clip in the file made.
+pub(super) fn clip_name(e: &Decl, m: &Json) -> String {
+    let own = str_field(m, "id").map(|id| format!("{}_{id}", e.name));
+    own.unwrap_or_else(|| str_field(m, "clip").unwrap_or_default().to_owned())
+}
+
 /// An item's icon file: its value, or its "file" (`shadow`: its "shadow", else its "file").
 pub(super) fn icon_file(v: &Json, shadow: bool) -> Option<&str> {
     if let Some(s) = v.as_str() {
@@ -691,6 +793,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         "skin",
         "mesh",
         "animations",
+        "commands",
         "components",
         "add",
         "remove",
@@ -782,6 +885,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         }
     }
     anims_ok(c, d, what)?;
+    commands_ok(c, d, what)?;
     let names = if item { "ActorInfo or GameActorInfo or PouchActorInfo" } else { "ActorInfo or GameActorInfo" };
     rows_ok(d, what, item, names)?;
     if !item {
@@ -959,7 +1063,7 @@ fn modelof_ok(d: &Json) -> R<String> {
     Ok(of.to_owned())
 }
 
-/// A changed game actor (`{ actor, model, skin, components, add, remove, gameParams, rows, animations, sounds }`:
+/// A changed game actor (`{ actor, model, skin, components, add, remove, gameParams, rows, animations, commands, sounds }`:
 /// actor()'s kit on the game's own actor's pack, under its own name, and another's sounds); `own_id`: the stage's own
 /// for it, "C" and the FNV-1a 32 of the actor's name.
 fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
@@ -973,6 +1077,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
         "gameParams",
         "rows",
         "animations",
+        "commands",
         "holds",
         "range",
         "sounds",
@@ -994,7 +1099,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     if count(d) < 2 {
         bail!(
             "a changed actor changes something: \"model\", \"skin\", \"components\", \"add\", \"remove\", \"rows\", \
-             \"animations\", \"holds\", \"range\", \"sounds\" or \"gameParams\""
+             \"animations\", \"commands\", \"holds\", \"range\", \"sounds\" or \"gameParams\""
         );
     }
     model_named_ok(c, d, what)?;
@@ -1002,6 +1107,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     kit_ok(d, what)?;
     skin_ok(c, d, what, &id)?;
     anims_ok(c, d, what)?;
+    commands_ok(c, d, what)?;
     rows_ok(d, what, true, "ActorInfo, GameActorInfo or PouchActorInfo")?;
     holds_ok(c, d, what)?;
     range_ok(d, what)?;
@@ -2868,6 +2974,80 @@ mod tests {
         let want =
             clips::Pick { game: "X".into(), clip: "Run".into(), name: format!("{name}_Go"), root_scale: [2.0; 3] };
         assert_eq!(*picks, [want]);
+    }
+
+    #[test]
+    fn an_actors_commands_are_checked_and_their_clips_named() {
+        let mut c = Content::new("a/b", "");
+        let word = c.word.clone();
+        let clips = |id: &str, clip: &str| format!(r#"{{"id": "{id}", "clips": [{{"game": "X", {clip}}}]}}"#);
+        let go = clips("Moves", r#""clip": "Run_F", "id": "Go"}, {"game": "X", "clip": "Walk_F""#);
+        c.declare("animationFile", go.as_bytes()).unwrap();
+        c.declare("animationFile", clips("More", r#""clip": "Run_F", "id": "Go""#).as_bytes()).unwrap();
+        let def = |id: &str, from: &str, files: &[&str], more: &str| {
+            let files: Vec<String> = files.iter().map(|f| format!(r#"{{"made": "{word}_{f}"}}"#)).collect();
+            format!(r#"{{"id": "{id}", "from": "{from}", "animations": [{}], {more}}}"#, files.join(", "))
+        };
+        let mut why = |files: &[&str], more: &str| {
+            c.declare("actor", def("Bad", "Npc_Villager", files, more).as_bytes()).unwrap_err().to_string()
+        };
+        for (commands, want) in [
+            ("{}", "is an object of 1 to 256 of its commands"),
+            (r#"["Run"]"#, "is an object of 1 to 256 of its commands"),
+            (r#"{"": "Run"}"#, "a command's name is 1 to 127 bytes"),
+            (r#"{"Run": "Run"}"#, "command Run is set to itself"),
+            (r#"{"Run": ""}"#, "the command it plays as is a name of 1 to 127 bytes"),
+            (r#"{"Run": 3}"#, "command Run is the name of the command it plays as, or { clip }"),
+            (r#"{"Run": {"clip": 3}}"#, "\"clip\" is a clip's name, 1 to 127 bytes"),
+            (r#"{"Run": {"clip": "X", "game": "Y"}}"#, "game"),
+            (r#"{"Run": {"clip": ":Gone"}}"#, "command Run: no clip of Moves is \"Gone\""),
+        ] {
+            let e = why(&["Moves"], &format!(r#""commands": {commands}"#));
+            assert!(e.contains(want), "{commands}: {e}");
+        }
+        let e = why(&["Moves", "More"], r#""commands": {"Run": {"clip": ":Go"}}"#);
+        assert!(e.contains("both Moves and More have a clip \"Go\""), "{e}");
+        let e = why(&["Moves"], r#""commands": {"Run": "Walk"}, "remove": ["ASRef"]"#);
+        assert!(e.contains("adds or removes its AS component"), "{e}");
+        let e = why(&["Moves"], r#""commands": {"Run": "Walk"}, "components": {"AS": {"X": 1}}"#);
+        assert!(e.contains("changes its AS component"), "{e}");
+        let list = r#""add": [{"ref": "AnimationRef", "from": "Npc_Elder"}], "commands": {"Run""#;
+        let bad = |play: &str| format!(r#"{{"id": "Bad", "from": "Npc_Villager", {list}: {play}}}}}"#);
+        let e = c.declare("actor", bad(r#"{"clip": "Sit"}"#).as_bytes()).unwrap_err().to_string();
+        assert!(e.contains("its Animation component and has \"commands\" with a { clip }"), "{e}");
+        assert!(c.declare("actor", bad(r#""Walk""#).replace("Bad", "Good").as_bytes()).is_ok());
+        let none = r#"{"actor": "Npc_Villager", "commands": {"Run": {"clip": ":Go"}}}"#;
+        let e = c.declare("changeActor", none.as_bytes()).unwrap_err().to_string();
+        assert!(e.contains("\"animations\", and it has none there"), "{e}");
+        let item = br#"{"id": "Sword", "from": "Weapon_Sword_Kokiri", "commands": {"Run": "Walk"}}"#;
+        let e = c.declare("item", item).unwrap_err().to_string();
+        assert!(e.contains("commands"), "an item plays none: {e}");
+
+        // a clip by its id, by its name for one with none, a clip of the game's as it is, and one of a copied actor's file
+        let more = r#""commands": {"Run": {"clip": ":Go"}, "Walk": {"clip": ":Walk_F"}, "Wait": {"clip": "Wait_B"}, "Hop": "Run"}"#;
+        let first = c.declare("actor", def("One", "Npc_Villager", &["Moves"], more).as_bytes()).unwrap();
+        let more = format!(r#"{{"id": "Two", "from": "{first}", "commands": {{"Run": {{"clip": ":Go"}}}}}}"#);
+        let second = c.declare("actor", more.as_bytes()).unwrap();
+        let outputs = c.outputs(&crate::plan::Game::default()).unwrap();
+        let text = |path: String| match &outputs.iter().find(|o| o.path == path).expect("an output").file {
+            crate::plan::OutputFile::Bytes(b) => String::from_utf8(b.clone()).unwrap(),
+            _ => unreachable!(),
+        };
+        let made = format!("{word}_Moves_Go");
+        let clip = |command: &str, name: &str| (command.to_owned(), asb::Play::Clip(name.to_owned()));
+        assert_eq!(
+            asb::changes(text(format!("packs/{first}/commands.json")).as_bytes()).unwrap(),
+            [
+                clip("Run", &made),
+                clip("Walk", "Walk_F"),
+                clip("Wait", "Wait_B"),
+                ("Hop".to_owned(), asb::Play::As("Run".to_owned())),
+            ]
+        );
+        let changes = asb::changes(text(format!("packs/{second}/commands.json")).as_bytes()).unwrap();
+        assert_eq!(changes, [clip("Run", &made)]);
+        let spec = text(format!("packs/{second}.txt"));
+        assert!(spec.contains(&format!("\ncommands ASRef packs/{second}/commands.json\n")), "{spec}");
     }
 
     #[test]

@@ -3021,6 +3021,52 @@ fn the_mods_tab_says_an_archive_is_served_as_one() {
     assert!(!b.contains("taken by a mod lower"), "{b}");
 }
 
+/// Two mods that set one key of a file: both have the conflict on their line of the Mods tab, in the log's words. A
+/// change while the game runs that ends it takes it off, and one that makes more says how many.
+#[test]
+fn the_mods_tab_says_a_conflict_of_two_mods() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    let pack = "Pack/Actor/A.pack.zs";
+    // (d is a's change alone, so that an archive is made of both copies)
+    let copy = |a: &str, b: &str, c: &str, d: &str| {
+        content::sarc::build(&[("a", a), ("b", b), ("c", c), ("d", d)].map(|(n, t)| (n, t.as_bytes()))).unwrap()
+    };
+    disk.put(format!("/p/mods/a/romfs/{pack}"), copy("A1", "B1", "C1", "D1"));
+    disk.put(format!("/p/mods/b/romfs/{pack}"), copy("A2", "B", "C", "D"));
+    disk.put("/p/mods/c/romfs/UI/c.bin", "c");
+    profile(&disk, &[("local/a", true), ("local/b", true), ("local/c", true)]);
+    let game = std::collections::BTreeMap::from([(pack.to_owned(), copy("A", "B", "C", "D"))]);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let rom = DiskRom { disk: Arc::clone(&disk), game, ..Default::default() };
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let words = format!("{pack}: a is changed by both local/a and local/b: local/b's is used (lower in the list).");
+    for id in ["local/a", "local/b"] {
+        let said = note(&l, id);
+        assert!(said.contains(&words) && !said.contains("It is in"), "{id}: {said}");
+    }
+    assert!(!note(&l, "local/c").contains("changed by both"));
+    for (copy, more) in [
+        (copy("A2", "B2", "C", "D"), " It is in 1 more conflict."),
+        (copy("A2", "B2", "C2", "D"), " It is in 2 more conflicts."),
+    ] {
+        disk.put(format!("/p/mods/b/romfs/{pack}"), copy);
+        l.hot_layers(&mut services, &[PathBuf::from("/p/mods/b")]);
+        let said = note(&l, "local/a");
+        assert!(said.contains(&format!("{words}{more}")), "{said}");
+    }
+    disk.put(format!("/p/mods/b/romfs/{pack}"), copy("A", "B", "C", "D"));
+    l.hot_layers(&mut services, &[PathBuf::from("/p/mods/b")]);
+    for id in ["local/a", "local/b"] {
+        assert!(!note(&l, id).contains("changed by both"), "{id}");
+    }
+}
+
 #[test]
 fn no_romfs_publishes_nothing() {
     let disk = Arc::new(MemDisk::new());
@@ -6176,6 +6222,7 @@ fn the_mods_tab_counts_the_archive_served_not_one_held_back() {
     for id in ["local/a", "local/b"] {
         let said = note(&l, id);
         assert!(!said.contains("served as one") && !said.contains("taken by a mod lower"), "{id}: {said}");
+        assert!(!said.contains("changed by both"), "{id}: {said}");
     }
     // (the table is no longer checked: the archive is served, and counted)
     l.start_sizes = None;
@@ -6183,8 +6230,16 @@ fn the_mods_tab_counts_the_archive_served_not_one_held_back() {
     let a = note(&l, "local/a");
     assert!(a.contains("1 of its archives is served as one with other mods' copies."), "{a}");
     assert!(a.contains("1 file inside them is taken by a mod lower in the list."), "{a}");
+    assert!(a.contains("c is changed by both local/a and local/b"), "{a}");
     let b = note(&l, "local/b");
     assert!(b.contains("1 of its archives is served as one with other mods' copies."), "{b}");
+    // (b's next change, which ends the conflict, is held back: the file served still has it)
+    l.start_sizes = Some(None);
+    disk.put(format!("/p/mods/b/romfs/{pack}"), content::sarc::build(&[("a", b"A"), ("c", b"C")]).unwrap());
+    assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/b")]), Some(0), "held, not served anew");
+    for id in ["local/a", "local/b"] {
+        assert!(note(&l, id).contains("c is changed by both local/a and local/b"), "{id}: {}", note(&l, id));
+    }
 }
 
 /// Windows: a mod's folder is one path whichever separators and letter case name it. The watch hands the changed

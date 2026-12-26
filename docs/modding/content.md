@@ -150,6 +150,8 @@ declared before it. It behaves as the actor it copies; what you change is its pa
   clips picked from any of the game's ([Assets](assets.md#clips-of-the-games-animationfile)), one your mod makes from
   the game's with a patch ([Assets](assets.md#an-animation-file-your-mod-makes)), or the game's own whole: a
   character's that has no walk, say, from one that does ([Assets](assets.md#the-games-own-animations)).
+- **`commands`**: what it plays when its behaviour asks for `Run`, `Wait` or another animation command: a clip of its
+  animation files, or what another command plays ([Assets](assets.md#what-a-command-plays)).
 - **`name`**, **`holds`** and **`range`**: a character's, [below](#characters).
 
 It behaves as what it copies, unless you give it a behaviour of your own: a [scripted component](behaviour.md) (`scripts`)
@@ -250,8 +252,8 @@ changeActor({
 ```
 
 It takes `model` (yours, or a game model's: `modelOf`), `skin`, `components`, `add`, `remove`, `rows` (the actor's own
-rows in `ActorInfo`, `GameActorInfo` and `PouchActorInfo`: set where the row has the path), `animations`, `holds`,
-`range` and [`gameParams`](#game-parameters), as `actor()` does, and `sounds`, another game actor's sounds ([below](#sounds-of-another-actor)); not `scripts`
+rows in `ActorInfo`, `GameActorInfo` and `PouchActorInfo`: set where the row has the path), `animations`, `commands`,
+`holds`, `range` and [`gameParams`](#game-parameters), as `actor()` does, and `sounds`, another game actor's sounds ([below](#sounds-of-another-actor)); not `scripts`
 and not `id` (it is the game's actor, under its own name). Its pack is your copy of the game's actor's
 pack, changed in place: its own ActorParam with the references you change, its component files with your changes. One
 `changeActor` an actor a mod; your own actors are changed in their `actor()`. It is `changeActor`, not `change.actor`:
@@ -259,10 +261,14 @@ pack, changed in place: its own ActorParam with the references you change, its c
 
 Two mods may change one actor: their changes are made one over the other, in the list's order. Two that change **one
 place** (one component's path, one row's field, a component one takes away and the other changes, or a
-[`gameParams`](#game-parameters) entry one copies from another actor and the other changes) are a conflict,
-named in the log and on both mods' Mods tab lines: the one lower in the list is used. Turned off, the game's own actor is
-back at the next start. **Preview**: game runs have shown adult Link (`Player_Adult`) given Dark Link's model and two
-songs given ocarinas' models (below); no other change of a game actor has been run yet.
+[`gameParams`](#game-parameters) entry one copies from another actor and the other changes) are a conflict, named in the
+log and on both mods' Mods tab lines ("Both a/tough and b/tougher change Enemy_Octorok's Life/LifeParameters/MaxLife:
+b/tougher's is used"): the one lower in the list is used. Two that set the same value are no conflict, and what the
+lower mod makes of the upper one's change goes on top of it: a relative value (`{ $mul: 2 }`), a skin on its model. A
+component the upper mod takes away cannot be changed: then none of the lower mod's changes of that actor are made, and
+both lines say so. Turned off, the game's own actor is back at the next start. **Preview**: game runs have shown adult
+Link (`Player_Adult`) given Dark Link's model and two songs given ocarinas' models (below); no other change of a game
+actor has been run yet.
 
 **A song's model.** The game's songs (`Item_Melody_SariaSong` and the other `Item_Melody_*`) are actors whose model is
 a green rupee's (`Obj_Rupee`: their ModelInfo and their `ActorInfo` row name it), so where the game shows a song as an

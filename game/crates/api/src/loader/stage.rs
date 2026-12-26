@@ -201,7 +201,18 @@ struct GameRom<'a>(&'a dyn Rom);
 
 impl GameRom<'_> {
     fn model_file(&self, project: &str, fmdb: &str) -> bool {
-        ["zs", "mc"].iter().any(|e| self.0.game_size(&format!("Model/{project}.{fmdb}.bfres.{e}")).is_some())
+        self.model_named(project, fmdb).is_some()
+    }
+
+    /// The game's model of these names, their letters in any case, as the game spells them: it finds no other spelling.
+    fn model_named(&self, project: &str, fmdb: &str) -> Option<GameModel> {
+        ["zs", "mc"].iter().find_map(|e| {
+            let spelled = self.0.game_case(&format!("Model/{project}.{fmdb}.bfres.{e}"))?;
+            // (the same letters but for their case: the names are as long)
+            let names = spelled.get("Model/".len()..)?;
+            let fmdb = names.get(project.len() + 1..project.len() + 1 + fmdb.len())?.to_owned();
+            Some(GameModel { project: names.get(..project.len())?.to_owned(), fmdb })
+        })
     }
 }
 
@@ -227,14 +238,16 @@ impl GameFiles for GameRom<'_> {
             return Ok(GameModel { project: project.to_owned(), fmdb: fmdb.to_owned() });
         }
         let (project, fmdb) = name.split_once('.').unwrap_or((name, name));
-        if self.model_file(project, fmdb) {
-            return Ok(GameModel { project: project.to_owned(), fmdb: fmdb.to_owned() });
-        }
-        Err(format!("the game has no actor {name} and no model Model/{project}.{fmdb}.bfres.zs"))
+        self.model_named(project, fmdb)
+            .ok_or_else(|| format!("the game has no actor {name} and no model Model/{project}.{fmdb}.bfres.zs"))
     }
 
     fn file(&self, path: &str) -> Option<Vec<u8>> {
         self.0.game(path)
+    }
+
+    fn spelled(&self, path: &str) -> Option<String> {
+        self.0.game_case(path)
     }
 
     fn schedule_of(&self, actor: &str) -> Result<GameSchedule, String> {
@@ -1596,6 +1609,9 @@ mod tests {
         fn game_size(&self, rel: &str) -> Option<u64> {
             self.0.get(rel).map(|d| d.len() as u64)
         }
+        fn game_case(&self, rel: &str) -> Option<String> {
+            self.0.keys().find(|k| k.eq_ignore_ascii_case(rel)).cloned()
+        }
         fn host(&self, _path: &Path, _zs: bool) -> Option<Vec<u8>> {
             None
         }
@@ -1626,6 +1642,54 @@ mod tests {
         assert!(e.contains("Obj_A.Obj_A_01") && e.contains(".bfres.mc"), "{e}");
         assert_eq!(gltf("Obj_B.Obj_B_01"), Ok(()));
         assert_eq!(of("modelOf", r#"{"of": "Obj_A.Obj_A_01"}"#), Ok(()));
+    }
+
+    /// An animation file, a model and an actor in a hand named in another case than the game's: the outputs name them as the game does, which
+    /// finds them by no other spelling (the actor was then not there, and nothing said so).
+    #[test]
+    fn a_game_file_named_in_another_case_is_named_as_the_game_spells_it() {
+        let game = Files(BTreeMap::from([
+            ("Model/Obj_A.Obj_A_01.bfres.mc".to_owned(), vec![0]),
+            ("Model/Obj_B.Obj_B.bfres.zs".to_owned(), vec![0]),
+            ("Model/Dance_Animation.anim.bfres.zs".to_owned(), vec![0]),
+            ("Pack/Actor/Npc_Dancer.pack.zs".to_owned(), dancer()),
+            ("Pack/Actor/Npc_Equipment_Broom.pack.zs".to_owned(), vec![0]),
+        ]));
+        let rom = GameRom(&game);
+        for name in ["Obj_A.Obj_A_01", "obj_a.OBJ_A_01"] {
+            assert_eq!(rom.model_of(name), Ok(GameModel { project: "Obj_A".into(), fmdb: "Obj_A_01".into() }));
+        }
+        assert_eq!(rom.model_of("obj_b"), Ok(GameModel { project: "Obj_B".into(), fmdb: "Obj_B".into() }));
+        assert!(rom.model_of("obj_c").unwrap_err().contains("no model Model/obj_c.obj_c.bfres.zs"));
+
+        let made_of = |file: &str, more: String| {
+            let mut c = Content::new("a/b", "");
+            let def = format!(r#"{{"id": "D", "from": "Npc_Dancer", {more}}}"#);
+            let name = c.declare("actor", def.as_bytes()).unwrap();
+            let out = c.outputs(&Game { files: Some(&rom), ..Game::default() }).map_err(|e| e.to_string())?;
+            let path = format!("packs/{name}/{file}.json");
+            let Some(OutputFile::Bytes(b)) = out.iter().find(|o| o.path == path).map(|o| &o.file) else {
+                panic!("no {path}")
+            };
+            Ok::<_, String>(String::from_utf8(b.to_vec()).unwrap())
+        };
+        let holds = |hand: &str| made_of("EquipmentUserRef", format!(r#""holds": {{"right": "{hand}"}}"#));
+        let right = holds("Npc_Equipment_Broom").unwrap();
+        assert!(right.contains("\"Npc_Equipment_Broom\""), "{right}");
+        assert_eq!(holds("npc_equipment_broom").unwrap(), right);
+        let made = |name: &str| made_of("AnimationRef", format!(r#""animations": [{{"game": "{name}"}}]"#));
+        let right = made("Dance_Animation").unwrap();
+        assert!(right.contains("\"Dance_Animation\""), "{right}");
+        assert_eq!(made("dance_ANIMATION").unwrap(), right);
+        assert!(made("Dance").unwrap_err().contains("the game has no animation file Model/Dance.anim.bfres.zs"));
+    }
+
+    /// The pack of an actor with an Animation component that names no file.
+    fn dancer() -> Vec<u8> {
+        let file = "Component/AnimationParam/Npc_Dancer.game__component__AnimationParam.bgyml";
+        let param = byml(dict(vec![("Components", dict(vec![("AnimationRef", Node::string(&format!("?{file}")))]))]));
+        let anim = byml(dict(vec![("AnimationResources", Node::Array(Vec::new()))]));
+        content::sarc::build(&[("Actor/Npc_Dancer.engine__actor__ActorParam.bgyml", &param), (file, &anim)]).unwrap()
     }
 
     const SOLDIER: &str = "Npc_Hylia_Soldier_Test";

@@ -154,8 +154,7 @@ What stands in for something not in this tree yet, or binds what will move:
   tree schema, made into `modcache/ainb-schema.txt` the first time a mod needs it. The output recipes are made
   (`bntx:` a texture, `bwav:` a `content.sound` made the game's stream, `zs:`). Changed from the C: the cache's keys
   take the game's files by their size alone (the `Rom` gives no time of writing), and a new pack's checks are said
-  again from a record beside it rather than `modcache/hashes.txt`. Not ported: two mods' `content.changeActor` of one
-  actor are not said as a conflict (`content::pack::clashes` has no caller), and a new pack that copies another new
+  again from a record beside it rather than `modcache/hashes.txt`. Not ported: a new pack that copies another new
   pack made later is refused (the C made them in rounds). None of it has run in the game yet.
 - The rule sites (`rules.lifeHit`, `rules.lifeInit*`, `rules.heal`/`fall`/`rupees`, `rewards.*`, `rules.price*`,
   `rules.bottle`, `actors.write`, `actors.bind`, `actors.answers.*`, `actors.lights`) are placed for the supported
