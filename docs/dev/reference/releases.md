@@ -289,7 +289,7 @@ page only.
 
 CI signs `SHA256SUMS` with the release key (ECDSA P-256, a secret of MagicBeanAdmin/Release: [CI](ci.md#secrets)), then checks
 the signature against the public keys the launcher trusts (Longshot's [release_keys.json](../../../scripts/release_keys.json),
-the launcher's `Core/ReleaseTrust.cs`): a key the launcher doesn't trust stops the release in CI. The launcher checks
+the launcher's `assets/keys/release_keys.json`, verified in `src/update/releases.rs`): a key the launcher doesn't trust stops the release in CI. The launcher checks
 the signature, then each file it downloads against `SHA256SUMS`, and a file it made from a delta against the
 manifest's SHA-256 of the full file. `longshot-builder` checks every file of its pack against its SHA-256 as it unpacks it.
 `LONGSHOT_LAUNCHER_TRUST=<public .pem>` makes a launcher trust one more key, for trying a test release; `longshot-builder`'s `fetch` reads it too, and `LONGSHOT_TRUST` for the builder alone (`release::trust::TRUST_VARIABLES`). Never set either for players.
@@ -644,7 +644,7 @@ not `--output json`'s events).
 What a repository needs before its first release (the organization's secret is shared by Longshot and the launcher):
 
 1. **The key.** On a PC you trust, `python -I ../Tooling/scripts/release.py keygen <safe folder>`. Put the printed line in the
-   launcher's `Core/ReleaseTrust.cs` and in [`scripts/release_keys.json`](../../../scripts/release_keys.json), a pull
+   launcher's `assets/keys/release_keys.json` (read by `src/update/releases.rs`) and in [`scripts/release_keys.json`](../../../scripts/release_keys.json), a pull
    request to each. Keep `release.pem` backed up offline: losing it means a launcher with a new key that every player
    downloads by hand.
 2. **The secrets**, in [MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release): `RELEASE_SIGNING_KEY`, `release.pem` as it is, and

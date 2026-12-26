@@ -770,9 +770,10 @@ It goes as the release's builds do (MagicBeanAdmin/Release's `longshot.yml`,
 `scripts/longshot_builder.py`), with what the source pins (`builder/crates/longshot-builder/src/from_source/`):
 
 1. **The source** (`stage` `source`): the archive downloaded (at most 128 MB, curl), or the file given, then read by
-   the Longshot Launcher's rules for a pull request's source (its `Core/PullRequestSource.cs`): its pax `comment` names
-   the commit asked for; plain files and folders only (a link refused); every path, its top folder taken off,
-   relative and inside the folder; no path twice, and at most 2 GB unpacked. It is unpacked into the cache through a
+   the shared `build-tools` rules for a pull request's source (`builder/crates/build-tools/src/source.rs`, vendored by
+   the Longshot Launcher at `vendor/build-tools/src/source.rs` and called from `src/game/local_builder/mod.rs`): its pax
+   `comment` names the commit asked for; plain files and folders only (a link refused); every path, its top folder taken
+   off, relative and inside the folder; no path twice, and at most 2 GB unpacked. It is unpacked into the cache through a
    `.part` folder. A commit without `builder/crates/longshot-builder` (older than the Rust builder)
    is refused, `no_builder_in_source`.
 2. **Rust and the build tools** (`rust`, `source_tools`): the source's tools.lock's for this system
