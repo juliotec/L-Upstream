@@ -525,6 +525,9 @@ fn the_repositorys_schema_loads_and_makes_every_output() {
     assert!(s.function("permissions.request").is_some_and(|f| f.is_async));
     assert!(s.handles.iter().any(|h| h.name == "Actor" && !h.methods.is_empty()));
     assert!(!s.permissions.iter().any(|p| p.name == "native"));
+    // (an enum's values are hashes, over what a counter's 32 signed bits hold)
+    let kinds: Vec<_> = s.writes.writable.iter().map(|k| (k.kind.as_str(), k.min, k.max)).collect();
+    assert_eq!(kinds, [("bool", 0, 1), ("int", i32::MIN.into(), i32::MAX.into()), ("enum", 0, u32::MAX.into())]);
     let r = emit::rust(&s);
     assert!(r.contains("pub trait GameFlagsApi {"));
     assert!(emit::dts(&s).unwrap().contains("declare module \"longshot/game\" {"));

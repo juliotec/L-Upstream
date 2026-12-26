@@ -54,8 +54,10 @@ fn allowed_spans() -> Regex {
             format!(r"{z}sLullaby"),          // (the song's name in the Mod API)
             format!(r"{Z}'s Lullaby"),        // (that song as the game names it)
             format!(r"{Z} \(Outfits\)"),      // (a mod's own name, in a contributed pipeline list's settings)
+            // (a flag of the game's options no mod may write: refused by its name)
+            format!(r"OptionData\.{Z}NoteState\b"),
             r"GONE\((?:HOS|RX_VK)_O{2}T\w*".to_owned(), // (switches gone: kept so a player who still sets one is told)
-            r"`HOS_O{2}T_[A-Z_*]*`".to_owned(), // (those switches in switches.md's list of the gone ones)
+            r"`HOS_O{2}T_[A-Z_*]*`".to_owned(),         // (those switches in switches.md's list of the gone ones)
         ]
         .join("|"),
     )

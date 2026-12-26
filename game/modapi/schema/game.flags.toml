@@ -164,15 +164,16 @@ name = "set"
 since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
-doc = """Changes a flag in the game's own data: what the game saves next includes it. Only a switch or a counter \
-can be written (the Writes tables of the reference), never a flag on the deny list, and only in play \
+features = ["game.flags.set.enum"]
+doc = """Changes a flag in the game's own data: what the game saves next includes it. Only a switch, a counter or \
+an enum can be written (the Writes tables of the reference), never a flag on the deny list, and only in play \
 (`state().mode` is `play`): outside play nothing is written and the call returns false, so a mod tries again later. \
 A flag with a range (Link's life, his rupees) is checked against it; anything outside is refused, not clamped. The \
 write is checked at the call and made after this frame's `update` listeners: reads within the frame see the frame's \
 state, and the write takes effect by the next frame."""
 params = [
   { name = "name", type = "string", doc = "The flag's name, as `get` takes it." },
-  { name = "value", type = "int", doc = "The new value: 0 or 1 for a switch, a 32-bit whole number for a counter, within the flag's range when it has one." },
+  { name = "value", type = "int", doc = "The new value: 0 or 1 for a switch, a 32-bit whole number for a counter, within the flag's range when it has one; for an enum, the hash of one of its value names (MurmurHash3 x86 32, seed 0, of the name, as `get` reads it)." },
 ]
 returns = { type = "bool", doc = "True when the write is taken (made after this frame's update); false when the game is not in play now." }
 throws = ["UnknownNameError", "WriteRefusedError"]
@@ -218,8 +219,8 @@ returns = { type = "value", doc = "Whether each is done, in the order of `ids`: 
 ts = "placements(ids: string[]): (boolean | null)[]"
 
 # ---- the kinds a mod may write, and their values ----
-# The game keeps a flag in one typed container (game_core::flags). Only these two are written; an Enum, UInt, Float
-# or text flag is refused with WriteRefusedError, reason kind (their meanings are not known well enough to range-check them).
+# The game keeps a flag in one typed container (game_core::flags). Only these three are written; a UInt, Float or text
+# flag is refused with WriteRefusedError, reason kind (their meanings are not known well enough to range-check them).
 
 [[writable]]
 kind = "bool"
@@ -239,6 +240,19 @@ add_int_queued) with its difference from the value it has (the value this frame'
 which queues the live value and the save's copy, applied at the game's next update: the next save keeps it (#3719). \
 A difference beyond the adder's 32 bits is given in parts. Link's life and magic are written in place (set_int): \
 they are kept up against his own records frame by frame, and whether the save's copy takes them is not yet checked."""
+
+[[writable]]
+kind = "enum"
+since = "0.1"
+min = 0
+max = 4294967295
+doc = """One of a list of named values: the value written is the hash of a value's name (MurmurHash3 x86 32, seed 0, \
+as `get` reads it), through the game's own Enum setter (game_core::flags' set_enum_queued), which also queues the \
+save's copy. A number that is the hash of none of the flag's values is an ArgumentError naming them (`enumValues` lists \
+them): the player's own flag list says which, with what a mod's patch or `flag` adds to it. While that list is still being \
+read, in the game's first frames, `set` answers false; a flag whose values it does not name is a WriteRefusedError, \
+reason unlisted. A challenge's progress \
+in the game's quest log is one (`Step_<challenge>`: `NotReady`, `Ready`, its steps, `Complete`)."""
 
 # ---- the deny list: flags no mod writes ----
 # Each is a flag Longshot itself drives or relies on, or one whose change the game cannot recover from. The host
@@ -269,8 +283,42 @@ setter when it leaves such an area (game_core::travel)."""
 flag = "OptionData.VoiceLanguage"
 since = "0.1"
 doc = """The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, game/mods/voice-language); a change \
-from a mod would swap the voices under the player's choice. (An option flag, not a switch or a counter: refused for \
-its kind too.)"""
+from a mod would swap the voices under the player's choice."""
+
+[[deny]]
+flag = "OptionData.CameraRotateSpeed"
+since = "0.1"
+doc = """The camera's speed option: the player's own choice, in the game's options."""
+
+[[deny]]
+flag = "OptionData.ControllerRumble"
+since = "0.1"
+doc = """The controller's rumble option: the player's own choice, in the game's options."""
+
+[[deny]]
+flag = "OptionData.DisplayMode"
+since = "0.1"
+doc = """The screen's display option: the player's own choice, in the game's options."""
+
+[[deny]]
+flag = "OptionData.LockOnType"
+since = "0.1"
+doc = """The lock-on option (hold or switch): the player's own choice, in the game's options."""
+
+[[deny]]
+flag = "OptionData.OcarinaKeyAssign"
+since = "0.1"
+doc = """The ocarina's buttons option: the player's own choice, in the game's options."""
+
+[[deny]]
+flag = "OptionData.OcarinaSongEstimateMode"
+since = "0.1"
+doc = """The ocarina's song help option: the player's own choice, in the game's options."""
+
+[[deny]]
+flag = "OptionData.ZeldaNoteState"
+since = "0.1"
+doc = """Whether the player uses the game's phone companion: the player's own choice, in the game's options."""
 
 # ---- ranges: flags whose values are bounded more than their kind ----
 # field: the PlayerState field the same value is (player.state() reads it, player.set's record of changes writes it).

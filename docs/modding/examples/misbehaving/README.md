@@ -28,7 +28,8 @@ Each update, the mod does what the name of Link's map says (the tests pick the m
 | `misbehave-write-denied` | `flags.set("Sequence_IsChildhood", 0)`, a flag on the deny list | `WriteRefusedError` (`reason` `deny`); the flag untouched |
 | `misbehave-write-too-much` | `player.set({ rupees: 1, life: maxLife + 4 })` | `ArgumentError`, naming the range: refused, not clamped, and the rupees not written either (all or nothing) |
 | `misbehave-write-no-field` | `player.set({ mana: 1 })` | `ArgumentError`: a field `PlayerChanges` does not have |
-| `misbehave-write-enum` | `flags.set` on a flag the test makes an enum | `WriteRefusedError` (`reason` `kind`): a kind no mod writes |
+| `misbehave-write-kind` | `flags.set` on a flag the test makes an unsigned number | `WriteRefusedError` (`reason` `kind`): a kind no mod writes |
+| `misbehave-write-enum` | `flags.set` on a flag the test makes an enum, one the game's flag list does not have | `WriteRefusedError` (`reason` `unlisted`): nothing says which values it takes |
 | `misbehave-write-overflow` | `flags.set` of a counter to 2^31 | `ArgumentError`: past its 32 bits |
 | `misbehave-write-paused` | `flags.set` with the game paused, logging what it returns | no error: `false`, nothing written (in play: `true`, made after update); with `state.write` revoked, `PermissionError` first |
 

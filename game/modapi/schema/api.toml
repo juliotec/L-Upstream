@@ -422,12 +422,12 @@ fields = [{ name = "scope", type = "string", doc = "Which scope: `global`, `prof
 
 [[error]]
 name = "WriteRefusedError"
-doc = """Longshot refuses this change to the game, whenever it is asked: the flag is on the deny list, or it is of a \
-kind no mod writes (the reference's Writes). A write refused only for now (the game not in play) is not an error: the \
+doc = """Longshot refuses this change to the game, whenever it is asked: the flag is on the deny list, it is of a \
+kind no mod writes, or it is an enum whose values are not known (the reference's Writes). A write refused only for now (the game not in play) is not an error: the \
 call returns false. The message says why."""
 fields = [
   { name = "flag", type = "string", doc = "The flag's name (for `player.set`, the flag its field is). (Not `name`: an error's `name` is its class's.)" },
-  { name = "reason", type = "string", doc = "Why: `deny` (on the deny list) or `kind` (a kind of flag no mod writes)." },
+  { name = "reason", type = "string", doc = "Why: `deny` (on the deny list), `kind` (a kind of flag no mod writes) or `unlisted` (an enum whose values the game's flag list does not name, so none can be checked)." },
 ]
 
 [[error]]

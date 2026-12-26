@@ -120,9 +120,17 @@ export default {
   },
 
   "a flag of a kind no mod writes: WriteRefusedError": async (game, assert) => {
+    game.enterMap("misbehave-write-kind").setFlag("example.amount", 0, { kind: "uint" });
+    await assert.rejects(game.frames(1),
+      /WriteRefusedError: longshot\/game flags\.set\(\): "example\.amount" is a flag of a kind no mod writes/);
+    assert.equal(game.flag("example.amount"), 0);
+  },
+
+  "an enum whose values the game's flag list does not name: WriteRefusedError": async (game, assert) => {
     game.enterMap("misbehave-write-enum").setFlag("example.option", 0, { kind: "enum" });
     await assert.rejects(game.frames(1),
-      /WriteRefusedError: longshot\/game flags\.set\(\): "example\.option" is a flag of a kind no mod writes/);
+      /WriteRefusedError: .*"example\.option" is an enum whose values the game's flag list does not name/);
+    assert.equal(game.flag("example.option"), 0);
   },
 
   "a counter past 32 bits: ArgumentError": async (game, assert) => {

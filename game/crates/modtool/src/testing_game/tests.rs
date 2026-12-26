@@ -2531,6 +2531,139 @@ update.on(() => {
 }
 
 #[test]
+fn an_enum_flag_is_written_by_a_value_name_s_hash_through_the_game_s_setter() {
+    // (MurmurHash3 x86 32, seed 0: "Forge" is one of a challenge's steps, `Step_<challenge>`)
+    let s = a_mod(
+        "enum-write",
+        r#"import game, { flags, update } from "longshot/game";
+import log from "longshot/log";
+let done = false;
+update.on(() => {
+  if (done || game.state().mode !== "play") return;
+  done = true;
+  log.info(`was ${flags.get("Step_Test")}, set ${flags.set("Step_Test", 1800447492)}`);
+  try { flags.set("Step_Test", -1); } catch (e) { log.info(`refused ${e.name}`); }
+});"#,
+        r#"export default {
+  "an enum": async (game, assert) => {
+    game.setGameDataList({ enums: { Step_Test: ["Ready", "Forge"] } });
+    game.enterMap("test-field").setFlag("Step_Test", 7, { kind: "enum" });
+    await game.frames(3);
+    const said = game.logs.map((l) => l.text).filter((t) => t.startsWith("was ") || t.startsWith("refused "));
+    assert.deepEqual(said, ["was 7, set true", "refused ArgumentError"]);
+    assert.equal(game.flag("Step_Test"), 1800447492);
+    assert.equal(game.writes.at(-1).value, 1800447492);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#"["state.read","#, r#"["state.read", "state.write","#)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "an enum").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn an_enum_flag_takes_only_the_values_the_game_s_list_names() {
+    // (the review of #4533: a misspelled value's name was written, and saved; of #4683: so it was with no list to check
+    // it by, and for a flag the list has not or names no value of)
+    let s = a_mod(
+        "enum-values",
+        r#"import { flags, update } from "longshot/game";
+import log from "longshot/log";
+let asked = 0;
+update.on(() => {
+  const ask = flags.get("Test.Ask");
+  if (!ask || ask === asked) return;
+  asked = ask;
+  try { log.info(`set ${flags.set("Step_Door", ask)}`); } catch (e) { log.info(`${e.name}${e.reason ? ` ${e.reason}` : ""}: ${e.message}`); }
+});"#,
+        r#"export default {
+  "a value it has, and one it has not": async (game, assert) => {
+    game.setGameDataList({ enums: { Step_Door: ["NotReady", "Ready", "Complete"] } });
+    game.enterMap("test-field").setFlag("Step_Door", "Complete", { kind: "enum" }).setFlag("Test.Ask", 0);
+    await game.frames(1);
+    const complete = game.flag("Step_Door");
+    game.setFlag("Step_Door", "Ready", { kind: "enum" }).setFlag("Test.Ask", 12345);
+    await game.frames(3);
+    const ready = game.flag("Step_Door");
+    game.setFlag("Test.Ask", complete);
+    await game.frames(3);
+    const said = game.logs.map((l) => l.text);
+    assert.match(said[0], /^ArgumentError: .*Step_Door: it has NotReady, Ready, Complete/);
+    assert.notEqual(ready, complete, "nothing written by the first");
+    assert.equal(said[1], "set true");
+    assert.equal(game.flag("Step_Door"), complete);
+  },
+  "no list, a flag it has not, and one with no names": async (game, assert) => {
+    game.enterMap("test-field").setFlag("Step_Door", 7, { kind: "enum" }).setFlag("Test.Ask", 12345);
+    await game.frames(3);
+    game.setGameDataList({ enums: { Step_Other: ["Ready"] } });
+    game.setFlag("Test.Ask", 12346);
+    await game.frames(3);
+    game.setGameDataList({ enums: { Step_Other: ["Ready"], Step_Door: [] } });
+    game.setFlag("Test.Ask", 12347);
+    await game.frames(3);
+    const said = game.logs.map((l) => l.text);
+    assert.equal(said.length, 3);
+    for (const line of said) assert.match(line, /^WriteRefusedError unlisted: .*Step_Door/);
+    assert.equal(game.flag("Step_Door"), 7, "nothing written");
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#"["state.read","#, r#"["state.read", "state.write","#)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    for t in ["a value it has, and one it has not", "no list, a flag it has not, and one with no names"] {
+        assert_eq!(status_of(&r, t).status, Status::Passed, "{r:#?}");
+    }
+}
+
+#[test]
+fn the_player_s_own_options_are_no_mod_s_to_write() {
+    // (the review of #4533: they are enums, so a mod could have changed them once enums were written)
+    let s = a_mod(
+        "enum-options",
+        r#"import { flags, update } from "longshot/game";
+import log from "longshot/log";
+const OPTIONS = [
+  "OptionData.VoiceLanguage", "OptionData.CameraRotateSpeed", "OptionData.ControllerRumble",
+  "OptionData.DisplayMode", "OptionData.LockOnType", "OptionData.OcarinaKeyAssign",
+  "OptionData.OcarinaSongEstimateMode", "OptionData.ZeldaNoteState"];
+let done = false;
+update.on(() => {
+  if (done || !flags.get("Test.Ask")) return;
+  done = true;
+  for (const o of OPTIONS) {
+    try { log.info(`${o} ${flags.set(o, 9)}`); } catch (e) { log.info(`${o} ${e.name} ${e.reason}`); }
+  }
+});"#,
+        r#"export default {
+  "each refused, none changed": async (game, assert) => {
+    const options = [
+      "OptionData.VoiceLanguage", "OptionData.CameraRotateSpeed", "OptionData.ControllerRumble",
+      "OptionData.DisplayMode", "OptionData.LockOnType", "OptionData.OcarinaKeyAssign",
+      "OptionData.OcarinaSongEstimateMode", "OptionData.ZeldaNoteState"];
+    game.enterMap("test-field").setFlag("Test.Ask", 1);
+    for (const o of options) game.setFlag(o, 7, { kind: "enum" });
+    await game.frames(3);
+    assert.deepEqual(game.logs.map((l) => l.text), options.map((o) => `${o} WriteRefusedError deny`));
+    for (const o of options) assert.equal(game.flag(o), 7, o);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#"["state.read","#, r#"["state.read", "state.write","#)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "each refused, none changed").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn a_list_of_flags_is_told_its_changes_once_a_frame() {
     let s = a_mod(
         "flags-list",

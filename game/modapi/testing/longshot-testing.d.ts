@@ -1193,7 +1193,8 @@ declare module "longshot/testing" {
      *  game's rules (postfix steps `[opcode, operand]`, a name for a flag or an enum value, a number for a number: 0 a
      *  Bool flag, 1 / 11 / 12 an Enum flag ==, before, at or after the value in the next step `[2, value]`, 15 / 18 /
      *  19 an Int flag ==, <, != the number in the next step `[16, n]`, 10 another BoolExp, 3 and, 4 or, 5 not). Set an
-     *  Enum flag's value by name: `setFlag(name, "Step01", { kind: "enum" })`. */
+     *  Enum flag's value by name: `setFlag(name, "Step01", { kind: "enum" })`. A mod's `flags.set` on an Enum flag is
+     *  refused until this lists the flag's values. */
     setGameDataList(list: { enums?: Record<string, string[]>; enumArrays?: Record<string, string[]>;
       boolExps?: Record<string, (string | number)[][]> }): this;
     /** One of the mod's declared settings (mod.toml "settings") changed as by the player in the Mods tab (null: its

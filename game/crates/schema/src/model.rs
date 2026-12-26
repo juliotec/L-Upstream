@@ -662,7 +662,7 @@ pub struct Writes {
 /// A kind of flag a mod may write, and its values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WritableKind {
-    /// `bool` or `int`.
+    /// `bool`, `int` or `enum` (its values are hashes: 32 bits, unsigned).
     pub kind: String,
     /// The API version it arrived in.
     pub since: String,

@@ -580,7 +580,7 @@ A text flag's value (a String64 in the game's list): what Link has equipped, by 
 flags.set(name: string, value: int) -> bool
 ```
 
-Changes a flag in the game's own data: what the game saves next includes it. Only a switch or a counter can be written (the Writes tables of the reference), never a flag on the deny list, and only in play (`state().mode` is `play`): outside play nothing is written and the call returns false, so a mod tries again later. A flag with a range (Link's life, his rupees) is checked against it; anything outside is refused, not clamped. The write is checked at the call and made after this frame's `update` listeners: reads within the frame see the frame's state, and the write takes effect by the next frame.
+Changes a flag in the game's own data: what the game saves next includes it. Only a switch, a counter or an enum can be written (the Writes tables of the reference), never a flag on the deny list, and only in play (`state().mode` is `play`): outside play nothing is written and the call returns false, so a mod tries again later. A flag with a range (Link's life, his rupees) is checked against it; anything outside is refused, not clamped. The write is checked at the call and made after this frame's `update` listeners: reads within the frame see the frame's state, and the write takes effect by the next frame.
 
 | | |
 |---|---|
@@ -589,7 +589,7 @@ Changes a flag in the game's own data: what the game saves next includes it. Onl
 | Since | 0.1 |
 | Feature | `game.flags.set` |
 | `name` | `string`: The flag's name, as `get` takes it. |
-| `value` | `int`: The new value: 0 or 1 for a switch, a 32-bit whole number for a counter, within the flag's range when it has one. |
+| `value` | `int`: The new value: 0 or 1 for a switch, a 32-bit whole number for a counter, within the flag's range when it has one; for an enum, the hash of one of its value names (MurmurHash3 x86 32, seed 0, of the name, as `get` reads it). |
 | Returns | `bool`: True when the write is taken (made after this frame's update); false when the game is not in play now. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `WriteRefusedError` |
 
@@ -6987,6 +6987,7 @@ means for a save.
 |---|---|---|---|
 | `bool` | 0 to 1 | 0.1 | A switch. Written through the game's own Bool setter (game_core::flags' set_bool_queued), which also queues the save's copy, as the Debug tab's teleport writes the minimap flag. |
 | `int` | -2147483648 to 2147483647 | 0.1 | A counter, 32 bits and signed in the game. Written through the game's own Int adder (game_core::flags' add_int_queued) with its difference from the value it has (the value this frame's writes queued, else the live one), which queues the live value and the save's copy, applied at the game's next update: the next save keeps it (#3719). A difference beyond the adder's 32 bits is given in parts. Link's life and magic are written in place (set_int): they are kept up against his own records frame by frame, and whether the save's copy takes them is not yet checked. |
+| `enum` | 0 to 4294967295 | 0.1 | One of a list of named values: the value written is the hash of a value's name (MurmurHash3 x86 32, seed 0, as `get` reads it), through the game's own Enum setter (game_core::flags' set_enum_queued), which also queues the save's copy. A number that is the hash of none of the flag's values is an ArgumentError naming them (`enumValues` lists them): the player's own flag list says which, with what a mod's patch or `flag` adds to it. While that list is still being read, in the game's first frames, `set` answers false; a flag whose values it does not name is a WriteRefusedError, reason unlisted. A challenge's progress in the game's quest log is one (`Step_<challenge>`: `NotReady`, `Ready`, its steps, `Complete`). |
 
 ### Flags no mod writes
 
@@ -6995,7 +6996,14 @@ means for a save.
 | `Sequence_IsChildhood` | 0.1 | Link's age. The game sets it when the Master Sword moves him through time, together with a map change that loads the other age's Link and map; written alone it leaves the wrong Link in the map and a save that loads him there. The Debug tab's Age row writes it only with that map change (game_core::travel), and `game.state().age` reads it. |
 | `Sequence_IsLoadingBanc` | 0.1 | Whether a map is loading. The game's loader owns it; the teleport and `game.state().mode` read it to stay out of a load. Setting it would stop both, clearing it would let them act in the middle of one. |
 | `MapIconDeactivateByAreaActor` | 0.1 | A saved switch that hides the minimap while Link is in certain areas. Set outside those areas it hides the minimap in the save for good (Hookshot issues 2217 and 2588); the Debug tab's teleport clears it through the game's setter when it leaves such an area (game_core::travel). |
-| `OptionData.VoiceLanguage` | 0.1 | The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, game/mods/voice-language); a change from a mod would swap the voices under the player's choice. (An option flag, not a switch or a counter: refused for its kind too.) |
+| `OptionData.VoiceLanguage` | 0.1 | The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, game/mods/voice-language); a change from a mod would swap the voices under the player's choice. |
+| `OptionData.CameraRotateSpeed` | 0.1 | The camera's speed option: the player's own choice, in the game's options. |
+| `OptionData.ControllerRumble` | 0.1 | The controller's rumble option: the player's own choice, in the game's options. |
+| `OptionData.DisplayMode` | 0.1 | The screen's display option: the player's own choice, in the game's options. |
+| `OptionData.LockOnType` | 0.1 | The lock-on option (hold or switch): the player's own choice, in the game's options. |
+| `OptionData.OcarinaKeyAssign` | 0.1 | The ocarina's buttons option: the player's own choice, in the game's options. |
+| `OptionData.OcarinaSongEstimateMode` | 0.1 | The ocarina's song help option: the player's own choice, in the game's options. |
+| `OptionData.ZeldaNoteState` | 0.1 | Whether the player uses the game's phone companion: the player's own choice, in the game's options. |
 
 ### Ranges
 
@@ -10977,7 +10985,7 @@ mod; an error's `name` is its class's. Every one extends `LongshotError`, which 
 | `MemoryError` | Guest memory refused a read or a write (`longshot/memory`): the range is not memory the game was given, is Longshot's own, is the game's code (compiled ahead of time: never written) or is read-only. The message names the range. | `address`: The first address of the range refused, in hex (`0x85001000`).; `reason`: `unmapped`, `system` (Longshot's own objects), `code` or `readOnly`. |
 | `NewerDataError` | The mod's stored data was written by a newer version of the mod (or a newer Longshot) than the one running: it is kept as it is and not handed to this one (Modding API spec 9.6). The message names the versions. | `scope`: Which scope: `global`, `profile` or `save`.; `version`: The version of the mod that wrote it, such as `1.2.0`. |
 | `QuotaError` | A `Store`'s `set` would pass its scope's quota of bytes or of keys: refused, with nothing changed (spec 9.5, 12.6). The message says how much. | `scope`: Which scope: `global`, `profile` or `save`. |
-| `WriteRefusedError` | Longshot refuses this change to the game, whenever it is asked: the flag is on the deny list, or it is of a kind no mod writes (the reference's Writes). A write refused only for now (the game not in play) is not an error: the call returns false. The message says why. | `flag`: The flag's name (for `player.set`, the flag its field is). (Not `name`: an error's `name` is its class's.); `reason`: Why: `deny` (on the deny list) or `kind` (a kind of flag no mod writes). |
+| `WriteRefusedError` | Longshot refuses this change to the game, whenever it is asked: the flag is on the deny list, it is of a kind no mod writes, or it is an enum whose values are not known (the reference's Writes). A write refused only for now (the game not in play) is not an error: the call returns false. The message says why. | `flag`: The flag's name (for `player.set`, the flag its field is). (Not `name`: an error's `name` is its class's.); `reason`: Why: `deny` (on the deny list), `kind` (a kind of flag no mod writes) or `unlisted` (an enum whose values the game's flag list does not name, so none can be checked). |
 | `LimitError` | A limit of the sandbox was hit (Modding API Spec 12.6), for example more than 1,024 subscriptions at once. |  |
 | `NotFoundError` | The mod has no file of that path (`longshot/files`): none there, a folder where a file was asked for, or one whose name differs in case from the path's (paths are compared as written, on every system). The message names the path. |  |
 | `HostError` | Longshot broke its own promise: a value the host returned failed the API's checks. A bug in Longshot, worth reporting; any call can throw it. (Not the interpreter's own InternalError, which is what running out of memory or time looks like, and which a mod cannot catch.) |  |
@@ -11160,6 +11168,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.flags.placement` | function |
 | `game.flags.placements` | function |
 | `game.flags.set` | function |
+| `game.flags.set.enum` | option |
 | `game.flags.text` | function |
 | `game.flagsChanged` | event |
 | `game.frame` | event |

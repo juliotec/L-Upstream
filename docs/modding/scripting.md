@@ -319,7 +319,7 @@ flag names: tests, like everything you publish, carry nothing taken from the gam
 | `game.toTitle()` | Back to the title screen: no map, no Link, no playthrough in `storage.save` |
 | `game.setState({...})` | Any of [GameState](reference.md#gamestate-record)'s fields but `frame` |
 | `game.setPlayer({...})` | Any of [PlayerState](reference.md#playerstate-record)'s fields but `frame`; `position` and `velocity` may be partial. `setPlayer(null)` takes Link away |
-| `game.setFlag(name, value, { kind })` | A flag, which exists from then on (`flags.get` refuses names never set). `kind` is the game's kind of flag, which decides whether a mod may write it: `"bool"` (a switch), `"int"` (a counter, the default), or `"enum"`, `"uint"`, `"float"`, `"text"` ([Writes](writes.md)); an array flag's values as a list, of `kind` `"boolarray"`, `"intarray"`, `"uintarray"` or `"enumarray"` (its values' names, as `setGameDataList({ enumArrays })` lists them) |
+| `game.setFlag(name, value, { kind })` | A flag, which exists from then on (`flags.get` refuses names never set). `kind` is the game's kind of flag, which decides whether a mod may write it: `"bool"` (a switch), `"int"` (a counter, the default), `"enum"` (written only once `game.setGameDataList({ enums })` lists its values' names), or `"uint"`, `"float"`, `"text"` ([Writes](writes.md)); an array flag's values as a list, of `kind` `"boolarray"`, `"intarray"`, `"uintarray"` or `"enumarray"` (its values' names, as `setGameDataList({ enumArrays })` lists them) |
 | `game.flag(name)` | A flag as the game holds it now, after the mod's writes (an array flag: `undefined`, read it with `flags.getArray`). Link's `PlayerStatus.Life`, `.MaxLife` and `.CurrentRupee` are his `setPlayer` values while he is there (`player.state()` not null) |
 | `game.writes` | Every write the mod tried: `{ frame, call, flag, before, value, result }`, `result` `"ok"` or the error's name |
 | `game.setVersion({ longshot, gameBuild })` | What `version` says (before `start()`: it is the same for the whole session; `game.fresh()` puts it back, so give it again after one) |
@@ -1072,6 +1072,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `game.flags.placement`,
 `game.flags.placements`,
 `game.flags.set`,
+`game.flags.set.enum`,
 `game.flags.text`,
 `game.flagsChanged`,
 `game.frame`,
@@ -1449,7 +1450,7 @@ The API's errors are classes of the module `longshot`, so a mod tells them apart
 | `MemoryError` | Guest memory refused a read or a write (`longshot/memory`): the range is not memory the game was given, is Longshot's own, is the game's code (compiled ahead of time: never written) or is read-only. The message names the range. | `address`, `reason` |
 | `NewerDataError` | The mod's stored data was written by a newer version of the mod (or a newer Longshot) than the one running: it is kept as it is and not handed to this one (Modding API spec 9.6). The message names the versions. | `scope`, `version` |
 | `QuotaError` | A `Store`'s `set` would pass its scope's quota of bytes or of keys: refused, with nothing changed (spec 9.5, 12.6). The message says how much. | `scope` |
-| `WriteRefusedError` | Longshot refuses this change to the game, whenever it is asked: the flag is on the deny list, or it is of a kind no mod writes (the reference's Writes). A write refused only for now (the game not in play) is not an error: the call returns false. The message says why. | `flag`, `reason` |
+| `WriteRefusedError` | Longshot refuses this change to the game, whenever it is asked: the flag is on the deny list, it is of a kind no mod writes, or it is an enum whose values are not known (the reference's Writes). A write refused only for now (the game not in play) is not an error: the call returns false. The message says why. | `flag`, `reason` |
 | `LimitError` | A limit of the sandbox was hit (Modding API Spec 12.6), for example more than 1,024 subscriptions at once. |  |
 | `NotFoundError` | The mod has no file of that path (`longshot/files`): none there, a folder where a file was asked for, or one whose name differs in case from the path's (paths are compared as written, on every system). The message names the path. |  |
 | `HostError` | Longshot broke its own promise: a value the host returned failed the API's checks. A bug in Longshot, worth reporting; any call can throw it. (Not the interpreter's own InternalError, which is what running out of memory or time looks like, and which a mod cannot catch.) |  |

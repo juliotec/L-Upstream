@@ -12,7 +12,7 @@
 //! | a flag on the deny list, by hash | `WriteRefusedError` deny |
 //! | the game in play | `false`, nothing written (not now, not for ever) |
 //! | a flag the game has | `UnknownNameError` (`player.set`: false) |
-//! | a switch or a counter | `WriteRefusedError` kind |
+//! | a switch, a counter or an enum | `WriteRefusedError` kind |
 //! | the kind's values, then the flag's range (its bound read now) | `ArgumentError` |
 //!
 //! `player.set` checks every field before it queues any: all are written or none.
@@ -70,8 +70,19 @@ const COMPONENTS_LIST: usize = 0x400;
 const GUEST_PAGE: u64 = 0x1000;
 
 /// The flags no mod writes (game.flags.toml's `[[deny]]`), compared by hash.
-pub const DENY: [&str; 4] =
-    ["Sequence_IsChildhood", "Sequence_IsLoadingBanc", "MapIconDeactivateByAreaActor", "OptionData.VoiceLanguage"];
+pub const DENY: [&str; 11] = [
+    "Sequence_IsChildhood",
+    "Sequence_IsLoadingBanc",
+    "MapIconDeactivateByAreaActor",
+    "OptionData.VoiceLanguage",
+    "OptionData.CameraRotateSpeed",
+    "OptionData.ControllerRumble",
+    "OptionData.DisplayMode",
+    "OptionData.LockOnType",
+    "OptionData.OcarinaKeyAssign",
+    "OptionData.OcarinaSongEstimateMode",
+    "OptionData.ZeldaNoteState",
+];
 
 /// A flag bounded more than its kind (game.flags.toml's `[[range]]`).
 #[derive(Debug, Clone, Copy)]
@@ -266,8 +277,11 @@ fn find(hash: u32) -> Result<Option<(&'static str, i64)>, ()> {
     if let Some(v) = mgr.number(K::Int, hash) {
         return Ok(Some(("int", v)));
     }
+    if let Some(v) = mgr.number(K::Enum, hash) {
+        return Ok(Some(("enum", v)));
+    }
     // (the kinds no mod writes, named for the refusal's message)
-    for (k, name) in [(K::Enum, "enum"), (K::UInt, "uint"), (K::Float, "float"), (K::Text, "text")] {
+    for (k, name) in [(K::UInt, "uint"), (K::Float, "float"), (K::Text, "text")] {
         if mgr.entry(k, hash).is_some() {
             return Ok(Some((name, 0)));
         }
@@ -279,8 +293,41 @@ fn kind_bounds(kind: &str) -> Option<(FlagKind, i64, i64)> {
     match kind {
         "bool" => Some((FlagKind::Bool, 0, 1)),
         "int" => Some((FlagKind::Int, i64::from(i32::MIN), i64::from(i32::MAX))),
+        "enum" => Some((FlagKind::Enum, 0, i64::from(u32::MAX))),
         _ => None,
     }
+}
+
+/// What the player's own flag list, the mods' patches in, says of a value for an enum flag.
+enum EnumValue {
+    /// One of the flag's values (a patch's own among them).
+    Named,
+    /// The list is still being read (the game's first frames).
+    NotYet,
+    /// The list cannot be read, or it has no such flag or no names for it: any number could be a misspelled name's.
+    Unlisted,
+    /// None of its values: their names, in words.
+    Other(String),
+}
+
+fn enum_value(list: super::flag_exps::Lookup, hash: u32, value: i64) -> EnumValue {
+    use super::flag_exps::Lookup;
+    const SHOWN: usize = 12;
+    let t = match list {
+        Lookup::Ready(t) => t,
+        Lookup::Loading => return EnumValue::NotYet,
+        Lookup::Missing => return EnumValue::Unlisted,
+    };
+    let names: Vec<&str> = t.enum_values(hash).map(Iterator::collect).unwrap_or_default();
+    if names.is_empty() {
+        return EnumValue::Unlisted;
+    }
+    if u32::try_from(value).is_ok_and(|v| t.enum_name(hash, v).is_some()) {
+        return EnumValue::Named;
+    }
+    let more = names.len().saturating_sub(SHOWN);
+    let shown = names.iter().take(SHOWN).copied().collect::<Vec<_>>().join(", ");
+    EnumValue::Other(if more > 0 { format!("{shown} and {more} more") } else { shown })
 }
 
 /// A flag's value now, by its kind.
@@ -289,13 +336,15 @@ pub(crate) fn flag_now(hash: u32, kind: FlagKind) -> Option<i64> {
     match kind {
         FlagKind::Bool => mgr.bool(hash).map(i64::from),
         FlagKind::Int => mgr.number(game_core::flags::FlagKind::Int, hash),
+        FlagKind::Enum => mgr.number(game_core::flags::FlagKind::Enum, hash),
     }
 }
 
 /// Writes a flag: a switch through the game's own Bool setter (which queues the save's copy); a counter through the
 /// game's Int adder with its difference from the live value, which queues the live value and the save's copy too
-/// (#3719: a counter written in place was not in the game's next save). Link's life, hearts and magic are still written
-/// in place: they are kept up against his own records frame by frame (`life_keep_step`, `magic_home_write`).
+/// (#3719: a counter written in place was not in the game's next save); an enum through the game's own Enum setter
+/// (queued as the switch's). Link's life, hearts and magic are still written in place: they are kept up against his
+/// own records frame by frame (`life_keep_step`, `magic_home_write`).
 pub(crate) fn flag_write(hash: u32, kind: FlagKind, value: i64) -> bool {
     flag_write_in(hash, kind, value, &mut Counters::new())
 }
@@ -347,6 +396,9 @@ fn flag_write_in(hash: u32, kind: FlagKind, value: i64, counters: &mut Counters)
             }
             counters.insert(hash, value);
             true
+        }
+        FlagKind::Enum => {
+            u32::try_from(value).is_ok_and(|v| mgr.set_enum_queued(&mut game_core::call::OwnThread, hash, v).is_ok())
         }
     }
 }
@@ -439,13 +491,22 @@ impl Services {
         let Some((k, lo, hi)) = kind_bounds(kind) else {
             let e = ApiError::new(
                 ErrorClass::WriteRefused,
-                format!("{name:?} is a flag of a kind no mod writes ({kind}; only a switch or a counter)"),
+                format!("{name:?} is a flag of a kind no mod writes ({kind}; only a switch, a counter or an enum)"),
             )
             .with_field(0, a.flag.clone())
             .with_field(1, "kind");
             return fail(a, e);
         };
         a.before = before;
+        if k == FlagKind::Enum && game_core::locations::Location::flags_setEnum.func().is_none() {
+            let e = ApiError::new(
+                ErrorClass::WriteRefused,
+                format!("{name:?} is an enum, and this game build has no Enum setter to write it with"),
+            )
+            .with_field(0, a.flag.clone())
+            .with_field(1, "kind");
+            return fail(a, e);
+        }
         if queued_counter(hash, k) && !int_adder_present() {
             let e = ApiError::new(
                 ErrorClass::WriteRefused,
@@ -458,6 +519,28 @@ impl Services {
         if !(lo..=hi).contains(&value) {
             let m = format!("{value} is outside the values of {}'s kind, {kind}: {lo} to {hi}", a.flag);
             return fail(a, ApiError::argument(m));
+        }
+        if k == FlagKind::Enum {
+            match enum_value(super::flag_exps::table(), hash, value) {
+                EnumValue::Named => {}
+                EnumValue::NotYet => {
+                    a.status = WriteStatus::Later;
+                    return Ok(Checked::Later(a));
+                }
+                EnumValue::Unlisted => {
+                    let e = ApiError::new(
+                        ErrorClass::WriteRefused,
+                        format!("{name:?} is an enum whose values the game's flag list does not name, so none can be checked"),
+                    )
+                    .with_field(0, a.flag.clone())
+                    .with_field(1, "unlisted");
+                    return fail(a, e);
+                }
+                EnumValue::Other(names) => {
+                    let m = format!("{value} is the hash of no value of {}: it has {names}", a.flag);
+                    return fail(a, ApiError::argument(m));
+                }
+            }
         }
         if let Some(r) = range_of(hash) {
             // (`bound`: a bounding flag's value this call is about to write, which the flag does not have yet)
@@ -1127,6 +1210,18 @@ mod tests {
 
     /// [`fake_counter`] of the flag of that hash.
     fn fake_int(hash: u32, live: i32) -> std::rc::Rc<std::cell::RefCell<Vec<i32>>> {
+        use game_core::locations::Location;
+        fake_number(hash, live, game_core::flags::FlagKind::Int, Location::flags_addInt)
+    }
+
+    /// A fake game with one flag of 32 bits of that kind and the function of the game's that writes it, whose first
+    /// argument after the manager is recorded.
+    fn fake_number(
+        hash: u32,
+        live: i32,
+        kind: game_core::flags::FlagKind,
+        writer: game_core::locations::Location,
+    ) -> std::rc::Rc<std::cell::RefCell<Vec<i32>>> {
         use game_core::locations::{Location, fake as places};
         use host_sys::fake;
         const TABLE: u64 = 0x8001_0000;
@@ -1139,7 +1234,7 @@ mod tests {
         fake::write_u64(HOLDER, HOLDER + 0x100);
         fake::write_u64(HOLDER + 0x100, MGR);
         places::set(Location::flags_manager, HOLDER);
-        let c = game_core::flags::FlagKind::Int.container();
+        let c = kind.container();
         fake::write_u32(MGR + c.at + 8, 1);
         fake::write_u64(MGR + c.at + 16, ENTRIES);
         fake::write_u64(MGR + c.at + 24, TABLE);
@@ -1156,7 +1251,7 @@ mod tests {
             }
             host_sys::call::CallResult::default()
         });
-        places::set(Location::flags_addInt, ADDER);
+        places::set(writer, ADDER);
         fake::set_own_sp(Some(0x7000)); // (the acquire phase's main thread is a guest thread)
         added
     }
@@ -1364,6 +1459,57 @@ mod tests {
     }
 
     #[test]
+    fn an_enums_value_is_checked_by_the_list_or_not_taken() {
+        // (the review of #4683: with nothing to check it by, any number was written, and saved)
+        use crate::services::flag_exps::Lookup;
+        let (step, bare, ready) = (flag_hash("Step_Door"), flag_hash("Step_Bare"), flag_hash("Ready"));
+        let list = || {
+            let mut t = game_core::flag_exp::Table::default();
+            t.add_enum(step, vec![(ready, "Ready".to_owned())]);
+            t.add_enum(bare, Vec::new());
+            Lookup::Ready(std::sync::Arc::new(t))
+        };
+        assert!(matches!(enum_value(list(), step, i64::from(ready)), EnumValue::Named));
+        assert!(matches!(enum_value(list(), step, 5), EnumValue::Other(names) if names == "Ready"));
+        assert!(matches!(enum_value(Lookup::Loading, step, i64::from(ready)), EnumValue::NotYet), "asked again later");
+        assert!(matches!(enum_value(Lookup::Missing, step, i64::from(ready)), EnumValue::Unlisted), "no list");
+        assert!(matches!(enum_value(list(), flag_hash("Step_New"), 5), EnumValue::Unlisted), "not in it");
+        assert!(matches!(enum_value(list(), bare, 5), EnumValue::Unlisted), "no names for it");
+    }
+
+    #[test]
+    fn an_enums_write_is_undone_as_a_switchs() {
+        // (the review of #4533: the journal had no kind for it. The game's Enum setter takes the value's hash, for the
+        // write and for the undo of it)
+        use game_core::locations::Location;
+        let (ready, done) = (i64::from(flag_hash("Ready")), i64::from(flag_hash("Complete")));
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_possible_wrap,
+            reason = "the hash's 32 bits"
+        )]
+        let bits = |v: i64| v as u32 as i32;
+        let set = fake_number(COUNTER, bits(ready), game_core::flags::FlagKind::Enum, Location::flags_setEnum);
+        let mut services = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::default()));
+        let main = MainThread::for_tests();
+        let id = ModId::new("a/x");
+        services.running.get_mut().insert(id.clone(), false);
+        let mut w = counter_write(&id, done);
+        (w.kind, w.attempt.before) = (FlagKind::Enum, ready);
+        services.writes.get_mut().queue.push(w);
+        services.writes_apply_step(&main);
+        assert_eq!(set.take(), [bits(done)], "through the game's own setter");
+        let kept: Vec<(i64, i64)> = services.journal.get_mut().flag_writes(&id).into_iter().collect();
+        assert_eq!(kept, [(ready, done)], "journaled, to be put back");
+        let (mut counters, mut life, mut hearts) = (Counters::new(), LifeHold::default(), LifeHold::default());
+        let mut undo = GameUndo { main: &main, counters: &mut counters, life: &mut life, hearts: &mut hearts };
+        assert_eq!(undo.flag_value(COUNTER, FlagKind::Enum), Some(ready));
+        assert!(UndoGame::flag_write(&mut undo, COUNTER, FlagKind::Enum, ready));
+        assert_eq!(set.take(), [bits(ready)], "put back the same way");
+    }
+
+    #[test]
     fn links_magic_record_is_found_by_its_key() {
         let (mp, max) = (flag_hash(MAGIC_FLAG), flag_hash(MAGIC_MAX_FLAG));
         let with = |at: usize, len: usize, words: &[u32]| {
@@ -1451,13 +1597,14 @@ mod tests {
 
     #[test]
     fn the_tables_are_the_schemas() {
-        assert_eq!(DENY.len(), 4);
+        assert_eq!(DENY.len(), 11);
         assert!(range_of(flag_hash(LIFE_FLAG)).is_some_and(|r| r.max_flag == Some(MAX_LIFE_FLAG)));
         // the Giant's Wallet holds 1000, and the wallet's own flag bounds the count (#3516)
         let rupees = range_of(flag_hash("PlayerStatus.CurrentRupee")).expect("the rupees have a range");
         assert!(rupees.max >= 1000, "the rupee range stops at {}", rupees.max);
         assert_eq!((rupees.max_flag, rupees.max_field), (None, Some("maxRupees")));
         assert_eq!(kind_bounds("bool"), Some((FlagKind::Bool, 0, 1)));
+        assert_eq!(kind_bounds("enum"), Some((FlagKind::Enum, 0, 4_294_967_295)));
         assert!(kind_bounds("float").is_none());
     }
 

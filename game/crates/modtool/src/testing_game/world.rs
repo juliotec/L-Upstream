@@ -23,6 +23,10 @@ mod native_hud;
 
 /// The first address the fake game maps (above the guest's null page).
 const BASE: u64 = 0x10_0000_0000;
+/// The address of the fake Enum setter: a function only, out of the world's
+/// allocations. (One more allocation moves every later record, and the engine's actor list comes out by the actors'
+/// addresses: a test that lists Link twice, as the statues example does, reaches one or the other by them.)
+const SET_ENUM_FN: u64 = 0x32_0000_0100;
 /// Flags of one kind a fake game holds.
 pub const FLAGS: u32 = 1024;
 /// A container's table's slots (twice the flags: a probe ends soon).
@@ -120,6 +124,8 @@ thread_local! {
     /// The game's Bool setter's calls (`flags.setBool`, which queues the value for the game's next update): each flag's
     /// hash and value, made at the end of the frame.
     static BOOL_SETS: std::cell::RefCell<Vec<(u32, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The game's Enum setter's calls (`flags.setEnum`), as the Bool setter's.
+    static ENUM_SETS: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The game's Int adder's calls (`flags.addInt`, `(GameDataMgr, delta, hash)`: a counter's write, queued as the
     /// Bool setter's): each flag's hash and the difference added, made at the end of the frame in their order.
     static INT_ADDS: std::cell::RefCell<Vec<(u32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -538,6 +544,7 @@ impl World {
         host_sys::fake::reset();
         locations::reset();
         BOOL_SETS.with_borrow_mut(Vec::clear);
+        ENUM_SETS.with_borrow_mut(Vec::clear);
         INT_ADDS.with_borrow_mut(Vec::clear);
         SPAWN_ASKS.with_borrow_mut(Vec::clear);
         SPAWN_DELETES.with_borrow_mut(Vec::clear);
@@ -746,6 +753,14 @@ impl World {
             host_sys::call::CallResult::default()
         });
         locations::set(Location::flags_setBool, set_bool);
+        // (the game's Enum setter, `(GameDataMgr, value, hash)`: queued as the Bool setter's)
+        host_sys::fake::add_function(SET_ENUM_FN, |a| {
+            if let (Ok(hash), Ok(value)) = (u32::try_from(a[2]), u32::try_from(a[1] & 0xffff_ffff)) {
+                ENUM_SETS.with_borrow_mut(|q| q.push((hash, value)));
+            }
+            host_sys::call::CallResult::default()
+        });
+        locations::set(Location::flags_setEnum, SET_ENUM_FN);
         // (the game's Int adder, `(GameDataMgr, delta, hash)`, through which every counter is written: queued as the
         //  Bool setter's, the delta's low 32 bits as the game takes them)
         let add_int = self.alloc(8);
@@ -2581,6 +2596,9 @@ impl World {
         self.texts_set();
         for (hash, v) in BOOL_SETS.with_borrow_mut(std::mem::take) {
             self.set_flag_hash(hash, &FlagValue::Bool(v));
+        }
+        for (hash, v) in ENUM_SETS.with_borrow_mut(std::mem::take) {
+            self.set_flag_hash(hash, &FlagValue::Enum(v));
         }
         for (hash, d) in INT_ADDS.with_borrow_mut(std::mem::take) {
             if let Some(FlagValue::Int(now)) = self.flag_hash(hash) {

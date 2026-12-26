@@ -20,7 +20,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 
 | Function | Writes | Values |
 |---|---|---|
-| `flags.set(name, value)` (`longshot/game`) | any flag that is a switch or a counter, by its name, except the [deny list](#flags-no-mod-writes) | a switch 0 or 1; a counter a 32-bit whole number; a flag with a [range](#ranges) within it |
+| `flags.set(name, value)` (`longshot/game`) | any flag that is a switch, a counter or an enum, by its name, except the [deny list](#flags-no-mod-writes) | a switch 0 or 1; a counter a 32-bit whole number; an enum the hash of one of its value names (MurmurHash3 x86 32, seed 0, of the name: what `flags.get` reads, and `flags.enumValues` lists the names; `has("game.flags.set.enum")`); a flag with a [range](#ranges) within it |
 | `player.set({ maxLife?, life?, rupees? })` (`longshot/player`) | Link's heart containers (`PlayerStatus.MaxLife`, quarter hearts), his health (`PlayerStatus.Life`) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | `maxLife` 4 to 80, whole hearts (a multiple of 4: 1 to 20 hearts); life 0 (a defeat, as `player.kill`) to his heart containers (`player.state().maxLife`, or the `maxLife` given in the same call); rupees 0 to his wallet's size (`player.state().maxRupees`) |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
@@ -29,7 +29,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 
 The first four, and `player.setSpeedRate`, return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
 written (see [When](#when-a-write-lands)). A rule a write breaks whenever it is asked (the deny list, a kind no mod
-writes, a value out of range) throws instead. For `player.resetAirPeak()`, `true` means the reset was accepted into the
+writes, an enum whose values are not known, a value out of range) throws instead. For `player.resetAirPeak()`, `true` means the reset was accepted into the
 queue for Link's next update: one he does not take within three frames is dropped. It is a write of its own, never
 joined to the mod's other writes to him, and counts toward the writes to actors a mod may make each frame (64): past
 them, or with the game's table of waiting writes full, it throws `LimitError`.
@@ -103,8 +103,10 @@ writes.
 | the flag is on the [deny list](#flags-no-mod-writes) | `WriteRefusedError`, `reason` `"deny"` |
 | the game is not in play | `false`, nothing written |
 | the flag does not exist in this game build | `UnknownNameError` (`player.set`: `false`, its flags are not there now) |
-| the flag is not a switch or a counter (an option, a text, a float...) | `WriteRefusedError`, `reason` `"kind"` |
-| the value is outside the flag's kind, or its [range](#ranges) | `ArgumentError` |
+| the flag is not a switch, a counter or an enum (a text, a float, an unsigned number) | `WriteRefusedError`, `reason` `"kind"` |
+| the flag is an enum whose values the game's flag list does not name (or the list cannot be read) | `WriteRefusedError`, `reason` `"unlisted"` |
+| the flag is an enum and that list is still being read, in the game's first frames | `false`, nothing written |
+| the value is outside the flag's kind, or its [range](#ranges), or is the hash of none of an enum's values | `ArgumentError` (for an enum, it names the values) |
 | more than 64 writes queued in one frame, all mods together | `LimitError`, nothing of the call written |
 
 `WriteRefusedError`'s `flag` names the flag (for `player.set`, the flag its field is) and `reason` says why. (It is
@@ -125,6 +127,7 @@ is refused too. The full text is in [the reference](reference.md#flags-no-mod-wr
 | `Sequence_IsLoadingBanc` | Whether a map is loading. The game's loader owns it, and Longshot's teleport and `game.state()` read it to keep out of a load |
 | `MapIconDeactivateByAreaActor` | A saved switch that hides the minimap in certain areas. Set anywhere else, the minimap stays hidden in that save for good (the bug the Debug tab's teleport works around) |
 | `OptionData.VoiceLanguage` | The Voice Language option, which Longshot follows to load the matching voices: a mod would change it under the player's choice |
+| `OptionData.CameraRotateSpeed`, `.ControllerRumble`, `.DisplayMode`, `.LockOnType`, `.OcarinaKeyAssign`, `.OcarinaSongEstimateMode`, `OptionData.ZeldaNoteState` | The player's own choices, in the game's options |
 
 Every other switch and counter can be written. That includes progress (a song learned, a chest opened, a boss
 beaten): a mod can change a playthrough in ways the player did not plan, which is why `state.write` says "what gets
@@ -179,6 +182,9 @@ are [not yet checked](#not-yet-checked-in-the-game)). There is no separate copy:
   mod's value; changes already in a save stay ([lifecycle](scripting.md#undoing-a-mods-changes)). A mod whose folder
   is removed is off from the next start: what it wrote and the game saved stays;
 - reloading a save made **before** the write gives the game back as it was;
+- the game can set its own quest steps back when it loads a save: `Step_Meet_GreatFairy`, moved back from `Ready` to
+  `NotReady`, was in the save file as written and read `Ready` again after the load, while six other enum flags, each
+  moved one step forward, stayed. A mod that needs such a step reads it again after a load;
 - the save's format does not change (a mod's own flags are its [save flags](storage.md#save-flags), kept beside the
   game's save, never in it), so a save a mod wrote to stays loadable by the unmodded game.
 
@@ -201,8 +207,8 @@ assert.deepEqual(game.writes.map((w) => [w.call, w.flag, w.before, w.value, w.re
 
 and `game.flag(name)` reads a flag as the game holds it after the mod's writes (the fake game makes a frame's writes
 after its `update` listeners and their promises, as the game does). `game.setFlag(name, value, { kind })`
-makes a flag of a kind (`"bool"` for a switch, `"int"` for a counter, the default; `"enum"`, `"uint"`, `"float"` or
-`"text"` for the kinds no mod writes), and Link's life, heart containers and rupees are the flags `PlayerStatus.Life`,
+makes a flag of a kind (`"bool"` for a switch, `"int"` for a counter, the default, `"enum"` for an enum (its value a
+name's hash); `"uint"`, `"float"` or `"text"` for the kinds no mod writes), and Link's life, heart containers and rupees are the flags `PlayerStatus.Life`,
 `PlayerStatus.MaxLife` and `PlayerStatus.CurrentRupee` while he is in a map, as in the game (`setPlayer({ maxLife })` sets his
 hearts for a test directly, with no range).
 
@@ -241,7 +247,7 @@ checks them in your game when you ask: a flag your game has not leaves the state
 the fake game by those hashes (`WORLD_STATES` of the mod tools' `lib/services.js`).
 
 Not there yet: Zora's Fountain (King Zora's moved state was not found), the rainbow bridge (the game shows it at a step
-of the `Step_Defeat_Ganon` story enum, and no mod writes an enum yet) and the carpenters (counters and four switches not
+of the `Step_Defeat_Ganon` story enum, whose values are not named here yet) and the carpenters (counters and four switches not
 named with certainty). The game's level logic may write a flag back: set the state at a new playthrough's start. What a
 run must confirm is in [the reference](../dev/reference/world.md#the-worlds-state).
 
