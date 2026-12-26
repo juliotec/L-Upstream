@@ -686,7 +686,7 @@ Your manifest lists the permissions the mod needs (`permissions`) and those it m
 | `audio.pad` | Can choose which of the game's sounds play from your controller's speaker | low |
 | `ui.hud` | Can draw on your screen over the game | low |
 | `ui.pausemenu` | Can add pages and buttons to the game's pause menu | low |
-| `ui.titlemenu` | Can replace the title screen's Continue and choose which of your saves it loads | medium |
+| `ui.titlemenu` | Can replace the title screen's Continue, choose which of your saves it loads and add an entry of its own to the title screen's list | medium |
 | `ui.window` | Can open its own windows | low |
 | `ui.settings` | Can show its own page in the Mods tab | low |
 | `gfx.world` | Can draw its own shapes and labels in the game's world | low |
@@ -886,6 +886,8 @@ and these events, in the order they fire within a frame, *from the schema:*
 | `chosen.on(listener)` | `longshot/map` | at the `acquire` phase | main | 39 | `state.read` | [MapTarget](reference.md#maptarget-record) |
 | `equipmentChanged.on(listener)` | `longshot/items` | at the `acquire` phase | main | 43 | `items.read` | [EquipmentChangedEvent](reference.md#equipmentchangedevent-record) |
 | `changed.on(listener)` | `longshot/progress-host` | at the `acquire` phase | main | 44 | `progress.host` | [ProgressHostChanged](reference.md#progresshostchanged-record) |
+| `titleMenu.entryFocusChanged.on(listener)` | `longshot/game` | at the `acquire` phase | main | 45 | `ui.titlemenu` | [TitleEntryFocus](reference.md#titleentryfocus-record) |
+| `titleMenu.entryPressed.on(listener)` | `longshot/game` | at the `acquire` phase | main | 46 | `ui.titlemenu` | [TitleEntryPress](reference.md#titleentrypress-record) |
 | `save.flagChanged.on(listener)` | `longshot/storage` | at the `acquire` phase | main | 48 | `storage` | [SaveFlagChange](reference.md#saveflagchange-record) |
 <!-- /generated:events -->
 
@@ -1100,7 +1102,13 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `game.state.timeOfDay`,
 `game.textShown`,
 `game.titleMenu`,
+`game.titleMenu.entry`,
+`game.titleMenu.entryFocusChanged`,
+`game.titleMenu.entryPressed`,
+`game.titleMenu.removeEntry`,
 `game.titleMenu.replaceButton`,
+`game.titleMenu.setCapture`,
+`game.titleMenu.setEntry`,
 `game.update`,
 `gfx`,
 `gfx.coat`,

@@ -3,6 +3,7 @@
 
 use guest::GameFn;
 
+use crate::locations::Location;
 use crate::mem::Field;
 
 // ---- the screens, by vtable ----
@@ -242,6 +243,73 @@ pub const TURN_SCREEN_REG: usize = 0;
 pub const TURN_FROM_REG: usize = 1;
 /// ... the category being set.
 pub const TURN_TARGET_REG: usize = 2;
+
+// ---- the title screen's list (Continue, New Game, Options), game_core::title_menu ----
+
+// (the title list's screen is the title screen's class, [`TITLE_SCREEN_VTABLE`]: its entries are four slots
+// (`Pa_Button_00` to `03`) the game fills in order: Continue (with a save), New Game, Options; the last is never used by
+// the game)
+/// The title list's slots.
+pub const TITLE_SLOTS: usize = 4;
+/// A slot's layout pane's shown bit, in its flags ([`crate::layout::map::PANE_FLAGS`]); its y is its [`PANE_Y`].
+pub const ROW_SHOWN: u8 = 1;
+/// The rows' step in the layout's units (the game's rows 120 apart, downwards).
+pub const ROW_STEP: f32 = 120.0;
+/// A button's state ([`BUTTON_STATE`]): 3 focused.
+pub const BUTTON_FOCUSED: u8 = 3;
+/// A button's part's text boxes (the label's four layers).
+pub const TEXT_BOXES: u64 = 4;
+/// A text box's class (`ui.textBoxVtable`); 0: this build has no entry for it.
+#[must_use]
+pub fn text_box_vtable() -> u64 {
+    Location::ui_textBoxVtable.addr()
+}
+/// A text box laid out again and drawn again (`prompts::mark_box`'s bits).
+pub const TEXT_BOX_DIRTY: u32 = 0x20000 | 0x100000;
+
+/// The title list's fields in this build, each its row's (`{ field = <offset> }` entries of game/sites/sites.toml,
+/// [`TITLE_LIST_ROWS`]).
+#[derive(Clone, Copy)]
+pub struct TitleList {
+    /// A slot's button: its pane's name (a pointer to the text), looked up in the screen's layout (`ui.buttonName`).
+    pub button_name: Field<u64>,
+    /// ... its own layout (the row's part: its text boxes; `ui.buttonPart`).
+    pub button_part: Field<u64>,
+    /// A row's part: its first text box, each the next [`Self::text_box_size`] on (`ui.partTextBoxes`).
+    pub part_text_boxes: u64,
+    /// A text box's size (`ui.textBoxSize`).
+    pub text_box_size: u64,
+    /// A text box's text: a pointer to UTF-8 the box keeps (it copies nothing; `ui.textBoxText`).
+    pub text_box_text: Field<u64>,
+    /// ... its bytes (`ui.textBoxBytes`). (Its glyph counts are the layout's own: never written, the layout counts
+    /// them and sizes its arrays from the text; a count written there overflows them.)
+    pub text_box_bytes: Field<u32>,
+}
+
+/// [`TitleList`]'s rows, in its fields' order.
+pub const TITLE_LIST_ROWS: [Location; 6] = [
+    Location::ui_buttonName,
+    Location::ui_buttonPart,
+    Location::ui_partTextBoxes,
+    Location::ui_textBoxSize,
+    Location::ui_textBoxText,
+    Location::ui_textBoxBytes,
+];
+
+impl TitleList {
+    /// This build's, from its rows: `Err` the names of those it gives no entry for.
+    pub fn of_build() -> Result<Self, Vec<&'static str>> {
+        let [name, part, boxes, size, text, bytes] = crate::locations::fields(TITLE_LIST_ROWS)?;
+        Ok(Self {
+            button_name: Field::new(name),
+            button_part: Field::new(part),
+            part_text_boxes: boxes,
+            text_box_size: size,
+            text_box_text: Field::new(text),
+            text_box_bytes: Field::new(bytes),
+        })
+    }
+}
 
 /// MapMenu_00 in its small form during play, shared with the full pause map.
 pub mod minimap {

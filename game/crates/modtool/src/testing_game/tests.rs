@@ -1718,6 +1718,265 @@ fn a_press_reaches_the_game_through_the_runner_s_pad_filter() {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// The presses on a mod's title entry: A, left and right (the stick's too) come to the mod and not to the game while it
+/// has the focus, B only with the capture on, and nothing once the focus left.
+#[test]
+fn a_title_entry_hears_its_presses_only_while_it_has_the_focus() {
+    let s = a_mod(
+        "title-entry",
+        r#"import { titleMenu } from "longshot/game";
+const heard = ["-"];
+const show = () => titleMenu.setEntry(heard.join(" "));
+titleMenu.entryPressed.on(({ button }) => {
+  heard.push(button);
+  if (button === "right") titleMenu.setCapture(true);
+  show();
+});
+titleMenu.entryFocusChanged.on(({ focused }) => { heard.push(focused ? "on" : "off"); show(); });
+show();"#,
+        r#"export default {
+  "presses": async (game, assert) => {
+    let focused = false;
+    const frames = async (n) => { for (let i = 0; i < n; i++) { game.titleMenu.list(true, focused); await game.frames(1); } };
+    // (held for three frames and let go: whether the game read it)
+    const press = async (button) => {
+      game.input.setPad({ buttons: { [button]: true } });
+      await frames(3);
+      const read = game.input.gameReads.buttons[button];
+      game.input.setPad({ buttons: { [button]: false } });
+      await frames(2);
+      return read;
+    };
+    game.input.setPad({});
+    await frames(2);
+    assert.equal(await press("a"), true, "the game's: another row has the focus");
+    assert.equal(game.titleMenu.label, "-");
+    focused = true;
+    await frames(2);
+    assert.equal(await press("a"), false, "kept from the game");
+    assert.equal(await press("dpadLeft"), false);
+    assert.equal(await press("b"), true, "no capture: B is the game's");
+    assert.equal(game.titleMenu.label, "- on a left");
+    game.input.setPad({ left: { x: 1, y: 0 } });
+    await frames(3);
+    game.input.setPad({ left: { x: 0, y: 0 } });
+    await frames(2);
+    assert.equal(await press("b"), false, "the capture on");
+    assert.equal(await press("dpadUp"), false);
+    assert.equal(game.titleMenu.label, "- on a left right b up");
+    game.input.setPad({ left: { x: 0.3, y: -1 }, right: { x: 0, y: 1 } });
+    await frames(3);
+    assert.deepEqual(game.input.gameReads.left, { x: 0, y: 0 }, "the stick's ways are the entry's");
+    assert.equal(game.input.gameReads.right.y, 1, "the right stick is the game's");
+    game.input.setPad({ left: { x: 0, y: 0 }, right: { x: 0, y: 0 } });
+    await frames(2);
+    assert.equal(game.titleMenu.label, "- on a left right b up down");
+    focused = false;
+    await frames(2);
+    assert.equal(await press("a"), true, "the game's again");
+    assert.equal(await press("b"), true);
+    game.input.setPad({ left: { x: 0, y: 1 } });
+    await frames(3);
+    assert.equal(game.input.gameReads.left.y, 1, "and the stick");
+    game.input.setPad({ left: { x: 0, y: 0 }, buttons: { a: true } });
+    await frames(2);
+    focused = true;
+    await frames(4);
+    assert.equal(game.titleMenu.label, "- on a left right b up down off on", "A held from another row is no press");
+    game.input.setPad({ buttons: { a: false } });
+    await frames(2);
+    assert.equal(await press("b"), true, "the capture ended with the focus");
+    game.input.setPad({ left: { x: -1, y: 1 } });
+    await frames(3);
+    assert.deepEqual(game.input.gameReads.left, { x: 0, y: 1 }, "no capture: up and down move the focus");
+    game.input.setPad({ left: { x: 0, y: 0 } });
+    await frames(2);
+    assert.equal(await press("a"), false);
+    assert.equal(game.titleMenu.label, "- on a left right b up down off on left a");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""state.read", "ui.hud""#, r#""ui.titlemenu""#)));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "presses");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The left stick's way counts once it is pushed far (0.6), and once until it is back near its rest (0.3): a stick a
+/// little askew, or resting at the limit, is no press after press.
+#[test]
+fn a_title_entrys_stick_counts_from_far_and_until_it_is_back() {
+    let s = a_mod(
+        "title-entry-stick",
+        r#"import { titleMenu } from "longshot/game";
+import log from "longshot/log";
+titleMenu.entryPressed.on(({ button }) => log.info(`entry ${button}`));
+titleMenu.setEntry("Story");"#,
+        r#"export default {
+  "stick": async (game, assert) => {
+    const at = async (x) => {
+      game.input.setPad({ left: { x, y: 0 } });
+      for (let i = 0; i < 3; i++) { game.titleMenu.list(true, true); await game.frames(1); }
+      return game.logs.filter((l) => l.text.startsWith("entry ")).length;
+    };
+    assert.equal(await at(0), 0);
+    assert.equal(await at(0.5), 0, "a little askew");
+    assert.equal(await at(-0.5), 0, "the other way");
+    assert.equal(await at(0.7), 1, "pushed");
+    assert.equal(await at(0.5), 1, "on its way back");
+    assert.equal(await at(0.7), 1, "still the same push");
+    assert.equal(await at(0), 1);
+    assert.equal(await at(0.7), 2, "pushed again");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""state.read", "ui.hud""#, r#""ui.titlemenu""#)));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "stick");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// What the entry kept from the game is let go before the game reads it again: a B that cancels the choice, a stick pushed
+/// up that ends it, an A on which the mod removes its entry are no press of the game's.
+#[test]
+fn a_press_that_ends_the_entrys_choice_is_kept_until_it_is_let_go() {
+    let s = a_mod(
+        "title-entry-kept",
+        r#"import { titleMenu } from "longshot/game";
+titleMenu.entryPressed.on(({ button }) => {
+  if (button === "a") titleMenu.removeEntry();
+  else titleMenu.setCapture(button === "right");
+});
+titleMenu.setEntry("Story");"#,
+        r#"export default {
+  "kept": async (game, assert) => {
+    const frames = async (n) => { for (let i = 0; i < n; i++) { game.titleMenu.list(true, true); await game.frames(1); } };
+    const reads = () => game.input.gameReads;
+    const choose = async () => {
+      game.input.setPad({ buttons: { dpadRight: true } });
+      await frames(2);
+      game.input.setPad({ buttons: { dpadRight: false } });
+      await frames(2);
+    };
+    game.input.setPad({});
+    await frames(3);
+    await choose();
+    game.input.setPad({ buttons: { b: true } });
+    for (let i = 0; i < 5; i++) { await frames(1); assert.equal(reads().buttons.b, false, `B cancels, frame ${i}`); }
+    game.input.setPad({ buttons: { b: false } });
+    await frames(2);
+    game.input.setPad({ buttons: { b: true } });
+    await frames(2);
+    assert.equal(reads().buttons.b, true, "let go and pressed again: the game's");
+    game.input.setPad({ buttons: { b: false } });
+    await frames(2);
+    await choose();
+    game.input.setPad({ left: { x: 0, y: 1 } });
+    for (let i = 0; i < 5; i++) { await frames(1); assert.equal(reads().left.y, 0, `up ends it, frame ${i}`); }
+    game.input.setPad({ left: { x: 0, y: 0.5 } });
+    await frames(3);
+    assert.equal(reads().left.y, 0, "on its way back");
+    game.input.setPad({ left: { x: 0, y: 0 } });
+    await frames(2);
+    game.input.setPad({ left: { x: 0, y: 1 } });
+    await frames(3);
+    assert.equal(reads().left.y, 1, "pushed again: the game's");
+    game.input.setPad({ left: { x: 0, y: 0 } });
+    await frames(2);
+    game.input.setPad({ buttons: { a: true } });
+    for (let i = 0; i < 5; i++) { await frames(1); assert.equal(reads().buttons.a, false, `A removes it, frame ${i}`); }
+    assert.equal(game.titleMenu.label, null);
+    game.input.setPad({ buttons: { a: false } });
+    await frames(2);
+    game.input.setPad({ buttons: { a: true } });
+    await frames(2);
+    assert.equal(reads().buttons.a, true, "the game's again");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""state.read", "ui.hud""#, r#""ui.titlemenu""#)));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "kept");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A button that is an action's and a press on the mod's title entry: the input's event first, then the entry's, and an
+/// entry the action's listener removed hears nothing.
+#[test]
+fn a_title_entrys_press_comes_after_the_inputs_events() {
+    let s = a_mod(
+        "title-entry-order",
+        r#"import { titleMenu } from "longshot/game";
+import { action } from "longshot/input";
+import log from "longshot/log";
+let presses = 0;
+action("go").pressed.on(() => {
+  log.info("action");
+  presses += 1;
+  if (presses === 2) titleMenu.removeEntry();
+});
+titleMenu.entryPressed.on(({ button }) => log.info(`entry ${button}`));
+titleMenu.setEntry("Story");"#,
+        r#"export default {
+  "order": async (game, assert) => {
+    const frames = async (n) => { for (let i = 0; i < n; i++) { game.titleMenu.list(true, true); await game.frames(1); } };
+    const heard = () => game.logs.map((l) => l.text).filter((m) => m === "action" || m.startsWith("entry "));
+    game.input.setPad({});
+    await frames(3);
+    game.input.setPad({ buttons: { a: true } });
+    await frames(3);
+    assert.deepEqual(heard(), ["action", "entry a"]);
+    game.input.setPad({ buttons: { a: false } });
+    await frames(3);
+    game.input.setPad({ buttons: { a: true } });
+    await frames(3);
+    assert.deepEqual(heard(), ["action", "entry a", "action"], "removed by the action's listener");
+    assert.equal(game.input.gameReads.buttons.a, false, "still held: kept from the game");
+    assert.equal(game.titleMenu.label, null);
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace(r#""state.read", "ui.hud""#, r#""ui.titlemenu""#).replace(
+        r#"{ "id": "warn_at", "type": "slider", "label": "Warn at", "min": 1, "max": 10, "step": 1, "default": 1 }"#,
+        r#"{ "id": "go", "type": "keybind", "label": "Go", "default": "F6", "pad": "a" }"#,
+    );
+    assert!(manifest.contains("keybind"));
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "order");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// Two presses of one frame, and the first one's listener removes the entry: the second is told no more.
+#[test]
+fn an_entry_removed_by_its_first_press_hears_no_second_one() {
+    let s = a_mod(
+        "title-entry-two",
+        r#"import { titleMenu } from "longshot/game";
+import log from "longshot/log";
+titleMenu.entryPressed.on(({ button }) => {
+  log.info(`entry ${button}`);
+  titleMenu.removeEntry();
+});
+titleMenu.setEntry("Story");"#,
+        r#"export default {
+  "two": async (game, assert) => {
+    const frames = async (n) => { for (let i = 0; i < n; i++) { game.titleMenu.list(true, true); await game.frames(1); } };
+    game.input.setPad({});
+    await frames(3);
+    game.input.setPad({ buttons: { a: true, dpadRight: true } });
+    await frames(3);
+    assert.deepEqual(game.logs.map((l) => l.text).filter((m) => m.startsWith("entry ")), ["entry a"]);
+    assert.equal(game.titleMenu.label, null);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""state.read", "ui.hud""#, r#""ui.titlemenu""#)));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "two");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// A test's own code holds the mod's grants, no more (it held the runner's alone: not the mod's `ui.hud`, and
 /// `items.grant` the mod never declared); the runner's setup API holds its own beside them for its calls.
 #[test]

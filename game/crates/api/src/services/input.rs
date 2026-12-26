@@ -125,6 +125,11 @@ pub(crate) struct InputService {
     rumble: Option<(ModId, i64)>,
     /// The mods with a window of their own open (the UI's), which a pointer capture needs.
     pub(crate) windows: BTreeSet<ModId>,
+    /// The buttons a mod's title list entry keeps from the game while it has the focus (`game.titleMenu`'s entry, set by
+    /// its step each frame before this service's: [`Self::title_keep`]).
+    pub(super) title_take: u32,
+    /// The left stick's axes it keeps with them (sideways, up and down): at rest in what the game reads.
+    pub(super) title_axes: [bool; 2],
 }
 
 impl Default for InputService {
@@ -141,6 +146,8 @@ impl Default for InputService {
             published: false,
             pointer_on: false,
             pad_frame: -1,
+            title_take: 0,
+            title_axes: [false; 2],
             pad_now: None,
             rumble: None,
             windows: BTreeSet::new(),
@@ -324,6 +331,15 @@ fn map_kept(p: ApiPad, map: bool) -> ApiPad {
     if map { ApiPad { stick: [p.stick[0], p.stick[1], 0.0, 0.0], ..p } } else { p }
 }
 
+/// The controller as the game reads it while a title entry keeps the left stick's `axes` (sideways, up and down): those at
+/// rest.
+fn axes_kept(mut p: ApiPad, axes: [bool; 2]) -> ApiPad {
+    for (v, _) in p.stick.iter_mut().zip(axes).filter(|(_, kept)| *kept) {
+        *v = 0.0;
+    }
+    p
+}
+
 fn host_pad(p: &ApiPad) -> game_core::pad::Pad {
     game_core::pad::Pad { connected: i32::from(p.connected), buttons: p.buttons, stick: p.stick }
 }
@@ -409,6 +425,11 @@ impl InputService {
         }
     }
 
+    /// The buttons and the left stick's axes a mod's title entry keeps from the game from this frame on.
+    pub(super) fn title_keep(&mut self, buttons: u32, axes: [bool; 2]) {
+        (self.title_take, self.title_axes) = (buttons, axes);
+    }
+
     /// The buttons the actions keep from the game, in the API's order: those a consuming action's chord presses by the
     /// bindings now, while the chord holds it.
     fn consumed(&self) -> u32 {
@@ -417,11 +438,13 @@ impl InputService {
             .iter()
             .filter(|(_, _, a)| a.consume && a.held && a.by_pad)
             .fold(0, |c, (_, _, a)| c | a.pressing);
-        if inputs == 0 {
+        let held = if inputs == 0 {
             0
         } else {
             host_sys::input::api_from_hid(host_sys::bindings::PadSlots::now().controls_pressed(inputs))
-        }
+        };
+        // (a title entry keeping the game's buttons from it: held as an action's are)
+        held | self.title_take
     }
 
     /// A button's end over every mod's presses still held.
@@ -451,7 +474,8 @@ impl Services {
             || self.map_cursor_wanted()
             || self.held_by_any_p(Permission::InputRead)
             || self.held_by_any_p(Permission::InputWrite)
-            || self.camera.get_mut().wants_stick();
+            || self.camera.get_mut().wants_stick()
+            || self.title_entry_wants_pad();
         // (the UI's world roots and placed sounds use the view too)
         let want_camera = [Permission::StateRead, Permission::CameraWrite, Permission::UiHud, Permission::Audio]
             .into_iter()
@@ -503,7 +527,8 @@ impl Services {
         // (the map's cursor shown on the pause map: the right stick and A are its, kept from the game, whose right
         //  stick would change the floor under it; the floor goes by the wheel and `map.setFloor`)
         let map = self.map_cursor_shown();
-        if live == 0 && filters == 0 {
+        if live == 0 && filters == 0 && self.input.get_mut().title_take == 0 {
+            // (nothing kept from the game: a title entry's keeping just ended is let go by input_settle)
             self.input.get_mut().map_take(pad, map);
             return;
         }
@@ -633,6 +658,10 @@ impl Services {
         }
         // (the filters, on a draft of the player's controller; what they leave the game reads until the next frame)
         let consume = self.input.get_mut().consumed() | if map { MAP_TAKES } else { 0 };
+        // (the sticks' axes the map's cursor and a title entry keep, over a filter's draft too)
+        let axes = self.input.get_mut().title_axes;
+        let sticks = map || axes != [false; 2];
+        let kept = |p: ApiPad| axes_kept(map_kept(p, map), axes);
         if filters > 0
             && let Some(p) = pad
         {
@@ -654,10 +683,10 @@ impl Services {
             let still = scripts.filter_subscribed(FilterId::InputPadIntercept as u16) > 0;
             let i = self.input.get_mut();
             if still {
-                game_core::pad::set(Some(&host_pad(&map_kept(out, map))), consume);
+                game_core::pad::set(Some(&host_pad(&kept(out))), consume);
                 i.published = true;
-            } else if map {
-                game_core::pad::set(Some(&host_pad(&map_kept(p, true))), consume);
+            } else if sticks {
+                game_core::pad::set(Some(&host_pad(&kept(p))), consume);
                 i.published = true;
             } else if consume != 0 || i.published {
                 game_core::pad::set(None, consume);
@@ -665,8 +694,8 @@ impl Services {
             }
         } else {
             let i = self.input.get_mut();
-            if map {
-                let kept = pad.filter(|p| p.connected).map(|p| map_kept(p, true));
+            if sticks {
+                let kept = pad.filter(|p| p.connected).map(kept);
                 game_core::pad::set(kept.as_ref().map(host_pad).as_ref(), consume);
                 i.published = true;
             } else if consume != 0 {
@@ -1635,6 +1664,23 @@ mod tests {
         s.input_step(&main, &mut e);
         assert!(s.input.get_mut().pad_watching, "the pad is watched for the chord");
         assert_eq!(e.0, [(EventId::ActionPressed as u16, h)], "pressed by its chord");
+    }
+
+    /// A mod's title entry hears its buttons with no input permission: the controller is read while there is one.
+    #[test]
+    fn the_pad_is_watched_while_a_mod_has_a_title_entry() {
+        use crate::bindings::GameTitleMenuApi as Api;
+        let (mut s, main, me) = (services(), MainThread::for_tests(), ModId::new("a/x"));
+        let mut h = crate::call::TestHost::default();
+        let mut cx = CallCx::on_main(&main, &me, &mut h);
+        for (label, watched) in [(None, false), (Some("Story"), true), (None, false)] {
+            match label {
+                Some(l) => assert!(Api::set_entry(&s, &mut cx, l).unwrap()),
+                None => Api::remove_entry(&s, &mut cx).unwrap(),
+            }
+            s.input_settle(0);
+            assert_eq!(s.input.get_mut().pad_watching, watched, "{label:?}");
+        }
     }
 
     #[test]

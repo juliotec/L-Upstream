@@ -27,6 +27,8 @@ const BASE: u64 = 0x10_0000_0000;
 /// allocations. (One more allocation moves every later record, and the engine's actor list comes out by the actors'
 /// addresses: a test that lists Link twice, as the statues example does, reaches one or the other by them.)
 const SET_ENUM_FN: u64 = 0x32_0000_0100;
+/// The fake text box class's address, its own memory: made by the world's allocations it would move every later record.
+const TEXT_BOX_VTABLE: u64 = 0x32_0001_0000;
 /// Flags of one kind a fake game holds.
 pub const FLAGS: u32 = 1024;
 /// A container's table's slots (twice the flags: a probe ends soon).
@@ -625,6 +627,10 @@ impl World {
         w.make_clock();
         w.make_events();
         w.make_items();
+        // (the text box's class a mod's title entry needs, game_core::title_menu::entry: here, as in the game; the
+        // title screen's is the build's own, layout::TITLE_SCREEN_VTABLE)
+        host_sys::fake::map(TEXT_BOX_VTABLE, 0x1000);
+        locations::set(Location::ui_textBoxVtable, TEXT_BOX_VTABLE);
         super::net::Net::start();
         w.set_mode(Mode::Title);
         w

@@ -14,6 +14,10 @@
 //!
 //! A load needs the Continue button's part to answer with, which a press gives: it works from the mod's own menu, opened
 //! by that press, until the player chooses another button or leaves the title.
+//!
+//! [`entry`]: a mod's own entry in the title's list, under the game's buttons.
+
+pub mod entry;
 
 use std::sync::Mutex;
 

@@ -155,7 +155,7 @@ fn trace() -> bool {
     *ON.get_or_init(|| switch_on("HOS_MENU_TRACE"))
 }
 
-fn peek64(a: u64) -> u64 {
+pub(crate) fn peek64(a: u64) -> u64 {
     mem::read::<u64>(a, 0).unwrap_or(0)
 }
 
@@ -2076,6 +2076,8 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
     if screen == 0 {
         return;
     }
+    // (the title list's entry of a mod's own: every platform, mouse menus or not)
+    crate::title_menu::entry::tick(c, screen);
     let vt = peek64(screen);
     note_screen(vt);
     if vt == layout::PANEL_FRAME_VTABLE {

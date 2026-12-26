@@ -195,6 +195,7 @@ pub struct Services {
     title_menu: RefCell<title_menu::TitleMenuService>,
     progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
+    title_entry: RefCell<title_menu::entry::TitleEntryService>,
     mods_host: RefCell<mods_host::ModsHostService>,
     progress_host: RefCell<progress_host::ProgressHostService>,
     memory: RefCell<memory::MemoryService>,
@@ -304,6 +305,7 @@ impl Services {
             title_menu: RefCell::default(),
             progress: RefCell::default(),
             settings_host: RefCell::default(),
+            title_entry: RefCell::default(),
             mods_host: RefCell::default(),
             progress_host: RefCell::default(),
             memory: RefCell::default(),
@@ -537,6 +539,7 @@ impl Services {
         self.i18n.get_mut().gone(id);
         self.settings_host.get_mut().gone(id);
         self.input_gone(id);
+        self.title_entry_gone(id);
         self.items_gone(id);
         self.actors_gone(id);
         self.map_gone(id);

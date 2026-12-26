@@ -601,6 +601,8 @@ impl Session {
         self.services.set_previews_on(self.game.borrow().previews.clone());
         self.services.set_removed_features(self.game.borrow().removed.clone());
         self.services.set_start(&root, true, Vec::new());
+        // (the title screen as a game start leaves it: no entry)
+        game_core::title_menu::entry::set_entry(None);
         // (the system mods it depends on start first, as the game starts its own before the player's; one switched off
         // is linked still, as the build's are: its exports are known, its calls refused while it does not run)
         // (and the mods beside it the resolver chose: the stand-ins, the added mods not switched off)

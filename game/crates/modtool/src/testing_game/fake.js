@@ -986,6 +986,14 @@
       put(tab) { call("modsTabPut", tab ?? {}); return modsTab; },
       edits() { return call("modsTabEdits"); },
     });
+    const titleMenu = Object.freeze({
+      /** The title screen's list up (or gone), and the mod's entry focused (or not): what game.titleMenu's entry reads */
+      list(up = true, focused = false) { call("titleMenuList", { up: !!up, focused: !!focused }); return titleMenu; },
+      /** A mod's entry there (the default) or not (false: a game build with no entry for the list's text boxes) */
+      allowEntry(on = true) { call("titleMenuAllowEntry", !!on); return titleMenu; },
+      /** The text the mod's entry asks the list to show; null when it has none */
+      get label() { return call("titleMenuLabel"); },
+    });
     const camera = Object.freeze({
       set(view) { call("cameraSet", view ?? null); return self(); },
       get view() { return call("cameraView"); },
@@ -1034,6 +1042,7 @@
       get map() { return map; },
       /** The Mods tab (longshot/mods-host): put(tab) gives it, edits() what the mod asked since the last look */
       get modsTab() { return modsTab; },
+      get titleMenu() { return titleMenu; },
       /** The game started again for this mod (a new session: a new world, every permission granted, the mod
        *  started again at the next frames(); the disk and its stores kept). { strict: false }: a fault fails no
        *  frames(), the game's own rules act on it. The same game, for chaining. */

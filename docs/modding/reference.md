@@ -709,7 +709,7 @@ Adds a footer action to a registered page. Back stays at the bottom right and us
 
 ### titleMenu
 
-A namespace: `titleMenu` and its members. The title screen's buttons: `replaceButton` takes one over, so the player's choice of it goes to the mod and the game does nothing with it. The mod shows a menu of its own (a `Window` of `longshot/ui`) and, for Continue, loads the save the player picks there with the handle's `load`. Since 0.1. Feature `game.titleMenu`.
+A namespace: `titleMenu` and its members. The title screen's buttons: `replaceButton` takes one over, so the player's choice of it goes to the mod and the game does nothing with it. The mod shows a menu of its own (a `Window` of `longshot/ui`) and, for Continue, loads the save the player picks there with the handle's `load`. A mod can also have an entry of its own in the list, under the game's buttons (Continue, New Game, Options), with the presses it gets while it has the focus (docs/modding/title-menu.md). The list has one place for it: the first mod to set an entry has it until it removes it or stops, and meanwhile another's `setEntry` answers false. It is apart from `replaceButton`: one mod may have Continue and another the entry. While the entry has the focus the game gets none of A, left and right: they come to the mod as `entryPressed`; with `setCapture(true)` (a choice being made on the entry) B, up and down come to it too, so the focus stays. The entry shows only while the title's list does (not while the title is skipped, nor on the file list). Since 0.1. Feature `game.titleMenu`.
 
 ### titleMenu.replaceButton()
 
@@ -728,6 +728,108 @@ Takes over a button of the title screen, until it is released or the mod stops. 
 | `button` | [TitleButton](#titlebutton-enum): Which button. |
 | Returns | [TitleMenuButton](#titlemenubutton-handle): The button, the mod's until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### titleMenu.setEntry()
+
+```
+titleMenu.setEntry(label: string) -> bool
+```
+
+Shows the mod's entry with this text, or changes its text: shown from the title list's next update. False when another mod's entry holds the list's one place.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.setEntry` |
+| `label` | `string`: Its text: 1 to 60 characters, shown as it is (no markup). |
+| Returns | `bool`: True when the entry is the mod's. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.removeEntry()
+
+```
+titleMenu.removeEntry() -> void
+```
+
+Removes the mod's entry (nothing when it has none). Its stop removes it too.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.removeEntry` |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.setCapture()
+
+```
+titleMenu.setCapture(capture: bool) -> void
+```
+
+While true and the entry has the focus, B, up and down (the left stick's too) come to the mod too (`entryPressed`), not to the game: for a choice made on the entry with left and right, which A ends and B cancels. Its focus lost (the mouse moved it, the title left) turns it off.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.setCapture` |
+| `capture` | `bool`: On or off. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.entry()
+
+```
+titleMenu.entry() -> TitleEntry?
+```
+
+The mod's entry now, or null when it has none.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.entry` |
+| Returns | [TitleEntry](#titleentry-record)?: Its text, whether it shows and has the focus, and the capture. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.entryPressed
+
+```
+titleMenu.entryPressed.on(listener: (e: TitleEntryPress) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). A press on the mod's entry while it has the focus: A, left or right, and with the capture on B, up or down too (the left stick pushed a way is that way's press). A button already held as the focus comes is one once it is let go and pressed again. Delivered at the acquire phase, after the input's events, only to the mod whose entry it is.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #46 in its order |
+| Permission | `ui.titlemenu` |
+| Feature | `game.titleMenu.entryPressed` |
+| Payload | [TitleEntryPress](#titleentrypress-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### titleMenu.entryFocusChanged
+
+```
+titleMenu.entryFocusChanged.on(listener: (e: TitleEntryFocus) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). The mod's entry got the focus or lost it (the focus moved, the title list left). Delivered at the acquire phase, only to the mod whose entry it is.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #45 in its order |
+| Permission | `ui.titlemenu` |
+| Feature | `game.titleMenu.entryFocusChanged` |
+| Payload | [TitleEntryFocus](#titleentryfocus-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
 ## longshot/player
 
@@ -9229,6 +9331,19 @@ An enum: one of these strings. What kind of flag the game keeps under a name (`g
 | `naturalArray` | Unsigned 32-bit numbers (`uintarray`): `getArray` reads them. |
 | `enumerationArray` | Names of a list (`enumarray`): `getArray` reads each value's hash, `enumArray` its name. |
 
+### TitleEntryButton (enum)
+
+An enum: one of these strings. A press on a mod's title list entry (`TitleEntryPress.button`). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `a` | A (Enter, a click): the entry pressed. |
+| `b` | B (Esc): only with the capture on. |
+| `left` | Left: the d-pad's or the left stick's. |
+| `right` | Right: the d-pad's or the left stick's. |
+| `up` | Up: only with the capture on. |
+| `down` | Down: only with the capture on. |
+
 ### SaveStart (record)
 
 A record. What this start of the game opens on (`storage.saves.start`): the newest save, and the slot the launcher chose for this start alone, if any (its save picker). Frozen. Since 0.1.
@@ -11036,6 +11151,33 @@ An options record: every field may be left out. When Navi says a line. Since 0.1
 |---|---|---|---|
 | `ifIdle` | `bool` | Only when she is saying nothing else (nothing is queued, and the call returns false otherwise); left out, false: her line now cuts what she was saying. |  |
 
+### TitleEntry (record)
+
+A record. A mod's title list entry (`game.titleMenu.entry()`). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `label` | `string` | Its text. |  |
+| `shown` | `bool` | The title list is up and shows it. |  |
+| `focused` | `bool` | It has the focus. |  |
+| `capture` | `bool` | The capture is on (`setCapture`). |  |
+
+### TitleEntryPress (record)
+
+A record. What `game.titleMenu.entryPressed` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `button` | [TitleEntryButton](#titleentrybutton-enum) | What was pressed. |  |
+
+### TitleEntryFocus (record)
+
+A record. What `game.titleMenu.entryFocusChanged` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `focused` | `bool` | It has the focus now. |  |
+
 ## Values
 
 A `value` parameter or result (other than log's parts, which take anything and print it) is structured data. JSON's data: `null`, a boolean, a finite number, a string, a list of values, or a plain object whose keys are strings and whose values are values. Nothing else crosses, and nothing is silently dropped or changed: `undefined`, a function, a symbol, a BigInt, NaN or an infinity, a string with a lone surrogate, an array with a hole, an object whose property holds `undefined`, and an object that is not plain (a class's instance, a Map, a Date, a typed array, a handle, a Proxy) are each refused with ArgumentError naming where in the value it is. A value handed back is a fresh copy: changing it changes nothing stored. `-0` comes back as `0`, and an object's keys come back in JavaScript's own order (whole-number keys first).
@@ -11079,7 +11221,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `storage.save.flagChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -11276,7 +11418,13 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.state.timeOfDay` | field |
 | `game.textShown` | filter |
 | `game.titleMenu` | namespace |
+| `game.titleMenu.entry` | function |
+| `game.titleMenu.entryFocusChanged` | event |
+| `game.titleMenu.entryPressed` | event |
+| `game.titleMenu.removeEntry` | function |
 | `game.titleMenu.replaceButton` | function |
+| `game.titleMenu.setCapture` | function |
+| `game.titleMenu.setEntry` | function |
 | `game.update` | event |
 | `gfx` | namespace |
 | `gfx.coat` | function |

@@ -1,12 +1,16 @@
 //! `game.titleMenu` (permission `ui.titlemenu`): the title screen's Continue taken over by a mod, over
 //! [`game_core::title_menu`], whose sites note its presses and answer it for a load; the services' frame hands each
-//! press to its button's `pressed`, and gives the button back when the player takes the permission away.
+//! press to its button's `pressed`, and gives the button back when the player takes the permission away. And a mod's
+//! own entry in the title's list ([`entry`]).
+
+pub(crate) mod entry;
 
 use game_core::title_menu;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EventId, GameMode, GameTitleMenuApi, HandleType, Permission, TitleButton, TitleMenuButtonApi, TitleMenuPress,
+    EventId, GameMode, GameTitleMenuApi, HandleType, Permission, TitleButton, TitleEntry, TitleMenuButtonApi,
+    TitleMenuPress,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult};
@@ -43,6 +47,12 @@ impl Services {
     /// The button given back when its mod no longer holds the permission: called each frame, and as soon as the
     /// player's switches are applied.
     pub(crate) fn title_menu_check(&mut self) {
+        // (a mod's own entry too, with the buttons it kept from the game)
+        if let Some(owner) = self.title_entry.get_mut().owner().cloned()
+            && !self.holds_p(&owner, Permission::UiTitlemenu)
+        {
+            self.title_entry_let_go(&owner);
+        }
         let Some((id, h)) = self.title_menu.get_mut().taken.clone() else { return };
         if !self.holds_p(&id, Permission::UiTitlemenu)
             && let Some(live) = self.title_button_give(&id, h)
@@ -56,6 +66,11 @@ impl Services {
     pub(crate) fn title_menu_revoked(&mut self, id: &str, permission: &str) {
         if permission != Permission::UiTitlemenu.name() {
             return;
+        }
+        if let Some(owner) = self.title_entry.get_mut().owner().cloned()
+            && owner.as_str() == id
+        {
+            self.title_entry_let_go(&owner);
         }
         let Some((owner, h)) = self.title_menu.get_mut().taken.clone() else { return };
         if owner.as_str() == id
@@ -112,6 +127,48 @@ impl GameTitleMenuApi for Services {
             s.title_button_give(&owner, h);
         });
         Ok(h)
+    }
+
+    // ---- a mod's own entry (entry) ----
+
+    fn set_entry(&self, cx: &mut CallCx<'_>, label: &str) -> ApiResult<bool> {
+        let n = label.chars().count();
+        if n == 0 || n > entry::LABEL_CHARS || label.chars().any(char::is_control) {
+            return Err(ApiError::argument("label: 1 to 60 characters, with no control characters"));
+        }
+        let mut t = self.title_entry.borrow_mut();
+        if t.owner().is_some_and(|o| o != cx.mod_id) {
+            return Ok(false);
+        }
+        if t.entry.as_ref().is_none_or(|(_, l)| l != label) {
+            t.entry = Some((cx.mod_id.clone(), label.to_owned()));
+            game_core::title_menu::entry::set_entry(Some(label));
+        }
+        Ok(true)
+    }
+
+    fn remove_entry(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
+        self.title_entry_gone(cx.mod_id);
+        Ok(())
+    }
+
+    fn set_capture(&self, cx: &mut CallCx<'_>, capture: bool) -> ApiResult<()> {
+        let mut t = self.title_entry.borrow_mut();
+        if t.owner() == Some(cx.mod_id) {
+            // (only while it has the focus: the capture is for a choice made on it)
+            t.capture = capture && t.focused;
+        }
+        Ok(())
+    }
+
+    fn entry(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<TitleEntry>> {
+        let t = self.title_entry.borrow();
+        Ok(t.entry.as_ref().filter(|(o, _)| o == cx.mod_id).map(|(_, label)| TitleEntry {
+            label: label.clone(),
+            shown: game_core::title_menu::entry::shown(),
+            focused: t.focused,
+            capture: t.capture,
+        }))
     }
 }
 

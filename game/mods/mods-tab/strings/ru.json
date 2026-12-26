@@ -140,7 +140,7 @@
  "Can move the camera, pause the game and hide its HUD": "Может двигать камеру, ставить игру на паузу и скрывать её HUD",
  "Can add pages and buttons to the game's pause menu": "Может добавлять страницы и кнопки в меню паузы игры",
  "Can cover the game's world with a coat of one colour (snow)": "Может покрывать мир игры слоем одного цвета (снег)",
- "Can replace the title screen's Continue and choose which of your saves it loads": "Может заменить «Продолжить» на титульном экране и выбрать, какое из ваших сохранений загрузить",
+ "Can replace the title screen's Continue, choose which of your saves it loads and add an entry of its own to the title screen's list": "Может заменить «Продолжить» на титульном экране, выбрать, какое из ваших сохранений загрузить, и добавить собственный пункт в список титульного экрана",
  "Can open its own windows": "Может открывать свои окна",
  "Can play its own sounds": "Может проигрывать свои звуки",
  "Can press buttons for you, and change what your controller does": "Может нажимать кнопки за вас и менять то, что делает ваш контроллер",

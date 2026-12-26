@@ -1,12 +1,20 @@
-# game.titleMenu: the title screen's buttons (api::services::title_menu over game_core::title_menu). A nested
-# namespace of `game`.
+# game.titleMenu: the title screen's buttons (api::services::title_menu over game_core::title_menu), and a mod's own
+# entry in its list with the presses it gets (game_core::title_menu::entry, the title list's spare slot found by the
+# menu screens' hook). The fake game: modtool testing_game (game.titleMenu). A nested namespace of `game`.
 
 [namespace]
 name = "game.titleMenu"
 since = "0.1"
 doc = """The title screen's buttons: `replaceButton` takes one over, so the player's choice of it goes to the mod and \
 the game does nothing with it. The mod shows a menu of its own (a `Window` of `longshot/ui`) and, for Continue, loads \
-the save the player picks there with the handle's `load`."""
+the save the player picks there with the handle's `load`.\n\nA mod can also have an entry of its own in the list, \
+under the game's buttons (Continue, New Game, Options), with the presses it gets while it has the focus \
+(docs/modding/title-menu.md). The list has one place for it: the first mod to set an entry has it until it removes it \
+or stops, and meanwhile another's `setEntry` answers false. It is apart from `replaceButton`: one mod may have \
+Continue and another the entry. While the entry has the focus the game gets none of A, left and right: they come to \
+the mod as `entryPressed`; with `setCapture(true)` (a choice being made on the entry) B, up and down come to it too, \
+so the focus stays. The entry shows only while the title's list does (not while the title is skipped, nor on the file \
+list)."""
 
 [[function]]
 name = "replaceButton"
@@ -20,3 +28,62 @@ Continue, and the title is the game's."""
 params = [{ name = "button", type = "TitleButton", doc = "Which button." }]
 returns = { type = "TitleMenuButton", doc = "The button, the mod's until it is released or the mod stops." }
 throws = ["LimitError"]
+
+[[function]]
+name = "setEntry"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = """Shows the mod's entry with this text, or changes its text: shown from the title list's next update. False when \
+another mod's entry holds the list's one place."""
+params = [
+  { name = "label", type = "string", doc = "Its text: 1 to 60 characters, shown as it is (no markup)." },
+]
+returns = { type = "bool", doc = "True when the entry is the mod's." }
+
+[[function]]
+name = "removeEntry"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = "Removes the mod's entry (nothing when it has none). Its stop removes it too."
+
+[[function]]
+name = "setCapture"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = """While true and the entry has the focus, B, up and down (the left stick's too) come to the mod too \
+(`entryPressed`), not to the game: for a choice made on the entry with left and right, which A ends and B cancels. Its \
+focus lost (the mouse moved it, the title left) turns it off."""
+params = [{ name = "capture", type = "bool", doc = "On or off." }]
+
+[[function]]
+name = "entry"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = "The mod's entry now, or null when it has none."
+returns = { type = "TitleEntry?", doc = "Its text, whether it shows and has the focus, and the capture." }
+
+[[event]]
+name = "entryPressed"
+since = "0.1"
+permission = "ui.titlemenu"
+phase = "acquire"
+order = 46
+payload = "TitleEntryPress"
+doc = """A press on the mod's entry while it has the focus: A, left or right, and with the capture on B, up or down too \
+(the left stick pushed a way is that way's press). A button already held as the focus comes is one once it is let go and \
+pressed again. \
+Delivered at the acquire phase, after the input's events, only to the mod whose entry it is."""
+
+[[event]]
+name = "entryFocusChanged"
+since = "0.1"
+permission = "ui.titlemenu"
+phase = "acquire"
+order = 45
+payload = "TitleEntryFocus"
+doc = """The mod's entry got the focus or lost it (the focus moved, the title list left). Delivered at the acquire \
+phase, only to the mod whose entry it is."""

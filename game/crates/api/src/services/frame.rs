@@ -72,6 +72,8 @@ impl Services {
             }
         }
         game_sites::cost::end("services.changed_events", t);
+        // (a mod's title list entry: the buttons it keeps from the game set before the input's step publishes them)
+        game_sites::cost_step!("services.title_entry", self.title_entry_take());
         game_sites::cost_step!("services.input", self.input_step(main, scripts));
         game_sites::cost_step!("services.pause_menu", self.pause_menu_step(main, scripts));
         game_sites::cost_step!("services.game_events", self.game_events_step(main, scripts));
@@ -93,6 +95,8 @@ impl Services {
         game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
         // (the Progress pages' values, while the menu is open with the Debug tools on; order 44)
         game_sites::cost_step!("services.progress_host", self.progress_host_step(main, scripts));
+        // (game.titleMenu.entryFocusChanged and entryPressed at 45 and 46)
+        game_sites::cost_step!("services.title_entry_told", self.title_entry_step(main, scripts));
         // (storage.save.flagChanged at 48)
         game_sites::cost_step!("services.save_flags", self.save_flags_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)

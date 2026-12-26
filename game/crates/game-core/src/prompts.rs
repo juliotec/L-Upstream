@@ -939,7 +939,7 @@ fn text_rewrite(box_: u64) -> bool {
 
 /// The box's status bits set (at +8, its pane, whose first word they are: 0x20000 laid out, 0x100000 drawn, 0x40 its
 /// place), as the word after them allows.
-fn mark_box(box_: u64, bits: u32) {
+pub(crate) fn mark_box(box_: u64, bits: u32) {
     let Some(status) = guest_u64(box_ + 8).filter(|&s| s != 0) else { return };
     let (Some(word), Some(allowed)) = (guest_u32(status), guest_u32(status + 4)) else { return };
     let _ = guest::write_bytes(status, &(word | (bits & allowed)).to_le_bytes());

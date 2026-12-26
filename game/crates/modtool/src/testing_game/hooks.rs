@@ -1059,6 +1059,20 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "frameStatsAsked" => Ok(super::menu::stats_asked()),
         "modsTabPut" => super::menu::put(a),
         "modsTabEdits" => Ok(super::menu::edits()),
+        "titleMenuList" => {
+            let flag = |k: &str| a.get(k).and_then(J::as_bool).unwrap_or(false);
+            game_core::title_menu::entry::fake_list(flag("up"), flag("focused"));
+            Ok(J::Null)
+        }
+        // (a game build with no entry for the title list's text boxes: a mod's title entry is off there)
+        "titleMenuAllowEntry" => {
+            if a.as_bool() == Some(false) {
+                World::lack(game_core::locations::Location::ui_textBoxVtable);
+            }
+            build_changed(services);
+            Ok(J::Null)
+        }
+        "titleMenuLabel" => Ok(game_core::title_menu::entry::wanted().map_or(J::Null, J::String)),
         "allowPause" | "allowHideHud" | "allowActionPrompt" => {
             use game_core::locations::Location;
             let lacking = a.as_bool() == Some(false);

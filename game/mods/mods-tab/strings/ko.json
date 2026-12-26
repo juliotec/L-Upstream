@@ -140,7 +140,7 @@
  "Can move the camera, pause the game and hide its HUD": "카메라를 움직이고, 게임을 일시정지하고, HUD를 숨길 수 있습니다",
  "Can add pages and buttons to the game's pause menu": "게임의 일시 정지 메뉴에 페이지와 버튼을 추가할 수 있음",
  "Can cover the game's world with a coat of one colour (snow)": "게임 세계를 한 가지 색의 층으로 덮을 수 있음(눈)",
- "Can replace the title screen's Continue and choose which of your saves it loads": "타이틀 화면의 ‘이어하기’를 대체하고 어떤 저장 데이터를 불러올지 선택할 수 있음",
+ "Can replace the title screen's Continue, choose which of your saves it loads and add an entry of its own to the title screen's list": "타이틀 화면의 ‘이어하기’를 대체하고 어떤 저장 데이터를 불러올지 선택하며 타이틀 화면 목록에 자체 항목을 추가할 수 있음",
  "Can open its own windows": "자체 창을 열 수 있습니다",
  "Can play its own sounds": "자체 소리를 낼 수 있습니다",
  "Can press buttons for you, and change what your controller does": "나 대신 버튼을 누르고 컨트롤러의 동작을 바꿀 수 있습니다",

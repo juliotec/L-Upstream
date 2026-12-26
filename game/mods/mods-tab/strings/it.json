@@ -140,7 +140,7 @@
  "Can move the camera, pause the game and hide its HUD": "Può muovere la telecamera, mettere in pausa il gioco e nasconderne l'HUD",
  "Can add pages and buttons to the game's pause menu": "Può aggiungere pagine e pulsanti al menu di pausa del gioco",
  "Can cover the game's world with a coat of one colour (snow)": "Può coprire il mondo del gioco con uno strato di un solo colore (neve)",
- "Can replace the title screen's Continue and choose which of your saves it loads": "Può sostituire «Continua» nella schermata del titolo e scegliere quale dei tuoi salvataggi caricare",
+ "Can replace the title screen's Continue, choose which of your saves it loads and add an entry of its own to the title screen's list": "Può sostituire «Continua» nella schermata del titolo, scegliere quale dei tuoi salvataggi caricare e aggiungere una voce propria all'elenco della schermata del titolo",
  "Can open its own windows": "Può aprire finestre proprie",
  "Can play its own sounds": "Può riprodurre suoni propri",
  "Can press buttons for you, and change what your controller does": "Può premere pulsanti al posto tuo e cambiare ciò che fa il tuo controller",

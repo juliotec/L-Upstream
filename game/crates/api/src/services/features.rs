@@ -309,6 +309,10 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         // (a blocked hit: the game's guard function, noted by the core's own site)
         "actors.guarded" => &["actors.guard"],
         _ if member("actors") => &["actors.update"],
+        // (the title list's entry: shown and read from the menu screens' update)
+        _ if member("game.titleMenu") && !matches!(name, "game.titleMenu" | "game.titleMenu.replaceButton") => {
+            &["menu.update"]
+        }
         "items.checked" | "items.grant" | "items.pending" | "items.remove" => &["items.pouchAdd"],
         "items.granted" => &["items.pouchAdded"],
         "camera.override.near" | "camera.setFovScale" => &["camera.lens"],
@@ -387,6 +391,13 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "game.pauseMenu.addFooterButton" => game_core::menus::pause_pages::footer_available(),
         "game.pauseMenu" | "game.pauseMenu.addButton" => game_core::pause_buttons::available(),
         "game.titleMenu" | "game.titleMenu.replaceButton" => game_core::title_menu::available(),
+        // (a mod's own entry: the text box's class and the list's fields; the menu screens' update checked above)
+        "game.titleMenu.setEntry"
+        | "game.titleMenu.removeEntry"
+        | "game.titleMenu.setCapture"
+        | "game.titleMenu.entry"
+        | "game.titleMenu.entryPressed"
+        | "game.titleMenu.entryFocusChanged" => game_core::title_menu::entry::available(),
         "game.flags"
         | "game.flags.get"
         | "game.flags.has"
