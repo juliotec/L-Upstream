@@ -14,9 +14,7 @@
 //! It runs once for each actor of a flow as its talk starts, not each frame; with no copy in the game each site costs
 //! one load.
 
-use core::sync::atomic::{AtomicBool, Ordering};
 use std::collections::BTreeMap;
-use std::sync::{PoisonError, RwLock};
 
 use game_sites::SiteFn;
 use guest::GuestCtx;
@@ -25,10 +23,54 @@ use crate::layout::cast as layout;
 use crate::mem::Field;
 use crate::rewards::guest_text;
 
-/// The mods' copies of the game's characters now: each one's actor file, and the game's it was copied from.
-static COPIES: RwLock<BTreeMap<Vec<u8>, Vec<u8>>> = RwLock::new(BTreeMap::new());
-/// There is a copy: the one load a site costs while there is none.
-static ANY: AtomicBool = AtomicBool::new(false);
+// Process-global in the game; per-thread in tests and `fake` builds so parallel tests cannot overwrite each other.
+#[cfg(not(any(test, feature = "fake")))]
+mod store {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use std::collections::BTreeMap;
+    use std::sync::{PoisonError, RwLock};
+
+    /// The mods' copies of the game's characters now: each one's actor file, and the game's it was copied from.
+    static COPIES: RwLock<BTreeMap<Vec<u8>, Vec<u8>>> = RwLock::new(BTreeMap::new());
+    /// There is a copy: the one load a site costs while there is none.
+    static ANY: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn set(of: BTreeMap<Vec<u8>, Vec<u8>>) {
+        let mut now = COPIES.write().unwrap_or_else(PoisonError::into_inner);
+        ANY.store(!of.is_empty(), Ordering::Relaxed);
+        *now = of;
+    }
+
+    pub(super) fn any() -> bool {
+        ANY.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn with<R>(f: impl FnOnce(&BTreeMap<Vec<u8>, Vec<u8>>) -> R) -> R {
+        f(&COPIES.read().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[cfg(any(test, feature = "fake"))]
+mod store {
+    use core::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    thread_local! {
+        static COPIES: RefCell<BTreeMap<Vec<u8>, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    pub(super) fn set(of: BTreeMap<Vec<u8>, Vec<u8>>) {
+        COPIES.with(|c| *c.borrow_mut() = of);
+    }
+
+    pub(super) fn any() -> bool {
+        COPIES.with(|c| !c.borrow().is_empty())
+    }
+
+    pub(super) fn with<R>(f: impl FnOnce(&BTreeMap<Vec<u8>, Vec<u8>>) -> R) -> R {
+        COPIES.with(|c| f(&c.borrow()))
+    }
+}
 
 /// Who one actor of a flow is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,16 +85,13 @@ pub enum Cast {
 /// from. Any thread.
 pub fn copies(of: impl IntoIterator<Item = (String, String)>) {
     let of: BTreeMap<_, _> = of.into_iter().map(|(copy, from)| (copy.into_bytes(), from.into_bytes())).collect();
-    let mut now = COPIES.write().unwrap_or_else(PoisonError::into_inner);
-    ANY.store(!of.is_empty(), Ordering::Relaxed);
-    *now = of;
+    store::set(of);
 }
 
 /// The game's actor a mod's copy was copied from, `None` for an actor of the game's.
 #[must_use]
 pub fn copied_from(actor: &str) -> Option<String> {
-    let copies = COPIES.read().unwrap_or_else(PoisonError::into_inner);
-    copies.get(actor.as_bytes()).map(|from| String::from_utf8_lossy(from).into_owned())
+    store::with(|copies| copies.get(actor.as_bytes()).map(|from| String::from_utf8_lossy(from).into_owned()))
 }
 
 /// Whether an actor file is a character's: a person, a creature or an enemy. Navi is with Link in every scene, and who
@@ -65,20 +104,21 @@ fn character(name: &[u8]) -> bool {
 /// Who the actor `name` (`instance`) of a flow is, in a talk `starter` starts: `None` as the game casts it.
 #[must_use]
 pub fn cast(name: &[u8], instance: &[u8], starter: &[u8]) -> Option<Cast> {
-    let copies = COPIES.read().unwrap_or_else(PoisonError::into_inner);
-    let from = copies.get(starter)?;
-    if name == starter {
-        return None;
-    }
-    if name == from.as_slice() && instance.is_empty() {
-        return Some(Cast::Starter);
-    }
-    character(name).then_some(Cast::InScene)
+    store::with(|copies| {
+        let from = copies.get(starter)?;
+        if name == starter {
+            return None;
+        }
+        if name == from.as_slice() && instance.is_empty() {
+            return Some(Cast::Starter);
+        }
+        character(name).then_some(Cast::InScene)
+    })
 }
 
 /// Whether the actor at the site is `who`.
 fn is(g: &GuestCtx<'_>, who: Cast) -> i32 {
-    if !ANY.load(Ordering::Relaxed) {
+    if !store::any() {
         return 0;
     }
     let (member, starter) = (g.x(layout::MEMBER_REG), g.x(layout::STARTER_REG));
@@ -124,7 +164,6 @@ mod tests {
         (is(&g, Cast::Starter), is(&g, Cast::InScene))
     }
 
-    // (the one test that sets the copies: every test thread shares them)
     #[test]
     fn a_copys_talk_brings_in_neither_its_original_nor_anyone_not_there() {
         const COPY: &str = "Npc_M0a1b2c3d_Boss";
@@ -149,5 +188,18 @@ mod tests {
         assert_eq!(is(&GuestCtx::new(&mut raw), Cast::Starter), 0);
         copies([]);
         assert_eq!(sites("Npc_Boss", "", COPY), (0, 0), "the copies gone");
+    }
+
+    #[test]
+    fn another_threads_copies_do_not_replace_this_threads() {
+        const MINE: &str = "Npc_M0a1b2c3d_Mine";
+        const THEIRS: &str = "Npc_M0a1b2c3d_Theirs";
+        copies([(MINE.to_owned(), "Npc_Boss".to_owned())]);
+        std::thread::scope(|s| {
+            s.spawn(|| copies([(THEIRS.to_owned(), "Npc_Worker".to_owned())]));
+        });
+        assert_eq!(copied_from(MINE).as_deref(), Some("Npc_Boss"), "another thread cleared this thread's copies");
+        assert_eq!(copied_from(THEIRS), None, "another thread's copies leaked into this thread");
+        copies([]);
     }
 }
