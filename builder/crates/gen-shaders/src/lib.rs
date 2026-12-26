@@ -70,11 +70,138 @@ impl Set {
     }
 }
 
+/// Why a run stopped. A checkout that refuses its shaders is [`Error::Refused`], apart, because what its reader does next
+/// is not what they do for a shader that does not compile: the shaders have to be made somewhere the tree can hold them.
+/// Every other fault keeps the words this crate has always used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A write of `path` (inside the tree) was refused: the tree is read-only, or its folders are not this user's. `why`
+    /// is what the PC answered.
+    Refused {
+        /// The place inside the tree that could not be written.
+        path: PathBuf,
+        /// What the PC answered, in its own words.
+        why: String,
+    },
+    /// Anything else, said as [`said`] says it.
+    Other(String),
+}
+
+impl Error {
+    /// The path a write was refused to, when that is why the run stopped.
+    pub fn refused(&self) -> Option<&Path> {
+        match self {
+            Error::Refused { path, .. } => Some(path),
+            Error::Other(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Refused { path, why } => write!(f, "{}: {why}", path.display()),
+            Error::Other(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<String> for Error {
+    fn from(why: String) -> Self {
+        Error::Other(why)
+    }
+}
+
+/// A write the tree refused, or the usual error for whatever else the PC answered. `at` is the place the write was
+/// asked for and so the place a refusal names; `as_said` is the place the caller named before this split existed, so a
+/// fault that is not a refusal reads exactly as it always did. Only the writes into the tree are asked this way: a
+/// run's own temporary folder refusing is that folder's news, not the tree's.
+fn refused(at: &Path, as_said: &Path, e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+            Error::Refused { path: at.to_path_buf(), why: e.to_string() }
+        }
+        _ => Error::Other(said(as_said, e)),
+    }
+}
+
+// Tests only: answer `permission denied` once, for the one write a test armed, so every place `make` writes into the
+// tree is proved even on a PC that has no folder it cannot write (root ignores permission bits, and a read-only mount is
+// not always there to ask for). A real build gets the empty version of `armed` and pays nothing for it. One test's
+// arming sits on its own thread, and `make` writes on the thread that ran it: a test running beside this one can neither
+// take its arm nor have its own taken away. (A comment, not a doc comment: rustdoc has nothing to attach to a macro.)
+#[cfg(test)]
+thread_local! {
+    static ARMED: std::cell::RefCell<Option<(String, &'static str)>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+/// The write a test is asking to fail: `path`, and which of [`make`]'s writes at it (`what`).
+#[cfg(test)]
+fn arm(path: &Path, what: &'static str) {
+    ARMED.with(|slot| *slot.borrow_mut() = Some((path.to_string_lossy().to_string(), what)));
+}
+
+/// Whether the test's arming was taken: an arm nobody reached proves nothing.
+#[cfg(test)]
+fn arm_left() -> Option<(String, &'static str)> {
+    ARMED.with(|slot| slot.borrow().clone())
+}
+
+/// [`arm`], asked at a write: the PC's own "Permission denied" (the answer a folder that is not yours gives) the one
+/// time it was armed, and nothing to do otherwise.
+#[cfg(test)]
+fn armed(path: &Path, what: &str) -> std::io::Result<()> {
+    ARMED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().is_some_and(|(p, w)| p == &path.to_string_lossy() && *w == what) {
+            *slot = None;
+            return Err(std::io::Error::from_raw_os_error(13));
+        }
+        Ok(())
+    })
+}
+
+#[cfg(not(test))]
+fn armed(_path: &Path, _what: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// A folder this run needs in the tree. The seam lets a test make this very write fail the way a sealed folder does, so
+/// the one classifier at the call site sees either answer, a real one or an injected one.
+fn mkdir(path: &Path, what: &'static str) -> std::io::Result<()> {
+    armed(path, what)?;
+    fs::create_dir_all(path)
+}
+
+/// A file this run needs in the tree, emptied: its lock.
+fn make_file(path: &Path, what: &'static str) -> std::io::Result<fs::File> {
+    armed(path, what)?;
+    fs::File::create(path)
+}
+
+/// The lock held. A PC that will not grant a lock is not a write it refused, so the caller keeps its old words.
+fn hold(file: &fs::File, path: &Path, what: &'static str) -> std::io::Result<()> {
+    armed(path, what)?;
+    file.lock()
+}
+
+/// A file this run means to clear away.
+fn forget(path: &Path, what: &'static str) -> std::io::Result<()> {
+    armed(path, what)?;
+    fs::remove_file(path)
+}
+
 /// The shaders of `sets` compiled with `glslang` (the program's path) and written into the tree at `root`: how many. With
 /// [`Set::ALL`], `STAMP` too, and an output no set makes any more is removed; nothing is done (0) when `STAMP` says the
 /// outputs are current. Safe beside another run on the same tree: one compiles at a time (`gen/shaders.lock`), the next
-/// finds its work done, and each file is put in place whole.
-pub fn make(root: &Path, glslang: &Path, sets: &[Set]) -> Result<usize, String> {
+/// finds its work done, and each file is put in place whole. A tree that will not hold its outputs stops with
+/// [`Error::Refused`], naming the place it could not write: the folders, the lock, an output, an output being cleared
+/// away, or `STAMP`.
+pub fn make(root: &Path, glslang: &Path, sets: &[Set]) -> Result<usize, Error> {
     let root = &absolute(root)?;
     let all = sets == Set::ALL;
     let version = version_line(glslang)?;
@@ -82,28 +209,30 @@ pub fn make(root: &Path, glslang: &Path, sets: &[Set]) -> Result<usize, String> 
         return Ok(0);
     }
     let lock = at(root, "gen/shaders.lock");
-    fs::create_dir_all(at(root, "gen")).map_err(|e| said(&lock, e))?;
-    let lock_file = fs::File::create(&lock).map_err(|e| said(&lock, e))?;
-    lock_file.lock().map_err(|e| said(&lock, e))?;
+    mkdir(at(root, "gen").as_path(), "mkdir").map_err(|e| refused(&at(root, "gen"), &lock, e))?;
+    let lock_file = make_file(&lock, "create").map_err(|e| refused(&lock, &lock, e))?;
+    // (a lock the PC will not grant is not a write it refused: that answer keeps the words this crate has always used)
+    hold(&lock_file, &lock, "lock").map_err(|e| Error::Other(said(&lock, e)))?;
     if all && current(root, &version) {
         return Ok(0);
     }
     let c = compile(root, glslang, sets, None)?;
     for (rel, bytes) in &c.outputs {
-        put(&at(root, rel), bytes)?;
+        put(&at(root, rel), bytes, "put").map_err(|e| refused(&at(root, rel), &at(root, rel), e))?;
     }
     if all {
         for (folder, end) in OWNED {
             for file in files_under(&at(root, folder), |_| true)? {
                 if file.to_string_lossy().ends_with(end) && !c.outputs.contains_key(&rel_of(root, &file)?) {
-                    fs::remove_file(&file).map_err(|e| said(&file, e))?;
+                    forget(&file, "remove").map_err(|e| refused(&file, &file, e))?;
                 }
             }
         }
         let mut stamp = format!("glslang {version}\n");
         stamp.extend(c.inputs.iter().map(|(rel, sha)| format!("{sha}  {rel}\n")));
         stamp.extend(c.outputs.keys().map(|rel| format!("out  {rel}\n")));
-        put(&at(root, OUT).join("STAMP"), stamp.as_bytes())?;
+        let stamp_path = at(root, OUT).join("STAMP");
+        put(&stamp_path, stamp.as_bytes(), "stamp").map_err(|e| refused(&stamp_path, &stamp_path, e))?;
     }
     Ok(c.outputs.len())
 }
@@ -296,7 +425,8 @@ fn recipes(root: &Path) -> Result<Recipes, String> {
 }
 
 /// FidelityFX GPU headers (`frameinterpolation/` or `fsr3upscaler/`) with `patches` applied, in `dst`: the folder goes
-/// ahead of the SDK's on the include path so prefixed and unprefixed includes both find the patched copies.
+/// ahead of the SDK's on the include path so prefixed and unprefixed includes both find the patched copies. `dst` is the
+/// run's own temporary folder: a write it refuses is said as it always was, and never as the tree refusing its shaders.
 fn patch_headers(src: &Path, dst: &Path, patches: &[Patch]) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| said(dst, e))?;
     let mut texts = BTreeMap::new();
@@ -316,7 +446,10 @@ fn patch_headers(src: &Path, dst: &Path, patches: &[Patch]) -> Result<(), String
         }
         *text = text.replace(&p.old, &p.new);
     }
-    texts.iter().try_for_each(|(rel, text)| put(&at(dst, rel), text.as_bytes()))
+    texts.iter().try_for_each(|(rel, text)| {
+        let to = at(dst, rel);
+        put(&to, text.as_bytes(), "patch").map_err(|e| said(&to, e))
+    })
 }
 
 // ---- the compiles ----
@@ -660,18 +793,19 @@ fn sha256(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(fs::read(path).map_err(|e| said(path, e))?)))
 }
 
-/// `bytes` at `path`, through `<path>.part` (never a half-written file); a file that has them is left alone.
-fn put(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// `bytes` at `path`, through `<path>.part` (never a half-written file); a file that has them is left alone. The PC's own
+/// error when it would not write, so the caller can say whose folder refused: only the writes into the tree are a
+/// refusal of the tree.
+fn put(path: &Path, bytes: &[u8], what: &'static str) -> std::io::Result<()> {
+    // (the seam, inside the write, so the caller's one classifier sees a real refusal and an injected one alike)
+    armed(path, what)?;
     if fs::read(path).is_ok_and(|now| now == bytes) {
         return Ok(());
     }
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let dir = path.parent().unwrap_or(path);
-    fs::create_dir_all(dir)
-        .and_then(|()| fs::write(&part, bytes))
-        .and_then(|()| fs::rename(&part, path))
-        .map_err(|e| said(path, e))
+    fs::create_dir_all(dir).and_then(|()| fs::write(&part, bytes)).and_then(|()| fs::rename(&part, path))
 }
 
 #[cfg(test)]

@@ -29,6 +29,12 @@ priority = 50
 filter = 'package(crash) & test(=redact::tests::a_hundred_thousand_lines_a_second_are_cheap)'
 threads-required = "num-cpus"
 
+# (the two read-only fixtures say out loud when this PC cannot bind them: nextest hides a passing test's output, and a
+# skip is a pass, so nothing else would ever see the reason)
+[[profile.default.overrides]]
+filter = 'package(gen-shaders) & test(/(a_tree_that_refuses_a_write_is_refused_by_name|a_sealed_gen_folder_is_refused_at_its_lock_file)$/)'
+success-output = "immediate"
+
 # CI's profile (--profile ci): the default's, with a JUnit report of every test's time (target/nextest/ci/junit.xml),
 # which the Rust job keeps as an artifact and names its slowest tests from
 [profile.ci]

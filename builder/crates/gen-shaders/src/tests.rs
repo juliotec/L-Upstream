@@ -121,7 +121,21 @@ fn made_up_tree(root: &Path, version: &str) -> PathBuf {
     let glslang = root.join("glslang");
     fs::write(&glslang, script).unwrap();
     fs::set_permissions(&glslang, fs::Permissions::from_mode(0o755)).unwrap();
-    glslang
+    // (ask the made-up glslang now, before any test arms a write: a script written a moment ago can answer
+    // `Text file busy` (os error 26) for its first exec on a busy PC, and a run that stops there never reaches the
+    // write the test asked about. Bounded, and the answer it did get is said out loud.)
+    let mut last = String::new();
+    for _ in 0..25 {
+        match version_line(&glslang) {
+            Ok(line) => {
+                assert!(line.starts_with("Glslang Version"), "the made-up glslang answered {line:?}");
+                return glslang;
+            }
+            Err(why) => last = why,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the made-up glslang never answered: {last}");
 }
 
 #[cfg(unix)]
@@ -193,4 +207,270 @@ fn a_new_input_file_in_a_folder_the_compile_globs_makes_the_stamp_stale() {
     write(root, "third_party/fidelityfx-sdk/include/FidelityFX/gpu/new.h", "h");
     assert_eq!(make(root, &glslang, &Set::ALL), Ok(3), "a new FidelityFX header is an input");
     assert_eq!(make(root, &glslang, &Set::ALL), Ok(0), "current again");
+}
+
+// ---- a tree that will not hold its shaders ----
+
+/// A folder this PC will not take a new folder in, whoever runs the tests, root included: no rights are asked for and
+/// nothing is kept. `None` where there is no such folder to ask with, which the tests below say they skipped. The
+/// answer the probe got comes back too, so a test can check the wording against the same PC's own words.
+#[cfg(unix)]
+fn refusing(under_test: &str) -> Option<(PathBuf, String)> {
+    for name in ["/sys/devices", "/sys/kernel"] {
+        let dir = Path::new(name);
+        // (a probe of its own per test per run: two tests, or two runs, on one folder could otherwise take each
+        // other's left-overs)
+        let probe = dir.join(format!("longshot-gen-probe-{under_test}-{}", std::process::id()));
+        match fs::create_dir(&probe) {
+            Ok(()) => {
+                let _ = fs::remove_dir(&probe);
+            }
+            // (asked directly, not through the code under test: a blocker that is not a refusal is no blocker)
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                return Some((dir.to_path_buf(), e.to_string()));
+            }
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+/// A test whose blocker this PC does not have, said out loud with the reason this fixture hit. Nextest hides a passing
+/// test's output and a skip is a pass, so `.config/nextest.toml` prints it for the two tests that can skip. A skip is
+/// not a pass.
+#[cfg(unix)]
+fn skipped(test: &str, why: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "SKIPPED {test}: {why}");
+}
+
+/// Put `folder` out of this user's reach and put it back whatever the test does after, including a panic. Root ignores
+/// the bits, which is why the tests that use it ask the folder after sealing it and say when they skipped.
+#[cfg(unix)]
+struct Sealed {
+    folder: PathBuf,
+    was: fs::Permissions,
+}
+
+#[cfg(unix)]
+impl Sealed {
+    fn new(folder: &Path) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        let was = fs::metadata(folder).unwrap().permissions();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+        Self { folder: folder.to_path_buf(), was }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Sealed {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.folder, self.was.clone());
+    }
+}
+
+/// A tree that refuses the first folder of its shaders: refused by name, with what that PC answered, and nothing
+/// written in it. A read-only file system and a folder that is not yours both read this way, and either wording is the
+/// right one to get, so the test compares against the words the same probe got a moment before.
+#[cfg(unix)]
+#[test]
+fn a_tree_that_refuses_a_write_is_refused_by_name() {
+    let Some((tree, answered)) = refusing("by_name") else {
+        return skipped(
+            "a_tree_that_refuses_a_write_is_refused_by_name",
+            "this PC has no folder that refuses a new folder",
+        );
+    };
+    let s = Scratch::new().unwrap();
+    let glslang = made_up_tree(&s.0, "9.9.9");
+    let e = make(&tree, &glslang, &Set::ALL).unwrap_err();
+    assert_eq!(e.refused(), Some(tree.join("gen").as_path()), "the folder it asked for: {e}");
+    let said = e.to_string();
+    assert!(said.contains(&tree.to_string_lossy().to_string()), "the tree is named: {said}");
+    assert!(said.contains(&answered), "and what that PC answered ({answered}): {said}");
+    assert!(!tree.join("gen").exists(), "nothing was written in the tree");
+    assert!(!said.contains("mise run shaders"), "the remedies are the caller's words, not the error's: {said}");
+}
+
+/// A `gen` folder out of this user's reach (the read-only file system's twin, for whoever runs unprivileged): refused
+/// at the lock file inside it. Root ignores permission bits, so this one asks the folder first and says when it
+/// skipped; `every_write_into_the_tree_is_refused_by_name` covers the same place for every runner.
+#[cfg(unix)]
+#[test]
+fn a_sealed_gen_folder_is_refused_at_its_lock_file() {
+    let s = Scratch::new().unwrap();
+    let root = s.0.join("tree");
+    let glslang = made_up_tree(&root, "9.9.9");
+    let shaders = at(&root, "gen");
+    fs::create_dir_all(&shaders).unwrap();
+    let _back = Sealed::new(&shaders);
+    // (the seal asked directly, and only after it went on: a probe before the seal always gets in, and the test would
+    // then report a skip it never had to earn. Only the two answers this change reads as a tree that will not hold its
+    // writes say that the seal took; any other answer is this PC, not the code under test.)
+    let probe = shaders.join("seal-probe");
+    match fs::File::create_new(&probe) {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(&probe);
+            return skipped(
+                "a_sealed_gen_folder_is_refused_at_its_lock_file",
+                "this user is not bound by the permission bits, so the seal did not hold",
+            );
+        }
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) => {
+        }
+        Err(e) => {
+            return skipped("a_sealed_gen_folder_is_refused_at_its_lock_file", &format!("the seal probe answered {e}"));
+        }
+    }
+    let e = make(&root, &glslang, &Set::ALL).unwrap_err();
+    assert_eq!(e.refused(), Some(at(&root, "gen/shaders.lock")).as_deref(), "the lock it could not make: {e}");
+    let lock = at(&root, "gen/shaders.lock");
+    assert!(e.to_string().starts_with(&format!("{}", lock.display())), "the lock is named first: {e}");
+    assert!(!lock.exists(), "no lock was left behind");
+}
+
+/// Every place [`make`] writes into the tree, each refusing on its own: the refusal names that exact place, and the
+/// run stopped before writing there. Injected rather than sealed, so this runs as root and anywhere else: no PC has
+/// five folders it cannot write, and a test that needed one would spend its life skipped.
+#[cfg(unix)]
+#[test]
+fn every_write_into_the_tree_is_refused_by_name() {
+    let s = Scratch::new().unwrap();
+    let root = s.0.join("tree");
+    let glslang = made_up_tree(&root, "9.9.9");
+    for (what, rel) in [
+        ("mkdir", "gen"),
+        ("create", "gen/shaders.lock"),
+        ("put", "gen/shaders/mods/m/effects/e.glsl.spv"),
+        ("remove", "gpu/vk/shaders/old_spv.h"),
+        ("stamp", "gen/shaders/STAMP"),
+    ] {
+        // (the same tree each time: one folder gone, one stale output to remove, and nothing already current)
+        let _ = fs::remove_dir_all(at(&root, "gen"));
+        write(&root, "gpu/vk/shaders/old_spv.h", "x");
+        let p = at(&root, rel);
+        let folder = p.parent().unwrap_or(&p).to_path_buf();
+        if rel != "gen" {
+            fs::create_dir_all(&folder).unwrap();
+        }
+        arm(&p, what);
+        let e = make(&root, &glslang, &Set::ALL).unwrap_err();
+        assert_eq!(arm_left(), None, "{what}: the run never reached the write it was asked to refuse: {e}");
+        assert_eq!(e.refused(), Some(p.as_path()), "{what}: the place that refused: {e}");
+        assert!(e.to_string().contains(rel), "{what}: the message names it: {e}");
+    }
+    let _ = fs::remove_dir_all(at(&root, "gen"));
+}
+
+/// A lock the PC will not grant is not a write it refused: it keeps the words this crate has always used, and the
+/// caller keeps its "does not compile" advice, which is right for a shader whose lock someone else holds.
+#[cfg(unix)]
+#[test]
+fn a_lock_the_pc_will_not_grant_is_not_a_refused_write() {
+    let s = Scratch::new().unwrap();
+    let root = s.0.join("tree");
+    let glslang = made_up_tree(&root, "9.9.9");
+    let lock = at(&root, "gen/shaders.lock");
+    fs::create_dir_all(at(&root, "gen")).unwrap();
+    fs::write(&lock, "").unwrap();
+    arm(&lock, "lock");
+    let e = make(&root, &glslang, &Set::ALL).unwrap_err();
+    assert_eq!(arm_left(), None, "the run never asked for the lock: {e}");
+    assert_eq!(e.refused(), None, "a lock answer is not the tree refusing: {e}");
+    assert!(matches!(e, Error::Other(_)), "said as it always was: {e}");
+    assert!(e.to_string().contains("gen/shaders.lock"), "the lock is still named: {e}");
+}
+
+/// Which answers mean the tree cannot hold its shaders, and which stay exactly as they were said. Both refusals are
+/// asked by kind (the PC's own codes, as [`std::io::ErrorKind`] reads them), and a full disk, a missing folder and a
+/// path that runs through a file are not refusals.
+#[test]
+fn only_a_refusal_reads_as_the_tree_refusing() {
+    let p = Path::new("/tree/gen");
+    for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::ReadOnlyFilesystem] {
+        let why = std::io::Error::from(kind).to_string();
+        let e = refused(p, p, std::io::Error::from(kind));
+        assert_eq!(e.refused(), Some(p), "{kind:?} is the tree refusing");
+        assert_eq!(e.to_string(), format!("{}: {why}", p.display()), "the folder and the PC's answer");
+    }
+    for (what, not) in [
+        ("a full disk", std::io::ErrorKind::StorageFull),
+        ("a folder that is not there", std::io::ErrorKind::NotFound),
+        ("a path that runs through a file", std::io::ErrorKind::NotADirectory),
+    ] {
+        let e = refused(p, p, std::io::Error::from(not));
+        assert_eq!(e.refused(), None, "{what} is not the tree refusing: {e}");
+        assert_eq!(
+            e,
+            Error::Other(format!("/tree/gen: {}", std::io::Error::from(not))),
+            "{what} is said as it always was"
+        );
+    }
+}
+
+/// A fault at `gen` itself keeps the words it had before: the run names the lock, which is what the folder was being
+/// made for. Only a refusal names the folder. The expected sentence is written out here, not taken from the code, so a
+/// change to the wording has to be made twice to pass.
+#[test]
+fn an_ordinary_fault_at_the_shaders_folder_is_still_said_as_it_was() {
+    let (shaders, lock) = (Path::new("/tree/gen"), Path::new("/tree/gen/shaders.lock"));
+    let enospc = || std::io::Error::from_raw_os_error(28);
+    let e = refused(shaders, lock, enospc());
+    assert_eq!(e.refused(), None, "a full disk is not the tree refusing");
+    assert_eq!(
+        e.to_string(),
+        format!("/tree/gen/shaders.lock: {}", enospc()),
+        "the lock is named, as it always was: {e}"
+    );
+}
+
+/// The PC's own codes, where they exist: the read-only file system's and the two permission answers are refusals, and
+/// the full disk's is not.
+#[cfg(unix)]
+#[test]
+fn the_pc_codes_that_mean_a_tree_cannot_hold_its_shaders() {
+    let p = Path::new("/tree/gen");
+    for code in [1, 13, 30] {
+        assert_eq!(refused(p, p, std::io::Error::from_raw_os_error(code)).refused(), Some(p), "code {code}");
+    }
+    for code in [28, 2, 20] {
+        assert_eq!(refused(p, p, std::io::Error::from_raw_os_error(code)).refused(), None, "code {code}");
+    }
+}
+
+/// A run's own temporary folder refusing is that folder's news: said as it always was, with no word about the tree or
+/// what to do about it. It never reaches [`Error::Refused`], because `patch_headers` answers with a plain message.
+#[test]
+fn a_refused_temporary_folder_does_not_blame_the_tree() {
+    let s = Scratch::new().unwrap();
+    write(&s.0, "sdk/a.h", "x\n");
+    let dst = s.0.join("out");
+    fs::create_dir_all(&dst).unwrap();
+    arm(&dst.join("a.h"), "patch");
+    let e: String = patch_headers(&s.0.join("sdk"), &dst, &[]).unwrap_err();
+    assert_eq!(arm_left(), None, "the write was never asked to refuse");
+    assert!(e.starts_with(&dst.to_string_lossy().to_string()), "the temporary folder is named: {e}");
+    assert!(!e.contains("writable") && !e.contains("mise run shaders"), "no advice about the tree: {e}");
+}
+
+/// A fault that is not a refusal at the shaders folder is still said the way it always was, this time end to end
+/// through `make`: a file where the folder belongs, and the run names the lock it was making for rather than the
+/// folder. Unix only because the made-up `glslang` is a shell script; the same claim at the classifier itself, with no
+/// fixture behind it, runs on every platform in `an_ordinary_fault_at_the_shaders_folder_is_still_said_as_it_was`.
+#[cfg(unix)]
+#[test]
+fn an_ordinary_fault_at_the_shaders_folder_names_the_lock_as_it_always_did() {
+    let s = Scratch::new().unwrap();
+    let root = s.0.join("tree");
+    let glslang = made_up_tree(&root, "9.9.9");
+    fs::write(at(&root, "gen"), "not a folder\n").unwrap();
+    let e = make(&root, &glslang, &Set::ALL).unwrap_err();
+    assert_eq!(e.refused(), None, "a file in the way is not the tree refusing: {e}");
+    assert!(e.to_string().contains("gen/shaders.lock"), "the lock is named, as it always was: {e}");
 }

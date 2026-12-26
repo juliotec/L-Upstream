@@ -164,9 +164,7 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     r.stage(Stage::Pack, "Making what the builder carries");
     let Ready { src, toolchain: tc, .. } = &ready;
     // (first: the third-party objects read gen/shaders/STAMP, and the game's Rust its compiled effects)
-    gen_shaders::make(src, &tc.glslang, &gen_shaders::Set::ALL).map_err(|e| {
-        Error::player("shaders_not_generated", format!("The source's shaders could not be compiled: {e}"))
-    })?;
+    gen_shaders::make(src, &tc.glslang, &gen_shaders::Set::ALL).map_err(shaders_failed)?;
     // (a CPU without x86-64-v3 never takes the set: its builds from source compile their third-party code for it)
     let objects = if build_compile::toolchain::this_cpu_has_v3() {
         Some(third_party_objects(src, &fs, &cache, jobs, r)?)
@@ -760,9 +758,48 @@ fn put(built: &Path, program: &Path) -> Result<String> {
     Ok(build_base::key::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)))
 }
 
+/// What a build from source says when its shaders could not be made. A refused write is the cache folder's news, and
+/// `mise run shaders` is no help to a player here, so the words name the folder and say how to free it; every other
+/// answer is the one this command has always given.
+fn shaders_failed(e: gen_shaders::Error) -> Error {
+    match e.refused() {
+        Some(_) => Error::player(
+            "shaders_not_writable",
+            format!(
+                "Longshot's shaders could not be written in the folder it keeps its build files in: {e}. That folder \
+                 is read-only, or does not belong to this user: make it writable and start this build again."
+            ),
+        ),
+        None => Error::player("shaders_not_generated", format!("The source's shaders could not be compiled: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refused write reaches the player as its own code, naming the place and the PC's answer, with no developer
+    /// command in it.
+    #[test]
+    fn a_refused_cache_write_is_said_to_the_player_in_their_words() {
+        let refused = gen_shaders::Error::Refused {
+            path: PathBuf::from("/cache/src/gen"),
+            why: "Read-only file system (os error 30)".into(),
+        };
+        let e = shaders_failed(refused);
+        assert_eq!(e.code(), "shaders_not_writable", "its own code: {e}");
+        let said = e.to_string();
+        assert!(said.contains("/cache/src/gen: Read-only file system (os error 30)"), "the place is named: {said}");
+        assert!(!said.contains("mise run shaders"), "no developer command: {said}");
+    }
+
+    /// Any other shader answer keeps the code and the sentence this command has always used.
+    #[test]
+    fn any_other_shader_answer_keeps_the_news_it_always_gave() {
+        let e = shaders_failed(gen_shaders::Error::Other("glslang: not a program".into()));
+        assert_eq!(e.code(), "shaders_not_generated");
+        assert_eq!(e.to_string(), "The source's shaders could not be compiled: glslang: not a program");
+    }
 
     /// A builder that failed with no `error` event (one that, say, took the command line for something else) is
     /// said with the end of what it printed, so a player sees why; its `error` event's text comes first when it sent one.

@@ -159,12 +159,20 @@ fn precompile_system_mods(schema: &schema::Schema, leave_uncompiled: bool, out: 
 }
 
 /// Longshot's compiled shaders made current: `true` when they were (or already were), `false` when there is no pinned
-/// glslang. A shader that does not compile stops the build. Two profiles' build scripts may both be here: one compiles at
-/// a time (`gen_shaders::make`).
+/// glslang. A shader that does not compile stops the build, and so does a checkout that will not hold its shaders: said
+/// apart, because the reader has to make them where a write is taken. Two profiles' build scripts may both be here: one
+/// compiles at a time (`gen_shaders::make`).
 fn compile_shaders(root: &Path) -> bool {
     let Some(glslang) = gen_shaders::pinned(root) else { return false };
     if let Err(e) = gen_shaders::make(root, &glslang, &gen_shaders::Set::ALL) {
-        panic!("Longshot's shaders do not compile: {e}");
+        match e.refused() {
+            Some(_) => panic!(
+                "Longshot's shaders cannot be written into this checkout: {e}. Its `gen/shaders` is missing or out of \
+                 date, and this tree cannot hold them: run `mise run shaders` while the tree is writable, or build from \
+                 a writable copy."
+            ),
+            None => panic!("Longshot's shaders do not compile: {e}"),
+        }
     }
     true
 }

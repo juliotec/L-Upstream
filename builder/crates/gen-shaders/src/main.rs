@@ -61,13 +61,32 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("gen-shaders: {e}");
+            eprintln!("{}", notice(&e));
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(root: &Path, glslang: &Path, sets: &[Set], check: bool, spirv_val: Option<&Path>) -> Result<String, String> {
+/// What a shader answer that failed is worth to whoever ran this: a refused write names the place and gives both ways
+/// to fix it, and every other answer is said as it always was.
+fn notice(e: &gen_shaders::Error) -> String {
+    match e.refused() {
+        Some(_) => format!(
+            "gen-shaders: this checkout will not hold its shaders: {e}. Its shaders are missing or out of date, and \
+             this tree cannot hold them: run `mise run shaders` while the tree is writable, or run it in a writable \
+             copy of the tree."
+        ),
+        None => format!("gen-shaders: {e}"),
+    }
+}
+
+fn run(
+    root: &Path,
+    glslang: &Path,
+    sets: &[Set],
+    check: bool,
+    spirv_val: Option<&Path>,
+) -> Result<String, gen_shaders::Error> {
     if check {
         let n = gen_shaders::check(root, glslang, sets, spirv_val)?;
         return Ok(format!("{n} shaders compile, the same bytes twice"));
@@ -81,4 +100,32 @@ fn run(root: &Path, glslang: &Path, sets: &[Set], check: bool, spirv_val: Option
 fn usage(why: &str) -> ! {
     eprintln!("gen-shaders: {why}\n{USAGE}");
     std::process::exit(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notice;
+    use std::path::PathBuf;
+
+    /// A refused write is the tree's news, and the program's reader is a developer: the path, the PC's answer, and both
+    /// ways to fix it.
+    #[test]
+    fn a_refusal_names_the_place_and_gives_both_remedies() {
+        let e = gen_shaders::Error::Refused {
+            path: PathBuf::from("/tree/gen"),
+            why: "Read-only file system (os error 30)".into(),
+        };
+        let said = notice(&e);
+        assert!(said.contains("/tree/gen: Read-only file system (os error 30)"), "the place is named: {said}");
+        assert!(said.contains("mise run shaders") && said.contains("writable copy"), "both remedies: {said}");
+    }
+
+    /// Anything else keeps the one line this program has always said, with no advice about the tree.
+    #[test]
+    fn any_other_answer_is_said_as_it_always_was() {
+        let other = gen_shaders::Error::Other("gen/shaders.lock: Permission denied (os error 13)".into());
+        let said = notice(&other);
+        assert_eq!(said, "gen-shaders: gen/shaders.lock: Permission denied (os error 13)");
+        assert!(!said.contains("writable") && !said.contains("mise run shaders"), "no advice: {said}");
+    }
 }
