@@ -139,6 +139,7 @@ texture.compactCopyBack	core
 texture.compactPublish	core
 texture.compactMove	core
 texture.compactMade	core
+texture.compactMark	core
 physics.solverSteps	core
 physics.solverStepsOther	core
 sound.job	core

@@ -20,7 +20,14 @@
 //! The game says each move itself: f_80797da0 goes through a copied round's textures and gives each its new address. The
 //! renderer is told there (texture.compactPublish, texture.compactMove, texture.compactMade), and just before each copy
 //! (texture.compactCopyOut, texture.compactCopyBack), and the texture keeps its image over the move (`RX_VK_TEX_MOVES`, gpu/vk/tex_move.h).
+//!
+//! The game also tells every model that uses a texture made again, and each marks its shapes with that texture to be
+//! recorded anew (f_8055a250): a texture many models share is thousands of recordings in one frame, twice a round, four
+//! frames apart (it moves out to the work area and back). A moved texture is registered again under the id it had, the one
+//! its models' commands hold, so they keep them (texture.compactMark;
+//! `HOS_TEX_MOVES_KEEP_COMMANDS=0`: they are recorded anew, the game's own).
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 use game_sites::{SiteCx, SiteFn};
@@ -198,13 +205,37 @@ pub(crate) fn on_texture_compact_move(cx: &mut SiteCx<'_, '_>) -> i32 {
     if let Some((from, to, bytes, to_work)) = the_move(cx.guest()) {
         host_sys::textures::storage_moving(from, to, bytes, to_work);
     }
+    MOVING.set(keeps_id(layout::TEXTURE_FLAGS.read(cx.guest().x(layout::TEXTURE_REG))));
     0
 }
 
 /// texture.compactMade (after `ldr x8, [x21, #0x190]`): the texture is made again there.
 pub(crate) fn on_texture_compact_made(_cx: &mut SiteCx<'_, '_>) -> i32 {
     host_sys::textures::storage_moved();
+    MOVING.set(false);
     0
+}
+
+thread_local! {
+    /// This thread is making a moved texture again under the id it has (texture.compactMove to texture.compactMade).
+    static MOVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether a texture made again keeps its id in the texture pool: it is registered there already (its flags).
+const fn keeps_id(flags: Option<u8>) -> bool {
+    matches!(flags, Some(f) if f & layout::TEXTURE_REGISTERED != 0)
+}
+
+/// Whether a moved texture's models keep their recorded commands (`HOS_TEX_MOVES_KEEP_COMMANDS`, on), read once.
+fn keep_commands() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| host_sys::paths::switch_on_or("HOS_TEX_MOVES_KEEP_COMMANDS", true))
+}
+
+/// texture.compactMark (branch, before `b.lt` past the shapes' loop): taken (none marked) while this thread makes a moved
+/// texture again. Any other change of a texture marks its models as the game has it.
+pub(crate) fn on_texture_compact_mark(_cx: &mut SiteCx<'_, '_>) -> i32 {
+    i32::from(MOVING.get() && keep_commands())
 }
 
 /// This module's engine callbacks, by site (for `engine::install`).
@@ -215,11 +246,20 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("texture.compactPublish", on_texture_compact_publish),
     ("texture.compactMove", on_texture_compact_move),
     ("texture.compactMade", on_texture_compact_made),
+    ("texture.compactMark", on_texture_compact_mark),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_texture_keeps_its_id_only_when_registered() {
+        assert!(keeps_id(Some(layout::TEXTURE_REGISTERED)));
+        assert!(keeps_id(Some(0xff)));
+        assert!(!keeps_id(Some(!layout::TEXTURE_REGISTERED)));
+        assert!(!keeps_id(None), "a texture that cannot be read");
+    }
 
     #[test]
     fn a_round_is_asked_for_once_a_gap() {

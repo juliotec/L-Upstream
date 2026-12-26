@@ -1578,7 +1578,7 @@ doc = "The texture manager is about to give a moved texture its new address (x8 
 at = "after"
 shape = "data"
 thread = "worker"
-args = ["x8:u64:move", "x10:u64:to"]
+args = ["x8:u64:move", "x10:u64:to", "x21:u64:texture"]
 # e0f3ccfa: before the address is stored in the texture (str x10, [x21, #0x18]) and f_807981f0 finalizes and initializes it.
 signature_offset = 0xe8
 signature = "f9400308 f940c6a9 f940050a f9000eaa b5000009/ff00001f"   # (ldr x8, [x24]; ldr x9, [x21, #0x188]; ldr x10, [x8, #8]; str x10, [x21, #0x18]; cbnz x9, *)
@@ -1596,6 +1596,19 @@ args = []
 signature_offset = 0x124
 signature = "91014261 aa1503e0 94000000/fc000000 f940caa8 d1062115"   # (add x1, x19, #0x50; mov x0, x21; bl *; ldr x8, [x21, #0x190]; sub x21, x8, #0x188)
 builds.e0f3ccfa = { fn = "f_80797da0", offset = 0x130 }
+
+[[site]]
+name = "texture.compactMark"
+engine = "hos_site_tex_compact_mark"
+doc = "A model using a texture that was made again is about to mark its shapes to be recorded anew (w0 its shapes): non-zero marks none"
+at = "branch"
+shape = "data"
+thread = "worker"
+args = ["w0:i32:shapes"]
+# e0f3ccfa: the models' listener of a texture, f_8055a250, before `b.lt` past its loop (game_core::fixes::tex_compact, HOS_TEX_MOVES_KEEP_COMMANDS).
+signature_offset = 0x18
+signature = "f9400288 aa1403e0 f940f508 d63f0100 7100041f 5400000b/ff00001f 52800e09"   # (ldr x8, [x20]; mov x0, x20; ldr x8, [x8, #0x1e8]; blr x8; cmp w0, #1; b.lt *; mov w9, #0x70)
+builds.e0f3ccfa = { fn = "f_8055a250", offset = 0x2c }
 
 # The physics solver's step count above 60 fps (issue 1798; game_core::fixes::high_fps).
 [[site]]
