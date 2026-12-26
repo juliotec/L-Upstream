@@ -74,6 +74,22 @@ pub mod texts;
 pub mod textures;
 pub mod xlink;
 
+/// Made-up game files for other crates' tests (feature `testkit`): small, laid out by hand, none of the game's bytes.
+#[cfg(feature = "testkit")]
+pub mod testkit {
+    /// An after-load graph of the shape the map hold changes ([`crate::ainb::hold`]).
+    #[must_use]
+    pub fn after_load_graph() -> Vec<u8> {
+        crate::ainb::hold::tests::after_load()
+    }
+
+    /// An event flow with one entry point, `Talk`.
+    #[must_use]
+    pub fn event_flow() -> Vec<u8> {
+        crate::evfl::tests::made_up_flow()
+    }
+}
+
 /// A part of a path inside a mod, or of a file the content stage writes: what every system can hold as a name, and
 /// nothing that leaves the folder or names a device (`CON`, `NUL`, `COM1`, ..., with any extension, and with a
 /// superscript digit). `api`'s `disk::part_ok` is this.

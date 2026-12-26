@@ -401,6 +401,7 @@ impl Services {
         e: game_core::watch::MapEvent,
         frame: i64,
     ) {
+        self.map_hold_event(matches!(e, game_core::watch::MapEvent::Loaded { .. }));
         let (id, payload) = match e {
             game_core::watch::MapEvent::Loading { from } => {
                 (EventId::GameMapLoading, MapLoading { frame, from: (!from.is_empty()).then_some(from) }.to_value())
@@ -426,7 +427,8 @@ impl Services {
         };
         let maps =
             !listens(self, EventId::GameMapLoading).is_empty() || !listens(self, EventId::GameMapLoaded).is_empty();
-        let maps = maps && self.feature_by_name("game.mapLoading");
+        // (and while a map's hold is open, for the end of its load)
+        let maps = (maps || self.map_hold_open()) && self.feature_by_name("game.mapLoading");
         let saves = !listens(self, EventId::GameSaveWriting).is_empty() && self.feature_by_name("game.saveWriting");
         let pauses = !listens(self, EventId::GamePaused).is_empty();
         let songs = !listens(self, EventId::GameSongPlayed).is_empty() && self.feature_by_name("game.songPlayed");
@@ -481,6 +483,10 @@ impl Services {
             for e in game_core::watch::maps_poll(main) {
                 self.map_event(main, scripts, e, frame);
             }
+        }
+        // (a load that ended with no map is told by no event: its holds end with it)
+        if !game_core::watch::maps_loading(main) {
+            self.map_hold_no_map();
         }
         if saves {
             // (each request its own event: two in a frame, two)
@@ -659,6 +665,10 @@ impl GameApi for Services {
 
     fn pause(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
         self.game_pause(cx)
+    }
+
+    fn hold_map(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
+        self.map_hold_take(cx)
     }
 }
 

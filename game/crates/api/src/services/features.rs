@@ -221,9 +221,20 @@ fn fixed() -> &'static Fixed {
 }
 
 /// Features whose answer can change at any time: the network's (the host says whether its engine is up) and the
-/// shape casts' (their classes are read from the game's memory, there once the game has made them: `game_core::rays`).
+/// shape casts' (their classes are read from the game's memory, there once the game has made them: `game_core::rays`),
+/// and the map hold's (a rebuild while the game runs may give the game its own files again: `crate::map_hold`).
 fn live(name: &str) -> bool {
-    is_member(name, "net") || is_member(name, "ipc") || SHAPE_CASTS.contains(&name)
+    is_member(name, "net") || is_member(name, "ipc") || SHAPE_CASTS.contains(&name) || name == HOLD_MAP
+}
+
+/// The map hold's feature (`crate::map_hold`).
+const HOLD_MAP: &str = "game.holdMap";
+
+/// Whether this build has the game's side of a map's hold: the map watch's loads, and the game's flags the after-load
+/// graph waits on.
+fn hold_here() -> bool {
+    use game_core::state::field as st;
+    state_has(st::LOADING | st::MAP) && game_core::locations::Location::flags_setBool.func().is_some()
 }
 
 /// The casts and overlaps of a shape (`game_core::rays::SHAPES`).
@@ -232,12 +243,16 @@ const SHAPE_CASTS: [&str; 2] = ["world.cast", "world.overlap"];
 /// The names of the features this game build has, given whether the audio mix knows the game's groups and what the
 /// renderer draws: what the loader's resolve is given at the start, before the services are made (`Hosts::audio`'s
 /// `groups_known`, `Hosts::drawn`). The content stage's declarations are among them: the game runs every loading
-/// mod's content module at the start (`Loader::content_stage`), so a manifest that requires one is met.
+/// mod's content module at the start (`Loader::content_stage`), so a manifest that requires one is met. So is the map
+/// hold, which the start serves only once it knows which mods load (`crate::map_hold`).
 #[must_use]
 pub fn present(audio_groups: bool, drawn: Drawn) -> Vec<String> {
     Feature::ALL
         .iter()
-        .filter(|f| named(f.name(), f.kind(), audio_groups, drawn))
+        .filter(|f| {
+            named(f.name(), f.kind(), audio_groups, drawn)
+                || (f.name() == HOLD_MAP && crate::map_hold::may_be_served() && hold_here())
+        })
         .map(|f| f.name().to_owned())
         .collect()
 }
@@ -421,6 +436,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "game.state" | "game.after" | "game.saveWriting" => state_has(st::MODE),
         "game.state.timeOfDay" => state_has(st::TIME_OF_DAY),
         "game.mapLoading" | "game.mapLoaded" => state_has(st::LOADING | st::MAP),
+        // (only where the start served it: a loading mod may call it)
+        HOLD_MAP => crate::map_hold::served() && hold_here(),
         "game.flags.set" => game_core::locations::Location::flags_setBool.func().is_some(),
         "game.flags.set.enum" => game_core::locations::Location::flags_setEnum.func().is_some(),
         "game.pause" => state_has(st::MODE) && game_core::pause::features() & game_core::pause::feature::HOLD != 0,
@@ -727,6 +744,19 @@ mod tests {
         assert!(!PREVIEW_ABSENT.contains(&"world.ray"));
         assert!(!named("world.ray", FeatureKind::Function, false, Drawn::default()));
         assert!(!named("world.rayAll", FeatureKind::Function, false, Drawn::default()));
+    }
+
+    /// The map hold is served only once the start knows its mods, after a manifest's `requires` is checked: a mod that
+    /// requires it is met by a build that can serve it, and `has()` is asked again each time, for a rebuild may give
+    /// the game its own files back.
+    #[test]
+    fn a_manifest_may_require_the_map_hold_the_start_has_not_served_yet() {
+        let required = || present(false, Drawn::default()).iter().any(|n| n == HOLD_MAP);
+        assert!(!required(), "a build without the game's flags");
+        host_sys::fake::set_build("", game_core::layout::queries::BUILD);
+        game_core::locations::fake::set_for_build(game_core::layout::queries::BUILD);
+        assert!(required(), "the supported build");
+        assert!(fixed().live.get(Feature::by_name(HOLD_MAP).unwrap()), "asked each time");
     }
 
     /// What the renderer does not draw in this build is absent, so `has()` says so and the calls throw

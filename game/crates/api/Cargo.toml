@@ -79,6 +79,8 @@ schema.workspace = true
 ts-transform.workspace = true
 
 [dev-dependencies]
+# (its made-up game files: the map hold's test in loader/tests.rs)
+content = { workspace = true, features = ["testkit"] }
 host-sys = { workspace = true, features = ["fake"] }
 # (the animation and event files laid out by hand: loader/tests.rs)
 content = { workspace = true, features = ["testkit"] }

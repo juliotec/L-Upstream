@@ -561,6 +561,15 @@ pub trait SizeHost {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HostSizes;
 
+impl Fit {
+    /// Whether the table the game reads has the room each file served needs: the merged one is served, or the game's
+    /// own fits them all.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.served || self.table.is_none()
+    }
+}
+
 impl SizeHost for HostSizes {
     fn game_table(&self) -> Option<String> {
         let entries = host_sys::romfs::list("System/Resource")?;
@@ -613,6 +622,8 @@ pub struct Fit {
     pub key: String,
     /// The merged table (decoded), `None` when the game's fits every file as it is.
     pub table: Option<Vec<u8>>,
+    /// Whether the merged table was written and is served ([`crate::layers::Builder::fit_sizes`]).
+    pub served: bool,
     /// Mods' tables read.
     pub tables: usize,
     /// Their entries merged in.

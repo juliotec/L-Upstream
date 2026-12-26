@@ -191,3 +191,30 @@ keeps running under it, so `camera.state()` and an override work, and the right 
 keeps the controller (`pad.intercept`)."""
 returns = { type = "GamePause", doc = "The pause, live until it is released or the mod stops." }
 throws = ["LimitError"]
+
+[[function]]
+name = "holdMap"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Keeps the game's loading screen up after a map has loaded, so what the mod puts in the map (its actors, its \
+models, its music) is there before the player sees it. Taken while a map loads (from `mapLoading`) or at its \
+`mapLoaded`: the map is loaded then (actors can be spawned, `actors.list()` sees them), Link and the world are held \
+still under the screen, with `state().loading` already false. `state().mode` isn't always `play` there: it is `title` \
+over a save loaded from the title, and `movie` while a travel's arrival waits, so a call that needs play (a write, this \
+module's `after`) may have to wait until the screen has gone. The screen goes when every hold of that load is released, the \
+mods holding it stop, or 10 seconds after `mapLoaded` (a warning in the log); then the game goes on as it does after \
+any load. A hold taken at any other time, or after the screen went, is ContextError. Needs the map watch: the mod \
+listens to `mapLoading` or `mapLoaded`. Any number of mods may hold one load (no claim), 32 holds in all. A load \
+that arrives by a travel's arrival event (a doorway's walk in, on every map; a new game that begins at an arrival \
+point) is held by that event: it waits black at its start and fades in once the holds are let go. A load that opens \
+with another event is not held: a new game's own opening, a story scene, a warp song's or Farore's Wind's landing. The \
+map shows as the game has it, the hold keeps nothing up, and the log names the event. The game's side of the hold (its after-load graph, a flag and the arrival's wait) is served only at a \
+start where a loading mod may call this: it asks for `state.write`, and its manifest's `requires` lists `game.holdMap` \
+or its scripts name `holdMap`. A call made only from `node_modules/`, or by a name built as the script runs, does not \
+count by itself: list it in `requires`, or name `holdMap` in the mod's own scripts. Every other start is the game's own, and `has("game.holdMap")` is false there, as it is when the game's files \
+could not be changed (another mod's after-load graph of another shape: the log says why) and, for a first call added \
+while the game runs, until the next start. `LONGSHOT_MAP_HOLD=0` leaves it out always. Where \
+it is left out, the call is NotAvailableError."""
+returns = { type = "MapHold", doc = "The hold, live until it is released, its load's screen goes, or the mod stops." }
+throws = ["ContextError", "LimitError"]

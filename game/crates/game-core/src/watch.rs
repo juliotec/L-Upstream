@@ -131,6 +131,13 @@ pub fn maps_on(main: &MainThread) -> bool {
     MAPS.borrow(main).on
 }
 
+/// Whether the last poll saw a load under way (false while not watched).
+#[must_use]
+pub fn maps_loading(main: &MainThread) -> bool {
+    let w = MAPS.borrow(main);
+    w.on && w.was_loading
+}
+
 /// What the map loads did since the last poll (`game_watch_maps_poll`): a load began, ended, or both (a load first).
 /// Nothing while not watched, or before the game's flags exist.
 #[must_use]

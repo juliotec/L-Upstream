@@ -486,7 +486,7 @@ impl Builder<'_> {
     pub fn fit_sizes(&mut self, host: &dyn SizeHost, cache_dir: &Path) -> Option<Fit> {
         let t0 = host_sys::time::now_ns();
         self.table.served.retain(|s| !(s.whole && restbl::is_size_table(&s.key)));
-        let fit = match restbl::fit(&self.table, host) {
+        let mut fit = match restbl::fit(&self.table, host) {
             Ok(Some(fit)) => fit,
             Ok(None) | Err(FitError::NoGameTable) => return None,
             Err(e @ FitError::GameTableUnread(_)) => {
@@ -497,12 +497,11 @@ impl Builder<'_> {
                 return None;
             }
         };
-        let mut served = false;
         if let Some(bytes) = &fit.table {
             let path = restbl::merged_path(cache_dir);
             if host.write_zs(&path, bytes) {
                 self.serve(&fit.key, &path, true);
-                served = true;
+                fit.served = true;
             } else {
                 host_sys::log::info(&format!(
                     "mods: cannot write {}: the last mod's own table is served, if one has it",
@@ -520,7 +519,7 @@ impl Builder<'_> {
             fit.estimated,
             fit.members,
             fit.packs,
-            if served { ", served from modcache" } else { ": the game's fits" },
+            if fit.served { ", served from modcache" } else { ": the game's fits" },
         ));
         Some(fit)
     }
@@ -1277,6 +1276,7 @@ mod tests {
         b.add(&key(GAME_TABLE), Path::new("/m0/sizes.zs"), GAME_TABLE, 9, 0, false, 0);
         let fit = b.fit_sizes(&h, Path::new("/g/modcache")).unwrap();
         assert_eq!((fit.merged, fit.raised), (1, 1));
+        assert!(fit.served && fit.holds());
         b.publish();
         let merged = PathBuf::from("/g/modcache/rsizetable.zs");
         assert_eq!(layers.resolve(GAME_TABLE), Some(merged.clone()), "the merged table, not the mod's");
@@ -1286,6 +1286,26 @@ mod tests {
         let t = crate::restbl::Restbl::parse(&written[0].1).unwrap();
         assert_eq!((t.get("Model/A.bfres"), t.get("Sound/B.bars")), (Some(6016), Some(9)));
         assert!(host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("served from modcache")));
+    }
+
+    /// A merged table that cannot be written is not served: the files that need it do not have their room.
+    #[test]
+    fn a_merged_table_that_cannot_be_written_holds_nothing() {
+        use crate::restbl::tests::{FakeSizes, GAME_TABLE, table};
+        let mut h = FakeSizes { table: Some(GAME_TABLE.to_owned()), full: true, ..FakeSizes::default() };
+        h.game.insert(GAME_TABLE.to_owned(), table(&[("A.bfres", 3000)], &[], 160));
+        h.game.insert("A.bfres".to_owned(), vec![0; 1000]);
+        let layers = Box::new(Layers::new());
+        let mut b = layers.builder();
+        b.add(&key("A.bfres"), Path::new("/m0/A.bfres"), "A.bfres", 2000, 0, false, 0);
+        let fit = b.fit_sizes(&h, Path::new("/c")).unwrap();
+        assert!(fit.table.is_some() && !fit.served && !fit.holds());
+        b.publish();
+        assert_eq!(layers.resolve(GAME_TABLE), None);
+        // (a file as large as the game's: its own table fits)
+        let mut b = layers.builder();
+        b.add(&key("A.bfres"), Path::new("/m0/A.bfres"), "A.bfres", 1000, 0, false, 0);
+        assert!(b.fit_sizes(&h, Path::new("/c")).unwrap().holds());
     }
 
     #[test]

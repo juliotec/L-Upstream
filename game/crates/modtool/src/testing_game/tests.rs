@@ -10157,3 +10157,207 @@ rewards.add({ where: { location: "KokiriForest/00a1b2c3d4e5f607" }, give: { item
     assert_eq!(status_of(&r, "beside a mod that shares them").status, Status::Passed, "{r:#?}");
     assert_eq!(status_of(&r, "a mod that holds them alone").status, Status::Passed, "{r:#?}");
 }
+
+#[test]
+fn game_hold_map_is_served_in_the_fake_game_whose_mod_calls_it() {
+    // (the game serves holdMap only at a start whose loading mods may call it; the tested mod is such a mod)
+    let s = Scratch::new("hold-map");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { has } from "longshot";
+import { holdMap, mapLoaded } from "longshot/game";
+import log from "longshot/log";
+mapLoaded.on(() => {
+  log.info(`has ${has("game.holdMap")}`);
+  const h = holdMap();
+  h.release();
+  log.info("let go");
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "the map held": async (game, assert) => {
+    game.enterMap("HyruleField_Child");
+    await game.frames(1);
+    game.enterMap("KokiriForest_Child");
+    await game.frames(130);
+    assert.deepEqual(game.logs.map((l) => l.text), ["has true", "let go"]);
+  },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the map held").status, Status::Passed, "{r:#?}");
+}
+
+/// A hold in the fake game lasts as in the game: over the frames its mod takes, with a second one taken meanwhile, for
+/// 10 seconds at most; and a load that ends with no map (back to the title) ends its holds, none is taken there.
+#[test]
+fn game_hold_map_lasts_in_the_fake_game_until_it_is_released_or_its_time_is_up() {
+    let s = Scratch::new("hold-map-frames");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { flags, frame, holdMap, mapLoaded, mapLoading } from "longshot/game";
+import log from "longshot/log";
+let n = -1;
+let holds = [];
+const take = (when) => {
+  try {
+    holds.push(holdMap());
+    log.info(`${when}: held`);
+  } catch (e) {
+    log.info(`${when}: ${e.name}`);
+  }
+};
+const held = () => flags.get("Longshot_MapHold");
+mapLoading.on(() => {
+  n = -1;
+  holds = [];
+  take("loading");
+});
+mapLoaded.on(({ map }) => {
+  if (map === "KokiriForest_Child") n = 0;
+});
+frame.on(() => {
+  if (n < 0) return;
+  n += 1;
+  if (n === 5) take("5 frames on");
+  if (n === 6) holds[0].release();
+  if (n === 10) log.info(`one left: ${held()}`);
+  if (n === 11) holds[1].release();
+  if (n === 15) {
+    log.info(`none left: ${held()}`);
+    take("after");
+  }
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import { holdMap } from "longshot/game";
+const said = (game) => game.logs.map((l) => l.text);
+const load = async (game, map) => {
+  game.setState({ loading: true });
+  await game.frames(3);
+  game.setState({ map, loading: false });
+};
+export default {
+  "held over its frames": async (game, assert) => {
+    game.enterMap("HyruleField_Child");
+    await game.frames(2);
+    await load(game, "KokiriForest_Child");
+    await game.frames(30);
+    assert.deepEqual(said(game), [
+      "loading: held", "5 frames on: held", "one left: 1", "none left: 0", "after: ContextError",
+    ]);
+  },
+  "ten seconds at most": async (game, assert) => {
+    game.enterMap("HyruleField_Child");
+    await game.frames(2);
+    await load(game, "Market_Child");
+    await game.frames(590);
+    assert.equal(game.flag("Longshot_MapHold"), 1);
+    await game.frames(20);
+    assert.equal(game.flag("Longshot_MapHold"), 0);
+  },
+  "none on the title": async (game, assert) => {
+    game.enterMap("HyruleField_Child");
+    await game.frames(2);
+    // (the way to that map from the last test's was a load too)
+    const before = said(game).length;
+    game.setState({ loading: true });
+    await game.frames(3);
+    assert.deepEqual(said(game).slice(before), ["loading: held"]);
+    game.toTitle();
+    await game.frames(2);
+    let threw = "nothing";
+    try {
+      holdMap();
+    } catch (e) {
+      threw = e.name;
+    }
+    assert.equal(threw, "ContextError");
+  },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    for name in ["held over its frames", "ten seconds at most", "none on the title"] {
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{name}: {r:#?}");
+    }
+}
+
+#[test]
+fn game_hold_map_is_not_served_in_the_fake_game_where_the_game_would_not_serve_it() {
+    // (the loader's rule: no loading mod asks state.write with a script naming holdMap, so the game would not serve
+    // it: a mod reaching it by a name it builds, or one without state.write, finds it absent in its tests too)
+    let hold = |name: &str, permissions: &str, call: &str, threw: &str| {
+        let s = Scratch::new(name);
+        s.write(
+            "mod.toml",
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": {permissions} }}"#
+            )),
+        );
+        s.write(
+            "src/main.js",
+            format!(
+                r#"
+import {{ has }} from "longshot";
+import * as game from "longshot/game";
+import log from "longshot/log";
+game.mapLoaded.on(() => {{
+  log.info(`has ${{has("game." + "{call}")}}`);
+  try {{
+    game["{call}"]().release();
+    log.info("held");
+  }} catch (e) {{
+    log.info(`threw ${{e.name}}`);
+  }}
+}});
+"#
+            ),
+        );
+        s.write(
+            "test/t.test.js",
+            format!(
+                r#"export default {{
+  "the map not held": async (game, assert) => {{
+    game.enterMap("HyruleField_Child");
+    await game.frames(1);
+    game.enterMap("KokiriForest_Child");
+    await game.frames(130);
+    assert.deepEqual(game.logs.map((l) => l.text), ["has false", "threw {threw}"]);
+  }},
+}};
+"#
+            ),
+        );
+        let r = run_dir(&s, None);
+        assert_eq!(status_of(&r, "the map not held").status, Status::Passed, "{name}: {r:#?}");
+    };
+    // (state.write, but its script never names it: the name built as it runs)
+    hold("hold-map-unnamed", r#"["state.read", "state.write"]"#, r#"hold" + "Map"#, "NotAvailableError");
+    // (its script names it, without state.write: not served, has() false; its call refused for the permission first,
+    // as the game refuses it)
+    hold("hold-map-no-write", r#"["state.read"]"#, "holdMap", "PermissionError");
+}

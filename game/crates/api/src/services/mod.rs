@@ -70,6 +70,7 @@ pub mod items;
 mod lock_on;
 pub mod longshot;
 pub mod map;
+pub mod map_hold;
 pub mod materials;
 pub mod memory;
 pub mod menu_flow;
@@ -184,6 +185,7 @@ pub struct Services {
     notice_owners: RefCell<notices::Owners>,
     dev: RefCell<dev::Dev>,
     camera: RefCell<camera::CameraService>,
+    map_holds: RefCell<map_hold::MapHolds>,
     input: RefCell<input::InputService>,
     items: RefCell<items::ItemsService>,
     rules: RefCell<rules::RulesService>,
@@ -294,6 +296,7 @@ impl Services {
             notice_owners: RefCell::default(),
             dev: RefCell::default(),
             camera: RefCell::default(),
+            map_holds: RefCell::default(),
             input: RefCell::default(),
             items: RefCell::new(items::ItemsService::with_path(items_file)),
             rules: RefCell::default(),

@@ -197,6 +197,7 @@ mod tests {
             file: Some(file.to_owned()),
             create,
             replace: false,
+            own: false,
         }
     }
 

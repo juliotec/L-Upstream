@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use super::view::{PassPatches, StageView};
-use super::{LayerSource, Loader, NO_ROOM, SharedArchives, build_layers, log, same_path};
+use super::{Built, LayerSource, Loader, NO_ROOM, SharedArchives, build_layers, log, same_path};
 use crate::call::ModId;
 use crate::disk::Disk;
 use crate::services::Services;
@@ -134,6 +134,7 @@ struct Inputs {
     cache_dir: PathBuf,
     sources: Vec<LayerSource>,
     start_sizes: Option<Option<Vec<u8>>>,
+    start_hold: bool,
     /// (tests) The changed paths held back, by their path under the RomFS, in place of the size table's check.
     #[cfg(test)]
     hold_only: Option<Vec<String>>,
@@ -295,8 +296,9 @@ impl Inputs {
                 return Err(Wait::Failed);
             }
         };
-        let (_, _, merged, mut archives) =
-            build_layers(disk, &self.cache_dir, sources, Some(&serving.from), &mut b, Some(host.rom()));
+        let running = Some((serving.from.as_slice(), self.start_hold));
+        let Built { merged, mut archives, hold, arrivals, .. } =
+            build_layers(disk, &self.cache_dir, sources, running, &mut b, Some(host.rom()));
         let changes = b.changes();
         let held: Vec<Held> = self
             .held_back(&b, &changes)
@@ -378,6 +380,17 @@ impl Inputs {
             log(&format!("mods: hot reload: and {} more paths changed", lines - HOT_LINES));
         }
         b.publish();
+        // (only now: a rebuild that waits for the next start changes nothing of what is served)
+        let kept = |key: &str| held.iter().any(|h| h.key == key);
+        let arrivals = arrivals.map(|a| a.published(&host.layers().live(), host.rom(), kept));
+        let on = crate::map_hold::served_again(
+            hold,
+            self.start_hold,
+            crate::map_hold::served(),
+            held.iter().any(|h| crate::map_hold::is_file(&h.key)),
+            reverted.iter().any(|k| crate::map_hold::is_file(k)),
+        );
+        crate::map_hold::publish(on, arrivals);
         let held_count = held.len();
         serving.held = held;
         serving.reverted = reverted;
@@ -696,6 +709,7 @@ impl Loader {
                 cache_dir: self.cfg.cache_dir.clone(),
                 sources: self.layer_sources(),
                 start_sizes: self.start_sizes.clone(),
+                start_hold: self.start_hold,
                 #[cfg(test)]
                 hold_only: self.hold_only.clone(),
             },

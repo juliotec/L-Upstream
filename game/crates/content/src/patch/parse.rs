@@ -1385,6 +1385,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
         file: file_member.and_then(Value::as_str).map(str::to_owned),
         create: create == Some(&Value::Bool(true)),
         replace: replace == Some(&Value::Bool(true)),
+        own: false,
     })
 }
 

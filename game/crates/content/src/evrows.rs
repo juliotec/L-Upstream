@@ -49,6 +49,14 @@ fn starts(row: &Node) -> Option<(&str, &str)> {
     Some((name, row.get("EntryPointName").and_then(Node::text).unwrap_or(ENTRY_POINT)))
 }
 
+/// The events of the EventSetting table `settings` that start in the flow `flow` (its file's name with no extension),
+/// each with the entry point it starts at.
+#[must_use]
+pub fn events_of(settings: &Document, flow: &str) -> BTreeMap<String, String> {
+    let at = |row: &Node| starts(row).filter(|(f, _)| *f == flow).map(|(_, entry)| entry.to_owned());
+    rows(settings).into_iter().filter_map(|(id, row)| Some((id.to_owned(), at(row)?))).collect()
+}
+
 /// The texts of a row's `SubFlowList`.
 fn listed(row: &Node) -> impl Iterator<Item = &str> {
     row.get("SubFlowList").and_then(Node::as_array).into_iter().flatten().filter_map(Node::text)
@@ -166,6 +174,19 @@ mod tests {
     }
     fn changed(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_events_that_start_in_a_flow_whatever_their_names() {
+        let settings = table(&[
+            ("Arrive", &[("FlowchartFileName", file("Arrive"))]),
+            ("FromField_ToCity", &[("FlowchartFileName", file("Arrive")), ("EntryPointName", Node::string("City"))]),
+            ("Arrive_02", &[("FlowchartFileName", file("Arrive_02"))]),
+            ("NoFlow", &[]),
+        ]);
+        let events = events_of(&settings, "Arrive");
+        let events: Vec<(&str, &str)> = events.iter().map(|(e, at)| (e.as_str(), at.as_str())).collect();
+        assert_eq!(events, [("Arrive", ENTRY_POINT), ("FromField_ToCity", "City")]);
     }
 
     #[test]

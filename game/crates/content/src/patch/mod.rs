@@ -436,6 +436,10 @@ pub struct Patch {
     /// A texts patch's `"replace"`: its sets change only labels the file has (a label it lacks is an op that does not
     /// apply, not a label added). A mod's game language's texts are these (docs/modding/i18n.md#game-languages).
     pub replace: bool,
+    /// Longshot's own patch (the map hold's): set by the merge for a file named under [`crate::merge::OWN`], never
+    /// read from a patch's JSON. A flow patch's check of its may route back through an action that waits frames
+    /// ([`crate::evfl`]: a hold, not a loop that freezes the game), and its new events are named `longshot.<id>`.
+    pub own: bool,
 }
 
 /// Why a patch file is refused. Each message is the C's: where (a line of the file, or the op's number), then what.

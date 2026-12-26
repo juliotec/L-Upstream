@@ -614,6 +614,21 @@ impl Session {
             systems.chain(stand_ins).chain(added).map(|(i, m)| (ModId::new(i), Arc::clone(m))).collect()
         };
         resolved.push((id.clone(), Arc::clone(&manifest)));
+        // (game.holdMap served as the game serves it: at a start one of whose loading mods may call it, by the
+        // loader's own rule; the stand-ins run the test's functions, no script of theirs)
+        {
+            let mut g = self.game.borrow_mut();
+            let disk = api::disk::OsDisk;
+            let folders = std::iter::once((&manifest, &root))
+                .chain(g.systems.iter().filter(|m| !m.off).map(|m| (&m.manifest, &m.root)))
+                .chain(g.added.iter().filter(|a| a.side != Side::Off).map(|a| (&a.manifest, &a.root)));
+            let wanted = folders.into_iter().any(|(m, r)| api::loader::folder_may_hold_map(m, &disk, r));
+            api::map_hold::serve_in_fake_game(wanted);
+            // (and its flag, which the game's own flag list has at such a start: a hold is kept by it)
+            if wanted && g.world.flag(content::ainb::hold::FLAG).is_none() {
+                g.world.set_flag(content::ainb::hold::FLAG, &super::world::FlagValue::Bool(false));
+            }
+        }
         self.services.set_resolved(resolved);
         let new_game = !std::mem::replace(&mut self.game.borrow_mut().new_game_begun, true);
         if new_game {

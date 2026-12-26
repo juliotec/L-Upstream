@@ -128,7 +128,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `pause`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -199,6 +199,23 @@ Holds the game still (a photo mode's pause): the world, Link and the game's cloc
 | Since | 0.1 |
 | Feature | `game.pause` |
 | Returns | [GamePause](#gamepause-handle): The pause, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### holdMap()
+
+```
+holdMap() -> MapHold
+```
+
+Keeps the game's loading screen up after a map has loaded, so what the mod puts in the map (its actors, its models, its music) is there before the player sees it. Taken while a map loads (from `mapLoading`) or at its `mapLoaded`: the map is loaded then (actors can be spawned, `actors.list()` sees them), Link and the world are held still under the screen, with `state().loading` already false. `state().mode` isn't always `play` there: it is `title` over a save loaded from the title, and `movie` while a travel's arrival waits, so a call that needs play (a write, this module's `after`) may have to wait until the screen has gone. The screen goes when every hold of that load is released, the mods holding it stop, or 10 seconds after `mapLoaded` (a warning in the log); then the game goes on as it does after any load. A hold taken at any other time, or after the screen went, is ContextError. Needs the map watch: the mod listens to `mapLoading` or `mapLoaded`. Any number of mods may hold one load (no claim), 32 holds in all. A load that arrives by a travel's arrival event (a doorway's walk in, on every map; a new game that begins at an arrival point) is held by that event: it waits black at its start and fades in once the holds are let go. A load that opens with another event is not held: a new game's own opening, a story scene, a warp song's or Farore's Wind's landing. The map shows as the game has it, the hold keeps nothing up, and the log names the event. The game's side of the hold (its after-load graph, a flag and the arrival's wait) is served only at a start where a loading mod may call this: it asks for `state.write`, and its manifest's `requires` lists `game.holdMap` or its scripts name `holdMap`. A call made only from `node_modules/`, or by a name built as the script runs, does not count by itself: list it in `requires`, or name `holdMap` in the mod's own scripts. Every other start is the game's own, and `has("game.holdMap")` is false there, as it is when the game's files could not be changed (another mod's after-load graph of another shape: the log says why) and, for a first call added while the game runs, until the next start. `LONGSHOT_MAP_HOLD=0` leaves it out always. Where it is left out, the call is NotAvailableError.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.holdMap` |
+| Returns | [MapHold](#maphold-handle): The hold, live until it is released, its load's screen goes, or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### frame
@@ -7357,6 +7374,24 @@ A handle: an object a call gives the mod, live until `remove()` (also its `[Symb
 | `remove()` | `rules.remove()` |
 | `[Symbol.dispose]()` | `rules.remove()`: `using` ends it |
 
+### MapHold (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The loading screen kept up over a loaded map by the mod (`game.holdMap`). The screen goes when every mod's hold of that load is released. Since 0.1.
+
+#### MapHold.release()
+
+```
+release() -> void
+```
+
+Lets the loading screen go (when no other mod holds it). A second release, or one after the screen went, does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### Action (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. One of the mod's actions: a keybind setting of its manifest, held while its key, or its controller buttons, are down. The player rebinds the key in the mod's settings page. Released (its `release()`, a `using` block's end, the mod's stop), it no longer fires. Since 0.1.
@@ -11422,6 +11457,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.flags.text` | function |
 | `game.flagsChanged` | event |
 | `game.frame` | event |
+| `game.holdMap` | function |
 | `game.mapLoaded` | event |
 | `game.mapLoading` | event |
 | `game.pause` | function |

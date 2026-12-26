@@ -443,7 +443,13 @@ impl Rom for HostRom {
     }
 }
 
-/// A typed patch file of a mod's.
+/// The name a patch Longshot makes itself is under (the map hold's, `api::map_hold`): a mod's patches are named by
+/// their paths in its folder (`patches/x.json`, `content/patches/x.json`), never this. It is applied at a mod's layer
+/// (the top one, for the order) but is no mod's: its lines name Longshot, it counts for no mod, and its
+/// [`crate::patch::Patch::own`] is set.
+pub const OWN: &str = "longshot/";
+
+/// A typed patch file of a mod's (or Longshot's own, named under [`OWN`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchFile {
     /// Its mod's layer.
@@ -643,6 +649,9 @@ pub struct Merged {
     /// The new actors left out (a mesh whose model is not made), by their game names: no row, placement or pack of
     /// theirs is served, so a mod's name for one must not resolve either.
     pub not_added: BTreeSet<String>,
+    /// Longshot's own patches' counts ([`OWN`]): no mod's, never shown, for the one that made them to tell whether
+    /// they are served.
+    pub own: Count,
 }
 
 pub use crate::plan::is_zs;
@@ -982,6 +991,20 @@ fn actor_used<'n>(kind: PatchKind, op: &PatchOp, names: &'n BTreeSet<String>) ->
 impl Step<'_, '_, '_> {
     fn count(&mut self, layer: usize) -> &mut Count {
         self.out.counts.entry(layer).or_default()
+    }
+
+    /// A patch file's counts: its mod's; Longshot's own ([`OWN`]) counts for no mod ([`Merged::own`]), so the
+    /// Mods tab never says a mod's patch failed for one of Longshot's.
+    fn count_of(&mut self, f: &PatchFile) -> &mut Count {
+        if f.name.starts_with(OWN) {
+            return &mut self.out.own;
+        }
+        self.count(f.layer)
+    }
+
+    /// Who a patch file's lines name: its mod, or Longshot for its own ([`OWN`]), whatever layer it is applied at.
+    fn by(&self, f: &PatchFile) -> String {
+        if f.name.starts_with(OWN) { "Longshot".to_owned() } else { (self.names)(f.layer) }
     }
 
     fn say(&mut self, line: &str) {
@@ -2049,13 +2072,9 @@ impl Step<'_, '_, '_> {
                 }
                 Err(e) => {
                     for &i in &index {
-                        let layer = parts.patches[reads[i].file].layer;
-                        self.count(layer).patch_failed += 1;
-                        let line = format!(
-                            "{}'s {}: {target} is no BYML file ({e})",
-                            (self.names)(layer),
-                            parts.patches[reads[i].file].name
-                        );
+                        let f = &parts.patches[reads[i].file];
+                        self.count_of(f).patch_failed += 1;
+                        let line = format!("{}'s {}: {target} is no BYML file ({e})", self.by(f), f.name);
                         self.say(&line);
                     }
                     if wrong.is_empty() {
@@ -2076,12 +2095,7 @@ impl Step<'_, '_, '_> {
         }
         for (k, op) in unmatched {
             let p = &parts.patches[reads[index[k]].file];
-            let line = format!(
-                "{}'s {}: op {}'s \"where\" matches nothing in {target}",
-                (self.names)(p.layer),
-                p.name,
-                op + 1
-            );
+            let line = format!("{}'s {}: op {}'s \"where\" matches nothing in {target}", self.by(p), p.name, op + 1);
             self.say(&line);
         }
         for (k, op) in unsaid {
@@ -2100,7 +2114,7 @@ impl Step<'_, '_, '_> {
             let line = format!(
                 "{}'s {}: op {} names {} in {target}, who takes part only when they are on the map already \
                  (\"create\": true on the op brings them in when they are not, \"create\": false says this is meant)",
-                (self.names)(p.layer),
+                self.by(p),
                 p.name,
                 op + 1,
                 actor.unwrap_or("a character")
@@ -2137,25 +2151,20 @@ impl Step<'_, '_, '_> {
             if !failed.insert(f.patch) {
                 continue;
             }
-            let line = format!(
-                "{}'s {}: op {} does not apply to {target}: {}",
-                (self.names)(p.layer),
-                p.name,
-                f.op + 1,
-                f.why
-            );
+            let line = format!("{}'s {}: op {} does not apply to {target}: {}", self.by(p), p.name, f.op + 1, f.why);
             self.say(&line);
         }
-        for (u, r) in reads.iter().enumerate() {
-            let layer = parts.patches[r.file].layer;
-            if failed.contains(&u) {
-                self.count(layer).patch_failed += 1;
-            }
-            if made.is_some() {
-                self.count(layer).patched += 1;
-            }
+        for &u in &failed {
+            self.count_of(&parts.patches[reads[u].file]).patch_failed += 1;
         }
         made.map(|made| (made, asked))
+    }
+
+    /// The patches `kept` counted as applied: once what they made is served, or put into its pack.
+    fn count_patched(&mut self, kept: &[&Read], parts: &Parts) {
+        for r in kept {
+            self.count_of(&parts.patches[r.file]).patched += 1;
+        }
     }
 
     /// The patches whose layer is below `top` are taken by that layer's whole copy: left out, and said and counted
@@ -2176,10 +2185,10 @@ impl Step<'_, '_, '_> {
                     if !taken.insert(r.file) {
                         continue;
                     }
-                    self.count(p.layer).patch_taken += 1;
+                    self.count_of(p).patch_taken += 1;
                     let line = format!(
                         "{}'s {} is not used: {} (lower in the list) serves {target} whole",
-                        (self.names)(p.layer),
+                        self.by(p),
                         p.name,
                         (self.names)(top)
                     );
@@ -2195,7 +2204,7 @@ impl Step<'_, '_, '_> {
     fn read_patches(&mut self, parts: &Parts, new: &BTreeSet<String>) -> Vec<Read> {
         let mut reads: Vec<Read> = Vec::new();
         for (i, f) in parts.patches.iter().enumerate() {
-            self.count(f.layer).patch_files += 1;
+            self.count_of(f).patch_files += 1;
             let text = match &f.text {
                 Some(t) => Some(t.clone()),
                 None => self.rom.host(&f.host, false),
@@ -2208,12 +2217,14 @@ impl Step<'_, '_, '_> {
                     let line = format!(
                         "{}'s {} is not used: an item op's \"saved\" is a content module's (its patch, with the permission \
                          save.flags)",
-                        (self.names)(f.layer),
+                        self.by(f),
                         f.name
                     );
                     self.say(&line);
                 }
                 Some(Ok(mut patch)) => {
+                    // (Longshot's own, by its name: never by its JSON, which a mod writes)
+                    patch.own = f.name.starts_with(OWN);
                     let mut text = text.unwrap_or_default();
                     // (a file of the mods' that was not made: its op left out, and out of the made file's key)
                     for file in without_absent(&mut patch, &f.name, |file| self.named(file)) {
@@ -2226,13 +2237,13 @@ impl Step<'_, '_, '_> {
                     reads.push(Read { file: i, patch, text, uses_new });
                 }
                 Some(Err(e)) => {
-                    self.count(f.layer).patch_bad += 1;
-                    let line = format!("{}'s {} is not a patch file: {e}", (self.names)(f.layer), f.name);
+                    self.count_of(f).patch_bad += 1;
+                    let line = format!("{}'s {} is not a patch file: {e}", self.by(f), f.name);
                     self.say(&line);
                 }
                 None => {
-                    self.count(f.layer).patch_bad += 1;
-                    let line = format!("{}'s {} cannot be read", (self.names)(f.layer), f.name);
+                    self.count_of(f).patch_bad += 1;
+                    let line = format!("{}'s {} cannot be read", self.by(f), f.name);
                     self.say(&line);
                 }
             }
@@ -2353,7 +2364,7 @@ impl Step<'_, '_, '_> {
         let Some((base, top)) = self.served(source) else {
             for r in group {
                 let p = &parts.patches[r.file];
-                self.count(p.layer).patch_failed += 1;
+                self.count_of(p).patch_failed += 1;
             }
             let line = format!("{source} cannot be read: the patches of {target} are not applied");
             self.say(&line);
@@ -2409,6 +2420,7 @@ impl Step<'_, '_, '_> {
         // the one an older version left in the cache)
         key = mix(key, &made);
         if self.serve(target, key, &made) {
+            self.count_patched(&kept, parts);
             self.record_lists(target, &base, &made, &kept);
             // (a patch taken by a whole copy above it too: its mod's own compound is its answer to it all the same)
             let by: BTreeSet<usize> = group.iter().map(|r| parts.patches[r.file].layer).collect();
@@ -2703,8 +2715,8 @@ impl Step<'_, '_, '_> {
             let from = group.iter().find_map(|r| r.patch.from.as_deref());
             for r in group {
                 let p = &parts.patches[r.file];
-                self.count(p.layer).patch_failed += 1;
-                let who = format!("{}'s {}", (self.names)(p.layer), p.name);
+                self.count_of(p).patch_failed += 1;
+                let who = format!("{}'s {}", self.by(p), p.name);
                 let line = match from {
                     Some(from) => {
                         format!(
@@ -2736,7 +2748,11 @@ impl Step<'_, '_, '_> {
                 apply_quiet(&base, &kept, parts)
             } else {
                 said = true;
-                self.apply(member, member, &base, &kept, parts).map(|(made, _)| made)
+                let made = self.apply(member, member, &base, &kept, parts).map(|(made, _)| made);
+                if made.is_some() {
+                    self.count_patched(&kept, parts);
+                }
+                made
             };
             if let Some(made) = made {
                 self.put(&pack, member, made.into(), true, None);
@@ -3510,6 +3526,31 @@ pub const FILES_MAX: u64 = 1 << 30;
 /// may have refused this one's.
 pub fn put(rom: &dyn Rom, path: &Path, data: &[u8], zs: bool) -> bool {
     holds(rom, path, data, zs) || rom.write(path, data, zs) || holds(rom, path, data, zs)
+}
+
+/// `data`, which Longshot made itself for the file `rel`, written to the cache under the hash of its bytes and served in
+/// the table being built, in the place of what serves `rel`: whether it is. The file the running game is served is
+/// another one unless the bytes are the same, so a rebuild that is not published changes nothing.
+pub fn serve_own(
+    b: &mut Builder<'_>,
+    rom: &dyn Rom,
+    cache_dir: &Path,
+    out: &mut Merged,
+    rel: &str,
+    data: &[u8],
+) -> bool {
+    let path = made_path(&cache_dir.join(FILES_DIR), rel, mix(mix_str(SEED, "longshot own file 1"), data));
+    let there = rom.exists(&path);
+    if !put(rom, &path, data, is_zs(rel)) {
+        return false;
+    }
+    out.written += usize::from(!there);
+    out.served += 1;
+    let key = layers::key(rel);
+    b.path(&key, rel);
+    b.made(&key, Some(&path));
+    out.used.insert(path);
+    true
 }
 
 /// Whether the file at `path` is `data` (a zstd frame of it when `zs`).
@@ -6674,6 +6715,118 @@ mod tests {
         );
         merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
         assert!(b.find(&layers::key("Data/Table.bin")).unwrap().top().unwrap().made);
+    }
+
+    /// Longshot's own patch (named under [`OWN`], applied at the top mod's layer, as `api::map_hold`'s arrival hold
+    /// is): its wait loop applies, its events are Longshot's, and it counts for no mod, a failing op of its neither
+    /// (the Mods tab never blames the top mod for it; its line names Longshot).
+    #[test]
+    fn longshot_s_own_flow_patch_applies_its_hold_and_counts_for_no_mod() {
+        let target = "Event/EventFlow/MadeUp.bfevfl.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), crate::evfl::tests::made_up_flow());
+        let mut parts = Parts::default();
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/tune.json",
+            r#"{"target": "Event/EventFlow/MadeUp.bfevfl.zs", "flow": [
+                {"op": "action", "id": "Tune", "actor": "EventSystemActor", "action": "EventWait", "next": "End1"}]}"#,
+        );
+        let hold = r#"{"target": "Event/EventFlow/MadeUp.bfevfl.zs", "flow": [
+            {"op": "action", "id": "HoldFadeIn", "actor": "UISystemActor", "action": "EventEventFadeIn", "next": "@Talk"},
+            {"op": "action", "id": "HoldWait", "actor": "EventSystemActor", "action": "EventWait",
+             "params": {"Frames": 1, "IsWaitEnd": true}, "next": "HoldFadeIn"},
+            {"op": "branch", "id": "HoldStill", "before": "HoldFadeIn", "flag": "Test.Flag", "then": "HoldWait"},
+            {"op": "action", "id": "HoldFadeOut", "actor": "UISystemActor", "action": "EventEventFadeOut",
+             "next": "HoldWait"},
+            {"op": "branch", "id": "Held", "before": "@Talk", "flag": "Test.Flag", "then": "HoldFadeOut"},
+            {"op": "branch", "id": "Bad", "before": "Nope", "flag": "Test.Flag", "then": "End1"}]}"#;
+        parts.patches.push(PatchFile {
+            layer: 1,
+            name: format!("{OWN}hold.json"),
+            host: "/g/modcache/hold.json".into(),
+            text: Some(hold.as_bytes().to_vec()),
+        });
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        let flow = b.find(&layers::key(target)).and_then(|e| e.served().map(Path::to_owned)).expect("the flow is made");
+        let flow = rom.host(&flow, false).expect("written");
+        let has = |s: &str| flow.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(has("longshot.HoldStill") && has("longshot.Held") && has("longshot.HoldWait"), "the hold, whole");
+        assert!(!has("mod1.Hold"), "Longshot's events, not the top mod's");
+        assert!(has("mod1.Tune"), "the mod's own patch beside it");
+        let c = &out.counts[&1];
+        assert_eq!((c.patch_files, c.patch_failed, c.patched), (1, 0, 1), "the mod's own file alone: {c:?}");
+        let c = &out.own;
+        assert_eq!((c.patch_files, c.patch_failed, c.patched), (1, 1, 1), "Longshot's, one op failed: {c:?}");
+    }
+
+    /// A patch counts as applied once the file it makes is served: one that cannot be written (a full disk) does not.
+    #[test]
+    fn a_patch_whose_file_cannot_be_written_is_not_counted_as_applied() {
+        let target = "Event/EventFlow/MadeUp.bfevfl.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), crate::evfl::tests::made_up_flow());
+        let text = format!(
+            r#"{{"target": "{target}", "flow": [
+            {{"op": "action", "id": "Wait", "actor": "EventSystemActor", "action": "EventWait", "next": "End1"}}]}}"#
+        );
+        let file = |name: String| PatchFile {
+            layer: 1,
+            name,
+            host: "/g/modcache/x.json".into(),
+            text: Some(text.as_bytes().to_vec()),
+        };
+        let parts =
+            Parts { patches: vec![file(format!("{OWN}a.json")), file("patches/b.json".into())], ..Parts::default() };
+        let run = |rom: &MemRom| {
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            let out = merge(&mut b, &parts, rom, Path::new("/g/modcache"), &name);
+            let served = b.find(&layers::key(target)).is_some_and(|e| e.served().is_some());
+            (served, out.own.patched, out.counts[&1].patched)
+        };
+        rom.fail_write.set(true);
+        assert_eq!(run(&rom), (false, 0, 0));
+        rom.fail_write.set(false);
+        assert_eq!(run(&rom), (true, 1, 1), "the disk has room again");
+    }
+
+    /// Longshot's own made file goes under its bytes' hash: a rebuild that is dropped leaves the file served as it
+    /// was, and one that is published is a change of the path.
+    #[test]
+    fn longshots_own_file_is_never_written_over_the_one_served() {
+        let rel = "Sequence/A.ainb";
+        let mut rom = MemRom::default();
+        rom.game.insert(rel.into(), b"game".to_vec());
+        let (cache, key) = (Path::new("/g/modcache"), layers::key(rel));
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        let mut out = Merged::default();
+        assert!(serve_own(&mut b, &rom, cache, &mut out, rel, b"one"));
+        b.publish();
+        let live = layers.resolve(rel).expect("served");
+        assert!(out.used.contains(&live), "a sweep keeps it");
+        layers.enable_rebuilds();
+        for publish in [false, true] {
+            let mut b = layers.rebuild().unwrap();
+            assert!(serve_own(&mut b, &rom, cache, &mut Merged::default(), rel, b"two"));
+            assert_eq!(rom.host(&live, false).as_deref(), Some(&b"one"[..]), "the running game's");
+            assert_eq!(b.changes().iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), [key.as_str()]);
+            if publish {
+                b.publish();
+            }
+        }
+        assert_eq!(rom.host(&layers.resolve(rel).unwrap(), false).as_deref(), Some(&b"two"[..]));
+        // (the same bytes: the same file, no change)
+        let mut b = layers.rebuild().unwrap();
+        assert!(serve_own(&mut b, &rom, cache, &mut Merged::default(), rel, b"two"));
+        assert!(b.changes().is_empty());
+        rom.fail_write.set(true);
+        assert!(!serve_own(&mut b, &rom, cache, &mut Merged::default(), rel, b"three"), "not written: not served");
     }
 
     #[test]

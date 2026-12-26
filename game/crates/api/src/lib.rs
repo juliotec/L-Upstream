@@ -80,6 +80,8 @@ pub mod system_manifests {
     }
 }
 #[cfg(feature = "runtime")]
+pub mod map_hold;
+#[cfg(feature = "runtime")]
 pub mod textures;
 #[cfg(feature = "runtime")]
 pub mod themes;

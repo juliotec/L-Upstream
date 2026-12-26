@@ -3763,6 +3763,8 @@ struct DiskRom {
     /// Files the build made for the PC in place of the game's (a reworded text archive): what
     /// [`content::merge::Rom::game`] serves, not [`content::merge::Rom::game_original`].
     reworded: std::collections::BTreeMap<String, Vec<u8>>,
+    /// The game's files read ([`content::merge::Rom::game`]), every clone's, in their order.
+    game_reads: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl DiskRom {
@@ -3774,6 +3776,7 @@ impl DiskRom {
 
 impl content::merge::Rom for DiskRom {
     fn game(&self, rel: &str) -> Option<Vec<u8>> {
+        self.game_reads.lock().unwrap().push(rel.to_owned());
         let find = |m: &std::collections::BTreeMap<String, Vec<u8>>| {
             m.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.clone())
         };
@@ -8822,10 +8825,11 @@ fn an_emulator_mods_asset_patch_is_not_served_as_a_file() {
         content: None,
         base: Some(PathBuf::from("/p/mods/grass")),
         language: None,
+        holds: false,
     }];
     let layers = content::layers::Layers::new();
     let mut b = layers.builder();
-    let (files, n, _, _) = build_layers(&disk, Path::new("/p/modcache"), &sources, None, &mut b, None);
+    let Built { files, layer: n, .. } = build_layers(&disk, Path::new("/p/modcache"), &sources, None, &mut b, None);
     assert_eq!((files, n), (5, 1));
     assert!(b.find(&content::layers::key("Data/x.bin.lspatch")).is_none(), "never served as a file");
     assert!(b.find(&content::layers::key("Data/x.bin")).is_none(), "no game files read: not applied");
@@ -8836,6 +8840,289 @@ fn an_emulator_mods_asset_patch_is_not_served_as_a_file() {
         b.find(&content::layers::key("Data/w.bin.ips")).is_none()
             && b.find(&content::layers::key("Data/w.bin")).is_none()
     );
+}
+
+/// The map hold (`game.holdMap`'s side of the game: the after-load graph, the flag and the arrival flow) is served only
+/// at a start where a loading mod may call it: a modded start without one gets the game's own graph, never read for a
+/// hold, and no hold flag or arrival patch.
+#[test]
+fn a_modded_start_without_a_mod_that_may_hold_gets_no_map_hold() {
+    let graph = "Sequence/AfterChangeBanc.module.ainb";
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/grass/romfs/Data/y.bin", "y");
+    let mut game = std::collections::BTreeMap::new();
+    game.insert(graph.to_owned(), b"the game's graph".to_vec());
+    game.insert("Data/y.bin".to_owned(), b"game y".to_vec());
+    let rom = DiskRom { disk: Arc::clone(&disk), game, ..Default::default() };
+    let build = |holds: bool, files: bool| {
+        rom.game_reads.lock().unwrap().clear();
+        let sources = [LayerSource {
+            id: "local/grass".into(),
+            switched: false,
+            content: None,
+            base: files.then(|| PathBuf::from("/p/mods/grass")),
+            language: None,
+            holds,
+        }];
+        let layers = content::layers::Layers::new();
+        let mut b = layers.builder();
+        let built = build_layers(&*disk, Path::new("/p/modcache"), &sources, None, &mut b, Some(&rom));
+        assert_eq!(built.layer, usize::from(files));
+        let served = b.find(&content::layers::key(graph)).is_some();
+        let flow = crate::map_hold::ARRIVAL_FLOW;
+        let read = rom.game_reads.lock().unwrap().iter().any(|r| r.eq_ignore_ascii_case(flow));
+        (served, read, built.hold)
+    };
+    // (no mod that may hold: the game's own files, not even read for a hold)
+    assert_eq!(build(false, true), (false, false, false));
+    // (one that may, with files of its own or scripts only: they are read to be changed; these are no flow and no
+    // graph, so they are left as they are, and the hold is not served: `has("game.holdMap")` is false)
+    assert_eq!(build(true, true), (false, true, false));
+    assert_eq!(build(true, false), (false, true, false));
+    let made = disk.list(Path::new("/p/modcache/files")).unwrap_or_default();
+    assert!(made.is_empty(), "nothing made of a file that is not a graph: {made:?}");
+}
+
+/// The tests that publish a map hold change what the game holds for: one at a time.
+static HOLD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const HOLD_GRAPH: &str = "Sequence/AfterChangeBanc.module.ainb";
+const HOLD_EVENTS: &str = "RSDB/EventSetting.Product.1.rstbl.byml.zs";
+
+/// An event table whose events `ids` play the arrivals' flow.
+fn arrival_events(ids: &[&str]) -> Vec<u8> {
+    use content::byml::{Dict, Document, Node};
+    let row = |id: &&str| {
+        let mut d = Dict::new();
+        d.insert("__RowId", Node::string(id));
+        d.insert("FlowchartFileName", Node::string("Work/Event/EventFlow/Dm_SY_BancChangeArrive.evfc"));
+        d.insert("EntryPointName", Node::string("Talk"));
+        Node::Dict(d)
+    };
+    let root = Some(Node::Array(ids.iter().map(row).collect()));
+    Document { big_endian: false, version: 7, root }.write().unwrap()
+}
+
+/// A game with made-up files of the shapes the map hold changes: its after-load graph, its flag list, the arrivals'
+/// flow and the event table, with one arrival (`Arrive_A`).
+fn hold_game(disk: &Arc<MemDisk>) -> DiskRom {
+    use content::byml::{Dict, Document, Node};
+    let dict = |v: Vec<(&str, Node)>| {
+        let mut d = Dict::new();
+        for (k, n) in v {
+            d.insert(k, n);
+        }
+        Node::Dict(d)
+    };
+    let flag = dict(vec![("Hash", Node::UInt(1)), ("DefaultValue", Node::Bool(false))]);
+    let meta = dict(vec![
+        ("AllDataSaveOffset", Node::Int(100)),
+        ("AllDataSaveSize", Node::Int(1000)),
+        ("SaveDataSize", Node::Array(vec![Node::Int(0), Node::Int(0), Node::Int(64)])),
+    ]);
+    let root = dict(vec![("Data", dict(vec![("Bool", Node::Array(vec![flag]))])), ("MetaData", meta)]);
+    let flags = Document { big_endian: false, version: 7, root: Some(root) };
+    let game = std::collections::BTreeMap::from([
+        (HOLD_GRAPH.to_owned(), content::testkit::after_load_graph()),
+        (crate::map_hold::ARRIVAL_FLOW.to_owned(), content::testkit::event_flow()),
+        ("GameData/GameDataList.Product.1.byml.zs".to_owned(), flags.write().unwrap()),
+        (HOLD_EVENTS.to_owned(), arrival_events(&["Arrive_A"])),
+    ]);
+    DiskRom { disk: Arc::clone(disk), game, ..Default::default() }
+}
+
+/// A mod that may hold a map, its files (when it has any) in `/p/mods/hold`.
+fn hold_source(files: bool) -> LayerSource {
+    LayerSource {
+        id: "a/hold".into(),
+        switched: false,
+        content: None,
+        base: files.then(|| PathBuf::from("/p/mods/hold")),
+        language: None,
+        holds: true,
+    }
+}
+
+/// The map hold is served whole or not at all: when the arrivals' flow, the flag list or the graph cannot be written,
+/// there is none, though the others could be, and the graph served is the game's own.
+#[test]
+fn a_map_hold_is_served_only_when_each_of_its_files_is() {
+    let build = |refused: Option<&str>| {
+        let disk = Arc::new(MemDisk::new());
+        let rom = hold_game(&disk);
+        *rom.refuse.lock().unwrap() = refused.map(str::to_owned);
+        let layers = content::layers::Layers::new();
+        let mut b = layers.builder();
+        let built = build_layers(&*disk, Path::new("/g/modcache"), &[hold_source(false)], None, &mut b, Some(&rom));
+        assert_eq!(built.arrivals.is_some(), built.hold);
+        (built.hold, b.find(&content::layers::key(HOLD_GRAPH)).is_some_and(|e| e.served().is_some()))
+    };
+    assert_eq!(build(None), (true, true));
+    for file in ["Dm_SY_BancChangeArrive.bfevfl.zs", "GameDataList.Product.1.byml.zs", "AfterChangeBanc.module.ainb"] {
+        assert_eq!(build(Some(file)), (false, false), "{file} cannot be written");
+    }
+}
+
+/// A rebuild that is not published (a file of it has no room) changes nothing of the running game's hold: not the graph
+/// it is served, nor the arrivals it knows. A published one does, and the arrivals are the served table's.
+#[test]
+fn a_rebuild_changes_the_map_hold_only_once_published() {
+    let _one = HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let disk = Arc::new(MemDisk::new());
+    let rom = hold_game(&disk);
+    let cache = Path::new("/g/modcache");
+    let layers = content::layers::Layers::new();
+    layers.enable_rebuilds();
+    let mut b = layers.builder();
+    let built = build_layers(&*disk, cache, &[hold_source(true)], None, &mut b, Some(&rom));
+    assert!(built.hold);
+    b.publish();
+    crate::map_hold::publish(true, built.arrivals.map(crate::map_hold::Arrivals::at_start));
+    let graph = served(&layers, &disk, HOLD_GRAPH).expect("the hold's");
+    let known = || ["Arrive_A", "Arrive_B"].map(crate::map_hold::holds_event);
+    assert_eq!(known(), [true, false]);
+
+    // (the mod now brings its own graph, another file name in it, and its own event table)
+    let mut own = content::testkit::after_load_graph();
+    let at = own.windows(5).position(|w| w == b"Test\0").expect("the graph's name");
+    own[at..at + 4].copy_from_slice(b"Mine");
+    disk.put(format!("/p/mods/hold/romfs/{HOLD_GRAPH}"), own);
+    disk.put(format!("/p/mods/hold/romfs/{HOLD_EVENTS}"), arrival_events(&["Arrive_B"]));
+    let again = |b: &mut content::layers::Builder<'_>| {
+        let built = build_layers(&*disk, cache, &[hold_source(true)], Some((&[], true)), b, Some(&rom));
+        assert!(built.hold);
+        built.arrivals.expect("the hold's")
+    };
+    let mut b = layers.rebuild().unwrap();
+    let arrivals = again(&mut b);
+    assert!(b.changes().iter().any(|c| c.rel == HOLD_GRAPH), "the graph is a change the size check sees");
+    drop(b);
+    assert!(served(&layers, &disk, HOLD_GRAPH).as_ref() == Some(&graph), "the running game's graph as it was");
+    assert_eq!(known(), [true, false]);
+    // (published with the event table held back: the events are the ones of the table still served)
+    let held = content::layers::key(HOLD_EVENTS);
+    let of = |a: crate::map_hold::Arrivals, kept: &str| a.published(&layers.live(), &rom, |k| k == kept);
+    assert_eq!(of(arrivals, &held), ["Arrive_A".to_owned()].into());
+
+    let mut b = layers.rebuild().unwrap();
+    let arrivals = again(&mut b);
+    b.publish();
+    crate::map_hold::publish(true, Some(of(arrivals, "")));
+    assert!(served(&layers, &disk, HOLD_GRAPH).is_some_and(|g| g != graph));
+    assert_eq!(known(), [false, true]);
+}
+
+/// The size table of [`hold_game`]'s, with an entry for the graph as large as the game's own.
+struct HoldSizes {
+    rom: DiskRom,
+    /// Nothing can be written.
+    full: bool,
+}
+
+impl content::restbl::SizeHost for HoldSizes {
+    fn game_table(&self) -> Option<String> {
+        Some("System/Resource/ResourceSizeTable.Product.111.rsizetable.zs".to_owned())
+    }
+    fn game_zs(&self, _rel: &str) -> Option<Vec<u8>> {
+        let mut out = b"RESTBL".to_vec();
+        for v in [1, 160, 1, 0, content::restbl::crc32(HOLD_GRAPH), 4000] {
+            out.extend_from_slice(&u32::to_le_bytes(v));
+        }
+        Some(out)
+    }
+    fn game_file(&self, rel: &str) -> Option<(String, u64)> {
+        let (name, data) = self.rom.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel))?;
+        Some((name.clone(), data.len() as u64))
+    }
+    fn game_zs_size(&self, rel: &str) -> u64 {
+        self.game_file(rel).map_or(0, |(_, n)| n)
+    }
+    fn host_zs(&self, path: &Path) -> Option<Vec<u8>> {
+        self.rom.disk.get(path)
+    }
+    fn host_zs_size(&self, path: &Path) -> u64 {
+        self.host_size(path).unwrap_or(0)
+    }
+    fn host_size(&self, path: &Path) -> Option<u64> {
+        self.rom.disk.get(path).map(|d| d.len() as u64)
+    }
+    fn prompts_font_entry(&self, entry: u32) -> u32 {
+        entry
+    }
+    fn write_zs(&self, path: &Path, data: &[u8]) -> bool {
+        !self.full && self.rom.disk.write_atomic(path, data)
+    }
+}
+
+/// The hold's graph is larger than the game's, so the size table must give it its room (without, the game never loads
+/// it and no title starts): when the fitted table cannot be written, the start has no hold, and the mod's own files are
+/// served all the same.
+#[test]
+fn a_start_whose_size_table_is_not_served_has_no_map_hold() {
+    let _one = HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let start = |full: bool| {
+        let disk = Arc::new(MemDisk::new());
+        // (a mod with state.write is never "local")
+        script_and_files(&disk, "a/hold", "\"state.write\"", "multiplayer = \"all\"\n");
+        disk.put("/p/mods/a/hold/main.js", "export function start() { game.holdMap(); }");
+        disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/hold\",\"on\":true,\"granted\":[\"state.write\"]}]}");
+        assert!(disk.make_dirs(Path::new("/g/modcache")));
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        let sizes = HoldSizes { rom: hold_game(&disk), full };
+        let layers = content::layers::Layers::new();
+        l.publish_layers(&layers, Some(&sizes.rom), Some((&sizes, Path::new("/g/modcache"))));
+        // (the mod loads and may hold in both: only the table says no)
+        let holders: Vec<String> = l.layer_sources().into_iter().filter(|s| s.holds).map(|s| s.id).collect();
+        assert_eq!(holders, ["a/hold"], "{:?}", host_sys::fake::log_lines());
+        assert!(served(&layers, &disk, "a/hold.bin").is_some(), "the mod's own file");
+        (l.start_hold, served(&layers, &disk, HOLD_GRAPH).is_some())
+    };
+    let refused = || {
+        let why = "the resource size table with its files' sizes could not be served: no hold";
+        host_sys::fake::log_lines().iter().filter(|(_, t)| t.contains(why)).count()
+    };
+    assert_eq!((start(false), refused()), ((true, true), 0), "{:?}", host_sys::fake::log_lines());
+    assert_eq!((start(true), refused()), ((false, false), 1), "{:?}", host_sys::fake::log_lines());
+}
+
+/// A mod may call `game.holdMap` when its manifest requires it, or its scripts name it: its own files, not others' code, declarations, its RomFS
+/// files or hidden folders; a package's too.
+#[test]
+fn a_mod_that_requires_hold_map_or_names_it_in_its_scripts_may_hold() {
+    let disk = MemDisk::new();
+    disk.put("/m/a/mod.toml", "");
+    disk.put("/m/a/src/main.js", "export function start() { game.holdMap(); }");
+    assert!(names_hold_map(&disk, Path::new("/m/a")));
+    disk.put("/m/b/src/main.ts", "export function start() { game.pause(); }");
+    disk.put("/m/b/types/longshot.d.ts", "holdMap(): MapHold;");
+    disk.put("/m/b/node_modules/x/index.js", "game.holdMap()");
+    disk.put("/m/b/romfs/a.js", "holdMap");
+    disk.put("/m/b/.cache/a.js", "holdMap");
+    disk.put("/m/b/notes.txt", "holdMap");
+    assert!(!names_hold_map(&disk, Path::new("/m/b")));
+    let package = |files: &[(&str, &str)]| {
+        names_hold_map_in(files.iter().map(|(n, t)| (n.to_string(), script_file(n).then(|| t.as_bytes().to_vec()))))
+    };
+    assert!(package(&[("mod.toml", ""), ("dist/main.mjs", "await game.holdMap()")]));
+    // (required by the manifest: wherever the call is, when it asks the permission too)
+    let manifest = |permission: &str, requires: &str| {
+        let json = format!(
+            "{{\"id\":\"a/x\",\"name\":\"X\",\"version\":\"1.0.0\",\"api\":\"0.3\",\"runtime\":\"js\",\"entry\":\"main.js\",\
+             \"permissions\":[\"{permission}\"],\"requires\":[{requires}],\"multiplayer\":\"all\"}}"
+        );
+        crate::manifest::parse(json.as_bytes(), crate::manifest::Reader::Player).unwrap()
+    };
+    let may = |m: &ModManifest| folder_may_hold_map(m, &disk, Path::new("/m/b"));
+    assert!(may(&manifest("state.write", "\"game.holdMap\"")));
+    assert!(!may(&manifest("state.read", "\"game.holdMap\"")), "no permission to hold");
+    assert!(!may(&manifest("state.write", "\"game.mapLoaded\"")));
+    // (a .tsx entry is a script as the stage reads it, its call found)
+    disk.put("/m/c/mod.toml", "");
+    disk.put("/m/c/src/main.tsx", "export function start() { game.holdMap(); }");
+    assert!(names_hold_map(&disk, Path::new("/m/c")), "a .tsx entry");
+    assert!(package(&[("mod.toml", ""), ("src/main.tsx", "game.holdMap()")]), "a package's .tsx");
+    assert!(!package(&[("x.d.mts", "holdMap")]), "a declaration file is no script");
+    assert!(!package(&[("dist/main.mjs", "game.pause()"), ("node_modules/a/i.js", "holdMap"), ("x.d.ts", "holdMap")]));
 }
 
 #[test]

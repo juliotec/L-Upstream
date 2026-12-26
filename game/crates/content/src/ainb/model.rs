@@ -723,7 +723,9 @@ impl Out {
     }
 }
 
-#[cfg(test)]
+// (compiled for the `testkit` too: its made-up file, crate::testkit)
+#[cfg(any(test, feature = "testkit"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub(crate) mod tests {
     use super::*;
 

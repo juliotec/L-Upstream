@@ -47,6 +47,8 @@ pub(crate) struct FakeSizes {
     pub undecoded_game: HashSet<String>,
     /// Host paths whose file is present but does not decode.
     pub undecoded_host: HashSet<PathBuf>,
+    /// Nothing can be written.
+    pub full: bool,
 }
 
 impl SizeHost for FakeSizes {
@@ -81,6 +83,9 @@ impl SizeHost for FakeSizes {
         self.font.unwrap_or(entry)
     }
     fn write_zs(&self, path: &Path, data: &[u8]) -> bool {
+        if self.full {
+            return false;
+        }
         self.written.borrow_mut().push((path.to_owned(), data.to_vec()));
         true
     }

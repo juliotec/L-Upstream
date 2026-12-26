@@ -77,7 +77,9 @@
 //! `GameDataName` param with a `:` (an action's, a switch's, a subflow's, or one a params op sets) names a content flag as a check's flag does, and so does a `ChoiceExcludeGameData1`
 //! to `5` param (the flags the game's `EventTriggerExcludeNextTalkChoice` hides the next question's answers by). An op
 //! that does not apply (an event the flow does not have, an id used twice, a flag's `:id` that names no flag, a check
-//! that would route to itself) is left out, the others are applied, and the log and the Mods tab say why.
+//! that would route to itself) is left out, the others are applied, and the log and the Mods tab say why. Longshot's
+//! own patch ([`crate::patch::Patch::own`], the map hold's) alone may route a check back to itself through an action
+//! that waits whole frames (`IsWaitEnd`, `Frames` at least 1): a hold the game plays a frame at a time.
 //!
 //! How the file is written: every byte of the game's file up to its relocation table is kept as it is. The events move
 //! to a longer array after it (the old one left unused), the new events' params (each with its name dictionary, built
@@ -637,6 +639,9 @@ struct Work<'a> {
     checks: &'a std::collections::BTreeSet<String>,
     /// The characters added with no word on `"create"`, by their place in the flow, and the op that added each.
     unsaid: Vec<(usize, usize)>,
+    /// Longshot's own patch ([`crate::patch::Patch::own`]): its check may route back through an action that waits
+    /// frames ([`waits_frames`]), a hold the game plays a frame at a time, not a loop that freezes it.
+    own: bool,
 }
 
 /// A flag named as the mod names its content (`":Sung"` the patching mod's own, `"<mod>:Sung"` another's): its game
@@ -1327,6 +1332,9 @@ impl Work<'_> {
             }
             let k = at - self.f.nevents;
             match &self.nw[k].kind {
+                // (Longshot's own hold: a route that comes back through an action waiting frames is a wait the game
+                //  plays a frame at a time until the flag clears, not a loop forever: not followed)
+                Kind::Action { params, .. } if self.own && waits_frames(params) => {}
                 Kind::Action { next, .. } | Kind::Subflow { next, .. } => {
                     if *next != NONE
                         && let Some(r) = step(usize::from(*next), true, (0, 0))?
@@ -2219,9 +2227,7 @@ pub fn calls(bytes: &[u8]) -> Option<Calls> {
     };
     let mut out = Calls::new();
     for k in 0..f.nentries {
-        // (the names' DIC: its root, then one 16-byte node a name, the name's pointer at +8)
-        let node = usize::try_from(r64(bytes, f.fc + FC_ENTRY_NAMES)).ok()?.checked_add(8 + 16 * (k + 1) + 8)?;
-        let Some(name) = text(node) else { continue };
+        let Some(name) = entry_name(&f, k) else { continue };
         let ent = f.entries + k * ENTRY_SIZE;
         let (list, n) = (r64(bytes, ent + ENTRY_SUBFLOWS), usize::from(r16(bytes, ent + ENTRY_NSUBFLOWS)));
         // (inside the file, flow_read: it fits a usize)
@@ -2229,6 +2235,40 @@ pub fn calls(bytes: &[u8]) -> Option<Calls> {
         out.insert(owned(name), events.filter(|&i| i < f.nevents).filter_map(call).collect());
     }
     Some(out)
+}
+
+/// The name of a flow's entry point `k`, from the names' DIC (its root, then one 16-byte node a name, the name's
+/// pointer at +8).
+fn entry_name<'a>(f: &Flow<'a>, k: usize) -> Option<&'a [u8]> {
+    let dic = usize::try_from(r64(f.b, f.fc + FC_ENTRY_NAMES)).ok()?;
+    let at = dic.checked_add(8 + 16 * (k + 1) + 8)?;
+    f.holds(at as u64, 8).then(|| f.pstr(r64(f.b, at))).flatten()
+}
+
+/// The entry points of the flow in `bytes` (decompressed) that are started from outside it: those `named` (the entry
+/// points the game's events start at) and all the others but those an event of its own calls. One for each event they
+/// start at (of several that start at one event, the first by name), in their names' order. `None` when the flow cannot
+/// be read.
+#[must_use]
+pub fn started(bytes: &[u8], named: &std::collections::BTreeSet<String>) -> Option<Vec<String>> {
+    let f = flow_read(bytes).ok()?;
+    let own = f.pstr(r64(bytes, f.fc + FC_NAME)).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+    let called: std::collections::BTreeSet<String> = calls(bytes)?
+        .into_values()
+        .flatten()
+        .filter_map(|(flow, entry)| (flow.is_empty() || flow == own).then_some(entry))
+        .collect();
+    let mut entries: Vec<(String, u16)> = (0..f.nentries)
+        .filter_map(|k| {
+            let name = String::from_utf8_lossy(entry_name(&f, k)?).into_owned();
+            Some((name, r16(bytes, f.entries + k * ENTRY_SIZE + ENTRY_MAIN)))
+        })
+        .filter(|(name, _)| named.contains(name) || !called.contains(name))
+        .collect();
+    entries.sort();
+    let mut at = std::collections::BTreeSet::new();
+    entries.retain(|(_, first)| at.insert(*first));
+    Some(entries.into_iter().map(|(name, _)| name).collect())
 }
 
 /// A flow made from another file ([`made_from`]).
@@ -2280,6 +2320,7 @@ pub fn made_from(
         checks: &checks,
         unsaid: Vec::new(),
         sent: Vec::new(),
+        own: false,
     };
     let cast = if is_character(source) { w.recast(source, asked)? } else { Recast::default() };
     if named && !cast.changed {
@@ -2319,6 +2360,13 @@ struct Made {
     sent: Vec<(String, Sent)>,
 }
 
+/// Whether a new action's params make it wait whole frames to its end (`IsWaitEnd` true, `Frames` at least 1, as
+/// the game's `EventWait` takes them): a frame passes each time a route goes through it.
+fn waits_frames(params: &[(String, Param)]) -> bool {
+    let get = |n: &str| params.iter().find(|(k, _)| k == n).map(|(_, v)| v);
+    matches!(get("IsWaitEnd"), Some(Param::Bool(true))) && matches!(get("Frames"), Some(Param::Int(f)) if *f >= 1)
+}
+
 /// One patch's ops applied to the flow in `bytes` (decompressed), its new events named after `prefix` (its mod's id):
 /// what was made, or why the flow was not written (it cannot be read, no op applies, it
 /// would be too large). `game_actors`: how many of its actors are the game's own, `None` for all (no patch before this
@@ -2329,6 +2377,7 @@ fn apply_one(
     prefix: &str,
     checks: &std::collections::BTreeSet<String>,
     game_actors: Option<usize>,
+    own: bool,
     failed: &mut dyn FnMut(usize, String),
 ) -> Result<Made, String> {
     if bytes.len() > MAX {
@@ -2354,6 +2403,7 @@ fn apply_one(
         prefix,
         checks,
         unsaid: Vec::new(),
+        own,
     };
     w.check_links()?;
     let mut done = 0;
@@ -2436,11 +2486,12 @@ pub fn apply(bytes: &[u8], uses: &[PatchUse<'_>], mod_id: &dyn Fn(i32) -> String
     let (mut unsaid, mut said) = (Vec::new(), std::collections::BTreeSet::new());
     let mut words: std::collections::BTreeMap<(usize, u32), (String, Vec<Word>)> = std::collections::BTreeMap::new();
     for (u, used) in uses.iter().enumerate() {
-        let prefix = mod_id(used.layer);
+        // (Longshot's own patch is no mod's: its events are Longshot's, whatever layer it is applied at)
+        let prefix = if used.patch.own { "longshot".to_owned() } else { mod_id(used.layer) };
         let mut failures = Vec::new();
         let base = cur.as_deref().unwrap_or(bytes);
         let failed = &mut |op, why| failures.push(OpFailure { patch: u, op, why });
-        match apply_one(base, &used.patch.ops, &prefix, &checks, game_actors, failed) {
+        match apply_one(base, &used.patch.ops, &prefix, &checks, game_actors, used.patch.own, failed) {
             Ok(made) => {
                 cur = Some(made.flow);
                 checks.extend(made.checks);
@@ -2471,7 +2522,9 @@ pub fn apply(bytes: &[u8], uses: &[PatchUse<'_>], mod_id: &dyn Fn(i32) -> String
     out
 }
 
-#[cfg(test)]
+// (compiled for the `testkit` too: its made-up file, crate::testkit)
+#[cfg(any(test, feature = "testkit"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub(crate) mod tests {
     //! A made-up event flow (BFEVFL 0x400: two actors, a fork and its join, a switch, a subflow, an entry point, params
     //! on three events; nothing of the game), written here as the evfl library lays one out, gets patches through
@@ -2933,6 +2986,30 @@ pub(crate) mod tests {
         Patch::parse(format!(r#"{{"target": "{TARGET}", "flow": [{flow}]}}"#).as_bytes()).expect("a flow patch")
     }
 
+    /// The entry points something outside the flow starts: not one the flow calls itself, unless an event starts there
+    /// too.
+    #[test]
+    fn the_entry_points_started_from_outside_the_flow() {
+        let none = BTreeSet::new();
+        assert_eq!(started(&made_up_flow(), &none).expect("a flow"), ["Talk"], "it comes to no call");
+        // (one that comes to a call of the entry point Talk of `flowchart`)
+        let calling = |flowchart: &str| {
+            let p = patch(&format!(
+                r#"{{"op": "subflow", "id": "Again", "flowchart": "{flowchart}", "entry": "Talk", "next": "End0"}},
+                   {{"op": "branch", "id": "Check", "before": "Start", "flag": "Test.Flag", "then": "Again"}}"#
+            ));
+            let flow = apply(&made_up_flow(), &[PatchUse { patch: &p, layer: 3 }], &names).flow.expect("patched");
+            assert_eq!(calls(&flow).expect("a flow")["Talk"], [(flowchart.to_owned(), "Talk".to_owned())]);
+            flow
+        };
+        assert_eq!(started(&calling("Other"), &none).expect("a flow"), ["Talk"], "another flow's Talk");
+        let own = calling("MadeUp");
+        assert!(started(&own, &none).expect("a flow").is_empty());
+        let named = BTreeSet::from(["Talk".to_owned(), "NotThere".to_owned()]);
+        assert_eq!(started(&own, &named).expect("a flow"), ["Talk"], "an event starts there too");
+        assert!(started(b"no flow", &named).is_none());
+    }
+
     #[test]
     fn an_op_naming_an_id_of_a_later_op_is_named_and_the_order_that_works_applies() {
         let later = r#"
@@ -3372,6 +3449,8 @@ pub(crate) mod tests {
             unsafe { std::alloc::System.dealloc(p, l) }
         }
     }
+    // (in this crate's own test program alone: another program with the `testkit` has an allocator of its own)
+    #[cfg(test)]
     #[global_allocator]
     static COUNTING: Counting = Counting;
     /// The most `f` had allocated at once on this thread, past what was allocated when it began.
@@ -4814,6 +4893,50 @@ pub(crate) mod tests {
         assert!(o.room(100).is_ok());
         assert!(o.room(MAX).is_err(), "a growth past the largest flow is refused");
         assert_eq!(o.b.len(), 100, "and the output is as it was");
+    }
+
+    /// Longshot's own hold (the map hold's arrival, `api::map_hold`): a check whose `then` comes back to it through an
+    /// action that waits frames is a wait the game plays a frame at a time, applied for Longshot's own patch alone and
+    /// named Longshot's; a mod's same patch is refused as before, and so is Longshot's own loop with no wait in it.
+    #[test]
+    fn longshot_s_own_hold_loops_through_a_wait_and_a_mod_s_same_patch_is_refused() {
+        let hold = |wait: &str| {
+            patch(&format!(
+                r#"{{"op": "action", "id": "HoldFadeIn", "actor": "UISystemActor", "action": "EventEventFadeIn",
+                    "params": {{"Length": 1}}, "next": "@Talk"}},
+                   {{"op": "action", "id": "HoldWait", "actor": "EventSystemActor", "action": "EventWait",
+                    "params": {wait}, "next": "HoldFadeIn"}},
+                   {{"op": "branch", "id": "HoldStill", "before": "HoldFadeIn", "flag": "Test.Flag", "then": "HoldWait"}},
+                   {{"op": "action", "id": "HoldFadeOut", "actor": "UISystemActor", "action": "EventEventFadeOut",
+                    "params": {{"Length": 0}}, "next": "HoldWait"}},
+                   {{"op": "branch", "id": "Held", "before": "@Talk", "flag": "Test.Flag", "then": "HoldFadeOut"}}"#
+            ))
+        };
+        let waits = r#"{"Frames": 1, "IsWaitEnd": true}"#;
+        // (a mod's: the wait loop refused, and the hold's entry check with it (its way through the wait and the fade
+        // comes back to the entry point): the arrival not held at all, as the game logged it before this fix)
+        let p = hold(waits);
+        let out = apply(&made_up_flow(), &[PatchUse { patch: &p, layer: 1 }], &names);
+        assert_eq!(out.failures.iter().map(|f| f.op).collect::<Vec<_>>(), vec![2, 4], "{:?}", out.failures);
+        assert!(out.failures.iter().all(|f| f.why.contains("would route to itself")), "{:?}", out.failures);
+        // (Longshot's own: every op applied, its events Longshot's, the wait going back to the check)
+        let mut p = hold(waits);
+        p.own = true;
+        let out = apply(&made_up_flow(), &[PatchUse { patch: &p, layer: 1 }], &names);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+        assert_eq!(out.applied, 5);
+        let (ev, _) = events(&out.flow.unwrap());
+        let by: BTreeMap<&str, u16> = ev.iter().enumerate().map(|(i, e)| (e.name.as_str(), u16_of(i))).collect();
+        let e = |n: &str| &ev[usize::from(by[n])];
+        assert!(!by.keys().any(|n| n.starts_with("modA.")), "no mod's: {:?}", by.keys());
+        assert_eq!(e("longshot.HoldWait").next, by["longshot.HoldStill"], "the wait goes back to the check");
+        assert_eq!(e("longshot.HoldStill").cases[&0], by["longshot.HoldWait"], "set: wait again");
+        assert_eq!(e("longshot.HoldStill").cases[&1], by["longshot.HoldFadeIn"], "clear: the way out");
+        // (Longshot's own with no frame waited in the loop: refused, it would freeze the game)
+        let mut p = hold(r#"{"Frames": 1, "IsWaitEnd": false}"#);
+        p.own = true;
+        let out = apply(&made_up_flow(), &[PatchUse { patch: &p, layer: 1 }], &names);
+        assert_eq!(out.failures.iter().map(|f| f.op).collect::<Vec<_>>(), vec![2, 4], "{:?}", out.failures);
     }
 
     #[test]

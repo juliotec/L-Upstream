@@ -907,6 +907,7 @@ fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp, copied: &mut usize) ->
         file: p.file.clone(),
         create: p.create,
         replace: p.replace,
+        own: p.own,
     };
     if matches!(op.op, OpKind::Set) {
         if patch::apply_counting(doc, &[PatchUse { patch: &single, layer: 0 }], copied).applied == 1 {

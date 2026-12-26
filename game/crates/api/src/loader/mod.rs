@@ -661,6 +661,8 @@ pub struct Loader {
     start_waiting: Vec<String>,
     /// The resource size table the start served (`None` inside: the game's own), what a rebuild holds files to.
     start_sizes: Option<Option<Vec<u8>>>,
+    /// Whether the start served the map hold ([`crate::map_hold`]): a rebuild serves it only then.
+    start_hold: bool,
     /// (tests) The changed paths a rebuild holds back, by their path under the RomFS, in place of the size table's.
     #[cfg(test)]
     hold_only: Option<Vec<String>>,
@@ -1345,6 +1347,7 @@ impl Loader {
             start_failures: Vec::new(),
             start_waiting: Vec::new(),
             start_sizes: None,
+            start_hold: false,
             #[cfg(test)]
             hold_only: None,
             offline: false,
@@ -1854,28 +1857,40 @@ impl Loader {
         if self.watches() {
             layers.enable_rebuilds();
         }
-        let mut b = layers.builder();
-        let sources = self.layer_sources();
-        let (files, layer, merged, archives) =
-            build_layers(self.cfg.disk.as_ref(), &self.cfg.cache_dir, &sources, None, &mut b, rom);
+        let mut sources = self.layer_sources();
+        // (the layers, and with `sizes` the size table fitted to them)
+        let build = |sources: &[LayerSource]| {
+            let mut b = layers.builder();
+            let built = build_layers(self.cfg.disk.as_ref(), &self.cfg.cache_dir, sources, None, &mut b, rom);
+            let served = built.layer > 0 || built.hold;
+            let fit = sizes.filter(|_| served).and_then(|(host, cache_dir)| b.fit_sizes(host, cache_dir));
+            (b, built, fit)
+        };
+        let (mut b, mut built, mut fit) = build(&sources);
+        if built.hold && sizes.is_some() && !fit.as_ref().is_some_and(content::restbl::Fit::holds) {
+            // (served larger than the game's table says, the graph never loads and no title starts)
+            warn("map hold: the resource size table with its files' sizes could not be served: no hold");
+            for s in &mut sources {
+                s.holds = false;
+            }
+            (b, built, fit) = build(&sources);
+        }
+        let Built { files, layer, merged, archives, hold, arrivals } = built;
         self.files_from = self.files_sources();
         self.archives = archives;
         self.not_added = merged.as_ref().map(|m| m.not_added.clone()).unwrap_or_default();
         // Read-time pack fixes can leave interrupted writes even without file mods.
         if layer == 0
+            && !hold
             && let Some(rom) = rom
         {
             content::merge::sweep_temps(rom, &self.cfg.cache_dir.join(content::merge::FILES_DIR));
         }
-        if layer == 0 && sizes.is_some() {
-            // (the game reads its own size table: what a mod switched on later is checked against)
-            self.start_sizes = Some(None);
+        if sizes.is_some() {
+            // (none fitted: the game reads its own size table, which a mod switched on later is checked against)
+            self.start_sizes = Some(fit.and_then(|f| f.table));
         }
-        if layer > 0 {
-            if let Some((host, cache_dir)) = sizes {
-                let fit = b.fit_sizes(host, cache_dir);
-                self.start_sizes = Some(fit.and_then(|f| f.table));
-            }
+        if layer > 0 || hold {
             b.publish();
             // (the made files no mod that is on uses now, oldest first, while there are too many)
             if let (Some(rom), Some(m)) = (rom, merged) {
@@ -1887,6 +1902,8 @@ impl Loader {
             // services)
             self.publish_rows(None);
         }
+        self.start_hold = hold;
+        crate::map_hold::publish(hold, arrivals.map(crate::map_hold::Arrivals::at_start));
         files
     }
 
@@ -1916,7 +1933,31 @@ impl Loader {
         let base = self.files_root(i);
         // (the game language the run is played in, when this mod adds it)
         let language = crate::game_languages::active().filter(|a| a.mod_id == self.rows[i].id);
-        Some(LayerSource { id: self.rows[i].id.clone(), switched, content, base, language })
+        let holds = self.may_hold_map(i);
+        Some(LayerSource { id: self.rows[i].id.clone(), switched, content, base, language, holds })
+    }
+
+    /// Whether row `i` may call `game.holdMap`, so a start serves the map hold ([`crate::map_hold`]) only when a
+    /// loading mod can use it: its manifest asks for the call's permission (`state.write`, required or optional), and
+    /// requires the call or its code names `holdMap` ([`names_hold_map`]). Any other modded start is served the game's own after-load graph,
+    /// flag list and arrival flow.
+    fn may_hold_map(&self, i: usize) -> bool {
+        let Some(m) = self.row_manifest(&self.rows[i]) else { return false };
+        let Some(c) = self.rows[i].chosen else { return false };
+        if !self.found[c].package {
+            return folder_may_hold_map(&m, &*self.cfg.disk, &self.found[c].path);
+        }
+        if !asks_hold_map(&m) || requires_hold_map(&m) {
+            return asks_hold_map(&m);
+        }
+        match self.cfg.packages.open(&self.found[c].path) {
+            Ok(p) => names_hold_map_in(p.names().into_iter().map(|n| {
+                let bytes = if script_file(&n) { p.read(&n, HOLD_SCAN_BYTES).ok() } else { None };
+                (n, bytes)
+            })),
+            // (a package that cannot be read does not load either: no hold for it)
+            Err(_) => false,
+        }
     }
 
     /// Whether the row's `reshade/` folder gives presets now: a mod of the player's that loads (and is not on its way
@@ -4864,6 +4905,8 @@ struct LayerSource {
     base: Option<PathBuf>,
     /// The game language it adds that the run is played in.
     language: Option<crate::game_languages::Added>,
+    /// It may call `game.holdMap` ([`Loader::may_hold_map`]): the hold is served only at a start with such a mod.
+    holds: bool,
 }
 
 /// The archives served as one of several mods' copies, by their key in the layers: each copy's mod, and its changes of
@@ -4883,30 +4926,123 @@ fn package_file_served(n: &str) -> bool {
 /// A mod's folders of RomFS files the layers serve: `romfs/`, and the emulators' `romfslite/` and `romfs_ext/`.
 pub(crate) const ROMFS_PARTS: [&str; 3] = ["romfs", "romfslite", "romfs_ext"];
 
-/// Each source's layer added to `b` (see [`Loader::publish_layers`]), and with `rom` the merged-file step run over them:
-/// the files added, the layers, what the step did, and the archives it serves as one. `served`: a rebuild while the
-/// game runs, with the switched mods it serves (the layers' lines are not said again). Any thread.
+/// The most of a mod's script files [`names_hold_map`] reads, all together; past it the mod is taken to call
+/// `game.holdMap` (the hold served).
+const HOLD_SCAN_BYTES: usize = 32 << 20;
+/// The most files and folders it looks at in a mod's folder, past which the same.
+const HOLD_SCAN_FILES: usize = 4096;
+
+/// A mod's file its scripts may be in: JavaScript or TypeScript (not a declaration file).
+fn script_file(name: &str) -> bool {
+    stage::script_module(name)
+}
+
+/// The folders of a mod [`names_hold_map`] does not look in: hidden ones, others' code, its RomFS files and patches.
+fn hold_scan_skips(dir: &str) -> bool {
+    dir.starts_with('.') || dir == "node_modules" || ROMFS_PARTS.contains(&dir) || dir == "patches"
+}
+
+/// What a mod's manifest needs to hold the map: `state.write`, and a script to call `game.holdMap` from.
+fn asks_hold_map(m: &ModManifest) -> bool {
+    m.asks(Permission::StateWrite) && m.has_script()
+}
+
+/// Whether a mod's manifest requires `game.holdMap`: it calls it, wherever its code has the call.
+fn requires_hold_map(m: &ModManifest) -> bool {
+    m.requires.iter().any(|f| f == "game.holdMap")
+}
+
+/// Whether a mod in a folder may call `game.holdMap`: its manifest asks `state.write` and has a script, and requires the
+/// call or one of its scripts names `holdMap`. The loader's rule for a folder mod (a package's reads its names the same way); the fake
+/// game (`mod test`) asks it of the mods it starts, so a mod's tests get the hold where the game would serve it.
+pub fn folder_may_hold_map(m: &ModManifest, disk: &dyn Disk, root: &Path) -> bool {
+    asks_hold_map(m) && (requires_hold_map(m) || names_hold_map(disk, root))
+}
+
+/// Whether the script files of the mod folder `root` name `holdMap` (the folders above skipped); true too when the
+/// folder holds more than the scan reads.
+fn names_hold_map(disk: &dyn Disk, root: &Path) -> bool {
+    let (mut dirs, mut files, mut seen) = (vec![root.to_path_buf()], Vec::new(), 0usize);
+    while let Some(dir) = dirs.pop() {
+        for e in disk.list(&dir).unwrap_or_default() {
+            let Some(name) = e.name else { continue };
+            seen += 1;
+            if seen > HOLD_SCAN_FILES {
+                return true;
+            }
+            match e.kind {
+                EntryKind::Dir if !hold_scan_skips(&name) => dirs.push(dir.join(&name)),
+                EntryKind::File if script_file(&name) => files.push(dir.join(&name)),
+                _ => {}
+            }
+        }
+    }
+    names_hold_map_in(files.into_iter().map(|f| (String::new(), disk.read(&f, HOLD_SCAN_BYTES).ok())))
+}
+
+/// [`names_hold_map`] over files read (`None`: not a script file, or not readable), by their paths in the mod (a
+/// package's: those under the skipped folders are left out).
+fn names_hold_map_in(files: impl Iterator<Item = (String, Option<Vec<u8>>)>) -> bool {
+    const NAME: &[u8] = b"holdMap";
+    let mut total = 0usize;
+    for (name, bytes) in files {
+        let mut parts: Vec<&str> = name.split('/').collect();
+        parts.pop();
+        if parts.into_iter().any(hold_scan_skips) {
+            continue;
+        }
+        let Some(bytes) = bytes else { continue };
+        total += bytes.len();
+        if total > HOLD_SCAN_BYTES || bytes.windows(NAME.len()).any(|w| w == NAME) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What [`build_layers`] built.
+struct Built {
+    /// The files added.
+    files: usize,
+    /// The layers.
+    layer: usize,
+    /// What the merged-file step did, when it ran.
+    merged: Option<content::merge::Merged>,
+    /// The archives it serves as one.
+    archives: SharedArchives,
+    /// Whether the map hold is in it, whole ([`crate::map_hold`]).
+    hold: bool,
+    /// The travels' arrivals that hold is on, when it is in it.
+    arrivals: Option<crate::map_hold::Arrivals>,
+}
+
+/// Each source's layer added to `b` (see [`Loader::publish_layers`]), and with `rom` the merged-file step run over them.
+/// `served`: a rebuild while the game runs, with the switched mods it serves (the layers' lines are not said again) and
+/// whether the start served the map hold. Any thread.
 fn build_layers(
     disk: &dyn Disk,
     cache_dir: &Path,
     sources: &[LayerSource],
-    served: Option<&[String]>,
+    served: Option<(&[String], bool)>,
     b: &mut content::layers::Builder<'_>,
     rom: Option<&dyn content::merge::Rom>,
-) -> (usize, usize, Option<content::merge::Merged>, SharedArchives) {
+) -> Built {
     let again = served.is_some();
+    // (whether a loading mod may call game.holdMap: only then is the map hold served)
+    let mut holds = false;
     let mut parts = content::merge::Parts::default();
     // (each layer's mod, by its number: 0 is the game)
     let mut names: Vec<String> = vec!["the game".to_owned()];
     let (mut files, mut layer) = (0, 0);
     for source in sources {
         // (a rebuild serves a switched mod's files only once it was checked whole: Loader::hot_files)
-        if let Some(from) = served
+        if let Some((from, _)) = served
             && source.switched
             && !from.contains(&source.id)
         {
             continue;
         }
+        holds |= source.holds;
         let LayerSource { id, content: out, base, .. } = source;
         let romfs = base.as_ref().map(|b| b.join("romfs")).filter(|d| disk.kind(d) == Some(EntryKind::Dir));
         // (the emulators' other RomFS folders: `romfslite/`, layered under the mod's `romfs/`, and `romfs_ext/`'s IPS
@@ -5016,12 +5152,32 @@ fn build_layers(
         }
         files += n;
     }
-    let mut merged = None;
-    if layer > 0 {
+    let (mut merged, mut hold, mut arrivals) = (None, false, None);
+    // (a mod with scripts only has no layer, and may hold a map all the same)
+    if layer > 0 || holds {
         match rom {
             Some(rom) => {
                 let name = |l: usize| names.get(l).cloned().unwrap_or_default();
-                merged = Some(content::merge::merge(b, &parts, rom, cache_dir, &name));
+                // (game.holdMap's side of the game, only when a loading mod may call it)
+                hold = crate::map_hold::wanted(holds, again, served.is_none_or(|(_, at_start)| at_start));
+                if hold {
+                    // (the map hold's flag, added to the game's flag list)
+                    let flags = stage::last_of(rom, "GameData", "GameDataList.Product.", ".byml.zs");
+                    parts.patches.extend(flags.and_then(|t| crate::map_hold::flag_patch(&t, layer, cache_dir)));
+                    // (the travels' arrivals held while the flag is)
+                    let settings = stage::last_of(rom, "RSDB", "EventSetting.Product.", ".byml.zs");
+                    let held = crate::map_hold::arrivals(b.table(), rom, settings, again);
+                    parts.patches.extend(crate::map_hold::arrival_patch(&held.entries, layer, cache_dir));
+                    arrivals = Some(held);
+                }
+                let mut made = content::merge::merge(b, &parts, rom, cache_dir, &name);
+                // (the after-load graph that can hold a map's loading screen, only with the flag and the arrivals)
+                if hold && !crate::map_hold::patched(&made.own) {
+                    warn("map hold: its flag or its arrivals could not be added to the game's files: no hold");
+                    hold = false;
+                }
+                hold = hold && crate::map_hold::layer(b, rom, cache_dir, &mut made, again);
+                merged = Some(made);
             }
             None if !parts.is_empty() => {
                 warn(
@@ -5040,7 +5196,7 @@ fn build_layers(
             (key.clone(), of.collect())
         })
         .collect();
-    (files, layer, merged, archives)
+    Built { files, layer, merged, archives, hold, arrivals: arrivals.filter(|_| hold) }
 }
 
 /// Every file and folder under `dir` added to the table being built as layer `layer`'s (`rel`: `dir`'s RomFS path,

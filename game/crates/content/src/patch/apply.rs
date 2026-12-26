@@ -141,6 +141,7 @@ pub(crate) fn apply_counting(doc: &mut Document, uses: &[PatchUse<'_>], copied: 
             create: p.create,
             replace: p.replace,
             from: p.from.clone(),
+            own: p.own,
         }));
     }
     for (u, k) in items {

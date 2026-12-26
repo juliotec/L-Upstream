@@ -25,6 +25,40 @@ made in. While a mod listens, the service polls the corresponding watch once per
   game was not on the title screen. A load that starts and ends between two polls, or a map changed with no load
   seen, is told as both events.
 - **`saveWriting`** counts the save manager's requests, at its `save.request` hook after the Transition autosave check. A power menu save is one of them, during play and while paused. `game_core::watch::note_save` counts each observation while the watch is on. `Services::game_events_step` emits one event per count at the next poll. The count can include requests that never reach a write. Saves through the game's built-in System tab can write without incrementing it.
+- **A map's hold** (`game.holdMap`) keeps the loading screen up after a load. The game's after-load graph
+  (`Sequence/AfterChangeBanc.module.ainb`) sets `Sequence_IsLoadingBanc` false (`mapLoaded`), runs
+  `SceneBeginning.module`, then every way through it reaches the one node that releases the `SceneBeginning` pause, and
+  after it the sequence that closes the HUD and the loading screen (`CloseLoadingFade.module`). New games, saves loaded,
+  travels and retries all go through it. `content::ainb::hold` puts the game's own wait-while loop (a bool selector fed
+  by `SeqQueryGetNonStructGameDataBool`, an end going back to it at the next update) before that release, waiting on
+  `Longshot_MapHold`: a session flag of Longshot's own, added to the game's flag list by a typed patch of the merge,
+  false unless the host sets it (the game's `Sequence_IsAlreadyResetForLoadSave` was tried first: a new game's own
+  reset leaves it true, and the first map's screen stayed up for good). `api::map_hold` makes the changed graph when
+  the layers are built (one of the merge's files, in `modcache/files/` under its bytes' hash, so a rebuild never
+  writes over the one the running game is served) and adds the flag. The resource size table is fitted to it: served
+  larger than its entry, the game's load of it fails and no title starts, so a start whose fitted table cannot be
+  served has no hold. The services set the flag from
+  the frame after `mapLoaded` while a hold of that load is held (never during the load, before the change has read
+  it), 10 s at most, and clear it when the last goes, the next load begins or the holding mods stop. A flag that could
+  not be cleared is cleared again each frame until it reads false (left true, the screen would never go). Held, the map is loaded and the scene's
+  pause keeps Link and the world still under the screen. The graph waits only on the ways without a boot event: a
+  map's own boot event (a new game's opening, a story scene) and an entrance's arrival walk have
+  their choices read as the graph goes by (a wait before them changed the way taken: a new game, and an arrival, stayed black; played 2026-12-08). The
+  arrival waits in its own flow instead (`Event/EventFlow/Dm_SY_BancChangeArrive.bfevfl`,
+  `api::map_hold::arrival_patch`): at its start, while the flag is set, its own fade goes black at once and it waits a
+  frame at a time, then it fades in and goes on as the game's. Every travel's arrival event (`game_core::travel`'s
+  table, `KakarikoVillage_Arrive`, `FromHyruleField_ArriveGerudoValley`, ...) is a row of `RSDB/EventSetting` that
+  starts this one flow at an entry point of its own: all are patched: the entry points those rows name, and any other no
+  event of the flow calls (`content::evfl::started`). Loads that open with another flow are not held: a new game's opening, the story
+  scenes, the warp songs (`OcarinaWarp_Arrive`) and Farore's Wind (`FaroreWindArrive`). A hold on such a load is told
+  in the log with the event (`Sequence_ReservedBootEventName`).
+  Served only at a start where a loading mod may call `holdMap` (it asks for `state.write` and its scripts name
+  `holdMap`: the loader's `may_hold_map`); every other start, modded or not, is served the game's own graph, flag list
+  and arrival flow, and `has("game.holdMap")` is false there. It is true only once the graph, the flag and the arrivals
+  were all made and published; a rebuild while the game runs serves the hold only when the start did (the game read
+  its flag list then). `LONGSHOT_MAP_HOLD=0` leaves the changed graph, the
+  flag and the arrival's wait out even then. A load seen late (it began and ended between two polls) may
+  have passed the wait before the flag is set: that load is not held.
 - **A watched flag** (up to 1,024, `game_core::watch::FLAGS_MAX`, `flagChanged`'s and `flagsChanged`'s together) is
   read by its hash through `game_core::flags` once a poll and compared with the last read. The game's flags have many
   writers on many threads, so no writer is hooked: a change and its change back between two polls are not seen. The

@@ -1887,6 +1887,19 @@ fields = [
   { name = "distance", type = "number", doc = "Metres from the position asked about to the point." },
 ]
 
+[[handle]]
+name = "MapHold"
+since = "0.1"
+release = "release"
+doc = "The loading screen kept up over a loaded map by the mod (`game.holdMap`). The screen goes when every mod's hold of that load is released."
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Lets the loading screen go (when no other mod holds it). A second release, or one after the screen went, does nothing."
+
 [[record]]
 name = "NavPath"
 since = "0.1"

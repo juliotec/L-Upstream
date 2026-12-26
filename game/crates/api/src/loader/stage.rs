@@ -140,12 +140,17 @@ const POUCH_TABLE: &str = "UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.b
 /// A script module's name (what the plan's key reads by content): JavaScript, or the TypeScript the game compiles; and
 /// the manifest (`mod.toml`).
 fn script_name(name: &str) -> bool {
+    script_module(name) || crate::manifest::file::is_name(name)
+}
+
+/// A script module's name: JavaScript, or the TypeScript the game compiles (no declaration file). The one list of
+/// [`script_name`] and the loader's map-hold scan (`names_hold_map`).
+pub(super) fn script_module(name: &str) -> bool {
     name.ends_with(".js")
         || name.ends_with(".mjs")
         || (name.ends_with(".ts") && !name.ends_with(".d.ts"))
         || name.ends_with(".tsx")
         || (name.ends_with(".mts") && !name.ends_with(".d.mts"))
-        || crate::manifest::file::is_name(name)
 }
 
 /// What the outputs read of the player's game: its text archives, tables, flag list, pause-menu table and sound
@@ -161,7 +166,7 @@ struct Facts {
 }
 
 /// The last file by name of a folder of the game's whose name starts with `prefix` and ends with `suffix`.
-fn last_of(rom: &dyn Rom, dir: &str, prefix: &str, suffix: &str) -> Option<String> {
+pub(super) fn last_of(rom: &dyn Rom, dir: &str, prefix: &str, suffix: &str) -> Option<String> {
     rom.game_list(dir)?
         .into_iter()
         .filter(|(n, is_dir)| !is_dir && n.starts_with(prefix) && n.ends_with(suffix) && n.len() < 100)
