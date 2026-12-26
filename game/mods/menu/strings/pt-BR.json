@@ -1343,7 +1343,7 @@
   "Balances picture detail and frame rate.": "Equilibra detalhes da imagem e taxa de quadros.",
   "Stronger coarsening on flat areas and motion for extra frame rate.": "Redução mais forte em áreas lisas e movimento para ganhar mais quadros.",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Mantém o centro nítido e reduz as bordas externas, sem custo de análise por quadro.",
-  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Sombreia partes da imagem de forma mais simples para aumentar a taxa de quadros quando a placa de vídeo é o limite. Qualidade mantém mais detalhes, Desempenho menos, e Foco fixo reduz apenas as bordas externas. Ativar exige reiniciar; depois disso, as mudanças aplicam na hora.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes one restart and prepares the shaders again; after that, changes apply at once.": "Sombreia partes da imagem de forma mais simples para aumentar a taxa de quadros quando a placa de vídeo é o limite. Qualidade mantém mais detalhes, Desempenho menos, e Foco fixo reduz apenas as bordas externas. Ativar exige reiniciar uma vez e preparar os shaders novamente; depois disso, as mudanças aplicam na hora.",
   "Restart the game to use this overlay.": "Reinicie o jogo para usar esta sobreposição.",
   "VRS focal protection": "Proteção focal de VRS",
   "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "Mantém Link, seu alvo Z e o alvo de Navi em detalhe 1x1 completo enquanto o sombreamento de taxa variável estiver ativo.",
@@ -1361,5 +1361,6 @@
   "Third person": "Terceira pessoa",
   "The game on a screen in front of you.": "O jogo em uma tela à sua frente.",
   "The game around you: the game's camera turns and moves with your head.": "O jogo ao seu redor: a câmera do jogo gira e se move com sua cabeça.",
-  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Com o headset de RV: como o jogo é mostrado nele. Terceira pessoa desenha a imagem no tamanho de olho do headset a partir do próximo início."
+  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Com o headset de RV: como o jogo é mostrado nele. Terceira pessoa desenha a imagem no tamanho de olho do headset a partir do próximo início.",
+"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Entra em vigor após reiniciar. Essa primeira inicialização prepara os shaders novamente e leva mais tempo."
 }

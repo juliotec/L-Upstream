@@ -1246,3 +1246,98 @@ fn variable_rate_shading_live_switch_restart_when() {
         assert!(!restarts(&a, mode), "booted and active VRS should switch live (mode={mode})");
     }
 }
+
+#[test]
+fn variable_rate_shading_first_enable_rebuild_hint() {
+    const REBUILD_HINT: &str =
+        "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.";
+    let d = declared();
+    let row = d.get("variable_rate_shading").expect("variable_rate_shading row");
+    let vrs_bit = 1u32 << host_sys::settings_link::CAP_NAMES.iter().position(|n| *n == "vrs").expect("vrs capability");
+    let hint_key = |a: &At, value: i64| {
+        a.ctx(value, |c| Rule::first(&row.hint_when, c))
+            .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned))
+    };
+
+    // Without capabilities yet or on a non-VRS GPU, never show the cold-enable rebuild warning.
+    let mut a = At::new();
+    for mode in [0, 1, 2, 3, 4] {
+        assert_eq!(hint_key(&a, mode), None, "no caps should not warn (mode={mode})");
+    }
+    let mut caps = LsCapabilities::default();
+    a.caps = Some(caps.clone());
+    for mode in [0, 1, 2, 3, 4] {
+        assert_eq!(hint_key(&a, mode), None, "non-VRS GPU should not warn (mode={mode})");
+    }
+
+    // Cold Off boot on a VRS-capable GPU: Off stays normal; enabling warns of restart + shader preparation.
+    caps.has = vrs_bit;
+    a.caps = Some(caps);
+    assert_eq!(hint_key(&a, 0), None, "cold Off boot at Off should keep normal hint");
+    for mode in [1, 2, 3, 4] {
+        assert_eq!(
+            hint_key(&a, mode).as_deref(),
+            Some(REBUILD_HINT),
+            "cold Off boot enabling mode={mode} must warn of restart and shader preparation"
+        );
+    }
+
+    // Explicit RX_VK_VRS override takes precedence over the cold-enable rebuild warning.
+    struct EnvOverride<'a> {
+        inner: &'a Ctx<'a>,
+        key: &'static str,
+    }
+    impl Names for EnvOverride<'_> {
+        fn get(&self, name: &str) -> Option<Val> {
+            if name == self.key { Some(Val::Int(1)) } else { self.inner.get(name) }
+        }
+    }
+    for mode in [0, 1, 2, 3, 4] {
+        let got = a
+            .ctx(mode, |c| Rule::first(&row.hint_when, &EnvOverride { inner: c, key: "env.RX_VK_VRS" }))
+            .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned));
+        assert_eq!(
+            got.as_deref(),
+            Some("%s is set: it chooses for this run."),
+            "RX_VK_VRS env override should keep env hint (mode={mode})"
+        );
+    }
+
+    // With only RX_VK_VRS_PRESET set on a cold Off boot, enabling VRS still requires a restart and shader rebuild.
+    let preset_off = a
+        .ctx(0, |c| Rule::first(&row.hint_when, &EnvOverride { inner: c, key: "env.RX_VK_VRS_PRESET" }))
+        .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned));
+    assert_eq!(
+        preset_off.as_deref(),
+        Some("%s is set: it chooses for this run."),
+        "RX_VK_VRS_PRESET alone at Off should keep preset env hint"
+    );
+    for mode in [1, 2, 3, 4] {
+        let got = a
+            .ctx(mode, |c| Rule::first(&row.hint_when, &EnvOverride { inner: c, key: "env.RX_VK_VRS_PRESET" }))
+            .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned));
+        assert_eq!(
+            got.as_deref(),
+            Some(REBUILD_HINT),
+            "RX_VK_VRS_PRESET alone on cold Off boot must still warn of restart and shader preparation (mode={mode})"
+        );
+    }
+
+    // Booted with attachment VRS enabled: live switching across Off..Fixed focal shows no restart/rebuild warning.
+    a.s.row_bits = host_sys::settings_link::ROW_VRS_BOOTED;
+    for mode in [0, 1, 2, 3, 4] {
+        assert_eq!(hint_key(&a, mode), None, "booted with VRS should not warn (mode={mode})");
+        let got = a
+            .ctx(mode, |c| Rule::first(&row.hint_when, &EnvOverride { inner: c, key: "env.RX_VK_VRS_PRESET" }))
+            .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned));
+        assert_eq!(
+            got.as_deref(),
+            Some("%s is set: it chooses for this run."),
+            "RX_VK_VRS_PRESET when booted with VRS should show preset env hint (mode={mode})"
+        );
+    }
+    a.s.row_bits = host_sys::settings_link::ROW_VRS_BOOTED | host_sys::settings_link::ROW_VRS_ATTACH_ACTIVE;
+    for mode in [0, 1, 2, 3, 4] {
+        assert_eq!(hint_key(&a, mode), None, "booted and active VRS should not warn (mode={mode})");
+    }
+}

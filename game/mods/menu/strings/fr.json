@@ -1345,7 +1345,7 @@
   "Balances picture detail and frame rate.": "Équilibre entre détails de l'image et fréquence d'images.",
   "Stronger coarsening on flat areas and motion for extra frame rate.": "Réduction plus marquée sur les zones planes et en mouvement pour gagner en fluidité.",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Garde le centre net et réduit les bords extérieurs, sans coût d'analyse par image.",
-  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Ombre certaines parties de l'image plus grossièrement pour augmenter la fréquence d'images lorsque la carte graphique limite. Qualité garde le plus de détails, Performance le moins, et Focale fixe ne réduit que les bords extérieurs. L'activation demande un redémarrage ; ensuite, les changements s'appliquent immédiatement.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes one restart and prepares the shaders again; after that, changes apply at once.": "Ombre certaines parties de l'image plus grossièrement pour augmenter la fréquence d'images lorsque la carte graphique limite. Qualité garde le plus de détails, Performance le moins, et Focale fixe ne réduit que les bords extérieurs. L'activation demande un redémarrage et prépare de nouveau les shaders ; ensuite, les changements s'appliquent immédiatement.",
   "Restart the game to use this overlay.": "Redémarrez le jeu pour utiliser cette superposition.",
   "VRS focal protection": "Protection focale VRS",
   "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "Garde Link, votre cible Z et la cible de Navi en détail 1x1 complet lorsque l'ombrage à taux variable est actif.",
@@ -1363,5 +1363,6 @@
   "Third person": "Troisième personne",
   "The game on a screen in front of you.": "Le jeu sur un écran devant vous.",
   "The game around you: the game's camera turns and moves with your head.": "Le jeu autour de vous : la caméra du jeu tourne et bouge avec votre tête.",
-  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Avec le casque VR : comment le jeu y est montré. Troisième personne dessine l'image à la taille d'œil du casque dès le prochain démarrage."
+  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Avec le casque VR : comment le jeu y est montré. Troisième personne dessine l'image à la taille d'œil du casque dès le prochain démarrage.",
+"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Prend effet après un redémarrage. Ce premier lancement prépare de nouveau les shaders et prend donc plus de temps."
 }

@@ -27,6 +27,7 @@ place = { tab = "graphics", section = "detail", order = 20 }
 id = "variable_rate_shading"
 hintWhen = [
   { when = "env.RX_VK_VRS", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_VRS'"] },
+  { when = "caps.vrs && !env.RX_VK_VRS && value > 0 && !bit(status.rowBits, 8192)", text = "Takes effect after a restart. That first start prepares the shaders again, so it takes longer." },
   { when = "env.RX_VK_VRS_PRESET", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_VRS_PRESET'"] },
 ]
 type = "choice"
@@ -39,7 +40,7 @@ options = [
 ]
 default = 0
 label = "Variable Rate Shading"
-help = "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once."
+help = "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes one restart and prepares the shaders again; after that, changes apply at once."
 store = "options"
 restartWhen = "caps.vrs && !env.RX_VK_VRS && value > 0 && !bit(status.rowBits, 8192)"
 presetExempt = true

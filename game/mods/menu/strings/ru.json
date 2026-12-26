@@ -1356,7 +1356,7 @@
   "Balances picture detail and frame rate.": "Баланс между детализацией и частотой кадров.",
   "Stronger coarsening on flat areas and motion for extra frame rate.": "Более сильное упрощение на ровных участках и в движении для повышения частоты кадров.",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Сохраняет чёткий центр и упрощает внешние края без затрат на покадровый анализ.",
-  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Упрощает шейдинг части кадра, чтобы повысить частоту кадров при упоре в видеокарту. Качество сохраняет больше всего деталей, Производительность — меньше всего, а Фиксированный фокус упрощает только внешние края. Включение требует перезапуска; затем изменения применяются сразу.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes one restart and prepares the shaders again; after that, changes apply at once.": "Упрощает шейдинг части кадра, чтобы повысить частоту кадров при упоре в видеокарту. Качество сохраняет больше всего деталей, Производительность — меньше всего, а Фиксированный фокус упрощает только внешние края. Включение требует одного перезапуска и повторной подготовки шейдеров; затем изменения применяются сразу.",
   "Restart the game to use this overlay.": "Перезапустите игру, чтобы использовать этот оверлей.",
   "VRS focal protection": "Фокусная защита VRS",
   "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "Сохраняет полную детализацию 1x1 для Линка, цели Z и цели Нави при активной переменной частоте шейдинга.",
@@ -1374,5 +1374,6 @@
   "Third person": "От третьего лица",
   "The game on a screen in front of you.": "Игра на экране перед вами.",
   "The game around you: the game's camera turns and moves with your head.": "Игра вокруг вас: камера игры поворачивается и движется вместе с вашей головой.",
-  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "С VR-гарнитурой: как в ней показывается игра. От третьего лица рисует картинку в размере глаза гарнитуры со следующего запуска."
+  "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "С VR-гарнитурой: как в ней показывается игра. От третьего лица рисует картинку в размере глаза гарнитуры со следующего запуска.",
+"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Вступит в силу после перезапуска. Первый запуск заново подготовит шейдеры, поэтому займёт больше времени."
 }
