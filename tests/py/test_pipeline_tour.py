@@ -39,7 +39,8 @@ def source(tour, a):
     debug, travel = text("game/crates/game-core/src/debug.rs"), text("game/crates/game-core/src/travel.rs")
     hid, menu, ctl_c = text("host/nn_hid.c"), menu_sources(), text("host/control.c")
     cheats = text("game/mods/cheats/src/debug_tab.rs")
-    assert (not ("Ask::Teleport(i) => code = Action::Teleport(i).code()," not in debug or "code = AGE_ACTION;" not in debug or \
+    # (the bridge's teleport carries its starter: `Ask::Teleport(i, starter)`)
+    assert (not ("Ask::Teleport(i" not in debug or "code = Action::Teleport(i).code()" not in debug or "code = AGE_ACTION;" not in debug or \
             "Action::Teleport(i) => TELEPORT_ACTION + i as i32," not in debug)), "game/crates/game-core's debug.rs no longer takes the bridge's teleport and age switch as the Debug tab's actions"
     for cmd in ("teleport", "age", "status", "wait", "sequence", "press", "quit"):
         assert not ('!strcmp(cmd, "%s")' % cmd not in ctl_c), "host/control.c has no %s command" % cmd

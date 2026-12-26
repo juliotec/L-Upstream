@@ -8,7 +8,7 @@
 
 use game_sites::MainThread;
 
-use crate::bindings::{CastOptions, GameMode, Permission, RayKind, RayOptions, Vec3, WorldApi, resolve};
+use crate::bindings::{CastOptions, GameMode, Permission, RayKind, RayOptions, TravelOptions, Vec3, WorldApi, resolve};
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::journal::{FlagKind, Write};
@@ -88,6 +88,12 @@ struct Travel {
 pub(crate) struct WorldService {
     rays: Vec<Ray>,
     travels: Vec<Travel>,
+}
+
+/// An actor's key (`actors.list`'s `key`: `<id>.<generation>`) as the list's handle.
+fn key_handle(key: &str) -> Option<game_core::actors::Handle> {
+    let (id, generation) = key.split_once('.')?;
+    Some(game_core::actors::Handle { id: id.parse().ok()?, generation: generation.parse().ok()? })
 }
 
 fn find_state(name: &str) -> ApiResult<&'static WorldState> {
@@ -324,11 +330,10 @@ impl Services {
         ];
         let kinds = on.iter().filter(|(v, d, _)| v.unwrap_or(*d)).fold(0u8, |m, (_, _, k)| m | k.bit());
         // (an actor's key, "id.generation": its bodies' group, as the actor is now; a key of no listed actor, none)
-        let group = options.ignore.as_deref().and_then(|key| {
-            let (id, generation) = key.split_once('.')?;
-            let handle = game_core::actors::Handle { id: id.parse().ok()?, generation: generation.parse().ok()? };
-            game_core::rays::actor_group(game_core::actors::find(main, handle)?.address)
-        });
+        let group = options
+            .ignore
+            .as_deref()
+            .and_then(|key| game_core::rays::actor_group(game_core::actors::find(main, key_handle(key)?)?.address));
         let ask = game_core::rays::Ask {
             from: [from.x as f32, from.y as f32, from.z as f32],
             to: [to.x as f32, to.y as f32, to.z as f32],
@@ -484,7 +489,7 @@ impl WorldApi for Services {
         Json::from_value(&serde_json::Value::Array(list))
     }
 
-    fn travel(&self, cx: &mut CallCx<'_>, map: &str, promise: Promise) -> ApiResult<()> {
+    fn travel(&self, cx: &mut CallCx<'_>, map: &str, options: &TravelOptions, promise: Promise) -> ApiResult<()> {
         // (a destination's own name first: two share a map, Hyrule Field and its Market side)
         let by_name = game_core::travel::DESTINATIONS.iter().position(|d| d.name == map);
         let index = by_name.or_else(|| {
@@ -500,7 +505,27 @@ impl WorldApi for Services {
                 format!("{shown:?} is no destination's name or map (world.destinations() lists them)"),
             ));
         };
-        self.travel_queue(cx, game_core::travel::ask_teleport(i), false, promise);
+        // (the actor that starts its event: a doorway's entrance actor, as at the game's own doors)
+        let starter = match options.starter.as_deref() {
+            None => None,
+            Some(key) => {
+                let Some(h) = key_handle(key) else {
+                    let shown: String = key.chars().take(40).collect();
+                    return Err(ApiError::argument(format!(
+                        "options.starter {shown:?} is no actor's key (actors.list's `key`)"
+                    )));
+                };
+                let Some(a) = game_core::actors::find(cx.main()?, h) else {
+                    resolve::world_travel(
+                        promise,
+                        travel_json(false, None, Some("its starter actor is not listed now")),
+                    );
+                    return Ok(());
+                };
+                Some(game_core::actors::ActorRef { address: a.address, serial: a.serial })
+            }
+        };
+        self.travel_queue(cx, game_core::travel::ask_teleport_by(i, starter), false, promise);
         Ok(())
     }
 

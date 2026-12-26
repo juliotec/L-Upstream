@@ -9463,6 +9463,49 @@ parent.message.on(() => { read.version(); });"#,
 }
 
 #[test]
+fn a_travels_starter_is_a_listed_actor() {
+    let s = Scratch::new("travel-starter");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { has } from "longshot";
+import { state, update } from "longshot/game";
+import world from "longshot/world";
+import log from "longshot/log";
+let done = false;
+update.on(() => {
+  if (done || !state().map || !has("world.travel.starter")) return;
+  done = true;
+  try { world.travel("Hyrule Field", { starter: "a door" }); } catch (e) { log.info(e.message); }
+  world.travel("Hyrule Field", { starter: "999999.1" }).then((r) => log.info(`${r.done} ${r.why}`));
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "a starter's key": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(4);
+    assert.deepEqual(game.logs.map((l) => l.text), [
+      'longshot/world travel(): options.starter "a door" is no actor\'s key (actors.list\'s `key`)',
+      "false its starter actor is not listed now"]);
+  },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "a starter's key").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn a_build_made_without_the_pause_after_the_start_has_no_pause() {
     let s = a_mod(
         "nopause",

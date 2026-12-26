@@ -209,6 +209,19 @@ pub struct ActorRef {
     pub serial: u32,
 }
 
+impl ActorRef {
+    /// Whether it is still that actor: a game actor at its address, its serial the one kept, not being deleted.
+    /// Bounded reads: any thread.
+    #[must_use]
+    pub fn is_there(self) -> bool {
+        is_game_actor(self.address)
+            && layout::SERIAL.read(self.address) == Some(self.serial)
+            && layout::STATE
+                .read(self.address)
+                .is_some_and(|s| !(layout::STATE_TEARDOWN_FIRST..=layout::STATE_TEARDOWN_LAST).contains(&s))
+    }
+}
+
 /// What a liftable actor is doing, in Longshot's own words and order (modapi/schema/types.toml's LiftState).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Lift {

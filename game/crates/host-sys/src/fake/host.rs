@@ -757,8 +757,12 @@ pub(crate) unsafe fn hos_input_movie_playing() -> c_int {
 }
 
 /// The live action, never dropped.
-pub(crate) unsafe fn hos_input_movie_action(live: c_int, _dropped: &mut c_int) -> c_int {
-    live
+pub(crate) unsafe fn hos_input_movie_action(live: c_int, dropped: &mut c_int) -> c_int {
+    // (as the host's: a playing recording's action alone, the live one not taken)
+    with(|h| {
+        *dropped = c_int::from(h.movie.playing && live != 0);
+        if h.movie.playing { h.movie.action.take().unwrap_or(0) } else { live }
+    })
 }
 
 pub(crate) unsafe fn hos_input_movie_clock() -> c_double {

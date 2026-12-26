@@ -1582,6 +1582,15 @@ fields = [
 ]
 
 [[record]]
+name = "TravelOptions"
+since = "0.1"
+options = true
+doc = "The options of `world.travel`: each may be left out. A field this version does not have is an ArgumentError."
+fields = [
+  { name = "starter", type = "string", doc = "The actor that starts the map change's event, by its key (`actors.list`'s `key`), as the game's own doors start it: a doorway's entrance actor (`FieldAndDungeonEntranceEventRequestActor`), whose anchor the leaving event walks Link to through the doorway while the screen fades. Left out, or gone by the time the travel is taken, Link starts it, and the event walks him toward the map's origin; so does an input recording's replay, which does not keep the starter. A key of no listed actor: `{ done: false }`." },
+]
+
+[[record]]
 name = "RumbleOptions"
 since = "0.1"
 options = true

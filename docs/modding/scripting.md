@@ -1395,7 +1395,8 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `world.setState`,
 `world.state`,
 `world.states`,
-`world.travel`
+`world.travel`,
+`world.travel.starter`
 <!-- /generated:features -->
 
 ```js

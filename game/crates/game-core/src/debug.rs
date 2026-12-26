@@ -659,6 +659,7 @@ impl Tools {
         // its asker)
         let mut bridge: Option<Ticket> = None;
         let mut bridge_adult: Option<bool> = None;
+        let mut bridge_starter = None;
         if code == 0
             && let Some((ticket, ask)) = travel::take()
         {
@@ -668,7 +669,10 @@ impl Tools {
                     code = AGE_ACTION;
                     bridge_adult = Some(adult);
                 }
-                Ask::Teleport(i) => code = Action::Teleport(i).code(),
+                Ask::Teleport(i, starter) => {
+                    code = Action::Teleport(i).code();
+                    bridge_starter = starter;
+                }
             }
         }
         // (issue 1113) an input recording's playback gives the recording's actions at their frame and takes none of
@@ -676,11 +680,14 @@ impl Tools {
         let live = code;
         let (given, dropped) = host_sys::movie::action(live);
         code = given;
-        if dropped && let Some(t) = bridge.take() {
-            travel::finish(t, Outcome::Refused(Refusal::RecordingPlays));
-        }
-        if code != live {
-            bridge_adult = None; // (the recording's age switch: a switch, as it was taken)
+        if dropped {
+            // (the recording's action goes alone, the same as the one refused too: its age switch is a switch, as it was
+            // taken, and Link starts its teleport)
+            bridge_adult = None;
+            bridge_starter = None;
+            if let Some(t) = bridge.take() {
+                travel::finish(t, Outcome::Refused(Refusal::RecordingPlays));
+            }
         }
         // (what the game took, for an input recording: not an age switch to the age Link has)
         let mut taken = code;
@@ -713,7 +720,7 @@ impl Tools {
                 }
             }
             Some(Action::Teleport(i)) => {
-                let r = self.travel.teleport(g, actor, i);
+                let r = self.travel.teleport_as(g, actor, i, None, bridge_starter);
                 if let Some(t) = bridge {
                     travel::finish(t, Outcome::of(r));
                 }
@@ -2333,6 +2340,56 @@ mod tests {
             tools.update(&mut g, LINK, 0);
             assert_eq!(*times.borrow(), [18 * 3600]);
         }
+    }
+
+    /// A recording plays the very action the bridge asks for: the ask is refused, and nothing of it goes with the
+    /// recording's, neither its starter nor the age it wants.
+    #[test]
+    fn a_replays_action_takes_nothing_from_the_ask_it_refused() {
+        use crate::layout::{actors as la, travel as lt};
+        use crate::travel::tests::AgeGame;
+        const DOOR: u64 = 0x8007_0000;
+        const VTABLE: u64 = 0x8100_0000;
+        const STARTER: u64 = 0x1238;
+        let _alone = lock(&ACTION_TESTS);
+        let field = travel::DESTINATIONS.iter().position(|d| d.name == "Hyrule Field").expect("a destination");
+        let replay = |recorded: Option<Action>, t: Ticket| {
+            fake::set_movie(fake::MovieState {
+                active: recorded.is_some(),
+                playing: recorded.is_some(),
+                action: recorded.map(Action::code),
+                ..Default::default()
+            });
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = AgeGame::SP;
+            Tools::new().update(&mut GuestCtx::new(&mut raw), STARTER, 0);
+            travel::ticket_state(t)
+        };
+        let refused = travel::TicketState::Done(Outcome::Refused(Refusal::RecordingPlays));
+        for recorded in [None, Some(Action::Teleport(field))] {
+            let game = AgeGame::new(true, false, true);
+            game.maps("Kakariko_Child", "");
+            fake::map(DOOR, 0x2000);
+            crate::locations::fake::set(Location::actors_vtable, VTABLE);
+            fake::write_u64(DOOR + la::VTABLE.offset(), VTABLE);
+            fake::write_u32(DOOR + la::SERIAL.offset(), 7);
+            fake::write_u32(DOOR + la::STATE.offset(), la::STATE_TEARDOWN_FIRST - 1);
+            let by = std::rc::Rc::new(std::cell::Cell::new(0));
+            let seen = by.clone();
+            fake::add_function(lt::SET_LINK.0, move |a| {
+                seen.set(a[1]);
+                host_sys::call::CallResult::default()
+            });
+            let door = crate::actors::ActorRef { address: DOOR, serial: 7 };
+            let state = replay(recorded, travel::ask_teleport_by(field, Some(door)).expect("asked"));
+            assert_eq!(state == refused, recorded.is_some());
+            assert_eq!(by.get(), if recorded.is_some() { STARTER } else { DOOR }, "the recording's: Link's");
+        }
+        // (Link the adult, and asked to be: nothing to do, but the recording's switch is made)
+        let game = AgeGame::new(false, false, true);
+        game.maps("Kakariko_Adult", "");
+        assert_eq!(replay(Some(Action::AgeSwitch), travel::ask_age(true)), refused);
+        assert_eq!(game.queued.get(), Some(true), "to the child");
     }
 
     /// A waiting hour of 18:00 whose lock is let go, after `between`: the times the clock was set to.

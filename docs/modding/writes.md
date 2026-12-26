@@ -25,7 +25,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
 | `player.setSpeedRate(rate, { gait })`, `player.clearSpeedRate({ gait })` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it; with a `gait` (`"walk"`, `"run"`, `"sprint"`), only while `player.state().gait` is that one. Each mod holds its own rates (one on every path, one for each gait), and every mod's multiply: Movement speed, the rates on every path and the rates for his gait now together 0.25 to 4 times his own. `setSpeedRate` is taken in play only (`false` outside it, and with a gait on a build where `player.state.gait` is absent). `clearSpeedRate` ends the mod's own hold for a gait, or with none all of its holds, at any time, a load too (`true` when it held one) | 0.25 to 4 |
-| `world.travel(map)` (`longshot/world`), `player.setAge(age)` (`longshot/player`) | the map Link is in, or his age (the game's own `Sequence_IsChildhood`, then the map loaded again for that age): through the game's own map change, the event request an entrance sends, as the Debug tab's Teleport and Switch age do. [`world.destinations()`](reference.md) lists the maps | a destination's map; `"child"` or `"adult"` |
+| `world.travel(map, { starter })` (`longshot/world`), `player.setAge(age)` (`longshot/player`) | the map Link is in, or his age (the game's own `Sequence_IsChildhood`, then the map loaded again for that age): through the game's own map change, the event request an entrance sends, as the Debug tab's Teleport and Switch age do. [`world.destinations()`](reference.md) lists the maps | a destination's map; `"child"` or `"adult"` |
 
 The first four, and `player.setSpeedRate`, return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
 written (see [When](#when-a-write-lands)). A rule a write breaks whenever it is asked (the deny list, a kind no mod
@@ -223,7 +223,8 @@ error each one gets.
 the game took the ask at Link's next update in play (or did not: an event playing, another travel asked after it, his
 age having no map at that destination, 30 s without play). One travel waits at a time for the whole game, and the game
 takes one every 8 s. Link arrives at the map's first entrance; `player.setPosition` after `mapLoaded` puts him where a
-mod wants.
+mod wants. A door that a mod sends Link through gives its actor's key as `starter` (`has("world.travel.starter")`): the
+game walks him through it as it fades. An input recording keeps the travel, not its starter: replayed, Link starts it.
 
 ## The world's state
 

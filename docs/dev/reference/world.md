@@ -219,6 +219,11 @@ request the game answers and then drops (nothing reserved, Link still there) is 
 The world step (each frame after `update`, before the Promises settle) settles each travel by its ticket: `{ done,
 map, why }` once sent (with `why` when the event manager did not take it), not done when refused, replaced by a later
 travel, or not taken within 1,800 frames (30 s at 60: Link was not in play). Link arrives at the map's first entrance.
+`options.starter` (an actor's key) starts the event in place of Link, as a door starts it at the game's own doors: the
+leaving event walks Link to the `FieldDungeonEntranceGo` anchor linked to its starter (as an entrance's door has one);
+started by Link, it walks him toward the map's origin. The actor is checked when the travel is taken
+(`ActorRef::is_there`): gone by then, Link starts it, and the log says so. An
+input recording holds the teleport's code alone, so its replay is started by Link.
 
 ## The world's state
 

@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use guest::GuestCtx;
 use host_sys::log;
 
+use crate::actors::ActorRef;
 use crate::call::travel as calls;
 use crate::flags::{FlagKind, GameData};
 use crate::layout::travel as layout;
@@ -573,6 +574,8 @@ struct Teleport {
     pending: Option<&'static str>,
     /// The last request is an age switch's the game answered 0, and has not taken yet.
     age_wait: Option<AgeWait>,
+    /// The starter the last request named in place of Link (sent again with it).
+    starter: Option<ActorRef>,
 }
 
 /// What Link's update keeps for travel: the teleport's state, the guest memory of its strings, and the refreshes'
@@ -613,6 +616,7 @@ impl Traveller {
                 resent: false,
                 pending: None,
                 age_wait: None,
+                starter: None,
             },
             strings: 0,
             inventory_next: 0,
@@ -630,16 +634,19 @@ impl Traveller {
     /// (`actor` is his, the event's starter). What the request's answer is, is only logged and kept for the
     /// follow-up: [`Sent::accepted`].
     pub fn teleport(&mut self, g: &mut GuestCtx<'_>, actor: u64, index: usize) -> Result<Sent, Refusal> {
-        self.teleport_as(g, actor, index, None)
+        self.teleport_as(g, actor, index, None, None)
     }
 
-    /// [`teleport`](Self::teleport), to the map of the age `child` says, or of Link's own when `None`.
-    fn teleport_as(
+    /// [`teleport`](Self::teleport), to the map of the age `child` says, or of Link's own when `None`; its event
+    /// started by `starter`, while it is still that actor, in place of Link (`world.travel`'s `starter`;
+    /// [`ask_teleport_by`]).
+    pub(crate) fn teleport_as(
         &mut self,
         g: &mut GuestCtx<'_>,
         actor: u64,
         index: usize,
         child: Option<bool>,
+        starter: Option<ActorRef>,
     ) -> Result<Sent, Refusal> {
         let d = DESTINATIONS.get(index).ok_or(Refusal::NoSuchDestination)?;
         let now = host_sys::time::now_ns();
@@ -684,6 +691,10 @@ impl Traveller {
         let _ = mem::write_bytes(strings, layout::STRINGS_START_AT, &with_nul(to.start));
         let _ = mem::write_bytes(strings, layout::STRINGS_BOOT_AT, &with_nul(to.boot));
 
+        let named = starter.filter(|r| r.is_there());
+        if starter.is_some() && named.is_none() {
+            log::info("cheats: teleport: its starter actor is gone: Link starts it");
+        }
         let arg = (g.sp().wrapping_sub(layout::EVENT_ARG_SIZE + layout::EVENT_ARG_GAP)) & !0xf;
         let mut ok = calls::make_arg(g, arg).is_ok();
         {
@@ -703,8 +714,10 @@ impl Traveller {
         ok = ok && event_arg(arg, "BootEventName", EventArg::Text(strings + layout::STRINGS_BOOT_AT));
         ok = ok && event_arg(arg, "IsCheckAir", EventArg::Bool(false));
         if ok {
-            // the starter actor, as OneShotEventMemberRequestEventByEventName sets it
-            let _ = calls::set_link(g, arg, arg + layout::ARG_STARTER_LINK, actor);
+            // the starter actor, as OneShotEventMemberRequestEventByEventName sets it: the one named, while it is still that
+            // actor, else Link
+            let by = named.map_or(actor, |r| r.address);
+            let _ = calls::set_link(g, arg, arg + layout::ARG_STARTER_LINK, by);
         }
         let answer = if ok { calls::request(g, events, arg).unwrap_or(0) } else { 0 };
         // SeqOneShotRequestEvent's clean-up of the arg's two actor links
@@ -739,13 +752,15 @@ impl Traveller {
         self.last.resent = false; // (a new request: the follow-up may send it once more)
         self.last.destination = index;
         self.last.pending = ok.then_some(to.map);
+        self.last.starter = starter;
         self.last.answer = answer;
         self.last.age_wait = None;
         log::info(&format!(
-            "cheats: teleport {age} to {} at {} (boot {}, event {TELEPORT_EVENT}, starter 1): request {}, result {answer:#x}",
+            "cheats: teleport {age} to {} at {} (boot {}, event {TELEPORT_EVENT}, starter 1{}): request {}, result {answer:#x}",
             to.map,
             to.start,
             to.boot,
+            if named.is_some() { ", an actor's" } else { "" },
             if ok { "sent" } else { "not built" },
         ));
         if ok { Ok(Sent { map: to.map, accepted: answer != 0 }) } else { Err(Refusal::NotBuilt) }
@@ -776,7 +791,7 @@ impl Traveller {
             if child { "child" } else { "adult" },
             if child { "adult" } else { "child" },
         ));
-        let sent = self.teleport_as(g, actor, target, Some(!child)).inspect_err(|_| {
+        let sent = self.teleport_as(g, actor, target, Some(!child), None).inspect_err(|_| {
             log::info("cheats: age toggle not made, the map change was not requested");
         })?;
         if sent.accepted {
@@ -841,9 +856,9 @@ impl Traveller {
                  sending it again"
             ));
             self.last.requested_at = 0;
-            let destination = self.last.destination;
+            let (destination, starter) = (self.last.destination, self.last.starter);
             let wait = self.last.age_wait.take();
-            let sent = self.teleport_as(g, actor, destination, wait.map(|w| w.child));
+            let sent = self.teleport_as(g, actor, destination, wait.map(|w| w.child), starter);
             self.last.resent = true; // (teleport set it for a new request: this one is the same)
             match sent {
                 Ok(sent) if sent.accepted => {
@@ -1095,8 +1110,8 @@ pub struct Ticket(pub i32);
 /// What was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
-    /// A teleport to the destination of that number.
-    Teleport(usize),
+    /// A teleport to the destination of that number, its event started by the actor named (`None`: Link).
+    Teleport(usize, Option<ActorRef>),
     /// The age switch, to the adult (`true`) or the child. The age wanted is checked when it is taken (the asker's
     /// sample of Link's age can be old): Link already that age, nothing is done.
     Age {
@@ -1207,7 +1222,14 @@ fn ask(a: Ask) -> Ticket {
 /// Asks for a teleport to destination `index` (`hos_game_teleport_ask`), taken at Link's next update in play; `None`
 /// for no such destination. A later ask replaces one not taken yet.
 pub fn ask_teleport(index: usize) -> Option<Ticket> {
-    (index < DESTINATIONS.len()).then(|| ask(Ask::Teleport(index)))
+    ask_teleport_by(index, None)
+}
+
+/// [`ask_teleport`], its event started by `starter` in place of Link: a doorway's entrance actor, as the game's own
+/// doors start the leaving event, which walks Link to that door's anchors. An actor gone by the time it is taken leaves
+/// Link to start it.
+pub fn ask_teleport_by(index: usize, starter: Option<ActorRef>) -> Option<Ticket> {
+    (index < DESTINATIONS.len()).then(|| ask(Ask::Teleport(index, starter)))
 }
 
 /// Asks for the age switch to the adult (`true`) or the child (`hos_game_age_ask`), as a teleport is asked.
@@ -1887,7 +1909,7 @@ pub fn prep_step(want_child: Option<bool>, start_map: &str) -> Prep {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use host_sys::fake;
 
@@ -2082,14 +2104,14 @@ mod tests {
     #[test]
     fn the_queue_keeps_one_ask_and_its_outcome() {
         let mut q = BridgeQueue::new();
-        let first = q.ask(Ask::Teleport(2));
+        let first = q.ask(Ask::Teleport(2, None));
         let second = q.ask(Ask::Age { adult: true });
         assert_eq!(q.state(first), TicketState::Gone, "replaced by a later ask");
         assert_eq!(q.state(second), TicketState::Waiting);
         assert_eq!(q.take(), Some((second, Ask::Age { adult: true })));
         assert_eq!(q.take(), None);
         assert_eq!(q.state(second), TicketState::Waiting, "being taken");
-        let third = q.ask(Ask::Teleport(5));
+        let third = q.ask(Ask::Teleport(5, None));
         q.finish(second, Outcome::AlreadyThatAge);
         assert_eq!(q.state(second), TicketState::Done(Outcome::AlreadyThatAge));
         q.cancel(third);
@@ -2203,22 +2225,22 @@ mod tests {
     /// The age switch's game: Link's age as the game's data holds it (the value in play and the save's copy after it),
     /// the game's Bool setter (its change waits for the game's next update), and an event manager that takes the map
     /// change. `playing`: an event plays, so the map change is refused.
-    struct AgeGame {
+    pub(crate) struct AgeGame {
         entry: u64,
         /// What the event manager answers, and whether the age was already queued at its last request.
         answer: std::rc::Rc<std::cell::Cell<u64>>,
         queued_first: std::rc::Rc<std::cell::Cell<bool>>,
-        queued: std::rc::Rc<std::cell::Cell<Option<bool>>>,
+        pub(crate) queued: std::rc::Rc<std::cell::Cell<Option<bool>>>,
         requests: std::rc::Rc<std::cell::Cell<u32>>,
     }
 
     impl AgeGame {
-        const SP: u64 = 0x8400_8000;
+        pub(crate) const SP: u64 = 0x8400_8000;
         const VALUE: u64 = 0x16;
         const SAVED: u64 = 0x17;
         const TEXTS: u64 = 0x8006_0000;
 
-        fn new(child: bool, playing: bool, setter: bool) -> Self {
+        pub(crate) fn new(child: bool, playing: bool, setter: bool) -> Self {
             const MGR: u64 = 0x8000_0000;
             const TABLE: u64 = 0x8001_0000;
             const ENTRIES: u64 = 0x8002_0000;
@@ -2302,7 +2324,7 @@ mod tests {
         }
 
         /// The map Link is in, and the one a map change has reserved.
-        fn maps(&self, current: &str, reserved: &str) {
+        pub(crate) fn maps(&self, current: &str, reserved: &str) {
             for (i, text) in [current, reserved].into_iter().enumerate() {
                 fake::write(Self::TEXTS + 0x1000 + i as u64 * 0x100, &[0; 64]);
                 fake::write(Self::TEXTS + 0x1000 + i as u64 * 0x100, text.as_bytes());
@@ -2360,6 +2382,51 @@ mod tests {
             game.update();
             assert_eq!(game.child(), (!child, !child), "the age in play, and the age a save keeps");
         }
+    }
+
+    /// `world.travel`'s `starter`: the request is started by that actor, and so is the one sent again when the game
+    /// drops the first; an actor gone by then leaves Link to start it, and so does the next travel.
+    #[test]
+    fn a_travel_is_started_by_its_actor() {
+        use crate::layout::actors as la;
+        const LINK: u64 = 0x1238;
+        const DOOR: u64 = 0x8007_0000;
+        const VTABLE: u64 = 0x8100_0000;
+        let game = AgeGame::new(true, false, true);
+        game.maps("Kakariko_Child", "");
+        fake::map(DOOR, 0x2000);
+        crate::locations::fake::set(Location::actors_vtable, VTABLE);
+        fake::write_u64(DOOR + la::VTABLE.offset(), VTABLE);
+        fake::write_u32(DOOR + la::SERIAL.offset(), 7);
+        fake::write_u32(DOOR + la::STATE.offset(), la::STATE_TEARDOWN_FIRST - 1);
+        let by = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = by.clone();
+        fake::add_function(layout::SET_LINK.0, move |a| {
+            seen.set(a[1]);
+            host_sys::call::CallResult::default()
+        });
+        let mut t = Traveller::new();
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = AgeGame::SP;
+        let mut g = GuestCtx::new(&mut raw);
+        let field = DESTINATIONS.iter().position(|d| d.name == "Hyrule Field").expect("a destination");
+        let door = ActorRef { address: DOOR, serial: 7 };
+        game.answer.set(0);
+        t.teleport_as(&mut g, LINK, field, None, Some(door)).expect("sent");
+        assert_eq!((game.requests.get(), by.get()), (1, DOOR));
+        // (dropped: sent again as it was)
+        by.set(0);
+        fake::advance(TELEPORT_CHECK_NS + 1);
+        t.followup(&mut g, LINK);
+        assert_eq!((game.requests.get(), by.get()), (2, DOOR));
+        fake::advance(TELEPORT_GAP_NS);
+        t.teleport(&mut g, LINK, field).expect("sent");
+        assert_eq!(by.get(), LINK, "the next travel is Link's again");
+        // (its actor gone, another at its address: Link starts it)
+        fake::write_u32(DOOR + la::SERIAL.offset(), 8);
+        fake::advance(TELEPORT_GAP_NS);
+        t.teleport_as(&mut g, LINK, field, None, Some(door)).expect("sent");
+        assert_eq!((game.requests.get(), by.get()), (4, LINK));
     }
 
     #[test]

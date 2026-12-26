@@ -329,6 +329,8 @@ pub struct MovieState {
     pub clock: Option<f64>,
     /// The menu choices a playing recording gives, by screen, in order.
     pub menus: Vec<(u64, crate::movie::MenuChoice)>,
+    /// The action a playing recording gives at the next `movie::action`, once.
+    pub action: Option<i32>,
 }
 
 /// Sets the input recording's state.

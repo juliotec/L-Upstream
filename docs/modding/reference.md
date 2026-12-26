@@ -3669,7 +3669,7 @@ The places `travel` can take Link: each its name and a pair of the game's map na
 ### travel()
 
 ```
-travel(map: string) -> Promise<value>
+travel(map: string, options?: TravelOptions) -> Promise<value>
 ```
 
 Takes Link to another map, through the game's own map change (the event request an entrance sends: the map loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles `{ done: false }`, and the game takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`.
@@ -3681,6 +3681,7 @@ Takes Link to another map, through the game's own map change (the event request 
 | Since | 0.1 |
 | Feature | `world.travel` |
 | `map` | `string`: The destination, by its name as `destinations()` gives it (`"Hyrule Field (Market side)"`: its own arrival), or a map's name (either age's: the one for Link's age is used; a map two destinations share arrives as the first). |
+| `options` | [TravelOptions](#traveloptions-record): How Link goes there. |
 | Returns | a Promise of [`value`](#values): `{ done, map, why }`: `done` true when the game was asked (`map` the map it loads, for Link's age), false with `why` when it was not (Link's age has no map there, an event playing, another travel in its place). |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
@@ -10097,6 +10098,14 @@ An options record: every field may be left out. The options of `input.press`: ea
 |---|---|---|---|
 | `seconds` | [Seconds](#seconds-unit) | How long the button is held, 0.01 to 60; left out, 0.1 (a tap the game sees for a few frames). |  |
 
+### TravelOptions (record)
+
+An options record: every field may be left out. The options of `world.travel`: each may be left out. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `starter` | `string` | The actor that starts the map change's event, by its key (`actors.list`'s `key`), as the game's own doors start it: a doorway's entrance actor (`FieldAndDungeonEntranceEventRequestActor`), whose anchor the leaving event walks Link to through the doorway while the screen fades. Left out, or gone by the time the travel is taken, Link starts it, and the event walks him toward the map's origin; so does an input recording's replay, which does not keep the starter. A key of no listed actor: `{ done: false }`. |  |
+
 ### RumbleOptions (record)
 
 An options record: every field may be left out. The options of `input.rumble`: each may be left out. A field this version does not have is an ArgumentError. Since 0.1.
@@ -11492,6 +11501,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `world.state` | function |
 | `world.states` | function |
 | `world.travel` | function |
+| `world.travel.starter` | option |
 
 ## Reserved modules
 
