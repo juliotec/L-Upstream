@@ -2714,7 +2714,7 @@ import actors from "longshot/actors";
 
 The game's live actors: Link, enemies, characters. A frozen list each frame, a handle per actor, and events when one appears, goes or dies. Seen at the frame's serial point: an actor's own update runs on the game's threads, so what this says is how the actor was at the end of the game's last frame. Since 0.1.
 
-Exports: `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated`, and `default`.
+Exports: `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `direct`, `letGo`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated`, and `default`.
 
 ### animSlots
 
@@ -3112,6 +3112,42 @@ Holds the actor still, or lets it go: from its next frame, the game skips its wh
 | `frozen` | `bool`: True to hold it, false to let it go. |
 | Returns | `bool`: True when it is held (or let go) from its next frame; false when it cannot be now. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### direct()
+
+```
+direct(actor: Actor) -> bool
+```
+
+Tells every mod that this one moves the actor for a short while (a cutscene, a hand-over): until `letGo(actor)`, the actor going, or the mod stopping, the actor's snapshots name this mod (`ActorInfo.directedBy`), in `info()` and `list()` at once. A mod that moves or animates characters all the time leaves alone one that another mod directs, and goes on from where it was left; it does not direct its own characters for that, or every scene would find them taken. It is a notice, not a lock: the game and other mods can still move the actor, `freeze` holds one still. One mod directs an actor at a time. A mod directs at most 64 actors at once. `longshot/cinematics` does it for the characters its scenes play.
+
+| | |
+|---|---|
+| Permission | `actors.animate` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `actors.direct` |
+| `actor` | [Actor](#actor-handle): The actor, Link too. |
+| Returns | `bool`: True when this mod directs it now; false when another mod does, or the actor is gone. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### letGo()
+
+```
+letGo(actor: Actor) -> bool
+```
+
+Ends `direct` for an actor: this mod no longer moves it. It needs no permission: a mod whose `actors.animate` the player takes back still lets its actors go.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `actors.letGo` |
+| `actor` | [Actor](#actor-handle): The actor. |
+| Returns | `bool`: True when this mod directed it until now. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
 
 ### materials()
 
@@ -7156,6 +7192,8 @@ A handle: an object a script holds, with no data of its own (it cannot be stored
 | `setPose(bones)` | `actors.setPose()` |
 | `clearPose()` | `actors.clearPose()` |
 | `freeze(frozen)` | `actors.freeze()` |
+| `direct()` | `actors.direct()` |
+| `letGo()` | `actors.letGo()` |
 | `materials()` | `actors.materials()` |
 | `setMaterialVisible(material, visible)` | `actors.setMaterialVisible()` |
 | `animation()` | `actors.animation()` |
@@ -9928,6 +9966,7 @@ A record. One actor as it was at this frame's serial point: a snapshot, frozen. 
 | `lift` | [LiftState](#liftstate-enum)? | What it is doing as a liftable thing; null for an actor that cannot be lifted. |  |
 | `target` | [Actor](#actor-handle)? | Who it has in its sights (an enemy's battle target, likely Link once he is near): its target component's first slot, while the game marks that slot as holding one; null for an actor without one, with an empty slot, or whose target the list does not have. Preview: read from the game's code, not confirmed by a run yet (whether the first slot is the battle target is a run's). | `actors.info.target` (null without it) |
 | `behaviour` | `string`? | What its behaviour is doing now: the action its behaviour state machine runs, by the game's own name for it (asked of the game while it runs, never a list of Longshot's); null for an actor without one. Names are the game's and may differ between game builds: compare them with what a run shows, not with a list. Preview: read from the game's code, not confirmed by a run yet. | `actors.info.behaviour` (null without it) |
+| `directedBy` | `string`? | The id of the mod that moves it for now, as it told with `actors.direct` (a cutscene it plays, for one); null when none does. A mod that moves characters of its own leaves it alone until then. | `actors.info.directedBy` (null without it) |
 | `frame` | `int` | The game frame this snapshot is of. |  |
 
 ### PlayerAttention (record)
@@ -11033,6 +11072,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `actors.despawn` | function |
 | `actors.detach` | function |
 | `actors.died` | event |
+| `actors.direct` | function |
 | `actors.dropped` | event |
 | `actors.expression` | function |
 | `actors.faceNames` | function |
@@ -11040,7 +11080,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `actors.guarded` | event |
 | `actors.info` | function |
 | `actors.info.behaviour` | field |
+| `actors.info.directedBy` | field |
 | `actors.info.target` | field |
+| `actors.letGo` | function |
 | `actors.lifted` | event |
 | `actors.lifted.lifter` | field |
 | `actors.light` | function |

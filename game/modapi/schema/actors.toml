@@ -360,6 +360,34 @@ returns = { type = "bool", doc = "True when it is held (or let go) from its next
 throws = ["ArgumentError", "LimitError"]
 
 [[function]]
+name = "direct"
+since = "0.1"
+permission = "actors.animate"
+contexts = ["mod"]
+method = true
+doc = """Tells every mod that this one moves the actor for a short while (a cutscene, a hand-over): until \
+`letGo(actor)`, the actor going, or the mod stopping, the actor's snapshots name this mod \
+(`ActorInfo.directedBy`), in `info()` and `list()` at once. A mod that moves or animates characters all \
+the time leaves alone one that another mod directs, and goes on from where it was left; it does not direct its own \
+characters for that, or every scene would find them taken. It is a notice, not a lock: \
+the game and other mods can still move the actor, `freeze` holds one still. One mod directs an actor at a time. A mod \
+directs at most 64 actors at once. `longshot/cinematics` does it for the characters its scenes play."""
+params = [{ name = "actor", type = "Actor", doc = "The actor, Link too." }]
+returns = { type = "bool", doc = "True when this mod directs it now; false when another mod does, or the actor is gone." }
+throws = ["LimitError"]
+
+[[function]]
+name = "letGo"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+method = true
+doc = """Ends `direct` for an actor: this mod no longer moves it. It needs no permission: a mod whose `actors.animate` \
+the player takes back still lets its actors go."""
+params = [{ name = "actor", type = "Actor", doc = "The actor." }]
+returns = { type = "bool", doc = "True when this mod directed it until now." }
+
+[[function]]
 name = "materials"
 since = "0.1"
 permission = "actors.read"

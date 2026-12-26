@@ -876,6 +876,95 @@ export default {
     assert_eq!(status_of(&r, "Link's too; outside play, false").status, Status::Passed, "{r:#?}");
 }
 
+/// `actors.direct`: an actor's snapshots name the mod that directs it (`directedBy`) until that mod lets it go, stops, or
+/// the actor goes; one mod at a time, 64 actors a mod.
+#[test]
+fn a_directed_actor_names_its_mod_until_it_is_let_go() {
+    let s = Scratch::new("directed");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.animate", "state.read"] }}"#
+        ))
+    };
+    s.write("t/mod.toml", manifest("local/t"));
+    s.write("t/src/main.js", "");
+    // (a mod beside the tested one: from the first time it sees the Kokiri directed by another, asks to direct it at
+    //  each update, till it does)
+    s.write("a/mod.toml", manifest("local/a"));
+    s.write(
+        "a/src/main.js",
+        r#"import actors from "longshot/actors";
+import { update } from "longshot/game";
+let seen = false, done = false;
+update.on(() => {
+  const k = done ? undefined : actors.list({ file: "Npc_Kokiri_Boy" })[0];
+  seen ||= k?.directedBy === "local/t";
+  if (k !== undefined && seen)
+    done = actors.direct(k.actor);
+});"#,
+    );
+    s.write(
+        "t/test/t.test.js",
+        r#"import actors from "longshot/actors";
+const put = (game, key, file) =>
+  game.setActor(key, { type: "NpcCommon", file, position: { x: 2, y: 0, z: 0 } });
+const listed = (file) => actors.list({ file })[0];
+export default {
+  "told, one mod at a time": async (game, assert) => {
+    const a = game.addMod("../a");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    put(game, "kokiri", "Npc_Kokiri_Boy");
+    await game.frames(1);
+    const k = listed("Npc_Kokiri_Boy").actor;
+    assert.equal(listed("Npc_Kokiri_Boy").directedBy, null, "by nobody");
+    assert.equal(actors.letGo(k), false, "not directed by this mod");
+    assert.equal(actors.direct(k), true);
+    assert.equal(actors.direct(k), true, "asked again: still this mod's");
+    assert.equal(actors.info(k).directedBy, "local/t", "info() at once");
+    assert.equal(listed("Npc_Kokiri_Boy").directedBy, "local/t", "list() too, asked before in this frame");
+    await game.frames(3);
+    assert.equal(actors.info(k).directedBy, "local/t", "another mod's call changes nothing");
+    assert.equal(listed("Npc_Kokiri_Boy").directedBy, "local/t", "listed before he is let go");
+    assert.equal(actors.letGo(k), true, "let go");
+    assert.equal(listed("Npc_Kokiri_Boy").directedBy, null, "list() at once");
+    await game.frames(2);
+    assert.equal(actors.info(k).directedBy, "local/a", "free, so the other mod's now");
+    assert.equal(actors.direct(k), false, "not this mod's while the other directs it");
+    assert.equal(actors.letGo(k), false, "nor this mod's to let go");
+    a.stop();
+    await game.frames(1);
+    assert.equal(actors.info(k).directedBy, null, "its mod stopped");
+  },
+  "told the same when nobody listed yet in the frame": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    put(game, "kokiri", "Npc_Kokiri_Boy");
+    await game.frames(1);
+    const k = listed("Npc_Kokiri_Boy").actor;
+    await game.frames(1);
+    assert.equal(actors.direct(k), true);
+    assert.equal(listed("Npc_Kokiri_Boy").directedBy, "local/t", "the frame's first list()");
+    await game.frames(1);
+    assert.equal(actors.letGo(k), true);
+    assert.equal(listed("Npc_Kokiri_Boy").directedBy, null, "the frame's first list()");
+  },
+  "ended with the actor; 64 at once": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    for (let n = 0; n < 65; n++) put(game, `k${n}`, `Npc_Test_${n}`);
+    await game.frames(1);
+    const all = Array.from({ length: 65 }, (_, n) => listed(`Npc_Test_${n}`).actor);
+    for (const a of all.slice(0, 64)) assert.equal(actors.direct(a), true);
+    assert.throws(() => actors.direct(all[64]), /at most 64/);
+    game.removeActor("k0");
+    await game.frames(2);
+    assert.equal(actors.direct(all[0]), false, "gone");
+    assert.equal(actors.direct(all[64]), true, "the one gone counts no more");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
 /// Hidden materials with mods beside the tested one: a hide asked in the together step (another mod's event) is made at
 /// the same frame's actor update, as one asked at `update` is; two mods hide the same material of a live actor, which
 /// stays hidden when one stops and is given back when the last stops.

@@ -51,6 +51,7 @@ pub mod content;
 pub mod curve;
 mod dev;
 pub mod devices;
+mod direct;
 pub mod features;
 pub mod files;
 mod flag_exps;

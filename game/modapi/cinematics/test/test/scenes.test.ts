@@ -4,11 +4,14 @@
 // skips one; a shot's NPC walks down to a lower point.
 
 import type { Value } from "longshot";
-import { animSlots, animation, info, list, play } from "longshot/actors";
+import { animSlots, animation, direct, info, letGo, list, play } from "longshot/actors";
 import { registry } from "longshot/mods";
 import type { FakeGame, Tests } from "longshot/testing";
 
 import type { Op } from "../src/main.ts";
+
+/** This mod's id, as `directedBy` names it (`self` is the tests' own here). */
+const thisMod = "test/scenes";
 
 type SceneEntry = { readonly scene: { readonly [k: string]: Value }; readonly cinematic?: Value };
 
@@ -487,9 +490,14 @@ export default {
       return !overridden(game);
     };
     const left = () => said(game).filter((l) => l.includes("Npc_Smith's body is left to the game")).length;
+    const by = () => info(list({ file: "Npc_Smith" })[0]!.actor)?.directedBy ?? null;
     assert.ok(await until(game, () => overridden(game)), "the shots started");
+    assert.ok(await until(game, () => left() === 1), said(game).join(" | "));
+    assert.equal(by(), thisMod, "the scene's all the same, so every mod is told");
     assert.ok(await until(game, watch), "the shots played");
     assert.equal(left(), 1, said(game).join(" | "));
+    await game.frames(3);
+    assert.equal(by(), null, "let go after");
     game.setFlag("Event.Film", 1);
     assert.ok(await until(game, () => overridden(game)), "the cinematic started");
     assert.ok(await until(game, watch), "the cinematic played");
@@ -540,6 +548,11 @@ export default {
       game.playAnimation(key, animSlots.body, state);
     };
     const body = (key: string) => game.animation(key).slots.find((s) => s.slot === animSlots.body)?.name;
+    /** The mods told to direct the smiths there now, nearest first. */
+    const directed = () =>
+      list({ file: "Npc_Smith", near: { position: { x: 0, y: 0, z: 0 }, within: 50 }, nearest: true }).map(
+        (a) => info(a.actor)?.directedBy ?? null,
+      );
     const view = { eye: [0, 2, -6], look: [2, 1, 3], npc: "Npc_Smith" };
     put("first", 6, "Work");
     game.setFlag("Event.Film", 0);
@@ -577,14 +590,143 @@ export default {
     assert.ok(await until(game, () => !overridden(game)), "the shots played");
     await game.frames(3);
     assert.equal(body("second"), "Rest", `the new one's own state: ${all()}`);
+    assert.deepEqual(directed(), [null], `directed by nobody after the scene: ${JSON.stringify(directed())}`);
     game.setFlag("Event.Film", 1);
     assert.ok(await until(game, () => body("second") === "Talk"), `the cinematic's: ${all()}`);
+    assert.deepEqual(directed(), [thisMod], `every mod told who directs him: ${JSON.stringify(directed())}`);
     put("third", 2, "Work");
     assert.ok(await until(game, () => body("third") === "Wave"), `the nearer one acts: ${all()}`);
     await game.frames(3);
     assert.equal(body("second"), "Rest", `the one held till then given back at once: ${all()}`);
+    assert.deepEqual(directed(), [thisMod, null], `the nearer one directed now, the other let go: ${JSON.stringify(directed())}`);
     assert.ok(await until(game, () => !overridden(game)), "the cinematic played");
     await game.frames(3);
     assert.equal(`${body("second")} ${body("third")}`, "Rest Work", all());
+    assert.deepEqual(directed(), [null, null], `both let go: ${JSON.stringify(directed())}`);
+  },
+
+  "a shot walks the one it began with to its end, a nearer one by his name or not; he is gone: the other, held for him": async (
+    game: FakeGame,
+    assert,
+  ) => {
+    const put = (key: string, x: number, state: string) => {
+      game.setActor(key, { type: "NpcCommon", file: "Npc_Smith", position: { x, y: 0, z: 0 } });
+      game.setFaces(key, ["Walk", "Work", "Rest"]);
+      game.playAnimation(key, animSlots.body, state);
+    };
+    const body = (key: string) => game.animation(key).slots.find((s) => s.slot === animSlots.body)?.name;
+    /** The smiths there now, in the order they came: how far along the walk, and who directs them. */
+    const smiths = () =>
+      list({ file: "Npc_Smith" })
+        .map((a) => info(a.actor)!)
+        .map((a) => ({ z: a.position!.z, by: a.directedBy ?? null }));
+    const all = () => `${JSON.stringify(smiths())} ${said(game).join(" | ")}`;
+    put("first", 6, "Work");
+    await begin(game, [
+      {
+        scene: {
+          ...shot("still"),
+          shots: [{ for: 3, eye: [0, 2, -6], look: [2, 1, 3], npc: "Npc_Smith", play: "Walk", to: [6, 0, 9] }],
+        },
+      },
+    ]);
+    assert.ok(await until(game, () => (smiths()[0]?.z ?? 0) > 1), `he walks: ${all()}`);
+    put("nearer", 2, "Rest");
+    await game.frames(10);
+    const [first, nearer] = smiths();
+    assert.ok(first!.z > 1.2 && first!.by === thisMod, `the one it began with walks on, directed: ${all()}`);
+    assert.deepEqual(nearer, { z: 0, by: null }, `the nearer one is not the scene's: ${all()}`);
+    assert.equal(`${body("first")} ${body("nearer")}`, "Walk Rest", all());
+    game.removeActor("first");
+    await game.frames(5);
+    const [other] = smiths();
+    assert.ok(other!.z > 0 && other!.z < 1, `the other sets off from where he stands: ${all()}`);
+    assert.equal(other!.by, thisMod, `directed from then on: ${all()}`);
+    assert.equal(body("nearer"), "Walk", all());
+    assert.ok(await until(game, () => !overridden(game)), "played");
+    await game.frames(3);
+    assert.ok(Math.abs(smiths()[0]!.z - 9) < 0.5, `he ends where the shot says: ${all()}`);
+    assert.equal(smiths()[0]!.by, null, `let go: ${all()}`);
+    assert.equal(body("nearer"), "Rest", `his own state again: ${all()}`);
+  },
+
+  "a character directed by someone as a scene takes him, let go in the middle: the scene's from then on": async (
+    game: FakeGame,
+    assert,
+  ) => {
+    game.setActor("smith", { type: "NpcCommon", file: "Npc_Smith", position: { x: 6, y: 0, z: 0 } });
+    game.setFaces("smith", ["Talk", "Work"]);
+    game.playAnimation("smith", animSlots.body, "Work");
+    for (const flag of ["Event.Shots", "Event.Film"]) game.setFlag(flag, 0);
+    await begin(game, [
+      {
+        scene: {
+          ...shot("shots"),
+          starts: { flag: "Event.Shots" },
+          shots: [{ for: 1, eye: [0, 2, -6], look: [2, 1, 3], npc: "Npc_Smith", play: "Talk" }],
+        },
+      },
+      {
+        scene: { ...cinematicScene("film"), starts: { flag: "Event.Film" } },
+        cinematic: {
+          format: "cinematic/1",
+          length: 1,
+          camera: [
+            [0, 0, 2, -4, 0, 1, 0, 40],
+            [1, 1, 2, -4, 0, 1, 0, 40],
+          ],
+          events: [{ t: 0.1, play: "Talk", npc: "Npc_Smith" }],
+        },
+      },
+    ]);
+    const smith = () => list({ file: "Npc_Smith" })[0]!.actor;
+    const body = () => game.animation("smith").slots.find((s) => s.slot === animSlots.body)?.name;
+    for (const flag of ["Event.Shots", "Event.Film"]) {
+      assert.equal(direct(smith()), true, flag);
+      game.setFlag(flag, 1);
+      assert.ok(await until(game, () => body() === "Talk"), `he acts: ${said(game).join(" | ")}`);
+      assert.equal(letGo(smith()), true, `let go in the middle: ${flag}`);
+      await game.frames(3);
+      assert.ok(overridden(game), `still playing: ${flag}`);
+      assert.equal(info(smith())?.directedBy ?? null, thisMod, `told again: ${flag}`);
+      assert.ok(await until(game, () => !overridden(game)), "played");
+      await game.frames(3);
+      assert.equal(info(smith())?.directedBy ?? null, null, `let go at its end: ${flag}`);
+    }
+  },
+
+  "a character the mod directs itself stays its own; one that can't be told of is played all the same": async (
+    game: FakeGame,
+    assert,
+  ) => {
+    const put = (key: string, file: string) =>
+      game.setActor(key, { type: "NpcCommon", file, position: { x: 6, y: 0, z: 0 } });
+    const smith = () => list({ file: "Npc_Smith" })[0]!.actor;
+    const view = { eye: [0, 2, -6], look: [2, 1, 3], npc: "Npc_Smith" };
+    const film = (n: number) => ({
+      scene: { ...shot(`film-${n}`), starts: { flag: `Event.Film${n}` }, shots: [{ for: 0.5, ...view, play: "Talk" }] },
+    });
+    put("smith", "Npc_Smith");
+    game.setFaces("smith", ["Talk", "Work"]);
+    game.playAnimation("smith", animSlots.body, "Work");
+    for (const n of [1, 2]) game.setFlag(`Event.Film${n}`, 0);
+    await begin(game, [film(1), film(2)]);
+    const body = () => game.animation("smith").slots.find((s) => s.slot === animSlots.body)?.name;
+    const played = async (n: number, by: string | null) => {
+      game.setFlag(`Event.Film${n}`, 1);
+      assert.ok(await until(game, () => body() === "Talk"), `he acts: ${said(game).join(" | ")}`);
+      assert.equal(info(smith())?.directedBy ?? null, by, "during the scene");
+      assert.ok(await until(game, () => !overridden(game)), "the scene played");
+      await game.frames(3);
+      assert.equal(body(), "Work", "given back");
+      assert.equal(info(smith())?.directedBy ?? null, by, "after it");
+    };
+    assert.equal(direct(smith()), true);
+    await played(1, thisMod);
+    letGo(smith());
+    for (let n = 0; n < 64; n++) put(`other${n}`, `Npc_Other_${n}`);
+    await game.frames(2);
+    for (let n = 0; n < 64; n++) assert.equal(direct(list({ file: `Npc_Other_${n}` })[0]!.actor), true);
+    await played(2, null);
   },
 } satisfies Tests;

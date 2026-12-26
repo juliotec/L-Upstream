@@ -1249,6 +1249,7 @@ fields = [
   { name = "lift", type = "LiftState?", doc = "What it is doing as a liftable thing; null for an actor that cannot be lifted." },
   { name = "target", type = "Actor?", feature = "actors.info.target", doc = "Who it has in its sights (an enemy's battle target, likely Link once he is near): its target component's first slot, while the game marks that slot as holding one; null for an actor without one, with an empty slot, or whose target the list does not have. Preview: read from the game's code, not confirmed by a run yet (whether the first slot is the battle target is a run's)." },
   { name = "behaviour", type = "string?", feature = "actors.info.behaviour", doc = "What its behaviour is doing now: the action its behaviour state machine runs, by the game's own name for it (asked of the game while it runs, never a list of Longshot's); null for an actor without one. Names are the game's and may differ between game builds: compare them with what a run shows, not with a list. Preview: read from the game's code, not confirmed by a run yet." },
+  { name = "directedBy", type = "string?", feature = "actors.info.directedBy", doc = "The id of the mod that moves it for now, as it told with `actors.direct` (a cutscene it plays, for one); null when none does. A mod that moves characters of its own leaves it alone until then." },
   { name = "frame", type = "int", doc = "The game frame this snapshot is of." },
 ]
 

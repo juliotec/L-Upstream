@@ -521,6 +521,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "actors.light" => actors_have(Actors::LIGHT),
         "actors.info.target" => actors_have(Actors::LIST | Actors::TARGET),
         "actors.info.behaviour" => actors_have(Actors::LIST | Actors::BEHAVIOUR),
+        // (Longshot's own note of who directs whom: the list alone)
+        "actors.direct" | "actors.letGo" | "actors.info.directedBy" => actors_have(Actors::LIST),
         "actors.attach" | "actors.detach" | "actors.attached" => {
             game_core::attach::features() && actors_have(Actors::LIST)
         }

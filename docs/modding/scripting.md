@@ -401,7 +401,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/input` | The controller (spec 9.9): the mod's actions from its keybind settings, the pad as the game reads it, a filter on what the game reads, timed presses, rumble, and the mouse for a mod's own window. | `action`, `press`, `rumble`, `pad`, `pointer` | `input.read`, `input.write`, `none` | [longshot/input](reference.md#longshotinput) |
 | `longshot/camera` | The camera (spec 9.10): its view each frame, and a view a mod sets in its place under the claim `camera`. | `state`, `override`, `setFovScale`, `follow` | `camera.write`, `state.read` | [longshot/camera](reference.md#longshotcamera) |
 | `longshot/rules` | Data rules (spec 8.2): values a mod sets ahead of time that the game applies on its own threads, never a script call on a hot path: what Link takes, what the other actors take, what a placement (a chest) gives, what a shop asks, and what a pickup heals, a fall does and a rupee gain adds. | `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles` | `state.write` | [longshot/rules](reference.md#longshotrules) |
-| `longshot/actors` | The game's live actors (spec 9.3): a frozen list each frame, handles, their events (spawned, removed, died, damaged, lifted, thrown, dropped), writes to them, actors a mod spawns or attaches to another's bone, and answers to their behaviour's questions. | `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated` | `actors.animate`, `actors.pose`, `actors.read`, `actors.remove`, `actors.sound`, `actors.spawn`, `actors.write`, `none` | [longshot/actors](reference.md#longshotactors) |
+| `longshot/actors` | The game's live actors (spec 9.3): a frozen list each frame, handles, their events (spawned, removed, died, damaged, lifted, thrown, dropped), writes to them, actors a mod spawns or attaches to another's bone, and answers to their behaviour's questions. | `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `direct`, `letGo`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated` | `actors.animate`, `actors.pose`, `actors.read`, `actors.remove`, `actors.sound`, `actors.spawn`, `actors.write`, `none` | [longshot/actors](reference.md#longshotactors) |
 | `longshot/world` | The game's world (spec 9): a ray against its own collision, answered after the game's next physics step. | `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `states`, `state`, `setState` | `state.read`, `state.write` | [longshot/world](reference.md#longshotworld) |
 | `longshot/nav` | The game's navmesh, where its characters walk: the closest point on it to a position, answered after the game's next navmesh update (docs/modding/nav.md). | `closest` | `state.read` | [longshot/nav](reference.md#longshotnav) |
 | `longshot/gfx` | Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders run over the picture before or after the upscaler (docs/modding/gfx.md), the world layer, `gfx.world`: lines, boxes, circles and billboards drawn inside the 3D scene (docs/modding/world.md), and the game's own particle effects replaced or hidden by name, `gfx.particles`. | `effect`, `outputEffect`, `coat`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles` | `gfx.afterdraw`, `gfx.capture`, `gfx.coat`, `gfx.constants`, `gfx.curve`, `gfx.material`, `gfx.particles`, `gfx.pipeline`, `gfx.seen`, `gfx.shader`, `gfx.world`, `none` | [longshot/gfx](reference.md#longshotgfx) |
@@ -928,6 +928,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `actors.despawn`,
 `actors.detach`,
 `actors.died`,
+`actors.direct`,
 `actors.dropped`,
 `actors.expression`,
 `actors.faceNames`,
@@ -935,7 +936,9 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `actors.guarded`,
 `actors.info`,
 `actors.info.behaviour`,
+`actors.info.directedBy`,
 `actors.info.target`,
+`actors.letGo`,
 `actors.lifted`,
 `actors.lifted.lifter`,
 `actors.light`,

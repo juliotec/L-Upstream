@@ -16,7 +16,9 @@ import {
   clearAnimationRules,
   damaged,
   died,
+  direct,
   info,
+  letGo,
   list as actorList,
   play,
   pose,
@@ -103,12 +105,36 @@ const log = {
 
 // ---- bodies ----
 
-/** An NPC's actor (and its key), the state its body played before (null: none, or not read) and whether its body is held
- *  (not one whose own state could not be asked for again), by the NPC as the file names it. */
+/** An NPC's actor (and its key), the state its body played before (null: none, or not read), whether its body is held
+ *  (not one whose own state could not be asked for again) and whether the module told every mod so (`directs`), by the
+ *  NPC as the file names it. */
 type Before = Map<
   string,
-  { readonly actor: Actor; readonly key: string; readonly state: string | null; readonly held: boolean }
+  {
+    readonly actor: Actor;
+    readonly key: string;
+    readonly state: string | null;
+    readonly held: boolean;
+    told: boolean;
+  }
 >;
+
+/** Every mod told that this one moves the actor (`ActorInfo.directedBy`): one that walks its own characters leaves this
+ *  one alone until it is given back. Not told for one the mod itself, or another, directs already: theirs to end. Only a
+ *  notice, so a scene plays the same without it (64 told already). */
+function directs(actor: Actor): boolean {
+  try {
+    return !info(actor)?.directedBy && direct(actor);
+  } catch {
+    return false;
+  }
+}
+
+/** The held ones no mod was told of yet, asked for again: whoever directed one as the scene took him may have let him go
+ *  since. Each frame of a scene. */
+function tellHeld(before: Before): void {
+  for (const b of before.values()) if (!b.told) b.told = directs(b.actor);
+}
 
 /** The state an actor's body plays now (null: none, or not read: a Longshot without actors.animation). */
 function bodyState(actor: Actor): string | null {
@@ -143,7 +169,7 @@ function holdFrom(
   }
   if (refused)
     say(`${npc}'s body is left to the game: its own ${state} could not be asked for again after (${refused})`);
-  before.set(npc, { actor, key, state, held: !refused });
+  before.set(npc, { actor, key, state, held: !refused, told: directs(actor) });
   return !refused;
 }
 
@@ -151,6 +177,7 @@ function holdFrom(
 function giveBack(before: Before, npc: string, say: (line: string) => void): void {
   const was = before.get(npc);
   before.delete(npc);
+  if (was?.told) letGo(was.actor);
   if (!was?.held || !was.state) return;
   try {
     if (!play(was.actor, animSlots.body, was.state)) say(`${npc}'s own ${was.state} not played again now`);
@@ -754,6 +781,7 @@ function playOn(c: Cinematic, hooks: CinematicHooks, view: CameraOverride | null
   );
   return {
     frame(dt: number): boolean {
+      tellHeld(npcsBefore);
       if (over) return false;
       if (skipping) {
         // (Link put as at its start, then every event not yet done but its sounds done in its order, and ended as
@@ -1733,6 +1761,17 @@ function startScenes(): {
         p.view?.setPosition(mix(p.from.eye, p.to.eye, k));
         p.view?.setTarget(mix(p.from.look, p.to.look, k));
       }
+      tellHeld(p.before);
+      // (the one a shot walks is gone, and there is another by his name, made again: held in his stead, he sets off from
+      //  where he stands. While the first is there he stays the shot's, whoever else comes by that name)
+      const walked = p.walk && !p.play ? p.before.get(p.walk.id) : undefined;
+      if (walked && !info(walked.actor)) {
+        const again = bodyOf(p.walk!.id, p.scene);
+        if (again && again.key !== walked.key) {
+          p.play = { id: shot.npc!.id, state: shot.npc!.play };
+          p.walk!.from = null;
+        }
+      }
       if (p.play) {
         const body = bodyOf(p.play.id, p.scene);
         if (body) {
@@ -1758,7 +1797,8 @@ function startScenes(): {
       putLink(p);
       if (p.walk) {
         const w = p.walk;
-        const actor = bodyOf(w.id, p.scene)?.actor;
+        // (the one held, as every mod was told: not looked for again by his name)
+        const actor = p.play ? undefined : p.before.get(w.id)?.actor;
         const at = actor ? info(actor)?.position : null;
         if (actor && at) {
           // (from the frame it is found, its actor made a few frames into the shot: it sets off from where it stands

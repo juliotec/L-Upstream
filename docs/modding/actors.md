@@ -79,6 +79,7 @@ it), and whether a run in the game has confirmed it yet ([docs/dev/reference/act
 | `visible` | | its model is shown (the flag `OneShotSetModelVisible` sets) | no model | medium (other things can hide a model too) |
 | `lift` | `LiftState` | what it is doing as something liftable ([Lifting and throwing](#lifting-and-throwing)) | it cannot be lifted | medium-high (the game's queries name most states) |
 | `target` | `Actor` | who it has in its sights: its target component's first slot, while the game marks it as holding one (an Octorok's, likely Link once he is near) | no target component, an empty slot, or a target the list does not have | **Preview**: medium-high for the field (the game's own queries read it so); whether the first slot is the battle target is a run's |
+| `directedBy` | text | the id of the mod that moves it for now, as that mod told ([Telling other mods](#telling-other-mods-you-direct-an-actor)) | no mod does | high (Longshot's own note, nothing of the game's) |
 | `behaviour` | text | what its behaviour does now: the action its behaviour's state machine runs, by **the game's own name** for it, asked of the game while it runs | no such component | **Preview**: high for the read; the names are the game's and may change between builds |
 
 `target` and `behaviour` are features of their own (`actors.info.target`, `actors.info.behaviour`: `has()` says
@@ -622,6 +623,32 @@ for (const e of list({ typePrefix: "Enemy_", limit: 8 }))
 - **Preview**: game runs held a rolling rock (its place stood for two seconds and it went on when let go) and Navi
   (drawn in the same place and wing pose a second apart); an actor posed and then held is not run yet; see
   [the reference](../dev/reference/actors.md#holding-an-actor-still) for what is confirmed.
+
+## Telling other mods you direct an actor
+
+`direct(actor)` (the permission `actors.animate`) tells every mod that yours moves this actor for now: a
+cutscene, a hand-over. Until `letGo(actor)`, its snapshots name your mod in `directedBy`, so a mod that
+moves characters all the time can leave this one alone, and go on with it later:
+
+```ts
+import { info, list, setPosition } from "longshot/actors";
+
+for (const a of list({ type: "NpcCommon", limit: 8 })) {
+  if (info(a.actor)?.directedBy) continue; // another mod's for now
+  setPosition(a.actor, { ...a.position!, y: a.position!.y + 0.01 });
+}
+```
+
+- **A notice, not a lock**: the game and the other mods can still move it. [`freeze`](#holding-an-actor-still) is what
+  holds one still.
+- **For a short while only**: a mod that walks its characters all day doesn't direct them for that, or every scene would
+  find them taken. It only skips the ones another mod directs, as above.
+- **One mod at a time**: false while another mod directs it, or for an actor gone. A mod directs at most 64 actors at
+  once (LimitError).
+- `info()` and `list()` tell it at once.
+- **It ends** with `letGo(actor)` (no permission needed; true when it was this mod's), when the actor goes, and when the
+  mod stops or reloads.
+- `longshot/cinematics` does it for the characters its scenes play ([Cinematics](cinematics.md#shots)).
 
 ## Hiding a part of a model
 

@@ -179,6 +179,11 @@ rename one that players may have in a save.
 A character whose own animation your mod can no longer ask for (it has used its 128 animation names) is left to the
 game, said in the log, as nothing could give it back.
 
+While a scene plays a character, every mod can read so: its `directedBy` is your mod's id, unless another mod directs it
+already, or yours directs 64
+([Telling other mods you direct an actor](actors.md#telling-other-mods-you-direct-an-actor)). A mod that walks its
+characters about should leave alone one that has it.
+
 **A talk cannot run inside a scene**: the dialogue box needs the controller, which the scene holds. End the scene, then
 start the talk; or start the scene [after the talk](#what-starts-it).
 

@@ -226,11 +226,11 @@ fn written_actor(main: &MainThread, target: WriteTarget) -> Option<u64> {
 /// The actors service's state.
 #[derive(Default)]
 pub(crate) struct ActorsService {
-    snapshots: Vec<ActorInfo>,
+    pub(super) snapshots: Vec<ActorInfo>,
     snap_frame: i64,
     snap_poll: u64,
     polls: u64,
-    answers: Vec<(ActorQuery, u64, Vec<ActorInfo>)>,
+    pub(super) answers: Vec<(ActorQuery, u64, Vec<ActorInfo>)>,
     answer_no: u64,
     queued: Vec<Queued>,
     /// Link's defeat asked for (`player.kill`), each mod's own, given again until his life is 0.
@@ -255,6 +255,7 @@ pub(crate) struct ActorsService {
     told_despawn: bool,
     pub(crate) posings: Vec<super::poses::Posing>,
     pub(crate) holdings: Vec<super::poses::Holding>,
+    pub(crate) directings: Vec<super::direct::Directing>,
     pub(crate) hidings: Vec<super::materials::Hiding>,
     pub(crate) anims: super::animations::Anims,
     /// Link's speed rates held (`player.setSpeedRate`): each mod's own, at most one on every path and one for each
@@ -354,6 +355,7 @@ impl Services {
             lift: a.lift.map(lift_state),
             target: by(a.target),
             behaviour: a.behaviour.map(|b| b.name.to_owned()),
+            directed_by: self.directed_by(handle_of(a)),
             frame: self.frame_no(),
         }
     }
@@ -778,7 +780,7 @@ impl Services {
             read |= s.spawned.iter().any(|x| x.owner.is_some() && x.key.is_none() && !x.removing);
             read |= !s.attachments.is_empty() || !s.hooks.is_empty();
             read |= !s.posings.is_empty() || !s.holdings.is_empty() || !s.hidings.is_empty();
-            read |= !s.anims.is_empty();
+            read |= !s.anims.is_empty() || !s.directings.is_empty();
         }
         let f = game_core::actors::features();
         let watch = read && f.contains(game_core::actors::Features::LIST);
@@ -822,6 +824,7 @@ impl Services {
                         self.poses_actor_gone(main, handle_of(&a));
                         self.materials_actor_gone(main, handle_of(&a));
                         self.anims_actor_gone(main, handle_of(&a));
+                        self.directings_actor_gone(handle_of(&a));
                     }
                     EventId::ActorsDied => self.attach_actor_gone(main, handle_of(&a), true),
                     _ => {}
@@ -1860,6 +1863,14 @@ impl ActorsApi for Services {
         self.pose_freeze(cx, actor, frozen)
     }
 
+    fn direct(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<bool> {
+        self.direct_actor(cx, actor)
+    }
+
+    fn let_go(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<bool> {
+        self.direct_end(cx, actor)
+    }
+
     fn materials(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<MaterialState>>> {
         self.materials_read(cx, actor)
     }
@@ -2293,6 +2304,7 @@ mod tests {
             lift: None,
             target: None,
             behaviour: None,
+            directed_by: None,
             frame: 0,
         }
     }
