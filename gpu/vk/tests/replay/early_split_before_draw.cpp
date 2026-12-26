@@ -91,6 +91,7 @@ void early_split(VkCommandBuffer& cmd);
 constexpr bool plan_on = false;   // (RX_VK_PART_PLAN's hook in replay()'s loop: off here)
 [[maybe_unused]] static int plan;
 template <class... A> static void plan_at(A&&...) {}
+struct AheadHold { AheadHold() {} };   // (RX_VK_DRAW_AHEAD: no helper here)
 #include "cut/replay_split_counters.inc"
 namespace rec {
 static bool threaded = false;

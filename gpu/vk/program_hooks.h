@@ -246,6 +246,11 @@ struct Table {
         return any;
     }
 
+    /// Whether a constant hook names the program, in whichever buffer
+    bool has_constants(uint64_t key) const {
+        const auto it = std::lower_bound(constants.begin(), constants.end(), key, [](const Constant& c, uint64_t k) { return c.program < k; });
+        return it != constants.end() && it->program == key;
+    }
     bool has_constants(uint64_t key, uint32_t buffer, size_t size) const {
         auto it = std::lower_bound(constants.begin(), constants.end(), key,
                                    [](const Constant& c, uint64_t k) { return c.program < k; });

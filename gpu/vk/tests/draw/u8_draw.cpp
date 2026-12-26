@@ -188,6 +188,22 @@ static bool available = true;
 static bool memory_u8_available(uint64_t, uint64_t) { return available; }
 static bool memory_u8_read(uint64_t a, void* dst, uint64_t n) { return memory_read_as_submitted(a, dst, n); }
 constexpr uint64_t VK_WHOLE_SIZE = ~0ull;
+// (RX_VK_DRAW_AHEAD: no helper here, no packet prepared)
+namespace ah {
+struct None {   // (a handle or pointer that is never there)
+    template <class T> operator T() const { return T{}; }
+    template <class T> friend bool operator!=(None, T*) { return false; }
+};
+struct Pkt { const void* p = nullptr; None pe, ib; uint8_t desc_ok = 0, vb_ok = 0, ib_ok = 0, by_memory = 0; uint64_t ibo = 0, sig = 0, pipe_key = 0; int n_depth = 0, n_tex = 0; };
+struct C { int64_t ib = 0, pipe = 0, pipe_learn = 0, sig = 0, bad_pe = 0; };
+inline C c;
+struct Learn { template <class... A> Learn(A...) {} };
+inline void teach(const Learn&) {}
+inline bool vb_ours = false;
+template <class Cmd, class Cb> inline void bind_vb(Cmd, Cb&, Pkt&) {}
+}
+[[maybe_unused]] static ah::Pkt *ahk = nullptr, *ahc = nullptr;
+[[maybe_unused]] static const bool ahu = false;
 #include "cut/u8_helpers.inc"
 // (SegBind, ProvokingFirst, Widen8, FanIndirect, CountDraws and DrawIdDirect: MoltenVK's or off here, none of them in these draws)
 using VkPipeline = void*;

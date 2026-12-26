@@ -414,7 +414,7 @@ TEST_CASE("wiring: the stamp kept wherever the pools or mirrors change; the enve
                            "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {", "void sparse_grow_all(const std::vector<Pool*>& pools) {",
                            "void sparse_release() {", "void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {"}) {
         CAPTURE(fn);
-        CHECK(src_has(src_block(mem, fn), "update_bind_stamp_fast();"));
+        CHECK(src_has(src_block(mem, fn), "update_bind_stamp_fast("));   // (true at a part's own change: RX_VK_DRAW_AHEAD keeps its packets)
     }
     for (const char* fn : {"void imports_give_back() {", "void imports_dead_give_back() {"}) CHECK(src_has(src_block(mem, fn), "imports_table_changed();"));
     CHECK(src_has(replay, "g_ub_active.push("));

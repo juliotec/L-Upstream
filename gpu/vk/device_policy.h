@@ -800,6 +800,11 @@ struct DevicePolicy {
     // 547a383 and e770de2) the 6 GB one stopped drawing at one start with it on, cause not found. RX_VK_KINDS_AHEAD over it.
     // Read (vk_texture.cpp kinds_ahead_on)
     bool kinds_ahead = false;
+    // A helper thread that prepares the render thread's next draws (ahead.h). On from 6 physical cores, however they are split
+    // into CCDs and whether or not the host keeps one free for the render thread. Below that the helper takes the time of the
+    // game's own threads: 4 cores without SMT 10.21 -> 11.55 ms a frame, the Steam Deck no more fps for 12 to 14 % more CPU time.
+    // RX_VK_DRAW_AHEAD over it. Read (vk_replay.cpp ahead_level)
+    bool draw_ahead = false;
     // The replay's queue's global priority (VK_KHR_global_priority), asked once at the device's creation and kept for the
     // run (policy_rule::replay_queue_priority). None by default (0, the driver's own), on every PC. The Debug tab's Game
     // queue priority row at Low (DeviceFacts::game_queue_low) asks low with NVIDIA's driver on Windows and a fixed frame
@@ -1019,6 +1024,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.present_gate = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.vsync_auto_fifo = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.kinds_ahead = !integrated;
+    p.draw_ahead = f.cores_usable >= 6;
     p.replay_queue_priority = policy_rule::replay_queue_priority(f.game_queue_low, f.windows, f.driver_id, f.framegen);
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
                         pcache_load::no_room((uint32_t)(f.ram >> 20), pcache_load::kFileMb);
@@ -1333,6 +1339,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("present_gate", p.present_gate, p.set(Sw::present_gate));
         l.flag("vsync_auto_fifo", p.vsync_auto_fifo, p.set(Sw::vsync_auto_fifo));
         l.flag("kinds_ahead", p.kinds_ahead, p.set(Sw::kinds_ahead));
+        l.flag("draw_ahead", p.draw_ahead);
         l.add(" replay_queue_priority=%s%s", policy_rule::queue_priority_name(p.replay_queue_priority),
               p.set(Sw::replay_queue_priority) ? "*" : "");
         l.flag("pcache_small_pc", p.pcache_small_pc);

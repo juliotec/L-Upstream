@@ -35,6 +35,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "ahead.h"   // (RX_VK_DRAW_AHEAD)
 #include "vk_rt.h"
 #include "vk_temporal.h"
 #include "vk_effects.h"   // (longshot: fx_poll, once a present)
@@ -2674,10 +2675,26 @@ uint64_t ub_overlay(uint64_t addr, uint64_t n, uint8_t* base, uint64_t (*alloc)(
     return at;
 }
 
+/// (RX_VK_DRAW_AHEAD) whether an update the stream made before this place reaches [addr, addr + n)
+bool ahead_updated(uint64_t addr, uint64_t n) {
+    const size_t lim = ub_updates.size();
+    return lim && !ub_gap_holds(addr, n, 0, lim) && !ub_try_gap(0, lim, addr, n);
+}
 /// Guest memory as the stream's place sees it: as it was at the submission (the capture), with the uniform updates
 /// the stream made before this place over it. For what the replay reads on the CPU for
 /// the GPU's sake (handles in uniform and storage buffers): the game's memory now may be its next frames'.
 bool ub_read(uint64_t addr, void* dst, uint64_t n) {
+    if (AheadReads* k = ahead_reads) [[unlikely]] {   // (the helper thread: what it read, for draw() to check)
+        int i = 0;
+        for (; i < k->n; i++) {
+            auto& q = k->r[i];
+            if (addr + n + 256 < q.at || addr > q.at + q.n + 256) continue;
+            const uint64_t hi = std::max(q.at + q.n, addr + n);
+            q.at = std::min(q.at, addr), q.n = (uint32_t)(hi - q.at);
+            break;
+        }
+        if (i == k->n) { if (k->n < 16) k->r[k->n].at = addr, k->r[k->n++].n = (uint32_t)n; else k->over = true; }
+    }
     const size_t lim = ub_limit ? std::min(ub_limit, ub_updates.size()) : 0;
     if (n == 4) {
         uint32_t v = 0;
@@ -3287,9 +3304,191 @@ bool fallback_batch_goes_on(uint32_t op, const uint8_t* a, uint32_t avail, Room 
     return !d.indirect && !d.count_addr && room();
 }
 
+// (longshot) RX_VK_DRAW_AHEAD (ahead.h): the helper thread. It walks what replay() is about to make with the state alone
+// (apply_state) and prepares each plain draw
+struct Ahead {
+    std::atomic<int> hold{0};
+    alignas(64) std::atomic<bool> in_draw{false};
+    std::atomic<uint64_t> job{0}, done{0};
+    std::atomic<bool> cancel{false};
+    const uint8_t *p = nullptr, *end = nullptr;
+    NvnState s0;
+    std::atomic<int64_t> busy_ns{0}, wait_ns{0}, idle_ns{0}, sleeps{0};   // (idle: awake between two walks)
+};
+Ahead ahead;
+// (what the stream itself writes into the words its conditions read, before they read them: reports (4096: occ_fixed), small clears)
+struct AheadWords {
+    struct W { uint64_t at = 0, v = 0; uint32_t walk = 0; };
+    std::vector<W> w = std::vector<W>(1 << 16);
+    uint32_t walk = 0;
+    W& slot(uint64_t at) {
+        size_t i = (size_t)((at * 0x9E3779B97F4A7C15ull) >> 48);
+        for (int n = 0; n < 64 && w[i].walk == walk && w[i].at != at; n++) i = (i + 1) & 0xFFFF;
+        return w[i];
+    }
+    void put(uint64_t at, uint64_t v) { slot(at) = {at, v, walk}; }
+    bool get(uint64_t at, uint64_t& v) { const W& x = slot(at); return x.walk == walk && x.at == at && (v = x.v, true); }
+};
+void ahead_walk() {
+    static AheadWords words;
+    words.walk++;
+    static NvnState s;
+    std::memcpy(&s, &ahead.s0, sizeof s);
+    std::array<uint64_t, kSideGenN> ug{};
+    ahead_job_begin();
+    bool likely = true;
+    const uint8_t *p = ahead.p, *end = ahead.end;
+    while (p != end) {
+        nvn_op_hdr h;
+        std::memcpy(&h, p, sizeof h);
+        const uint8_t* a = p + 8;
+        const uint32_t avail = h.size - 8;
+        if (h.op == NOP_END) return;
+        if (h.op == NOP_DRAW || h.op == NOP_DRAW_IDX) {
+            if (ahead.cancel.load(std::memory_order_relaxed)) return;
+            if (s.render_enabled && !s.raster_discard && s.has_prog) {
+                DrawArgs da;
+                if (h.op == NOP_DRAW) {
+                    const auto d = payload<nvn_p_draw>(a, avail);
+                    da.prim = d.prim, da.count = d.count, da.instances = d.instances;
+                } else {
+                    const auto d = payload<nvn_p_draw_idx>(a, avail);
+                    da.prim = d.prim, da.indexed = true, da.itype = d.itype, da.count = d.count, da.ibuf = d.ibuf;
+                    da.base_vertex = d.base_vertex, da.instances = d.instances;
+                }
+                if (!ahead_room()) {
+                    const int64_t t0 = prof_now();
+                    while (!ahead_room()) {
+                        if (ahead.cancel.load(std::memory_order_relaxed)) return;
+                        ahead_pause();
+                    }
+                    ahead.wait_ns += prof_now() - t0;
+                }
+                for (;;) {   // (in_draw, then hold: AheadHold writes hold, then reads in_draw)
+                    ahead.in_draw.store(true, std::memory_order_seq_cst);
+                    if (!ahead.hold.load(std::memory_order_seq_cst)) break;
+                    ahead.in_draw.store(false, std::memory_order_release);
+                    while (ahead.hold.load(std::memory_order_acquire)) {
+                        if (ahead.cancel.load(std::memory_order_relaxed)) return;
+                        ahead_pause();
+                    }
+                }
+                ahead_prepare(s, da, p, likely);
+                ahead.in_draw.store(false, std::memory_order_release);
+            }
+        } else {
+            apply_state<false>(s, h.op, a, avail, [&] { return ug.data(); }, [&](uint64_t at, uint64_t& v) { if (!words.get(at, v)) host->gpu_read(at, &v, 8); });
+            if (h.op == NOP_RENDER_COND) {   // (the GPU's counts come in between: the last answer is the better guess)
+                const auto c = payload<nvn_p_render_cond>(a, avail);
+                const uint64_t k = ahead_cond_at(c.addr).load(std::memory_order_relaxed);
+                if (!c.snapped && k >> 1 == c.addr) s.render_enabled = k & 1;
+                likely = s.render_enabled;
+                if (!c.snapped) s.render_enabled = true;   // (prepared all the same, but the draws after it do not build on it)
+            } else if (h.op == NOP_RENDER_ENABLE) {
+                likely = true;
+            }
+            if (h.op == NOP_REPORT_COUNTER) {
+                const auto c = payload<nvn_p_counter>(a, avail);
+                if (!(c.type & NVN_COUNTER_WRITTEN)) words.put(c.addr, (uint32_t)c.type == NVN_COUNTER_TYPE_SAMPLES_PASSED ? 4096 : 0);
+            } else if (h.op == NOP_CLEAR_BUF) {
+                const auto c = payload<nvn_p_clear_buf>(a, avail);
+                if (c.size && c.size <= 256)
+                    for (uint64_t i = 0; i + 8 <= c.size; i += 8) words.put(c.dst + i, (uint64_t)c.value << 32 | c.value);
+            }
+        }
+        p += h.size;
+    }
+}
+// (awake this long after a walk, then asleep: as the recorder's longest spin. Most gaps between two walks are shorter, so the wake-up is saved)
+constexpr int64_t kAheadAwakeNs = 200000;
+void ahead_main(uint64_t mask) {
+    SetThreadDescription(GetCurrentThread(), L"mkw_vk draw ahead");
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    const bool ok = mask && SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)mask) != 0;
+    logf("vk: draw ahead: the helper thread runs on %#llx%s", (unsigned long long)mask, ok ? "" : " (not pinned)");
+    ub_thread_off();
+    for (uint64_t seen = 0;;) {
+        int64_t t0 = prof_now();
+        for (int n = 0; ahead.job.load(std::memory_order_acquire) == seen; n++) {
+            if ((n & 63) == 63 && prof_now() - t0 > kAheadAwakeNs) {
+                ahead.idle_ns += prof_now() - t0, ahead.sleeps++;
+                ahead.job.wait(seen, std::memory_order_acquire);
+                t0 = prof_now(), n = 0;
+                continue;
+            }
+            ahead_pause();
+        }
+        ahead.idle_ns += prof_now() - t0;
+        seen = ahead.job.load(std::memory_order_acquire);
+        t0 = prof_now();
+        ahead_walk();
+        ahead.busy_ns += prof_now() - t0;
+        ahead.done.store(seen, std::memory_order_release);
+    }
+}
+/// RX_VK_DRAW_AHEAD's level now (HOS_AB may flip it), device policy's draw_ahead without it. The helper runs on the core below the one
+/// the host keeps free for the render thread. Where it keeps none (Windows, CCDs whose L3 differ) it is not pinned
+int ahead_level() {
+    if (kMacPaths) return 0;   // (every program is left alone there: recipe_make)
+    static const int env = [] {
+        const char* const e = getenv("RX_VK_DRAW_AHEAD");
+        return e && *e ? atoi(e) : (int)dev.policy.draw_ahead;
+    }();
+    static const bool asked = env > 0 || (getenv("HOS_AB") && strstr(getenv("HOS_AB"), "RX_VK_DRAW_AHEAD"));
+    if (!asked) return 0;
+    static const uint64_t kept = host && host->reserved_cpus ? host->reserved_cpus() : 0;
+    static const bool started = [] {
+        // (the recorder has the core below the kept one where dev.policy.gpu_clock_adapt pins it there, the Steam Deck: one further then)
+        const char* const pin = getenv("RX_VK_RECORDER_PIN");
+        const int cores = (pin ? !strcmp(pin, "next") : dev.policy.gpu_clock_adapt) ? 2 : 1;
+        const int by = __builtin_popcountll(kept) * cores;
+        thread_stack::thread([by] { ahead_main(by < 64 ? kept >> by : 0); }).detach();
+        return true;
+    }();
+    if (!started) return 0;
+    return std::clamp(host->ab_value ? host->ab_value("RX_VK_DRAW_AHEAD", env) : env, 0, 2);
+}
+/// The helper's walk beside one replay() of the stream from p
+struct AheadJob {
+    bool on = false;
+    AheadJob(const NvnState& s, const uint8_t* p, const uint8_t* end) {
+        const int v = ahead_level();
+        if (v <= 0 || dump_on() || ahead.job.load() != ahead.done.load()) return;   // (a replay within one has none)
+        on = true;
+        ahead_reset(v);
+        ahead.p = p, ahead.end = end;
+        std::memcpy(&ahead.s0, &s, sizeof s);
+        ahead.cancel.store(false);
+        ahead.job.fetch_add(1, std::memory_order_release), ahead.job.notify_one();
+    }
+    ~AheadJob() {
+        if (!on) return;
+        ahead.cancel.store(true);
+        ahead_wait([] { return ahead.done.load(std::memory_order_acquire) != ahead.job.load(std::memory_order_relaxed); });
+        ahead_finish();
+        static int64_t f0 = 0;
+        if (presents_now < f0 + 600) return;
+        if (f0) {
+            const double frames = (double)(presents_now - f0), k = 1e6 * frames;
+            logf("vk: draw ahead, the helper's time, ms a frame: working %.2f, waiting for room %.2f, awake between walks %.2f; asleep %.1f times a frame", (ahead.busy_ns - ahead.wait_ns) / k, ahead.wait_ns / k, ahead.idle_ns / k, ahead.sleeps / frames);
+            ahead_report(frames);
+        }
+        ahead.busy_ns = 0, ahead.wait_ns = 0, ahead.idle_ns = 0, ahead.sleeps = 0, f0 = presents_now;
+    }
+    AheadJob(const AheadJob&) = delete;
+    AheadJob& operator=(const AheadJob&) = delete;
+};
+}   // namespace
+AheadHold::AheadHold() {
+    ahead.hold.fetch_add(1, std::memory_order_seq_cst);
+    ahead_wait([] { return ahead.in_draw.load(std::memory_order_seq_cst); });
+}
+AheadHold::~AheadHold() { ahead.hold.fetch_sub(1, std::memory_order_release); }
+namespace {
 void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor,
             const FocalSnapshot& focal_state, const uint8_t* end = nullptr) {
     mesh_scan_from = mesh_scan_to = nullptr;   // (a stream's ops lie where an earlier frame's did)
+    const AheadJob ahead_job(s, p, end);
     // (RX_VK_LOG_RB_WRITERS, RX_VK_READBACK_EARLY: each op said, as the writer of what it writes)
     static const bool rb_writers = rb_writers_on(), early = readback_early_on(), note_ops = rb_writers || early;
     perf_lines::OpScope perf_op_scope;   // (PerfInstr L1: a pass end after the replay names no op of it)
@@ -3607,7 +3806,9 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 da.prim = d.prim, da.first = d.first, da.count = d.count;
                 da.base_instance = d.base_instance, da.instances = d.instances;
                 if (avail == sizeof(nvn_p_pause_draw)) da.pause_body = payload<nvn_p_pause_draw>(a, avail).page;
+                ahead_take(p);
                 draw(cmd, s, da);
+                ahead_drop();
             }
             s.samples_passed += 16;
             break;
@@ -3621,7 +3822,9 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 da.base_vertex = d.base_vertex, da.base_instance = d.base_instance, da.instances = d.instances;
                 da.ibuf = d.ibuf;
                 if (avail == sizeof(nvn_p_pause_draw_idx)) da.pause_body = payload<nvn_p_pause_draw_idx>(a, avail).page;
+                ahead_take(p);
                 draw(cmd, s, da);
+                ahead_drop();
             }
             s.samples_passed += 16;
             break;
@@ -3681,6 +3884,10 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
         default:   // (the state ops)
             apply_state<true>(s, h.op, a, avail, [&] { return ubo_gen_for(s); },
                               [](uint64_t at, uint64_t& v) { host->gpu_read(at, &v, 8); });
+            if (h.op == NOP_RENDER_COND && ahead_job.on) {
+                const uint64_t at = payload<nvn_p_render_cond>(a, avail).addr;
+                ahead_cond_at(at).store(at << 1 | (s.render_enabled ? 1 : 0), std::memory_order_relaxed);
+            }
             break;
         }
         if (kMacPaths && handoff_cmd) [[unlikely]] {   // (the operation's admission handed off: what follows goes into the new recording)
@@ -4104,6 +4311,7 @@ void skip_tail_before_dispatch(VkCommandBuffer& cmd, const NvnState& s) {
     rec_map_cv.notify_all();
 }
 void split_part(VkCommandBuffer& cmd) {
+    const AheadHold ahead_hold;   // (pools are copied in, given back and remade between two parts)
 #ifdef TRACY_ENABLE
     HT_SCOPE("split_part");
 #endif
@@ -4231,6 +4439,7 @@ void host_handoff_barrier(VkCommandBuffer cmd, bool to_host) {
     vkCmdPipelineBarrier2(cmd, &di);
 }
 VkCommandBuffer admission_handoff(size_t ub_end = SIZE_MAX) {
+    const AheadHold ahead_hold;   // (as split_part's)
     const auto t0 = std::chrono::steady_clock::now();
     Recording& old = *rec_cur;
     const VkCommandBuffer cmd = old.cmd;

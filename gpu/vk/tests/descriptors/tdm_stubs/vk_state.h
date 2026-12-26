@@ -13,5 +13,6 @@ struct NvnState {
     uint32_t grid[4]{};
     uint8_t cs_push[256]{};
     uint32_t cs_push_n = 0;
+    uint64_t bind_gen = 0;   // (draw_ahead.cpp)
 };
 }

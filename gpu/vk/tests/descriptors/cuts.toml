@@ -34,7 +34,7 @@ block = "bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, cons
 
 [material_set]
 source = "gpu/vk/vk_draw.cpp"
-between = ["// Allocate the material descriptors", "\nvoid draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {"]
+between = ["// Allocate the material descriptors", '#include "ahead_draw.h"']
 
 [[material_set.mutant]]
 name = "a short binding passes because the fragment declaration is large enough"
@@ -435,3 +435,61 @@ block = "static bool resolver_skips("
 [[resolver_skips.mutant]]
 name = "the resolver reads a simulated-turf descriptor's range"
 replace = [[" || Shader::IsSimTurfStorage(d);", ";"]]
+
+# (draw_ahead: the draw-ahead helper's packets, ahead_draw.h. The memo again under a name of its own: tdm_memo's variants are tex_desc_memo's to catch)
+[ah_memo]
+source = "gpu/vk/tex_desc_memo.h"
+whole = true
+
+[ah_types]
+source = "gpu/vk/ahead_draw.h"
+between = ["constexpr uint32_t kRing = 512", "static std::unique_ptr<Recipe> recipe_make("]
+
+[ah_learn]
+source = "gpu/vk/ahead_draw.h"
+between = ["static uint64_t hash_words(", "static bool bank_info("]
+
+[[ah_learn.mutant]]
+name = "a texture taught against an older registration is kept"
+replace = [
+  ["if (texture_slot_version(slot) != l.ver) {", "if (false) {"],
+  ["x && texture_slot_version(slot) == l.ver)", "x)"],
+]
+output = "the old texture under the new registration"
+
+[[ah_learn.mutant]]
+name = "the slot's version is not read again after the slot"
+replace = [["x && texture_slot_version(slot) == l.ver)", "x)"]]
+output = "the texture of a slot registered meanwhile"
+
+[ah_effects]
+source = "gpu/vk/ahead_draw.h"
+between = ["static void teach(const Learn& l) {", "static void targets_seen("]
+
+[[ah_effects.mutant]]
+name = "a skipped packet's first uses are forgotten"
+replace = [["owed.insert(owed.end(), k.touch, k.touch + k.n_touch), c.owed += k.n_touch;", "c.owed += k.n_touch;"]]
+output = "a skipped packet's texture was not touched"
+
+[ah_usable]
+source = "gpu/vk/ahead_draw.h"
+block = "static bool usable("
+
+[[ah_usable.mutant]]
+name = "a change of the mods' hooks is not asked"
+replace = [["if (k.hooks != hooks_generation())", "if (false)"]]
+output = "a stale packet was taken"
+
+[ah_bind_desc]
+source = "gpu/vk/ahead_draw.h"
+block = "static void bind_desc("
+
+[[ah_bind_desc.mutant]]
+name = "the changes are pushed whatever was drawn before"
+replace = [["desc_seq == k.desc_prev", "true"]]
+output = "changes were pushed against a packet that was not drawn"
+
+[ah_ring]
+source = "gpu/vk/ahead_draw.h"
+parts = [{block = "bool ahead_room() {"}, {block = "void ahead_reset(int level) {"}, {block = "void ahead_finish() {"},
+         {block = "void ahead_take(const uint8_t* op) {"}]

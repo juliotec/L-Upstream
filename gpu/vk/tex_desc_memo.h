@@ -67,6 +67,7 @@ struct HitResult {
     VkDescriptorImageInfo img;
     Texture* sampled_tex;
     Texture* depth_tex;
+    Texture* tex = nullptr;   // (the texture itself, whatever it is sampled as: ahead_draw.h)
     uint64_t fp_word;
     bool fp_dummy;
     bool nonzero_dummy;
@@ -152,7 +153,8 @@ template <typename SlotVerFn>
     }
 }
 
-template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn, typename SlotVerFn>
+/// AskWritten false (the draw-ahead helper's): gpu_written is the render thread's, left alone, and sampled_tex stays null
+template <bool AskWritten = true, typename StillResolvedFn, typename ZeroSampFn, typename TouchFn, typename SlotVerFn>
 [[gnu::always_inline]] inline bool lookup(State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
                                           uint32_t build_tex_epoch, uint64_t cur_destroy_gen, bool exact_stale,
                                           VkImageView dummy_view, HitResult& out, StillResolvedFn&& still_resolved_fn,
@@ -204,8 +206,10 @@ template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn, typen
             const bool depth_img = (e.out_flags & kOutDepth) != 0;
             out.img = {e.sampler, e.view,
                        depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
-            out.sampled_tex = (e.tex && e.tex->gpu_written) ? e.tex : nullptr;
+            if constexpr (AskWritten) out.sampled_tex = (e.tex && e.tex->gpu_written) ? e.tex : nullptr;
+            else out.sampled_tex = nullptr;
             out.depth_tex = depth_img ? e.tex : nullptr;
+            out.tex = e.tex;
             out.fp_word = ((uint64_t)e.slot_ver << 20) | (handle & 0xFFFFFu);
             out.fp_dummy = false;
             out.nonzero_dummy = false;

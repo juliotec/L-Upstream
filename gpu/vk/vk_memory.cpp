@@ -19,6 +19,7 @@
 #include <mutex>
 #include <vector>
 #include <condition_variable>
+#include "ahead.h"   // (RX_VK_DRAW_AHEAD)
 #include "settings/options.h"
 #include "guarded_write.h"
 #include <deque>
@@ -6380,7 +6381,8 @@ inline uint64_t calc_bind_stamp() {
     return tail_stamp.load(std::memory_order_relaxed) ^ pools_gen.load(std::memory_order_relaxed) ^ (mirror_epoch * 0x9E3779B97F4A7C15ull) ^
            (mirror_upload ? 0xD6E8FEB86659FD93ull : 0ull);
 }
-inline void update_bind_stamp_fast() {
+inline void update_bind_stamp_fast(bool part = false) {
+    if (!part) ahead_ident.fetch_add(1, std::memory_order_release);   // (RX_VK_DRAW_AHEAD: what a range is bound to may differ now)
     g_bind_stamp_fast.store(calc_bind_stamp(), std::memory_order_relaxed);
 }
 std::vector<Pool*> mirror_wanted, mirror_synced;
@@ -8218,6 +8220,50 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written, bool may_co
     return remember({p->mirror, off, size, 0});
 }
 
+bool ahead_bind(uint64_t guest, uint64_t size, VkBuffer* buf, uint64_t* off, const void** pool) {
+    if (!size || guest >= (1ull << 40)) return false;
+    TlPool& tl = tl_pools[(guest >> 16) & 1023];
+    const uint64_t gen = pools_gen.load(std::memory_order_relaxed);
+    if (!(tl.p && tl.gen == gen && guest >= tl.p->lo && guest <= tl.p->hi && size <= tl.p->hi - guest)) {
+        std::lock_guard lk(pools_mu);   // (the tables only looked at, nothing imported)
+        Pool* p = nullptr;
+        if (last_pool && guest >= last_pool->lo && guest + size <= last_pool->hi) p = last_pool;
+        else if (Pool* c = pool_cache[(guest >> 16) & 4095]; c && guest >= c->lo && guest + size <= c->hi) p = c;
+        if (GuestPool::holding(guest_pools, guest, size) < 0) return false;   // (in no pool of the game's: the render thread binds nothing there)
+        if (!p) {   // (pool_lookup's covering(): the import that holds it all)
+            int n = 0;
+            for (auto c = imported.upper_bound(guest); c != imported.begin() && n < 64; n++) {
+                --c;
+                if (c->second.hi >= guest + size) { p = &c->second; break; }
+                if (import_reach::beyond(live_reach, c->second.lo, guest + size)) break;
+            }
+        }
+        if (!p) return false;
+        tl = {p, pools_gen.load(std::memory_order_relaxed)};
+    }
+    Pool* p = tl.p;
+    const uint64_t o = guest - p->lo;
+    *pool = p, *off = o;
+    const auto mstate = __atomic_load_n(&p->mstate, __ATOMIC_ACQUIRE);   // (mirror_make's store: what it made is seen with it)
+    if (!mirror_on() || mstate == Pool::MIRROR_REFUSED) return *buf = p->buffer, true;
+    if (mstate != Pool::MIRROR_ON || !sparse_has(*p, o, size)) return false;
+    sparse_touch(*p, o, size);
+    *buf = p->mirror;
+    return true;
+}
+bool ahead_pools_ready(const void* const* pools, const uint64_t* bytes, int n) {
+    bool ready = true;
+    for (int i = 0; i < n; i++) {
+        Pool* p = const_cast<Pool*>(static_cast<const Pool*>(pools[i]));
+        if (p->last_value < mem_rec_value) p->last_value = mem_rec_value;   // (as gpu_buffer_bind's: in use, and how much)
+        __atomic_fetch_add(&p->heat, Pool::heat_of(bytes[i]), __ATOMIC_RELAXED);
+        const bool in_place = !mirror_on() || p->mstate == Pool::MIRROR_REFUSED;   // (ahead_bind gave the pool itself)
+        if (in_place) note_in_place_read(!mirror_upload);
+        ready &= in_place || p->synced_epoch == mirror_epoch;
+    }
+    return ready;
+}
+
 BufferRef gpu_buffer_bind_with_span(uint64_t gpu, uint64_t size, ReadSpan* span_out) {
     if (span_out) *span_out = {};
     struct Reset {
@@ -9792,7 +9838,7 @@ void memory_begin_submission() {
     retired_imports_give_back();
     mirror_epoch_advance();
     mirror_upload = true;
-    update_bind_stamp_fast();
+    update_bind_stamp_fast(true);
     mirror_synced.clear();
     writebacks.clear();
     imports_dead_give_back();   // (before the valve: what it queues counts as given back there, evicted_going)
@@ -10077,7 +10123,7 @@ bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {
                     vkCmdCopyBuffer(upload_command_buffer(), buf, p->mirror, (uint32_t)rs.size(), rs.data());
             }
         }
-        p->mstate = Pool::MIRROR_ON;
+        __atomic_store_n(&p->mstate, Pool::MIRROR_ON, __ATOMIC_RELEASE);   // (ahead_bind reads it without the lock)
         pools_gen.fetch_add(1, std::memory_order_relaxed);   // (the binding's buffer changes: guest memory, then this mirror)
         update_bind_stamp_fast();
         p->synced_gen = gen_now;
@@ -11601,7 +11647,7 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
     for (Pool* p : mirror_synced) p->synced_gen = gen_now;
     mirror_synced.clear();
     mirror_upload = false;
-    update_bind_stamp_fast();
+    update_bind_stamp_fast(true);
 }
 
 // ---- (longshot) The mirror syncs' pages from the captures by a compute pass (RX_VK_MSYNC_PASS, on unless set off) ----

@@ -52,6 +52,22 @@ struct NvnState {
     nvn_blend_st blend[8]{};
 };
 struct Texture;
+// (RX_VK_DRAW_AHEAD: no helper here, no packet prepared)
+namespace ah {
+struct None {   // (a handle or pointer that is never there)
+    template <class T> operator T() const { return T{}; }
+    template <class T> friend bool operator!=(None, T*) { return false; }
+};
+struct Pkt { const void* p = nullptr; None pe, ib; uint8_t desc_ok = 0, vb_ok = 0, ib_ok = 0, by_memory = 0; uint64_t ibo = 0, sig = 0, pipe_key = 0; int n_depth = 0, n_tex = 0; };
+struct C { int64_t ib = 0, pipe = 0, pipe_learn = 0, sig = 0, bad_pe = 0; };
+inline C c;
+struct Learn { template <class... A> Learn(A...) {} };
+inline void teach(const Learn&) {}
+inline bool vb_ours = false;
+template <class Cmd, class Cb> inline void bind_vb(Cmd, Cb&, Pkt&) {}
+}
+[[maybe_unused]] static ah::Pkt *ahk = nullptr, *ahc = nullptr;
+[[maybe_unused]] static const bool ahu = false;
 #include "cut/pstate_targets.inc"
 ;
 struct {

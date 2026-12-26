@@ -217,6 +217,22 @@ DemandList& demand_scratch() { static DemandList list; return list; }
 void draw_demands(const NvnState&, const DrawArgs&, const Program&, DemandList&) {}
 int replay_admit(int cmd, const BufferDemand*, size_t) { return ++admissions, cmd; }
 int replay_handoff_cmd(int cmd) { return cmd; }
+// (RX_VK_DRAW_AHEAD: no helper here, no packet prepared)
+namespace ah {
+struct None {   // (a handle or pointer that is never there)
+    template <class T> operator T() const { return T{}; }
+    template <class T> friend bool operator!=(None, T*) { return false; }
+};
+struct Pkt { const void* p = nullptr; None pe, ib; uint8_t desc_ok = 0, vb_ok = 0, ib_ok = 0, by_memory = 0; uint64_t ibo = 0, sig = 0, pipe_key = 0; int n_depth = 0, n_tex = 0; };
+struct C { int64_t ib = 0, pipe = 0, pipe_learn = 0, sig = 0, bad_pe = 0; };
+inline C c;
+struct Learn { template <class... A> Learn(A...) {} };
+inline void teach(const Learn&) {}
+inline bool vb_ours = false;
+template <class Cmd, class Cb> inline void bind_vb(Cmd, Cb&, Pkt&) {}
+}
+[[maybe_unused]] static ah::Pkt *ahk = nullptr, *ahc = nullptr;
+[[maybe_unused]] static const bool ahu = false;
 #include "cut/draw_writes_memory.inc"
 void decision(const Program* cp, const Targets& at) {
     NvnState s; DrawArgs d; int cmd = 0, topo = 0; unsigned char types[8]{};

@@ -27,6 +27,7 @@ FIXTURE = r'''
 #include <string>
 #include <vector>
 #include "perf_lines.h"   // (PerfInstr: the handoff says why its pass ends, perf_lines::why; a no-op with RX_VK_PERF_LINES off)
+struct AheadHold { AheadHold() {} };   // (RX_VK_DRAW_AHEAD: no helper here)
 namespace mkwvk {
 static std::vector<std::string> calls;
 static void check(bool ok, const char* what) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); std::exit(1); } }

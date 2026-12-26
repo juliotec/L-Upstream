@@ -4,6 +4,9 @@
 #include "check.h"
 #include "std_all.h"
 #include <array>
+// (RX_VK_DRAW_AHEAD: the helper thread's reads, none here)
+struct AheadReads { int n = 0; bool over = false; struct { uint64_t at; uint32_t n; } r[16]; };
+[[maybe_unused]] static thread_local AheadReads* ahead_reads = nullptr;
 #include "cut/ub_update_struct.inc"
 };
 #include "cut/ub_gap_fn.inc"

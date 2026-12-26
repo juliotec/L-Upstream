@@ -333,13 +333,23 @@ TEST_CASE("every vkCmd* is counted, or known to need no count") {
             while (p < calls.size() && std::isspace((unsigned char)calls[p])) p++;
             if (p < calls.size() && calls[p] == '(') used.insert(calls.substr(at, e - at));
         }
-        if (ext == ".h") {
+        // (a header that is a part of one .cpp, included after its vk_work.h: its calls are that .cpp's)
+        static const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}};
+        if (part_of.count(name)) {
+            for (const std::string& c : used)
+                CHECK_MESSAGE((macros.count(c) || std::regex_match(c, state_only) || not_counted.count(c)), c, " is not counted");
+            const std::string host = code(read_file(repo_path("gpu/vk/" + part_of.at(name))), true);
+            CHECK(host.find("#include \"vk_work.h\"") < host.find("#include \"" + name + "\""));
+        } else if (ext == ".h") {
             CHECK_MESSAGE(used.empty(), "a header calls vkCmd*: move them into a .cpp that includes vk_work.h");
         } else if (src_has(text, "#include \"vk_work.h\"")) {
             routed++;
             for (const std::string& c : used)
                 CHECK_MESSAGE((macros.count(c) || std::regex_match(c, state_only) || not_counted.count(c)), c, " is not counted");
-            CHECK_MESSAGE(text.rfind("#include \"vk_work.h\"") == text.rfind("#include"), "vk_work.h is not its last include");
+            size_t last = text.rfind("#include");   // (its last include, but for the headers that are a part of it)
+            for (const auto& [h, cpp] : part_of)
+                if (cpp == name && last == text.rfind("#include \"" + h + "\"")) last = text.rfind("#include", last - 1);
+            CHECK_MESSAGE(text.rfind("#include \"vk_work.h\"") == last, "vk_work.h is not its last include");
         } else if (!used.empty()) {
             unwrapped.insert(name);
         }

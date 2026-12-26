@@ -508,6 +508,9 @@ struct EpochCounter {
     }
     uint64_t fetch_add(uint64_t x, std::memory_order m) { return v.fetch_add(x, m); }
 };
+// (RX_VK_DRAW_AHEAD: the helper thread's reads, none here)
+struct AheadReads { int n = 0; bool over = false; struct { uint64_t at; uint32_t n; } r[16]; };
+[[maybe_unused]] static thread_local AheadReads* ahead_reads = nullptr;
 #include "cut/ds_ub_update.inc"
 ;
 static std::deque<UbUpdate> ub_updates;

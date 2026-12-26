@@ -129,6 +129,7 @@ void memory_written_runs(uint64_t guest, uint64_t size, uint32_t gen, Ranges& ou
 }
 
 
+struct AheadHold { AheadHold() {} };   // (RX_VK_DRAW_AHEAD: no helper here)
 // (async DLSS off: no frame's tail takes note of what is written)
 [[maybe_unused]] static bool dlss_async_on() { return false; }
 [[maybe_unused]] static void dlss_async_wrote(uint32_t) {}

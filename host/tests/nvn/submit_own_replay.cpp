@@ -113,6 +113,8 @@ static void draw(int, State &s, const DrawArgs &d) {
 }
 static State state;   // (the replay's: the default queue's state and the others')
 static std::unordered_map<uint64_t, State> qstates;
+static void ahead_take(const uint8_t*) {}   // (RX_VK_DRAW_AHEAD: no helper here)
+static void ahead_drop() {}
 #include "cut/nvn_own_replay_head.inc"
 static constexpr bool kReal = true;   // (apply_state<true>: the replay, not plan_run's walk ahead of it)
 static void replay(const uint8_t *p, State &s) {

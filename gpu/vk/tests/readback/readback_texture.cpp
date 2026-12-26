@@ -63,6 +63,7 @@ static std::set<const void*> destroyed, written;   // (textures evicted, or imag
 
 namespace rec { inline uint64_t ring_mark() { return UINT64_MAX; } }
 namespace {
+struct AheadHold { AheadHold() {} };   // (RX_VK_DRAW_AHEAD: no helper here)
 #include "cut/rb_dead.inc"
 ;
 std::deque<Dead> dead;

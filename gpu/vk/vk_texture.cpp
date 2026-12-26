@@ -40,6 +40,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "ahead.h"   // (RX_VK_DRAW_AHEAD)
 #include "vk_texture.h"
 #include "setting_text.h"   // (target_reuse_memory and target_pool_idle_presents as their old switches' text, for target_pool's rules)
 #include "vk_new.h"
@@ -798,7 +799,7 @@ thread_local uint64_t up_rec_id = 0;
 uint64_t rec_value = 0;
 thread_local bool up_used = false;
 thread_local uint64_t up_astc_texels = 0;
-uint32_t epoch = 0;
+std::atomic<uint32_t> epoch{0};   // (the helper thread of RX_VK_DRAW_AHEAD reads it)
 int64_t st_uploads, st_astc, st_bytes;
 
 void bc3_group_flush();   // (the texel route's pending BC3 encodes and copies: below)
@@ -4619,7 +4620,7 @@ bool texture_dirty(Texture& tex, uint64_t gen, Ranges& out) {
     return !out.empty();
 }
 
-uint64_t destroy_gen = 1;   // (bumped when textures go: what was resolved to them goes stale)
+std::atomic<uint64_t> destroy_gen{1};   // (bumped when textures go: what was resolved to them goes stale)
 // (RX_VK_EXACT_STALE) Which texture went at each generation: its creation number (Texture::id), or kGoneAll where every
 // resolved view is stale. A handle resolved to another texture stands (texture_still_resolved): one counter for all made
 // every draw of the next frame look its textures up again and build its descriptors again whenever any texture went, 11 ms
@@ -9110,6 +9111,7 @@ void dead_targets_sweep(uint64_t completed) {
         }
     } gone{gone_vec, gone_vec.size()};
     rendered_forget(gone);
+    const AheadHold ahead_hold;   // (RX_VK_DRAW_AHEAD: the helper may be reading one)
     for (auto it = textures.begin(); it != textures.end() && !gone.empty();) {
         if (gone.erase(it->second.get())) it = textures.erase(it);
         else ++it;
@@ -9139,6 +9141,7 @@ void reuse_retire_frame() {
     }
     st_reuse_retired += (int64_t)gone.size();
     rendered_forget(gone);
+    const AheadHold ahead_hold;   // (RX_VK_DRAW_AHEAD: the helper may be reading one)
     for (auto it = textures.begin(); it != textures.end() && !gone.empty();) {
         if (gone.erase(it->second.get())) it = textures.erase(it);
         else ++it;
@@ -9454,6 +9457,7 @@ void retire_finish(WrittenBack& back) {
     }
     const size_t n = gone.size();
     rendered_forget(gone);
+    const AheadHold ahead_hold;   // (RX_VK_DRAW_AHEAD: the helper may be reading one)
     for (auto it = textures.begin(); it != textures.end() && !gone.empty();) {
         if (gone.erase(it->second.get())) it = textures.erase(it);
         else ++it;
@@ -10452,6 +10456,7 @@ void texture_frame(uint64_t completed) {
         gone.insert(tex);
     }
     rendered_forget(gone);
+    const AheadHold ahead_hold;   // (RX_VK_DRAW_AHEAD: the helper may be reading one)
     for (auto it = textures.begin(); it != textures.end() && !gone.empty();) {
         if (gone.erase(it->second.get())) it = textures.erase(it);
         else ++it;
@@ -10523,6 +10528,7 @@ void texture_released(const nvn_tex* t) {
                 it = it->second.first <= end ? gpu_owned.erase(it) : std::next(it);
         }
         if (mode != 0) gpu_owned_btree.erase_contained(t->gpu, end);
+        const AheadHold ahead_hold;   // (RX_VK_DRAW_AHEAD: the helper may be reading one)
         for (auto it = textures.begin(); it != textures.end();) {
             if (it->first.gpu < t->gpu || it->first.gpu >= end) {
                 ++it;

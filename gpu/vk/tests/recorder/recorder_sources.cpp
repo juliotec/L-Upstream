@@ -128,6 +128,8 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
     const std::set<std::string> unwrapped_ok = {"vk_coopmat.cpp", "vk_headset.cpp", "vk_paint.cpp", "vk_pcie_link.cpp"};
     const std::set<std::string> unbounded_ok = {"vk_coopmat.cpp", "vk_pcie_link.cpp", "vk_main.cpp", "vk_shader.cpp", "vk_progcache.cpp",
                                                 "vk_headset.cpp", "vk_paint.cpp"};
+    // (headers that are a part of one .cpp, included after its vk_work.h: their calls are routed by it)
+    const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}};
     const std::set<std::string> packed_set(packed.begin(), packed.end()), bound_set(bounds.begin(), bounds.end());
     for (const fs::path& p : files("gpu/vk", {".cpp", ".h"})) {
         const std::string name = p.filename().string();
@@ -135,13 +137,21 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
         CAPTURE(name);
         const std::string code = blank(read(p), false), bare = blank(code, true);
         const std::set<std::string> used = calls(bare, is_cmd), bused = calls(bare, is_boundary);
-        if (p.extension() == ".h") {   // (a header's calls would be routed or not by its includer: none make any)
+        if (part_of.count(name)) {
+            for (const std::string& c : used) CHECK_MESSAGE(packed_set.count(c), c, " is not routed through the recorder");
+            CHECK(bused.empty());
+            const std::string host = read_repo_file("gpu/vk/" + part_of.at(name));
+            CHECK(host.find("#include \"vk_work.h\"") < host.find("#include \"" + name + "\""));
+        } else if (p.extension() == ".h") {   // (a header's calls would be routed or not by its includer: none make any)
             CHECK(used.empty());
             CHECK(bused.empty());
         } else if (src_has(code, "#include \"vk_work.h\"")) {
             for (const std::string& c : used) CHECK_MESSAGE(packed_set.count(c), c, " is not routed through the recorder");
             for (const std::string& c : bused) CHECK_MESSAGE(bound_set.count(c), c, " is not in RX_REC_BOUNDARIES");
-            CHECK(code.rfind("#include \"vk_work.h\"") == code.rfind("#include"));   // (its last include)
+            size_t last = code.rfind("#include");   // (its last include, but for the headers that are a part of it)
+            for (const auto& [h, cpp] : part_of)
+                if (cpp == name && last == code.rfind("#include \"" + h + "\"")) last = code.rfind("#include", last - 1);
+            CHECK(code.rfind("#include \"vk_work.h\"") == last);
         } else {
             if (!used.empty()) CHECK_MESSAGE(unwrapped_ok.count(name), "vkCmd* without vk_work.h: ", *used.begin());
             if (!bused.empty()) CHECK_MESSAGE(unbounded_ok.count(name), "a boundary without vk_work.h: ", *bused.begin());
