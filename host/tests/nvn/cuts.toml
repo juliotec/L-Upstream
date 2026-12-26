@@ -648,6 +648,15 @@ replace = [["LONG64 from = __atomic_load_n(&setting, __ATOMIC_RELAXED);", "LONG6
 name = "the setting in two words, as before: a call while the first parses it sees it set from the start"
 replace = [["    if (from < 0) {", "    static int v_two = -1;\n    static long long from_two;\n    if (v_two < 0) v_two = getenv(\"HOS_NVN_SYNC_LOG\") != NULL, from_two = v_two ? atoll(getenv(\"HOS_NVN_SYNC_LOG\")) : 0;\n    from = v_two ? (from_two > 1 ? from_two : 1) : 0;\n    if (0) {"]]
 
+# (#1515: a never-fenced sync returns FAILED, as on the console)
+[nvn_sync_wait]
+source = "host/nvn_native.c"
+block = "NV(nvnSyncWait)"
+
+[[nvn_sync_wait.mutant]]
+name = "a never-fenced sync returns TIMEOUT_EXPIRED instead of FAILED"
+replace = [["RET(NVN_SYNC_WAIT_RESULT_FAILED); return;", "RET(NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED); return;"]]
+
 # (batch 31-32: the device's modes, a null texture builder, texture handles)
 [nvn_device_modes]
 source = "host/nvn_native.c"

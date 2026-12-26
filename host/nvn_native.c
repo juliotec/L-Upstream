@@ -1511,13 +1511,19 @@ static void wait_note(int kind, int64_t t0) {
         InterlockedCompareExchange64(&last, now, 0);
     }
 }
-/* never fenced: times out, as on the console; fenced: released once the GPU reached the fence */
+/* never fenced: fails, as on the console; fenced: released once the GPU reached the fence */
 NV(nvnSyncWait) {
     const nvn_sync *s = (const nvn_sync *)P(0);
     if (sync_log()) hos_log("nvn: SyncWait %p fence %llu timeout %llu (lr %#llx); latest %llu, done %llu", (void *)s,
                             (unsigned long long)s->fence, (unsigned long long)U64(1), (unsigned long long)c->x[30],
                             (unsigned long long)rx_nvn_fence(), (unsigned long long)rx_nvn_replayed());
-    if (!s->fenced) { RET(NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED); return; }
+    if (!s->fenced) {
+        static volatile LONG unfenced_n;
+        if (InterlockedIncrement(&unfenced_n) <= 8)
+            hos_log("nvn: SyncWait on a sync not fenced yet (%p, lr %#llx): failed", (void *)s,
+                    (unsigned long long)c->x[30]);
+        RET(NVN_SYNC_WAIT_RESULT_FAILED); return;
+    }
     if (s->fenced == 1 && s->fence > rx_nvn_fence()) held_flush();   /* (a wait flushes what it waits for) */
     if (rx_nvn_wait(s->fence, 0)) { RET(NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED); return; }
     static int block = -1;   /* HOS_NVN_SYNC_BLOCK=1 (experiment): a poll waits for the GPU */
