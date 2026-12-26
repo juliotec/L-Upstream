@@ -22,7 +22,7 @@ why = "the host logs the map (Sequence_CurrentBanc) the report's place comes fro
 [[rule]]
 file = "builder/crates/build-driver/src/bug_report.rs"
 has = ['"https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/1-game-problem.yml"']
-why = "the report's link opens the game problem form"
+why = "the report's link opens the bug report form"
 
 # (test_fps_overlay_order: the headless shot path ticks the menu and UI and draws the overlays with the window's mode)
 [[rule]]

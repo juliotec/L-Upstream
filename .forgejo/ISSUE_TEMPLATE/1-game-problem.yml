@@ -1,14 +1,17 @@
-name: Game problem
-about: A crash, freeze, wrong graphics, low fps or stutter, sound or controls while playing
-title: "Game: "
+# (the file's name and the fields' ids stay: every released version's Bug report and crash window link to this file by
+# name and fill its fields by id)
+name: Bug report
+about: Something goes wrong in the game, such as a crash, wrong graphics, low fps, sound, controls or a save
 labels: [kind/bug]
 body:
   - type: markdown
     attributes:
       value: |
+        **The title:** what goes wrong and where, in a few words, such as *Trees flicker near the Temple of Time*. No need for the game's name.
+
         **The fastest way:** in the game, press Insert, then **Gameplay → Bug report**. It writes a folder with the answers below, both logs and a picture; open the link at the end of its `report.txt` (it fills in the first fields) and drag the folder's files in.
 
-        Before you start: try the [newest release](https://git.magicbean.dev/MagicBeanDev/Longshot/releases), search the [open issues](https://git.magicbean.dev/MagicBeanDev/Longshot/issues) (add to one that matches), and write in English. **Never attach game files or saves.**
+        Before you start: try the [newest release](https://git.magicbean.dev/MagicBeanDev/Longshot/releases), search the [open issues](https://git.magicbean.dev/MagicBeanDev/Longshot/issues) (add to one that matches), and write in English. **Never attach game files or saves.** The launcher or the build fails? Use [Install problem](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/2-install-problem.yml) instead.
   - type: input
     id: version
     attributes:
@@ -38,6 +41,9 @@ body:
         - Low fps or stutter
         - Sound
         - Controls
+        - Menus or settings
+        - Mods
+        - Saves (lost, not loading, or a copy that went wrong)
         - Something else
     validations:
       required: true
@@ -45,14 +51,14 @@ body:
     id: what
     attributes:
       label: What happened
-      description: What you saw, what you expected, and the steps to get there. For low fps or stutter, the fps before and after, whether it happens again on a second pass through the same spot, and the built-in benchmark's results if you can (F1 → Graphics → Benchmark → Run benchmark, then Copy).
+      description: What you saw, what you expected, and the steps to get there. For low fps or stutter, the fps before and after, whether it happens again on a second pass through the same spot, and the built-in benchmark's results if you can (F1 → Graphics → Benchmark → Run benchmark, then Copy). For a save, see the [saves guide](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/user/updates-and-saves.md) first (the launcher keeps a backup of each save it replaces, in `oot-save-backups`); then say how you copied it (the launcher's Saves page, `scripts/longshot_saves.py` or by hand), from or to which program and version, and what it printed.
     validations:
       required: true
   - type: input
     id: where
     attributes:
       label: Where in the game
-      description: The area, cutscene or menu, and what you were doing.
+      description: The area, cutscene or menu, and what you were doing. Write N/A if the game never ran, such as a save that could not be copied.
       placeholder: Kokiri Forest, walking out of Link's house
     validations:
       required: true
@@ -89,7 +95,7 @@ body:
     id: log
     attributes:
       label: longshot_log.txt
-      description: Drag the file here. It is in the `logs` folder of your game folder and holds the last run; `longshot_log.1.txt` is the run before. If you started the game again after the problem, attach that one too. Logs hold no game files.
+      description: Drag the file here. It is in the `logs` folder of your game folder and holds the last run; `longshot_log.1.txt` is the run before. If you started the game again after the problem, attach that one too. If the game never ran, paste what the launcher or `scripts/longshot_saves.py` printed instead. Logs hold no game files.
     validations:
       required: true
   - type: textarea

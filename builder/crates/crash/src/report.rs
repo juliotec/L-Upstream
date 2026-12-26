@@ -473,7 +473,6 @@ impl Shown {
     pub fn issue_url(&self, card: &Card) -> String {
         let f = &self.log.facts;
         let headline = facts::headline(facts::title(self.verdict), self.stage);
-        let title = format!("Game: {headline}");
         let what = format!("{headline}. {} (The report from the crash window is pasted below.)", self.cause.text());
         let system =
             if !f.cpu.is_empty() && !f.os.is_empty() { format!("{}; {}", f.cpu, f.os) } else { card.system.clone() };
@@ -495,7 +494,7 @@ impl Shown {
         };
         let gpu = if f.gpu.is_empty() { "" } else { card.gpu.as_str() };
         names::issue_url(&names::IssueFields {
-            title: &title,
+            title: &headline,
             version: &card.version,
             gpu,
             system: &system,

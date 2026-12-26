@@ -1,0 +1,22 @@
+name: Feature request
+about: Something new, or something that could work better
+labels: [kind/feature]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The title:** what you'd like, in a few words, such as *Choose the fast-forward speed*.
+
+        Search the [open issues](https://git.magicbean.dev/MagicBeanDev/Longshot/issues) first; if someone asked already, add to theirs. English, please.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+      description: What it should do, and what it would help you with.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: How another port or emulator does it, links, pictures.

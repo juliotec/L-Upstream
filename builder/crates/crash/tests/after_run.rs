@@ -136,6 +136,10 @@ fn a_crash_is_shown_reported_and_sent_once() {
     let text = s.record.as_deref().unwrap();
     assert!(text.contains("module_offset: longshot-game+0x10") && text.contains("stack_source: read by the builder"));
     assert!(s.send_offered());
+    // (the issue's title is the window's own first line, with nothing before it)
+    let link = s.issue_url(&s.card());
+    let title = link.split('&').find_map(|part| part.strip_prefix("title="));
+    assert_eq!(title, Some("Longshot%20closed%20unexpectedly%20while%20you%20were%20playing"), "{link}");
     let (json, shown) = s.build_report().unwrap();
     assert!(
         json.contains("\"client\": \"Longshot\"")

@@ -65,7 +65,7 @@ Then claim something in the team room before you start on it ([claiming](docs/de
 |---|---|
 | **Test on other hardware** | NVIDIA cards are the most tested. Reports from AMD and Intel cards, other drivers, other distributions and SteamOS help even when everything works. Lend your PC to the [Test Farm](https://beanstalk.magicbean.dev/how): it tests approved pull requests on your hardware by itself. |
 | **Play further** | The tested area is the start of the game. Reaching new areas, cutscenes, menus and items finds problems nobody has seen. |
-| **Report what is broken** | Use the [issue forms](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new/choose): game problem, install or build problem, save problem or idea. Include the version, your hardware, where you were and `longshot_log.txt`. |
+| **Report what is broken** | Use the [issue forms](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new/choose): bug report, install problem or feature request. Include the version, your hardware, where you were and `longshot_log.txt`. |
 | **Send a fix** | Branch, fix, test, open a pull request from your fork ([from claim to merge](docs/dev/developing.md#from-claim-to-merge)). Small, focused changes are the easiest to review. |
 | **Improve the docs** | The README, the player docs and the developer docs are part of the project. |
 

@@ -1,11 +1,12 @@
-name: Install or build problem
-about: The launcher or longshot-builder stops, fails to build, update or start the game
-title: "Install: "
+name: Install problem
+about: The launcher or longshot-builder stops, or fails to install, build, update or start the game
 labels: [kind/bug]
 body:
   - type: markdown
     attributes:
       value: |
+        **The title:** the step that fails and its error, in a few words, such as *Building the game stops with exit code 0xc0000409*.
+
         Before you start: check the [build requirements](https://git.magicbean.dev/MagicBeanDev/Longshot#what-you-need) (on Windows, Visual Studio Build Tools with "Desktop development with C++" and the Windows SDK; about 60 GB free) and search the [open issues](https://git.magicbean.dev/MagicBeanDev/Longshot/issues). English, please. **Never attach game files or anything built from them.**
   - type: dropdown
     id: tool

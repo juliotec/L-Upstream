@@ -144,7 +144,7 @@ TEST_CASE("the Bug report's wiring: the press, the picture, the map line, the sw
     const std::string report = read_repo_file("builder/crates/build-driver/src/bug_report.rs");
     REQUIRE(std::regex_search(report, m, std::regex(R"(const PREFIXES: \[&str; \d+\] = \[([^\]]*)\])")));
     CHECK_MESSAGE(all(m[1].str(), R"rx("([A-Z]+_)")rx") == allowed, "the report lists switches by other prefixes than longshot_env.txt takes");
-    // (every field the link fills is one of the game problem form's, by the name Forgejo reads: field:<id>)
+    // (every field the link fills is one of the bug report form's, by the name Forgejo reads: field:<id>)
     const std::string form = read_repo_file(".forgejo/ISSUE_TEMPLATE/1-game-problem.yml");
     CHECK_MESSAGE(!std::filesystem::exists(repo_path(".github/ISSUE_TEMPLATE")), "the GitHub issue forms are back beside Forgejo's");
     for (const char* label : {"Longshot version", "Where in the game", "Graphics card and driver version", "CPU, RAM and operating system",

@@ -589,7 +589,7 @@ fn a_normal_exit_is_no_crash() {
 #[test]
 fn the_issue_link_fits() {
     let url = names::issue_url(&IssueFields {
-        title: "Game: Longshot closed unexpectedly during the start",
+        title: "Longshot closed unexpectedly during the start",
         version: "v3.1.0 (source 1234abcd)",
         gpu: "NVIDIA GeForce RTX 3090, NVIDIA 580.95.05",
         system: "Ryzen 7 7700 (16 threads), 32 GB, Windows 11 (build 26100)",

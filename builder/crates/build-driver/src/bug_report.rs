@@ -387,7 +387,7 @@ pub fn write(game: &Path, asked: &Asked, picture: Option<&mut fs::File>, here: &
     }
     let text = format!(
         "Longshot bug report, made by the Insert menu's Bug report on {}.\n\n\
-         To send it: open {ISSUES} and choose Game problem (or the link at the end of this file, which fills in the \
+         To send it: open {ISSUES} and choose Bug report (or the link at the end of this file, which fills in the \
          answers below), copy the answers below into the fields of the same names, say what happened, and drag the \
          files of this folder, this one too, into the issue.\n\n\
          ### Longshot version\n\n{}\n\n### Where in the game\n\n{where_}\n\n### Graphics card and driver version\n\n{gpu}\n\n\

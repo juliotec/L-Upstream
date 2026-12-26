@@ -2,7 +2,7 @@
 //! where reports go and whether they are offered, the server's answer, the issue form's link, the box after Report.
 //! Ported from host/hos_crash_dialog.h.
 
-/// The game-problem form, as the Insert menu's Bug report links it (gpu/vk/vk_bug_report.cpp kForm).
+/// The bug report form, as the Insert menu's Bug report links it (gpu/vk/vk_bug_report.cpp kForm).
 pub const ISSUE_FORM: &str =
     "https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/1-game-problem.yml";
 /// The issue chooser.
@@ -199,7 +199,7 @@ pub struct IssueFields<'a> {
     pub settings: &'a str,
 }
 
-/// The game-problem form with its fields filled in, each only while the whole link stays within [`LINK_MAX`]. Never
+/// The bug report form with its fields filled in, each only while the whole link stays within [`LINK_MAX`]. Never
 /// the report itself: the player pastes that.
 pub fn issue_url(f: &IssueFields) -> String {
     let parts = [
@@ -250,7 +250,7 @@ pub fn ready_text(copied: Copied, opened: bool, saved: Option<&str>) -> String {
     if opened {
         s.push_str("In the issue form that opened in your browser, paste it into the longshot_log.txt box, say what you were doing, and fill in the rest.");
     } else {
-        s.push_str(&format!("Open {ISSUES}, choose Game problem, and paste it into the longshot_log.txt box."));
+        s.push_str(&format!("Open {ISSUES}, choose Bug report, and paste it into the longshot_log.txt box."));
     }
     if let Some(path) = saved {
         s.push_str(&format!("\n\nIt is saved as {path}."));
