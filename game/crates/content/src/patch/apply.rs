@@ -3,7 +3,7 @@
 //! fallbacks in the sound lists. A texts patch's ops apply to a text archive instead ([`crate::text`]): here each
 //! fails. Every reason is the C's (the rails' and the links' are new).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::parse::{POINT_NUMBERS, POINT_VECTORS, hash_text, split_path};
 use super::value::{Num, Value};
@@ -23,6 +23,8 @@ const NO_ROW: Why = "the table has no row of that key";
 const NO_PLACEMENT: Why = "the file has no placement of that hash";
 const NO_RAIL: Why = "the file has no rail of that hash";
 const TOO_BIG: Why = "the copies of the file are more bytes than the patches of a file may make in all";
+pub(crate) const TOO_MUCH: Why =
+    "the sound sets one mod's ops go through in a file are more bytes than they may be in all";
 const TOO_DEEP: Why = "the copy would go deeper than a patch's containers may";
 
 /// The ops of `uses` applied to `doc`, in order. An op that does not apply (its path is not there, a value that does
@@ -33,19 +35,26 @@ const TOO_DEEP: Why = "the copy would go deeper than a patch's containers may";
 /// apply after all the others: an item whose flags a mod adds with ops of its own (as the API guide once said to) keeps
 /// those, and is not in the list twice.
 pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
+    apply_counting(doc, uses, &mut 0)
+}
+
+/// [`apply`], for a caller that applies its ops a few at a time: `copied`, the bytes the copies of all of them have made
+/// so far, bounded in all ([`COPIES`]).
+pub(crate) fn apply_counting(doc: &mut Document, uses: &[PatchUse<'_>], copied: &mut usize) -> Applied {
     let mut out = Applied::default();
-    // (the bytes the `from` copies of all the uses have made so far: bounded in all, see [`COPIES`])
-    let mut copied = 0usize;
     let mut items = Vec::new();
+    // (what each mod's ops on the sound lists have read, by its layer: one that reads too much leaves another's alone)
+    let mut sounds: BTreeMap<i32, usize> = BTreeMap::new();
     for (u, used) in uses.iter().enumerate() {
         let p = used.patch;
+        let copied = if p.kind == PatchKind::Links { sounds.entry(used.layer).or_default() } else { &mut *copied };
         if p.ops.iter().all(|o| o.select.is_none()) {
             for (k, op) in p.ops.iter().enumerate() {
                 if super::item_from(p, op).is_some() {
                     items.push((u, k));
                     continue;
                 }
-                match apply_op(doc, p, op, &mut copied) {
+                match apply_op(doc, p, op, copied) {
                     Ok(()) => out.applied += 1,
                     Err(why) => out.failures.push(OpFailure { patch: u, op: k, why: why.to_owned() }),
                 }
@@ -59,7 +68,7 @@ pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
         let mut ops = Vec::with_capacity(p.ops.len());
         for (k, op) in p.ops.iter().enumerate() {
             if op.select.is_none() {
-                match apply_op(doc, p, op, &mut copied) {
+                match apply_op(doc, p, op, copied) {
                     Ok(()) => out.applied += 1,
                     Err(why) => out.failures.push(OpFailure { patch: u, op: k, why: why.to_owned() }),
                 }
@@ -110,7 +119,7 @@ pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
                 one.parts[0].clone_from(&key);
                 one.key = Some(key);
                 one.hash = hash;
-                match apply_op(doc, p, &one, &mut copied) {
+                match apply_op(doc, p, &one, copied) {
                     Ok(()) => {
                         out.applied += 1;
                         ops.push(one.clone());
@@ -136,7 +145,7 @@ pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
     }
     for (u, k) in items {
         let p = uses[u].patch;
-        match apply_op(doc, p, &p.ops[k], &mut copied) {
+        match apply_op(doc, p, &p.ops[k], copied) {
             Ok(()) => out.applied += 1,
             Err(why) => out.failures.push(OpFailure { patch: u, op: k, why: why.to_owned() }),
         }
@@ -314,12 +323,12 @@ fn relative_at(n: &mut Node, parts: &[String], rel: Relative) -> Result<(), Why>
 
 fn apply_op(doc: &mut Document, p: &Patch, op: &PatchOp, copied: &mut usize) -> Result<(), Why> {
     match p.kind {
-        PatchKind::Rows => apply_row(doc, p, op),
+        PatchKind::Rows => apply_row(doc, p, op, copied),
         PatchKind::Placements => apply_place(doc, op),
         PatchKind::Texts => Err("a text's op applies to a text archive, not to BYML"),
         PatchKind::Flow => Err("a flow's op applies to an event flow, not to BYML"),
-        PatchKind::Links => apply_sound_list(doc, op),
-        PatchKind::Flags => apply_flag(doc, op),
+        PatchKind::Links => apply_sound_list(doc, op, copied),
+        PatchKind::Flags => apply_flag(doc, op, copied),
         PatchKind::Rails => apply_rail(doc, op),
         PatchKind::Keys => {
             let root = doc.root.as_mut().ok_or("the document is empty")?;
@@ -461,10 +470,12 @@ fn convert(v: &Value, ty: u8) -> Result<Node, Why> {
     })
 }
 
-/// Bytes the `from` copies of all the ops applied to one document may make in all, at most (each node's own and its
-/// strings', binaries' and keys'): a copy is made of the document as the ops before it left it, so a small patch could
-/// copy a subtree into itself again and again, or copy a long string many times, and grow the document without bound
-/// before the writer's own limit is reached.
+/// Bytes the copies of all the ops applied to one document (what a `from` names, a row or a value, the flags an item's op
+/// copies) may make in all, at most (each node's own and its strings', binaries' and keys'): a copy is made of the
+/// document as the ops before it left it, so a small patch could copy a subtree into itself again and again, or copy a
+/// long string many times, and grow the document without bound before the writer's own limit is reached. A copy made
+/// for an op that then fails counts too. What the ops on the sound lists read has a bound of the same size, each mod's
+/// its own.
 pub const COPIES: usize = 64 << 20;
 
 /// The bytes under `n` (itself included: its node, and its string's, binary's or keys' bytes) and the depth of its
@@ -549,16 +560,16 @@ fn copy_at(root: &mut Node, from: &str, set: Option<&Value>, parts: &[String], c
         let i = child_at(at, &part).ok_or("the path it copies is not in the document")?;
         at = at.child(i).ok_or(NOT_IN)?;
     }
-    // (the source is measured first only to fail before cloning one too big; the edited copy is what counts)
-    fits(at, *copied)?;
-    let mut copy = at.clone();
-    if set.is_some() {
-        if !copy.is_container() {
-            return Err("its \"from\" is not a container, so \"set\" has nothing to set inside");
-        }
-        edit_copy(&mut copy, set)?;
+    if set.is_some() && !at.is_container() {
+        return Err("its \"from\" is not a container, so \"set\" has nothing to set inside");
     }
-    *copied += fits(&copy, *copied)?;
+    // (the source counts before it is cloned, and stays counted whatever its edit does: it was copied; an edited copy
+    // that is larger counts in its place)
+    let before = *copied;
+    *copied += fits(at, before)?;
+    let mut copy = cloned(at);
+    edit_copy(&mut copy, set)?;
+    *copied = (*copied).max(before + fits(&copy, before)?);
     apply_at(root, OpKind::Add, parts, Some(&Value::Null), None)?;
     let (last, through) = parts.split_last().ok_or(NOT_IN)?;
     let mut parent = root;
@@ -707,7 +718,7 @@ fn make_list(node: &mut Node, through: &[String], list: &str) {
     }
 }
 
-fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
+fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp, copied: &mut usize) -> Result<(), Why> {
     let table = doc.root.as_mut().and_then(Node::as_array_mut).ok_or("the file is not a table (an array of rows)")?;
     let column = p.column.as_deref().unwrap_or("__RowId");
     let key = op.key.as_deref().unwrap_or_default();
@@ -749,7 +760,10 @@ fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
     }
     let mut row = if let Some(from) = &op.from {
         let src = row_find(table, column, from).ok_or("the table has no row of the key it copies")?;
-        let mut row = table[src].clone();
+        // (counted as a keys copy is, in `copy_at`)
+        let before = *copied;
+        count_copy(&table[src], copied)?;
+        let mut row = cloned(&table[src]);
         // (a copied row's ActorName that names the row it copies names the new one)
         if let Some(name) = row.get_mut("ActorName")
             && name.as_bytes() == Some(from.as_bytes())
@@ -763,6 +777,9 @@ fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
         if op.raw.is_some() && measure(&row, usize::MAX, 0).is_none_or(|(_, depth)| depth + 1 > crate::patch::DEPTH) {
             return Err(TOO_DEEP);
         }
+        let mut edited = before;
+        count_copy(&row, &mut edited)?;
+        *copied = edited.max(*copied);
         row
     } else {
         convert(op.raw.as_deref().ok_or(WRONG)?, kind::DICT)?
@@ -1215,45 +1232,60 @@ fn entry_hash(e: &Node) -> Option<u32> {
 /// at its list's end. A set with no line of its own gets one (the archives of the set it uses, then, are all it
 /// loads); a used set with no line has no archive to add. Either way the sound links' half, [`crate::xlink`]'s, finds
 /// the archives its calls play loaded.
-fn apply_sound_list(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
+fn apply_sound_list(doc: &mut Document, op: &PatchOp, copied: &mut usize) -> Result<(), Why> {
     let (Some(user), Some(set)) = (op.key.as_deref(), op.value.as_ref().and_then(crate::json::Json::as_str)) else {
         return Err("a links op names a set and the set it uses");
     };
-    sound_list_fallback(doc, user, set)
+    sound_list_fallback(doc, user, set, copied).map(|_| ())
 }
 
 /// The sound lists `doc` with `user`'s set loading `set`'s archives too: each of `set`'s lists' names it has not added
-/// at the end of its own list.
-fn sound_list_fallback(doc: &mut Document, user: &str, set: &str) -> Result<(), Why> {
+/// at the end of its own list; whether that changed anything. Both sets count toward `copied` ([`COPIES`]) as they are
+/// read, so an op given again and again ends too; what is copied is part of them.
+fn sound_list_fallback(doc: &mut Document, user: &str, set: &str, copied: &mut usize) -> Result<bool, Why> {
     const NOT_LISTS: Why = "the file is neither the sound links nor the sound lists (a BarslistTable)";
     let table = doc.root.as_mut().and_then(|r| r.get_mut("BarslistTable")).and_then(Node::as_dict_mut);
     let table = table.ok_or(NOT_LISTS)?;
-    let Some(used) = table.get(set) else { return Ok(()) };
-    let used = used.as_dict().ok_or("the set it uses is not a set of lists")?.clone();
-    if table.get(user).is_none() {
-        table.insert(user, Node::Dict(crate::byml::Dict::new()));
+    let Some(used) = table.get(set) else { return Ok(false) };
+    let own = table.get(user);
+    for read in [Some(used), own].into_iter().flatten() {
+        *copied += measure(read, COPIES.saturating_sub(*copied), 0).ok_or(TOO_MUCH)?.0;
     }
-    let own = table.get_mut(user).and_then(Node::as_dict_mut).ok_or("the set is not a set of lists")?;
-    // (each of its lists the other set has is a list, or the op changes nothing)
-    if used
-        .iter()
-        .any(|(name, list)| list.as_array().is_some() && own.get(name).is_some_and(|n| n.as_array().is_none()))
-    {
-        return Err("the set's list is not a list");
-    }
+    let used = used.as_dict().ok_or("the set it uses is not a set of lists")?;
+    let own = own.map(|o| o.as_dict().ok_or("the set is not a set of lists")).transpose()?;
+    // (what the set lacks, found before any of it is copied)
+    let mut lacks: Vec<(&[u8], Vec<&Node>)> = Vec::new();
     for (name, list) in used.iter() {
         let Some(names) = list.as_array() else { continue };
-        if own.get(name).is_none() {
-            own.insert(name, Node::Array(Vec::new()));
-        }
-        let mine = own.get_mut(name).and_then(Node::as_array_mut).ok_or("the set's list is not a list")?;
-        for n in names {
-            if matches!(n, Node::String(_)) && !mine.contains(n) {
-                mine.push(n.clone());
-            }
+        // (each of its lists the other set has is a list, or the op changes nothing)
+        let mine =
+            own.and_then(|o| o.get(name)).map(|l| l.as_array().ok_or("the set's list is not a list")).transpose()?;
+        let mut had = strings(mine);
+        let new: Vec<&Node> = names.iter().filter(|n| n.as_bytes().is_some_and(|b| had.insert(b))).collect();
+        if mine.is_none() || !new.is_empty() {
+            lacks.push((name, new));
         }
     }
-    Ok(())
+    let lacks: Vec<(Vec<u8>, Vec<Node>)> =
+        lacks.into_iter().map(|(name, new)| (name.to_vec(), new.into_iter().map(cloned).collect())).collect();
+    let mut changed = !lacks.is_empty();
+    if table.get(user).is_none() {
+        table.insert(user, Node::Dict(crate::byml::Dict::new()));
+        changed = true;
+    }
+    let own = table.get_mut(user).and_then(Node::as_dict_mut).ok_or("the set is not a set of lists")?;
+    for (name, new) in lacks {
+        if own.get(&name).is_none() {
+            own.insert(name.clone(), Node::Array(Vec::new()));
+        }
+        own.get_mut(&name).and_then(Node::as_array_mut).ok_or("the set's list is not a list")?.extend(new);
+    }
+    Ok(changed)
+}
+
+/// The strings of a list of a sound set, to look names up in.
+fn strings(list: Option<&Vec<Node>>) -> HashSet<&[u8]> {
+    list.into_iter().flatten().filter_map(Node::as_bytes).collect()
 }
 
 /// The sound lists' table of `doc` (its `BarslistTable`), `None` when it has none.
@@ -1273,9 +1305,9 @@ pub fn sound_list_needs<'a>(doc: &'a Document, set: &str) -> Option<Option<&'a D
 }
 
 /// A links op (`user`'s set given `set`'s sounds) applied to the sound lists `doc` alone ([`apply_sound_list`]):
-/// whether it applied.
+/// whether it changed them.
 pub fn apply_sound_list_op(doc: &mut Document, user: &str, set: &str) -> bool {
-    sound_list_fallback(doc, user, set).is_ok()
+    sound_list_fallback(doc, user, set, &mut 0).is_ok_and(|changed| changed)
 }
 
 /// Whether the sound lists `doc` hold what a links op needs `user` to load ([`sound_list_needs`]): every name of each
@@ -1288,20 +1320,43 @@ pub fn sound_list_holds(doc: &Document, user: &str, needs: Option<&Dict>) -> boo
     let own = table.get(user).and_then(Node::as_dict);
     used.iter().all(|(name, list)| {
         let mine = own.and_then(|o| o.get(name)).and_then(Node::as_array);
-        list.as_array().is_none_or(|names| {
-            names.iter().filter(|n| matches!(n, Node::String(_))).all(|n| mine.is_some_and(|m| m.contains(n)))
-        })
+        let mine = strings(mine);
+        list.as_array().is_none_or(|names| strings(Some(names)).is_subset(&mine))
     })
 }
 
-/// A flag an item op adds: the list it goes in, its entry, and the bytes its value takes in the all-data layout past its
+/// A flag an item op adds: the list it goes in, its hash, the flag it is a copy of (not copied yet: [`NewFlag::entry`]),
+/// the hashes its members' values become (a struct's), and the bytes its value takes in the all-data layout past its
 /// 8-byte pair (`None`: a struct, which has no pair). `file`: the save file it is kept in (an index of MetaData's lists).
-struct NewFlag {
-    list: Vec<u8>,
+struct NewFlag<'a> {
+    list: &'a [u8],
     hash: u32,
-    entry: Node,
+    of: &'a Node,
+    members: Vec<u32>,
     room: Option<u32>,
     file: Option<usize>,
+}
+
+impl NewFlag<'_> {
+    /// Its entry: the copy made, under its own hash, its members naming their own copies.
+    fn entry(&self) -> Node {
+        let mut entry = cloned(self.of);
+        let Some(d) = entry.as_dict_mut() else { return entry };
+        d.set("Hash", hash_as(d.get("Hash"), self.hash));
+        if self.file.is_none() {
+            d.set("SaveFileIndex", Node::Int(-1));
+        }
+        if self.room.is_none()
+            && let Some(members) = d.get_mut("DefaultValue").and_then(Node::as_array_mut)
+        {
+            for (m, &copy) in members.iter_mut().zip(&self.members) {
+                if let Some(m) = m.as_dict_mut() {
+                    m.set("Value", hash_as(m.get("Value"), copy));
+                }
+            }
+        }
+        entry
+    }
 }
 
 /// Structs nested in the flag of an item an item op copies, at most ([`copy_flag`]).
@@ -1346,8 +1401,9 @@ fn can_grow(meta: Option<&Node>, key: &str, add: u32) -> bool {
 /// one a mod's own patch left out) fails. A donor no struct names fails, unless the op is `optional` (the content
 /// stage's, one an item: many of the game's items, Obj_Bomb or Obj_Dungeon_SmallKey, are in no struct, and a copy of one
 /// is then as its donor is).
-/// Everything is worked out first: an op that fails changes nothing.
-fn apply_item(root: &mut Dict, op: &PatchOp) -> Result<(), Why> {
+/// Everything is worked out first, on the list as it is: an op that fails changes nothing and copies nothing. What it
+/// copies counts toward `copied` ([`COPIES`]).
+fn apply_item(root: &mut Dict, op: &PatchOp, copied: &mut usize) -> Result<(), Why> {
     let o = op.raw.as_deref();
     let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).unwrap_or("");
     let (name, from) = (text("name"), text("from"));
@@ -1379,11 +1435,7 @@ fn apply_item(root: &mut Dict, op: &PatchOp) -> Result<(), Why> {
         let of = member_value(m).ok_or("a member of the item it is made from holds no flag")?;
         let own = if st == flag_hash(b"IsGet") { format!("IsGet.{name}") } else { format!("{name}.{st:08x}") };
         let copy = copy_flag(data, of, &own, &mut Vec::new(), &mut made)?;
-        let mut m = m.clone();
-        let d = m.as_dict_mut().ok_or("a member of a struct is not a dictionary")?;
-        d.set("Hash", hash_as(d.get("Hash"), item));
-        d.set("Value", hash_as(d.get("Value"), copy));
-        members.push((i, m));
+        members.push((i, m, copy));
     }
     if !named {
         return match o.and_then(|o| o.get("optional")) {
@@ -1410,7 +1462,23 @@ fn apply_item(root: &mut Dict, op: &PatchOp) -> Result<(), Why> {
     }) {
         return Err(NO_FILE_ROOM);
     }
+    // (last of what may fail: an op the save has no room for is not even measured)
+    let mut bytes = *copied;
+    for n in made.iter().map(|f| f.of).chain(members.iter().map(|&(_, m, _)| m)) {
+        count_copy(n, &mut bytes)?;
+    }
     // (from here nothing fails: each list and each struct is one just read)
+    *copied = bytes;
+    let made: Vec<(Vec<u8>, Node)> = made.iter().map(|f| (f.list.to_vec(), f.entry())).collect();
+    let member = |(i, m, copy): (usize, &Node, u32)| {
+        let mut m = cloned(m);
+        if let Some(d) = m.as_dict_mut() {
+            d.set("Hash", hash_as(d.get("Hash"), item));
+            d.set("Value", hash_as(d.get("Value"), copy));
+        }
+        (i, m)
+    };
+    let members: Vec<(usize, Node)> = members.into_iter().map(member).collect();
     let data = root.get_mut("Data").and_then(Node::as_dict_mut).ok_or(NOT_FLAGS)?;
     if let Some(structs) = data.get_mut("Struct").and_then(Node::as_array_mut) {
         for (i, m) in members {
@@ -1419,9 +1487,9 @@ fn apply_item(root: &mut Dict, op: &PatchOp) -> Result<(), Why> {
             }
         }
     }
-    for f in made {
-        if let Some(list) = data.get_mut(&f.list).and_then(Node::as_array_mut) {
-            list.push(f.entry);
+    for (list, entry) in made {
+        if let Some(list) = data.get_mut(&list).and_then(Node::as_array_mut) {
+            list.push(entry);
         }
     }
     let mut meta = root.get_mut("MetaData");
@@ -1484,12 +1552,31 @@ fn value_room(list: &[u8], e: &Node) -> Result<Option<u32>, Why> {
     room.map(Some).ok_or("a flag of the item it is made from does not say its size")
 }
 
-/// A copy of the flag `of` names, under `name` (its hash), kept in the save file that one is, put with the flags of this
-/// op (`made`), after those its members hold when it is a struct (each copied under `<name>.<member's hash>`); its hash. `Err`, for the
-/// whole op: a flag the list does not have, a name whose hash a flag there has already (another's: it may be saved, and
-/// is never shared), a struct with no list of members, one its own members hold (`path`: the structs above it), more
-/// than [`COPY_DEPTH`] structs deep or [`COPY_MAX`] flags.
-fn copy_flag(data: &Dict, of: u32, name: &str, path: &mut Vec<u32>, made: &mut Vec<NewFlag>) -> Result<u32, Why> {
+/// A copy of `n`, whose bytes are counted already ([`count_copy`]); a test reads how many were copied.
+fn cloned(n: &Node) -> Node {
+    #[cfg(test)]
+    tests::CLONED.with(|c| c.set(c.get() + measure(n, usize::MAX, 0).map_or(0, |(bytes, _)| bytes)));
+    n.clone()
+}
+
+/// `n`'s bytes added to the `copied` ones before it is copied, when they fit what is left of [`COPIES`].
+fn count_copy(n: &Node, copied: &mut usize) -> Result<(), Why> {
+    *copied += measure(n, COPIES.saturating_sub(*copied), 0).ok_or(TOO_BIG)?.0;
+    Ok(())
+}
+
+/// A copy to make of the flag `of` names, under `name` (its hash), kept in the save file that one is, put with the flags
+/// of this op (`made`), after those its members hold when it is a struct (each copied under `<name>.<member's hash>`);
+/// its hash. Nothing is copied here. `Err`, for the whole op: a flag the list does not have, a name whose hash a flag
+/// there has already (another's: it may be saved, and is never shared), a struct with no list of members, one its own
+/// members hold (`path`: the structs above it), or more than [`COPY_DEPTH`] structs deep or [`COPY_MAX`] flags.
+fn copy_flag<'a>(
+    data: &'a Dict,
+    of: u32,
+    name: &str,
+    path: &mut Vec<u32>,
+    made: &mut Vec<NewFlag<'a>>,
+) -> Result<u32, Why> {
     if path.contains(&of) {
         return Err("a struct flag's members hold the struct itself (a loop): it cannot be copied");
     }
@@ -1507,7 +1594,7 @@ fn copy_flag(data: &Dict, of: u32, name: &str, path: &mut Vec<u32>, made: &mut V
     if hash == 0 {
         return Err("its name's hash is 0, which the game takes for no flag");
     }
-    let there = find(hash).map(|(k, _)| k).or_else(|| made.iter().find(|f| f.hash == hash).map(|f| f.list.as_slice()));
+    let there = find(hash).map(|(k, _)| k).or_else(|| made.iter().find(|f| f.hash == hash).map(|f| f.list));
     if let Some(there) = there {
         return Err(if there == list {
             "the list has a flag of that name's hash already"
@@ -1516,42 +1603,33 @@ fn copy_flag(data: &Dict, of: u32, name: &str, path: &mut Vec<u32>, made: &mut V
         });
     }
     let room = value_room(list, old)?;
-    let mut entry = old.clone();
-    let d = entry.as_dict_mut().ok_or("a flag of the list is not a dictionary")?;
-    d.set("Hash", hash_as(d.get("Hash"), hash));
-    let file = match d.get("SaveFileIndex") {
+    let file = match old.get("SaveFileIndex") {
         Some(Node::Int(f)) if room.is_some() => usize::try_from(*f).ok(),
         _ => None,
     };
-    if file.is_none() {
-        d.set("SaveFileIndex", Node::Int(-1));
-    }
+    let mut members = Vec::new();
     if room.is_none() {
-        let members = d.get_mut("DefaultValue").and_then(Node::as_array_mut);
-        let members = members.ok_or("a struct flag of the item it is made from has no list of members")?;
+        let held = old.get("DefaultValue").and_then(Node::as_array);
         path.push(of);
-        for m in members {
+        for m in held.ok_or("a struct flag of the item it is made from has no list of members")? {
             let (Some(mh), Some(v)) = (entry_hash(m), member_value(m)) else {
                 return Err("a member of a struct flag holds no flag");
             };
-            let copy = copy_flag(data, v, &format!("{name}.{mh:08x}"), path, made)?;
-            if let Some(md) = m.as_dict_mut() {
-                md.set("Value", hash_as(md.get("Value"), copy));
-            }
+            members.push(copy_flag(data, v, &format!("{name}.{mh:08x}"), path, made)?);
         }
         path.pop();
     }
-    made.push(NewFlag { list: list.to_vec(), hash, entry, room, file });
+    made.push(NewFlag { list, hash, of: old, members, room, file });
     Ok(hash)
 }
 
-fn apply_flag(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
+fn apply_flag(doc: &mut Document, op: &PatchOp, copied: &mut usize) -> Result<(), Why> {
     let root = doc.root.as_mut().and_then(Node::as_dict_mut).ok_or(NOT_FLAGS)?;
     if root.get("Data").and_then(Node::as_dict).is_none() {
         return Err(NOT_FLAGS);
     }
     // (an op with no kind of flag is an item op: patch::parse)
-    let Some(flag) = op.flag else { return apply_item(root, op) };
+    let Some(flag) = op.flag else { return apply_item(root, op, copied) };
     if flag == FlagKind::Bool64 {
         return apply_flag64(root, op);
     }
@@ -2415,6 +2493,196 @@ mod tests {
             assert_eq!(whys(&run(&mut d, op)), [NO_FILE_ROOM], "{key}");
             assert!(d.root == was, "{key}: nothing changed");
         }
+    }
+
+    /// [`item_list`] with its first flag, the Kokiri Sword's, an eighth of [`COPIES`] long.
+    fn large_flag(mut d: Document) -> Document {
+        let data = d.root.as_mut().unwrap().get_mut("Data").unwrap();
+        let flag = &mut data.get_mut("Bool").unwrap().as_array_mut().unwrap()[0];
+        flag.as_dict_mut().unwrap().set("Note", Node::string(&"x".repeat(COPIES / 8)));
+        d
+    }
+
+    /// A flags patch of these ops.
+    fn item_ops(ops: String) -> String {
+        format!(r#"{{"target": "GameData/GameDataList.Product.1.byml.zs", "flags": [{ops}]}}"#)
+    }
+
+    /// Many items made from one whose flag is large: their copies count toward the bound the other copies have, in all.
+    #[test]
+    fn the_flags_items_copy_are_bounded_in_all() {
+        let mut d = large_flag(item_list());
+        let op = |i: usize| {
+            format!(r#"{{"op": "item", "name": "Weapon_M{i}_Blade", "from": "Weapon_Sword_Kokiri", "saved": true}}"#)
+        };
+        let ops: Vec<String> = (0..12).map(op).collect();
+        let patch = item_ops(ops.join(","));
+        let a = run(&mut d, &patch);
+        // (as many as the bound has room for: each copies an eighth of it and a little)
+        assert_eq!(a.applied, 7, "{} MiB copied by a patch of {} bytes", (a.applied * COPIES / 8) >> 20, patch.len());
+        assert_eq!(whys(&a), [TOO_BIG; 5]);
+        // (the ops past it changed nothing: the list is as the first seven alone make it)
+        let mut e = large_flag(item_list());
+        assert!(whys(&run(&mut e, &item_ops(ops[..7].join(",")))).is_empty());
+        assert!(d.root == e.root);
+    }
+
+    thread_local! {
+        /// The bytes [`cloned`] copied on this thread.
+        pub(super) static CLONED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// `patch` applied to `d`, and the bytes its ops copied, those of the ops that failed too.
+    fn run_counted(d: &mut Document, patch: &str) -> (Applied, usize) {
+        CLONED.set(0);
+        let a = run(d, patch);
+        (a, CLONED.get())
+    }
+
+    /// The flag list with a large flag, no room in the save for it and room for a small one's; ten items made from the
+    /// large one, then one from the small.
+    fn ten_that_fail_and_one() -> (Document, Vec<String>) {
+        let mut d = large_flag(item_list());
+        let root = d.root.as_mut().unwrap();
+        // (room for the 8 bytes of one Bool, not for what the Kokiri Sword's five flags take)
+        *root.get_mut("MetaData").unwrap().get_mut("AllDataSaveSize").unwrap() = Node::Int(i32::MAX - 60);
+        let h = |n: &str| Node::UInt(flag_hash(n.as_bytes()));
+        let data = root.get_mut("Data").unwrap();
+        let bools = data.get_mut("Bool").unwrap().as_array_mut().unwrap();
+        let mut small = bools[0].clone();
+        small.as_dict_mut().unwrap().set("Hash", h("Only.Small"));
+        bools.push(small);
+        let member = dict(vec![("Hash", h("Obj_Small")), ("Value", h("Only.Small"))]);
+        let only =
+            vec![("DefaultValue", Node::Array(vec![member])), ("Hash", h("Only")), ("SaveFileIndex", Node::Int(-1))];
+        data.get_mut("Struct").unwrap().as_array_mut().unwrap().push(dict(only));
+        let op = |i: usize, from: &str| {
+            format!(r#"{{"op": "item", "name": "Weapon_M{i}_Blade", "from": "{from}", "saved": true}}"#)
+        };
+        let mut ops: Vec<String> = (0..10).map(|i| op(i, "Weapon_Sword_Kokiri")).collect();
+        ops.push(op(10, "Obj_Small"));
+        (d, ops)
+    }
+
+    /// An item the save has no room for takes nothing from the bound: one after it that fits is still made.
+    #[test]
+    fn an_item_that_fails_leaves_the_copies_of_the_others_their_room() {
+        let (mut d, ops) = ten_that_fail_and_one();
+        let a = run(&mut d, &item_ops(ops.join(",")));
+        assert_eq!((a.applied, whys(&a)), (1, vec![NO_ROOM; 10]));
+    }
+
+    /// Nor does it copy the flags to find out: a patch may have thousands of such ops.
+    #[test]
+    fn an_item_that_fails_copies_nothing() {
+        let (mut d, ops) = ten_that_fail_and_one();
+        let (a, copied) = run_counted(&mut d, &item_ops(ops[..10].join(",")));
+        assert_eq!((a.applied, whys(&a)), (0, vec![NO_ROOM; 10]));
+        assert_eq!(copied, 0, "{} MiB copied by ten items that fail", copied >> 20);
+    }
+
+    /// A copy whose edit fails was made all the same: it counts, so a patch of them ends too.
+    #[test]
+    fn copies_whose_edit_fails_are_bounded_in_all() {
+        let mut d = doc(dict(vec![
+            ("A", dict(vec![("S", Node::string(&"x".repeat(1 << 20))), ("N", Node::Int(1))])),
+            ("B", Node::Array(vec![])),
+        ]));
+        let op = r#"{"op": "add", "path": "B/-", "from": "A", "set": {"N/M": 1}}"#;
+        let (a, copied) = run_counted(&mut d, &format!(r#"{{"target": "t", "ops": [{}]}}"#, [op; 100].join(",")));
+        assert_eq!(a.applied, 0);
+        assert!(copied <= COPIES, "{} MiB copied by 100 copies whose edit fails", copied >> 20);
+    }
+
+    /// A copy whose edit makes it small was large when it was made: it counts as that, for a value and for a row.
+    #[test]
+    fn copies_that_an_edit_shrinks_count_as_they_were_copied() {
+        let row = || {
+            let long = ("Text", Node::string(&"x".repeat(1 << 20)));
+            dict(vec![("__RowId", Node::string("Obj_A")), long])
+        };
+        let mut d = doc(dict(vec![("A", row()), ("B", Node::Array(vec![]))]));
+        let op = r#"{"op": "add", "path": "B/-", "from": "A", "set": {"Text": ""}}"#;
+        let (a, copied) = run_counted(&mut d, &format!(r#"{{"target": "t", "ops": [{}]}}"#, [op; 100].join(",")));
+        assert!(copied <= COPIES, "{} MiB copied by 100 values made small", copied >> 20);
+        assert_eq!(a.applied, 63);
+        let mut d = doc(Node::Array(vec![row()]));
+        let op = |i: usize| format!(r#"{{"op": "add", "key": "Obj_B{i}", "from": "Obj_A", "set": {{"Text": ""}}}}"#);
+        let ops: Vec<String> = (0..100).map(op).collect();
+        let patch = format!(r#"{{"target": "RSDB/X.rstbl.byml", "rows": [{}]}}"#, ops.join(","));
+        let (a, copied) = run_counted(&mut d, &patch);
+        assert!(copied <= COPIES, "{} MiB copied by 100 rows made small", copied >> 20);
+        assert_eq!(a.applied, 63);
+    }
+
+    /// A sound set given to the same one again and again adds nothing, and what is read to see that is bounded too.
+    #[test]
+    fn a_sound_set_given_again_counts_what_is_read() {
+        let set = dict(vec![("BarsList", Node::Array(vec![Node::string(&"x".repeat(1 << 20))]))]);
+        let mut d = doc(dict(vec![("BarslistTable", dict(vec![("Big", set)]))]));
+        let op = r#"{"op": "fallback", "user": "Obj", "use": "Big"}"#;
+        let target = "Sound/ResourceListPack/BarslistPack.Product.100.byml.zs";
+        let patch = format!(r#"{{"target": "{target}", "links": [{}]}}"#, [op; 100].join(","));
+        let (a, copied) = run_counted(&mut d, &patch);
+        // (the first reads 1 MiB, each after it both sets, 2 MiB)
+        assert_eq!((a.applied, a.failures.len()), (32, 68));
+        assert_eq!(copied >> 20, 1, "copied once");
+    }
+
+    /// Two mods' ops on the sound lists: the one that gives too much is cut at its own bound, and the other's op applies,
+    /// whichever comes first.
+    #[test]
+    fn a_mod_that_uses_up_its_sound_lists_takes_nothing_from_another() {
+        let patch = |ops: Vec<String>| {
+            let target = "Sound/ResourceListPack/BarslistPack.Product.100.byml.zs";
+            Patch::parse(format!(r#"{{"target": "{target}", "links": [{}]}}"#, ops.join(",")).as_bytes()).unwrap()
+        };
+        let op = |user: String, set: &str| format!(r#"{{"op": "fallback", "user": "{user}", "use": "{set}"}}"#);
+        let greedy = patch((0..100).map(|i| op(format!("Obj_{i}"), "Big")).collect());
+        let other = patch(vec![op("Other".into(), "Small")]);
+        let set = |name: &str| dict(vec![("BarsList", Node::Array(vec![Node::string(name)]))]);
+        for greedy_at in [0, 1] {
+            let sets = dict(vec![("Big", set(&"x".repeat(1 << 20))), ("Small", set("a.bars"))]);
+            let mut d = doc(dict(vec![("BarslistTable", sets)]));
+            let mut patches = [&other, &other];
+            patches[greedy_at] = &greedy;
+            let uses = [PatchUse { patch: patches[0], layer: 1 }, PatchUse { patch: patches[1], layer: 2 }];
+            let a = apply(&mut d, &uses);
+            assert_eq!(a.applied, 63 + 1, "the greedy mod at {greedy_at}");
+            assert!(a.failures.iter().all(|f| f.patch == greedy_at), "only its own ops fail");
+        }
+    }
+
+    /// Rows made from one with a long text: their copies count as a keys add's do, edited or not.
+    #[test]
+    fn copied_rows_are_bounded_in_all() {
+        for set in ["", r#", "set": {"Life": 2}"#, r#", "set": {"Life/None": 2}"#] {
+            let long = ("Text", Node::string(&"x".repeat(1 << 20)));
+            let row = dict(vec![("__RowId", Node::string("Obj_A")), ("Life", Node::Int(1)), long]);
+            let mut d = doc(Node::Array(vec![row]));
+            let op = |i: usize| format!(r#"{{"op": "add", "key": "Obj_B{i}", "from": "Obj_A"{set}}}"#);
+            let ops: Vec<String> = (0..100).map(op).collect();
+            let patch = format!(r#"{{"target": "RSDB/X.rstbl.byml", "rows": [{}]}}"#, ops.join(","));
+            let (a, copied) = run_counted(&mut d, &patch);
+            assert!(copied <= COPIES, "{} MiB copied by 100 rows of 1 MiB{set}", copied >> 20);
+            assert_eq!(a.applied, if set.contains("None") { 0 } else { 63 });
+        }
+    }
+
+    /// A sound set given to many others: what each takes counts too.
+    #[test]
+    fn sound_sets_given_to_others_are_bounded_in_all() {
+        let set = dict(vec![("BarsList", Node::Array(vec![Node::string(&"x".repeat(1 << 20))]))]);
+        let mut d = doc(dict(vec![("BarslistTable", dict(vec![("Big", set)]))]));
+        let op = |i: usize| format!(r#"{{"op": "fallback", "user": "Obj_{i}", "use": "Big"}}"#);
+        let ops: Vec<String> = (0..100).map(op).collect();
+        let target = "Sound/ResourceListPack/BarslistPack.Product.100.byml.zs";
+        let patch = format!(r#"{{"target": "{target}", "links": [{}]}}"#, ops.join(","));
+        let (a, copied) = run_counted(&mut d, &patch);
+        assert!(copied <= COPIES, "{} MiB copied for 100 sets", copied >> 20);
+        assert_eq!(a.applied, 63);
+        let sets = d.root.as_ref().unwrap().get("BarslistTable").unwrap().as_dict().unwrap();
+        assert_eq!(sets.iter().count(), 1 + a.applied, "one refused gets no line of its own");
     }
 
     #[test]

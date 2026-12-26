@@ -708,6 +708,8 @@ impl SoundLists {
     /// links ops the sound links applied before this one: the used set as the links stand now) all in `user`'s as
     /// served, and the lists' patches have the op.
     fn holds(&self, then: &Document, user: &str, set: &str) -> bool {
+        #[cfg(test)]
+        tests::JUDGED.with(|j| j.set(j.get() + 1));
         self.ops.contains(&(user.to_owned(), set.to_owned()))
             && crate::patch::sound_list_needs(then, set)
                 .is_some_and(|n| crate::patch::sound_list_holds(&self.made, user, n))
@@ -1978,13 +1980,24 @@ impl Step<'_, '_, '_> {
             // the links ops applied so far, in the links' own order)
             let lists = self.lists.get(&product(target));
             let then = RefCell::new(lists.map(|l| l.base.clone()));
+            // (the ops applied since the lists last changed: one given again is held and changes nothing, so it is not
+            // judged again)
+            let same = RefCell::new(BTreeSet::new());
+            let pair = |user: &str, set: &str| (user.to_owned(), set.to_owned());
             let listed = |user: &str, set: &str| {
-                lists.zip(then.borrow().as_ref()).is_some_and(|(l, then)| l.holds(then, user, set))
+                same.borrow().contains(&pair(user, set))
+                    || lists.zip(then.borrow().as_ref()).is_some_and(|(l, then)| l.holds(then, user, set))
             };
             let applied = |user: &str, set: &str| {
-                if let Some(then) = then.borrow_mut().as_mut() {
-                    crate::patch::apply_sound_list_op(then, user, set);
+                if same.borrow().contains(&pair(user, set)) {
+                    return;
                 }
+                if let Some(then) = then.borrow_mut().as_mut()
+                    && crate::patch::apply_sound_list_op(then, user, set)
+                {
+                    same.borrow_mut().clear();
+                }
+                same.borrow_mut().insert(pair(user, set));
             };
             let out = crate::xlink::apply(base, &fit, &listed, &applied);
             (out.links, out.failures)
@@ -2905,6 +2918,7 @@ impl Step<'_, '_, '_> {
                     ),
                     None => format!("{rel} is not there"),
                     Some((b, _)) => match crate::assets::anim_check(&b, model.as_deref()) {
+                        Err(e @ crate::assets::AssetsError::AnimTooMany) => format!("{rel} is not checked: {e}"),
                         Err(e) => format!("{rel} is no animation file the game reads: {e}"),
                         // (one of the game's: what it holds is the game's own, and only its bones are said)
                         Ok(a) => format!(
@@ -5281,6 +5295,46 @@ mod tests {
             "a set with no line of its own loads the archives of the set it uses"
         );
         assert!(table.get("Nameless").is_none(), "a used set with no line is not made one");
+    }
+
+    thread_local! {
+        /// How many times a links op was judged by the sound lists on this thread ([`SoundLists::holds`]).
+        pub(super) static JUDGED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The same links op again and again, between two others: judged by the lists once, and again only once they have
+    /// changed. The links are the ones the ops make one by one.
+    #[test]
+    fn a_links_op_given_again_is_not_judged_again() {
+        use crate::xlink::tests::{C, U, link, made_up, shadow};
+        let target = "SLink2/slink2.Product.1.bslnk.zs";
+        let lists = "Sound/ResourceListPack/BarslistPack.Product.1.byml.zs";
+        let third = U { name: "Third", calls: vec![C("Swim", None, -1)], ..U::default() };
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow(), third]));
+        let mut table = Dict::new();
+        for n in ["Hero", "Shadow", "Third"] {
+            let mut d = Dict::new();
+            d.insert("Bars", Node::Array(vec![Node::string(&format!("{n}.bars"))]));
+            table.insert(n, Node::Dict(d));
+        }
+        rom.game.insert(lists.into(), byml(&[("BarslistTable", Node::Dict(table))]));
+        let op = |set: &str| format!(r#"{{"op": "fallback", "user": "Hero", "use": "{set}"}}"#);
+        let mut ops = vec![op("Shadow"); 20];
+        ops.push(op("Third"));
+        ops.extend(vec![op("Shadow"); 20]);
+        let mut parts = Parts::default();
+        for (file, target) in [("patches/lists.json", lists), ("patches/links.json", target)] {
+            patch(&rom, &mut parts, 1, file, &format!(r#"{{"target": "{target}", "links": [{}]}}"#, ops.join(",")));
+        }
+        JUDGED.set(0);
+        let served = run(&rom, &parts, &[], &[target]);
+        let mut want = rom.game[target].clone();
+        for set in std::iter::repeat_n("Shadow", 20).chain(["Third"]).chain(std::iter::repeat_n("Shadow", 20)) {
+            want = crate::xlink::fallback(&want, "Hero", set, &crate::patch::OwnSounds::default()).unwrap();
+        }
+        assert_eq!(served[0].as_ref(), Some(&want), "every op applied, in order");
+        assert_eq!(JUDGED.get(), 3, "judged for 41 ops");
     }
 
     #[test]

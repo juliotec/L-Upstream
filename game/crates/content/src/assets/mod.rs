@@ -29,7 +29,10 @@ pub mod lsmesh;
 pub mod png;
 pub mod recipe;
 
+use std::collections::HashSet;
+
 use crate::byml::{self, Node};
+use crate::room::Room;
 
 /// Pixels a side of a skin's image, at most.
 pub const SIDE: u32 = 4096;
@@ -221,6 +224,17 @@ pub enum AssetsError {
     AnimBonesPastEnd {
         /// The animation.
         anim: String,
+    },
+    /// The animations list more bones and curves than the file has room for: many of them the same bytes, over and over.
+    #[error("its animations list more bones and curves than a file of its size has room for")]
+    AnimTooMany,
+    /// An animation file of the actor's, for the skeleton check, whose bones are not gone through.
+    #[error("the bones its animation file {file} moves are not checked: {why}")]
+    AnimsUnread {
+        /// The animation file's project.
+        file: String,
+        /// Why.
+        why: String,
     },
     /// An animation's bone without a name.
     #[error("animation {anim}'s bone {index} has no name")]
@@ -561,27 +575,39 @@ fn name_at(b: &[u8], n: u64, p: u64) -> Option<String> {
     (!s.contains(&0)).then(|| crate::bin::lossy(s))
 }
 
+/// The bones and curves an animation file of `n` bytes may list in all: one for every 8 bytes. A bone takes 56 and a
+/// curve 48, so animations may share some, but a small file whose animations all list the same ones is refused.
+fn anim_room(n: u64) -> Room {
+    Room::new(n / 8)
+}
+
 /// The bones an animation file's skeletal animations move, to `each` (a name more than once, as it is); `false` when
-/// it is not such a file (its bones then unknown, none given).
-fn fska_bones(b: &[u8], mut each: impl FnMut(&str)) -> bool {
+/// it is not such a file (its bones then unknown: those of the animations before the broken one are given).
+///
+/// # Errors
+/// [`AssetsError::AnimTooMany`] for animations that list more bones than the file has room for: none is given.
+fn fska_bones(b: &[u8], mut each: impl FnMut(&str)) -> Result<bool, AssetsError> {
     if b.len() < 0x100 || &b[..8] != b"FRES    " || (r32(b, 8) >> 16) & 0xFF != 10 || r32(b, 0x1C) as usize > b.len() {
-        return false;
+        return Ok(false);
     }
     if r16(b, 0xDC) != 0 {
-        return false;
+        return Ok(false);
     }
     let n = u64::from(r32(b, 0x1C));
     let count = u64::from(r16(b, 0xE2));
     let arr = r64(b, 0x58);
     if count > 4096 || !fits(n, arr, FSKA_SIZE * count) {
-        return false;
+        return Ok(false);
+    }
+    let bones = |i: u64| u64::from(r16(b, arr + FSKA_SIZE * i + 0x4C));
+    if !anim_room(n).take((0..count).map(bones).sum()) {
+        return Err(AssetsError::AnimTooMany);
     }
     for i in 0..count {
-        let a = arr + FSKA_SIZE * i;
-        let nb = u64::from(r16(b, a + 0x4C));
+        let (a, nb) = (arr + FSKA_SIZE * i, bones(i));
         let ba = r64(b, a + 0x28);
         if &b[a as usize..a as usize + 4] != b"FSKA" || (nb > 0 && !fits(n, ba, BONE_ANIM_SIZE * nb)) {
-            return false;
+            return Ok(false);
         }
         for j in 0..nb {
             if let Some(bone) = name_at(b, n, r64(b, ba + BONE_ANIM_SIZE * j)) {
@@ -589,29 +615,36 @@ fn fska_bones(b: &[u8], mut each: impl FnMut(&str)) -> bool {
             }
         }
     }
-    true
+    Ok(true)
 }
 
 /// What the skeleton check found lacking, by what uses each bone.
-#[derive(Default)]
-struct Lacks {
-    seen: Vec<String>,
+struct Lacks<'a> {
+    /// The bones of the model given, and of the actor's own.
+    model: HashSet<&'a [u8]>,
+    own: HashSet<&'a [u8]>,
+    seen: HashSet<String>,
     /// The listed bones' text of each group: the animations', the components', the trees'.
     said: [String; 3],
     count: [usize; 3],
     listed: [usize; 3],
 }
 
-impl Lacks {
-    fn lack(&mut self, model: &[u8], own: &[u8], group: usize, bone: &str) {
-        if bone.is_empty() || bone.len() >= 128 || self.seen.iter().any(|s| s == bone) {
+impl<'a> Lacks<'a> {
+    fn new(model: &'a [u8], own: &'a [u8]) -> Self {
+        let (model, own) = (bfres::bone_names(model), bfres::bone_names(own));
+        Self { model, own, seen: HashSet::new(), said: Default::default(), count: [0; 3], listed: [0; 3] }
+    }
+
+    fn lack(&mut self, group: usize, bone: &str) {
+        if bone.is_empty() || bone.len() >= 128 || self.seen.contains(bone) {
             return; // (once, though several animations move it)
         }
         if self.seen.len() >= 65536 {
             return;
         }
-        self.seen.push(bone.to_owned());
-        if !bfres::has_bone(own, bone) || bfres::has_bone(model, bone) {
+        self.seen.insert(bone.to_owned());
+        if !self.own.contains(bone.as_bytes()) || self.model.contains(bone.as_bytes()) {
             return; // (a bone its own model lacks the game does without already)
         }
         self.count[group] += 1;
@@ -633,7 +666,8 @@ impl Lacks {
 /// trees attach to (`trees`: the bones its trees name), and that its own model (`own`: the model of the actor it copies
 /// or changes) has: a bone that one lacks, the game does without already. Ok when the model has every one (or `own`
 /// is `None` or not a model: nothing to hold it to); an error naming each it lacks ("its skeleton lacks the bones
-/// Head, Weapon_R that its animations move, and Tail that its components name"), or a model it cannot read.
+/// Head, Weapon_R that its animations move, and Tail that its components name"), a model it cannot read, or an animation
+/// file whose bones it does not go through ([`AssetsError::AnimTooMany`]).
 pub fn skeleton_check(
     model: &[u8],
     own: Option<&[u8]>,
@@ -643,17 +677,18 @@ pub fn skeleton_check(
 ) -> Result<(), AssetsError> {
     bfres::info(model).map_err(AssetsError::Model)?;
     let Some(own) = own.filter(|o| bfres::info(o).is_ok()) else { return Ok(()) };
-    let mut k = Lacks::default();
+    let mut k = Lacks::new(model, own);
     for a in anims {
-        fska_bones(a.data, |bone| k.lack(model, own, 0, bone));
+        fska_bones(a.data, |bone| k.lack(0, bone))
+            .map_err(|e| AssetsError::AnimsUnread { file: a.name.to_owned(), why: e.to_string() })?;
     }
     if let Some(pack) = pack {
         for bone in bones_named(pack) {
-            k.lack(model, own, 1, &bone);
+            k.lack(1, &bone);
         }
     }
     for bone in trees {
-        k.lack(model, own, 2, bone);
+        k.lack(2, bone);
     }
     let total: usize = k.count.iter().sum();
     if total == 0 {
@@ -733,6 +768,8 @@ pub fn anim_check(b: &[u8], model: Option<&[u8]>) -> Result<AnimFile, AssetsErro
         return Err(AssetsError::NoAnims);
     }
     let mut out = AnimFile { count, names: Vec::new(), missing: Vec::new() };
+    let (room, names) = (anim_room(n), Room::of(b));
+    let (skeleton, mut lacked) = (model.map(bfres::bone_names), HashSet::new());
     for i in 0..count {
         let a = arr + FSKA_SIZE * u64::from(i);
         let nm = (&b[a as usize..a as usize + 4] == b"FSKA").then(|| name_at(b, n, r64(b, a + 8))).flatten();
@@ -745,6 +782,9 @@ pub fn anim_check(b: &[u8], model: Option<&[u8]>) -> Result<AnimFile, AssetsErro
         if nb > 0 && !fits(n, ba, BONE_ANIM_SIZE * nb) {
             return Err(AssetsError::AnimBonesPastEnd { anim: nm });
         }
+        if !room.take(nb) {
+            return Err(AssetsError::AnimTooMany);
+        }
         for j in 0..nb {
             let bo = ba + BONE_ANIM_SIZE * j;
             let bone = name_at(b, n, r64(b, bo))
@@ -753,6 +793,9 @@ pub fn anim_check(b: &[u8], model: Option<&[u8]>) -> Result<AnimFile, AssetsErro
             let at = r64(b, bo + 8);
             if curves > 0 && !fits(n, at, CURVE_SIZE * curves) {
                 return Err(AssetsError::AnimCurvesPastEnd { anim: nm });
+            }
+            if !room.take(curves) {
+                return Err(AssetsError::AnimTooMany);
             }
             // each curve's frames and keys inside the file
             for k in 0..curves {
@@ -770,11 +813,14 @@ pub fn anim_check(b: &[u8], model: Option<&[u8]>) -> Result<AnimFile, AssetsErro
                     return Err(AssetsError::AnimCurvePastEnd { anim: nm, index: k as u32, bone });
                 }
             }
-            if let Some(m) = model
-                && !bfres::has_bone(m, &bone)
-                && !out.missing.contains(&bone)
+            // (names read from inside one another are more bytes than the file has: no more of them are said)
+            if let Some(s) = &skeleton
+                && !s.contains(bone.as_bytes())
+                && !lacked.contains(&bone)
+                && names.take(bone.len() as u64)
             {
-                out.missing.push(bone);
+                out.missing.push(bone.clone());
+                lacked.insert(bone);
             }
         }
     }
@@ -794,6 +840,65 @@ mod tests {
         d.insert("FmdbNameForRepresentativeBone", Node::string("Ignored"));
         d.insert("List", Node::Array(vec![Node::string("NotABone")]));
         Document { big_endian: false, version: 7, root: Some(Node::Dict(d)) }.write().unwrap()
+    }
+
+    /// An animation file of `anims` animations that all list the same `bones` bones, each of the name `Arm`, and each
+    /// bone the same `curves` curves (of no keys).
+    fn anims_of_the_same_bones(anims: usize, bones: usize, curves: u8) -> Vec<u8> {
+        use crate::bin::{put_u16, put_u32, put_u64};
+        let (list, bone) = (0x100, 0x100 + 0x50 * anims);
+        let curve = bone + 0x38 * bones;
+        let name = curve + 0x30 * usize::from(curves);
+        let mut b = vec![0u8; name];
+        b.extend(b"\x03\0Arm\0\0\0");
+        b[..8].copy_from_slice(b"FRES    ");
+        put_u32(&mut b, 8, 0x000A_0400);
+        let size = b.len() as u32;
+        put_u32(&mut b, 0x1C, size);
+        put_u64(&mut b, 0x58, list as u64);
+        put_u16(&mut b, 0xE2, anims as u16);
+        for a in (0..anims).map(|i| list + 0x50 * i) {
+            b[a..a + 4].copy_from_slice(b"FSKA");
+            put_u64(&mut b, a + 8, name as u64);
+            put_u64(&mut b, a + 0x28, bone as u64);
+            put_u16(&mut b, a + 0x4C, bones as u16);
+        }
+        for at in (0..bones).map(|i| bone + 0x38 * i) {
+            put_u64(&mut b, at, name as u64);
+            put_u64(&mut b, at + 8, curve as u64);
+            b[at + 0x2E] = curves;
+        }
+        b
+    }
+
+    /// Animations may share their bones, but a small file whose every animation lists the same thousands is refused: at
+    /// the most the format can say it was hundreds of millions of bones at the game's start.
+    #[test]
+    fn animations_that_all_list_the_same_bones_are_not_read_without_bound() {
+        let shared = anims_of_the_same_bones(2, 10, 3);
+        let model = bfres("M", "p.M", &["T"], &["Root"], 0);
+        let found = anim_check(&shared, Some(&model)).unwrap();
+        assert_eq!((found.count, found.missing), (2, vec!["Arm".to_owned()]), "each bone it lacks said once");
+        let mut n = 0;
+        let _ = fska_bones(&shared, |_| n += 1);
+        assert_eq!(n, 20);
+        let over = anims_of_the_same_bones(64, 1000, 0);
+        n = 0;
+        let _ = fska_bones(&over, |_| n += 1);
+        assert!(n <= over.len() / 8, "{n} bones from a file of {} bytes", over.len());
+        assert_eq!(n, 0, "refused before the first");
+        assert!(anim_check(&over, None).is_err());
+        // (an actor's file that is not gone through: its model is not taken as checked)
+        let check = |data| skeleton_check(&model, Some(&model), None, &[Anim { name: "A", data }], &[]);
+        assert!(check(&shared).is_ok());
+        assert!(check(&over).is_err_and(|e| e.to_string().contains("animation file A")));
+    }
+
+    /// The same of a bone's curves: a hundred bones that each list the same 255.
+    #[test]
+    fn bones_that_all_list_the_same_curves_are_not_read_without_bound() {
+        let b = anims_of_the_same_bones(1, 100, 255);
+        assert!(anim_check(&b, None).is_err(), "25500 curves from a file of {} bytes", b.len());
     }
 
     #[test]

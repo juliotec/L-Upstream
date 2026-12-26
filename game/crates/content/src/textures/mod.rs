@@ -24,6 +24,8 @@ pub mod upscale;
 
 use std::fmt::Write as _;
 
+use crate::room::Room;
+
 /// The permission a pack lists.
 pub const PERMISSION: &str = "gfx.textures";
 /// The texture index's file, in the mods' cache folder (`modcache/`).
@@ -218,8 +220,9 @@ impl Brti {
 }
 
 /// Each BRTI of a Switch 2 BNTX: `b` the start of the file, `total` its whole size. A texture whose fields do not fit
-/// the file is left out. `None` when a header field lies past `b` but within the file: read more of it and ask again.
-/// Not a BNTX: none.
+/// the file is left out, and so is one whose name would take the names read past the bytes of `b` (a file holds each
+/// name once: a table that names one long name thousands of times is not followed). `None` when a header field lies past
+/// `b` but within the file: read more of it and ask again. Not a BNTX: none.
 #[must_use]
 pub fn brtis(b: &[u8], total: u64) -> Option<Vec<Brti>> {
     let have = b.len() as u64;
@@ -229,6 +232,7 @@ pub fn brtis(b: &[u8], total: u64) -> Option<Vec<Brti>> {
     let count = rd32(&b[0x24..]);
     let info = rd64(&b[0x28..]);
     let mut out = Vec::new();
+    let names = Room::of(b);
     // (a field at `at` of `n` bytes: Ok when it is in b, Err(true) when it is past b but in the file, Err(false) past
     // the file)
     let need = |at: u64, n: u64| -> Result<usize, bool> {
@@ -263,6 +267,11 @@ pub fn brtis(b: &[u8], total: u64) -> Option<Vec<Brti>> {
         if size == 0 || nl == 0 || data > total || u64::from(size) > total - data {
             continue;
         }
+        // (as it is kept: a byte that is no UTF-8 becomes three)
+        let name = String::from_utf8_lossy(&b[name_at..name_at + nl as usize]);
+        if !names.take(name.len() as u64) {
+            continue;
+        }
         let view = b[p + 0x5C];
         let (depth, layers) = (rd32(&b[p + 0x2C..]), rd32(&b[p + 0x30..]));
         let kind = match view {
@@ -273,7 +282,7 @@ pub fn brtis(b: &[u8], total: u64) -> Option<Vec<Brti>> {
             _ => Kind::Other,
         };
         out.push(Brti {
-            name: String::from_utf8_lossy(&b[name_at..name_at + nl as usize]).into_owned(),
+            name: name.into_owned(),
             format: rd32(&b[p + 0x1C..]),
             width: rd32(&b[p + 0x24..]),
             height: rd32(&b[p + 0x28..]),

@@ -13,6 +13,7 @@
 //! (docs/dev/reference/assets.md, "glTF to BFRES").
 use super::{BONE_SIZE, FMAT_SIZE, Fres};
 use crate::bin::{align_up, put_u16, put_u32, put_u64, u16_at, u32_at, u64_at};
+use crate::room::Room;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "invalid BFRES mesh layout";
@@ -834,17 +835,78 @@ fn main_bone(b: &[u8], at: usize, stride: usize, n: usize, width: usize) -> Opti
 
 /// The textures each material of `model` (a game model, decompressed) names, in the materials' order: what a glTF
 /// model's `wears` picks a shape by ([`super::Shape::material`] its material's index).
+///
+/// # Errors
+/// A model that is not one, or whose materials name more bytes of textures than the file has (thousands of materials
+/// may all point at one list of one long name).
 pub fn material_textures(model: &[u8]) -> std::result::Result<Vec<Vec<String>>, String> {
     let f = Fres::open(model).map_err(|e| e.to_string())?;
     let d = Data(&model[..f.n as usize]);
-    Ok((0..f.nmat)
-        .map(|m| named_by(&f, &d, m).iter().map(|t| String::from_utf8_lossy(t).into_owned()).collect())
-        .collect())
+    let (mut out, room) = (Vec::with_capacity(f.nmat), Room::of(d.0));
+    for m in 0..f.nmat {
+        let mut names = Vec::new();
+        for t in named_by(&f, &d, m) {
+            // (a name's pointer with it: an empty name is made too; its bytes as they are kept: one that is no UTF-8
+            // becomes three)
+            let t = String::from_utf8_lossy(t);
+            if !room.take(t.len() as u64 + 8) {
+                return Err("a BFRES whose materials name more bytes of textures than it has".into());
+            }
+            names.push(t.into_owned());
+        }
+        out.push(names);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Materials that all point at one list of one long name: refused, not copied out for each.
+    #[test]
+    fn materials_that_share_one_list_of_names_are_not_copied_without_bound() {
+        let plain = crate::assets::bfres::make::bfres("M", "p.M", &["Tex"], &["Root"], 0);
+        assert_eq!(material_textures(&plain).unwrap(), [["Tex"]]);
+        // (the second: names that fit as the file has them, not as they are kept, each byte that is no UTF-8 three)
+        for b in [names_shared(plain.clone(), b'x', 200, 255, 0), names_shared(plain.clone(), 0xFF, 1, 100, 30_000)] {
+            assert!(crate::assets::bfres::info(&b).is_ok(), "each of its offsets is inside the file");
+            let read = material_textures(&b);
+            let bytes: usize = read.iter().flatten().flatten().map(String::len).sum();
+            assert!(bytes <= b.len(), "{bytes} bytes of names from a model of {}", b.len());
+            assert!(read.is_err_and(|e| e.contains("more bytes of textures than it has")));
+        }
+        assert!(material_textures(&names_shared(plain, b'x', 1, 100, 30_000)).is_ok(), "the same of ASCII fits");
+    }
+
+    /// The model `b` with `mats` materials that share one list of `names` pointers to one name of 255 times `byte`, and
+    /// `more` bytes after them.
+    fn names_shared(mut b: Vec<u8>, byte: u8, mats: usize, names: u8, more: usize) -> Vec<u8> {
+        let name = b.len() as u64;
+        b.extend(255u16.to_le_bytes());
+        b.extend([byte; 256]);
+        let end = b.len();
+        b[end - 1] = 0;
+        let list = b.len() as u64;
+        for _ in 0..names {
+            b.extend(name.to_le_bytes());
+        }
+        let first = b.len();
+        for m in 0..mats {
+            b.resize(first + 0xB0 * (m + 1), 0);
+            let at = first + 0xB0 * m;
+            b[at..at + 4].copy_from_slice(b"FMAT");
+            put_u64(&mut b, at + 0x20, list);
+            b[at + 0xA2] = names;
+        }
+        b.resize(b.len() + more, 0);
+        // (the model at 0x100: its materials' place and count)
+        put_u64(&mut b, 0x138, first as u64);
+        put_u16(&mut b, 0x16C, mats as u16);
+        let size = b.len() as u32;
+        put_u32(&mut b, 0x1C, size);
+        b
+    }
 
     fn w16(b: &mut [u8], at: usize, v: u16) {
         b[at..at + 2].copy_from_slice(&v.to_le_bytes());

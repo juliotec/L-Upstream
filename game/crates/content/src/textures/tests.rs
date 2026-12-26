@@ -62,6 +62,36 @@ fn a_bntx_s_textures_are_walked_and_found() {
     assert_eq!(brtis(&cut, n), Some(vec![]), "a texture whose data lies past the file is left out");
 }
 
+/// A table whose every entry is one texture with a long name: its names are read as far as the file could hold them,
+/// not 4096 times (a file of 80 KB made over 160 MB of them).
+#[test]
+fn a_table_that_names_one_texture_over_and_over_is_read_no_further_than_its_file() {
+    // (and as they are kept: a byte that is no UTF-8 becomes three)
+    for (byte, len) in [(b'x', 40_000), (0xFF, 10_000)] {
+        names_of_one_over_and_over(byte, len);
+    }
+}
+
+fn names_of_one_over_and_over(byte: u8, len: u16) {
+    let mut b = bntx_file("A", 4, 4);
+    let brti = rd64(&b[rd64(&b[0x28..]) as usize..]);
+    let name = b.len() as u64;
+    b.extend(len.to_le_bytes());
+    b.extend(vec![byte; usize::from(len)]);
+    let table = b.len() as u64;
+    for _ in 0..4096 {
+        b.extend(brti.to_le_bytes());
+    }
+    b[0x24..0x28].copy_from_slice(&4096u32.to_le_bytes());
+    b[0x28..0x30].copy_from_slice(&table.to_le_bytes());
+    let field = brti as usize + 0x60;
+    b[field..field + 8].copy_from_slice(&name.to_le_bytes());
+    let all = brtis(&b, b.len() as u64).unwrap();
+    assert!(!all.is_empty(), "the texture itself is read");
+    let names: usize = all.iter().map(|t| t.name.len()).sum();
+    assert!(names <= b.len(), "{names} bytes of names from a file of {}", b.len());
+}
+
 fn entry(file: &str, name: &str, kind: Kind) -> Entry {
     Entry { file: file.into(), name: name.into(), format: 0x2d06, width: 64, height: 32, levels: 7, kind }
 }

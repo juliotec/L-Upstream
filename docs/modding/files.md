@@ -307,8 +307,8 @@ key column (`__RowId`, or the one `"column"` names), kept in that column's order
 
 `add` puts a new row in at its sorted place: the whole row (`"value"`), or a copy of the row of another key (`"from"`)
 with the paths of `"set"` set where the row has them and added where not, as for keys (a set that fails, or one that
-makes the row's containers deeper than 64 levels in the file, leaves the op out; a copied row's `ActorName`, when it
-names the row copied, names the new row). An `add` with a `"path"` and a
+makes the row's containers deeper than 64 levels in the file, leaves the op out, as does a copy that would make all the
+copies of the patch more than 64 MiB; a copied row's `ActorName`, when it names the row copied, names the new row). An `add` with a `"path"` and a
 `"value"` puts a value **inside** the row of `key`, as the keys' `add` does: a key the row lacks, or a place in one of
 its lists (`List/0` before its first, `List/-` after its last), so two mods that each add to a list are both there.
 `set` changes a path inside the row of `key` (a number keeps the value's type, as for keys), `remove` takes the row out.
@@ -435,8 +435,8 @@ not yet seen in a game run ([content.md](content.md#saved-flags)). A content mod
 The pouch looks an item up in the list's structs (`IsGet`, which names each item's `IsGet.<item>` flag, and others), and
 takes no item they do not name. In each struct that names `from`, the op adds a member named `name` that holds a copy of
 `from`'s flag, kept in the save as that one is: `IsGet.<name>` in `IsGet`, else `<name>.<the struct's hash in hex>`, and
-a struct flag's members copied the same way. When one of the flags cannot be copied, or the list has a flag of a copy's name already,
-the op adds nothing and the log says why. An item has the flags of one item: the same op again adds nothing, and one
+a struct flag's members copied the same way. When one of the flags cannot be copied, the list has a flag of a copy's name
+already, or all the copies of the patch would be more than 64 MiB, the op adds nothing and the log says why. An item has the flags of one item: the same op again adds nothing, and one
 with another `from` for an item the list has already is refused. `item` ops apply after the file's other ops, so an item a
 mod adds to the structs with `ops` of its own keeps those flags. A `from` that no struct names fails the op, unless it
 has `"optional": true`: many of the game's own items, `Obj_Bomb` or `Obj_Dungeon_SmallKey`, are in none, and a copy of
@@ -716,7 +716,8 @@ archives each set loads), each with the same op:
   256 of its own sound names (`*` any run of characters), and `skip`, likewise of `use`'s sound names (`*` any run of
   characters); `map`, an object of at most 256 of its own sound names (`*` any run of characters), each with the name of
   `use`'s sound it plays in its place (no `*`). The sound lists' op reads them and changes nothing for them: the
-  archives loaded are the same.
+  archives loaded are the same. The sets one mod's ops read are at most 64 MiB in all in the sound lists and 256 MiB in
+  the sound links, where those they make are at most 64 MiB; its ops past that are left out, and no other mod's.
 - **In the sound links**, `user`'s set is made again: every sound `use`'s set names, then its own as `own` says. By
   `"moves"`, its own for each moment `use` has no sound for: an action `use` has under any of its slots' names is
   `use`'s alone, and of an action of its own where one of its sounds is one `use` has (the same key), only that one, at

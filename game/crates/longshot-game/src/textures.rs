@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use api::disk::OsDisk;
 use api::textures::{self, Decoded, Game, Served};
 use content::layers::LAYERS;
+use content::room::Room;
 
 /// The largest game file read whole for its textures.
 const FILE_MAX: usize = 1 << 30;
@@ -272,6 +273,24 @@ fn kept(t: &content::textures::Brti) -> bool {
         && (icon_sized(t) || api::services::images::UI_TEXTURES.contains(&t.name.as_str()))
 }
 
+/// The data of each texture of the file `b` that is [`kept`], copied out by its name, and how many are left out: no more
+/// bytes are kept in all than the file has (a mod may serve the file, and thousands of its textures may name the same
+/// data).
+fn kept_data(b: &[u8]) -> (HashMap<String, (content::textures::Brti, Vec<u8>)>, usize) {
+    let (mut raw, mut left_out) = (HashMap::new(), 0);
+    let room = Room::of(b);
+    for t in content::textures::brtis(b, b.len() as u64).unwrap_or_default() {
+        if !kept(&t) {
+            continue;
+        }
+        match t.bytes(b).filter(|d| room.take(d.len() as u64)) {
+            Some(data) => drop(raw.insert(t.name.clone(), (t, data.to_vec()))),
+            None => left_out += 1,
+        }
+    }
+    (raw, left_out)
+}
+
 /// The map icons read once: the common textures' file read whole and decompressed, the data of those [`kept`] copied
 /// out, the rest let go. Logged with its time.
 fn read_map_icons() -> Result<MapIconSet, String> {
@@ -279,14 +298,11 @@ fn read_map_icons() -> Result<MapIconSet, String> {
     let rel = layout_common_file().ok_or("the game has no common layout textures (UI/Layout2Archive/Common...)")?;
     let b = HostGame::new().read_served(&rel).ok_or_else(|| format!("{rel}: it cannot be read or decompressed"))?;
     let read_ms = t0.elapsed().as_secs_f64() * 1e3;
-    let mut raw = HashMap::new();
-    for t in content::textures::brtis(&b, b.len() as u64).unwrap_or_default() {
-        if kept(&t)
-            && let Some(data) = t.bytes(&b)
-        {
-            let data = data.to_vec();
-            raw.insert(t.name.clone(), (t, data));
-        }
+    let (raw, left_out) = kept_data(&b);
+    if left_out > 0 {
+        host_sys::log::warn(&format!(
+            "mods: map icons: {rel}: {left_out} icons left out: its textures name more data than the file has"
+        ));
     }
     let kept_bytes: usize = raw.values().map(|(_, d)| d.len()).sum();
     host_sys::log::info(&format!(
@@ -607,6 +623,39 @@ pub extern "C" fn game_texture_replacement_free(pixels: *mut c_void) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A common textures' file whose icons all name the same data: no more of it is kept than the file has.
+    #[test]
+    fn icons_of_the_same_data_are_kept_no_further_than_their_file() {
+        use content::assets::bntx;
+        let px = vec![9; 64 * 64 * 4];
+        let one = bntx::from_rgba("MapIconOne", bntx::format::RGBA8_UNORM, [2, 3, 4, 5], &px, 64, 64).unwrap();
+        let (kept, left_out) = kept_data(&one);
+        assert_eq!(left_out, 0);
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["MapIconOne"]);
+        let u64_at = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+        let brti = u64_at(&one, u64_at(&one, 0x28));
+        let (mut b, mut table) = (one.clone(), Vec::new());
+        for i in 0..100 {
+            // (the texture's record again, under a name of its own)
+            let name = format!("MapIcon{i:03}");
+            let at = b.len();
+            b.extend_from_slice(&one[brti..brti + 0xA0]);
+            b[at + 0x60..at + 0x68].copy_from_slice(&((at + 0xA0) as u64).to_le_bytes());
+            b.extend((name.len() as u16).to_le_bytes());
+            b.extend(name.bytes());
+            table.extend((at as u64).to_le_bytes());
+        }
+        let at = b.len() as u64;
+        b.extend(table);
+        b[0x24..0x28].copy_from_slice(&100u32.to_le_bytes());
+        b[0x28..0x30].copy_from_slice(&at.to_le_bytes());
+        assert_eq!(content::textures::brtis(&b, b.len() as u64).unwrap().len(), 100);
+        let (raw, left_out) = kept_data(&b);
+        assert_eq!(raw.len() + left_out, 100, "each kept or counted");
+        let bytes: usize = raw.values().map(|(_, d)| d.len()).sum();
+        assert!(!raw.is_empty() && bytes <= b.len(), "{bytes} bytes kept of a file of {}", b.len());
+    }
 
     fn replacement(hash: u64, stamp: u64) -> textures::Replacement {
         textures::Replacement {

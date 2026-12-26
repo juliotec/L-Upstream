@@ -19,6 +19,7 @@
 //! - [`texts`]: the game's text archives with the console's wording made the PC's.
 //! - [`layers`]: the RomFS layers over the host's index: what the game's opens are served.
 //! - [`merge`]: the merged-file step: member files, typed patches and new packs made into files the layers serve.
+//! - [`room`]: how much more a reader takes from a file, where many of its entries may name the same bytes.
 //! - [`restbl`]: the resource size table, fitted to the files the layers serve.
 //! - [`binpatch`]: asset patches (`.lspatch`), a game file's bytes changed by a mod as a binary diff of the game's own.
 //! - [`ips`]: IPS and IPS32 patches, as the emulators apply an emulator mod's `romfs_ext/<path>.ips`.
@@ -63,6 +64,7 @@ pub mod plan;
 pub mod read;
 #[cfg(feature = "runtime")]
 pub mod restbl;
+pub mod room;
 pub mod sarc;
 pub mod text;
 #[cfg(feature = "runtime")]

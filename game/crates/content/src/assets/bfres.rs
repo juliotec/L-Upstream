@@ -20,6 +20,8 @@ mod mesh;
 pub(crate) use mesh::tests::template as mesh_template;
 pub use mesh::{MODEL_VERSION, Mesh, material_textures, mesh_bounds, model_mesh, static_mesh};
 
+use std::collections::HashSet;
+
 use crate::bin::{put_u16, put_u32, put_u64};
 
 /// Bytes of a name, at most.
@@ -505,6 +507,19 @@ pub fn has_bone(b: &[u8], bone: &str) -> bool {
     found
 }
 
+/// The names of the model's bones, to ask for many of them: those before one that is not a name, none for a file this
+/// cannot read (as [`has_bone`] finds them, which reads the file again for each).
+pub fn bone_names(b: &[u8]) -> HashSet<&[u8]> {
+    let mut out = HashSet::new();
+    if let Ok(f) = Fres::open(b) {
+        let _ = f.each_bone(|s| {
+            out.insert(s);
+            false
+        });
+    }
+    out
+}
+
 /// The first texture name the model's materials use for which `has` says no, in their order (`None`: every one is
 /// had). A file this cannot read names none.
 pub fn first_texture_without(b: &[u8], mut has: impl FnMut(&str) -> bool) -> Option<String> {
@@ -920,6 +935,8 @@ mod tests {
         assert_eq!(bones(&b).unwrap(), ["Root", "Head"]);
         assert!(has_bone(&b, "Head"));
         assert!(!has_bone(&b, "Tail"));
+        assert!(bone_names(&b).contains(b"Head".as_slice()) && !bone_names(&b).contains(b"Tail".as_slice()));
+        assert!(bone_names(b"not a model").is_empty());
         assert_eq!(first_texture_without(&b, |t| t == "Tex_A"), Some("Tex_B".to_owned()));
     }
 

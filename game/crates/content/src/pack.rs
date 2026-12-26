@@ -719,6 +719,8 @@ struct Build<'a> {
     /// The names the spec's lines put later (each component's file under the new name, the files each add copies from
     /// its donor, each tree's member, the ActorParam): never a copy's.
     reserved: Vec<String>,
+    /// The bytes the copies of the patches' ops have made so far, in all its files (`patch::COPIES`).
+    copied: usize,
 }
 
 impl Build<'_> {
@@ -851,7 +853,7 @@ fn walk_inherited<'n>(doc: &'n Document, parents: &'n [Document], parts: &[Strin
 
 /// One op on `doc`: a set where the file has its path, else an add (a key its parent gives). The op's failure's
 /// reason when neither applies.
-fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), String> {
+fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp, copied: &mut usize) -> Result<(), String> {
     // (the patch's fields with this op alone: never a copy of its other ops, which are up to 10k)
     let mut single = Patch {
         target: p.target.clone(),
@@ -864,12 +866,12 @@ fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), String> 
         replace: p.replace,
     };
     if matches!(op.op, OpKind::Set) {
-        if patch::apply(doc, &[PatchUse { patch: &single, layer: 0 }]).applied == 1 {
+        if patch::apply_counting(doc, &[PatchUse { patch: &single, layer: 0 }], copied).applied == 1 {
             return Ok(());
         }
         single.ops[0].op = OpKind::Add;
     }
-    let done = patch::apply(doc, &[PatchUse { patch: &single, layer: 0 }]);
+    let done = patch::apply_counting(doc, &[PatchUse { patch: &single, layer: 0 }], copied);
     if done.applied == 1 { Ok(()) } else { Err(done.failures.into_iter().next().map(|f| f.why).unwrap_or_default()) }
 }
 
@@ -946,7 +948,7 @@ fn patch_doc(b: &mut Build<'_>, doc: &mut Document, p: &Patch, what: &str, depth
             }
             let applied = match &rel {
                 Some(rel) => apply_relative(doc, &parents, op, rel),
-                None => apply_one(doc, p, op),
+                None => apply_one(doc, p, op, &mut b.copied),
             };
             applied.map_err(|why| change(op, why))?;
             done[k] = 1;
@@ -1355,8 +1357,16 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
             None => *add = Some(Err(PackError::MadeTwice { name })),
         }
     }
-    let mut b =
-        Build { base: &base_ix, names, name: s.name.clone(), puts: Vec::new(), copies: Vec::new(), scope: 0, reserved };
+    let mut b = Build {
+        base: &base_ix,
+        names,
+        name: s.name.clone(),
+        puts: Vec::new(),
+        copies: Vec::new(),
+        scope: 0,
+        reserved,
+        copied: 0,
+    };
     // the Components dictionary, taken out of the document while the lines change it and put back after
     let mut had_components = false;
     let mut comps = Dict::new();
@@ -1846,6 +1856,23 @@ mod tests {
             make(&base, b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent Life p.json", &mut reader(files))
                 .unwrap();
         assert_eq!(component(&made, "Obj_N", "Life").unwrap().0.root.unwrap().get("Life"), Some(&Node::Int(7)));
+    }
+
+    /// A pack's patches copy one long text over and over: their copies are counted in all, not each op's alone.
+    #[test]
+    fn the_copies_of_a_packs_patches_are_bounded_in_all() {
+        let copy = |n: usize| {
+            let text = "x".repeat(512 << 10);
+            let mut ops = vec![format!(r#"{{"op":"add","path":"Text","value":"{text}"}}"#)];
+            ops.extend((0..n).map(|i| format!(r#"{{"op":"add","path":"Text{i}","from":"Text"}}"#)));
+            let patch = format!(r#"{{"target":"component","ops":[{}]}}"#, ops.join(","));
+            let files = HashMap::from([("p.json".to_owned(), patch.into_bytes())]);
+            let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent Life p.json";
+            make(&base_pack(), spec, &mut reader(files))
+        };
+        assert!(copy(3).is_ok());
+        let e = copy(140).expect_err("70 MiB copied by a patch of half a MiB");
+        assert!(e.to_string().contains("the copies of the file are more bytes"), "{e}");
     }
 
     #[test]

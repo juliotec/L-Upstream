@@ -66,8 +66,10 @@
 //! `apply_sound_list`). The content stage writes both patches for a changed actor's `sounds` ([`crate::plan`]).
 
 use crate::crc::crc32;
-use crate::patch::{OpFailure, Own, OwnSounds, PatchUse, Voices, glob};
+use crate::patch::{COPIES, OpFailure, Own, OwnSounds, PatchUse, TOO_MUCH, Voices, glob};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The sound database's versions read here (this game's is 0x22; 0x21 has the same layout).
 const VERSIONS: [u32; 2] = [0x21, 0x22];
@@ -82,6 +84,10 @@ const PROPERTY_TRIGGER: usize = 0x20;
 const ALWAYS_TRIGGER: usize = 0x18;
 /// Users at most: the game's database has some 1,200.
 const USERS: usize = 1 << 16;
+/// Bytes of sets one mod's ops on a file may go through in all, applied or not: the two sets each reads, their names,
+/// and the calls its `map` copies. (The largest set of the game's file is 134 KB: about a thousand ops on such sets.)
+const WORK: usize = 4 * COPIES;
+const NO_ROOM: &str = "the sound sets one mod's ops make in a file are more bytes than they may be in all";
 
 /// Whether `b`, served at `target`, is the sound links: a link database (`"XLNK"`) of the sound links' folder
 /// (`SLink2/`; the effect links of `ELink2/` share the magic, not the layout of their users).
@@ -154,8 +160,12 @@ fn groups(b: &[u8], params_at: usize, user_params: usize, first_user: usize) -> 
 }
 
 /// The database's header, as the merge reads it.
+#[derive(Clone)]
 struct Db<'a> {
+    /// The file, or as much of it as there is before the condition table ([`Grown`]).
     b: &'a [u8],
+    /// Its name table, to the file's end.
+    text: &'a [u8],
     size: usize,
     users: usize,
     offsets_at: usize,
@@ -166,6 +176,8 @@ struct Db<'a> {
     /// its parameter mask), when the parameter definitions name one; or why they could not be read. Only `voices:
     /// "theirs"` needs them ([`Db::voice`]): a merge without it never fails on them.
     groups: Result<(usize, Option<u32>), String>,
+    /// What is left of [`WORK`] for the mod whose op reads it.
+    work: Rc<Cell<usize>>,
 }
 
 impl<'a> Db<'a> {
@@ -206,7 +218,25 @@ impl<'a> Db<'a> {
             }
         }
         let groups = groups(b, params_at, user_params, first_user);
-        Ok(Db { b, size, users, offsets_at, user_params, conditions, names, groups })
+        let text = &b[names..size];
+        Ok(Db {
+            b,
+            text,
+            size,
+            users,
+            offsets_at,
+            user_params,
+            conditions,
+            names,
+            groups,
+            work: Rc::new(Cell::new(WORK)),
+        })
+    }
+
+    /// `n` bytes of sets about to be gone through: taken when that many are left of [`WORK`].
+    fn take(&self, n: usize) -> Result<(), String> {
+        self.work.set(self.work.get().checked_sub(n).ok_or(TOO_MUCH)?);
+        Ok(())
     }
 
     /// Whether the asset of these parameters (an offset into the asset parameter table) is in a sound group of voices:
@@ -226,9 +256,11 @@ impl<'a> Db<'a> {
 
     /// The text at a name offset.
     fn name(&self, off: u64) -> Result<&'a str, String> {
-        let at = self.names.checked_add(usize_of(off)?).filter(|&a| a < self.size).ok_or("a name past the file")?;
-        let end = self.b[at..self.size].iter().position(|&c| c == 0).ok_or("a name with no end")?;
-        std::str::from_utf8(&self.b[at..at + end]).map_err(|_| "a name that is no UTF-8".to_owned())
+        let text = self.text.get(usize_of(off)?..).filter(|t| !t.is_empty()).ok_or("a name past the file")?;
+        let end = text.iter().position(|&c| c == 0);
+        // (gone through already, a name with no end too: the rest is taken when fewer are left)
+        self.take(end.unwrap_or(text.len())).inspect_err(|_| self.work.set(0))?;
+        std::str::from_utf8(&text[..end.ok_or("a name with no end")?]).map_err(|_| "a name that is no UTF-8".to_owned())
     }
 
     /// The index of the user of this name, by its hash.
@@ -323,6 +355,18 @@ impl<'a> User<'a> {
         }
         let trig =
             base.checked_add(usize_of(u64_at(b, base + 0x30)?)?).ok_or("its trigger table lies past the users")?;
+        // (its size, as its counts give it: the tables themselves are checked as they are read)
+        let tables = [
+            (trig.saturating_sub(base), 1),
+            (slots_n, SLOT),
+            (actions_n, ACTION),
+            (atrig_n, ACTION_TRIGGER),
+            (props_n, PROPERTY),
+            (ptrig_n, PROPERTY_TRIGGER),
+            (always_n, ALWAYS_TRIGGER),
+        ];
+        let size = tables.iter().fold(0, |sum: usize, (n, size)| sum.saturating_add(n.saturating_mul(*size)));
+        db.take(size.min(end - base))?;
         let mut at = base + USER_HEADER;
         let mut local = Vec::with_capacity(local_count);
         for r in records(b, at, local_count, 8, end)? {
@@ -609,12 +653,25 @@ impl Guids {
     }
 }
 
-/// A trigger's record with its call moved to `call` and its GUID made unique.
-fn trigger(raw: &[u8], call: usize, guids: &mut Guids) -> Vec<u8> {
-    let mut t = raw.to_vec();
-    put_u32(&mut t, 0, guids.take(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])));
-    put_u64(&mut t, 8, (call * CALL) as u64);
-    t
+/// A trigger as a merged user writes it: its record, the call it is moved to and its GUID.
+struct Trigger<'a> {
+    raw: &'a [u8],
+    call: usize,
+    guid: u32,
+}
+
+impl Trigger<'_> {
+    fn write(&self, out: &mut Vec<u8>) {
+        let at = out.len();
+        out.extend_from_slice(self.raw);
+        put_u32(&mut out[at..], 0, self.guid);
+        put_u64(&mut out[at..], 8, (self.call * CALL) as u64);
+    }
+}
+
+/// The trigger of a record with its call moved to `call` and its GUID made unique.
+fn trigger<'a>(raw: &'a [u8], call: usize, guids: &mut Guids) -> Trigger<'a> {
+    Trigger { raw, call, guid: guids.take(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])) }
 }
 
 /// An own action or property of a merged user: whether the used set has it too, its triggers written.
@@ -625,8 +682,8 @@ fn pick<'a>(ts: &[&'a [u8]], f: impl Fn(&[u8]) -> bool) -> Vec<&'a [u8]> {
     ts.iter().copied().filter(|t| f(t)).collect()
 }
 
-/// A merged user's slot as it is written: the slot's record, then each action's record and its triggers' records.
-type NewSlot<'a> = (&'a [u8], Vec<(&'a [u8], Vec<Vec<u8>>)>);
+/// A merged user's slot as it is written: the slot's record, then each action's record and its triggers.
+type NewSlot<'a> = (&'a [u8], Vec<(&'a [u8], Vec<Trigger<'a>>)>);
 
 /// Where a merged user's call comes from: the used set's calls, its own kept, or a copy made for its `map`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -650,7 +707,17 @@ struct MapCopy {
 /// The user `own` with the sounds of `uses`, its own as the fallback: the new user's bytes, its offsets relative to its
 /// start (the module's doc says what it holds). `voiced`: each own call's whether it is a voice line (User::voiced),
 /// read for `voices: theirs` alone (empty otherwise).
-fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]) -> Result<Vec<u8>, String> {
+///
+/// It is at most `room` bytes: its size is known before any of it is made. What its `map` copies counts toward the work
+/// of `db`, the file they are in.
+fn merged_user<'a>(
+    own: &User<'a>,
+    uses: &User<'a>,
+    how: &OwnSounds,
+    voiced: &[bool],
+    room: usize,
+    db: &Db<'_>,
+) -> Result<Vec<u8>, String> {
     let theirs = uses.top_calls();
     let call_of = |raw: &[u8]| (u64::from_le_bytes(raw[8..16].try_into().unwrap_or([0; 8])) as usize) / CALL;
     let key_of = |t: &[u8]| own.calls.get(call_of(t)).map_or("", |c| c.key);
@@ -813,6 +880,7 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
             let c = &uses.calls[copies[x].of];
             if let Some((f, l)) = if c.container { children(uses.containers, c.param)? } else { None } {
                 let first = n + copies.len();
+                db.take((l - f + 1) * CALL)?;
                 for j in f..=l {
                     copies.push(MapCopy { of: j, parent: (n + x) as i32, key: None, range: None });
                 }
@@ -861,7 +929,7 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
     }
     let their_always_at: HashSet<Option<u32>> = their_plays(&uses.always).into_iter().collect();
     let none = HashSet::new();
-    let written = |ts: &[&[u8]], had: &HashSet<Option<u32>>, guids: &mut Guids| -> Vec<Vec<u8>> {
+    let written = |ts: &[&'a [u8]], had: &HashSet<Option<u32>>, guids: &mut Guids| -> Vec<Trigger<'a>> {
         (ts.iter())
             .filter_map(|t| own_call(call_of(t)).map(|c| (t, c)))
             .filter(|&(t, c)| !had.contains(&plays(call_of(t), c)))
@@ -869,7 +937,7 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
             .collect()
     };
 
-    // the calls, then the containers
+    // (the calls, in the order they are written)
     let order: Vec<(&Call<'_>, Src)> = (uses.calls.iter().map(|c| (c, Src::Theirs)))
         .chain(own.calls.iter().zip(&kept).filter(|(_, k)| **k).map(|(c, _)| (c, Src::Own)))
         .chain(copies.iter().enumerate().map(|(x, cp)| (&uses.calls[cp.of], Src::Mapped(x))))
@@ -887,6 +955,117 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
             i
         }
     };
+
+    // the action slots: that set's, then its own that set lacks; in each, that set's actions, then its own it lacks
+    let triggers_n = |u: &User<'_>| {
+        u.slots.iter().flat_map(|s| &s.actions).map(|a| a.triggers.len()).sum::<usize>()
+            + u.properties.iter().map(|p| p.triggers.len()).sum::<usize>()
+            + u.always.len()
+    };
+    let mut guids = Guids::with_capacity(triggers_n(own) + triggers_n(uses));
+    let mut slots: Vec<NewSlot<'_>> = Vec::new();
+    let mut slot_of: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut action_of: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
+    for s in &uses.slots {
+        for (j, a) in s.actions.iter().enumerate() {
+            action_of.insert((s.name, a.name), (slots.len(), j));
+        }
+        slot_of.insert(s.name, slots.len());
+        let acts = s
+            .actions
+            .iter()
+            .map(|a| {
+                let t = a.triggers.iter().filter(|t| !their_skipped(t));
+                (a.raw, t.map(|t| trigger(t, call_of(t), &mut guids)).collect())
+            })
+            .collect();
+        slots.push((s.raw, acts));
+    }
+    for (s, acts) in own.slots.iter().zip(&own_actions) {
+        let mut mine: Vec<(&[u8], Vec<Trigger<'_>>)> = Vec::new();
+        for (a, (same, w)) in s.actions.iter().zip(acts) {
+            let t = written(w, their_at.get(a.name).unwrap_or(&none), &mut guids);
+            if *same {
+                if let Some(&(k, j)) = action_of.get(&(s.name, a.name)) {
+                    slots[k].1[j].1.extend(t);
+                }
+            } else if !t.is_empty() {
+                mine.push((a.raw, t));
+            }
+        }
+        match slot_of.get(s.name) {
+            Some(&k) => slots[k].1.extend(mine),
+            None if !mine.is_empty() => {
+                slot_of.insert(s.name, slots.len());
+                slots.push((s.raw, mine));
+            }
+            None => {}
+        }
+    }
+    // the properties: that set's, then its own that set lacks
+    let mut props: Vec<(&[u8], Vec<Trigger<'_>>)> = uses
+        .properties
+        .iter()
+        .map(|p| {
+            let t = p.triggers.iter().filter(|t| !their_skipped(t));
+            (p.raw, t.map(|t| trigger(t, call_of(t), &mut guids)).collect())
+        })
+        .collect();
+    let prop_of: HashMap<&str, usize> = uses.properties.iter().enumerate().map(|(i, p)| (p.name, i)).collect();
+    for (p, (same, w)) in own.properties.iter().zip(&own_props) {
+        let t = written(w, their_prop_at.get(p.name).unwrap_or(&none), &mut guids);
+        if *same {
+            if let Some(&k) = prop_of.get(p.name) {
+                props[k].1.extend(t);
+            }
+        } else if !t.is_empty() {
+            props.push((p.raw, t));
+        }
+    }
+    // the always triggers: that set's, then its own written (at a kept call, else at that set's call of its key; by the
+    // rule none of a key that set plays always itself, kept call or not: that set's own say when the key plays, the
+    // key played once)
+    let mut always: Vec<Trigger<'_>> =
+        uses.always.iter().filter(|t| !their_skipped(t)).map(|t| trigger(t, call_of(t), &mut guids)).collect();
+    always.extend(written(&own_always, &their_always_at, &mut guids));
+    // the local properties: both sets' names, sorted by their bytes
+    let mut local: BTreeMap<&[u8], u64> = BTreeMap::new();
+    for (off, name) in own.local.iter().chain(&uses.local) {
+        local.entry(name.as_bytes()).or_insert(*off);
+    }
+    if local.len() > 0x7fff {
+        return Err("the two sets have more local properties than one holds".into());
+    }
+
+    // (no action of no trigger, slot of no action or property of no trigger: the game's file has none (not one of its
+    // 1,058 slots or 104 properties), and the game takes one down (an action `skip` left with none did, in a run))
+    for s in &mut slots {
+        s.1.retain(|a| !a.1.is_empty());
+    }
+    slots.retain(|s| !s.1.is_empty());
+    props.retain(|p| !p.1.is_empty());
+    let (n_actions, n_atrig): (usize, usize) =
+        slots.iter().fold((0, 0), |(a, t), s| (a + s.1.len(), t + s.1.iter().map(|x| x.1.len()).sum::<usize>()));
+    let n_ptrig: usize = props.iter().map(|p| p.1.len()).sum();
+    if n_actions > 0x7fff || n_atrig > 0x7fff || slots.len() > 0x7fff {
+        return Err("the two sets have more actions than one holds".into());
+    }
+    // (its size, every part counted: one there is no room for is refused before any of its bytes are made)
+    let mut held = 0;
+    for (c, from) in order.iter().filter(|(c, _)| c.container) {
+        held += container_size(if *from == Src::Own { own.containers } else { uses.containers }, c.param)?;
+    }
+    let head = own.header.len() + 8 * local.len() + own.params.len() + 2 * order.len();
+    let trig = align(align(head, 4) + CALL * order.len() + held, 8);
+    let size = trig
+        + (SLOT * slots.len() + ACTION * n_actions + ACTION_TRIGGER * n_atrig)
+        + (PROPERTY * props.len() + PROPERTY_TRIGGER * n_ptrig + ALWAYS_TRIGGER * always.len());
+    let size = align(size, 16);
+    if size > room {
+        return Err(NO_ROOM.into());
+    }
+
+    // the calls, then the containers
     let mut calls = Vec::with_capacity(order.len() * CALL);
     let mut containers = Vec::with_capacity(own.containers.len() + uses.containers.len());
     let (mut assets, mut randoms) = (0i32, 0u32);
@@ -946,102 +1125,8 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
     }
     let mut sorted: Vec<usize> = (0..order.len()).collect();
     sorted.sort_by(|&a, &b| key_at(a).as_bytes().cmp(key_at(b).as_bytes()));
-
-    // the action slots: that set's, then its own that set lacks; in each, that set's actions, then its own it lacks
-    let triggers_n = |u: &User<'_>| {
-        u.slots.iter().flat_map(|s| &s.actions).map(|a| a.triggers.len()).sum::<usize>()
-            + u.properties.iter().map(|p| p.triggers.len()).sum::<usize>()
-            + u.always.len()
-    };
-    let mut guids = Guids::with_capacity(triggers_n(own) + triggers_n(uses));
-    let mut slots: Vec<NewSlot<'_>> = Vec::new();
-    let mut slot_of: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut action_of: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
-    for s in &uses.slots {
-        for (j, a) in s.actions.iter().enumerate() {
-            action_of.insert((s.name, a.name), (slots.len(), j));
-        }
-        slot_of.insert(s.name, slots.len());
-        let acts = s
-            .actions
-            .iter()
-            .map(|a| {
-                let t = a.triggers.iter().filter(|t| !their_skipped(t));
-                (a.raw, t.map(|t| trigger(t, call_of(t), &mut guids)).collect())
-            })
-            .collect();
-        slots.push((s.raw, acts));
-    }
-    for (s, acts) in own.slots.iter().zip(&own_actions) {
-        let mut mine: Vec<(&[u8], Vec<Vec<u8>>)> = Vec::new();
-        for (a, (same, w)) in s.actions.iter().zip(acts) {
-            let t = written(w, their_at.get(a.name).unwrap_or(&none), &mut guids);
-            if *same {
-                if let Some(&(k, j)) = action_of.get(&(s.name, a.name)) {
-                    slots[k].1[j].1.extend(t);
-                }
-            } else if !t.is_empty() {
-                mine.push((a.raw, t));
-            }
-        }
-        match slot_of.get(s.name) {
-            Some(&k) => slots[k].1.extend(mine),
-            None if !mine.is_empty() => {
-                slot_of.insert(s.name, slots.len());
-                slots.push((s.raw, mine));
-            }
-            None => {}
-        }
-    }
-    // the properties: that set's, then its own that set lacks
-    let mut props: Vec<(&[u8], Vec<Vec<u8>>)> = uses
-        .properties
-        .iter()
-        .map(|p| {
-            let t = p.triggers.iter().filter(|t| !their_skipped(t));
-            (p.raw, t.map(|t| trigger(t, call_of(t), &mut guids)).collect())
-        })
-        .collect();
-    let prop_of: HashMap<&str, usize> = uses.properties.iter().enumerate().map(|(i, p)| (p.name, i)).collect();
-    for (p, (same, w)) in own.properties.iter().zip(&own_props) {
-        let t = written(w, their_prop_at.get(p.name).unwrap_or(&none), &mut guids);
-        if *same {
-            if let Some(&k) = prop_of.get(p.name) {
-                props[k].1.extend(t);
-            }
-        } else if !t.is_empty() {
-            props.push((p.raw, t));
-        }
-    }
-    // the always triggers: that set's, then its own written (at a kept call, else at that set's call of its key; by the
-    // rule none of a key that set plays always itself, kept call or not: that set's own say when the key plays, the
-    // key played once)
-    let mut always: Vec<Vec<u8>> =
-        uses.always.iter().filter(|t| !their_skipped(t)).map(|t| trigger(t, call_of(t), &mut guids)).collect();
-    always.extend(written(&own_always, &their_always_at, &mut guids));
-    // the local properties: both sets' names, sorted by their bytes
-    let mut local: BTreeMap<&[u8], u64> = BTreeMap::new();
-    for (off, name) in own.local.iter().chain(&uses.local) {
-        local.entry(name.as_bytes()).or_insert(*off);
-    }
-    if local.len() > 0x7fff {
-        return Err("the two sets have more local properties than one holds".into());
-    }
-
-    // (no action of no trigger, slot of no action or property of no trigger: the game's file has none (not one of its
-    // 1,058 slots or 104 properties), and the game takes one down (an action `skip` left with none did, in a run))
-    for s in &mut slots {
-        s.1.retain(|a| !a.1.is_empty());
-    }
-    slots.retain(|s| !s.1.is_empty());
-    props.retain(|p| !p.1.is_empty());
-    let (n_actions, n_atrig): (usize, usize) =
-        slots.iter().fold((0, 0), |(a, t), s| (a + s.1.len(), t + s.1.iter().map(|x| x.1.len()).sum::<usize>()));
-    let n_ptrig: usize = props.iter().map(|p| p.1.len()).sum();
-    if n_actions > 0x7fff || n_atrig > 0x7fff || slots.len() > 0x7fff {
-        return Err("the two sets have more actions than one holds".into());
-    }
-    let mut out = own.header.to_vec();
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(own.header);
     put_u32(&mut out, 0, 0);
     put_u16(&mut out, 4, local.len() as u16);
     let counts = [
@@ -1070,7 +1155,6 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
     out.extend_from_slice(&calls);
     out.extend_from_slice(&containers);
     out.resize(align(out.len(), 8), 0);
-    let trig = out.len();
     put_u64(&mut out, 0x30, trig as u64);
     // (every slot, action and property holds one at least, the empty ones left out above: each range is a run)
     let mut action_at = 0usize;
@@ -1090,7 +1174,7 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
         out.extend_from_slice(&r);
     }
     for t in slots.iter().flat_map(|s| &s.1).flat_map(|a| &a.1) {
-        out.extend_from_slice(t);
+        t.write(&mut out);
     }
     let mut ptrig_at = 0usize;
     for (raw, triggers) in &props {
@@ -1101,41 +1185,79 @@ fn merged_user(own: &User<'_>, uses: &User<'_>, how: &OwnSounds, voiced: &[bool]
         out.extend_from_slice(&r);
     }
     for t in props.iter().flat_map(|p| &p.1) {
-        out.extend_from_slice(t);
+        t.write(&mut out);
     }
     for t in &always {
-        out.extend_from_slice(t);
+        t.write(&mut out);
     }
     out.resize(align(out.len(), 16), 0);
+    #[cfg(test)]
+    tests::BUILT.with(|b| b.set(b.get() + out.len()));
+    debug_assert_eq!(out.len(), size);
     Ok(out)
+}
+
+/// A sound links file while ops are applied to it: each set made goes at the end of the users, before the condition
+/// table, and is named by its user's offset. What lies after the users is put behind them once, when it is written.
+struct Grown<'a> {
+    file: Db<'a>,
+    /// The file up to its condition table, then the sets made.
+    head: Vec<u8>,
+}
+
+impl<'a> Grown<'a> {
+    fn new(b: &'a [u8]) -> Result<Grown<'a>, String> {
+        let file = Db::read(b)?;
+        let head = b[..file.conditions].to_vec();
+        Ok(Grown { file, head })
+    }
+
+    /// `user` given the sounds of `uses`, its own as `how` says, by a set of at most `room` bytes: the set's bytes.
+    fn give(&mut self, user: &str, uses: &str, how: &OwnSounds, room: usize) -> Result<usize, String> {
+        let at = self.head.len();
+        let db = Db { b: &self.head, conditions: at, ..self.file.clone() };
+        let (i, own) = db.user(user)?;
+        let (_, theirs) = db.user(uses)?;
+        let voiced = if how.voices == Voices::Theirs { own.voiced(&db)? } else { Vec::new() };
+        let made = merged_user(&own, &theirs, how, &voiced, room, &db)?;
+        if !at.is_multiple_of(8) {
+            return Err("its condition table is not aligned to 8".into());
+        }
+        let grown = at - self.file.conditions + made.len();
+        u32::try_from(self.file.size + grown).map_err(|_| "the sound links would grow past 4 GiB")?;
+        self.head.extend_from_slice(&made);
+        #[cfg(test)]
+        tests::WRITTEN.with(|w| w.set(w.get() + made.len()));
+        put_u64(&mut self.head, self.file.offsets_at + 8 * i, at as u64);
+        Ok(made.len())
+    }
+
+    /// The whole file.
+    fn write(self) -> Vec<u8> {
+        let Grown { file, head: mut out } = self;
+        let grown = out.len() - file.conditions;
+        put_u32(&mut out, 4, (file.size + grown) as u32);
+        put_u64(&mut out, 0x50, (file.conditions + grown) as u64);
+        put_u64(&mut out, 0x58, (file.names + grown) as u64);
+        out.extend_from_slice(&file.b[file.conditions..]);
+        #[cfg(test)]
+        tests::WRITTEN.with(|w| w.set(w.get() + out.len()));
+        out
+    }
 }
 
 /// The sound links `b` with the sound set `user` playing the sounds of the set `uses`, its own as `how` says where that
 /// set has none (the module's doc). The new user is put before the condition table and named by `user`'s offset.
 pub fn fallback(b: &[u8], user: &str, uses: &str, how: &OwnSounds) -> Result<Vec<u8>, String> {
-    if user == uses {
-        return Err(format!("the set {user} would use its own sounds"));
-    }
-    let db = Db::read(b)?;
-    let (i, own) = db.user(user)?;
-    let (_, theirs) = db.user(uses)?;
-    let voiced = if how.voices == Voices::Theirs { own.voiced(&db)? } else { Vec::new() };
-    let made = merged_user(&own, &theirs, how, &voiced)?;
-    let at = db.conditions;
-    if at % 8 != 0 {
-        return Err("its condition table is not aligned to 8".into());
-    }
-    let grow = made.len();
-    let size = u32::try_from(db.size + grow).map_err(|_| "the sound links would grow past 4 GiB")?;
-    let mut out = Vec::with_capacity(b.len() + grow);
-    out.extend_from_slice(&b[..at]);
-    out.extend_from_slice(&made);
-    out.extend_from_slice(&b[at..]);
-    put_u32(&mut out, 4, size);
-    put_u64(&mut out, 0x50, (db.conditions + grow) as u64);
-    put_u64(&mut out, 0x58, (db.names + grow) as u64);
-    put_u64(&mut out, db.offsets_at + 8 * i, at as u64);
-    Ok(out)
+    own_sounds(user, uses)?;
+    let mut links = Grown::new(b)?;
+    links.give(user, uses, how, usize::MAX)?;
+    Ok(links.write())
+}
+
+/// `Err` for a set that would use itself.
+fn own_sounds(user: &str, uses: &str) -> Result<(), String> {
+    if user == uses { Err(format!("the set {user} would use its own sounds")) } else { Ok(()) }
 }
 
 /// What [`apply`] made of a sound links file.
@@ -1154,7 +1276,9 @@ pub struct Applied {
 /// for one set chain: the later's set first, then the earlier's, then the set's own. An op applies only where
 /// `listed(set, used set)` says the sound lists hold its half as the links stand when it applies (the set's calls
 /// would name sounds of archives it never loads otherwise), and `applied(set, used set)` is told of each op that
-/// applied, in order, so the next op's half is judged with it.
+/// applied, in order, so the next op's half is judged with it. Each op leaves the set it made in the file beside the one
+/// before: one mod's are at most [`COPIES`] in all, and what its ops go through to make
+/// them, or to find they cannot, at most [`WORK`]. Each mod has its own of both, whatever their order.
 #[must_use]
 pub fn apply(
     bytes: &[u8],
@@ -1163,7 +1287,9 @@ pub fn apply(
     applied: &dyn Fn(&str, &str),
 ) -> Applied {
     let mut out = Applied::default();
-    let mut cur: Option<Vec<u8>> = None;
+    let mut links = Grown::new(bytes);
+    // (each mod's, by its layer: what is left of COPIES and of WORK)
+    let mut left: BTreeMap<i32, (usize, Rc<Cell<usize>>)> = BTreeMap::new();
     for (u, used) in uses.iter().enumerate() {
         for (k, op) in used.patch.ops.iter().enumerate() {
             let (Some(user), Some(set)) = (op.key.as_deref(), op.value.as_ref().and_then(crate::json::Json::as_str))
@@ -1184,9 +1310,16 @@ pub fn apply(
                 continue;
             }
             let how = op.sounds.as_deref().cloned().unwrap_or_default();
-            match fallback(cur.as_deref().unwrap_or(bytes), user, set, &how) {
-                Ok(made) => {
-                    cur = Some(made);
+            let given = own_sounds(user, set).and_then(|()| {
+                let links = links.as_mut().map_err(|e| e.clone())?;
+                let (room, work) = left.entry(used.layer).or_insert_with(|| (COPIES, Rc::new(Cell::new(WORK))));
+                links.file.work = Rc::clone(work);
+                let made = links.give(user, set, &how, *room)?;
+                *room -= made;
+                Ok(())
+            });
+            match given {
+                Ok(()) => {
                     out.applied += 1;
                     applied(user, set);
                 }
@@ -1194,7 +1327,7 @@ pub fn apply(
             }
         }
     }
-    out.links = cur;
+    out.links = links.ok().filter(|_| out.applied > 0).map(Grown::write);
     out
 }
 
@@ -2184,6 +2317,104 @@ pub(crate) mod tests {
         }
         assert_eq!(u64_at(&out, a.offsets_at + 8 * hero).unwrap() as usize, a.conditions);
         assert_eq!(out[a.offsets_at + 8 * a.users..a.conditions], f[a.offsets_at + 8 * a.users..a.conditions]);
+    }
+
+    thread_local! {
+        /// The bytes of the sets made on this thread, those refused too ([`merged_user`]).
+        pub(super) static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// The bytes of the files and parts of files written on this thread.
+        pub(super) static WRITTEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A file whose set `Loud` is `size` bytes.
+    fn with_loud(size: usize) -> Vec<u8> {
+        let loud = U {
+            name: "Loud",
+            calls: vec![C("Bang", None, -1)],
+            props: vec![("Noise", vec![0; size / PROPERTY_TRIGGER])],
+            ..U::default()
+        };
+        made_up(&[link(), shadow(), loud])
+    }
+
+    /// A patch of `op`, `times` times.
+    fn many(op: &str, times: usize) -> crate::patch::Patch {
+        let text = format!(r#"{{"target": "a.bslnk.zs", "links": [{}]}}"#, vec![op; times].join(","));
+        crate::patch::Patch::parse(text.as_bytes()).unwrap()
+    }
+
+    /// `op` applied `times` times to a file whose set `Loud` is `size` bytes: what came of it, and the bytes of the
+    /// sets made and of what was written.
+    fn applied_over_and_over(op: &str, times: usize, size: usize) -> (Vec<u8>, Applied, usize, usize) {
+        let (f, patch) = (with_loud(size), many(op, times));
+        BUILT.set(0);
+        WRITTEN.set(0);
+        let a = apply(&f, &[PatchUse { patch: &patch, layer: 1 }], &|_, _| true, &|_, _| {});
+        (f, a, BUILT.get(), WRITTEN.get())
+    }
+
+    /// Two mods' ops on one file: the one that gives too much, or reads too much, is cut at its own bound, and the
+    /// other's op applies, whichever comes first.
+    #[test]
+    fn a_mod_that_uses_up_its_sets_takes_nothing_from_another() {
+        let other = many(r#"{"op": "fallback", "user": "Shadow", "use": "Hero"}"#, 1);
+        let gives = r#"{"op": "fallback", "user": "Hero", "use": "Loud"}"#;
+        let reads = r#"{"op": "fallback", "user": "Hero", "use": "Loud", "map": {"Step": "None"}}"#;
+        for (op, times, size, applied, why) in
+            [(gives, 100, 1 << 20, 63, "ops make in a file"), (reads, 200, 2 << 20, 0, "ops go through in a file")]
+        {
+            let (f, greedy) = (with_loud(size), many(op, times));
+            for at in [0, 1] {
+                let mut patches = [&other, &other];
+                patches[at] = &greedy;
+                let uses = [PatchUse { patch: patches[0], layer: 1 }, PatchUse { patch: patches[1], layer: 2 }];
+                let a = apply(&f, &uses, &|_, _| true, &|_, _| {});
+                assert_eq!(a.applied, applied + 1, "{why}, at {at}");
+                assert!(a.failures.iter().all(|f| f.patch == at), "only its own ops fail");
+                assert!(a.failures.last().unwrap().why.contains(why), "{:?}", a.failures.last());
+            }
+        }
+    }
+
+    /// The same large set given again and again: the file grows by no more than a patch's copies may make, and a set
+    /// there is no room for is not made to find out.
+    #[test]
+    fn the_sets_that_ops_add_to_the_file_are_bounded_in_all() {
+        let op = r#"{"op": "fallback", "user": "Hero", "use": "Loud"}"#;
+        let (f, a, built, _) = applied_over_and_over(op, 100, 1 << 20);
+        let grown = a.links.unwrap().len() - f.len();
+        assert!(grown <= 64 << 20, "{} MiB of sets added by 100 ops", grown >> 20);
+        assert!(built <= 64 << 20, "{} MiB of sets made by 100 ops", built >> 20);
+        assert_eq!((a.applied, a.failures.len()), (63, 37));
+    }
+
+    /// A small set given again and again to one with many sounds of its own: what the user keeps of its own is counted
+    /// before the set is made, as what it is given is.
+    #[test]
+    fn a_set_with_no_room_for_its_own_sounds_is_not_made() {
+        let op = r#"{"op": "fallback", "user": "Loud", "use": "Hero"}"#;
+        let (_, a, built, _) = applied_over_and_over(op, 100, 1 << 20);
+        assert!(built <= 64 << 20, "{} MiB of sets made by 100 ops that keep their own", built >> 20);
+        assert_eq!((a.applied, a.failures.len()), (63, 37));
+    }
+
+    /// Many small sets given in a large file: what the file has already is not written again for each.
+    #[test]
+    fn a_large_file_is_not_written_again_for_each_op() {
+        let op = r#"{"op": "fallback", "user": "Hero", "use": "Shadow"}"#;
+        let (_, a, _, written) = applied_over_and_over(op, 100, 1 << 20);
+        assert_eq!((a.applied, a.failures.len()), (100, 0));
+        assert!(written < 8 << 20, "{} MiB written by 100 small ops on a file of 1 MiB", written >> 20);
+    }
+
+    /// Ops that fail once they have read a large set: what they read is bounded in all too.
+    #[test]
+    fn what_ops_that_fail_read_is_bounded_in_all() {
+        let op = r#"{"op": "fallback", "user": "Hero", "use": "Loud", "map": {"Step": "None"}}"#;
+        let (_, a, ..) = applied_over_and_over(op, 200, 2 << 20);
+        let read = a.failures.iter().filter(|f| f.why.contains("which is no sound of the set")).count();
+        assert_eq!((a.applied, a.failures.len()), (0, 200));
+        assert!(read <= 128, "{} MiB read by 200 ops that fail", read * 2);
     }
 
     #[test]

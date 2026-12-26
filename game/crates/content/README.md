@@ -5,6 +5,7 @@ What mods add to the game's files: the RomFS layers over the host's index, the t
 ## Main parts
 
 - `json` (the tree of a JSON file, read by `strict-json`, and a writer), `byml`, `sarc`, `bars`, `ainb`, `restbl`: the formats.
+- `room`: what keeps a small file, whose many entries name the same bytes, from asking a reader for a lot.
 - `layers`, `read`, `plan`, `merge`, `patch`: the layered files and their edits.
 - `text`, `texts`, `textures`, `assets`, `pack`, `archive`.
 
