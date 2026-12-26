@@ -731,7 +731,7 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   system mod.
 - `allow <id> --yes --sha256 HASH [--permissions a,b]` (a launcher that showed its own prompt): `{"accepted": true}`,
   written as the window's Accept writes it; `content_changed` when the files are not `HASH` now.
-- `add --plan`: `{"id", "version", "sha256", "replaces", "same_content", "code", "permissions"}`. `add`: `{"id",
+- `add --plan`: `{"id", "version", "sha256", "replaces", "same_content", "code", "code_hash", "permissions"}`. `add`: `{"id",
   "version", "sha256", "replaced", "grants_dropped", "code", "restart"}`.
 - `import`: `[{"id", "sha256", "left_out", "code", "restart", "replaced", "grants_dropped"}]`; `replaced`: it took
   the place of the profile's mod of that id.

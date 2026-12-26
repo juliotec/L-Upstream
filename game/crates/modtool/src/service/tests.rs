@@ -2242,6 +2242,81 @@ fn adding_over_a_mod_asks_first_and_a_new_one_loses_the_old_grants() {
 }
 
 #[test]
+fn add_plan_reports_code_hash_matching_profile_inspect() {
+    let w = World::new("add-plan-code-hash");
+    let src = Scratch::new("add-plan-code-hash-src");
+    let plan = |p: &std::path::Path| {
+        w.op(
+            Caller::Cli,
+            Op::AddFile(PathArgs { path: p.to_string_lossy().into_owned(), plan: true, ..PathArgs::default() }),
+        )
+        .unwrap()
+    };
+    let manifest = |perms: &str| {
+        format!("id = \"me/code\"\nname = \"Code\"\nversion = \"1.0.0\"\napi = \"0.1\"\npermissions = [{perms}]\n")
+    };
+    let inspect_dir = |d: &std::path::Path| {
+        let f = crate::profile::Files::Folder(mod_store::FolderFiles::open_with(d, crate::files::ships).unwrap());
+        crate::profile::inspect(&f).unwrap().code_hash()
+    };
+
+    // 1. Folder with sites.toml
+    let sites_dir = src.path().join("sites-mod");
+    src.write("sites-mod/mod.toml", manifest(""));
+    src.write("sites-mod/sites.toml", b"format = 1\n");
+    let want_sites = inspect_dir(&sites_dir);
+    assert!(want_sites.is_some());
+    assert_eq!(plan(&sites_dir)["code_hash"].as_str(), want_sites.as_deref(), "folder sites.toml code_hash");
+
+    // 2. Folder with exefs/ and exefs permission
+    let exefs_dir = src.path().join("exefs-mod");
+    src.write("exefs-mod/mod.toml", manifest("\"exefs\""));
+    src.write("exefs-mod/exefs/0123456789abcdef.ips", b"PATCHEOF");
+    let want_exefs = inspect_dir(&exefs_dir);
+    assert!(want_exefs.is_some());
+    assert_eq!(plan(&exefs_dir)["code_hash"].as_str(), want_exefs.as_deref(), "folder exefs code_hash");
+
+    // 3. Folder with exefs/ but WITHOUT exefs permission -> null
+    let exefs_noperm_dir = src.path().join("exefs-noperm-mod");
+    src.write("exefs-noperm-mod/mod.toml", manifest(""));
+    src.write("exefs-noperm-mod/exefs/0123456789abcdef.ips", b"PATCHEOF");
+    assert!(inspect_dir(&exefs_noperm_dir).is_none());
+    let p_noperm = plan(&exefs_noperm_dir);
+    assert!(p_noperm.get("code_hash").is_some() && p_noperm["code_hash"].is_null(), "exefs without perm: {p_noperm}");
+
+    // 4. Package (.lsmod) with exefs/ and no sites.toml: exefs is not read from a package -> null
+    let pkg_files = vec![
+        ("mod.toml".to_owned(), manifest("\"exefs\"").into_bytes()),
+        ("exefs/0123456789abcdef.ips".to_owned(), b"PATCHEOF".to_vec()),
+    ];
+    let pkg = src.write("exefs.lsmod", lsmod(&borrowed(&pkg_files)));
+    let p_pkg = plan(&pkg);
+    assert!(p_pkg.get("code_hash").is_some(), "plan includes code_hash key");
+    assert!(p_pkg["code_hash"].is_null(), "package exefs code_hash is null: {p_pkg}");
+
+    // 5. Package (.lsmod) with BOTH sites.toml and exefs/: hashes sites.toml only
+    let both_files = vec![
+        ("mod.toml".to_owned(), manifest("\"exefs\"").into_bytes()),
+        ("sites.toml".to_owned(), b"format = 1\n".to_vec()),
+        ("exefs/0123456789abcdef.ips".to_owned(), b"PATCHEOF".to_vec()),
+    ];
+    let both_pkg = src.write("both.lsmod", lsmod(&borrowed(&both_files)));
+    let want_both = crate::profile::inspect(&crate::profile::Files::Package(Box::new(
+        mod_store::PackageFiles::open(&both_pkg, None).unwrap(),
+    )))
+    .unwrap()
+    .code_hash();
+    assert_eq!(want_both, want_sites, "package hashes sites.toml only");
+    assert_eq!(plan(&both_pkg)["code_hash"].as_str(), want_both.as_deref(), "package sites+exefs code_hash");
+
+    // 6. Mod with no code -> null
+    let plain = src.path().join("plain-mod");
+    src.write("plain-mod/mod.toml", manifest(""));
+    let p_plain = plan(&plain);
+    assert!(p_plain.get("code_hash").is_some() && p_plain["code_hash"].is_null(), "no-code mod: {p_plain}");
+}
+
+#[test]
 fn replace_reads_as_true_false_a_list_or_nothing() {
     let read = |v: Value| serde_json::from_value::<PathArgs>(json!({"path": "p", "replace": v})).map(|a| a.replace);
     assert_eq!(read(json!(true)).unwrap(), Replace::Any);

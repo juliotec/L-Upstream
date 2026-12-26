@@ -478,6 +478,10 @@ pub struct ModBundle {
     pub permissions: Vec<String>,
     /// Whether it changes code (hook sites, ExeFS patches): a change of it needs a build.
     pub code: bool,
+    /// Its code files' hash (`api::loader::code_hash`) when read as a folder (with `exefs/` if the manifest lists it).
+    pub code_hash_folder: Option<String>,
+    /// Its code files' hash when kept as a package (`sites.toml` only; `exefs/` is not read from a package).
+    pub code_hash_package: Option<String>,
     /// The API's minor number it was made for (`None`: not said).
     pub api_minor: Option<u32>,
     /// Its content hash.
@@ -528,23 +532,113 @@ impl ModBundle {
         };
         let m = api::manifest::parse_toml(&manifest, api::manifest::Reader::Player)
             .map_err(|e| OpError::new("failed", crate::moddir::refusal(&e)))?;
-        let mut digests = Vec::with_capacity(files.len());
+        let want_exefs = m.lists(api::bindings::Permission::Exefs);
+        let code_count = files.iter().filter(|(r, _)| api::loader::is_code_file(r, want_exefs)).count();
+        let single_sites =
+            code_count == 1 && files.iter().any(|(r, _)| api::loader::is_code_file(r, want_exefs) && r == "sites.toml");
+        let mut order: Vec<usize> = (0..files.len()).collect();
+        order.sort_by(|&a, &b| files[a].0.cmp(&files[b].0));
+        let mut folder_h = {
+            use content::archive::Digest as _;
+            (!single_sites && code_count > 0).then(content::archive::Sha256::new)
+        };
+        let mut sites_digest: Option<String> = None;
+        let mut folder_code_overflow = false;
+        let mut package_code_overflow = false;
+        let mut digests = vec![String::new(); files.len()];
         let mut size = 0u64;
         let mut buf = vec![0u8; 1 << 16];
-        for (_, d) in &files {
-            let (digest, n) = match d {
-                Data::Bytes(b) => (mods_stamp::hex(&mods_stamp::sha256(b)), b.len() as u64),
-                Data::File(p) => crate::hash::of_file_watched(p, &mut buf, cancelled).map_err(|e| {
-                    if cancelled() {
-                        OpError::new("cancelled", "cancelled")
-                    } else {
-                        OpError::new("failed", e.to_string())
+        let map_io = |e: crate::error::Error| {
+            if cancelled() { OpError::new("cancelled", "cancelled") } else { OpError::new("failed", e.to_string()) }
+        };
+        for i in order {
+            let (rel, d) = &files[i];
+            if cancelled() {
+                return Err(OpError::new("cancelled", "cancelled"));
+            }
+            let (digest, n) = if rel == file::NAME {
+                // Reuse the already-read manifest bytes so digest, permissions, and code_hash agree.
+                (mods_stamp::hex(&mods_stamp::sha256(&manifest)), manifest.len() as u64)
+            } else if api::loader::is_code_file(rel, want_exefs) {
+                use content::archive::Digest as _;
+                let max = if rel == "sites.toml" { code_mods::SITES_MAX } else { code_mods::CODE_FILE_MAX };
+                match d {
+                    Data::Bytes(b) => {
+                        let n = b.len() as u64;
+                        let digest = mods_stamp::hex(&mods_stamp::sha256(b));
+                        if n > max {
+                            folder_code_overflow = true;
+                            if rel == "sites.toml" {
+                                package_code_overflow = true;
+                            }
+                        } else {
+                            if let Some(fh) = folder_h.as_mut().filter(|_| !folder_code_overflow) {
+                                fh.update(rel.as_bytes());
+                                fh.update([0]);
+                                fh.update(n.to_le_bytes());
+                                fh.update(b);
+                            }
+                            if rel == "sites.toml" {
+                                sites_digest = Some(digest.clone());
+                            }
+                        }
+                        (digest, n)
                     }
-                })?,
+                    Data::File(p) => {
+                        let mut f = std::fs::File::open(p)
+                            .map_err(|e| OpError::new("failed", format!("{}: {e}", p.display())))?;
+                        let len =
+                            f.metadata().map_err(|e| OpError::new("failed", format!("{}: {e}", p.display())))?.len();
+                        let fits = len <= max;
+                        if !fits {
+                            folder_code_overflow = true;
+                            if rel == "sites.toml" {
+                                package_code_overflow = true;
+                            }
+                        }
+                        let feed_folder = fits && folder_h.is_some() && !folder_code_overflow;
+                        if feed_folder && let Some(fh) = folder_h.as_mut() {
+                            fh.update(rel.as_bytes());
+                            fh.update([0]);
+                            fh.update(len.to_le_bytes());
+                        }
+                        let (digest, read_n) =
+                            crate::hash::stream_file_watched(&mut f, p, &mut buf, cancelled, |chunk| {
+                                if feed_folder && let Some(fh) = folder_h.as_mut() {
+                                    fh.update(chunk);
+                                }
+                            })
+                            .map_err(map_io)?;
+                        if read_n != len || read_n > max {
+                            folder_code_overflow = true;
+                            if rel == "sites.toml" {
+                                package_code_overflow = true;
+                            }
+                        } else if rel == "sites.toml" && fits {
+                            sites_digest = Some(digest.clone());
+                        }
+                        (digest, read_n)
+                    }
+                }
+            } else {
+                match d {
+                    Data::Bytes(b) => (mods_stamp::hex(&mods_stamp::sha256(b)), b.len() as u64),
+                    Data::File(p) => crate::hash::of_file_watched(p, &mut buf, cancelled).map_err(map_io)?,
+                }
             };
-            digests.push(digest);
+            digests[i] = digest;
             size = size.saturating_add(n);
         }
+        let code_hash_package =
+            (!package_code_overflow).then_some(sites_digest.as_ref()).flatten().map(|d| format!("sha256:{d}"));
+        let code_hash_folder = if folder_code_overflow || code_count == 0 {
+            None
+        } else if single_sites {
+            code_hash_package.clone()
+        } else {
+            use content::archive::Digest as _;
+            folder_h.map(|h| format!("sha256:{:x}", h.finalize()))
+        };
         let sha256 = mods_stamp::tree_hash_of_digests(
             files.iter().map(|(r, _)| r.as_str()).zip(digests.iter().map(String::as_str)),
         );
@@ -564,6 +658,8 @@ impl ModBundle {
             api_minor: m.api.map(|(_, minor)| minor),
             permissions: m.permissions.iter().map(ToString::to_string).collect(),
             code,
+            code_hash_folder,
+            code_hash_package,
             sha256,
             size,
             dependencies,

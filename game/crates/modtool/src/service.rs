@@ -2098,8 +2098,9 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let checked = replaced_by(env, &dir, &m.id, None)?;
     if a.plan {
         let same = checked.as_ref().is_some_and(|h| h.as_deref() == Some(m.sha256.as_str()));
+        let code_hash = if keep.is_some() { m.code_hash_package } else { m.code_hash_folder };
         return Ok(json!({"id": m.id, "version": m.version, "sha256": m.sha256, "replaces": checked.is_some(),
-                         "same_content": same, "code": m.code, "permissions": m.permissions}));
+                         "same_content": same, "code": m.code, "code_hash": code_hash, "permissions": m.permissions}));
     }
     refuse_replacing(&[(m.id.as_str(), checked.is_some())], &a.replace, false, "add")?;
     let p = prepare_add(env, &dir, m, keep.as_deref(), checked, None)?;

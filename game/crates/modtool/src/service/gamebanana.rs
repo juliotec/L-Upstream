@@ -424,10 +424,12 @@ pub(crate) fn install(a: &GamebananaInstall, env: &Env<'_, '_>) -> Result<Value,
                     .as_array_mut()
                     .and_then(Vec::pop)
                     .unwrap_or(Value::Null),
-                (_, Some(m)) => {
+                (found, Some(m)) => {
                     let same = checked.as_ref().is_some_and(|h| h.as_deref() == Some(m.sha256.as_str()));
+                    let as_package = matches!(found, Found::Package(p) if super::kept_as_package(p, m));
+                    let code_hash = if as_package { &m.code_hash_package } else { &m.code_hash_folder };
                     json!({"id": m.id, "version": m.version, "sha256": m.sha256, "replaces": checked.is_some(),
-                           "same_content": same, "code": m.code, "permissions": m.permissions})
+                           "same_content": same, "code": m.code, "code_hash": code_hash, "permissions": m.permissions})
                 }
                 (_, None) => unreachable!("a Longshot mod is read"),
             };
