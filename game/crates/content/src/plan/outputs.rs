@@ -242,6 +242,14 @@ pub struct Output {
 /// Why the outputs could not be made (nothing is made then).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OutputError {
+    /// An actor has `talk`, and the schedule of the actor it copies cannot be read.
+    #[error("the actor {actor}: its talk: {why}")]
+    Talk {
+        /// The actor's game name.
+        actor: String,
+        /// Why.
+        why: String,
+    },
     /// An item has a slot, and the game has no pause-menu table this reads.
     #[error("the slot of {item}: this game has no pause-menu table this reads ({table})")]
     NoPouchTable {
@@ -514,6 +522,7 @@ impl Content {
         let anims = self.all_animations(g, true)?;
         let routines = self.routines();
         let schedules = self.routine_schedules(g, &routines, &anims)?;
+        let talks = self.talk_schedules(g, &routines)?;
         let mut models = Vec::new();
         for e in self.decls.iter().filter(|e| e.kind == Kind::ModelOf) {
             let m = match g.files {
@@ -582,7 +591,7 @@ impl Content {
         self.walk_patches(&mut o, &routines);
         self.schedule_patches(&mut o, &routines, &schedules);
         self.flags_patch(&mut o, g);
-        self.pack_specs(&mut o, &routines, &schedules);
+        self.pack_specs(&mut o, &routines, &schedules, &talks);
         self.tree_specs(&mut o);
         self.assets(&mut o);
         self.aliases(&mut o);
@@ -1246,8 +1255,9 @@ impl Content {
     }
 
     /// Each routine's actor's schedule as the player's game has it, once an actor (`(the routine's index, the
-    /// schedule)`: a mod's own actor's is the game actor's it copies); and each routine's placement checked against
-    /// the map's file where the game has it to read (a game's placement is there, and it is the actor's).
+    /// schedule)`: a mod's own actor's is that of the actor it copies, [`Content::as_copied`]); and each routine's
+    /// placement checked against the map's file where the game has it to read (a game's placement is there, and it is
+    /// the actor's).
     fn routine_schedules(
         &self,
         g: &Game<'_>,
@@ -1360,7 +1370,8 @@ impl Content {
                     return Err(fail(format!("the placement is {is}, not {}{how}", r.actor)));
                 }
             }
-            let game_actor = own.and_then(|a| str_field(&a.json, "from")).unwrap_or(r.actor);
+            // (the game's actor it is, or is a copy of in the end)
+            let game_actor = self.base_of(r.actor);
             // (a run: the actor's own clip of it, or one of a game file's its "animations" or its change's give it. A
             // mod's actor with animation files of the mod's may bring one)
             if r.all_actions().any(|a| a.run) {
@@ -1375,7 +1386,7 @@ impl Content {
                 }
             }
             if !out.iter().any(|(k, _)| routines[*k].actor == r.actor) {
-                let schedule = files.schedule_of(game_actor).map_err(fail)?;
+                let schedule = self.as_copied(r.actor, routines, files.schedule_of(game_actor).map_err(fail)?);
                 // (the patch file the stage writes for it must be one the patch reader takes, its ops and its bytes:
                 // a schedule of many states and settings can pass either)
                 let (file, ops) = schedule_patch_file(self, own.is_some(), r, &schedule);
@@ -1558,7 +1569,9 @@ impl Content {
     /// holds, the game takes the last (its own lists go on with the story, and name the more special case later). Its
     /// actions start from the default schedule's, and its `EventEntry` is the default's, copied, so the character
     /// talks as it does.
-    fn schedule_ops(&self, r: &Routine<'_>, s: &GameSchedule) -> Vec<String> {
+    ///
+    /// `talk`: the mod's own actor's talk (an EventSetting row), which a state says too, in place of the default's.
+    fn schedule_ops(&self, r: &Routine<'_>, s: &GameSchedule, talk: Option<&str>) -> Vec<String> {
         let mut place = 0;
         let mut ops: Vec<String> = Vec::new();
         let game_of = |k: usize| s.game_actions.get(k).map_or(&[][..], Vec::as_slice);
@@ -1602,7 +1615,9 @@ impl Content {
             });
             ops.append(&mut later);
             typed_ops(&mut ops, &at, &typed);
-            if s.events {
+            if let Some(row) = talk {
+                ops.push(format!("{{\"op\": \"add\", \"path\": \"{at}/EventEntry\", \"value\": {}}}", talk_entry(row)));
+            } else if s.events {
                 ops.push(format!(
                     "{{\"op\": \"add\", \"path\": \"{at}/EventEntry\", \"from\": \"DefaultSchedule/EventEntry\"}}"
                 ));
@@ -1693,17 +1708,70 @@ impl Content {
     }
 
     /// Each new or changed actor's pack spec (`packs/<name>.txt`) and its component patches.
-    fn pack_specs(&self, o: &mut Out<'_>, routines: &[Routine<'_>], schedules: &[(usize, GameSchedule)]) {
+    fn pack_specs(
+        &self,
+        o: &mut Out<'_>,
+        routines: &[Routine<'_>],
+        schedules: &[(usize, GameSchedule)],
+        talks: &[(String, GameSchedule)],
+    ) {
         // (a changed actor given only another's sounds changes its sound set, not its pack)
         let sounds_only =
             |e: &Decl| e.kind == Kind::ChangeActor && e.json.get("sounds").is_some() && count(&e.json) == 2;
         for e in self.decls.iter().filter(|e| e.kind.packed() && !sounds_only(e)) {
-            self.pack_spec(o, e, routines, schedules);
+            self.pack_spec(o, e, routines, schedules, talks);
         }
     }
 
+    /// The schedule an actor of the mod's starts from: `s`, the game actor's it is a copy of in the end, as each of the
+    /// mod's own actors between them left it in its pack (its routine's day and states, its talk). `s` as it is for a
+    /// copy of a game actor.
+    fn as_copied(&self, actor: &str, routines: &[Routine<'_>], mut s: GameSchedule) -> GameSchedule {
+        let between: Vec<&Decl> = self.copied(actor).skip(1).collect();
+        for own in between.into_iter().rev() {
+            if let Some(r) = routines.iter().find(|r| r.actor == own.name) {
+                if !r.actions.is_empty() {
+                    (s.default, s.actions) = (true, true);
+                    s.conditional.fill(true);
+                }
+                s.conditional.extend(r.states.iter().map(|_| true));
+                s.story_list |= !r.states.is_empty();
+            }
+            s.events |= s.default && own.json.get("talk").is_some();
+        }
+        s
+    }
+
+    /// Each actor of the mod's with a `talk` and no routine (whose schedule has the talk: [`schedule_patch_file`]): the
+    /// schedule of the actor it copies, whose talk entries the talk takes the place of.
+    fn talk_schedules(
+        &self,
+        g: &Game<'_>,
+        routines: &[Routine<'_>],
+    ) -> Result<Vec<(String, GameSchedule)>, OutputError> {
+        let mut out = Vec::new();
+        let talks = |e: &Decl| e.kind == Kind::Actor && e.json.get("talk").is_some();
+        for e in self.decls.iter().filter(|e| talks(e) && !routines.iter().any(|r| r.actor == e.name)) {
+            let base = self.base_of(&e.name);
+            let s = match g.files {
+                Some(f) if f.reads_files() => f.schedule_of(base),
+                _ => Ok(GameSchedule::named(base)),
+            };
+            let s = s.map_err(|why| OutputError::Talk { actor: e.name.clone(), why })?;
+            out.push((e.name.clone(), self.as_copied(&e.name, routines, s)));
+        }
+        Ok(out)
+    }
+
     /// One new or changed actor's pack spec and its component patches, emitted in the spec's order.
-    fn pack_spec(&self, o: &mut Out<'_>, e: &Decl, routines: &[Routine<'_>], schedules: &[(usize, GameSchedule)]) {
+    fn pack_spec(
+        &self,
+        o: &mut Out<'_>,
+        e: &Decl,
+        routines: &[Routine<'_>],
+        schedules: &[(usize, GameSchedule)],
+        talks: &[(String, GameSchedule)],
+    ) {
         // (a changed game actor: its name and from the same, the pack builder's sign to change it in place)
         let from =
             if e.kind == Kind::ChangeActor { e.name.as_str() } else { str_field(&e.json, "from").unwrap_or_default() };
@@ -1719,8 +1787,12 @@ impl Content {
         // (a routine of this actor's: its schedule a component of its own, a copy of the file the actor it
         // copies names, changed; the pack builder takes that file from the RomFS where the pack has none)
         let routine = schedules.iter().map(|(i, s)| (&routines[*i], s)).find(|(r, _)| r.actor == e.name);
-        if let Some((routine, schedule)) = routine.filter(|_| e.kind.is_actor()) {
-            schedule_patch(self, o, e, &mut spec, routine, schedule);
+        let routine = routine.filter(|_| e.kind.is_actor());
+        // (its talk: the event its schedule starts as Link talks to it, in the same component)
+        let talk =
+            str_field(&e.json, "talk").and_then(|row| talks.iter().find(|(n, _)| *n == e.name).map(|(_, s)| (row, s)));
+        if routine.is_some() || talk.is_some() {
+            schedule_patch(self, o, e, &mut spec, routine, talk);
         }
         for a in e.json.get("add").and_then(Json::as_array).unwrap_or_default() {
             let r = str_field(a, "ref").unwrap_or_default();
@@ -1743,6 +1815,28 @@ impl Content {
         }
         for r in e.json.get("remove").and_then(Json::as_array).unwrap_or_default() {
             spec.push_str(&format!("remove {}\n", r.as_str().unwrap_or_default()));
+        }
+        // (its GameParameterTable's entries: each one's line, then its patch)
+        for (entry, v) in e.json.get("gameParams").and_then(Json::as_object).unwrap_or_default() {
+            let from = str_field(v, "from").unwrap_or("-");
+            let set = v.get("set").and_then(Json::as_object).filter(|o| !o.is_empty());
+            let patch = if set.is_some() { format!("packs/{}/param-{entry}.json", e.name) } else { "-".to_owned() };
+            spec.push_str(&format!("param {entry} {from} {patch}\n"));
+            if let Some(set) = set {
+                let mut p = Buf::default();
+                p.s("{\"target\": \"component\", \"ops\": [");
+                let mut n = 0;
+                for (k, v) in set {
+                    p.sep(&mut n, ",");
+                    p.s("\n  {\"op\": \"set\", \"path\": ");
+                    p.js(k);
+                    p.s(", \"value\": ");
+                    self.put_value(&mut p, e, v);
+                    p.s("}");
+                }
+                p.s("\n]}\n");
+                o.emit(patch, p);
+            }
         }
         // (each tree a component names, made into the pack: its changes, its member)
         for t in &trees {
@@ -2445,41 +2539,85 @@ fn holds_spec(o: &mut Out<'_>, e: &Decl, spec: &mut String, h: &Json) {
     o.emit(format!("packs/{}/{REF}.json", e.name), p);
 }
 
-/// A routine's schedule as an actor's own AIScheduleRef component: its spec line and its patch.
+/// The game's base of a schedule's talk entry.
+const ON_PLAYER_TALK: &str = "Work/AISchedule/OnPlayerTalk/OnPlayerTalkBase.game__aischedule__OnPlayerTalk.gyml";
+
+/// A schedule's `EventEntry` that starts one talk, an EventSetting row's (JSON).
+fn talk_entry(row: &str) -> String {
+    format!(
+        "[{{\"$parent\": \"{ON_PLAYER_TALK}\", \"$type\": \"game__aischedule__OnPlayerTalk\", \"EventName\": \
+         \"Work/Event/EventSetting/{row}.engine__event__EventSettingParam.gyml\"}}]"
+    )
+}
+
+/// An actor's `talk` in its schedule: each schedule's `EventEntry` (the default's, the story's) the one talk, an
+/// EventSetting row's (`RSDB/EventSetting`) by its name. Always a `set`, which the pack builder makes an add where the
+/// schedule has no entries. Its other entries go (a near balloon, a gathering): what they start is the actor's it
+/// copies.
+///
+/// `default`: the schedule has a default. `story`: how many the story has.
+fn talk_ops(row: &str, default: bool, story: usize) -> Vec<String> {
+    let entry = talk_entry(row);
+    let default = default.then(|| "DefaultSchedule".to_owned());
+    let story = (0..story).map(|n| format!("ConditionalSchedule/{n}"));
+    (default.into_iter().chain(story))
+        .map(|at| format!("{{\"op\": \"set\", \"path\": \"{at}/EventEntry\", \"value\": {entry}}}"))
+        .collect()
+}
+
+/// A routine's schedule, or a talk without one, as an actor's own AIScheduleRef component: its spec line and its patch.
 fn schedule_patch(
     c: &Content,
     o: &mut Out<'_>,
     e: &Decl,
     spec: &mut String,
-    routine: &Routine<'_>,
-    schedule: &GameSchedule,
+    routine: Option<(&Routine<'_>, &GameSchedule)>,
+    talk: Option<(&str, &GameSchedule)>,
 ) {
     spec.push_str(&format!("component AIScheduleRef packs/{}/AIScheduleRef.json\n", e.name));
-    o.emit(format!("packs/{}/AIScheduleRef.json", e.name), schedule_patch_file(c, true, routine, schedule).0);
+    let file = match (routine, talk) {
+        (Some((r, s)), _) => schedule_patch_file(c, true, r, s).0,
+        (None, Some((row, s))) => own_schedule_file(&talk_ops(row, s.default, s.conditional.len())),
+        (None, None) => own_schedule_file(&[]),
+    };
+    o.emit(format!("packs/{}/AIScheduleRef.json", e.name), file);
 }
 
-/// A routine's schedule as the patch file the stage writes, and its ops' count: a keys patch of the game actor's
-/// schedule file, or (`own`: a mod's own actor) the ops of its pack's AIScheduleRef component
-/// ([`Content::schedule_ops`]).
-fn schedule_patch_file(c: &Content, own: bool, r: &Routine<'_>, s: &GameSchedule) -> (Buf, usize) {
+/// The ops of a mod's own actor's AIScheduleRef component as its patch.
+fn own_schedule_file(ops: &[String]) -> Buf {
     let mut b = Buf::default();
-    if own {
-        b.s("{\"target\": \"component\", \"ops\": [");
-    } else {
-        b.s(&format!(
-            "{{\"description\": \"the content stage: the {} of {}\", \"target\": ",
-            r.decl.kind.name(),
-            r.actor
-        ));
-        b.js(&s.file);
-        b.s(", \"ops\": [");
-    }
-    let ops = c.schedule_ops(r, s);
+    b.s("{\"target\": \"component\", \"ops\": [");
+    put_ops(&mut b, ops);
+    b
+}
+
+/// A patch's ops, one a line, and its end.
+fn put_ops(b: &mut Buf, ops: &[String]) {
     for (n, op) in ops.iter().enumerate() {
         b.s(if n > 0 { ",\n  " } else { "\n  " });
         b.s(op);
     }
     b.s("\n]}\n");
+}
+
+/// A routine's schedule as the patch file the stage writes, and its ops' count: a keys patch of the game actor's
+/// schedule file, or (`own`: a mod's own actor) the ops of its pack's AIScheduleRef component, its `talk` among them
+/// ([`Content::schedule_ops`], which gives the states theirs, then [`talk_ops`]).
+fn schedule_patch_file(c: &Content, own: bool, r: &Routine<'_>, s: &GameSchedule) -> (Buf, usize) {
+    if own {
+        let talk = own_actor(c, r.actor).and_then(|a| str_field(&a.json, "talk"));
+        let mut ops = c.schedule_ops(r, s, talk);
+        if let Some(row) = talk {
+            ops.extend(talk_ops(row, s.default || !r.actions.is_empty(), s.conditional.len()));
+        }
+        return (own_schedule_file(&ops), ops.len());
+    }
+    let mut b = Buf::default();
+    b.s(&format!("{{\"description\": \"the content stage: the {} of {}\", \"target\": ", r.decl.kind.name(), r.actor));
+    b.js(&s.file);
+    b.s(", \"ops\": [");
+    let ops = c.schedule_ops(r, s, None);
+    put_ops(&mut b, &ops);
     (b, ops.len())
 }
 
@@ -4335,6 +4473,271 @@ mod tests {
         assert!(walk.contains("\"link\"") && !walk.contains("\"rail\""), "{walk}");
         let day = String::from_utf8_lossy(output(&out, "patches/schedule-0.json")).into_owned();
         assert!(day.contains("3710534274") && !day.contains("StartTime"), "one action holds at every hour: {day}");
+    }
+
+    #[test]
+    fn an_actors_game_params_copy_and_change_entries_of_its_game_parameter_table() {
+        let mut c = Content::new("a/b", "");
+        let def = br#"{"id": "Smith", "from": "Npc_Villager", "gameParams": {
+            "ShowItemReplaceEventParam": {"from": "Npc_Hylia_Talon_Child",
+                "set": {"ShowItemReplaceEventParamList/0/EventName": "Work/Event/EventSetting/Mb.gyml"}},
+            "Terror": {"from": "Npc_Other"}}}"#;
+        let actor = c.declare("actor", def).unwrap();
+        for (bad, why) in [
+            (r#"{"X": {}}"#, "copies an entry"),
+            (r#"{"X": {"from": "a b"}}"#, "\"from\" is the actor"),
+            (r#"{"X": {"set": {}}}"#, "\"set\" is an object"),
+            (r#"{"X": {"set": {"A": 1}, "to": 1}}"#, "to"),
+            (r#"{"X Y": {"from": "A"}}"#, "no entry's name"),
+            (r#"{}"#, "1 to 16"),
+        ] {
+            let d = format!(r#"{{"id": "Bad", "from": "Npc_Villager", "gameParams": {bad}}}"#);
+            let e = c.declare("actor", d.as_bytes()).unwrap_err().to_string();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        for own in [
+            r#""remove": ["GameParameterTableRef"]"#,
+            r#""add": [{"ref": "GameParameterTableRef", "file": "GameParameter/GameParameterTable/T.bgyml"}]"#,
+            r#""add": [{"ref": "GameParameterTable", "from": "Npc_Other"}]"#,
+            r#""components": {"GameParameterTableRef": {"Components/X": "?GameParameter/X/A.bgyml"}}"#,
+        ] {
+            let d = format!(r#"{{"id": "Bad", "from": "N", "gameParams": {{"X": {{"from": "A"}}}}, {own}}}"#);
+            let e = c.declare("actor", d.as_bytes()).unwrap_err().to_string();
+            assert!(e.contains("GameParameterTable"), "{own}: {e}");
+        }
+        assert!(c.declare("changeActor", br#"{"actor": "Npc_Talon", "gameParams": {"X": {"set": {"A": 2}}}}"#).is_ok());
+        let out = c.outputs(&Game::default()).unwrap();
+        let spec = String::from_utf8_lossy(output(&out, &format!("packs/{actor}.txt"))).into_owned();
+        let line = format!(
+            "param ShowItemReplaceEventParam Npc_Hylia_Talon_Child packs/{actor}/param-ShowItemReplaceEventParam.json"
+        );
+        assert!(spec.contains(&line) && spec.contains("param Terror Npc_Other -\n"), "{spec}");
+        let patch =
+            String::from_utf8_lossy(output(&out, &format!("packs/{actor}/param-ShowItemReplaceEventParam.json")))
+                .into_owned();
+        assert!(patch.contains(r#""path": "ShowItemReplaceEventParamList/0/EventName""#), "{patch}");
+        let p = crate::patch::Patch::parse(patch.as_bytes()).unwrap();
+        assert_eq!(p.ops.len(), 1);
+        let spec = String::from_utf8_lossy(output(&out, "packs/Npc_Talon.txt")).into_owned();
+        assert!(spec.contains("param X - packs/Npc_Talon/param-X.json"), "{spec}");
+    }
+
+    #[test]
+    fn an_actors_talk_takes_the_place_of_every_talk_its_schedule_starts() {
+        let mut c = Content::new("a/b", "");
+        let actor = c.declare("actor", br#"{"id": "Smith", "from": "Npc_Villager", "talk": "Mb_Talk_Smith"}"#).unwrap();
+        assert!(c.declare("actor", br#"{"id": "Bad", "from": "Npc_Villager", "talk": "a/b"}"#).is_err());
+        // (the talk is the schedule component's: not with a change of that component of its own)
+        for own in [
+            r#""components": {"AISchedule": {"A": 1}}"#,
+            r#""add": [{"ref": "AIScheduleRef", "from": "Npc_Other"}]"#,
+            r#""remove": ["AIScheduleRef"]"#,
+        ] {
+            let d = format!(r#"{{"id": "Bad", "from": "Npc_Villager", "talk": "Mb_Talk_Smith", {own}}}"#);
+            let e = c.declare("actor", d.as_bytes()).unwrap_err().to_string();
+            assert!(e.contains("AISchedule component"), "{own}: {e}");
+        }
+        let game = village();
+        let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
+        let spec = String::from_utf8_lossy(output(&out, &format!("packs/{actor}.txt"))).into_owned();
+        assert!(spec.contains(&format!("component AIScheduleRef packs/{actor}/AIScheduleRef.json")), "{spec}");
+        let ours = Node::string("Work/Event/EventSetting/Mb_Talk_Smith.engine__event__EventSettingParam.gyml");
+        let talks = |root: &Node, at: &str| {
+            let s = if at == "default" {
+                root.get("DefaultSchedule").unwrap()
+            } else {
+                &root.get("ConditionalSchedule").unwrap().as_array().unwrap()[0]
+            };
+            let list = s.get("EventEntry").unwrap().as_array().unwrap().to_vec();
+            assert_eq!(list.len(), 1, "{at}: one entry, the talk");
+            assert_eq!(list[0].get("$type"), Some(&Node::string("game__aischedule__OnPlayerTalk")));
+            list[0].get("EventName").cloned()
+        };
+        let root = schedule_of_pack(&packed(&out, &actor, "Npc_Villager", &villager_pack(&village_schedule())), &actor);
+        assert_eq!(talks(&root, "default"), Some(ours.clone()));
+        assert_eq!(talks(&root, "story"), Some(ours.clone()), "the story's schedule talks through it too");
+        assert_eq!(root.get("DefaultSchedule").unwrap().get("ActionSchedule").unwrap().len(), 2, "its actions left");
+        // (a schedule of the story's without a talk of its own gets one)
+        let story = dict(vec![("ConditionFlag", Node::string("Story_IsAfter"))]);
+        let schedule = byml(dict(vec![
+            ("ConditionalSchedule", Node::Array(vec![story])),
+            ("DefaultSchedule", dict(vec![("EventEntry", Node::Array(vec![Node::string("its talk")]))])),
+        ]));
+        let root = schedule_of_pack(&packed(&out, &actor, "Npc_Villager", &villager_pack(&schedule)), &actor);
+        assert_eq!(talks(&root, "story"), Some(ours));
+    }
+
+    /// Npc_Villager's pack: its ActorParam and its schedule.
+    fn villager_pack(schedule: &Document) -> Vec<u8> {
+        let file = "Component/AIScheduleParam/Npc_Villager.game__component__AIScheduleParam.bgyml";
+        let components = dict(vec![("AIScheduleRef", Node::string(&format!("?{file}")))]);
+        let param = byml(dict(vec![("Components", components)])).write().unwrap();
+        crate::sarc::build(&[
+            ("Actor/Npc_Villager.engine__actor__ActorParam.bgyml", param.as_slice()),
+            (file, &schedule.write().unwrap()),
+        ])
+        .unwrap()
+    }
+
+    /// The pack of `actor` made of the pack of the actor it copies, as the merge makes it of the stage's outputs.
+    fn packed(out: &[Output], actor: &str, from: &str, base: &[u8]) -> Vec<u8> {
+        let spec = output(out, &format!("packs/{actor}.txt"));
+        assert!(String::from_utf8_lossy(spec).contains(&format!("\nfrom {from}\n")));
+        let mut read = |f: &str| out.iter().any(|o| o.path == f).then(|| output(out, f).to_vec());
+        crate::pack::make(base, spec, &mut read).unwrap_or_else(|e| panic!("{actor}: {e}"))
+    }
+
+    /// The schedule an actor's pack gives it: its own, or the one of the actor it copies (through its `$parent`).
+    fn schedule_of_pack(pack: &[u8], actor: &str) -> Node {
+        let file = crate::pack::reference(pack, actor, "AIScheduleRef").unwrap_or_else(|| panic!("{actor}: none"));
+        Document::read(crate::pack::member_bytes(pack, &file).unwrap()).unwrap().root.unwrap()
+    }
+
+    /// Each schedule's talk (the default's, then the list's): the one event its `EventEntry` starts.
+    fn talks_of(root: &Node) -> Vec<String> {
+        let list = root.get("ConditionalSchedule").and_then(Node::as_array).map_or(&[][..], Vec::as_slice);
+        root.get("DefaultSchedule")
+            .into_iter()
+            .chain(list)
+            .map(|s| {
+                let entries = s.get("EventEntry").and_then(Node::as_array).expect("it talks");
+                assert_eq!(entries.len(), 1, "the talk alone");
+                entries[0].get("EventName").and_then(Node::text).unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    fn event(row: &str) -> String {
+        format!("Work/Event/EventSetting/{row}.engine__event__EventSettingParam.gyml")
+    }
+
+    /// The mod's own actor with a talk, copied by another with a talk of its own: both packs made, the second of the
+    /// first's, where the story's schedule that had no talk has one by then.
+    #[test]
+    fn a_copy_of_the_mods_own_actor_talks_through_the_schedule_it_inherits() {
+        let mut c = Content::new("a/b", "");
+        let first = c.declare("actor", br#"{"id": "Smith", "from": "Npc_Villager", "talk": "Mb_Talk_Smith"}"#).unwrap();
+        let second = c
+            .declare("actor", format!(r#"{{"id": "Apprentice", "from": "{first}", "talk": "Mb_Talk_App"}}"#).as_bytes())
+            .unwrap();
+        let game = village();
+        let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
+        let mut schedule = village_schedule();
+        let story = schedule.root.as_mut().unwrap().get_mut("ConditionalSchedule").unwrap().as_array_mut().unwrap();
+        story[0].as_dict_mut().unwrap().remove("EventEntry");
+        let smith = packed(&out, &first, "Npc_Villager", &villager_pack(&schedule));
+        assert_eq!(talks_of(&schedule_of_pack(&smith, &first)), vec![event("Mb_Talk_Smith"); 2]);
+        let apprentice = packed(&out, &second, &first, &smith);
+        assert_eq!(talks_of(&schedule_of_pack(&apprentice, &second)), vec![event("Mb_Talk_App"); 2]);
+    }
+
+    /// A state of the mod's own actor's schedule says the actor's talk, not the one the default had before it; a copy
+    /// of that actor with a talk of its own says its own in that state too.
+    #[test]
+    fn an_actors_talk_is_its_schedules_states_too() {
+        let mut c = Content::new("a/b", "");
+        let states = |c: &mut Content, actor: &str, id: &str, flag: &str| {
+            let place = format!(
+                r#"{{"id": "{id}", "map": "Village", "age": "adult", "layer": "static", "actor": "{actor}",
+                    "position": [2, 0, 0]}}"#
+            );
+            let placed = c.declare("place", place.as_bytes()).unwrap();
+            let def = format!(
+                r#"{{"actor": "{actor}", "placement": "{placed}", "map": "Village", "age": "adult",
+                    "actions": [{{"go": [1, 0, 1]}}],
+                    "states": [{{"flag": "{flag}", "actions": [{{"go": [5, 0, 5]}}]}}]}}"#
+            );
+            c.declare("schedule", def.as_bytes()).unwrap();
+        };
+        let copy = |c: &mut Content, id: &str, from: &str, talk: &str| {
+            let def = format!(r#"{{"id": "{id}", "from": "{from}"{talk}}}"#);
+            c.declare("actor", def.as_bytes()).unwrap()
+        };
+        let smith = copy(&mut c, "Smith", "Npc_Villager", r#", "talk": "Mb_Talk_Smith""#);
+        states(&mut c, &smith, "Post", "Game_Flag");
+        let app = copy(&mut c, "Apprentice", &smith, r#", "talk": "Mb_Talk_App""#);
+        // (a copy of the copy, and one with no talk of its own: the smith's)
+        let kid = copy(&mut c, "Kid", &app, r#", "talk": "Mb_Talk_Kid""#);
+        let twin = copy(&mut c, "Twin", &smith, "");
+        let mut game = village();
+        // (the file as it is; then one with no default schedule, which the day adds; then one with no story's list)
+        for file in ["whole", "no default", "no list"] {
+            let (default, list) = (file != "no default", file != "no list");
+            game.schedule = GameSchedule {
+                conditional: if list { vec![false] } else { Vec::new() },
+                story_list: list,
+                default,
+                actions: default,
+                events: default,
+                ..GameSchedule::named("Npc_Villager")
+            };
+            let mut schedule = village_schedule();
+            let root = schedule.root.as_mut().unwrap().as_dict_mut().unwrap();
+            if !default {
+                root.remove("DefaultSchedule");
+            }
+            if !list {
+                root.remove("ConditionalSchedule");
+            }
+            let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
+            let pack = packed(&out, &smith, "Npc_Villager", &villager_pack(&schedule));
+            // (the default, the story's when there is one, the smith's state)
+            let n = 2 + usize::from(list);
+            assert_eq!(talks_of(&schedule_of_pack(&pack, &smith)), vec![event("Mb_Talk_Smith"); n], "{file}");
+            let own = packed(&out, &app, &smith, &pack);
+            assert_eq!(talks_of(&schedule_of_pack(&own, &app)), vec![event("Mb_Talk_App"); n], "{file}");
+            let kids = packed(&out, &kid, &app, &own);
+            assert_eq!(talks_of(&schedule_of_pack(&kids, &kid)), vec![event("Mb_Talk_Kid"); n], "{file}");
+            let twins = packed(&out, &twin, &smith, &pack);
+            assert_eq!(talks_of(&schedule_of_pack(&twins, &twin)), vec![event("Mb_Talk_Smith"); n], "{file}");
+        }
+    }
+
+    /// A copy of the mod's own actor with a schedule of its own, over the one that actor left: its day in each of the
+    /// schedules it has by then, that actor's state among them, its own state after, and a run of the game actor's.
+    #[test]
+    fn a_copy_of_the_mods_own_actor_has_a_schedule_of_its_own() {
+        let mut c = Content::new("a/b", "");
+        let copy = |c: &mut Content, id: &str, from: &str, talk: &str| {
+            let def = format!(r#"{{"id": "{id}", "from": "{from}"{talk}}}"#);
+            c.declare("actor", def.as_bytes()).unwrap()
+        };
+        let day = |c: &mut Content, actor: &str, id: &str, actions: &str| {
+            let place = format!(
+                r#"{{"id": "{id}", "map": "Village", "age": "adult", "layer": "static", "actor": "{actor}",
+                    "position": [2, 0, 0]}}"#
+            );
+            let placed = c.declare("place", place.as_bytes()).unwrap();
+            let def = format!(
+                r#"{{"actor": "{actor}", "placement": "{placed}", "map": "Village", "age": "adult"{actions},
+                    "states": [{{"flag": "Game_{id}", "actions": [{{"go": [5, 0, 5]}}]}}]}}"#
+            );
+            c.declare("schedule", def.as_bytes()).unwrap();
+        };
+        let smith = copy(&mut c, "Smith", "Npc_Villager", r#", "talk": "Mb_Talk_Smith""#);
+        day(&mut c, &smith, "Post", r#", "actions": [{"go": [1, 0, 1]}]"#);
+        let app = copy(&mut c, "Apprentice", &smith, r#", "talk": "Mb_Talk_App""#);
+        let two = r#", "actions": [{"at": 6, "go": [1, 0, 1]}, {"at": 18, "go": [3, 0, 1], "gait": "run"}]"#;
+        day(&mut c, &app, "Bench", two);
+        // (one with no talk of its own and a state alone: the state says what the default does by then)
+        let kid = copy(&mut c, "Kid", &app, "");
+        day(&mut c, &kid, "Yard", "");
+        let game = village();
+        let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
+        let days = |root: &Node| -> Vec<usize> {
+            let list = root.get("ConditionalSchedule").and_then(Node::as_array).unwrap();
+            let all = root.get("DefaultSchedule").into_iter().chain(list);
+            all.map(|s| s.get("ActionSchedule").unwrap().len()).collect()
+        };
+        // (the default, the story's, then each one's state)
+        let pack = packed(&out, &smith, "Npc_Villager", &villager_pack(&village_schedule()));
+        let root = schedule_of_pack(&pack, &smith);
+        assert_eq!((talks_of(&root), days(&root)), (vec![event("Mb_Talk_Smith"); 3], vec![1, 1, 1]));
+        let apps = packed(&out, &app, &smith, &pack);
+        let root = schedule_of_pack(&apps, &app);
+        assert_eq!((talks_of(&root), days(&root)), (vec![event("Mb_Talk_App"); 4], vec![2, 2, 2, 1]));
+        let root = schedule_of_pack(&packed(&out, &kid, &app, &apps), &kid);
+        assert_eq!((talks_of(&root), days(&root)), (vec![event("Mb_Talk_App"); 5], vec![2, 2, 2, 1, 1]));
     }
 
     #[test]

@@ -210,6 +210,28 @@ from 1: `active` and `drawn` to 2000, `loaded` to 2100. A single
 placement is made farther away with `place({ createRange })`. Each actor that lives is work in every frame: widen the
 few a scene needs.
 
+### A talk of its own
+
+A copy of one of the game's characters talks as that character does: its schedule (its `AISchedule` component) starts
+the character's own talk as Link talks to it, an event flow that names its cast, and the game makes each one of the cast
+it does not find (a second of the character, the friend it talks with) for as long as the talk lasts. **`talk`** gives
+the copy another talk: the name of an EventSetting row (`RSDB/EventSetting`) that every schedule of its copied schedule
+starts in its place (the default's and the story's, each the one talk; its other entries, a near balloon, go). The row is
+one of the game's, or yours: a row your [patch](files.md#typed-patches-changing-keys-not-whole-files) adds, copied from
+one of the game's, its `FlowchartFileName` the flow it plays. Take a talk whose only character is the one who started it
+(`Npc_EventStarter`: whoever Link talks to), so no one else is cast in:
+
+```ts
+patch({ target: "RSDB/EventSetting.Product.111.rstbl.byml.zs",
+  rows: [{ op: "add", key: "Mb_Talk_Smith", from: "Npc_Hylia_001_Adult_D_T" }] });
+actor({ id: "Smith", from: "Npc_Hylia_035_Child", talk: "Mb_Talk_Smith" });
+```
+
+With a [schedule](#a-schedule) as well, the talk goes into the same schedule, its `states` included. A copy of your own
+actor with a `talk` changes the schedule that actor has, its `states` too. The talk is a change of the `AISchedule`
+component, so an actor has it or a change of that component of its own (`components`, `add`, `remove`), not both. An
+older Longshot refuses the field: ask `has("content.actor.talk")` first.
+
 ### Changing the game's actors
 
 A copy is a new actor, placed where you place it. To change **the game's own** actor, every one the game places, give
@@ -226,15 +248,16 @@ changeActor({
 ```
 
 It takes `model` (yours, or a game model's: `modelOf`), `skin`, `components`, `add`, `remove`, `rows` (the actor's own
-rows in `ActorInfo`, `GameActorInfo` and `PouchActorInfo`: set where the row has the path), `animations`, `holds` and
-`range`, as `actor()` does, and `sounds`, another game actor's sounds ([below](#sounds-of-another-actor)); not `scripts`
+rows in `ActorInfo`, `GameActorInfo` and `PouchActorInfo`: set where the row has the path), `animations`, `holds`,
+`range` and [`gameParams`](#game-parameters), as `actor()` does, and `sounds`, another game actor's sounds ([below](#sounds-of-another-actor)); not `scripts`
 and not `id` (it is the game's actor, under its own name). Its pack is your copy of the game's actor's
 pack, changed in place: its own ActorParam with the references you change, its component files with your changes. One
 `changeActor` an actor a mod; your own actors are changed in their `actor()`. It is `changeActor`, not `change.actor`:
 `change` is the function that changes a placement.
 
 Two mods may change one actor: their changes are made one over the other, in the list's order. Two that change **one
-place** (one component's path, one row's field, or a component one takes away and the other changes) are a conflict,
+place** (one component's path, one row's field, a component one takes away and the other changes, or a
+[`gameParams`](#game-parameters) entry one copies from another actor and the other changes) are a conflict,
 named in the log and on both mods' Mods tab lines: the one lower in the list is used. Turned off, the game's own actor is
 back at the next start. **Preview**: game runs have shown adult Link (`Player_Adult`) given Dark Link's model and two
 songs given ocarinas' models (below); no other change of a game actor has been run yet.
@@ -448,6 +471,49 @@ actor({
 
 Which components an actor has, and which paths each has, are the player's game's: read them with
 [`read.component`](#reading-the-games-data), or typed by `Longshot.exe mod types --game` ([below](#component-types)).
+
+### Game parameters
+
+Some of an actor's parameters are not components: they are the entries of its **GameParameterTable** (the component
+`GameParameterTableRef`), a file whose `Components` name one file each, as `ShowItemReplaceEventParam` (what the
+character does when Link shows it an item), `NpcSpecialParam` or `TerrorReceivePosOffsetParam`. A table has a `$parent`
+table too: a character's own entries over its family's. **`gameParams`** gives the actor entries of its own, by the
+entry's name (at most 16):
+
+- **`from`**: the actor whose entry is copied, from its pack (its table, then its table's parents'), with the files it
+  names that only its pack has. Left out: the actor's own entry.
+- **`set`**: [paths](files.md#typed-patches-changing-keys-not-whole-files) inside the entry's file and their values (and
+  relative values), as `components`' are.
+
+The actor gets its own table: a copy of its own (its other entries and its parent kept) that names each entry's copy.
+Its `components` may change the table as well (`GameParameterTable: { ... }`). That change is made first, so an entry
+with no `from` is the one the changed table names; one with `from` is refused where `components` changes the same entry.
+An `add` or a `remove` of the table beside `gameParams` is refused. `item()`, `actor()` and `changeActor()` take it: ask `has("content.item.gameParams")`,
+`has("content.actor.gameParams")` or `has("content.changeActor.gameParams")` first.
+
+**A character that wants an item.** The game's own: Link picks a trade item (the Wake-Up Cucco) in the pause menu and
+uses it before a character; the game holds it up and plays the event the character's `ShowItemReplaceEventParam` names
+for that item's type (`ShowItemType`), or Link's "This doesn't seem useful here..." where none does: from where Link
+can talk to the character (its Talk prompt shown). Talon's entry wants the cucco; a copy of his, with an event of yours
+(`Mb_Smith_Cucco`, a row your patch adds):
+
+```ts
+actor({
+  id: "Smith",
+  from: "Npc_Hylia_035_Child",
+  gameParams: {
+    ShowItemReplaceEventParam: {
+      from: "Npc_Hylia_Talon_Child",           // its ShowItemType: the cucco's
+      set: { "ShowItemReplaceEventParamList/0/EventName":
+               "Work/Event/EventSetting/Mb_Smith_Cucco.engine__event__EventSettingParam.gyml" },
+    },
+  },
+});
+```
+
+The event is an EventSetting row's (`RSDB/EventSetting`), named as the game names its own:
+`Work/Event/EventSetting/<row>.engine__event__EventSettingParam.gyml` (a row of the game's, or yours: [a talk of its
+own](#a-talk-of-its-own)).
 
 ### Component types
 
@@ -926,13 +992,15 @@ const post = place({ id: "Post", map: "SomeVillage", age: "adult", layer: "stati
 patrol({ path: path({ id: "Beat", map: "SomeVillage", age: "adult", points: [...] }), actor: guard, placement: post });
 ```
 
-A patrol's or a schedule's `actor` may be one your `actor()` made of a game actor, and its `placement` one your
+A patrol's or a schedule's `actor` may be one your `actor()` made, and its `placement` one your
 `place()` made:
 
 - **The actor gets a schedule of its own**: a copy of the schedule of the actor it copies, changed, in its own pack.
   The game's actor keeps its own, so a copy is how one of several placements, or a stand-in for a game character, gets a
-  different day. Not with a change of its `AISchedule` component in the same `actor()`: one of them. An actor that
-  copies another mod actor is refused.
+  different day. Not with a change of its `AISchedule` component in the same `actor()`: one of them.
+- **A copy of your own actor** starts from the schedule that actor has, its `states` and its `talk` included. Its own
+  `actions` are its day in those states too; its own `states` come after them. It is refused where the actor it copies
+  changes its `AISchedule` component itself.
 - **The placement is in the map's static file**, where the rails are: `layer: "static"`, and one age (the path's).
   A game placement you gave your actor with [`change`](#changing-the-games-placements) walks too.
 

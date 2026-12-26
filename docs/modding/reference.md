@@ -4562,7 +4562,7 @@ Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `change
 item(def: value) -> string
 ```
 
-A new item: an actor copied from an existing item (`from`) with its own parameters, model, name and description, and the pouch's row for it. Its game name is what `items.grant` and `items.held` take (or its id, `owner/name:local`). Link's bag takes it only when the mod holds `save.flags`. `slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC (left out, the icon of the item it is made from). `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu).
+A new item: an actor copied from an existing item (`from`) with its own parameters, model, name and description, and the pouch's row for it. Its game name is what `items.grant` and `items.held` take (or its id, `owner/name:local`). Link's bag takes it only when the mod holds `save.flags`. `slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC (left out, the icon of the item it is made from). `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu). `gameParams`, the entries of its game parameters, as `actor()` takes them, are `content.item.gameParams`'s.
 
 | | |
 |---|---|
@@ -4570,7 +4570,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.item` |
-| `def` | [`value`](#values): The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, icon?, slot? }` (docs/modding/content.md#items) |
+| `def` | [`value`](#values): The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, gameParams?, icon?, slot? }` (docs/modding/content.md#items) |
 | Returns | `string`: The item's game name, such as `Obj_M1a2b3c4d_Rupee7`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4580,7 +4580,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 actor(def: value) -> string
 ```
 
-A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s.
+A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s.
 
 | | |
 |---|---|
@@ -4588,7 +4588,7 @@ A new actor (an enemy, a character, an object): a copy of an existing actor's pa
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.actor` |
-| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors) |
+| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors) |
 | Returns | `string`: The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4696,7 +4696,7 @@ Changes one of the game's own actors: `actor()`'s kit (a model, a skin, componen
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.changeActor` |
-| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range?, sounds? }` (docs/modding/content.md#changing-the-games-actors) |
+| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, gameParams?, rows?, animations?, holds?, range?, sounds? }` (docs/modding/content.md#changing-the-games-actors) |
 | Returns | `string`: The actor's name, as given. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4832,7 +4832,7 @@ A path through one of the game's maps, from points of the mod's: the game's own 
 patrol(def: value) -> string
 ```
 
-A placed character walks a path of the mod's, at every hour: the placement names the path's rail (and reaches as far as the rail goes), and the actor's schedule becomes the game's own walk along the rail its placement names, in place of its other actions, in every state of the story the game schedules it for. Its talk and its other events stay, each state's own. The schedule is the actor's, so every placement of a game actor follows it: the game names an actor for each place it schedules differently. An actor this mod made of a game actor (`actor({ from })`) gets a schedule of its own, a changed copy of the copied actor's, and a placement of the mod's own may walk (`place` with `layer: "static"` and the path's age). The game's walkers find their own way onto the path and back to it when something moves them off. A game placement the map's file does not have, one that is another actor's, or an actor with no schedule is the stage's error at the start: the mod's content is not added (docs/modding/content.md#paths-and-patrols). **Preview**: a game run has confirmed a game character's patrol, and a mod's own guard (a copy of a villager, with `range: 200`) walking.
+A placed character walks a path of the mod's, at every hour: the placement names the path's rail (and reaches as far as the rail goes), and the actor's schedule becomes the game's own walk along the rail its placement names, in place of its other actions, in every state of the story the game schedules it for. Its talk and its other events stay, each state's own. The schedule is the actor's, so every placement of a game actor follows it: the game names an actor for each place it schedules differently. An actor this mod made (`actor({ from })`) gets a schedule of its own, a changed copy of the copied actor's, and a placement of the mod's own may walk (`place` with `layer: "static"` and the path's age). The game's walkers find their own way onto the path and back to it when something moves them off. A game placement the map's file does not have, one that is another actor's, or an actor with no schedule is the stage's error at the start: the mod's content is not added (docs/modding/content.md#paths-and-patrols). **Preview**: a game run has confirmed a game character's patrol, and a mod's own guard (a copy of a villager, with `range: 200`) walking.
 
 | | |
 |---|---|
@@ -11174,14 +11174,18 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.actor` | function |
 | `content.actor.character` | option |
 | `content.actor.gameAnimations` | option |
+| `content.actor.gameParams` | option |
 | `content.actor.madeAnimations` | option |
+| `content.actor.talk` | option |
 | `content.alias` | function |
 | `content.change` | function |
 | `content.changeActor` | function |
+| `content.changeActor.gameParams` | option |
 | `content.changeActor.sounds` | option |
 | `content.flag` | function |
 | `content.flag.saved` | option |
 | `content.item` | function |
+| `content.item.gameParams` | option |
 | `content.item.independentSlot` | option |
 | `content.item.lateName` | option |
 | `content.messages` | function |

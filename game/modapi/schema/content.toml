@@ -57,6 +57,14 @@ export type ContentRangeFields = {
   /** Within this its files are read: `drawn` and 100 when left out. */
   readonly loaded?: number;
 };
+/** Entries of the actor's GameParameterTable (`ShowItemReplaceEventParam`: the item shown to it and the event that
+ *  plays), by the entry's name (at most 16): `from`, the actor whose entry is copied (its own when left out); `set`,
+ *  paths inside the entry's file and their values (docs/modding/content.md#game-parameters). */
+export interface ContentGameParams {
+  readonly [entry: string]:
+    | { readonly from?: string; readonly set?: { readonly [path: string]: Value | ContentRelative } }
+    | undefined;
+}
 /** Changes of the copied actor's rows in the game's actor tables (`ActorInfo`, `GameActorInfo`, `PouchActorInfo`):
  *  paths inside its row and their values. */
 export type ContentRows = { readonly [table: string]: { readonly [path: string]: Value } };
@@ -72,8 +80,14 @@ export type ContentActor = {
   readonly add?: readonly ContentAdd[];
   /** Components taken away, by reference (at most 32): refused when the actor's own behaviour uses one. */
   readonly remove?: readonly string[];
+  /** Entries of its GameParameterTable copied from another actor or changed (docs/modding/content.md#game-parameters). */
+  readonly gameParams?: ContentGameParams;
   /** The mod's scripted components (`longshot/behaviour`'s `component()` names) its every actor runs (at most 16). */
   readonly scripts?: readonly string[];
+  /** The talk Link has with it, in place of the one it copies (with that one's cast): an EventSetting row's name
+   *  (`RSDB/EventSetting`: the game's, or one a patch of the mod's adds), which every schedule of its copied schedule
+   *  starts as Link talks to it (docs/modding/content.md#a-talk-of-its-own). `has("content.actor.talk")`. */
+  readonly talk?: string;
   readonly rows?: ContentRows;
   /** A model in place of the copied actor's: one of `content.model` (its game name), or a game model of `content.modelOf`. */
   readonly model?: string;
@@ -177,7 +191,7 @@ export type ContentTree = {
   /** Its changes, in order (at most 256), after its new nodes are added: they may name them by their ids. */
   readonly patch?: readonly ContentTreeChange[];
 };
-export type ContentItem = Omit<ContentActor, "name" | "holds" | "range"> & {
+export type ContentItem = Omit<ContentActor, "name" | "holds" | "range" | "talk"> & {
   /** For a copy of an Obj_ actor, use Zed_ in its game name so its rows sort after Pouch_ rows.
    *  Require content.item.lateName in the manifest. Migrate stored actor names before changing this option. Defaults to false. */
   readonly lateName?: boolean;
@@ -302,7 +316,7 @@ export type ContentPatrol = {
   /** The path walked: `path()`'s result, of one age. */
   readonly path: string;
   /** The actor placed there: the game's (`Npc_...`: its schedule becomes the walk, for every placement of it), or one
-   *  this mod's `actor()` made of a game actor (it gets a schedule of its own). */
+   *  this mod's `actor()` made (it gets a schedule of its own). */
   readonly actor: string;
   /** The actor's placement in the path's map, by its id: the game's (16 hex digits, as `read.placements` gives it, of
    *  the map's static file), or this mod's own (`place()`'s result, placed with `layer: "static"` and the path's age). */
@@ -357,7 +371,7 @@ export type ContentScheduleState = {
   readonly actions: readonly ContentScheduleAction[];
 };
 export type ContentSchedule = {
-  /** The actor placed there: the game's, or one this mod's `actor()` made of a game actor (as `patrol`'s). */
+  /** The actor placed there: the game's, or one this mod's `actor()` made (as `patrol`'s). */
   readonly actor: string;
   /** Its placement, by its id (as `patrol`'s). */
   readonly placement: string;
@@ -390,6 +404,8 @@ export type ContentActorChange = {
   readonly add?: readonly ContentAdd[];
   /** Components taken away, by reference (at most 32): refused when its own behaviour uses one. */
   readonly remove?: readonly string[];
+  /** Entries of its GameParameterTable copied from another actor or changed (docs/modding/content.md#game-parameters). */
+  readonly gameParams?: ContentGameParams;
   /** Paths in its own rows of the game's actor tables (`ActorInfo`, `GameActorInfo`, `PouchActorInfo`) and their values. */
   readonly rows?: ContentRows;
   /** Animation files it gets (at most 8): the mod's, one its asset patches make, the game's or another game actor's, as
@@ -635,7 +651,7 @@ export type ContentPatchFlowOp =
 
 [[function]]
 name = "item"
-features = ["content.item.independentSlot", "content.item.lateName"]
+features = ["content.item.independentSlot", "content.item.lateName", "content.item.gameParams"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -644,9 +660,10 @@ description, and the pouch's row for it. Its game name is what `items.grant` and
 `owner/name:local`). Link's bag takes it only when the mod holds `save.flags`. \
 `slot: { with }` puts it in the pause menu's slot that holds that actor, as one more of the slot's actors, and `icon` is its icon there, a PNG made the game's icon texture on the player's PC (left out, the icon \
 of the item it is made from). `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane \
-(docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu)."""
+(docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu). `gameParams`, the entries of its game parameters, as \
+`actor()` takes them, are `content.item.gameParams`'s."""
 params = [
-  { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, icon?, slot? }` \
+  { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, gameParams?, icon?, slot? }` \
 (docs/modding/content.md#items)""" },
 ]
 ts = "item(def: ContentItem): string"
@@ -654,7 +671,7 @@ returns = { type = "string", doc = "The item's game name, such as `Obj_M1a2b3c4d
 
 [[function]]
 name = "actor"
-features = ["content.actor.gameAnimations", "content.actor.madeAnimations", "content.actor.character"]
+features = ["content.actor.gameAnimations", "content.actor.madeAnimations", "content.actor.character", "content.actor.talk", "content.actor.gameParams"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -663,9 +680,10 @@ with the component parameters, table rows and model the mod changes, or the copi
 textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the \
 game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an \
 asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, \
-what it `holds` and how far away it lives (`range`) are `content.actor.character`'s."""
+what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is \
+`content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s."""
 params = [
-  { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors)" },
+  { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors)" },
 ]
 ts = "actor(def: ContentActor): string"
 returns = { type = "string", doc = "The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`." }
@@ -753,7 +771,7 @@ returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits."
 
 [[function]]
 name = "changeActor"
-features = ["content.changeActor.sounds"]
+features = ["content.changeActor.sounds", "content.changeActor.gameParams"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -765,7 +783,7 @@ that changes a placement. Two mods changing one place of one actor (a component'
 log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is \
 changed in its `actor()`."""
 params = [
-  { name = "def", type = "value", doc = """The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range?, sounds? }` \
+  { name = "def", type = "value", doc = """The change: `{ actor, model?, skin?, components?, add?, remove?, gameParams?, rows?, animations?, holds?, range?, sounds? }` \
 (docs/modding/content.md#changing-the-games-actors)""" },
 ]
 ts = "changeActor(def: ContentActorChange): string"
@@ -903,7 +921,7 @@ doc = """A placed character walks a path of the mod's, at every hour: the placem
 reaches as far as the rail goes), and the actor's schedule becomes the game's own walk along the rail its placement \
 names, in place of its other actions, in every state of the story the game schedules it for. Its talk and its other \
 events stay, each state's own. The schedule is the actor's, so every placement of a game actor follows it: the game names an actor for each \
-place it schedules differently. An actor this mod made of a game actor (`actor({ from })`) gets a schedule of its own, \
+place it schedules differently. An actor this mod made (`actor({ from })`) gets a schedule of its own, \
 a changed copy of the copied actor's, and a placement of the mod's own may walk (`place` with `layer: "static"` and \
 the path's age). The game's walkers find their own way onto the path and back to it when something moves them off. A \
 game placement the map's file does not have, one that is another actor's, or an actor with no schedule is the stage's \

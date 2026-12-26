@@ -284,6 +284,55 @@ pub(super) fn kit_ok(d: &Json, what: &str) -> R {
         };
         seen.once(r, what)?;
     }
+    let params = d.get("gameParams");
+    if params.is_some_and(|p| p.as_object().is_none_or(|o| o.is_empty() || o.len() > 16)) {
+        bail!("{what}'s \"gameParams\" is an object of 1 to 16 entries of its GameParameterTable");
+    }
+    for (k, v) in params.and_then(Json::as_object).unwrap_or_default() {
+        if !game_name_ok(k) || k.len() >= 80 {
+            bail!("{what}'s gameParams: \"{}\" is no entry's name (ShowItemReplaceEventParam)", cut(k, 40));
+        }
+        let entry = format!("{what}'s gameParams.{k}");
+        if v.as_object().is_none() {
+            bail!("{entry} is {{ from?, set? }}");
+        }
+        only(v, &["from", "set"], &entry)?;
+        if v.get("from").is_some() && !str_field(v, "from").is_some_and(game_name_ok) {
+            bail!("{entry}: \"from\" is the actor whose entry it copies");
+        }
+        if v.get("set").is_some_and(|s| s.as_object().is_none_or(|o| o.is_empty())) {
+            bail!("{entry}: \"set\" is an object of paths inside the entry's file and their values");
+        }
+        if v.get("from").is_none() && v.get("set").is_none() {
+            bail!("{entry} copies an entry (\"from\") or changes its own (\"set\"), or both");
+        }
+        paths_ok(v.get("set"), &format!("{entry}.set"))?;
+    }
+    // (an entry copied from another actor takes the place of what the actor's table names: never over a change of it)
+    let table_paths = ["params", "components"]
+        .into_iter()
+        .filter_map(|list| d.get(list).and_then(Json::as_object))
+        .flatten()
+        .filter(|(r, _)| ref_stem(r) == "GameParameterTable")
+        .flat_map(|(_, m)| m.as_object().unwrap_or_default())
+        .map(|(path, _)| path.strip_prefix('/').unwrap_or(path));
+    for path in table_paths {
+        let mut parts = path.split('/');
+        if let (Some("Components"), Some(name)) = (parts.next(), parts.next())
+            && params.and_then(|p| p.get(name)).is_some_and(|v| v.get("from").is_some())
+        {
+            bail!(
+                "{what} changes {path} of its GameParameterTable and has gameParams.{name} with \"from\": one of them"
+            );
+        }
+    }
+    if params.is_some() && rem.iter().any(|r| r.as_str().map(ref_stem) == Some("GameParameterTable")) {
+        bail!("{what} takes its GameParameterTable away and has \"gameParams\": one of them");
+    }
+    let table = |a: &Json| str_field(a, "ref").map(ref_stem) == Some("GameParameterTable");
+    if params.is_some() && d.get("add").and_then(Json::as_array).unwrap_or_default().iter().any(table) {
+        bail!("{what} adds a GameParameterTable and has \"gameParams\": one of them (an entry's \"from\" copies it)");
+    }
     let Some(scripts) = opt_list(d, "scripts", 16) else { bail!("{what}'s \"scripts\" is a list of at most 16 names") };
     for (i, s) in scripts.iter().enumerate() {
         let Some(s) = s.as_str().filter(|s| script_name_ok(s)) else {
@@ -640,10 +689,12 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         "components",
         "add",
         "remove",
+        "gameParams",
         "scripts",
         "name",
         "holds",
         "range",
+        "talk",
     ];
     const ITEM: &[&str] = &[
         "id",
@@ -657,6 +708,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         "components",
         "add",
         "remove",
+        "gameParams",
         "scripts",
         "name",
         "description",
@@ -681,6 +733,14 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         );
     }
     model_named_ok(c, d, what)?;
+    if d.get("talk").is_some_and(|t| !t.as_str().is_some_and(game_name_ok)) {
+        bail!("{what}'s \"talk\" names the EventSetting row its talk is (letters, digits and _)");
+    }
+    if d.get("talk").is_some() && kit_names(d, "AISchedule") {
+        bail!(
+            "{what} has a \"talk\", which is its AISchedule component's: its own change of that or its talk, one of them"
+        );
+    }
     // (its category: what it copies' first part)
     let cat = match from.find('_') {
         Some(at) if at > 0 => &from[..at],
@@ -894,12 +954,24 @@ fn modelof_ok(d: &Json) -> R<String> {
     Ok(of.to_owned())
 }
 
-/// A changed game actor (`{ actor, model, skin, components, add, remove, rows, animations, sounds }`: actor()'s kit on
-/// the game's own actor's pack, under its own name, and another's sounds); `own_id`: the stage's own for it, "C" and
-/// the FNV-1a 32 of the actor's name.
+/// A changed game actor (`{ actor, model, skin, components, add, remove, gameParams, rows, animations, sounds }`:
+/// actor()'s kit on the game's own actor's pack, under its own name, and another's sounds); `own_id`: the stage's own
+/// for it, "C" and the FNV-1a 32 of the actor's name.
 fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
-    const KNOWN: &[&str] =
-        &["actor", "model", "skin", "components", "add", "remove", "rows", "animations", "holds", "range", "sounds"];
+    const KNOWN: &[&str] = &[
+        "actor",
+        "model",
+        "skin",
+        "components",
+        "add",
+        "remove",
+        "gameParams",
+        "rows",
+        "animations",
+        "holds",
+        "range",
+        "sounds",
+    ];
     let what = "a changed actor";
     only(d, KNOWN, what)?;
     let Some(actor) = str_field(d, "actor").filter(|a| game_name_ok(a)) else {
@@ -917,7 +989,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     if count(d) < 2 {
         bail!(
             "a changed actor changes something: \"model\", \"skin\", \"components\", \"add\", \"remove\", \"rows\", \
-             \"animations\", \"holds\", \"range\" or \"sounds\""
+             \"animations\", \"holds\", \"range\", \"sounds\" or \"gameParams\""
         );
     }
     model_named_ok(c, d, what)?;
@@ -1448,7 +1520,7 @@ pub(super) fn own_place<'c>(c: &'c Content, placement: &str) -> Option<&'c Decl>
 }
 
 /// Who walks a routine (`what`: "a patrol", "a schedule") in the map file `file`: its actor and its placement, the
-/// game's or this mod's own (an actor made of a game actor, a placement in that file). The placement's id.
+/// game's or this mod's own (a placement in that file). The placement's id.
 fn walker_ok(c: &Content, d: &Json, what: &str, file: &str, kind: Kind) -> R<String> {
     let Some(actor) = str_field(d, "actor").filter(|a| game_name_ok(a)) else {
         bail!(
@@ -1456,16 +1528,20 @@ fn walker_ok(c: &Content, d: &Json, what: &str, file: &str, kind: Kind) -> R<Str
         );
     };
     if names_a_word(actor) {
-        let Some(own) = own_actor(c, actor) else {
+        if own_actor(c, actor).is_none() {
             bail!("{what}'s actor \"{}\" is another mod's: a mod schedules its own and the game's", cut(actor, 63));
-        };
-        if str_field(&own.json, "from").is_some_and(names_a_word) {
-            bail!("{what}'s actor {actor} copies a mod's actor: its schedule is made of a game actor's");
         }
-        if kit_names(&own.json, "AISchedule") {
-            bail!(
-                "{what}'s actor {actor} changes its AISchedule component itself: {what} or its own changes, one of them"
-            );
+        // (the mod's actors it is a copy of too: its schedule starts from what they made of the game actor's)
+        let mut at = actor;
+        while let Some(own) = own_actor(c, at) {
+            if kit_names(&own.json, "AISchedule") {
+                let whose = if at == actor { String::new() } else { format!(" is a copy of {at}, which") };
+                bail!(
+                    "{what}'s actor {actor}{whose} changes its AISchedule component itself: {what} or its own changes, \
+                     one of them"
+                );
+            }
+            at = str_field(&own.json, "from").unwrap_or_default();
         }
     }
     let Some(id) = str_field(d, "placement").and_then(placement_id) else {
@@ -2532,13 +2608,20 @@ mod tests {
         let placed = place(&mut c, "Post", r#", "age": "adult", "layer": "static""#);
         assert!(bad(&mut c, patrol(&placed, "Npc_Villager")).contains("is this mod's placement of"));
         assert_eq!(c.declare("patrol", patrol(&placed, &actor).as_bytes()).unwrap(), placed);
-        // (an actor that changes its schedule itself, or copies a mod's actor)
+        // (an actor that changes its schedule itself, or copies one that does)
         let own = c
             .declare("actor", br#"{"id": "Odd", "from": "Npc_Villager", "components": {"AISchedule": {"A": 1}}}"#)
             .unwrap();
         assert!(bad(&mut c, patrol("00a1b2c3d4e5f607", &own)).contains("changes its AISchedule component itself"));
-        let copy = c.declare("actor", format!(r#"{{"id": "Copy", "from": "{actor}"}}"#).as_bytes()).unwrap();
-        assert!(bad(&mut c, patrol("00a1b2c3d4e5f607", &copy)).contains("copies a mod's actor"));
+        let copy = |c: &mut Content, id: &str, from: &str| {
+            c.declare("actor", format!(r#"{{"id": "{id}", "from": "{from}"}}"#).as_bytes()).unwrap()
+        };
+        let odd = copy(&mut c, "OddToo", &own);
+        let why = bad(&mut c, patrol("00a1b2c3d4e5f607", &odd));
+        assert!(why.contains(&format!("is a copy of {own}, which changes its AISchedule component itself")), "{why}");
+        // (a copy of the mod's own actor walks as that one does)
+        let second = copy(&mut c, "Second", &actor);
+        assert_eq!(c.declare("patrol", patrol("00a1b2c3d4e5f607", &second).as_bytes()).unwrap(), "0x00a1b2c3d4e5f607");
     }
 
     #[test]

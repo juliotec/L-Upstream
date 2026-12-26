@@ -19,7 +19,7 @@
 //!
 //! **A spec.** Text, a line a fact: `longshot content pack 1` first, then `name <name>`, `from <actor>`, and lines
 //! `component <ref> <patch file>`, `add-file <ref> <member>`, `add-from <ref> <actor>`, `component-from <ref> <actor>
-//! <patch file>`, `remove <ref>`,
+//! <patch file>`, `remove <ref>`, `param <entry> <actor|-> <patch file|->`,
 //! `tree <id> <spec file> <member>`, plus `model ...`, `game-model ...`, `skin-model <project>` and
 //! `skin <texture> <format> <file>` lines that other steps read. A line is at most 699 bytes (the rest is cut, as the
 //! C cut it: the stage writes none so long).
@@ -129,6 +129,20 @@ pub enum PackError {
         donor: String,
         /// The reference.
         reference: String,
+    },
+    /// A `param` line's actor has no GameParameterTable.
+    #[error("{actor} has no GameParameterTable")]
+    NoTable {
+        /// The actor.
+        actor: String,
+    },
+    /// A `param` line's entry is not in its actor's GameParameterTable (nor in its parents').
+    #[error("{actor}'s GameParameterTable has no {entry}")]
+    NoTableEntry {
+        /// The actor whose table it was looked for in.
+        actor: String,
+        /// The entry.
+        entry: String,
     },
     /// An add's donor read again to copy its files is not the pack the add was planned on: its component needs other
     /// files, or one of another size.
@@ -323,6 +337,9 @@ enum LineKind {
     ComponentFrom,
     /// `remove <ref>`: the reference set to "".
     Remove,
+    /// `param <entry> <actor|-> <patch file|->`: an entry of the actor's GameParameterTable (`ShowItemReplaceEventParam`),
+    /// that actor's (`-`: its own) copied, changed by the patch (`-`: none).
+    Param,
     /// `tree <id> <spec file> <member>`: a behaviour tree copied and changed.
     Tree,
 }
@@ -369,12 +386,13 @@ impl Spec {
     /// of 300 bytes or more, a reference of 80 or more. Other lines (`model ...`, `skin ...`) are passed over.
     #[must_use]
     pub fn parse(text: &[u8]) -> Option<Spec> {
-        const KINDS: [(&str, LineKind, usize); 6] = [
+        const KINDS: [(&str, LineKind, usize); 7] = [
             ("component ", LineKind::Component, 2),
             ("add-file ", LineKind::AddFile, 2),
             ("add-from ", LineKind::AddFrom, 2),
             ("component-from ", LineKind::ComponentFrom, 3),
             ("remove ", LineKind::Remove, 1),
+            ("param ", LineKind::Param, 3),
             ("tree ", LineKind::Tree, 3),
         ];
         let mut lines = spec_lines(text);
@@ -422,12 +440,15 @@ impl Spec {
         (!s.name.is_empty() && !s.from.is_empty()).then_some(s)
     }
 
-    /// The actors whose packs the spec copies components from (its `add-from` and `component-from` lines), each once,
-    /// in order (each name cut to 63 bytes).
+    /// The actors whose packs the spec copies components from (its `add-from` and `component-from` lines, and the
+    /// `param` lines naming an actor), each once, in order (each name cut to 63 bytes).
     #[must_use]
     pub fn donors(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for l in self.lines.iter().filter(|l| matches!(l.kind, LineKind::AddFrom | LineKind::ComponentFrom)) {
+        let copies = |l: &&Line| {
+            matches!(l.kind, LineKind::AddFrom | LineKind::ComponentFrom) || (l.kind == LineKind::Param && l.arg != "-")
+        };
+        for l in self.lines.iter().filter(copies) {
             let name = cut(&l.arg, NAME - 1);
             if !out.iter().any(|o| o == name) {
                 out.push(name.to_owned());
@@ -568,8 +589,16 @@ pub fn skin(spec: &[u8]) -> Result<Skin, PackError> {
 struct Touch {
     stem: String,
     path: String,
-    /// The reference itself (an add or a remove).
+    /// All under the path too: the reference itself (an add or a remove), an entry copied from another actor.
     whole: bool,
+}
+
+impl Touch {
+    /// Whether what it changes holds the place `o` changes.
+    fn holds(&self, o: &Touch) -> bool {
+        let under = |rest: &str| rest.is_empty() || (self.whole && (self.path.is_empty() || rest.starts_with('/')));
+        self.stem == o.stem && o.path.strip_prefix(&*self.path).is_some_and(under)
+    }
 }
 
 fn touches(spec: &[u8], read: &mut Read<'_>) -> Vec<Touch> {
@@ -577,14 +606,27 @@ fn touches(spec: &[u8], read: &mut Read<'_>) -> Vec<Touch> {
     let mut out = Vec::new();
     for l in s.lines.iter().filter(|l| l.kind != LineKind::Tree) {
         let stem = l.reference.strip_suffix("Ref").filter(|_| l.reference.len() > 3).unwrap_or(&l.reference);
-        if l.kind != LineKind::Component {
-            out.push(Touch { stem: stem.to_owned(), path: String::new(), whole: true });
-            continue;
-        }
-        let Some(p) = read(&l.arg).and_then(|text| Patch::parse(&text).ok()) else { continue };
+        // (an entry of the GameParameterTable, by its path in that component: copied from another actor, or its own
+        // changed in places, where two mods' changes of other places both apply)
+        let (stem, at, patch) = match l.kind {
+            LineKind::Param => {
+                let at = format!("Components/{}", l.reference);
+                if l.arg != "-" {
+                    out.push(Touch { stem: TABLE_STEM.to_owned(), path: at, whole: true });
+                    continue;
+                }
+                (TABLE_STEM, format!("{at}/"), &l.arg2)
+            }
+            LineKind::Component => (stem, String::new(), &l.arg),
+            _ => {
+                out.push(Touch { stem: stem.to_owned(), path: String::new(), whole: true });
+                continue;
+            }
+        };
+        let Some(p) = read(patch).and_then(|text| Patch::parse(&text).ok()) else { continue };
         // (an add into a list is not a clash: both apply)
         for op in p.ops.iter().filter(|o| matches!(o.op, OpKind::Set)) {
-            out.push(Touch { stem: stem.to_owned(), path: op.path.clone(), whole: false });
+            out.push(Touch { stem: stem.to_owned(), path: format!("{at}{}", op.path), whole: false });
         }
     }
     out
@@ -593,13 +635,14 @@ fn touches(spec: &[u8], read: &mut Read<'_>) -> Vec<Touch> {
 /// Two mods' specs of one game actor changed in place (`content.changeActor`: a spec whose name is its from), `a`
 /// lower in the list (applied first) and `b`, each read with its own reader: each place both change, once, in `a`'s
 /// order: `"Life/LifeParameters/MaxLife"` (the component's reference without `Ref`, then the path a component change
-/// sets), or the reference alone for one both add or remove, or one takes away that the other changes. Adds into a
+/// sets), or the reference alone for one both add or remove, or one takes away that the other changes; a
+/// GameParameterTable's entry as `"GameParameterTable/Components/<entry>"`, then the path changed in it. Adds into a
 /// list (an animation's) are not one: both apply.
 pub fn clashes(a: &[u8], read_a: &mut Read<'_>, b: &[u8], read_b: &mut Read<'_>) -> Vec<String> {
     let (ta, tb) = (touches(a, read_a), touches(b, read_b));
     let mut out = Vec::new();
     for (i, x) in ta.iter().enumerate() {
-        let hit = tb.iter().any(|y| x.stem == y.stem && (x.whole || y.whole || x.path == y.path));
+        let hit = tb.iter().any(|y| x.holds(y) || y.holds(x));
         let first = !ta[..i].iter().any(|q| q.stem == x.stem && q.path == x.path);
         if hit && first {
             out.push(if x.path.is_empty() { x.stem.clone() } else { format!("{}/{}", x.stem, x.path) });
@@ -1210,6 +1253,185 @@ fn needs_of(
     Ok(())
 }
 
+/// The files the donor's member `m` needs ([`needs_of`]), put.
+fn copy_needs(b: &mut Build<'_>, donor: &Index<'_>, m: &str) -> Result<(), PackError> {
+    let put: Vec<String> = b.puts.iter().map(|(n, _)| n.clone()).collect();
+    let mut needs = Vec::new();
+    needs_of(b.base, donor, m, 1, &put, &mut needs)?;
+    for n in needs {
+        if let Some(d) = donor.get(&n) {
+            b.put_file(&n, d.to_vec())?;
+        }
+    }
+    Ok(())
+}
+
+/// The files `doc` names that the donor's pack has, its parent among them, copied with those they name in turn. One
+/// the pack has already (its own, or put before) is left.
+fn copy_named(b: &mut Build<'_>, donor: &Index<'_>, doc: &Document) -> Result<(), PackError> {
+    let mut named = Vec::new();
+    let mut stack: Vec<&Node> = doc.root.iter().collect();
+    while let Some(n) = stack.pop() {
+        if n.is_container() {
+            stack.extend((0..n.len().min(512)).filter_map(|i| n.child(i)));
+        } else if let Some(m) = is_work_gyml(Some(n)).as_deref().and_then(work_member)
+            && donor.get(&m).is_some()
+        {
+            named.push(m);
+        }
+    }
+    for m in named {
+        copy_needs(b, donor, &m)?;
+    }
+    Ok(())
+}
+
+// ---- a GameParameterTable's entries
+
+/// The reference an ActorParam names its GameParameterTable by.
+const TABLE_REF: &str = "GameParameterTableRef";
+/// The same, as the clashes name it.
+const TABLE_STEM: &str = "GameParameterTable";
+
+/// A member of `pack` read as a document, or the game's loose file of that path.
+fn doc_of(pack: &Index<'_>, m: &str, read: &mut Read<'_>) -> Option<Document> {
+    member_in(pack, m).or_else(|| read(&format!("romfs:{m}")).and_then(|bytes| Document::read(&bytes).ok()))
+}
+
+/// The member of the entry `entry` of a GameParameterTable (its `Components`, then its parents', each read by `find`).
+fn entry_of(table: &Document, entry: &str, find: &mut dyn FnMut(&str) -> Option<Document>) -> Option<String> {
+    let mut parent: Option<Document> = None;
+    for _ in 0..CHAIN {
+        let t = parent.as_ref().unwrap_or(table);
+        if let Some(v) = str_of(root_child(t, "Components").and_then(|c| c.get(entry))) {
+            let v = v.strip_prefix('?').unwrap_or(&v);
+            return (!v.is_empty() && v.len() < 300).then(|| v.to_owned());
+        }
+        let up = str_of(root_child(t, "$parent")).as_deref().and_then(work_member)?;
+        parent = Some(find(&up)?);
+    }
+    None
+}
+
+/// The member of the entry `entry` of the GameParameterTable of `actor` in `pack`. `Err` names what is missing.
+fn table_entry(pack: &Index<'_>, actor: &str, entry: &str, read: &mut Read<'_>) -> Result<String, PackError> {
+    let (m, _) = resolve_ref_in(pack, actor, TABLE_REF)
+        .filter(|(m, _)| !m.is_empty())
+        .ok_or_else(|| PackError::NoTable { actor: actor.to_owned() })?;
+    doc_of(pack, &m, read)
+        .and_then(|table| entry_of(&table, entry, &mut |m| doc_of(pack, m, read)))
+        .ok_or_else(|| PackError::NoTableEntry { actor: actor.to_owned(), entry: entry.to_owned() })
+}
+
+/// A file as the actor being made has it: one a line put, else the copied pack's, else the game's loose file.
+fn own_doc(b: &Build<'_>, m: &str, read: &mut Read<'_>) -> Option<Document> {
+    match b.put_index(m) {
+        Some(i) => Document::read(&b.puts[i].1).ok(),
+        None => doc_of(b.base, m, read),
+    }
+}
+
+/// The `param` lines: each entry's file (the named actor's, from its pack with the files it names, or the actor's own,
+/// which a `component` line's change of the table may have chosen), changed, under the new name; the actor's
+/// GameParameterTable (the copy a `component` line made, or a copy of its own, its `$parent` kept) naming each, and the
+/// actor's reference naming that table.
+fn table_entries(
+    b: &mut Build<'_>,
+    s: &Spec,
+    params: &[&Line],
+    comps: &mut Dict,
+    read: &mut Read<'_>,
+) -> Result<(), PackError> {
+    // (the table a component line made: taken out of the files put, changed and put back)
+    let made = str_of(comps.get(TABLE_REF))
+        .and_then(|v| v.strip_prefix('?').map(str::to_owned))
+        .and_then(|m| b.put_index(&m).map(|i| (m, i)));
+    let (table_member, mut table) = match made {
+        Some((m, i)) => {
+            let (_, bytes) = b.puts.remove(i);
+            let doc = Document::read(&bytes).map_err(|_| PackError::NoTable { actor: s.from.clone() })?;
+            (m, doc)
+        }
+        None => {
+            let (m, _) = resolve_ref_in(b.base, &s.from, TABLE_REF)
+                .filter(|(m, _)| !m.is_empty())
+                .ok_or_else(|| PackError::NoTable { actor: s.from.clone() })?;
+            let doc = doc_of(b.base, &m, read).ok_or_else(|| PackError::ComponentNotInPack {
+                actor: s.from.clone(),
+                reference: TABLE_REF.to_owned(),
+                member: m.clone(),
+            })?;
+            let name = renamed(&m, &b.name).ok_or_else(|| PackError::NoType { actor: s.from.clone(), member: m })?;
+            (name, doc)
+        }
+    };
+    for l in params {
+        let donor = if l.arg == "-" {
+            None
+        } else {
+            let pack = read(&format!("pack:{}", l.arg))
+                .ok_or_else(|| PackError::NoDonorPack { donor: l.arg.clone(), reference: l.reference.clone() })?;
+            Some(pack)
+        };
+        let donor_ix = donor.as_deref().map(Index::of);
+        let owner = if donor_ix.is_some() { l.arg.as_str() } else { s.from.as_str() };
+        let (entry, doc) = match &donor_ix {
+            Some(d) => {
+                let entry = table_entry(d, owner, &l.reference, read)?;
+                let doc = doc_of(d, &entry, read);
+                (entry, doc)
+            }
+            None => {
+                let entry = entry_of(&table, &l.reference, &mut |m| own_doc(b, m, read))
+                    .ok_or_else(|| PackError::NoTableEntry { actor: owner.to_owned(), entry: l.reference.clone() })?;
+                let doc = own_doc(b, &entry, read);
+                (entry, doc)
+            }
+        };
+        let mut doc = doc.ok_or_else(|| PackError::ComponentNotInPack {
+            actor: owner.to_owned(),
+            reference: l.reference.clone(),
+            member: entry.clone(),
+        })?;
+        if l.arg2 != "-" {
+            let p = match read(&l.arg2) {
+                None => Err("cannot be read".to_owned()),
+                Some(text) => Patch::parse(&text).map_err(|e| e.to_string()),
+            };
+            let p = p.map_err(|why| PackError::Changes { reference: l.reference.clone(), why })?;
+            // (a donor's entry: the files it names first, so a change finds a value its parent has, or a path through
+            // a file of it, as `component-from`'s does)
+            if let Some(d) = &donor_ix {
+                copy_named(b, d, &doc)?;
+            }
+            patch_doc(b, &mut doc, &p, &l.reference, 0)?;
+        }
+        // (and those it names now)
+        if let Some(d) = &donor_ix {
+            copy_named(b, d, &doc)?;
+        }
+        let name = renamed(&entry, &b.name)
+            .ok_or_else(|| PackError::NoType { actor: owner.to_owned(), member: entry.clone() })?;
+        match b.put_index(&name).filter(|_| donor_ix.is_none() && name == entry) {
+            // (the actor's own entry, which a line put under this name already: changed there)
+            Some(i) => b.puts[i].1 = doc.write().map_err(|_| PackError::FileTooLarge { name: name.clone() })?,
+            None => b.put_doc(&name, &doc)?,
+        }
+        let Some(Node::Dict(root)) = table.root.as_mut() else {
+            return Err(PackError::NoTable { actor: s.from.clone() });
+        };
+        if !matches!(root.get("Components"), Some(Node::Dict(_))) {
+            root.set("Components", Node::Dict(Dict::new()));
+        }
+        if let Some(Node::Dict(c)) = root.get_mut("Components") {
+            c.set(l.reference.as_str(), Node::string(&format!("?{name}")));
+        }
+    }
+    b.put_doc(&table_member, &table)?;
+    comps.set(TABLE_REF, Node::string(&format!("?{table_member}")));
+    Ok(())
+}
+
 /// What an add (`add-from`) takes from its donor, planned before any line is made: the component's member, the
 /// reference it is under and the files it copies ([`needs_of`]), each by its name and size, and how many of the
 /// staged names the walk stopped at (`staged`). No bytes are kept: the donor's pack is let go, and read again for the
@@ -1336,7 +1558,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                 add = Some(plan);
             }
             LineKind::Tree => reserved.push(l.arg2.clone()),
-            LineKind::AddFile | LineKind::Remove => {}
+            LineKind::AddFile | LineKind::Remove | LineKind::Param => {}
         }
         adds.push(add);
     }
@@ -1395,7 +1617,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         .iter()
         .zip(adds)
         .enumerate()
-        .filter(|(_, (l, _))| l.kind != LineKind::Tree)
+        .filter(|(_, (l, _))| !matches!(l.kind, LineKind::Tree | LineKind::Param))
         .partition(|(_, (l, _))| matches!(l.kind, LineKind::AddFrom | LineKind::ComponentFrom));
     let mut sets: Vec<(usize, String, String)> = Vec::with_capacity(s.lines.len());
     let mut left_out = false;
@@ -1447,7 +1669,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                 }
             }
             // the copied file, changed, under the new name
-            LineKind::Component | LineKind::Tree => {
+            LineKind::Component | LineKind::Tree | LineKind::Param => {
                 let (from_member, used) = resolve_ref_in(&base_ix, &s.from, &l.reference)
                     .filter(|(m, _)| !m.is_empty())
                     .ok_or_else(no_component)?;
@@ -1491,6 +1713,11 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         if !comps.insert(reference.as_str(), Node::string(&value)) {
             return Err(PackError::ChangedTwice { reference });
         }
+    }
+    // the GameParameterTable's entries: each a copy, changed, the actor's table naming it
+    let params: Vec<&Line> = s.lines.iter().filter(|l| l.kind == LineKind::Param).collect();
+    if !params.is_empty() {
+        table_entries(&mut b, &s, &params, &mut comps, read)?;
     }
     // trees: each a copy of a behaviour tree of the pack, changed, as a member of its own
     for l in s.lines.iter().filter(|l| l.kind == LineKind::Tree) {
@@ -2111,6 +2338,185 @@ add-from Grip Obj_C
     }
 
     #[test]
+    fn a_game_parameter_table_entry_copied_from_another_actor_or_its_own_changed() {
+        let table =
+            |name: &str| format!("GameParameter/GameParameterTable/{name}.engine__actor__GameParameterTable.bgyml");
+        let show = |name: &str| {
+            format!("GameParameter/ShowItemReplaceEventParam/{name}.game__event__ShowItemReplaceEventParam.bgyml")
+        };
+        let terror = "GameParameter/Terror/Obj_A.game__npc__Terror.bgyml";
+        let actor = |t: &str| file(dict(&[("Components", dict(&[(TABLE_REF, Node::string(&format!("?{t}")))]))]));
+        let (table_a, table_fam) = (table("Obj_A"), table("Fam"));
+        let base = sarc::build(&[
+            (PARAM_A, actor(&table_a).as_slice()),
+            (
+                &table_a,
+                &file(dict(&[
+                    (
+                        "$parent",
+                        Node::string(
+                            "Work/GameParameter/GameParameterTable/Fam.engine__actor__GameParameterTable.gyml",
+                        ),
+                    ),
+                    ("Components", dict(&[("Own", Node::string("?GameParameter/Own/Obj_A.game__x__Own.bgyml"))])),
+                ])),
+            ),
+            (&table_fam, &file(dict(&[("Components", dict(&[("Terror", Node::string(&format!("?{terror}")))]))]))),
+            (terror, &file(dict(&[("Radius", Node::Int(3))]))),
+            ("GameParameter/Own/Obj_A.game__x__Own.bgyml", &file(dict(&[("A", Node::Int(1))]))),
+        ])
+        .unwrap();
+        let (table_t, show_t) = (table("Npc_T"), show("Npc_T"));
+        let element = dict(&[("EventName", Node::string("Work/Event/T.gyml")), ("ShowItemType", Node::Int(5))]);
+        let donor = sarc::build(&[
+            ("Actor/Npc_T.engine__actor__ActorParam.bgyml", actor(&table_t).as_slice()),
+            (
+                &table_t,
+                &file(dict(&[(
+                    "Components",
+                    dict(&[("ShowItemReplaceEventParam", Node::string(&format!("?{show_t}")))]),
+                )])),
+            ),
+            (&show_t, &file(dict(&[("ShowItemReplaceEventParamList", Node::Array(vec![element]))]))),
+        ])
+        .unwrap();
+        let mut files = HashMap::new();
+        files.insert("pack:Npc_T".to_owned(), donor);
+        let set = br#"{"target": "component", "ops": [
+            {"op": "set", "path": "ShowItemReplaceEventParamList/0/EventName", "value": "Work/Event/Mine.gyml"}]}"#;
+        files.insert("packs/N/show.json".to_owned(), set.to_vec());
+        let radius = br#"{"target": "component", "ops": [{"op": "set", "path": "Radius", "value": 9}]}"#;
+        files.insert("packs/N/terror.json".to_owned(), radius.to_vec());
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\n\
+                     param ShowItemReplaceEventParam Npc_T packs/N/show.json\nparam Terror - packs/N/terror.json";
+        let made = make(&base, spec, &mut reader(files.clone())).unwrap();
+        let param = read_member(&made, "Actor/Obj_N.engine__actor__ActorParam.bgyml");
+        let own_table = table("Obj_N");
+        assert_eq!(
+            param.get("Components").unwrap().get(TABLE_REF).and_then(Node::text),
+            Some(&*format!("?{own_table}"))
+        );
+        let t = read_member(&made, &own_table);
+        assert_eq!(
+            t.get("$parent").and_then(Node::text),
+            Some("Work/GameParameter/GameParameterTable/Fam.engine__actor__GameParameterTable.gyml")
+        );
+        let c = t.get("Components").unwrap();
+        assert_eq!(
+            c.get("Own").and_then(Node::text),
+            Some("?GameParameter/Own/Obj_A.game__x__Own.bgyml"),
+            "its own kept"
+        );
+        assert_eq!(c.get("ShowItemReplaceEventParam").and_then(Node::text), Some(&*format!("?{}", show("Obj_N"))));
+        assert_eq!(c.get("Terror").and_then(Node::text), Some("?GameParameter/Terror/Obj_N.game__npc__Terror.bgyml"));
+        let e = read_member(&made, &show("Obj_N"));
+        let e = e.get("ShowItemReplaceEventParamList").unwrap().child(0).unwrap();
+        assert_eq!(e.get("EventName").and_then(Node::text), Some("Work/Event/Mine.gyml"));
+        assert_eq!(e.get("ShowItemType"), Some(&Node::Int(5)), "the donor's type kept");
+        let r = read_member(&made, "GameParameter/Terror/Obj_N.game__npc__Terror.bgyml");
+        assert_eq!(r.get("Radius"), Some(&Node::Int(9)), "an entry of a parent table, its own, changed");
+        assert!(read_member(&made, &table_a).get("Components").unwrap().get("ShowItemReplaceEventParam").is_none());
+        assert_eq!(Spec::parse(spec).unwrap().donors(), ["Npc_T"]);
+        // (a copy of that copy: it has its entries, and changes one of them in a file of its own)
+        let twice = br#"{"target": "component", "ops": [{"op": "set", "path": "Radius", "value": {"$mul": 2}}]}"#;
+        let mut second = files.clone();
+        second.insert("packs/M/terror.json".to_owned(), twice.to_vec());
+        let spec = b"longshot content pack 1\nname Obj_M\nfrom Obj_N\nparam Terror - packs/M/terror.json";
+        let copy = make(&made, spec, &mut reader(second)).unwrap();
+        let c = read_member(&copy, &table("Obj_M"));
+        let c = c.get("Components").unwrap();
+        let entry = |k: &str| c.get(k).and_then(Node::text).unwrap().trim_start_matches('?').to_owned();
+        assert_eq!(read_member(&copy, &entry("Terror")).get("Radius"), Some(&Node::Int(18)), "twice the first copy's");
+        assert_eq!(
+            read_member(&made, "GameParameter/Terror/Obj_N.game__npc__Terror.bgyml").get("Radius"),
+            Some(&Node::Int(9))
+        );
+        let e = read_member(&copy, &entry("ShowItemReplaceEventParam"));
+        let e = e.get("ShowItemReplaceEventParamList").unwrap().child(0).unwrap();
+        assert_eq!(e.get("EventName").and_then(Node::text), Some("Work/Event/Mine.gyml"), "the first copy's entry");
+        // (its table changed too, by a component line: the entry is the one the changed table names, itself or through
+        // another parent, and it is that file's value the change starts from)
+        let terror_b = "GameParameter/Terror/Obj_B.game__npc__Terror.bgyml";
+        let mut both = files.clone();
+        both.insert(format!("romfs:{terror_b}"), file(dict(&[("Radius", Node::Int(5))])));
+        let names_b = dict(&[("Components", dict(&[("Terror", Node::string(&format!("?{terror_b}")))]))]);
+        both.insert(format!("romfs:{}", table("Fam_B")), file(names_b));
+        both.insert("packs/N/twice.json".to_owned(), twice.to_vec());
+        let named = format!(r#"{{"op": "add", "path": "Components/Terror", "value": "?{terror_b}"}}"#);
+        let parent = r#"{"op": "set", "path": "$parent",
+            "value": "Work/GameParameter/GameParameterTable/Fam_B.engine__actor__GameParameterTable.gyml"}"#;
+        for (change, name) in [(&*named, "Obj_N"), (parent, "Obj_N"), (&*named, "Obj_A"), (parent, "Obj_A")] {
+            both.insert(
+                "packs/N/table.json".to_owned(),
+                format!(r#"{{"target": "component", "ops": [{change}]}}"#).into_bytes(),
+            );
+            let spec = format!(
+                "longshot content pack 1\nname {name}\nfrom Obj_A\ncomponent {TABLE_REF} packs/N/table.json\n\
+                 param Terror - packs/N/twice.json"
+            );
+            let made = make(&base, spec.as_bytes(), &mut reader(both.clone())).unwrap();
+            let t = read_member(&made, &table(name));
+            let own = format!("GameParameter/Terror/{name}.game__npc__Terror.bgyml");
+            let c = t.get("Components").unwrap();
+            assert_eq!(c.get("Terror").and_then(Node::text), Some(&*format!("?{own}")), "{change}");
+            assert_eq!(read_member(&made, &own).get("Radius"), Some(&Node::Int(10)), "{name}: {change}");
+        }
+        // (a game actor changed in place: its own table and entry replaced under their own names)
+        let spec =
+            b"longshot content pack 1\nname Obj_A\nfrom Obj_A\nparam ShowItemReplaceEventParam Npc_T packs/N/show.json";
+        let made = make(&base, spec, &mut reader(files.clone())).unwrap();
+        let t = read_member(&made, &table_a);
+        let c = t.get("Components").unwrap();
+        assert_eq!(c.get("ShowItemReplaceEventParam").and_then(Node::text), Some(&*format!("?{}", show("Obj_A"))));
+        assert!(c.get("Own").is_some() && t.get("$parent").is_some());
+        let comps = read_member(&made, PARAM_A);
+        assert_eq!(comps.get("Components").unwrap().get(TABLE_REF).and_then(Node::text), Some(&*format!("?{table_a}")));
+        // (a donor's entry whose value is its parent's, and one with a path through a file it names: files only the
+        // donor's pack has, copied before the change is made)
+        let (parent_t, near_t) =
+            ("GameParameter/Terror/Fam_T.game__npc__Terror.bgyml", "GameParameter/Near/Npc_T.game__npc__Near.bgyml");
+        let terror_t = "GameParameter/Terror/Npc_T.game__npc__Terror.bgyml";
+        let donor = sarc::build(&[
+            ("Actor/Npc_T.engine__actor__ActorParam.bgyml", actor(&table_t).as_slice()),
+            (&table_t, &file(dict(&[("Components", dict(&[("Terror", Node::string(&format!("?{terror_t}")))]))]))),
+            (
+                terror_t,
+                &file(dict(&[
+                    ("$parent", Node::string("Work/GameParameter/Terror/Fam_T.game__npc__Terror.gyml")),
+                    ("Near", Node::string("Work/GameParameter/Near/Npc_T.game__npc__Near.gyml")),
+                ])),
+            ),
+            (parent_t, &file(dict(&[("Radius", Node::Int(4))]))),
+            (near_t, &file(dict(&[("Meters", Node::Int(2))]))),
+        ])
+        .unwrap();
+        let mut inherits = files.clone();
+        inherits.insert("pack:Npc_T".to_owned(), donor);
+        let set = br#"{"target": "component", "ops": [{"op": "set", "path": "Radius", "value": {"$mul": 2}},
+            {"op": "set", "path": "Near/Meters", "value": 7}]}"#;
+        inherits.insert("packs/N/terror.json".to_owned(), set.to_vec());
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nparam Terror Npc_T packs/N/terror.json";
+        let made = make(&base, spec, &mut reader(inherits)).unwrap();
+        let r = read_member(&made, "GameParameter/Terror/Obj_N.game__npc__Terror.bgyml");
+        assert_eq!(r.get("Radius"), Some(&Node::Int(8)), "twice its parent's");
+        assert_eq!(read_member(&made, parent_t).get("Radius"), Some(&Node::Int(4)), "the parent as it was");
+        let near = is_work_gyml(r.get("Near")).as_deref().and_then(work_member).expect("a file of the pack");
+        assert_eq!(read_member(&made, &near).get("Meters"), Some(&Node::Int(7)), "{near}");
+        // (a change that cannot be made: no pack, and the entry and its place named)
+        let nowhere = br#"{"target": "component", "ops": [{"op": "set", "path": "No/Such/Place", "value": 1}]}"#;
+        let mut wrong = files.clone();
+        wrong.insert("packs/N/terror.json".to_owned(), nowhere.to_vec());
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nparam Terror - packs/N/terror.json";
+        let e = make(&base, spec, &mut reader(wrong)).unwrap_err().to_string();
+        assert!(e.contains("Terror") && e.contains("No/Such/Place"), "{e}");
+        // (no such entry, no table: refused)
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nparam Nothing Npc_T -";
+        assert!(matches!(make(&base, spec, &mut reader(files.clone())), Err(PackError::NoTableEntry { .. })));
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nparam Terror - -";
+        assert!(matches!(make(&base_pack(), spec, &mut reader(files)), Err(PackError::NoTable { .. })));
+    }
+
+    #[test]
     fn changes_a_game_actor_in_place() {
         let base = base_pack();
         let spec = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\n\
@@ -2175,6 +2581,37 @@ add-from Grip Obj_C
         );
         let found = clashes(a, &mut reader(fa), b, &mut reader(fb));
         assert_eq!(found, ["Life/Life", "Gone"]);
+    }
+
+    /// Two mods' `gameParams` of one game actor: other entries, or other places of one entry, both apply; the same
+    /// place, an entry either copies from another actor, and a table either takes away are clashes, in both orders.
+    #[test]
+    fn finds_clashes_between_two_changes_of_a_game_parameter_table() {
+        let spec = |lines: &str| format!("longshot content pack 1\nname Obj_A\nfrom Obj_A\n{lines}\n");
+        let set = |path: &str| {
+            format!(r#"{{"target": "component", "ops": [{{"op": "set", "path": "{path}", "value": 1}}]}}"#).into_bytes()
+        };
+        let files = HashMap::from([
+            ("radius.json".to_owned(), set("Radius")),
+            ("height.json".to_owned(), set("Height")),
+            ("table.json".to_owned(), set("Components/Terror")),
+        ]);
+        let both = |a: &str, b: &str| {
+            let (a, b) = (spec(a), spec(b));
+            let one = clashes(a.as_bytes(), &mut reader(files.clone()), b.as_bytes(), &mut reader(files.clone()));
+            let other = clashes(b.as_bytes(), &mut reader(files.clone()), a.as_bytes(), &mut reader(files.clone()));
+            assert_eq!(one.len(), other.len(), "{a}{b}");
+            one
+        };
+        let own = "param Terror - radius.json";
+        assert_eq!(both(own, "param Terror - height.json"), [""; 0]);
+        assert_eq!(both(own, "param Near - radius.json"), [""; 0]);
+        assert_eq!(both(own, "param TerrorNear Npc_T -"), [""; 0], "another entry, whose name begins the same");
+        assert_eq!(both(own, own), ["GameParameterTable/Components/Terror/Radius"]);
+        assert_eq!(both(own, "param Terror Npc_T -"), ["GameParameterTable/Components/Terror/Radius"]);
+        assert_eq!(both("param Terror Npc_T -", "param Terror Npc_U -"), ["GameParameterTable/Components/Terror"]);
+        assert_eq!(both("param Terror Npc_T -", "component GameParameterTableRef table.json").len(), 1);
+        assert_eq!(both("remove GameParameterTableRef", own), ["GameParameterTable"]);
     }
 
     #[test]
