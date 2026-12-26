@@ -4656,7 +4656,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
 
 ### item()
 
@@ -4682,7 +4682,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 actor(def: value) -> string
 ```
 
-A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s.
+A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that `animationFile`, an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s.
 
 | | |
 |---|---|
@@ -4908,6 +4908,24 @@ One of the game's own files served at another path of its RomFS too: where the g
 | Feature | `content.alias` |
 | `def` | [`value`](#values): The alias: `{ from, to }`, two RomFS paths (docs/modding/content.md#a-game-file-at-another-path-alias) |
 | Returns | `string`: The path it is served at (`to`), as given. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### animationFile()
+
+```
+animationFile(def: value) -> string
+```
+
+An animation file of the mod's own, made of clips of the game's animation files on the player's PC, so the mod ships nothing of them: each clip's skeletal animation copied, with its events (footsteps, weapon trails), under a name of the mod's (`id`) or its own, its root bone's scale multiplied by `rootScale` where the mod gives one. An actor gets the file by the name this gives back: `animations: [{ made: moves }]`. The clips are the game's own, whatever other mods change of its files. A clip that cannot be copied is left out, and the log says which and why: the rest is made. (docs/modding/assets.md#clips-of-the-games-animationfile)
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.animationFile` |
+| `def` | [`value`](#values): The animation file: `{ id, clips: [{ id?, game, clip, rootScale? }] }` (docs/modding/assets.md#clips-of-the-games-animationfile) |
+| Returns | `string`: The file's name, such as `M1a2b3c4d_BossMoves`, for an actor's `animations`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### path()
@@ -11320,6 +11338,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.actor.madeAnimations` | option |
 | `content.actor.talk` | option |
 | `content.alias` | function |
+| `content.animationFile` | function |
 | `content.change` | function |
 | `content.changeActor` | function |
 | `content.changeActor.gameParams` | option |

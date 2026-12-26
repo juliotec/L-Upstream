@@ -7,6 +7,7 @@ use super::{
     Content, Decl, DeclareError, ID, Kind, NAME, PATH_POINTS, PATH_SPACING, PATH_WAIT, SCHEDULE_ACTIONS,
     SCHEDULE_PLACES, SCHEDULE_STATES, count, cut, path_hash, place_hash, str_field,
 };
+use crate::assets::clips;
 use crate::json::Json;
 
 /// What a declaration that passed its checks is named.
@@ -56,6 +57,7 @@ pub(super) fn check(c: &Content, k: Kind, src: Src<'_>) -> Result<Checked, Decla
         Kind::Patrol => patrol_ok(c, d),
         Kind::Schedule => schedule_ok(c, d),
         Kind::Alias => alias_ok(c, d),
+        Kind::AnimationFile => animation_file_ok(c, d),
     };
     name.map(|name| Checked { name, own_id }).map_err(|why| DeclareError::Invalid { why })
 }
@@ -417,10 +419,11 @@ pub(super) fn anim_last(v: &Json) -> bool {
 }
 
 /// An actor's "animations": animation files of the mod's (.anim.bfres or .anim.bfres.zs, or `{ file, order }`), each
-/// served as `Model/<word>_<id>_A<n>.anim.bfres.zs`, one its patches or aliases make (`{ made, order }`), or the game's
-/// (`{ game, order }` one file, `{ from, order }` another game actor's), at most 8, put in its AnimationParam's
-/// AnimationResources and its ActorInfo row's, before the game's ("first", when left out) or after them ("last").
-fn anims_ok(d: &Json, what: &str) -> R {
+/// served as `Model/<word>_<id>_A<n>.anim.bfres.zs`, one its animation files, patches or aliases make
+/// (`{ made, order }`), or the game's (`{ game, order }` one file, `{ from, order }` another game actor's), at most 8,
+/// put in its AnimationParam's AnimationResources and its ActorInfo row's, before the game's ("first", when left out)
+/// or after them ("last").
+fn anims_ok(c: &Content, d: &Json, what: &str) -> R {
     let Some(a) = d.get("animations") else { return Ok(()) };
     let list = a.as_array().unwrap_or_default();
     if a.as_array().is_none() || list.is_empty() || list.len() > 8 {
@@ -463,10 +466,12 @@ fn anims_ok(d: &Json, what: &str) -> R {
             }
             name
         } else if let Some(name) = anim_made(m) {
-            if !game_name_ok(name) || names_a_word(name) {
+            let ours = c.decls.iter().any(|e| e.kind == Kind::AnimationFile && e.name == name);
+            if !game_name_ok(name) || (names_a_word(name) && !ours) {
                 bail!(
-                    "{what}'s animation \"{}\": \"made\" is the name of an animation file your mod makes on the \
-                     player's PC (Model/<name>.anim.bfres.zs), without its folder and ending",
+                    "{what}'s animation \"{}\": \"made\" is what animationFile() gave you, or the name of an animation \
+                     file your mod makes on the player's PC (Model/<name>.anim.bfres.zs), without its folder \
+                     and ending",
                     cut(name, 60)
                 );
             }
@@ -776,7 +781,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
             bail!("{what}'s mesh model name is already declared");
         }
     }
-    anims_ok(d, what)?;
+    anims_ok(c, d, what)?;
     let names = if item { "ActorInfo or GameActorInfo or PouchActorInfo" } else { "ActorInfo or GameActorInfo" };
     rows_ok(d, what, item, names)?;
     if !item {
@@ -996,7 +1001,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     let id = format!("C{:08x}", crate::fnv::hash32(actor.as_bytes()));
     kit_ok(d, what)?;
     skin_ok(c, d, what, &id)?;
-    anims_ok(d, what)?;
+    anims_ok(c, d, what)?;
     rows_ok(d, what, true, "ActorInfo, GameActorInfo or PouchActorInfo")?;
     holds_ok(c, d, what)?;
     range_ok(d, what)?;
@@ -2138,6 +2143,79 @@ fn alias_ok(c: &Content, d: &Json) -> R<String> {
     Ok(to.to_owned())
 }
 
+/// An animation file of the mod's own (`content.animationFile`): 1 to [`clips::PICKS`] clips of the game's animation
+/// files (`game`, a file's name; `clip`, the clip's in it), each under the mod's `id` for it or, with none, under the
+/// name it has, its root bone's scale multiplied by `rootScale`. What each holds is the player's game's: a file or a
+/// clip it has not is found when the file is made, and left out.
+fn animation_file_ok(c: &Content, d: &Json) -> R<String> {
+    let id = str_field(d, "id").unwrap_or_default();
+    let what = format!("the animation file {id}");
+    only(d, &["id", "clips"], &what)?;
+    if let Some(e) = c.decls.iter().find(|e| e.kind == Kind::AnimationFile && e.id.eq_ignore_ascii_case(id)) {
+        bail!("{what} would be the same file as {}, whose id differs only in capital and small letters", e.id);
+    }
+    let list = d.get("clips").and_then(Json::as_array).unwrap_or_default();
+    if list.is_empty() || list.len() > clips::PICKS {
+        bail!("{what}'s \"clips\" is a list of 1 to {} clips of the game's", clips::PICKS);
+    }
+    let mut games: Vec<&str> = Vec::new();
+    let mut names: Vec<(bool, &str)> = Vec::new();
+    for (n, m) in list.iter().enumerate() {
+        let which = format!("{what}'s clip {}", n + 1);
+        if m.as_object().is_none() {
+            bail!("{which} is an object: {{ id, game, clip, rootScale }}");
+        }
+        only(m, &["id", "game", "clip", "rootScale"], &which)?;
+        let (Some(game), Some(clip)) = (str_field(m, "game"), str_field(m, "clip")) else {
+            bail!("{which} has \"game\", the name of one of the game's animation files, and \"clip\", a clip's in it");
+        };
+        if !clip_file_ok(game) || names_a_word(game) {
+            bail!(
+                "{which}: \"game\" is the name of one of the game's animation files (Model/<name>.anim.bfres.zs), \
+                 without its folder and ending, not \"{}\"",
+                cut(game, 60)
+            );
+        }
+        if clip.is_empty() || clip.len() > 127 || clip.bytes().any(|c| c < 0x20 || c == 0x7f) {
+            bail!("{which}: \"clip\" is a clip's name, 1 to 127 bytes");
+        }
+        let own = match m.get("id") {
+            None => None,
+            Some(v) => match v.as_str().filter(|id| super::id_ok(id)) {
+                Some(id) => Some(id),
+                None => bail!("{which}: \"id\" is a letter, then letters and digits, at most {}", super::ID),
+            },
+        };
+        let name = (own.is_some(), own.unwrap_or(clip));
+        if names.contains(&name) {
+            bail!("{what} has two clips named {}: give one an \"id\" of its own", cut(name.1, 60));
+        }
+        names.push(name);
+        if m.get("rootScale").is_some() && root_scale(m).is_none() {
+            bail!("{which}: \"rootScale\" is [x, y, z], each 0.01 to 100");
+        }
+        if !games.contains(&game) {
+            games.push(game);
+        }
+    }
+    if games.len() > clips::DONORS {
+        bail!("{what} takes clips from {} of the game's files: at most {}", games.len(), clips::DONORS);
+    }
+    Ok(format!("{}_{id}", c.word))
+}
+
+/// The name of one of the game's animation files (its longest has 66 bytes, past [`game_name_ok`]).
+fn clip_file_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 127 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// A picked clip's "rootScale": three numbers, each 0.01 to 100.
+pub(super) fn root_scale(m: &Json) -> Option<[f32; 3]> {
+    let [x, y, z] = m.get("rootScale")?.as_array()? else { return None };
+    let one = |v: &Json| v.as_f64().filter(|n| (0.01..=100.0).contains(n)).map(|n| n as f32);
+    Some([one(x)?, one(y)?, one(z)?])
+}
+
 /// The longest RomFS path an alias names.
 pub(super) const ROMFS_PATH: usize = 255;
 /// The most parts an alias's `to` has: the layers walk a mod's RomFS 24 folders deep.
@@ -2708,7 +2786,7 @@ mod tests {
         assert_eq!(of(r#"{"made": "Boss_Animation"}, {"made": "Other", "order": "last"}"#), Ok(()));
         for bad in ["Model/Boss", "Boss.anim.bfres", "", "M14cee539_A_A0"] {
             let e = of(&format!(r#"{{"made": "{bad}"}}"#)).unwrap_err();
-            assert!(e.contains("\"made\" is the name of an animation file your mod makes"), "{bad}: {e}");
+            assert!(e.contains("\"made\" is what animationFile() gave you, or the name of an"), "{bad}: {e}");
         }
         for two in [r#""game": "X""#, r#""from": "Npc_Elder""#, r#""file": "a.anim.bfres""#] {
             let e = of(&format!(r#"{{"made": "Boss", {two}}}"#)).unwrap_err();
@@ -2716,6 +2794,80 @@ mod tests {
         }
         assert!(of(r#"{"made": "Boss", "order": "middle"}"#).unwrap_err().contains("\"order\" is \"first\""));
         assert!(of(r#"{"made": 3}"#).is_err());
+    }
+
+    #[test]
+    fn an_animation_file_of_the_games_clips_is_checked_and_named() {
+        let of =
+            |def: &str| Content::new("a/b", "").declare("animationFile", def.as_bytes()).map_err(|e| e.to_string());
+        let clips = |list: &str| of(&format!(r#"{{"id": "Moves", "clips": [{list}]}}"#));
+        let word = Content::new("a/b", "").word;
+        // (the longest of the game's names has 66 letters)
+        let long = "Dm_ForestTemple_BossOut_Obj_ForestTemple_PhantomGanonPainting_A_01";
+        let ok = format!(
+            r#"{{"id": "Go", "game": "Enemy_Thief_Animation", "clip": "Run", "rootScale": [2, 0.5, 100]}},
+               {{"game": "{long}", "clip": "C01-A"}}, {{"id": "Again", "game": "{long}", "clip": "C01-A"}}"#
+        );
+        assert_eq!(clips(&ok), Ok(format!("{word}_Moves")));
+        for (bad, why) in [
+            ("", "a list of 1 to 256"),
+            (r#""Run""#, "clip 1 is an object"),
+            (r#"{"clip": "Run"}"#, "clip 1 has \"game\""),
+            (r#"{"game": "X"}"#, "clip 1 has \"game\""),
+            (r#"{"game": "Model/X", "clip": "Run"}"#, "without its folder and ending"),
+            (r#"{"game": "X.anim", "clip": "Run"}"#, "(Model/<name>.anim.bfres.zs), without its folder and ending"),
+            (r#"{"game": "M1234abcd_X", "clip": "Run"}"#, "one of the game's animation files"),
+            (r#"{"game": "X", "clip": ""}"#, "\"clip\" is a clip's name"),
+            (r#"{"game": "X", "clip": "Run", "id": "1st"}"#, "\"id\" is a letter"),
+            (r#"{"game": "X", "clip": "Run", "rootScale": 2}"#, "\"rootScale\" is [x, y, z]"),
+            (r#"{"game": "X", "clip": "Run", "rootScale": [1, 1]}"#, "\"rootScale\" is [x, y, z]"),
+            (r#"{"game": "X", "clip": "Run", "rootScale": [1, 0, 1]}"#, "\"rootScale\" is [x, y, z]"),
+            (r#"{"game": "X", "clip": "Run", "scale": 2}"#, "scale"),
+            (r#"{"game": "X", "clip": "Run"}, {"game": "Y", "clip": "Run"}"#, "two clips named Run"),
+            (r#"{"id": "A", "game": "X", "clip": "R"}, {"id": "A", "game": "X", "clip": "S"}"#, "two clips named A"),
+        ] {
+            let e = clips(bad).unwrap_err();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        let many = |n: usize, game: fn(usize) -> String| {
+            let one = |i| format!(r#"{{"id": "C{i}", "game": "{}", "clip": "Run"}}"#, game(i));
+            clips(&(0..n).map(one).collect::<Vec<_>>().join(", "))
+        };
+        assert!(many(256, |i| format!("X{}", i % 16)).is_ok());
+        assert!(many(257, |_| "X".into()).unwrap_err().contains("1 to 256"));
+        assert!(many(17, |i| format!("X{i}")).unwrap_err().contains("from 17 of the game's files: at most 16"));
+    }
+
+    #[test]
+    fn an_actor_names_an_animation_file_of_the_mods_declared_before_it() {
+        let mut c = Content::new("a/b", "");
+        let name = format!("{}_Moves", c.word);
+        let actor =
+            |id: &str| format!(r#"{{"id": "{id}", "from": "Npc_Villager", "animations": [{{"made": "{name}"}}]}}"#);
+        let e = c.declare("actor", actor("Early").as_bytes()).unwrap_err().to_string();
+        assert!(e.contains("what animationFile() gave you"), "{e}");
+        let file = br#"{"id": "Moves", "clips": [{"id": "Go", "game": "X", "clip": "Run", "rootScale": [2, 2, 2]}]}"#;
+        assert_eq!(c.declare("animationFile", file).unwrap(), name);
+        assert!(c.declare("animationFile", file).is_err(), "one file an id");
+        let e = c.declare("animationFile", br#"{"id": "moves", "clips": [{"game": "X", "clip": "Run"}]}"#).unwrap_err();
+        assert!(e.to_string().contains("the same file as Moves"), "{e}");
+        let alias = format!(r#"{{"from": "A/X.baev.zs", "to": "AnimationEvent/Animation/{name}.anim.baev.zs"}}"#);
+        c.declare("alias", alias.as_bytes()).unwrap();
+        c.declare("actor", actor("Boss").as_bytes()).unwrap();
+        let outputs = c.outputs(&crate::plan::Game::default()).unwrap();
+        let aliased = |o: &crate::plan::Output| matches!(o.file, crate::plan::OutputFile::Copy { .. });
+        assert!(!outputs.iter().any(aliased), "the made event file is not the alias's");
+        let made = outputs.iter().find_map(|o| match &o.file {
+            crate::plan::OutputFile::Clips { id, events, picks } => Some((&o.path, id, events, picks)),
+            _ => None,
+        });
+        let (path, id, events, picks) = made.expect("the file is one of the outputs");
+        assert_eq!(*path, format!("romfs/Model/{name}.anim.bfres.zs"));
+        assert_eq!(*events, format!("romfs/AnimationEvent/Animation/{name}.anim.baev.zs"));
+        assert_eq!(id, "Moves");
+        let want =
+            clips::Pick { game: "X".into(), clip: "Run".into(), name: format!("{name}_Go"), root_scale: [2.0; 3] };
+        assert_eq!(*picks, [want]);
     }
 
     #[test]

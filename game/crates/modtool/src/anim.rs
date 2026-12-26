@@ -12,9 +12,9 @@
 //! animations by name in a dictionary (`nn::util::ResDic`'s radix tree) and every pointer in the relocation table.
 //! Nothing here comes from the game. Numbers are worked in `f64` and written as `f32`, as the JavaScript did.
 
-use std::collections::HashMap;
 use std::path::Path;
 
+use content::assets::resfile::Writer;
 use serde_json::Value;
 
 /// The rate the game plays an animation's frames at: 60 a second, as it runs (a clip of a glTF's seconds written at 30
@@ -332,71 +332,6 @@ pub(crate) fn sample_gltf(g: &Gltf, fps: f64, file: &str) -> Result<Vec<Anim>, S
     Ok(out)
 }
 
-// ---- the dictionary's radix tree (nn::util::ResDic) ----
-
-/// Bit `i` of a key: bit `i % 8` of its byte `len - 1 - i / 8` (0 past its start).
-fn key_bit(key: &[u8], i: i32) -> u8 {
-    let at = key.len() as i64 - 1 - i64::from(i >> 3);
-    usize::try_from(at).ok().and_then(|a| key.get(a)).map_or(0, |b| (b >> (i & 7)) & 1)
-}
-
-fn first_diff(a: &[u8], b: &[u8]) -> i32 {
-    let n = a.len().max(b.len()) * 8;
-    (0..n as i32).find(|&i| key_bit(a, i) != key_bit(b, i)).unwrap_or(-1)
-}
-
-/// A dictionary's node: the bit it tests, its children.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Node {
-    bit: i32,
-    left: u16,
-    right: u16,
-}
-
-/// The nodes of a dictionary of names (node 0 the root, node k + 1 name k).
-fn res_dic(names: &[&str]) -> Result<Vec<Node>, String> {
-    let mut nodes = vec![Node { bit: -1, left: 0, right: 0 }];
-    let mut keys: Vec<&[u8]> = vec![b""];
-    let node_no = |n: usize| u16::try_from(n).map_err(|_| "too many names for a dictionary".to_string());
-    for (k, name) in names.iter().enumerate() {
-        let key = name.as_bytes();
-        if names[..k].contains(name) {
-            return Err(format!("the name {name} is in the dictionary twice"));
-        }
-        let child = |nodes: &[Node], n: usize| -> usize {
-            let nd = nodes[n];
-            usize::from(if n == 0 || key_bit(key, nd.bit) == 0 { nd.left } else { nd.right })
-        };
-        let (mut prev, mut cur) = (0usize, usize::from(nodes[0].left));
-        while nodes[cur].bit > nodes[prev].bit {
-            prev = cur;
-            cur = child(&nodes, cur);
-        }
-        let bit = first_diff(keys[cur], key);
-        let (mut prev, mut cur) = (0usize, usize::from(nodes[0].left));
-        while nodes[cur].bit > nodes[prev].bit && nodes[cur].bit < bit {
-            prev = cur;
-            cur = child(&nodes, cur);
-        }
-        let me = node_no(nodes.len())?;
-        let cur16 = node_no(cur)?;
-        nodes.push(if key_bit(key, bit) == 1 {
-            Node { bit, left: cur16, right: me }
-        } else {
-            Node { bit, left: me, right: cur16 }
-        });
-        keys.push(key);
-        if prev == 0 {
-            nodes[0].left = me;
-        } else if key_bit(key, nodes[prev].bit) == 1 {
-            nodes[prev].right = me;
-        } else {
-            nodes[prev].left = me;
-        }
-    }
-    Ok(nodes)
-}
-
 // ---- the file ----
 
 /// A bone's flag: its rotation is a quaternion (the base value and one curve of four values a key). Without it the game
@@ -411,43 +346,8 @@ fn constant(v: &[Vec<f64>]) -> bool {
     v.iter().all(|x| x.iter().zip(&v[0]).all(|(c, c0)| (c - c0).abs() < 1e-6))
 }
 
-/// The file being written: its bytes, the pointers the relocation table lists, the names to put in the pool.
-struct Out {
-    b: Vec<u8>,
-    ptrs: Vec<usize>,
-    str_refs: Vec<(usize, String)>,
-}
-
-impl Out {
-    fn alloc(&mut self, k: usize, align: usize) -> usize {
-        let at = self.b.len().next_multiple_of(align);
-        self.b.resize(at + k, 0);
-        at
-    }
-    fn put(&mut self, at: usize, bytes: &[u8]) {
-        self.b[at..at + bytes.len()].copy_from_slice(bytes);
-    }
-    fn u16(&mut self, at: usize, v: u16) {
-        self.put(at, &v.to_le_bytes());
-    }
-    fn u32(&mut self, at: usize, v: u32) {
-        self.put(at, &v.to_le_bytes());
-    }
-    fn f32(&mut self, at: usize, v: f64) {
-        self.put(at, &(v as f32).to_le_bytes());
-    }
-    fn ptr(&mut self, at: usize, v: usize) {
-        self.put(at, &(v as u64).to_le_bytes());
-        self.ptrs.push(at);
-    }
-    fn str(&mut self, at: usize, s: &str) {
-        self.str_refs.push((at, s.to_owned()));
-        self.ptrs.push(at);
-    }
-}
-
-fn u32_of(n: usize) -> Result<u32, String> {
-    u32::try_from(n).map_err(|_| "the animation file is past 4 GiB".to_string())
+fn f32(o: &mut Writer, at: usize, v: f64) {
+    o.put(at, &(v as f32).to_le_bytes());
 }
 
 /// One curve: the bit its flag is, its offset in the bone's values, and its keys (values, or quaternions).
@@ -463,16 +363,8 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
     if anims.is_empty() || anims.len() > 4096 {
         return Err("an animation file holds 1 to 4096 animations".into());
     }
-    let mut o = Out { b: Vec::new(), ptrs: Vec::new(), str_refs: Vec::new() };
-    o.alloc(0xf0, 8);
-    o.put(0, b"FRES    ");
-    o.u32(8, 0x000a_0400);
-    o.u16(0xc, 0xfeff);
-    o.b[0xe] = 3;
-    o.str(0x20, name);
-    let fska = o.alloc(0x50 * anims.len(), 8);
-    o.ptr(0x58, fska);
-    o.u16(0xe2, anims.len() as u16);
+    let mut o = Writer::new(name);
+    let fska = o.animations(anims.len() as u16);
     for (ai, an) in anims.iter().enumerate() {
         let a = fska + 0x50 * ai;
         o.put(a, b"FSKA");
@@ -484,7 +376,7 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
             return Err(format!("animation {}: 1 to 1024 bones", an.name));
         }
         let bind = o.alloc(2 * nb, 8);
-        o.b[bind..bind + 2 * nb].fill(0xff); // (bound by name when it plays)
+        o.put(bind, &vec![0xff; 2 * nb]); // (bound by name when it plays)
         o.ptr(a + 0x20, bind);
         let bone_at = o.alloc(0x38 * nb, 8);
         o.ptr(a + 0x28, bone_at);
@@ -508,7 +400,7 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
             }
             let base = o.alloc(4 * vals.len(), 8);
             for (i, x) in vals.iter().enumerate() {
-                o.f32(base + 4 * i, *x);
+                f32(&mut o, base + 4 * i, *x);
             }
             o.ptr(p + 0x10, base);
             // (the curves: scale x, y, z, the rotation, translation x, y, z; each only where it moves)
@@ -562,10 +454,10 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
                 flags |= TRANSLATE_ZERO;
             }
             o.u32(p + 0x28, flags);
-            o.b[p + 0x2c] = 3;
-            o.b[p + 0x2d] = 4;
-            o.b[p + 0x2e] = list.len() as u8;
-            o.b[p + 0x2f] = (if bone.s.is_some() { 3 } else { 0 }) + (if bone.r.is_some() { 4 } else { 0 });
+            o.put(p + 0x2c, &[3]);
+            o.put(p + 0x2d, &[4]);
+            o.put(p + 0x2e, &[list.len() as u8]);
+            o.put(p + 0x2f, &[(if bone.s.is_some() { 3 } else { 0 }) + (if bone.r.is_some() { 4 } else { 0 })]);
             o.u32(p + 0x30, curves);
             if !list.is_empty() {
                 let cur = o.alloc(0x30 * list.len(), 8);
@@ -582,7 +474,7 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
                     for f in 0..n {
                         if let Some(q) = &c.q {
                             for (i, x) in q[f].iter().enumerate() {
-                                o.f32(keys + 16 * f + 4 * i, *x);
+                                f32(&mut o, keys + 16 * f + 4 * i, *x);
                             }
                         } else if let Some(v) = &c.v {
                             // (a value and its slope a frame: the mean of the slopes beside it, the ends' own)
@@ -593,16 +485,16 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
                             } else {
                                 (v[f + 1] - v[f - 1]) / 2.0
                             };
-                            o.f32(keys + 8 * f, v[f]);
-                            o.f32(keys + 8 * f + 4, slope);
+                            f32(&mut o, keys + 8 * f, v[f]);
+                            f32(&mut o, keys + 8 * f + 4, slope);
                         }
                     }
                     o.ptr(h + 8, keys);
                     o.u16(h + 0x10, if c.q.is_some() { 0x4081 } else { 0x4001 }); // (frames 16-bit, keys float)
                     o.u16(h + 0x12, n as u16);
                     o.u32(h + 0x14, c.off);
-                    o.f32(h + 0x18, 0.0);
-                    o.f32(h + 0x1c, an.frames as f64);
+                    f32(&mut o, h + 0x18, 0.0);
+                    f32(&mut o, h + 0x1c, an.frames as f64);
                     baked += 16 * n as u32;
                 }
             }
@@ -613,73 +505,8 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
         o.u32(a + 0x48, baked); // (UNCONFIRMED: the game's rule for this size is not known; an upper bound)
         o.u16(a + 0x4c, nb as u16);
     }
-    // the dictionary of the animations by name (a BFRES's dictionaries have no magic)
     let names: Vec<&str> = anims.iter().map(|a| a.name.as_str()).collect();
-    let nodes = res_dic(&names)?;
-    let dic = o.alloc(8 + 16 * nodes.len(), 8);
-    o.u32(dic + 4, anims.len() as u32);
-    for (i, nd) in nodes.iter().enumerate() {
-        o.put(dic + 8 + 16 * i, &nd.bit.to_le_bytes());
-        o.u16(dic + 12 + 16 * i, nd.left);
-        o.u16(dic + 14 + 16 * i, nd.right);
-        o.str(dic + 16 + 16 * i, if i == 0 { "" } else { names[i - 1] });
-    }
-    o.ptr(0x60, dic);
-    // the string pool: an empty string in its count's padding, then each name once
-    let pool = o.alloc(0x18, 8);
-    o.put(pool, b"_STR");
-    let mut strings: HashMap<String, usize> = HashMap::from([(String::new(), pool + 0x14)]);
-    let refs = o.str_refs.clone();
-    for (_, s) in &refs {
-        if strings.contains_key(s) {
-            continue;
-        }
-        let at = o.alloc(2 + s.len() + 1, 2);
-        o.u16(at, u16::try_from(s.len()).map_err(|_| "a name too long".to_string())?);
-        o.put(at + 2, s.as_bytes());
-        strings.insert(s.clone(), at);
-    }
-    let pool_end = (o.b.len() + 1) & !1;
-    o.alloc(0, 2);
-    o.u32(pool + 0x10, u32_of(strings.len() - 1)?);
-    for (at, s) in &refs {
-        let v = strings[s];
-        o.put(*at, &(v as u64).to_le_bytes());
-    }
-    o.u32(0x10, u32_of(strings[name] + 2)?);
-    // (the pool's offset in 16 bits: past 64 KiB only its low bits, as the game's own large animation files have)
-    o.u16(0x16, (pool & 0xffff) as u16);
-    o.ptr(0xd0, pool + 0x14);
-    o.u32(0xd8, u32_of(pool_end - pool)?);
-    // the relocation table: one section of every pointer (and the game's five empty ones after it), a pointer an entry
-    let count = o.ptrs.len();
-    let rlt = o.alloc(0x10 + 6 * 0x18 + 8 * count, 8);
-    o.put(pool + 8, &((rlt - pool) as u64).to_le_bytes());
-    o.put(rlt, b"_RLT");
-    let rlt32 = u32_of(rlt)?;
-    o.u32(rlt + 4, rlt32);
-    o.u32(rlt + 8, 6);
-    let mut ptrs = o.ptrs.clone();
-    ptrs.sort_unstable();
-    o.u32(rlt + 0x18, 0); // (section 0: from the start to the table, every entry)
-    o.u32(rlt + 0x1c, rlt32);
-    o.u32(rlt + 0x20, 0);
-    o.u32(rlt + 0x24, u32_of(count)?);
-    for k in 1..6 {
-        let s = rlt + 0x10 + 0x18 * k;
-        o.u32(s + 8, rlt32);
-        o.u32(s + 0x10, u32_of(count)?);
-    }
-    for (i, at) in ptrs.iter().enumerate() {
-        let e = rlt + 0x10 + 6 * 0x18 + 8 * i;
-        o.u32(e, u32_of(*at)?);
-        o.u16(e + 4, 1);
-        o.b[e + 6] = 1;
-    }
-    o.u32(0x18, rlt32);
-    let len = u32_of(o.b.len())?;
-    o.u32(0x1c, len);
-    Ok(o.b)
+    o.finish(name, &names)
 }
 
 /// The name a file's animations take by default: its file's name without `.anim.bfres` (or `.anim.bfres.zs`).
@@ -812,16 +639,6 @@ mod tests {
         assert_ne!(flags[1] & QUATERNION, 0, "the bone held turned");
         assert_eq!(flags[2] & QUATERNION, 0, "the bone with no rotation");
         assert_eq!(content::assets::anim_check(&b, None).expect("the game's reader takes it").count, 1);
-    }
-
-    #[test]
-    fn the_dictionary_of_one_and_of_several() {
-        let one = res_dic(&["Wait"]).expect("one");
-        assert_eq!(one.len(), 2);
-        assert_eq!(one[0].left, 1);
-        let many = res_dic(&["Wait", "Walk", "Run", "Jump"]).expect("several");
-        assert_eq!(many.len(), 5);
-        assert!(res_dic(&["A", "A"]).is_err());
     }
 
     #[test]

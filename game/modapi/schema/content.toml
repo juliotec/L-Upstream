@@ -113,8 +113,8 @@ export type ContentActor = {
   readonly range?: ContentRange;
 };
 /** An animation file an actor gets: a file of the mod's (`.anim.bfres`, as `Longshot.exe mod anim` makes them from glTF, or
- *  `.anim.bfres.zs`); one of the game's by name (`game`: `Model/<name>.anim.bfres.zs`); one that an asset patch or an
- *  alias of the mod's makes on the player's PC, by name (`made`, the same path: left out, and said in the log, when it
+ *  `.anim.bfres.zs`); one of the game's by name (`game`: `Model/<name>.anim.bfres.zs`); one that `animationFile`, an
+ *  asset patch or an alias of the mod's makes on the player's PC, by name (`made`, the same path: left out, and said in the log, when it
  *  was not made); or every one of another game actor's that the actor lacks (`from`), such as a body's of the same skeleton that
  *  can walk. */
 export type ContentAnimation = string | ({ readonly order?: "first" | "last" } & (
@@ -508,6 +508,28 @@ export type ContentAlias = {
    *  `from` does (and not when it does not). */
   readonly to: string;
 };
+/** An animation file of the mod's own, made on the player's PC of clips of the game's: the mod ships nothing of them
+ *  (docs/modding/assets.md#clips-of-the-games-animationfile). */
+export type ContentAnimationFile = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24 (not another animation file's). */
+  readonly id: string;
+  /** Its clips, 1 to 256, from at most 16 of the game's animation files. */
+  readonly clips: readonly ContentClip[];
+};
+/** A clip of the game's: its skeletal animation, with its events (footsteps, weapon trails). */
+export type ContentClip = {
+  /** The mod's own name for it. Left out, it keeps the name it has: in an actor's `animations` with `order: "last"` it
+   *  then plays wherever the actor plays its own clip of that name. */
+  readonly id?: string;
+  /** The game's animation file it is in, by name: `"Enemy_MiddleBoss_GerudoThief_Animation"` for
+   *  `Model/Enemy_MiddleBoss_GerudoThief_Animation.anim.bfres.zs`. */
+  readonly game: string;
+  /** Its name in that file, in the file's own capital and small letters. */
+  readonly clip: string;
+  /** What its root bone's scale is multiplied by, along the bone's x, y and z, each 0.01 to 100: the character's size
+   *  while the clip plays. */
+  readonly rootScale?: readonly [number, number, number];
+};
 /** A typed patch: the JSON of a file of a mod's `patches/` folder (docs/modding/files.md), one kind of ops a patch.
  *  `from`: the file the target is made from, as the mods' patches leave it, when neither the game nor a mod has the
  *  target (a new file, the game's left as it is): an event flow of the mod's own, made from one of the game's (not with
@@ -678,10 +700,11 @@ contexts = ["content"]
 doc = """A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, \
 with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its \
 textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the \
-game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that an \
-asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A character's `name`, \
-what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` Link has with it is \
-`content.actor.talk`'s, and the entries of its game parameters (`gameParams`) `content.actor.gameParams`'s."""
+game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's), or one that \
+`animationFile`, an asset patch or an alias of the mod's makes (`content.actor.madeAnimations`: `{ made }`). A \
+character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s; the `talk` \
+Link has with it is `content.actor.talk`'s, and the entries of its game parameters (`gameParams`) \
+`content.actor.gameParams`'s."""
 params = [
   { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, gameParams?, scripts?, talk? }` (docs/modding/content.md#actors)" },
 ]
@@ -891,6 +914,23 @@ params = [
 ]
 ts = "alias(def: ContentAlias): string"
 returns = { type = "string", doc = "The path it is served at (`to`), as given." }
+
+[[function]]
+name = "animationFile"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """An animation file of the mod's own, made of clips of the game's animation files on the player's PC, so the mod ships \
+nothing of them: each clip's skeletal animation copied, with its events (footsteps, weapon trails), under a name of the \
+mod's (`id`) or its own, its root bone's scale multiplied by `rootScale` where the mod gives one. An actor gets the file by the name this \
+gives back: `animations: [{ made: moves }]`. The clips are the game's own, whatever other mods change of its files. A clip \
+that cannot be copied is left out, and the log says which and why: the rest is made. \
+(docs/modding/assets.md#clips-of-the-games-animationfile)"""
+params = [
+  { name = "def", type = "value", doc = "The animation file: `{ id, clips: [{ id?, game, clip, rootScale? }] }` (docs/modding/assets.md#clips-of-the-games-animationfile)" },
+]
+ts = "animationFile(def: ContentAnimationFile): string"
+returns = { type = "string", doc = "The file's name, such as `M1a2b3c4d_BossMoves`, for an actor's `animations`." }
 
 [[function]]
 name = "path"

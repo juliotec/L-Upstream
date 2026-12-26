@@ -408,7 +408,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/memory` | The unsafe tier (spec 8.3, 12.4): the running game's memory by address. | `read`, `write`, `regions` | `memory.read`, `memory.write` | [longshot/memory](reference.md#longshotmemory) |
 | `longshot/romfs` | The game's own files (its RomFS) as the game is served them, the mods' layers included (spec 6.1, 12.5): read by path, with a size cap. | `read`, `size`, `load` | `romfs.read` | [longshot/romfs](reference.md#longshotromfs) |
 | `longshot/hooks` | The unsafe tier's hooks (spec 8.3): the mod's own sites, declared in its `sites.toml` and built into the game by Restart to apply, heard here. | `listen`, `sites`, `publish`, `setRules`, `captures`, `call`, `setValue` | `hooks.call`, `hooks.observe`, `hooks.unsafe` | [longshot/hooks](reference.md#longshothooks) |
-| `longshot/content` | The content stage (spec 6.2): what a mod adds to the game (items, actors, models, placements, texts, flags, behaviour trees), declared once by its `content` module while the game starts; and, from a mod's entry, facts read from the game's data after the mods' changes (`read`). | `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read` | `content.add`, `content.patch`, `content.read` | [longshot/content](reference.md#longshotcontent) |
+| `longshot/content` | The content stage (spec 6.2): what a mod adds to the game (items, actors, models, placements, texts, flags, behaviour trees), declared once by its `content` module while the game starts; and, from a mod's entry, facts read from the game's data after the mods' changes (`read`). | `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read` | `content.add`, `content.patch`, `content.read` | [longshot/content](reference.md#longshotcontent) |
 | `longshot/audio` | The mod's own sounds: WAV and Ogg Vorbis files of its folder, played over the game's sound, as they are or placed in the world (at a point, or on an actor) and heard from the camera. | `load`, `setGroupVolume`, `duck`, `play`, `playAt`, `playOn`, `routeToPad` | `audio`, `audio.game`, `audio.pad` | [longshot/audio](reference.md#longshotaudio) |
 | `longshot/files` | The mod's own files, read-only and with no permission: its data beside its scripts (JSON, text, bytes), read off the game's thread, and the files it has (`list`, `exists`, `size`). | `text`, `bytes`, `json`, `textSync`, `bytesSync`, `list`, `exists`, `size` | `none` | [longshot/files](reference.md#longshotfiles) |
 | `longshot/mods` | Other mods (spec 9.8): their exports (`import ... from "mod:owner/name"`, or `load()` for an optional one), their events, registries several mods add to, and claims. | [mods-together.md](mods-together.md) | `mods.inspect`, `mods.control` | [longshot/mods](reference.md#longshotmods) |
@@ -1004,6 +1004,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `content.actor.madeAnimations`,
 `content.actor.talk`,
 `content.alias`,
+`content.animationFile`,
 `content.change`,
 `content.changeActor`,
 `content.changeActor.gameParams`,

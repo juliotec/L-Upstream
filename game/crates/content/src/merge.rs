@@ -204,6 +204,9 @@ impl crate::asset_patch::Files for AssetFiles<'_> {
     }
 }
 
+/// A game file to be read, on any thread ([`Rom::game_original_later`]).
+pub type Later = Box<dyn FnOnce() -> Option<host_sys::romfs::Bytes> + Send>;
+
 /// What the step reads and writes: the game's RomFS, the mods' files and the cache. [`HostRom`] is the game's; tests
 /// give their own.
 pub trait Rom {
@@ -225,6 +228,11 @@ pub trait Rom {
     /// text archive), which a patch made from the player's game does not know. The default is [`Rom::game`].
     fn game_original(&self, rel: &str) -> Option<Vec<u8>> {
         self.game(rel)
+    }
+    /// [`Rom::game_original`] when what this gives is called, on any thread. The default reads the file now.
+    fn game_original_later(&self, rel: &str) -> Later {
+        let file = self.game_original(rel);
+        Box::new(move || file.map(Into::into))
     }
     /// A folder of the game's RomFS: each entry's name and whether it is a folder; `None` when there is none.
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>>;
@@ -350,6 +358,15 @@ impl Rom for HostRom {
             host_sys::romfs::read_zs(&spelled, PART_MAX)
         } else {
             host_sys::romfs::read(&spelled, PART_MAX)
+        }
+    }
+    fn game_original_later(&self, rel: &str) -> Later {
+        let Some(spelled) = host_sys::romfs::case(rel) else { return Box::new(|| None) };
+        let file = host_sys::romfs::Later::new(&spelled);
+        if is_zs(&spelled) {
+            Box::new(move || file.zs_bytes(PART_MAX))
+        } else {
+            Box::new(move || file.read(PART_MAX).map(Into::into))
         }
     }
     fn host(&self, path: &Path, zs: bool) -> Option<Vec<u8>> {
@@ -3094,8 +3111,8 @@ impl Step<'_, '_, '_> {
                         other.unwrap_or_default()
                     ),
                     _ if made.contains(&rel) && !self.named(&rel) => format!(
-                        "{rel} is not there, and the actor does without it: no patch, alias or file of the mod's made \
-                         it (a line above says why, when one was refused)"
+                        "{rel} is not there, and the actor does without it: no animationFile, patch, alias or file of \
+                         the mod's made it (a line above says why, when one was refused)"
                     ),
                     None => format!("{rel} is not there"),
                     Some((b, _)) => match crate::assets::anim_check(&b, model.as_deref()) {
@@ -7223,6 +7240,25 @@ mod tests {
         assert_eq!(rom.host_hash(&path), Some((bytes.len() as u64, mix(SEED, &bytes))));
         assert_eq!(rom.host_hash(&dir.join("none")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A game file read later, on another thread, is what a read now gives: a `.zs`, a plain one, none.
+    #[test]
+    fn a_game_file_read_later_is_the_one_read_now() {
+        host_sys::fake::reset();
+        host_sys::fake::put_romfs("Model/Boss.anim.bfres.zs", b"its clips");
+        host_sys::fake::put_romfs("Data/plain.bin", b"as it is");
+        let rom = HostRom::new();
+        for (rel, there) in [
+            ("Model/Boss.anim.bfres.zs", Some(&b"its clips"[..])),
+            ("Data/plain.bin", Some(b"as it is")),
+            ("Data/none.bin", None),
+        ] {
+            assert_eq!(rom.game_original(rel).as_deref(), there, "{rel}");
+            let later = rom.game_original_later(rel);
+            let read = std::thread::spawn(move || later().map(|b| b.to_vec())).join().unwrap();
+            assert_eq!(read.as_deref(), there, "{rel}");
+        }
     }
 
     /// Two runs of the game write the same file at once: each has a file of its own until it is whole, so what one put

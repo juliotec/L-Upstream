@@ -367,6 +367,9 @@ declare module "longshot/testing" {
           readonly IsAdjustPosAndDirToPoint?: boolean } }[] } }[];
     readonly flags?: readonly { readonly op: "add"; readonly name: string; readonly kind: string; readonly saved?: true }[];
     readonly from?: string;
+    /** An animation file of the game's clips (content.animationFile): each clip, and its name in the file. */
+    readonly clips?: readonly { readonly game: string; readonly clip: string; readonly name: string;
+      readonly rootScale: readonly number[] }[];
   }
 
   /** An actor as a test places it in the fake game (setActor): what the game's tree would hold. */

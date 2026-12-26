@@ -586,6 +586,9 @@ impl ContentApi for Services {
     fn alias(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("alias", def.as_str())
     }
+    fn animation_file(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("animationFile", def.as_str())
+    }
     fn path(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("path", def.as_str())
     }

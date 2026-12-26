@@ -11,7 +11,8 @@
 //! same at every start and on every PC ([`word`]). A new actor's (or item's) game name is `<category>_<word>_<id>`:
 //! the category is the first part of the actor it copies, up to its first '_' (Obj, Enemy, Npc, Item...; "Mod" when it
 //! has none). An item copied from Obj_ can use `lateName` to take the category Zed and sort after Pouch_ rows. At
-//! most 63 bytes in all, as the game's longest names. A model's name is `<word>_<id>`; a message file's
+//! most 63 bytes in all, as the game's longest names. A model's name is `<word>_<id>`, an animation file's too, and a
+//! clip of it with an id of its own `<word>_<the file's id>_<its id>`; a message file's
 //! `<folder>/<word>_<name>.msbt`. A placement's id is the FNV-1a 64 of "longshot content place", the mod's id, the map's
 //! file and the id, each with a NUL after it ([`place_hash`]). A flag's name is `<word>.<id>`; a saved bool64 flag's is
 //! the id of the mod's placement of its id ("0x..."), its key. A tree's name is `<word>_<id>.<kind>` (its source's
@@ -35,7 +36,8 @@
 //!   (the format [`crate::pack`] reads);
 //! - `trees/<name>.json`: each tree's changes;
 //! - `skins/...`, `romfs/...`: the mod's own files copied, or made on the player's PC by a recipe
-//!   (`bntx:<format>:<png>`, `bwav:<loop>:<file>`, `zs:<file>`);
+//!   (`bntx:<format>:<png>`, `bwav:<loop>:<file>`, `zs:<file>`); an animation file's clips copied out of the player's
+//!   own game files ([`crate::assets::clips`]), with the file of their events;
 //! - `plan.json` last: the declarations as the content module made them, read back with [`Content::from_plan`], and
 //!   the files its sync reads read ([`Content::reads`]: each RomFS path and the hash of what it was read from), which
 //!   the loader checks before it takes the plan.
@@ -52,7 +54,7 @@ pub(crate) use declare::romfs_path_ok;
 pub use declare::{is_zs, new_path_ok};
 pub use outputs::{
     GAME_ICON, Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS,
-    WAIT_CLIPS, WALK_CLIPS, animation_path,
+    WAIT_CLIPS, WALK_CLIPS, animation_events_path, animation_path,
 };
 
 use strict_json::JsonError;
@@ -143,10 +145,12 @@ pub enum Kind {
     Schedule,
     /// `content.alias`: one of the player's own game files served at another RomFS path.
     Alias,
+    /// `content.animationFile`: an animation file of the mod's own, made of clips of the game's.
+    AnimationFile,
 }
 
 impl Kind {
-    const ALL: [Kind; 17] = [
+    const ALL: [Kind; 18] = [
         Kind::Item,
         Kind::Actor,
         Kind::Model,
@@ -164,6 +168,7 @@ impl Kind {
         Kind::Patrol,
         Kind::Schedule,
         Kind::Alias,
+        Kind::AnimationFile,
     ];
 
     /// Its name as the content module and the plan write it ("item", "changeActor" ...).
@@ -187,6 +192,7 @@ impl Kind {
             Kind::Patrol => "patrol",
             Kind::Schedule => "schedule",
             Kind::Alias => "alias",
+            Kind::AnimationFile => "animationFile",
         }
     }
 

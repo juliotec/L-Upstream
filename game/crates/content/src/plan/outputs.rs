@@ -7,11 +7,12 @@ use super::curve;
 use super::declare::{
     Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, anim_made, hex_color, holds_hands,
     icon_file, model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files, path_knots, path_stops,
-    place_file, range_of, ref_stem, routine_actions, routine_door, routine_spot, routine_states, schedule_file,
-    skin_file, skin_format, texture_name_of,
+    place_file, range_of, ref_stem, root_scale, routine_actions, routine_door, routine_spot, routine_states,
+    schedule_file, skin_file, skin_format, texture_name_of,
 };
 use super::raw::Src;
 use super::{Content, Decl, Kind, WAIT_FRAMES, anchor_hash, count, path_hash, path_point_hash, place_hash, str_field};
+use crate::assets::clips::Pick;
 use crate::byml::{Document, Node};
 use crate::json::{self, Escapes, Json, fmt_g};
 
@@ -85,6 +86,12 @@ pub trait GameFiles {
 #[must_use]
 pub fn animation_path(name: &str) -> String {
     format!("Model/{name}.anim.bfres.zs")
+}
+
+/// The path of the events of an animation file's clips, by the animation file's name.
+#[must_use]
+pub fn animation_events_path(name: &str) -> String {
+    format!("AnimationEvent/Animation/{name}.anim.baev.zs")
 }
 
 /// What starts the `from` of an item's icon made of the game's: the RomFS path of the game's file after it, served with its
@@ -218,7 +225,7 @@ pub struct GameModel {
 }
 
 /// One output file's content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum OutputFile {
     /// Its bytes.
     Bytes(Vec<u8>),
@@ -228,10 +235,19 @@ pub enum OutputFile {
         /// The path or recipe.
         from: String,
     },
+    /// An animation file made of clips of the game's ([`crate::assets::clips::make`]), and beside it their events'.
+    Clips {
+        /// The mod's id for it, which the log says.
+        id: String,
+        /// Where its events go in the stage's folder, when a clip has any.
+        events: String,
+        /// The clips.
+        picks: Vec<Pick>,
+    },
 }
 
 /// One output: its path in the stage's folder and its content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Output {
     /// The path ("patches/rows-ActorInfo.json").
     pub path: String,
@@ -2062,7 +2078,11 @@ impl Content {
     fn aliases(&self, o: &mut Out<'_>) {
         for e in self.decls.iter().filter(|e| e.kind == Kind::Alias) {
             let path = format!("romfs/{}", e.name);
-            if o.files.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
+            let taken = |f: &Output| {
+                f.path.eq_ignore_ascii_case(&path)
+                    || matches!(&f.file, OutputFile::Clips { events, .. } if events.eq_ignore_ascii_case(&path))
+            };
+            if o.files.iter().any(taken) {
                 continue;
             }
             o.copy(path, format!("game:{}", str_field(&e.json, "from").unwrap_or_default()));
@@ -2091,7 +2111,22 @@ impl Content {
         }
     }
 
-    /// The mod's own files the outputs copy (or make by a recipe).
+    /// An animation file's clips, each under its name in the made file.
+    fn picks(e: &Decl) -> Vec<Pick> {
+        let text = |m: &Json, k: &str| str_field(m, k).unwrap_or_default().to_owned();
+        let clips = e.json.get("clips").and_then(Json::as_array).unwrap_or_default();
+        clips
+            .iter()
+            .map(|m| Pick {
+                game: text(m, "game"),
+                clip: text(m, "clip"),
+                name: str_field(m, "id").map_or_else(|| text(m, "clip"), |id| format!("{}_{id}", e.name)),
+                root_scale: root_scale(m).unwrap_or([1.0; 3]),
+            })
+            .collect()
+    }
+
+    /// The mod's own files the outputs copy (or make by a recipe), and those made of the game's clips.
     fn assets(&self, o: &mut Out<'_>) {
         for e in &self.decls {
             if e.kind.packed() {
@@ -2116,6 +2151,14 @@ impl Content {
                 }
             }
             match e.kind {
+                Kind::AnimationFile => o.files.push(Output {
+                    path: format!("romfs/{}", animation_path(&e.name)),
+                    file: OutputFile::Clips {
+                        id: e.id.clone(),
+                        events: format!("romfs/{}", animation_events_path(&e.name)),
+                        picks: Self::picks(e),
+                    },
+                }),
                 Kind::Sound => {
                     // (the mod's sound made the game's stream: "bwav:<loop>:<file>")
                     o.copy(format!("romfs/Sound/Resource/Stream/{}.bwav", e.name), sound_from(e));
@@ -3099,7 +3142,7 @@ mod tests {
     fn output<'o>(out: &'o [Output], path: &str) -> &'o [u8] {
         match &out.iter().find(|o| o.path == path).unwrap_or_else(|| panic!("no {path}")).file {
             OutputFile::Bytes(b) => b,
-            OutputFile::Copy { .. } => panic!("{path} is a copy"),
+            OutputFile::Copy { .. } | OutputFile::Clips { .. } => panic!("{path} is no bytes of the plan's"),
         }
     }
 

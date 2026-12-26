@@ -35,15 +35,18 @@
 //!
 //! With no mod that has a content module, nothing here runs (and `game_init` makes no services for it).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+use content::assets::clips;
 pub(super) use content::fnv::{SEED, mix, mix_str};
 use content::merge::{Rom, put};
-use content::plan::{Content, Game, GameFiles, GameModel, GameSchedule, Output, OutputFile};
+use content::plan::{
+    Content, Game, GameFiles, GameModel, GameSchedule, Output, OutputFile, animation_events_path, animation_path,
+};
 
 use super::view::StageView;
 use super::{Loader, RowKind, log, warn};
@@ -65,7 +68,7 @@ const MADE_DIR: &str = "made";
 const MADE_FILE: &str = "made.txt";
 /// Outputs of earlier versions, or of mods that are off, that are kept: the newest.
 const KEPT: usize = 4;
-/// Images made at once, at most.
+/// Images made at once, at most, and game files unpacked for an animation file ([`make_clips`]).
 const WORKERS: usize = 8;
 /// Bytes of finished images that wait to be written past which a worker starts no other image, unless the next to be
 /// written is its own. Each worker may finish the one it is at, so at most this and an image a worker wait (a 4096 x
@@ -385,6 +388,26 @@ fn made_key(
     Some(format!("{:016x}", stamps.get(of)?.as_ref()?.mix(key)))
 }
 
+/// What an animation file of the game's clips is made of: the picks, and the game's files by its build and their sizes,
+/// so that one made before is found with none of them read.
+fn clips_key(rom: &dyn Rom, rel: &str, picks: &[clips::Pick]) -> u64 {
+    let mut key = mix(mix_str(SEED, "longshot content clips"), &clips::VERSION.to_le_bytes());
+    key = mix_str(mix_str(key, rel), &rom.game_build());
+    for p in picks {
+        key = mix_str(mix_str(mix_str(key, &p.game), &p.clip), &p.name);
+        key = p.root_scale.iter().fold(key, |key, s| mix(key, &s.to_le_bytes()));
+    }
+    for game in picks.iter().map(|p| p.game.as_str()).collect::<BTreeSet<_>>() {
+        for file in [animation_path(game), animation_events_path(game)] {
+            key = match rom.game_size(&file) {
+                Some(n) => mix(mix_str(key, "game file"), &n.to_le_bytes()),
+                None => mix_str(key, "no game file"),
+            };
+        }
+    }
+    key
+}
+
 /// The game's stream a sound's output replaces, by the output's path.
 fn game_stream(rel: &str) -> &str {
     rel.strip_prefix("romfs/").unwrap_or(rel)
@@ -637,7 +660,72 @@ fn plan_stamp() -> String {
 
 /// The folders the outputs are in, by their paths in the stage's folder, with those above them (`""`: the stage's own).
 fn folders_of(outputs: &[Output]) -> BTreeSet<&Path> {
-    outputs.iter().filter(|o| out_ok(&o.path)).flat_map(|o| Path::new(&o.path).ancestors().skip(1)).collect()
+    outputs
+        .iter()
+        .filter(|o| out_ok(&o.path))
+        .flat_map(|o| {
+            let beside = if let OutputFile::Clips { events, .. } = &o.file { Some(events) } else { None };
+            [Some(&o.path), beside].into_iter().flatten()
+        })
+        .flat_map(|p| Path::new(p).ancestors().skip(1))
+        .collect()
+}
+
+/// An animation file's clips copied out of the player's own game files. A file that is there and cannot be read now is
+/// made again at the next start (`again`); one the game has not is a note, as a clip it has not is.
+///
+/// Unpacking the game's files is most of the work (the largest are 20 to 50 MB), so those after the one being copied from
+/// are unpacked meanwhile, each on a thread. No more than [`WORKERS`] are held, that one among them: up to about 400 MB.
+/// When one cannot be read, it is read once more and the rest one at a time.
+fn make_clips(rom: &dyn Rom, picks: &[clips::Pick], again: &mut bool, inside: &str) -> clips::Made {
+    // (in the order `clips::make` asks for them)
+    let mut seen = BTreeSet::new();
+    let games: Vec<&str> = picks.iter().map(|p| p.game.as_str()).filter(|g| seen.insert(*g)).collect();
+    let files = |game: &str| [animation_path(game), animation_events_path(game)];
+    let reading = |game: &str| {
+        let later = files(game).map(|f| rom.game_original_later(&f));
+        move || later.map(|read| read())
+    };
+    let held = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(WORKERS);
+    std::thread::scope(|scope| {
+        let mut ahead = VecDeque::new();
+        let mut next = 1;
+        let donor = |game: &str| {
+            // (the first is read here, as is one no thread could start for)
+            let mine = ahead.pop_front().flatten();
+            while ahead.len() + 1 < held && next < games.len() {
+                let thread = std::thread::Builder::new().name("lsmod-read".into());
+                ahead.push_back(thread.spawn_scoped(scope, reading(games[next])).ok());
+                next += 1;
+            }
+            let read = mine.and_then(|t: std::thread::ScopedJoinHandle<'_, _>| t.join().ok());
+            let [mut clips, mut events] = read.unwrap_or_else(|| reading(game)());
+            let [clips_file, events_file] = files(game);
+            // (there and not read: the memory may be short with so many held, so once more with this one alone)
+            if [(&clips_file, &clips), (&events_file, &events)]
+                .iter()
+                .any(|(file, read)| read.is_none() && rom.game_size(file).is_some())
+            {
+                ahead.drain(..).flatten().for_each(|t| drop(t.join()));
+                next = games.len();
+                [clips, events] = reading(game)();
+            }
+            let mut there = |file: &str, read: Option<_>| match read {
+                Some(b) => Ok(Some(b)),
+                None if rom.game_size(file).is_none() => Ok(None),
+                None => {
+                    *again = true;
+                    Err(format!("the game's {file} cannot be read or decoded"))
+                }
+            };
+            let clips = there(&clips_file, clips)?.ok_or_else(|| format!("the game has no {clips_file}"))?;
+            Ok(clips::Donor { clips, events: there(&events_file, events) })
+        };
+        clips::make(inside, picks, donor).unwrap_or_else(|why| clips::Made {
+            notes: vec![format!("it is not made: {why}")],
+            ..clips::Made::default()
+        })
+    })
 }
 
 /// A path the outputs name, kept inside the stage's folder: none of its names is a link's while it is made
@@ -1025,6 +1113,9 @@ impl Loader {
             key = mix_str(key, &o.path);
             match &o.file {
                 OutputFile::Bytes(b) => key = mix(key, b),
+                OutputFile::Clips { id, picks, .. } => {
+                    key = mix(mix_str(key, id), &clips_key(rom, &o.path, picks).to_le_bytes());
+                }
                 OutputFile::Copy { from } => {
                     key = mix_str(key, from);
                     if let Some((game, _)) = game_copy(from) {
@@ -1088,12 +1179,14 @@ impl Loader {
             String::from_utf8_lossy(&notes).lines().for_each(say);
             return Some((dir, None));
         }
-        let notes = c.notes(&game);
+        let mut notes = c.notes(&game);
         notes.iter().for_each(|line| say(line));
         if !notes.is_empty() && !(disk.make_dirs(&dir) && disk.write_atomic(&notes_path, notes.join("\n").as_bytes())) {
             warn(&format!("mods: {id}: content: {} cannot be written", notes_path.display()));
         }
         let mut written = 0;
+        // (what the clips' making says is known as they are made: the notes are written again before the plan)
+        let mut kept = true;
         // (a file not written, or an alias, a mesh or a skin's image not made: its folder is left without its plan, made
         // again at the next start, as a full disk or a locked file may have stopped it; the folder's key is the files'
         // size and last write, which a file unlocked does not change)
@@ -1106,7 +1199,17 @@ impl Loader {
             .iter()
             .map(|o| match &o.file {
                 OutputFile::Copy { from } => made_key(rom, &games, &stamps, root, &o.path, from),
+                OutputFile::Clips { picks, .. } => Some(format!("{:016x}", clips_key(rom, &o.path, picks))),
                 OutputFile::Bytes(_) => None,
+            })
+            .collect();
+        // (the file of the clips' events, kept beside them: an empty one for clips that have none)
+        let event_keys: Vec<Option<String>> = outputs
+            .iter()
+            .zip(&keys)
+            .map(|(o, k)| {
+                let k = k.as_ref().filter(|_| matches!(o.file, OutputFile::Clips { .. }))?;
+                Some(format!("{:016x}", mix_str(mix_str(SEED, "longshot content clip events"), k)))
             })
             .collect();
         // (named before the first is linked: a run that sweeps beside this one keeps the made files a folder names)
@@ -1117,7 +1220,7 @@ impl Loader {
         };
         let any = keys.iter().any(Option::is_some);
         if any {
-            named(keys.iter().flatten().map(String::as_str).collect());
+            named(keys.iter().chain(&event_keys).flatten().map(String::as_str).collect());
         }
         let jobs = image_jobs(disk, &outputs, &keys, &made_dir);
         let pool = Pool::new(disk, root, jobs);
@@ -1162,13 +1265,16 @@ impl Loader {
                     }
                     if again && o.path == "plan.json" {
                         warn(&format!(
-                            "mods: {id}: content: a file was not written, or an alias, a mesh or a skin's image not \
-                             made: its outputs are made again at the next start"
+                            "mods: {id}: content: a file was not written, or an alias, an animation file, a mesh or a \
+                             skin's image not made: its outputs are made again at the next start"
                         ));
                         continue;
                     }
                     // (every name the plan speaks for on the disk before the plan: a power cut must not leave it alone)
                     if o.path == "plan.json" {
+                        if !kept && !disk.write_atomic(&notes_path, notes.join("\n").as_bytes()) {
+                            warn(&format!("mods: {id}: content: {} cannot be written", notes_path.display()));
+                        }
                         for folder in folders_of(&outputs) {
                             disk.sync_dir(&dir.join(folder));
                         }
@@ -1177,18 +1283,76 @@ impl Loader {
                     // (a file of a recipe, made before: the same file under this name)
                     let key = keys.get(n).and_then(Option::as_ref);
                     let made_file = key.map(|k| made_dir.join(k));
+                    let event_key = event_keys.get(n).and_then(Option::as_ref);
+                    let linked = |file: &Path, to: &Path| {
+                        disk.kind(file) == Some(EntryKind::File)
+                            && to.parent().is_some_and(|p| disk.make_dirs(p))
+                            && disk.link(file, to)
+                    };
+                    let events_linked = || match (&o.file, event_key) {
+                        (OutputFile::Clips { events, .. }, Some(k)) => {
+                            let file = made_dir.join(k);
+                            disk.meta(&file).is_some_and(|(n, _)| n == 0 || linked(&file, &dir.join(events)))
+                        }
+                        _ => true,
+                    };
                     if let (Some(k), Some(file)) = (key, &made_file)
-                        && disk.kind(file) == Some(EntryKind::File)
-                        && path.parent().is_some_and(|p| disk.make_dirs(p))
-                        && disk.link(file, &path)
+                        && events_linked()
+                        && linked(file, &path)
                     {
                         used.push(k);
+                        used.extend(event_key.map(String::as_str));
                         written += 1;
                         continue;
                     }
                     let made = match &o.file {
                         OutputFile::Bytes(b) => {
                             path.parent().is_some_and(|p| disk.make_dirs(p)) && put(rom, &path, b, false)
+                        }
+                        OutputFile::Clips { id: of, events, picks } => {
+                            let name = o.path.rsplit('/').next().and_then(|f| f.strip_suffix(".anim.bfres.zs"));
+                            let mut unread = false;
+                            let made = make_clips(rom, picks, &mut unread, name.unwrap_or_default());
+                            made.said.iter().for_each(|line| log(&format!("mods: {id}: content: {of}: {line}")));
+                            let whole = made.notes.is_empty();
+                            for line in made.notes.iter().map(|line| format!("{of}: {line}")) {
+                                warn(&format!("mods: {id}: content: {line}"));
+                                notes.push(line);
+                                kept = false;
+                            }
+                            // (never written in part: a run beside this one may have made it whole)
+                            if unread {
+                                warn(&format!(
+                                    "mods: {id}: content: {} is not made: a file of the game's cannot be read",
+                                    o.path
+                                ));
+                                again = true;
+                                continue;
+                            }
+                            // (no clip of it can be made: an actor that names it does without, as with any `made`)
+                            let Some(file) = made.clips else { continue };
+                            let events = made.events.map(|b| (dir.join(events), b));
+                            let write = |path: &Path, b: &[u8]| {
+                                path.parent().is_some_and(|p| disk.make_dirs(p)) && put(rom, path, b, true)
+                            };
+                            if !(events.as_ref().is_none_or(|(path, b)| write(path, b)) && write(&path, &file)) {
+                                warn(&format!("mods: {id}: content: {} is not made: {NOT_WRITTEN}", o.path));
+                                again = true;
+                                continue;
+                            }
+                            // (kept for the next version of the mod, unless there is something to say of it each time:
+                            // the clips last, so a file of them that is there has its events' beside it)
+                            if let (true, Some(k), Some(file), Some(e)) = (whole, key, &made_file, event_key)
+                                && disk.make_dirs(&made_dir)
+                                && match &events {
+                                    Some((path, _)) => disk.link(path, &made_dir.join(e)),
+                                    None => disk.write_atomic(&made_dir.join(e), b""),
+                                }
+                                && disk.link(&path, file)
+                            {
+                                used.extend([k.as_str(), e.as_str()]);
+                            }
+                            true
                         }
                         OutputFile::Copy { from } => match match image {
                             Some(image) => image.and_then(|b| {

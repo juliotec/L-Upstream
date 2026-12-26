@@ -100,6 +100,7 @@ made of it, which is what the game sees:
 | `item({ id: "Rupee7", from: "Obj_Rupee_Blue" })` | `Obj_M37444242_Rupee7` |
 | `actor({ id: "LuckyPot", from: "Obj_Pot_A_01" })` | `Obj_M37444242_LuckyPot` |
 | `model({ id: "Lantern", ... })` | `M37444242_Lantern` |
+| `animationFile({ id: "Moves", ... })` | `M37444242_Moves`, and its clip `Go`: `M37444242_Moves_Go` |
 | `place({ id: "LuckyPot1", ... })` | `0x` and 16 hex digits: the placement's id |
 | `flag({ id: "ChestOpened", kind: "bool" })` | `M37444242.ChestOpened` |
 
@@ -146,7 +147,8 @@ declared before it. It behaves as the actor it copies; what you change is its pa
   relative value (`{ $mul: 2 }`, below) changes the copy's number.
 - **`model`**: a model of yours (below), in place of the copied one.
 - **`skin`**: images of yours in place of textures of the copied model, and **`animations`**: animation files it gets: yours,
-  one your mod makes from the game's ([Assets](assets.md#an-animation-file-your-mod-makes)), or the game's own: a
+  clips picked from any of the game's ([Assets](assets.md#clips-of-the-games-animationfile)), one your mod makes from
+  the game's with a patch ([Assets](assets.md#an-animation-file-your-mod-makes)), or the game's own whole: a
   character's that has no walk, say, from one that does ([Assets](assets.md#the-games-own-animations)).
 - **`name`**, **`holds`** and **`range`**: a character's, [below](#characters).
 

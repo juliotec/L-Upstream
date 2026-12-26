@@ -101,10 +101,56 @@ pub fn read_zs(rel: &str, limit: usize) -> Option<Vec<u8>> {
     read_zs_named(rel, limit, None)
 }
 
+/// A file's bytes as the host's C gave them, not copied (a decoded file may be tens of MB), or ones of the game side's.
+#[derive(Debug)]
+pub struct Bytes(Held);
+
+#[derive(Debug)]
+enum Held {
+    Host(core::ptr::NonNull<u8>, usize),
+    Own(Vec<u8>),
+}
+
+// SAFETY: a host's buffer is this value's alone, only read through it, and freed by the C library's `free`, which any
+// thread may call. (The stand-in host keeps its buffers by thread, so with it none is handed out to go to another:
+// [`Later::zs_bytes`] gives the game side's own.)
+unsafe impl Send for Bytes {}
+
+impl core::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            // SAFETY: the host allocated n bytes there, freed only as this is dropped.
+            Held::Host(p, n) => unsafe { core::slice::from_raw_parts(p.as_ptr(), *n) },
+            Held::Own(b) => b,
+        }
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(b: Vec<u8>) -> Self {
+        Self(Held::Own(b))
+    }
+}
+
+impl Drop for Bytes {
+    fn drop(&mut self) {
+        if let Held::Host(p, _) = self.0 {
+            // SAFETY: p came from the host's allocator and is not used again.
+            unsafe { crate::host::hos_free(p.as_ptr().cast()) };
+        }
+    }
+}
+
 /// [`read_zs`], a frame that names no dictionary (its id left out, as some of the game's files are) decoded with
 /// the game's dictionary `named` (`bcett.byml.zsdic` for a map file); `None`: such a frame is not read.
 #[must_use]
 pub fn read_zs_named(rel: &str, limit: usize, named: Option<&str>) -> Option<Vec<u8>> {
+    zs_bytes(rel, limit, named).map(|b| b.to_vec())
+}
+
+/// [`read_zs_named`], the bytes where the host decoded them.
+fn zs_bytes(rel: &str, limit: usize, named: Option<&str>) -> Option<Bytes> {
     let r = crate::c_string(rel);
     let dict = named.map(crate::c_string);
     let mut n = 0usize;
@@ -118,14 +164,7 @@ pub fn read_zs_named(rel: &str, limit: usize, named: Option<&str>) -> Option<Vec
             dict.as_ref().map_or(core::ptr::null(), |d| d.as_ptr()),
         )
     };
-    if p.is_null() {
-        return None;
-    }
-    // SAFETY: p holds n bytes the host allocated for us; copied, then freed with the host's free.
-    let out = unsafe { core::slice::from_raw_parts(p, n) }.to_vec();
-    // SAFETY: p came from the host's allocator and is not used again.
-    unsafe { crate::host::hos_free(p.cast()) };
-    Some(out)
+    core::ptr::NonNull::new(p).map(|p| Bytes(Held::Host(p, n)))
 }
 
 /// The first `want` bytes of a `.zs` file decoded (fewer when it decodes to fewer), as it streams: the rest of the
@@ -210,7 +249,8 @@ pub fn zs_decode_named(z: &[u8], limit: usize, named: Option<&str>) -> Option<Ve
     Some(out)
 }
 
-/// A read of a RomFS file made later, on another thread (a mod's `romfs.load`, off the game's main thread). The
+/// A read of a RomFS file made later, on another thread (a mod's `romfs.load`, off the game's main thread; the files an
+/// animation file's clips are copied from, several at once). The
 /// host's index serves any thread; the stand-in host keeps its RomFS on the test's own thread, so a fake read
 /// takes the file's bytes when it is made, and reads those.
 #[derive(Debug)]
@@ -222,8 +262,8 @@ pub struct Later {
 }
 
 impl Later {
-    /// The read of `rel`, to be made later (the thread that makes it calls [`Later::read`] or
-    /// [`Later::read_zs`]).
+    /// The read of `rel`, to be made later (the thread that makes it calls [`Later::read`], [`Later::read_zs`] or
+    /// [`Later::zs_bytes`]).
     #[must_use]
     pub fn new(rel: &str) -> Self {
         Self {
@@ -258,6 +298,19 @@ impl Later {
         {
             let _ = named;
             self.bytes.filter(|b| b.len() <= limit)
+        }
+    }
+
+    /// The `.zs` file decoded whole ([`read_zs`]), on the thread that calls it, its bytes where the host decoded them.
+    #[must_use]
+    pub fn zs_bytes(self, limit: usize) -> Option<Bytes> {
+        #[cfg(not(feature = "fake"))]
+        {
+            zs_bytes(&self.rel, limit, None)
+        }
+        #[cfg(feature = "fake")]
+        {
+            self.bytes.filter(|b| b.len() <= limit).map(Bytes::from)
         }
     }
 }

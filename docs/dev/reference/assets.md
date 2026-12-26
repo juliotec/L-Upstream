@@ -12,6 +12,7 @@ made from the mod's own files and the player's own game the first time the game 
 | Textures (BNTX), BC7 blocks, a mod's PNG or KTX2 images | `game/crates/content/src/assets/{bntx,bc7,png,ktx2}.rs` |
 | A mod's sound made one of the game's streams (BWAV) | `game/crates/content/src/assets/bwav.rs` |
 | The output recipes (`bntx:`, `bwav:`, `zs:`; an alias's `game:` is the stage's, `make_copy`) | `game/crates/content/src/assets/recipe.rs`, `game/crates/api/src/loader/stage.rs` |
+| An animation file of the game's clips (`animationFile`): the copy, the clips' events, the writer it shares with `mod anim` | `game/crates/content/src/assets/{clips,animevents,resfile}.rs`; made by `make_clips`, `game/crates/api/src/loader/stage.rs` |
 | A mod's glTF model, drawn by the world layer (not a game file) | `game/crates/content/src/assets/gltf.rs`; [World](world.md#shapes-and-models-in-the-scene) |
 | The checks | `cargo test -p content` |
 
@@ -37,6 +38,16 @@ sRGB colour. Every other texture and byte of the model is the game's.
   swapped), the block height of a level the first's lowered to its rows. R8G8B8A8 and BC7, unorm or sRGB, are written;
   BC7 by the port of bc7enc (`bc7`).
 - **BWAV** (`bwav.rs`): DSP-ADPCM, one or two channels, with a loop; the layout is the one `host/audio_source.h` reads.
+
+- **Animations** (`clips.rs`, `resfile.rs`): a BFRES 10 with no model; each clip an FSKA record (0x50 bytes) and a block
+  of its own (bones of 0x38 bytes, their base values, curves of 0x30, the curves' frames and keys), which no other clip
+  shares. A curve's value is `key * scale (+0x24) + offset (+0x28)`; with flag 0x0800, as in nearly all, its keys start
+  with two floats, the scale and the offset of the slopes. `rootScale` multiplies all four on the root's scale curves.
+- **Animation events** (`animevents.rs`, `AnimationEvent/Animation/*.baev`): a `BFFH` header, the same in all but its
+  sizes, then a record for each clip by the FNV-1a 32 of its name, sorted; its groups, tracks (`FloorContact`,
+  `WeaponBlur`), events and their parameters. The game loads the file only for an animation file that embeds an empty
+  `LoadAnimEventSet.flag`, by the name written **inside** the animation file (`<name>.anim`), not by its path: a copy
+  under another path has the events of the file it was copied from.
 
 These were read from the game's own files on a PC with the game; each writer remakes the game's files byte for byte, or
 renames them leaving every other byte as it was, as the game-free tests check against vectors with no game data.
@@ -133,6 +144,15 @@ The world layer still draws a glTF as a static mesh of its own (`content::assets
 [world layer](world.md#shapes-and-models-in-the-scene)) as a fallback, and `content.model` takes a BFRES file the
 author made. Not yet: skinned meshes and their skeletons (a weighted shape's vertices carry bone indices and weights,
 and its skeleton the mod's bones).
+
+**Clips of the game's** (`animationFile`) are an output of the plan with no bytes, `OutputFile::Clips`: the stage copies
+them out of the player's own files (`Rom::game_original_later`, never another layer's) as it writes the mod's folder.
+Unpacking the game's files is most of that, so up to eight are unpacked at once, on threads (`make_clips`), and no more
+are in memory; when one cannot be read, it is tried once more and the rest are read one at a time. Its key (`clips_key`)
+has the picks, the game's build and the sizes of the files they come from, so a start that finds the file made reads
+none of them. The file and its events' are kept in `made/` as the mod's sounds are, and a change elsewhere in the mod
+links them; not when a clip was left out, which is added to the folder's `notes.txt` and said at each start. When a file
+of the game's is there and cannot be read, nothing is written, and the next start tries again.
 
 ## What a game run has to confirm
 

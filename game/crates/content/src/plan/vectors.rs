@@ -122,6 +122,10 @@ fn the_vectors() {
                         OutputFile::Copy { from } => {
                             Json::Object(vec![("from".to_owned(), Json::String(from.clone()))])
                         }
+                        OutputFile::Clips { .. } => {
+                            wrong.push(format!("{name}: {} is made of clips, which no vector declares", f.path));
+                            Json::Null
+                        }
                         OutputFile::Bytes(b) if f.path.ends_with(".txt") => {
                             Json::String(String::from_utf8_lossy(b).into_owned())
                         }

@@ -47,7 +47,8 @@ placement's SRTHash is not known: the FNV-1a 32 of its scale, rotation and posit
 `schedule-<n>.json`,
 `flags.json`, `patch-<n>.json`, `pouch.json`, `sounds-links.json`, `sounds-lists.json`), each new or changed actor's pack spec (`packs/`), behaviour-tree changes (`trees/`), the mod's files copied or made on the player's
 PC by a recipe (`skins/`, `romfs/`: `bntx:`, `bwav:`, `zs:`), the player's own game files an alias copies
-(`romfs/<to>` from `game:<from>`, read whole and written again, a zstd frame for a `.zs`), and `plan.json` last: a folder
+(`romfs/<to>` from `game:<from>`, read whole and written again, a zstd frame for a `.zs`), the animation files of the
+game's clips with their event files ([Assets](assets.md#models-and-animations-of-a-mod)), and `plan.json` last: a folder
 that has one is taken as made whole, so it is left out when a file of the mod's was changed while the outputs were made. Beside them, `used` is an empty file whose time says when a start last took the
 folder (written before anything else), and `made.txt` names the files of `modcache/content/made/` its outputs are links
 to: each file a recipe or an alias made, kept once by what it is made of (its recipe, its output's path, the mod's folder, and

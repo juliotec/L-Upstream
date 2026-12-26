@@ -76,7 +76,7 @@ How to do one thing, each starting with an example:
 - [Flag names](flag-names.md): the game's flags by name, by category, for trackers and achievements.
 - [Content](content.md): adding items, actors (and their components), models, placements, texts and flags.
 - [Assets](assets.md): skins (PNG images on a copied actor's model), models of your own and animations (glTF, through
-  `Longshot.exe mod anim`).
+  `Longshot.exe mod anim`; or clips of the game's, with `animationFile`).
 - [Audio](audio.md): the mod's own sounds, played as they are or placed in the world.
 - [A mod's own files](data-files.md): JSON modules (`import t from "./t.json" with { type: "json" }`) and
   `longshot/files`, its data read as text, bytes or JSON.

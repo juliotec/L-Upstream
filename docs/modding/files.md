@@ -157,8 +157,9 @@ How it is served:
 
 An asset patch can name what it is made from: up to 16 files, each one of the game's or one **another asset patch of your
 mod** makes. It then holds only what is in none of them, and the file it makes may be new, at a path the game has no file
-at. For example, an animation file with one clip of one character's and one of another's, both copied from the player's
-game.
+at. For example, an animation file with a clip of one character's and one of another's that you changed, both copied
+from the player's game (for clips as the game has them, [`animationFile`](assets.md#clips-of-the-games-animationfile)
+needs no patch).
 
 1. Write the finished file, decompressed, in `extracted-assets/`, at the path it is to have
    (`extracted-assets/Model/MyNpc_Animation.bfres`).

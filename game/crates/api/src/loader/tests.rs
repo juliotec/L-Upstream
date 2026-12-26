@@ -3752,6 +3752,12 @@ struct DiskRom {
     refuse: Arc<std::sync::Mutex<Option<String>>>,
     /// The game's build ([`content::merge::Rom::game_build`]).
     build: String,
+    /// The game's files that are there and cannot be read now.
+    unread: std::collections::BTreeSet<String>,
+    /// Files of the game that the next read of each cannot read, and those after it can.
+    unread_once: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// The game's files read ([`content::merge::Rom::game_original`]), every clone's, in their order.
+    originals: Arc<std::sync::Mutex<Vec<String>>>,
     /// The host files read, every clone's, in their order.
     host_reads: Arc<std::sync::Mutex<Vec<PathBuf>>>,
     /// Files the build made for the PC in place of the game's (a reworded text archive): what
@@ -3774,6 +3780,10 @@ impl content::merge::Rom for DiskRom {
         find(&self.reworded).or_else(|| find(&self.game))
     }
     fn game_original(&self, rel: &str) -> Option<Vec<u8>> {
+        self.originals.lock().unwrap().push(rel.to_owned());
+        if self.unread.contains(rel) || self.unread_once.lock().unwrap().remove(rel) {
+            return None;
+        }
         self.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.clone())
     }
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>> {
@@ -3869,6 +3879,7 @@ impl crate::script::ContentRunner for Declares {
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
                 "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
+                "animationFile" => ContentApi::animation_file(services, &mut cx, &def).map(drop),
                 "model" => ContentApi::model(services, &mut cx, &def).map(drop),
                 "setting" => {
                     // (`settings.get(<def>)`, its answer said in `ran`)
@@ -5180,6 +5191,158 @@ fn walker_game(disk: &Arc<MemDisk>) -> DiskRom {
     game.insert("Pack/Actor/Npc_Walker.pack.zs".to_owned(), pack.unwrap());
     game.insert("Model/Own.anim.bfres.zs".to_owned(), b"the game's animation file".to_vec());
     DiskRom { disk: Arc::clone(disk), game, ..Default::default() }
+}
+
+/// content.animationFile: the clips of the player's own game files, with their events, in a file of the mod's that its
+/// actor plays; made once, with no game file read at the next start, and what the game has not is told.
+#[test]
+fn an_animation_file_is_made_of_the_games_clips_with_their_events_once() {
+    use content::assets::{anim_check, clips::testkit};
+    const THIEF: &str = "Model/Enemy_Thief_Animation.anim.bfres.zs";
+    let disk = Arc::new(MemDisk::new());
+    let word = content::plan::word("mooki/boots");
+    let def = |more: &str| {
+        let clips = r#"{"id": "Go", "game": "Enemy_Thief_Animation", "clip": "Run"}"#;
+        let file = format!(r#"animationFile {{"id": "Moves", "clips": [{clips}{more}]}}"#);
+        let actor = r#"actor {"id": "N", "from": "Npc_Walker", "animations": [{"made": "WORD_Moves"}]}"#;
+        content_mod(&disk, "mooki/boots", &format!("{file}\n{}", actor.replace("WORD", &word)), "\"content.add\"");
+    };
+    def("");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = walker_game(&disk);
+    rom.game.insert(THIEF.to_owned(), testkit::animation("Enemy_Thief_Animation", &["Wait", "Run"]));
+    rom.game
+        .insert("AnimationEvent/Animation/Enemy_Thief_Animation.anim.baev.zs".to_owned(), testkit::events(&["Run"]));
+    let start = |rom: &DiskRom| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+        let layers = content::layers::Layers::new();
+        l.publish_layers(&layers, Some(rom), None);
+        let out = l.rows()[l.row("mooki/boots").unwrap()].content_out.clone().unwrap();
+        let events = format!("AnimationEvent/Animation/{word}_Moves.anim.baev.zs");
+        let clips = served(&layers, &disk, &format!("Model/{word}_Moves.anim.bfres.zs"));
+        (clips, served(&layers, &disk, &events), out, animations_named(&layers, &disk, &format!("Npc_{word}_N")))
+    };
+    let (clips, events, out, named) = start(&rom);
+    let clips = clips.expect("the file is served");
+    assert_eq!(anim_check(&clips, None).unwrap().names, [format!("{word}_Moves_Go")]);
+    let events = events.expect("and its events'");
+    let room = content::room::Room::new(content::assets::animevents::ROOM);
+    let events = content::assets::animevents::EventFile::open(&events, &room).unwrap();
+    assert!(events.clip(&format!("{word}_Moves_Go")).unwrap().is_some());
+    assert_eq!(named, [true; 2], "the actor's component and its row name it");
+    let model = out.join(format!("romfs/Model/{word}_Moves.anim.bfres.zs"));
+    assert!(rom.zs.lock().unwrap().contains(&model), "written as a zstd frame");
+    // the next start, and one after another part of the mod was changed: the files made before, no game file read for
+    // them
+    let read = |rom: &DiskRom| {
+        let read = std::mem::take(&mut *rom.originals.lock().unwrap());
+        read.iter().filter(|f| f.contains("Enemy_Thief_Animation")).count()
+    };
+    assert_eq!(read(&rom), 2, "the clips' file and its events'");
+    let (again, _, same, _) = start(&rom);
+    assert_eq!((again.as_ref(), &same, read(&rom)), (Some(&clips), &out, 0));
+    let module = String::from_utf8(disk.get("/p/mods/mooki/boots/content.js").unwrap()).unwrap();
+    let two = r#"actor {"id": "Two", "from": "Npc_Walker"}"#;
+    disk.put("/p/mods/mooki/boots/content.js", format!("{module}\n{two}"));
+    let (again, also, edited, _) = start(&rom);
+    assert_ne!(edited, out);
+    assert_eq!((again.as_ref(), read(&rom)), (Some(&clips), 0), "another folder, the same files");
+    assert!(also.is_some(), "with their events");
+    disk.put("/p/mods/mooki/boots/content.js", module);
+    // a game update (its build is another): made again
+    rom.build = "another build".to_owned();
+    let (updated, _, other, _) = start(&rom);
+    assert_eq!((updated.as_ref(), read(&rom)), (Some(&clips), 2));
+    assert_ne!(other, out);
+    // a clip and a file the game has not: the rest is made, and the reason is kept for the Mods tab
+    def(r#", {"id": "No", "game": "Enemy_Thief_Animation", "clip": "Fly"}, {"game": "Enemy_Gone", "clip": "Run"}"#);
+    let (rest, _, out, named) = start(&rom);
+    assert_eq!(anim_check(&rest.unwrap(), None).unwrap().count, 1);
+    assert_eq!(named, [true; 2]);
+    let notes = String::from_utf8(disk.get(out.join("notes.txt")).unwrap()).unwrap();
+    assert!(
+        notes.contains(&format!(
+            "Moves: Enemy_Thief_Animation's Fly is not a clip it has (it has Run, Wait); {word}_Moves_No is left out"
+        )),
+        "{notes}"
+    );
+    assert!(notes.contains("the game has no Model/Enemy_Gone.anim.bfres.zs; Run is left out"), "{notes}");
+    // a file that is there and cannot be read now, then one that cannot be written: the rest is made, and the next
+    // start makes it
+    def("");
+    rom.build = "a third".to_owned();
+    for file in [THIEF, "AnimationEvent/Animation/Enemy_Thief_Animation.anim.baev.zs"] {
+        rom.unread.insert(file.to_owned());
+        let (none, _, out, named) = start(&rom);
+        assert_eq!((none, named), (None, [false; 2]), "{file}: nothing is made in part");
+        assert!(disk.get(out.join("plan.json")).is_none(), "not taken as made");
+        rom.unread.clear();
+    }
+    *rom.refuse.lock().unwrap() = Some(format!("{word}_Moves.anim.bfres.zs"));
+    let (none, _, _, named) = start(&rom);
+    assert_eq!((none, named), (None, [false; 2]), "the actor is there, without the file");
+    *rom.refuse.lock().unwrap() = None;
+    let (whole, events, out, named) = start(&rom);
+    assert!(whole.is_some() && events.is_some());
+    assert_eq!(named, [true; 2]);
+    assert!(disk.get(out.join("plan.json")).is_some());
+    // none of them: no file, and the actor does without it
+    rom.game.remove(THIEF);
+    let (none, events, _, named) = start(&rom);
+    assert_eq!((none, events, named), (None, None, [false; 2]));
+}
+
+/// Clips of more of the game's files than are unpacked at once: each from its own file, in the order they are asked for,
+/// around one the game has not. One that cannot be read the first time (the memory may be short with several held) is read
+/// once more, and with one that never can nothing is made in part.
+#[test]
+fn an_animation_file_of_many_game_files_has_each_ones_clip() {
+    use content::assets::{anim_check, clips::testkit};
+    let disk = Arc::new(MemDisk::new());
+    let clips: Vec<String> =
+        (0..16).rev().map(|n| format!(r#"{{"id": "C{n}", "game": "Enemy_{n}", "clip": "Run_{n}"}}"#)).collect();
+    let file = format!(r#"animationFile {{"id": "Moves", "clips": [{}]}}"#, clips.join(", "));
+    content_mod(&disk, "mooki/boots", &file, "\"content.add\"");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = walker_game(&disk);
+    for n in (0..16).filter(|n| *n != 12) {
+        let game = format!("Enemy_{n}");
+        rom.game.insert(format!("Model/{game}.anim.bfres.zs"), testkit::animation(&game, &[&format!("Run_{n}")]));
+    }
+    let word = content::plan::word("mooki/boots");
+    let start = |rom: &DiskRom| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+        let out = l.rows()[l.row("mooki/boots").unwrap()].content_out.clone().unwrap();
+        (disk.get(out.join(format!("romfs/Model/{word}_Moves.anim.bfres.zs"))), out)
+    };
+    rom.unread.insert("Model/Enemy_9.anim.bfres.zs".to_owned());
+    assert_eq!(start(&rom).0, None);
+    rom.unread.clear();
+    rom.unread_once.lock().unwrap().insert("Model/Enemy_9.anim.bfres.zs".to_owned());
+    rom.originals.lock().unwrap().clear();
+    let (made, out) = start(&rom);
+    // (it is the seventh: seven more at most are read ahead of it, then it again and those after it in order)
+    let mut read = rom.originals.lock().unwrap().clone();
+    read.retain(|f| f.ends_with(".anim.bfres.zs"));
+    let again = read.iter().rposition(|f| f == "Model/Enemy_9.anim.bfres.zs").unwrap();
+    assert!((7..=14).contains(&again), "{read:?}");
+    let rest: Vec<String> = (0..10).rev().map(|n| format!("Model/Enemy_{n}.anim.bfres.zs")).collect();
+    assert_eq!(read[again..], rest);
+    let made = made.unwrap();
+    let named: Vec<String> = (0..16).rev().filter(|n| *n != 12).map(|n| format!("{word}_Moves_C{n}")).collect();
+    let check = anim_check(&made, None).unwrap();
+    assert_eq!((check.count, &check.names[..]), (15, &named[..]));
+    let notes = String::from_utf8(disk.get(out.join("notes.txt")).unwrap()).unwrap();
+    assert_eq!(notes.matches("is left out").count(), 1, "{notes}");
+    assert!(notes.contains("the game has no Model/Enemy_12.anim.bfres.zs"), "{notes}");
 }
 
 /// The mod `mooki/boots`, whose character `N` names the animation file `Boss` a mod makes.

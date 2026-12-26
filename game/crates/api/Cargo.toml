@@ -80,6 +80,8 @@ ts-transform.workspace = true
 
 [dev-dependencies]
 host-sys = { workspace = true, features = ["fake"] }
+# (the animation and event files laid out by hand: loader/tests.rs)
+content = { workspace = true, features = ["testkit"] }
 # (the game's flag manager and its setters faked: services/writes.rs's test of a counter's write, #3719)
 game-core = { workspace = true, features = ["fake"] }
 # (the build's JavaScript of the system mods checked against the game's compile: system.rs's tests)

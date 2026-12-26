@@ -151,6 +151,13 @@ fn report(c: &Content, id: &ModId, root: &Path, actors: Option<&[String]>) -> J 
         }
         let v = match o.file {
             OutputFile::Copy { from } => json!({ "from": from }),
+            OutputFile::Clips { picks, .. } => {
+                let one = |p: &content::assets::clips::Pick| {
+                    json!({ "game": p.game, "clip": p.clip, "name": p.name,
+                "rootScale": p.root_scale })
+                };
+                json!({ "clips": picks.iter().map(one).collect::<Vec<_>>() })
+            }
             OutputFile::Bytes(b) => {
                 let text = String::from_utf8_lossy(&b).into_owned();
                 if o.path.ends_with(".json") {

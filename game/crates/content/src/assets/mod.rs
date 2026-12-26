@@ -19,15 +19,18 @@
 //! images), [`bwav`] (a mod's sound made one of the game's streams), [`gltf`] (a mod's own model, drawn by the world
 //! layer, not made a game file; and [`lsmesh`], made a static mesh file for a prop's or actor's `mesh`).
 
+pub mod animevents;
 pub mod bc7;
 pub mod bfres;
 pub mod bntx;
 pub mod bwav;
+pub mod clips;
 pub mod gltf;
 pub mod ktx2;
 pub mod lsmesh;
 pub mod png;
 pub mod recipe;
+pub mod resfile;
 
 use std::collections::HashSet;
 
@@ -743,6 +746,19 @@ pub fn anim_named(b: &[u8], names: &[&str]) -> bool {
     })
 }
 
+/// A curve's flag: its keys begin with the scale and the offset of their slopes (two floats). Without it a slope has
+/// the scale of the values.
+const SLOPE_SCALE: u32 = 0x0800;
+
+/// The bytes a curve's frames and its keys take; `None` for a type of either the format has none of.
+fn curve_sizes(b: &[u8], c: u64) -> Option<(u64, u64)> {
+    let (fl, keys) = (r16(b, c + 0x10), u64::from(r16(b, c + 0x12)));
+    let size = |t: u32| [4u64, 2, 1].get(t as usize).copied();
+    let of_a_key = size((fl >> 2) & 3)? * if fl & 0x80 != 0 { 4 } else { 2 };
+    // (the slopes' own scale and offset are before the keys, in nearly all of the game's)
+    Some((size(fl & 3)? * keys, of_a_key * keys + if fl & SLOPE_SCALE != 0 { 8 } else { 0 }))
+}
+
 /// An animation file a mod brings (`Model/<name>.anim.bfres`: a BFRES 10 of skeletal animations, FSKA, and no model),
 /// checked whole (every animation, bone and curve inside the file), against the skeleton of the actor's model
 /// (`model`, decompressed; `None` not known). Never a refusal for missing bones: the game binds an animation's bones
@@ -800,16 +816,9 @@ pub fn anim_check(b: &[u8], model: Option<&[u8]>) -> Result<AnimFile, AssetsErro
             // each curve's frames and keys inside the file
             for k in 0..curves {
                 let c = at + CURVE_SIZE * k;
-                let (fl, keys) = (r16(b, c + 0x10), u64::from(r16(b, c + 0x12)));
-                let (ft, kt) = (fl & 3, (fl >> 2) & 3);
-                let size = |t: u32| match t {
-                    0 => 4u64,
-                    1 => 2,
-                    _ => 1,
-                };
-                let fsz = size(ft);
-                let ksz = size(kt) * if fl & 0x80 != 0 { 4 } else { 2 };
-                if ft == 3 || kt == 3 || !fits(n, r64(b, c), fsz * keys) || !fits(n, r64(b, c + 8), ksz * keys) {
+                let inside = curve_sizes(b, c)
+                    .is_some_and(|(frames, keys)| fits(n, r64(b, c), frames) && fits(n, r64(b, c + 8), keys));
+                if !inside {
                     return Err(AssetsError::AnimCurvePastEnd { anim: nm, index: k as u32, bone });
                 }
             }

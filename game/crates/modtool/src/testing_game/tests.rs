@@ -8448,7 +8448,8 @@ let n = 0;
 update.on(async () => {
   if (++n !== 2) return;
   for (const of of [await read.component(":Boss", "Animation"), await read.row("ActorInfo", ":Boss")]) {
-    log.info(`read ${of.AnimationResources.map((a) => a.ModelProjectName).join(" ")}`);
+    const names = of.AnimationResources.map((a) => a.ModelProjectName.replace(/^M[0-9a-f]{8}_Moves$/, "Last"));
+    log.info(`read ${names.join(" ")}`);
   }
 });"#,
         r#"export default { "both": async (game, assert) => {
@@ -8471,6 +8472,18 @@ update.on(async () => {
         "src/content.js",
         r#"import { actor } from "longshot/content";
 actor({ id: "Boss", from: "Enemy_Octorok", animations: [{ made: "First" }, { made: "Last", order: "last" }] });"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "both");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+    // (one the mod's animationFile() makes: under the name it gives back)
+    s.write(
+        "src/content.js",
+        r#"import { actor, animationFile } from "longshot/content";
+const clips = [{ id: "Go", game: "Enemy_Thief_Animation", clip: "Run", rootScale: [2, 2, 2] }];
+const last = animationFile({ id: "Moves", clips });
+if (!/^M[0-9a-f]{8}_Moves$/.test(last)) throw new Error(last);
+actor({ id: "Boss", from: "Enemy_Octorok", animations: [{ made: "First" }, { made: last, order: "last" }] });"#,
     );
     let t = run_dir(&s, None);
     let t = status_of(&t, "both");
