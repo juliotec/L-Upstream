@@ -20,7 +20,7 @@ between = ["/* ---- one thread's stack, taken inside it ---- */", "/* the thread
 
 [prof_win_walk]
 source = "host/mkw_glue.c"
-between = ["typedef struct { uint64_t lo, hi; } StackRange;", "static LONG WINAPI report_crash("]
+between = ["typedef struct { uint64_t lo, hi; } StackRange;", "static int crash_mod_pointer("]
 replace = [["#endif", ""]]
 
 # (left-3: HOS_HLE_STATS, the HLE macro, the host calls' counts and report, the NVN exports' dispatch)
