@@ -7655,6 +7655,58 @@ fn game_give_takes_the_mod_s_own_item() {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// The mod's own files read at the call, in its content module: a file over a read's 4 MB is there, so it is
+/// `LimitError` and not `NotFoundError`, as `text` and `bytes` say it in the mod's script.
+#[test]
+fn a_sync_read_of_a_file_over_the_limit_is_a_limit_error() {
+    let s = a_mod(
+        "files-sync-limit",
+        r#"import files from "longshot/files";
+import log from "longshot/log";
+for (const read of ["text", "bytes"])
+  files[read]("data/over.dat").then(() => log.info(`${read}: read`), (e) => log.info(`${read}: ${e.name}`));"#,
+        r#"export default {
+  "limits": async (game, assert) => {
+    await game.start();
+    await game.frames(3);
+    assert.equal(game.content.error, null);
+    assert.deepEqual(game.logs.map((l) => l.text).sort(), [
+      "bytes: LimitError", "bytesSync at 4 MB: 4194304", "bytesSync gone: NotFoundError", "bytesSync over: LimitError",
+      "text: LimitError", "textSync at 4 MB: 4194304", "textSync gone: NotFoundError", "textSync over: LimitError",
+    ]);
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "content": "src/content.js", "permissions": ["content.add"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import files from "longshot/files";
+import log from "longshot/log";
+const size = (read, name) => {
+  try {
+    const v = files[read](`data/${name}.dat`);
+    return v.length ?? v.byteLength;
+  } catch (e) { return e.name; }
+};
+for (const read of ["textSync", "bytesSync"]) {
+  log.info(`${read} at 4 MB: ${size(read, "most")}`);
+  log.info(`${read} over: ${size(read, "over")}`);
+  log.info(`${read} gone: ${size(read, "gone")}`);
+}"#,
+    );
+    let most = api::services::files::FILES_MAX;
+    s.write("data/most.dat", vec![b'x'; most]);
+    s.write("data/over.dat", vec![b'x'; most + 1]);
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "limits").status, Status::Passed, "{r:#?}");
+}
+
 /// A content module reads the mod's settings, as in the game (`settings.get` in it is no ContextError), and its stage
 /// runs at a game's start: a later start (`game.fresh()`) runs it again when a setting marked `restart` changed, and
 /// keeps what it declared otherwise (docs/modding/content.md: what it declares is kept by its files and its restart

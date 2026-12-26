@@ -11,7 +11,8 @@
 //! - API modules this version has, `mod:<id>` imports against `"dependencies"`, and the origins written in the source
 //!   against `"net"`;
 //! - the mod's own data: a JSON import (its `with { type: "json" }`, the file there, JSON, shipped) and each
-//!   `longshot/files` call with a literal path (the path's rules, the file or folder there, shipped, UTF-8 or JSON);
+//!   `longshot/files` call with a literal path (the path's rules, the file or folder there, shipped, UTF-8 or JSON, a
+//!   file within its read's limits);
 //! - files of the game's own formats outside `romfs/`, which a package never carries (spec 12.5), and in `romfs/`,
 //!   a warning that recommends an asset patch (the index shows a warning for whole game files);
 //! - `mod data`'s output anywhere in the folder ([`crate::gamedata`]);
@@ -310,7 +311,10 @@ pub(crate) fn is_module(rel: &str) -> bool {
 enum Read {
     Text,
     Bytes,
+    /// `files.json()`: a value of the API, with a value's limits.
     Json,
+    /// A JSON file imported.
+    Module,
     Folder,
 }
 
@@ -354,12 +358,35 @@ fn data_problem(dir: &Path, rel: &str, kind: Read, shipped: &BTreeSet<&str>) -> 
     }
     let bytes = std::fs::read(&path).ok()?;
     let Ok(text) = std::str::from_utf8(&bytes) else { return Some(format!("{rel} is not UTF-8 text")) };
-    if kind == Read::Json
-        && let Err(e) = serde_json::from_str::<serde_json::Value>(text)
-    {
-        return Some(format!("{rel}: not JSON ({e})"));
+    match kind {
+        Read::Json => json_call_problem(&rel, text),
+        Read::Module => json_problem(&rel, text),
+        Read::Text | Read::Bytes | Read::Folder => None,
     }
-    None
+}
+
+/// Why `text` is not a JSON file as the game reads one for an import (`script::files`' rule, its depth too), with
+/// where when it is a plain mistake in the JSON.
+fn json_problem(rel: &str, text: &str) -> Option<String> {
+    let why = script::files::json_value_range(text).err()?;
+    // (IgnoredAny: checked with no limit of serde's own on the depth)
+    Some(match serde_json::from_str::<serde::de::IgnoredAny>(text) {
+        Err(e) => format!("{rel}: not JSON ({e})"),
+        Ok(_) => format!("{rel}: {why}"),
+    })
+}
+
+/// Why `files.json()` refuses `text`: not JSON, or JSON that is past what one value of the API may be
+/// ([`api::value::Json::parse`], which reads it in the game).
+fn json_call_problem(rel: &str, text: &str) -> Option<String> {
+    let e = api::value::Json::parse(text).err()?;
+    json_problem(rel, text).or_else(|| {
+        Some(format!(
+            "{rel}: files.json() refuses it ({}): import it with {{ type: \"json\" }}, or use \
+             JSON.parse(await files.text({rel:?}))",
+            e.message
+        ))
+    })
 }
 
 /// The game format a file is, by its first bytes or its extension, or `None`.
@@ -487,7 +514,7 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                     let target = script::modules::resolve_relative(&format!("/{rel}"), spec)
                         .map(|p| p.trim_start_matches('/').to_owned());
                     let problem = match target {
-                        Ok(t) => data_problem(&m.dir, &t, Read::Json, &shipped_names),
+                        Ok(t) => data_problem(&m.dir, &t, Read::Module, &shipped_names),
                         Err(why) => Some(why),
                     };
                     if let Some(p) = problem {
@@ -1227,6 +1254,47 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         assert!(has(&l, &["error main.js:10", "../up.txt"]), "{l:#?}");
         assert!(has(&l, &["error main.js:11", "test/fixture.txt", "a package leaves it out"]), "{l:#?}");
         for n in [3, 7, 12] {
+            assert!(!has(&l, &[format!("main.js:{n}:").as_str()]), "line {n}: {l:#?}");
+        }
+    }
+
+    /// An import takes 4 MB and 255 arrays and objects deep; `files.json()` what one value of the API holds.
+    #[test]
+    fn a_json_file_is_checked_by_the_limits_of_the_way_it_is_read() {
+        let deep = |n: usize| "[".repeat(n) + &"]".repeat(n);
+        let text = |bytes: usize| format!("\"{}\"", "x".repeat(bytes - 2));
+        let most = api::value::VALUE_BYTES;
+        let s = test_mod(
+            "lint-json-limits",
+            json!({}),
+            &[
+                (
+                    "main.js",
+                    "import files from \"longshot/files\";\n\
+                     import a from \"./data/larger.json\" with { type: \"json\" };\n\
+                     import b from \"./data/d255.json\" with { type: \"json\" };\n\
+                     import c from \"./data/d256.json\" with { type: \"json\" };\n\
+                     files.json(\"data/most.json\");\n\
+                     files.json(\"data/larger.json\");\n\
+                     files.json(\"data/d64.json\");\n\
+                     files.json(\"data/d65.json\");\n\
+                     files.json(\"data/d255.json\");\n\
+                     files.text(\"data/larger.json\");\n",
+                ),
+                ("data/most.json", &text(most)),
+                ("data/larger.json", &text(most + 1)),
+                ("data/d64.json", &deep(64)),
+                ("data/d65.json", &deep(65)),
+                ("data/d255.json", &deep(255)),
+                ("data/d256.json", &deep(256)),
+            ],
+        );
+        let l = lint_of(s.path());
+        assert!(has(&l, &["error main.js:4", "data/d256.json", "at most 255 arrays and objects deep"]), "{l:#?}");
+        assert!(has(&l, &["error main.js:6", "files.json() refuses it", "262145 bytes", "import it"]), "{l:#?}");
+        assert!(has(&l, &["error main.js:8", "files.json() refuses it", "more than 64 deep", "import it"]), "{l:#?}");
+        assert!(has(&l, &["error main.js:9", "files.json() refuses it", "import it"]), "{l:#?}");
+        for n in [2, 3, 5, 7, 10] {
             assert!(!has(&l, &[format!("main.js:{n}:").as_str()]), "line {n}: {l:#?}");
         }
     }

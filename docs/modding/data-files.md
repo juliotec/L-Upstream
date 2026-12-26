@@ -124,7 +124,7 @@ const map = JSON.parse(await files.text("data/map.json"));   // up to 4 MB
 
 | What | Limit | Past it |
 |---|---|---|
-| A file read (`text`, `bytes`, `json`, a JSON module, the sync reads) | 4 MB | `LimitError`; `NotFoundError` from `textSync` and `bytesSync`; a JSON module: the mod does not start |
+| A file read (`text`, `bytes`, `json`, a JSON module, the sync reads) | 4 MB | `LimitError` (a JSON module: the mod does not start) |
 | `json`'s file, under those 4 MB | 262,144 bytes, 64 arrays and objects deep | `ArgumentError`: [import it, or parse its text](#json) |
 | The mod's reads waiting at once | 16 MB | `LimitError` at the call: await some first |
 | The mod's Promises of the API waiting at once, its reads among them | 256 | `LimitError` at the call |
@@ -135,8 +135,8 @@ const map = JSON.parse(await files.text("data/map.json"));   // up to 4 MB
 | Error | When |
 |---|---|
 | `ArgumentError` | the path breaks a [rule above](#paths) (thrown at the call); `text` of a file that is not UTF-8; `json` of one that is not [JSON](#json), or is past `json`'s own [limit](#limits-and-errors) |
-| `NotFoundError` | no such file (or a folder, a link, a name in another case); `list` of a folder the mod does not have; `textSync` or `bytesSync` of a file over 4 MB |
-| `LimitError` | `text`, `bytes` or `json` of a file over 4 MB, or while too many reads wait; `list` of a folder with more than 4,096 files |
+| `NotFoundError` | no such file (or a folder, a link, a name in another case); `list` of a folder the mod does not have |
+| `LimitError` | a read of a file over 4 MB; `text`, `bytes` or `json` while too many reads wait; `list` of a folder with more than 4,096 files |
 | `ContextError` | `text`, `bytes` or `json` in a worker or the content module; `textSync` or `bytesSync` in the mod's script |
 
 A missing file, one over a size or depth limit, one that is not UTF-8 or not JSON reject the Promise; a bad path and a
@@ -163,10 +163,11 @@ of its own, `data/`, and it ships.
 [`Longshot.exe mod check`](tools.md#check) reads the source for what would fail: a JSON import without `with { type: "json"
 }`, or of a file that is missing, not JSON or left out of the package; and each `files.text`, `bytes`, `json`, sync
 read or `list` written with a literal path (`files.text("data/names.txt")`) that breaks a path rule, names no file (or
-folder), is over 4 MB, is not UTF-8 or JSON for `text` and `json`, or that the package leaves out. A path built at run
-time is not checked, and neither is `json`'s own [limit](#limits-and-errors): a file of 300 KB passes here, and `json()`
-refuses it in the game. The rule that no game file ships still holds: a file of the game's kind outside `romfs/` (a
-`.bin`, a `.byml`, a SARC...) is refused, so name your own binary data otherwise (`.dat`).
+folder), is over 4 MB (for `json`, past its own [limit](#limits-and-errors)), is not UTF-8 or JSON for `text` and
+`json`, or that the package leaves out. A path built at run time is not checked, and `list`'s files are not counted: a
+folder with more than 4,096 passes here, and `list` throws `LimitError` when the mod runs. The rule that no game file
+ships still holds: a file of the game's kind outside `romfs/` (a `.bin`, a `.byml`, a SARC...) is refused, so name your
+own binary data otherwise (`.dat`).
 
 In [the fake game](scripting.md#testing-with-the-fake-game) a mod reads its own folder by the same rules, limits and
 messages; its reads settle at the next frame, and the 16 MB is that of the reads of one frame.

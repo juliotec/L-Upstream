@@ -61,8 +61,7 @@ since = "0.1"
 permission = "none"
 contexts = ["worker", "content"]
 doc = """`text`, read at the call: for a worker and the content module, which run off the game's thread. Not in the \
-mod's own script, where a read would hold up the game's frame (ContextError: use `text`). A file over 4 MB is \
-NotFoundError here."""
+mod's own script, where a read would hold up the game's frame (ContextError: use `text`)."""
 params = [{ name = "path", type = "string", doc = "The file, as `text` takes it." }]
 returns = { type = "string", doc = "The file's text." }
 throws = ["NotFoundError", "LimitError"]
@@ -73,7 +72,7 @@ since = "0.1"
 permission = "none"
 contexts = ["worker", "content"]
 doc = """`bytes`, read at the call: for a worker and the content module, which run off the game's thread. Not in the \
-mod's own script (ContextError: use `bytes`). A file over 4 MB is NotFoundError here."""
+mod's own script (ContextError: use `bytes`)."""
 params = [{ name = "path", type = "string", doc = "The file, as `text` takes it." }]
 returns = { type = "bytes", doc = "The file's bytes, a frozen ArrayBuffer of the mod's own." }
 throws = ["NotFoundError", "LimitError"]

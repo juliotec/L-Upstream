@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::bindings::{FilesApi, resolve};
 use crate::call::{CallCx, ModId, Promise};
-use crate::disk::{Disk, EntryKind};
+use crate::disk::{Disk, DiskError, EntryKind};
 use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::value::Json;
 
@@ -164,8 +164,17 @@ fn look(disk: &dyn Disk, root: &Path, rel: &str) -> Option<(EntryKind, u64)> {
     None
 }
 
+/// The class of a read the disk refused: a file that is there but larger than a read takes is a limit, everything else
+/// a file the mod does not have.
+fn refused(e: &DiskError) -> ErrorClass {
+    match e {
+        DiskError::TooLarge(_) => ErrorClass::Limit,
+        _ => ErrorClass::NotFound,
+    }
+}
+
 fn run(disk: &dyn Disk, j: Job) {
-    let r = disk.read_inside(&j.root, &j.rel, FILES_MAX).map_err(|e| e.to_string());
+    let r = disk.read_inside(&j.root, &j.rel, FILES_MAX);
     let name = match j.kind {
         Kind::Text => "text()",
         Kind::Bytes => "bytes()",
@@ -175,7 +184,7 @@ fn run(disk: &dyn Disk, j: Job) {
         p.reject(ApiError::new(class, format!("longshot/files {name}: {}: {why}", j.rel)))
     };
     match (j.kind, r) {
-        (_, Err(why)) => fail(j.promise, ErrorClass::NotFound, why),
+        (_, Err(e)) => fail(j.promise, refused(&e), e.to_string()),
         (Kind::Bytes, Ok(b)) => resolve::files_bytes(j.promise, b),
         (Kind::Text, Ok(b)) => match String::from_utf8(b) {
             Ok(t) => resolve::files_text(j.promise, t),
@@ -243,9 +252,7 @@ impl Services {
     fn files_now(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<Vec<u8>> {
         let rel = path_ok(path, false)?;
         let root = self.files_root(cx)?;
-        self.disk
-            .read_inside(&root, &rel, FILES_MAX)
-            .map_err(|e| ApiError::new(ErrorClass::NotFound, format!("{rel}: {e}")))
+        self.disk.read_inside(&root, &rel, FILES_MAX).map_err(|e| ApiError::new(refused(&e), format!("{rel}: {e}")))
     }
 
     fn walk(&self, root: &Path, rel: &str, depth: usize, out: &mut Vec<String>) -> bool {
@@ -415,6 +422,26 @@ mod tests {
         let reader = read(&[10, 4000]);
         assert!(!services.files_reads_settle(limit), "the second takes longer than the limit");
         reader.join().unwrap();
+    }
+
+    /// A file that grew past a read's limit after its size was looked at: the reader thread's own refusal.
+    #[test]
+    fn the_reader_threads_refusals_say_too_large_and_missing_apart() {
+        let mem = crate::disk::MemDisk::new();
+        mem.put("/m/a/big.bin", vec![0u8; FILES_MAX + 1]);
+        let settlements = Arc::new(crate::call::Settlements::default());
+        let pending = Arc::default();
+        let class = |id: u64, rel: &str| {
+            let waiting = Waiting::take(&pending, &ModId::new("o/n"), 1).unwrap();
+            let promise = settlements.promise(id);
+            run(&mem, Job { root: "/m/a".into(), rel: rel.into(), kind: Kind::Bytes, promise, _waiting: waiting });
+            match settlements.take_in_worker().as_slice() {
+                [(at, crate::call::Settled::Whole(Err(e)))] if *at == id => e.class,
+                other => panic!("{rel}: {other:?}"),
+            }
+        };
+        assert_eq!(class(1, "big.bin"), ErrorClass::Limit);
+        assert_eq!(class(2, "none.bin"), ErrorClass::NotFound);
     }
 
     #[test]

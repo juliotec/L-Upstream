@@ -5405,7 +5405,7 @@ A file of the mod's parsed as JSON (RFC 8259: no comments, no trailing commas, n
 textSync(path: string) -> string
 ```
 
-`text`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script, where a read would hold up the game's frame (ContextError: use `text`). A file over 4 MB is NotFoundError here.
+`text`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script, where a read would hold up the game's frame (ContextError: use `text`).
 
 | | |
 |---|---|
@@ -5423,7 +5423,7 @@ textSync(path: string) -> string
 bytesSync(path: string) -> bytes
 ```
 
-`bytes`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script (ContextError: use `bytes`). A file over 4 MB is NotFoundError here.
+`bytes`, read at the call: for a worker and the content module, which run off the game's thread. Not in the mod's own script (ContextError: use `bytes`).
 
 | | |
 |---|---|
