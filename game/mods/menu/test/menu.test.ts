@@ -2190,7 +2190,7 @@ export default {
     assert.deepEqual(game.menu.asked, ["press reset", "press leave"]);
   },
 
-  "the banner's power menu: E past the last tab reaches it, Enter opens it, Restart and Quit asked first, none on Gameplay":
+  "the banner's power menu: R past the last tab reaches it, Enter opens it, Restart and Quit asked first, none on Gameplay":
   async (game: Game, assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
@@ -2202,25 +2202,32 @@ export default {
     await showTabOf(game, "gameplay");
     assert.ok(!game.ui.query({ focusKey: "restart" }) && !game.ui.query({ focusKey: "quit" }), "not rows of Gameplay");
     const power = game.ui.find({ focusKey: "@power" });
-    // (the tab bar's last stop: E from the last tab, Q back)
+    // (a stop of the tab bar's ring: R from the last tab, Q back)
     const tabs = game.ui.find({ kind: "Tabs" });
     game.ui.change(tabs, (tabs.props?.options as string[]).length - 1);
     await drawn(game);
     game.ui.nav("tabNext");
     await game.frames(2);
-    assert.equal(game.ui.focused().control, power.id, "E past the last tab: the power menu");
+    assert.equal(game.ui.focused().control, power.id, "R past the last tab: the power menu");
     game.ui.nav("tabPrev");
     await game.frames(2);
     assert.equal(game.ui.focused().control, tabs.id, "Q: the tab bar again");
-    // (a ring: E from the power menu to the first tab, Q from the first tab to the power menu)
+    // (a ring: R from the power menu to the first tab, Q from the first tab to the power menu)
     game.ui.nav("tabNext");
     await game.frames(2);
     game.ui.nav("tabNext");
     await game.frames(2);
-    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, 0, "E from it: the first tab");
+    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, 0, "R from it: the first tab");
     game.ui.nav("tabPrev");
     await game.frames(2);
     assert.equal(game.ui.focused().control, power.id, "Q on the first tab: the power menu");
+    game.ui.nav("tabPrev");
+    await game.frames(2);
+    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, TABS.length - 1, "Q from it: on round to the last tab");
+    assert.equal(game.ui.focused().control, tabs.id, "on the tab bar");
+    game.ui.nav("tabNext");
+    await game.frames(2);
+    assert.equal(game.ui.focused().control, power.id, "and R back to it");
     game.ui.nav("confirm");
     await game.frames(2);
     assert.equal(game.ui.dropdown()?.control, power.id, "Enter opens its menu");

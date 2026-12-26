@@ -557,7 +557,7 @@
             return true;
         return false;
       };
-      // (not a banner's menu: the tab bar's last stop, reached by the tab keys)
+      // (not a banner's menu: a stop of the tab bar's ring, reached by the tab keys)
       const wanted = all.filter((n) => FOCUS_KINDS.has(n.kind) && !n.props?.disabled && !n.props?.banner
         && (options?.focusKeyOnly !== true || typeof n.props?.focusKey === "string"));
       // (a place: a control's id, its negative while the row it is in is entered; 0 no control)

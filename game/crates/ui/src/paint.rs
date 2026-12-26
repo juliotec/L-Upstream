@@ -1780,6 +1780,10 @@ fn bar_room(b: [f32; 4], s: f32, texts: &[f32]) -> [f32; 2] {
     [left + inset, right - inset]
 }
 
+/// How long after the last choice the page has yet to show the next step still goes on from it, seconds: a page that
+/// refuses a tab, or was sent there and back, is then stepped from the tab it shows.
+const ASKED_FOR: f32 = 2.0;
+
 /// The hosted strip's painted cells and input state. Only the selected tab
 /// positions the strip, even while the menu processes wheel requests.
 #[derive(Debug, Default)]
@@ -1794,8 +1798,10 @@ pub struct BannerTabs {
     rtl: bool,
     sizes: [f32; 2],
     remainder: f32,
-    // Wheel choices the controlled page has yet to show, oldest first.
+    // Choices the controlled page has yet to show, oldest first.
     requested: Vec<usize>,
+    // Seconds since the last of them.
+    waited: f32,
     // Logical pixels from the first title. Only the final cell positions are mirrored for RTL.
     offset: f32,
     most: f32,
@@ -1829,6 +1835,7 @@ impl BannerTabs {
             };
             if let Some(pending) = pending {
                 self.requested.extend_from_slice(pending);
+                self.waited = old.waited;
                 self.remainder = old.remainder;
             }
             // Slide only within an unchanged strip. A new menu, resize or refit
@@ -1862,6 +1869,10 @@ impl BannerTabs {
     /// Advance once per present, even when the page paints more than once.
     /// Input still uses the last visible cells until the next paint.
     pub(crate) fn step(&mut self, dt: f32) -> bool {
+        self.waited += dt.max(0.0);
+        if self.waited >= ASKED_FOR {
+            self.requested.clear();
+        }
         if !self.moving() || dt <= 0.0 {
             return false;
         }
@@ -1881,9 +1892,27 @@ impl BannerTabs {
         self.cells.iter().position(|c| (c[0]..c[1]).contains(&x))
     }
 
-    pub(crate) fn clear_wheel(&mut self) {
-        self.requested.clear();
+    /// The last tab asked for that the page has yet to show.
+    pub(crate) fn asked(&self) -> Option<usize> {
+        self.requested.last().copied()
+    }
+
+    /// A tab chosen by a click or a key: the next step goes on from it. A part of a wheel's notch is let go.
+    pub(crate) fn ask(&mut self, tab: usize) {
         self.remainder = 0.0;
+        if self.asked().unwrap_or(self.selected) != tab {
+            self.request(tab);
+        }
+    }
+
+    fn request(&mut self, tab: usize) {
+        // A reversal can visit the same tab twice before either reply arrives.
+        // Keep both in order, bounded like the events sent to the page.
+        if self.requested.len() == crate::caps::EVENTS {
+            self.requested.remove(0);
+        }
+        self.requested.push(tab);
+        self.waited = 0.0;
     }
 
     /// One tab per notch, including adjacent tabs that share the same scroll offset.
@@ -1897,7 +1926,7 @@ impl BannerTabs {
             self.remainder = 0.0;
         }
         self.remainder += delta;
-        let from = self.requested.last().copied().unwrap_or(self.selected).min(last);
+        let from = self.asked().unwrap_or(self.selected).min(last);
         let mut next = from;
         while self.remainder.abs() >= 1.0 - 1e-3 {
             let step = if delta > 0.0 { next.saturating_add(1).min(last) } else { next.saturating_sub(1) };
@@ -1911,12 +1940,7 @@ impl BannerTabs {
         if next == from {
             return None;
         }
-        // A reversal can visit the same tab twice before either reply arrives.
-        // Keep both in order, bounded like the events sent to the page.
-        if self.requested.len() == crate::caps::EVENTS {
-            self.requested.remove(0);
-        }
-        self.requested.push(next);
+        self.request(next);
         u32::try_from(next).ok()
     }
 }

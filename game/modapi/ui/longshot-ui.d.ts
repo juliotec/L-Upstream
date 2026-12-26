@@ -414,8 +414,9 @@ declare module "longshot/ui" {
    *  Pressable's do). Left and Right step through the options (round at the ends), A opens them as a list over
    *  everything, a click opens that list. With a direct Text child marked part="value", clicks to its left and right step it.
    *  banner: a menu in the host's banner (the Insert menu's power menu): drawn as its icon (`name`) at the banner's
-   *  action place, reached from the page's top Tabs as their last stop (E past the last tab, Right on the last), its
-   *  options a dropdown under it; value -1 chooses none, and onChange(index) is the option picked. */
+   *  action place, reached from the page's top Tabs, between their last tab and their first (R or Right past the last,
+   *  Q or Left before the first; on a right-to-left tab bar Left and Right change places), its options a dropdown
+   *  under it; value -1 chooses none, and onChange(index) is the option picked. */
   export function ChoiceBase(props: InputProps & { options: readonly string[]; value: number;
     onChange?: (index: number) => void; banner?: boolean; name?: IconName }): UiNode;
   /** The behaviour of the kit's Keybind, with no look of its own: A or a click waits for the next key (or with pad, a

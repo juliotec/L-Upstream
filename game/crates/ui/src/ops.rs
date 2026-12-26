@@ -406,7 +406,7 @@ pub struct NodeProps {
     /// A Slot's `epoch`: when it moves on, each root filling it hears `onOpen` (its host chose it again: back to its top).
     pub epoch: u32,
     /// A Choice's `banner`: drawn as its icon (`name`) in the host's banner, at its action's place, a menu of its
-    /// options (its value -1: none chosen); reached from the hosted page's top Tabs like a last tab.
+    /// options (its value -1: none chosen); reached from the hosted page's top Tabs, between their last tab and first.
     /// On a hosted settings root Box, place the page under that action instead of in the usual card.
     pub banner: bool,
     /// `hints`: what the host's controller bar shows while the focus is in it (its nearest given wins).

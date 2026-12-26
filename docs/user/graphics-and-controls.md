@@ -804,7 +804,8 @@ placement and visibility. The full map stays available with its own small-key co
 over any gameplay action on the same key or button.
 
 **Save, restart or quit** from the power button at the banner's right end, beside the version: click it, or press
-<kbd>E</kbd> past the last tab (Right on the tab bar's last tab), then <kbd>Enter</kbd>; choose Save, Restart or Quit.
+<kbd>R</kbd> past the last tab or <kbd>Q</kbd> before the first (Right or Left on the tab bar), then <kbd>Enter</kbd>;
+choose Save, Restart or Quit.
 **Save** requests an autosave. You can leave the game's pause menu or its Save submenu open. The game can disable saving during play. Power menu saves are unavailable on the title screen, during loading and during events such as conversations and cutscenes.
 
 **Restart** and **Quit** let you cancel, save first, or continue without saving. If you choose to save first, Longshot waits for the autosave and any per-save mod data. Cancelling stops the restart or quit. A save already in progress can still finish.

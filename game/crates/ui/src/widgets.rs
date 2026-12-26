@@ -252,6 +252,14 @@ impl Widgets {
         p.selected_index.or_else(|| self.tab.get(&k).copied()).unwrap_or(0)
     }
 
+    /// The tab the player's next step starts from: in the host's banner the last one asked for while the page has yet
+    /// to show it, else the one shown.
+    #[must_use]
+    pub fn tab_from(&self, k: Key, p: &NodeProps) -> u32 {
+        let asked = self.banner.as_ref().filter(|b| b.key == k).and_then(crate::paint::BannerTabs::asked);
+        asked.and_then(|t| u32::try_from(t).ok()).unwrap_or_else(|| self.tab_of(k, p))
+    }
+
     /// A List's selection: the player's while the mod's `selected` is what it was when the player moved it, else the
     /// mod's.
     #[must_use]
