@@ -55,7 +55,7 @@ std::vector<VkSurfaceKHR> caps_surfaces;
 std::vector<std::pair<uint32_t, uint32_t>> swapchain_sizes;
 bool retry_open_unlocked = false;
 bool retry_open_log_disabled = false;
-void fail(const char* name, const char* msg) { FAIL_CHECK(name << ": " << msg); }
+void fail(const char* name, const char* msg) { FAIL_CHECK(std::string(name) << ": " << std::string(msg)); }
 void reset_case(std::vector<VkResult> script, int fail_open_after = -1) {
     dev.surface = VK_NULL_HANDLE;
     dev.present_queue_supported = false;

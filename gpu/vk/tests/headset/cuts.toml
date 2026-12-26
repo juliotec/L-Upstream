@@ -321,6 +321,7 @@ replace = [
 [headset_held]
 source = "gpu/vk/vk_headset.cpp"
 between = ["/// A runtime call that may use the session's queue, named", "#define HELD(call, ...)"]
+replace = [["std::chrono::steady_clock::now()", "slow_clock_now()"]]
 
 [[headset_held.mutant]]
 name = "a slow runtime call not said"

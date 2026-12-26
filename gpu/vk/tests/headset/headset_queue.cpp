@@ -31,6 +31,11 @@ static struct {
     uint32_t headset_queue_index = 0;
     QueueMutex present_mu, headset_queue_mu{false};
 } dev;
+static std::atomic<int64_t> slow_clock_ns{1000000000LL};
+static std::chrono::steady_clock::time_point slow_clock_now() {
+    return std::chrono::steady_clock::time_point(
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(slow_clock_ns.load())));
+}
 namespace headset {
 #include "cut/headset_queue_hold.inc"
 #include "cut/headset_held.inc"
@@ -88,10 +93,10 @@ TEST_CASE("the runtime's calls on the session's own queue: the replay's submits 
     CHECK_MESSAGE(!said_held, "the slow call is said once the queue's lock is let go");
 
     said.clear();
-    headset::held("xrBeginFrame", stalls, 0);   // (a call that does not wait: nothing said)
+    headset::held("xrBeginFrame", [] { return 0; });   // (a call that does not wait: nothing said)
     headset::held("xrEndFrame", stalls, 120);    // (slow again within the second: counted, not said)
     CHECK_MESSAGE(said.empty(), said);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    slow_clock_ns += 1000000000LL;
     headset::held("xrReleaseSwapchainImage", stalls, 120);
     CHECK_MESSAGE(said.find("xrReleaseSwapchainImage took") != std::string::npos, said);
     CHECK_MESSAGE(said.find("(1 more over 100 ms since the last line)") != std::string::npos, said);
@@ -101,7 +106,7 @@ TEST_CASE("no queue to spare: the replay's queue, under its lock") {
     dev.headset_queue = nullptr;
     CHECK(headset::session_queue() == dev.queue);
     CHECK(headset::session_queue_index() == 0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1000));   // (the line before's second over)
+    slow_clock_ns += 1000000000LL;   // (the line before's second over)
     said.clear();
     headset::held("xrEndFrame", stalls, 120);
     CHECK_MESSAGE(!submitted, "on the replay's queue the call holds dev.present_mu");

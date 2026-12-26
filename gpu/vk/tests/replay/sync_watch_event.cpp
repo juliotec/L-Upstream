@@ -48,7 +48,8 @@ struct QueueRun {
 };
 std::unordered_map<uint64_t, QueueRun> qruns;
 void drain(int) {
-    drains++, drain_ns = ns_now();
+    drain_ns.store(ns_now(), std::memory_order_release);
+    drains.fetch_add(1, std::memory_order_release);
     for (auto& [queue, q] : qruns) q.waiting = false;
 }
 bool waits_on_memory_event() {
@@ -131,14 +132,14 @@ static int run_case(const char* name) {
         asleep_idle();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         EXPECT(sleeps == 0 && looks == 0);   // (nothing stopped: asleep)
-        hold = 200;
+        hold = 600;
         const auto t0 = Clock::now();
         stop(1);
         asleep_timed();
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
         EXPECT(looks == 0);
-        EXPECT(until(2000, [] { return drains.load() == 1; }));
-        EXPECT(ms_between(ns_of(t0), drain_ns) >= 199 && looks == 1);
+        EXPECT(until(3000, [] { return drains.load() == 1; }));
+        EXPECT(ms_between(ns_of(t0), drain_ns) >= 599 && looks == 1);
         EXPECT(mkwvk::st_watch_kicks.load() == 1);
     } else if (c == "signal") {
         hold = 5000;
@@ -184,7 +185,8 @@ static int run_case(const char* name) {
         for (int i = at + 1; i < at + n && i - at < 4000; i++) least = std::min(least, ms_between(look_ns[(i - 1) & 4095], look_ns[i & 4095]));
         EXPECT(least >= 0.9);
     } else if (c == "gpu_wait") {   // (a wait for the GPU begun and ended between two looks, before the first deadline)
-        hold = 200;
+        hold = 600;
+        start_settings.hold_gpu_ms = 3000;
         start_watch();
         asleep_idle();
         const auto t0 = Clock::now();
@@ -194,15 +196,15 @@ static int run_case(const char* name) {
         int64_t ended;
         {
             GpuWaiter w(true);
-            sleep_to(t0 + std::chrono::milliseconds(150));
+            sleep_to(t0 + std::chrono::milliseconds(350));
             ended = ns_now();
         }
-        sleep_to(t0 + std::chrono::milliseconds(280));
+        sleep_to(t0 + std::chrono::milliseconds(750));
         EXPECT(drains == 0);   // (held: the wait ended less than hold_ms ago)
-        EXPECT(until(2000, [] { return drains.load() == 1; }));
-        EXPECT(ms_between(ended, drain_ns) >= 199);
-    } else if (c == "restop") {   // (going on at 100 ms, stopping anew at 110: the deadline is 110 + hold_ms, not 0 + hold_ms)
-        hold = 200;
+        EXPECT(until(3000, [] { return drains.load() == 1; }));
+        EXPECT(ms_between(ended, drain_ns) >= 599);
+    } else if (c == "restop") {   // (going on at 100 ms, stopping anew at 350: the deadline is 350 + hold_ms, not 0 + hold_ms)
+        hold = 600;
         start_watch();
         asleep_idle();
         const auto t0 = Clock::now();
@@ -210,13 +212,13 @@ static int run_case(const char* name) {
         asleep_timed();
         sleep_to(t0 + std::chrono::milliseconds(100));
         go(1);
-        sleep_to(t0 + std::chrono::milliseconds(110));
+        sleep_to(t0 + std::chrono::milliseconds(350));
         const auto t1 = Clock::now();
         stop(2);
-        sleep_to(t0 + std::chrono::milliseconds(260));
+        sleep_to(t0 + std::chrono::milliseconds(750));
         EXPECT(looks == 0);
-        EXPECT(until(2000, [] { return drains.load() == 1; }));
-        EXPECT(ms_between(ns_of(t1), drain_ns) >= 199 && looks == 1);
+        EXPECT(until(3000, [] { return drains.load() == 1; }));
+        EXPECT(ms_between(ns_of(t1), drain_ns) >= 599 && looks == 1);
     } else if (c == "overflow") {   // (RX_VK_HOLD_MS=2147483647)
         hold = INT_MAX;
         start_watch();

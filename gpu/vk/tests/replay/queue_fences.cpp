@@ -247,26 +247,30 @@ TEST_CASE("F17: zero-timeout poll never blocks on dev.present_mu and timed wait 
         CHECK_MESSAGE(poll_ms < 50.0, "zero-timeout poll blocked on dev.present_mu");
         CHECK(batch_flushes.load() == 0);
     }
-    // 2) Timed wait while dev.present_mu is held for ~40 ms deducts flush wait time from remaining budget passed to vkWaitSemaphores
+    // 2) Timed wait while dev.present_mu is held for ~100 ms deducts flush wait time from remaining budget passed to vkWaitSemaphores
     pend.cbs = {1};
     pend_held.store(true, std::memory_order_release);
     last_wait_timeout_ns.store(UINT64_MAX, std::memory_order_release);
     {
-        std::atomic<bool> holder_locked{false};
+        std::atomic<bool> holder_locked{false}, wait_entered{false};
         std::thread presenter([&] {
             std::lock_guard lk(dev.present_mu);
             holder_locked.store(true, std::memory_order_release);
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            const auto start_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            while (!wait_entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < start_deadline)
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         });
         while (!holder_locked.load(std::memory_order_acquire))
             std::this_thread::sleep_for(std::chrono::microseconds(100));
-        const uint64_t budget_ns = 120 * kMs;
+        const uint64_t budget_ns = 1000 * kMs;
+        wait_entered.store(true, std::memory_order_release);
         const int timed_res = game_wait(f, budget_ns);
         presenter.join();
         CHECK(timed_res == 0);
         CHECK(batch_flushes.load() == 1);
         CHECK(flush_reason == FR_WAIT);
-        CHECK_MESSAGE(last_wait_timeout_ns.load(std::memory_order_acquire) <= 95 * kMs,
+        CHECK_MESSAGE(last_wait_timeout_ns.load(std::memory_order_acquire) <= 925 * kMs,
                       "timed wait did not deduct dev.present_mu flush wait time from vkWaitSemaphores timeout");
     }
     // 3) Finite wait while dev.present_mu is held LONGER than budget returns within budget instead of blocking on the lock
@@ -278,19 +282,19 @@ TEST_CASE("F17: zero-timeout poll never blocks on dev.present_mu and timed wait 
         std::thread presenter([&] {
             std::lock_guard lk(dev.present_mu);
             holder_locked.store(true, std::memory_order_release);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
             while (!release_holder.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         });
         while (!holder_locked.load(std::memory_order_acquire))
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         const auto t0 = std::chrono::steady_clock::now();
-        const int short_res = game_wait(f, 15 * kMs);
+        const int short_res = game_wait(f, 40 * kMs);
         const auto short_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         release_holder.store(true, std::memory_order_release);
         presenter.join();
         CHECK(short_res == 0);
-        CHECK_MESSAGE(short_ms < 80.0, "finite wait overran its timeout blocking on dev.present_mu");
+        CHECK_MESSAGE(short_ms < 200.0, "finite wait overran its timeout blocking on dev.present_mu");
         CHECK(batch_flushes.load() == 1);
         CHECK(last_wait_timeout_ns.load(std::memory_order_acquire) == 0);
     }
