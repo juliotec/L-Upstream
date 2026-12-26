@@ -209,6 +209,9 @@ int64_t hos_mod_screenshot(const char *path);
 int hos_mod_screenshot_state(int64_t ticket);
 /* host/nn_applet.c: the Output resolution's width (`height` 0) or height (1); 2560 x 1440 as the game ships. */
 uint32_t hos_output_size(int height);
+/* host/nn_applet.c: 1 where the run has an Output resolution of its own, 0 for the game's own size (2048 x 1152, the
+   Handheld profile's frame). */
+int hos_output_chosen(void);
 /* host/nn_applet.c: the render targets' GPU pool for this output, from the game's `game` bytes (with the sun
    shadows' room it grants, `hos_shadow_res_granted`). */
 uint64_t hos_rt_pool_size(uint64_t game);

@@ -128,6 +128,9 @@ unsafe extern "C" {
     pub fn hos_mod_screenshot_state(ticket: i64) -> c_int;
     /// host/nn_applet.c: the Output resolution's width (`height` 0) or height (1); 2560 x 1440 as the game ships.
     pub fn hos_output_size(height: c_int) -> u32;
+    /// host/nn_applet.c: 1 where the run has an Output resolution of its own, 0 for the game's own size (2048 x 1152, the
+    /// Handheld profile's frame).
+    pub fn hos_output_chosen() -> c_int;
     /// host/nn_applet.c: the render targets' GPU pool for this output, from the game's `game` bytes (with the sun
     /// shadows' room it grants, `hos_shadow_res_granted`).
     pub fn hos_rt_pool_size(game: u64) -> u64;
@@ -787,6 +790,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_mod_screenshot(_: *const c_char) -> i64 { 0 }
     pub unsafe extern "C" fn hos_mod_screenshot_state(_: i64) -> c_int { 0 }
     pub unsafe extern "C" fn hos_output_size(_: c_int) -> u32 { 0 }
+    pub unsafe extern "C" fn hos_output_chosen() -> c_int { 0 }
     pub unsafe extern "C" fn hos_rt_pool_size(_: u64) -> u64 { 0 }
     pub unsafe extern "C" fn hos_gyro_aim_camera(_: *mut Ctx) -> c_int { 0 }
     pub unsafe extern "C" fn hos_gyro_aim_activity(_: *mut Ctx) -> c_int { 0 }

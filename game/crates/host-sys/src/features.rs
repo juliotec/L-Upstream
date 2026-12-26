@@ -6,6 +6,14 @@ pub fn output_size() -> (u32, u32) {
     unsafe { (crate::host::hos_output_size(0), crate::host::hos_output_size(1)) }
 }
 
+/// Whether the run has an Output resolution of its own (`hos_output_chosen`): not the game's own size, nor the
+/// Handheld profile's frame. Under the stand-in host, not.
+#[must_use]
+pub fn output_chosen() -> bool {
+    // SAFETY: a value call; the host reads its own settings.
+    unsafe { crate::host::hos_output_chosen() != 0 }
+}
+
 /// The render targets' GPU pool for this output, from the game's `game` bytes (`hos_rt_pool_size`: the host's
 /// policy, scaled with the output's pixels, at least 512 MB, with the sun shadows' room). Under the stand-in host,
 /// `game`.

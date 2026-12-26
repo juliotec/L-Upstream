@@ -13,9 +13,18 @@ use game_sites::{SiteCx, SiteFn};
 
 use crate::layout::output as layout;
 
-/// The output's size.
+/// The size the frame is drawn at.
 fn output() -> (u32, u32) {
-    host_sys::features::output_size()
+    frame_size(host_sys::features::output_size(), host_sys::info::wide_out(), host_sys::features::output_chosen())
+}
+
+/// The frame's size for the Output resolution `size`: the widescreen picture's (`wide`, 0 x 0 for none) where a size is
+/// `chosen`, as a 16:9 size with the Aspect ratio at the monitor's shape draws that shape (2560 x 1440 on a 32:9 monitor:
+/// 5120 x 1440). At its 16:9 size the frame was stretched across to the picture's shape. The game's own size and the
+/// Handheld profile keep their frame.
+#[must_use]
+pub fn frame_size(size: (u32, u32), wide: (u32, u32), chosen: bool) -> (u32, u32) {
+    if chosen && wide.0 != 0 && wide.1 != 0 { wide } else { size }
 }
 
 /// How much the pool grows by for this output (wrapping as the patch's 64-bit subtract did).
@@ -211,6 +220,14 @@ mod tests {
         assert_eq!(heap_use(0x1000, g + 5, g), g + 5);
         assert_eq!(after_graphics_heap(g + 7, g), 7);
         assert_eq!(after_graphics_heap(g, g), g);
+    }
+
+    #[test]
+    fn a_chosen_16_9_size_draws_the_monitors_shape() {
+        assert_eq!(frame_size((2560, 1440), (5120, 1440), true), (5120, 1440), "32:9");
+        assert_eq!(frame_size((1920, 1080), (2584, 1080), true), (2584, 1080), "21:9");
+        assert_eq!(frame_size((2560, 1440), (0, 0), true), (2560, 1440), "a 16:9 picture");
+        assert_eq!(frame_size((2560, 1440), (5120, 1440), false), (2560, 1440), "the Handheld profile's frame");
     }
 
     #[test]

@@ -351,6 +351,10 @@ pub(crate) unsafe fn hos_output_size(height: c_int) -> u32 {
     if height == 0 { 2560 } else { 1440 }
 }
 
+pub(crate) unsafe fn hos_output_chosen() -> c_int {
+    0
+}
+
 pub(crate) unsafe fn hos_rt_pool_size(game: u64) -> u64 {
     game
 }
