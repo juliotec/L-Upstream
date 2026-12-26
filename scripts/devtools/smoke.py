@@ -3,7 +3,7 @@ headless, from a repository save, with the title skipped: it waits until the gam
 Insert menu, takes a screenshot and quits. It says PASS or FAIL with why, and keeps what it saw. The check every change
 the game runs gets before its pull request, in one command instead of a script of your own.
 
-    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset] [--dry-run]
+    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third] [--fake NAME=VALUE]] [--dry-run]
 
 What it checks (each a FAIL when it does not hold):
   - the game starts and its bridge answers;
@@ -19,10 +19,19 @@ docs/dev/reference/fake-headset.md), and it also checks, once in play, that:
   - a dump of each eye, taken after the frames, was written and is right: the screen in it, the room round it black, the
     game's picture on it (not black, not one flat colour), and both eyes the same screen.
 The headset's checks print as a report, a line each: ok, or FAIL with what was expected and what was seen.
-The run's folder is the development folder's runs/smoke/<time>/: status.json and status-menu.json (the bridge's replies),
-menu.png, the game's log; with --headset also fake_xr.txt (the runtime's log), dump1-left.ppm and dump1-right.ppm (what
-each eye saw: game frames, they stay on your PC) and input.jsonl. Exit status: 0 PASS, 1 FAIL, 2 the game did not start
-(or no runtime).
+With --headset, --fake NAME=VALUE also asks the fake runtime for one of its own switches, by the name
+docs/dev/reference/fake-headset.md lists, in any case and with its FAKE_XR_ prefix optional; repeat --fake for more than
+one. --fake FOV_FIXED=warn reports a FOV that cannot change and counts every view cut at another one; --fake FOV_FIXED=1
+refuses such a view instead, so it is Third person (--view third) where either one means anything. The runtime reads them
+once, at its instance, and a name or a value it does not know fails the run with its own line in fake_xr.txt; --dry-run
+cannot foresee that, since it never asks the runtime. The run keeps FAKE_XR_LOG, _DUMP, _INPUT and _DUMP_S for itself (the
+report reads the first dump the runtime writes, so a timed dump would be judged as the in-play picture) and makes its own
+presses, so --fake PRESS is refused too; a shell's own FAKE_XR_* still stays out of the run.
+The run's folder is the development folder's runs/smoke/<time>-<runtime>/: status.json and status-menu.json (the bridge's
+replies), menu.png, the game's log; with --headset also fake_xr.txt (the runtime's log), dump1-left.ppm and
+dump1-right.ppm (what each eye saw: game frames, they stay on your PC) and input.jsonl. Exit status: 0 PASS, 1 FAIL, 2 the
+game did not start (or no runtime), or the command was refused before anything ran: a --fake that is not one, or without
+--headset.
 """
 import argparse
 import json
@@ -38,6 +47,39 @@ WHO = "dev.py smoke"
 # that did not start, game/crates/api/src/loader)
 BAD_LINE = re.compile(r"\bFATAL:|unhandled exception|script runtime: (?:the built-in mod )?\S+ did not start")
 SKIP_TITLE = "system/skip-title:skip_title_screen=1"
+FAKE = "FAKE_XR_"
+# (the switches of this run's own: the fake runtime's log, its dumps, the presses the run feeds it; DUMP_S because the
+# report judges the first dump the runtime writes as the in-play picture, and PRESS because the presses the run makes
+# are what its own check waits for: presses from the environment would answer it whatever the input file does)
+FAKE_KEEP = ("LOG", "DUMP", "INPUT", "DUMP_S", "PRESS")
+# (matched on the name as typed, before the case is raised: letters, digits and _ alone, so a name that only becomes one
+# under case folding, or carries a dot, is refused rather than guessed at)
+FAKE_NAME = re.compile(r"[A-Za-z0-9_]+\Z")
+
+
+def fake_env(items, keep=FAKE_KEEP):
+    """--fake NAME=VALUE as the fake runtime's own environment: {FAKE_XR_NAME: VALUE}. NAME is a switch of
+    docs/dev/reference/fake-headset.md, in any case, its FAKE_XR_ prefix optional and only once; the value is one line and
+    not empty, since an empty value would leave the runtime's own default and read as the plain run. The runtime reads
+    them once, at its instance, and a name or a value it does not know fails the run with its own line, which --dry-run
+    cannot foresee. keep: the switches this run owns. {} when nothing was asked; ValueError with why an item is not one"""
+    out = {}
+    for item in items or ():
+        name, sep, value = item.partition("=")
+        if not sep or not FAKE_NAME.match(name):
+            raise ValueError("--fake %s: NAME=VALUE, the fake runtime's switch (letters, digits and _) and its value" % item)
+        up = name.upper()
+        if up.startswith(FAKE):
+            up = up[len(FAKE):]
+        if not up or up.startswith(FAKE):
+            raise ValueError("--fake %s: the switch's name once over, without the FAKE_XR_ in front" % item)
+        if up in keep:
+            raise ValueError("--fake %s: the run owns FAKE_XR_%s (its log, its dumps, its presses)" % (item, up))
+        if not value or "\n" in value or "\r" in value:
+            raise ValueError("--fake %s: one line, and not empty: FAKE_XR_%s= leaves the runtime's default in place"
+                             % (item, up))
+        out[FAKE + up] = value
+    return out
 
 
 def say(text, err=False):
@@ -60,6 +102,10 @@ def plan_of(a, fake=None):
         env.update(LONGSHOT_SET=runset.joined(SKIP_TITLE, sets), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
                    FAKE_XR_DUMP=folder, FAKE_XR_INPUT=os.path.join(folder, "fake_xr_input.txt"),
                    HOS_INPUT_RECORD=os.path.join(folder, "input.jsonl"))
+        asked = fake_env(getattr(a, "fake", None))
+        env.update(asked)
+        if asked and not a.desc:   # (the switches in the job's name: a comparison's runs tell apart in the queue)
+            desc += " (" + " ".join("%s=%s" % (k[len(FAKE):], v) for k, v in sorted(asked.items())) + ")"
     return {"runtime": runtime, "folder": folder, "save": a.save, "frames": a.frames, "timeout": a.timeout,
             "headless": not a.window, "desc": desc, "env": env, "headset": headset, "third": third}
 
@@ -187,6 +233,14 @@ def headset_report(folder, third=False):
 
 
 def cmd_smoke(a):
+    try:
+        fake_env(getattr(a, "fake", None))   # (said here, before a fake runtime is built for nothing)
+    except ValueError as e:
+        say(str(e), err=True)
+        return 2
+    if getattr(a, "fake", None) and not a.headset:
+        say("--fake needs --headset: the fake runtime is what reads those switches", err=True)
+        return 2
     fake = fakeheadset.build() if a.headset and not a.dry_run else None
     plan = plan_of(a, fake)
     if a.dry_run:
@@ -215,5 +269,9 @@ def add_commands(sub):
                                                          "and its session, presses and dumps checked too (Linux)")
     p.add_argument("--view", choices=("screen", "third"), default="screen",
                    help="with --headset: its View, Screen in the room (default) or Third person, whose eyes are checked")
+    p.add_argument("--fake", metavar="NAME=VALUE", action="append", default=[],
+                   help="with --headset: a switch of the fake runtime itself, by the name dev.py fake-headset gives it "
+                        "without FAKE_XR_ (FOV_FIXED=1: a headset whose FOV cannot change); repeatable. A shell's own "
+                        "FAKE_XR_* stays out of the run (default: none)")
     p.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
     p.set_defaults(func=cmd_smoke)

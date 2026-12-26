@@ -25,7 +25,7 @@ A mod's own tests in the real game, through the queue (scripts/devtools/gametest
                                             game's test mode from a repository save, headless unless --window, the
                                             results printed and kept (a mod's tests in the real game)
 Does a runtime still start and play? One headless run through the queue (scripts/devtools/smoke.py):
-    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third]] [--dry-run]
+    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third] [--fake NAME=VALUE]] [--dry-run]
                                             in play from the save, the frames presented, the Insert menu opened, a
                                             screenshot, the log free of FATAL lines: PASS or FAIL, kept in runs/smoke/;
                                             --headset: with the fake headset, its session, presses and dumps too;

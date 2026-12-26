@@ -31,8 +31,12 @@ eval "$(python -I scripts/dev.py fake-headset env)"  # this shell's game runs us
 - **A run of your own:** `dev.py fake-headset env` prints the two variables a game run needs (below); the row is a
   setting, `system/graphics:headset=1` (`LONGSHOT_SET`, or `dev.py queue run --set`). Its switches go in the run's
   environment. `dev.py smoke` and `game-tests` leave a shell's `FAKE_XR_*` out of their runs, and say so: `smoke
-  --headset` sets its own. Run it with the [sandbox](sandbox.md) off, the default: the dump folder, the input file and
-  the log are where the switches name them.
+  --headset` sets its own `FAKE_XR_LOG`, `_DUMP` and `_INPUT`, and refuses `--fake` for those three, for `FAKE_XR_DUMP_S`
+  (a timed dump would be read as the run's in-play picture) and for `FAKE_XR_PRESS` (the presses the run makes are what
+  its own check waits for). For the rest, `smoke --headset --fake NAME=VALUE` asks by the name this page gives them
+  (`--fake FOV_FIXED=1` is a headset whose FOV cannot change, and `warn` reports one instead of refusing). Run it with the
+  [sandbox](sandbox.md) off, the default: the
+  dump folder, the input file and the log are where the switches name them.
 - **The Test Farm:** a pull request that changes the headset's code asks for `dev.py smoke --headset` on the PCs it
   wants (`@Beanstalk`, in words). It needs no headset or runtime on the PC, only the Vulkan headers that `mise run
   tools` installs (or the system's) and a C++ compiler.

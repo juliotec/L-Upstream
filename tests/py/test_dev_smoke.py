@@ -1,10 +1,12 @@
 # `dev.py smoke`'s judgement (scripts/devtools/smoke.py), game-free: which bridge replies and log lines make a run
 # PASS or FAIL, and its plan. Run: python3 -m unittest tests.py.test_dev_smoke
+import contextlib
+import io
 import os
 import tempfile
 import unittest
 
-from devtools import smoke
+from devtools import fakeheadset, gametests, smoke
 
 PLAY = {"state": "play", "stalled": False}
 MENU = {"state": "play", "overlays": {"menu_open": True, "hosted": "system/menu"}}
@@ -59,3 +61,77 @@ class Plan(unittest.TestCase):
         self.assertEqual(p["env"]["LONGSHOT_SET"], smoke.SKIP_TITLE)
         self.assertIn("rt-mine", p["desc"])
         self.assertIn(os.path.join("runs", "smoke"), p["folder"])
+
+
+class FakeSwitches(unittest.TestCase):
+    """--fake NAME=VALUE: the fake runtime's own switches reach the run, and the run's own paths, presses and shell strip
+    stay its own"""
+
+    def args(self, headset=True, view="third", fake=("FOV_FIXED=1",), desc=None, dry_run=True):
+        return type("A", (), {"runtime": "/x/rt-mine", "save": "kokiri-start", "frames": 900, "timeout": 300,
+                              "window": False, "desc": desc, "headset": headset, "view": view,
+                              "fake": list(fake), "dry_run": dry_run})()
+
+    def quiet(self):
+        # (the command says what it refused and what it planned: the test wants the status, not the noise)
+        return contextlib.redirect_stdout(io.StringIO())
+
+    def test_the_names_the_runtime_gives_them(self):
+        self.assertEqual(smoke.fake_env([]), {})
+        self.assertEqual(smoke.fake_env(None), {})
+        self.assertEqual(smoke.fake_env(["FOV_FIXED=warn"]), {"FAKE_XR_FOV_FIXED": "warn"})
+        self.assertEqual(smoke.fake_env(["cant=5", "FAKE_XR_TURN=30"]), {"FAKE_XR_CANT": "5", "FAKE_XR_TURN": "30"})
+        self.assertEqual(smoke.fake_env(["FOV_FIXED=1", "FOV_FIXED=warn"]), {"FAKE_XR_FOV_FIXED": "warn"})
+        self.assertEqual(smoke.fake_env(["shot=menu,12"]), {"FAKE_XR_SHOT": "menu,12"})   # (= inside the value)
+
+    def test_what_is_not_one(self):
+        for bad in ("FOV_FIXED", "fov fixed=1", "=1", "FOV.X=1", "pıtch=1",   # (a name that only folds into letters)
+                    "FAKE_XR_=1", "FAKE_XR_FAKE_XR_TURN=1",                   # (the prefix once, and a name after it)
+                    "LOG=x", "DUMP=/tmp/d", "INPUT=p", "DUMP_S=0.1", "PRESS=A",   # (the run's own: log, dumps, presses)
+                    "FOV_FIXED=",          # (empty: the runtime would keep its default, and the run would read as plain)
+                    "FOV_FIXED=1\n2"):     # (a value the runtime's one-line table cannot hold)
+            self.assertRaises(ValueError, smoke.fake_env, [bad])
+
+    def test_the_headset_plan_takes_them_and_keeps_its_own_paths(self):
+        p = smoke.plan_of(self.args(), "/fake/build")
+        self.assertEqual(p["env"]["FAKE_XR_FOV_FIXED"], "1")
+        self.assertIn(fakeheadset.HEADSET_ON, p["env"]["LONGSHOT_SET"])
+        self.assertIn(fakeheadset.THIRD_PERSON, p["env"]["LONGSHOT_SET"])
+        self.assertTrue(p["env"]["FAKE_XR_LOG"].endswith("fake_xr.txt"))
+        self.assertEqual(p["env"]["FAKE_XR_DUMP"], os.path.dirname(p["env"]["FAKE_XR_LOG"]))
+        self.assertNotIn("FAKE_XR_PRESS", p["env"])
+        self.assertIn("FOV_FIXED=1", p["desc"])   # (a comparison's runs tell apart in the queue)
+
+    def test_the_switches_show_in_the_generated_name_only(self):
+        # (a name written by hand is kept as written; a blank --desc falls back to the generated one, which names them)
+        self.assertIn("FOV_FIXED=1", smoke.plan_of(self.args(desc=""), "/f")["desc"])
+        self.assertEqual(smoke.plan_of(self.args(desc="mine"), "/f")["desc"], "mine")
+
+    def test_a_run_without_the_headset_has_none_of_them(self):
+        self.assertNotIn("FAKE_XR_FOV_FIXED", smoke.plan_of(self.args(headset=False, view="screen"))["env"])
+
+    def test_the_command_refuses_before_it_builds_anything(self):
+        def boom(*a, **k):
+            raise AssertionError("a fake runtime was built for a run that was refused, or for a dry run")
+        real, smoke.fakeheadset.build = smoke.fakeheadset.build, boom
+        try:
+            with self.quiet():
+                self.assertEqual(smoke.cmd_smoke(self.args(headset=False, view="screen")), 2)   # --fake without it
+                self.assertEqual(smoke.cmd_smoke(self.args(fake=("LOG=x",))), 2)                 # the run's own log
+                self.assertEqual(smoke.cmd_smoke(self.args(fake=("FOV.X=1",))), 2)               # not a switch name
+                self.assertEqual(smoke.cmd_smoke(self.args(fake=("DUMP_S=0.1",))), 2)            # timed dumps
+                self.assertEqual(smoke.cmd_smoke(self.args()), 0)                                # (a dry run builds nothing)
+        finally:
+            smoke.fakeheadset.build = real
+
+    def test_the_run_gets_the_switch_asked_for_and_not_the_one_in_the_shell(self):
+        os.environ["FAKE_XR_FOV"] = "1.2"
+        try:
+            with gametests.without_switches() as left_out:
+                self.assertIn("FAKE_XR_FOV", left_out)
+                p = smoke.plan_of(self.args(fake=("FOV_FIXED=1",)), "/f")
+                self.assertEqual(p["env"]["FAKE_XR_FOV_FIXED"], "1")
+                self.assertNotIn("FAKE_XR_FOV", os.environ)     # (the launch inherits no FAKE_XR_* of its own)
+                self.assertNotIn("FAKE_XR_FOV", p["env"])       # (only what --fake asked for is in the plan)
+        finally:
+            del os.environ["FAKE_XR_FOV"]

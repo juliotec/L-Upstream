@@ -127,17 +127,20 @@ python -I scripts/dev.py packs warm ../base-main --run "<command that plays {run
 
 ### A smoke run
 
-`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset]` is the check every change the game runs gets before
-its pull request: one game run as a `shared` job of the queue, headless, from a repository save (`kokiri-start`) with
-the title skipped. It waits until the game is in play, lets it present `--frames` frames (900), opens the Insert menu,
-takes a screenshot and quits, then says PASS, or FAIL with why: no play, not playing or stalled after the frames, no menu
-or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not start in the log. The
-replies, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit status 0 PASS, 1
-FAIL, 2 the game did not start.
+`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third] [--fake NAME=VALUE]]` is the check every change the game
+runs gets before its pull request: one game run as a `shared` job of the queue, headless, from a repository save
+(`kokiri-start`) with the title skipped. It waits until the game is in play, lets it present `--frames` frames (900),
+opens the Insert menu, takes a screenshot and quits, then says PASS, or FAIL with why: no play, not playing or stalled
+after the frames, no menu or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not
+start in the log. The replies, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit
+status 0 PASS, 1 FAIL, 2 the game did not start, or the command was refused before anything ran: a `--fake` that is not
+one, or used without `--headset`.
 
 A change to the headset's code (`gpu/vk/vk_headset*`, `host/headset_pad.c`) also runs `dev.py smoke --headset` (Linux):
 the same run with the VR Headset row on and [the fake headset](reference/fake-headset.md), an OpenXR runtime with no
 headset, which also checks the session, its frames, the controllers' presses as the game's pad and a dump of each eye.
+`--fake NAME=VALUE` asks that runtime for one of its own switches by the name it gives them, repeated as needed:
+`--fake FOV_FIXED=1` is the run of a headset whose FOV cannot change.
 
 ### Disk: what uses it and what goes
 
