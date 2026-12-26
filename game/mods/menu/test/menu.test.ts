@@ -1128,15 +1128,23 @@ export default {
           for (const n of page(game).filter((x) => x.props?.focusKey?.startsWith("@section:") && x.props.selected))
             game.ui.activate(n);
         await game.frames(30);
-        await showTabOf(game, "nfc");
-        game.menu.declare(fresh());   // (a new generation)
-        await game.frames(60);
-        const first = await measure(i);
-        await showTabOf(game, "nfc");
-        const again = await measure(i);
-        for (const [what, m] of [["first", first], ["again", again]] as const) {
-          assert.equal(m.wait, 1, `${key}, ${shut ? "shut" : "open"}, ${what}: shown at the next frame`);
-          assert.equal(m.rows, m.of, `${key}, ${shut ? "shut" : "open"}, ${what}: whole in its first frame`);
+        // (every switch is shown at once and whole; its script is the least of SAMPLES, each after a new generation)
+        const least = new Map<string, Awaited<ReturnType<typeof measure>>>();
+        for (let k = 0; k < SAMPLES; k++) {
+          await showTabOf(game, "nfc");
+          game.menu.declare(fresh());   // (a new generation)
+          await game.frames(60);
+          const first = await measure(i);
+          await showTabOf(game, "nfc");
+          const again = await measure(i);
+          for (const [what, m] of [["first", first], ["again", again]] as const) {
+            assert.equal(m.wait, 1, `${key}, ${shut ? "shut" : "open"}, ${what}: shown at the next frame`);
+            assert.equal(m.rows, m.of, `${key}, ${shut ? "shut" : "open"}, ${what}: whole in its first frame`);
+            if (m.ms < (least.get(what)?.ms ?? Infinity))
+              least.set(what, m);
+          }
+        }
+        for (const [what, m] of least) {
           worst = Math.max(worst, m.ms);
           out.push(`${key} ${shut ? "shut" : "open"} ${what}: shown at frame ${m.wait} with ${m.rows}/${m.of}, whole ${m.whole} later, ${m.ms.toFixed(1)} ms (most ${m.most.toFixed(2)})`);
         }
@@ -1174,21 +1182,33 @@ export default {
 
   "a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing a frame (the engine's)":
   async (game: Game, assert: Assert) => {
-    await started(game, [...menuDecls(game),
-      { page: "graphics", kind: "text", key: "cost_name", label: "Name", opens: "" }]);
+    const decls = [...menuDecls(game),
+      { page: "graphics", kind: "text", key: "cost_name", label: "Name", opens: "" }];
+    await started(game, decls);
     await showTabOf(game, "graphics");
     await game.frames(5);
     const cost: string[] = [];
     let worst = 0;
-    const measure = async (what: string, step: (f: number) => void, frames: number) => {
+    /** The frames of a step, their script: the middle one's ms and the most. */
+    const pass = async (step: (f: number) => void, frames: number) => {
       const from = game.scriptTime.frames.length;
       for (let f = 0; f < frames; f++) {
         step(f);
         await game.frames(1);
       }
-      const most = mostSince(game, from + 1), median = medianSince(game, from + 1);
-      cost.push(`${what} ${median.toFixed(3)}/${most.toFixed(3)}`);
+      return { median: medianSince(game, from + 1), most: mostSince(game, from + 1) };
+    };
+    /** What was measured, each number the least of its samples (one slow frame of a busy PC is not the menu's cost). */
+    const keep = (what: string, samples: readonly { median: number; most: number }[]) => {
+      const most = Math.min(...samples.map((x) => x.most));
+      cost.push(`${what} ${Math.min(...samples.map((x) => x.median)).toFixed(3)}/${most.toFixed(3)}`);
       worst = Math.max(worst, most);
+    };
+    const measure = async (what: string, step: (f: number) => void, frames: number) => {
+      const samples = [];
+      for (let k = 0; k < SAMPLES; k++)
+        samples.push(await pass(step, frames));
+      keep(what, samples);
     };
     // (a dropdown open (the first Choice, in view at the top), its cursor moved)
     const choice = game.ui.findAll({ kind: "Choice" })[0];
@@ -1198,8 +1218,27 @@ export default {
     await measure("dropdown", (f) => game.ui.nav(f % 2 ? "down" : "up"), 20);
     game.ui.nav("back");
     await game.frames(1);
-    // (the D-pad held down the Graphics tab: the focus and the scroll move in the engine, no line is drawn again)
-    await measure("held scroll", () => game.ui.nav("down"), 40);
+    // (the D-pad held down the Graphics tab: the focus and the scroll move in the engine, no line is drawn again.
+    //  Every sample starts at the same row at the top, and must have moved: at the tab's end a Down does nothing)
+    const top = focusedKey(game), scrolls = [];
+    for (let k = 0; k < SAMPLES; k++) {
+      for (let i = 0; i < 120 && focusedKey(game) !== top; i++) {
+        game.ui.nav("up");
+        await game.frames(1);
+      }
+      assert.equal(focusedKey(game), top, "the held scroll starts at the top");
+      await game.frames(30);
+      let moved = 0, was = top;
+      scrolls.push(await pass(() => {
+        const now = focusedKey(game);
+        if (now !== was)
+          moved++;
+        was = now;
+        game.ui.nav("down");
+      }, 40));
+      assert.ok(moved >= 30, `the held scroll moved the focus ${moved} times in 40 frames`);
+    }
+    keep("held scroll", scrolls);
     // (the pointer moving over the rows: hover is the engine's)
     const rows = game.ui.findAll({ kind: "Pressable" }).slice(0, 10);
     await measure("hover", (f) => game.ui.hover(rows[f % rows.length]), 20);
@@ -1209,33 +1248,40 @@ export default {
     await measure("typing", () => game.ui.type("a"), 20);
     game.ui.nav("back");
     await game.frames(1);
-    // (typing into the search, the results listed as it narrows: the script's, and held to the same. Up to it: it is
-    //  the page's first thing, scrolled away with the rows)
-    for (let i = 0; i < 120 && focusedKey(game) !== "@search"; i++) {
-      game.ui.nav("up");
+    // (typing into the search, the results listed as it narrows: the script's, and held to the same. A letter a frame,
+    //  then the pages read and made searchable one at a time while the results show; then a letter more, every page
+    //  searched. And a long Mods tab: 40 mods of 8 settings each and a folder of 120 cheats)
+    const words = "shadow", search = [], narrowing = [];
+    for (let k = 0; k < SAMPLES; k++) {
+      // (declared again with a label changed, and the Mods tab anew: each sample reads every page, none kept from the
+      //  one before)
+      game.menu.declare([{ ...decls[0]!, label: `${decls[0]!.label} ${k}` }, ...decls.slice(1)]);
+      game.modsTab.put({
+        mods: Array.from({ length: 40 }, (_, i) => ({ id: `local/cost-${i}`, name: `Cost mod ${i}`,
+          page: { permissions: [{ name: "ui.settings" }], settings: Array.from({ length: 8 }, (_, n) => ({
+            key: `s${n}`, label: `Setting ${n} of ${i}`, help: `What setting ${n} of cost mod ${i} does (${k}).`,
+            kind: "toggle" })) } })),
+        cheats: Array.from({ length: 120 }, (_, i) => ({ name: `Cheat ${i}`, folder: "many" })),
+      });
+      await game.frames(5);
+      // (up to it: it is the page's first thing, scrolled away with the rows)
+      for (let i = 0; i < 120 && focusedKey(game) !== "@search"; i++) {
+        game.ui.nav("up");
+        await game.frames(1);
+      }
+      await game.frames(30);
+      game.ui.click(input(game, "@search"));
       await game.frames(1);
+      search.push(await pass((f) => { if (f < words.length) game.ui.type(words[f]!); }, 240));
+      assert.ok(drawnKeys(game).some((key) => key.startsWith("@result:")) && !shows(game, "Searching…"),
+        `the search listed its results: ${drawnKeys(game)}`);
+      narrowing.push(await pass((f) => { if (f === 1) game.ui.type("s"); }, 10));
+      game.ui.nav("back");
+      await game.frames(1);
+      assert.ok(!drawnKeys(game).some((key) => key.startsWith("@result:")), "Back clears the search");
     }
-    await game.frames(30);
-    game.ui.click(input(game, "@search"));
-    await game.frames(1);
-    const words = "shadow";
-    // (a letter a frame, then the pages read and made searchable one at a time while the results show; then a letter
-    //  more, every page searched)
-    // (and a long Mods tab: 40 mods of 8 settings each and a folder of 120 cheats)
-    game.modsTab.put({
-      mods: Array.from({ length: 40 }, (_, i) => ({ id: `local/cost-${i}`, name: `Cost mod ${i}`,
-        page: { permissions: [{ name: "ui.settings" }], settings: Array.from({ length: 8 }, (_, k) => ({
-          key: `s${k}`, label: `Setting ${k} of ${i}`, help: `What setting ${k} of cost mod ${i} does.`,
-          kind: "toggle" })) } })),
-      cheats: Array.from({ length: 120 }, (_, i) => ({ name: `Cheat ${i}`, folder: "many" })),
-    });
-    await game.frames(5);
-    await measure("search", (f) => { if (f < words.length) game.ui.type(words[f]!); }, 240);
-    assert.ok(drawnKeys(game).some((k) => k.startsWith("@result:")) && !shows(game, "Searching…"),
-      `the search listed its results: ${drawnKeys(game)}`);
-    await measure("narrowing", (f) => { if (f === 1) game.ui.type("s"); }, 10);
-    game.ui.nav("back");
-    await game.frames(1);
+    keep("search", search);
+    keep("narrowing", narrowing);
     const cpuScale = game.cpuScale;
     log.info(`menu frame cost (median/most ms): ${cost.join(", ")}; x${cpuScale.toFixed(2)} (cpuScale)`);
     // (a debug build's script engine is several times slower than the release's: the ceiling holds in an optimised one)
