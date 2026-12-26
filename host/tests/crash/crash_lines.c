@@ -22,7 +22,7 @@ static int failed;
 #define HOS_GUEST_SPACE 0x400000ull
 #define FILL 0xd7
 #define FRAMES 0x300000ull   /* (the frame chain: outside what any register but x29 points to) */
-static _Alignas(65536) uint8_t A64_MEM[HOS_GUEST_SPACE];
+static _Alignas(8192) uint8_t A64_MEM[HOS_GUEST_SPACE];
 #define GP(a) ((void *)(A64_MEM + (a)))
 #define G64(a) (*(uint64_t *)GP(a))
 typedef struct { uint64_t x[32]; } Ctx;
