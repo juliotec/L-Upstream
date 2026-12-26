@@ -204,6 +204,9 @@ When your mod throws in the fake game (in a listener, a timer, its entry, a call
 <n>: <name>: <message>`. Each fault rejects once, the first in the frame that met it, so a test fails at the frame
 something went wrong, not later at an assertion about its consequences. `game.faults` lists every one.
 
+A file your mod reads with [`longshot/files`](data-files.md) is there at the fake game's next frame on every PC,
+however slow its disk: only the real game takes more. One that takes more than 5 seconds rejects `frames()` too.
+
 A test about a fault expects the rejection (`await assert.rejects(game.frames(1), /TypeError/)`), or asks for a
 lenient game: `game.fresh({ strict: false })` starts the game again for the mod (a new world, its disk kept), and from
 then on no fault rejects `frames()`: the game's own rules act on them, and you read them from `game.faults`. [misbehaving](examples/misbehaving) shows both.

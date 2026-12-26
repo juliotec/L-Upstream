@@ -41,6 +41,49 @@ update.on(() => {
 });
 "#;
 
+/// A mod's own file is there at the frame after the one it is asked in, however slow the disk is: a test counts the
+/// same frames on every PC. One that never comes ends the test, said, where it would hang it.
+#[test]
+fn a_mods_file_is_read_by_the_next_frame_however_slow_the_disk() {
+    let s = a_mod(
+        "slow-files",
+        r#"import files from "longshot/files";
+import { frame } from "longshot/game";
+import log from "longshot/log";
+import settings from "longshot/settings";
+let n = 0;
+let asked = 0;
+frame.on(() => {
+  n++;
+  if (asked) return;
+  asked = n;
+  const file = settings.get("warn_at") > 1 ? "data/slow-7000.json" : "data/slow-150.json";
+  files.json(file).then((v) => log.info(`${v.is} after ${n - asked}`));
+});
+"#,
+        r#"export default {
+  "read": async (game, assert) => {
+    await game.frames(10);
+    const said = game.logs.map((l) => l.text);
+    assert.equal(said.length, 1, `not read in 10 frames: ${said}`);
+    assert.ok(/^read after [01]$/.test(said[0]), said[0]);
+  },
+  "never read": async (game, assert) => {
+    game.setSetting("warn_at", 2);
+    await game.frames(10);
+  },
+};"#,
+    );
+    for ms in [150, 7000] {
+        s.write(&format!("data/slow-{ms}.json"), r#"{ "is": "read" }"#);
+    }
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "read").status, Status::Passed, "{r:#?}");
+    let stuck = status_of(&r, "never read");
+    assert_eq!(stuck.status, Status::Error, "{r:#?}");
+    assert!(stuck.message.contains("longshot/files did not come within 5 s"), "{r:#?}");
+}
+
 #[test]
 fn a_passing_and_a_failing_test_each_in_a_game_of_its_own() {
     let s = a_mod(

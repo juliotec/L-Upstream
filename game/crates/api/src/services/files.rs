@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::bindings::{FilesApi, resolve};
 use crate::call::{CallCx, ModId, Promise};
@@ -190,6 +191,31 @@ fn run(disk: &dyn Disk, j: Job) {
 }
 
 impl Services {
+    /// (the fake game, modtool's, alone: the game's frame never waits for a file) Waits until the reader's thread has
+    /// answered every read of the mods' own files, as [`Services::content_reads_settle`] does for the game's: a test's
+    /// frames go by faster than the game's, and an answer would otherwise come a number of frames later that the disk
+    /// decides. `limit` is one read's: it starts again as each is answered, so many slow files are waited for one
+    /// after the other. `false` when one takes longer.
+    pub fn files_reads_settle(&self, limit: Duration) -> bool {
+        let pending = Arc::clone(&self.files.borrow().pending);
+        let (mut since, mut last) = (Instant::now(), usize::MAX);
+        loop {
+            // (each read holds the count until it is answered, so an empty file, 0 bytes of it, is waited for too:
+            // this one and the service's own are left once none does)
+            let held = Arc::strong_count(&pending);
+            if held <= 2 {
+                return true;
+            }
+            if held != last {
+                (since, last) = (Instant::now(), held);
+            }
+            if since.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn files_root(&self, cx: &CallCx<'_>) -> ApiResult<PathBuf> {
         self.mod_root(cx.mod_id).ok_or_else(|| ApiError::context("the mod has no folder"))
     }
@@ -331,6 +357,64 @@ mod tests {
         assert!(Waiting::take(&f.pending, &owner, 1).is_err());
         drop(held);
         assert_eq!(waiting(&f, &owner), 0);
+    }
+
+    /// The fake game's frame barrier (modtool's Session::frame): while the reader holds a read, an empty file's too, the
+    /// wait says so and nothing is settled; once it answers, the wait ends and the answer is there to take at once.
+    #[test]
+    fn a_frame_waits_for_a_file_being_read_and_takes_its_answer_at_once() {
+        let mem = Arc::new(crate::disk::MemDisk::new());
+        mem.put("/m/a/empty.txt", "");
+        let disk: Arc<dyn Disk> = mem;
+        let services = Services::for_tests(Arc::clone(&disk));
+        assert!(services.files_reads_settle(Duration::ZERO), "nothing is read yet");
+        // (the reader is the test's: it reads when it is told to)
+        let (tx, rx) = channel::<Job>();
+        let main = game_sites::MainThread::for_tests();
+        let settlements = Arc::new(crate::call::Settlements::default());
+        {
+            let mut f = services.files.borrow_mut();
+            f.reader = Some(tx);
+            let w = Waiting::take(&f.pending, &ModId::new("o/n"), 0).unwrap();
+            let promise = settlements.promise(7);
+            let job = Job { root: "/m/a".into(), rel: "empty.txt".into(), kind: Kind::Text, promise, _waiting: w };
+            f.submit(&disk, job).unwrap();
+        }
+        assert!(!services.files_reads_settle(Duration::from_millis(50)), "the read is held: the wait says one waits");
+        assert!(settlements.take(&main).is_empty(), "nothing is answered while the reader holds it");
+
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            run(disk.as_ref(), rx.recv().unwrap());
+        });
+        assert!(services.files_reads_settle(Duration::from_secs(5)), "the reader answered within the wait");
+        assert_eq!(settlements.take(&main).len(), 1, "the answer is there when the wait ends");
+        reader.join().unwrap();
+        assert!(services.files_reads_settle(Duration::ZERO), "nothing waits after it");
+    }
+
+    /// Review of #4693: the wait's limit is each file's own. Three files that together take longer than it are all
+    /// waited for, as each comes in time; one that alone takes longer is not.
+    #[test]
+    fn many_slow_files_each_have_the_whole_limit() {
+        let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        let read = |ms: &'static [u64]| {
+            let (pending, owner) = (Arc::clone(&services.files.borrow().pending), ModId::new("o/n"));
+            let mut held: Vec<Waiting> = ms.iter().map(|_| Waiting::take(&pending, &owner, 0).unwrap()).collect();
+            std::thread::spawn(move || {
+                for ms in ms {
+                    std::thread::sleep(Duration::from_millis(*ms));
+                    held.pop();
+                }
+            })
+        };
+        let limit = Duration::from_millis(1500);
+        let reader = read(&[700, 700, 700]);
+        assert!(services.files_reads_settle(limit), "each came within the limit, though not all together");
+        reader.join().unwrap();
+        let reader = read(&[10, 4000]);
+        assert!(!services.files_reads_settle(limit), "the second takes longer than the limit");
+        reader.join().unwrap();
     }
 
     #[test]

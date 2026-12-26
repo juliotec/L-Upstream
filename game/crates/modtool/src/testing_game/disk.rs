@@ -35,6 +35,11 @@ impl Disk for TestDisk {
         if Self::ours(path) { self.mem.read(path, limit) } else { OsDisk.read(path, limit) }
     }
     fn read_inside(&self, root: &Path, rel: &str, limit: usize) -> Result<Vec<u8>, DiskError> {
+        // (a slow disk, for this crate's own tests: `slow-200.json` comes after 200 ms)
+        #[cfg(test)]
+        if let Some(ms) = rel.split_once("slow-").and_then(|(_, r)| r.split_once('.')?.0.parse().ok()) {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         if Self::ours(root) { self.mem.read_inside(root, rel, limit) } else { OsDisk.read_inside(root, rel, limit) }
     }
     fn list(&self, dir: &Path) -> Option<Vec<Entry>> {

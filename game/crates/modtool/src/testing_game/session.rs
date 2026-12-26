@@ -1065,6 +1065,10 @@ impl Session {
         // (and the mod's own content reads: what the reader's thread answered is there at this frame; the fake reader
         // answers whole, so no read waits on a settle for its parts)
         let _ = self.services.content_reads_settle(wait);
+        // (and the mods' reads of their own files, else the disk decides how many frames one takes; one that does not
+        // come fails the test's `frames()`)
+        let late = (!self.services.files_reads_settle(wait))
+            .then(|| format!("a file read with longshot/files did not come within {} s", wait.as_secs()));
         self.beside_frame();
         {
             let mut host = super::beside::Beside::new(&mut self.scripts, &self.game);
@@ -1089,7 +1093,7 @@ impl Session {
             }
         }
         self.reap();
-        self.step("frame", &serde_json::json!({ "frame": n }).to_string());
+        self.step("frame", &serde_json::json!({ "frame": n, "late": late }).to_string());
     }
 
     /// The frame's sound, as the host's mixer thread makes it: the files loaded decoded (the decoding thread waited

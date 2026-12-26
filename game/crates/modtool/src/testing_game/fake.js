@@ -315,7 +315,7 @@
   // ---- the stand-ins (game.fakeMod): their exports called and their events heard in the test's runtime ----
 
   let standInsNow = null;   // (the game's stand-ins, by id: { s, exports, listeners })
-  let standInThrew = null;  // (what a stand-in's listener threw: the next frames() throws it)
+  let frameThrew = null;    // (what a stand-in's listener threw, or a file that never came: the next frames() throws it)
   const described = (x) => (x instanceof Error ? `${x.name}: ${x.message}` : String(x));
   function standInExport(info) {
     const e = standInsNow?.get(info.callee);
@@ -347,7 +347,7 @@
         try {
           fn(JSON.parse(JSON.stringify(data)), from);
         } catch (x) {
-          standInThrew ??= new Error(`the stand-in ${info.id}'s listener of ${name} threw: ${described(x)}`);
+          frameThrew ??= new Error(`the stand-in ${info.id}'s listener of ${name} threw: ${described(x)}`);
         }
   }
 
@@ -358,6 +358,8 @@
       return standInDeliver(info);
     if (kind === "frame" || kind === "stop")
       netStep();
+    if (kind === "frame" && info.late)
+      frameThrew ??= new Error(info.late);
     if (kind === "start") {
       const w = startWaiters;
       startWaiters = [];
@@ -785,7 +787,7 @@
     // (the mods beside this one: the stand-ins by id, { s, exports, listeners }, and the added mods' games)
     const standIns = new Map();
     standInsNow = standIns;
-    standInThrew = null;
+    frameThrew = null;
     const added = new Map();
     function fakeMod(id, spec = {}) {
       const exports = spec.exports ?? {};
@@ -1050,9 +1052,9 @@
         for (let i = 0; i < count; i++) {
           await runner.framesLater(1);
           call("ui.tick");   // (UI's present: its layout, paint, and the events the mod hears at its next frame)
-          if (standInThrew) {
-            const e = standInThrew;
-            standInThrew = null;
+          if (frameThrew) {
+            const e = frameThrew;
+            frameThrew = null;
             throw e;
           }
           const all = faults();
