@@ -277,7 +277,7 @@ struct Variant {
     defines: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Patch {
     file: String,
@@ -295,8 +295,8 @@ fn recipes(root: &Path) -> Result<Recipes, String> {
     toml::from_str(&read_text(&at(root, RECIPES))?).map_err(|e| format!("{RECIPES}: {e}"))
 }
 
-/// FidelityFX GPU headers with `patches` applied, in `dst`: the folder goes ahead of the SDK's on the include
-/// path, so "<subdir>/..." and the headers' own includes of each other find these.
+/// FidelityFX GPU headers (`frameinterpolation/` or `fsr3upscaler/`) with `patches` applied, in `dst`: the folder goes
+/// ahead of the SDK's on the include path so prefixed and unprefixed includes both find the patched copies.
 fn patch_headers(src: &Path, dst: &Path, patches: &[Patch]) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| said(dst, e))?;
     let mut texts = BTreeMap::new();

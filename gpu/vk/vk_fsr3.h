@@ -45,6 +45,7 @@ struct Inputs {
     bool use_prepared_sizes = false;   ///< chain evaluation uses the mode captured by prepare_sizes
     VkImageView output = VK_NULL_HANDLE;
     VkFormat output_format = VK_FORMAT_UNDEFINED;   ///< non-direct g.output format override (UNDEFINED: output_storage_format())
+    bool square_output = false;   ///< fuse dlss_out.comp max(c, 0)^2 into accumulate store
 };
 
 /// Whether this device can run the passes: push descriptors enough for the widest pass, storage images in every format the

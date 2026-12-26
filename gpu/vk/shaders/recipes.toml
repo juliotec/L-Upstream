@@ -281,7 +281,38 @@ variants = [
 #     wherever nothing was drawn over the picture, so any difference is the HUD or an effect drawn after the upscale (the
 #     fairy's glow): AMD's factor took its faint parts (soft edges, a glow's fall-off) at a fraction, the scene behind them
 #     shown instead, and the made frames had a cut edge around them. Taken whole, they are this frame's.
+#  5. Upscaler output linearization (`fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h`): adds specialization constant
+#     kSquareOutput (constant_id = 0, default false) to StoreUpscaledOutput so FSR 3.1's accumulate pass can fuse
+#     dlss_out.comp's max(c, 0)^2 directly into the final storage image write.
 # (`count`: how many times `old` is in the header; 1 when not said)
+
+[[fsr3.patches]]
+file = "fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h"
+old = '''
+#if defined(FSR3UPSCALER_BIND_UAV_UPSCALED_OUTPUT)
+layout (set = 0, binding = FSR3UPSCALER_BIND_UAV_UPSCALED_OUTPUT /* app controlled format */) writeonly uniform image2D  rw_upscaled_output;
+
+void StoreUpscaledOutput(FfxInt32x2 iPxPos, FfxFloat32x3 fColor)
+{
+    imageStore(rw_upscaled_output, iPxPos, FfxFloat32x4(fColor, 1.0));
+}
+#endif
+'''
+new = '''
+#if defined(FSR3UPSCALER_BIND_UAV_UPSCALED_OUTPUT)
+layout (set = 0, binding = FSR3UPSCALER_BIND_UAV_UPSCALED_OUTPUT /* app controlled format */) writeonly uniform image2D  rw_upscaled_output;
+layout (constant_id = 0) const bool kSquareOutput = false;   // (longshot: fuse dlss_out.comp linearization into accumulate)
+
+void StoreUpscaledOutput(FfxInt32x2 iPxPos, FfxFloat32x3 fColor)
+{
+    if (kSquareOutput) {
+        fColor = max(fColor, FfxFloat32x3(0.0));
+        fColor *= fColor;
+    }
+    imageStore(rw_upscaled_output, iPxPos, FfxFloat32x4(fColor, 1.0));
+}
+#endif
+'''
 
 [[fsr3.patches]]
 file = "ffx_frameinterpolation_inpainting.h"

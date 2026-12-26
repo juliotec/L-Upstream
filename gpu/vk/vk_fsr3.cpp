@@ -90,7 +90,9 @@ const PassInfo PASSES[]{
     PASS("prepare_reactivity_no_reactive", FSR3_PREPARE_REACTIVITY_NO_REACTIVE_COMP_SPV, PREPARE_REACTIVITY),
     PASS("luma_instability", FSR3_LUMA_INSTABILITY_COMP_SPV, LUMA_INSTABILITY),
     PASS("accumulate", FSR3_ACCUMULATE_COMP_SPV, ACCUMULATE),
+    PASS("accumulate_square", FSR3_ACCUMULATE_COMP_SPV, ACCUMULATE),
     PASS("accumulate_fp16", FSR3_ACCUMULATE_FP16_COMP_SPV, ACCUMULATE),
+    PASS("accumulate_fp16_square", FSR3_ACCUMULATE_FP16_COMP_SPV, ACCUMULATE),
 };
 #undef PASS
 
@@ -106,7 +108,9 @@ enum PassId : size_t {
     P_PREPARE_REACTIVITY_NO_REACTIVE,
     P_LUMA_INSTABILITY,
     P_ACCUMULATE,
+    P_ACCUMULATE_SQUARE,
     P_ACCUMULATE_FP16,
+    P_ACCUMULATE_FP16_SQUARE,
     kPassCount
 };
 static_assert(sizeof PASSES / sizeof PASSES[0] == kPassCount, "PassId must name every pass");
@@ -282,7 +286,7 @@ bool make_image(Image& t, VkFormat format, uint32_t width, uint32_t height, uint
     return true;
 }
 
-bool make_pipeline(Pipeline& p, const PassInfo& info) {
+bool make_pipeline(Pipeline& p, const PassInfo& info, bool square_spec = false) {
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.reserve(info.binding_count + 2);
     for (size_t i = 0; i < info.binding_count; i++) {
@@ -321,9 +325,12 @@ bool make_pipeline(Pipeline& p, const PassInfo& info) {
         IntelDriverGate gate;   // (released before shared_compute_pipeline, which takes the same lock)
         if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) return cleanup_layouts();
     }
+    const VkBool32 k_square = VK_TRUE;
+    const VkSpecializationMapEntry spec_entry{0, 0, sizeof(k_square)};
+    const VkSpecializationInfo spec_info{1, &spec_entry, sizeof(k_square), &k_square};
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main",
-                nullptr};
+                square_spec ? &spec_info : nullptr};
     ci.layout = layout;
     // (longshot, a stutter: through the pipeline cache kept across runs. Made with none, FSR 3.1's dozen passes were compiled
     // again at every start, inside the first upscaled frame: a 2.7 s first frame of play against 1.0 s without FSR, 2026-11-10)
@@ -505,16 +512,18 @@ bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_wid
         for (size_t i = 0; i < kPassCount && g.ok; i++) {
             const bool needed = i == pi_pass || i == lp_pass || i == sc_pass || i == P_SHADING_CHANGE ||
                                 i == P_PREPARE_REACTIVITY || (fast && i == P_PREPARE_REACTIVITY_NO_REACTIVE) ||
-                                i == P_LUMA_INSTABILITY || i == P_ACCUMULATE;
+                                i == P_LUMA_INSTABILITY || i == P_ACCUMULATE || i == P_ACCUMULATE_SQUARE;
             if (!needed) continue;
             if (i == P_ACCUMULATE && want_fp16) {
-                if (make_pipeline(g.passes[P_ACCUMULATE_FP16], PASSES[P_ACCUMULATE_FP16])) {
+                if (make_pipeline(g.passes[P_ACCUMULATE_FP16], PASSES[P_ACCUMULATE_FP16]) &&
+                    make_pipeline(g.passes[P_ACCUMULATE_FP16_SQUARE], PASSES[P_ACCUMULATE_FP16_SQUARE], true)) {
                     use_fp16 = true;
                     continue;
                 }
                 logf("vk: fsr3: accumulate_fp16 pipeline failed; falling back to FP32 accumulate");
             }
-            g.ok = make_pipeline(g.passes[i], PASSES[i]);
+            if (i == P_ACCUMULATE_SQUARE && use_fp16) continue;
+            g.ok = make_pipeline(g.passes[i], PASSES[i], i == P_ACCUMULATE_SQUARE);
         }
         g.accum_fp16 = g.ok && use_fp16;
         if (g.ok)
@@ -821,7 +830,9 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
         {exposure, tex(g.dilated_reactive_masks), tex(g.dilated_motion_vectors), tex(g.frame_info), tex(g.luma_history[p]),
          tex(g.farthest_depth_mip1), current_luma, tex(g.luma_history[q]), tex(g.farthest_depth), cb_fsr},
         groups(rw, 8), groups(rh, 8));
-    run(g.accum_fp16 ? P_ACCUMULATE_FP16 : P_ACCUMULATE,
+    const size_t accum_pass = g.accum_fp16 ? (in.square_output ? P_ACCUMULATE_FP16_SQUARE : P_ACCUMULATE_FP16)
+                                           : (in.square_output ? P_ACCUMULATE_SQUARE : P_ACCUMULATE);
+    run(accum_pass,
         {exposure, tex(g.dilated_reactive_masks), tex(g.dilated_motion_vectors), tex(g.internal_upscaled[p]),
          tex(g.lanczos_lut), tex(g.farthest_depth_mip1), current_luma, tex(g.farthest_depth), color,
          tex(g.internal_upscaled[q]), in.output ? Resource{in.output} : tex(g.output), tex(g.new_locks), cb_fsr},
@@ -979,6 +990,7 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     ai.color = f.color.view, ai.depth = f.depth.view, ai.motion = f.motion.view;
     if (direct_out) ai.output = f.output.view;
     else ai.output_format = f.output.format;
+    ai.square_output = direct_out && f.square_output;
     ai.render_width = f.render_w, ai.render_height = f.render_h;
     ai.upscale_width = f.output.width, ai.upscale_height = f.output.height;
     ai.jitter[0] = f.jitter[0], ai.jitter[1] = f.jitter[1];
@@ -1034,7 +1046,8 @@ bool chain_hdr() { return scene_rgba16f(); }
 // tries again. Named, so a field added to TemporalEngine cannot shift these into another)
 const TemporalEngine kChainEngine{.name = "AMD FSR 3.1", .short_name = "FSR 3.1", .start = chain_start,
                                   .prepare = chain_prepare, .evaluate = chain_evaluate, .release = chain_release,
-                                  .memory = chain_memory, .hdr = chain_hdr, .fsr_depth = true, .retry = true};
+                                  .memory = chain_memory, .hdr = chain_hdr, .fsr_depth = true, .retry = true,
+                                  .fuses_output = true};
 } // namespace
 
 const TemporalEngine* fsr3_engine() { return &kChainEngine; }

@@ -3504,6 +3504,16 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         std::swap(s.color, s.alt_color), std::swap(s.depth, s.alt_depth);
         std::swap(s.motion, s.alt_motion), std::swap(s.output, s.alt_output);
     }
+    // sharpen_run and world_layer_run execute after temporal_upscale in finish_upscale_picture on linearized `out`
+    // (after record_pass's COMPUTE_WRITE -> COMPUTE_READ|WRITE barrier), so fusing is safe for both.
+    const bool fuse_out = !pre && !hdr && !native && !async_moved && engine.e->fuses_output && !dlss_nr_running() &&
+                          (out->usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
+                          (out->format == VK_FORMAT_R16G16B16A16_SFLOAT ||
+                           out->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32);
+    if (fuse_out) {
+        f.output = {out->image, out_view, out->format, ow, oh, out->usage};
+        f.square_output = true;
+    }
     const bool evaluated = async_moved || engine.e->evaluate(cmd, f);
     if (!evaluated) {
         if (engine.e->retry || (engine.e->retry_evaluation && engine.e->retry_evaluation())) {
@@ -3522,7 +3532,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     f.nr_scale = dlss_nr_scale();
     TemporalImage final_picture = async_moved ? async_show : f.output, nr_picture;
     checkpoint_mark(cmd, key, 'n');
-    if (!async_moved && dlss_nr_chain(cmd, f, hdr, nr_picture)) final_picture = nr_picture;   // (else on the compute queue, behind DLSS)
+    if (!async_moved && !fuse_out && dlss_nr_chain(cmd, f, hdr, nr_picture)) final_picture = nr_picture;   // (else on the compute queue, behind DLSS)
     checkpoint_mark(cmd, key, 'o');
     const auto output_pass = [ow, oh, sampler = native ? s.linear : s.point, final_picture, out_view = out_view, out_pipe, out_layout](VkCommandBuffer cmd) {
         const int32_t opc[2] = {(int32_t)ow, (int32_t)oh};
@@ -3539,7 +3549,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, 1);
     };
     if (async_moved) dlss_async_tail_add(output_pass);   // (in the frame's tail)
-    else output_pass(cmd);
+    else if (!fuse_out) output_pass(cmd);
     // (NVIDIA DLSS Frame Generation through NGX, vk_dlss.cpp: this frame's depth, motion and camera for the present's made
     // frames. Nothing unless the run asked for it)
     dlss_fg_inputs(cmd, f, cam.projection, cam.current, cam.jitter, motion);

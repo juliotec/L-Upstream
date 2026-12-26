@@ -39,7 +39,7 @@ struct TemporalEngine {
     void (*release)();
     uint64_t (*memory)();
     bool (*hdr)() = nullptr;
-    bool fsr_depth = false, retry = false;
+    bool fsr_depth = false, retry = false, fuses_output = false;
 };
 static bool chain_start() { return true; }
 static int chain_prepare() { return 1; }
@@ -112,7 +112,7 @@ TEST_CASE("the scene gates: every engine, format pair and Native HDR") {
     CHECK_FALSE(ur::takes_rgba16f_scene(ur::GAME));
     CHECK_FALSE(ur::takes_rgba16f_scene(ur::MAKO));
     CHECK_FALSE(ur::takes_rgba16f_scene(ur::OFF));
-    CHECK((kChainEngine.hdr && kChainEngine.fsr_depth && kChainEngine.retry));
+    CHECK((kChainEngine.hdr && kChainEngine.fsr_depth && kChainEngine.retry && kChainEngine.fuses_output));
 }
 
 TEST_CASE("FSR frame generation's own camera and colour pair") {

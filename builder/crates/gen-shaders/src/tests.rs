@@ -46,6 +46,8 @@ fn every_source_the_recipes_name_is_there() {
     assert_eq!(read_text(&patched_inputs).unwrap().matches("s_DepthTile[10][10]").count(), 1);
     let patched_react = at(&scratch.0, "patched-gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h");
     assert_eq!(read_text(&patched_react).unwrap().matches("LONGSHOT_FSR3_NO_REACTIVE").count(), 2);
+    let patched_up = at(&scratch.0, "patched-gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h");
+    assert_eq!(read_text(&patched_up).unwrap().matches("kSquareOutput").count(), 2);
     let has = |out: &str, flag: &str| jobs.iter().find(|j| j.out == out).unwrap().args.iter().any(|a| a == flag);
     assert!(has("gpu/vk/shaders/fsr3_prepare_inputs_lds_comp_spv.h", "-DLONGSHOT_FSR3_LDS_DEPTH=1"));
     assert!(!has("gpu/vk/shaders/fsr3_prepare_inputs_comp_spv.h", "-DLONGSHOT_FSR3_LDS_DEPTH=1"));

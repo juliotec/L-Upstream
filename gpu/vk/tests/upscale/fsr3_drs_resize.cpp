@@ -47,6 +47,7 @@ struct Inputs {
     float frame_time_ms = 16.667f;
     bool reset = false;
     bool use_prepared_sizes = false;
+    bool square_output = false;
     VkFormat output_format = VK_FORMAT_UNDEFINED;
     Camera camera{};
 };
@@ -92,12 +93,14 @@ enum PassId : size_t {
     P_PREPARE_REACTIVITY_NO_REACTIVE,
     P_LUMA_INSTABILITY,
     P_ACCUMULATE,
+    P_ACCUMULATE_SQUARE,
     P_ACCUMULATE_FP16,
+    P_ACCUMULATE_FP16_SQUARE,
     kPassCount
 };
-static constexpr int PASSES[kPassCount]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+static constexpr int PASSES[kPassCount]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
 static bool g_want_accum_fp16 = false;
-static bool g_fail_accum_fp16 = false;
+static int g_fail_pass = -1;
 static size_t g_last_accum_pass = 0;
 constexpr uint32_t kSpdStoredMips = 6;
 constexpr VkImageSubresourceRange ALL_LEVELS{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
@@ -127,9 +130,11 @@ static int dispatch_passes = 0;
 static std::vector<size_t> dispatched;
 static bool test_sec_fast = true;
 static bool sec_fast() { return test_sec_fast; }
+static size_t last_dispatch_pass = kPassCount;
 static int fail_alloc_at = -1;
 static int alloc_counter = 0;
 
+static bool pipe_square_spec[kPassCount]{};
 static void reset_spies() {
     allocs.clear();
     drops.clear();
@@ -139,6 +144,7 @@ static void reset_spies() {
     lut_copies = 0;
     dispatch_passes = 0;
     dispatched.clear();
+    last_dispatch_pass = kPassCount;
     fail_alloc_at = -1;
     alloc_counter = 0;
 }
@@ -149,8 +155,10 @@ static void make_uniform_layout() {
     g.frame_stride = 1024;
 }
 static bool make_samplers() { return true; }
-static bool make_pipeline(Pipeline& p, int pass_id) {
-    if (g_fail_accum_fp16 && pass_id == (int)P_ACCUMULATE_FP16) return false;
+static bool make_pipeline(Pipeline& p, int pass_id, bool square_spec = false) {
+    if (g_fail_pass >= 0 && pass_id == g_fail_pass) return false;
+    const ptrdiff_t idx = &p - g.passes;
+    if (idx >= 0 && (size_t)idx < kPassCount) pipe_square_spec[idx] = square_spec;
     p.pipeline = (VkPipeline)(uintptr_t)0x6000;
     return true;
 }
@@ -182,7 +190,10 @@ static void record_pass(VkCommandBuffer, size_t pass, const Resource*, size_t, u
     EXPECT(g.passes[pass].pipeline != VK_NULL_HANDLE);
     dispatch_passes++;
     dispatched.push_back(pass);
-    if (pass == P_ACCUMULATE || pass == P_ACCUMULATE_FP16) g_last_accum_pass = pass;
+    last_dispatch_pass = pass;
+    if (pass == P_ACCUMULATE || pass == P_ACCUMULATE_SQUARE || pass == P_ACCUMULATE_FP16 ||
+        pass == P_ACCUMULATE_FP16_SQUARE)
+        g_last_accum_pass = pass;
 }
 static void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo* di) {
     for (uint32_t i = 0; i < di->imageMemoryBarrierCount; i++)
@@ -458,8 +469,15 @@ TEST_CASE("FSR 3.1's resources at the largest render size: a resize within it ma
     release();
     reset_spies();
     EXPECT(prepare_sizes(2, 2, 2, 2) == 2);
+    for (size_t i = 0; i < kPassCount; i++) EXPECT(pipe_square_spec[i] == (i == P_ACCUMULATE_SQUARE));
     EXPECT(g.spd_mips.level_count == 1);
     EXPECT(upscale(cmd, make_inputs(2, 2, 2, 2)));
+    EXPECT(last_dispatch_pass == P_ACCUMULATE);
+
+    Inputs squared = make_inputs(2, 2, 2, 2);
+    squared.square_output = true;
+    EXPECT(upscale(cmd, squared));
+    EXPECT(last_dispatch_pass == P_ACCUMULATE_SQUARE);
 
     CAPTURE(checks);
     CHECK(failures == 0);
@@ -474,27 +492,37 @@ TEST_CASE("FSR 3.1 accumulate_fp16 gate, selection and FP32 fallback") {
     CHECK(!accum_fp16_allowed(false, true, true));
 
     const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
-    // Reset pipeline init state via a fresh pass run for each case: off, on, and on with pipeline failure fallback.
-    struct Case { bool want; bool fail_fp16; bool expect_fp16; size_t expect_pass; };
+    // Reset pipeline init state via a fresh pass run for each case: off, on, first FP16 failure, and second FP16 failure.
+    struct Case { bool want; int fail_pass; bool expect_fp16; size_t expect_pass; };
     const Case cases[] = {
-        {false, false, false, P_ACCUMULATE},
-        {true, false, true, P_ACCUMULATE_FP16},
-        {true, true, false, P_ACCUMULATE},
+        {false, -1, false, P_ACCUMULATE},
+        {true, -1, true, P_ACCUMULATE_FP16},
+        {true, (int)P_ACCUMULATE_FP16, false, P_ACCUMULATE},
+        {true, (int)P_ACCUMULATE_FP16_SQUARE, false, P_ACCUMULATE},
     };
     for (const Case& c : cases) {
         release();
         g = State{};
         g_want_accum_fp16 = c.want;
-        g_fail_accum_fp16 = c.fail_fp16;
+        g_fail_pass = c.fail_pass;
         g_last_accum_pass = 0;
+        std::fill(std::begin(pipe_square_spec), std::end(pipe_square_spec), false);
         reset_spies();
         REQUIRE(prepare_sizes(1280, 720, 1920, 1080) == 2);
         CHECK(g.accum_fp16 == c.expect_fp16);
         CHECK(g.passes[P_ACCUMULATE].pipeline == (c.expect_pass == P_ACCUMULATE ? (VkPipeline)(uintptr_t)0x6000 : VK_NULL_HANDLE));
-        CHECK(g.passes[P_ACCUMULATE_FP16].pipeline == (c.expect_pass == P_ACCUMULATE_FP16 ? (VkPipeline)(uintptr_t)0x6000 : VK_NULL_HANDLE));
+        CHECK(g.passes[P_ACCUMULATE_SQUARE].pipeline == (!c.expect_fp16 ? (VkPipeline)(uintptr_t)0x6000 : VK_NULL_HANDLE));
+        CHECK(g.passes[P_ACCUMULATE_FP16_SQUARE].pipeline == (c.expect_fp16 ? (VkPipeline)(uintptr_t)0x6000 : VK_NULL_HANDLE));
+        CHECK(pipe_square_spec[P_ACCUMULATE_FP16_SQUARE] == c.expect_fp16);
+        CHECK(pipe_square_spec[P_ACCUMULATE_SQUARE] == !c.expect_fp16);
+        CHECK(!pipe_square_spec[P_ACCUMULATE_FP16]);
         REQUIRE(upscale(cmd, make_inputs(1280, 720, 1920, 1080)));
         CHECK(g_last_accum_pass == c.expect_pass);
+        Inputs sq = make_inputs(1280, 720, 1920, 1080);
+        sq.square_output = true;
+        REQUIRE(upscale(cmd, sq));
+        CHECK(g_last_accum_pass == (c.expect_fp16 ? P_ACCUMULATE_FP16_SQUARE : P_ACCUMULATE_SQUARE));
     }
     g_want_accum_fp16 = false;
-    g_fail_accum_fp16 = false;
+    g_fail_pass = -1;
 }

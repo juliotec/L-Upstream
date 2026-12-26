@@ -48,6 +48,16 @@ has = ["layout(constant_id = 0) const bool kSquare = true;", "if (kSquare) c *= 
 why = "DLSS's picture taken back linear for HDR colour"
 
 [[rule]]
+file = "gpu/vk/shaders/recipes.toml"
+has = [
+  "layout (constant_id = 0) const bool kSquareOutput = false;",
+  "if (kSquareOutput) {",
+  "fColor = max(fColor, FfxFloat32x3(0.0));",
+  "fColor *= fColor;",
+]
+why = "FSR 3.1's fused output linearization matches dlss_out.comp"
+
+[[rule]]
 file = "gpu/vk/vk_fsr4.cpp"
 has = ["start, prepare, evaluate, release, memory, hdr"]
 why = "FSR 4's engine tells the chain it takes HDR colour"

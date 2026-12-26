@@ -361,6 +361,8 @@ struct TemporalFrame {
     /// (longshot) depth holds 1 - d (the engine's fsr_depth, where the projection puts the near plane at 0: FSR 3.1). Anything
     /// else that reads this frame's depth (frame generation, other passes) must look here, not assume the plain depth
     bool depth_reversed = false;
+    /// (longshot) True when output is the final network storage image and expects max(c, 0)^2 (skips dlss_out.comp).
+    bool square_output = false;
 };
 /// An engine: plain functions, each called with the chain's lock held, on the recording thread
 struct TemporalEngine {
@@ -393,6 +395,8 @@ struct TemporalEngine {
     bool retry = false;
     /// Whether the most recent failed evaluation can be retried on the next frame.
     bool (*retry_evaluation)() = nullptr;
+    /// (longshot) True when evaluate() can square perceptual output directly into final storage view (skipping dlss_out.comp).
+    bool fuses_output = false;
 };
 /// Runs f a few frames on, to free what work in flight may still use. Called by the engines with the chain's lock held
 void temporal_later(std::function<void()> f);
