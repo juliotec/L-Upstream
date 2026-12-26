@@ -235,7 +235,7 @@ mod tests {
     fn in_play_is_link_updated_with_no_menu_title_or_staff_up() {
         use crate::video::NoteWait;
         assert!(play_of(true, false, false, NoteWait::Off));
-        assert!(play_of(true, false, false, NoteWait::Other), "a dialogue's wait is no staff of buttons");
+        assert!(play_of(true, false, false, NoteWait::Other), "a wait of an unknown kind is no staff of buttons");
         assert!(!play_of(false, false, false, NoteWait::Off), "Link not updated");
         assert!(!play_of(true, true, false, NoteWait::Off), "a game menu up");
         assert!(!play_of(true, false, true, NoteWait::Off), "the title or the file select up");

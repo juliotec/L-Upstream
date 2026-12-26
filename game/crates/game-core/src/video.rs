@@ -802,7 +802,7 @@ pub enum NoteWait {
     Off = 0,
     /// A wait for the note buttons: the note controls play the notes.
     Buttons = 1,
-    /// A wait of another kind (a dialogue's): the game's own.
+    /// A wait of a kind [`kind_uses_buttons`] doesn't know (none of the game's scenes starts one): the game's own.
     Other = 2,
 }
 
@@ -831,11 +831,12 @@ impl NoteWait {
 pub const KIND_SONG_LESSON: i32 = 2;
 
 /// Whether an input kind's wait is for the note buttons: 1 and 3 the field ocarina, 2 a song lesson, 7 the Lost Woods
-/// skull kids' songs, 9 the Zora's River frogs' note game (the game handles it as it does 1), 10 the scarecrow's
-/// recording, 11 its recall; 13, a dialogue's, stays the game's.
+/// skull kids' songs, 9 the Zora's River frogs' note game (the game handles it as it does 1), 10 the scarecrow Bonooru
+/// recording a song, 11 it played back to him, 13 the scarecrow Pierre recording a tune of the player's own. The game's
+/// scenes start the note-wait action with no other kind.
 #[must_use]
 pub fn kind_uses_buttons(kind: i32) -> bool {
-    matches!(kind, 1 | 2 | 3 | 7 | 9 | 10 | 11)
+    matches!(kind, 1 | 2 | 3 | 7 | 9 | 10 | 11 | 13)
 }
 
 /// Whether the note controls only add to the game's note buttons in a wait of `kind` (the song lesson), rather than
@@ -1701,10 +1702,11 @@ mod tests {
 
     #[test]
     fn note_kinds_say_which_waits_are_the_buttons() {
-        for k in [1, 2, 3, 7, 9, 10, 11] {
+        // (the game's scenes start the note-wait action with these eight and no other)
+        for k in [1, 2, 3, 7, 9, 10, 11, 13] {
             assert!(kind_uses_buttons(k), "{k}");
         }
-        for k in [0, 4, 13] {
+        for k in [0, 4, 6, 8, 12] {
             assert!(!kind_uses_buttons(k), "{k}");
         }
         assert!(notes_add_only(2));
@@ -1728,9 +1730,12 @@ mod tests {
     fn the_note_sites_arm_and_end_the_wait() {
         // (the only test that touches the note wait's statics)
         let mut raw = guest::Ctx::zeroed();
+        raw.x[1] = 12;
+        note_wait_start(&GuestCtx::new(&mut raw));
+        assert_eq!((note_wait(), note_kind()), (NoteWait::Other, 12), "a kind that is none of the waits for notes");
         raw.x[1] = 13;
         note_wait_start(&GuestCtx::new(&mut raw));
-        assert_eq!((note_wait(), note_kind()), (NoteWait::Other, 13), "a dialogue's");
+        assert_eq!((note_wait(), note_kind()), (NoteWait::Buttons, 13), "Pierre records the player's tune");
         raw.x[1] = 10;
         let beat = NOTE_BEAT.load(Ordering::Acquire);
         note_wait_start(&GuestCtx::new(&mut raw));
