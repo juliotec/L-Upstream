@@ -415,9 +415,9 @@ jobs:
       - name: The Rust crates' licence notices
         if: ${{ !cancelled() }}
         run: python3 -I scripts/rust_notices.py
-      # (no clippy, but the Python tools' tests, which build longshot-builder and the ReShade preprocessor: the rust
-      # job's cargo cache, read only, as tests-py's)
-      - name: Restore the workspace's cargo cache (the Python tools' tests)
+      # (no clippy, but the Python tools' tests, which build longshot-builder and the ReShade preprocessor: the
+      # programs' cargo cache, read only, as tests-py's)
+      - name: Restore the programs' cargo cache (the Python tools' tests)
         if: ${{ !cancelled() && steps.affected.outputs.rust != 'true' && steps.affected.outputs.py == 'true' }}
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -425,10 +425,9 @@ jobs:
             /opt/cargo/registry/index
             /opt/cargo/registry/cache
             target
-          key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-programs-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-dev-${{ needs.plan.outputs.rust }}-
-            cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
+            cargo-programs-${{ needs.plan.outputs.rust }}-
       - name: The cached build's unchanged files dated back
         if: ${{ !cancelled() && (steps.affected.outputs.rust == 'true' || steps.affected.outputs.py == 'true') }}
         run: python3 -I scripts/ci_source_times.py apply target
@@ -484,12 +483,20 @@ jobs:
         run: scripts/ci_cache.sh stats
       # (saved when clippy passed, whatever rustfmt said: main's step is clippy alone (main runs no Python tests here),
       # so a rustfmt slip on main no longer keeps the cache from being written and every pull request on a stale one)
+      # (cut to the units this job uses, asked of cargo by the same commands again, which build nothing: the cache is
+      # restored and saved on every push, and would keep every unit it ever built: scripts/ci_cargo_prune.py)
       - name: Save clippy's cache
         id: clippy-cache-prepare
         if: ${{ !cancelled() && steps.clippy.outcome == 'success' && needs.plan.outputs.save == 'true' }}
         run: |
           python3 -I scripts/ci_source_times.py record target
-          python3 -I scripts/ci_cargo_prune.py target
+          {
+            cargo clippy -q --workspace --exclude modtool --all-targets --locked --message-format=json -- -D warnings
+            cargo clippy -q -p modtool --all-targets --locked --message-format=json -- -D warnings
+            cargo build -q -p build-tools --locked --message-format=json
+            cargo build -q -p gen-shaders --locked --message-format=json
+          } > "$RUNNER_TEMP/units.json"
+          python3 -I scripts/ci_cargo_prune.py --keep "$RUNNER_TEMP/units.json" target
       # (only when the hashes were recorded and the target pruned: a half-recorded target would date back files never built)
       - if: ${{ !cancelled() && steps.clippy.outcome == 'success' && needs.plan.outputs.save == 'true' && steps.clippy-cache-prepare.outcome == 'success' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -558,21 +565,21 @@ jobs:
         env:
           CI_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: scripts/ci_cache.sh setup sccache
-      # (the rust job's cargo cache, read only: the dependencies and the workspace's crates as main's newest run built
-      # them, longshot-builder's dev build and record_child among them, which that job builds on main for this one. The
-      # workspace is compiled once a push to main, by the job that compiles the most of it; here, and in rust, only
-      # what changed since. Dated back as in quick)
-      - name: Restore the workspace's cargo cache
+      # (cargo-programs, read only: the programs the jobs beside rust run, longshot-builder's dev build and record_child
+      # among them, and the crates they are made of, as main's newest rust job built them for these jobs
+      # (scripts/ci_test_programs.sh). Never cargo-dev: the workspace's test programs, twice the size, which only
+      # rust runs; a runner that takes four or five of these jobs at once unpacks this one that many times. Here only
+      # what changed since is compiled. Dated back as in quick)
+      - name: Restore the programs' cargo cache
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /opt/cargo/registry/index
             /opt/cargo/registry/cache
             target
-          key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-programs-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-dev-${{ needs.plan.outputs.rust }}-
-            cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
+            cargo-programs-${{ needs.plan.outputs.rust }}-
       # (the release builder's own build, target/release: written here by every push to main, one entry per lock; restored
       # only when this run builds it (main), so its record and the dev build's are dated back
       # together; otherwise the dev build's record alone dates the files back)
@@ -618,7 +625,8 @@ jobs:
         if: ${{ success() && needs.plan.outputs.save == 'true' }}
         run: |
           python3 -I scripts/ci_source_times.py record target/release
-          python3 -I scripts/ci_cargo_prune.py target/release
+          cargo build -q --locked --release -p longshot-builder --message-format=json > "$RUNNER_TEMP/units.json"
+          python3 -I scripts/ci_cargo_prune.py --keep "$RUNNER_TEMP/units.json" target/release
       - name: Save the release builder's cargo cache
         if: ${{ success() && needs.plan.outputs.save == 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -712,10 +720,9 @@ jobs:
         env:
           CI_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: scripts/ci_cache.sh setup sccache
-      # (the workspace's dev builds, its own crates too, dated back as in quick: the tests', and on main the build job's
-      # (longshot-builder, record_child), so that its next runs find them. Written by every push to main, one entry per
-      # Rust and lock that each push replaces; a run restores it, else main's newest for the same Rust. The build, windows-compile and
-      # tests-cpp and tests-py jobs read it)
+      # (the workspace's dev builds for its tests, its own crates too, dated back as in quick. Written by every push to
+      # main, one entry per Rust and lock that each push replaces; a run restores it, else main's newest for the same
+      # Rust. This job's alone: the others read cargo-programs and cargo-tools, saved below)
       - name: Restore the workspace's cargo cache
         id: cargo-cache
         if: ${{ !(github.event_name == 'push' && env.CI_CACHE_SCCACHE_WRITES == 'true') && steps.idle.outputs.idle != 'true' }}
@@ -853,21 +860,10 @@ jobs:
           path: |
             ${{ runner.temp }}/logs
           retention-days: 7
-      # (what the build and tests jobs build (scripts/ci_test_programs.sh: longshot-builder, record_child, build-core's
-      # examples, the ReShade preprocessor in release), for their next runs: their `-p` builds unify features apart from
-      # the workspace's tests, so they are outputs of their own. After the tests, in this job's time, so neither job
-      # builds the workspace's dependencies twice from a cold cache; a no-op once warm)
-      - name: The build and tests jobs' builds, for the cache
-        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
-        run: scripts/ci_test_programs.sh
       # (part 2's tests, built for the cache it does not save: modtool's own build, its crates the shared cache's hits)
       - name: modtool's tests' build, for the cache
         if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
         run: cargo nextest run --profile ci -p modtool --locked --no-run
-      # (after the cache's builds, so main's report counts them too)
-      - name: The shared build cache's statistics (sccache)
-        if: ${{ !cancelled() && steps.idle.outputs.idle != 'true' }}
-        run: scripts/ci_cache.sh stats
       - name: The cargo cache, made smaller
         if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
         run: |
@@ -882,6 +878,43 @@ jobs:
             /opt/cargo/registry/cache
             target
           key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+      # (what the jobs beside this one build (scripts/ci_test_programs.sh: longshot-builder, record_child, build-core's
+      # examples, the ReShade preprocessor in release, the tools), for their next runs: their `-p` builds unify features
+      # apart from the workspace's tests, so they are outputs of their own. After the tests, in this job's time, and after
+      # cargo-dev is saved; then the target cut to those builds' units alone, a cache of their own)
+      - name: The other jobs' programs, for the cache
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
+        run: |
+          scripts/ci_test_programs.sh --units "$RUNNER_TEMP/programs.json"
+          python3 -I scripts/ci_cargo_prune.py --keep "$RUNNER_TEMP/programs.json" target
+      - name: Save the programs' cargo cache
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
+        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+            target
+          key: cargo-programs-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+      # (and again without longshot-builder, three quarters of it, for the two jobs that never build it)
+      - name: The other jobs' tools alone, for the cache
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
+        run: |
+          scripts/ci_test_programs.sh --units "$RUNNER_TEMP/tools.json" tools
+          python3 -I scripts/ci_cargo_prune.py --keep "$RUNNER_TEMP/tools.json" target
+      - name: Save the tools' cargo cache
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 }}
+        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+            target
+          key: cargo-tools-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+      # (after the cache's builds, so main's report counts them too)
+      - name: The shared build cache's statistics (sccache)
+        if: ${{ !cancelled() && steps.idle.outputs.idle != 'true' }}
+        run: scripts/ci_cache.sh stats
       - name: Save cargo's downloads
         if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 && steps.cargo-registry.outcome == 'success' && steps.cargo-registry.outputs.cache-hit != 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -989,7 +1022,13 @@ jobs:
         if: ${{ success() && needs.plan.outputs.save == 'true' }}
         run: |
           python3 -I scripts/ci_source_times.py record target
-          python3 -I scripts/ci_cargo_prune.py target
+          {
+            cargo test -q --no-run --release --workspace --exclude modtool --locked --message-format=json
+            cargo test -q --no-run --release -p modtool --locked --message-format=json
+            cargo build -q -p build-tools --locked --message-format=json
+            cargo build -q -p gen-shaders --locked --message-format=json
+          } > "$RUNNER_TEMP/units.json"
+          python3 -I scripts/ci_cargo_prune.py --keep "$RUNNER_TEMP/units.json" target
       - name: Save the release tests' cargo cache
         if: ${{ success() && needs.plan.outputs.save == 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1062,18 +1101,17 @@ jobs:
         with:
           path: ${{ runner.temp }}/tools-cache
           key: windows-tools-downloads-${{ hashFiles('tools.lock') }}
-      # (the rust job's cargo cache, read only: the plan example, build-tools and gen-shaders are built from it)
-      - name: Restore the workspace's cargo cache
+      # (the tools' cargo cache, without longshot-builder, read only: the plan example, build-tools and gen-shaders are built from it)
+      - name: Restore the tools' cargo cache
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /opt/cargo/registry/index
             /opt/cargo/registry/cache
             target
-          key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-tools-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-dev-${{ needs.plan.outputs.rust }}-
-            cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
+            cargo-tools-${{ needs.plan.outputs.rust }}-
       - name: The cached build's unchanged files dated back
         run: python3 -I scripts/ci_source_times.py apply target
       - name: The generated shaders
@@ -1368,19 +1406,18 @@ jobs:
         env:
           CI_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: scripts/ci_cache.sh setup ccache sccache
-      # (the rust job's cargo cache, read only, as the build job's: the checks' programs below take main's build of the
-      # workspace and compile only what changed, not the workspace from nothing)
-      - name: Restore the workspace's cargo cache
+      # (the tools' cargo cache, without longshot-builder, read only, as the build job's: the checks' programs below take main's build of them and
+      # compile only what changed)
+      - name: Restore the tools' cargo cache
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /opt/cargo/registry/index
             /opt/cargo/registry/cache
             target
-          key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-tools-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-dev-${{ needs.plan.outputs.rust }}-
-            cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
+            cargo-tools-${{ needs.plan.outputs.rust }}-
       - name: The cached build's unchanged files dated back
         run: python3 -I scripts/ci_source_times.py apply target
       - name: The generated shaders
@@ -1524,19 +1561,18 @@ jobs:
         env:
           CI_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: scripts/ci_cache.sh setup sccache
-      # (the rust job's cargo cache, read only, as the build job's: the checks' programs below take main's build of the
-      # workspace and compile only what changed, not the workspace from nothing)
-      - name: Restore the workspace's cargo cache
+      # (the programs' cargo cache, read only, as the build job's: the checks' programs below take main's build of them and
+      # compile only what changed)
+      - name: Restore the programs' cargo cache
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /opt/cargo/registry/index
             /opt/cargo/registry/cache
             target
-          key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-programs-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-dev-${{ needs.plan.outputs.rust }}-
-            cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
+            cargo-programs-${{ needs.plan.outputs.rust }}-
       - name: The cached build's unchanged files dated back
         run: python3 -I scripts/ci_source_times.py apply target
       - name: The generated shaders

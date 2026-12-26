@@ -490,7 +490,7 @@ class WorkflowCargoCacheTests(unittest.TestCase):
 
     def test_written_only_on_main(self):
         saves = self.saves(self.text)
-        self.assertGreaterEqual(len(saves), 4)   # (clippy, release-builder, dev, rust-release)
+        self.assertGreaterEqual(len(saves), 6)   # (clippy, release-builder, dev, programs, tools, rust-release)
         for st in saves:
             # (a pull request writes only its own cargo-dev-pr<N>- entry, which main never restores)
             if "github.event_name == 'pull_request'" in st:
@@ -506,10 +506,28 @@ class WorkflowCargoCacheTests(unittest.TestCase):
         self.assertNotIn("cargo-rust-${{", self.text)
         self.assertNotIn("cargo-quick-", self.text)
         jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text))
-        for job in ("build", "rust", "windows-compile", "tests-cpp", "tests-py"):
-            self.assertIn("key: cargo-dev-", jobs[job], job)
-        self.assertEqual([j for j, body in jobs.items() if any("key: cargo-dev-" in st for st in self.saves(body))],
-                         ["rust"])
+        # (cargo-dev, the tests' builds, is rust's alone; the jobs beside it, which a runner may take all at once, restore
+        # the smaller cargo-programs, or cargo-tools where nothing builds longshot-builder)
+        self.assertEqual([j for j, body in jobs.items() if "key: cargo-dev-" in body], ["rust"])
+        self.assertEqual([j for j, body in jobs.items() if "key: cargo-programs-" in body],
+                         ["quick", "build", "rust", "tests-py"])
+        self.assertEqual([j for j, body in jobs.items() if "key: cargo-tools-" in body], ["rust", "windows-compile", "tests-cpp"])
+        for name in ("dev", "programs", "tools"):
+            self.assertEqual([j for j, body in jobs.items() if any("key: cargo-%s-" % name in st for st in self.saves(body))],
+                             ["rust"])
+
+    def test_a_cache_saved_over_itself_keeps_only_the_units_in_use(self):
+        # (restored, built in and saved on every push: without --keep it grows with every unit ever built. cargo-dev
+        # alone starts empty on main)
+        prunes = re.findall(r"scripts/ci_cargo_prune\.py (.*)", self.text)
+        self.assertEqual(sorted(prunes), sorted(['--keep "$RUNNER_TEMP/units.json" target'] * 2 + ["target"] * 2
+                         + ['--keep "$RUNNER_TEMP/units.json" target/release', '--keep "$RUNNER_TEMP/programs.json" target',
+                            '--keep "$RUNNER_TEMP/tools.json" target']))
+        rust = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text))["rust"]
+        order = [rust.index(n) for n in ("name: Save the workspace's cargo cache", "ci_test_programs.sh --units",
+                                         "ci_cargo_prune.py --keep", "name: Save the programs' cargo cache", '--keep "$RUNNER_TEMP/tools.json"',
+                                         "name: Save the tools' cargo cache")]
+        self.assertEqual(order, sorted(order))
 
 
 class WorkflowTestProgramsTests(unittest.TestCase):
@@ -523,14 +541,14 @@ class WorkflowTestProgramsTests(unittest.TestCase):
 
     def test_tests_needs_only_the_plan(self):
         self.assertNotIn("tests", self.jobs)   # (two jobs, a part of tests/test.py each)
-        for job, part in (("tests-cpp", "cpp"), ("tests-py", "py")):
+        for job, part, cache in (("tests-cpp", "cpp", "tools"), ("tests-py", "py", "programs")):
             tests = self.jobs[job]
             self.assertIn("\n    needs: plan\n", tests)
             self.assertNotIn("build-${{ github.sha }}", tests)
             self.assertNotIn("ci_build_artifact.sh", tests)
             steps = re.findall(r"\n      - name: (.*)", tests)
             order = [next(i for i, st in enumerate(steps) if st.startswith(n)) for n in
-                     ("Restore the workspace's cargo cache", "The generated shaders", "The checks' programs", "Every check")]
+                     ("Restore the %s' cargo cache" % cache, "The generated shaders", "The checks' programs", "Every check")]
             self.assertEqual(order, sorted(order), steps)
             self.assertIn("run: scripts/ci_test_programs.sh --github-env %s\n" % part, tests)
             self.assertIn("python3 -I -B tests/test.py %s --strict" % part, tests)
@@ -544,8 +562,8 @@ class WorkflowTestProgramsTests(unittest.TestCase):
         self.assertNotIn("lifter-semantics", cpp)
 
     def test_main_caches_what_the_tests_build(self):
-        step = next(st for st in re.split(r"\n      - ", self.jobs["rust"]) if "for the cache" in st)
-        self.assertIn("run: scripts/ci_test_programs.sh\n", step + "\n")
+        step = next(st for st in re.split(r"\n      - ", self.jobs["rust"]) if st.startswith("name: The other jobs' programs"))
+        self.assertIn('scripts/ci_test_programs.sh --units "$RUNNER_TEMP/programs.json"\n', step)
         self.assertIn("needs.plan.outputs.save == 'true'", step)
 
     def test_full_still_waits_for_build_and_tests(self):
