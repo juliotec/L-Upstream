@@ -40,10 +40,57 @@ main thread (`game_core::nav::ask`), made at the update's return on the update's
 `f_80781b00`'s return; its signature the step's call at `+0x104`), with every lock released, and taken at a later
 serial point (`take`). The game's own readers (the AI's query nodes, the movement code) take the same lock shared from
 their own threads all the while. The hand-over is the rays' (`game_core::rays`): fixed slots, no lock; with nothing
-asked the site is off. Each update makes at most 32 queries across all mods, starting at a rotating slot; the rest wait
-for a later update, subject to the service's four-frame timeout.
+asked the site is off. Each update makes at most 32 closest points across all mods, starting at a rotating slot; the
+rest wait for a later update, subject to the service's four-frame timeout. Paths have a limit and a rotating slot of
+their own (below), so neither kind keeps the other waiting.
+
+## The path search (`nav.path`)
+
+`hkaiPathfindingUtil::findPath` (`f_81e9b600`, `nav.findPath`: x0 a streaming collection, x1 a `FindPathInput`, x2 a
+`FindPathOutput`) is Havok's search; the game's path requests reach it through the world's request processing
+(`f_81f32e60` → `f_81f336c0`), which hands it the world's streaming collection, `[world + 0x158]`. The world is the
+manager's `[manager + 0]` (its update steps it: `f_80781b00` → `f_81f2e278(world)`). A mod's path is made as the
+closest point is (on the update's thread, at its return) and as `f_81f336c0` makes one (`game_core::layout::nav`):
+
+- The input (0x120 bytes) by its constructor, `f_81e9a9e4` (`nav.pathInput`; the navigator `f_81f0ec80` allocates
+  and makes one so): its start point at `+0x20` (a position, its face's packed key at `+0x30`, its up vector at
+  `+0x40`, a flag byte at `+0x50`); its goals a Havok array at `+0x60` of 64-byte points (the same
+  fields); how far each end's face is looked for at `+0x70` and `+0x74` (the navigator writes its agent's; the
+  constructor 2 and 2); the most nodes opened at `+0x7c` (the constructor 100000, the navigator 10000). Both ends'
+  keys are left -1 and their flag bytes 0 as the navigator leaves them (`f_81e9b320` writes a point so): the search
+  finds their faces (`f_81e9e110`: a set flag takes the key as the face, and -1 is then no face). Each point's up
+  vector is the navigator's own (`[navigator + 16]`, the world's up, (0, 1, 0)): the constructor leaves the start's
+  zero, and along a zero up no face is found (status 5, nothing visited). Longshot gives both ends as `nav.closest`'s
+  points: with Link's own position, 7 cm off the navmesh, 22 searches of 22 in Hyrule Field ended with status 5; from the
+  closest point the same goals were reached. The layer at `+0x90` (the navigator's
+  `[navigator + 136]`) must be a navmesh instance's (`f_81e10100`: an instance of the collection whose navmesh's
+  `+388` is it); Kakariko's one instance and Hyrule Field's nine are layer 0, the constructor's. Its
+  search buffers (`+0xf8` to `+0x110`, which `f_81e9b4b8` gives it from the world's) are left 0.
+- The output (0x90 bytes) allocated by Havok's allocator, the table in `0x84ca78c0` (`nav.allocator`; its first
+  function, w0 0, x1 the size's word, w2 0), and made by its constructor `f_81ea1278` (`nav.pathOutput`): reference
+  counted (`+0x10`), released by `f_803bd7e4` (`nav.release`: the last reference deletes it through its vtable's
+  slot 3). Its constructor sets four Havok arrays, at `+0x40` (the goal reached: one 32-byte entry, a position and its
+  face's key), `+0x50` (the path: 0x30-byte points, `hkaiPath::PathPoint`: a position, a normal, its edge's data, its
+  section, flags; the start first), `+0x70` (empty in every run) and `+0x80` (the edges passed, 8-byte keys); then
+  at `+0x60` the nodes opened (u32), `+0x64`, the path's length (f32, `FLT_MAX` for none) at `+0x68` and the status
+  (u16) at `+0x6c`: 1 found, 5 an end with no face.
+
+**Its cost.** The search runs on the update's own thread, so the navmesh's update ends that much later. One opens at
+most 10,000 nodes (`PATH_ITERATIONS`), the navigator's own limit. A mod asks at most four paths a frame and has at most
+eight waiting. An update makes at most four, one after the other, and no more once they have taken 1 ms together
+(`PATHS_TIME`), so the worst one makes a single long search after less than 1 ms of others. A path waits its turn for
+as long as paths are being answered: it is given up once none was for four frames. The log gives the first four searches' time, then each longest one yet from 1 ms up.
 
 ## Runs
+
+- **`nav.path`'s cost** (2026-12-25, a test build, the game windowed at 60 fps on Linux, Hyrule Field). A search for a
+  goal 40 m away opened 7,300 to 9,400 nodes when it reached it, else all 10,000: 7.7 ms in the middle, 13.1 ms at most
+  (18.0 ms in an earlier run). Its thread is not the frame's: with one such search asked every frame, over 295 frames,
+  the middle frame took 0.1 to 0.2 ms longer than with none, and the one longer than 95 of 100 took 1.0 to 1.4 ms
+  longer. With 1,000 nodes at most (1.3 ms) none of eight 40 m paths was complete, and four of eight at 20 m.
+- **`nav.path`** (2026-12-06, build `840b653a8`+, the dev game in Kakariko, Link at (-119.0, 96.7, 58.7)): to points
+  6, 6 and 18 m away found by `nav.closest`: status 1, lengths 5.97, 5.64 and 29.45 m, 5, 2 and 10 points, the
+  first Link's; to a point off the navmesh, status 5 and none. Before the up vector was given: every path status 5.
 
 - **`nav.closest`** (2026-11-28, build `e0f3ccfa`, sandboxed, headless; a probe mod's test in Kokiri Forest, Link at
   (-46.09, 118.44, 15.39)): from Link, the point 0.05 m below his feet; from 1.5 m above him (radius 3), the ground

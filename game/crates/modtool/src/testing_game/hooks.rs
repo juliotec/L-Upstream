@@ -1216,6 +1216,36 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         }
         // (Link's lock-on held invalid now, as the game reads it: a mod's player.blockLockOn)
         "lockOnBlocked" => Ok(json!(g.world.lock_on_blocked())),
+        // (the navmesh nav.closest is answered from: flat areas, each { min: {x, z}, max: {x, z}, y }; null, none)
+        "navmesh" => {
+            let areas = match a {
+                J::Null => None,
+                J::Array(list) => {
+                    let num = |v: &J, k: &str, what: &str| {
+                        v.get(k)
+                            .and_then(J::as_f64)
+                            .filter(|n| n.is_finite())
+                            .map(|n| n as f32)
+                            .ok_or_else(|| format!("navmesh(areas): an area's {what} is a number"))
+                    };
+                    let mut out = Vec::new();
+                    for v in list {
+                        let (lo, hi) = (v.get("min").unwrap_or(&J::Null), v.get("max").unwrap_or(&J::Null));
+                        let min = [num(lo, "x", "min.x")?, num(lo, "z", "min.z")?];
+                        let max = [num(hi, "x", "max.x")?, num(hi, "z", "max.z")?];
+                        if min[0] > max[0] || min[1] > max[1] {
+                            return Err("navmesh(areas): an area's min is at or below its max".into());
+                        }
+                        out.push(game_core::nav::TestArea { min, max, y: num(v, "y", "y")? });
+                    }
+                    Some(out)
+                }
+                _ => return Err("navmesh(areas): a list of { min: {x, z}, max: {x, z}, y }, or null".into()),
+            };
+            game_core::nav::set_test_navmesh(areas);
+            build_changed(services);
+            Ok(J::Null)
+        }
         "writes" => {
             // (the game's trace of the mod's flag writes, oldest first: what became of each)
             let Some(s) = services else { return Ok(json!([])) };

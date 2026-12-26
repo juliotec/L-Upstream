@@ -1887,12 +1887,22 @@ fields = [
 ]
 
 [[record]]
+name = "NavPath"
+since = "0.1"
+doc = "A way along the game's navmesh (`nav.path`). Frozen."
+fields = [
+  { name = "points", type = "list<Vec3>", doc = "Its points, in metres, from its start to its end, each on the navmesh: where it turns (the search's string-pulled path), 256 at most." },
+  { name = "length", type = "number", doc = "Metres along it, from its first point to its last." },
+  { name = "complete", type = "bool", doc = "Whether it reaches the goal: false when it ends as near the goal as the search came, or was cut at 256 points." },
+]
+
+[[record]]
 name = "NavOptions"
 since = "0.1"
 options = true
-doc = "How a navmesh query looks (`nav.closest`)."
+doc = "How a navmesh query looks (`nav.closest`, `nav.path`)."
 fields = [
-  { name = "radius", type = "number", doc = "How far from the position to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2." },
+  { name = "radius", type = "number", doc = "How far from the position (a path: from each end) to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2." },
 ]
 
 # ---- handles a call gives that the mod releases (the grammar: the handles above) ----

@@ -3784,7 +3784,7 @@ import nav from "longshot/nav";
 
 The game's navmesh: the surfaces its characters walk on, as its own AI asks of them. Since 0.1.
 
-Exports: `closest`, and `default`.
+Exports: `closest`, `path`, and `default`.
 
 ### closest()
 
@@ -3792,7 +3792,7 @@ Exports: `closest`, and `default`.
 closest(position: Vec3, options?: NavOptions) -> Promise<value>
 ```
 
-The point on the game's navmesh closest to `position`, looked for within `options.radius` metres of it (along the ground and up and down alike; left out, 2): where a character could stand nearest that spot, as the game's own AI asks it (its QueryGetClosestNavMeshPoint). Up to 32 queries across all mods are made per navmesh update, on that update's own thread; others wait for a later update. The Promise settles at a later frame. Null when no navmesh is within the radius, when the game has none now (the title screen, a load, a map with no navmesh), or when the query was not made within 4 frames (a pause, a load, or a backlog). The navmesh is the one for the map's first character type, with every cut the game has made in it (a door's, a moving platform's). At most 64 queries a frame a mod: one past that is a LimitError.
+The point on the game's navmesh closest to `position`, looked for within `options.radius` metres of it (along the ground and up and down alike; left out, 2): where a character could stand nearest that spot, as the game's own AI asks it (its QueryGetClosestNavMeshPoint). Up to 32 closest points across all mods are made per navmesh update, on that update's own thread; others wait for a later update. The Promise settles at a later frame. Null when no navmesh is within the radius, when the game has none now (the title screen, a load, a map with no navmesh), or when the query was not made within 4 frames (a pause, a load, or a backlog). The navmesh is the one for the map's first character type, with every cut the game has made in it (a door's, a moving platform's). At most 64 queries a frame a mod: one past that is a LimitError.
 
 | | |
 |---|---|
@@ -3803,6 +3803,27 @@ The point on the game's navmesh closest to `position`, looked for within `option
 | `position` | [Vec3](#vec3-record): Where to look from, in metres. |
 | `options` | [NavOptions](#navoptions-record): How far to look; left out, 2 m. |
 | Returns | a Promise of [`value`](#values): The closest point (a NavPoint), or null: none within the radius, no navmesh now, or not made in 4 frames. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### path()
+
+```
+path(from: Vec3, to: Vec3, options?: NavOptions) -> Promise<value>
+```
+
+The way along the game's navmesh from `from` to `to`, as its own characters' paths are found (Havok's path search, hkaiPathfindingUtil::findPath, which the game's path requests run): its points from the start to the end, each end first brought to the navmesh's closest point within `options.radius` metres of it (left out, 2). `complete` says whether it reaches the goal; a search that could not (a goal past a cut, or too far: it opens 10,000 of the navmesh's faces at most) ends as near as it came. Made on the navmesh update's own thread as `closest` is, at most 4 an update across all mods, and no more once they have taken 1 ms: the others wait their turn, and the Promise settles at a later frame. Null when either end has no navmesh within the radius, when no way joins them, when the game has none now (the title screen, a load, a map with no navmesh), or when no path was answered for 4 frames (a pause, a load). The navmesh is the map's first character type's, with every cut the game has made in it. At most 4 paths a frame a mod and 8 waiting, and 64 queries a frame, `closest`'s and `path`'s together: one past any is a LimitError.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `nav.path` |
+| `from` | [Vec3](#vec3-record): Where the path starts, in metres. |
+| `to` | [Vec3](#vec3-record): Where it goes, in metres. |
+| `options` | [NavOptions](#navoptions-record): How far from each end the navmesh is looked for; left out, 2 m. |
+| Returns | a Promise of [`value`](#values): The path (a NavPath), or null: no navmesh at an end, no way, no navmesh now, or no path answered for 4 frames. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
@@ -10364,13 +10385,23 @@ A record. A point on the game's navmesh (`nav.closest`). Frozen. Since 0.1.
 | `position` | [Vec3](#vec3-record) | The point, in metres: on the navmesh's surface. |  |
 | `distance` | `number` | Metres from the position asked about to the point. |  |
 
-### NavOptions (record)
+### NavPath (record)
 
-An options record: every field may be left out. How a navmesh query looks (`nav.closest`). Since 0.1.
+A record. A way along the game's navmesh (`nav.path`). Frozen. Since 0.1.
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
-| `radius` | `number` | How far from the position to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2. |  |
+| `points` | list<[Vec3](#vec3-record)> | Its points, in metres, from its start to its end, each on the navmesh: where it turns (the search's string-pulled path), 256 at most. |  |
+| `length` | `number` | Metres along it, from its first point to its last. |  |
+| `complete` | `bool` | Whether it reaches the goal: false when it ends as near the goal as the search came, or was cut at 256 points. |  |
+
+### NavOptions (record)
+
+An options record: every field may be left out. How a navmesh query looks (`nav.closest`, `nav.path`). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `radius` | `number` | How far from the position (a path: from each end) to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2. |  |
 
 ### EffectInfo (record)
 
@@ -11360,6 +11391,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `modsHost.tab` | function |
 | `nav` | namespace |
 | `nav.closest` | function |
+| `nav.path` | function |
 | `navi` | namespace |
 | `navi.lines` | function |
 | `navi.say` | function |

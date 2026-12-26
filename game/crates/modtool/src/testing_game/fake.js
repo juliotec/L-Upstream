@@ -1322,6 +1322,10 @@
         return self();
       },
       get lockOnBlocked() { return call("lockOnBlocked"); },
+      navmesh(areas) {
+        call("navmesh", areas === undefined ? null : areas);
+        return self();
+      },
       selectUsable(item, { cancel = false } = {}) {
         if (!cancel) call("selectUsable", item);
         return self();

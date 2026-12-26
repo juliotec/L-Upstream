@@ -9551,6 +9551,109 @@ parent.message.on(() => { read.version(); });"#,
     assert_eq!(status_of(&r, "refused").status, Status::Passed, "{r:#?}");
 }
 
+/// `game.navmesh(areas)`: `nav.closest` answered from flat areas (the closest point within the radius, null past it),
+/// `has("nav.closest")` true while one is set; none at the start, as a build without the query.
+#[test]
+fn the_fake_games_navmesh_answers_nav_closest() {
+    let s = Scratch::new("navmesh");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/n", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import nav from "longshot/nav";
+import { has } from "longshot";
+import { state, update } from "longshot/game";
+import log from "longshot/log";
+let said = false, asked = false;
+update.on(() => {
+  if (!state().map || asked) return;
+  if (!has("nav.closest")) { if (!said) log.info("no navmesh query"); said = true; return; }
+  asked = true;
+  (async () => {
+    for (const p of [{ x: 3, y: 0.5, z: 4 }, { x: 12, y: 0, z: 0 }, { x: 40, y: 0, z: 0 }]) {
+      const r = await nav.closest(p, { radius: 8 });
+      log.info(r ? `at ${r.position.x} ${r.position.y} ${r.position.z} (${r.distance.toFixed(1)})` : "none");
+    }
+  })();
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "the closest point of the areas": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(3);
+    game.navmesh([{ min: { x: 0, z: 0 }, max: { x: 10, z: 10 }, y: 2 }]);
+    await game.frames(12);
+    assert.deepEqual(game.logs.map((l) => l.text),
+      ["no navmesh query", "at 3 2 4 (1.5)", "at 10 2 0 (2.8)", "none"]);
+  },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the closest point of the areas").status, Status::Passed, "{r:#?}");
+}
+
+/// `game.navmesh(areas)` answers `nav.path` too: within one area straight, across areas through the middle of where
+/// they meet, null when no area joins the ends; `has("nav.path")` while a navmesh is set.
+#[test]
+fn the_fake_games_navmesh_answers_nav_path() {
+    let s = Scratch::new("navmesh-path");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/p", "name": "P", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import nav from "longshot/nav";
+import { has } from "longshot";
+import { state, update } from "longshot/game";
+import log from "longshot/log";
+let asked = false;
+update.on(() => {
+  if (!state().map || asked || !has("nav.path")) return;
+  asked = true;
+  (async () => {
+    for (const to of [{ x: 8, y: 0, z: 8 }, { x: 29, y: 0, z: 5 }, { x: 55, y: 0, z: 5 }]) {
+      const r = await nav.path({ x: 2, y: 0, z: 2 }, to);
+      log.info(r ? `${r.points.map((p) => `${p.x},${p.z}`).join(" ")} ${r.length.toFixed(1)} ${r.complete}` : "none");
+    }
+  })();
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "paths through the areas": async (game, assert) => {
+    game.enterMap("test-field");
+    game.navmesh([
+      { min: { x: 0, z: 0 }, max: { x: 10, z: 10 }, y: 0 },
+      { min: { x: 10, z: 4 }, max: { x: 30, z: 6 }, y: 0 },
+      { min: { x: 50, z: 0 }, max: { x: 60, z: 10 }, y: 0 },
+    ]);
+    await game.frames(12);
+    assert.deepEqual(game.logs.map((l) => l.text), ["2,2 8,8 8.5 true", "2,2 10,5 29,5 27.5 true", "none"]);
+  },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "paths through the areas").status, Status::Passed, "{r:#?}");
+}
+
 #[test]
 fn a_travels_starter_is_a_listed_actor() {
     let s = Scratch::new("travel-starter");

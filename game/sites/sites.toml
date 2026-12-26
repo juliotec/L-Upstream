@@ -4769,6 +4769,63 @@ builds.e0f3ccfa = { fn = "f_80542dc0" }
 [[location]]
 name = "nav.manager"             # (the variable holding the navmesh manager; 0 while it has none)
 builds.e0f3ccfa = { data = 0x84eaedb0 }
+[[location]]
+name = "nav.findPath"            # (hkaiPathfindingUtil::findPath: x0 the streaming collection ([[manager] + 0x158]), x1 the input, x2 the output)
+builds.e0f3ccfa = { fn = "f_81e9b600" }
+[[location]]
+name = "nav.pathInput"           # (FindPathInput's constructor: x0 the input, 0x120 bytes; the navigator's f_81f0ec80 makes one so)
+builds.e0f3ccfa = { fn = "f_81e9a9e4" }
+[[location]]
+name = "nav.pathOutput"          # (FindPathOutput's constructor: x0 the output, 0x90 bytes, as f_81f336c0 makes one)
+builds.e0f3ccfa = { fn = "f_81ea1278" }
+[[location]]
+name = "nav.release"             # (hkReferencedObject::removeReference: x0 the object; its last reference deletes it)
+builds.e0f3ccfa = { fn = "f_803bd7e4" }
+[[location]]
+name = "nav.allocator"           # (the variable holding Havok's allocator table: its +0 allocates (w0 0, x1 the size's word, w2 0), as f_81f336c0 allocates its output)
+builds.e0f3ccfa = { data = 0x84ca78c0 }
+[[location]]
+name = "nav.worldCollection"     # (in the navmesh manager's world (hkaiWorld): its streaming collection, what findPath walks (the world's request processing, f_81f32e60, hands it [world + 0x158]))
+builds.e0f3ccfa = { field = 0x158 }
+[[location]]
+name = "nav.inputSize"           # (FindPathInput's size: the navigator (f_81f0ec80) allocates 0x120 bytes)
+builds.e0f3ccfa = { field = 0x120 }
+[[location]]
+name = "nav.inputStart"          # (in the input: the start point (the constructor f_81e9a9e4 lays it out))
+builds.e0f3ccfa = { field = 0x20 }
+[[location]]
+name = "nav.inputGoals"          # (in the input: the goals, a Havok array (data, size, capacity and flags))
+builds.e0f3ccfa = { field = 0x60 }
+[[location]]
+name = "nav.inputSearch"         # (in the input: how far a start's or goal's face is looked for, two floats (the navigator writes its agent's))
+builds.e0f3ccfa = { field = 0x70 }
+[[location]]
+name = "nav.inputIterations"     # (in the input: the most nodes the search opens, an i32 (the constructor 100000, the navigator 10000))
+builds.e0f3ccfa = { field = 0x7c }
+[[location]]
+name = "nav.pointSize"           # (a point's size (start or goal): position, face key, up vector, flag byte (the navigator's point maker f_81e9b320))
+builds.e0f3ccfa = { field = 0x40 }
+[[location]]
+name = "nav.pointKey"            # (in a point: its face's packed key, -1 looked for)
+builds.e0f3ccfa = { field = 0x10 }
+[[location]]
+name = "nav.pointUp"             # (in a point: its up vector)
+builds.e0f3ccfa = { field = 0x20 }
+[[location]]
+name = "nav.pointFlag"           # (in a point: the flag byte the navigator clears)
+builds.e0f3ccfa = { field = 0x30 }
+[[location]]
+name = "nav.outputSize"          # (FindPathOutput's size: the request (f_81f336c0) allocates 0x90 bytes)
+builds.e0f3ccfa = { field = 0x90 }
+[[location]]
+name = "nav.outputPath"          # (in the output: the path, a Havok array of points, the start first)
+builds.e0f3ccfa = { field = 0x50 }
+[[location]]
+name = "nav.outputResults"       # (in the output: the search's results the constructor f_81ea1278 sets (iterations, length, status))
+builds.e0f3ccfa = { field = 0x60 }
+[[location]]
+name = "nav.pathPoint"           # (a path point's size (hkaiPath::PathPoint))
+builds.e0f3ccfa = { field = 0x30 }
 # the answered queries (game_core::queries)
 [[location]]
 name = "queries.dead"

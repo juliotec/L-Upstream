@@ -293,6 +293,45 @@ locations! {
     nav_closest = "nav.closest",
     /// The variable holding the navmesh manager.
     nav_manager = "nav.manager",
+    /// Havok's path search over the navmesh (hkaiPathfindingUtil::findPath).
+    nav_findPath = "nav.findPath",
+    /// A path search's input's constructor.
+    nav_pathInput = "nav.pathInput",
+    /// A path search's output's constructor.
+    nav_pathOutput = "nav.pathOutput",
+    /// A Havok object's reference released (its last deletes it).
+    nav_release = "nav.release",
+    /// The variable holding Havok's allocator table.
+    nav_allocator = "nav.allocator",
+    // (the path search's structs' fields and sizes, each a `{ field = <offset> }` row: crate::layout::nav::Path)
+    /// In the navmesh manager's world: its streaming collection.
+    nav_worldCollection = "nav.worldCollection",
+    /// A path search's input's size.
+    nav_inputSize = "nav.inputSize",
+    /// In the input: the start point.
+    nav_inputStart = "nav.inputStart",
+    /// In the input: the goals (a Havok array).
+    nav_inputGoals = "nav.inputGoals",
+    /// In the input: how far a start's or goal's face is looked for (two floats).
+    nav_inputSearch = "nav.inputSearch",
+    /// In the input: the most nodes the search opens.
+    nav_inputIterations = "nav.inputIterations",
+    /// A point's size (the start, a goal).
+    nav_pointSize = "nav.pointSize",
+    /// In a point: its face's key.
+    nav_pointKey = "nav.pointKey",
+    /// In a point: its up vector.
+    nav_pointUp = "nav.pointUp",
+    /// In a point: its flag byte.
+    nav_pointFlag = "nav.pointFlag",
+    /// A path search's output's size.
+    nav_outputSize = "nav.outputSize",
+    /// In the output: the path (a Havok array of points).
+    nav_outputPath = "nav.outputPath",
+    /// In the output: the search's results.
+    nav_outputResults = "nav.outputResults",
+    /// A path point's size.
+    nav_pathPoint = "nav.pathPoint",
 
     // ---- the mods' rays (crate::rays) ----
     /// The ray query's execute.

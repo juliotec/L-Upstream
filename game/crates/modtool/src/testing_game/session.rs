@@ -268,6 +268,8 @@ impl Session {
         api::services::images::set_inline(true);
         // (the mods' sites' slots are the process's: a game before this one's let go)
         game_sites::modsite::fake_reset();
+        // (no navmesh until a test sets one: game.navmesh)
+        game_core::nav::set_test_navmesh(None);
         let disk = Arc::new(TestDisk::new());
         let main = MainThread::for_tests();
         // (longshot_options.ini, as a test sets and reads its lines: game.setOptionsLine, game.optionsLine)

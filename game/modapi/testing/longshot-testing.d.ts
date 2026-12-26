@@ -1055,6 +1055,12 @@ declare module "longshot/testing" {
      *  after the block, a lock-on that stood (setTarget) ends, none starts, and Navi attends to nothing
      *  (setAttention). */
     readonly lockOnBlocked: boolean;
+    /** The map's navmesh for `nav.closest` and `nav.path`: flat walkable areas (x and z from `min` to `max`, at height
+     *  `y`), each query answered at once: the closest point of them within its radius; a path straight within one
+     *  area, else through the middle of where the areas meet (edges touching or overlapping, heights within 0.5 m),
+     *  null when none joins its ends. `[]` a map with none; `null` (the start) none at all, as a game build without
+     *  the queries (`has("nav.closest")` false). */
+    navmesh(areas: readonly { min: { x: number; z: number }; max: { x: number; z: number }; y: number }[] | null): this;
     /** What a placement drops when the game sets it up: the reward for its location (map/id, or the id), else `item`. */
     dropFor(location: string, item: string): string;
     /** The rewards the game applies now, by placement id. */
