@@ -5,6 +5,10 @@
 source = "gpu/vk/vk_coopmat.cpp"
 block = "bool shared_warp_wanted("
 
+[wmma16_fast_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "bool wmma16_fast_wanted("
+
 [driver_choice_load_global]
 source = "gpu/vk/vk_main.cpp"
 block = "bool load_global() {"

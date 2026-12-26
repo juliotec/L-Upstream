@@ -8,6 +8,16 @@ has = [
 why = "the mesh fallback's warp follows the policy default with RX_VK_MESH_SHARED_WARP over it"
 
 [[rule]]
+file = "gpu/vk/vk_coopmat.cpp"
+has = [
+  "mma_wmma16_fast = wmma16_fast_wanted(dev.policy.mma_wmma16_fast, std::getenv(\"RX_VK_MMA_WMMA16_FAST\"));",
+  "if (!ok && mma_wmma16_fast) {",
+  "mma_wmma16_fast = false;",
+  "ok = test_multiply_wmma16();",
+]
+why = "WMMA16 fast K=16 follows the policy default with RX_VK_MMA_WMMA16_FAST over it, and retries exact K=8 if the fast probe fails"
+
+[[rule]]
 file = "gpu/vk/device_policy.h"
 has = ["(arch %s)"]
 why = "a report's log says which architecture the PC was taken for"

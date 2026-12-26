@@ -774,6 +774,12 @@ bool table_loop_wanted(VkDriverId driver, bool dynamic_indexing, const char* env
 bool mesh_pages_wanted(VkDriverId driver, const char* env) {
     return env ? !env_value_off(env) : driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
 }
+/// (longshot, mma_layout.h mma_wmma16_fast) the policy's default (device_policy.h mma_wmma16_fast: AMD's Windows LLPC driver on
+/// RDNA 3/3.5/4); env is RX_VK_MMA_WMMA16_FAST, unset or empty the default, an off word off, anything else on
+/// (gpu/vk/tests/device/wmma16_fast_wanted.cpp)
+bool wmma16_fast_wanted(bool by_policy, const char* env) {
+    return env && *env ? !env_value_off(env) : by_policy;
+}
 /// (longshot, AMD RDNA 3/4) cooperative matrices of 16x16x16 only: HMMA_nx2 through workgroup tiles (emit_spirv_warp.cpp
 /// DefineWmma16MatrixFunction).
 void wmma16_init() {
@@ -800,11 +806,17 @@ void wmma16_init() {
     }
     mma_wmma16_full_subgroups = true;
     mma_wmma16_max_subgroups = dev.max_workgroup_subgroups;
-    mma_wmma16_fast = env_on("RX_VK_MMA_WMMA16_FAST");
+    mma_wmma16_fast = wmma16_fast_wanted(dev.policy.mma_wmma16_fast, std::getenv("RX_VK_MMA_WMMA16_FAST"));
     const char* fuse_env = std::getenv("RX_VK_MMA_WMMA16_FUSE");
     mma_wmma16_fused = !fuse_env || !env_value_off(fuse_env);
     mma_wmma16_shared_limit = dev.props.limits.maxComputeSharedMemorySize;
-    if (!test_multiply_wmma16()) {
+    bool ok = test_multiply_wmma16();
+    if (!ok && mma_wmma16_fast) {
+        logf("vk: WMMA 16x16x16 fast K=16 test failed; retrying exact K=8");
+        mma_wmma16_fast = false;
+        ok = test_multiply_wmma16();
+    }
+    if (!ok) {
         mma_wmma16_fast = false;
         mma_wmma16_fused = false;
         software_multiplies("the 16x16x16 cooperative matrix test failed");

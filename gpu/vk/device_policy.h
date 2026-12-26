@@ -730,6 +730,11 @@ struct DevicePolicy {
     // lanes (sg32_stages: not GCN's, nor Vega's) and are full and a test shader on the device gives the shuffles' words. RX_VK_MMA_STAGE_B. Site (vk_coopmat.cpp
     // software_stage_b_wanted, choose_staged_b), step 7
     bool mma_stage_b_try = false;
+    // AMD RDNA 3/3.5/4 on AMD's Windows LLPC driver: single 16x16x16 K=16 WMMA multiply per tile pair instead of two K=8
+    // halves (eliminates region_b_hi LDS stores and halves v_wmma_f16 ops; faster on Radeon 860M Adrenalin 26.11.2).
+    // Other drivers keep exact K=8 until measured there. RX_VK_MMA_WMMA16_FAST over it. Site
+    // (vk_coopmat.cpp wmma16_fast_wanted, wmma16_init)
+    bool mma_wmma16_fast = false;
     bool cached_page_table = false;   // RADV 26.3.1, RX 6600 XT: virtual binding checks read hundreds of consecutive entries a frame
     // Mesa's Intel driver, with dynamic indexing of storage buffer arrays: the tables searched in loops, as Mesa inlines
     // the written-out form (Windows not tried). RX_VK_GM_LOOP. Site (vk_coopmat.cpp table_loop_wanted), step 7
@@ -1003,6 +1008,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.occ_copy = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS && f.discrete();
     const bool amd_prop_compiler = f.amd_win() && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
     const bool amd_win_llpc = f.amd_win() && f.driver_info && std::strstr(f.driver_info, "LLPC");
+    p.mma_wmma16_fast = amd_win_llpc && (f.rdna3() || f.rdna4());
     p.fsr4_tune = f.amd();
     p.fsr4_arrays_to_buffer = amd_prop_compiler;
     p.fsr4_postpass_wave64 = amd_win_llpc;
@@ -1312,6 +1318,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("batch_submits", p.batch_submits, p.set(Sw::batch_submits));
         l.flag("mma_unroll_try", p.mma_unroll_try);
         l.flag("mma_stage_b_try", p.mma_stage_b_try);
+        l.flag("mma_wmma16_fast", p.mma_wmma16_fast);
         l.flag("cached_page_table", p.cached_page_table);
         l.flag("global_table_loop", p.global_table_loop);
         l.flag("occ_copy", p.occ_copy, p.set(Sw::occ_copy), "101.9154");

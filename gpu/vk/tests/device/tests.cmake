@@ -5,6 +5,8 @@ ls_test(coopmat_probe_failures SOURCES coopmat_probe_failures.cpp CUTS coopmat_p
         FLAGS -Wno-missing-field-initializers -Wno-unused-parameter WARN)
 ls_test(gcn_mesh_shared_warp SOURCES gcn_mesh_shared_warp.cpp CUTS gcn_shared_warp_wanted NEEDS vulkan_headers
         INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wall)
+ls_test(wmma16_fast_wanted SOURCES wmma16_fast_wanted.cpp CUTS wmma16_fast_wanted NEEDS vulkan_headers
+        INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wall)
 ls_test(gpu_arch SOURCES gpu_arch.cpp INCLUDES "${REPO}/gpu/vk" FLAGS -O1 WARN)
 ls_test(gpu_choice SOURCES gpu_choice.cpp WARN)
 ls_test(deck_gpu_clock SOURCES deck_gpu_clock.cpp NEEDS linux WARN)
