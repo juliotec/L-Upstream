@@ -77,18 +77,18 @@ preset.
 | | V-Sync | Auto, On, Off | Auto |
 | | HDR | Off, Expanded, Native (the game's) | Off |
 | | Customize HDR | Opens the Customize HDR page: HDR paper white, HDR peak brightness, HDR contrast and HDR tone mapper (shown while HDR is on) | — |
-| | Aspect ratio | Game's 16:9, your monitor's shape ("21:9 (monitor's)"), then the other shapes of the Output resolution's sizes (4:3, 16:10, 21:9, 32:9, ...). It moves the Output resolution with it, to that shape at the same height: your monitor's shape moves a 16:9 size to the picture drawn (1920x1080 to 2560x1080 on a 2560x1080 monitor; past 5120x2160's pixels, that shape at fewer, the picture the game draws for it: 3840x2160 to 6256x1760 on a 32:9 monitor), another shape to a size of it (4:3 from 1920x1080: 1440x1080), and the game's 16:9 moves it back. An Output resolution of another shape shows that shape here. With the Handheld profile, Game's 16:9 or your monitor's shape alone, at the handheld size, and the Output resolution stays as it is (after a restart) | Your monitor's |
+| | Aspect ratio | Game's 16:9, your monitor's shape ("21:9 (monitor's)"), or the other shapes of Output resolution's sizes (4:3, 16:10, 21:9, 32:9, ...). Moves Output resolution with it at the same height (with the Handheld profile, Game's 16:9 or your monitor's shape alone, leaving Output resolution as is; after a restart; [details](#about-some-settings)) | Your monitor's |
 | | Lens of Truth eye | Match the reveal, Fill the screen: on a screen that is not 16:9, Match the reveal keeps the purple eye as wide as the area the Lens of Truth reveals (which the game sizes for 16:9); Fill the screen stretches it with the screen, as the game draws it at 16:9, so on a wider screen hidden things show only in its middle, and on 16:10 and 4:3 the eye is a little narrower than what the Lens reveals (after a restart) | Match the reveal |
-| | Output resolution | Custom first, then the sizes, largest first: your screen's resolutions and the common ones of their shapes (2560x1440, 3840x2160 at 16:9; 1920x1200, 2560x1600 at 16:10; ...), and the common ultrawide ones whatever your screen (2560x1080, 3440x1440, 3840x1600, 5120x2160 at 21:9; 3840x1080, 5120x1440 at 32:9: on a narrower screen with bars above and below), each named by its size, the picture it draws, and its shape: "1920x1080 (16:9, Native)" your screen's own size, "2560x1440 (Game's)" the game's own, "2048x1152 (16:9)" its reduced size (80% of 2560x1440). A size of your monitor's shape sets the Aspect ratio to your monitor's shape and a 16:9 size to the game's 16:9 (on a 16:9 monitor, after another shape, to your monitor's shape, the same picture); a size of another shape draws that shape, and the Aspect ratio shows it (most changes apply after a restart). With the VR Headset row on, the headset's own eye size for that run, locked and not saved ([Headset](advanced.md#headset)) | 2560x1440, or your screen's size where that is smaller, in your screen's shape |
+| | Output resolution | Custom first, then your screen's sizes, common ones of their shapes, and common 21:9 and 32:9 ultrawide sizes on every screen, largest first, labelled by size, picture and shape (most changes apply after a restart; [details](#about-some-settings)). With VR Headset on, locked to the headset's eye size for that run ([Headset](advanced.md#headset)) | 2560x1440, or your screen's size where that is smaller, in your screen's shape |
 | | Custom output size | A size of your own, typed as `<width>x<height>`; shown while the Output resolution is Custom (most changes apply after a restart) | None |
 | | Window scaling filter | Off, Catmull-Rom, Lanczos (shows "Not needed (window = output)" while the window is the Output resolution's size) | Off; a quality preset sets it |
-| | NVIDIA Reflex | Off, On, On + Boost (shown only on NVIDIA GPUs with `VK_NV_low_latency2`). While frame generation runs (Built-in, FSR 3.1 or DLSS FG through NGX), Reflex runs at least at On (Off is On then; the row keeps its value), as NVIDIA's frame generation guidelines ask. While NVIDIA Streamline runs, whether or not it makes DLSS FG's frames, Reflex runs at least at On (Off is On then), at On + Boost with the GPU's clocks kept up, with its frame limit under V-Sync On or Auto while frames are made (at Off too), and with the menu closed: the menu turns DLSS FG's frames off while it is open; the row's line says so | Off |
+| | NVIDIA Reflex | Off, On, On + Boost (shown only on NVIDIA GPUs with `VK_NV_low_latency2`). Raised to at least On while frame generation or NVIDIA Streamline runs (with Streamline's frame limit active while generating frames with V-Sync On or Auto and the menu closed; [details](#about-some-settings)) | Off |
 | | AMD Anti-Lag 2 | Off, On (shown only on AMD GPUs with `VK_AMD_anti_lag`) | Off |
-| | Frame generation | Off, Auto (it shows who makes its frames: DLSS FG, FSR 4 FG, FSR 3.1 FG or Built-in FG; FSR 4 FG runs under Auto only after 2 consecutive steady 2:1 midpoint frames and hands non-2:1, 1x, off-midpoint, or 3x+ frames to FSR 3.1 FG or Built-in FG), Fixed. At DLSS FG (Frame generation by), Auto runs NVIDIA DLSS Frame Generation at a fixed multiplier, the highest the display shows at the game's frame rate cap (frames × cap at most the refresh rate, or the Visual FPS target where that is lower: 2x at 60 fps from 120 Hz, 3x from 180 Hz and 4x from 240 Hz on an RTX 50; Uncapped, 2x from 120 Hz), chosen again once a change of refresh or cap has held for 2 seconds; where 2x does not fit, Auto makes a frame for each refresh as with the other makers, and Frame generation by says why (not with a Visual FPS target set). Changes at once; with Game queue priority (Debug tab) at Low and NVIDIA's driver on Windows, turning it on or off (from Off or Auto to Fixed, or back) waits for the next start, except while NVIDIA Streamline makes DLSS FG's frames (Frame generation by): Fixed to Off then changes at once | Off |
+| | Frame generation | Off, Auto (shows who makes its frames: DLSS FG, FSR 4 FG, FSR 3.1 FG or Built-in FG), Fixed. Changes at once; with Game queue priority at Low on NVIDIA Windows, switching to or from Fixed waits for the next start except Streamline Fixed to Off ([details](#about-some-settings)) | Off |
 | | Frame gen. multiplier | Stepped slider from 2x to 8x (shown while Frame generation is Fixed); with DLSS FG up to what NVIDIA's runtime makes on the GPU (6x on an RTX 50, 2x on an RTX 40 without mods; with MFG Unlocker, its help box first names the multipliers only the mod makes, as experimental), and fixed 2x with FSR 4 FG. One multiplier to another changes at once | 2x |
 | | Visual FPS target | Display Hz, 60, 72, 90, 120 (shown while Frame generation is Auto; caps the frame rate Auto aims for, never above the display's refresh; changes at once) | Display Hz |
-| | Frame generation by | Shown while Frame generation is on. DLSS FG (NVIDIA DLSS Frame Generation: RTX 40 and newer, with a temporal Upscaler), FSR 4 FG (AMD FSR 4 ML frame generation: supported AMD GPUs in builds with FSR 4, up to 2x; under Auto it runs only after 2 consecutive steady 2:1 midpoint frames, falling back to FSR 3.1 FG otherwise), FSR 3.1 FG (AMD FSR 3.1's frame interpolation, from the scene's depth and motion: any GPU), Built-in FG. DLSS FG and FSR 4 FG are offered only where they run; elsewhere the row has FSR 3.1 FG and Built-in FG, and its line at FSR 3.1 FG says why not DLSS FG (the log has NVIDIA's answer). A saved FSR 4 FG choice on an unsupported setup stays shown with a note that FSR 3.1 FG makes the frames instead. At DLSS FG, FSR 3.1 makes the frames DLSS FG does not (Frame generation's Auto where DLSS FG's 2x does not fit the display at the game's frame rate cap). At DLSS FG, the game's own menus, movies and loading screens show only the game's own frames (they have no Upscaler picture to make frames from): the row's line and the FPS counter say DLSS FG paused. With an Upscaler that is not temporal, the built-in one makes the frames and the line says why. Changes at once; in a game built with NVIDIA Streamline (Windows, [advanced](advanced.md#optional-upscalers)), a change that starts or stops DLSS FG's frames (this row, Frame generation from Fixed to Auto or from Off or Auto to Fixed, the Upscaler between NVIDIA DLSS or DLAA and the others; Fixed to Off takes none) applies when the game next starts, named Frame generation (Streamline), which the menu asks for when it closes. While Streamline makes the frames, the choice reads DLSS FG (Streamline) and the row's line says so; the FPS counter reads DLSS FG, short enough to leave the help's title clear at Large. With another Upscaler (FSR 3.1, FSR 4, XeSS), the frames are made as in a game without Streamline: by NVIDIA's NGX where that Upscaler runs, else by the built-in one, and without Streamline's even pacing; the row's line then says that NVIDIA DLSS or DLAA brings Streamline in | DLSS FG where it runs, else FSR 3.1 FG (an options file's Auto from before is this default) |
-| | DLSS FG through | Streamline, NGX: who runs NVIDIA DLSS Frame Generation's frames. Shown only with both NVIDIA Streamline's files (beside `longshot-game.exe`, with NVIDIA's signature) and NGX's DLSS FG runtime (`nvngx_dlssg.dll` in the game folder's `ngx` folder or your own, [advanced](advanced.md#optional-upscalers)), on an NVIDIA GPU that runs DLSS FG, and shown while Frame generation is on by DLSS FG with a temporal Upscaler. Streamline shows the frames at even times, with its own NVIDIA Reflex; NGX makes them as in a game without Streamline. A change applies when the game next starts (named DLSS FG through), which the menu asks for when it closes; until then, the one the game started with makes them, and the row's line says so. Locked, its line saying why, at Frame generation's Auto (Streamline makes a Fixed multiplier's frames only), and with an Upscaler other than NVIDIA DLSS or DLAA (NGX makes the frames then) | Streamline |
+| | Frame generation by | Shown while Frame generation is on. DLSS FG (RTX 40+, temporal Upscaler), FSR 4 FG (supported AMD GPUs in FSR 4 builds, up to 2x), FSR 3.1 FG (depth and motion interpolation on any GPU), Built-in FG. Only runnable makers are offered; changes at once except Streamline starts/stops, which apply when the game next starts ([details](#about-some-settings)) | DLSS FG where it runs, else FSR 3.1 FG (an options file's Auto from before is this default) |
+| | DLSS FG through | Streamline, NGX: who runs NVIDIA DLSS Frame Generation. Shown only with both NVIDIA Streamline's files and NGX's `nvngx_dlssg.dll` ([advanced](advanced.md#optional-upscalers)) on a supported NVIDIA GPU, and shown while Frame generation is on by DLSS FG with a temporal Upscaler. Streamline paces evenly with its own Reflex; NGX matches non-Streamline builds. Changes apply when the game next starts; locked at Auto or with non-DLSS/DLAA Upscalers ([details](#about-some-settings)) | Streamline |
 | | CRT filter | Off, Lottes aperture grille, Lottes consumer TV, Hyllian Fast, zfast CRT (changes at once; Native HDR bypasses it) | Off |
 | | CRT lines | 240, 480, 720 virtual lines (shown with a CRT filter on; changes at once; capped at half the destination height) | 240 |
 | | Brightness | -100% to 100%, in steps of 5: the whole picture lighter or darker, up to 1.5 stops either way (0 is the game's own picture; with every Picture row at its default the pass is not made) | 0 |
@@ -110,18 +110,18 @@ preset.
 | | Custom frame rate cap | 30 to 240 FPS, in steps of 1 (shown while Game frame rate cap is Custom; changes at once) | 45 FPS |
 | | FPS counter | Off, FPS, Frame time, Graph, Breakdown, Dev | Off |
 | | Customize FPS Counter | Opens the Customize FPS Counter page (shown while the FPS counter is on): FPS counter position (Top right, Top left, Bottom right, Bottom left; Top right), FPS counter size (Auto, Small, Medium, Large; Auto), then Version and hardware at every level (Off, On; Off), then a line each of the Dev level (VRAM, Textures, Draws, Dispatches, Render passes, Draws skipped, Texture uploads, Pipelines built, GPU slot waits, Queue submits, Write-backs) and the footer's CPU and GPU lines and its render lines: the resolution the 3D is drawn at and what upscales it (Off, On; On each) | Version and hardware off, every line on |
-| | Upscaler | Off (no upscaling), Game's own, NVIDIA DLSS (only in builds with NVIDIA's DLSS SDK, on NVIDIA RTX GPUs), AMD FSR 3.1 (every build, on GPUs it runs on), AMD FSR 4 (only in builds with FSR 4, on GPUs AMD's files cover), Intel XeSS (Windows, with Intel's `libxess.dll` beside the game); only those that run on this PC and build are listed. One saved that cannot run here (another GPU, a build without it) stays the choice, shown by its name with its line saying why, and the game's own runs, Snapdragon GSR 2 (Qualcomm's lightweight temporal upscaler, in every build, on any GPU), MAKO Scaler ([MAKO](https://github.com/eugeniosegala/MAKO)'s spatial upscaler, in every build, on any GPU: each frame on its own, with no anti-aliasing). NVIDIA DLAA, AMD FSR 4 Native AA and Intel XeSS Native AA are DLSS's, FSR 4's and XeSS's 100%, chosen on the Render resolution row; while one runs, the Upscaler row shows its engine. Changes at once; in a game built with NVIDIA Streamline (Windows, [advanced](advanced.md#optional-upscalers)) running DLSS Frame Generation, a change to another Upscaler than NVIDIA DLSS or DLAA applies when the game next starts: DLSS goes on until then, and the row says After restart | Game's own; Auto (this PC) chooses DLSS or FSR 4 where they run, never XeSS |
+| | Upscaler | Off (no upscaling), Game's own, NVIDIA DLSS (only in builds with NVIDIA's DLSS SDK, on NVIDIA RTX GPUs), AMD FSR 3.1 (every build, on GPUs it runs on), AMD FSR 4 (only in builds with FSR 4, on GPUs AMD's files cover), Intel XeSS (Windows, with `libxess.dll` beside the game), Snapdragon GSR 2 (Qualcomm's lightweight temporal upscaler, every build, any GPU), MAKO Scaler ([MAKO](https://github.com/eugeniosegala/MAKO)'s spatial upscaler, every build, any GPU). Only runnable choices are listed; changes at once, except switching away from DLSS/DLAA under Streamline DLSS FG applies when the game next starts ([details](#about-some-settings)) | Game's own; Auto (this PC) chooses DLSS or FSR 4 where they run, never XeSS |
 | | DLSS model | Transformer (K), Transformer 2 (M), Transformer 2 (L), NVIDIA default, CNN (E), CNN (F) (shown where DLSS runs, with DLSS or DLAA chosen as the Upscaler) | Transformer (K) with CNN (E) in its place below 7 GiB of video memory, or below 9 GiB while DLSS runs in Quality |
 | | FSR 4 model | Auto (AMD's), Lite (INT8). Shown only on AMD GPUs that run FSR 4, on Windows with FSR SDK 2.4's upscaler DLL (the one the build fetches, checked by its SHA-256). On a GPU AMD lists no FSR 4 model for, Lite stands in and the row is not shown. Linux retains a saved Lite value but uses Auto. | Auto (AMD's) |
 | | DLAA before the bloom | Off, On: where NVIDIA DLAA smooths the picture, after the game's bloom and tone map or before them (shown with DLAA only, that is NVIDIA DLSS at Render resolution 100%; changes at once) | Off |
 | | Anti-aliasing | Game's own, Off: the game's smoothing of jagged edges, after its tone map. Off leaves it out for crisper detail and harder edges; an upscaler's own anti-aliasing is not affected. While NVIDIA DLSS or DLAA draws, it is left out either way, except with DLAA before the bloom, where Game's own keeps it (changes at once) | Game's own |
 | | Dynamic resolution | Off, On: lets the renderer adjust the 3D resolution dynamically between Dynamic res. min. (50% by default) and 100% to hold Dynamic res. target across every upscaler (works with frame generation; hides the fixed Render resolution slider while On) | On; a quality preset sets it |
 | | Dynamic res. target | Auto, or 30, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 180 or 240 FPS (the Game frame rate cap's rates), or Custom: any rate from 20 to 240 FPS: the frame rate Dynamic resolution holds, frame generation's frames not counted, and no higher than the Game frame rate cap. Auto: the Game frame rate cap; with V-Sync on, the display's refresh when that is lower; Uncapped, the display's refresh (shown while Dynamic resolution is On) | Auto |
-| | Dynamic res. min. | Filtered by the active Upscaler: 50% (default) to 75% on Game's own; 33%, 50% (default) to 75% on NVIDIA DLSS; all six stops (33%, 42%, 50% (default), 58%, 67%, 75%) on AMD FSR 4, AMD FSR 3.1, Intel XeSS, Snapdragon GSR 2, MAKO Scaler and Off, each with the size the 3D is drawn at for the Output resolution now (58% (2240x1260) at 3840x2160). Lowest 3D render scale Dynamic resolution may step down to in heavy scenes; it moves through every supported share from there to 100%. Switching to an upscaler that does not support your saved floor keeps your saved value on disk, runs at the nearest supported floor above it, and shows a hint explaining the active clamp until you switch back (shown while Dynamic resolution is On) | 50% (default) |
-| | Render resolution | Stepped slider of fixed render scales (shown while Dynamic resolution is Off), ordered from lowest to highest (use Dynamic resolution above for automatic scaling), each share with the size the 3D is drawn at for the Output resolution now (50% (1920x1080) at a 3840x2160 output; the size follows the Output resolution, the Aspect ratio, handheld and the Upscaler). Game's own: 50%, 67%, 75%, 83%, 100% (each with its size). With DLSS or FSR 4: Ultra Performance (33%), Performance (50%), Balanced (58%), Quality (67%), 75%, 83%, 92%, 100% (DLAA or FSR 4 Native AA: the 3D at full size). With Intel XeSS the same stops, named by the XeSS mode each runs under: Ultra Performance (33%), Balanced (50%, 58%), Ultra Quality (67%, 75%), Ultra Quality Plus (83%, 92%), 100% (XeSS Native AA). With FSR 3.1: 33% to 92%, 100% (at full size). With Snapdragon GSR 2, MAKO Scaler and Off: the same stops as FSR 3.1. | Quality (67%) when Dynamic resolution is turned Off; a quality preset sets it |
+| | Dynamic res. min. | Lowest 3D render scale Dynamic resolution may drop to, filtered by the active Upscaler (50% to 75% on Game's own; 33% or 50% to 75% on DLSS; 33% to 75% on FSR 4, FSR 3.1, XeSS, GSR 2, MAKO and Off). Each stop shows the drawn 3D size; an unsupported saved floor stays saved and clamps up with a hint; [details](#about-some-settings) (shown while Dynamic resolution is On) | 50% (default) |
+| | Render resolution | Stepped slider of fixed render scales (shown while Dynamic resolution is Off), ordered lowest to highest with each stop's drawn 3D size for the current Output resolution, Aspect ratio, profile and Upscaler. Per-upscaler stop names and native AA modes (DLAA, FSR 4 Native AA, XeSS Native AA) are listed under [About some settings](#about-some-settings) | Quality (67%) when Dynamic resolution is turned Off; a quality preset sets it |
 | | Sharpness | 0 to 100%, in steps of 10 | 0%; a quality preset sets it |
 | | DLSS 5 | Off, On: NVIDIA's DLSS 5 model adds detail to faces, skin and surfaces after the upscaler, before the HUD (it costs a lot of GPU time). Shown only with NVIDIA's `nvngx_dlssnr.dll` in the game's `ngx` folder (or `%LOCALAPPDATA%\Longshot\ngx`; on Windows also the community FP16 one in that folder's `fp16` folder, which RTX 20, 30 and 40 cards run), on an NVIDIA GPU, with NVIDIA DLSS, DLAA or AMD FSR as the Upscaler; Longshot does not include or download either file ([DLSS 5](dlss5.md)). The DLSS 5 settings row shows while it is On | Off |
-| | DLSS 5 settings | Opens the DLSS 5 page (shown while DLSS 5 is On; [DLSS 5](dlss5.md) has every row): DLSS 5 preset (Default: our values for the rows below, tuned in the game; Custom: the values you last set there, kept while you try Default), Model resolution (25% to 100% of the picture), Detail strength and Colour strength (0 to 2), Style (Standard, Natural, Cinematic), Model strengths (As in OptiScaler, Model defaults, Applied: whether the next four reach the model), Intensity, Local structure, Local tone (0 to 2), Skin structure (Follows local structure, 0 to 2), Automatic skin mask (Off, On), Highlight guard (1.0x to 8.0x), and DLSS 5 model (Auto, NVIDIA, FP16: which file runs DLSS 5; only on an RTX 50 card with both DLSS 5 files, Windows; a change to it waits for the game to start again) | Default: Default, 65%, 1.64, 1.26, Cinematic, Applied, 1.62, 1.22, 1.14, 0.74, On, 1.7x, Auto |
+| | DLSS 5 settings | Opens the DLSS 5 page (shown while DLSS 5 is On; [DLSS 5](dlss5.md) has every row): DLSS 5 preset (Default: tuned values; Custom: your last values), Model resolution (25% to 100%), Detail and Colour strength (0 to 2), Style (Standard, Natural, Cinematic), Model strengths (As in OptiScaler, Model defaults, Applied), Intensity, Local structure, Local tone (0 to 2), Skin structure (Follows local structure, 0 to 2), Automatic skin mask (Off, On), Highlight guard (1.0x to 8.0x), and DLSS 5 model (Auto, NVIDIA, FP16: RTX 50 Windows with both files; a change to it waits for the game to start again) | Default: Default, 65%, 1.64, 1.26, Cinematic, Applied, 1.62, 1.22, 1.14, 0.74, On, 1.7x, Auto |
 | | Ray tracing | Off, Low, Medium, High (experimental): sets the rows of the Ray tracing settings page (at once; Custom when they were set by hand). Shown only on a GPU with ray tracing (from NVIDIA, an RTX card) | Off |
 | | Ray tracing settings | A page of its own (shown only on a GPU with ray tracing, like the Ray tracing row): Ray-traced ambient occlusion (Off, Low, Medium, High, Ultra), Ray-traced sun shadows, lamp shadows, global illumination, lantern lights (needs global illumination) and reflections (each Off, On), Reflections: max roughness (Low, Medium, High, Max; Medium by default); all at once | Off |
 | | Anisotropic filtering | Game's, 2x, 4x, 8x, 16x | 16x |
@@ -190,7 +190,7 @@ preset.
 | | Mute in background | Off, On; on, and locked, while Pause in background (Gameplay) is on | Off |
 | | Output device | Default or a named Windows playback device; applies live | Default |
 | | Speaker layout | Auto, Stereo, 5.1, Mono (layout changes after a restart; Mono/Stereo live on stereo output) | Auto |
-| | Controller speaker | Opens the Controller speaker page, for a DualSense on a USB cable: Controller speaker (Off, On; On — turns all controller-speaker sounds off without losing your per-sound choices), Speaker volume (0% to 200%, in steps of 10; 100%), Controller sync (-100 ms to 150 ms, in steps of 10: below 0 the TV waits, above 0 the controller waits; 0 ms), Controller headphones (Off, Controller sounds, All sound; All sound), Headphone volume (0% to 100%, in steps of 10; 80%), then where each kind of sound plays (Off, Controller only, Controller + TV): the fairy companion's voice (Controller only) and flight sounds (Controller + TV), targeting (Controller only), the instrument (Controller + TV), Pick-ups (Controller only), Items (Controller + TV), Fairies (Controller + TV), Menu sounds (Controller only), Stone of Agony (Controller only), Low health alarm (Controller only), Fishing (Controller only), Bottles (Controller only) | |
+| | Controller speaker | Opens the Controller speaker page, for a DualSense on a USB cable or Bluetooth: master toggle, speaker volume, TV/controller sync, headphone mode and volume, and per-sound routing (Off, Controller only, Controller + TV) for 12 sound categories. Full ranges, defaults and connection notes are in [About some settings](#about-some-settings) | |
 | | Microphone | Off, Default, or each microphone by name | Default |
 | | Microphone gain | 0% to 400%, in steps of 10: the game's own input level, without changing the system's volume | 100% |
 | | Test microphone | Start/stop capture; the Microphone level line under it shows the level while it runs | Stopped |
@@ -442,17 +442,37 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   anti-aliasing of its own (only what **Anti-aliasing** gives smooths edges), so edges can shimmer, more at low Render resolutions
   and in generated frames. It works with HDR, Dynamic resolution and frame generation (FSR 3.1 FG or Built-in FG), and
   does not touch the HUD.
+  An **Upscaler** saved that cannot run on this PC or build stays the choice, shown by its name with its line saying why,
+  and the game's own runs instead. NVIDIA DLAA, AMD FSR 4 Native AA and Intel XeSS Native AA are DLSS's, FSR 4's and
+  XeSS's 100%, chosen on **Render resolution**; while one runs, the **Upscaler** row shows its engine. In a Windows
+  build with NVIDIA Streamline running DLSS Frame Generation, changing **Upscaler** away from NVIDIA DLSS or DLAA
+  applies when the game next starts: DLSS goes on until then, and the row says After restart.
+  With **Dynamic resolution** on, **Dynamic res. min.** filters its floor by the active upscaler: 50% (default) to 75%
+  on Game's own; 33%, 50% (default) to 75% on NVIDIA DLSS; all six stops (33%, 42%, 50% (default), 58%, 67%, 75%) on
+  AMD FSR 4, AMD FSR 3.1, Intel XeSS, Snapdragon GSR 2, MAKO Scaler and Off, each with the size drawn for the current
+  Output resolution (for example, `58% (2240x1260)` at `3840x2160`). It moves through every supported share from there to
+  100%. Switching to an upscaler that does not support your saved floor keeps it on disk, runs at the nearest supported
+  floor above it, and shows a hint explaining the clamp until you switch back.
+  With **Dynamic resolution** off, **Render resolution** shows fixed stops ordered lowest to highest with each stop's
+  drawn 3D size (`50% (1920x1080)` at `3840x2160`; it follows Output resolution, Aspect ratio, handheld and Upscaler).
+  Game's own offers `50%`, `67%`, `75%`, `83%`, `100%`. DLSS and FSR 4 offer Ultra Performance (`33%`), Performance
+  (`50%`), Balanced (`58%`), Quality (`67%`), `75%`, `83%`, `92%`, `100%` (DLAA or FSR 4 Native AA). Intel XeSS uses the
+  same stops named by XeSS mode: Ultra Performance (`33%`), Balanced (`50%`, `58%`), Ultra Quality (`67%`, `75%`), Ultra
+  Quality Plus (`83%`, `92%`), `100%` (XeSS Native AA). FSR 3.1, Snapdragon GSR 2, MAKO Scaler and Off offer `33%` to
+  `92%` and `100%`.
 - **Aspect ratio** is the game's 16:9, your monitor's shape, marked "(monitor's)", or another shape the Output
   resolution's sizes have (4:3, 16:10, 21:9, 32:9, ...). It and the **Output
-  resolution** move each other, so each size is the picture drawn: on a 3440x1440 monitor, your monitor's shape moves
-  1920x1080 to 2584x1080 (the same height, the width at your monitor's shape, as Custom where the list has no such
-  size; one that would pass 5120x2160's pixels gets your monitor's shape at fewer, the picture the game already draws
-  for it: 3840x2160 to 5120x2144, which keeps the GPU's load where it was) and the game's 16:9 moves it back, to the
+  resolution** move each other, so each size is the picture drawn: on a 2560x1080 monitor, your monitor's shape moves
+  1920x1080 to 2560x1080; on a 3440x1440 monitor, to 2584x1080 (the same height, the width at your monitor's shape, as
+  Custom where the list has no such size; one that would pass 5120x2160's pixels gets your monitor's shape at fewer,
+  the picture the game already draws for it: 3840x2160 to 5120x2144 on 21:9 or 6256x1760 on 32:9, which keeps the GPU's
+  load where it was) and the game's 16:9 moves it back, to the
   size it came from (after a restart, to the listed 16:9 size nearest it that draws it: 5120x2144 to 3840x2160); the game's own
   2048x1152 moves to 2752x1152 and back. Another shape moves it to a size of that shape at the same height, the
   listed one where there is one (4:3 from 1920x1080: 1440x1080, with bars at the sides on a 16:9 monitor; 21:9:
   2560x1080), and the game's 16:9 brings it back. Choosing a size of your monitor's shape sets the Aspect ratio to it,
-  a 16:9 size to the game's 16:9, and a size of another shape shows that shape. With the Handheld profile it offers
+  a 16:9 size to the game's 16:9 (on a 16:9 monitor, after another shape, to your monitor's shape, the same picture),
+  and a size of another shape shows that shape. With the Handheld profile it offers
   the game's 16:9 and your monitor's shape alone, drawn at the handheld size (1536x864) whatever the Output resolution,
   which it leaves as it is (a shape saved before shows as your monitor's shape, which it draws). From a size too tall
   for a 16:9 size the game draws at its height (4400x3304), the game's 16:9 moves it to the largest listed 16:9 size
@@ -462,24 +482,54 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   1920x1080 on a 16:9 one), and the closed Output resolution shows the picture drawn. Only your own change in the menu
   saves another size. As the game starts, a size of your monitor's shape sets the Aspect ratio to your monitor's
   shape, and the game's own 2048x1152 (which the game draws at 16:9) to the game's 16:9.
-  **Output resolution** lists the sizes largest first, each with its shape: your screen's own marked "Native" and the
-  game's own 2560x1440 "Game's". The closed row shows the size and its shape ("Native" only in the list). The common ultrawide sizes are listed on every screen: on a 16:9 one a 21:9 or 32:9
+  **Output resolution** lists the sizes largest first, each with its shape and the picture it draws: for example, your
+  screen's own marked `"1920x1080 (16:9, Native)"`, the game's own `"2560x1440 (Game's)"`, and its reduced size
+  `"2048x1152 (16:9)"` (80% of 2560x1440). Common listed sizes include 2560x1440 and 3840x2160 at 16:9, 1920x1200 and 2560x1600 at 16:10,
+  2560x1080, 3440x1440, 3840x1600 and 5120x2160 at 21:9, and 3840x1080 and 5120x1440 at 32:9. With the **VR Headset**
+  row on, it uses the headset's own eye size for that run, locked and not saved ([Headset](advanced.md#headset)). The
+  closed row shows the size and its shape ("Native" only in the list). The common ultrawide sizes are listed on every screen: on a 16:9 one a 21:9 or 32:9
   size draws that wider picture, the camera seeing more at the sides, with bars above and below in the window or
   fullscreen. A size larger than your screen is drawn at that size and scaled down. For a size the menu doesn't offer, choose
   **Custom** at the top of the list and type it in **Custom output size** (`<width>x<height>`, each side a multiple of
   8, from 640x360 up to 7680x2160's pixels, between 5:4 and 48:9); the menu says why it refuses one. A size the list
   has is chosen there instead.
   For three 16:9 monitors, use `5760x1080` or `7680x1440` with a window that spans all three.
+- **NVIDIA Reflex:** while frame generation runs (Built-in, FSR 3.1, or DLSS FG through NGX), Reflex runs at least at
+  On (Off is On then; the row keeps its value), as NVIDIA's frame generation guidelines ask. While NVIDIA Streamline
+  runs, whether or not it makes DLSS FG's frames, Reflex runs at least at On (Off is On then), at On + Boost with the
+  GPU's clocks kept up, with its frame limit under V-Sync On or Auto while frames are made (at Off too), and with the
+  menu closed: the menu turns DLSS FG's frames off while it is open. The row's line says so.
+- **Frame generation:** under **Auto**, **FSR 4 FG** runs only after 2 consecutive steady 2:1 midpoint frames and hands
+  non-2:1, 1x, off-midpoint, or 3x+ frames to **FSR 3.1 FG** or **Built-in FG**. At **DLSS FG** (**Frame generation
+  by**), Auto runs NVIDIA DLSS Frame Generation at a fixed multiplier, the highest the display shows at the game's frame
+  rate cap (`frames × cap` at most the refresh rate, or the **Visual FPS target** where that is lower: 2x at 60 fps from
+  120 Hz, 3x from 180 Hz and 4x from 240 Hz on an RTX 50; Uncapped, 2x from 120 Hz), chosen again once a change of
+  refresh or cap has held for 2 seconds; where 2x does not fit, Auto makes a frame for each refresh as with the other
+  makers, and **Frame generation by** says why (not with a Visual FPS target set).
 - **Visual FPS target** (shown when **Frame generation** is **Auto**) caps the rate Auto aims for (**Display Hz**,
   **60**, **72**, **90**, or **120**, never above the display's own refresh). Auto also steps its made-frame cap down
   automatically if the GPU or display pacing becomes overloaded and skips interpolation across sudden single-frame
   hitches.
 - **Frame generation by** chooses who makes the extra frames: **DLSS FG** (NVIDIA DLSS Frame Generation, RTX 40 and
-  newer, the default where it runs: up to 6x on an RTX 50, 2x on an RTX 40 without mods), **FSR 3.1 FG** (AMD's, on any GPU, the
-  default elsewhere) or **Built-in FG**. In a Windows game built with NVIDIA Streamline, DLSS FG's frames at a fixed
-  multiplier with NVIDIA DLSS or DLAA as the Upscaler are made and shown through it, at a more even interval; NVIDIA's loader has to be there before the game
-  opens its window, so turning them on or off asks for a restart (named **Frame generation (Streamline)**). The choice
-  then reads **DLSS FG (Streamline)** (the FPS counter, shorter, says DLSS FG). With V-Sync On or Auto, the frames shown are then held
+  newer, with a temporal Upscaler, the default where it runs: up to 6x on an RTX 50, 2x on an RTX 40 without mods),
+  **FSR 4 FG** (AMD FSR 4 ML frame generation: supported AMD GPUs in builds with FSR 4, up to 2x; under Auto it runs
+  only after 2 consecutive steady 2:1 midpoint frames, falling back to FSR 3.1 FG otherwise), **FSR 3.1 FG** (AMD FSR
+  3.1's frame interpolation, from the scene's depth and motion: any GPU, the default elsewhere), or **Built-in FG**.
+  DLSS FG and FSR 4 FG are offered only where they run; elsewhere the row has FSR 3.1 FG and Built-in FG, and its line
+  at FSR 3.1 FG says why not DLSS FG (the log has NVIDIA's answer). A saved FSR 4 FG choice on an unsupported setup stays
+  shown with a note that FSR 3.1 FG makes the frames instead. At DLSS FG, FSR 3.1 makes the frames DLSS FG does not
+  (Frame generation's Auto where DLSS FG's 2x does not fit the display at the game's frame rate cap). At DLSS FG, the
+  game's own menus, movies and loading screens show only the game's own frames (they have no Upscaler picture to make
+  frames from): the row's line and the FPS counter say `DLSS FG paused`. With a non-temporal Upscaler, Built-in FG
+  makes the frames and the line says why. In a Windows game built with NVIDIA Streamline, NVIDIA's loader has to be
+  there before the game opens its window, so a change that starts or stops DLSS FG's frames (**Frame generation by**,
+  **Frame generation** from Fixed to Auto or from Off or Auto to Fixed, or the **Upscaler** between NVIDIA DLSS or DLAA
+  and the others; Fixed to Off takes none) waits for the next start, named **Frame generation (Streamline)**, which the
+  menu asks for when it closes. The choice then reads **DLSS FG
+  (Streamline)** (the FPS counter, shorter, says DLSS FG, keeping the help's title clear at Large). With another
+  Upscaler (FSR 3.1, FSR 4, XeSS), frames are made as in a game without Streamline: by NVIDIA's NGX where that Upscaler
+  runs, else by Built-in FG, without Streamline's even pacing; the row's line then says NVIDIA DLSS or DLAA brings
+  Streamline in. With V-Sync On or Auto, the frames shown are then held
   just under the screen's refresh, as NVIDIA's driver holds them with G-SYNC (116 FPS at 120 Hz), so at 2x on a 120 Hz
   screen the game renders 58 FPS, not 60, and on a 60 Hz screen 29.5, with low latency. With V-Sync Off they are not
   held: the game renders more frames, and the picture can tear. **Frame pacing** (Debug tab) shows those frames at an even interval: less
@@ -487,14 +537,17 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   but lost the GPU on others: if the game then crashes before you reach the menu, turn the row off for one start with
   [a `LONGSHOT_SET` line](advanced.md#switches-longshot_envtxt) (`system/developer:present_queue=false`). **Game queue priority** (Debug tab) at **Low** can make them
   more even too, with NVIDIA's driver on Windows, but the game then slows down a lot while another program (a video, a
-  stream, another game) uses the GPU; with it at Low, turning Frame generation on or off waits for the next start, except
-  while NVIDIA Streamline makes DLSS FG's frames, where Fixed to Off changes at once.
+  stream, another game) uses the GPU; with it at Low, turning Frame generation on or off (from Off or Auto to Fixed, or
+  back) waits for the next start, except while NVIDIA Streamline makes DLSS FG's frames, where Fixed to Off changes at
+  once.
 - **DLSS FG through** chooses who runs DLSS FG's frames where both can: **Streamline** (the default) or **NGX**, NVIDIA's
-  own library, as in a game without Streamline. The row shows only with Streamline's files and NGX's `nvngx_dlssg.dll`
-  both in place, with Frame generation by at DLSS FG. A change applies after a restart (named **DLSS FG through**): until
-  then, the one the game started with makes the frames, and the row's line says which makes them after it. At Frame
-  generation's Auto, or with an Upscaler other than NVIDIA DLSS or DLAA, Streamline does not run, so the row is locked
-  and its line says why. The log says which one runs: `vk: Streamline started for DLSS Frame Generation`, or `vk: Streamline: not
+  own library, as in a game without Streamline. The row shows only with Streamline's files (beside `longshot-game.exe`,
+  with NVIDIA's signature) and NGX's `nvngx_dlssg.dll` (in the game folder's `ngx` folder or your own,
+  [advanced](advanced.md#optional-upscalers)) both in place, on an NVIDIA GPU that runs DLSS FG, while Frame generation
+  is on by DLSS FG with a temporal Upscaler. A change applies when the game next starts (named **DLSS FG through**):
+  until then, the one the game started with makes the frames, and the row's line says which makes them after it. At
+  Frame generation's Auto (Streamline makes a Fixed multiplier's frames only), or with an Upscaler other than NVIDIA
+  DLSS or DLAA (NGX makes the frames then), Streamline does not run, so the row is locked and its line says why. The log says which one runs: `vk: Streamline started for DLSS Frame Generation`, or `vk: Streamline: not
   started: the DLSS FG through setting chooses NVIDIA's NGX`. A game folder without NGX's `nvngx_dlssg.dll` uses Streamline
   even with NGX saved; and where NGX was chosen but does not make the frames, the row stays, so you can choose
   Streamline again.
@@ -617,14 +670,18 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **Speaker layout:** Auto is 5.1 when the output device has 5.1 speakers, else stereo. Mono puts both channels in both
   ears. **Microphone** is what the game hears when its own microphone option is on; **Test microphone**
   shows its level.
-- **Controller speaker** (a page on the Audio tab) plays chosen kinds of the game's sounds on a DualSense's own speaker:
-  the companion's voice and flight, targeting, the instrument, pick-ups, items, fairies, the menus' sounds, the Stone of Agony,
-  the low-health alarm, fishing and bottles, each Off, Controller only (no longer on the TV) or Controller + TV, with a
-  volume for the speaker. **Controller sync** lines the two up: below 0 the TV's copy of the Controller + TV sounds waits
-  for a controller that plays later, above 0 the controller waits for a TV that plays later. With headphones in the
-  controller's jack, **Controller headphones** decides: All sound (as on the console) plays the whole game on them
-  and the TV is silent, Controller sounds sends them only what would play on the speaker, Off leaves them out; they have
-  their own volume. On a cable, while an instrument's sound plays on the speaker the vibration is at half, as the motors would shake it into
+- **Controller speaker** (a page on the Audio tab) plays chosen kinds of the game's sounds on a DualSense's own speaker.
+  **Controller speaker** (Off, On; default On) turns all controller-speaker sounds off without losing your per-sound
+  choices. **Speaker volume** runs 0% to 200% in steps of 10 (default 100%). **Controller sync** runs -100 ms to 150 ms
+  in steps of 10 (default 0 ms): below 0 the TV's copy of the Controller + TV sounds waits for a controller that plays
+  later, above 0 the controller waits for a TV that plays later. **Controller headphones** (Off, Controller sounds, All
+  sound; default All sound) sets what plays in the controller's jack: All sound (as on the console) plays the whole game
+  on them and the TV is silent, Controller sounds sends them only what would play on the speaker, Off leaves them out.
+  **Headphone volume** runs 0% to 100% in steps of 10 (default 80%). Each sound category chooses Off, Controller only
+  (no longer on the TV) or Controller + TV: fairy companion's voice (Controller only), flight sounds (Controller + TV),
+  targeting (Controller only), instrument (Controller + TV), Pick-ups (Controller only), Items (Controller + TV),
+  Fairies (Controller + TV), Menu sounds (Controller only), Stone of Agony (Controller only), Low health alarm
+  (Controller only), Fishing (Controller only) and Bottles (Controller only). On a cable, while an instrument's sound plays on the speaker the vibration is at half, as the motors would shake it into
   crackling. With **DualSense HD Haptics** on, its taps play on the speaker together with these sounds; off, the speaker
   plays these sounds alone. On a USB cable (Windows), Windows must identify its sound card as belonging to the
   controller; the speaker is unavailable over the cable when the two cannot be matched. On Linux the card is found by its
