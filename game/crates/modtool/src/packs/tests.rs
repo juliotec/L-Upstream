@@ -286,6 +286,7 @@ fn version_record_has_what_the_supported_build_gives() {
     let names = info["features"].as_array().unwrap();
     for name in needs.iter().chain(&[
         "ui.hud.lockOn",
+        "ui.hud.underGameHud",
         "rules.damageTaken",
         "game.flags.set",
         "game.titleMenu",

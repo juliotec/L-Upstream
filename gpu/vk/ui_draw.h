@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 20u
+#define MKW_UI_VERSION 21u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -64,6 +64,7 @@
 #define MKW_UI_ROOT_PAUSE_FOOTER 7u /* shared pause action row */
 #define MKW_UI_ROOT_PAUSE_HEADER 8u /* the native pause header's overflow caption */
 #define MKW_UI_ROOT_PAUSE_BACK 9u   /* fill beneath the native Back label, in rect */
+#define MKW_UI_ROOT_UNDER_GAME_HUD 10u /* a HUD root in the gameplay picture, before the game's HUD */
 /* a World root's occlusion */
 #define MKW_UI_OCCLUDE_NONE 0u
 #define MKW_UI_OCCLUDE_HIDE 1u

@@ -52,6 +52,21 @@ and `title` to identify it in [HUD layout](#the-players-hud-layout). Pass `stack
 the top left of the screen (0, 0). It ignores `region`, `anchor` and `margin`, takes no stack space and stays
 out of HUD layout. `hideWithGame` applies to both stacked and fixed roots.
 
+Use `underGameHud: true` for a passive HUD that should sit behind the game's area titles, prompts and other
+native HUD elements. Longshot draws the last submitted UI frame into the gameplay picture just before the
+game paints its HUD. Expect a frame of delay. A resize keeps the previous image and its placement until
+the replacement is submitted. The root keeps its normal layout and stacking. It needs a single-layer,
+single-sample gameplay image that supports blending at mip level zero. If that target is unavailable, the
+root is skipped for that picture. Leave the option out for the usual overlay. Older builds reject unknown
+options, so check the feature before passing it.
+
+```tsx
+mount(<Clock />, {
+  surface: "hud", region: "bottom-left",
+  ...(has("ui.hud.underGameHud") ? { underGameHud: true } : {}),
+});
+```
+
 A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map` to choose
 [which game map to draw on](#the-map-surface). `longshot/ui` uses `ui.hud` for HUD and map roots,
 `ui.window` for windows, `ui.settings` for settings, `ui.pausemenu` for pause pages and `gfx.world` for a `World`.

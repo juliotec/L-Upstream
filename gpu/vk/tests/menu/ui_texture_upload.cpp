@@ -136,11 +136,13 @@ struct Offscreen {
 struct Colours { bool hdr = false, srgb = false; float white = 0; };
 static bool painted_hdr, fresh;
 static VkImage last_painted;
-static bool draw_offscreen(VkCommandBuffer, const Offscreen& off, VkFormat, Colours& c) {
+static VkExtent2D last_clear;
+static bool draw_offscreen(VkCommandBuffer, const Offscreen& off, VkFormat, Colours& c, VkExtent2D clear = {}) {
     painted_hdr = c.hdr;
     fresh = off.fresh;
     last_painted = off.image;
-    return true;
+    last_clear = clear;
+    return fault != "paint";
 }
 static int builds, decode;
 static std::map<VkPipeline, VkPipelineColorBlendAttachmentState> blends;
@@ -193,28 +195,28 @@ static void check_pause() {
     VkSubmitInfo2 submission{};
     submission.pCommandBufferInfos = infos;
     List list;
-    PauseBody body{&list, 64, 36, {0.1f, 0}, {0.9f, 1}, {0.75f, 0.875f, 1, 1}, 11};
+    SceneBody body{&list, 64, 36, {0.1f, 0}, {0.9f, 1}, {0.75f, 0.875f, 1, 1}, 11};
     const auto target = VK_FORMAT_R8G8B8A8_UNORM;
     auto publish = [&](bool ok) {
         submission.commandBufferInfoCount = 2;
-        pause_body_submitted(submission, ok);
+        scene_layers_submitted(submission, ok);
     };
     dev.hdr = true;
     mkwvk::test_settings().hdr_paper_white = 240;
     for (const char* fail : {"image", "view", "descriptor"}) {
         fault = fail;
-        paint_pause_surface(cmd, body);
+        paint_layer(pause_layer, cmd, body);
         require(!pause_binding(target, 1, body.display).pipe, "a failed pause allocation stays hidden");
     }
     fault.clear();
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(painted_hdr && fresh, "HDR text uses the uploaded images' encoding");
     submission.commandBufferInfoCount = 1;
-    pause_body_submitted(submission, true);
+    scene_layers_submitted(submission, true);
     require(!pause_binding(target, 1, body.display).pipe, "an unrelated submission does not publish");
     publish(false);
     require(!pause_binding(target, 1, body.display).pipe, "a refused submission stays hidden");
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(fresh, "a refused submission did not change the layout");
     publish(true);
     fault = "pipeline";
@@ -222,7 +224,7 @@ static void check_pause() {
     fault.clear();
     require(!pause_binding(target, 1, body.display).pipe && builds == 1, "at most one pipeline attempt per frame");
     ++presents;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(fresh, "a second surface is independent of the last submitted one");
     publish(true);
     retirement = 29;
@@ -242,7 +244,7 @@ static void check_pause() {
     body.uv0.x = 0.2f;
     body.back = {};
     mkwvk::test_settings().hdr_paper_white = 320;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(last_painted != old_image, "an outstanding read still owns its pixels, even at the same size");
     const auto before = pause_binding(target, 28, 11);
     require(!pause_binding(target, 28, body.display).pipe, "a pending new visit must not bind the previous body");
@@ -256,21 +258,21 @@ static void check_pause() {
     last_painted = VK_NULL_HANDLE;
     require(!pause_binding(target, 30, 11).pipe, "an older marker must not draw a newer visit");
     timeline_done = 28;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(!last_painted && sets.size() == 2, "a delayed replay blocks reuse without growing the pool");
     require(!pause_binding(target, 30, 13).pipe, "a busy GPU cannot borrow another visit's body");
     timeline_done = 29;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(last_painted == old_image && !fresh, "the completed replay releases its image with the submitted layout");
     publish(false);
     require(!pause_binding(target, 30, body.display).pipe, "a refused update cannot display the previous page");
     body.w++;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     require(fresh && !pause_binding(target, 30, body.display).pipe, "a resized image is private until submitted");
-    hide_pause_surface();
+    hide_layer(pause_layer);
     publish(true);
     require(!pause_binding(target, 31, body.display).pipe, "a late submission cannot revive a hidden body");
-    hide_pause_surface();
+    hide_layer(pause_layer);
     presents += kFramesLater;
     capture_until = 30;
     reap(false);
@@ -285,23 +287,100 @@ static void check_pause() {
     // A window with only an sRGB view gives us a linear sample even on an SDR desktop.
     dev.hdr = false;
     srgb_target = true;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     publish(true);
     const auto srgb = VK_FORMAT_R8G8B8A8_SRGB;
     require(pause_binding(target, 32, body.display).pipe && decode == 4, "encode linear samples for an SDR UNORM scene");
     require(pause_binding(srgb, 32, body.display).pipe && decode == 0, "an sRGB attachment encodes the sample itself");
     srgb_target = false;
-    paint_pause_surface(cmd, body);
+    paint_layer(pause_layer, cmd, body);
     publish(true);
     require(pause_binding(srgb, 33, body.display).pipe && decode == 1, "decode an SDR UNORM sample before blending in linear light");
     const auto matching = pause_binding(target, 33, body.display);
     require(matching.pipe && decode == 0, "matching UNORM targets keep the original encoding");
     check_blend(matching.pipe, VK_BLEND_FACTOR_ONE);
-    hide_pause_surface();
+    hide_layer(pause_layer);
     timeline_done = 33;
     presents += kFramesLater;
     reap(false);
     require(sets.empty() && images.empty() && views.empty(), "the SDR images are released");
+
+    // One submit can write both surfaces. A hidden or late HUD cannot replace a pause visit or revive itself.
+    require(!under_game_hud_active(), "no HUD image before the first opt-in");
+    under_game_hud(&list, 64, 36, {0.05f, 0.8f, 0.2f, 1});
+    paint_layer(pause_layer, cmd, body);
+    paint_layer(hud_layer, cmd, hud_layer.next);
+    require(!under_game_hud_binding(target, 34).pipe, "a pending HUD stays private");
+    publish(true);
+    const auto hud = under_game_hud_binding(target, 34);
+    const auto page = pause_binding(target, 34, body.display);
+    require(under_game_hud_active() && hud.pipe && page.pipe && hud.set != page.set, "independent scene images");
+    require(hud.bounds.x == 0.05f && hud.bounds.y == 0.8f && hud.bounds.z == 0.2f && hud.bounds.w == 1,
+            "the crop travels with the HUD pixels");
+
+    // Recording a new crop must leave both the old pixels and their placement available to replay.
+    under_game_hud(&list, 65, 37, {0.05f, 0.75f, 0.25f, 1});
+    for (const char* fail : {"image", "view", "descriptor", "paint", "submit"}) {
+        fault = fail;
+        paint_layer(hud_layer, cmd, hud_layer.next);
+        publish(fault != "submit");
+        const auto kept = under_game_hud_binding(target, 34);
+        require(kept.set == hud.set && kept.bounds.z == hud.bounds.z && kept.uv1.y == hud.uv1.y,
+                "a failed replacement keeps the submitted HUD");
+    }
+    fault.clear();
+    paint_layer(hud_layer, cmd, hud_layer.next);
+    const auto pending_hud = under_game_hud_binding(target, 34);
+    require(pending_hud.set == hud.set && pending_hud.bounds.y == 0.8f, "a resize leaves the previous HUD visible");
+    publish(true);
+    const auto resized = under_game_hud_binding(target, 34);
+    require(resized.pipe && resized.set != hud.set && resized.bounds.y == 0.75f && resized.bounds.z == 0.25f,
+            "a submitted resize replaces the HUD and its bounds together");
+    last_painted = VK_NULL_HANDLE;
+    paint_layer(hud_layer, cmd, hud_layer.next);
+    require(!last_painted && under_game_hud_binding(target, 34).set == resized.set,
+            "resizing cannot bypass an outstanding replay read");
+    timeline_done = 34;
+
+    // Change the width on both sides of a bucket boundary. Each of the two images sees both sizes.
+    uintptr_t warm = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        const unsigned width = (i / 2) % 2 ? 64 : 65;
+        const float right = (float)width / 256;
+        under_game_hud(&list, width, 37, {0, 0, right, 0.5f});
+        paint_layer(hud_layer, cmd, hud_layer.next);
+        publish(true);
+        const auto crop = under_game_hud_binding(target, 34);
+        require(crop.pipe && crop.bounds.z == right, "the destination follows the crop, not the allocation");
+        const auto& image = images.at(views.at(sets.at(crop.set)));
+        require(crop.uv1.x * image.w == width && crop.uv1.y * image.h == 37, "sample only the painted HUD");
+        require(last_clear.width == std::min(width + 1, image.w) && last_clear.height == std::min(38u, image.h),
+                "linear filtering sees transparent padding after shrinking");
+        if (i == 1) warm = serial;
+        if (i > 1) require(serial == warm, "nearby HUD sizes reuse the two warmed images, views and descriptors");
+    }
+    // Both spares can outgrow a temporary corner-to-corner HUD. A short contraction must not resize either.
+    for (unsigned i = 0; i < 122; ++i) {
+        const unsigned width = i < 2 ? 512 : 65;
+        under_game_hud(&list, width, 37, {0, 0, (float)width / 512, 0.5f});
+        paint_layer(hud_layer, cmd, hud_layer.next);
+        publish(true);
+        const auto bound = under_game_hud_binding(target, 34);
+        const auto& image = images.at(views.at(sets.at(bound.set)));
+        if (i < 4) require(image.w >= 512, "a short contraction keeps the large HUD allocation");
+        if (i >= 120) require(image.w < 512 && image.w >= width, "a lasting contraction releases the surplus");
+    }
+    paint_layer(hud_layer, cmd, hud_layer.next);
+    hide_layer(hud_layer);
+    publish(true);
+    require(!under_game_hud_binding(target, 35).pipe && pause_binding(target, 35, body.display).set == page.set,
+            "late submit after hiding the HUD leaves only the pause page");
+    hide_layer(hud_layer);
+    hide_layer(pause_layer);
+    timeline_done = 35;
+    presents += kFramesLater;
+    reap(false);
+    require(!under_game_hud_active() && sets.empty() && images.empty() && views.empty(), "both layers retired");
 }
 
 static void check_vertices() {

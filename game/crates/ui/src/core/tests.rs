@@ -826,6 +826,28 @@ fn a_hud_root_hides_with_the_games_hud_unless_alone() {
 }
 
 #[test]
+fn under_game_hud_changes_the_draw_group_without_moving_the_stack() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 30}, "background": "#ff0000"}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "Box", {"style": 1}],
+        ["mount", 1, "hud", {"region": "top-left", "margin": 0, "underGameHud": true}],
+        ["mount", 2, "hud", {"region": "top-left", "margin": 0, "hideWithGame": false}]
+    ]));
+    let f = u.tick(&Input::default()).unwrap();
+    assert_eq!(f.roots.len(), 2);
+    assert_eq!(f.roots[0].kind, root::UNDER_GAME_HUD);
+    assert_eq!(f.roots[1].kind, root::SCREEN);
+    assert_eq!(f.roots[0].rect, [0.0, 0.0, 120.0, 30.0]);
+    assert_eq!(f.roots[1].rect, [0.0, 42.0, 120.0, 72.0]);
+    u.core.apply(Msg::HudHidden(true));
+    let f = u.tick(&Input::default()).unwrap();
+    assert_eq!(f.roots.len(), 1);
+    assert_eq!(f.roots[0].kind, root::SCREEN);
+}
+
+#[test]
 fn an_unstacked_hud_root_neither_uses_nor_takes_stack_space() {
     let mut u = Ui::new();
     u.commit(json!([

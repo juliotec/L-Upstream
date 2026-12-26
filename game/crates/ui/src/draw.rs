@@ -13,7 +13,7 @@
 //! encodes them for its target (sRGB, or scaled to the paper white's nits for HDR).
 
 /// `MKW_UI_VERSION`: the layout of every struct below.
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 /// A quad's kind (`MKW_UI_QUAD_*`).
 pub mod quad {
@@ -64,6 +64,8 @@ pub mod root {
     pub const PAUSE_HEADER: u32 = 8;
     /// Only the background behind the native Back label. Its bounds in UI pixels are in `RootGroup::rect`.
     pub const PAUSE_BACK: u32 = 9;
+    /// A HUD root composited into the gameplay picture before native HUD draws.
+    pub const UNDER_GAME_HUD: u32 = 10;
 }
 
 /// `MkwUiRoot` (88 bytes): one root's batches (and its slots' fillers'), and how the renderer places them.

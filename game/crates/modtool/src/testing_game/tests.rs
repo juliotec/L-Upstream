@@ -10082,6 +10082,33 @@ try {
 }
 
 #[test]
+fn under_game_hud_is_opt_in_and_only_for_hud_mounts() {
+    let s = a_mod(
+        "under-game-hud",
+        r#"
+import { Box, h, mount } from "longshot/ui";
+import { has } from "longshot";
+import log from "longshot/log";
+const element = h(Box, {style: {size: {width: 20, height: 10}}});
+if (has("ui.hud.underGameHud")) mount(element, {surface: "hud", underGameHud: true});
+mount(element, {surface: "hud"});
+for (const opts of [{surface: "window", underGameHud: true}, {surface: "hud", underGameHud: 1}]) {
+  try { mount(element, opts); } catch (e) { log.info(e.name); }
+}
+"#,
+        r#"export default {
+  "only one HUD requests the earlier layer": async (game, assert) => {
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["TypeError", "TypeError"]);
+    assert.deepEqual(game.ui.tree().map((r) => !!r.underGameHud), [true, false]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (1, 0, 0), "{r:#?}");
+}
+
+#[test]
 fn a_keyless_grant_settles_after_its_event_across_a_save() {
     let s = Scratch::new("keyless-promise");
     s.write(

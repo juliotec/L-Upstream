@@ -59,14 +59,13 @@ bool draw_offscreen(VkCommandBuffer, const Offscreen&, VkFormat format, Colours&
     calls += "O";
     return can_draw;
 }
-PauseBody pause_body_next;
-bool pause_visible = false;
-void paint_pause_surface(VkCommandBuffer, const PauseBody& body) {
+struct SceneLayer { SceneBody next; bool visible = false; } pause_layer, hud_layer;
+void paint_layer(SceneLayer& layer, VkCommandBuffer, const SceneBody& body) {
     CHECK((body.list && body.w == 640 && body.h == 360));
-    calls += "A";
-    pause_visible = true;
+    calls += (&layer == &pause_layer ? "A" : "H");
+    layer.visible = true;
 }
-void hide_pause_surface() { pause_visible = false; }
+void hide_layer(SceneLayer& layer) { layer.visible = false; }
 // (the pop-out windows' pictures: P drawn, its mode as the overlays'; done, or asked again next frame)
 struct Popout { const List* list = nullptr; };
 std::unordered_map<uint64_t, Popout> popouts_;
@@ -154,24 +153,38 @@ TEST_CASE("the overlays' pass: textures, barrier in, load and store, barrier out
     List labels, body;
     calls.clear();
     offscreen_next = {&labels, (VkImage)0x103, (VkImageView)0x203, 80, 40};
-    pause_body_next = {&body, 640, 360};
+    pause_layer.next = {&body, 640, 360};
     record(cmd, 0, 640, 360, 0);
-    CHECK((calls == "rUUOAB[D]B" && offscreen_was_drawn && pause_visible && !pause_body_next.list));
+    CHECK((calls == "rUUOAB[D]B" && offscreen_was_drawn && pause_layer.visible && !pause_layer.next.list));
+    calls.clear();
+    pause_layer.next = hud_layer.next = {&body, 640, 360};
+    record(cmd, 0, 640, 360, 0);
+    CHECK((calls == "rUUAHB[D]B" && pause_layer.visible && hud_layer.visible));
+    CHECK((!pause_layer.next.list && !hud_layer.next.list));
+    can_make = false;
+    hud_layer.next = {&body, 640, 360};
+    record(cmd, 0, 640, 360, 0);
+    CHECK((hud_layer.visible && !pause_layer.visible));
+    record(cmd, 0, 640, 360, 0);
+    CHECK(!hud_layer.visible);
+    can_make = true;
+    pause_layer.next = {&body, 640, 360};
+    record(cmd, 0, 640, 360, 0);
     // A separate capture can neither consume a pending page nor hide the last live one on failure.
-    pause_body_next = {&body, 640, 360};
+    pause_layer.next = {&body, 640, 360};
     const auto live_presents = presents;
     CHECK(record_capture(cmd, (VkImage)0x100, (VkImageView)0x200, 640, 360, 0));
-    CHECK((pause_visible && pause_body_next.list == &body));
+    CHECK((pause_layer.visible && pause_layer.next.list == &body));
     CHECK(!record_capture(cmd, VK_NULL_HANDLE, VK_NULL_HANDLE, 640, 360, 0));
     CHECK((presents == live_presents && capture_until == 61));
-    CHECK((pause_visible && pause_body_next.list == &body));
+    CHECK((pause_layer.visible && pause_layer.next.list == &body));
     record(cmd, 2, 640, 360, 0);
-    CHECK((!pause_visible && !pause_body_next.list));
-    pause_body_next = {&body, 640, 360};
+    CHECK((!pause_layer.visible && !pause_layer.next.list));
+    pause_layer.next = {&body, 640, 360};
     record(cmd, 1, 640, 360, 0);
-    CHECK(pause_visible);
+    CHECK(pause_layer.visible);
     record(cmd, 1, 640, 360, 0);
-    CHECK((!pause_visible && !offscreen_was_drawn));
+    CHECK((!pause_layer.visible && !hud_layer.visible && !offscreen_was_drawn));
 }
 }  // namespace rec
 
@@ -232,6 +245,11 @@ std::string draws(const List& list) {
 namespace ui {
 std::string published;
 Vec4 published_back;
+uint32_t hud_w, hud_h;
+Vec4 hud_bounds;
+void under_game_hud(const List*, uint32_t w, uint32_t h, Vec4 bounds) {
+    hud_w = w, hud_h = h, hud_bounds = bounds;
+}
 void pause_body(const List* body, uint32_t, uint32_t, const float*, Vec4 back, uint64_t display) {
     CHECK(display == 11);
     published = draws(*body);
@@ -264,6 +282,28 @@ void draw_ui(List* list, const Vec4* shot) {
     list->PushClipRectFullScreen();
     list->draw(1380);
     list->PopClipRect();
+}
+
+TEST_CASE("the HUD below the game crops to painted pixels inside the picture, with the original clips") {
+    const float pic[]{320, 0, 1920, 1080};
+    List list;
+    list.reset(2560, 1080);
+    list.PushClipRect({350, 947}, {655, 1030}, true);
+    list.draw(940.25f, 340.2f);
+    list.draw(1042.5f, 669.4f);
+    list.PopClipRect();
+    publish_under_game_hud(list, pic);
+    CHECK((ui::hud_w == 330 && ui::hud_h == 103));
+    CHECK((ui::hud_bounds.x == 20.0f / 1920 && ui::hud_bounds.y == 940.0f / 1080));
+    CHECK((ui::hud_bounds.z == 350.0f / 1920 && ui::hud_bounds.w == 1043.0f / 1080));
+    CHECK(list.VtxBuffer[0].pos.y == 0.25f);
+    CHECK((list.CmdBuffer[0].ClipRect.x == 10 && list.CmdBuffer[0].ClipRect.y == 7));
+    list.reset(2560, 1080);
+    list.draw(50, 20);
+    list.draw(80, 90);
+    ui::hud_w = 0;
+    publish_under_game_hud(list, pic);
+    CHECK(ui::hud_w == 0);
 }
 
 TEST_CASE("the capture draws the UI in its own viewport") {

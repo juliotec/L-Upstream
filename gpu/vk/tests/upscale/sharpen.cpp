@@ -128,7 +128,8 @@ TEST_CASE("the 3D scene is sharpened before the HUD, and only there") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     const std::string fin = src_block(draw, "static void finish_upscale_picture(");
     size_t last = 0;
-    for (const char* step : {"world_layer_run(", "sharpen_run(", "fx_run(", "reshade::record(", "framegen_hud_before("}) {
+    for (const char* step : {"world_layer_run(", "sharpen_run(", "fx_run(", "reshade::record(", "framegen_hud_before(",
+                             "record_under_game_hud("}) {
         CAPTURE(step);
         const size_t at = src_at(fin, step);
         CHECK((at != std::string::npos && at >= last));

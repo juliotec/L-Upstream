@@ -567,7 +567,7 @@ parts = [{between = ["bool submit_retry_on() {", "// (longshot) The present gate
 
 [[submit_or_retry.mutant]]
 name = "a refused pause surface published"
-replace = [["ui::pause_body_submitted(si, res == VK_SUCCESS);", "ui::pause_body_submitted(si, true);"]]
+replace = [["ui::scene_layers_submitted(si, res == VK_SUCCESS);", "ui::scene_layers_submitted(si, true);"]]
 
 [[submit_or_retry.mutant]]
 name = "the last try's refusal does not date the hold"

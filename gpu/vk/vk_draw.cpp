@@ -17500,12 +17500,10 @@ void widen8_before_draw(VkCommandBuffer cmd, const NvnState& s, const DrawArgs& 
 }
 
 // The painter records its own presents directly. Keep the game's draw and both barriers on this recorder.
-bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, PresentSourceRect picture, uint64_t value,
-                       uint64_t display, bool after_capture) {
+static bool record_scene_layer(VkCommandBuffer cmd, VkImageView view, PresentSourceRect picture,
+                               const ui::SceneBinding& body, bool after_capture) {
     const auto [ox, oy, w, h] = picture;
-    if (!w || !h) return false;
-    const auto body = ui::pause_binding(format, value, display);
-    if (!body.pipe) return false;
+    if (!w || !h || !body.pipe) return false;
     const paint::Vec2 uv0 = body.uv0, uv1 = body.uv1;
     constexpr paint::Col white = 0xffffffffu;
     const paint::Vertex quad[] = {
@@ -17516,7 +17514,7 @@ bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, P
     if (!data) return false;
 
     end_pass(cmd);
-    full_barrier(cmd, "before the hosted pause body");
+    full_barrier(cmd, "before the UI layer");
     VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView = view, color.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -17553,13 +17551,38 @@ bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, P
         draw_rect(0, 0, w, h);
     }
     vkCmdEndRendering(cmd);
-    full_barrier(cmd, "after the hosted pause body");
+    full_barrier(cmd, "after the UI layer");
     draw_state_disturbed();
+    return true;
+}
+
+bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, PresentSourceRect picture, uint64_t value,
+                       uint64_t display, bool after_capture) {
+    if (!picture.w || !picture.h ||
+        !record_scene_layer(cmd, view, picture, ui::pause_binding(format, value, display), after_capture))
+        return false;
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true, std::memory_order_relaxed)) {
-        logf("vk: pause body: drawn under the native overlay (%u x %u, format %d)", w, h, (int)format);
+        logf("vk: pause body: drawn under the native overlay (%u x %u, format %d)", picture.w, picture.h, (int)format);
     }
     return true;
+}
+
+// The UI was laid out in window pixels. Place its cropped texture in the same part of the unletterboxed
+// gameplay image, before the game's area titles and prompts. Never draw twice or sample the pause page.
+static void record_under_game_hud(VkCommandBuffer cmd, Texture* picture) {
+    const VkImageView view = texture_blend_view(picture);
+    if (!view) return;
+    const auto hud = ui::under_game_hud_binding(picture->format, rec_value);
+    if (!hud.pipe) return;
+    const auto pixel = [](float edge, uint32_t size) {
+        return (uint32_t)std::round(std::clamp(edge, 0.0f, 1.0f) * size);
+    };
+    const auto& b = hud.bounds;
+    const uint32_t x = pixel(b.x, picture->width), y = pixel(b.y, picture->height);
+    const uint32_t r = pixel(b.z, picture->width), d = pixel(b.w, picture->height);
+    if (r > x && d > y && record_scene_layer(cmd, view, {x, y, r - x, d - y}, hud, false))
+        texture_written(picture);
 }
 
 /// (longshot) The scene's takers besides the upscalers, frame generation and ReShade's depth: the mods' world layer and World
@@ -21148,14 +21171,14 @@ bool framegen_hud_wanted();
 /// HUD mark (vk_framegen.h framegen_hud_before: copied once the upscale wrote it, whichever drew it), ReShade's effects, the
 /// mods' screen effects after the upscale (vk_effects.h fx_run) and their world layer (vk_world_layer.h world_layer_run). Null
 /// unless frame generation wants the HUD copies (framegen_hud_wanted: AMD FSR 3.1's interpolation, NVIDIA DLSS Frame
-/// Generation's HUD-less picture), ReShade is on, an effect is on or a world layer has something to draw, or for any other
+/// Generation's HUD-less picture), ReShade is on, an effect is on or a world layer or HUD underlay has something to draw, or for any other
 /// dispatch. scene (when not null): the upscale's input, and *scene_format the format it reads it in, for the effects before
 /// the upscale, and *scene_swizzled (when not null) whether that view moves the colour channels. *sharpen_only: a picture only
-/// the Sharpness row and the world layer take, not the effects, ReShade or frame generation (the RGBA16F scene with the
+/// the Sharpness row, the world layer and the HUD underlay take, not the effects, ReShade or frame generation (the RGBA16F scene with the
 /// game's own upscaler)
 static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level, Texture** scene, VkFormat* scene_format,
                                 bool* sharpen_only, bool* scene_swizzled = nullptr) {
-    if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && !sharpen_on() &&
+    if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && !ui::under_game_hud_active() && !sharpen_on() &&
                              !vrs_debug_overlay_on() &&
                              !reshade::enabled.load(std::memory_order_relaxed)))
         return nullptr;
@@ -21174,7 +21197,8 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
     if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, level);
     if (!in || !out) return nullptr;
     *sharpen_only = !temporal_colour_pair(in->format, out->format);
-    if (*sharpen_only && ((!sharpen_on() && !world_layer_any() && !vrs_debug_overlay_on()) || !temporal_sharpen_pair(in->format, out->format)))
+    if (*sharpen_only && ((!sharpen_on() && !world_layer_any() && !ui::under_game_hud_active() && !vrs_debug_overlay_on()) ||
+                          !temporal_sharpen_pair(in->format, out->format)))
         return nullptr;
     // At 100% render resolution the known gameplay pass writes the picture at the scene's own size.
     const uint32_t width = out->width >> *level;
@@ -21218,7 +21242,7 @@ static void route_network_drawn(const NvnState& s, const Program& p) {
 /// of the scene: under the effects), the Sharpness row over it (vk_sharpen.h: a mod's grain goes on after it; in: the
 /// upscale's input; not over MAKO Scaler's picture, which it sharpened itself), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they do not take,
 /// the world layer and Sharpness alone where they take it), then ReShade's, then frame generation's HUD-less copy of it, so
-/// made frames carry them all (others false: not these two)
+/// made frames carry them all (others false: not these two). The gameplay HUD underlay follows the copy.
 static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, const Texture* in, bool mods = true,
                                    bool others = true) {
     // (the RGBA16F scene's picture with the game's own upscaler too: the world layer draws in it as with an engine's)
@@ -21228,10 +21252,13 @@ static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32
     if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
     if (picture && takes && !level && dev.vrs_attach) vrs_debug_overlay(cmd, picture, in);
-    if (!others) return;
-    if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
-        reshade::record(cmd, picture, level, dev.hdr && opts.hdr == 2)) bound().reset();
-    framegen_hud_before(cmd, picture, level);
+    if (others) {
+        if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
+            reshade::record(cmd, picture, level, dev.hdr && opts.hdr == 2)) bound().reset();
+        framegen_hud_before(cmd, picture, level);
+    }
+    // HUD pixels must stay out of frame generation's HUD-less reference, even on a made frame.
+    if (picture && takes && !level && ui::under_game_hud_active()) record_under_game_hud(cmd, picture);
 }
 /// (longshot) The same for an upscale network that did not translate on this GPU (upscale_stub found its input, the largest
 /// texture it samples, and its output, the largest image it writes): the Render resolution row's fixed shares (67%

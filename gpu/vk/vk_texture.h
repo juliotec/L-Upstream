@@ -224,6 +224,8 @@ bool texture_sampled_moves_rgb(const Texture* tex, const nvn_tex* t, const nvn_v
 /// alone, with identity components: cached with the texture and destroyed with it; a failed allocation is retried on a
 /// later frame (vk_effects.cpp: the RGB9E5 input's sampled and R32UI storage views). VK_NULL_HANDLE when none is made
 VkImageView texture_level0_view(Texture* tex, VkFormat format, VkImageUsageFlags usage);
+/// A blendable single-sample colour attachment for the gameplay picture, or null if unsupported.
+VkImageView texture_blend_view(Texture* tex);
 /// (longshot) The format rules texture_get and texture_view follow (vk_texture.cpp), shared with the pipeline state list
 VkFormat image_format_of(VkFormat vf, bool astc_decoded);
 VkFormat view_format_of(VkFormat image, bool astc_decoded, bool bc, int view_nvn, ViewUse use, VkFormat force_format);

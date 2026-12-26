@@ -45,7 +45,7 @@ static VkResult vkQueueSubmit2(VkQueue, int, const VkSubmitInfo2*, VkFence) {
 namespace ui {
 static int publications = 0;
 static bool accepted = false;
-void pause_body_submitted(const VkSubmitInfo2&, bool ok) {
+void scene_layers_submitted(const VkSubmitInfo2&, bool ok) {
     publications++;
     accepted = ok;
 }

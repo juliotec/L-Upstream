@@ -815,14 +815,14 @@ VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
 VkPipelineLayout pipe_layout = VK_NULL_HANDLE;
 VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE, gradient_frag = VK_NULL_HANDLE;
 VkSampler sampler = VK_NULL_HANDLE;
-// Different owners: the presenter draws the lists, replay draws the finished pause surface under pause_body_mu.
+// The presenter draws the lists. Replay draws the finished layers under scene_mu.
 enum class Conversion : int { None, SrgbToLinear, PqToLinear, PqToSrgb, LinearToSrgb, SrgbToPq, LinearToPq, RescalePq };   // paint.frag
 struct PipelineEntry {
     VkPipeline pipe = VK_NULL_HANDLE;
     int64_t attempt = -1;
 };
 std::map<std::pair<int, int>, PipelineEntry> pipes, premultiplied_pipes;
-int64_t pause_frame = 0;
+int64_t scene_frame = 0;
 std::vector<Texture*> live;        // (made and not given back: uploaded at record)
 int users = 0;                     // (user textures among them)
 
@@ -1081,7 +1081,7 @@ VkPipeline pipeline_for(VkFormat format, bool gradient, bool premultiplied = fal
     auto& cache = premultiplied ? premultiplied_pipes : pipes;
     PipelineEntry& entry = cache[key];
     if (entry.pipe) return entry.pipe;
-    const int64_t frame_number = premultiplied ? pause_frame : presents;
+    const int64_t frame_number = premultiplied ? scene_frame : presents;
     if (entry.attempt == frame_number) return VK_NULL_HANDLE;
     const bool first = entry.attempt < 0;
     entry.attempt = frame_number;
@@ -1135,7 +1135,7 @@ VkPipeline pipeline_for(VkFormat format, bool gradient, bool premultiplied = fal
     }
     if (!pipe && first)
         logf("vk: paint: its %spipeline for format %d was not made, retrying next frame",
-             gradient ? "gradient " : premultiplied ? "pause " : "", (int)format);
+             gradient ? "gradient " : premultiplied ? "scene UI " : "", (int)format);
     entry.pipe = pipe;
     return pipe;
 }
@@ -1343,7 +1343,7 @@ struct Offscreen {
 };
 Offscreen offscreen_next;
 bool offscreen_was_drawn = false;
-bool draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, VkFormat format, Colours& colours) {
+bool draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, VkFormat format, Colours& colours, VkExtent2D clear = {}) {
     // (after what read it: the world layer's draws, earlier on this queue, and the copy's barrier at the command buffer's start)
     layout(cmd, o.image, o.fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
@@ -1355,7 +1355,7 @@ bool draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, VkFormat format, Co
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     ca.clearValue.color = VkClearColorValue{{0.0f, 0.0f, 0.0f, 0.0f}};
     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    ri.renderArea = {{0, 0}, {o.w, o.h}};
+    ri.renderArea = {{0, 0}, {std::max(o.w, clear.width), std::max(o.h, clear.height)}};
     ri.layerCount = 1;
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
@@ -1369,18 +1369,18 @@ bool draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, VkFormat format, Co
 }
 
 // The presenter owns the pending list. Recording workers read only the texture and its UVs.
-struct PauseBody {
+struct SceneBody {
     const List* list = nullptr;
     uint32_t w = 0, h = 0;
     Vec2 uv0{}, uv1{};
     Vec4 back{};
     uint64_t display = 0;
+    Vec4 bounds{0, 0, 1, 1};
 };
-PauseBody pause_body_next;
-std::mutex pause_body_mu;
+std::mutex scene_mu;
 // A replay worker can already have recorded a binding while frame generation submits another present.
 // Keep its pixels, UVs and encoding together until the replay timeline has passed that read.
-struct PauseSurface {
+struct SceneSurface {
     Texture tex;
     VkFormat format = VK_FORMAT_UNDEFINED;
     Vec2 uv0{}, uv1{};
@@ -1388,27 +1388,35 @@ struct PauseSurface {
     float white = 0;   // (zero for SDR, otherwise the paper white of this PQ surface)
     uint64_t display = 0;   // the visit whose pixels were painted, zero when hidden
     uint64_t replay_read = 0;
+    Vec4 bounds{};
+    unsigned small_crops = 0;
 };
-PauseSurface pause_current, pause_back;
-bool pause_allocated = false;   // (presenter only, so the common hidden case needs no lock)
-enum class PauseSubmit { Pending, Succeeded, Failed };
-std::atomic<VkCommandBuffer> pause_pending{VK_NULL_HANDLE};
-std::atomic<PauseSubmit> pause_submit_status{PauseSubmit::Pending};
+enum class Submission { Pending, Succeeded, Failed };
+struct SceneLayer {
+    SceneBody next;   // presenter only
+    SceneSurface current, spare;
+    std::atomic<bool> allocated{false};
+    std::atomic<VkCommandBuffer> pending{VK_NULL_HANDLE};
+    std::atomic<Submission> status{Submission::Pending};
+};
+SceneLayer pause_layer, hud_layer;
 
-void update_pause_publication() {
-    const auto submitted = pause_submit_status.exchange(PauseSubmit::Pending, std::memory_order_acq_rel);
-    if (submitted == PauseSubmit::Pending) return;
-    pause_pending.store(VK_NULL_HANDLE, std::memory_order_release);
-    if (submitted == PauseSubmit::Failed) {
-        pause_current.display = 0;
+void update_publication(SceneLayer& layer) {
+    const auto submitted = layer.status.exchange(Submission::Pending, std::memory_order_acq_rel);
+    if (submitted == Submission::Pending) return;
+    layer.pending.store(VK_NULL_HANDLE, std::memory_order_release);
+    if (submitted == Submission::Failed) {
+        if (&layer == &pause_layer) layer.current.display = 0;
         return;
     }
-    pause_back.tex.up = true;
-    std::swap(pause_current, pause_back);
+    layer.spare.tex.up = true;
+    // A submitted clear with a failed draw changed the spare's layout, but did not replace the HUD.
+    if (&layer == &hud_layer && !layer.spare.display) return;
+    std::swap(layer.current, layer.spare);
 }
 
 // Only the presenter retires an image, once its writer has submitted. Its last game read can outlive that present.
-void retire_pause_surface(PauseSurface& surface) {
+void retire_scene_surface(SceneSurface& surface) {
     if (!surface.tex.image) return;
     Dead old{presents};
     old.image = surface.tex.image, old.alloc = surface.tex.alloc;
@@ -1418,40 +1426,57 @@ void retire_pause_surface(PauseSurface& surface) {
     surface = {};
 }
 
-void hide_pause_surface() {
-    if (!pause_allocated) return;
-    std::lock_guard lk(pause_body_mu);
-    update_pause_publication();
-    retire_pause_surface(pause_current);
+void hide_layer(SceneLayer& layer) {
+    if (!layer.allocated.load(std::memory_order_relaxed)) return;
+    std::lock_guard lk(scene_mu);
+    update_publication(layer);
+    retire_scene_surface(layer.current);
     // A previously queued copy can finish later. Hide it now and retire it on the next present after submission.
-    pause_back.display = 0;
-    if (pause_pending.load(std::memory_order_relaxed)) return;
-    retire_pause_surface(pause_back);
-    pause_allocated = false;
+    layer.spare.display = 0;
+    if (layer.pending.load(std::memory_order_relaxed)) return;
+    retire_scene_surface(layer.spare);
+    layer.allocated.store(false, std::memory_order_relaxed);
 }
 
-void paint_pause_surface(VkCommandBuffer cmd, const PauseBody& body) {
-    std::lock_guard lk(pause_body_mu);
-    update_pause_publication();
-    if (pause_pending.load(std::memory_order_relaxed)) return;
-    ++pause_frame;
+// Round growth to 64 pixels. Keep the high-water mark across small oscillations, but give a large
+// image back after 60 uses at less than half its width or height (e.g. a distant widget closed).
+VkExtent2D hud_extent(SceneSurface& spare, const SceneBody& body) {
+    const VkExtent2D want{(body.w + 63u) & ~63u, (body.h + 63u) & ~63u};
+    const auto w = (uint32_t)spare.tex.w, h = (uint32_t)spare.tex.h;
+    if (w <= 2 * want.width && h <= 2 * want.height) spare.small_crops = 0;
+    else if (w < want.width || h < want.height || ++spare.small_crops >= 60) return want;
+    return {std::max(w, want.width), std::max(h, want.height)};
+}
+
+void paint_layer(SceneLayer& layer, VkCommandBuffer cmd, const SceneBody& body) {
+    std::lock_guard lk(scene_mu);
+    update_publication(layer);
+    if (layer.pending.load(std::memory_order_relaxed)) return;
+    ++scene_frame;
     const VkFormat format = srgb_target ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-    for (auto* surface : {&pause_current, &pause_back}) {
-        if (surface->tex.w != (int)body.w || surface->tex.h != (int)body.h || surface->format != format)
-            retire_pause_surface(*surface);
+    const bool hud = &layer == &hud_layer;
+    if (!hud) {
+        // A pause page belongs to one visit and requires an exact match to the native overlay.
+        for (auto* surface : {&layer.current, &layer.spare}) {
+            if (surface->tex.w != (int)body.w || surface->tex.h != (int)body.h || surface->format != format)
+                retire_scene_surface(*surface);
+        }
     }
     // Drop a repaint instead of waiting for replay or growing the pool when it falls behind.
-    if (pause_back.replay_read && vk_timeline_completed() < pause_back.replay_read) return;
-    pause_back.replay_read = 0;
-    Texture& tex = pause_back.tex;
+    if (layer.spare.replay_read && vk_timeline_completed() < layer.spare.replay_read) return;
+    layer.spare.replay_read = 0;
+    Texture& tex = layer.spare.tex;
+    const auto size = hud ? hud_extent(layer.spare, body) : VkExtent2D{body.w, body.h};
+    if (hud && (tex.w != (int)size.width || tex.h != (int)size.height || layer.spare.format != format))
+        retire_scene_surface(layer.spare);
     if (!tex.image) {
         VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {body.w, body.h, 1};
+        ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {size.width, size.height, 1};
         ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
         ic.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (!create_image(ic, tex.image, tex.alloc)) {
             tex = {};
-            pause_current.display = 0;
+            if (!hud) layer.current.display = 0;
             return;
         }
         VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -1460,25 +1485,29 @@ void paint_pause_surface(VkCommandBuffer cmd, const PauseBody& body) {
         if (vkCreateImageView(dev.device, &vc, nullptr, &tex.view) != VK_SUCCESS) {
             destroy_image(tex.image, tex.alloc);
             tex = {};
-            pause_current.display = 0;
+            if (!hud) layer.current.display = 0;
             return;
         }
-        tex.w = (int)body.w, tex.h = (int)body.h, pause_back.format = format;
-        pause_allocated = true;
+        tex.w = (int)size.width, tex.h = (int)size.height, layer.spare.format = format;
+        layer.allocated.store(true, std::memory_order_relaxed);
     }
     if (!tex.set && !give_set(tex)) {
-        pause_current.display = 0;
+        if (!hud) layer.current.display = 0;
         return;
     }
     Colours plain;
     // Text, shapes, gradients and any cached RGBA images use the same paper white.
     plain.hdr = dev.hdr && !srgb_target;
     plain.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
-    pause_back.white = plain.hdr ? plain.white : 0;
-    const bool painted = draw_offscreen(cmd, {body.list, tex.image, tex.view, body.w, body.h, !tex.up}, format, plain);
-    pause_back.display = painted ? body.display : 0;
-    pause_back.uv0 = body.uv0, pause_back.uv1 = body.uv1, pause_back.back = body.back;
-    pause_pending.store(cmd, std::memory_order_release);
+    layer.spare.white = plain.hdr ? plain.white : 0;
+    // Clear one extra texel where linear sampling can reach outside the painted crop. Keep its viewport exact.
+    const VkExtent2D clear{std::min(body.w + 1, size.width), std::min(body.h + 1, size.height)};
+    const bool painted = draw_offscreen(cmd, {body.list, tex.image, tex.view, body.w, body.h, !tex.up}, format, plain, clear);
+    layer.spare.display = painted ? body.display : 0;
+    layer.spare.uv0 = body.uv0, layer.spare.uv1 = body.uv1, layer.spare.back = body.back;
+    if (hud) layer.spare.uv1 = {(float)body.w / size.width, (float)body.h / size.height};
+    layer.spare.bounds = body.bounds;
+    layer.pending.store(cmd, std::memory_order_release);
 }
 
 // (the pop-out windows' pictures (popout): each drawn into an image of its own, copied to a buffer in cached host memory,
@@ -1652,40 +1681,56 @@ bool offscreen_drawn() { return offscreen_was_drawn; }
 
 void pause_body(const List* list, uint32_t w, uint32_t h, const float picture[4], Vec4 back, uint64_t display) {
     if (!w || !h) return;
-    pause_body_next = {list, w, h,
-                       {picture[0] / (float)w, picture[1] / (float)h},
-                       {(picture[0] + picture[2]) / (float)w, (picture[1] + picture[3]) / (float)h}, back, display};
+    pause_layer.next = {list, w, h,
+                        {picture[0] / (float)w, picture[1] / (float)h},
+                        {(picture[0] + picture[2]) / (float)w, (picture[1] + picture[3]) / (float)h}, back, display};
 }
 
-void pause_body_submitted(const VkSubmitInfo2& submit, bool ok) {
-    const VkCommandBuffer pending = pause_pending.load(std::memory_order_acquire);
-    if (!pending) return;
-    for (uint32_t i = 0; i < submit.commandBufferInfoCount; ++i) {
-        if (submit.pCommandBufferInfos[i].commandBuffer != pending) continue;
-        pause_submit_status.store(ok ? PauseSubmit::Succeeded : PauseSubmit::Failed, std::memory_order_release);
-        return;
+void under_game_hud(const List* list, uint32_t w, uint32_t h, Vec4 bounds) {
+    hud_layer.next = {list, w, h, {0, 0}, {1, 1}, {}, 1, bounds};
+}
+
+bool under_game_hud_active() { return hud_layer.allocated.load(std::memory_order_relaxed); }
+
+void scene_layers_submitted(const VkSubmitInfo2& submit, bool ok) {
+    for (SceneLayer* layer : {&pause_layer, &hud_layer}) {
+        const VkCommandBuffer pending = layer->pending.load(std::memory_order_acquire);
+        if (!pending) continue;
+        for (uint32_t i = 0; i < submit.commandBufferInfoCount; ++i) {
+            if (submit.pCommandBufferInfos[i].commandBuffer != pending) continue;
+            layer->status.store(ok ? Submission::Succeeded : Submission::Failed, std::memory_order_release);
+            break;
+        }
     }
 }
 
-PauseBinding pause_binding(VkFormat format, uint64_t value, uint64_t display) {
-    std::lock_guard lk(pause_body_mu);
-    update_pause_publication();
-    if (!display || pause_current.display != display) return {};
+static SceneBinding scene_binding(SceneLayer& layer, VkFormat format, uint64_t value, uint64_t display) {
+    std::lock_guard lk(scene_mu);
+    update_publication(layer);
+    if (!display || layer.current.display != display) return {};
     const bool linear_target = is_srgb(format) || format == VK_FORMAT_B10G11R11_UFLOAT_PACK32
         || format == VK_FORMAT_R16G16B16A16_SFLOAT || format == VK_FORMAT_R32G32B32A32_SFLOAT;
     Conversion decode = Conversion::None;
-    if (pause_current.white > 0) {
+    if (layer.current.white > 0) {
         const bool native_pq = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && present_native_pq.load(std::memory_order_relaxed);
         if (!native_pq) decode = linear_target ? Conversion::PqToLinear : Conversion::PqToSrgb;
-    } else if (linear_target != is_srgb(pause_current.format)) {
+    } else if (linear_target != is_srgb(layer.current.format)) {
         // An sRGB image view supplies linear samples. A UNORM scene expects display-encoded RGB.
         decode = linear_target ? Conversion::SrgbToLinear : Conversion::LinearToSrgb;
     }
     const VkPipeline pipe = pipeline_for(format, false, true, decode);
     if (!pipe) return {};
-    pause_current.replay_read = std::max({pause_current.replay_read, value, vk_retirement_value()});
-    return {pipe, pipe_layout, pause_current.tex.set, pause_current.uv0, pause_current.uv1, pause_current.white,
-            pause_current.back};
+    layer.current.replay_read = std::max({layer.current.replay_read, value, vk_retirement_value()});
+    return {pipe, pipe_layout, layer.current.tex.set, layer.current.uv0, layer.current.uv1, layer.current.white,
+            layer.current.back, layer.current.bounds};
+}
+
+SceneBinding pause_binding(VkFormat format, uint64_t value, uint64_t display) {
+    return scene_binding(pause_layer, format, value, display);
+}
+
+SceneBinding under_game_hud_binding(VkFormat format, uint64_t value) {
+    return scene_binding(hud_layer, format, value, 1);
 }
 
 bool begin(uint32_t w, uint32_t h) {
@@ -1736,7 +1781,8 @@ void user_texture_release(Texture* tex) {
 
 void idle() {
     if (!ready) return;
-    hide_pause_surface();
+    hide_layer(pause_layer);
+    hide_layer(hud_layer);
     presents++;
     reap(false);   // (staging buffers and old textures let go while nothing shows too)
 }
@@ -1746,14 +1792,20 @@ static bool record_target(VkCommandBuffer cmd, VkImage image, VkImageView view, 
     const Offscreen off = offscreen_next;   // (asked for in this frame: drawn below, or not at all)
     offscreen_next = Offscreen{};
     offscreen_was_drawn = false;
-    // A separate capture must leave the live frame's pending body and published texture alone.
-    const PauseBody body = pause_body_next;
-    if (live_frame) pause_body_next = {};
+    // A separate capture must leave the live frame's pending lists and published textures alone.
+    const SceneBody body = pause_layer.next, hud = hud_layer.next;
+    if (live_frame) pause_layer.next = hud_layer.next = {};
     // A window capture has no present fence. Counting it could recycle a live frame's buffers too soon.
     if (live_frame || dev.offscreen) presents++;
     reap(false);
+    const auto requested = [](const SceneBody& next) { return next.list && next.list->IdxBuffer.Size && next.w && next.h; };
+    const auto skipped = [&] {
+        if (!live_frame) return;
+        hide_layer(pause_layer);
+        if (!requested(hud)) hide_layer(hud_layer);
+    };
     if (!ready || !image || !view) {
-        if (live_frame) hide_pause_surface();
+        skipped();
         return false;
     }
     if (!live_frame) capture_until = vk_retirement_value();
@@ -1763,7 +1815,7 @@ static bool record_target(VkCommandBuffer cmd, VkImage image, VkImageView view, 
     if (!textures_ok) {   // (this frame's overlays left out; the texture is tried again next frame)
         static bool told = false;
         if (!told) told = true, logf("vk: paint: a texture could not be made (out of memory?): the overlays wait for it");
-        if (live_frame) hide_pause_surface();
+        skipped();
         return false;
     }
     Colours colours;
@@ -1775,8 +1827,12 @@ static bool record_target(VkCommandBuffer cmd, VkImage image, VkImageView view, 
         offscreen_was_drawn = draw_offscreen(cmd, off, pipeline_format, plain);
     }
     if (live_frame) {
-        if (body.list && body.list->IdxBuffer.Size && body.w && body.h) paint_pause_surface(cmd, body);
-        else hide_pause_surface();
+        const auto paint_or_hide = [&](SceneLayer& layer, const SceneBody& next) {
+            if (requested(next)) paint_layer(layer, cmd, next);
+            else hide_layer(layer);
+        };
+        paint_or_hide(pause_layer, body);
+        paint_or_hide(hud_layer, hud);
         // The pop-out windows use the same Colour vision mode as the window's overlays.
         for (auto& [key, p] : popouts_) {
             if (!p.list) continue;

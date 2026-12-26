@@ -2567,6 +2567,14 @@ VkImageView texture_level0_view(Texture* tex, VkFormat format, VkImageUsageFlags
         return make_view(tex, VK_IMAGE_VIEW_TYPE_2D, format, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, {}, usage, result);
     });
 }
+VkImageView texture_blend_view(Texture* tex) {
+    if (!tex || !tex->image || tex->type != VK_IMAGE_TYPE_2D || tex->layers != 1 ||
+        tex->samples != VK_SAMPLE_COUNT_1_BIT || tex->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+        !(tex->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !(format_props(tex->format).optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+        return VK_NULL_HANDLE;
+    return texture_level0_view(tex, tex->format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+}
 /// (longshot) The texture pipelines made before the game (precompile_run, vk_draw.cpp), not inside the frame of the first texture
 /// that needs one (texture_compute_pipeline above). Each is made once whoever asks first; before the game nothing else asks
 void texture_pipelines_warm() {

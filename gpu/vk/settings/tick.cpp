@@ -131,7 +131,11 @@ void record_overlays(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h
 
 void record_overlays_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int colour_vision) {
     ui_shot_size(w, h);
-    if (!ui_shown()) return;   // ((longshot) UI's frame, laid out at this size)
+    if (!ui_shown()) {
+        // A sparse shot can miss the frame in which the last HUD root unmounted.
+        ui::idle();
+        return;
+    }
     if (!ui::begin(w, h)) return;
     ui_draw(ui::frame_list());
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);

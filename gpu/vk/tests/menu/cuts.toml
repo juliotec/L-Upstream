@@ -78,7 +78,7 @@ replace = [["(pointer_still(moves) ?", "(pointer_still(moves) && inside ?"]]
 # (batch 23-24: the overlays' render pass over the window's image, and the capture's viewport)
 [uir_offscreen]
 source = "gpu/vk/vk_paint.cpp"
-parts = [{between = ["struct Offscreen {", "bool draw_offscreen("]}, {block = "struct PauseBody {"}]
+parts = [{between = ["struct Offscreen {", "bool draw_offscreen("]}, {block = "struct SceneBody {"}]
 
 [uir_record]
 source = "gpu/vk/vk_paint.cpp"
@@ -93,6 +93,10 @@ replace = [["if (live_frame || dev.offscreen) presents++;", "presents++;"]]
 name = "a UNORM capture follows the sRGB window"
 replace = [["colours.srgb = is_srgb(format);", "colours.srgb = srgb_target;"]]
 
+[[uir_record.mutant]]
+name = "a failed texture upload hides a requested HUD"
+replace = [["if (!requested(hud)) hide_layer(hud_layer);", "hide_layer(hud_layer);"]]
+
 [uiv_paint]
 source = "gpu/vk/vk_paint.cpp"
 parts = [{block = "bool same(const Vec4&"}, {block = "void List::reset("}, {block = "void List::set_full_clip("}, {block = "void List::header("},
@@ -100,7 +104,7 @@ parts = [{block = "bool same(const Vec4&"}, {block = "void List::reset("}, {bloc
 
 [uiv_capture]
 source = "gpu/vk/vk_ui.cpp"
-parts = [{block = "void transform_since("}, {block = "void ui_draw_capture("}]
+parts = [{block = "void transform_since("}, {block = "void publish_under_game_hud("}, {block = "void ui_draw_capture("}]
 
 [uiv_pause]
 source = "gpu/vk/vk_ui.cpp"
@@ -172,17 +176,18 @@ block = "int present_slots_for("
 
 [uit_fixture]
 source = "gpu/vk/vk_paint.h"
-block = "struct PauseBinding {"
+block = "struct SceneBinding {"
 
 [uit_pause]
 source = "gpu/vk/vk_paint.cpp"
 parts = [{block = "bool is_srgb("}, {block = "VkPipeline pipeline_for("}, {block = "VkPipeline image_pipeline("},
-         {between = ["struct PauseBody {", "// (the pop-out windows' pictures (popout)"]},
-         {block = "void pause_body_submitted("}, {block = "PauseBinding pause_binding("}]
+         {between = ["struct SceneBody {", "// (the pop-out windows' pictures (popout)"]},
+         {block = "void under_game_hud("}, {block = "bool under_game_hud_active("}, {block = "void scene_layers_submitted("},
+         {block = "static SceneBinding scene_binding("}, {block = "SceneBinding pause_binding("}, {block = "SceneBinding under_game_hud_binding("}]
 
 [[uit_pause.mutant]]
 name = "replay binds a surface from a different pause visit"
-replace = [["pause_current.display != display", "!pause_current.display"]]
+replace = [["layer.current.display != display", "!layer.current.display"]]
 
 [[uit_pause.mutant]]
 name = "a different command publishes the body"
@@ -202,7 +207,27 @@ replace = [["old.replay_read = surface.replay_read;", "old.replay_read = 0;"]]
 
 [[uit_pause.mutant]]
 name = "a generated frame overwrites a texture still held by replay"
-replace = [["if (pause_back.replay_read && vk_timeline_completed() < pause_back.replay_read) return;", ""]]
+replace = [["if (layer.spare.replay_read && vk_timeline_completed() < layer.spare.replay_read) return;", ""]]
+
+[[uit_pause.mutant]]
+name = "a resize retires the last submitted HUD before the replacement is ready"
+replace = [["if (!hud) {", "if (true) {"]]
+output = "a failed replacement keeps the submitted HUD"
+
+[[uit_pause.mutant]]
+name = "a one-pixel change across a bucket boundary replaces the spare"
+replace = [["return {std::max(w, want.width), std::max(h, want.height)};", "return want;"]]
+output = "nearby HUD sizes reuse the two warmed images"
+
+[[uit_pause.mutant]]
+name = "a smaller HUD samples the full allocation"
+replace = [["(float)body.w / size.width, (float)body.h / size.height", "1.0f, 1.0f"]]
+output = "sample only the painted HUD"
+
+[[uit_pause.mutant]]
+name = "a short contraction discards the large HUD allocation"
+replace = [["++spare.small_crops >= 60", "++spare.small_crops >= 1"]]
+output = "a short contraction keeps the large HUD allocation"
 
 [[uit_pause.mutant]]
 name = "every ten-bit scene is native PQ"
@@ -230,11 +255,11 @@ replace = [["plain.hdr = dev.hdr && !srgb_target;", "plain.hdr = false;"]]
 
 [[uit_pause.mutant]]
 name = "an sRGB pause surface stays linear in a UNORM scene"
-replace = [["linear_target != is_srgb(pause_current.format)", "linear_target && !is_srgb(pause_current.format)"]]
+replace = [["linear_target != is_srgb(layer.current.format)", "linear_target && !is_srgb(layer.current.format)"]]
 
 [[uit_pause.mutant]]
 name = "the published pause surface forgets the Back bounds"
-replace = [[", pause_back.back = body.back", ""]]
+replace = [[", layer.spare.back = body.back", ""]]
 output = "the native Back bounds follow the sampled surface"
 
 [uit_choose]
@@ -423,16 +448,16 @@ output = "commands == \\(due"
 
 [pause_record]
 source = "gpu/vk/vk_draw.cpp"
-block = "bool record_pause_body("
+parts = [{block = "static bool record_scene_layer("}, {block = "bool record_pause_body("}, {block = "static void record_under_game_hud("}]
 
 [[pause_record.mutant]]
 name = "the pause body races the game writes"
-replace = [['full_barrier(cmd, "before the hosted pause body");', '']]
+replace = [['full_barrier(cmd, "before the UI layer");', '']]
 output = "commands == expected"
 
 [[pause_record.mutant]]
 name = "native chrome races the pause body"
-replace = [['full_barrier(cmd, "after the hosted pause body");', '']]
+replace = [['full_barrier(cmd, "after the UI layer");', '']]
 output = "commands == expected"
 
 [[pause_record.mutant]]

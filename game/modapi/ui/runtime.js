@@ -1610,7 +1610,7 @@
   const SURFACE_OF = { Window: "window", World: "world" };
   const SURFACES = ["hud", "window", "settings", "debug", "world", "slot", "map", "pause"];
   const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "stack", "mod",
-    "name", "for", "map"];
+    "name", "for", "map", "underGameHud"];
   const MAPS = ["pause", "minimap", "both"];
   const PAUSE_MOUNT_OPTS = ["surface", "id", "underFrame"];
   const REGIONS = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
@@ -1619,7 +1619,7 @@
     const o = {};
     // (a HUD root's region is the mount's, its root any element)
     if (r.surface === "hud") {
-      for (const k of ["region", "id", "title", "anchor", "margin", "stack"])
+      for (const k of ["region", "id", "title", "anchor", "margin", "stack", "underGameHud"])
         if (r.opts[k] !== undefined)
           o[k] = r.opts[k];
       if (r.opts.hideWithGame === false)
@@ -1958,6 +1958,8 @@
         + ", with surface \"hud\"");
     if (o.stack !== undefined && (o.surface !== "hud" || typeof o.stack !== "boolean"))
       throw new TypeErrorC("mount()'s stack is a boolean for a HUD root");
+    if (o.underGameHud !== undefined && (o.surface !== "hud" || typeof o.underGameHud !== "boolean"))
+      throw new TypeErrorC("mount()'s underGameHud is a boolean for a HUD root");
     if (o.for !== undefined && !(finite(o.for) && o.for >= 0 && o.for <= 86400))
       throw new TypeErrorC("mount()'s for is the seconds it shows before it unmounts itself (playing its exit), 0 to "
         + "86400");
@@ -1982,7 +1984,7 @@
     wire();
     const r = { element: o.surface === "pause" ? pauseContent(el) : el, opts: { surface: o.surface, mod: o.mod, name: o.name, focus: o.focus, hideWithGame: o.hideWithGame,
       region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, stack: o.stack, for: o.for, map: o.map,
-      underFrame: o.underFrame },
+      underFrame: o.underFrame, underGameHud: o.underGameHud },
       open: !!o.open, id: 0, shown: false, surface: null, dead: false, debugOpen: false };
     r.fiber = newFiber(ROOT_F, null, "", null, null);
     r.fiber.root = r;

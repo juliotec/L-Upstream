@@ -37,10 +37,14 @@ std::vector<VkRect2D> draws;
 namespace ui {
 #include "cut/uit_fixture.inc"
 ;
-PauseBinding pause_binding(VkFormat target, uint64_t read, uint64_t display) {
+SceneBinding pause_binding(VkFormat target, uint64_t read, uint64_t display) {
     CHECK(display == visit);
     CHECK((target == format && read == value));
     return {available ? pipe : VK_NULL_HANDLE, layout, set, {0.1f, 0.2f}, {0.9f, 0.8f}, 200, back};
+}
+SceneBinding under_game_hud_binding(VkFormat target, uint64_t read) {
+    CHECK((target == format && read == value));
+    return {available ? pipe : VK_NULL_HANDLE, layout, set, {0.1f, 0.2f}, {0.9f, 0.8f}, 200, {}, {0.125f, 0.75f, 0.375f, 1}};
 }
 }
 struct BufferRef {
@@ -109,13 +113,16 @@ void vkCmdEndRendering(VkCommandBuffer) { commands += "store "; }
 [[maybe_unused]] void draw_state_disturbed() { commands += "reset "; }
 void logf(const char*, ...) {}
 bool record_pause_body(VkCommandBuffer, VkImageView, VkFormat, PresentSourceRect, uint64_t, uint64_t, bool = false);
-#include "cut/pause_record.inc"
-
 struct Texture {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    uint32_t width = sw, height = sh;
+    VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
 } target;
+constexpr uint64_t rec_value = value;
+VkImageView texture_blend_view(Texture* tex) { return tex == &target ? view : VK_NULL_HANDLE; }
 void texture_written(Texture* tex) { CHECK(tex == &target); commands += "written "; }
+#include "cut/pause_record.inc"
 struct Targets {
     uint32_t width = sw, height = sh, n = 1;
     Texture* color[1] = {&target};
@@ -126,7 +133,6 @@ struct Targets {
 };
 void insert(bool marked, Targets at = {}) {
     struct { uint64_t pause_body; } d{marked ? visit : 0};
-    const uint64_t rec_value = value;
 #include "cut/pause_insert.inc"
 }
 void shot_ask_record(VkCommandBuffer, int, uint32_t, uint32_t, const int*, uint64_t, bool&) {
@@ -170,6 +176,22 @@ void present(bool interpolated = false, const int* crop = nullptr) {
     commands += pause_scene_display() ? "grade" : "grade overlay";
 }
 const std::string body = "end barrier load pipe quad surface viewport transform white scissor draw store barrier reset written ";
+TEST_CASE("the pre-HUD draw covers just the widget crop and skips a missing surface") {
+    commands.clear();
+    draws.clear();
+    available = false;
+    upload = true;
+    record_under_game_hud(cmd, &target);
+    available = true;
+    record_under_game_hud(cmd, nullptr);
+    CHECK(commands.empty());
+    record_under_game_hud(cmd, &target);
+    CHECK(commands == body);
+    REQUIRE(draws.size() == 1);
+    CHECK((viewport.x == 180 && viewport.y == 810 && viewport.width == 360 && viewport.height == 270));
+    CHECK((draws[0].offset.x == 180 && draws[0].offset.y == 810));
+    CHECK((draws[0].extent.width == 360 && draws[0].extent.height == 270));
+}
 TEST_CASE("only a restored surface leaves the native Back label exposed") {
     available = upload = true;
     for (bool edge : {false, true}) {

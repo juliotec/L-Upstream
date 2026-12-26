@@ -29,6 +29,10 @@ static bool framegen_hud_wanted() { return fsr3fi::frames_wanted() || dlss_takes
 namespace reshade { static std::atomic<bool> enabled{false}; }
 static bool fx_any() { return fx_on; }
 static bool world_layer_any() { return world_on; }
+namespace ui {
+bool hud_on = false;
+static bool under_game_hud_active() { return hud_on; }
+}
 static bool sharpen_on() { return sharpen_now; }
 static bool vrs_debug_overlay_on() { return false; }
 struct nvn_tex { int format; };
@@ -87,6 +91,9 @@ TEST_CASE("the gameplay picture and who it is found for") {
     out_tex.format = SCENE;
     fsr3fi::enabled = false;
     expect("frame generation off", full, nullptr);
+    ui::hud_on = true;
+    expect("only the mod HUD needs the gameplay picture", full, &out_tex);
+    ui::hud_on = false;
     dlss_takes = true;
     expect("DLSS FG through NGX (#1075)", full, &out_tex);
     dlss_takes = false;
@@ -104,6 +111,9 @@ TEST_CASE("the gameplay picture and who it is found for") {
     expect("RGBA16F: only Sharpness and the world layer take it", full, &out_tex, true);
     sharpen_now = world_on = false;
     expect("RGBA16F: not for the effects or frame generation", full, nullptr);
+    ui::hud_on = true;
+    expect("RGBA16F: the mod HUD also takes the native output", full, &out_tex, true);
+    ui::hud_on = false;
     world_on = true;
     expect("RGBA16F: the world layer without Sharpness", full, &out_tex, true);
     fsr3fi::enabled = fx_on = false;

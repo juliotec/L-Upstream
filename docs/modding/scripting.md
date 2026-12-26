@@ -1404,6 +1404,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `time.now`,
 `ui.buttonPrompt.gameIcon`,
 `ui.hud.lockOn`,
+`ui.hud.underGameHud`,
 `ui.icon.commonTexture`,
 `ui.surface.map`,
 `ui.surface.minimap`,

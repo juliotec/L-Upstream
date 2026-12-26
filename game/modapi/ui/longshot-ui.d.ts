@@ -569,6 +569,10 @@ declare module "longshot/ui" {
     open?: boolean;
     focus?: boolean;
     hideWithGame?: boolean;
+    /** For surface "hud", draw in the gameplay picture before the game's own HUD, including area titles.
+     *  Uses the last submitted UI frame. Keeps HUD layout, stacking and hideWithGame. Default false.
+     *  Check has("ui.hud.underGameHud") before passing this option to older builds. */
+    underGameHud?: boolean;
     /** Seconds it shows (the game's UI clock, from when its root is mounted), after which it unmounts itself, playing
      *  its root's exit: the handle's isMounted turns false. */
     for?: number;

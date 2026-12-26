@@ -38,3 +38,21 @@ void boundary(Bound) { calls += "d"; }
 bool ui_on = false;   // (vk_ui.h: UI's frame has something)
 bool ui_shown() { return ui_on; }
 void ui_draw(paint::List*) { calls += "2"; }
+#include "cut/menu_record_overlays.inc"
+
+TEST_CASE("both presenters retire the last under-HUD layer when its only root goes away") {
+    for (bool headless : {false, true}) {
+        CAPTURE(headless);
+        auto present = [&] {
+            calls.clear();
+            if (headless) record_overlays_image(1, 3, 4, 640, 360, EXPECTED_COLOUR_MODE);
+            else record_overlays(1, 2, 640, 360, EXPECTED_COLOUR_MODE);
+        };
+        ui_on = true;
+        present();
+        CHECK(calls == "b2dr");
+        ui_on = false;
+        present();
+        CHECK(calls == "i");
+    }
+}

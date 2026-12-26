@@ -175,6 +175,8 @@ pub enum Surface {
         region: u8,
         /// Shown while the game hides its own HUD.
         alone: bool,
+        /// Paint into the gameplay picture before the game's own HUD.
+        under_game_hud: bool,
         /// Its place across the cell: 0 start, 1 centre, 2 end (default: the cell's own, the region's column).
         anchor: Option<u8>,
         /// Virtual px from the screen's edges (default 32).
@@ -1205,7 +1207,7 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
         Some(_) => return Err("its options are an object or null".into()),
     };
     let allowed: &[&str] = match name.as_str() {
-        Some("hud") => &["region", "hideWithGame", "id", "title", "anchor", "margin", "stack"],
+        Some("hud") => &["region", "hideWithGame", "underGameHud", "id", "title", "anchor", "margin", "stack"],
         Some("window") => &["focus"],
         // (its title is the Mods tab's to read)
         Some("settings") => &["title"],
@@ -1237,6 +1239,7 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
                 }
             },
             alone: get("hideWithGame").map(|v| boolean(v, "hideWithGame")).transpose()? == Some(false),
+            under_game_hud: get("underGameHud").map(|v| boolean(v, "underGameHud")).transpose()?.unwrap_or(false),
             anchor: match get("anchor") {
                 None | Some(Value::Null) => None,
                 Some(a) => Some(pick(a, "anchor", &[("start", 0), ("center", 1), ("end", 2)])?),
@@ -1472,7 +1475,10 @@ mod tests {
         assert_eq!(ops.len(), 4);
         assert_eq!(
             ops[3],
-            Op::Mount(2, Surface::Hud { region: 2, alone: false, anchor: None, margin: 32, stack: true })
+            Op::Mount(
+                2,
+                Surface::Hud { region: 2, alone: false, under_game_hud: false, anchor: None, margin: 32, stack: true }
+            )
         );
         let input = json!([["mount", 2, "hud", {"stack": false}]]);
         let fixed = parse(&input).unwrap();
@@ -1482,6 +1488,8 @@ mod tests {
         assert_eq!((e.at, e.op), (1, "create"));
         assert!(e.why.contains("no kind"));
         assert!(parse(&json!([["mount", 1, "window", {"region": "top"}]])).is_err());
+        assert!(parse(&json!([["mount", 1, "window", {"underGameHud": true}]])).is_err());
+        assert!(parse(&json!([["mount", 1, "hud", {"underGameHud": "yes"}]])).is_err());
         assert!(parse(&json!([["text", 1]])).is_err());
     }
 

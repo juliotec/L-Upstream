@@ -428,7 +428,7 @@ VkResult submit_or_retry(const VkSubmitInfo2& si_in, VkFence fence) {
             return last = refuse ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit2(dev.queue, 1, &si, fence);
         },
         [&](int tried) { submit_give_back(tried, last); }, [] { return submit_retry_on(); });
-    ui::pause_body_submitted(si, res == VK_SUCCESS);
+    ui::scene_layers_submitted(si, res == VK_SUCCESS);
     if (res != VK_SUCCESS) failed_submit_epoch.fetch_add(1, std::memory_order_release);
     // (a submit still refused at its last try: the hold dates from it, not from the try before, which a slow driver
     // call can have left seconds behind, and the present is flagged again: a run of refusals it begins is trimmed for too.

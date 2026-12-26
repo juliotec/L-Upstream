@@ -50,6 +50,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifndef MKWVK_API_VERSION
 #define MKWVK_API_VERSION 0u
 #endif
+/* MKW_UI_VERSION 21 adds the UNDER_GAME_HUD draw group. A renderer without it would paint the group on top. */
 /* (MkwUiOutput, gpu/vk/ui_draw.h, is not a header this one includes, so its changes are told here: its `moves` after `seen`, MKW_UI_VERSION 20,
    make the struct ui_present fills 112 bytes, not 104: a peer built before hands it a 104-byte one; this note makes that a new version.
    gpu/vk/tests/settings/ui_output_abi.cpp) */

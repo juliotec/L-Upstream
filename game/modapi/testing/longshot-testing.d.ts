@@ -683,8 +683,9 @@ declare module "longshot/testing" {
   export type UiDraw = { op: "rect" | "line" | "circle" | "path" | "text" | "image" | "clip" | "unclip";
     [field: string]: unknown };
   export interface FakeUi {
-    /** Every mod's mounted roots: { mod (its serial), modId, root, surface, closed, node }. */
-    tree(): { mod: number; modId: string; root: number; surface: string; closed: boolean; node: UiTreeNode }[];
+    /** Every mod's mounted roots. HUD roots also report hideWithGame and, when selected, underGameHud. */
+    tree(): { mod: number; modId: string; root: number; surface: string; closed: boolean; node: UiTreeNode;
+      hideWithGame?: boolean; underGameHud?: boolean }[];
     nodes(surface?: string): UiTreeNode[];
     findAll(query: UiQuery, options?: { within?: UiTreeNode }): UiTreeNode[];
     /** Exactly one node that matches, or it throws. */

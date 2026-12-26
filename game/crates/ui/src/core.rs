@@ -3903,6 +3903,8 @@ impl Core {
                     root::POPOUT
                 } else if surface == Some(Surface::ScreenOverHost) {
                     root::OVER_HOSTED
+                } else if matches!(surface, Some(Surface::Hud { under_game_hud: true, .. })) {
+                    root::UNDER_GAME_HUD
                 } else {
                     root::SCREEN
                 },
@@ -8029,15 +8031,13 @@ impl Core {
                 let laid = self.roots.get(&(*s, *r)).map(|r| &r.layout).filter(|l| !l.nodes.is_empty());
                 let closed =
                     self.widgets.closed.get(&(*s, *r)).copied().unwrap_or(false) || self.expired.contains(&(*s, *r));
-                // (a HUD root alone: whether it goes with the game's HUD)
-                let with_game = match d.nodes.get(r).and_then(|n| n.mount) {
-                    Some(Surface::Hud { alone, .. }) => Some(!alone),
-                    _ => None,
-                };
                 let mut root = serde_json::json!({ "mod": s, "modId": &*d.id, "root": r, "surface": surface,
                     "closed": closed, "node": node(d, *r, 1, laid) });
-                if let Some(with) = with_game {
-                    root["hideWithGame"] = with.into();
+                if let Some(Surface::Hud { alone, under_game_hud, .. }) = d.nodes.get(r).and_then(|n| n.mount) {
+                    root["hideWithGame"] = (!alone).into();
+                    if under_game_hud {
+                        root["underGameHud"] = true.into();
+                    }
                 }
                 out.push(root);
             }

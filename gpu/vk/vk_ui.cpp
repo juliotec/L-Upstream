@@ -1219,6 +1219,26 @@ void transform_since(paint::List* dl, int v0, int c0, Vec2 from, Vec2 to, Vec2 k
         }
 }
 
+// The UI list has already been laid out in window pixels, including any HUD inset. Crop the painted vertices
+// (shadows and overflowing children too) to the game's picture. A corner widget needs only a small texture.
+void publish_under_game_hud(paint::List& list, const float pic[4]) {
+    if (!list.IdxBuffer.Size || !(pic[2] > 0 && pic[3] > 0)) return;
+    const float right = pic[0] + pic[2], bottom = pic[1] + pic[3];
+    Vec2 lo{right, bottom}, hi{pic[0], pic[1]};
+    for (int i = 0; i < list.VtxBuffer.Size; ++i) {
+        const auto p = list.VtxBuffer[i].pos;
+        lo.x = std::min(lo.x, p.x), lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x), hi.y = std::max(hi.y, p.y);
+    }
+    lo.x = std::max(pic[0], std::floor(lo.x)), lo.y = std::max(pic[1], std::floor(lo.y));
+    hi.x = std::min(right, std::ceil(hi.x)), hi.y = std::min(bottom, std::ceil(hi.y));
+    if (hi.x <= lo.x || hi.y <= lo.y) return;
+    transform_since(&list, 0, 0, lo, {0, 0}, {1, 1}, 1.0f);
+    ui::under_game_hud(&list, (uint32_t)(hi.x - lo.x), (uint32_t)(hi.y - lo.y),
+                       {(lo.x - pic[0]) / pic[2], (lo.y - pic[1]) / pic[3],
+                        (hi.x - pic[0]) / pic[2], (hi.y - pic[1]) / pic[3]});
+}
+
 /// The game's picture in the window (pixels), as the present places it (letterboxed to its aspect): a World root's
 /// point is a fraction of it
 void picture_rect(float w, float h, float aspect, float out[4]) {
@@ -1473,8 +1493,19 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
         runs.close();
     } else {
         if (closed) draw_pause(dl, f, pic, shot);
+        static paint::List under_hud;
+        bool drawing_under_hud = false;
         for (uint32_t i = 0; i < f->nroots; i++) {
             const MkwUiRoot& g = f->roots[i];
+            if (g.kind == MKW_UI_ROOT_UNDER_GAME_HUD) {
+                // A window capture has these pixels in the game image. Never repaint them over native text.
+                if (!shot) {
+                    if (!drawing_under_hud) under_hud.reset((float)f->width, (float)f->height);
+                    drawing_under_hud = true;
+                    draw_batches(&under_hud, f, g.first, g.count);
+                }
+                continue;
+            }
             // Draw the in-game pages here and the Insert page after the rest in draw_hosted.
             // (a window popped out is drawn into its own system window, never over the game's picture)
             if (g.kind == MKW_UI_ROOT_POPOUT) {
@@ -1495,6 +1526,7 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
             draw_world(dl, f, g, pic, dt);
         }
         runs.close();
+        if (drawing_under_hud) publish_under_game_hud(under_hud, pic);
     }
     if (scene) {
         for (auto it = scene_labels.begin(); it != scene_labels.end();)

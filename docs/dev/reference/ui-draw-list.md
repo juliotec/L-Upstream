@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 20. Version 20 adds the output's `moves`, after `seen` (with a note in `gpu/vk/vk_api.h`, which makes a new `MKWVK_API_VERSION`, as `ui_draw.h` is no header it includes: the load-time ABI checks reject mismatched versions at `mkwvk_init` (`gpu/vk/vk_main.cpp`, `host/rx_backend.c`), and `gpu/vk/tests/settings/ui_output_abi.cpp` covers both directions). Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
+`MKW_UI_VERSION` is 21. Version 21 adds the opt-in `UNDER_GAME_HUD` group. The layout is unchanged, but earlier renderers would display that group over the game. Version 20 adds the output's `moves`, after `seen` (with a note in `gpu/vk/vk_api.h`, which makes a new `MKWVK_API_VERSION`, as `ui_draw.h` is no header it includes: the load-time ABI checks reject mismatched versions at `mkwvk_init` (`gpu/vk/vk_main.cpp`, `host/rx_backend.c`), and `gpu/vk/tests/settings/ui_output_abi.cpp` covers both directions). Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
 The visit follows the visible body through its exit animation, even when input has already moved to another page.
 A zero visit suppresses stale body and footer groups. Replay samples only surfaces from the visit recorded by the native draw.
 
@@ -80,6 +80,12 @@ white). Every colour of the frame is already multiplied by the opacity of the no
 bytes): every batch is in one group, the groups in order (`nroots` 0: draw the batches as they are, as one).
 
 - `MKW_UI_ROOT_SCREEN` (0): a HUD root or a window, drawn over the picture as it is.
+- `MKW_UI_ROOT_UNDER_GAME_HUD` (10) is a HUD root mounted with `underGameHud: true`. It keeps its layout in
+  the ordinary stack. The presenter crops the group's painted vertices to the picture and paints all such roots
+  in their original order into one transparent layer. The next gameplay picture composites the last submitted
+  layer after frame generation's HUD-less copy and before native HUD draws. Its bounds travel with its pixels.
+  A capture uses the pixels in the gameplay picture without adding a copy over native text. The pause body
+  has a separate pair of textures and a separate submission state.
 - `MKW_UI_ROOT_WORLD` (1): a World root, painted with its point at `anchor` (`frac` times the frame's size). Draw it
   moved so that point is at `frac` of the renderer's own picture (letterboxed to the game's aspect), scaled by `scale`
   about it, its alpha times `alpha` and its occlusion's factor: `occlude` `HIDE` or `FADE` test the scene's depth at

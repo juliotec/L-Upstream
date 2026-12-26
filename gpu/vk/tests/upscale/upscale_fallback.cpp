@@ -188,6 +188,9 @@ std::atomic<bool> enabled{false};
 static bool record(VkCommandBuffer, Texture *, uint32_t, bool) { reshade_calls++; return true; }
 }
 static void framegen_hud_before(VkCommandBuffer, Texture *, uint32_t) { hud_calls++; }
+namespace ui { static bool under_game_hud_active() { return true; } }
+unsigned under_hud_calls = 0;
+static void record_under_game_hud(VkCommandBuffer, Texture *) { under_hud_calls++; }
 struct StubProg { bool failed = true; };
 uint64_t dispatch_key = 0, st_dispatches = 0;
 static uint64_t compute_code_key(const NvnState &) { return dispatch_key; }
@@ -389,7 +392,7 @@ static int run_case(const std::string &mode) {
                        VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B10G11R11_UFLOAT_PACK32);
                 return 10;
             }
-            if (world_layer_calls || sharpen_calls || fx_calls || reshade_calls || hud_calls) {
+            if (world_layer_calls || sharpen_calls || fx_calls || reshade_calls || hud_calls || under_hud_calls) {
                 printf("RED: %s: mixed-format pair ran takers (wl=%u sh=%u fx=%u rs=%u hud=%u)\n", mode.c_str(),
                        world_layer_calls, sharpen_calls, fx_calls, reshade_calls, hud_calls);
                 return 11;
@@ -440,7 +443,7 @@ static int run_case(const std::string &mode) {
         const unsigned want_takes = mode == "finish-movie" ? 0u : 1u;
         const unsigned want_full = (mode == "finish-b10g11r11" || mode == "finish-rgba16f-engine" ||
                                     mode == "finish-spatial-rejected-rgb9e5") ? 1u : 0u;
-        if (world_layer_calls != want_takes || sharpen_calls != want_takes ||
+        if (world_layer_calls != want_takes || sharpen_calls != want_takes || under_hud_calls != want_takes ||
             fx_calls != want_full || reshade_calls != want_full || hud_calls != want_full) {
             printf("RED: %s: finish_upscale_picture takers (wl=%u sh=%u fx=%u rs=%u hud=%u), want takes=%u full=%u\n",
                    mode.c_str(), world_layer_calls, sharpen_calls, fx_calls, reshade_calls, hud_calls, want_takes, want_full);
