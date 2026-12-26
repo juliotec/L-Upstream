@@ -1313,6 +1313,7 @@ mod tests {
         assert_eq!(std::fs::read(out.join("a")).unwrap(), b"three");
         // (a file changed in the folder since is copied again)
         std::fs::write(out.join("bin/b"), b"twO").unwrap();
+        written_after(&out.join("bin/b"), &out.join(RECORD_FILE));
         assert_eq!(install(&out, &files, &[], &[], None).unwrap().copied, 1);
         assert_eq!(std::fs::read(out.join("bin/b")).unwrap(), b"two");
         assert!(!out.join("a.new").exists());
@@ -1384,6 +1385,7 @@ mod tests {
         std::fs::write(out.join("cache/seeded.bin"), b"seed").unwrap();
         // (a file the base has changed since its note: copied, not linked)
         std::fs::write(base.join("data/b"), b"twO").unwrap();
+        written_after(&base.join("data/b"), &base.join(RECORD_FILE));
         let c = install(&out, &files(&out), &[], &[], Some(&base)).unwrap();
         assert_eq!((c.copied, c.linked), (2, 1));
         assert!(fsx::same_file(&out.join("a"), &base.join("a")));
