@@ -355,25 +355,18 @@ pub fn image_too_big(exe: &Path) -> Option<String> {
 /// named; the link itself does not fail (a shared object may leave symbols to its loader). So anything still undefined
 /// that is not weak, not the C or C++ runtime's (and not Tracy's C API, in a Tracy build) is a mistake: named here.
 /// It has caught a host function referenced without `__attribute__((weak))`, and an `extern` of our own global inside
-/// an anonymous namespace. `Ok(None)`: none, or no `nm` to ask (a guard, not a dependency).
-pub fn vk_unresolved(nm: Option<&Path>, module: &Path, tracy: bool) -> Result<Option<Vec<String>>> {
-    // (GNU nm on some distributions drops the symbol versions, making libc's imports look unresolved: llvm-nm first)
-    let Some(nm) = nm else { return Ok(None) };
-    let mut list = build_core::child::command(nm);
-    list.args(["-D", "--undefined-only"]).arg(module);
-    let Ok(out) = build_core::child::output(&mut list) else { return Ok(None) };
-    if !out.status.success() {
-        return Ok(None);
-    }
-    let bad: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let mut w = l.split_whitespace();
-            (w.next()? == "U").then(|| w.next().map(String::from)).flatten()
-        })
-        .filter(|n| !["@GLIBC", "@CXXABI", "@GLIBCXX", "@GCC"].iter().any(|v| n.contains(v)))
-        .filter(|n| !(tracy && n.starts_with("___tracy_")))
+/// an anonymous namespace. Reads the module's dynamic table directly; `Ok(None)`: none.
+pub fn vk_unresolved(module: &Path, tracy: bool) -> Result<Option<Vec<String>>> {
+    let data = std::fs::read(module).map_err(|e| Error::io(module, e))?;
+    let syms = dynamic_symbols(&data)
+        .ok_or_else(|| Error::format(module.display().to_string(), "not a 64-bit ELF with readable dynamic tables"))?;
+    let mut bad: Vec<String> = syms
+        .into_iter()
+        .filter(|s| !s.defined && !s.versioned && !s.weak)
+        .filter(|s| !(tracy && s.name.starts_with("___tracy_")))
+        .map(|s| s.name)
         .collect();
+    bad.sort();
     Ok((!bad.is_empty()).then_some(bad))
 }
 

@@ -95,42 +95,38 @@ fn a_file_that_is_neither_is_left_alone() {
     assert_eq!(image_span(&d.join("missing")), None);
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn only_the_runtimes_versioned_imports_are_resolved() {
-    use build_compile::link::vk_unresolved;
-    use std::os::unix::fs::PermissionsExt;
-    let d = dir("nm");
-    // (what `nm -D --undefined-only` prints of the renderer's module: llvm-nm keeps the versions)
-    let listing = "                 w __cxa_finalize@GLIBC_2.2.5\n\
-                   \x20                U memcpy@GLIBC_2.14\n\
-                   \x20                U __cxa_begin_catch@CXXABI_1.3\n\
-                   \x20                U _ZNSt6vectorIiSaIiEE17_M_realloc_insertEv@GLIBCXX_3.4.21\n\
-                   \x20                U _Unwind_Resume@GCC_3.0\n\
-                   \x20                U ___tracy_emit_zone_begin\n\
-                   \x20                U hos_frame_ready\n\
-                   \x20                U _ZN12_GLOBAL__N_15g_cfgE\n";
-    std::fs::write(d.join("listing.txt"), listing).unwrap();
-    let nm = d.join("nm");
+    use build_compile::link::{dynamic_symbols, vk_unresolved};
+    let Some(clang) = clang_and_lld() else { return };
+    let d = dir("vk_unresolved");
+    let p = |n: &str| d.join(n).display().to_string();
+    // A shared module with undefined symbols: libc's (versioned, resolved at load), a host function,
+    // a Tracy API call, and a C++ anonymous-namespace global. memcpy's length is a parameter so clang
+    // cannot inline it; the test asserts the versioned import is really there.
     std::fs::write(
-        &nm,
-        format!(
-            "#!/bin/sh\n[ \"$1 $2\" = \"-D --undefined-only\" ] || exit 2\ncat '{}'\n",
-            d.join("listing.txt").display()
-        ),
+        d.join("module.c"),
+        "#include <string.h>\n\
+         void hos_frame_ready(void);\n\
+         void ___tracy_emit_zone_begin(void);\n\
+         extern int _ZN12_GLOBAL__N_15g_cfgE;\n\
+         __attribute__((visibility(\"default\"))) void ls_render(size_t n) {\n\
+         \x20   char buf[16]; memcpy(buf, \"x\", n); hos_frame_ready(); ___tracy_emit_zone_begin();\n\
+         \x20   _ZN12_GLOBAL__N_15g_cfgE = 42;\n\
+         }\n",
     )
     .unwrap();
-    std::fs::set_permissions(&nm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cc(&clang, &["-fPIC", "-shared", &p("module.c"), "-o", &p("liblongshot_vk.so")]);
     let module = d.join("liblongshot_vk.so");
-    let bad = vk_unresolved(Some(&nm), &module, false).unwrap().unwrap();
-    assert_eq!(bad, ["___tracy_emit_zone_begin", "hos_frame_ready", "_ZN12_GLOBAL__N_15g_cfgE"]);
-    let bad = vk_unresolved(Some(&nm), &module, true).unwrap().unwrap();
-    assert_eq!(bad, ["hos_frame_ready", "_ZN12_GLOBAL__N_15g_cfgE"], "a Tracy build has Tracy's C API");
-    std::fs::write(d.join("listing.txt"), "                 U memcpy@GLIBC_2.14\n").unwrap();
-    assert_eq!(vk_unresolved(Some(&nm), &module, false).unwrap(), None);
-    assert_eq!(vk_unresolved(None, &module, false).unwrap(), None, "no nm: a guard, not a dependency");
-    std::fs::write(&nm, "#!/bin/sh\nexit 1\n").unwrap();
-    assert_eq!(vk_unresolved(Some(&nm), &module, false).unwrap(), None, "an nm that fails says nothing");
+    let data = std::fs::read(&module).unwrap();
+    let syms = dynamic_symbols(&data).unwrap();
+    let memcpy = syms.iter().find(|s| s.name == "memcpy").expect("memcpy should be imported");
+    assert!(!memcpy.defined && !memcpy.weak && memcpy.versioned, "memcpy: undefined, strong, versioned");
+    let bad = vk_unresolved(&module, false).unwrap().unwrap();
+    assert_eq!(bad, ["_ZN12_GLOBAL__N_15g_cfgE", "___tracy_emit_zone_begin", "hos_frame_ready"]);
+    let bad = vk_unresolved(&module, true).unwrap().unwrap();
+    assert_eq!(bad, ["_ZN12_GLOBAL__N_15g_cfgE", "hos_frame_ready"], "a Tracy build has Tracy's C API");
 }
 
 /// clang and lld from the PATH; a test fails without them unless `LONGSHOT_NO_CLANG=1` (as compile_link's).

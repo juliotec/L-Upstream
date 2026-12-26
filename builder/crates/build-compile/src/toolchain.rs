@@ -71,8 +71,6 @@ pub struct Toolchain {
     /// That CPU's features as clang names them (`+avx2`, `-avx512f`), for a link that generates code: clang's driver
     /// hands lld a CPU's name alone, which turns on what this PC (or its OS) has switched off.
     pub native_features: Vec<String>,
-    /// `llvm-nm` (or `nm`), for the renderer's symbol check.
-    pub nm: Option<PathBuf>,
 }
 
 /// A program on the PATH (with Windows' `.exe`).
@@ -363,7 +361,6 @@ impl Toolchain {
         };
         let (cpu, third_party_cpu, native) = cpu_flags(&cc, &target, s, build, log)?;
         let (native_cpu, native_features) = native.map(|c| (c.name, c.features)).unzip();
-        let nm = which("llvm-nm").or_else(|| which("nm"));
         Ok(Toolchain {
             windows: s.windows,
             macos: s.macos,
@@ -379,7 +376,6 @@ impl Toolchain {
             third_party_cpu,
             native_cpu,
             native_features: native_features.unwrap_or_default(),
-            nm,
         })
     }
 

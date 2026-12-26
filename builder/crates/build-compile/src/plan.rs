@@ -1269,7 +1269,6 @@ mod tests {
             third_party_cpu: s(&["-march=x86-64-v3"]),
             native_cpu: None,
             native_features: vec![],
-            nm: None,
         };
         let l = Layout::of(&o);
         plan(&Inputs {
@@ -1443,7 +1442,6 @@ mod tests {
             third_party_cpu: s(&["-march=x86-64-v3"]),
             native_cpu: None,
             native_features: vec![],
-            nm: None,
         };
         let l = Layout::of(&o);
         let inputs = Inputs {

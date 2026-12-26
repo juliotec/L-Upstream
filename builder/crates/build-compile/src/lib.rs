@@ -264,7 +264,6 @@ mod prepare_tests {
             third_party_cpu: vec![],
             native_cpu: None,
             native_features: vec![],
-            nm: None,
         };
         let l = Layout::of(&o);
         std::fs::create_dir_all(&l.out).unwrap();
@@ -300,7 +299,6 @@ mod prepare_tests {
             third_party_cpu: vec![],
             native_cpu: None,
             native_features: vec![],
-            nm: None,
         };
         let p = plan::Plan { ffmpeg_linux_libs: vec!["libavcodec.a".into()], ..Default::default() };
         let rust = ["/w/rust-target/liblongshot_rs.a".to_string()];
@@ -361,7 +359,6 @@ mod prepare_tests {
             third_party_cpu: vec![],
             native_cpu: None,
             native_features: vec![],
-            nm: None,
         };
         let exe = d.join("driver");
         let rust = [d.join("librs.a").display().to_string()];
@@ -1800,7 +1797,7 @@ fn link_renderer(
         r.log(text.as_str());
         return Ok(Err(Failure { stopped: Stopped::RendererLink, units: Vec::new(), text, objects: Vec::new() }));
     }
-    if linux && let Some(bad) = link::vk_unresolved(tc.nm.as_deref(), &vdll, s.tracy)? {
+    if linux && let Some(bad) = link::vk_unresolved(&vdll, s.tracy)? {
         let text = format!(
             "{name} has {} unresolved symbol(s); it would not load:\n    {}\n  a host function wants \
                  __attribute__((weak)); one of our own globals wants an extern at namespace scope, not inside an \

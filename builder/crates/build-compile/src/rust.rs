@@ -521,7 +521,6 @@ mod tests {
             third_party_cpu: Vec::new(),
             native_cpu: None,
             native_features: vec![],
-            nm: None,
         }
     }
 
