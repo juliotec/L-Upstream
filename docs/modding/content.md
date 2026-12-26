@@ -651,11 +651,11 @@ actor({ id: "OctoPot", from: "Obj_Pot_A_01", model: modelOf("Enemy_Octorok") });
 ```
 
 It takes an actor's name (the model that actor uses: its ModelInfo component's project and file), or a model's: its
-project (`Octorok`, the file `Model/Octorok.Octorok.bfres.zs`) or its project and file (`<project>.<fmdb>`). It returns
-the name you gave it, the handle `model` takes; the content stage reads the model's names from your copy of the game as it
-makes the outputs, and writes only the reference (the new actor's ModelInfo and its ActorInfo row name the game's model).
-No file of the game ships. A name your game has no actor or model of is the stage's error at the start: your mod's content
-is not added, and the log says which name.
+project (`Item_Harp_Sheik`, the file `Model/Item_Harp_Sheik.Item_Harp_Sheik.bfres.zs`) or its project and file
+(`Item_Bottle.Item_Bottle_Zora`). It returns the name you gave it, the handle `model` takes; the content stage reads the
+model's names from your copy of the game as it makes the outputs, and writes only the reference (the new actor's ModelInfo
+and its ActorInfo row name the game's model). No file of the game ships. A name your game has no actor or model of is the
+stage's error at the start: your mod's content is not added, and the log says which name.
 
 The copy keeps its own animations and components, and those name bones: the model is checked against them before the
 actor is added ([Assets](assets.md#models)). `modelOf` names the game's own models only, never a mod's (a mod's model is

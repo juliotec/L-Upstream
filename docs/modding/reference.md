@@ -4735,7 +4735,7 @@ A model of the mod's own: its `.bfres.zs` file (and the `.bntx.zs` or `.png` tex
 modelOf(actorOrModel: string) -> string
 ```
 
-A model of the game's, for an item's or actor's `model`: the model an actor uses (`Enemy_Octorok`), or a model by its project (`Octorok`, the file `Model/Octorok.Octorok.bfres.zs`) or its project and file (`<project>.<fmdb>`). No file ships: the content stage reads its names from the player's copy (the actor's ModelInfo component) and writes only the reference, the new actor's ModelInfo and ActorInfo row naming the game's model: `actor({ id, from: "Obj_Pot_A_01", model: modelOf("Enemy_Octorok") })`. The copy keeps its own animations and components, which name bones: the model is checked against them before the actor is added (docs/modding/content.md#a-game-model). A name the game has no actor or model of is the stage's error at the start: the mod's content is not added.
+A model of the game's, for an item's or actor's `model`: the model an actor uses (`Enemy_Octorok`), or a model by its project (`Item_Harp_Sheik`, the file `Model/Item_Harp_Sheik.Item_Harp_Sheik.bfres.zs`) or its project and file (`<project>.<fmdb>`: `Item_Bottle.Item_Bottle_Zora`). No file ships: the content stage reads its names from the player's copy (the actor's ModelInfo component) and writes only the reference, the new actor's ModelInfo and ActorInfo row naming the game's model: `actor({ id, from: "Obj_Pot_A_01", model: modelOf("Enemy_Octorok") })`. The copy keeps its own animations and components, which name bones: the model is checked against them before the actor is added (docs/modding/content.md#a-game-model). A name the game has no actor or model of is the stage's error at the start: the mod's content is not added.
 
 | | |
 |---|---|
@@ -4743,7 +4743,7 @@ A model of the game's, for an item's or actor's `model`: the model an actor uses
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.modelOf` |
-| `actorOrModel` | `string`: An actor of the game's (`Enemy_Octorok`), or a model's project (`Octorok`) or `<project>.<fmdb>`. |
+| `actorOrModel` | `string`: An actor of the game's (`Enemy_Octorok`), or a model's project (`Item_Harp_Sheik`) or `<project>.<fmdb>`. |
 | Returns | `string`: The name given, the handle a `model` field takes. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 

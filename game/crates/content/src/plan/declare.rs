@@ -1053,8 +1053,8 @@ fn modelof_ok(d: &Json) -> R<String> {
     });
     let Some(of) = of.filter(|_| ok) else {
         bail!(
-            "content.modelOf takes an actor's name (Enemy_Octorok) or a model's (Octorok, or <project>.<fmdb>): \
-             letters, digits and _, at most 63 bytes"
+            "content.modelOf takes an actor's name (Enemy_Octorok) or a model's (Item_Harp_Sheik, or \
+             <project>.<fmdb>): letters, digits and _, at most 63 bytes"
         );
     };
     if names_a_word(of) {

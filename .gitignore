@@ -6,6 +6,10 @@ image/
 # (the lifter's crate that reads an image is source, not an image)
 !/builder/crates/image/
 exefs/
+# (an example mod's patch, for a made-up build id: written by hand, nothing of the game's; that one file alone)
+!/docs/modding/examples/one-patch/exefs/
+/docs/modding/examples/one-patch/exefs/*
+!/docs/modding/examples/one-patch/exefs/one-patch.pchtxt
 romfs/
 # (an example mod's asset patches of made-up text: modtool's tests make them again, byte for byte)
 !/docs/modding/examples/made-from-two/romfs/

@@ -1127,6 +1127,18 @@ mod tests {
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
+    /// The one-patch example's patch is there (an `exefs/` folder is left out of git unless `.gitignore` names it) and
+    /// is what its README says: one NOP, for a build id.
+    #[test]
+    fn the_one_patch_example_has_its_patch() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/modding/examples/one-patch/exefs/one-patch.pchtxt");
+        let text = std::fs::read_to_string(&file).expect("exefs/one-patch.pchtxt");
+        let (build, writes) = game_files::patches::parse_pchtxt(&text, 1 << 32).expect("a patch the build reads");
+        assert!(build.is_some_and(|b| b.len() == 40), "a build id");
+        assert!(writes.into_iter().eq((0x1000..).zip([0x1F, 0x20, 0x03, 0xD5])), "one NOP at 0x1000");
+    }
+
     #[test]
     fn a_module_that_does_not_compile_is_named_where_the_game_names_it() {
         let s = test_mod(

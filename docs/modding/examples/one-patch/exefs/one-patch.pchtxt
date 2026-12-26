@@ -1,0 +1,9 @@
+// Which game the lines below are for: the build id of its main. This one is made up, so they are for no game.
+@nsobid-0123456789ABCDEF0123456789ABCDEF01234567
+// (offsets counted from the start of main's image, past the 0x100 bytes of the file's header)
+@flag offset_shift 0x100
+
+// One AArch64 NOP
+@enabled
+00001000 1F2003D5
+@disabled
