@@ -73,6 +73,8 @@ inline vec2 abs(vec2 v) { return {std::fabs(v.x), std::fabs(v.y)}; }
 inline float length(vec2 v) { return std::sqrt(v.x * v.x + v.y * v.y); }
 inline float length(vec3 v) { return std::sqrt(v.r * v.r + v.g * v.g + v.b * v.b); }
 inline float sqrt(float x) { return std::sqrt(x); }
+inline vec3 exp2(vec3 a) { return {std::exp2(a.r), std::exp2(a.g), std::exp2(a.b)}; }
+inline vec3 log2(vec3 a) { return {std::log2(a.r), std::log2(a.g), std::log2(a.b)}; }
 inline vec3 pow(vec3 a, vec3 b) { return {std::pow(a.r, b.r), std::pow(a.g, b.g), std::pow(a.b, b.b)}; }
 inline bvec2 isnan(vec2 v) { return {std::isnan(v.x), std::isnan(v.y)}; }
 inline bvec3 isnan(vec3 v) { return {std::isnan(v.r), std::isnan(v.g), std::isnan(v.b)}; }
@@ -442,4 +444,81 @@ TEST_CASE("focal evaluation uses render-space covered tile centers for partial e
     focal[0].y = 22.5f / 23.0f;
     CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 360, kPresetPerformance,
                                              uv16_last, 1u, focal).out_code == kRate2x2);
+}
+
+static float round_to_fp16(float x) {
+    if (std::isnan(x) || x == 0.0f) return x;
+    const float ax = std::fabs(x);
+    if (ax > 65504.0f) return std::copysign(std::numeric_limits<float>::infinity(), x);
+    if (ax < 6.103515625e-5f) return std::copysign(std::round(ax * 16777216.0f) / 16777216.0f, x);
+    int exp = 0;
+    const float m = std::frexp(ax, &exp);
+    return std::copysign(std::ldexp(std::round(m * 2048.0f) / 2048.0f, exp), x);
+}
+
+static vec3 store_fp16(vec3 v) {
+    return {round_to_fp16(v.r), round_to_fp16(v.g), round_to_fp16(v.b)};
+}
+
+TEST_CASE("FP16 LDS storage preserves parity on dark subnormals, HDR highlights, stars, and threshold bands") {
+    // 1. Dark subnormals (0 vs 1e-6 linear, sqrt_encoded 0 vs 1/255) never trigger the FP16 min-normal cliff.
+    const vec3 d0 = store_fp16(perceptual_rgb(vec3(0.0f), false));
+    const vec3 d1 = store_fp16(perceptual_rgb(vec3(1e-6f), false));
+    CHECK(perceptual_delta(d0, d1) < 0.005f);
+    CHECK(evaluate_tile_step(perceptual_delta(d0, d1), perceptual_delta(d0, d1), vec2(0.0f), false, false,
+                             vec4(0.0f), 1080, kPresetQuality).out_code == kRate2x2);
+    const vec3 sq0 = store_fp16(perceptual_rgb(vec3(0.0f), true));
+    const vec3 sq1 = store_fp16(perceptual_rgb(vec3(1.0f / 255.0f), true));
+    CHECK(perceptual_delta(sq0, sq1) < preset_params(kPresetQuality).lo);
+    CHECK(evaluate_tile_step(perceptual_delta(sq0, sq1), perceptual_delta(sq0, sq1), vec2(0.0f), false, false,
+                             vec4(0.0f), 1080, kPresetQuality).out_code == kRate2x2);
+
+    // 2. HDR extremes (>16384 and +Inf, linear and sqrt_encoded) clamp cleanly near 1.0 instead of flushing to 0.
+    for (float hi : {16384.0f, 65504.0f, std::numeric_limits<float>::infinity()}) {
+        for (bool sq : {false, true}) {
+            const vec3 h = store_fp16(perceptual_rgb(vec3(hi), sq));
+            CHECK(std::isfinite(h.r));
+            CHECK(h.r > 0.99f);
+            CHECK(h.r <= 1.0f);
+        }
+    }
+
+    // 3. Single bright star stays 1x1 on all presets after FP16 LDS roundtrip.
+    const vec3 black = store_fp16(perceptual_rgb(vec3(0.0f), false));
+    const vec3 star = store_fp16(perceptual_rgb(vec3(0.5f), false));
+    vec3 night[16];
+    for (vec3& v : night) v = black;
+    night[5] = star;
+    const vec2 nc = tile_contrast_4x4(night, 0.0f, 0.0f);
+    for (uint preset : {kPresetQuality, kPresetBalanced, kPresetPerformance}) {
+        CHECK(evaluate_tile_step(nc.x, nc.y, vec2(0.0f), false, false, vec4(0.0f), 1080, preset).out_code == kRate1x1);
+    }
+
+    // 4. Small near-threshold and focal-ring contrasts (gray + pure R/G/B) never collapse to 0.
+    const float q_lo = preset_params(kPresetQuality).lo;
+    const float gd = perceptual_delta(store_fp16(vec3(0.0f)), store_fp16(vec3(0.012f)));
+    CHECK(std::fabs(gd - 0.012f) < 0.001f);
+    CHECK(evaluate_tile_step(gd, gd, vec2(0.0f), false, false, vec4(0.0f), 1080, kPresetQuality).out_code == kRate1x1);
+    const float rd = perceptual_delta(store_fp16(vec3(0.0f)), store_fp16(vec3(0.022f, 0.0f, 0.0f)));
+    const float grn = perceptual_delta(store_fp16(vec3(0.0f)), store_fp16(vec3(0.0f, 0.0100f, 0.0f)));
+    const float bd = perceptual_delta(store_fp16(vec3(0.0f)), store_fp16(vec3(0.0f, 0.0f, 0.042f)));
+    CHECK(rd > q_lo);
+    CHECK(std::fabs(grn - 0.0078f) < 0.0005f);
+    CHECK(bd > q_lo);
+    vec4 focal[4]{};
+    focal[0] = vec4(0.5f, 0.5f, 0.08f, 0.16f);
+    const vec2 ring_uv = vec2(0.5f + 0.08f * 1.01f, 0.5f); // inside focal ring (scale ~0.5)
+    const float ring_d = perceptual_delta(store_fp16(vec3(0.0f)), store_fp16(vec3(0.0065f)));
+    CHECK(vrs_shader_cut::evaluate_tile_step(ring_d, ring_d, vec2(0.0f), false, false, vec4(0.0f), 1080,
+                                             kPresetQuality, ring_uv, 1u, focal).out_code == kRate1x1);
+
+    // 5. exp2*log2 matches pow(x, 0.42) within 1e-5f in FP32 and 2.5e-4f after FP16 LDS roundtrip.
+    for (float c : {0.0f, 1e-6f, 0.005f, 0.02f, 0.1f, 0.5f, 1.0f, 4.0f, 16.0f, 1728.0f}) {
+        const float x = c / (c + 1.0f);
+        const float ref = x > 0.0f ? std::pow(std::max(x, 1e-7f), kPerceptualGamma) : 0.0f;
+        const float got = perceptual_rgb(vec3(c), false).r;
+        const float lds = round_to_fp16(got);
+        CHECK(std::fabs(got - ref) < 1e-5f);
+        CHECK(std::fabs(lds - ref) <= 2.5e-4f);
+    }
 }

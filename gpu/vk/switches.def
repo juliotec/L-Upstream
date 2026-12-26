@@ -632,7 +632,7 @@ SW(RX_VK_NODEPTH, diag, bool, "off (depth test and write as the game asks)", "1 
 SW(RX_VK_NOOPT, attempt, bool, "off (driver optimizer on, but for AMD task/mesh programs and the mesh fallback)", "1 builds every pipeline in play without the driver's optimizer.")
 SW(RX_VK_NO_DMABUF, kill, bool, "Linux, non-NVIDIA: guest memory imported as dma-bufs where udmabuf works; host pointers elsewhere", "Imports guest memory by host pointers only, never as dma-bufs.")
 SW(RX_VK_NO_EVICT, kill, bool, "off: textures are evicted to stay within the budget", "Evicts no textures at all, and stops the dead-target sweeps too (an experiment).")
-SW(RX_VK_NO_F16, kill, bool, "off: f16 shader math used where the GPU has shaderFloat16", "=1 lowers the game's f16 math to f32 as on a GPU without f16 shaders, and leaves the upscaler networks out.")
+SW(RX_VK_NO_F16, kill, bool, "off: f16 shader math used where the GPU has shaderFloat16", "=1 lowers the game's f16 math to f32 as on a GPU without f16 shaders, forces the adaptive VRS mask compute pass to FP32, and leaves the upscaler networks out.")
 SW(RX_VK_NO_MESH, diag, enum, "0: every draw runs", "1 leaves out task/mesh draws, 2 leaves out all the others, to see what each draws.")
 SW(RX_VK_NO_MESH_FALLBACK, kill, bool, "compute fallback used where the GPU has no mesh shaders (and for task+mesh draws where that rule is on)", "Turns off the compute fallback for task and mesh programs, both the no-mesh-shader one and the task+mesh one.")
 SW(RX_VK_NO_PREDICT, kill, bool, "off: predict_run builds the predicted pipelines when it is called", "Skips building the predicted pipelines in the preparation and removes its pending marker.")
