@@ -1424,7 +1424,7 @@ The Normal Quest's save slots that hold a save, in the saves the game plays with
 saves.titleSkip() -> TitleSkip
 ```
 
-This run's title skip: the game tries to load a save without asking for input while the system mod's `system.titleSkip` toggle is on at the start (Skip title screen's); the launcher's slot (`HOS_START_SLOT`) alone starts none. The game searches the six Normal slots or, with Save slots, all 50 Normal records (folders 00–05 and even numbers 12–98). Both progress.sav and caption.sav must be nonempty. An explicit launcher slot keeps the original title graph until the card is selected. If selection fails the title stays interactive (`refused`). Only automatic start changes the graph before selection. It tries the newest candidate by progress.sav time and can fall back to the newest usable record on the live list. A failed automatic pick can leave the game to load its previous selection. The deadlines are 10 seconds from seeing an incomplete list and 90 seconds overall. `none` means no skip was requested.
+This run's title skip: the game tries to load a save without asking for input while the system mod's `system.titleSkip` toggle is on at the start (Skip title screen's); the launcher's slot (`HOS_START_SLOT`) alone starts none. The game searches the six Normal slots or, with Save slots, all 50 Normal records (folders 00–05 and even numbers 12–98). Both progress.sav and caption.sav must be nonempty. An explicit launcher slot keeps the original title graph until the card is selected. If selection fails the title stays interactive (`refused`). Only automatic start changes the graph before selection. It tries the newest candidate by progress.sav time and can fall back to the newest usable record on the live list. A failed automatic pick can leave the game to load its previous selection. The deadlines are 10 seconds from seeing an incomplete list and 90 seconds overall. `none` means no skip was requested. A run that needs no save sets the mod's hidden `start` to `new` for itself alone (`LONGSHOT_SET=system/skip-title:start=new`): the graph's two branches, with a save and without, then go straight to the game's new game, no save is chosen (`slot` and `save` null) and the skip ends `started`.
 
 | | |
 |---|---|
@@ -8672,6 +8672,7 @@ An enum: one of these strings. Where a title skip is (`TitleSkip.state`). Since 
 | `waiting` | A candidate is waiting for the title graph or the title's Continue button. |
 | `changed` | The title graph was served changed: the save is picked once the title has started. |
 | `picked` | The save is selected and the game loads it. |
+| `started` | A new game was asked for this run (the Skip title screen mod's `start=new`, through `LONGSHOT_SET`): the changed title graph started, and the game starts a new game with no title screen. |
 | `refused` | Nothing was changed and the title shows: no save the file list can load, a graph of another shape, or asked too late. |
 | `failed` | The automatic skip changed the graph but could not select a save. The game may load its previous selection. |
 

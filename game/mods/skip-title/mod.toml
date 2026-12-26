@@ -1,7 +1,7 @@
 #:schema https://longshot.magicbean.dev/schemas/mod.schema.json
 id = "system/skip-title"
 name = "Skip title screen"
-version = "3.0.0"
+version = "3.1.0"
 description = "Starts a launch straight in the most recent saved game, with no title screen, and skips the new-game opening when asked."
 author = "Longshot"
 license = "GPL-3.0-or-later"
@@ -36,4 +36,14 @@ default = false
 place = { tab = "gameplay", order = 600, before = "bug_report" }
 store = "options"
 legacyId = 52
+presetExempt = true
+
+[[settings]]
+id = "start"
+type = "text"
+label = "Start"
+help = "A developer's or a test's run that needs no save: new starts a new game with no title screen, file list or question, whether the profile has saves or not. Set for one run alone, LONGSHOT_SET=system/skip-title:start=new; never kept."
+hidden = true
+store = "run"
+maxLength = 8
 presetExempt = true

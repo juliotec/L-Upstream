@@ -10,6 +10,13 @@
 //! maps' preload, Master Quest mode, the account's save) still run as the game has them. Ported from #2464's C title
 //! graph.
 //!
+//! [`new_game`] is the same change made to a new game, for a run that needs no save (a test, a developer's run): the
+//! selector's two branches (with a save, and without: the title's own sequence of setup, wait and result each) go
+//! from their setup to the teardown and the new game's sequence, the one with `Opening.module` among its children,
+//! which the title's New Game reaches (without a save straight from the result; with one through the question whether
+//! to start over it, which this leaves out). Read from the game's graph: the selector's `False` child is the title
+//! with no save, its result's New Game a `SeqOneShotEnd` whose transition is that sequence.
+//!
 //! The bytes are the game's (or a mod's copy), so nothing in them is trusted: every read is bounded, and a graph of any
 //! other shape is refused untouched.
 
@@ -47,6 +54,9 @@ pub enum Refused {
     /// Not exactly one save selector and one saved-game load.
     #[error("not exactly one save selector and one saved-game load")]
     NotOne,
+    /// Not exactly one save selector and one new game sequence ([`new_game`]).
+    #[error("not exactly one save selector and one new game sequence")]
+    NotOneNewGame,
     /// The title's wait, its result or the teardown are not the shape the skip knows.
     #[error("the title's wait, its result or its teardown did not match")]
     Route,
@@ -137,6 +147,43 @@ impl<'a> Graph<'a> {
         (yes.len() == 1 && no == 1).then(|| yes[0].target)
     }
 
+    /// Both children of a bool selector fed by `SeqQueryIsExistSave` with one `True` and one `False`: `(True, False)`.
+    fn save_branches(&self, node: u32) -> Option<(u32, u32)> {
+        let yes = self.save_selector(node)?;
+        let no = self.links(node, LINK_CHILD).into_iter().find(|l| l.name == b"False")?;
+        Some((yes, no.target))
+    }
+
+    /// A sequence with `Opening.module` among its children: the new game's (the title's New Game, with or without a
+    /// save, ends in it).
+    fn new_game_sequence(&self, node: u32) -> bool {
+        self.kind(node) == Some(SEQUENTIAL)
+            && self.links(node, LINK_CHILD).iter().any(|l| self.named(l.target, "Opening.module"))
+    }
+
+    /// Where a title's sequence (its setup, its button wait and the wait's result) has its wait's and its result's
+    /// targets written, and whether they lead to `to` already (the wait to `teardown`, the result to `to`).
+    fn title_route(&self, title: u32, teardown: u32, to: u32) -> Result<(usize, usize, bool), Refused> {
+        let children = self.links(title, LINK_CHILD);
+        if self.kind(title) != Some(SEQUENTIAL) || children.len() != 3 {
+            return Err(Refused::Route);
+        }
+        let (wait, result) = (&children[1], &children[2]);
+        if wait.target == teardown && result.target == to {
+            return Ok((wait.at, result.at, true));
+        }
+        let inputs = self.links(result.target, LINK_RESULT_INPUT);
+        if !self.named(wait.target, "SeqExecuteWaitScreenButtonInput")
+            || self.kind(result.target) != Some(RESULT)
+            || inputs.len() != 1
+            || inputs[0].target != wait.target
+            || wait.at == result.at
+        {
+            return Err(Refused::Route);
+        }
+        Ok((wait.at, result.at, false))
+    }
+
     /// A sequence with `TitleToMainWithLoadSave.module` among its children.
     fn load_sequence(&self, node: u32) -> bool {
         self.kind(node) == Some(SEQUENTIAL)
@@ -171,27 +218,43 @@ pub fn skip_title(b: &mut [u8]) -> Result<Skipped, Refused> {
             return Err(Refused::NotOne);
         };
         let teardown = g.one(|i| g.teardown(i)).ok_or(Refused::Route)?;
-        let children = g.links(title, LINK_CHILD);
-        if g.kind(title) != Some(SEQUENTIAL) || children.len() != 3 {
-            return Err(Refused::Route);
-        }
-        let (wait, result) = (&children[1], &children[2]);
-        if wait.target == teardown && result.target == load {
+        let (wait_at, result_at, already) = g.title_route(title, teardown, load)?;
+        if already {
             return Ok(Skipped::Already);
         }
-        let inputs = g.links(result.target, LINK_RESULT_INPUT);
-        if !g.named(wait.target, "SeqExecuteWaitScreenButtonInput")
-            || g.kind(result.target) != Some(RESULT)
-            || inputs.len() != 1
-            || inputs[0].target != wait.target
-            || wait.at == result.at
-        {
-            return Err(Refused::Route);
-        }
-        (wait.at, result.at, teardown, load)
+        (wait_at, result_at, teardown, load)
     };
     put_u32(b, wait_at, teardown);
     put_u32(b, result_at, load);
+    Ok(Skipped::Changed)
+}
+
+/// Changes the title graph `b` in place so that both of its branches, with a save and without, go from the title's
+/// setup straight to the game's new game (the sequence that ends in `Opening.module`, which the title's New Game
+/// reaches): no title screen, file list or check, and with a save no question whether to start over it. The title's
+/// setup still runs as the game has it. Four links change: each branch's wait to the teardown, its result to the new
+/// game. A refusal leaves every byte as it was.
+pub fn new_game(b: &mut [u8]) -> Result<Skipped, Refused> {
+    let routes = {
+        let g = Graph::read(b)?;
+        let selectors: Vec<(u32, u32)> = (0..g.nodes).filter_map(|i| g.save_branches(i)).collect();
+        let (&[(with_save, without)], Some(start)) = (selectors.as_slice(), g.one(|i| g.new_game_sequence(i))) else {
+            return Err(Refused::NotOneNewGame);
+        };
+        if with_save == without {
+            return Err(Refused::Route);
+        }
+        let teardown = g.one(|i| g.teardown(i)).ok_or(Refused::Route)?;
+        let routes = [g.title_route(with_save, teardown, start)?, g.title_route(without, teardown, start)?];
+        if routes.iter().all(|r| r.2) {
+            return Ok(Skipped::Already);
+        }
+        routes.map(|(wait_at, result_at, _)| (wait_at, result_at, teardown, start))
+    };
+    for (wait_at, result_at, teardown, start) in routes {
+        put_u32(b, wait_at, teardown);
+        put_u32(b, result_at, start);
+    }
     Ok(Skipped::Changed)
 }
 
@@ -345,6 +408,68 @@ mod tests {
                 Ok(_) => assert_eq!(part, changed[..cut]),
             }
         }
+    }
+
+    /// The title of both branches: with a save (2: setup 11, wait 4, result 5) and without (3: setup 11, wait 12,
+    /// result 13 of `no_save_input`), and the new game's sequence (14, `Opening.module` 15).
+    fn both(no_save_input: u32, extra: &[Node]) -> Vec<Node> {
+        let mut nodes = title(4, &[]);
+        nodes[3] = (SEQUENTIAL, "", vec![(2, vec![(11, ""), (12, ""), (13, "")])]);
+        nodes.extend_from_slice(&[
+            (CLS, "SeqExecuteWaitScreenButtonInput", vec![]),
+            (RESULT, "", vec![(4, vec![(no_save_input, "")])]),
+            (SEQUENTIAL, "", vec![(2, vec![(15, "")])]),
+            (CLS, "Opening.module", vec![]),
+        ]);
+        nodes.extend_from_slice(extra);
+        nodes
+    }
+
+    #[test]
+    fn both_branches_lead_to_the_teardown_and_the_new_game_and_nothing_else_moves() {
+        let (before, records) = graph(&both(12, &[]));
+        let ats = [(2, 2, 1), (2, 2, 2), (3, 2, 1), (3, 2, 2)].map(|k| record(&records, k));
+        assert_eq!(ats.map(|at| u32_at(&before, at)), [Some(4), Some(5), Some(12), Some(13)]);
+        let mut b = before.clone();
+        assert_eq!(new_game(&mut b), Ok(Skipped::Changed));
+        assert_eq!(ats.map(|at| u32_at(&b, at)), [Some(8), Some(14), Some(8), Some(14)]);
+        assert_eq!(b.iter().zip(&before).filter(|(x, y)| x != y).count(), 4, "four targets' low bytes");
+        let changed = b.clone();
+        assert_eq!(new_game(&mut b), Ok(Skipped::Already));
+        assert_eq!(b, changed);
+        // (the load skip of the same graph still finds its own route, untouched by this one)
+        let mut load = before.clone();
+        assert_eq!(skip_title(&mut load), Ok(Skipped::Changed));
+    }
+
+    #[test]
+    fn a_new_game_of_a_cut_short_copy_is_refused_untouched_or_changed_the_same() {
+        let (before, _) = graph(&both(12, &[]));
+        let mut changed = before.clone();
+        new_game(&mut changed).unwrap();
+        for cut in 0..before.len() {
+            let mut part = before[..cut].to_vec();
+            match new_game(&mut part) {
+                Err(_) => assert_eq!(part, before[..cut]),
+                Ok(_) => assert_eq!(part, changed[..cut]),
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_game_of_another_shape_is_refused_untouched() {
+        let two_new_games: Node = (SEQUENTIAL, "", vec![(2, vec![(15, "")])]);
+        for (mut b, why) in [
+            (graph(&both(12, &[two_new_games])).0, Refused::NotOneNewGame),
+            (graph(&both(4, &[])).0, Refused::Route),
+            (graph(&title(4, &[])).0, Refused::NotOneNewGame),
+        ] {
+            let copy = b.clone();
+            assert_eq!(new_game(&mut b), Err(why));
+            assert_eq!(b, copy);
+        }
+        // (the log names what was looked for: a new game has no saved-game load to find)
+        assert!(Refused::NotOneNewGame.to_string().contains("one new game sequence"));
     }
 
     #[test]

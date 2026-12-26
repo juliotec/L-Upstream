@@ -17,6 +17,10 @@ never polls or counts frames. So are the CRT filter (`system/crt`) and Colour vi
 (`system/area-names`), a HUD banner over `longshot/game`'s state: their settings keep the Insert menu's keys and rows
 (`store = "options"` and a `"place"`, as any mod's may: [settings](settings.md#the-options-file)). A built-in mod is
 TypeScript unless it truly needs native code ([Built-in Rust mods](#built-in-rust-mods) says which do, and why).
+A run that needs no save starts a new game with no title screen, file list or question, whether the profile has saves
+or not: `system/skip-title:start=new` (a hidden setting kept for the run alone; with `skip_opening=1` too it starts in
+Kokiri Forest with no opening). The title graph's two branches, with a save and without, go from its setup straight to
+the game's own new game (`content::ainb::title::new_game`); `storage.saves.titleSkip()` ends `started`.
 
 The button on the game's pause menu that opens the Insert menu is `system/menu-button`, an `"always"` mod over
 [`game.pauseMenu`](pause-menu.md) and `settingsHost.open()`; the player may switch it off.

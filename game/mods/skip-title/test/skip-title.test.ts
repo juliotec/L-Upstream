@@ -1,10 +1,10 @@
 // Skip title screen's tests on the fake game (Longshot.exe mod test game/mods/skip-title; cargo test -p modtool runs
 // them too): its rows and their lines in longshot_options.ini, the skip asked for only with the row on, the row
-// turned off when there is no save, and Skip opening turned on and off while the game runs. The skip itself (the
-// title graph and the pick) is the engine's: game/crates/api/src/title_skip.rs and its tests.
+// turned off when there is no save, but not by a run's new game, and Skip opening turned on and off while the game
+// runs. The skip itself (the title graph and the pick) is the engine's: game/crates/api/src/title_skip.rs and its tests.
 
 import type { Tests } from "longshot/testing";
-import { KEY, OPENING_EVENTS } from "../src/skip.ts";
+import { KEY, NEW_GAME_KEY, OPENING_EVENTS } from "../src/skip.ts";
 
 export default {
   "the rows are the menu's, with their keys, kept in the options file": async (game, assert) => {
@@ -28,6 +28,16 @@ export default {
     assert.ok(game.logs.some((l) => l.text.includes("Skip title screen is turned off")),
       game.logs.map((l) => l.text).join("\n"));
     assert.equal(game.optionsLine(KEY), "0", "the row is off for the next start");
+  },
+
+  "a run's new game leaves the row on, with no save too": async (game, assert) => {
+    game.setSetting(KEY, true);
+    game.setSetting(NEW_GAME_KEY, "new"); // (as LONGSHOT_SET gives it: before the first frame, for this run alone)
+    await game.frames(3);
+    assert.deepEqual(game.faults, [], "no fault");
+    assert.ok(!game.logs.some((l) => l.text.includes("is turned off")), game.logs.map((l) => l.text).join("\n"));
+    assert.equal(game.optionsLine(KEY), "1", "the row is on for the next start");
+    assert.equal(game.optionsLine(NEW_GAME_KEY), null, "start is never kept");
   },
 
   "with the row off at the start, no skip is asked for": async (game, assert) => {

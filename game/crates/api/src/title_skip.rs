@@ -22,6 +22,13 @@
 //!
 //! The title's graph started unchanged while a skip waited (it was read before the mod asked): `refused`, the title
 //! shows.
+//!
+//! **A new game** ([`new_game`], at `game_init` too: the system mod's hidden setting [`NEW_GAME_KEY`] set to `new` for
+//! the run alone, by `LONGSHOT_SET` or `--set`, never by its options line): a run that needs no save (a test, a
+//! developer's) starts a new game with no title screen, file list or question, whether the profile holds saves or not.
+//! No save is chosen and nothing is picked: the graph is served changed by [`content::ainb::title::new_game`] (both of
+//! the title's branches go from its setup to the game's own new game), and once the graph has started the skip is
+//! `started` and later opens of the graph (a return to the title) get the game's file. It wins over the save's skip.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +52,10 @@ pub const SETTLE: Duration = Duration::from_secs(10);
 /// Normal Quest candidates on disk. The live list can still lack a usable
 /// caption if the allocation reserve stopped recovery. Master Quest uses a separate list.
 pub const SHOWN: u32 = save_start::SLOTS_PER_QUEST;
+/// The title-skip mod's hidden setting whose run value `new` starts a new game ([`new_game`]).
+pub const NEW_GAME_KEY: &str = "start";
+/// [`NEW_GAME_KEY`]'s value that starts a new game.
+pub const NEW_GAME: &str = "new";
 
 #[derive(Debug, Default)]
 struct Skip {
@@ -66,6 +77,8 @@ struct Skip {
     since: Option<Instant>,
     /// When the pick first found the list there but still reading its records ([`SETTLE`] gives up).
     unready: Option<Instant>,
+    /// A new game, not a save ([`new_game`]).
+    new: bool,
 }
 
 static SKIP: Mutex<Skip> = Mutex::new(Skip {
@@ -80,6 +93,7 @@ static SKIP: Mutex<Skip> = Mutex::new(Skip {
     file: None,
     since: None,
     unready: None,
+    new: false,
 });
 /// A skip is waiting or changed: what [`served`] and [`step`] cost one load for otherwise.
 static LIVE: AtomicBool = AtomicBool::new(false);
@@ -103,6 +117,7 @@ impl Skip {
         host_sys::log::info(&format!(
             "skip title: {why}: {}",
             match state {
+                TitleSkipState::Failed if self.new => "the game goes where the title's graph leads",
                 TitleSkipState::Failed => "the game loads the save its list last held",
                 _ => "the title screen stays",
             }
@@ -205,6 +220,35 @@ pub fn arm(on: bool) {
     }
 }
 
+/// Whether the run's value of [`NEW_GAME_KEY`] asks for a new game. Any other than [`NEW_GAME`] is refused, said in the
+/// log: the run starts as if it had none.
+pub fn start_asked(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        Some(NEW_GAME) => true,
+        None | Some("") => false,
+        Some(other) => {
+            host_sys::log::warn(&format!(
+                "skip title: {NEW_GAME_KEY}={other} is not known: only {NEW_GAME_KEY}={NEW_GAME} is, and the run starts as without it"
+            ));
+            false
+        }
+    }
+}
+
+/// Asks for this run's new game in place of the title ([`NEW_GAME_KEY`]): no save chosen, the title graph served
+/// changed to the game's new game. One a run, as [`skip`]: a later call gives the first one's state.
+pub fn new_game() -> TitleSkip {
+    let mut s = lock();
+    if s.state.is_some() {
+        return s.record();
+    }
+    host_sys::log::info("skip title: a new game, past the title screen (the run's start=new)");
+    s.state = Some(TitleSkipState::Waiting);
+    s.new = true;
+    LIVE.store(true, Ordering::Release);
+    s.record()
+}
+
 /// Asks for this run's skip: the launcher's slot, else the newest. One a run: a later call gives the first one's
 /// state.
 pub fn skip() -> TitleSkip {
@@ -275,7 +319,7 @@ pub fn served(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Option<Pat
     }
     {
         let mut s = lock();
-        if !s.fallback {
+        if !s.fallback && !s.new {
             // Let the original graph reach its interactive button wait.
             s.since.get_or_insert_with(Instant::now);
             return None;
@@ -288,7 +332,8 @@ pub fn served(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Option<Pat
             return Some(f.clone());
         }
     }
-    let made = change_graph(rel, source);
+    let new = lock().new;
+    let made = change_graph(rel, source, new);
     let mut s = lock();
     // (another thread's open may have ended the skip, or served its own copy, meanwhile)
     match s.state {
@@ -301,7 +346,8 @@ pub fn served(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Option<Pat
     match made {
         Ok((file, from)) => {
             host_sys::log::info(&format!(
-                "skip title: the title graph ({from}) now goes from its setup straight to the saved-game load"
+                "skip title: the title graph ({from}) now goes from its setup straight to {}",
+                if new { "a new game" } else { "the saved-game load" }
             ));
             s.state = Some(TitleSkipState::Changed);
             s.file = Some(file.clone());
@@ -317,7 +363,8 @@ pub fn served(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Option<Pat
 
 /// The title graph read, changed and written to `modcache/title-skip/`: its path and where it was read from (a mod's
 /// file, or the game's, and its size), or why not.
-fn change_graph(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Result<(PathBuf, String), String> {
+/// `new`: changed to a new game ([`content::ainb::title::new_game`]), else to the saved-game load.
+fn change_graph(rel: &str, source: impl FnOnce() -> Option<PathBuf>, new: bool) -> Result<(PathBuf, String), String> {
     let (bytes, from) = match source() {
         // (no wait at the commit limit for a buffer of 64 KiB or more: a read refused leaves the title as it is)
         Some(p) => (host_sys::alloc::read_file(&p).ok(), p.display().to_string()),
@@ -325,11 +372,13 @@ fn change_graph(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Result<(
     };
     let mut bytes = bytes.ok_or("the title graph could not be read")?;
     let from = format!("{from}, {} bytes", bytes.len());
-    content::ainb::title::skip_title(&mut bytes).map_err(|why| format!("the title graph was left as it is ({why})"))?;
+    let changed =
+        if new { content::ainb::title::new_game(&mut bytes) } else { content::ainb::title::skip_title(&mut bytes) };
+    changed.map_err(|why| format!("the title graph was left as it is ({why})"))?;
     let dir = host_sys::paths::dir(host_sys::paths::Dir::Game)
         .map(|g| g.join("modcache").join("title-skip"))
         .ok_or("there is no cache folder for the changed title graph")?;
-    let file = dir.join("NormalTitle.module.ainb");
+    let file = dir.join(if new { "NormalTitle.module.new-game.ainb" } else { "NormalTitle.module.ainb" });
     std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(&file, &bytes))
         .map_err(|_| format!("{} could not be written", file.display()))?;
@@ -399,9 +448,18 @@ pub fn step(caller: &mut impl game_core::call::Caller) {
     if !LIVE.load(Ordering::Acquire) {
         return;
     }
-    let (state, slot, quest, record, records, fallback, since) = {
+    let (state, slot, quest, record, records, fallback, since, new) = {
         let s = lock();
-        (s.state, s.slot.unwrap_or_default(), s.quest, s.record.unwrap_or_default(), s.records, s.fallback, s.since)
+        (
+            s.state,
+            s.slot.unwrap_or_default(),
+            s.quest,
+            s.record.unwrap_or_default(),
+            s.records,
+            s.fallback,
+            s.since,
+            s.new,
+        )
     };
     if expired() {
         return;
@@ -415,6 +473,15 @@ pub fn step(caller: &mut impl game_core::call::Caller) {
             let mut s = lock();
             if s.state == Some(TitleSkipState::Waiting) && s.since.is_none() {
                 s.end(TitleSkipState::Refused, "the title started without its graph read through the mods' files");
+            }
+        }
+        // (a new game picks no save: its changed graph started is the end; one that never starts is expired()'s)
+        Some(TitleSkipState::Changed) if new => {
+            let mut s = lock();
+            if opened && s.state == Some(TitleSkipState::Changed) {
+                host_sys::log::info("skip title: the changed title graph started: the game starts a new game");
+                s.state = Some(TitleSkipState::Started);
+                LIVE.store(false, Ordering::Release);
             }
         }
         Some(TitleSkipState::Changed) => {
@@ -921,6 +988,53 @@ mod tests {
         arm(true);
         assert_ne!(state().state, TitleSkipState::None, "the row on: the skip is asked for");
         reset();
+        host_sys::fake::reset();
+    }
+
+    /// A new game is no slot asked for: `served` leaves the game's own graph to a slot asked for (the title's button
+    /// wait answers that one), and a new game has no slot and is not the automatic start either. Its graph is read
+    /// and changed all the same: left to the title's wait, the title screen would show.
+    #[test]
+    fn a_new_game_s_title_graph_is_taken_for_the_change() {
+        let _skip = SKIP_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
+        host_sys::fake::reset();
+        new_game();
+        let read = std::cell::Cell::new(false);
+        // (no game file here: the change is refused for the graph it could not read, which says it was tried)
+        let file = served(GRAPH, || {
+            read.set(true);
+            None
+        });
+        assert!(read.get(), "the graph's source is asked for: a new game's graph is changed, not left to the title");
+        assert_eq!(file, None);
+        let skip = state();
+        assert_eq!(skip.state, TitleSkipState::Refused, "{:?}", skip.why);
+        assert!(skip.why.is_some_and(|w| w.contains("could not be read")));
+        reset();
+        host_sys::fake::reset();
+    }
+
+    #[test]
+    fn only_new_asks_for_a_new_game() {
+        assert!(start_asked(Some("new")) && start_asked(Some(" new ")));
+        for other in [None, Some(""), Some("New"), Some("newest"), Some("1")] {
+            assert!(!start_asked(other), "{other:?}");
+        }
+    }
+
+    /// A new game needs no save and wins over the save's skip asked after it; one a run.
+    #[test]
+    fn a_new_game_chooses_no_save_and_keeps_the_first_ask() {
+        let _skip = SKIP_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
+        host_sys::fake::reset();
+        let asked = new_game();
+        assert_eq!((asked.state, asked.slot, asked.save), (TitleSkipState::Waiting, None, None));
+        assert_eq!(skip().state, TitleSkipState::Waiting, "the save's skip asked after it keeps the new game");
+        assert!(lock().new);
+        reset();
+        assert!(!lock().new);
         host_sys::fake::reset();
     }
 }

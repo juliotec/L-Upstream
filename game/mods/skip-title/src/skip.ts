@@ -7,3 +7,5 @@ export const KEY = "skip_title_screen";
 export const OPENING_KEY = "skip_opening";
 /** The opening's two events, skipped with Skip opening on. */
 export const OPENING_EVENTS = ["Opening_Introduction", "Opening_LoadingKokiriForest"] as const;
+/** The hidden setting a run sets to "new" (LONGSHOT_SET alone) to start a new game past the title. */
+export const NEW_GAME_KEY = "start";

@@ -57,6 +57,15 @@ Longshot.exe mod check game/mods/skip-title
 
 The engine's parts have their own tests: `cargo test -p content ainb::title`, `cargo test -p api title_skip`.
 
+## A new game, for a run that needs no save
+
+`LONGSHOT_SET=system/skip-title:start=new` (the hidden `start`, kept for the run alone; `longshot-builder play --set
+system/skip-title:start=new`) starts a new game with no title screen, file list or question, whether the profile has
+saves or not. The title graph's two branches, with a save and without, go from its setup straight to the game's own new
+game, the sequence that ends in `Opening.module` (`content::ainb::title::new_game`); no save is chosen or picked, and
+`saves.titleSkip()` ends `started`. It wins over the Skip title screen row, and never turns the row off. With
+`system/skip-title:skip_opening=1` too the run starts in Kokiri Forest with no opening.
+
 ## Known gaps
 
 - **A failed automatic pick has no way back to the title.** If the list has no usable card or never becomes
@@ -65,7 +74,9 @@ The engine's parts have their own tests: `cargo test -p content ainb::title`, `c
 - **Back to title loads the save again while the row is on.** The game keeps the changed title graph it loaded at the
   start and does not read the file again, so its save branch goes straight to the load once more (as in #2464;
   putting the links back while the title's selector runs takes the picture and the input in play). Turn the row off
-  and restart to reach the title.
+  and restart to reach the title. The same holds for `start=new`: back to title starts a new game again.
+- **`start=new` with saves skips the game's question** whether to start over the current file: the new game is the
+  game's, and its first save goes where the game's New Game would put it. Use it with disposable profiles.
 
 ## Why it is built in
 

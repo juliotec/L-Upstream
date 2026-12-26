@@ -82,6 +82,7 @@ values = [
   { name = "waiting", doc = "A candidate is waiting for the title graph or the title's Continue button." },
   { name = "changed", doc = "The title graph was served changed: the save is picked once the title has started." },
   { name = "picked", doc = "The save is selected and the game loads it." },
+  { name = "started", doc = "A new game was asked for this run (the Skip title screen mod's `start=new`, through `LONGSHOT_SET`): the changed title graph started, and the game starts a new game with no title screen." },
   { name = "refused", doc = "Nothing was changed and the title shows: no save the file list can load, a graph of another shape, or asked too late." },
   { name = "failed", doc = "The automatic skip changed the graph but could not select a save. The game may load its previous selection." },
 ]
