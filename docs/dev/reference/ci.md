@@ -361,16 +361,21 @@ can read files it doesn't name.
   renamed file counts by both its paths (`git diff --no-renames`), as it does for `tests/test.py --changed` (git's
   `--no-renames`; with jj, both sides of `jj diff --summary`'s renames). `Cargo.lock`, the workspace's `Cargo.toml`, `.cargo/`, the Rust
   (`mise.toml`), `tools.lock`, `ci.yml` and the CI scripts, or a file in no package's folder outside `docs/`, `website/`,
-  `tests/`, `scripts/`, `gpu/`, `host/` and the top-level documents (`game/`, `assets/`, `third_party/`, `builder/rt/`,
-  ...), make it the whole workspace. Under `gpu/` and `host/` a file selects the packages that name it and those
+  `tests/`, `scripts/`, `gpu/`, `host/`, `game/mods/` and the top-level documents (other `game/`, `assets/`, `third_party/`, `builder/rt/`,
+  ...), make it the whole workspace. Under `gpu/`, `host/` and `game/mods/` a file selects the packages that name it and those
   whose tests walk its folder whole (the script's `READS`, found by reading every `include_str!`, `include_bytes!`,
   build script and test that opens the checkout's files): build-compile (every source and header but a `tests/`
   folder's: its plans and the version's fingerprint), build-driver (`gpu/vk/` but `tests/`), game-sites (the `.c` and
-  `.cpp` of `host/` and `gpu/vk/` but `tests/`), sysmod-widescreen (`gpu/vk/`'s own `.cpp` and `.h`), game-files
-  (`host/`'s headers); and `tests/support/oracles/`, build-assets. So a C/C++ check, its `cuts.toml` or `tests.cmake`
+  `.cpp` of `host/` and `gpu/vk/` but `tests/`, plus `game/mods/*/sites.toml` and `game/mods/text/rules.toml`), sites
+  (`game/mods/*/sites.toml`),
+  sysmod-widescreen (`gpu/vk/`'s own `.cpp` and `.h`), game-files (`host/`'s headers), schema/api/longshot-game/modtool
+  (`game/mods/`, including native `sysmod-*` crates' files), launcher-profile (`game/mods/*/mod.toml`), build-assets
+  (`graphics`/`hdr`'s `mod.toml`), longshot-builder (`graphics`/`fps-counter`/`controls`'s `mod.toml`), game-core
+  (`game/mods/cheats/debug.json`), gen-shaders (`game/mods/*/**/*.glsl`), game-ui (`game/mods/menu/themes/*.toml`); and
+  `tests/support/oracles/`, build-assets. So a C/C++ check, its `cuts.toml` or `tests.cmake`
   (`gpu/vk/tests/`, `host/tests/`, `tests/`), the Python tests and the docs select none; `gpu/vk/switches.def` selects
   build-core (its build script) and the rest that name or walk it. repo-checks, which reads the whole checkout, is
-  `tests-cpp`'s on every pull request. A new walker of `gpu/` or `host/` goes into `READS`.
+  `tests-cpp`'s on every pull request. A new walker of `gpu/`, `host/` or `game/mods/` goes into `READS`.
   The packages are a nextest filterset over the whole workspace's build (`-E 'package(=a) | ...'`), not `-p`: `-p`
   unifies features over fewer packages, which builds the dependencies anew, past the cache, and with features `main`
   never tested; the workspace's build is the cached one, so a package not tested costs nothing. modtool runs in its own

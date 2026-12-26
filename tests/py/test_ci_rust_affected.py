@@ -29,6 +29,14 @@ PACKAGES = {
     "build-driver": ("builder/crates/build-driver", ["build-compile"], True), "game-sites": ("game/crates/game-sites", [], True),
     "build-assets": ("builder/crates/build-assets", [], True), "game-files": ("builder/crates/game-files", [], True),
     "crash": ("builder/crates/crash", [], True),
+    "schema": ("game/crates/schema", [], True),
+    "launcher-profile": ("builder/crates/launcher-profile", [], True),
+    "gen-shaders": ("builder/crates/gen-shaders", [], True),
+    "game-ui": ("game/crates/ui", [], True),
+    "game-core": ("game/crates/game-core", [], True),
+    "sites": ("builder/crates/sites", [], True),
+    "sysmod-controls": ("game/mods/controls", [], True),
+    "sysmod-cheats": ("game/mods/cheats", [], True),
 }
 MEMBERS = {n for n, (_, _, m) in PACKAGES.items() if m}
 
@@ -134,6 +142,30 @@ class Affected(unittest.TestCase):
             ("tests/support/oracles/prompts_base.h", {"build-assets"}),
         ]:
             self.assertEqual(self.pick(f), (False, want), f)
+
+    def test_game_mods_select_only_their_readers(self):
+        # (game-sites names "mod.toml" inside an error string, like the real program.rs: must not pull in game-sites/cloth)
+        self.write("game/crates/game-sites/src/program.rs",
+                   'fn err() -> &\'static str { "no snapshot in mod.toml" }\n')
+        ws = ra.Workspace(metadata(self.root), self.root)
+        for f, want in [
+            ("game/mods/developer/mod.toml", {"schema", "api", "longshot-game", "modtool", "launcher-profile"}),
+            ("game/mods/menu/strings/en.json", {"schema", "api", "longshot-game", "modtool"}),
+            ("game/mods/graphics/mod.toml", {"schema", "api", "longshot-game", "modtool", "launcher-profile",
+                                             "build-assets", "longshot-builder"}),
+            ("game/mods/controls/mod.toml", {"sysmod-controls", "schema", "api", "longshot-game", "modtool",
+                                             "launcher-profile", "longshot-builder"}),
+            ("game/mods/cheats/debug.json", {"sysmod-cheats", "game-core", "schema", "api", "longshot-game",
+                                             "modtool"}),
+            ("game/mods/foo/sites.toml", {"schema", "api", "longshot-game", "modtool", "game-sites", "sites"}),
+            ("game/mods/text/rules.toml", {"schema", "api", "longshot-game", "modtool", "game-sites"}),
+            ("game/mods/crt/effects/scan.glsl", {"schema", "api", "longshot-game", "modtool", "gen-shaders"}),
+            ("game/mods/menu/themes/modern-dark.theme.toml", {"schema", "api", "longshot-game", "modtool", "game-ui"}),
+        ]:
+            whole, members, _ = ra.affected(ws, [f])
+            self.assertFalse(whole, f)
+            self.assertEqual(members, want, f)
+            self.assertNotIn("cloth", members, f)
 
     def test_the_compiled_host_sources_select_game_files(self):
         # (game-files' romfs and nx tests compile these, and read hos_svc.c; zs.c's name is too short to match alone)

@@ -16,10 +16,10 @@ from `cargo metadata` and the changed files.
 The whole workspace, when the change touches what every crate builds with or what is not mapped: Cargo.lock, the
 workspace's Cargo.toml, .cargo/, a rust-toolchain file, mise.toml and mise.lock (the Rust), tools.lock, the CI image's
 and the workflow's files (WHOLE), or a file in no package's folder outside the places Rust reads by name alone or by READS
-(SOFT: docs/, website/, tests/, scripts/, the other workflows, the top-level documents, and the renderer's and the
-host's C/C++ (gpu/, host/: their checks, tests.cmake and cuts.toml among them), which affect only the packages that
-name them or walk them). Anything unsure (game/, third_party/, assets/, builder/rt/, ...) runs everything; main always
-runs everything.
+(SOFT: docs/, website/, tests/, scripts/, the other workflows, the top-level documents, the renderer's and the host's
+C/C++ (gpu/, host/: their checks, tests.cmake and cuts.toml among them), and the built-in mods (game/mods/), which affect
+only the packages that name them or walk them). Anything unsure (other game/, third_party/, assets/, builder/rt/, ...)
+runs everything; main always runs everything.
 
   python3 -I scripts/ci_rust_affected.py [--metadata FILE | --no-deps] [--root DIR] [--files-from FILE | FILE ...]
 
@@ -81,12 +81,13 @@ SOFT = (
     ".pre-commit-config.yaml",
     "gpu/*",
     "host/*",
+    "game/mods/*",
 )
 # (the folders some package's tests or build read whole, not by a file's name: (a regular expression a path matches, the
 # file name endings it covers or None for every file, the packages). Found by reading every include_str!, include_bytes!,
 # build.rs rerun-if-changed and test that opens the checkout's files (docs/dev/reference/ci.md, What a pull request
-# runs): a new walker of gpu/ or host/ goes here. A file under gpu/ or host/ that no entry and no package's text names
-# selects no package)
+# runs): a new walker of gpu/, host/ or game/mods/ goes here. A file under gpu/, host/ or game/mods/ that no entry and
+# no package's text names selects no package)
 C = (".c", ".cc", ".cpp")
 VERSION_EXTS = (".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".inl", ".def", ".py", ".glsl", ".comp", ".vert", ".frag",
                 ".spv", ".rs", ".toml")
@@ -109,11 +110,27 @@ READS = (
     (r"host/(zs|romfs|romfs_index)\.c$", None, ("game-files",)),
     # (build-assets' prompts test compiles tests/support/oracles/prompts_base*.c, with their header)
     (r"tests/support/oracles/", None, ("build-assets",)),
+    # (schema embeds and api/longshot-game/modtool scan game/mods/: system mod manifests, shipped files and tests/)
+    (r"game/mods/", None, ("schema", "api", "longshot-game", "modtool")),
+    # (launcher-profile's recomplauncher_json test reads every game/mods/*/mod.toml)
+    (r"game/mods/[^/]+/mod\.toml$", None, ("launcher-profile",)),
+    # (build-assets embeds graphics and hdr's manifests; longshot-builder's benchmark test reads these three)
+    (r"game/mods/(graphics|hdr)/mod\.toml$", None, ("build-assets",)),
+    (r"game/mods/(graphics|fps-counter|controls)/mod\.toml$", None, ("longshot-builder",)),
+    # (game-core's cheat_items test reads game/mods/cheats/debug.json)
+    (r"game/mods/cheats/debug\.json$", None, ("game-core",)),
+    # (game-sites and sites' tests read every built-in mod's sites.toml; game-sites tests text's rules.toml)
+    (r"game/mods/[^/]+/sites\.toml$", None, ("game-sites", "sites")),
+    (r"game/mods/text/rules\.toml$", None, ("game-sites",)),
+    # (gen-shaders compiles every built-in mod's .glsl screen effects)
+    (r"game/mods/[^/]+/.+\.glsl$", None, ("gen-shaders",)),
+    # (game-ui embeds the built-in menu themes)
+    (r"game/mods/menu/themes/", (".toml",), ("game-ui",)),
 )
 # (repo-checks' rules also walk gpu/ and host/ (switch_table, game_boundary, doc_anchors), and the whole checkout: the
 # tests jobs run it on every pull request, whatever it changed, so it is not listed here)
 # (folders READS lists every walker of: a path's folder string naming one of these is not taken as a walk of the path)
-WALKED = ("gpu", "gpu/vk", "host", "host/posix")
+WALKED = ("gpu", "gpu/vk", "host", "host/posix", "game/mods")
 MODTOOL = "modtool"
 CLOTH = "cloth"
 SOURCE_SUFFIXES = (".rs",)
@@ -195,7 +212,8 @@ class Workspace:
         characters), or one of its folders (two levels or more, not one of WALKED) where a string ends"""
         base = path.rsplit("/", 1)[-1]
         alts = []
-        if len(base) > 4 and "." in base:
+        # (game/mods/ uses generic names like mod.toml/en.json/debug.json; READS and full-path/subfolder matches cover its readers)
+        if len(base) > 4 and "." in base and not path.startswith("game/mods/"):
             alts.append(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-])")
         if "/" in path:
             # (the whole path, where a string ends, whatever its file name's length: "host/zs.c" in game-files' tests)
@@ -287,7 +305,7 @@ def affected(ws: Workspace, files: list[str]) -> tuple[bool, set[str], list[str]
         owner = ws.owner(f)
         rust = f.endswith(SOURCE_SUFFIXES) or f.rsplit("/", 1)[-1] in SOURCE_NAMES
         named = ws.including(f) - {owner} if rust else ws.naming(f)
-        if not owner:
+        if not owner or f.startswith("game/mods/"):
             named |= readers(f) & set(ws.name.values())
         if owner:
             picked.add(owner)
