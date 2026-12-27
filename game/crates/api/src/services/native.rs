@@ -41,6 +41,8 @@ pub(crate) struct StartInfo {
     pub(crate) mods_on: bool,
     /// The folders of the mods that are held: nothing of theirs runs.
     pub(crate) held: Vec<PathBuf>,
+    /// The folders of cheat mods enabled, not held, and not removed right now (default-deny allowlist).
+    pub(crate) cheats_on: Vec<PathBuf>,
 }
 
 /// A handler on a game site a system mod put on ([`ModApi::site_handler`]).
@@ -70,7 +72,26 @@ impl Services {
     /// The loader's start: where the mods are, whether they are on (`false` in Safe start), and the folders of those it
     /// holds.
     pub fn set_start(&self, mods_dir: &Path, mods_on: bool, held: Vec<PathBuf>) {
-        *self.start.borrow_mut() = Some(StartInfo { mods_dir: mods_dir.to_path_buf(), mods_on, held });
+        *self.start.borrow_mut() =
+            Some(StartInfo { mods_dir: mods_dir.to_path_buf(), mods_on, held, cheats_on: Vec::new() });
+    }
+
+    /// Updates the folders of cheat mods currently switched on, not held, and not removed.
+    pub(crate) fn sync_cheats_on<'a>(&self, on: impl Iterator<Item = &'a Path> + Clone) {
+        if let Some(start) = self.start.borrow_mut().as_mut()
+            && !start.cheats_on.iter().map(PathBuf::as_path).eq(on.clone())
+        {
+            start.cheats_on.clear();
+            start.cheats_on.extend(on.map(Path::to_path_buf));
+        }
+    }
+
+    /// Whether the mod owning the cheat file `path` is switched on, not held, and not removed.
+    pub(crate) fn cheat_mod_on(&self, path: &Path) -> bool {
+        let Some(dir) = path.parent().and_then(Path::parent) else { return false };
+        let start = self.start.borrow();
+        let Some(start) = start.as_ref() else { return false };
+        start.cheats_on.iter().any(|p| crate::loader::same_path(p, dir))
     }
 
     /// Every `cheats/*.txt` of the mods' folders (`<mods>/<name>/cheats/`, and the emulators' layout
@@ -283,6 +304,12 @@ impl ModApi<'_> {
     pub fn cheat_files(&self) -> ApiResult<Vec<CheatFile>> {
         self.system_only("other mods' cheats")?;
         Ok(self.services.cheat_files(self.id.as_str()))
+    }
+
+    /// Whether the mod owning the cheat file `path` is switched on, not held, and not removed (a system mod's only).
+    pub fn cheat_mod_on(&self, path: &Path) -> ApiResult<bool> {
+        self.system_only("other mods' cheats")?;
+        Ok(self.services.cheat_mod_on(path))
     }
 }
 

@@ -444,9 +444,13 @@ impl Changes {
     }
 }
 
+/// Each loaded cheat file and the slice of `cheats` entries parsed from it.
+type CheatRanges = Vec<(PathBuf, Range<usize>)>;
+
 /// The Cheats mod.
 pub struct CheatsMod {
     cheats: Option<(Cheats, Bases)>,
+    cheat_ranges: CheatRanges,
     /// The inventory's rows, in `debug.json`'s order.
     inventory: Vec<Follow>,
     /// The inventory's changes not yet in the game.
@@ -466,6 +470,7 @@ impl CheatsMod {
     pub(crate) fn new() -> Self {
         CheatsMod {
             cheats: None,
+            cheat_ranges: Vec::new(),
             inventory: vec![Follow::default(); debug_tab::data().rows.len()],
             changes: Changes::default(),
             clock: Follow::default(),
@@ -517,7 +522,7 @@ impl CheatsMod {
     }
 
     /// The cheats of the mods that were on at the start.
-    fn load(cx: &mut ModCx<'_>) -> Result<Option<(Cheats, Bases)>, ModError> {
+    fn load(cx: &mut ModCx<'_>) -> Result<Option<(Cheats, Bases, CheatRanges)>, ModError> {
         if !cx.api.mods_on_at_start() {
             return Ok(None);
         }
@@ -541,10 +546,32 @@ impl CheatsMod {
         };
         let switches = StoredSwitches { storage: cx.storage(Scope::Global)? };
         let (cheats, report) = Cheats::load(&files, &build, bases.code_end.saturating_sub(bases.main), &switches);
+        let mut ranges = Vec::new();
+        let mut at = 0;
+        for fr in &report.files {
+            let end = at + fr.cheats;
+            if at < end
+                && let Some(path) = files.path(&fr.mod_folder, &fr.file)
+            {
+                ranges.push((path.clone(), at..end));
+            }
+            at = end;
+        }
         for line in report.log_lines(&cheats).to_string().lines() {
             host_sys::log::info(line);
         }
-        Ok(Some((cheats, bases)))
+        Ok(Some((cheats, bases, ranges)))
+    }
+
+    /// Mirrors each cheat file's mod enabled state from the loader so live toggles take effect immediately.
+    fn sync_mods_on(&mut self, cx: &mut ModCx<'_>) {
+        let Some((cheats, _)) = self.cheats.as_mut() else { return };
+        for (path, range) in &self.cheat_ranges {
+            let on = cx.api.cheat_mod_on(path).unwrap_or(false);
+            for i in range.clone() {
+                cheats.set_mod_on(i, on);
+            }
+        }
     }
 
     /// The switches the Mods tab asked for since the last frame.
@@ -743,9 +770,10 @@ impl Mod for CheatsMod {
             }),
         });
         self.apply(cx);
-        self.cheats = Self::load(cx)?;
-        if let Some((cheats, _)) = &self.cheats {
-            tab::publish(cheats);
+        if let Some((cheats, bases, ranges)) = Self::load(cx)? {
+            self.cheat_ranges = ranges;
+            tab::publish(&cheats);
+            self.cheats = Some((cheats, bases));
         }
         Ok(())
     }
@@ -759,6 +787,7 @@ impl Mod for CheatsMod {
                 self.follow(cx, &game_core::travel::inventory());
             }
         }
+        self.sync_mods_on(cx);
         let Some((cheats, bases)) = self.cheats.as_mut() else { return };
         if !cheats.any_on() {
             return;
@@ -834,6 +863,7 @@ mod tests {
     /// (one test sets the game's knobs: they are the process's)
     #[test]
     fn the_knobs_reach_the_game_flight_and_the_tools_too() {
+        let _guard = crate::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Knobs::of(ON).apply();
         assert!(game_core::debug::flight(), "the flight row on, the tools on: Link flies");
         assert!(
@@ -1421,5 +1451,223 @@ mod tests {
         assert_eq!(files.cheat_files("A"), Some(vec!["x.txt".to_owned(), "y.txt".to_owned()]));
         assert_eq!(files.cheat_files("C"), None);
         assert_eq!(files.read("C", "x.txt").map_err(|e| e.code()), Err("cheats.read"));
+    }
+
+    #[test]
+    fn a_disabled_mods_cheats_do_not_run_and_follow_live_toggles() {
+        let _guard = crate::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use std::sync::{Arc, Mutex};
+
+        use api::call::ModId;
+        use api::disk::OsDisk;
+        use api::loader::{ArchivePackages, Loader, LoaderConfig, tab::Edit};
+        use api::perms::Grants;
+        use api::script::{ScriptHost, ScriptMod, StartError, Stop};
+        use api::services::host::{GameMemory, Hosts, MemPart};
+        use api::services::{Services, ServicesConfig};
+        use api::settings::options::MemOptions;
+        use api::system::SystemTable;
+        use api::value::Value;
+        use game_sites::MainThread;
+
+        const BUILD: &str = "e0f3ccfaf50065ae0000000000000000";
+        const FILE_NAME: &str = "E0F3CCFAF50065AE.txt";
+        const MAIN: u64 = 0x1000_0000;
+        const HEAP: u64 = 0x2000_0000;
+
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        struct FakeMem {
+            heap: Mutex<[u8; 0x100]>,
+        }
+        impl FakeMem {
+            fn word(&self, off: usize) -> u32 {
+                let h = self.heap.lock().unwrap();
+                u32::from_le_bytes(h[off..off + 4].try_into().unwrap())
+            }
+            fn put_word(&self, off: usize, v: u32) {
+                let mut h = self.heap.lock().unwrap();
+                h[off..off + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        impl GameMemory for FakeMem {
+            fn part(&self, addr: u64, len: u64) -> MemPart {
+                if addr >= HEAP && addr.saturating_add(len) <= HEAP + 0x100 {
+                    MemPart::Heap
+                } else if addr >= MAIN && addr.saturating_add(len) <= MAIN + 0x100 {
+                    MemPart::Code
+                } else {
+                    MemPart::Unmapped
+                }
+            }
+            fn parts(&self) -> Vec<(u64, u64, MemPart)> {
+                vec![(MAIN, 0x100, MemPart::Code), (HEAP, 0x100, MemPart::Heap)]
+            }
+            fn copy_out(&self, addr: u64, out: &mut [u8]) -> bool {
+                if self.part(addr, out.len() as u64) != MemPart::Heap {
+                    return false;
+                }
+                let off = (addr - HEAP) as usize;
+                out.copy_from_slice(&self.heap.lock().unwrap()[off..off + out.len()]);
+                true
+            }
+            fn copy_in(&self, addr: u64, data: &[u8]) -> bool {
+                if self.part(addr, data.len() as u64) != MemPart::Heap {
+                    return false;
+                }
+                let off = (addr - HEAP) as usize;
+                self.heap.lock().unwrap()[off..off + data.len()].copy_from_slice(data);
+                true
+            }
+            fn main_base(&self) -> u64 {
+                MAIN
+            }
+            fn main_code_end(&self) -> u64 {
+                MAIN + 0x80
+            }
+            fn heap_base(&self) -> u64 {
+                HEAP
+            }
+        }
+
+        struct NoScripts;
+        impl ScriptHost for NoScripts {
+            fn start(&mut self, _: &MainThread, _: &mut Services, _: &ScriptMod) -> Result<(), StartError> {
+                Ok(())
+            }
+            fn frame_begin(&mut self, _: &MainThread, _: u64) {}
+            fn fire(&mut self, _: &MainThread, _: &mut Services, _: u16, _: &Value, _: Option<&ModId>) {}
+            fn settle(&mut self, _: &MainThread, _: &mut Services) {}
+            fn frame_end(&mut self, _: &MainThread) {}
+            fn stop(&mut self, _: &MainThread, _: &ModId, _: &str) {}
+            fn reap(&mut self, _: &MainThread) -> Vec<(ModId, Stop)> {
+                Vec::new()
+            }
+        }
+
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = TempDir(std::env::temp_dir().join(format!("longshot_cheats_4539_{stamp}_{}", std::process::id())));
+        let mod_dir = |name: &str| root.0.join("mods").join(name);
+        for (name, off, val, extra) in
+            [("on", "00000010", "00000001", ""), ("off", "00000014", "00000002", "[Ten]\n04100000 00000018 0000000A\n")]
+        {
+            std::fs::create_dir_all(mod_dir(name).join("romfs")).unwrap();
+            std::fs::create_dir_all(mod_dir(name).join("cheats")).unwrap();
+            std::fs::write(mod_dir(name).join("romfs/x.bin"), b"x").unwrap();
+            std::fs::write(
+                mod_dir(name).join("cheats").join(FILE_NAME),
+                format!("[S]\n{{Master}}\n04100000 {off} {val}\n{extra}"),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            root.0.join("profile.json"),
+            r#"{"v":1,"mods":[{"id":"local/on","on":true},{"id":"local/off","on":false}]}"#,
+        )
+        .unwrap();
+
+        host_sys::fake::reset();
+        host_sys::fake::set_build("test", BUILD);
+        let mem = Arc::new(FakeMem { heap: Mutex::new([0; 0x100]) });
+        let main = MainThread::for_tests();
+        let disk = Arc::new(OsDisk);
+        let mut loader = Loader::new(LoaderConfig {
+            disk: Arc::clone(&disk) as Arc<dyn api::disk::Disk>,
+            packages: Arc::new(ArchivePackages),
+            game_dir: root.0.join("game"),
+            profile: Some(root.0.clone()),
+            dev_mods: Vec::new(),
+            cache_dir: root.0.join("cache"),
+            longshot: None,
+            nightly: None,
+            api: (1, 0),
+            game_build: Some(BUILD.to_owned()),
+            features: Vec::new(),
+            system_table: SystemTable::default(),
+            native: &[],
+            safe_start: false,
+            switch: |_| None,
+            confined: || false,
+            held_why: String::new,
+            sandboxed: || false,
+            trust_request: None,
+            systems_off: Vec::new(),
+        });
+        loader.scan();
+        let mut services = Services::new(ServicesConfig {
+            disk,
+            storage_root: root.0.join("modstore"),
+            save_storage_root: None,
+            save_profile: None,
+            launcher_profile: false,
+            mods_list: None,
+            save_user: Box::new(|| None),
+            options: Arc::new(MemOptions::default()),
+            setting_switch: Box::new(|_, _| None),
+        });
+        services.set_hosts(Hosts { memory: Some(Arc::clone(&mem) as Arc<dyn GameMemory>), ..Hosts::default() });
+        let id = ModId::new(ID);
+        let manifest: &'static _ = Box::leak(Box::new(crate::manifest()));
+        services.set_native(&id, manifest);
+        let parsed =
+            Arc::new(api::manifest::parse_toml(include_bytes!("../mod.toml"), api::manifest::Reader::System).unwrap());
+        let grants = Grants::from_names(manifest.permissions.iter().copied());
+        services.mod_starting(&main, &id, &parsed, &grants, true);
+        let mut scripts = NoScripts;
+        loader.frame(&main, &mut services, &mut scripts);
+
+        let mut cheats_mod = CheatsMod::new();
+        cheats_mod.start(&mut services.cx(&main, &id, grants.clone())).unwrap();
+        // Switch on the disabled mod's data cheat; its switch stays on even while its mod is off.
+        let ten_idx = tab::rows().iter().position(|r| r.mod_folder == "off" && r.name == "Ten").unwrap();
+        tab::ask(ten_idx, true);
+        for _ in 0..crate::cheats::WARM_UP_FRAMES {
+            loader.frame(&main, &mut services, &mut scripts);
+            cheats_mod.frame(&mut services.cx(&main, &id, grants.clone()));
+        }
+        assert!(tab::row(ten_idx).unwrap().on, "data cheat switch stays on while its mod is off");
+        assert_eq!(mem.word(0x10), 1, "enabled mod's master cheat runs");
+        assert_eq!(mem.word(0x14), 0, "disabled mod's master cheat must not run");
+        assert_eq!(mem.word(0x18), 0, "disabled mod's data cheat must not run");
+
+        // Live off -> on without restarting.
+        loader.tab().edit(Edit::Switch { id: "local/off".into(), on: true });
+        loader.frame(&main, &mut services, &mut scripts);
+        cheats_mod.frame(&mut services.cx(&main, &id, grants.clone()));
+        assert_eq!(mem.word(0x14), 2, "mod switched on live starts running its master cheat");
+        assert_eq!(mem.word(0x18), 10, "mod switched on live resumes its switched-on data cheat");
+
+        // Live on -> off stops it immediately while enabled mod keeps running.
+        mem.put_word(0x10, 0);
+        mem.put_word(0x14, 0);
+        mem.put_word(0x18, 0);
+        loader.tab().edit(Edit::Switch { id: "local/off".into(), on: false });
+        loader.frame(&main, &mut services, &mut scripts);
+        cheats_mod.frame(&mut services.cx(&main, &id, grants.clone()));
+        assert_eq!(mem.word(0x10), 1, "enabled mod keeps running");
+        assert_eq!(mem.word(0x14), 0, "mod switched off live stops running its master cheat");
+        assert_eq!(mem.word(0x18), 0, "mod switched off live stops running its data cheat");
+        assert!(tab::row(ten_idx).unwrap().on, "data cheat switch remains preserved after mod off");
+
+        // Deleting a disabled mod while running must not resurrect its cached cheats.
+        mem.put_word(0x10, 0);
+        mem.put_word(0x14, 0);
+        mem.put_word(0x18, 0);
+        std::fs::remove_dir_all(mod_dir("off")).unwrap();
+        loader.tab().edit(Edit::ProfileChanged);
+        loader.frame(&main, &mut services, &mut scripts);
+        assert!(
+            loader.tab().snapshot(false).rows.iter().all(|r| r.id != "local/off"),
+            "deleted disabled mod was retired from loader rows"
+        );
+        cheats_mod.frame(&mut services.cx(&main, &id, grants));
+        assert_eq!(mem.word(0x10), 1, "enabled mod keeps running after unrelated delete");
+        assert_eq!(mem.word(0x14), 0, "deleted disabled mod's master cheat stays off");
+        assert_eq!(mem.word(0x18), 0, "deleted disabled mod's data cheat stays off");
     }
 }

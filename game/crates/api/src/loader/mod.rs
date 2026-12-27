@@ -3595,6 +3595,14 @@ impl Loader {
         if self.startup_failed.is_none() {
             self.note_starts();
         }
+        services.sync_cheats_on(
+            self.rows
+                .iter()
+                .filter(|r| {
+                    matches!(r.kind, RowKind::Files { cheats: true, .. }) && r.enabled && r.held.is_none() && !r.gone
+                })
+                .map(|r| r.path.as_path()),
+        );
         game_sites::cost_step!("loader.natives", self.native_frames(main, services));
         // (dev.reloading, order 18, and the reloads, before stopping, 19: stopped here, started next frame)
         game_sites::cost_step!("loader.watch", self.watch_frame(main, services, scripts));

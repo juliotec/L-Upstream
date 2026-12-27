@@ -137,6 +137,7 @@ pub struct Cheat {
     key: SwitchKey,
     kind: CheatKind,
     on: bool,
+    mod_on: bool,
     program: Program,
 }
 
@@ -267,6 +268,7 @@ impl Cheats {
                     key: parsed.key,
                     kind,
                     on,
+                    mod_on: true,
                     program,
                 });
             }
@@ -318,10 +320,17 @@ impl Cheats {
         Ok(cheat)
     }
 
+    /// Marks whether the mod owning the cheat at `index` is currently switched on.
+    pub fn set_mod_on(&mut self, index: usize, on: bool) {
+        if let Some(c) = self.cheats.get_mut(index) {
+            c.mod_on = on;
+        }
+    }
+
     /// Whether any cheat runs.
     #[must_use]
     pub fn any_on(&self) -> bool {
-        self.cheats.iter().any(|c| c.on)
+        self.cheats.iter().any(|c| c.on && c.mod_on)
     }
 
     /// The VM, for its static registers.
@@ -342,7 +351,7 @@ impl Cheats {
         }
         let held = buttons.held();
         let vm = &mut self.vm;
-        self.cheats.iter().filter(|c| c.on).map(|c| (&c.key, vm.run(&c.program, mem, held))).collect()
+        self.cheats.iter().filter(|c| c.on && c.mod_on).map(|c| (&c.key, vm.run(&c.program, mem, held))).collect()
     }
 }
 

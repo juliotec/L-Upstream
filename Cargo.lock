@@ -6673,6 +6673,7 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+ "game-sites",
  "guest",
  "host-sys",
  "serde_json",

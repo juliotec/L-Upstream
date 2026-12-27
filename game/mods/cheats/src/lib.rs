@@ -53,6 +53,10 @@ pub use parse::{ParsedCheat, parse};
 pub use program::{Program, Unsupported};
 pub use vm::{OPS_PER_RUN, RunEnd, Vm};
 
+/// Serializes tests that mutate process-global `game_core::debug` knobs or `tab::ASKED`.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 api::native_mod!(
     system_mod::CheatsMod::new(),
     keys: [

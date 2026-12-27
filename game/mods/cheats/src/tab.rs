@@ -87,6 +87,7 @@ mod tests {
 
     #[test]
     fn the_last_ask_for_a_cheat_counts() {
+        let _guard = crate::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         take_asked();
         ask(1, true);
         ask(2, true);
