@@ -1013,6 +1013,7 @@ impl PlayerApi for Services {
                 game_core::debug::Gait::Run => Gait::Run,
                 game_core::debug::Gait::Sprint => Gait::Sprint,
             }),
+            rolling: game_core::player::actor().and_then(game_core::roll::is_rolling).unwrap_or(false),
         }))
     }
 
@@ -1071,6 +1072,18 @@ impl PlayerApi for Services {
 
     fn clear_speed_rate(&self, cx: &mut CallCx<'_>, options: &SpeedRateOptions) -> ApiResult<bool> {
         Ok(self.player_clear_speed_rate(cx, options.gait))
+    }
+
+    fn roll(&self, cx: &mut CallCx<'_>, direction: Option<f64>, promise: Promise) -> ApiResult<()> {
+        self.player_roll(cx, direction, promise)
+    }
+
+    fn set_roll_rate(&self, cx: &mut CallCx<'_>, rate: f64) -> ApiResult<bool> {
+        self.player_set_roll_rate(cx, rate)
+    }
+
+    fn clear_roll_rate(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        self.player_clear_roll_rate(cx)
     }
 
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {

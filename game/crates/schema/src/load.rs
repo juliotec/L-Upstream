@@ -389,10 +389,13 @@ impl Ctx<'_> {
             if variadic && !last {
                 return fail(&pw, "only the last parameter can be variadic");
             }
-            if optional && (!last || !matches!(t, Type::Record(_) | Type::String) || variadic) {
+            let may_be_left_out = matches!(t, Type::Record(_) | Type::String)
+                || matches!(t.base(), Type::Bool | Type::Int | Type::Number);
+            if optional && (!last || !may_be_left_out || variadic) {
                 return fail(
                     &pw,
-                    "only the last parameter, an options record or a string, can be optional (optional = true)",
+                    "only the last parameter, an options record, a string, a number or a boolean, can be optional \
+                     (optional = true)",
                 );
             }
             if variadic && t != Type::Value {

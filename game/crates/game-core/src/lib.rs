@@ -66,6 +66,7 @@ pub mod quick_select;
 pub mod rays;
 pub mod render;
 pub mod rewards;
+pub mod roll;
 pub mod rules;
 pub mod save_now;
 pub mod session;

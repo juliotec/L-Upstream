@@ -107,6 +107,7 @@ fn param_type(p: &Param) -> String {
         return format!("&[{r}]");
     }
     match p.ty.base() {
+        Type::Bool | Type::Int | Type::Number if p.optional => format!("Option<{}>", owned_type(p.ty.base())),
         Type::Bool => "bool".into(),
         Type::Int => "i64".into(),
         Type::Number => "f64".into(),
@@ -1257,6 +1258,18 @@ fn thunk(o: &mut String, s: &Schema, ns: Option<&Namespace>, f: &Function) {
             }
         } else if p.structured {
             format!("    let {a} = rt::arg(rt::json({arg}), {what}, \"a structured value\", {arg})?;")
+        } else if p.optional && matches!(p.ty.base(), Type::Bool | Type::Int | Type::Number) {
+            // (a scalar left out, or given as null: `None`)
+            let (read, want) = match p.ty.base() {
+                Type::Bool => ("boolean", "a boolean"),
+                Type::Int => ("int", "a whole number within +-2^53"),
+                _ => ("number", "a finite number"),
+            };
+            format!(
+                "    let {a} = match args.get({i}) {{\n        None | Some(crate::value::Value::Null) => None,\n        \
+                 Some(v) => Some(rt::arg(rt::{read}(v), {what}, {}, v)?),\n    }};",
+                lit(want)
+            )
         } else {
             match p.ty.base() {
                 Type::Handle(h) => format!(

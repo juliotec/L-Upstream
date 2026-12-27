@@ -216,6 +216,12 @@ pub struct World {
     link_held: bool,
     /// Link's animation controller.
     link_controller: u64,
+    /// Where his components name his action (his BSA component): none until a test makes him roll.
+    link_bsa: u64,
+    /// His roll under way: the way it goes, radians, `None` the player's own.
+    link_roll: Option<Option<f32>>,
+    /// The game would let him roll now (`game.allowRoll`).
+    pub can_roll: bool,
     /// The actor links' ids handed out.
     link_ids: u32,
     /// The attention system (`player.attention`'s object): its lock-on link names what Link is locked on to.
@@ -561,6 +567,8 @@ impl World {
         game_core::particles::fake_reset(&game_sites::MainThread::for_tests());
         // (and Link's lock-on block, his thread's: none held or made in a new world)
         game_core::player::fake_reset_lock_on_block();
+        // (nor a roll asked of him)
+        game_core::roll::fake_reset();
         let start = CLOCK.fetch_add(86_400_000_000_000, Ordering::Relaxed);
         host_sys::fake::set_now(start);
         // (each read of the clock moves it on a microsecond: a script that never returns reaches its deadline, as the
@@ -589,6 +597,9 @@ impl World {
             link_player: 0,
             link_skeleton: 0,
             link_controller: 0,
+            link_bsa: 0,
+            link_roll: None,
+            can_roll: true,
             link_held: false,
             link_ids: 0,
             attention: 0,
@@ -819,6 +830,17 @@ impl World {
         host_sys::fake::write_u64(player + lp::PLAYER_ACTOR.offset(), link);
         host_sys::fake::write_u64(components + lp::COMPONENTS_PLAYER.offset(), player);
         self.link_player = player;
+        // (his body's layers in the first slots of his animation controller; his action, none yet; the way he faces)
+        for (layer, slot) in lp::BODY_LAYERS.iter().zip(0..) {
+            host_sys::fake::write_u32(player + layer.offset(), slot);
+        }
+        // (his roll's action in a region of its own, as the UI's: no other fake address moves)
+        host_sys::fake::map(ACTION_BASE, 0x1000);
+        let action = ACTION_BASE + 0x800;
+        host_sys::fake::write_u64(ACTION_BASE + la::BSA_SLOT.offset(), action);
+        host_sys::fake::write_u32(action + la::BSA_VERB.offset(), la::BSA_VERB_ROLLING);
+        self.link_bsa = components + la::BSA.offset();
+        host_sys::fake::write(link + game_core::layout::debug::ACTOR_FACING_Z.offset(), &1.0f32.to_le_bytes());
         self.link_skeleton = self.make_skeleton(components);
         let components = read_u64(link + lp::COMPONENTS.offset());
         host_sys::fake::write_u64(components + la::LIFE_COMPONENT.offset(), lc);
@@ -2123,6 +2145,20 @@ impl World {
         self.set_air_peak(p[1]);
     }
 
+    /// Link rolls from now (`Some`: the way, `None` the player's own roll) or does so no more.
+    pub fn set_roll(&mut self, roll: Option<Option<f32>>) {
+        self.link_roll = roll;
+        if self.link_bsa == 0 {
+            return;
+        }
+        host_sys::fake::write_u64(self.link_bsa, if roll.is_some() { ACTION_BASE } else { 0 });
+    }
+
+    /// Link's roll under way ([`Self::set_roll`]).
+    pub fn roll(&self) -> Option<Option<f32>> {
+        self.link_roll
+    }
+
     /// The highest y Link reached since he last stood on the ground, as his life component keeps it and his player
     /// object's fall start, from which the game makes it.
     pub fn set_air_peak(&mut self, y: f32) {
@@ -2685,6 +2721,13 @@ impl World {
             let components = read_u64(self.link + lp::COMPONENTS.offset());
             game_core::player::lock_on_link_update(&mut game_core::call::OwnThread, self.link, components);
             self.lock_on_frame(dt);
+            // (and his action asks whether he rolls now, as each does that a roll may follow)
+            game_core::roll::link_update(components);
+            if self.link_roll.is_none()
+                && let Some(yaw) = game_core::roll::fake_question(self.link, self.can_roll)
+            {
+                self.set_roll(Some(yaw));
+            }
         }
         self.hearts_seen = self.link_life_param(Self::MAX_LIFE).and_then(Self::param);
         self.texts_open();
@@ -2743,6 +2786,8 @@ const DAMAGE_BASE: u64 = 0x60_0000_0000;
 /// Where Link's attention component, its class, the game's clear of its candidates and the candidates themselves
 /// (`make_attention`, `World::lock_on`) live: a region of its own too.
 const LOCK_ON_BASE: u64 = 0x70_0000_0000;
+/// Where Link's action (his BSA component and its record, `World::set_roll`) lives: a region of its own too.
+const ACTION_BASE: u64 = 0x80_0000_0000;
 /// The lock-on invalid timer above which the game leaves Link's attention component out of its active receivers (its
 /// threshold, about 1e-7).
 const LOCK_ON_INVALID_ABOVE: f32 = 1.2e-7;

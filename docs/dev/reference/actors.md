@@ -160,6 +160,38 @@ release, in the same pose, a fresh press locked on to a Deku Baba in 5 frames; t
 meanwhile) a block taken while locked on to it ended the lock-on in the next frame; 10 frames on, still no target and
 Navi attended nothing. No fault. Not seen: Linux.
 
+### Link's roll
+
+**The question.** f_8081c350 is the one the game asks before Link rolls ("does he roll now?": x0 the actor, w1 locked on,
+w2 the button taken as pressed, w3 the prompt and his hands left out), from each of his actions that a roll may follow.
+In order: the roll's button, its cooldown after a hop (player object +5884), the prompt beside him (+6224), his hands
+(his components' +0x2c8, its +0x2b0, 0 when free), then his lock-on, his sword and the stick (past 0.95). `player.roll`
+answers it for a request at three `jump` sites (`game_core::roll`): `player.rollButton` past the button to the cooldown,
+`player.rollPrompt` past the prompt, `player.rollStart` past the lock-on, the sword and the stick to the game's own yes.
+The cooldown and his hands are still the game's code between them. The first site's answer is kept for the other two, so
+one question is never answered in part; a question with w2 or w3 set is another's (a landing's) and is left alone.
+
+**The roll.** f_80950710 begins it: with the lock-on byte of its record (+33) set it takes no heading from the stick, so
+`player.rollEnter` clears the byte and jumps past the stick's yaw with its own in s0. f_80953e80 makes the pace from how
+far the stick is pushed (s8), 1 for a mod's roll (`player.rollStick`): a released stick would give none. f_809534a0 turns
+the roll toward the stick; `player.rollTurn` leaves a roll with a direction as it is, where a locked-on roll goes.
+f_80950710 and f_809534a0 serve another actor's roll too, so each site checks that the actor is Link.
+
+**Threads.** The main thread asks (`roll::ask`) and gives up (`roll::give_up`); the rest is made on the job thread that
+updates Link, in his update (`roll::link_update`, from the site `player.update`) and at the sites, so a request cannot
+end between two sites of one question, and a mod is never told no of a roll that then comes. The main thread ends a
+request itself only once Link is not updated (a pause, a load), and one the game agreed to only once he is left behind
+(a load, the title): after a pause its roll may still begin. The six sites change the game's
+outcome on a worker thread, so their callbacks are the engine's own, always there; with no request and no mod's roll
+under way each reads one flag, as his update does. A pause in the middle of a mod's roll leaves it a mod's.
+
+**`rolling`** is his action's verb (his BSA component's slot 0, as `actors.info`'s `behaviour` reads it) being `Rolling`,
+99 in build e0f3ccfa. **The rate** (`anim::set_roll_rate`) is in the table of the held animation speeds, which the site
+`actors.animAdvance` reads: while his verb is `Rolling`, the speeds of his body's four layers (player object +4060 to
++4072: slots of his controller) are multiplied after the game put them back to 1. The roll moves him by the lower body's
+root motion, which that speed scales, so nothing of his movement is written. A layer the game holds below 0.1 is left,
+and no product goes below it: the game puts back only speeds of 0.1 and more.
+
 ### Link's preferred lock-on target
 
 `player.preferTarget(actor)` picks among the game's own candidates where the game picks. The attention system's update

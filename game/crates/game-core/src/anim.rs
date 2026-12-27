@@ -31,6 +31,7 @@ use crate::locations::Location;
 use crate::actors::{is_game_actor, ptr, ptr_at, publish_rule};
 use crate::layout::actors as actor_layout;
 use crate::layout::anim as layout;
+use crate::layout::player as player_layout;
 use crate::lock;
 use crate::mem;
 use crate::note_ring::{Full, NoteCell, NoteRing};
@@ -537,13 +538,78 @@ impl PartialEq for Hold {
 pub struct RateTable {
     /// Sorted by controller.
     pub e: Vec<RateEntry>,
+    /// The mods' rate of Link's rolls (`player.setRollRate`).
+    pub roll: Option<RollRate>,
+}
+
+/// The rate of Link's rolls for his controller: over the speeds of his body's layers while his action is the roll. A
+/// roll moves him by its animation, so its pace and its length in time change together and its distance stays.
+#[derive(Debug, Clone)]
+pub struct RollRate {
+    controller: u64,
+    components: u64,
+    rate: f32,
+    /// The speeds last written, by layer: an advance with no reset of the speeds since is not scaled twice. One of
+    /// exactly 1 says nothing: it is what the game puts back.
+    written: Arc<[AtomicU32; player_layout::BODY_LAYERS.len()]>,
+}
+
+impl PartialEq for RollRate {
+    fn eq(&self, o: &Self) -> bool {
+        (self.controller, self.components, self.rate.to_bits()) == (o.controller, o.components, o.rate.to_bits())
+            && Arc::ptr_eq(&self.written, &o.written)
+    }
+}
+
+impl RollRate {
+    /// The layers' speeds of this update multiplied, while he rolls: the game put them back to 1 (or a held speed was
+    /// just written). A layer the game holds nearly still ([`layout::RESET_FROM`]) is left, and none is scaled below
+    /// that: the game would not put it back. `held` has a bit for each slot a held speed was just written in.
+    fn apply(&self, held: u32) {
+        if crate::roll::components_rolling(self.components) != Some(true) {
+            return;
+        }
+        let Some(player) = ptr(self.components, player_layout::COMPONENTS_PLAYER) else { return };
+        let mut done = 0u32;
+        for (layer, written) in player_layout::BODY_LAYERS.iter().zip(self.written.iter()) {
+            let Some(slot) = layer.read(player).filter(|s| (0..layout::RESET_SLOTS).contains(s)) else { continue };
+            // (two layers in one slot: once)
+            if done & (1 << slot) != 0 {
+                continue;
+            }
+            done |= 1 << slot;
+            let Some(object) = slot_object(self.controller, slot.cast_unsigned()) else { continue };
+            let Some(now) = rate_read(object).filter(|&r| r >= layout::RESET_FROM) else { continue };
+            let fresh = held & (1 << slot) != 0 || now.to_bits() == 1.0f32.to_bits();
+            if !fresh && now.to_bits() == written.load(Ordering::Relaxed) {
+                continue;
+            }
+            let next = (now * self.rate).clamp(layout::RESET_FROM, RATE_MAX);
+            if rate_write(object, next) {
+                written.store(next.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 /// The work of the site `actors.animAdvance` (`hos_anim_advance`, the inline C's call): the controller's held speeds
-/// written in its slots, after the game put them back to 1 for this update and before the animations move.
+/// written in its slots, after the game put them back to 1 for this update and before the animations move; then the
+/// rate of Link's rolls over his.
 pub fn site_advance(table: &RateTable, controller: u64) {
-    let Ok(i) = table.e.binary_search_by_key(&controller, |e| e.controller) else { return };
-    for r in &table.e[i].rates {
+    let held = match table.e.binary_search_by_key(&controller, |e| e.controller) {
+        Ok(i) => write_rates(&table.e[i].rates, controller),
+        Err(_) => 0,
+    };
+    if let Some(roll) = table.roll.as_ref().filter(|r| r.controller == controller) {
+        roll.apply(held);
+    }
+}
+
+/// The rows written: a bit for each slot, of the first 32, a held speed was written in.
+fn write_rates(rates: &[RateRow], controller: u64) -> u32 {
+    let mut held = 0;
+    for r in rates {
+        let bit = 1u32.checked_shl(r.slot).unwrap_or(0);
         let Some(object) = slot_object(controller, r.slot) else { continue };
         let mut s = r.hold.lock();
         match &r.owner {
@@ -555,10 +621,13 @@ pub fn site_advance(table: &RateTable, controller: u64) {
                     if rate_write(object, r.rate) {
                         s.found = found;
                         s.phase = Phase::Written;
+                        held |= bit;
                     }
                 }
                 Phase::Written => {
-                    rate_write(object, r.rate);
+                    if rate_write(object, r.rate) {
+                        held |= bit;
+                    }
                 }
                 // (ended: a row of an older table does not write on)
                 Phase::Pending | Phase::Over => {}
@@ -571,6 +640,7 @@ pub fn site_advance(table: &RateTable, controller: u64) {
             }
         }
     }
+    held
 }
 
 /// The guest word of a slot's speed: one aligned word, read and written whole (the job threads write it while the main
@@ -716,6 +786,10 @@ pub(crate) struct Animator {
     rules: Vec<Ask>,
     rate_table: Option<RateTable>,
     rule_table: Option<RuleTable>,
+    /// The mods' rate of Link's rolls, 1 none.
+    roll_rate: f32,
+    /// The rate as last published, kept for what its site wrote.
+    roll: Option<RollRate>,
 }
 
 impl Animator {
@@ -728,6 +802,8 @@ impl Animator {
             rules: Vec::new(),
             rate_table: None,
             rule_table: None,
+            roll_rate: 1.0,
+            roll: None,
         }
     }
 
@@ -866,7 +942,8 @@ impl Animator {
                 _ => table.e.push(RateEntry { controller: c, rates: vec![row] }),
             }
         }
-        Self::publish(&mut self.rate_table, table, rates_out, |t| t.e.is_empty());
+        table.roll = self.roll_now();
+        Self::publish(&mut self.rate_table, table, rates_out, |t| t.e.is_empty() && t.roll.is_none());
 
         let mut rules = RuleTable::default();
         for a in &self.rules {
@@ -887,6 +964,21 @@ impl Animator {
             });
         }
         Self::publish(&mut self.rule_table, rules, rules_out, |t| t.rules.is_empty());
+    }
+
+    /// The rate of Link's rolls for his controller now, `None` at 1 or while he is not there: over a load his controller
+    /// may be another's (so a roll that goes on after a pause makes its first update or so at the game's pace).
+    #[allow(clippy::float_cmp, reason = "exactly 1 is none")]
+    fn roll_now(&mut self) -> Option<RollRate> {
+        let link = if self.roll_rate == 1.0 { None } else { crate::player::actor() };
+        let found = link.and_then(|a| Some((controller(a)?, ptr(a, actor_layout::COMPONENTS)?)));
+        self.roll = found.map(|(controller, components)| RollRate {
+            controller,
+            components,
+            rate: self.roll_rate,
+            written: self.roll.take().map_or_else(Arc::default, |r| r.written),
+        });
+        self.roll.clone()
     }
 
     /// The table published when it differs from the one up, taken back when empty.
@@ -930,6 +1022,17 @@ pub fn clear_rate(main: &MainThread, actor: u64, slot: Option<u32>) {
     ANIMATOR.borrow(main).clear_rate(actor, slot);
 }
 
+/// The rate of Link's rolls from the next frame's table on, his own rolls' too (`player.setRollRate`): 1 the game's.
+pub fn set_roll_rate(main: &MainThread, rate: f32) {
+    ANIMATOR.borrow(main).roll_rate = rate;
+}
+
+/// The rate of Link's rolls the mods hold together.
+#[must_use]
+pub fn roll_rate(main: &MainThread) -> f32 {
+    ANIMATOR.borrow(main).roll_rate
+}
+
 /// Sets the rules over the game's plays, in the order they apply (`game_anim_rules`); every name a rule replaces with
 /// must be kept ([`intern`]) already.
 pub fn set_rules(main: &MainThread, rules: Vec<Ask>) {
@@ -940,7 +1043,10 @@ pub fn set_rules(main: &MainThread, rules: Vec<Ask>) {
 /// back when empty. `resolve` names the actors (addresses) a filter is for. One load with nothing held or ruled.
 pub fn frame(main: &MainThread, resolve: &mut dyn FnMut(&Filter) -> Vec<u64>) {
     let mut a = ANIMATOR.borrow(main);
-    if a.rates.is_empty()
+    #[allow(clippy::float_cmp, reason = "exactly 1 is none")]
+    let no_roll = a.roll_rate == 1.0;
+    if no_roll
+        && a.rates.is_empty()
         && a.rules.is_empty()
         && a.ops.is_empty()
         && a.rate_table.is_none()
@@ -1595,6 +1701,110 @@ mod tests {
             &mut |_| true,
             &mut |_| true,
         );
+    }
+
+    /// The rate of Link's rolls: over his body's layers' slots while his action is the roll, once an update, over a
+    /// held speed too; nothing of it otherwise, nor on a layer the game holds still, nor on another actor.
+    #[test]
+    fn links_rolls_go_at_their_rate() {
+        use crate::layout::actors as al;
+        let _one = one();
+        let w = anim_world();
+        let (movement, player, bsa, action) = (MISC + 0x9_0000, MISC + 0x9_2000, MISC + 0x9_4000, MISC + 0x9_5000);
+        fake::write_u64(components(0) + player_layout::COMPONENTS_MOVEMENT.offset(), movement);
+        fake::write_u64(movement + player_layout::MOVEMENT_ACTOR.offset(), actor(0));
+        fake::write_u64(components(0) + player_layout::COMPONENTS_PLAYER.offset(), player);
+        fake::write_u64(components(0) + al::BSA.offset(), bsa);
+        fake::write_u64(bsa + al::BSA_SLOT.offset(), action);
+        // (the upper and lower body, both arms in one slot, and none of slot 3)
+        for (layer, slot) in player_layout::BODY_LAYERS.iter().zip([0, 1, 2, 2]) {
+            fake::write_u32(player + layer.offset(), slot);
+        }
+        let verb = |v: u32| fake::write_u32(action + al::BSA_VERB.offset(), v);
+        let reset = || {
+            for i in 0..5 {
+                assert!(layout::SLOT_RATE.write(slot_object(w, i).unwrap(), 1.0));
+            }
+        };
+        let rates = || [0, 1, 2, 3, 4].map(|i| rate_of(w, i));
+        // (his update seen at 0 is none)
+        fake::set_now(1_000);
+        crate::player::seen(actor(0));
+        let mut a = Animator::new();
+        let mut table = None;
+        rate_frame(&mut a, &mut table);
+        assert!(table.is_none(), "no rate: nothing published");
+        a.roll_rate = 2.0;
+        rate_frame(&mut a, &mut table);
+        let t = table.clone().expect("a table");
+        verb(1);
+        reset();
+        site_advance(&t, w);
+        assert_eq!(rates(), [1.0; 5], "he does not roll");
+        verb(al::BSA_VERB_ROLLING);
+        site_advance(&t, w + 8);
+        assert_eq!(rates(), [1.0; 5], "another controller");
+        for _ in 0..2 {
+            reset();
+            site_advance(&t, w);
+            assert_eq!(rates(), [2.0, 2.0, 2.0, 1.0, 1.0]);
+            site_advance(&t, w);
+            assert_eq!(rates(), [2.0, 2.0, 2.0, 1.0, 1.0], "a second advance in one update: once");
+        }
+        // (a layer the game holds still stays so)
+        reset();
+        assert!(layout::SLOT_RATE.write(slot_object(w, 0).unwrap(), 0.0));
+        site_advance(&t, w);
+        assert_eq!(rates(), [0.0, 2.0, 2.0, 1.0, 1.0]);
+        // (a held speed of the very value written last is multiplied all the same)
+        assert!(a.set_rate(actor(0), 1, 2.0));
+        rate_frame(&mut a, &mut table);
+        let t = table.clone().expect("a table");
+        for _ in 0..2 {
+            reset();
+            site_advance(&t, w);
+            assert_eq!(rates(), [2.0, 4.0, 2.0, 1.0, 1.0]);
+        }
+        // (a held speed that comes to exactly 1 with the rate, then let go: the rate is over the game's own 1 again)
+        assert!(a.set_rate(actor(0), 1, 0.5));
+        rate_frame(&mut a, &mut table);
+        reset();
+        site_advance(table.as_ref().expect("a table"), w);
+        assert_eq!(rates(), [2.0, 1.0, 2.0, 1.0, 1.0]);
+        a.clear_rate(actor(0), None);
+        for _ in 0..3 {
+            rate_frame(&mut a, &mut table);
+            reset();
+            site_advance(table.as_ref().expect("a table"), w);
+        }
+        assert_eq!(rates(), [2.0, 2.0, 2.0, 1.0, 1.0]);
+        // (nor is a slow one brought below what the game puts back)
+        assert!(a.set_rate(actor(0), 1, 0.3));
+        a.roll_rate = 0.25;
+        rate_frame(&mut a, &mut table);
+        reset();
+        site_advance(table.as_ref().expect("a table"), w);
+        assert_eq!(rates(), [0.25, layout::RESET_FROM, 0.25, 1.0, 1.0]);
+        a.clear_rate(actor(0), None);
+        a.roll_rate = 1.0;
+        for _ in 0..=OP_FRAMES {
+            reset();
+            rate_frame(&mut a, &mut table);
+            if let Some(t) = &table {
+                site_advance(t, w);
+            }
+        }
+        assert!(table.is_none(), "nothing held: no table");
+        // (none while he is not updated, as over a load, and his again after)
+        a.roll_rate = 2.0;
+        rate_frame(&mut a, &mut table);
+        assert!(table.is_some());
+        fake::advance(crate::state::PLAYER_PRESENT_NS + 1);
+        rate_frame(&mut a, &mut table);
+        assert!(table.is_none(), "he is not there");
+        crate::player::seen(actor(0));
+        rate_frame(&mut a, &mut table);
+        assert!(table.is_some());
     }
 
     #[test]

@@ -107,6 +107,10 @@ name, `null` for nothing; `worn`, true when left out, whether the mask or the bo
 flags show it: `items.equipmentChanged` tells the change at the next frame. In the real game, `items.setEquipment`
 and `setEquipmentWorn` make the change. Both throw `FakeOnlyError` there. `game.lockOnBlocked`: whether Link's
 lock-on is blocked now (`player.blockLockOn`); in the real game, hold the target button and read `player.target()`.
+A mod's `player.roll()` starts a roll at the next frame, which `game.roll` shows (`{ direction }` in degrees, `null` while
+he does not roll) and which lasts until `game.setRolling(false)`; `game.setRolling(true)` is the player's own roll, and
+`game.allowRoll(false)` is a moment the game lets him start none (in the air, his hands full). In the real game, read
+`player.state().rolling`.
 And `game.scriptTime`: your mod's script time in each frame since it started, `{ frames: [ms,
 ...], maxMs }`, as the runtime counts it for the [budgets](scripting.md) (its callbacks', its UI flushes' and its
 collector's), on the OS's CPU clock for the script's thread (the fake game's own clocks are the test's, and never run

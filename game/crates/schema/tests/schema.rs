@@ -570,6 +570,40 @@ fn required_fields_belong_to_options_that_cannot_be_omitted() {
     assert!(repo.refused().contains("an optional parameter must accept an empty options record"));
 }
 
+/// A last parameter that is a number, a whole number or a boolean may be left out (`player.roll`'s direction): the
+/// service takes an `Option`, the thunk `None` for an argument missing or null, the script side is told that it may be
+/// missing (its bit in `optional_args`) and the declaration marks it `?`. Not before another parameter. Text left out is
+/// still read as text.
+#[test]
+fn an_optional_scalar_reaches_the_service_as_an_option() {
+    let name = r#"{ name = "name", type = "string", doc = "The flag's name." }"#;
+    let wait = r#"{ name = "wait", type = "Seconds", optional = true, doc = "How long." }"#;
+    for (ty, rust, read) in [("Seconds", "f64", "number"), ("int", "i64", "int"), ("bool", "bool", "boolean")] {
+        let repo = Repo::new(&format!("optional-{read}"));
+        repo.edit("game.toml", name, &format!("{name}, {}", wait.replace("Seconds", ty)));
+        let s = repo.load().unwrap();
+        let r = emit::rust(&s);
+        assert!(r.contains(&format!("name: &str, wait: Option<{rust}>)")), "the service's argument: {ty}");
+        let thunk = r.split("fn call_game_flag(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(thunk.contains("args.len() < 1 || args.len() > 2"), "{thunk}");
+        assert!(thunk.contains("match args.get(1)") && thunk.contains(&format!("rt::{read}(v)")), "{thunk}");
+        assert!(thunk.contains("None | Some(crate::value::Value::Null) => None"), "{thunk}");
+        let spec = r.split("path: \"game.flag\"").nth(1).unwrap().split('}').next().unwrap();
+        assert!(spec.contains("record_args: 0x0, optional_args: 0x2,"), "{spec}");
+        assert!(emit::dts(&s).unwrap().contains("wait?: "), "{ty}");
+    }
+
+    let repo = Repo::new("optional-number-refused");
+    repo.edit("game.toml", name, &format!("{wait}, {name}"));
+    assert!(repo.refused().contains("only the last parameter"), "{}", repo.refused());
+    let repo = Repo::new("optional-text");
+    repo.edit("game.toml", name, &name.replace("doc =", "optional = true, doc ="));
+    let r = emit::rust(&repo.load().unwrap());
+    assert!(r.contains("name: Option<&str>)"), "text for the service");
+    let thunk = r.split("fn call_game_flag(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert!(thunk.contains("rt::string(v)") && !thunk.contains("rt::number"), "{thunk}");
+}
+
 /// A list-of-options-records parameter (`actors.setPose`'s bones): the service gets a slice, the thunk reads the whole
 /// list as records, and the script side is told to convert it as records (its bit in `record_args`); the declaration
 /// takes a readonly array. A list of anything else is refused.

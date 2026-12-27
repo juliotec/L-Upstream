@@ -25,9 +25,11 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
 | `player.setSpeedRate(rate, { gait })`, `player.clearSpeedRate({ gait })` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it; with a `gait` (`"walk"`, `"run"`, `"sprint"`), only while `player.state().gait` is that one. Each mod holds its own rates (one on every path, one for each gait), and every mod's multiply: Movement speed, the rates on every path and the rates for his gait now together 0.25 to 4 times his own. `setSpeedRate` is taken in play only (`false` outside it, and with a gait on a build where `player.state.gait` is absent). `clearSpeedRate` ends the mod's own hold for a gait, or with none all of its holds, at any time, a load too (`true` when it held one) | 0.25 to 4 |
+| `player.roll(direction?)` (`longshot/player`) | Link rolls, locked on or not: the game's own roll, toward `direction` (degrees, as `Rotation.yaw`), or the way the stick is pushed, or ahead. A Promise of `{ done, why }` ([below](#links-roll)) | any finite number of degrees |
+| `player.setRollRate(rate)`, `player.clearRollRate()` (`longshot/player`) | how fast Link rolls, his own rolls and the mods', at `rate` times the game's until cleared or the mod stops; each mod holds one rate, and they multiply, together 0.25 to 4. Taken in play only (`false` outside it); cleared at any time (`true` when the mod held one) | 0.25 to 4 |
 | `world.travel(map, { starter })` (`longshot/world`), `player.setAge(age)` (`longshot/player`) | the map Link is in, or his age (the game's own `Sequence_IsChildhood`, then the map loaded again for that age): through the game's own map change, the event request an entrance sends, as the Debug tab's Teleport and Switch age do. [`world.destinations()`](reference.md) lists the maps | a destination's map; `"child"` or `"adult"` |
 
-The first four, and `player.setSpeedRate`, return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
+The first four, `player.setSpeedRate` and `player.setRollRate` return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
 written (see [When](#when-a-write-lands)). A rule a write breaks whenever it is asked (the deny list, a kind no mod
 writes, an enum whose values are not known, a value out of range) throws instead. For `player.resetAirPeak()`, `true` means the reset was accepted into the
 queue for Link's next update: one he does not take within three frames is dropped. It is a write of its own, never
@@ -90,6 +92,9 @@ screen too. From his next update his speed is what the Cheats mod's Movement spe
 his own at 100% with no other rate, twice it at 200%, as before the hold (all of them multiply while it lasts).
 Neither counts toward the frame's 64 writes, and the table below is the flags' and `player.set`'s.
 
+**A roll rate is the same kind of hold.** `player.setRollRate` is taken in play only and lasts across maps and loads until
+`player.clearRollRate` or the mod's stop; neither counts toward the frame's 64 writes.
+
 **A lock-on block is a hold too.** `player.blockLockOn()` returns a handle at any time, in a load too, and Link's next
 update keeps him from locking on, and each update after it, across maps and loads, until the last block any mod holds
 is released or its mod stops ([Link's lock-on](actors.md#what-link-is-z-targeting)). It counts toward no frame's
@@ -114,6 +119,44 @@ writes.
 
 A value outside the range is **refused, not clamped**: the mod learns it asked for too much, and nothing changes.
 Clamp it yourself (`Math.min(p.rupees + 5, p.maxRupees)` (from `player.state()`)). The error's message says which rule refused it.
+
+## Link's roll
+
+```js
+import player from "longshot/player";
+import { update } from "longshot/game";
+import log from "longshot/log";
+
+player.setRollRate(1.5);                        // every roll from now: half as fast again
+const { done, why } = await player.roll();      // the way the stick is pushed, or ahead; roll(90): toward +x
+if (!done) log.info(`no roll: ${why}`);
+update.on(() => {
+  if (player.state()?.rolling) { /* he rolls, by the button or by a mod */ }
+});
+```
+
+`player.roll()` starts the game's own roll where the player's button would give something else: locked on, where it is a
+side hop, a backflip or a jump attack; with the sword in his hand; beside someone to talk to or something to pick up. It
+does not put him in a state the game would not: each of Link's actions asks the game's one question whether he rolls
+now, and the call answers the player's part of it (the button, the stick, the lock-on, the sword, the prompt). What
+stays the game's is whether that question is asked at all (not in the air, in water, on a ladder or a horse), that his
+hands are free and that he has not just hopped.
+
+- **It waits 0.1 s of play** for the game to allow the roll, as the roll's button is remembered, and at least two of
+  Link's updates, so longer when frames are slow; then it settles with `done` false, sooner when play stops. It settles
+  with `done` true once the roll began (one the game agreed to just before a pause: once play goes on);
+  `player.state().rolling` says when it ends.
+- **One at a time.** While a roll asked for waits, another call, this mod's or another's, settles at once with `done`
+  false.
+- **A direction is kept**: with one given, the stick does not turn the roll. With none, the player steers it.
+- **`rolling`** is true from a roll's start to its end, a bump into a wall that ends it too, and false in a hop, a
+  backflip and a jump attack.
+- **The rate** is on the roll's animation, which is what carries him: on level ground he covers the same distance in
+  1/`rate` of the time. A roll the player runs on out of loses a frame or so of its way, which shows at a high rate (at
+  rate 4 it goes 71% as far at 30 fps and 89% at 120). Over a bump a fast roll can leave the ground and land further on.
+  `setSpeedRate` scales how far he gets as well.
+
+Features `player.roll`, `player.setRollRate` and `player.state.rolling`, for a game build that has them.
 
 ## Flags no mod writes
 

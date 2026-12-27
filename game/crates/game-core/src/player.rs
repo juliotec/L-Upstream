@@ -52,13 +52,16 @@ pub mod field {
     pub const TARGET: u32 = 1 << 11;
     /// What Navi attends to ([`super::attention`]).
     pub const ATTENTION: u32 = 1 << 12;
+    /// Whether he rolls ([`crate::roll::is_rolling`]).
+    pub const ROLLING: u32 = 1 << 13;
     /// All of them.
-    pub const ALL: u32 = (1 << 13) - 1;
+    pub const ALL: u32 = (1 << 14) - 1;
 }
 
 /// The fields this build can provide, as [`field`] bits (`game_player_features`): every one, on this game; his air
 /// peak where the build names the life components' class, which tells his life component; what he is locked on to
-/// where it names the attention system's variable; what Navi attends to where it names her owner and her class.
+/// where it names the attention system's variable; what Navi attends to where it names her owner and her class; whether
+/// he rolls where the build's actions' numbers are known.
 #[must_use]
 pub fn features() -> u32 {
     let mut f = field::ALL;
@@ -70,6 +73,9 @@ pub fn features() -> u32 {
     }
     if Location::player_naviOwner.addr() == 0 || Location::player_naviClass.addr() == 0 {
         f &= !field::ATTENTION;
+    }
+    if !crate::roll::known() {
+        f &= !field::ROLLING;
     }
     f
 }
@@ -382,6 +388,12 @@ fn now_actor_by(read: impl Fn(mem::Field<u64>, u64) -> Option<u64>) -> Option<u6
 #[must_use]
 pub fn actor() -> Option<u64> {
     now_actor()
+}
+
+/// Whether `actor` is Link's, as his last update left it, however long ago: for a site in an actor's own update, which
+/// also runs before Link's first look after a pause. Bounded reads.
+pub(crate) fn is_links(actor: u64) -> bool {
+    actor != 0 && with_seen(|l| l.actor.load(Ordering::Relaxed)) == actor && is_link_by(actor, |f, base| f.read(base))
 }
 
 /// The actor Link is locked on to now (Z-targeting), `None` when he is locked on to none, is not present, or the

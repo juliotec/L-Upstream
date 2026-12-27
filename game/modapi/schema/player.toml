@@ -16,7 +16,9 @@
 # listeners (hold_lock_on_block), through the game's own clear (the named locations player.attentionClear and
 # player.attentionClass). The target he prefers (preferTarget) is game_core::player's prefer_target, published by the
 # same step as a table for the site player.lockOnPick, where the attention system takes his first candidate
-# (game_core::player::site_pick).
+# (game_core::player::site_pick). A roll asked of him (roll) is game_core::roll: six sites, player.rollButton to
+# player.rollTurn, which do nothing until one is asked for; his rolls' rate (setRollRate) is
+# game_core::anim's, over his body's layers where his animations advance (actors.animAdvance).
 
 [namespace]
 name = "player"
@@ -271,6 +273,52 @@ only the rate on every path, hold 1 there: `setSpeedRate(1)`.)"""
 params = [
   { name = "options", type = "SpeedRateOptions", optional = true, doc = "The gait whose rate ends; left out, every rate this mod holds." },
 ]
+returns = { type = "bool", doc = "True when this mod held one to end." }
+
+[[function]]
+name = "roll"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Makes Link roll, locked on or not: the game's own roll, with its animation, its sound and what it breaks, where \
+the roll button would give a side hop, a backflip or a jump attack too, with the sword in his hand, and beside someone \
+to talk to or something to pick up. `direction` is the way he goes, in degrees as `Rotation.yaw` (0 toward +z, 90 \
+toward +x): he keeps to it whatever the stick does. Left out, he goes the way the stick is pushed, or ahead with it \
+released, and the player steers him as in any roll. The lock-on stays.
+
+The game still says when: he rolls where it could start a roll, so not in the air, swimming, climbing, riding, with \
+something in his hands, right after a hop, or in most of an attack. The roll asked for waits 0.1 s of play for such a \
+moment, and at least two of Link's updates, so longer when frames are slow; then it is given up, sooner when play \
+stops. When the game had agreed just before a pause, the answer comes once play goes on. It is refused at once outside \
+play, in an event and with no health left, and while another roll asked for still waits, whichever mod asked. A roll \
+under way when its mod stops ends as it was asked for. An input recording does not hold it: \
+a mod asks again in a replay as it does live."""
+params = [{ name = "direction", type = "Degrees", optional = true, doc = "The way he rolls; left out, the stick's way, or ahead." }]
+returns = { type = "value", async = true, doc = "`{ done, why }`, once the roll began or was given up: `done` whether he rolls, `why` null or why he does not, in words for a log." }
+ts = "roll(direction?: Degrees): Promise<{ done: boolean; why: string | null }>"
+throws = ["ArgumentError"]
+
+[[function]]
+name = "setRollRate"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Holds how fast Link rolls, at `rate` times the game's (1 normal, 2 twice as fast), from his next update until \
+`clearRollRate` or the mod's stop: every roll, the player's own and a mod's. A roll carries him by its animation, so \
+both go at the rate: he covers about the same distance in 1/`rate` of the time. A bump that ends a roll goes at the \
+rate too. Each mod holds its own rate and they multiply, all together kept from 0.25 to 4; a speed held with \
+`actors.setAnimRate` on his body multiplies too, and so does `setSpeedRate` for how far he gets. Taken in play only: \
+false outside it. A call again changes this mod's rate. Once taken it holds across maps and loads."""
+params = [{ name = "rate", type = "number", doc = "The speed factor, 0.25 to 4." }]
+returns = { type = "bool", doc = "True when the rate is held from Link's next update; false outside play." }
+throws = ["ArgumentError"]
+
+[[function]]
+name = "clearRollRate"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Ends this mod's rate of Link's rolls (`setRollRate`): the other mods' stay."
 returns = { type = "bool", doc = "True when this mod held one to end." }
 
 [[function]]

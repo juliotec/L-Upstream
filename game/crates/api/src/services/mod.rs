@@ -94,6 +94,7 @@ mod progress_host;
 pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
+mod roll;
 pub mod rules;
 pub mod served;
 pub mod settings_host;
@@ -548,6 +549,7 @@ impl Services {
         self.title_entry_gone(id);
         self.items_gone(id);
         self.actors_gone(id);
+        self.roll_gone(id);
         self.map_gone(id);
         self.world_gone(main, id);
         self.world_images_gone(id);

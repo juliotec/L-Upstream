@@ -1032,6 +1032,174 @@ export default {
     passes(&s, "t");
 }
 
+/// `player.roll`: a roll asked for begins at Link's next update, the way given or ahead, and its promise says so; given
+/// up when the game allows none in 0.1 s, refused outside play and while another waits. `rolling` is the player's
+/// own roll's too, and `player.setRollRate` is on his body's animations while he rolls, and then alone.
+#[test]
+fn a_mod_makes_link_roll_and_sets_his_rolls_rate() {
+    let s = Scratch::new("roll");
+    s.write(
+        "r/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/roller", "name": "Roller", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"],
+  "settings": [{ "id": "ask", "type": "text", "label": "Ask", "default": "" }] }"#,
+        ),
+    );
+    // (the test's calls, through a setting; what each answers in the log)
+    s.write(
+        "r/src/main.js",
+        r#"import player from "longshot/player";
+import { update } from "longshot/game";
+import settings, { changed } from "longshot/settings";
+import log from "longshot/log";
+const said = (r) => log.info(r.done ? "rolls" : `no: ${r.why}`);
+let every = false;
+update.on(() => { if (every) player.roll().then(said); });
+const does = {
+  ahead: () => { player.roll().then(said); },
+  right: () => { player.roll(90).then(said); },
+  back: () => { player.roll(540).then(said); },
+  twice: () => { player.roll(0).then(said); player.roll(0).then(said); },
+  nan: () => { player.roll(NaN).then(said); },
+  none: () => { player.roll(undefined).then(said); },
+  each: () => { every = true; },
+  fast: () => { log.info(`rate ${player.setRollRate(2)}`); },
+  wild: () => { player.setRollRate(5); },
+  clear: () => { log.info(`clear ${player.clearRollRate()}`); },
+  state: () => { log.info(`rolling ${player.state()?.rolling}`); },
+};
+changed.on(() => {
+  const ask = settings.get("ask");
+  if (!does[ask]) return;
+  try { does[ask](); } catch (e) { log.info(`${e.name}: ${e.message}`); }
+});
+"#,
+    );
+    s.write(
+        "r/test/t.test.js",
+        r#"let seen = 0;
+const said = (game) => { const l = game.logs.map((x) => x.text).slice(seen); seen += l.length; return l; };
+const ask = async (game, what, frames = 3) => {
+  game.setSetting("ask", what);
+  await game.frames(frames);
+  game.setSetting("ask", "");
+  await game.frames(1);
+  return said(game);
+};
+const play = async (game) => {
+  seen = 0;
+  await game.frames(1);
+  game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+  await game.frames(1);
+  said(game);
+};
+const rates = (game) => game.animation("Player").slots.map((s) => s.rate).slice(0, 6);
+export default {
+  "he rolls the way given, or ahead": async (game, assert) => {
+    await play(game);
+    assert.equal(game.roll, null);
+    assert.deepEqual(await ask(game, "state"), ["rolling false"]);
+    assert.deepEqual(await ask(game, "right"), ["rolls"]);
+    assert.deepEqual(game.roll, { direction: 90 });
+    assert.deepEqual(await ask(game, "state"), ["rolling true"]);
+    game.setRolling(false);
+    assert.deepEqual(await ask(game, "ahead"), ["rolls"]);
+    assert.deepEqual(game.roll, { direction: 0 });
+    game.setRolling(false);
+    assert.deepEqual(await ask(game, "back"), ["rolls"]);
+    assert.equal(Math.abs(game.roll.direction), 180, "540 degrees is half a turn");
+    game.setRolling(false);
+    assert.deepEqual(await ask(game, "state"), ["rolling false"]);
+  },
+  "refused, given up": async (game, assert) => {
+    seen = 0;
+    await game.frames(1);
+    assert.deepEqual(await ask(game, "ahead"), ["no: Link is not in play (a menu, an event, a load)"]);
+    await play(game);
+    assert.deepEqual(await ask(game, "nan"),
+      ["ArgumentError: longshot/player roll(): argument 1 (direction) of player.roll must be a finite number, not a number"]);
+    assert.deepEqual(await ask(game, "twice"), ["no: another roll is asked for already", "rolls"]);
+    game.setRolling(false);
+    game.allowRoll(false);
+    assert.deepEqual(await ask(game, "ahead", 3), [], "it waits for the game");
+    await game.frames(10);
+    assert.deepEqual(said(game), ["no: the game did not let Link roll now"]);
+    // (over a movie he is still updated: given up in it, answered once play is back, with the reason from then)
+    for (const mode of ["paused", "movie"]) {
+      assert.deepEqual(await ask(game, "ahead", 1), []);
+      game.setState({ mode });
+      await game.frames(1);
+      game.setState({ mode: "play" });
+      await game.frames(3);
+      assert.deepEqual(said(game), ["no: Link is not in play (a menu, an event, a load)"], `${mode} while it waits`);
+    }
+    game.allowRoll(true);
+    await game.frames(5);
+    assert.equal(game.roll, null, "given up: no roll comes later");
+    assert.deepEqual(await ask(game, "none"), ["rolls"], "undefined is left out");
+    game.setRolling(false);
+    // (each frame longer than its whole wait: it still waits for his second update)
+    game.allowRoll(false);
+    game.setSetting("ask", "ahead");
+    await game.frames(2, { dt: 0.2 });
+    game.allowRoll(true);
+    await game.frames(2, { dt: 0.2 });
+    assert.deepEqual(said(game), ["rolls"], "frames longer than its wait: his updates count too");
+    game.setSetting("ask", "");
+    game.setRolling(false);
+    await game.frames(1);
+    // (a slow frame before the call is none of its wait: 0.05 s after it, he may roll)
+    game.allowRoll(false);
+    game.setSetting("ask", "ahead");
+    await game.frames(1, { dt: 0.2 });
+    await game.frames(3);
+    assert.deepEqual(said(game), [], "it waits still");
+    game.allowRoll(true);
+    await game.frames(2);
+    assert.deepEqual(said(game), ["rolls"], "asked in a slow frame");
+    game.setSetting("ask", "");
+    game.setRolling(false);
+    await game.frames(1);
+    game.setPlayer({ life: 0 });
+    assert.deepEqual(await ask(game, "ahead"), ["no: Link has no health left"]);
+  },
+  "asked every frame, each call is answered": async (game, assert) => {
+    await play(game);
+    game.allowRoll(false);
+    game.setSetting("ask", "each");
+    await game.frames(3);
+    game.allowRoll(true);
+    await game.frames(20);
+    const all = said(game);
+    assert.ok(all.includes("rolls"), "one began");
+    assert.ok(all.length >= 19, `an answer for each: ${all.length}`);
+  },
+  "his rolls' rate": async (game, assert) => {
+    await play(game);
+    assert.deepEqual(await ask(game, "wild"),
+      ["ArgumentError: longshot/player setRollRate(): the roll rate is from 0.25 to 4, given 5"]);
+    assert.deepEqual(await ask(game, "fast"), ["rate true"]);
+    assert.deepEqual(rates(game), [1, 1, 1, 1, 1, 1], "he does not roll");
+    game.setRolling(true);
+    await game.frames(2);
+    assert.deepEqual(game.roll, { direction: null });
+    assert.deepEqual(await ask(game, "state"), ["rolling true"], "the player's own roll");
+    assert.deepEqual(rates(game), [2, 2, 2, 2, 1, 1]);
+    game.setRolling(false);
+    await game.frames(2);
+    assert.deepEqual(rates(game), [1, 1, 1, 1, 1, 1]);
+    game.setRolling(true);
+    await game.frames(2);
+    assert.deepEqual(await ask(game, "clear"), ["clear true"]);
+    assert.deepEqual(rates(game), [1, 1, 1, 1, 1, 1], "cleared in the middle of a roll");
+    assert.deepEqual(await ask(game, "clear"), ["clear false"]);
+  },
+};"#,
+    );
+    passes(&s, "r");
+}
+
 /// `player.setSpeedRate`: a mod's rate held, changed and cleared; several mods' rates multiply, a stopped mod's taken
 /// out; a rate for a gait is on only while `player.state().gait` is that one (`game.setGait`), on top of the rates on
 /// every path; `player.speeds()` is his own run and sprint.

@@ -8,7 +8,8 @@
 //!   `callback_arg: Option<usize>`, `subscribes`, `handle: Option<HandleType>`, `result_handle: Option<HandleType>`,
 //!   `method: Option<HandleType>` (also a method of that handle type's objects, the handle first), `dispose` (the
 //!   method is also that handle's `[Symbol.dispose]`, and for a handle's own method the one that releases it),
-//!   `json_args: u32` and `record_args: u32` (bit i: the script's argument i is a structured value, a record), `call`;
+//!   `json_args: u32`, `record_args: u32` and `optional_args: u32` (bit i: the script's argument i is a structured
+//!   value, a record, one that may be left out), `call`;
 //! - `EVENTS: &[EventSpec]`, each `path`, `namespace: Option<Namespace>`, `name`, `permission`, `feature`, `handle`,
 //!   `to_mod`, `filter: Option<EventFilter>` (its `record` name and `parse: fn(&Value, &str) -> ApiResult<Value>`,
 //!   which checks the filter and makes the record the payload is matched against, field by field of the same name)

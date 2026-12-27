@@ -1272,6 +1272,20 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             game_core::debug::set_gait_for_test(gait);
             Ok(J::Null)
         }
+        // (Link's roll: the player's own begun or any ended, whether the game lets him, and the one under way)
+        "setRolling" => {
+            let on = a.as_bool().ok_or("setRolling(rolling): true or false")?;
+            g.world.set_roll(on.then_some(None));
+            Ok(J::Null)
+        }
+        "allowRoll" => {
+            g.world.can_roll = a.as_bool().ok_or("allowRoll(can): true or false")?;
+            Ok(J::Null)
+        }
+        "roll" => Ok(g.world.roll().map_or(
+            J::Null,
+            |yaw| json!({ "direction": yaw.map(|y| (f64::from(y.to_degrees()) * 1000.0).round() / 1000.0) }),
+        )),
         "allowEquipmentCards" => {
             for name in ["items.equipmentConfirmed", "items.setClearOnReselect"] {
                 if !g.previews.iter().any(|p| p == name) {

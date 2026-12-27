@@ -129,6 +129,9 @@ pub const BSA_VERB: Field<u32> = Field::new(0x28);
 pub const BSA_VERB_INNER: u32 = 0x11a;
 /// Of the action's record: the inner verb.
 pub const BSA_VERB_INNER_AT: Field<u32> = Field::new(0x4c);
+/// The verb the game names `Rolling`: Link's roll, the wall bump that ends one too; his side hops, flips and jumps are
+/// others. Build e0f3ccfa.
+pub const BSA_VERB_ROLLING: u32 = 99;
 /// Of the components: the Shootable component (QueryShootableGetState reads it).
 pub const SHOOTABLE: Field<u64> = Field::new(0x3d0);
 /// Of the components: the target component.

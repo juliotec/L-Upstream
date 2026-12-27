@@ -600,6 +600,7 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
     crate::spawn::link_update(g);
     crate::invincible::link_update(g, components);
     crate::player::lock_on_link_update(g, actor, components);
+    crate::roll::link_update(components);
 
     let mut tools = match TOOLS.try_lock() {
         Ok(t) => t,
@@ -1010,7 +1011,7 @@ fn controller_moves() -> bool {
 
 /// Link's facing (`actor` his): `atan2` of his facing's x and z in radians, 0 toward +z, as the flight takes it; `None`
 /// when not read or not a number.
-fn link_facing(actor: u64) -> Option<f32> {
+pub(crate) fn link_facing(actor: u64) -> Option<f32> {
     let x = layout::ACTOR_FACING_X.read(actor)?;
     let z = layout::ACTOR_FACING_Z.read(actor)?;
     let yaw = x.atan2(z);

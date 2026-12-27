@@ -123,6 +123,8 @@ a 3 m drop held the new peak to the landing, which then put it at his y.
 
 ## Link's speed rates and his gait
 
+(The rate of his rolls, `player.setRollRate`, is another: [Link's roll](actors.md#links-roll).)
+
 **`player.setSpeedRate(rate, { gait })`**: each mod holds its own rates, one on every path and one for each gait
 (`api::services::actors`, `speed_holds`, each hold's release a live effect undone when its mod stops; a call outside
 play is false). The API multiplies the mods' rates together, on every path and for each gait (every path's times the

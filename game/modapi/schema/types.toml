@@ -261,6 +261,9 @@ whose speeds Longshot does not know. Read in his last update; a swim is classed 
 Longshot classes it only while a running mod wants it: one that names `player.state.gait` in its manifest's \
 `requires`, or holds a rate for a gait (`setSpeedRate(rate, { gait })`); otherwise it is null, and nothing of it is \
 worked out at his update. Preview: a full run read as `"run"` in a game run (Linux, adult Link); the walk's and the sprint's thresholds are not confirmed by a run yet.""", feature = "player.state.gait" },
+  { name = "rolling", type = "bool", doc = """Whether Link rolls: the player's own rolls and a mod's (`roll()`), from the \
+roll's start to its end, a bump into a wall that ends one too; false in a side hop, a backflip and a jump attack. What \
+he does otherwise has the game's own name in `player.actor()`'s `behaviour`.""", feature = "player.state.rolling" },
 ]
 
 [[enum]]

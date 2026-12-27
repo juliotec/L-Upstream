@@ -22,6 +22,7 @@
 # lod.modelCoefRead8, 2026-12-23; menu.optionsScroll (the mouse over the Options screen, #4594) after
 # menu.pauseGuideSet, 2026-12-24; the text flags' list (flags.textSetUp, flags.update, #4380) after light.boxAcquired,
 # 2026-12-24; event.castStarter and event.castOther (who a mod's copy's talk brings in) after owned.horseWait, 2026-12-25;
+# player.rollButton to player.rollTurn (a mod's roll) after player.lockOnPick, 2026-12-26.
 # postfx.* (the mods' softened screen effects) after hud.lockOnHidden, 2026-12-26.
 
 text.letterStep	system/text
@@ -363,6 +364,12 @@ actors.answers.isThrown	core
 actors.answers.isPutAway	core
 actors.lights	core
 player.lockOnPick	core
+player.rollButton	core
+player.rollPrompt	core
+player.rollStart	core
+player.rollEnter	core
+player.rollStick	core
+player.rollTurn	core
 particles.name	core
 particles.id	core
 particles.list	core

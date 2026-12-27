@@ -316,6 +316,15 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "player.setSpeedRate" | "player.clearSpeedRate" | "player.state.gait" => &SPEED_SITES,
         // (the mods' preferred target is taken where the attention system picks Link's lock-on)
         "player.preferTarget" | "player.clearPreferredTarget" => &["player.lockOnPick"],
+        "player.roll" => &[
+            "player.rollButton",
+            "player.rollPrompt",
+            "player.rollStart",
+            "player.rollEnter",
+            "player.rollStick",
+            "player.rollTurn",
+        ],
+        "player.setRollRate" | "player.clearRollRate" => &["actors.animAdvance"],
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => &["actors.animate"],
         "actors.setAnimRate" | "actors.clearAnimRate" => &["actors.animAdvance"],
         "actors.setAnimationRules" | "actors.clearAnimationRules" | "actors.animated" => &["actors.animPlay"],
@@ -500,6 +509,13 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
                 && SPEED_SITES.iter().all(|s| placed(s))
         }
         "player.speeds" => player_has(game_core::player::field::PRESENT) && game_core::debug::speeds_known(),
+        "player.state.rolling" => player_has(game_core::player::field::ROLLING),
+        // (his rolls started at its sites, on the build whose actions' numbers are known)
+        "player.roll" => player_has(game_core::player::field::ROLLING) && game_core::roll::available(),
+        // (his rolls told by his action, scaled where his animations advance)
+        "player.setRollRate" | "player.clearRollRate" => {
+            player_has(game_core::player::field::ROLLING) && game_core::anim::features().rate
+        }
         "player.setAge"
         | "world"
         | "world.destinations"
@@ -801,6 +817,10 @@ mod tests {
         // (Link's preferred lock-on target: the attention system's pick)
         assert_eq!(sites_of("player.preferTarget"), ["player.lockOnPick"]);
         assert_eq!(sites_of("player.clearPreferredTarget"), ["player.lockOnPick"]);
+        // (his roll: the game's question's three sites, its start, its pace and its turn; its rate, as any animation's)
+        assert_eq!(sites_of("player.roll").len(), 6);
+        assert_eq!(sites_of("player.setRollRate"), ["actors.animAdvance"]);
+        assert_eq!(sites_of("player.clearRollRate"), ["actors.animAdvance"]);
         assert!(sites_of("actors.spawn").is_empty() && sites_of("log.info").is_empty());
         // (a blocked hit is told from the game's guard function alone, not the actors' update)
         assert_eq!(sites_of("actors.guarded"), ["actors.guard"]);

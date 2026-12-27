@@ -90,6 +90,11 @@ pub const PARTS_MAX: i32 = 64;
 pub const SLOT_NAME: Field<u64> = Field::new(0x10);
 /// Of a slot object: its speed (f32, 1 normal).
 pub const SLOT_RATE: Field<f32> = Field::new(0xd4);
+/// The first slots of the player's controller: the game puts their speeds back to 1 at each of his updates, but one
+/// below [`RESET_FROM`], which it holds itself.
+pub const RESET_SLOTS: i32 = 5;
+/// The least speed the game puts back.
+pub const RESET_FROM: f32 = 0.1;
 /// Of a slot object: its cross-fade in game frames (f32, -1 none).
 pub const SLOT_BLEND: Field<f32> = Field::new(0xe4);
 

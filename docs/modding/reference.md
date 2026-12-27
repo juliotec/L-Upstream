@@ -873,7 +873,7 @@ import player from "longshot/player";
 
 Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it) and what Navi points out. Since 0.1.
 
-Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
+Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `roll`, `setRollRate`, `clearRollRate`, `setAge`, `provideStat`, and `default`.
 
 ### state()
 
@@ -1168,6 +1168,60 @@ Ends this mod's held speed rate for `options.gait`; with no gait, every rate thi
 | Since | 0.1 |
 | Feature | `player.clearSpeedRate` |
 | `options` | [SpeedRateOptions](#speedrateoptions-record): The gait whose rate ends; left out, every rate this mod holds. |
+| Returns | `bool`: True when this mod held one to end. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### roll()
+
+```
+roll(direction?: Degrees) -> Promise<value>
+```
+
+Makes Link roll, locked on or not: the game's own roll, with its animation, its sound and what it breaks, where the roll button would give a side hop, a backflip or a jump attack too, with the sword in his hand, and beside someone to talk to or something to pick up. `direction` is the way he goes, in degrees as `Rotation.yaw` (0 toward +z, 90 toward +x): he keeps to it whatever the stick does. Left out, he goes the way the stick is pushed, or ahead with it released, and the player steers him as in any roll. The lock-on stays. The game still says when: he rolls where it could start a roll, so not in the air, swimming, climbing, riding, with something in his hands, right after a hop, or in most of an attack. The roll asked for waits 0.1 s of play for such a moment, and at least two of Link's updates, so longer when frames are slow; then it is given up, sooner when play stops. When the game had agreed just before a pause, the answer comes once play goes on. It is refused at once outside play, in an event and with no health left, and while another roll asked for still waits, whichever mod asked. A roll under way when its mod stops ends as it was asked for. An input recording does not hold it: a mod asks again in a replay as it does live.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.roll` |
+| `direction` | [Degrees](#degrees-unit): The way he rolls; left out, the stick's way, or ahead. |
+| Returns | a Promise of [`value`](#values): `{ done, why }`, once the roll began or was given up: `done` whether he rolls, `why` null or why he does not, in words for a log. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### setRollRate()
+
+```
+setRollRate(rate: number) -> bool
+```
+
+Holds how fast Link rolls, at `rate` times the game's (1 normal, 2 twice as fast), from his next update until `clearRollRate` or the mod's stop: every roll, the player's own and a mod's. A roll carries him by its animation, so both go at the rate: he covers about the same distance in 1/`rate` of the time. A bump that ends a roll goes at the rate too. Each mod holds its own rate and they multiply, all together kept from 0.25 to 4; a speed held with `actors.setAnimRate` on his body multiplies too, and so does `setSpeedRate` for how far he gets. Taken in play only: false outside it. A call again changes this mod's rate. Once taken it holds across maps and loads.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.setRollRate` |
+| `rate` | `number`: The speed factor, 0.25 to 4. |
+| Returns | `bool`: True when the rate is held from Link's next update; false outside play. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### clearRollRate()
+
+```
+clearRollRate() -> bool
+```
+
+Ends this mod's rate of Link's rolls (`setRollRate`): the other mods' stay.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.clearRollRate` |
 | Returns | `bool`: True when this mod held one to end. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -9661,6 +9715,7 @@ A record. Link, in one game frame. Frozen. A field whose feature this build lack
 | `heartPieces` | `int`? | The pieces of heart Link has found in all, those made into hearts too: 4 × (heart containers − 3 − the boss containers he took) + the pieces he holds (0 to 3), read every 2 s. The boss containers taken are a mod's count (`provideStat("heartContainers", n)`: the system mod Heart containers reads where they are in the game's own files, off the game's thread, and their flags), so null until one gives it, while none does, and on a save whose numbers do not add up. | `player.state.heartPieces` (null without it) |
 | `airPeakY` | `number`? | The highest y Link reached since he last stood on the ground, in metres, as the game keeps it for his fall damage: his own y while he stands, and the top of his jump or the ledge he dropped from while he is in the air. A fall is measured from it. `resetAirPeak()` sets it to where he is now. Null when it cannot be read. | `player.state.airPeakY` (null without it) |
 | `gait` | [Gait](#gait-enum)? | How Link moves as the player steers him: `"walk"`, `"run"` or `"sprint"`, classed from the forward speed the game sets on his character controller (his own, before Movement speed and any mod's rate) against his run for his age (`speeds()`): below 0.8 of it a walk, up to 1.09 a run, from there a sprint (the game's sprint is 1.18 his run). Null while he is not moving (below 0.05 m/s), while the player does not steer him (a scene's walk, a cutscene), while the game sets no such speed (in the air, climbing, a ledge), and on a game build whose speeds Longshot does not know. Read in his last update; a swim is classed by the same shares of his run. Longshot classes it only while a running mod wants it: one that names `player.state.gait` in its manifest's `requires`, or holds a rate for a gait (`setSpeedRate(rate, { gait })`); otherwise it is null, and nothing of it is worked out at his update. Preview: a full run read as `"run"` in a game run (Linux, adult Link); the walk's and the sprint's thresholds are not confirmed by a run yet. | `player.state.gait` (null without it) |
+| `rolling` | `bool` | Whether Link rolls: the player's own rolls and a mod's (`roll()`), from the roll's start to its end, a bump into a wall that ends one too; false in a side hop, a backflip and a jump attack. What he does otherwise has the game's own name in `player.actor()`'s `behaviour`. | `player.state.rolling` (null without it) |
 
 ### PlayerSpeeds (record)
 
@@ -11804,6 +11859,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.attention` | function |
 | `player.blockLockOn` | function |
 | `player.clearPreferredTarget` | function |
+| `player.clearRollRate` | function |
 | `player.clearSpeedRate` | function |
 | `player.kill` | function |
 | `player.magic` | function |
@@ -11811,10 +11867,12 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.provideStat` | function |
 | `player.refillMagic` | function |
 | `player.resetAirPeak` | function |
+| `player.roll` | function |
 | `player.set` | function |
 | `player.setAge` | function |
 | `player.setFullMagicHighlight` | function |
 | `player.setPosition` | function |
+| `player.setRollRate` | function |
 | `player.setSpeedRate` | function |
 | `player.speeds` | function |
 | `player.state` | function |
@@ -11825,6 +11883,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.state.maxLife` | field |
 | `player.state.maxRupees` | field |
 | `player.state.position` | field |
+| `player.state.rolling` | field |
 | `player.state.rupees` | field |
 | `player.state.skulltulas` | field |
 | `player.state.velocity` | field |

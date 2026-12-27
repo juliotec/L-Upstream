@@ -263,6 +263,8 @@ pub(crate) struct ActorsService {
     speed_holds: Vec<SpeedHold>,
     /// Link's lock-on blocked (`player.blockLockOn`): every mod's blocks.
     pub(crate) lock_on: super::lock_on::LockOn,
+    /// Link's roll asked for, and the rates of his rolls (`player.roll`, `player.setRollRate`).
+    pub(crate) rolls: super::roll::Rolls,
 }
 
 /// A mod's hold on one of Link's speed rates (`player.setSpeedRate`): on every path (`gait` none) or for one gait.

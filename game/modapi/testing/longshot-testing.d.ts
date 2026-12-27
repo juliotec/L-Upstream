@@ -1059,6 +1059,16 @@ declare module "longshot/testing" {
      *  game) and speedRate is the rate for it, until another setGait (on a game build whose speeds Longshot does not
      *  know, setVersion's, the gait is null whatever this says). */
     setGait(gait: Gait | null): this;
+    /** Link's roll under way, null when he does not roll: `direction` the way a mod's `player.roll` started it, degrees
+     *  (the one it gave, else ahead), null for the player's own (setRolling). */
+    readonly roll: { direction: number | null } | null;
+    /** The player's own roll begins (true), or the roll under way ends (false), a mod's too: a roll of the fake game
+     *  lasts until then. player.state().rolling reads it, and while it lasts player.setRollRate's rate is on the first
+     *  four slots of animation("Player"). */
+    setRolling(rolling: boolean): this;
+    /** Whether the game would let Link roll from now (true, the start): with false a mod's `player.roll` is given up
+     *  after 0.1 s of play, as in the air or with something in his hands. */
+    allowRoll(can: boolean): this;
     /** What Link wears in a slot from now, as the game's PlayerStatus flags show it: `item` an actor's name, null for
      *  nothing; for the accessory and the boots, `worn` (true when left out) whether it is on. items.equipmentChanged
      *  tells the change at the next frame. */

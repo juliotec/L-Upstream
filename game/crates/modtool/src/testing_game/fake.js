@@ -1335,6 +1335,15 @@
         call("setGait", gait ?? null);
         return self();
       },
+      get roll() { return call("roll"); },
+      setRolling(rolling) {
+        call("setRolling", rolling);
+        return self();
+      },
+      allowRoll(can) {
+        call("allowRoll", can);
+        return self();
+      },
       setEquipment(slot, item, { worn = true } = {}) {
         call("setEquipment", { slot, item: item ?? null, worn });
         return self();

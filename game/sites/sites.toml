@@ -3619,6 +3619,83 @@ guards = [
 ]
 builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0xabc }
 
+# Link's roll asked by a mod (player.roll; game_core::roll; docs/dev/reference/actors.md#links-roll). f_8081c350 is the
+# game's one question "does he roll now?" (x0 the actor, w1 locked on, w2 the button taken as pressed, w3 the prompt and
+# his hands left out), asked by each of his actions before a roll: with a request waiting, the parts that are the
+# player's are answered for it (the button; the prompt; his lock-on, his sword and the stick), and the cooldown, his
+# hands and who asks when stay the game's. f_80950710 begins the roll, f_80953e80 gives its pace, f_809534a0 turns it.
+[[site]]
+name = "player.rollButton"
+engine = "hos_site_player_roll_button"
+doc = "The game asks whether an actor rolls now, the button not taken as pressed (x0 the actor): non-zero takes it as pressed"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:actor", "w2:u32:button", "w3:u32:forced"]
+signature_offset = 0x34
+signature = "f9402288 39400108 37200008/fff8001f 39795a88 37200008/fff8001f"   # (ldr x8, [x20, #0x40]; ldrb w8, [x8]; tbnz w8, #4, *; ldrb w8, [x20, #0xe56]; tbnz w8, #4, *)
+builds.e0f3ccfa = { fn = "f_8081c350", offset = 0x34, to = 0x214 }   # (the ldr; to: the button pressed, the cooldown next)
+
+[[site]]
+name = "player.rollPrompt"
+engine = "hos_site_player_roll_prompt"
+doc = "The same question is about to answer no for what the game offers beside him (x0 the actor): non-zero goes on"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:actor", "w2:u32:button", "w3:u32:forced"]
+signature_offset = 0x114
+signature = "bd432122 1e223821 1e212000 1a9f57ea 37000003/fff8001f 3700000a/fff8001f b9585288"   # (ldr s2, [x9, #0x320]; fsub s1, s1, s2; fcmp s0, s1; cset w10, mi; tbnz w3, #0, *; tbnz w10, #0, *; ldr w8, [x20, #0x1850])
+builds.e0f3ccfa = { fn = "f_8081c350", offset = 0x12c, to = 0x134 }   # (the last ldr; to: past its cbnz)
+
+[[site]]
+name = "player.rollStart"
+engine = "hos_site_player_roll_start"
+doc = "The same question is past his hands, his lock-on, his sword and the stick next (x0 the actor): non-zero answers yes"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:actor", "w2:u32:button", "w3:u32:forced"]
+signature_offset = 0x158
+signature = "f941ad0a b400000a/ff00001f b940214a 5280004b 72a0050b 6a0b015f 54000001/ff00001f"   # (ldr x10, [x8, #0x358]; cbz x10, *; ldr w10, [x10, #0x20]; mov w11, #2; movk w11, #0x28, lsl #16; tst w10, w11; b.ne *)
+builds.e0f3ccfa = { fn = "f_8081c350", offset = 0x158, to = 0x20c }   # (the ldr; to: mov w8, #1, the game's yes)
+
+[[site]]
+name = "player.rollEnter"
+engine = "hos_site_player_roll_enter"
+doc = "A roll begins (x19 its record, x21 the actor) and is about to take its heading from the stick: non-zero takes the one in s0"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:record", "x21:ptr:actor"]
+signature_offset = 0xb4
+signature = "7100051f 54000000/ff00001f f9400268 f90003ff aa1303e0 f940bd08 d63f0100 1e204009"   # (cmp w8, #1; b.eq *; ldr x8, [x19]; str xzr, [sp]; mov x0, x19; ldr x8, [x8, #0x178]; blr x8; fmov s9, s0)
+builds.e0f3ccfa = { fn = "f_80950710", offset = 0xb4, to = 0xd0 }   # (the cmp; to: the fmov, the stick's yaw in s0)
+
+[[site]]
+name = "player.rollStick"
+engine = "hos_site_player_roll_stick"
+doc = "A roll's pace is about to be worked out from how far the stick is pushed (s8, 0 behind him; x19 the actor)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:actor", "s8:f32:tilt"]
+signature_offset = 0x13c
+signature = "f9400288 b9519ea1 1e204100 aa1403e0 f9404108 d63f0100 b95c2ea8"   # (ldr x8, [x20]; ldr w1, [x21, #0x119c]; fmov s0, s8; mov x0, x20; ldr x8, [x8, #0x80]; blr x8; ldr w8, [x21, #0x1c2c])
+builds.e0f3ccfa = { fn = "f_80953e80", offset = 0x13c }   # (the ldr: every way to the pace)
+
+[[site]]
+name = "player.rollTurn"
+engine = "hos_site_player_roll_turn"
+doc = "A roll's update is about to turn it toward the stick (x20 the actor): non-zero leaves its heading"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:actor"]
+signature_offset = 0x34
+signature = "aa1403e0 94000000/fc000000 f9400268 aa1303e0 f940b108 d63f0100 37000000/fff8001f"   # (mov x0, x20; bl *; ldr x8, [x19]; mov x0, x19; ldr x8, [x8, #0x160]; blr x8; tbnz w0, #0, *)
+builds.e0f3ccfa = { fn = "f_809534a0", offset = 0x4c, to = 0x398 }   # (the tbnz; to: where a locked-on roll goes, unturned)
+
 # The game's particle effects by name (gfx.particles; docs/dev/reference/particles.md).
 [[site]]
 name = "particles.name"

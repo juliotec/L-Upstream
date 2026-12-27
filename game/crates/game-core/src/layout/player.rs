@@ -35,6 +35,19 @@ pub const PLAYER_ACTOR: Field<u64> = Field::new(24);
 pub const FALL_START_Y: Field<f32> = Field::new(0x18d4);
 /// In his player object: the same y again (f_8061cea0 sets it with the point), which the reset sets too.
 pub const FALL_START_Y2: Field<f32> = Field::new(0x18ec);
+/// In his player object: where the left stick's yaw is, radians on the ground (0 toward +z, a quarter turn toward +x:
+/// the camera's turn is in it), a pointer to the float. Build e0f3ccfa, as the four below.
+pub const STICK_YAW: Field<u64> = Field::new(144);
+/// In his player object: where the left stick's tilt is (0 released to 1), a pointer to the float.
+pub const STICK_TILT: Field<u64> = Field::new(160);
+/// The tilt above which his roll takes the stick as pushed (f_80953470).
+pub const STICK_PUSHED: f32 = 0.05;
+/// In his roll's record (ExecutePlayerRolling): whether he was locked on as it began, a byte: it then takes no heading
+/// of the stick's (f_80950710).
+pub const ROLL_LOCKED: Field<u8> = Field::new(33);
+/// In his player object: the slots of his animation controller his body's layers are in (upper and lower body, right
+/// and left arm), an i32 each. A roll moves him by the lower body's animation (f_80953e80 reads its root's motion).
+pub const BODY_LAYERS: [Field<i32>; 4] = [Field::new(4060), Field::new(4064), Field::new(4068), Field::new(4072)];
 /// In his movement: his actor again (how a live Link is told from a freed one).
 pub const MOVEMENT_ACTOR: Field<u64> = Field::new(24);
 /// In his components: his life component (a pointer; also `layout::actors::LIFE_COMPONENT`).

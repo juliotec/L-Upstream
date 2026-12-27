@@ -400,7 +400,7 @@ fn target_of(components: u64) -> Option<ActorRef> {
 }
 
 /// The BSA component's action's verb (slot 0's).
-fn verb_of(components: u64) -> Option<u32> {
+pub(crate) fn verb_of(components: u64) -> Option<u32> {
     let bsa = ptr(components, layout::BSA)?;
     let action = ptr(bsa, layout::BSA_SLOT)?;
     let verb = layout::BSA_VERB.read(action)?;

@@ -411,7 +411,7 @@ An `options = true` record is an argument whose fields are optional by default. 
 Set `required = true` on a field the caller must supply. For example, `PauseMenuFooterOptions` requires
 `label` and allows the caller to omit `button`. The generated Rust reader checks presence and the
 TypeScript declaration marks only the optional fields with `?`. A trailing parameter can be
-`optional = true` only if its record accepts `{}`.
+`optional = true` if its record accepts `{}`, or if it is a string, a number, a whole number or a boolean.
 
 Use `exclusive = true` on an options record to allow at most one field. All its fields must be
 optional. For example, `PauseMenuPagePlacement` accepts `before`, `after` or neither. The
@@ -594,8 +594,9 @@ A filter is a feature (`input.pad.intercept`), as a function is.
 - Unknown keys are errors, so a typo does not silently drop a field.
 - A permission must be used by something; it arrives with its first user. So must a unit.
 - Parameters are scalars, enums, structured `value`s, `bytes`, records or a trailing variadic `value`; lists and
-  optionals as parameters, and a list of anything but `bool`, `int`, `number`, `string` and records as a result, are
-  refused until the bindings grow them (the first user extends the argument readers of `schema::emit::rust`).
+  nullable types (`T?`) as parameters, and a list of anything but `bool`, `int`, `number`, `string` and records as a
+  result, are refused until the bindings grow them (the first user extends the argument readers of
+  `schema::emit::rust`).
 - A record parameter is an options record with fields such as `PlayerChanges`, or a plain record of scalars
   such as `Vec3` that requires every field. The adapter passes the object's own fields by name in
   `Value::Record` and skips fields holding `undefined`. The thunk checks names, duplicates, types and
@@ -604,6 +605,9 @@ A filter is a feature (`input.pad.intercept`), as a function is.
 - The last parameter can be declared `optional = true` if every field of its options record can be omitted
   (as in `items.grant`). The caller may omit the argument or pass `undefined`. In either case the thunk
   hands the service a record with no field given (`&R::default()`). TypeScript sees `options?: GrantOptions`.
+- A last parameter that is a `number`, an `int`, a `bool` or a unit of one can be `optional = true` too (`player.roll`'s
+  `direction`): the service takes an `Option`, `None` when the argument is omitted, `undefined` or `null`.
+  `FunctionSpec`'s `optional_args` says which argument may be left out.
 - A structured `value` (a parameter that is not variadic, or a result) needs `api.toml`'s `[value]` table: `depth`,
   `bytes` and its `doc`. The adapter turns the script's value into JSON text, refusing what JSON cannot hold as it is
   (`script::bind::values`' `json_of`); the text is checked again as it becomes a `Json` (`Json::parse`: one well-formed
