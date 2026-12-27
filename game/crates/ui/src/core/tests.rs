@@ -15209,3 +15209,65 @@ fn the_tab_keys_caps_end_at_the_strips_edge_on_the_keyboard_and_a_pad() {
         assert_eq!(room, if letters == 1 { 38.0 } else { 50.0 }, "{letters} letters");
     }
 }
+
+/// #4551: a named Scroll turning to a never-opened named page whose `autoFocus` row is below the view scrolls that row
+/// wholly into view in the frame it opens (whether the previous page was at its top or scrolled down).
+#[test]
+fn a_named_page_opened_for_the_first_time_scrolls_its_autofocus_control_into_view() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 400, "height": 300}}],
+        ["style", 2, {"size": {"width": 300, "height": 200}, "flexDirection": "column"}],
+        ["style", 3, {"size": {"width": 280, "height": 40}, "flexShrink": 0}],
+        ["create", 1, "Window", {"title": "W", "style": 1}],
+        ["create", 2, "Scroll", {"style": 2, "page": "first"}],
+        ["insert", 1, 2, 0],
+        ["create", 10, "Pressable", {"onPress": true, "style": 3}],
+        ["insert", 2, 10, 0],
+        ["mount", 1, "window", {"focus": true}]
+    ]));
+    let tick = |u: &mut Ui| {
+        u.tick(&Input { dt: 1.0 / 60.0, ..Input::default() });
+    };
+    tick(&mut u);
+    assert_eq!(u.core.focused().1, Some((1, 10)));
+
+    let open_page = |u: &mut Ui, page: &str, remove: Vec<u32>, base: u32, focus_idx: u32| {
+        let mut ops: Vec<Value> = remove.into_iter().map(|id| json!(["remove", id])).collect();
+        ops.push(json!(["set", 2, {"page": page}]));
+        for i in 0..20 {
+            let id = base + i;
+            let props = if i == focus_idx {
+                json!({"onPress": true, "style": 3, "autoFocus": true})
+            } else {
+                json!({"onPress": true, "style": 3})
+            };
+            ops.push(json!(["create", id, "Pressable", props]));
+            ops.push(json!(["insert", 2, id, 0]));
+        }
+        u.commit(Value::Array(ops));
+        tick(u);
+    };
+    let assert_wholly_shown = |u: &Ui, id: u32, label: &str| {
+        assert_eq!(u.core.focused().1, Some((1, id)), "{label}: focused");
+        let h = u.core.hit((1, id)).expect("painted");
+        let tall = h.rect[3] - h.rect[1];
+        assert!(
+            h.visible[3] - h.visible[1] >= tall - 0.5,
+            "{label}: autoFocus row not wholly in view (rect={:?}, visible={:?}, scroll={:?})",
+            h.rect,
+            h.visible,
+            u.core.scroll_of((1, 2)),
+        );
+    };
+
+    // Case 1: previous page at scroll 0.0 -> never-opened "second" with autoFocus on its last row.
+    open_page(&mut u, "second", vec![10], 100, 19);
+    assert_wholly_shown(&u, 119, "from top to second");
+
+    // Case 2: previous page scrolled down -> never-opened "third" with autoFocus on its last row.
+    let old: Vec<u32> = (100..120).collect();
+    assert!(u.core.scroll_of((1, 2)).0 > 100.0, "second scrolled down: {:?}", u.core.scroll_of((1, 2)));
+    open_page(&mut u, "third", old, 200, 19);
+    assert_wholly_shown(&u, 219, "from scrolled to third");
+}

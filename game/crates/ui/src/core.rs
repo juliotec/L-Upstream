@@ -5460,6 +5460,11 @@ impl Core {
                 if !t.own {
                     h.page = Some(t.page);
                     row = true;
+                } else if self.focus.and_then(|f| self.hit(f)).is_some_and(|h| h.props.auto_focus)
+                    && self.focus_into(&t.page)
+                {
+                    // (a page turned to with an autoFocus control keeps it in view after its scroll was reset)
+                    row = true;
                 }
             }
         }
@@ -5539,7 +5544,9 @@ impl Core {
                 continue;
             }
             let to = place.scroll;
-            if to > self.scroll_most(sc) + 0.5 {
+            let auto = self.focus.and_then(|f| self.hit(f)).is_some_and(|h| h.props.auto_focus)
+                && self.focus_into(&(k, Arc::clone(&id.1)));
+            if to > self.scroll_most(sc) + 0.5 || auto {
                 self.turned.push(Turn { page: (k, Arc::clone(&id.1)), to: vec![(sc, to)], own: true });
             }
             self.page_in.insert(sc, id);
