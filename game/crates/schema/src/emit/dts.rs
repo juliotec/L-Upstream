@@ -339,6 +339,17 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
         o += &format!(
             "{ind}export type SettingId = [keyof ModSettings] extends [never] ? string : Extract<keyof ModSettings, string>;\n\n"
         );
+        o += &doc(
+            &[
+                "A declared button's id (a setting of `type = \"button\"`): the keys of {@link ModSettings} whose value is null,",
+                "or any string while the mod has no settings.",
+            ],
+            ind,
+        );
+        o += &format!(
+            "{ind}export type ButtonId = [keyof ModSettings] extends [never] ? string\n{ind}  : \
+             Extract<{{ [K in keyof ModSettings]: ModSettings[K] extends null ? K : never }}[keyof ModSettings], string>;\n\n"
+        );
         o += &doc(&["A declared setting's value: its type in {@link ModSettings}, or a {@link Value}."], ind);
         o += &format!("{ind}export type SettingValue<K> = K extends keyof ModSettings ? ModSettings[K] : Value;\n\n");
         o += &doc(
@@ -671,6 +682,7 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
         "Subscription",
         "ModSettings",
         "SettingId",
+        "ButtonId",
         "SettingValue",
         "KeybindValue",
         "Feature",
@@ -733,6 +745,9 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
                     None => {
                         names.insert((if e.filter_ids.is_some() { "IdFilteredEvent" } else { "Event" }).into());
                         names.insert(e.payload.clone());
+                        if let Some(ids) = &e.filter_ids {
+                            shared(ids, names);
+                        }
                     }
                 }
             }

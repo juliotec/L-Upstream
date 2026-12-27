@@ -1222,8 +1222,13 @@ declare module "longshot/testing" {
     /** One of the mod's declared settings (mod.toml "settings") changed as by the player in the Mods tab (null: its
      *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values, or its
      *  row locked (lockedBy while that setting is on, setLocked): throws, as the Mods tab takes no such change. Given
-     *  before the game starts (or after fresh()), it is the player's stored value: kept whatever locks its row then. */
+     *  before the game starts (or after fresh()), it is the player's stored value: kept whatever locks its row then. A
+     *  button has no value: throws (pressSetting presses it). */
     setSetting(id: string, value: Value): this;
+    /** One of the mod's buttons (a setting of `type = "button"`) pressed as by the player, its `confirm` answered yes:
+     *  settings.pressed tells the mod at the next frame. Throws when the mod declares no such button, its row is locked
+     *  (setLocked) or the mod does not run (before the first frame: a press is never kept for later). */
+    pressSetting(id: string): this;
     /** A declared setting's value now: what settings.get gives the mod. */
     setting(id: string): Value;
     /** The Insert menu's row of one of the mod's settings with a "place", as the last settings point made it (null: none):
@@ -1638,7 +1643,8 @@ declare module "longshot/testing" {
     /** Press and release a footer shortcut on the selected page. */
     pressFooterButton(button: PauseMenuFooterShortcut): this;
     /** System mods: the test's own settings from now on (a native mod's, `system/menu-test`), each at its default:
-     *  the rows the menu reads from settingsHost. */
+     *  the rows the menu reads from settingsHost. A button with a player's `mod` ("someone/mod") is that mod's row, and
+     *  its press is `"press someone/mod <key>"` in `asked`. */
     declare(decls: readonly FakeMenuDeclaration[]): this;
     /** System mods: every Insert menu row the system mods beside the tested one declare (their manifests, read as the
      *  game reads them), each with its mod, place and conditions: the rows the menu lays out in the game. A hidden

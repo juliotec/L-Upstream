@@ -744,13 +744,13 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     // (a reset of every key: Custom's remembered values forgotten too)
     let every = a.has("--reset") && keys.is_empty();
     if a.has("--reset") {
-        // (every key: those this changes, a save's and a run's left to the game and a read-only one to the mod; a key
-        // named of theirs is refused)
+        // (every key: those this changes, a save's and a run's left to the game and a read-only one to the mod, and no
+        // button, which has no value; a key named of theirs is refused)
         let named: Vec<String> = if every {
             m.settings
                 .iter()
                 .filter(|s| !matches!(s.store, api::settings::Store::Save | api::settings::Store::Run))
-                .filter(|s| !s.layout.read_only)
+                .filter(|s| !s.layout.read_only && s.kind != api::manifest::SettingType::Button)
                 .map(|s| s.id.clone())
                 .collect()
         } else {
@@ -769,6 +769,9 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
             return Err(OpError::new("not_found", format!("{id}: no setting {key}")).into());
         };
         let refuse = |why: &str| -> Result<()> { Err(OpError::refused(format!("{id}: {key}: {why}")).into()) };
+        if spec.kind == api::manifest::SettingType::Button {
+            refuse("a button: press it in the game")?;
+        }
         match spec.store {
             api::settings::Store::Save => refuse("a setting of scope save follows the save slot: the game changes it")?,
             api::settings::Store::Run => refuse("kept for a run alone: there is nothing to change")?,
@@ -828,6 +831,10 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
         })
         .collect();
     for r in &list {
+        if r["type"] == "button" {
+            out.line(format!("{} (button)", r["id"].as_str().unwrap_or_default()));
+            continue;
+        }
         let shown = if r["secret"] == true { "(secret)".to_owned() } else { r["value"].to_string() };
         let default = if r["is_default"] == true { " (default)" } else { "" };
         out.line(format!("{} = {shown}{default}", r["id"].as_str().unwrap_or_default()));

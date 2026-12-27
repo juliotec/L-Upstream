@@ -65,7 +65,7 @@ export function Asked({ a, go }: { a: Asking; go: Go }) {
   const yes = () => {
     go({ kind: "answered" });
     switch (a.then.kind) {
-      case "press": settle(a.key, host.press(a.key)); break;
+      case "press": settle(a.key, host.press(a.key, a.mod)); break;
       case "set": settle(a.key, host.set(a.key, a.then.value)); break;
       case "bind": settle(a.key, host.bind(a.key, a.then.slot, a.then.input, true)); break;
     }

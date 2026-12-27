@@ -1884,7 +1884,9 @@
             },
             "then": {
               "properties": {
-                "default": false
+                "default": false,
+                "lockedBy": false,
+                "presetValues": false
               }
             }
           },
@@ -2073,7 +2075,7 @@
             "type": "boolean"
           },
           "confirm": {
-            "description": "(Longshot's own area mods only; button, choice with a press, or toggle) the question asked before it acts (a toggle: before it turns on)",
+            "description": "(button; for Longshot's own area mods also a choice with a press, or a toggle) the question asked before it acts (a toggle: before it turns on)",
             "maxLength": 1024,
             "minLength": 1,
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
@@ -2755,7 +2757,7 @@
             "type": "boolean"
           },
           "type": {
-            "description": "toggle, choice, slider, number, text, keybind or color (button and binding: Longshot's own built-in mods only)",
+            "description": "toggle, choice, slider, number, text, keybind, color or button (binding: Longshot's own built-in mods only)",
             "enum": [
               "toggle",
               "choice",

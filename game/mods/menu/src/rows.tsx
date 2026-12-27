@@ -15,7 +15,7 @@ import { t } from "longshot/i18n";
 import { BIND, takesKey, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
   bindValue, fitKey, modLabel, namedLabel,
   countPageOf, drsMinChoices, drsMinStops, effectiveDrsMin, fitHelp, helpOf, micTexts, modBindingOf, ownedOf, pageKeys,
-  pageLines, pickPage, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf,
+  pageLines, pickPage, playersRow, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf,
   upscalerEngines, upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
 import { lay, modRuns, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
@@ -59,7 +59,7 @@ export function press(d: SettingsHostDecl, go: Go) {
   if (d.confirm)
     go({ kind: "ask", asking: askingOf(d, { kind: "press" }, t) });
   else
-    settle(d.key, host.press(d.key));
+    settle(d.key, host.press(d.key, d.mod));
 }
 
 function ResolutionRow({ d, s, style, focus }: RowProps) {
@@ -881,22 +881,24 @@ function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostD
       continue;
     }
     const key = l.row.key;
-    if ((key === "no_recordings" && recordings()) || (key === "microphone_level" && !testing))
+    // (the key as Longshot's, for what the menu does by key: a player's mod's row is a plain one, whatever its key)
+    const ours = playersRow(l.row) ? "" : key;
+    if ((ours === "no_recordings" && recordings()) || (ours === "microphone_level" && !testing))
       continue;   // (the meter only while the test runs)
-    if (POWER_KEYS.includes(key))
+    if (POWER_KEYS.includes(ours))
       continue;   // (Save, Restart and Quit: the banner's power menu's, main.tsx)
-    if (key === CUSTOM_OUTPUT_SIZE)
+    if (ours === CUSTOM_OUTPUT_SIZE)
       continue;   // (its field is the Output resolution's line's: OutputResRow)
     const focus = target === key || target?.startsWith(`${key}:`) ? true : undefined;
     // (a search's Custom output size: the Output resolution's line, its field focused)
     const customFocus = key === OUTPUT_RES && target === CUSTOM_OUTPUT_SIZE ? true : undefined;
     wanted ||= (focus === true || customFocus === true) && section !== null;
-    const line = key === "microphone_level" ? <MicLine key={key} d={l.row} />
-      : key === "no_recordings" ? <NoRecordings key={key} d={l.row} />
-      : key === "mod_bindings" ? <ModBindings key={key} go={go} skip={rowKeys} />
-      : key === "fixed_keys" ? <Note key={key} tone="muted" style={st.line}>{l.row.label}</Note>
+    const line = ours === "microphone_level" ? <MicLine key={key} d={l.row} />
+      : ours === "no_recordings" ? <NoRecordings key={key} d={l.row} />
+      : ours === "mod_bindings" ? <ModBindings key={key} go={go} skip={rowKeys} />
+      : ours === "fixed_keys" ? <Note key={key} tone="muted" style={st.line}>{l.row.label}</Note>
       : <RowLine key={key} d={l.row} go={go} hasDlss={hasDlss} focus={focus}
-        custom={key === OUTPUT_RES ? decls.find((x) => x.key === CUSTOM_OUTPUT_SIZE) : undefined}
+        custom={key === OUTPUT_RES ? decls.find((x) => x.key === CUSTOM_OUTPUT_SIZE && !playersRow(x)) : undefined}
         customFocus={customFocus} />;
     (section ?? out).push(line);
   }

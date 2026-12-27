@@ -1948,9 +1948,9 @@ An [event](#event). The watch took a new baseline for placement flags, such as a
 import settings from "longshot/settings";
 ```
 
-The mod's declared settings: the `settings` of its mod.toml, each with an id, a type, a label and a scope. Their values are kept with the mod's data in the setting's scope (`global`, `profile` or `save`) and set by the player in the mod's page of the Mods tab, or by the launcher with the game closed. A mod reads them with `get`, changes them with `set`, and hears every change with `changed` (`changed.on("text_speed", fn)` for some). Needs no permission: they are the mod's own; another mod's that mod.toml's `reads` lists is read with `get("<mod>:<id>")` and heard with `readChanged`. With `Longshot.exe mod types`, TypeScript knows each id and its value's type. See the [settings guide](settings.md). Since 0.1.
+The mod's declared settings: the `settings` of its mod.toml, each with an id, a type, a label and a scope. Their values are kept with the mod's data in the setting's scope (`global`, `profile` or `save`) and set by the player in the mod's page of the Mods tab, or by the launcher with the game closed. A mod reads them with `get`, changes them with `set`, and hears every change with `changed` (`changed.on("text_speed", fn)` for some) and every press of its buttons with `pressed`. Needs no permission: they are the mod's own; another mod's that mod.toml's `reads` lists is read with `get("<mod>:<id>")` and heard with `readChanged`. With `Longshot.exe mod types`, TypeScript knows each id and its value's type. See the [settings guide](settings.md). Since 0.1.
 
-Exports: `get`, `set`, `setHints`, `setLocked`, `changed`, `readChanged`, and `default`.
+Exports: `get`, `set`, `setHints`, `setLocked`, `changed`, `pressed`, `readChanged`, and `default`.
 
 ### get()
 
@@ -1958,7 +1958,7 @@ Exports: `get`, `set`, `setHints`, `setLocked`, `changed`, `readChanged`, and `d
 get(id: string) -> value
 ```
 
-A setting's value now: its default while nothing is stored. The content module reads them too (read only: `set` and `changed` are the entry's): its plan is kept by the mod's files and the values of its settings marked `restart`, so a change of one of those runs the content module again at the next start (a setting of scope `save` reads its default there: no save is loaded yet). A toggle is a boolean, a choice its option's index, a slider and a number a number, a text and a color a string (`"#rrggbb"`), a keybind `{ key, pad }` (each a name or null). A mod whose settings page needs a launcher's layout (a setting's `group`, `developer` and `experimental`: the [settings guide](settings.md#a-launchers-layout)) names `settings.get.layout` in its manifest's `requires`; one whose preset setting fills in its rows (a setting's `presetValues`: [Set by a preset](settings.md#set-by-a-preset)) names `settings.get.presetValues`.
+A setting's value now: its default while nothing is stored. The content module reads them too (read only: `set` and `changed` are the entry's): its plan is kept by the mod's files and the values of its settings marked `restart`, so a change of one of those runs the content module again at the next start (a setting of scope `save` reads its default there: no save is loaded yet). A toggle is a boolean, a choice its option's index, a slider and a number a number, a text and a color a string (`"#rrggbb"`), a keybind `{ key, pad }` (each a name or null), a button null: it has no value. A mod whose settings page needs a launcher's layout (a setting's `group`, `developer` and `experimental`: the [settings guide](settings.md#a-launchers-layout)) names `settings.get.layout` in its manifest's `requires`; one whose preset setting fills in its rows (a setting's `presetValues`: [Set by a preset](settings.md#set-by-a-preset)) names `settings.get.presetValues`.
 
 | | |
 |---|---|
@@ -1976,7 +1976,7 @@ A setting's value now: its default while nothing is stored. The content module r
 set(id: string, value: value) -> void
 ```
 
-Changes a setting: kept at once (on the disk in the background, as storage is) and shown in the Mods tab; `changed` fires, by `mod`, at the next settings point of the acquire phase (after this frame's `update`, or the next frame's when the mod sets it later). A value that is not one of the setting's (the wrong type, out of its range, off its steps, an unknown key) is ArgumentError, never clamped; null puts back its default. A setting with `restart` takes effect, for the player, at the next start; the mod sees the new value at once.
+Changes a setting: kept at once (on the disk in the background, as storage is) and shown in the Mods tab; `changed` fires, by `mod`, at the next settings point of the acquire phase (after this frame's `update`, or the next frame's when the mod sets it later). A value that is not one of the setting's (the wrong type, out of its range, off its steps, an unknown key) is ArgumentError, never clamped; null puts back its default. A button has no value: any set of one is ArgumentError. A setting with `restart` takes effect, for the player, at the next start; the mod sees the new value at once.
 
 | | |
 |---|---|
@@ -2031,7 +2031,7 @@ changed.on(listener: (e: SettingChanged) => void, options?: SubscribeOptions) ->
 changed.on(ids: string | string[], listener: (e: SettingChanged) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event), fired for each mod on its own, told of every `id`, or of the ids given first (each the mod's own: another is UnknownNameError when it subscribes). One of the mod's own settings changed: the player set it in the Mods tab, the mod set it, or a setting of scope `save` took a loaded save's value. Delivered in the acquire phase, after `update` and the items' events, once for each setting that changed (a setting changed twice in a frame, once), in the order of their last changes. `changed.on("text_speed", fn)` or `changed.on(["text_speed", "text_size"], fn)` hears only those (each one mod.toml declares: another is UnknownNameError when it subscribes); `changed.on(fn)` hears them all. Another mod's setting is never told here: `readChanged` tells those.
+An [event](#event), fired for each mod on its own, told of every `id`, or of the ids given first (each the mod's own settings with a value: one it does not declare is UnknownNameError when it subscribes, one of the other kind ArgumentError). One of the mod's own settings changed: the player set it in the Mods tab, the mod set it, or a setting of scope `save` took a loaded save's value. Delivered in the acquire phase, after `update` and the items' events, once for each setting that changed (a setting changed twice in a frame, once), in the order of their last changes. `changed.on("text_speed", fn)` or `changed.on(["text_speed", "text_size"], fn)` hears only those (each one mod.toml declares: another is UnknownNameError when it subscribes, and a button, which has no value to change, ArgumentError: `pressed` tells its presses); `changed.on(fn)` hears them all. Another mod's setting is never told here: `readChanged` tells those.
 
 | | |
 |---|---|
@@ -2039,6 +2039,24 @@ An [event](#event), fired for each mod on its own, told of every `id`, or of the
 | Permission | `none` |
 | Feature | `settings.changed` |
 | Payload | [SettingChanged](#settingchanged-record) |
+| Since | 0.1 |
+| on() throws | `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### pressed
+
+```
+pressed.on(listener: (e: SettingPressed) => void, options?: SubscribeOptions) -> Subscription
+pressed.on(ids: string | string[], listener: (e: SettingPressed) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event), fired for each mod on its own, told of every `id`, or of the ids given first (each the mod's own buttons: one it does not declare is UnknownNameError when it subscribes, one of the other kind ArgumentError). The player pressed one of the mod's own buttons (a setting of `type = "button"`), in the Mods tab, the Insert menu or a `<SettingRow>` of the mod's. Delivered with `changed`, at its place in the frame (not at this event's own in the list), in the order the player made them: a slider moved, then a button pressed, are told so. Presses of one button in a frame are told once. Only to a mod that runs: a press is never kept for later. The game may be paused or on its title screen; `setLocked` greys a button that needs more. `pressed.on("clear_times", fn)` or `pressed.on(["clear_times", "clear_names"], fn)` hears only those (each a button mod.toml declares: another id is UnknownNameError, a setting that is no button ArgumentError, when it subscribes); `pressed.on(fn)` hears them all. A mod with a button names `settings.pressed` in its manifest's `requires`.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #49 in its order |
+| Permission | `none` |
+| Feature | `settings.pressed` |
+| Payload | [SettingPressed](#settingpressed-record) |
 | Since | 0.1 |
 | on() throws | `NotAvailableError`, `ArgumentError`, `LimitError` |
 
@@ -5801,10 +5819,10 @@ A row set to a value as the menu's arrows set it (the Quality preset made Custom
 ### press()
 
 ```
-press(key: string) -> Promise<bool>
+press(key: string, mod?: string) -> Promise<bool>
 ```
 
-A button's press (a link opens nothing: the mod shows its page), made at the menu's next tick as its Enter makes it. A row with a `confirm` is asked by the mod first. Rejects with `unknown_row` when the renderer took no press of that key, `locked` when its mod locked it, `closed` with no renderer.
+A button's press (a link opens nothing: the mod shows its page), made at the menu's next tick as its Enter makes it. A row with a `confirm` is asked by the mod first. `mod`: the row's (`decls`' `mod`), which a player's mod's button needs: a key alone is one of Longshot's own rows, whatever a player's mod named its button. Rejects with `unknown_row` when the renderer took no press of that key, `locked` when its mod locked it, `closed` with no renderer.
 
 | | |
 |---|---|
@@ -5813,6 +5831,7 @@ A button's press (a link opens nothing: the mod shows its page), made at the men
 | Since | 0.1 |
 | Feature | `settingsHost.press` |
 | `key` | `string`: The row's key. |
+| `mod` | `string`: The row's mod; left out, Longshot's own. |
 | Returns | a Promise of `bool`: True once taken. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
@@ -6196,7 +6215,7 @@ Switches mods on or off, in order, as the list's switches do. A mod the player c
 edit(op: string, args: value) -> Promise<bool>
 ```
 
-One of the tab's other edits, by `op`: `move` (`{ id, up }`: a place up or down), `moveTo` (`{ id, to }`: to the place of the mod `to`, those between moved one toward where it was; a mod of Longshot's own stays first, and nothing moves to or past it), `accept` (`{ id }`: its code's warning accepted), `restart` (`{ id }`: Start again), `setting` (`{ id, key, value }`: null its default; the debug page's key is `$debugKey`), `permission` (`{ id, name, on }`), `command` (`{ id, command, args }`: args an object, null each its default; anything else is refused), `hud` (`{ id, key, place }`: `own`, a region's name or `hidden`), `answer` (`{ serial, allow }`: the permission prompt), `cheat` (`{ index, on }`), `effect` (`{ id, index, on }`: a screen effect's player switch, the renderer's), `debug` (`{ id }`: the menu closes and the mod's debug page opens in play). An op it does not know, or an argument that is not one of its, is ModsHostError `bad_edit`.
+One of the tab's other edits, by `op`: `move` (`{ id, up }`: a place up or down), `moveTo` (`{ id, to }`: to the place of the mod `to`, those between moved one toward where it was; a mod of Longshot's own stays first, and nothing moves to or past it), `accept` (`{ id }`: its code's warning accepted), `restart` (`{ id }`: Start again), `setting` (`{ id, key, value }`: null its default; the debug page's key is `$debugKey`), `press` (`{ id, key }`: a player's mod's button, once its `confirm` was answered; `refused` while it is locked or its mod does not run), `permission` (`{ id, name, on }`), `command` (`{ id, command, args }`: args an object, null each its default; anything else is refused), `hud` (`{ id, key, place }`: `own`, a region's name or `hidden`), `answer` (`{ serial, allow }`: the permission prompt), `cheat` (`{ index, on }`), `effect` (`{ id, index, on }`: a screen effect's player switch, the renderer's), `debug` (`{ id }`: the menu closes and the mod's debug page opens in play). An op it does not know, or an argument that is not one of its, is ModsHostError `bad_edit`.
 
 | | |
 |---|---|
@@ -9720,6 +9739,14 @@ A record. What `settings.changed` carries: which of the mod's settings changed, 
 | `id` | `string` | The setting's id, as mod.toml declares it. |  |
 | `by` | [SettingSource](#settingsource-enum) | Who changed it. |  |
 
+### SettingPressed (record)
+
+A record. What `settings.pressed` carries: which of the mod's buttons the player pressed. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `id` | `string` | The button's id, as mod.toml declares it. |  |
+
 ### SettingReadChanged (record)
 
 A record. What `settings.readChanged` carries: which setting of another mod, one mod.toml's `reads` lists, changed, and its value now. Since 0.1.
@@ -11274,7 +11301,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -11691,6 +11718,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `settings.get` | function |
 | `settings.get.layout` | option |
 | `settings.get.presetValues` | option |
+| `settings.pressed` | event |
 | `settings.readChanged` | event |
 | `settings.set` | function |
 | `settings.setHints` | function |

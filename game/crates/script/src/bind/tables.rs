@@ -54,6 +54,7 @@ pub(crate) struct FnDesc {
     pub dispose: bool,
     pub json_args: u32,
     pub record_args: u32,
+    pub optional_args: u32,
     pub call: Thunk,
 }
 
@@ -95,8 +96,8 @@ pub(crate) struct EvDesc {
     pub handle: Option<usize>,
     pub to_mod: bool,
     pub filter: Option<EventFilter>,
-    /// `on()` also takes, first, the mod's own setting ids it is told of (`settings.changed`).
-    pub filter_ids: bool,
+    /// `on()` also takes, first, the mod's own setting ids it is told of (`settings.changed`, `settings.pressed`).
+    pub filter_ids: Option<b::IdsOf>,
 }
 
 /// One filter (a draft of a record handed to each subscriber in turn).
@@ -205,6 +206,7 @@ fn from_bindings() -> Tables {
             dispose: f.dispose,
             json_args: f.json_args,
             record_args: f.record_args,
+            optional_args: f.optional_args,
             call: f.call,
         })
         .collect();

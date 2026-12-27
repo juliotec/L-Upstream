@@ -143,7 +143,7 @@ it and a design for the trust prompt that grants it, so they stay closed until b
 |---|---|
 | `mods.inspect`, `mods.control`, `ipc`, `settings.host`, `mods.host` | the [system-only permissions](#system-only-permissions): a player's mod that lists one never starts (`ipc` and the manifest's `"ipc"` are refused by its reader) |
 | The manifest's `system` (how it starts: `always`, `required`) | read for a system mod only |
-| A setting's `legacyId`, a `"button"`, a binding's `toggle` column, and the native-use fields (`abi`, `needs`, `shownIn`, `wraps`, ...) | the manifest reader refuses them in a player's mod |
+| A setting's `legacyId`, a `"binding"` and its `toggle` column, and the native-use fields (`abi`, `needs`, `shownIn`, `wraps`, ...) | the manifest reader refuses them in a player's mod |
 | Another system mod's settings read from a system mod | `check_other` (`api::services`) |
 | Handlers on the game's hook sites, run in place on the hit, worker sites included, and engine callbacks that answer an outcome site | [built-in Rust mods](#built-in-rust-mods) only (`ModApi::site_handler`: Grass, Shadows, ...); a script's worker-site listener is told at the next frame and never answers ([hook sites](unsafe.md)) |
 | A synchronous pad filter on the input thread, and mod-declared input actions over it | built-in Rust mods only (Sprint and walk); a script's [filter](input.md#changing-what-the-game-reads-a-filter) runs once a frame |
@@ -504,7 +504,8 @@ core's site through its manifest's `sites`, and the shared game access stays in 
 A built-in mod may declare as many settings as it has (a player's mod at most 512). A built-in mod's settings are any mod's ([settings](settings.md)): `store` (`"options"`: kept in the player's `settings.toml`
 under its id, which never changes; `"run"`: never kept), `place`, `presetExempt`, `shownIf`, `lockedBy`, `defaultText` and `hints`
 are fields every mod's setting may have, and a script mod's and a Rust mod's are read and kept by the same code. What a
-built-in mod's alone may have is a `"button"`, `hidden = true` (no row anywhere, neither in the Insert menu nor on the
+built-in mod's alone may have is a button's `verb`, `closesMenu`, `picks` and `store` (its presses are told to a Rust mod as
+a change, to a script as [`settings.pressed`](settings.md#buttons), as a player's mod's are), `hidden = true` (no row anywhere, neither in the Insert menu nor on the
 mod's page: a value the game keeps for itself, such as Auto (this PC)'s fingerprint, or a developer's choice that was
 an environment switch; kept, listed by `longshot --list-settings` and set for a run with `LONGSHOT_SET` like any other),
 `switch = "RX_VK_..."` (the environment switch that sets it for a run, as `LONGSHOT_SET` would: read from the game's process

@@ -236,11 +236,15 @@ since = "0.1"
 permission = "settings.host"
 contexts = ["mod"]
 doc = """A button's press (a link opens nothing: the mod shows its page), made at the menu's next tick as its Enter \
-makes it. A row with a `confirm` is asked by the mod first. Rejects with `unknown_row` when the renderer took no press \
-of that key, `locked` when its mod locked it, `closed` with no renderer."""
-params = [{ name = "key", type = "string", doc = "The row's key." }]
+makes it. A row with a `confirm` is asked by the mod first. `mod`: the row's (`decls`' `mod`), which a player's mod's \
+button needs: a key alone is one of Longshot's own rows, whatever a player's mod named its button. Rejects with \
+`unknown_row` when the renderer took no press of that key, `locked` when its mod locked it, `closed` with no renderer."""
+params = [
+  { name = "key", type = "string", doc = "The row's key." },
+  { name = "mod", type = "string", optional = true, doc = "The row's mod; left out, Longshot's own." },
+]
 returns = { type = "bool", async = true, doc = "True once taken." }
-ts = "press(key: string): Promise<boolean> & { readonly call: number }"
+ts = "press(key: string, mod?: string): Promise<boolean> & { readonly call: number }"
 
 [[function]]
 name = "putText"

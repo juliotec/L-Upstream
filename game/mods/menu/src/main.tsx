@@ -25,7 +25,7 @@ import { showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } fro
 import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, SLOT_FILLERS, START, isChecklist, pageKeys, pageModOf,
-  pickOf, slotOf, sourceOf, tabShown } from "./view.ts";
+  pickOf, playersRow, slotOf, sourceOf, tabShown } from "./view.ts";
 import type { Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
@@ -142,7 +142,7 @@ function PowerMenu({ go, submit }: { go: Go; submit: (p: Power) => void }) {
     const key = POWER_KEYS[i];
     if (!key)
       return;
-    const d = host.decls([key], []).decls[0];
+    const d = host.decls([key], []).decls.find((x) => !playersRow(x));
     if (!d)
       return;
     if (key === "restart" || key === "quit")

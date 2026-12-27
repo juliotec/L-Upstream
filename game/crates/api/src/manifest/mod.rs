@@ -820,6 +820,28 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         }) {
             return bad("settings", format!("\"{}\": \"lockedBy\" names no setting of the mod", short(&s.id, 80)));
         }
+        if !system {
+            let button = |id: &str| settings.iter().any(|t| t.id == id && t.kind == setting::SettingType::Button);
+            // (a button is never on: a row that waits for one would never show, or never lock)
+            for s in &settings {
+                let names =
+                    [("shownIf", s.shown_if.as_deref()), ("lockedBy", s.locked_by.as_ref().map(|l| &*l.setting))];
+                if let Some((field, _)) = names.iter().find(|(_, o)| o.is_some_and(button)) {
+                    return bad(
+                        "settings",
+                        format!("\"{}\": \"{field}\" names a button, which has no value", short(&s.id, 80)),
+                    );
+                }
+            }
+            if entry.is_none()
+                && let Some(s) = settings.iter().find(|s| s.kind == setting::SettingType::Button)
+            {
+                return bad(
+                    "settings",
+                    format!("\"{}\": a button needs an \"entry\": only a script hears its press", short(&s.id, 80)),
+                );
+            }
+        }
         // (a "presetValues" names a choice of the mod's own, and its options by their labels)
         for s in &settings {
             let Some(p) = &s.preset_values else { continue };

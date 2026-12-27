@@ -48,6 +48,8 @@ export interface ModsHostSetting {
   /** A preset's row (a choice other rows' `presetValues` name) whose option chosen fills in a row that is not at its
    *  value now: shown as "<option> (changed)". */
   readonly presetChanged: boolean;
+  /** A button's question, asked before it is pressed; null for none. */
+  readonly confirm: string | null;
   /** The section of the page its row is in (its `group`), in the menu's language; null: the Settings section. */
   readonly group: string | null;
 }
@@ -296,7 +298,8 @@ doc = """One of the tab's other edits, by `op`: `move` (`{ id, up }`: a place up
 place of the mod `to`, those between moved one toward where it was; a mod of Longshot's own stays first, and nothing \
 moves to or past it), `accept` (`{ id }`: its code's warning accepted), \
 `restart` (`{ id }`: Start again), `setting` (`{ id, key, value }`: null its default; the debug page's key is \
-`$debugKey`), `permission` (`{ id, name, on }`), `command` (`{ id, command, args }`: args an object, null each its \
+`$debugKey`), `press` (`{ id, key }`: a player's mod's button, once its `confirm` was answered; `refused` while it is \
+locked or its mod does not run), `permission` (`{ id, name, on }`), `command` (`{ id, command, args }`: args an object, null each its \
 default; anything else is refused), `hud` (`{ id, key, place }`: `own`, a region's name or `hidden`), `answer` (`{ serial, allow }`: the \
 permission prompt), `cheat` (`{ index, on }`), `effect` (`{ id, index, on }`: a screen effect's player switch, the \
 renderer's), `debug` (`{ id }`: the menu closes and the mod's debug page opens in play). An op it does not know, or an argument that is not \

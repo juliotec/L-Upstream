@@ -179,6 +179,11 @@ const DATA_FIELDS: [&str; 11] = [
     "presets",
 ];
 
+/// The players' mods with rows in the menu.
+fn players_rows(rows: &[api::settings::MenuRow]) -> std::collections::BTreeSet<String> {
+    rows.iter().map(|r| &r.mod_id).filter(|id| !api::settings::pack::shared(id)).cloned().collect()
+}
+
 /// `game.menu.declare(decls)`: the test's settings from now on, each at its default (a native mod's, [`TEST_MOD`]); a
 /// row an area mod beside the tested one declares takes its data (`hintWhen` and the like) unless the test gives some.
 pub fn declare(services: &Services, root: &std::path::Path, a: &J) -> Result<J, String> {
@@ -189,9 +194,18 @@ pub fn declare(services: &Services, root: &std::path::Path, a: &J) -> Result<J, 
     let system = system_settings(root, false).unwrap_or(J::Null);
     let data_of = |key: &str| system.as_array().and_then(|l| l.iter().find(|s| text(s, "key") == key)).cloned();
     let mut decls = Vec::with_capacity(list.len());
+    // (rows a player's mod places, by their `mod`: declared as that mod's)
+    let mut players: std::collections::BTreeMap<String, Vec<api::settings::decl::SettingDecl>> =
+        std::collections::BTreeMap::new();
     for d in list {
         // (the menu's own: its tabs, pages, headings, links, lines and questions are its layout's, never settings)
         if matches!(text(d, "kind").as_str(), "tab" | "page" | "heading" | "link" | "line" | "question") {
+            continue;
+        }
+        let owner = text(d, "mod");
+        if !owner.is_empty() && !api::settings::pack::shared(&owner) {
+            let spec = api::manifest::setting::read(&setting_of(d)?, true).map_err(|e| format!("declare: {e}"))?;
+            players.entry(owner).or_default().push(api::settings::decl::decl_of(&spec));
             continue;
         }
         let mut d = d.clone();
@@ -209,6 +223,13 @@ pub fn declare(services: &Services, root: &std::path::Path, a: &J) -> Result<J, 
     }
     let mut settings = services.settings.borrow_mut();
     settings.declare_native(TEST_MOD, api::manifest::Version::new(1, 0, 0), &decls);
+    // (those declared before and not now have none)
+    for id in players_rows(&settings.menu().rows()) {
+        players.entry(id).or_default();
+    }
+    for (id, decls) in &players {
+        settings.declare_native(id, api::manifest::Version::new(1, 0, 0), decls);
+    }
     settings.publish_menu(&services.storage.borrow());
     Ok(J::Null)
 }
@@ -641,6 +662,15 @@ pub fn asked(services: Option<&Services>) -> J {
             });
             sets.push(format!("set {key} {}", v.unwrap_or_default()));
         }
+        // (a player's mod's: its button's press, `"press <mod> <key>"`)
+        for id in players_rows(&rows) {
+            for key in s.settings.borrow_mut().take_native_changes(&api::ModId::new(id.as_str())) {
+                let button = |r: &&api::settings::MenuRow| r.mod_id == id && r.key == key;
+                if rows.iter().find(button).is_some_and(|r| matches!(r.kind, api::settings::SettingKind::Button)) {
+                    sets.push(format!("press {id} {key}"));
+                }
+            }
+        }
     }
     take_actions(&mut sets);
     let answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -728,6 +758,7 @@ impl ModsTabHost for FakeModsTab {
             Edit::Move { id, up } => format!("move {id} {}", if up { "up" } else { "down" }),
             Edit::MoveTo { id, to } => format!("move {id} to {to}"),
             Edit::Setting { id, key, json } => format!("setting {id} {key} {}", json.as_deref().unwrap_or("null")),
+            Edit::Press { id, key } => format!("press {id} {key}"),
             Edit::Permission { id, name, on } => format!("permission {id} {name} {}", if on { "on" } else { "off" }),
             Edit::ProfileChanged => "profileChanged".to_owned(),
             Edit::Restart { id } => format!("restart {id}"),

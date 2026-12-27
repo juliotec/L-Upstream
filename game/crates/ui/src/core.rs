@@ -7192,6 +7192,25 @@ impl Core {
         }
     }
 
+    /// The No of the kit's ActionRow question `h` answers (`@answer:no` or `@answer:yes`): the one that hears a press
+    /// beside it, in the same box. (Not `@no` and `@yes`, which a mod's window may use for buttons of its own.)
+    fn no_beside(&self, w: Key, hits: &[Hit], h: &Hit) -> Option<Key> {
+        if !matches!(h.props.focus_key.as_deref(), Some("@answer:no" | "@answer:yes")) {
+            return None;
+        }
+        let parent = |h: &Hit| self.mods.get(&h.serial).and_then(|d| d.nodes.get(&h.id)).map(|n| n.parent);
+        let box_of = parent(h).filter(|&p| p != 0)?;
+        hits.iter()
+            .find(|o| {
+                o.serial == h.serial
+                    && o.props.focus_key.as_deref() == Some("@answer:no")
+                    && parent(o) == Some(box_of)
+                    && self.hit_enabled(w, o)
+                    && self.props_want((o.serial, o.id), want::PRESS)
+            })
+            .map(|o| (o.serial, o.id))
+    }
+
     /// The controller's and the keys' navigation in window `w`: Back, the control with the focus, Tabs, the focus moved.
     fn nav_input(&mut self, w: Key, inp: &Input) {
         let page_key = inp.keys.contains(&vk::PRIOR) || inp.keys.contains(&vk::NEXT);
@@ -7211,6 +7230,12 @@ impl Core {
             return;
         }
         if inp.nav & navb::BACK != 0 {
+            // (an ActionRow's question, the focus on one of its answers: its own No, before any Back round it, in the
+            //  hosted page and in a mod's own window)
+            if let Some(no) = cur.as_ref().and_then(|h| self.no_beside(w, &hits, h)) {
+                self.post_if(no, want::PRESS, Ev::Press, Payload::None);
+                return;
+            }
             if self.hosted.is_some_and(|h| h.0 == w) {
                 // (the hosted page: its "@back" or "@no" control pressed, else the host goes back; one that hears a press
                 //  in the document the focus is in first, then in each round it: a mod's sub-page in the Mods tab before

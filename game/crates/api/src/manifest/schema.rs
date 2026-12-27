@@ -4,7 +4,7 @@
 //! at [`URL`]. Its descriptions are `docs/modding/manifest.md`'s and `settings.md`'s wording.
 //!
 //! The schema takes every manifest [`super::parse`] takes, for every reader: Longshot's own built-in mods' fields
-//! (a setting's `legacyId` and `button`, `ipc`, `system`) are in it, each said to be built-in only. What a schema cannot say is left to the reader, and `mod check` says it: a value twice across two lists (a
+//! (a setting's `legacyId` and `binding`, `ipc`, `system`) are in it, each said to be built-in only. What a schema cannot say is left to the reader, and `mod check` says it: a value twice across two lists (a
 //! permission in both lists, a setting's id, a dependency), a mod naming itself, a default against its own bounds, the
 //! reserved owners `longshot/` and `system/`, and the strict JSON rules (no key twice). The tests hold it to the
 //! shared vectors: every manifest they take passes it, and every one they refuse fails it, but for those.
@@ -160,7 +160,7 @@ fn setting() -> J {
             ]}}}),
         ),
         of("color", json!({"properties": {"default": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}}})),
-        of("button", json!({"properties": {"default": false}})),
+        of("button", json!({"properties": {"default": false, "lockedBy": false, "presetValues": false}})),
         of(
             "binding",
             json!({"required": ["store"], "properties": {"default": {"type": "boolean"}, "pad": {"type": "boolean"},
@@ -204,7 +204,7 @@ fn setting() -> J {
         (
             "type",
             json!({"enum": types, "description":
-                "toggle, choice, slider, number, text, keybind or color (button and binding: Longshot's own built-in \
+                "toggle, choice, slider, number, text, keybind, color or button (binding: Longshot's own built-in \
                  mods only)"}),
         ),
         (
@@ -429,7 +429,7 @@ fn setting() -> J {
             "confirm",
             bounded(
                 HELP_MAX,
-                "(Longshot's own area mods only; button, choice with a press, or toggle) the question asked before it acts (a toggle: before it turns on)",
+                "(button; for Longshot's own area mods also a choice with a press, or a toggle) the question asked before it acts (a toggle: before it turns on)",
             ),
         ),
         (

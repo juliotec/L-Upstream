@@ -2415,7 +2415,7 @@
   internal(VirtualList, "List");
 
   /** settingSpec(id): one of the mod's declared settings as its row takes it ({ id, type, label, help, options, min, max,
-   *  step, unit, maxLength, secret, restart }), null for an id its manifest does not declare: the kit's SettingRow reads it */
+   *  step, unit, maxLength, secret, restart, confirm, cancel }), null for an id its manifest does not declare: the kit's SettingRow reads it */
   function settingSpec(id) {
     return JSONC.parse(native.settings.spec(StringC(id)));
   }
@@ -2425,6 +2425,12 @@
    *  a lock shows, null for its own), null while the game cannot say: the kit's SettingRow reads it each frame */
   function settingState(id) {
     return JSONC.parse(native.settings.state(StringC(id)));
+  }
+
+  /** pressSetting(id): the player's press of one of the mod's own buttons: null once taken, else why it was not (locked,
+   *  no such button); the kit's SettingRow makes it, and settings.pressed tells it */
+  function pressSetting(id) {
+    return native.settings.press(StringC(id));
   }
 
   /** measure(text, style?): text's size as the game lays it out ({ width, height }, virtual px): its fonts, its
@@ -3084,7 +3090,7 @@
 
   // (UI's: docs/modding/ui.md; its kit is longshot/ui/kit, TypeScript over these)
   const ui = {
-    h, Fragment, mount, createPausePage, PauseMenu, memo, share: shareValue, styles, measure, settingSpec, settingState,
+    h, Fragment, mount, createPausePage, PauseMenu, memo, share: shareValue, styles, measure, settingSpec, settingState, pressSetting,
     useState, useReducer, useRef, useMemo, useEffect, useGame, useSetting, useEvent, useHost, useSyncExternalStore, useFrame,
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,

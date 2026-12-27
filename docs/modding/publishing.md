@@ -230,7 +230,8 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 - `v` is 1. **A key the reader does not know is ignored**, so the format can grow without leaving the builders
   players have behind (a change they must not misread is a new `v`). Builders before this rule refuse an index with a
   key they don't know, the whole index: a field is written into an index only once every builder players still use
-  reads it (LongshotMods' `build_index.py` holds `requires` and `game_builds` back until then).
+  reads it. `requires` and `game_builds` are written now: the builder offers a player no version whose `requires` their
+  Longshot lacks.
 - A mod's `id` is its manifest's; `name`, `summary`, `description`, `source_code`, `tags`, `icon`, `screenshots` and
   `updated` are optional: what a list shows before the mod is installed (the builder downloads the pictures, capped in
   size, and the game never fetches anything itself). The signed index describes the newest live version.

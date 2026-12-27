@@ -1693,6 +1693,19 @@ impl Services {
         RowIndex::of(&self.menu_rows()).placed(key).cloned()
     }
 
+    /// The placed row `key` of player's mod `id`, or with `None` of Longshot's own: a player's mod may name a setting as
+    /// Longshot names one of its own (`restart`), and a press must never reach the other's.
+    fn row_of(&self, id: Option<&str>, key: &str) -> Option<MenuRow> {
+        self.menu_rows()
+            .iter()
+            .find(|r| {
+                r.key == key
+                    && placed(r)
+                    && id.map_or_else(|| crate::settings::pack::shared(&r.mod_id), |id| r.mod_id == id)
+            })
+            .cloned()
+    }
+
     /// The facts the rows read now ([`super::settings_push::Fact`]): plain copies of the renderer's status and the
     /// start's values.
     fn row_facts(&self) -> super::settings_push::Facts {
@@ -2154,8 +2167,23 @@ impl SettingsHostApi for Services {
         Ok(())
     }
 
-    fn press(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
-        let lock = self.service_row(key).filter(|r| !r.locked.is_empty());
+    fn press(&self, _cx: &mut CallCx<'_>, key: &str, mod_id: Option<&str>, promise: Promise) -> ApiResult<()> {
+        if let Some(id) = mod_id.filter(|id| !id.is_empty() && !crate::settings::pack::shared(id)) {
+            // (a player's mod's button: its own row alone, none of what Longshot's keys below do)
+            match self.row_of(Some(id), key).filter(|r| r.kind == SettingKind::Button) {
+                Some(row) if !row.locked.is_empty() => promise.reject(locked(&row)),
+                Some(row) => {
+                    self.settings.borrow().menu().set(&row.mod_id, &row.key, SettingValue::None);
+                    promise.resolve(Value::Bool(true));
+                }
+                None => {
+                    promise.reject(ApiError::settings_host("unknown_row", format!("{id} has no button \"{key}\".")))
+                }
+            }
+            return Ok(());
+        }
+        let own = self.row_of(None, key);
+        let lock = own.clone().filter(|r| !r.locked.is_empty());
         if let Some(row) = lock {
             promise.reject(locked(&row));
         } else if super::recordings::owns(key) {
@@ -2173,8 +2201,8 @@ impl SettingsHostApi for Services {
         } else if self.hosts().at_start.as_ref().is_some_and(|a| a.reset_view_distance(key) || a.reset_fog_layer(key)) {
             self.refresh_menu_settings();
             promise.resolve(Value::Bool(true));
-        } else if let Some((row, button)) = self
-            .service_row(key)
+        } else if let Some((row, button)) = own
+            .clone()
             .filter(|r| matches!(r.kind, SettingKind::Binding { .. }))
             .and_then(|r| Some((r, hb::button_of(key)?)))
         {
@@ -2203,7 +2231,7 @@ impl SettingsHostApi for Services {
         } else if link::action(link::Action::Press(key)) == 1 {
             // (the renderer's buttons: its RENDERER_ACTION table)
             promise.resolve(Value::Bool(true));
-        } else if let Some(row) = self.service_row(key).filter(|r| r.kind == SettingKind::Button) {
+        } else if let Some(row) = own.filter(|r| r.kind == SettingKind::Button) {
             // (a button that closes the menu: closed before the mod hears the press, so what it opens shows over the game)
             if row.native.closes_menu {
                 let _ = link::action(link::Action::Close);
@@ -2565,18 +2593,93 @@ mod tests {
         asked();
         // (set A then press, no frame between: the queued edit's tag)
         SettingsHostApi::set(&services, &mut cx, "nfc_tag", 1, settlements.promise(1)).expect("set");
-        SettingsHostApi::press(&services, &mut cx, "tap_tag", settlements.promise(2)).expect("press");
+        SettingsHostApi::press(&services, &mut cx, "tap_tag", None, settlements.promise(2)).expect("press");
         assert_eq!(asked(), ["tap 0"], "set, then press: the tag just set");
         // (the edit committed, a second one queued: the newest again)
         services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
         SettingsHostApi::set(&services, &mut cx, "nfc_tag", 2, settlements.promise(3)).expect("set");
-        SettingsHostApi::press(&services, &mut cx, "tap_tag", settlements.promise(4)).expect("press");
+        SettingsHostApi::press(&services, &mut cx, "tap_tag", None, settlements.promise(4)).expect("press");
         assert_eq!(asked(), ["tap 1"]);
         services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
-        SettingsHostApi::press(&services, &mut cx, "tap_tag", settlements.promise(5)).expect("press");
+        SettingsHostApi::press(&services, &mut cx, "tap_tag", None, settlements.promise(5)).expect("press");
         assert_eq!(asked(), ["tap 1"], "committed: the held value");
         CAPS_WINDOW_HERE.with(|w| w.set(false));
         fake_set(None, None);
+    }
+
+    /// A player's mod may name its button as Longshot names one of its own (`restart`): each press reaches the one whose
+    /// mod it gives, or with none Longshot's, whatever order the mods' ids sort in.
+    #[test]
+    fn a_players_button_named_as_longshots_is_told_apart_by_its_mod() {
+        use crate::manifest::{Reader, parse};
+        use crate::settings::options::MemOptions;
+
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        *services.settings.borrow_mut() =
+            crate::settings::service::Settings::new(Arc::new(MemOptions::default()), Box::new(|_, _| None));
+        let man = |id: &str| {
+            let text = format!(
+                r#"{{"id":"{id}","name":"M","version":"1.0.0","api":"0.1","runtime":"js","entry":"main.js",
+                "game":{{"builds":["*"]}},"settings":[
+                {{"id":"restart","type":"button","label":"Restart the run","place":{{"tab":"gameplay"}}}}]}}"#
+            );
+            Arc::new(parse(text.as_bytes(), Reader::Player).expect("a manifest"))
+        };
+        // (Longshot's own Restart, as the gameplay mod declares it, between the two in the ids' order)
+        let path = format!("{}/../../mods/gameplay/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let own = crate::manifest::parse_toml(&std::fs::read(path).expect("gameplay mod.toml"), Reader::System)
+            .expect("parse");
+        let decls: Vec<_> = own.settings.iter().map(crate::settings::decl::decl_of).collect();
+        assert!(decls.iter().any(|d| d.key == "restart"), "the key they share");
+        services.settings.borrow_mut().declare_native(
+            "system/gameplay",
+            crate::manifest::Version::new(1, 0, 0),
+            &decls,
+        );
+        let running: Vec<(String, _)> = ["aaa/run", "zzz/run"].map(|id| (id.to_owned(), man(id))).into();
+        for (id, m) in &running {
+            services.settings.borrow_mut().attach(&main, &mut services.storage.borrow_mut(), id, m);
+        }
+        let told = || -> Vec<String> {
+            let mut s = services.settings.borrow_mut();
+            let fired = s.fire(&main, &mut services.storage.borrow_mut(), &running);
+            fired.into_iter().filter(|f| f.1 == "settings.pressed").map(|f| f.0).collect()
+        };
+        told();
+        let _ = host_sys::settings_link::fake_take_actions();
+        struct NoHost;
+        impl crate::call::CallHost for NoHost {
+            fn promise(&mut self) -> Promise {
+                unreachable!()
+            }
+            fn call_now(&mut self, _: crate::CallbackId) -> ApiResult<Value> {
+                unreachable!()
+            }
+            fn keep(&mut self, _: crate::CallbackId) {}
+            fn release(&mut self, _: crate::CallbackId) {}
+            fn charge(&mut self, _: usize) -> Option<crate::call::HeapCharge> {
+                None
+            }
+            fn fault(&mut self, _: &str, _: &str) {}
+        }
+        let menu = ModId::new("system/menu");
+        let mut host = NoHost;
+        let mut cx = CallCx::on_main(&main, &menu, &mut host);
+        let settlements = Arc::new(crate::call::Settlements::default());
+        let mut press = |id: Option<&str>, n: u64| {
+            SettingsHostApi::press(&services, &mut cx, "restart", id, settlements.promise(n)).expect("press");
+            (host_sys::settings_link::fake_take_actions(), told())
+        };
+        let none: Vec<String> = Vec::new();
+        assert_eq!(press(Some("zzz/run"), 1), (none.clone(), vec!["zzz/run".to_owned()]));
+        assert_eq!(press(Some("aaa/run"), 2), (none.clone(), vec!["aaa/run".to_owned()]));
+        assert_eq!(press(Some("nobody/here"), 3), (none.clone(), none.clone()), "no such mod: never another's");
+        for own in [None, Some(""), Some("system/gameplay")] {
+            assert_eq!(press(own, 4), (vec!["Press(\"restart\")".to_owned()], none.clone()), "{own:?}: Longshot's");
+        }
     }
 
     #[test]

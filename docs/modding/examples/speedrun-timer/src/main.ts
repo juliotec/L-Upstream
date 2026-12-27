@@ -5,6 +5,7 @@
 
 import { frame, update, state } from "longshot/game";
 import log from "longshot/log";
+import { pressed } from "longshot/settings";
 
 interface Split {
   area: string;
@@ -41,6 +42,14 @@ function endRun(): void {
   splits = [];
   perArea = new Map();
 }
+
+// The mod's button "Start a new run" (mod.toml), once the player has answered yes to its question.
+pressed.on("new_run", () => {
+  splits = [];
+  perArea = new Map();
+  seconds = 0;
+  log.info("a new run");
+});
 
 // `frame` comes first in a frame and carries the real time since the last one: count it here...
 frame.on((e) => {

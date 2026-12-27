@@ -843,6 +843,56 @@ export default {
     assert.deepEqual(notices(game), ["1 mod did not load. See why in the Mods tab."]);
   },
 
+  "a mod's button is pressed from its row, after its question when it has one": async (game: Game, assert: Assert) => {
+    const row = (more: object) => ({ kind: "button", key: "clear", label: "Clear times", help: "Clears them.", ...more });
+    const put = (more: object, status = "running") => ({ mods: [{ id: "local/times", name: "Times",
+      page: { status, settings: [row(more), { kind: "toggle", key: "on", label: "On" }] } }] });
+    await start(game, put({}));
+    await press(game, "local/times");
+    game.modsTab.edits();
+    await press(game, "@setting:clear");
+    assert.deepEqual(game.modsTab.edits(), ["press local/times clear"], "no question: pressed at once");
+
+    // (Cancel first, which presses nothing; the focus's own ways are ui-cases' test's, on a page hosted)
+    game.modsTab.put(put({ confirm: "Clear every time?" }));
+    await drawn(game);
+    await press(game, "@setting:clear");
+    assert.equal(all(game, "Clear every time?").length, 1, "asked in the row's place");
+    assert.ok(!keys(game).includes("@setting:clear"));
+    assert.equal(key(game, "@answer:no").props.autoFocus, true, "Cancel takes the focus");
+    await press(game, "@answer:no");
+    assert.deepEqual(game.modsTab.edits(), [], "not pressed");
+    await press(game, "@setting:clear");
+    await press(game, "@answer:yes");
+    assert.deepEqual(game.modsTab.edits(), ["press local/times clear"]);
+
+    // (locked while it asks: the question goes, and does not come back once unlocked)
+    await press(game, "@setting:clear");
+    game.modsTab.put(put({ confirm: "Clear every time?", locked: "Only in play." }));
+    await drawn(game);
+    assert.equal(all(game, "Clear every time?").length, 0);
+    assert.ok(key(game, "@setting:clear").props.disabled);
+    assert.match(key(game, "@setting:clear").props.help, /Only in play\.$/);
+    game.modsTab.put(put({ confirm: "Clear every time?" }));
+    await drawn(game);
+    assert.equal(all(game, "Clear every time?").length, 0);
+  },
+
+  "a button of a mod that does not run says so; Longshot's own mods' are not on their pages": async (game: Game,
+    assert: Assert) => {
+    const settings = [{ kind: "button", key: "clear", label: "Clear times", help: "Clears them.", editable: false }];
+    await start(game, { mods: [{ id: "local/times", name: "Times", page: { status: "stopped", settings } },
+      { id: "system/own", name: "Own", system: true, page: { settings: [{ ...settings[0], editable: true }] } }] });
+    await press(game, "local/times");
+    const b = key(game, "@setting:clear");
+    assert.ok(b.props.disabled);
+    assert.equal(b.props.help, "Clears them.\n\nThis button works only while the mod is running.");
+    await press(game, "@back");
+    await press(game, "@section:@builtin");
+    await press(game, "system/own");
+    assert.ok(!keys(game).includes("@setting:clear"));
+  },
+
   "no notice when every mod started": async (game: Game, assert: Assert) => {
     game.modsTab.put({ startupFailed: 0, mods: [{ id: "local/stopped", name: "Stopped", page: { status: "notLoaded" } }] });
     game.enterMap("test-field");

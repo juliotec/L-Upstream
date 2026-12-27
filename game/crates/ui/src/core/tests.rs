@@ -9529,6 +9529,31 @@ fn a_far_row_of_a_mods_list_is_brought_into_the_menus_view() {
     assert!(m.whole((3, 139)));
 }
 
+/// Back on an ActionRow's question in a mod's own window is its No, the window left open; a window with `@no` and
+/// `@yes` buttons of its own is closed by Back, as it always was.
+#[test]
+fn back_in_a_mods_window_is_an_action_rows_no_and_closes_any_other() {
+    for (no, yes, asks) in [("@answer:no", "@answer:yes", true), ("@no", "@yes", false)] {
+        for at in [3, 4] {
+            let mut u = Ui::new();
+            u.commit(json!([
+                ["create", 1, "Window", {"title": "W", "onClose": true}], ["create", 2, "Box", null],
+                ["create", 3, "Pressable", {"onPress": true, "focusKey": no, "autoFocus": true}],
+                ["create", 4, "Pressable", {"onPress": true, "focusKey": yes}],
+                ["insert", 1, 2, 0], ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["mount", 1, "window", {"focus": true}]
+            ]));
+            u.tick(&Input::default());
+            u.core.set_focus(Some((1, at)));
+            u.core.take_events();
+            u.tick(&Input { nav: navb::BACK, ..Input::default() });
+            let told = u.core.take_events();
+            let pressed: Vec<u32> = told.iter().filter(|e| e.kind == Ev::Press).map(|e| e.node).collect();
+            assert_eq!(pressed, if asks { vec![3] } else { vec![] }, "{no} from {at}");
+            assert_eq!(told.iter().any(|e| e.kind == Ev::Close), !asks, "{no} from {at}");
+        }
+    }
+}
+
 /// #4481: Back on a sub-page of a mod's own page presses that page's Back, not the Mods tab's; from the tab's own rows
 /// it presses the tab's. A mod's Back that is disabled or hears no press never takes it, and one that does nothing
 /// keeps no one there: the tab's rows are a direction away.
@@ -9562,6 +9587,34 @@ fn back_on_a_mods_sub_page_presses_the_pages_own_back() {
     let mut m = ModPage::new(vec![json!(["create", 20, "Pressable", no]), json!(["insert", 1, 20, 0])]);
     m.u.core.set_focus(Some((3, 20)));
     assert_eq!(m.back(), Some((3, 20)), "its No before the tab's Back");
+
+    // (two rows' questions asked in place, each its Yes and No in a box: Back from either answer is that one's No,
+    //  before the page's own Back; from another row the page's)
+    let ask = |at: u32, no: Value| {
+        vec![
+            json!(["create", at, "Box", {"style": 1}]),
+            json!(["create", at + 1, "Pressable", no]),
+            json!(["create", at + 2, "Pressable", {"onPress": true, "style": 2, "focusKey": "@answer:yes"}]),
+            json!(["insert", at, at + 1, 0]),
+            json!(["insert", at, at + 2, 0]),
+            json!(["insert", 1, at, 0]),
+        ]
+    };
+    let no = json!({"onPress": true, "style": 2, "focusKey": "@answer:no"});
+    let mut page = sub(heard.clone());
+    page.extend(ask(40, no.clone()));
+    page.extend(ask(50, no));
+    let mut m = ModPage::new(page);
+    for (at, to) in [(41, 41), (42, 41), (51, 51), (52, 51), (105, 20)] {
+        m.u.core.set_focus(Some((3, at)));
+        assert_eq!(m.back(), Some((3, to)), "from {at}");
+    }
+    // (a No that is disabled takes none: the page's Back)
+    let mut page = sub(heard.clone());
+    page.extend(ask(40, json!({"onPress": true, "disabled": true, "style": 2, "focusKey": "@answer:no"})));
+    let mut m = ModPage::new(page);
+    m.u.core.set_focus(Some((3, 42)));
+    assert_eq!(m.back(), Some((3, 20)));
 
     // (a page of nothing but a Back whose handler does nothing)
     let mut m = ModPage::new(vec![json!(["create", 20, "Pressable", heard]), json!(["insert", 1, 20, 0])]);

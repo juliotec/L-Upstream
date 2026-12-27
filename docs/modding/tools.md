@@ -847,7 +847,8 @@ and `manifest` `null`. Only `build-state` needs the game: on a profile not set u
   `presetChanged` is `true` on a preset's row whose option chosen fills in a row that now differs from it; `group`
   is the tab the row goes in on
   a launcher's page and `heading` its heading there, or `null`, and `developer`, `experimental` and `readOnly` are `true`
-  or `false` (a `readOnly` row is not `editable`, and its `--set` is refused) ([A launcher's
+  or `false` (a `readOnly` row is not `editable`, and its `--set` is refused; so is a `button`'s, whose `value` is `null`:
+  it is pressed in the game) ([A launcher's
   layout](settings.md#a-launchers-layout)). A choice setting's `value` is
   the index of its option (0 for the first), and `text` is that option's label, read-only; every other setting's `text`
   is its value as the menu shows it (a slider's or a number's at its default aside, as above). A `--set` value is JSON (`true`, `3`, `"#ff0000"`, `{"key": "F1", "pad": null}`),

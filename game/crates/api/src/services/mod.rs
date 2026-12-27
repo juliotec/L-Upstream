@@ -584,7 +584,8 @@ impl Services {
             .collect()
     }
 
-    /// `settings.changed` and `settings.readChanged` (orders 12 and 13, each change's together) then
+    /// `settings.changed`, `settings.pressed` and `settings.readChanged` (orders 12, 49 and 13, each change's together, in
+    /// the player's order) then
     /// `permissions.changed` (order 14), after `update`.
     pub fn changed_events(&mut self, main: &MainThread) -> Vec<Outgoing> {
         let (manifests, running) = (&self.manifests, &self.running);
@@ -657,6 +658,25 @@ impl Services {
         let save = m.setting(key).is_some_and(|(_, s)| s.scope == Scope::Save);
         let editable = !save || (self.runs(&ModId::new(id)) && self.storage.get_mut().save_open());
         self.settings.get_mut().player_set(self.storage.get_mut(), id, &m, key, json, editable)
+    }
+
+    /// The player pressed player's mod `id`'s button `key`, in the Mods tab or a `<SettingRow>` of the mod's: told to it
+    /// at the next settings point. `Err` says why not: Longshot's own mod, no such button, locked, not running, or the
+    /// settings or the storage in use (a call from inside theirs).
+    pub fn setting_press(&self, id: &str, key: &str) -> Result<(), String> {
+        if crate::settings::pack::shared(id) {
+            return Err(format!("{id} is Longshot's own: its buttons are the Insert menu's"));
+        }
+        let busy = || "the settings are in use".to_owned();
+        let mut settings = self.settings.try_borrow_mut().map_err(|_| busy())?;
+        let storage = self.storage.try_borrow().map_err(|_| busy())?;
+        settings.press(&storage, id, key)
+    }
+
+    /// A text of the Insert menu's own in the menu's language, for a control the kit draws in a mod's page ("Cancel").
+    #[must_use]
+    pub fn menu_word(&self, text: &str) -> String {
+        self.manifest_words(&ModId::new("system/menu"), None).of(text)
     }
 
     /// As [`Services::menu_setting`], for a value the player stored before the game started (a test's start

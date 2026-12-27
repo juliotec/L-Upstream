@@ -7,7 +7,7 @@
 
 import benchmark from "longshot/benchmark";
 import log from "longshot/log";
-import settings, { changed } from "longshot/settings";
+import settings, { pressed } from "longshot/settings";
 import storage from "longshot/storage";
 import { after } from "longshot/time";
 import { showResults, showStopped } from "./results.tsx";
@@ -25,14 +25,14 @@ if (run) {
   // (whatever goes wrong ends the run: never a run left waiting)
   drive(run).catch((e: unknown) => { stopRun(run, `The benchmark failed: ${String(e)}`); });
 } else {
-  changed.on("run_benchmark", () => {
+  pressed.on("run_benchmark", () => {
     const v: unknown = settings.get("benchmark_preset");
     if (!benchmark.request(1, presetOf(typeof v === "number" ? v : 2)))
       log.warn("benchmark: the game could not start again into the benchmark");
   });
   // (Last results shown only once a run has left some: the history only grows in a benchmark run, before this start)
   settings.set("benchmark_has_results", newest() !== null);
-  changed.on("last_benchmark", () => {
+  pressed.on("last_benchmark", () => {
     const r = newest();
     if (r)
       showResults(r);

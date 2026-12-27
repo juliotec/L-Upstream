@@ -7,6 +7,7 @@ api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
 permissions = ["state.read", "ui.hud", "ui.window", "ui.settings"]
+requires = ["settings.pressed"]
 
 [game]
 builds = ["*"]
@@ -16,6 +17,19 @@ id = "case"
 type = "text"
 label = "Case"
 default = "idle"
+
+# (SettingRow's buttons: one pressed at once, one that asks first)
+[[settings]]
+id = "ping"
+type = "button"
+label = "Ping"
+
+[[settings]]
+id = "wipe"
+type = "button"
+label = "Wipe"
+help = "Wipes it."
+confirm = "Wipe everything?"
 
 [[settings]]
 id = "loud"

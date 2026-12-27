@@ -60,7 +60,7 @@ const RESERVED: &str = "and break do else elseif end false for function goto if 
     then on off";
 /// Type names the outputs already use, or that would shadow a JavaScript global in the declarations.
 const RESERVED_TYPES: &str = "Feature Permission ErrorName Subscription Event Opt RequiredFeatures Module Value
-    ModSettings SettingId SettingValue KeybindValue Draft DeepMutable Handle Object Function Array String Number
+    ModSettings SettingId ButtonId SettingValue KeybindValue Draft DeepMutable Handle Object Function Array String Number
     Boolean Symbol BigInt Error Promise Map Set WeakMap WeakSet WeakRef RegExp Date JSON Math Reflect Proxy ArrayBuffer
     DataView Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float32Array Float64Array Iterator
     Record Partial Readonly ErrorOptions InternalError TypeError RangeError SyntaxError ReferenceError EvalError
@@ -389,8 +389,11 @@ impl Ctx<'_> {
             if variadic && !last {
                 return fail(&pw, "only the last parameter can be variadic");
             }
-            if optional && (!last || !matches!(t, Type::Record(_)) || variadic) {
-                return fail(&pw, "only the last parameter, an options record, can be optional (optional = true)");
+            if optional && (!last || !matches!(t, Type::Record(_) | Type::String) || variadic) {
+                return fail(
+                    &pw,
+                    "only the last parameter, an options record or a string, can be optional (optional = true)",
+                );
             }
             if variadic && t != Type::Value {
                 return fail(&pw, "only a 'value' parameter can be variadic (log's parts)");
@@ -1465,8 +1468,10 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             // (filter_ids: on() takes the payload's ids it is told of first, of this TypeScript type)
             let filter_ids = match e.get("filter_ids") {
                 None => None,
-                Some(Tv::String(t)) if filter.is_none() && !t.is_empty() => Some(t.clone()),
-                Some(_) => return fail(at, "filter_ids is the ids' TypeScript type, on an event with no filter"),
+                Some(Tv::String(t)) if filter.is_none() && ["SettingId", "ButtonId"].contains(&t.as_str()) => {
+                    Some(t.clone())
+                }
+                Some(_) => return fail(at, "filter_ids is SettingId or ButtonId, on an event with no filter"),
             };
             // (the module longshot's own event, `stopping`, is named alone, as its functions are)
             let path = if ns == ROOT_NS { ename.clone() } else { format!("{ns}.{ename}") };

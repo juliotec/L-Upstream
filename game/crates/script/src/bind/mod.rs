@@ -15,7 +15,7 @@
 pub(crate) mod tables;
 pub(crate) mod values;
 
-use api::bindings::ApiServices;
+use api::bindings::{ApiServices, IdsOf};
 use api::call::{CallCx, CallHost, Promise, Settled};
 use api::error::{ApiError, ApiResult, ErrorClass};
 use api::value::{Handle, Json};
@@ -490,10 +490,11 @@ pub(crate) fn filter_takes(matcher: Option<&Value>, payload: &Value) -> bool {
     })
 }
 
-/// An id filter's ids (`on(ids, listener)` of an event with `filter_ids`, `settings.changed`): a string or an array of strings, each a
-/// setting the mod declares; else ArgumentError, or UnknownNameError naming the id, when the subscribe is made, so a
-/// typo is said at once and not by a listener that never runs.
-fn id_filter(m: &ModState, what: &str, v: &Val) -> JsResult<Value> {
+/// An id filter's ids (`on(ids, listener)` of an event with `filter_ids`, `settings.changed` or `settings.pressed`): a
+/// string or an array of strings, each a setting the mod declares, of the kind the event tells (`of`: a button's presses,
+/// another's changes); else ArgumentError, or UnknownNameError naming the id, when the subscribe is made, so a typo or
+/// the wrong event is said at once and not by a listener that never runs.
+fn id_filter(m: &ModState, what: &str, of: IdsOf, v: &Val) -> JsResult<Value> {
     let cx = &m.cx;
     let arg_err = |msg: String| throw_error(m, ErrorClass::Argument, &msg, &[]);
     let mut ids = Vec::new();
@@ -514,13 +515,27 @@ fn id_filter(m: &ModState, what: &str, v: &Val) -> JsResult<Value> {
     } else {
         return Err(arg_err(format!("{what}: its first argument is a listener, or the ids it is told of")));
     }
-    let unknown = m.shared.full.with(|s| {
-        let manifest = s.and_then(|s| s.manifest(m.id.as_str()))?;
-        ids.iter().find(|id| manifest.setting(id).is_none()).cloned()
-    });
+    let (unknown, other) = m
+        .shared
+        .full
+        .with(|s| {
+            let manifest = s.and_then(|s| s.manifest(m.id.as_str()))?;
+            let button = |id: &str| manifest.setting(id).map(|(_, s)| s.kind == api::manifest::SettingType::Button);
+            let unknown = ids.iter().find(|id| button(id).is_none()).cloned();
+            Some((unknown, ids.iter().find(|id| button(id) == Some(of == IdsOf::Settings)).cloned()))
+        })
+        .unwrap_or_default();
     if let Some(id) = unknown {
         let msg = format!("{what}: \"{id}\" is not one of the mod's settings (its mod.toml's \"settings\")");
         return Err(throw_error(m, ErrorClass::UnknownName, &msg, &[]));
+    }
+    if let Some(id) = other {
+        return Err(arg_err(match of {
+            IdsOf::Settings => {
+                format!("{what}: \"{id}\" is a button, which has no value: settings.pressed tells its presses")
+            }
+            IdsOf::Buttons => format!("{what}: \"{id}\" is not a button: settings.changed tells its changes"),
+        }));
     }
     Ok(Value::List(ids.into_iter().map(Value::String).collect()))
 }
@@ -533,8 +548,9 @@ fn api_on(m: &ModState, ei: usize, args: &[Val]) -> JsResult<Val> {
     let ev = &t.events[ei];
     let what = t.member_what(ev.ns, ev.name, ".on()");
     sub_enter(m, &what, ev.permission, ev.feature)?;
-    if ev.filter_ids && args.first().is_some_and(|a| !cx.is_function(a) && !cx.is_undefined(a)) {
-        let ids = id_filter(m, &what, &args[0])?;
+    if let Some(of) = ev.filter_ids.filter(|_| args.first().is_some_and(|a| !cx.is_function(a) && !cx.is_undefined(a)))
+    {
+        let ids = id_filter(m, &what, of, &args[0])?;
         no_options(m, &what, &args[1..])?;
         let mut sub = plain_sub(SubKind::Event(ei), &args[1]);
         sub.matcher = Some(ids);
@@ -1362,9 +1378,14 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
     if argv.len() > ARGS {
         return Err(throw_error(m, ErrorClass::Argument, &format!("{what}: more than {ARGS} arguments"), &[]));
     }
-    // a trailing options record given as undefined is left out (grant(item, undefined) is grant(item))
+    // a trailing options record, or another last argument that may be left out, given as undefined is left out
+    // (grant(item, undefined) is grant(item))
     let mut argc = argv.len();
-    if argc > 0 && argc <= 32 && (f.record_args >> (argc - 1)) & 1 == 1 && cx.is_undefined(&argv[argc - 1]) {
+    if argc > 0
+        && argc <= 32
+        && ((f.record_args | f.optional_args) >> (argc - 1)) & 1 == 1
+        && cx.is_undefined(&argv[argc - 1])
+    {
         argc -= 1;
     }
     let CallArgs { mut vals, off, refused, cb } = call_args(m, f, this_handle, &argv[..argc], what)?;
@@ -1939,7 +1960,7 @@ mod tests {
             handle: None,
             to_mod: false,
             filter: required.then_some(tables::EventFilter { name: "F", parse: None, required }),
-            filter_ids: false,
+            filter_ids: None,
         };
         let m = runtime_with("globalThis.on = () => {};\n", vec![ev("a", false), ev("b", false), ev("w", true)]);
         let f = m.cx.get(&m.cx.global(), "on").expect("the global");
@@ -2116,6 +2137,7 @@ mod tests {
             dispose: false,
             json_args: 0,
             record_args: 0,
+            optional_args: 0,
             call,
         };
         let fake = tables::fake::tables(

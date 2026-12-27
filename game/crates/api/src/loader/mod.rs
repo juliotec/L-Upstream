@@ -4291,6 +4291,10 @@ impl Loader {
                     ));
                 }
             }
+            Edit::Press { id, key } => match services.setting_press(&id, &key) {
+                Ok(()) => log(&format!("mods: {id}: the player pressed {key}")),
+                Err(why) => log(&format!("mods: {id}: the press of {key} came to nothing: {why}")),
+            },
             Edit::Permission { id, name, on } => {
                 if !on {
                     services.title_menu_revoked(&id, &name);

@@ -6,11 +6,19 @@ file = "game/crates/game-core/src/menus.rs"
 has = ["pub fn focus(screen: u64, pane: u64, lr: u64) {", "if !MOUSE_MENUS {", "host_sys::input::clear_toggles();"]
 why = "the pause menu's focus drops Hold/Toggle's latch where the menus have no mouse (Linux)"
 
-# (test_menu_locked_button, #1633: press's first branch refuses a locked row, before any press runs)
+# (test_menu_locked_button, #1633: press's first branch refuses a locked row, before any press runs: a player's mod's
+# button's own, then every other's)
 [[rule]]
 file = "game/crates/api/src/services/settings_host.rs"
-has = ["""fn press(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
-        let lock = self.service_row(key).filter(|r| !r.locked.is_empty());
+has = ["""fn press(&self, _cx: &mut CallCx<'_>, key: &str, mod_id: Option<&str>, promise: Promise) -> ApiResult<()> {
+        if let Some(id) = mod_id.filter(|id| !id.is_empty() && !crate::settings::pack::shared(id)) {
+            // (a player's mod's button: its own row alone, none of what Longshot's keys below do)
+            match self.row_of(Some(id), key).filter(|r| r.kind == SettingKind::Button) {
+                Some(row) if !row.locked.is_empty() => promise.reject(locked(&row)),
+                Some(row) => {""", """            return Ok(());
+        }
+        let own = self.row_of(None, key);
+        let lock = own.clone().filter(|r| !r.locked.is_empty());
         if let Some(row) = lock {
             promise.reject(locked(&row));
         } else if """]

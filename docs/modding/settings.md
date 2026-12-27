@@ -77,7 +77,7 @@ At most 512 settings. Every setting has:
 | Field | Required | What it is |
 |---|---|---|
 | `id` | yes | A lower-case letter, then letters, digits and `_` (and `-` with a `store`), at most 64; unique in the mod. What `get` and `set` take, and with `store = "options"` its key in the player's `settings.toml`, under the mod's id |
-| `type` | yes | `toggle`, `choice`, `slider`, `number`, `text`, `keybind` or `color` |
+| `type` | yes | `toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color` or `button` ([Buttons](#buttons)) |
 | `label` | yes | Its row's name, one line of 1 to 128 bytes, no line break or other control character; in the Mods tab, in the player's language from the mod's `strings/` ([In the player's language](#in-the-players-language)) |
 | `help` | no | What the help box says when its row is selected, up to 1024 bytes; it may have [line breaks](manifest.md#line-breaks) (a blank line between paragraphs); in the Mods tab, translated as `label` is |
 | `scope` | no | Where its value is kept: `global`, `profile` (the default) or `save` ([Scopes](#scopes)) |
@@ -97,10 +97,11 @@ At most 512 settings. Every setting has:
 | `developer` | no | `true`: a developer's or a test's row, which a launcher shows only when the player asks for those rows (not `hidden`, the built-in area mods' own field: a setting with no row) |
 | `experimental` | no | `true`: not yet well tested; a launcher's row carries a badge saying so |
 | `heading` | no | A small heading inside its tab on a launcher's page, one line of 1 to 64 characters (`"Doors"`), drawn before the first of a run of rows with it |
+| `confirm` | no | (button) the question asked before it is pressed, up to 1024 bytes, translated as `label` is: Cancel, chosen first, and the button's label as its yes |
 | `readOnly` | no | `true`: the mod writes it (`settings.set`) and the player only reads it: a launcher shows its value to copy, the Mods tab's row is greyed out, and the player's changes are refused (`mod settings` too). Not with `place` |
 | `renamedFrom` | no | Its old id, or a list of them (newest first), after a rename: a value saved under an old id, and none under its id, is read as this setting's, then saved under its id |
 | `legacyId` | no | (Longshot's own system mods only, until input movies name settings by key) its old option number, which an input movie recorded before holds |
-| `abi`, `needs`, `choiceNeeds`, `choicesFrom`, `codec`, `first`, `shownIn`, `verb`, `confirm`, `closesMenu`, `stopsAtEnds`, `wraps`, `commitOnRelease` | no | (Longshot's own area mods only: [The engine's settings](#the-engines-settings)) a player's mod that gives one is refused |
+| `abi`, `needs`, `choiceNeeds`, `choicesFrom`, `codec`, `first`, `shownIn`, `verb`, `closesMenu`, `stopsAtEnds`, `wraps`, `commitOnRelease` | no | (Longshot's own area mods only: [The engine's settings](#the-engines-settings)) a player's mod that gives one is refused |
 
 and the fields of its type (a field of another type is refused, so a typo does not go unnoticed; fields the reader does
 not know are kept for later versions):
@@ -116,6 +117,47 @@ not know are kept for later versions):
 | `color` | `"#rrggbb"` (kept in lower case) | | `"#ffffff"` |
 
 A default must be one of its setting's values, or the manifest is refused and the mod stays off, saying which setting.
+
+### Buttons
+
+A setting of `type = "button"` is a row the player presses, for something the mod does rather than a value it keeps:
+
+```toml
+permissions = ["storage"]          # for what this one does: a button itself needs none
+requires = ["settings.pressed"]
+
+[[settings]]
+id = "clear_times"
+type = "button"
+label = "Clear the best times"
+help = "Every best time of every course."
+confirm = "Clear every best time?"
+```
+
+```ts
+import { pressed } from "longshot/settings";
+import { global } from "longshot/storage";
+
+pressed.on("clear_times", () => global.remove("times"));
+```
+
+It is pressed with the mouse, the keyboard or a controller, on the mod's page of the Mods tab, in the Insert menu when it
+has a `place`, and in a `<SettingRow id="clear_times">` of the mod's own page. With a `confirm` the player is asked first,
+and the mod hears only a yes. `pressed.on(fn)` hears every button of the mod's, `pressed.on(["a", "b"], fn)` some. A press
+comes in its order with the `changed` events: a slider moved and then a button pressed are told so, even in one frame;
+two presses of one button within a frame are told once.
+
+- **It has no value.** `settings.get` of it is `null` and `settings.set` is `ArgumentError`; `changed` never tells it, and
+  `changed.on("clear_times", fn)` is `ArgumentError`, as `pressed.on` of a setting that is no button is. So `default`,
+  `store`, `scope`, `restart`, `lockedBy`, `presetValues`, `presetExempt`, `readOnly` and `renamedFrom` are refused with it,
+  and one of the mod's settings may not name it in `shownIf` or `lockedBy` (another mod's counts as off there).
+- **Only a mod that runs hears it.** The row is greyed out while its mod is off or stopped, and a press is never kept for
+  later. A mod with no code (`entry`) may not declare one.
+- **The game may be paused, or on its title screen.** A button that needs a playthrough or play is locked meanwhile with
+  [`setLocked`](#locking-a-row), which also says why.
+- **`requires = ["settings.pressed"]`** keeps the mod off a Longshot older than buttons, which refuses the setting.
+
+In a test, `game.pressSetting("clear_times")` presses it, its question answered yes.
 
 ### The options file
 
@@ -164,7 +206,9 @@ settings. The game saves and the mods' other stored data stay in place.
 A setting with a `place` is also a row of the Insert menu, in that tab and section, beside Longshot's own, with its
 `label`, `help`, `hints` and `defaultText`; `shownIf` hides it while another setting is off, `lockedBy` locks it while
 another is on, and `presetExempt` keeps the Quality presets off it. The player's change there is the same change as in the Mods tab: kept where the setting is
-kept, and told to the mod by `changed` (by `"player"`). The row goes when the mod stops. Longshot's own built-in mods
+kept, and told to the mod by `changed` (by `"player"`). The row goes when the mod stops. The Insert menu tells rows apart
+by their id alone: give a placed setting an id no other mod is likely to use (`race_restart`, not `restart`), or the menu
+may show only one of the two, with the other's value. Longshot's own built-in mods
 declare their rows the same way (their keys are in `game/crates/api/tests/settings_keys.rs`).
 
 Where in the tab the row goes, by its `place` (Longshot's own rows go by the same rule):
@@ -402,12 +446,13 @@ declare module "longshot" {
 ```
 
 so `settings.get("threshold")` is a `number`, `settings.set("style", 2)` and `settings.get("nope")` do not compile, and
-`useSetting("enabled")` gives a `boolean`. A mod with no settings takes any string and any value.
+`useSetting("enabled")` gives a `boolean`. A button's type is `null`, and `pressed.on` takes the buttons' ids alone. A mod
+with no settings takes any string and any value.
 
 ### In the content module
 
-The content module (`"content"` in mod.toml, [Content](content.md)) may `get` the mod's settings too, read only: `set`
-and `changed` there are `ContextError`. A content module runs once at the start, and its declarations are kept by the
+The content module (`"content"` in mod.toml, [Content](content.md)) may `get` the mod's settings too, read only: `set`,
+`changed` and `pressed` there are `ContextError`. A content module runs once at the start, and its declarations are kept by the
 mod's files and the values of its settings marked `restart`: a change of one of those runs it again at the next start, as
 does an update of Longshot.
 Mark every setting the content module reads `restart`, so the Mods tab tells the player when a change takes effect.
@@ -504,7 +549,7 @@ out and is shown as one list. `group` and `heading` are counted in characters, a
 
 ### In the player's language
 
-A setting's `label`, `help` and a choice's `options` are shown in the menu's language when the mod's
+A setting's `label`, `help`, a button's `confirm` and a choice's `options` are shown in the menu's language when the mod's
 [`strings/`](i18n.md) has them: each is looked up as a key, as `t` looks one up (the menu's language, then its first
 part, then English), and shown as written when no file has it. So a mod may write its English in `mod.toml` and key
 each translation by it (`fr.json`: `{ "Tell me": "Préviens-moi" }`), or write a key there and give its English in
@@ -516,5 +561,5 @@ the Mods tab a label past 256 bytes and an option past 128, on the Keybinds page
 ## What needs the game to check
 
 The fake game reads the settings by the same rules and keeps them per scope (`game.setSetting(id, value)` as the
-player, `game.setting(id)`, a `save` setting's change at `loadSlot`): a mod's tests cover what it does with them. How
+player, `game.pressSetting(id)` for a button, `game.setting(id)`, a `save` setting's change at `loadSlot`): a mod's tests cover what it does with them. How
 the rows look and feel is the game's, and is seen in it.

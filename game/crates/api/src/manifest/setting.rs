@@ -508,7 +508,7 @@ pub(crate) fn place_of(p: &J) -> Result<crate::settings::Section, String> {
     })
 }
 
-/// The `"type"`s a setting may have, by name (`button` and `binding`: Longshot's own built-in mods only).
+/// The `"type"`s a setting may have, by name (`binding`: Longshot's own built-in mods only).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {
     Toggle,
@@ -620,7 +620,7 @@ pub fn flat_options(setting: &J) -> Result<J, String> {
 
 /// One entry of `"settings"` read and checked as `settings.md` says; why not (the field at fault is `"settings"`).
 /// `system`: Longshot's own system mod's manifest, which alone may name a `legacyId` (until input
-/// movies name settings by key: the clean break) and have a `"button"`.
+/// movies name settings by key: the clean break) and have a `"binding"`.
 pub fn read(x: &J, system: bool) -> Result<SettingSpec, String> {
     let Some(obj) = x.as_object() else { return Err("an entry that is not an object".into()) };
     // (an option's value, capability and hidden are for Longshot's own area mods: refused in a player's mod's, whatever they say)
@@ -665,17 +665,29 @@ pub fn read(x: &J, system: bool) -> Result<SettingSpec, String> {
     read_fields(&f, system, store, id).map_err(|m| format!("{what}: {m}"))
 }
 
+/// The fields about a value kept, which a player's mod's button has not (its `default`, `lockedBy` and `presetValues` are
+/// refused with every button's).
+pub(super) const BUTTON_NOT: [&str; 6] = ["store", "scope", "restart", "readOnly", "renamedFrom", "presetExempt"];
+
 /// [`read`] once the setting's id is known: why not, without the id.
 fn read_fields(f: &Fields, system: bool, store: Option<Store>, id: String) -> Result<SettingSpec, String> {
     if f.has("native") {
         return Err("there is no \"native\" object: its fields (store, presetExempt, shownIf, hints, defaultText) are the setting's own".into());
     }
     let ty = match f.get("type").and_then(J::as_str).and_then(Ty::by_name) {
-        Some(t @ (Ty::Button | Ty::Binding)) if !system => {
-            return Err(format!("\"{}\" is for Longshot's own built-in mods", t.name()));
-        }
+        Some(Ty::Binding) if !system => return Err("\"binding\" is for Longshot's own built-in mods".into()),
         Some(t) => t,
-        None => return Err("\"type\" is one of toggle, choice, slider, number, text, keybind, color".into()),
+        None => return Err("\"type\" is one of toggle, choice, slider, number, text, keybind, color, button".into()),
+    };
+    // (a player's mod's button holds nothing: what says where a value is kept or what it was is a mistake here. It is
+    // the run's inside, so no file of values ever names it)
+    let store = if ty == Ty::Button && !system {
+        if let Some(field) = BUTTON_NOT.iter().find(|field| f.has(field)) {
+            return Err(format!("a button has no value: no \"{field}\""));
+        }
+        Some(Store::Run)
+    } else {
+        store
     };
     let label =
         (f.get("label").and_then(J::as_str).filter(|l| text_ok(l, LABEL_MAX)).map(str::to_owned)).ok_or_else(|| {
@@ -1097,7 +1109,8 @@ fn headings_of(v: &J, options: usize) -> Result<Vec<(String, i64)>, String> {
     Ok(out)
 }
 
-/// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them).
+/// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them but its button's
+/// `confirm`).
 fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, String> {
     const FIELDS: [&str; 33] = [
         "switchScale",
@@ -1136,10 +1149,16 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
     ];
     let mut n = NativeUse::default();
     if !system {
-        return match FIELDS.iter().find(|field| f.has(field)) {
-            Some(field) => Err(format!("\"{field}\" is for Longshot's own built-in mods")),
-            None => Ok(n),
-        };
+        let button = matches!(spec.kind, SettingType::Button);
+        if let Some(field) = FIELDS.iter().find(|field| f.has(field) && !(button && **field == "confirm")) {
+            return Err(if *field == "confirm" {
+                "\"confirm\" is for a button".into()
+            } else {
+                format!("\"{field}\" is for Longshot's own built-in mods")
+            });
+        }
+        n.confirm = f.short("confirm", HELP_MAX)?;
+        return Ok(n);
     }
     let choice = matches!(spec.kind, SettingType::Choice { .. });
     // (one of a fixed list: `why` names them)
@@ -1496,12 +1515,46 @@ mod tests {
             json!({"id": "t", "type": "toggle", "label": "T", "presetExempt": 1}),
             json!({"id": "t", "type": "toggle", "label": "T", "shownIf": "Not an id"}),
             json!({"id": "t", "type": "toggle", "label": "T", "legacyId": 4}),
-            json!({"id": "b", "type": "button", "label": "B"}),
+            json!({"id": "t", "type": "toggle", "label": "T", "confirm": "Sure?"}),
         ] {
             assert!(spec(bad.clone()).is_err(), "{bad}");
         }
         let b = read(&json!({"id": "b", "type": "button", "label": "B", "legacyId": 4}), true).unwrap();
         assert_eq!((b.kind, b.default, b.legacy_id), (SettingType::Button, J::Null, Some(4)));
+    }
+
+    /// A player's mod's button: a label, and a question asked first when it gives one. It holds no value, so a field about
+    /// one is refused, and it is the run's inside: nothing that keeps values ever names it.
+    #[test]
+    fn a_players_mods_button() {
+        let b = spec(json!({"id": "clear", "type": "button", "label": "Clear", "help": "All of them.",
+                            "confirm": "Clear them all?", "group": "Times", "heading": "Best", "developer": true,
+                            "experimental": true, "shownIf": "system/cheats:cheats_on",
+                            "place": {"tab": "gameplay"}}))
+        .unwrap();
+        assert_eq!((b.kind, b.default, b.store), (SettingType::Button, J::Null, Store::Run));
+        assert_eq!(b.native.confirm.as_deref(), Some("Clear them all?"));
+        for (field, v) in [
+            ("default", json!(true)),
+            ("store", json!("run")),
+            ("scope", json!("save")),
+            ("restart", json!(true)),
+            ("readOnly", json!(true)),
+            ("renamedFrom", json!("old")),
+            ("presetExempt", json!(true)),
+            ("lockedBy", json!({"setting": "a", "why": "x"})),
+            ("presetValues", json!({"setting": "a", "values": {"x": null}})),
+            ("verb", json!("Go")),
+            ("closesMenu", json!(true)),
+            ("picks", json!("a")),
+        ] {
+            let mut s = json!({"id": "clear", "type": "button", "label": "Clear"});
+            s[field] = v;
+            let why = spec(s).unwrap_err();
+            assert!(why.contains("button") || why.contains(field), "{field}: {why}");
+        }
+        // (a line's id, with a `-`, is one of a value kept in the options file or for the run)
+        assert!(spec(json!({"id": "no-clip", "type": "button", "label": "B"})).is_err());
     }
 
     /// A launcher lays a mod's settings page out by its rows' `group` (a tab), `developer` (a developer's or a test's row)

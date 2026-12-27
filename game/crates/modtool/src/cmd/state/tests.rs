@@ -415,6 +415,42 @@ fn settings_give_a_slider_s_display_scale() {
     assert_eq!(r["settings"][0].get("displayScale"), Some(&Value::Null), "a slider with none: null");
 }
 
+/// A mod's button in `mod settings`: listed with no value, and changed by neither `--set` nor `--reset`, which with no
+/// key leaves it out.
+#[test]
+fn settings_list_a_button_and_change_none() {
+    let (s, mut b) = fixture("state-settings-button");
+    s.write(
+        "profile/mods/times/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/times", "name": "Times", "version": "1.0.0", "api": "0.1", "runtime": "js",
+            "entry": "main.js", "game": {"builds": ["*"]},
+            "settings": [{"id": "clear", "type": "button", "label": "Clear", "confirm": "Clear them?"},
+                         {"id": "on", "type": "toggle", "label": "On"}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let r = result(&b, &["settings", "me/times", "--user", &user]);
+    let row = &r["settings"][0];
+    assert_eq!(
+        (row["type"].as_str(), &row["value"], row["editable"].as_bool()),
+        (Some("button"), &Value::Null, Some(false))
+    );
+    for args in [["--set", "clear=true"], ["--reset", "clear"]] {
+        let (e, text) = b.run(&["settings", "me/times", "--user", &user, args[0], args[1]]);
+        assert!(e.is_err() && text.contains("press it in the game"), "{args:?}: {e:?} {text}");
+    }
+    let r = result(&b, &["settings", "me/times", "--user", &user, "--reset"]);
+    assert_eq!(r["changed"], json!(["on"]));
+    // (Longshot's own, whose buttons have the scope of the mod's other settings)
+    let r = result(&b, &["settings", "system/gameplay", "--user", &user, "--reset"]);
+    let changed: Vec<_> = r["changed"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    assert!(changed.contains(&"game_speed") && !changed.contains(&"bug_report"), "{changed:?}");
+    b.output = OutputMode::Text;
+    let (_, text) = b.run(&["settings", "me/times", "--user", &user]);
+    assert!(text.contains("clear (button)\n") && text.contains("on = false (default)"), "{text}");
+}
+
 /// A launcher lays a mod's page out from `mod settings`: each setting's `group` (a tab), `developer` (a developer's or a
 /// test's row) and `experimental` (a badge), `null` and `false` when it has none.
 #[test]

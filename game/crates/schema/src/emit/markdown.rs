@@ -298,7 +298,13 @@ pub fn reference(s: &Schema) -> String {
                         );
                         o += &format!(
                             "An [event](#event){to_mod}, told of every `id`, or of the ids given first (each the mod's \
-                             own: another is UnknownNameError when it subscribes). {}\n\n",
+                             own{}: one it does not declare is UnknownNameError when it subscribes, one of the other kind \
+                             ArgumentError). {}\n\n",
+                            if e.filter_ids.as_deref() == Some("ButtonId") {
+                                " buttons"
+                            } else {
+                                " settings with a value"
+                            },
                             squash(&e.doc)
                         );
                     }

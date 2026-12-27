@@ -589,6 +589,12 @@ fields = [
 ]
 
 [[record]]
+name = "SettingPressed"
+since = "0.1"
+doc = "What `settings.pressed` carries: which of the mod's buttons the player pressed."
+fields = [{ name = "id", type = "string", doc = "The button's id, as mod.toml declares it." }]
+
+[[record]]
 name = "SettingReadChanged"
 since = "0.1"
 doc = "What `settings.readChanged` carries: which setting of another mod, one mod.toml's `reads` lists, changed, and its value now."

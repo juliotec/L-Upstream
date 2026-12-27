@@ -7,7 +7,14 @@ api = "0.1"
 runtime = "js"
 entry = "src/main.ts"
 permissions = ["state.read"]
-requires = ["game.frame", "game.update", "game.state"]
+requires = ["game.frame", "game.update", "game.state", "settings.pressed"]
 
 [game]
 builds = ["*"]
+
+[[settings]]
+id = "new_run"
+type = "button"
+label = "Start a new run"
+help = "Forgets this run's splits and times from here, from split 1."
+confirm = "Forget this run's splits?"

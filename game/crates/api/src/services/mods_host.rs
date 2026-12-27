@@ -107,6 +107,7 @@ pub fn setting_json(r: &SettingRow) -> J {
         "max": max,
         "step": step, "unit": unit, "maxLength": max_length, "secret": secret, "value": value,
         "isDefault": r.is_default, "editable": r.editable, "hint": r.hint, "locked": r.locked,
+        "confirm": s.native.confirm.as_deref().map(|c| fit(c, game_ui::caps::HELP_BYTES)),
         "presetChanged": r.preset_changed, "group": s.layout.group.as_deref().map(|g| fit(g, game_ui::caps::LABEL_BYTES)),
     })
 }
@@ -294,9 +295,10 @@ pub fn find_json(
             let Some(p) = &r.page else { continue };
             for s in page_rows(p) {
                 let spec = &s.spec;
-                // (no input on the page: a button, a binding; Longshot's own mods' debug keys are not listed)
+                // (no input on the page: Longshot's own mods' buttons, a binding; their debug keys are not listed)
                 let own_debug = r.system && p.debug_key_shown().is_some_and(|d| std::ptr::eq(d, s));
-                if matches!(spec.kind, SettingType::Button | SettingType::Binding { .. })
+                if matches!(spec.kind, SettingType::Binding { .. })
+                    || (r.system && spec.kind == SettingType::Button)
                     || own_debug
                     || skip.contains(&format!("{}:{}", p.id, spec.id))
                 {
@@ -570,6 +572,25 @@ fn edit_of(snap: &TabSnapshot, op: &str, a: &J) -> ApiResult<Option<Edit>> {
             let key = text_field(a, "key", op)?;
             let v = field(a, "value", op)?;
             Edit::Setting { id, key, json: (!v.is_null()).then(|| v.to_string()) }
+        }
+        "press" => {
+            let id = known(&text_field(a, "id", op)?)?;
+            let key = text_field(a, "key", op)?;
+            // (a player's mod's alone: Longshot's own buttons are the Insert menu's)
+            let row = (snap.rows.iter().find(|r| r.id == id && !r.system))
+                .and_then(|r| r.page.as_ref())
+                .and_then(|p| page_rows(p).find(|s| s.spec.id == key && s.spec.kind == SettingType::Button));
+            match row {
+                None => return Err(ApiError::mods_host("bad_edit", format!("{id} has no button \"{key}\"."))),
+                Some(s) if !s.locked.is_empty() => return Err(ApiError::mods_host("refused", s.locked.clone())),
+                Some(s) if !s.editable => {
+                    return Err(ApiError::mods_host(
+                        "refused",
+                        format!("{id} is not running: it cannot hear a press."),
+                    ));
+                }
+                Some(_) => Edit::Press { id, key },
+            }
         }
         "permission" => Edit::Permission {
             id: known(&text_field(a, "id", op)?)?,
@@ -951,6 +972,56 @@ mod tests {
         assert_eq!(part_starts(&[&a, &b, &c]), [0, 1, 2], "a choice of 1,024 options of 128 bytes is a part");
     }
 
+    /// A player's mod's button is pressed by the tab's `press`: refused locked (why) or with its mod not running, for a
+    /// setting that is no button, and for Longshot's own mods', whose buttons the search leaves out too.
+    #[test]
+    fn a_press_is_a_players_mods_button_that_can_be_heard() {
+        let button = |editable: bool, locked: &str| {
+            let mut r = row(json!({"id": "clear", "type": "button", "label": "Clear times"}));
+            r.spec.native.confirm = Some("Clear them?".into());
+            (r.editable, r.locked) = (editable, locked.to_owned());
+            r
+        };
+        let snap = |system: bool, r: SettingRow| {
+            let other = row(json!({"id": "times", "type": "toggle", "label": "Times"}));
+            let page = Page {
+                id: "local/a".into(),
+                name: "A".into(),
+                version: "1.0.0".into(),
+                author: String::new(),
+                state: String::new(),
+                status: PageStatus::Running,
+                live: true,
+                can_restart: false,
+                settings: vec![r, other],
+                debug_key: None,
+                debug_page: false,
+                settings_page: None,
+                permissions: Vec::new(),
+                changes: String::new(),
+            };
+            let row = TabRow { system, page: Some(page), ..a_row() };
+            TabSnapshot { rows: vec![row], ..TabSnapshot::default() }
+        };
+        let press = |s: &TabSnapshot, key: &str| edit_of(s, "press", &json!({ "id": "local/a", "key": key }));
+        let code = |e: ApiError| e.fields[0].clone().unwrap_or_default();
+
+        let s = snap(false, button(true, ""));
+        assert_eq!(press(&s, "clear").expect("ok"), Some(Edit::Press { id: "local/a".into(), key: "clear".into() }));
+        assert_eq!(code(press(&s, "times").expect_err("no button")), "bad_edit");
+        assert_eq!(code(press(&s, "nope").expect_err("no setting")), "bad_edit");
+        let e = press(&snap(false, button(false, "Only in play.")), "clear").expect_err("locked");
+        assert!(e.message.contains("Only in play."), "{}", e.message);
+        assert_eq!(code(press(&snap(false, button(false, "")), "clear").expect_err("not running")), "refused");
+        assert_eq!(code(press(&snap(true, button(true, "")), "clear").expect_err("Longshot's own")), "bad_edit");
+
+        let found = |s: &TabSnapshot| {
+            find_json(s, "clear", 9, &std::collections::HashSet::new(), true)["found"].as_array().map_or(0, Vec::len)
+        };
+        assert_eq!((found(&s), found(&snap(true, button(true, "")))), (1, 0));
+        assert_eq!(setting_json(&button(true, ""))["confirm"], "Clear them?");
+    }
+
     /// #4300 F1: a setting's label and help as its mod's strings translate them, past what the UI takes, are answered
     /// cut, so a page's translations never reach the tab's script whole (48 rows of them could fill its heap).
     #[test]
@@ -1025,31 +1096,33 @@ mod tests {
         assert!(place_of("middle").is_none());
     }
 
+    /// The list's row of a mod, `local/a`, with no page.
+    fn a_row() -> TabRow {
+        TabRow {
+            id: "local/a".into(),
+            detail: String::new(),
+            note: String::new(),
+            list_noted: false,
+            folder: "a".into(),
+            enabled: true,
+            live: true,
+            system: false,
+            loads_last: false,
+            required: false,
+            asks: false,
+            warning: String::new(),
+            build: false,
+            held: false,
+            dependents: Vec::new(),
+            page: None,
+            modules: String::new(),
+            cheats_folder: String::new(),
+        }
+    }
+
     #[test]
     fn an_edit_is_checked_against_the_list() {
-        let snap = TabSnapshot {
-            rows: vec![TabRow {
-                id: "local/a".into(),
-                detail: String::new(),
-                note: String::new(),
-                list_noted: false,
-                folder: "a".into(),
-                enabled: true,
-                live: true,
-                system: false,
-                loads_last: false,
-                required: false,
-                asks: false,
-                warning: String::new(),
-                build: false,
-                held: false,
-                dependents: Vec::new(),
-                page: None,
-                modules: String::new(),
-                cheats_folder: String::new(),
-            }],
-            ..TabSnapshot::default()
-        };
+        let snap = TabSnapshot { rows: vec![a_row()], ..TabSnapshot::default() };
         let e = edit_of(&snap, "move", &json!({ "id": "local/a", "up": true })).expect("ok");
         assert_eq!(e, Some(Edit::Move { id: "local/a".into(), up: true }));
         let e = edit_of(&snap, "moveTo", &json!({ "id": "local/a", "to": "local/a" })).expect("ok");

@@ -298,7 +298,7 @@ settings by key `legacyId`, are a system mod's alone):
 ```rust
 pub struct SettingDecl {
     pub key: &'static str,          // the line in longshot_options.ini, or the id in mod.toml
-    pub kind: SettingKind,          // Toggle, Choice{choices}, Slider{lo, hi, step}, Number, Text{max}, Color, Keybind
+    pub kind: SettingKind,          // Toggle, Choice{choices}, Slider{lo, hi, step}, Number, Text{max}, Color, Keybind, Button
     pub default: SettingValue,
     pub label: &'static str,
     pub help: &'static str,

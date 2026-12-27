@@ -393,7 +393,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/ui/kit` | The kit, where a mod takes its controls from: Button, Checkbox, Choice, Slider, Keybind, TextInput, Tabs, Row, Column, Card, Section, Badge, Progress, SettingRow, PauseMenu and the rest, TypeScript Longshot ships over `longshot/ui`'s primitives and styles, compiled by the game at its first import. | [ui.md](ui.md) | (none) | [longshot/ui/kit](reference.md#longshotuikit) |
 | `longshot/storage` | The mod's own data (spec 9.5, 9.6): `global`, `profile` and `save`, each a `Store`. | `global`, `profile`, `save`, `saves` | `state.read`, `storage` | [longshot/storage](reference.md#longshotstorage) |
 | `longshot/items` | Items (spec 9.1): the places Link checks, the items that reach his inventory, and items a mod gives. | `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `checked`, `granted`, `equipmentChanged`, `checksReset` | `input.write`, `items.grant`, `items.read`, `state.write` | [longshot/items](reference.md#longshotitems) |
-| `longshot/settings` | The mod's declared settings (spec 11.5): their values, which the player sets in the mod's page of the Mods tab (or the launcher), and `changed`. | `get`, `set`, `setHints`, `setLocked`, `changed`, `readChanged` | `none`, `settings.read` | [longshot/settings](reference.md#longshotsettings) |
+| `longshot/settings` | The mod's declared settings (spec 11.5): their values, which the player sets in the mod's page of the Mods tab (or the launcher), and `changed`. | `get`, `set`, `setHints`, `setLocked`, `changed`, `pressed`, `readChanged` | `none`, `settings.read` | [longshot/settings](reference.md#longshotsettings) |
 | `longshot/permissions` | The permissions the player granted the mod, and asking for an optional one at run time (spec 12.4). | `has`, `request`, `changed` | `none` | [longshot/permissions](reference.md#longshotpermissions) |
 | `longshot/dev` | Helpers for making a mod: values that survive a hot reload, and `reloading` (spec 7.6). | `keep`, `enabled`, `reloading` | `none` | [longshot/dev](reference.md#longshotdev) |
 | `longshot/i18n` | A mod's translations: `t`, its `strings/<lang>.json` texts in the menu's language, with an English fallback. | `t`, `tGame`, `gameLang`, `lang`, `langs` | `none` | [longshot/i18n](reference.md#longshoti18n) |
@@ -889,6 +889,7 @@ and these events, in the order they fire within a frame, *from the schema:*
 | `titleMenu.entryFocusChanged.on(listener)` | `longshot/game` | at the `acquire` phase | main | 45 | `ui.titlemenu` | [TitleEntryFocus](reference.md#titleentryfocus-record) |
 | `titleMenu.entryPressed.on(listener)` | `longshot/game` | at the `acquire` phase | main | 46 | `ui.titlemenu` | [TitleEntryPress](reference.md#titleentrypress-record) |
 | `save.flagChanged.on(listener)` | `longshot/storage` | at the `acquire` phase | main | 48 | `storage` | [SaveFlagChange](reference.md#saveflagchange-record) |
+| `pressed.on(listener)` | `longshot/settings` | at the `acquire` phase | main | 49 | `none` | [SettingPressed](reference.md#settingpressed-record) |
 <!-- /generated:events -->
 
 What that means for you:
@@ -1322,6 +1323,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `settings.get`,
 `settings.get.layout`,
 `settings.get.presetValues`,
+`settings.pressed`,
 `settings.readChanged`,
 `settings.set`,
 `settings.setHints`,

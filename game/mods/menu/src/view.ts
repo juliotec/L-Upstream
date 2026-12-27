@@ -350,9 +350,10 @@ export const DIALOG_WORDS: Readonly<Record<string, { readonly title: string; rea
 /** The words of a binding's question when the input it takes is in use (in English, for t). */
 export const SWAP_WORDS = { title: "Binding already in use", yes: "Rebind" } as const;
 
-/** A row's confirm dialog's words, in English: its own (`DIALOG_WORDS`; a binding's Reset's), else null. */
+/** A row's confirm dialog's words, in English: its own (`DIALOG_WORDS`; a binding's Reset's), else null, as for a
+ *  player's mod's row, whatever its key. */
 export function dialogWords(d: SettingsHostDecl): { readonly title: string; readonly yes: string } | null {
-  return DIALOG_WORDS[d.kind === "binding" ? "bindings_reset" : d.key] ?? null;
+  return playersRow(d) ? null : DIALOG_WORDS[d.kind === "binding" ? "bindings_reset" : d.key] ?? null;
 }
 
 /** What a question's yes does. */
@@ -364,6 +365,8 @@ export type Then =
 /** A row's question before it acts. */
 export interface Asking {
   readonly key: string;
+  /** The row's mod (its declaration's). */
+  readonly mod: string;
   readonly title: string;
   readonly question: string;
   /** The yes button's text: the row's verb, or its label. */
@@ -479,8 +482,13 @@ export function optionTexts(d: SettingsHostDecl, now: SettingsHostRow | null): {
   return { names: names.join(" "), hints: hints.join(" ") };
 }
 
+/** Whether a row is a player's mod's (none of Longshot's own, nor of the menu's): its key says nothing of Longshot's. */
+export function playersRow(d: { readonly mod: string }): boolean {
+  return d.mod !== "" && d.mod !== "lines" && d.mod !== MENU_OWN && !d.mod.startsWith("system/");
+}
+
 /** The rows and links of the page `source` (SEARCHED), from its declarations laid out: those shown (as the pages show
- *  them: `stateOf`), on its own tab or page and on those of its sections. `skip` are rows on no page. A page at a
+ *  them: `stateOf`), on its own tab or page and on those of its sections. `skip` are Longshot's rows on no page. A page at a
  *  time, so a search's index is made over several frames. */
 export function searchPart(source: string, decls: readonly SettingsHostDecl[],
   stateOf: (key: string) => SettingsHostRow | null, skip: readonly string[], runs: (id: string) => boolean = ALL_RUN):
@@ -501,7 +509,7 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
       const row = line.row;
       if (row.kind === "link")
         links.push({ opens: row.opens, panel: panel.key, label: row.label });
-      if (row.kind === "line" || skip.includes(row.key))
+      if (row.kind === "line" || (skip.includes(row.key) && !playersRow(row)))
         continue;
       // (a binding's and a keybind's focus key is its key's cell's, BindingRow's)
       const options = optionTexts(row, stateOf(row.key));
@@ -882,14 +890,14 @@ function shownOrderOf<T>(d: SettingsHostDecl, values: readonly T[]): T[] {
 export function askingOf(d: SettingsHostDecl, then: Then, tr: (english: string) => string = (e) => e): Asking {
   // (the old dialog's words where the row has its own: "Reset bindings?")
   const words = dialogWords(d);
-  return { key: d.key, title: words ? tr(words.title) : d.label, question: d.confirm,
+  return { key: d.key, mod: d.mod, title: words ? tr(words.title) : d.label, question: d.confirm,
     yes: words ? tr(words.yes) : d.verb || d.label, yesDefault: false, then };
 }
 
 /** A binding's question ("F7 is used by Jump."): Rebind, chosen first, binds it anyway; Cancel changes nothing. */
 export function swapOf(d: SettingsHostDecl, question: string, slot: number, input: number | string | null,
   tr: (english: string) => string = (e) => e): Asking {
-  return { key: d.key, title: tr(SWAP_WORDS.title), question, yes: tr(SWAP_WORDS.yes), yesDefault: true,
+  return { key: d.key, mod: d.mod, title: tr(SWAP_WORDS.title), question, yes: tr(SWAP_WORDS.yes), yesDefault: true,
     then: { kind: "bind", slot, input } };
 }
 
@@ -936,7 +944,7 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
     }
     if (d.kind === "tab" || d.kind === "page" || picked.has(d.key))
       continue;
-    if (d.key === CUSTOM_OUTPUT_SIZE && !customShown(decls, stateOf))
+    if (d.key === CUSTOM_OUTPUT_SIZE && !playersRow(d) && !customShown(decls, stateOf))
       continue;
     const s = rowState(d, stateOf(d.key));
     if (!s || !s.shown)

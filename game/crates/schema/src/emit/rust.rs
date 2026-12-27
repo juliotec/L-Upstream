@@ -110,6 +110,7 @@ fn param_type(p: &Param) -> String {
         Type::Bool => "bool".into(),
         Type::Int => "i64".into(),
         Type::Number => "f64".into(),
+        Type::String if p.optional => "Option<&str>".into(),
         Type::String => "&str".into(),
         Type::Bytes => "&[u8]".into(),
         Type::Feature => "Option<Feature>".into(),
@@ -1270,6 +1271,9 @@ fn thunk(o: &mut String, s: &Schema, ns: Option<&Namespace>, f: &Function) {
                 Type::Number => {
                     format!("    let {a} = rt::arg(rt::number({arg}), {what}, \"a finite number\", {arg})?;")
                 }
+                Type::String if p.optional => format!(
+                    "    let {a} = args.get({i}).map(|v| rt::arg(rt::string(v), {what}, \"a string\", v)).transpose()?;"
+                ),
                 Type::String => format!("    let {a} = rt::arg(rt::string({arg}), {what}, \"a string\", {arg})?;"),
                 Type::Bytes => format!(
                     "    let {a} = rt::arg(rt::bytes({arg}), {what}, {}, {arg})?;",
@@ -1354,6 +1358,7 @@ fn tables(o: &mut String, s: &Schema) {
          /// It returns a Promise the service settles later.\n    pub is_async: bool,\n    \
          /// Bit i: fixed argument i is a structured value, which the engine gives as `Value::Json`.\n    pub json_args: u32,\n    \
          /// Bit i: fixed argument i is a record, which the engine gives as `Value::Record`.\n    pub record_args: u32,\n    \
+         /// Bit i: fixed argument i may be left out (`optional = true`): given last as `undefined`, it is.\n    pub optional_args: u32,\n    \
          /// The argument that is a callback, which the engine keeps.\n    pub callback_arg: Option<usize>,\n    \
          /// Its result is a Subscription of that callback, made by the engine; else the callback is let go when the call\n    \
          /// returns.\n    pub subscribes: bool,\n    /// A method of this handle type: its handle goes first, before the script's arguments.\n    \
@@ -1376,6 +1381,7 @@ fn tables(o: &mut String, s: &Schema) {
             .filter(|(_, p)| p.record.is_some() || p.list_of.is_some())
             .map(|(i, _)| 1u32 << i)
             .sum();
+        let optional_args: u32 = f.params.iter().enumerate().filter(|(_, p)| p.optional).map(|(i, _)| 1u32 << i).sum();
         let ctx_bits: u32 =
             f.contexts.iter().filter_map(|c| s.contexts.iter().position(|x| &x.name == c)).map(|i| 1u32 << i).sum();
         let result_handle = f.returns.as_ref().and_then(|r| match &r.ty {
@@ -1387,7 +1393,7 @@ fn tables(o: &mut String, s: &Schema) {
         let _ = writeln!(
             o,
             "    FunctionSpec {{ id: FunctionId::{}, path: {}, namespace: {}, name: {}, permission: {}, contexts: {ctx_bits}, feature: {}, \
-             since: {}, cache_frame: {}, is_async: {}, json_args: {json_args:#x}, record_args: {record_args:#x}, callback_arg: {}, \
+             since: {}, cache_frame: {}, is_async: {}, json_args: {json_args:#x}, record_args: {record_args:#x}, optional_args: {optional_args:#x}, callback_arg: {}, \
              subscribes: {}, handle: {}, result_handle: {}, method: {}, dispose: {}, throws: &[{}], call: call_{} }},",
             camel(&f.path),
             lit(&f.path),
@@ -1480,7 +1486,9 @@ fn tables(o: &mut String, s: &Schema) {
          /// An event of each handle of this type.\n    pub handle: Option<HandleType>,\n    \
          /// Its filter: `on()` takes it in place of `SubscribeOptions`.\n    pub filter: Option<EventFilter>,\n    \
          /// `on()` needs the filter, a field of it given: it tells only what it is asked.\n    pub filter_required: bool,\n    \
-         /// `on()` also takes, first, the ids (the payload's `id`, the mod's own settings) it is told of.\n    pub filter_ids: bool,\n}}\n\n\
+         /// `on()` also takes, first, the ids (the payload's `id`, the mod's own settings) it is told of.\n    pub filter_ids: Option<IdsOf>,\n}}\n\n\
+         /// Which of the mod's own settings an event's ids are ([`EventSpec::filter_ids`]).\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum IdsOf {{\n    /// Those with a value.\n    Settings,\n    /// Its buttons.\n    Buttons,\n}}\n\n\
          impl EventSpec {{\n    /// What `on(listener, filter)` gave as its second argument, read: the filter's fields given (`None` for none),\n    \
          /// or `ArgumentError` for a bad one, and for none (or one with no field) where the filter is required.\n    \
          pub fn filter_of(&self, given: Option<&crate::value::Value>, what: &str) -> crate::error::ApiResult<Option<crate::value::Value>> {{\n        \
@@ -1539,7 +1547,10 @@ fn tables(o: &mut String, s: &Schema) {
             opt(e.handle.as_ref().map(|h| format!("HandleType::{h}"))),
             opt(filter),
             e.filter_required,
-            e.filter_ids.is_some()
+            opt(e
+                .filter_ids
+                .as_ref()
+                .map(|t| format!("IdsOf::{}", if t == "ButtonId" { "Buttons" } else { "Settings" })))
         );
     }
     let _ = writeln!(o, "];\n");

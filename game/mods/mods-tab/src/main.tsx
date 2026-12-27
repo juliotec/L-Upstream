@@ -18,7 +18,7 @@
 
 import { Box, ModPage, Text, memo, mount, notify, styles, useEffect, useFrame, useHost, useRef, useState } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
-import { BindingRow, BuiltinTheme, Button, Checkbox, Choice, Column, Fact, Field, Link, Note, Pages, ReorderList, Row, Section,
+import { ActionRow, BindingRow, BuiltinTheme, Button, Checkbox, Choice, Column, Fact, Field, Link, Note, Pages, ReorderList, Row, Section,
  Slider, SubPage, TextInput } from "longshot/ui/kit";
 import * as host from "longshot/mods-host";
 import type { ModsHostArg, ModsHostMod, ModsHostPage, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
@@ -358,7 +358,8 @@ function SettingSections({ cx, modId, settings, nav }: { cx: Cx; modId: string; 
   );
 }
 
-/** A mod's setting as its input: a toggle, a choice, a slider, a number or a text (a color's too), a keybind. */
+/** A mod's setting as its input: a toggle, a choice, a slider, a number or a text (a color's too), a keybind, a button
+ *  (a player's mod's: Longshot's own are the Insert menu's). */
 function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHostSetting }) {
   // (the game's own rows in the menu's language: a mod's own come in it already)
   const s = hostWords(row);
@@ -415,6 +416,17 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
         <BindingRow {...props} wheel={s.id !== "$debugKey"} focusKey={props.focusKey ?? `@setting:${s.id}`} keyValue={v?.key ?? ""}
           padValue={v?.pad ?? ""} onKey={(key) => set({ key: key === "" ? null : key, pad: v?.pad ?? null })}
           onPad={(pad) => set({ key: v?.key ?? null, pad: pad === "" ? null : pad })} />
+      );
+    }
+    case "button": {
+      if (modId.startsWith("system/"))
+        return null;
+      // (no onReset: a button has no default to put back. One whose mod does not run says so, as nothing hears it)
+      const why = s.locked || (s.editable ? "" : t("This button works only while the mod is running."));
+      return (
+        <ActionRow label={label} {...focusOf(cx, `@setting:${s.id}`, settingHelp(s.help ?? "", "", why))}
+          disabled={props.disabled} confirm={s.confirm} cancel={t("Cancel")}
+          onPress={() => edit("press", { id: modId, key: s.id })} />
       );
     }
     default:

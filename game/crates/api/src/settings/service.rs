@@ -1113,6 +1113,34 @@ impl Settings {
         self.changes.push((id.to_owned(), key.to_owned(), by));
     }
 
+    /// Why a press of script mod `id`'s button `key` would come to nothing now: it declares no such button or does not
+    /// run (its settings are declared from its start to its stop), or the row is locked (its reason). `None` when its mod
+    /// would be told. Nothing is queued: [`Self::press`] does.
+    #[must_use]
+    pub fn press_refused(&self, storage: &Storage, id: &str, key: &str) -> Option<String> {
+        if !self.script_button(id, key) {
+            return Some(format!("{id} has no button {key} now: it is not running, or declares none"));
+        }
+        let locked = self.row_state_of(storage, id, key, None).locked;
+        (!locked.is_empty()).then_some(locked)
+    }
+
+    /// The player pressed script mod `id`'s button `key`: told to it as `settings.pressed` at the next settings point,
+    /// in its place among the settings' changes. `Err` says why not ([`Self::press_refused`]). Kept in memory until
+    /// then and no longer: a press its mod could not hear is dropped, never told later.
+    pub fn press(&mut self, storage: &Storage, id: &str, key: &str) -> Result<(), String> {
+        if let Some(why) = self.press_refused(storage, id, key) {
+            return Err(why);
+        }
+        self.queue(id, key, Source::Player);
+        Ok(())
+    }
+
+    /// Whether `key` is a button of a script mod that runs.
+    fn script_button(&self, id: &str, key: &str) -> bool {
+        self.native_spec(id, key).is_some_and(|(i, n)| n.script && n.specs[i].kind == SettingType::Button)
+    }
+
     /// A setting's value now as JSON, and whether something valid is stored: what is kept when it is still one of its
     /// values, else its default.
     fn value_of(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> (J, bool) {
@@ -1325,7 +1353,10 @@ impl Settings {
 
     /// A script mod that stopped: its settings are no rows of the menu any more (their values stay where they are kept).
     pub fn detach(&mut self, id: &str) {
-        if self.native.get(id).is_some_and(|n| n.script) {
+        if let Some(n) = self.native.get(id).filter(|n| n.script) {
+            // (a press still waiting is this instance's: never told to the next one)
+            let button = |key: &str| n.specs.iter().any(|s| s.id == key && s.kind == SettingType::Button);
+            self.changes.retain(|(m, key, _)| m != id || !button(key));
             self.native.remove(id);
             self.hints_now.retain(|(m, _), _| m != id);
             self.locked_now.retain(|(m, _), _| m != id);
@@ -1418,6 +1449,11 @@ impl Settings {
         value: &J,
     ) -> ApiResult<()> {
         let (_, s) = m.setting(key).ok_or_else(|| unknown(key))?;
+        if s.kind == SettingType::Button {
+            return Err(ApiError::argument(format!(
+                "setting \"{key}\" is a button: it has no value to set (settings.pressed tells its presses)"
+            )));
+        }
         let s = s.clone();
         let kept = Kept::of(s.store);
         // (its preset: nothing filled in, but Custom's values remembered for when the player next chooses another)
@@ -1432,7 +1468,7 @@ impl Settings {
     /// Whether [`Self::player_set`] would take `json` (a JSON text) for `key`: a setting of the mod's, the value one of
     /// its own. Nothing is set (`mod test`'s fake game checks a value it keeps for a later start).
     pub fn player_value_ok(m: &ModManifest, key: &str, json: &str) -> bool {
-        let Some(s) = row_spec(m, key) else { return false };
+        let Some(s) = row_spec(m, key).filter(|s| s.kind != SettingType::Button) else { return false };
         let Ok(v) = serde_json::from_str::<J>(json) else { return false };
         if v.is_null() {
             return true;
@@ -1495,7 +1531,8 @@ impl Settings {
         json: Option<&str>,
         editable: bool,
     ) -> bool {
-        let Some(s) = row_spec(m, key) else { return false };
+        // (a button is pressed, never set: `press`)
+        let Some(s) = row_spec(m, key).filter(|s| s.kind != SettingType::Button) else { return false };
         if !editable {
             return false;
         }
@@ -1603,7 +1640,9 @@ impl Settings {
         SettingRow {
             value: setting::json_of(&s, shown.as_ref().unwrap_or(&v)),
             is_default: !stored,
+            // (a save's while one is open; a button while its mod runs to hear it)
             editable: (s.scope != SettingScope::Save || (running && save_open))
+                && (running || s.kind != SettingType::Button)
                 && locked.is_empty()
                 && !s.layout.read_only,
             hint,
@@ -2285,6 +2324,7 @@ impl Settings {
     /// At the settings point (after `update`, order 12): the menu's sets made, a save's values (each setting of scope
     /// `save` of a mod that runs took the slot's), the published values stored, and the events' payloads, each
     /// `(mod, event, payload)`: `settings.changed` of a mod's own setting, to it (natives' kept for their next frame),
+    /// `settings.pressed` in its place for a script mod's button,
     /// and `settings.readChanged` to each other mod whose `reads` lists it. `running`: the mods that run, with their
     /// manifests.
     pub fn fire(
@@ -2391,6 +2431,14 @@ impl Settings {
         v: Option<&SettingValue>,
         sampled: Option<&host_sys::settings_link::LsCapabilities>,
     ) {
+        // (a script mod's button: no value to put, no row that changes; its press alone)
+        if self.script_button(id, key) {
+            match self.press(storage, id, key) {
+                Ok(()) => host_sys::log::info(&format!("mods: {id}: the player pressed {key}")),
+                Err(why) => host_sys::log::info(&format!("mods: {id}: the press of {key} came to nothing: {why}")),
+            }
+            return;
+        }
         let Some((i, n)) = self.native_spec(id, key) else { return };
         // (a locked row shows but takes no change: an edit made before it locked comes to nothing; its mod's lock
         // or its "lockedBy")
@@ -2547,6 +2595,13 @@ impl Settings {
         let now = std::mem::replace(&mut self.changes, rest);
         let mut out = Vec::new();
         for (id, key, by) in now {
+            // (a script mod's button: its press, to its own mod alone; no value changed, and no row)
+            if self.script_button(&id, &key) {
+                if running.iter().any(|(r, _)| *r == id) {
+                    out.push((id, "settings.pressed", Value::Record(vec![("id".into(), Value::String(key))])));
+                }
+                continue;
+            }
             // (the mods whose "reads" list it are told by settings.readChanged, with its value now: null while its mod
             // does not run, as settings.get("<mod>:<id>") reads it)
             let read = format!("{id}:{key}");
@@ -4583,6 +4638,135 @@ mod tests {
             s.menu().set("system/cheats", "mark_position", SettingValue::None);
             s.fire(&main, &mut st, &[]);
             assert_eq!(s.take_native_changes(&id), ["mark_position"], "a press, though no value changed");
+        }
+    }
+
+    /// A script mod's button: a press is told to its own mod as `settings.pressed`, in its place among the changes, once a
+    /// frame, and never as a change; nothing of it is kept, and a press its mod could not hear is dropped.
+    #[test]
+    fn a_script_mods_button_is_told_pressed_and_holds_no_value() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"mooki/times","name":"T","version":"1.0.0","api":"0.1","runtime":"js","entry":"main.js",
+                  "game":{"builds":["*"]},"settings":[
+                  {"id":"size","type":"slider","label":"Size","min":0,"max":9,"step":1},
+                  {"id":"restart","type":"button","label":"Clear","place":{"tab":"gameplay"}}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        let id = "mooki/times";
+        let running = [(id.to_owned(), Arc::clone(&m))];
+        let told = |s: &mut Settings, st: &mut Storage| -> Vec<&'static str> {
+            s.fire(&main, st, &running)
+                .into_iter()
+                .map(|(to, event, _)| {
+                    assert_eq!(to, id);
+                    event
+                })
+                .collect()
+        };
+        let row = |s: &Settings, st: &Storage, runs: bool| {
+            s.rows(id, &m, runs, false, st).into_iter().find(|r| r.spec.id == "restart").unwrap()
+        };
+
+        assert!(!row(&s, &st, false).editable, "its mod does not run: nothing hears it");
+        assert!(s.press(&st, id, "restart").is_err());
+        s.attach(&main, &mut st, id, &m);
+        told(&mut s, &mut st);
+        assert!(row(&s, &st, true).editable);
+
+        // (the player's order: a slider moved, then the button, twice in the frame)
+        assert!(s.player_set(&mut st, id, &m, "size", Some("4"), true));
+        s.press(&st, id, "restart").unwrap();
+        s.press(&st, id, "restart").unwrap();
+        assert_eq!(told(&mut s, &mut st), ["settings.changed", "settings.pressed"]);
+        assert!(told(&mut s, &mut st).is_empty(), "then nothing waits");
+        // (the Insert menu's press, through its queue)
+        s.menu().set(id, "restart", SettingValue::None);
+        assert_eq!(told(&mut s, &mut st), ["settings.pressed"]);
+        assert!(s.press(&st, id, "size").is_err(), "no button");
+
+        // (no value: none read, none set by the mod or the player, none in the file)
+        assert_eq!(s.get(&main, &st, id, &m, "restart").unwrap(), "null");
+        for v in [J::Null, J::from(true)] {
+            let e = s.set(&main, &mut st, id, &m, "restart", &v).unwrap_err();
+            assert!(e.class == ErrorClass::Argument && e.message.contains("settings.pressed"), "{}", e.message);
+        }
+        assert!(!s.player_set(&mut st, id, &m, "restart", None, true));
+        assert_eq!(opts.line("restart"), None);
+
+        // (locked: refused, by every way in, one already queued too)
+        s.menu().set(id, "restart", SettingValue::None);
+        s.script_set_locked(id, &m, "restart", Some("Only in play.")).unwrap();
+        assert_eq!(s.press(&st, id, "restart"), Err("Only in play.".to_owned()));
+        assert!(told(&mut s, &mut st).is_empty());
+        s.script_set_locked(id, &m, "restart", None).unwrap();
+
+        // (pressed as its mod stops, then started again before the settings point: not the new one's to hear)
+        s.press(&st, id, "restart").unwrap();
+        s.detach(id);
+        s.attach(&main, &mut st, id, &m);
+        assert!(!told(&mut s, &mut st).contains(&"settings.pressed"), "a press is never kept for later");
+    }
+
+    /// A press behind more changes than one frame tells waits its turn, and goes with its mod when that stops meanwhile.
+    #[test]
+    fn a_press_behind_a_frames_most_changes_waits_and_goes_with_its_mod() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let toggles: Vec<String> = (0..CHANGES + 10)
+            .map(|i| format!(r#"{{"id":"t{i}","type":"toggle","label":"T","store":"run"}}"#))
+            .collect();
+        let m = Arc::new(
+            parse(
+                format!(
+                    r#"{{"id":"mooki/many","name":"M","version":"1.0.0","api":"0.1","runtime":"js","entry":"main.js",
+                    "game":{{"builds":["*"]}},"settings":[{},{{"id":"go","type":"button","label":"Go"}}]}}"#,
+                    toggles.join(",")
+                )
+                .as_bytes(),
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        let id = "mooki/many";
+        let running = [(id.to_owned(), Arc::clone(&m))];
+        let mut on = false;
+        for stops in [false, true] {
+            s.attach(&main, &mut st, id, &m);
+            while !s.fire(&main, &mut st, &running).is_empty() {}
+            on = !on;
+            for i in 0..CHANGES + 10 {
+                assert!(s.player_set(&mut st, id, &m, &format!("t{i}"), Some(if on { "true" } else { "false" }), true));
+            }
+            s.press(&st, id, "go").unwrap();
+            let first = s.fire(&main, &mut st, &running);
+            assert_eq!(first.len(), CHANGES);
+            assert!(first.iter().all(|f| f.1 == "settings.changed"), "after the changes made before it");
+            if stops {
+                s.detach(id);
+                s.attach(&main, &mut st, id, &m);
+            }
+            let mut later = Vec::new();
+            loop {
+                let now = s.fire(&main, &mut st, &running);
+                if now.is_empty() {
+                    break;
+                }
+                later.extend(now.into_iter().map(|f| f.1));
+            }
+            let presses = later.iter().filter(|e| **e == "settings.pressed").count();
+            assert_eq!(presses, usize::from(!stops), "stopped {stops}: {later:?}");
+            assert!(stops || later.last() == Some(&"settings.pressed"), "in its place, the last");
+            s.detach(id);
         }
     }
 

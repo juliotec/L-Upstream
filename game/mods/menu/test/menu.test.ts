@@ -2190,6 +2190,52 @@ export default {
     assert.deepEqual(game.menu.asked, ["press reset", "press leave"]);
   },
 
+  "a player's mod's button named as one of Longshot's, where the page shows it, presses its mod's alone": async (
+    game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "restart", label: "New run", opens: "", confirm: "Forget this run?",
+        mod: "zzz/run" },
+    ]);
+    await showTabOf(game, "gameplay");
+    assert.ok(shows(game, "New run"), "on its tab, though Longshot's is the power menu's");
+    await press(game, "restart");
+    assert.ok(shows(game, "Forget this run?") && !shows(game, "Restart the game?"), "its own question");
+    await press(game, "@no");
+    assert.deepEqual(game.menu.asked, []);
+    await press(game, "restart");
+    await press(game, "@yes");
+    assert.deepEqual(game.menu.asked, ["press zzz/run restart"], "the game does not restart");
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(1);
+    await game.frames(3);
+    assert.ok(shows(game, "Restart the game?"), "the power menu's is Longshot's");
+    await press(game, "@yes");
+    assert.deepEqual(game.menu.asked, ["press zzz/run restart", "press restart"]);
+  },
+
+  "a player's mod's button named as a row the menu treats by its key is a plain one, asked in its own words": async (
+    game: Game, assert: Assert) => {
+    const keys = ["bindings_reset", "microphone_level", "no_recordings", "mod_bindings", "fixed_keys",
+      "custom_output_size"];
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      ...keys.map((key) => ({ page: "gameplay", kind: "button", key, label: `Clear ${key}`, opens: "",
+        confirm: "Sure?", mod: "zzz/run" })),
+    ]);
+    await showTabOf(game, "gameplay");
+    for (const key of keys) {
+      assert.ok(shows(game, `Clear ${key}`), `${key}: shown`);
+      await press(game, key);
+      assert.ok(shows(game, "Sure?") && shows(game, `Clear ${key}`) && !shows(game, "Reset bindings?"),
+        `${key}: its own question`);
+      await press(game, "@yes");
+    }
+    assert.deepEqual(game.menu.asked, keys.map((key) => `press zzz/run ${key}`));
+  },
+
   "the banner's power menu: R past the last tab reaches it, Enter opens it, Restart and Quit asked first, none on Gameplay":
   async (game: Game, assert: Assert) => {
     await started(game, [
@@ -3538,7 +3584,8 @@ export default {
 
   "a confirm has the menu's own words for its row, else the row's label and verb": async (game: Game, assert: Assert) => {
     void game;
-    const d = (key: string, kind: string, verb = "") => ({ key, kind, label: key, verb, confirm: "Sure?" }) as any;
+    const d = (key: string, kind: string, verb = "") =>
+      ({ key, kind, label: key, verb, mod: "system/x", confirm: "Sure?" }) as any;
     const tr = (e: string) => `<${e}>`;
     const reset = askingOf(d("bindings_reset", "button"), { kind: "press" }, tr);
     assert.deepEqual([reset.title, reset.yes, reset.question], ["<Reset bindings?>", "<Reset>", "Sure?"]);

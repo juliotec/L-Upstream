@@ -213,6 +213,13 @@ pub enum Edit {
         /// Its value's JSON text.
         json: Option<String>,
     },
+    /// A button of a mod's page pressed.
+    Press {
+        /// The mod.
+        id: String,
+        /// The button's id.
+        key: String,
+    },
     /// An optional permission switched on the mod's page.
     Permission {
         /// The mod.
@@ -357,6 +364,7 @@ fn worded(mut rows: Vec<SettingRow>, words: &crate::services::i18n::ManifestWord
         s.label = words.of(&s.label);
         s.help = s.help.as_deref().map(|h| words.of(h));
         s.layout.group = s.layout.group.as_deref().map(|g| words.of(g));
+        s.native.confirm = s.native.confirm.as_deref().map(|c| words.of(c));
         if let crate::manifest::SettingType::Choice { options } = &mut s.kind {
             for o in options.iter_mut() {
                 *o = words.of(o);

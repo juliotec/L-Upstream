@@ -676,7 +676,7 @@ fn define_settings(m: &ModState, native: &Val) -> JsResult<()> {
             .and_then(|id| {
                 m.shared
                     .full
-                    .with(|s| s.and_then(|s| s.manifest(m.id.as_str())).and_then(|man| setting_spec_json(&man, &id)))
+                    .with(|s| s.and_then(|s| setting_spec_json(&*s.manifest(m.id.as_str())?, &id, |t| s.menu_word(t))))
             })
             .unwrap_or_else(|| "null".to_owned());
         cx.string(&json)
@@ -697,6 +697,26 @@ fn define_settings(m: &ModState, native: &Val) -> JsResult<()> {
         cx.string(&json)
     })?;
     cx.define(&s, "state", state, JS_PROP_ENUMERABLE)?;
+    // (`<SettingRow id>`'s press of one of the mod's own buttons, the player's: null once taken, else why it was not)
+    let w = m.weak();
+    let press = cx.new_function("press", 1, move |cx, _this, args| {
+        let Some(m) = w.upgrade() else { return cx.string("the mod has stopped") };
+        let id = match args.first().filter(|a| cx.is_string(a)) {
+            Some(a) => cx.to_text(a)?.ok(),
+            None => None,
+        };
+        let pressed = id.ok_or_else(|| "a button's id is a string".to_owned()).and_then(|id| {
+            m.shared.full.with(|s| match s {
+                Some(s) => s.setting_press(m.id.as_str(), &id),
+                None => Err("the game cannot take a press now".to_owned()),
+            })
+        });
+        match pressed {
+            Ok(()) => Ok(cx.null()),
+            Err(why) => cx.string(&why),
+        }
+    })?;
+    cx.define(&s, "press", press, JS_PROP_ENUMERABLE)?;
     cx.define(&s, "get", cx.get(&ns, "get")?, JS_PROP_ENUMERABLE)?;
     cx.define(&s, "set", cx.get(&ns, "set")?, JS_PROP_ENUMERABLE)?;
     cx.freeze(&s)?;
@@ -704,10 +724,15 @@ fn define_settings(m: &ModState, native: &Val) -> JsResult<()> {
 }
 
 /// A declared setting of the manifest as `<SettingRow>` reads it (`native.settings.spec`): `{id, type, label, help,
-/// options, min, max, step, unit, displayScale, maxLength, secret, restart}` as JSON (a field the type has not is null); `None` for an
-/// id the manifest does not declare (or a native mod's button, which has no row).
+/// options, min, max, step, unit, displayScale, maxLength, secret, restart, confirm, cancel}` as JSON (a field the type has not is
+/// null; `cancel`: the No of a button's `confirm`, in the menu's words by `word`); `None` for an id the manifest does not
+/// declare.
 #[must_use]
-pub fn setting_spec_json(man: &api::manifest::ModManifest, id: &str) -> Option<String> {
+pub fn setting_spec_json(
+    man: &api::manifest::ModManifest,
+    id: &str,
+    word: impl FnOnce(&str) -> String,
+) -> Option<String> {
     use api::manifest::SettingType as T;
     use serde_json::{Value as J, json};
     let s = man.settings.iter().find(|s| s.id == id)?;
@@ -721,13 +746,15 @@ pub fn setting_spec_json(man: &api::manifest::ModManifest, id: &str) -> Option<S
         T::Text { max_length, .. } => ("text", J::Null, None, None, None, None, Some(*max_length)),
         T::Keybind => ("keybind", J::Null, None, None, None, None, None),
         T::Color => ("color", J::Null, None, None, None, None, None),
-        T::Button | T::Binding { .. } => return None,
+        T::Button => ("button", J::Null, None, None, None, None, None),
+        T::Binding { .. } => return None,
     };
+    let confirm = s.native.confirm.as_deref().filter(|_| s.kind == T::Button);
     Some(
         json!({
             "id": s.id, "type": kind, "label": s.label, "help": s.help, "options": options, "min": min, "max": max,
             "step": step, "unit": unit, "displayScale": s.display_scale, "maxLength": max_length, "secret": s.secret(),
-            "restart": s.restart,
+            "restart": s.restart, "confirm": confirm, "cancel": confirm.map(|_| word("Cancel")),
         })
         .to_string(),
     )
@@ -914,10 +941,12 @@ mod tests {
             {"id": "speed", "type": "slider", "label": "Speed", "min": 5, "max": 20, "step": 1, "unit": "x",
              "displayScale": 0.1},
             {"id": "token", "type": "text", "label": "Token", "secret": true, "maxLength": 32, "restart": true},
-            {"id": "open", "type": "keybind", "label": "Open"}]}"##;
+            {"id": "open", "type": "keybind", "label": "Open"},
+            {"id": "clear", "type": "button", "label": "Clear", "confirm": "Clear it?"},
+            {"id": "again", "type": "button", "label": "Again"}]}"##;
         let man = api::manifest::parse(text.as_bytes(), api::manifest::Reader::Player).expect("a manifest");
         let spec = |id: &str| -> serde_json::Value {
-            serde_json::from_str(&setting_spec_json(&man, id).expect("declared")).expect("JSON")
+            serde_json::from_str(&setting_spec_json(&man, id, |t| format!("<{t}>")).expect("declared")).expect("JSON")
         };
         let loud = spec("loud");
         assert_eq!((loud["type"].as_str(), loud["label"].as_str()), (Some("toggle"), Some("Loud")));
@@ -937,7 +966,13 @@ mod tests {
             (Some(true), Some(true), Some(32))
         );
         assert_eq!(spec("open")["type"].as_str(), Some("keybind"));
-        assert!(setting_spec_json(&man, "nothing").is_none());
+        let clear = spec("clear");
+        assert_eq!(
+            (clear["type"].as_str(), clear["confirm"].as_str(), clear["cancel"].as_str()),
+            (Some("button"), Some("Clear it?"), Some("<Cancel>"))
+        );
+        assert!(spec("again")["confirm"].is_null() && spec("again")["cancel"].is_null() && loud["confirm"].is_null());
+        assert!(setting_spec_json(&man, "nothing", str::to_owned).is_none());
     }
 
     #[test]

@@ -10,7 +10,7 @@ import type { Component, Projected as ProjectedPoint, UiNode } from "longshot/ui
 import { Badge, Button, Checkbox, Column, Row, SettingRow, TextInput } from "longshot/ui/kit";
 import player from "longshot/player";
 import log from "longshot/log";
-import settings from "longshot/settings";
+import settings, { pressed } from "longshot/settings";
 
 const s = styles({
   list: { size: { width: 300, height: 200 } },
@@ -132,6 +132,15 @@ function SettingRows() {
     </Column>
   );
 }
+
+// a button's SettingRow, with a question and with none: Wipe locks itself, Ping unlocks it
+function ButtonRows() {
+  return <Column gap={4}><SettingRow id="wipe" /><SettingRow id="ping" /></Column>;
+}
+pressed.on(({ id }) => {
+  log.info(`pressed ${id}`);
+  settings.setLocked("wipe", id === "wipe" ? "Wiped." : null);
+});
 
 // SettingRows whose help, with its lock's reason, is longer than a control's help may be: cut to fit, the reason kept
 // (a choice whose option's line alone fills the help, locked too)
@@ -308,7 +317,7 @@ type Cases = { readonly [name: string]: Component };
 const WINDOWS: Cases = { keys: Keys, idle: Idle, effects: Effects, throws: Throws, order: Order, frame: Ticker,
   game: Rupees, purse: Purse, tens: Tens, hang: Hang, slots: Slots, chat: Chat, refused: Refused, canvas: Drawing,
   pictures: Pictures, many: Many, huds: Huds, project: Projected, memo: Memoed };
-const PAGES: Cases = { settings: Settings, settingrows: SettingRows, longlock: LongLock };
+const PAGES: Cases = { settings: Settings, settingrows: SettingRows, buttons: ButtonRows, longlock: LongLock };
 
 function Pick({ of }: { of: Cases }) {
   const [name] = useSetting("case");

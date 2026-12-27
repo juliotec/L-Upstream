@@ -1199,6 +1199,10 @@
         call("setSetting", { id, value });
         return self();
       },
+      pressSetting(id) {
+        call("pressSetting", id);
+        return self();
+      },
       setting(id) {
         return call("setting", id);
       },
@@ -1431,6 +1435,10 @@
           id,
           setSetting(key, value) {
             call("systemSetSetting", { name, id: key, value });
+            return this;
+          },
+          pressSetting(key) {
+            call("systemPressSetting", { name, id: key });
             return this;
           },
           setting(key) {

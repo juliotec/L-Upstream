@@ -477,7 +477,7 @@ pub struct Event {
     /// Whether `on()` needs the filter.
     pub filter_required: bool,
     /// `on()` also takes, first, the ids it is told of (`on("a", fn)`, `on(["a", "b"], fn)`): payloads whose `id` is
-    /// one of them, each one of the mod's own (this TypeScript type: `SettingId`).
+    /// one of them, each one of the mod's own (this TypeScript type: `SettingId`, or `ButtonId` for its buttons alone).
     pub filter_ids: Option<String>,
 }
 

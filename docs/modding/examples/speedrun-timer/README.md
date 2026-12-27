@@ -10,6 +10,8 @@ What it shows:
   permission) to count time, `update` (where the game's state is consistent) to read `state()` and give that time to
   an area;
 - `mode` and `map` from `state()` of `longshot/game`, and `null` maps on the title screen;
+- a button in the mod's settings (`type = "button"`, "Start a new run", with a question first), heard with `pressed` of
+  `longshot/settings`;
 - `requires` in `mod.toml` for the features the mod cannot work without, so a game build that lacks one keeps it off
   rather than letting `frame.on()` throw `NotAvailableError`.
 

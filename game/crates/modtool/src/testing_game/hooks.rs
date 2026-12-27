@@ -59,6 +59,16 @@ impl script::testing::TestHooks for FakeHooks {
     }
 }
 
+/// `setSetting` of a button: refused, as it has no value ([`"pressSetting"`] presses it).
+fn no_button(m: &api::manifest::ModManifest, key: &str) -> Result<(), String> {
+    match m.setting(key) {
+        Some((_, s)) if s.kind == api::manifest::SettingType::Button => {
+            Err(format!("setSetting(\"{key}\"): a button has no value: pressSetting(\"{key}\") presses it"))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn str_of<'a>(v: &'a J, what: &str) -> Result<&'a str, String> {
     v.as_str().ok_or_else(|| format!("{what} is a string"))
 }
@@ -587,6 +597,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             let key = str_of(&a["id"], "setSetting(id, value): the id")?.to_owned();
             let value = a["value"].to_string();
             let m = g.systems.iter_mut().find(|m| m.name == name).ok_or("systemMod: no such system mod")?;
+            no_button(&m.manifest, &key)?;
             // (after fresh(), before the next frame: the new game's, set at its start, as the player's before it starts)
             match (started && !g.restart_wanted && !m.off, services) {
                 (true, Some(s)) => {
@@ -618,6 +629,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "setSetting" => {
             let id = str_of(&a["id"], "setSetting(id, value): the id")?;
             let value = a["value"].to_string();
+            no_button(&g.manifest, id)?;
             // (after fresh(), before the next frame: the new game's, set at its start, as the player's before it starts)
             match (started && !g.restart_wanted, services) {
                 (true, Some(s)) => {
@@ -645,6 +657,27 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     g.settings_waiting.push((id.to_owned(), value))
                 }
             }
+            Ok(J::Null)
+        }
+        "pressSetting" => {
+            // (a press is told to the mod that runs and never kept, so none before its start)
+            let id = str_of(a, "pressSetting(id): the id")?;
+            let s = services.filter(|_| started && !g.restart_wanted).ok_or_else(|| {
+                format!("pressSetting(\"{id}\"): the mod does not run yet: call start() or frames() first")
+            })?;
+            let pressed = s.settings.borrow_mut().press(&s.storage.borrow(), &g.id, id);
+            pressed.map_err(|why| format!("pressSetting(\"{id}\"): {why}"))?;
+            Ok(J::Null)
+        }
+        "systemPressSetting" => {
+            let name = str_of(&a["name"], "systemMod(name): the name")?;
+            let key = str_of(&a["id"], "pressSetting(id): the id")?;
+            let m = g.systems.iter().find(|m| m.name == name).ok_or("systemMod: no such system mod")?;
+            let s = services.filter(|_| started && !g.restart_wanted && !m.off).ok_or_else(|| {
+                format!("pressSetting(\"{key}\"): the mod does not run yet: call start() or frames() first")
+            })?;
+            let pressed = s.settings.borrow_mut().press(&s.storage.borrow(), &m.id, key);
+            pressed.map_err(|why| format!("pressSetting(\"{key}\"): {why}"))?;
             Ok(J::Null)
         }
         "padRouteOf" => {

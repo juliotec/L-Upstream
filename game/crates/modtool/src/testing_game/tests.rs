@@ -2594,6 +2594,64 @@ for (const bad of ["nope", ["a", "nope"], [], 3]) {
     assert_eq!(status_of(&r, "ids").status, Status::Passed, "{r:#?}");
 }
 
+/// A mod's button through the script API: `pressed` hears its presses, in order with the changes, `changed` never; each
+/// refuses the other's ids; a press needs a mod that runs and a row that is not locked.
+#[test]
+fn a_button_is_heard_by_pressed_alone() {
+    let s = Scratch::new("button-setting");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": [], "requires": ["settings.pressed"],
+  "settings": [{ "id": "a", "type": "toggle", "label": "A" }, { "id": "go", "type": "button", "label": "Go" },
+    { "id": "stay", "type": "button", "label": "Stay", "confirm": "Sure?" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import log from "longshot/log";
+import settings, { changed, pressed } from "longshot/settings";
+changed.on(({ id }) => log.info(`changed ${id}`));
+pressed.on(({ id }) => log.info(`pressed ${id}`));
+pressed.on("go", ({ id }) => { log.info(`go ${id}`); settings.setLocked("stay", "Gone."); });
+const why = (what, f) => { try { f(); log.info(`${what}: none`); } catch (e) { log.info(`${what}: ${e.name} ${e.message}`); } };
+why("pressed a", () => pressed.on(["go", "a"], () => {}));
+why("pressed nope", () => pressed.on(["a", "nope"], () => {}));
+why("changed go", () => changed.on("go", () => {}));
+why("set go", () => settings.set("go", true));
+log.info(`get ${settings.get("go")}`);"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "a button": async (game, assert) => {
+    assert.throws(() => game.pressSetting("go"), /does not run yet/);
+    assert.throws(() => game.setSetting("go", true), /a button has no value/);
+    await game.frames(1);
+    const said = () => game.logs.map((l) => l.text);
+    const starts = (t) => said().find((l) => l.startsWith(t)) ?? said().join("\n");
+    assert.match(starts("pressed a: "), /ArgumentError.*settings\.changed/);
+    assert.match(starts("pressed nope: "), /UnknownNameError.*nope/);
+    assert.match(starts("changed go: "), /ArgumentError.*settings\.pressed/);
+    assert.match(starts("set go: "), /ArgumentError.*settings\.pressed/);
+    assert.match(starts("get "), /^get null$/);
+    const from = said().length;
+    game.pressSetting("stay").setSetting("a", true).pressSetting("go");
+    await game.frames(2);
+    assert.deepEqual(said().slice(from), ["pressed stay", "changed a", "pressed go", "go go"]);
+    assert.throws(() => game.pressSetting("stay"), /Gone\./, "locked");
+    assert.throws(() => game.pressSetting("a"), /no button a/);
+    assert.throws(() => game.setSetting("go", true), /a button has no value/);
+    await game.frames(2);
+    assert.equal(said().length, from + 4, "once");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "a button").status, Status::Passed, "{r:#?}");
+}
+
 #[test]
 fn a_content_flag_by_its_id_in_the_mod_and_its_test() {
     let s = a_mod(

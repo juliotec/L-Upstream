@@ -153,6 +153,79 @@ export default {
     assert.ok(game.ui.find("Case"), "the text setting's row is labelled");
   },
 
+  "SettingRow draws a button that presses it, after its question when it has one": async (game, assert) => {
+    await start(game, "buttons");
+    const pressed = () => game.logs.map((l) => l.text).filter((t) => t.startsWith("pressed "));
+    const wipe = () => game.ui.find({ kind: "Pressable", label: "Wipe" });
+    const activate = async (what: Parameters<FakeGame["ui"]["find"]>[0]) => {
+      game.ui.activate(game.ui.find(what));
+      await game.frames(3);
+    };
+    await activate({ kind: "Pressable", label: "Ping" });
+    assert.deepEqual(pressed(), ["pressed ping"], "no question: at once");
+    assert.equal(wipe().props.help, "Wipes it.");
+    await activate({ kind: "Pressable", label: "Wipe" });
+    assert.ok(game.ui.text().includes("Wipe everything?"));
+    assert.equal(game.ui.find({ focusKey: "@answer:no" }).props.autoFocus, true, "Cancel first");
+    await activate({ focusKey: "@answer:no" });
+    assert.deepEqual(pressed(), ["pressed ping"], "Cancel presses nothing");
+    await activate({ kind: "Pressable", label: "Wipe" });
+    await activate({ focusKey: "@answer:yes" });
+    assert.deepEqual(pressed(), ["pressed ping", "pressed wipe"]);
+    assert.ok(wipe().props.disabled);
+    assert.equal(wipe().props.help, "Wipes it.\n\nWiped.", "why it is locked");
+    await activate({ kind: "Pressable", label: "Ping" });
+    assert.ok(!wipe().props.disabled, "unlocked");
+  },
+
+  "a SettingRow's button and its question keep the focus where the player is, by keys and pad": async (game, assert) => {
+    await start(game, "buttons");
+    game.ui.host("local/ui-cases");   // (drawn in the Insert menu's card, so it takes the focus)
+    await game.frames(3);
+    const pressed = () => game.logs.map((l) => l.text).filter((t) => t.startsWith("pressed "));
+    const at = () => {
+      const p = game.ui.nodes().find((n) => n.id === game.ui.focused().control)?.props;
+      return p?.label ?? p?.focusKey;
+    };
+    const nav = async (...ways: Parameters<FakeGame["ui"]["nav"]>[0][]) => {
+      for (const way of ways) {
+        game.ui.nav(way);
+        await game.frames(3);
+      }
+      return at();
+    };
+    for (let i = 0; i < 4 && at() !== "Wipe"; i++)
+      await nav("up");
+    assert.equal(at(), "Wipe");
+    assert.equal(await nav("confirm"), "@answer:no", "asked, on Cancel");
+    assert.equal(await nav("confirm"), "Wipe", "Cancel: the button again");
+    assert.equal(await nav("confirm", "back"), "Wipe", "Back is Cancel");
+    assert.equal(await nav("confirm", "right"), "@answer:yes", "Right: the other answer, not the row close under them");
+    assert.equal(await nav("left"), "@answer:no");
+    assert.deepEqual(pressed(), []);
+    await nav("right", "confirm");
+    assert.deepEqual(pressed(), ["pressed wipe"]);
+    // (locked by its press; unlocked later by another button's, it does not take the focus from that one)
+    for (let i = 0; i < 4 && at() !== "Ping"; i++)
+      await nav("down");
+    assert.equal(await nav("confirm"), "Ping");
+    assert.deepEqual(pressed(), ["pressed wipe", "pressed ping"]);
+    assert.ok(!game.ui.find({ kind: "Pressable", label: "Wipe" }).props.disabled, "unlocked");
+    // (the mouse: a click asks, a click on either answer)
+    const click = async (what: Parameters<FakeGame["ui"]["find"]>[0]) => {
+      game.ui.click(game.ui.find(what));
+      await game.frames(3);
+    };
+    await click({ kind: "Pressable", label: "Wipe" });
+    await click({ focusKey: "@answer:no" });
+    assert.deepEqual(pressed(), ["pressed wipe", "pressed ping"]);
+    await click({ kind: "Pressable", label: "Wipe" });
+    await click({ focusKey: "@answer:yes" });
+    assert.deepEqual(pressed(), ["pressed wipe", "pressed ping", "pressed wipe"]);
+    await click({ kind: "Pressable", label: "Wipe" });
+    assert.equal(game.ui.query({ focusKey: "@answer:no" }), null, "locked: a click asks nothing");
+  },
+
   "SettingRow takes no change of the player's once its row locks, though the press came before the row showed it": async (
     game, assert) => {
     await start(game, "settingrows");

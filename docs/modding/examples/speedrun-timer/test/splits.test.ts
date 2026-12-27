@@ -63,6 +63,23 @@ export default {
     assert.deepEqual(texts(game).slice(2), ["split 1: area-c 1.00 s"]);
   },
 
+  "the button forgets the run and times from here": async (game, assert) => {
+    game.enterMap("area-a");
+    await game.frames(4, quarter);
+    game.enterMap("area-b");
+    await game.frames(4, quarter);
+    game.pressSetting("new_run");                  // as the player does, its question answered yes
+    await game.frames(1, quarter);
+    const before = texts(game).length;
+    await game.frames(2, quarter);
+    game.enterMap("area-c");
+    await game.frames(1, quarter);
+    assert.equal(texts(game)[before - 1], "a new run");
+    assert.match(texts(game)[before] ?? "", /^split 1: area-b /, "split 1 again, area-a forgotten");
+    assert.throws(() => game.setSetting("new_run", true), /a button has no value/);
+    assert.throws(() => game.pressSetting("nope"), /no button nope/);
+  },
+
   "real frame times add up": async (game, assert) => {
     game.enterMap("area-a");
     await game.frames(60);                         // 60 frames at the default 1/60 s

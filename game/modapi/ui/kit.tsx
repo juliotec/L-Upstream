@@ -8,7 +8,7 @@
 
 import {
   Box, ButtonPrompt, ChoiceBase, Icon, KeybindBase, ModPage, Pressable, Scroll, SliderBase, TabsBase, Text, TextInputBase,
-  settingSpec, settingState, styles, memo, useEffect, useFrame, useRef, useSetting, useState,
+  pressSetting, settingSpec, settingState, styles, memo, useEffect, useFrame, useRef, useSetting, useState,
 } from "longshot/ui";
 import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
 
@@ -127,6 +127,8 @@ const s = styles({
   note: { padding: { left: 14, right: 14 } },
   noteMuted: { color: "$muted" },
   noteDanger: { color: "$danger" },
+  // (a question's answers: farther from the row under them than from each other, so Right goes to the other one)
+  answers: { padding: { bottom: "$space.2" } },
   noteSmall: { fontSize: "$text.small" },
   fact: { flexDirection: "row", alignItems: "start", gap: "$space.4", padding: { left: 14, right: 14 } },
   factLabel: { size: { width: "34%" }, flexShrink: 0, color: "$muted" },
@@ -943,6 +945,52 @@ function fitHelp(parts: readonly string[]): string {
   return out.join("\n\n");
 }
 
+/** A row that is a button (a declared `type = "button"` in the Mods tab and in a SettingRow): with `confirm`, pressed it
+ *  gives its place to the question, its text on a line and under it Cancel, focused, then the label as its yes, side by
+ *  side in one Row (Back presses the `@answer:no` beside the focus: core.rs nav_input). Answered, the button comes back
+ *  with the focus; the question goes, unanswered, when the row is disabled */
+export function ActionRow(p: {
+  label: string; confirm?: string | null; cancel?: string | null; help?: string; disabled?: boolean; focusKey?: string;
+  autoFocus?: boolean; onPress: () => void; style?: StyleRef;
+}): UiNode {
+  const [asking, setAsking] = useState(false);
+  // (just answered: the button drawn again asks for the focus, which was in the question, until it has it. Never later,
+  //  nor for a question its lock took away: a button enabled again with autoFocus would pull the player's focus to it)
+  const [back, setBack] = useState(false);
+  const disabled = p.disabled === true;
+  const open = asking && !disabled && !!p.confirm;
+  useEffect(() => {
+    if (asking && !open)
+      setAsking(false);
+    if (back && disabled)
+      setBack(false);
+  }, [asking, open, back, disabled]);
+  const answer = () => {
+    setAsking(false);
+    setBack(true);
+  };
+  if (open) {
+    return (
+      <Column style={p.style}>
+        <Note>{p.confirm}</Note>
+        <Row style={s.answers}>
+          <Button focusKey="@answer:no" autoFocus onPress={answer}>{p.cancel ?? "Cancel"}</Button>
+          <Button focusKey="@answer:yes" onPress={() => { answer(); p.onPress(); }}>
+            <Text style={s.noteDanger}>{p.label}</Text>
+          </Button>
+        </Row>
+      </Column>
+    );
+  }
+  return (
+    <Button variant="row" label={p.label} help={p.help} disabled={p.disabled} focusKey={p.focusKey} style={p.style}
+      autoFocus={p.autoFocus || back || undefined} onFocus={back ? () => setBack(false) : undefined}
+      onPress={() => { if (p.confirm) setAsking(true); else p.onPress(); }}>
+      <Text>{p.label}</Text>
+    </Button>
+  );
+}
+
 /** A row's state beside its help (settingState's), the same when its texts and its shown value are */
 type RowState = { readonly hint: string; readonly locked: string; readonly shown: unknown } | null;
 const sameState = (a: RowState, b: RowState) =>
@@ -952,7 +1000,7 @@ const sameState = (a: RowState, b: RowState) =>
 /** One of the mod's declared settings (its manifest's "settings", by id) as its standard row, bound to its value as
  *  useSetting binds it: a toggle a Checkbox, a choice a Choice, a slider a Slider (its value times its `displayScale`,
  *  its unit beside it), a keybind a BindingRow (its key and its controller's button or chord); a number, a text and a
- *  colour a TextInput whose Enter sets it. Its control is named by the setting's label and says what the Insert menu's
+ *  colour a TextInput whose Enter sets it, a button an ActionRow (`settings.pressed` tells its press). Its control is named by the setting's label and says what the Insert menu's
  *  row says: its help, then a choice's line of help of the option shown (`hints`, `setHints`), then why it is locked
  *  (`lockedBy`, `setLocked`), that last kept whole when they are too long; while locked it is greyed out, takes no change
  *  of the player's (one already on its way too) and shows the lock's value (a HelpLine shows them in a window of the
@@ -1059,6 +1107,12 @@ export function SettingRow(p: { id: string; style?: StyleRef }): UiNode {
         return scale === null ? n : Number((n / scale).toPrecision(15));
       }, false, (v) => scale !== null && typeof v === "number" ? (v * scale).toFixed(places) : String(v));
     }
+    case "button":
+      // (locked as the press comes, though the row has not shown it yet: the game refuses it, and the row shows it soon)
+      return (
+        <ActionRow label={label} confirm={spec.confirm} cancel={spec.cancel} help={help} disabled={disabled}
+          focusKey={`@setting:${p.id}`} style={p.style} onPress={() => { pressSetting(p.id); }} />
+      );
     case "color":
       return typed((t) => t, false);
     default:

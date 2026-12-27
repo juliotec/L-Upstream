@@ -4,7 +4,7 @@
 // format's (game/DESIGN.md), and the guide is docs/modding/ui.md. A tsconfig.json says "jsxImportSource": "longshot/ui".
 
 declare module "longshot/ui" {
-  import type { Event, Frame, Handle, SettingId, SettingValue } from "longshot";
+  import type { ButtonId, Event, Frame, Handle, SettingId, SettingValue } from "longshot";
   import type { Actor, ActorEvent, ActorInfo } from "longshot";
   import type { PauseMenuFooterButton, PauseMenuFooterOptions, PauseMenuPage, PauseMenuPageOptions,
     PauseMenuPagePlacement, PauseMenuPress } from "longshot";
@@ -670,11 +670,14 @@ declare module "longshot/ui" {
   export function screen(): { readonly width: number; readonly height: number; readonly scale: number } | null;
   /** A declared setting as its row takes it (null: its manifest declares none of that id): the kit's SettingRow's. */
   export function settingSpec(id: string): {
-    readonly id: string; readonly type: "toggle" | "choice" | "slider" | "number" | "text" | "keybind" | "color";
+    readonly id: string; readonly type: "toggle" | "choice" | "slider" | "number" | "text" | "keybind" | "color"
+      | "button";
     readonly label: string; readonly help: string | null; readonly options: readonly string[] | null;
     readonly min: number | null; readonly max: number | null; readonly step: number | null;
     readonly unit: string | null; readonly displayScale: number | null; readonly maxLength: number | null;
     readonly secret: boolean; readonly restart: boolean;
+    /** A button's question, asked before it is pressed, and its No in the menu's language; null for none. */
+    readonly confirm: string | null; readonly cancel: string | null;
   } | null;
   /** What a declared setting's row says beside its help now, as the Insert menu's row says it: `hint`, a choice's line
    *  of help of the option shown (its `setHints`, else its `hints`); `locked`, why the row is locked (its `setLocked`,
@@ -683,6 +686,11 @@ declare module "longshot/ui" {
   export function settingState(id: string): {
     readonly hint: string; readonly locked: string; readonly shown: unknown;
   } | null;
+  /** The player's press of one of the mod's own buttons (a setting of `type = "button"`): `settings.pressed` tells it.
+   *  Null once taken, else why it was not (its row is locked, no such button, or a mod of Longshot's own, whose buttons
+   *  are the Insert menu's). The kit's SettingRow makes it, after its
+   *  `confirm`: call it from a control of your own for the button, never without the player. */
+  export function pressSetting(id: ButtonId): string | null;
 
   // ---- hooks: as longshot/ui's ----
 
@@ -919,7 +927,14 @@ declare module "longshot/ui/kit" {
    *  draws its own, in a box of its own width); a row with no label has none. */
   export function Field(props: { label?: string; icon?: UiNode; iconAt?: number; iconSpan?: number; style?: StyleRef;
     compact?: boolean; enter?: boolean; behind?: UiNode; children?: UiNode }): UiNode;
-  /** A declared setting as its standard row, bound to its value. */
+  /** A row that is a button, with a question first when it has a `confirm`: pressed, the question takes the row's place,
+   *  with `cancel` (focused; Back presses it) and `label` as its yes, and gives the focus back after. onPress: pressed,
+   *  and answered yes. The question goes when the row is disabled. */
+  export function ActionRow(props: {
+    label: string; confirm?: string | null; cancel?: string | null; help?: string; disabled?: boolean; focusKey?: string;
+    autoFocus?: boolean; onPress: () => void; style?: StyleRef;
+  }): UiNode;
+  /** A declared setting as its standard row, bound to its value (a button's: its press, after its `confirm`). */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }
 

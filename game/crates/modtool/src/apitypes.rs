@@ -75,7 +75,8 @@ fn ts_type(kind: &SettingType) -> String {
         SettingType::Choice { .. } => "never".into(),
         SettingType::Slider { .. } | SettingType::Number { .. } => "number".into(),
         SettingType::Keybind => "import(\"longshot\").KeybindValue".into(),
-        SettingType::Text { .. } | SettingType::Color | SettingType::Button => "string".into(),
+        SettingType::Text { .. } | SettingType::Color => "string".into(),
+        SettingType::Button => "null".into(),
     }
 }
 

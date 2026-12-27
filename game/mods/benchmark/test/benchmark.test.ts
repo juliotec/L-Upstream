@@ -261,7 +261,13 @@ export default {
     ].join("\n"));
   },
 
-  // (the rows' buttons: the fake game presses no button row; a game run checks Run benchmark and Last results)
+  "Last results with none kept opens nothing and says so": async (game, assert) => {
+    await game.frames(2);
+    game.pressSetting("last_benchmark");
+    await game.frames(2);
+    assert.ok(texts(game).some((t) => t.includes("no results yet")), "the button reached the mod");
+  },
+
   "a player's game: no run, no window without results": async (game, assert) => {
     await game.frames(2);
     assert.ok(!texts(game).some((t) => t.startsWith("benchmark: run")), "no run in a player's game");

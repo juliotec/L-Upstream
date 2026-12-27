@@ -336,7 +336,10 @@ a picker page), `SearchField`, `ScreenKeyboard`, `searchItems` and `searchRanks`
 `Choice`; [below](#picker-pages-and-checklists)),
 `ReorderList` (a list the player puts in order, [below](#a-list-the-player-puts-in-order)),
 `HintBar` (a window's controller bar at its foot, as the Insert menu's own looks: each hint's key cap or button glyph, by the input the player uses, and its label; a hint's `also`, a second glyph for the same label),
-`SettingRow` (one of the mod's [declared settings](settings.md) as its standard row, bound to its value) and
+`SettingRow` (one of the mod's [declared settings](settings.md) as its standard row, bound to its value; a
+[button's](settings.md#buttons) presses it), `ActionRow` (a row that is a button, with a `confirm` asked in its place first:
+Cancel, focused, and its label as the yes; Back is Cancel, but on a pause page, whose Back is the page's; on a page or in
+a window, as a HUD takes no input) and
 `HelpLine` (the `label` and `help` of the control the player is at in its window, as the Insert menu's help card shows
 them for a hosted page: a Box's `onHelp` hears them as they change). The Insert
 menu is built from these same parts, as any mod would use them ([A settings page](#a-settings-page)). The containers take `gap`, `padding`, `align`, `justify`, `wrap` and `grow` as props; every control

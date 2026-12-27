@@ -1681,7 +1681,34 @@
    }
   },
   {
-   "name": "a player's mod's button (a built-in mod's may be one: one schema for both)",
+   "name": "a player's mod's button",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "help": "Clears them.",
+      "confirm": "Clear them all?",
+      "group": "Times"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with no code to hear it",
    "valid": false,
    "field": "settings",
    "manifest": {
@@ -1693,6 +1720,397 @@
       "id": "a",
       "type": "button",
       "label": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with scope",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "scope": "save"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with restart",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "restart": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with readOnly",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "readOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with renamedFrom",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "renamedFrom": "old"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with presetExempt",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "presetExempt": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with verb",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "verb": "Go"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with closesMenu",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "closesMenu": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with picks",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "picks": "a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a button with presetValues",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "p",
+      "type": "choice",
+      "label": "P",
+      "options": [
+       "X",
+       "Y"
+      ]
+     },
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "presetValues": {
+       "setting": "p",
+       "values": {
+        "X": null
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a button with a default",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "default": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "a button locked by another setting",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "b",
+      "type": "toggle",
+      "label": "B"
+     },
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "lockedBy": {
+       "setting": "b",
+       "why": "B is on."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's button with a store (a built-in mod's has one: one schema for both)",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "store": "options"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting shown by a button of the mod's",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "a",
+      "type": "button",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "type": "toggle",
+      "label": "B",
+      "shownIf": "a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a player's mod's toggle with a confirm (a built-in mod's may have one: one schema for both)",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "api": "0.1",
+    "runtime": "js",
+    "entry": "src/main.js",
+    "game": {
+     "builds": [
+      "*"
+     ]
+    },
+    "settings": [
+     {
+      "id": "b",
+      "type": "toggle",
+      "label": "B",
+      "confirm": "Sure?"
      }
     ]
    }
