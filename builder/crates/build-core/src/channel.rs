@@ -68,7 +68,7 @@ pub fn message_socketpair(sv: &mut [libc::c_int; 2]) -> libc::c_int {
         let size: libc::c_int = 4 << 20;
         // (a frame and its control message must fit one datagram: the sizes the system kept are checked, and a pair
         // too small for one is refused)
-        let need = (crate::frame::RECV_CAP + 1024) as libc::c_int;
+        let need = (wire::frame::RECV_CAP + 1024) as libc::c_int;
         let mut fits = true;
         for &fd in sv.iter() {
             libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);

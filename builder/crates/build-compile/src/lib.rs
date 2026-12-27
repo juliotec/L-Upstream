@@ -1726,6 +1726,8 @@ fn link_renderer(
             "_game_builder_message_box".into(),
             "-U".into(),
             "_hos_log_close".into(),
+            "-U".into(),
+            "_hos_vi_present_trace_end".into(),
             // (waveOut's SDL audio, win32_posix.c: the executable's, which exports it; the renderer plays no sound)
             "-U".into(),
             "_hos_sdl_audio_open".into(),
