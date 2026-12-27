@@ -7,8 +7,8 @@
 #include "vk_host.h"
 #include <algorithm>
 #include <regex>
-static_assert(MKW_UI_VERSION == 21u, "draw.rs VERSION");
-static_assert(MKW_UI_ROOT_UNDER_GAME_HUD == 10u);
+static_assert(LS_UI_VERSION == 21u, "draw.rs VERSION");
+static_assert(LS_UI_ROOT_UNDER_GAME_HUD == 10u);
 extern "C" int ui_on_top_run(void);
 extern "C" int ui_pop_size_run(void);
 
@@ -19,13 +19,13 @@ static std::string from_to(const std::string& s, const std::string& a, const std
 
 TEST_CASE("ui_draw.h's numbers are draw.rs's") {
     const std::string draw = read_repo_file("game/crates/ui/src/draw.rs"), header = read_repo_file("gpu/vk/ui_draw.h");
-    const std::string version = "pub const VERSION: u32 = " + std::to_string(MKW_UI_VERSION) + ";";
+    const std::string version = "pub const VERSION: u32 = " + std::to_string(LS_UI_VERSION) + ";";
     CHECK_MESSAGE(src_has(draw, version.c_str()), "not in draw.rs: ", version);
     src_has_all(draw, {"size_of::<Quad>(), 112", "size_of::<Vertex>(), 24", "size_of::<Clip>(), 48", "size_of::<Batch>(), 20",
                        "size_of::<Page>(), 48", "size_of::<Image>(), 24", "size_of::<crate::input::PopoutC>(), 32", "size_of::<crate::input::PopoutAskC>(), 56",
                        "size_of::<FrameC>(), 24 + 9 * 8 + 10 * 4 + 8 + 8", "offset_of!(FrameC, pause_display), 144"});
-    src_has_all(header, {"sizeof(MkwUiFrame) == 152", "#define MKW_UI_QUAD_SHAPE 0u", "sizeof(MkwUiPopoutIn) == 32 && offsetof(MkwUiPopoutIn, size) == 16 && offsetof(MkwUiPopoutIn, size_gen) == 24", "sizeof(MkwUiPopoutAsk) == 56", "#define MKW_UI_QUAD_SHADOW 1u",
-                         "#define MKW_UI_QUAD_MASK 2u", "#define MKW_UI_QUAD_IMAGE 3u", "#define MKW_UI_QUAD_GRADIENT 4u"});
+    src_has_all(header, {"sizeof(LsUiFrame) == 152", "#define LS_UI_QUAD_SHAPE 0u", "sizeof(LsUiPopoutIn) == 32 && offsetof(LsUiPopoutIn, size) == 16 && offsetof(LsUiPopoutIn, size_gen) == 24", "sizeof(LsUiPopoutAsk) == 56", "#define LS_UI_QUAD_SHADOW 1u",
+                         "#define LS_UI_QUAD_MASK 2u", "#define LS_UI_QUAD_IMAGE 3u", "#define LS_UI_QUAD_GRADIENT 4u"});
 }
 
 TEST_CASE("the draw's wiring") {
@@ -35,12 +35,12 @@ TEST_CASE("the draw's wiring") {
         const size_t nl = body->find('\n') + 1;
         CHECK(body->substr(body->find_first_not_of(" ", nl), 13) == "if (!usable()");
     }
-    src_has_all(src_block(ui, "void take_textures(const MkwUiFrame& f) {"),
+    src_has_all(src_block(ui, "void take_textures(const LsUiFrame& f) {"),
                 {"(int)p.dirty[0], (int)p.dirty[1], (int)p.dirty[2], (int)p.dirty[3], p.pixels", "if (!im.fresh || !im.rgba) continue;"});
     src_has_all(draw, {"if (!f->same || f->serial != serial_taken)", "&& (!closed || !debug)))", "debug_hosted.load(",
                        "stray_hosted > 2 && !stray_logged"});
     src_lacks(draw, {"AddRect", "PathFill"});
-    CHECK(src_has(ui, "debug_hosted.store((shell & MKW_UI_SHELL_DEBUG) != 0"));
+    CHECK(src_has(ui, "debug_hosted.store((shell & LS_UI_SHELL_DEBUG) != 0"));
     src_lacks(ui, {"vkCmd", "VkPipeline"});
     std::string end = draw.substr(0, draw.rfind('}'));
     end.erase(end.find_last_not_of(" \n") + 1);
@@ -76,7 +76,7 @@ TEST_CASE("the draw's wiring") {
         CHECK(t["popouts"] == "hos_display_popouts");
         CHECK(t["popout_show"] == "hos_display_popout_show");
     }
-    src_has_all(read_repo_file("game/game.h"), {"const struct MkwUiFrame *game_ui_present(", "void game_ui_theme(int theme);",
+    src_has_all(read_repo_file("game/game.h"), {"const struct LsUiFrame *game_ui_present(", "void game_ui_theme(int theme);",
                                                 "void game_ui_font(const uint8_t *data, size_t len);"});
 }
 
@@ -84,7 +84,7 @@ TEST_CASE("the cursor shapes") {
     const std::string header = read_repo_file("gpu/vk/ui_draw.h"), rust = read_repo_file("game/crates/ui/src/input.rs");
     const std::string cursor = rust.substr(src_at(rust, "pub mod cursor {"));
     std::vector<std::pair<int, std::string>> shapes;
-    static const std::regex def(R"(#define MKW_UI_CURSOR_(\w+) (\d+)u)");
+    static const std::regex def(R"(#define LS_UI_CURSOR_(\w+) (\d+)u)");
     for (std::sregex_iterator i(header.begin(), header.end(), def), e; i != e; ++i) {
         CHECK(src_has(cursor, "pub const " + (*i)[1].str() + ": u32 = " + (*i)[2].str() + ";"));
         shapes.emplace_back(std::stoi((*i)[2]), (*i)[1]);
@@ -123,10 +123,10 @@ TEST_CASE("the cursor shapes") {
 TEST_CASE("the pop-out windows") {
     const std::string ui = read_repo_file("gpu/vk/vk_ui.cpp");
     src_has_all(src_block(ui, "void ui_tick() {"), {"!dev.offscreen && host->popouts",
-        "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;", "in.pointer_in = pop_ptr->key;",
+        "if (pop_host && host->popouts_able()) in.flags |= LS_UI_IN_POPOUTS;", "in.pointer_in = pop_ptr->key;",
         "in.focus_in = pop_focus ? pop_focus->key : 0;"});
     const std::string draw = src_block(ui, "static void draw_ui(paint::List* dl, const Vec4* shot) {");
-    const size_t pop = src_at(draw, "if (g.kind == MKW_UI_ROOT_POPOUT) {");
+    const size_t pop = src_at(draw, "if (g.kind == LS_UI_ROOT_POPOUT) {");
     CHECK(pop < draw.find("draw_batches(dl, f, g.first, g.count);"));
     CHECK(src_has(draw.substr(pop, 120), "if (draw_popouts) draw_popout(f, g);"));
     CHECK(src_has(draw, "const bool draw_popouts = !shot;"));
@@ -170,11 +170,11 @@ TEST_CASE("the pop-out windows") {
     src_has_all(turn, {"resize = pop_size_ask(&p->sz, uw, uh, p->size_gen, (uint32_t)GetTickCount());", "if (least) hos_sdl_set_window_min_size(w, mw, mh);",
                        "pop_size_made(&p->sz, uw > 0 ? uw : 1, uh > 0 ? uh : 1, (uint32_t)GetTickCount());", "hos_sdl_window_hit_test(nw, pop_hit, NULL);"});
     src_lacks(turn, {"p->units_w = uw"});
-    CHECK(src_has(src_block(sdl, "int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {"),
+    CHECK(src_has(src_block(sdl, "int hos_display_popouts(const struct LsUiPopoutAsk *want, uint32_t nwant, LsVkPopout *got, uint32_t max) {"),
                   "g->size[0] = p->sz.user[0], g->size[1] = p->sz.user[1], g->size_gen = p->sz.gen;"));
-    CHECK(src_has(src_block(sdl, "int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {"),
+    CHECK(src_has(src_block(sdl, "int hos_display_popouts(const struct LsUiPopoutAsk *want, uint32_t nwant, LsVkPopout *got, uint32_t max) {"),
                   "if (p->size_gen != want[a].size_gen) p->size_gen = want[a].size_gen, sync = 1;"));
-    CHECK(src_has(src_block(ui, "void ui_tick() {"), "pop_in[npop_in++] = MkwUiPopoutIn{g.key, g.scale, g.close, {g.size[0], g.size[1]}, g.size_gen};"));
+    CHECK(src_has(src_block(ui, "void ui_tick() {"), "pop_in[npop_in++] = LsUiPopoutIn{g.key, g.scale, g.close, {g.size[0], g.size[1]}, g.size_gen};"));
     CHECK(ui_pop_size_run() == 0);
 
     const std::string win = read_repo_file("host/display.c");
@@ -190,17 +190,17 @@ TEST_CASE("the pop-out windows") {
     src_has_all(sync, {"free(p->pix), free(p->spare);", "if (p->dib) DeleteObject(p->dib);"});
     CHECK(src_has(proc, "p->close = 1"));
     CHECK(!src_has(proc, "hos_window_closed_exit"));
-    src_in_order(proc, {"clipboard_line(w, paste, MKW_VK_POPOUT_TEXT)", "p->text[p->ntext++] = paste[i];"});
+    src_in_order(proc, {"clipboard_line(w, paste, LS_VK_POPOUT_TEXT)", "p->text[p->ntext++] = paste[i];"});
 }
 
 TEST_CASE("a window's popOutOnTop") {
     const std::string header = read_repo_file("gpu/vk/ui_draw.h"), rust = read_repo_file("game/crates/ui/src/input.rs");
-    src_has_all(header, {"#define MKW_UI_POPOUT_ON_TOP 1u", "uint32_t ntitle;\n    uint32_t flags;", "offsetof(MkwUiPopoutAsk, flags) == 44"});
+    src_has_all(header, {"#define LS_UI_POPOUT_ON_TOP 1u", "uint32_t ntitle;\n    uint32_t flags;", "offsetof(LsUiPopoutAsk, flags) == 44"});
     src_has_all(rust, {"pub const ON_TOP: u32 = 1;", "flags: if self.on_top { popout::ON_TOP } else { 0 },"});
     CHECK(src_has(read_repo_file("game/crates/ui/src/draw.rs"), "assert_eq!(std::mem::offset_of!(crate::input::PopoutAskC, flags), 44);"));
-    const char* asks_fn = "int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {";
+    const char* asks_fn = "int hos_display_popouts(const struct LsUiPopoutAsk *want, uint32_t nwant, LsVkPopout *got, uint32_t max) {";
     const std::string win = read_repo_file("host/display.c"), asks = src_block(win, asks_fn);
-    src_has_all(asks, {"const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;",
+    src_has_all(asks, {"const int top = (want[a].flags & LS_UI_POPOUT_ON_TOP) != 0;",
                        "if (p->on_top != top) p->on_top = top, p->top_tries = 0, p->top_gen++, sync = 1;", "if (sync) pop_sync_asked = 1;",
                        "const int post = pop_sync_asked && !pop_sync_queued && hwnd;", "if (post && !PostMessageA(hwnd, WM_APP + 17, 0, 0)) {",
                        "pop_sync_queued = 0;"});
@@ -215,7 +215,7 @@ TEST_CASE("a window's popOutOnTop") {
                        "if (p->topped != p->on_top && p->top_tries < POP_TOP_TRIES) pop_sync_asked = 1;", "p->w = nw, p->topped = top;"});
     src_lacks(sync, {"if (p->w == made && p->on_top == top)", "if (p->on_top == top) {"});
     const std::string sdl = read_repo_file("host/posix/display_sdl.c");
-    src_has_all(src_block(sdl, asks_fn), {"const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;", "pop_top_ask(&p->top, top);"});
+    src_has_all(src_block(sdl, asks_fn), {"const int top = (want[a].flags & LS_UI_POPOUT_ON_TOP) != 0;", "pop_top_ask(&p->top, top);"});
     const std::string turn = src_block(sdl, "static void popouts_turn(void) {");
     src_in_order(turn, {"const int got = hos_sdl_window_on_top(w, top);", "if (first) hos_sdl_show_window(w);"});
     src_has_all(turn, {"retop = pop_top_take(&p->top, &top, &top_gen, &top_was);", "if (p->w == w) tries = pop_top_refused(&p->top, top_gen, top_was);",

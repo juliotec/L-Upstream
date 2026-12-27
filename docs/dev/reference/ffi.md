@@ -33,7 +33,7 @@ uses its value. A value owned by another crate is a `GAME_*` with a compile-time
 (`const _: () = assert!(GAME_PAD_ROUTES == ROUTES);`), or a test where only a test can see both.
 
 What C declares elsewhere is named, not defined, in game.h: `HosControlGameWatch` (`host/control.h`), the UI's
-`MkwUiFrame`, `MkwUiInput` and `MkwUiOutput` (`gpu/vk/ui_draw.h`) and `Ctx` (the lift's `a64.h`). `ffi-gen`'s
+`LsUiFrame`, `LsUiInput` and `LsUiOutput` (`gpu/vk/ui_draw.h`) and `Ctx` (the lift's `a64.h`). `ffi-gen`'s
 `game_h.rs` lists them, and the headers game.h includes (`phases.h`, `settings_abi.h`,
 `settings_caps.h`).
 

@@ -56,7 +56,7 @@ FIXTURE = r"""
 #include <vulkan/vulkan.h>
 #include "device_policy.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
-namespace mkwvk {
+namespace lsvk {
 @DRAWARGS@
 struct Call { std::string what; uint64_t buffer, offset, size, type; };
 std::vector<Call> calls;
@@ -86,8 +86,8 @@ uint64_t mvk_u8_temp(uint64_t buffer_bytes, uint64_t offset, uint64_t bound) {
 }
 // calcMTLBufferAllocationCount (:99-106): regions over 256 KiB are a MTLBuffer each; smaller ones share MTLBuffers of at most 512 KiB
 bool own_mtlbuffer(uint64_t region) { return region > 256 * 1024; }
-} // namespace mkwvk
-using namespace mkwvk;
+} // namespace lsvk
+using namespace lsvk;
 
 static std::map<std::string, std::string> env;
 static const char* get(const char* name) {
@@ -239,7 +239,7 @@ def check_source():
         bad.append("vk_loader.h: vkCmdBindIndexBuffer2KHR not among the extension functions (VKX_DEVICE3)")
     if "V(vkCmdBindIndexBuffer2KHR)" not in (VK / "vk_recorder.h").read_text(encoding="utf-8"):
         bad.append("vk_recorder.h: vkCmdBindIndexBuffer2KHR not carried")
-    if "#define vkCmdBindIndexBuffer2KHR(...) (::mkwvk::rec::rx_vkCmdBindIndexBuffer2KHR(__VA_ARGS__))" not in \
+    if "#define vkCmdBindIndexBuffer2KHR(...) (::lsvk::rec::rx_vkCmdBindIndexBuffer2KHR(__VA_ARGS__))" not in \
             (VK / "vk_work.h").read_text(encoding="utf-8"):
         bad.append("vk_work.h: no macro for vkCmdBindIndexBuffer2KHR")
     draw_cpp = (VK / "vk_draw.cpp").read_text(encoding="utf-8")

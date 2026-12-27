@@ -10,9 +10,9 @@
 #include <initializer_list>
 #include "std_all.h"
 
-namespace mkwvk {
+namespace lsvk {
 #include "cut/rec_parts_queue_mutex.inc"
-} // namespace mkwvk
+} // namespace lsvk
 RX_STUB_ALL
 
 static std::mutex g_mu;
@@ -96,20 +96,20 @@ static void VKAPI_CALL fake_destroy_buffer(VkDevice, VkBuffer b, const VkAllocat
 static void VKAPI_CALL fake_destroy_image(VkDevice, VkImage i, const VkAllocationCallbacks*) { note("destroy image " + name(i)); }
 static void VKAPI_CALL fake_destroy_view(VkDevice, VkImageView v, const VkAllocationCallbacks*) { note("destroy view " + name(v)); }
 
-namespace mkwvk {
+namespace lsvk {
 [[noreturn]] void device_lost(const char* why);
 [[noreturn]] void fatal_end(const char* why);
 #include "cut/rec_parts_slot_begin.inc"
 ;
-} // namespace mkwvk
+} // namespace lsvk
 [[noreturn]] static void slot_fatal(const char* path, const char* why) {
     if (!g_slot_fail_at || g_slot_calls != g_slot_fail_at || std::this_thread::get_id() == g_main_id)
         fail("slot failure did not reach the fatal path on the recorder at the injected operation");
     std::printf("%s: %s\n", path, why);
     std::_Exit(3);
 }
-void mkwvk::device_lost(const char* why) { slot_fatal("DEVICE LOST", why); }
-void mkwvk::fatal_end(const char* why) { slot_fatal("FATAL", why); }
+void lsvk::device_lost(const char* why) { slot_fatal("DEVICE LOST", why); }
+void lsvk::fatal_end(const char* why) { slot_fatal("FATAL", why); }
 
 static void gate(bool open) {
     {
@@ -138,13 +138,13 @@ static const VkCommandBuffer kA = H<VkCommandBuffer>(0xA0), kB = H<VkCommandBuff
 static const VkDevice kDev = H<VkDevice>(0x20);
 static const VkQueue kQueue = H<VkQueue>(0x30);
 static rec::DrainingMutex replay_mu;
-static mkwvk::QueueMutex queue_mu;   // (the replay's queue's, as dev.present_mu)
+static lsvk::QueueMutex queue_mu;   // (the replay's queue's, as dev.present_mu)
 static const VkFence kSlotFence = H<VkFence>(0xF0);
 static const VkSemaphore kBatchTimeline = H<VkSemaphore>(0xF1);
 static constexpr uint64_t kBatchValue = 7;
 static bool g_reuse_batch;
 
-namespace mkwvk {   // (the real recording_wait and begin_recording on stand-ins for the replay's state)
+namespace lsvk {   // (the real recording_wait and begin_recording on stand-ins for the replay's state)
 #include "cut/rec_parts_recording_state.inc"
 static struct {
     VkDevice device = kDev;
@@ -196,7 +196,7 @@ static void draw_begin_recording(int, VkCommandBuffer, uint64_t) {}
 #define PROF(...) ((void)0)
 #include "cut/rec_parts_recording_reuse.inc"
 #undef PROF
-} // namespace mkwvk
+} // namespace lsvk
 
 static void wait_for_slot_gpu(uint64_t timeout) {
     if (rec::g_rec.parts_done.load() < g_reuse_ticket) fail("GPU wait reached the driver before the slot's part was handed over");
@@ -219,7 +219,7 @@ static VkResult VKAPI_CALL reuse_reset_fence(VkDevice device, uint32_t n, const 
 }
 static VkResult VKAPI_CALL reuse_wait_batch(VkDevice device, const VkSemaphoreWaitInfo* wi, uint64_t timeout) {
     if (!g_reuse_batch || device != kDev || wi->semaphoreCount != 1 || wi->pSemaphores[0] != kBatchTimeline ||
-        wi->pValues[0] != kBatchValue || mkwvk::batch_flushed != kBatchValue)
+        wi->pValues[0] != kBatchValue || lsvk::batch_flushed != kBatchValue)
         fail("the replay waited for the wrong batch timeline value or waited before flushing");
     note("wait batch timeline");
     wait_for_slot_gpu(timeout);
@@ -228,7 +228,7 @@ static VkResult VKAPI_CALL reuse_wait_batch(VkDevice device, const VkSemaphoreWa
 /// The slot reused with its previous part held in the recorder and its GPU work gated: the part, the GPU wait, the slot's
 /// resets and begins and its first command reach the driver in that order
 static void reuse_slot(bool batched, bool already_flushed) {
-    using namespace mkwvk;
+    using namespace lsvk;
     g_reuse_batch = batched;
     vkx::vkWaitForFences = reuse_wait_fence;
     vkx::vkWaitSemaphores = reuse_wait_batch;
@@ -351,7 +351,7 @@ static int run_case(const std::string& c) {
     rec::g_reaper_retired = c != "env_reaper_retired_on";
     rec::g_slot_begin = c != "env_slot_begin_on";
     rec::set_mode(rec::THREAD);
-    mkwvk::queue_lock_hook = rec::queue_lock_event;
+    lsvk::queue_lock_hook = rec::queue_lock_event;
     replay_mu.lock();   // (the recorder started, idle)
     vkCmdSetLineWidth(kC, 1.0f);
     rec::t_prod->flush();
@@ -553,7 +553,7 @@ static int run_case(const std::string& c) {
         vkCmdSetLineWidth(kC, kGated);   // (in flight, the recorder held in it)
         rec::t_prod->flush();
         rec::slot_begin(end_pos);
-        const mkwvk::SlotBegin sb{kDev, H<VkCommandPool>(0xE0), H<VkCommandPool>(0xE1), kA, kB};
+        const lsvk::SlotBegin sb{kDev, H<VkCommandPool>(0xE0), H<VkCommandPool>(0xE1), kA, kB};
         const bool posted = rec::post_slot_begin(sb);
         if (posted != on) fail(on ? "the slot's resets and begins not posted" : "posted with RX_VK_RECORDER_SLOT_BEGIN=0");
         if (on && rec::g_rec.W.load() != rec::produced()) fail("the slot's packet not published at its post");

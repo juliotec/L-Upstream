@@ -7,7 +7,7 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace lm = mkwvk::rt_lamp_match;
+namespace lm = lsvk::rt_lamp_match;
 
 namespace {
 struct Light {

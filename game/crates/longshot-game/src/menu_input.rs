@@ -20,10 +20,10 @@ pub extern "C" fn game_insert_menu_open() -> c_int {
     c_int::from(menu::is_open())
 }
 
-/// `MKW_UI_BEGIN_*` (`gpu/vk/vk_api.h`).
+/// `LS_UI_BEGIN_*` (`gpu/vk/vk_api.h`).
 const BEGIN_FRONT: u32 = 1;
 const BEGIN_OFFSCREEN: u32 = 2;
-/// `MKW_UI_SHELL_*`.
+/// `LS_UI_SHELL_*`.
 const SHELL_MODAL: u32 = 1;
 const SHELL_DEBUG: u32 = 2;
 const SHELL_KEYS: u32 = 4;
@@ -121,7 +121,7 @@ fn begin(flags: u32) -> Shell {
 }
 
 /// A present's start, before the renderer takes the UI's keys: the menu's keys and buttons taken and acted on
-/// (`flags`: `MKW_UI_BEGIN_*`). `MKW_UI_SHELL_*`; `reserved`: eight words, a bit a virtual-key code that is the game's
+/// (`flags`: `LS_UI_BEGIN_*`). `LS_UI_SHELL_*`; `reserved`: eight words, a bit a virtual-key code that is the game's
 /// this present.
 ///
 /// # Safety

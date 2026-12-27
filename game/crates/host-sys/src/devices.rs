@@ -151,7 +151,7 @@ pub fn mic_test(on: bool, gain: i32) -> (i32, [i32; 2]) {
 /// The monitors now.
 #[must_use]
 pub fn monitors() -> Vec<Monitor> {
-    // (host/vk_api.h MkwVkMonitor's id and name)
+    // (host/vk_api.h LsVkMonitor's id and name)
     let (mut id, mut name, mut flags) = ([0u8; 512], [0u8; 256], 0i32);
     // SAFETY: a value call.
     let n = unsafe { crate::host::hos_monitor_count() }.clamp(0, MONITORS_MOST);

@@ -8,10 +8,8 @@
 //!
 //! Both are made at the start, before anything writes there. What a build from before left loose beside the game is
 //! moved into them once: renames in the same folder, never over a file already there (one that cannot move stays,
-//! and the log says so). The Vulkan pipeline cache is renamed on the way, from mkw-recomp's `mkw_vk_pipelines*.bin`
-//! to `longshot_vk_pipelines*.bin`, and what a cut-short write of it left (a `.tmp`) is deleted; the button prompts an
-//! older build made in `prompts/` are deleted, as they are made again in `cache/prompts`. The build's own files, the
-//! settings and the saves stay where they are.
+//! and the log says so). The button prompts an older build made in `prompts/` are deleted, as they are made again in
+//! `cache/prompts`. The build's own files, the settings and the saves stay where they are.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -52,10 +50,6 @@ const TO_CACHE: &[&str] = &[
     "longshot_load_start.txt",
     "longshot_load_start.txt.waited",
 ];
-
-/// mkw-recomp's name for the Vulkan pipeline cache's files, and ours.
-const OLD_PCACHE: &str = "mkw_vk_pipelines";
-const NEW_PCACHE: &str = "longshot_vk_pipelines";
 
 /// The program cache's old lock files: nothing holds them now.
 const OLD_LOCKS: &[&str] = &["longshot_programs.bin.lock", "longshot_programs.zst.bin.lock"];
@@ -110,20 +104,6 @@ pub fn arrange(game: &Path) -> Moved {
     for n in TO_CACHE {
         move_as(game, n, &cache, n, &mut m);
     }
-    let names: Vec<String> = std::fs::read_dir(game)
-        .map(|d| d.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect())
-        .unwrap_or_default();
-    for n in names.iter().filter(|n| n.starts_with(OLD_PCACHE)) {
-        let rest = &n[OLD_PCACHE.len()..];
-        if n.ends_with(".bin") {
-            move_as(game, n, &cache, &format!("{NEW_PCACHE}{rest}"), &mut m);
-        }
-    }
-    move_as(game, "mkw_vk_pipelines.stamp", &cache, "longshot_vk_pipelines.stamp", &mut m);
-    // (a write cut short, never read: deleted, as a .tmp or with its writer's own .tmp-<name>)
-    for n in names.iter().filter(|n| n.starts_with(OLD_PCACHE) && (n.ends_with(".tmp") || n.contains(".tmp-"))) {
-        let _ = std::fs::remove_file(game.join(n));
-    }
     for n in OLD_LOCKS {
         let _ = std::fs::remove_file(game.join(n));
     }
@@ -172,21 +152,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moves_once_renames_the_pipeline_cache_and_never_overwrites() {
+    fn moves_once_and_never_overwrites() {
         let game = std::env::temp_dir().join(format!("longshot-layout-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&game);
         std::fs::create_dir_all(game.join("logs")).unwrap();
         std::fs::write(game.join("longshot_log.txt"), b"old").unwrap();
         std::fs::write(game.join("logs/longshot_log.txt"), b"there").unwrap();
         std::fs::write(game.join("longshot_programs.bin"), b"p").unwrap();
-        std::fs::write(game.join("mkw_vk_pipelines_play_2.bin"), b"v").unwrap();
-        std::fs::write(game.join("mkw_vk_pipelines.bin.tmp"), b"cut").unwrap();
         let m = arrange(&game);
-        assert_eq!(m.moved, 2);
+        assert_eq!(m.moved, 1);
         assert_eq!(m.kept, 1, "the log already in logs/ is not overwritten");
         assert!(game.join("cache/longshot_programs.bin").is_file());
-        assert!(game.join("cache/longshot_vk_pipelines_play_2.bin").is_file());
-        assert!(!game.join("mkw_vk_pipelines.bin.tmp").exists());
         assert_eq!(std::fs::read(game.join("logs/longshot_log.txt")).unwrap(), b"there");
         let _ = std::fs::remove_dir_all(&game);
     }

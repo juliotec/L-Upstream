@@ -5,8 +5,8 @@
 #include "std_all.h"
 #include "dlss_checks.h"
 #include "upscaler_rows.h"
-namespace dlss_checks = mkwvk::dlss_checks;
-namespace upscaler_rows = mkwvk::upscaler_rows;
+namespace dlss_checks = lsvk::dlss_checks;
+namespace upscaler_rows = lsvk::upscaler_rows;
 using VkCommandBuffer = int;
 enum NVSDK_NGX_PerfQuality_Value {
     NVSDK_NGX_PerfQuality_Value_MaxPerf, NVSDK_NGX_PerfQuality_Value_Balanced,
@@ -101,7 +101,7 @@ void NVSDK_NGX_Parameter_SetUI(void*, const char* param, unsigned value) {
     if (!std::strcmp(param, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality)) quality_hint = value;
     if (!std::strcmp(param, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA)) dlaa_hint = value;
 }
-namespace mkwvk::rec { enum { B_DIRECT }; void boundary(int) {} }
+namespace lsvk::rec { enum { B_DIRECT }; void boundary(int) {} }
 struct Settings { unsigned w, h, min_w, min_h, max_w, max_h; bool fails = false; };
 Settings settings[6];
 unsigned queries = 0, creations = 0;

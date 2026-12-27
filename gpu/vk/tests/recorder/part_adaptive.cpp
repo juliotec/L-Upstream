@@ -5,7 +5,7 @@
 
 #include <limits>
 
-using namespace mkwvk::part_adaptive_fast;
+using namespace lsvk::part_adaptive_fast;
 
 TEST_CASE("parse_part_adaptive_mode") {
     for (const char* v : {(const char*)nullptr, "", "   \t\r\n "}) CHECK(parse_part_adaptive_mode(v) == 5);

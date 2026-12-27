@@ -1,6 +1,6 @@
 // The real pointer mailbox and both hosts' sampling and consumers (host/display.c, host/posix/display_sdl.c) with no SDL,
 // window or game: no SDL call on the renderer thread, whole samples under resizes, clicks and wheel motion consumed once,
-// and a click where a mod's UI window is drawn (MkwVkHost.ui_hits) the UI's alone, its owner chosen once.
+// and a click where a mod's UI window is drawn (LsVkHost.ui_hits) the UI's alone, its owner chosen once.
 #define _Static_assert static_assert
 #include <windows.h>
 #include <functional>
@@ -47,7 +47,7 @@ static void fx_release_sh(SRWLOCK* l) { (ReleaseSRWLockShared)(l); fx_locks--; f
 #include "host/display_pointer.h"
 #include "host/hos_sdl.h"
 #include "game/settings_abi.h"
-#include "gpu/vk/ui_draw.h"   // (MkwUiOutput: the renderer's tell_hits reads its hits)
+#include "gpu/vk/ui_draw.h"   // (LsUiOutput: the renderer's tell_hits reads its hits)
 #include <vector>
 #define UI_HITS_ARGS(r, n, w, h, wait) r, n, w, h, wait
 #define WHEEL_X(o) (o).wheel_x
@@ -300,8 +300,8 @@ void focus_lost() { switch((int)HOS_SDL_EV_FOCUS_LOST) {
 }
 
 namespace vkui {   // (the renderer's side, gpu/vk/vk_ui.cpp: where a click is the UI's, handed to the host)
-static MkwVkHost table{};
-static const MkwVkHost* host = &table;
+static LsVkHost table{};
+static const LsVkHost* host = &table;
 #include "cut/dp_tell_hits.inc"
 }
 
@@ -323,7 +323,7 @@ int main() {
     adapter::hos_sdl_mouse_position(&x, &y); CHECK(x == 101 && y == -1);
     // No foreign-thread SDL calls, including the Vulkan window-size callback.
     sdl::pointer_update(HOS_MOUSE_LEFT, 60);
-    MkwVkPointer out{};
+    LsVkPointer out{};
     std::thread first([&] {
         CHECK(sdl::hos_mouse_pointer(&out));
         CHECK(out.x == 100 && out.y == 200 && out.width == 1280 && out.height == 720);
@@ -393,7 +393,7 @@ int main() {
     win::menu_open=0;win::game_menu_open=1;win::width=1280;
     win::game_menu_press(MAKELPARAM(41,52),HOS_MOUSE_RIGHT);
     win::width=1720;win::pointer_update(win::hwnd,0,60);win::pointer_update(win::hwnd,0,60);
-    MkwVkPointer insert{};insert.width=640;insert.height=480;insert.pressed=HOS_MOUSE_LEFT;insert.wheel=120;
+    LsVkPointer insert{};insert.width=640;insert.height=480;insert.pressed=HOS_MOUSE_LEFT;insert.wheel=120;
     hos_pointer_publish(&win::pointer,insert,1);
     int gx,gy,gw,gh,wheel;uint32_t pressed;
     std::thread game([&] {
@@ -526,15 +526,15 @@ int main() {
     sdl::request_menu(false,false);
     CHECK(sdl::mouse_captured);
     // A click or the wheel is the UI's alone where one of its windows is drawn: the renderer's tell_hits hands the host the
-    // rectangles (MkwVkHost.ui_hits), and each event is tested at its own point as it comes, with no hover first (a move
+    // rectangles (LsVkHost.ui_hits), and each event is tested at its own point as it comes, with no hover first (a move
     // onto a window and a click in one batch). With a game menu open, and in play while the mouse is free; elsewhere the
     // game menu's or the camera's; once the camera has the mouse, the camera's. The owner is chosen once, at the event,
     // and a press's release goes with it, latched: a tap between two reads is both edges.
     const float drawn[4] = {20, 30, 220, 130};   // (a window, in the picture's pixels: 1280 x 720 as the client area)
-    MkwUiOutput told{};told.hits = drawn;told.nhits = 1;
+    LsUiOutput told{};told.hits = drawn;told.nhits = 1;
     // (the window with the input's focus: its frame and the whole picture, Core::hits_now's)
     const float focus_rects[8] = {20, 30, 220, 130, -3.4e38f, -3.4e38f, 3.4e38f, 3.4e38f};
-    MkwUiOutput focused{};focused.hits = focus_rects;focused.nhits = 2;
+    LsUiOutput focused{};focused.hits = focus_rects;focused.nhits = 2;
     vkui::table.version = 100;vkui::table.ui_hits = win::hos_display_ui_hits;
     TELL_HITS(told, 1280, 720, false);
     hos_pointer_reset(&win::pointer);hos_pointer_reset(&win::game_pointer);
@@ -595,7 +595,7 @@ int main() {
     wheel=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(wheel==1);
     // (the owner chosen once: the UI's press goes on to its mailbox even if the window is gone from the next frame
     //  before it is published, and its release follows it)
-    const MkwUiOutput none{};   // (the next frame draws no window: what the renderer hands over then, through tell_hits)
+    const LsUiOutput none{};   // (the next frame draws no window: what the renderer hands over then, through tell_hits)
     TELL_HITS(none, 1280, 720, false);
     win::menu_press(win::hwnd,MAKELPARAM(40,50),HOS_MOUSE_LEFT);
     CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
@@ -622,7 +622,7 @@ int main() {
     static float many[70][4];
     for (int i = 0; i < 69; i++) many[i][0] = 1200, many[i][1] = (float)i, many[i][2] = 1201, many[i][3] = (float)i + 1;
     many[69][0] = 600, many[69][1] = 400, many[69][2] = 700, many[69][3] = 500;
-    MkwUiOutput crowd{};crowd.hits = &many[0][0];crowd.nhits = 70;
+    LsUiOutput crowd{};crowd.hits = &many[0][0];crowd.nhits = 70;
     TELL_HITS(crowd, 1280, 720, false);
     win::left_event(win::hwnd,MAKELPARAM(650,450));
     CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
@@ -896,7 +896,7 @@ int main() {
     HosPointer state = HOS_POINTER_INIT;
     std::atomic<bool> done{false}; std::atomic<int> reads{0};
     std::thread reader([&] {
-        MkwVkPointer p{};
+        LsVkPointer p{};
         do {
             if (hos_pointer_take(&state, &p)) {
                 CHECK(p.y == p.x * 2 && p.width == p.x * 3 && p.height == p.x * 4);
@@ -905,11 +905,11 @@ int main() {
         } while (!done.load(std::memory_order_acquire));
     });
     for (int i = 1; i <= 100000; ++i) {
-        MkwVkPointer p{}; p.x = i, p.y = i * 2, p.width = i * 3, p.height = i * 4;
+        LsVkPointer p{}; p.x = i, p.y = i * 2, p.width = i * 3, p.height = i * 4;
         hos_pointer_publish(&state, p, 1);
     }
     done.store(true, std::memory_order_release); reader.join(); CHECK(reads > 0);
-    MkwVkPointer p{}; p.width = 3440, p.height = 1440, p.pressed = HOS_MOUSE_LEFT, p.wheel = 60;
+    LsVkPointer p{}; p.width = 3440, p.height = 1440, p.pressed = HOS_MOUSE_LEFT, p.wheel = 60;
     hos_pointer_publish(&state, p, 1); p.pressed = HOS_MOUSE_RIGHT; hos_pointer_publish(&state, p, 1);
     CHECK(hos_pointer_take(&state, &out) && out.pressed == (HOS_MOUSE_LEFT | HOS_MOUSE_RIGHT) && out.wheel == 1);
     CHECK(hos_pointer_take(&state, &out) && !out.pressed && !out.wheel);

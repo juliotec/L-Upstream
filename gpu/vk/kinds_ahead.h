@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace mkwvk::kinds_ahead {
+namespace lsvk::kinds_ahead {
 
 /// How long a storage stays unwritten before it is read
 constexpr int64_t kQuietMs = 100;
@@ -126,4 +126,4 @@ private:
     std::unordered_map<uint64_t, Entry> watched_;
 };
 
-}  // namespace mkwvk::kinds_ahead
+}  // namespace lsvk::kinds_ahead

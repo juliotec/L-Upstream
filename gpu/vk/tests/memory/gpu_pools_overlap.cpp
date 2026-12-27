@@ -7,7 +7,7 @@
 #include "source_text.h"
 #include "gpu/vk/page_table_census.h"
 
-namespace mkwvk {
+namespace lsvk {
 // (stand-ins: no log, a plain mutex, a host that lists the pools a case gives it)
 using SrwMutex = std::mutex;
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
@@ -46,9 +46,9 @@ std::mutex page_census_mu;
 PageTableCensus page_census;
 
 #include "cut/memory_pools_sync.inc"
-} // namespace mkwvk
+} // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 
 static constexpr uint64_t A = 0x1000000000ull, KB = 1024, MB = 1024 * 1024;
 static int failures;

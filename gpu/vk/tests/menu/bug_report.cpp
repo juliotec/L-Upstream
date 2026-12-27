@@ -1,5 +1,5 @@
 // The Insert menu's Bug report, the game's part (vk_bug_report.cpp, compiled whole with stand-ins for the renderer's
-// picture and the builder's MkwVkHost.builder_bug_report): only the version, GPU and driver, settings changed and the
+// picture and the builder's LsVkHost.builder_bug_report): only the version, GPU and driver, settings changed and the
 // picture go to the builder; a late picture is removed; one report at a time; the builder's refusal is what the menu
 // shows. Then the wiring: the row, the press, the picture asked of shot_ask, the map line, the issue form's fields.
 #include "gpu/vk/vk_bug_report.h"
@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <regex>
 #include "std_all.h"
-using namespace mkwvk::bug_report;
+using namespace lsvk::bug_report;
 static std::vector<std::string> said;
 static void say(const char* line) { said.push_back(line); }
 static std::thread painter;

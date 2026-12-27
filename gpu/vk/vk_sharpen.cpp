@@ -24,7 +24,7 @@
 #include "shaders/sharpen_rgba_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 
@@ -317,4 +317,4 @@ void sharpen_poll() {
     }
 }
 
-} // namespace mkwvk
+} // namespace lsvk

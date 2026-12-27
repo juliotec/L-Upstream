@@ -3,7 +3,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 bool framegen_on();
 /// (RX_VK_FG_LATENCY_LOG) Before the swapchain is destroyed (retire_swapchain): the log's waits for its presents end first
@@ -134,4 +134,4 @@ void wide_sides_tick();
 /// Whether ultrawide's menu sides can show at all: Ultrawide with a margin and the Insert menu's setting on
 bool wide_sides_possible();
 
-} // namespace mkwvk
+} // namespace lsvk

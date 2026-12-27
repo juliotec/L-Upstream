@@ -1,5 +1,5 @@
 // (longshot) The mods' screen effects taken from the game side's post-process passes (game/game.h game_post_passes): each
-// GAME_PASS_SHADER pass, in the list's order, as the renderer's MkwVkEffect (mod_gfx.h) with its SPIR-V, and each output
+// GAME_PASS_SHADER pass, in the list's order, as the renderer's LsVkEffect (mod_gfx.h) with its SPIR-V, and each output
 // effect (GAME_PASS_OUTPUT_FX: its passes listed together under its id, one entry each) with its passes' SPIR-V, images and
 // inputs (the CRT filter's and colour vision's are output effects of their system mods'). A screen effect that samples the
 // scene's depth (gfx.effect's inputs: ["depth"]) is read by fx_depth.h. A pass of a kind it does not know is no effect. No Vulkan:
@@ -21,10 +21,10 @@ namespace fx_list {
 /// The effects' point of a pass's (GamePassPoint), or -1 for one the effects do not know
 inline int point_of(uint32_t game_point) {
     switch (game_point) {
-    case GAME_PASS_BEFORE_UPSCALE: return MKWVK_FX_BEFORE_UPSCALE;
-    case GAME_PASS_AFTER_UPSCALE: return MKWVK_FX_AFTER_UPSCALE;
-    case GAME_PASS_OUTPUT: return MKWVK_FX_BEFORE_HUD;
-    case GAME_PASS_AFTER_DRAW: return MKWVK_FX_AFTER_DRAW;
+    case GAME_PASS_BEFORE_UPSCALE: return LSVK_FX_BEFORE_UPSCALE;
+    case GAME_PASS_AFTER_UPSCALE: return LSVK_FX_AFTER_UPSCALE;
+    case GAME_PASS_OUTPUT: return LSVK_FX_BEFORE_HUD;
+    case GAME_PASS_AFTER_DRAW: return LSVK_FX_AFTER_DRAW;
     default: return -1;
     }
 }
@@ -33,15 +33,15 @@ inline int point_of(uint32_t game_point) {
 struct TakenStep {
     GameOutStep out{};
     uint32_t push_bytes = 0;
-    uint8_t params[MKWVK_FX_PARAM_BYTES]{};
+    uint8_t params[LSVK_FX_PARAM_BYTES]{};
     std::vector<uint32_t> words;
 };
 
 /// One effect of the list: its copy, its SPIR-V (copied: the game side's list goes two generations later), and why it
 /// cannot be one (empty: it can; the renderer reports it stopped with that reason). An output effect's (point
-/// MKWVK_FX_OUTPUT) passes are its steps, and words is empty
+/// LSVK_FX_OUTPUT) passes are its steps, and words is empty
 struct Taken {
-    MkwVkEffect e{};
+    LsVkEffect e{};
     std::vector<uint32_t> words;
     const char* why = nullptr;
     std::vector<TakenStep> steps;
@@ -57,7 +57,7 @@ inline const char* step_why(const GamePass& q, uint32_t k, size_t words_cap) {
     if (!o) return "a pass has no images";
     if (!q.spirv || !q.spirv_words) return "a pass has no SPIR-V";
     if (q.spirv_words > words_cap) return "a pass's SPIR-V is larger than a shader may be";
-    if (q.block_len > MKWVK_FX_PARAM_BYTES || (q.block_len && !q.block)) return "a pass's params block is larger than 128 bytes";
+    if (q.block_len > LSVK_FX_PARAM_BYTES || (q.block_len && !q.block)) return "a pass's params block is larger than 128 bytes";
     if (o->size > GAME_OUT_SIZE_LINES || o->format > GAME_OUT_RGBA32F) return "a pass asks for an image the renderer does not know";
     if (o->size == GAME_OUT_SIZE_SCALE && !(o->scale > 0.0f && o->scale <= 4.0f)) return "a pass's image is out of scale";
     if (o->size == GAME_OUT_SIZE_LINES && (!o->lines || o->lines > 4320 || !(o->max_scale >= 0.0f && o->max_scale <= 1.0f)))
@@ -76,28 +76,28 @@ inline const char* step_why(const GamePass& q, uint32_t k, size_t words_cap) {
     return nullptr;
 }
 
-/// The shader passes of `l` (null: none), at most MKWVK_FX_MAX, in its order. `words_cap`: the most words a shader may
+/// The shader passes of `l` (null: none), at most LSVK_FX_MAX, in its order. `words_cap`: the most words a shader may
 /// have (fx_spirv.h FX_SPIRV_MAX_WORDS); one past it keeps no words and says why
 inline std::vector<Taken> take(const GamePassList* l, size_t words_cap) {
     std::vector<Taken> out;
-    for (uint32_t i = 0; l && l->passes && i < l->count && out.size() < MKWVK_FX_MAX; i++) {
+    for (uint32_t i = 0; l && l->passes && i < l->count && out.size() < LSVK_FX_MAX; i++) {
         const GamePass& p = l->passes[i];
         if (p.kind == GAME_PASS_OUTPUT_FX && p.id && p.step == 0) {   // (its other passes are taken with its first)
             Taken t;
             t.e.id = p.id;
             t.e.revision = p.revision;
-            t.e.point = MKWVK_FX_OUTPUT;
+            t.e.point = LSVK_FX_OUTPUT;
             t.e.on = p.enabled != 0;
             t.hdr = (int)std::min(p.hdr, 2u);   // (1 nits in half floats, 2 in full floats)
             t.when = p.when <= GAME_OUT_NO_WORLD ? (int)p.when : GAME_OUT_ALWAYS;
             t.split = p.split >= 0.0f && p.split <= 1.0f ? p.split : -1.0f;
             if (p.owner) {
-                std::strncpy(t.e.mod, p.owner, MKWVK_FX_MOD - 1);
-                t.e.mod[MKWVK_FX_MOD - 1] = 0;
+                std::strncpy(t.e.mod, p.owner, LSVK_FX_MOD - 1);
+                t.e.mod[LSVK_FX_MOD - 1] = 0;
             }
             const uint32_t n = p.steps;
             if (p.point != GAME_PASS_PRESENT) t.why = "it asks for a point the renderer does not know";
-            else if (!n || n > MKWVK_FX_STEPS) t.why = "it has no passes, or more than 8";
+            else if (!n || n > LSVK_FX_STEPS) t.why = "it has no passes, or more than 8";
             for (uint32_t k = 0; !t.why && k < n; k++) {
                 if (i + k >= l->count) { t.why = "its passes are not all listed"; break; }
                 const GamePass& q = l->passes[i + k];
@@ -123,18 +123,18 @@ inline std::vector<Taken> take(const GamePassList* l, size_t words_cap) {
         t.e.id = p.id;
         t.e.revision = p.revision;
         const int point = point_of(p.point);
-        t.e.point = point < 0 ? MKWVK_FX_AFTER_UPSCALE : point;
+        t.e.point = point < 0 ? LSVK_FX_AFTER_UPSCALE : point;
         t.e.on = p.enabled != 0;
         if (p.owner) {
-            std::strncpy(t.e.mod, p.owner, MKWVK_FX_MOD - 1);
-            t.e.mod[MKWVK_FX_MOD - 1] = 0;
+            std::strncpy(t.e.mod, p.owner, LSVK_FX_MOD - 1);
+            t.e.mod[LSVK_FX_MOD - 1] = 0;
         }
-        if (point == MKWVK_FX_AFTER_DRAW) t.e.program = p.program;
+        if (point == LSVK_FX_AFTER_DRAW) t.e.program = p.program;
         if (point < 0) t.why = "it asks for a point the renderer does not know";
-        else if (point == MKWVK_FX_AFTER_DRAW && !p.program) t.why = "it runs after a program's draws and names no program";
+        else if (point == LSVK_FX_AFTER_DRAW && !p.program) t.why = "it runs after a program's draws and names no program";
         else if (!p.spirv || !p.spirv_words) t.why = "it has no SPIR-V";
         else if (p.spirv_words > words_cap) t.why = "its SPIR-V is larger than a shader may be";
-        else if (p.block_len > MKWVK_FX_PARAM_BYTES || (p.block_len && !p.block)) t.why = "its params block is larger than 128 bytes";
+        else if (p.block_len > LSVK_FX_PARAM_BYTES || (p.block_len && !p.block)) t.why = "its params block is larger than 128 bytes";
         else t.why = fx_depth::ask_of(p, t.depth);
         if (!t.why) {
             t.words.assign(p.spirv, p.spirv + p.spirv_words);

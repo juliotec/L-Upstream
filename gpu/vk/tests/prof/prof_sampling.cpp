@@ -6,14 +6,14 @@
 #include <cstring>
 #include <random>
 static int64_t now_ns, clock_reads;
-namespace mkwvk {
+namespace lsvk {
 enum ProfPhase { PROF_SUBMIT, PROF_PRESENT, PROF_DRAW, PROF_DESC, PROF_TEXGET, PROF_UPLOAD, PROF_PIPE, PROF_PROGRAM,
                  PROF_CMDS, PROF_DISPATCH, PROF_MEMSYNC, PROF_QSUBMIT, PROF_SLOTWAIT, PROF_COUNT };
 int64_t prof_ns[PROF_COUNT];
 inline int64_t prof_now() { return clock_reads++, now_ns; }
 #include "cut/prof_scopes.inc"
-#define PROF_EXACT() ::mkwvk::ProfScope prof_scope_exact(-1)   // (the header's last line)
-using namespace mkwvk;
+#define PROF_EXACT() ::lsvk::ProfScope prof_scope_exact(-1)   // (the header's last line)
+using namespace lsvk;
 
 static int64_t truth[PROF_COUNT];
 struct Truth {

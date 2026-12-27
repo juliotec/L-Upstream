@@ -7,7 +7,7 @@
 #include "gpu/vk/import_hold.h"
 #include "gpu/vk/import_reach.h"
 #include "gpu/vk/import_grow.h"   // (pool_lookup waits for a grown import under way)
-using mkwvk::ImportHolds;
+using lsvk::ImportHolds;
 struct { int import_chunk_mb = 0, import_span_mb = 0; } fixture_settings;
 static const auto& settings_start() {   // (the game's RX_VK_IMPORT_CHUNK_MB: the MB plus one)
     const char* e = std::getenv("RX_VK_IMPORT_CHUNK_MB");

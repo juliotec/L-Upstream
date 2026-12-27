@@ -28,7 +28,7 @@ FIXTURE = r'''
 #include <vector>
 #include "perf_lines.h"   // (PerfInstr: the handoff says why its pass ends, perf_lines::why; a no-op with RX_VK_PERF_LINES off)
 struct AheadHold { AheadHold() {} };   // (RX_VK_DRAW_AHEAD: no helper here)
-namespace mkwvk {
+namespace lsvk {
 static std::vector<std::string> calls;
 static void check(bool ok, const char* what) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); std::exit(1); } }
 enum class DemandClass : uint8_t { Gather, Uniform, Texel, Storage };
@@ -73,9 +73,9 @@ static Admit memory_admit(const BufferDemand*, size_t n, bool = false) { calls.p
 static void memory_admission_stats(AdmissionStats* a) { *a = {}; }
 static void logf(const char*, ...) {}
 /* ACTUAL */
-} // namespace mkwvk
+} // namespace lsvk
 int main() {
-    using namespace mkwvk;
+    using namespace lsvk;
     const BufferDemand d{0x1000000000ull, 4096, DemandClass::Storage, true};
     VkCommandBuffer got = replay_admit(slots[0].cmd, &d, 1);
     const std::vector<std::string> want = {"admit 1", "glass 1 handoff", "end_pass 1", "flush_ub 1 3", "memory_end 1", "full_barrier 1", "to_host 1",

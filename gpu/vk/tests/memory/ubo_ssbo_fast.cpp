@@ -7,7 +7,7 @@
 #include <random>
 #include "vk_internal.h"
 #include "cut/ubo_ssbo_header.inc"
-namespace mkwvk {
+namespace lsvk {
 #define EXPECT(x) CHECK_MESSAGE((x), #x)
 struct FakePool {
     uint64_t lo = 0, hi = 0;
@@ -395,7 +395,7 @@ TEST_CASE("HOS_AB modes 0/1/2 bind the same") {
         }
     }
 }
-} // namespace mkwvk
+} // namespace lsvk
 
 TEST_CASE("wiring: the stamp kept wherever the pools or mirrors change; the envelope kept; the binds that use it") {
     for (const char* f : {"vk_internal.h", "vk_shader.h", "vk_state.h", "vk_shader.cpp"})   // (no shader re-preparation)
@@ -407,7 +407,7 @@ TEST_CASE("wiring: the stamp kept wherever the pools or mirrors change; the enve
     src_has_all(mem, {"BufferRef gpu_buffer_bind_with_span(", "maybe_populate_read_span("});
     CHECK(src_has(src_block(mem, "static uint64_t heat_of(uint64_t size) {"), "read_span_heat_of("));
     src_has_all(src_block(mem, "inline void maybe_populate_read_span(Pool& p, uint64_t gpu, uint64_t off, uint64_t size, VkBuffer buf,"),
-                {"mkwvk::maybe_populate_read_span(", "&p.heat", "p.has.data()"});
+                {"lsvk::maybe_populate_read_span(", "&p.heat", "p.has.data()"});
     CHECK(src_has(src_block(mem, "uint64_t gpu_bind_stamp() {"), "calc_bind_stamp()"));
     for (const char* fn : {"void retire_pool(std::map<uint64_t, Pool>::iterator it) {", "void retired_imports_give_back() {",
                            "void mirror_free(Pool& p) {", "void imports_table_changed() {", "void memory_begin_submission() {",

@@ -41,7 +41,7 @@ int64_t hos_now_ns(void) { return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RA
    in addition to the real kernel/shim thread names, without linking or running any game-derived object. */
 int hos_darwin_guest_thread_name(uint64_t id, char *out, size_t cap) {
     if (!id || id != atomic_load(&profile_guest)) return 0;
-    snprintf(out, cap, "mkw_vk_fixture");
+    snprintf(out, cap, "ls_vk_fixture");
     return 1;
 }
 static void until(_Atomic int *flag) {
@@ -351,7 +351,7 @@ __attribute__((noinline, optnone)) void sample_frameless(void) {
 __attribute__((noinline)) void sample_middle(void) { sample_leaf(); sink++; }
 __attribute__((noinline)) void sample_outer(void) { sample_middle(); sink++; }
 static DWORD WINAPI sampling_thread(void *arg) {
-    CHECK(SetThreadDescription(GetCurrentThread(), L"mkw_vk_fixture") == S_OK);
+    CHECK(SetThreadDescription(GetCurrentThread(), L"ls_vk_fixture") == S_OK);
     atomic_store(&profile_guest, darwin_thread_id(GetCurrentThread()));
     if (arg) sample_frameless();
     else sample_outer();
@@ -368,7 +368,7 @@ static void test_sampling(int profile) {
     int found = 0;
     for (int i = 0; i < n; i++)
         if (threads[i].id == darwin_thread_id(h)) {
-            CHECK(!strcmp(threads[i].name, "mkw_vk_fixture"));
+            CHECK(!strcmp(threads[i].name, "ls_vk_fixture"));
             found++;
         }
     CHECK(found == 1);

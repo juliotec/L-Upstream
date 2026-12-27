@@ -55,7 +55,7 @@ TEST_CASE("create_device takes the mode from the rule and logs where it came fro
     CHECK(src_at(device, "p2.pNext = &fadd_driver;") < at);
     const size_t end = src_at(device, "if (mesh_mode_used == 2) dev.mesh_shader = false;");
     CHECK(!src_has(device.substr(at + rule.size(), end - at - rule.size()), "mesh_mode_used = 2"));
-    const std::string init = src_block(main_cpp, "static const MkwVkRenderer* init_body(const MkwVkHost* h) {");
+    const std::string init = src_block(main_cpp, "static const LsVkRenderer* init_body(const LsVkHost* h) {");
     const size_t line = src_at(init, "logf(\"vk: %s, Vulkan %u.%u, driver %#x; mesh shaders %s");
     const std::string log = init.substr(line, init.find(";\n", line) - line);
     CHECK((src_has(log, "mesh_note") && !src_has(log, "dev.mesh_shader ? \"yes\" : \"no\"")));

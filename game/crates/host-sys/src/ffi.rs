@@ -41,12 +41,12 @@ unsafe extern "C" {
     pub fn hos_guest_tls_set(slot: u32, value: u64);
     /// Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers).
     pub fn hos_free(p: *mut c_void);
-    /// The end of the game side's wait for memory at the commit limit (host/mkw_glue.c): the out-of-memory line and notice
+    /// The end of the game side's wait for memory at the commit limit (host/host_glue.c): the out-of-memory line and notice
     /// (waited for), then the game stops with a FATAL line that says out of memory. `n` is the bytes asked for (0: not known),
     /// `what` names the allocations. Does not return.
     pub fn hos_alloc_gave_up(n: usize, what: *const c_char);
     /// hos_alloc_gave_up for the game's Rust allocations (game/crates/host-sys/src/alloc.rs): on Windows the same; on Linux the
-    /// line and the FATAL with no notice, as Linux's notice is shown through the game's Rust (host/mkw_glue.c). Does not return.
+    /// line and the FATAL with no notice, as Linux's notice is shown through the game's Rust (host/host_glue.c). Does not return.
     pub fn hos_alloc_gave_up_rust(n: usize, what: *const c_char);
     /// The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
     /// -1 not a usable pair.
@@ -395,7 +395,7 @@ unsafe extern "C" {
 
     // ---- input (host/nn_hid.c, host/game_host.c) ----
     /// One press of `key` (a Windows virtual key) taken from the window's queue of presses, as the UI takes them: 0 none,
-    /// MKW_VK_KEY_PRESS_OWN a press in the window, MKW_VK_KEY_PRESS_BRIDGE one the control bridge's key command sent (a
+    /// LS_VK_KEY_PRESS_OWN a press in the window, LS_VK_KEY_PRESS_BRIDGE one the control bridge's key command sent (a
     /// test's keyboard, taken whatever has the desktop's focus).
     pub fn hos_vk_take_key_press(key: c_int) -> c_int;
     /// The pads' and the controls' buttons now, by position (HOS_PAD_*).
@@ -524,7 +524,7 @@ unsafe extern "C" {
     /// not a frame this reads, or `piece` stopped.
     pub fn hos_zs_romfs_stream(rel: *const c_char, piece: unsafe extern "C" fn(arg: *mut c_void, p: *const u8, n: usize) -> c_int, arg: *mut c_void) -> c_int;
     /// Level 0 of a texture of the game's BNTX files made RGBA8 by the renderer's CPU decoder (host/rx_backend.c over
-    /// gpu/vk/texture_decode.cpp's `mkwvk_texture_decode`): `format` the BRTI's, `width` x `height` pixels, the Switch
+    /// gpu/vk/texture_decode.cpp's `lsvk_texture_decode`): `format` the BRTI's, `width` x `height` pixels, the Switch
     /// 2's block-linear layout with 2^`block_height_log2` GOBs a block, `size` bytes at `data`; `rgba` takes
     /// `width * height * 4` bytes. 1 done, 0 a format it does not take, -1 bad data, -2 no decoder yet (the renderer may
     /// still load), -3 none (it will not).

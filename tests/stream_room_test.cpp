@@ -64,7 +64,7 @@ struct Info {
 };
 }   // namespace Shader
 
-namespace mkwvk {
+namespace lsvk {
 using VmaAllocation = void*;
 enum { NVN_DRAW_PRIMITIVE_QUADS = 7 };
 @DRAWARGS@;
@@ -429,9 +429,9 @@ bool draw_model(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d, Program& pl
     st_draws++, ps.draws++;
     return true;
 }
-}   // namespace mkwvk
+}   // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 namespace {
 int failures = 0, checks = 0;
 void expect(bool ok, const std::string& what) {

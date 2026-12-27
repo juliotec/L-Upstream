@@ -66,7 +66,7 @@ namespace fallback_lanes {
 inline bool spirv_lane_free(const uint32_t*, size_t) { return false; }
 }
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Dev {
     uintptr_t device = 1;
@@ -199,11 +199,11 @@ ProgramsGivenBack state_list_give_back(const std::unordered_set<uint64_t>& keys)
     return back;
 }
 
-} // namespace mkwvk
+} // namespace lsvk
 
 namespace {
 
-using namespace mkwvk;
+using namespace lsvk;
 
 const std::vector<uint32_t> vs_spv(64, 0x11112222u), fs_spv(96, 0x33334444u), cs_spv(128, 0x55556666u), fs2_spv(80, 0x77778888u);
 
@@ -380,11 +380,11 @@ void test_give_back(const std::string& dir) {
 static int run_case(const char* c) {   // ("store": the SPIR-V kept in a shader store, the records naming it)
     TempDir dir;
     if (!std::strcmp(c, "store")) {
-        REQ(mkwvk::store->open(dir / "store"));
-        mkwvk::store_on = true;
+        REQ(lsvk::store->open(dir / "store"));
+        lsvk::store_on = true;
     }
     test_give_back(dir.path.string());
-    if (mkwvk::store_on) mkwvk::store->close();
+    if (lsvk::store_on) lsvk::store->close();
     return 0;
 }
 

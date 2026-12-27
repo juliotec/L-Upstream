@@ -10,7 +10,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 struct NvnState;
 struct Program;
 
@@ -40,4 +40,4 @@ void before_draw(VkCommandBuffer cmd);
 void bind_set(VkCommandBuffer cmd, const NvnState& s, const Program& p, uint32_t width, uint32_t height, bool kept);
 
 }   // namespace coat
-}   // namespace mkwvk
+}   // namespace lsvk

@@ -5,8 +5,8 @@
 #include <cstdio>
 #include "gpu/vk/dlss_checks.h"
 #include "gpu/vk/upscaler_rows.h"
-namespace dc = mkwvk::dlss_checks;
-namespace ur = mkwvk::upscaler_rows;
+namespace dc = lsvk::dlss_checks;
+namespace ur = lsvk::upscaler_rows;
 TEST_CASE("DLSS's DLAA-mode feature rule and the sizes the prewarm makes the feature for") {
     auto check = [&](const char* what, bool ok) { CHECK_MESSAGE(ok, what); };
     // DLAA asked: its feature at a full-size frame, with the switch or not

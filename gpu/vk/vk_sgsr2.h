@@ -3,7 +3,7 @@
 // are shaders/sgsr2_*.comp (BSD-3-Clause, shaders/sgsr2.LICENSE).
 #pragma once
 
-namespace mkwvk {
+namespace lsvk {
 
 struct TemporalEngine;
 
@@ -13,4 +13,4 @@ struct TemporalEngine;
 /// The engine (the Upscaler row's value upscaler_rows.h SGSR2)
 const TemporalEngine* sgsr2_engine();
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <type_traits>
 
-namespace mkwvk::framegen_route {
+namespace lsvk::framegen_route {
 
 /// Frame generation makers supported on this branch (matches vk_framegen.h FgMaker values).
 enum class Maker : uint8_t {
@@ -85,4 +85,4 @@ inline bool fg_needs_hudless(Fsr3Fn&& fsr3_wanted, Fsr4Fn&& fsr4_wanted, DlssNgx
     return fsr3_wanted() || fsr4_wanted() || dlss_ngx_takes() || dlssg_takes();
 }
 
-} // namespace mkwvk::framegen_route
+} // namespace lsvk::framegen_route

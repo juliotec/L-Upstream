@@ -2173,7 +2173,7 @@ mod tests {
         assert_eq!(Shape::new(Kind::Box).cost(), 12);
     }
 
-    /// The renderer draws at most 64 images a world list (`MKWVK_WORLD_IMAGES`) and leaves the rest out: billboards
+    /// The renderer draws at most 64 images a world list (`LSVK_WORLD_IMAGES`) and leaves the rest out: billboards
     /// of one file are one image of them, however many there are, and another file is another.
     #[test]
     fn billboards_of_one_file_are_one_image_of_the_64_a_list_draws() {

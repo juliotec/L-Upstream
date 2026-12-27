@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::mirror_rule {
+namespace lsvk::mirror_rule {
 
 /// What a card counts as small: 4.5 GB or less, where the mirrors get at most 256 MB and the textures at most 2.2 GB
 /// (texture_budget.h)
@@ -35,4 +35,4 @@ inline uint64_t auto_bytes(uint64_t vram) {
     return std::min<uint64_t>(vram / 4, vram < (15ull << 30) ? 2048ull << 20 : 3072ull << 20);
 }
 
-}  // namespace mkwvk::mirror_rule
+}  // namespace lsvk::mirror_rule

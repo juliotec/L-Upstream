@@ -63,7 +63,7 @@ struct Instance {
     uint64_t mesh = 0;
     float transform[12]{};
     uint32_t color = 0xFFFFFFFFu;
-    uint8_t occlude = MKWVK_WORLD_OCCLUDE_HIDE;
+    uint8_t occlude = LSVK_WORLD_OCCLUDE_HIDE;
     float far_m = 0, fade_m = 0;
 };
 /// One list the renderer holds
@@ -138,7 +138,7 @@ inline void make(const GameWorldModelList* g, Store& store, List& out) {
         const GameWorldModel& d = g->models[i];
         out.models++;
         bool ok = d.mesh != nullptr && out.items.size() < (size_t)kModels;
-        for (int k = 0; ok && k < 12; k++) ok = std::isfinite(d.transform[k]) && std::fabs(d.transform[k]) <= 4.0 * MKWVK_WORLD_FAR_ORIGIN;
+        for (int k = 0; ok && k < 12; k++) ok = std::isfinite(d.transform[k]) && std::fabs(d.transform[k]) <= 4.0 * LSVK_WORLD_FAR_ORIGIN;
         Mesh* mesh = nullptr;
         if (ok) {
             auto it = store.meshes.find(d.mesh->id);
@@ -161,8 +161,8 @@ inline void make(const GameWorldModelList* g, Store& store, List& out) {
         in.mesh = d.mesh->id;
         std::memcpy(in.transform, d.transform, sizeof in.transform);
         in.color = world_list::rgba8(d.color);
-        in.occlude = d.occlude <= MKWVK_WORLD_OCCLUDE_NONE ? (uint8_t)d.occlude : (uint8_t)MKWVK_WORLD_OCCLUDE_HIDE;
-        in.far_m = d.max_distance > 0.0f && std::isfinite(d.max_distance) ? d.max_distance : (float)(4.0 * MKWVK_WORLD_FAR_ORIGIN);
+        in.occlude = d.occlude <= LSVK_WORLD_OCCLUDE_NONE ? (uint8_t)d.occlude : (uint8_t)LSVK_WORLD_OCCLUDE_HIDE;
+        in.far_m = d.max_distance > 0.0f && std::isfinite(d.max_distance) ? d.max_distance : (float)(4.0 * LSVK_WORLD_FAR_ORIGIN);
         in.fade_m = d.fade >= 0.0f && std::isfinite(d.fade) ? std::fmin(d.fade, in.far_m) : in.far_m * 0.2f;
         out.items.push_back(in);
     }

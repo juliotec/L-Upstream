@@ -23,7 +23,7 @@ struct OutStep {
     VkPipeline pipe[3]{};
 };
 struct Effect {
-    MkwVkEffect e{};
+    LsVkEffect e{};
     VkPipeline pipe = VK_NULL_HANDLE;
     std::vector<OutStep> steps;
     int hdr = 0;
@@ -66,7 +66,7 @@ bool make_pass(State& s, Effect& ef, int format, bool last) {
 /// The format fx_output_run binds an effect's last pass in, at that stage
 int bound_format(State& s, int stage, int present) {
     struct { int present; } f{present};
-    const int c = stage == MKWVK_FX_STAGE_NITS ? 1 : 0;
+    const int c = stage == LSVK_FX_STAGE_NITS ? 1 : 0;
 #include "cut/fx_nits_stage_format.inc"
     const bool last = true;
     OutStep st;
@@ -76,7 +76,7 @@ int bound_format(State& s, int stage, int present) {
 
 Effect effect(uint64_t id, int hdr) {
     Effect ef;
-    ef.e.id = id, ef.e.on = 1, ef.e.point = MKWVK_FX_OUTPUT, ef.hdr = hdr;
+    ef.e.id = id, ef.e.on = 1, ef.e.point = LSVK_FX_OUTPUT, ef.hdr = hdr;
     return ef;
 }
 
@@ -98,8 +98,8 @@ void two_effects(int a, int b, int refused) {
         s.fx.push_back(ef);
     }
     for (int off = 0; off < 4; off++)   // (a mask of the effects the player switched off)
-        for (int present = MKWVK_FX_PRESENT_SDR; present <= MKWVK_FX_PRESENT_NATIVE; present++)
-            for (int stage = MKWVK_FX_STAGE_SDR; stage <= MKWVK_FX_STAGE_NITS; stage++) {
+        for (int present = LSVK_FX_PRESENT_SDR; present <= LSVK_FX_PRESENT_NATIVE; present++)
+            for (int stage = LSVK_FX_STAGE_SDR; stage <= LSVK_FX_STAGE_NITS; stage++) {
                 CAPTURE(off);
                 CAPTURE(kPresent[present]);
                 CAPTURE(stage);
@@ -113,7 +113,7 @@ void two_effects(int a, int b, int refused) {
                     asked |= ef.hdr == 2, lost |= refused == (int)ef.e.id;
                     CHECK_MESSAGE(ef.steps.back().pipe[fi], "the ", kHdr[ef.hdr], " effect's last pass is bound to a null pipeline");
                 }
-                CHECK(fi == (stage == MKWVK_FX_STAGE_SDR           ? GAME_OUT_RGBA8
+                CHECK(fi == (stage == LSVK_FX_STAGE_SDR           ? GAME_OUT_RGBA8
                              : asked && !small_now && !lost ? GAME_OUT_RGBA32F
                                                             : GAME_OUT_RGBA16F));
             }

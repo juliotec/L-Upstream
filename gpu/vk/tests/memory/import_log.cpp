@@ -7,7 +7,7 @@
 #include "std_all.h"
 #include "gpu/vk/import_hold.h"
 
-namespace mkwvk {
+namespace lsvk {
 static std::vector<std::string> lines;
 static void logf(const char* fmt, ...) {
     char b[1024];
@@ -72,10 +72,10 @@ static bool attempt(uint64_t at, uint64_t size) {   // (one planned range; the r
     return cut() != nullptr;
 }
 #include "cut/import_log_close.inc"
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("import attempts counted apart: made, refused by the driver, held (#859)") {
-    using namespace mkwvk;
+    using namespace lsvk;
     const uint64_t base = 0x80000000ull, mb = 1ull << 20;
     driver_answer = VK_ERROR_INVALID_EXTERNAL_HANDLE;
     CHECK(!attempt(base, mb));

@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 
 /// VkFormat's values for the two (vk_rt.h checks them against Vulkan's)
 inline constexpr uint32_t kFormatB10G11R11 = 122;   // (VK_FORMAT_B10G11R11_UFLOAT_PACK32)
@@ -24,4 +24,4 @@ inline SceneFormat scene_format_of(uint32_t format, bool rgba16f_scene) {
     return kSceneNone;
 }
 
-}  // namespace mkwvk::rt
+}  // namespace lsvk::rt

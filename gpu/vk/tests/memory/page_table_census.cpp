@@ -6,7 +6,7 @@
 #include "gpu/vk/eden/shader_recompiler/backend/spirv/guest_page_fast32.h"
 #include <functional>
 
-using namespace mkwvk;
+using namespace lsvk;
 struct GuestPool { uint64_t lo, hi; };
 constexpr uint64_t KB = 1ull << 10, MB = 1ull << 20, GB = 1ull << 30;
 using Entries = std::vector<uint64_t>;

@@ -161,7 +161,7 @@ TEST_CASE("lists of each version through the reader") {
         std::fclose(f);
         int version = 0;
         gpu_b = true;
-        mkwvk::test_settings().hdr = hdr, mkwvk::test_settings().hdr_tone_mapper = tone;
+        lsvk::test_settings().hdr = hdr, lsvk::test_settings().hdr_tone_mapper = tone;
         const std::vector<StateRec> got = state_list_read(dir + "/v2.bin", &version);
         CHECK((version == 2 && got.size() == (promoted ? 2u : 1u)));
         StateRec packed{};
@@ -175,11 +175,11 @@ TEST_CASE("lists of each version through the reader") {
             CHECK(wide.color_format[0] == VK_FORMAT_R16G16B16A16_SFLOAT);
             CHECK(std::memcmp(&got[1], &wide, sizeof wide) == 0);
             const auto key = [](const StateRec& r) {
-                mkwvk::KeyInputs k{};
+                lsvk::KeyInputs k{};
                 k.prog = r.code[0], k.variant = r.variant, k.samples = r.samples, k.n = r.n;
                 k.depth_format = r.depth_format;
                 for (uint32_t i = 0; i < r.n; ++i) k.color_format[i] = r.color_format[i];
-                return mkwvk::pipeline_key(k);
+                return lsvk::pipeline_key(k);
             };
             CHECK((key(got[1]) == key(wide) && key(got[0]) != key(wide)));
         }

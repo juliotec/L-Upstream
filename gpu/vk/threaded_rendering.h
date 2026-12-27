@@ -62,7 +62,7 @@
 #include <cstdint>
 #include <cstdio>
 
-namespace mkwvk::threaded {
+namespace lsvk::threaded {
 
 enum { AUTO = 0, ON = 1, OFF = 2 };   // (the row's values, in V-Sync's order: Auto, On, Off)
 
@@ -164,4 +164,4 @@ inline void describe(char* out, size_t size, const Choice& c, unsigned cores, un
     std::snprintf(out, size, "?");
 }
 
-} // namespace mkwvk::threaded
+} // namespace lsvk::threaded

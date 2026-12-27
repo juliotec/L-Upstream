@@ -525,7 +525,7 @@ HLE(_ZN2nn2os17SetMemoryHeapSizeEm) {
         for (uint64_t a = HOS_HEAP_BASE + hos_heap_size; a < HOS_HEAP_BASE + size; a += 4096) *(volatile uint8_t *)GP(a) = 0;
         hos_log("heap: %llu MB prefaulted in %.0f ms", (unsigned long long)((size - hos_heap_size) >> 20), (hos_now_ns() - t0) / 1e6);
     }
-    /* (longshot) Windows: the heap is left reserved and committed as it is touched (mkw_glue.c commit_on_touch), not all at
+    /* (longshot) Windows: the heap is left reserved and committed as it is touched (host_glue.c commit_on_touch), not all at
        once. The game asks for ~6.9 GB and touches a fraction of it; committed, all of it counted against RAM plus the page file
        (a 12 GB commit charge at the title screen against a 5 GB working set), and players hit "out of memory" with GBs of
        RAM free. Host calls that hand guest memory to the kernel (nn_fs.c ReadFile/WriteFile) commit their range first.

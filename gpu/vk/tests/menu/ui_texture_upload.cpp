@@ -202,7 +202,7 @@ static void check_pause() {
         scene_layers_submitted(submission, ok);
     };
     dev.hdr = true;
-    mkwvk::test_settings().hdr_paper_white = 240;
+    lsvk::test_settings().hdr_paper_white = 240;
     for (const char* fail : {"image", "view", "descriptor"}) {
         fault = fail;
         paint_layer(pause_layer, cmd, body);
@@ -243,7 +243,7 @@ static void check_pause() {
     body.display = 12;
     body.uv0.x = 0.2f;
     body.back = {};
-    mkwvk::test_settings().hdr_paper_white = 320;
+    lsvk::test_settings().hdr_paper_white = 320;
     paint_layer(pause_layer, cmd, body);
     require(last_painted != old_image, "an outstanding read still owns its pixels, even at the same size");
     const auto before = pause_binding(target, 28, 11);
@@ -462,11 +462,11 @@ static void check_image_targets() {
         srgb_target = srgb;
         dev.hdr = hdr;
         encoded_white = pushed_white = 0;
-        mkwvk::test_settings().hdr_paper_white = 240;
+        lsvk::test_settings().hdr_paper_white = 240;
         require(upload({}, tex), "capture source upload");
         submit();
         dev.hdr = srgb_target = false;
-        mkwvk::test_settings().hdr_paper_white = 320;
+        lsvk::test_settings().hdr_paper_white = 320;
         Colours colours;
         const auto pipe = choose_pipeline({}, target, plain, &tex, colours);
         require(pipe != VK_NULL_HANDLE, "capture image pipeline");

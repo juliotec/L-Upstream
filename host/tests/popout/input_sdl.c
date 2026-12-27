@@ -14,9 +14,9 @@
 #include "cut/popout_sdl_pop.inc"
  Pop;
 #include "model_keys.h"
-static MkwVkPopout read_pop(Pop *p) {
-    MkwVkPopout got = {0};
-    MkwVkPopout *g = &got;
+static LsVkPopout read_pop(Pop *p) {
+    LsVkPopout got = {0};
+    LsVkPopout *g = &got;
 #include "cut/popout_sdl_drain.inc"
     return got;
 }

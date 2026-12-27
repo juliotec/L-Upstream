@@ -4,7 +4,7 @@
 #include "check.h"
 #include "gpu/vk/perf_report.h"
 #include "std_all.h"
-namespace mkwvk {
+namespace lsvk {
 namespace pr = perf_report;
 namespace fs = fps_stats;
 enum ProfPhase { PROF_UPLOAD = 1, PROF_PIPE, PROF_PROGRAM, PROF_MEMSYNC };
@@ -38,7 +38,7 @@ double target_frame_ms() { return 0; }
 }
 
 TEST_CASE("the summary's first frame adds nothing; the second adds one frame's intervals") {
-    using namespace mkwvk;
+    using namespace lsvk;
     fs::Frame f;
     f.ms = 16;
     const int64_t startup = 60000000000ll, frame = 1000000;   /* (a minute of start-up; a millisecond a frame) */

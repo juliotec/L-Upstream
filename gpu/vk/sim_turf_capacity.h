@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::sim_turf_capacity {
+namespace lsvk::sim_turf_capacity {
 
 struct MirrorSpan {
     uint64_t source = 0;
@@ -45,4 +45,4 @@ private:
     uint32_t target_;
 };
 
-} // namespace mkwvk::sim_turf_capacity
+} // namespace lsvk::sim_turf_capacity

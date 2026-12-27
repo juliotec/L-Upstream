@@ -9,7 +9,7 @@ CoreFoundation calls, on any OS; the header and those functions are also compile
   folder Metal had already chosen are each logged as NOT applied;
 - the source: main() asks after longshot_env.txt and the driver's choice and before SDL's display or any thread (Metal fixes
   its folder on first use, and with a window that came before the renderer: start #35), on macOS only; the renderer no
-  longer asks, and has the host check after create_device through MkwVkHost.metal_cache_check, which
+  longer asks, and has the host check after create_device through LsVkHost.metal_cache_check, which
   host/rx_backend.c wires; docs/dev/reference/switches.md has the switch's row.
 
     python -I -B tests/test_metal_cache_dir.py --cxx clang++ [--source <tree>]
@@ -108,7 +108,7 @@ def check_source(root):
         failures.append("vk_main.cpp still asks Metal itself: the host asks, before SDL's window")
     if (root / "gpu/vk/metal_cache.h").exists():
         failures.append("gpu/vk/metal_cache.h is still there: the host's header is host/posix/darwin_metal_cache.h")
-    init = block(vk, "static const MkwVkRenderer* init_body(const MkwVkHost* h) {")   # (main moved mkwvk_init's work here)
+    init = block(vk, "static const LsVkRenderer* init_body(const LsVkHost* h) {")   # (main moved lsvk_init's work here)
     init_apple = select(init, True)
     if CHECK not in init_apple:
         failures.append("init_body does not call on macOS: " + CHECK)
@@ -117,21 +117,21 @@ def check_source(root):
     if "metal_cache" in select(init, False):
         failures.append("init_body's non-macOS text mentions metal_cache")
     api = (root / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    interface = block(re.sub(r"/\*.*?\*/", "", api, flags=re.S), "typedef struct MkwVkHost {")
+    interface = block(re.sub(r"/\*.*?\*/", "", api, flags=re.S), "typedef struct LsVkHost {")
     if SLOT not in select(interface, True) or any(SLOT in select(interface, False, windows) for windows in (False, True)):
-        failures.append("vk_api.h has no macOS-only MkwVkHost slot: " + SLOT)
+        failures.append("vk_api.h has no macOS-only LsVkHost slot: " + SLOT)
     # Builder hashes this header, including the slot, and supplies the same version to the host and renderer.
-    if not re.search(r"(?m)^#ifndef MKWVK_API_VERSION\n#define MKWVK_API_VERSION 0u\n#endif\b", api):
-        failures.append("vk_api.h does not let Builder provide the computed MKWVK_API_VERSION")
+    if not re.search(r"(?m)^#ifndef LSVK_API_VERSION\n#define LSVK_API_VERSION 0u\n#endif\b", api):
+        failures.append("vk_api.h does not let Builder provide the computed LSVK_API_VERSION")
     init_code = re.sub(r"/\*.*?\*/|//[^\n]*", "", init_apple, flags=re.S)
     before_host = init_code.split("host_storage = *h;", 1)[0].split(CHECK, 1)[0]
-    mismatch = "if (h->version != MKWVK_API_VERSION) {"
+    mismatch = "if (h->version != LSVK_API_VERSION) {"
     if mismatch not in before_host or not re.search(r"\breturn nullptr;\s*\}$", block(before_host, mismatch)):
         failures.append("init_body does not reject a mismatched host version before using the host interface")
     backend = (root / "host/rx_backend.c").read_text(encoding="utf-8")
-    table = block(backend, "static const MkwVkHost vk_host =")
-    if ".version = MKWVK_API_VERSION," not in table:
-        failures.append("host/rx_backend.c does not advertise the computed MKWVK_API_VERSION")
+    table = block(backend, "static const LsVkHost vk_host =")
+    if ".version = LSVK_API_VERSION," not in table:
+        failures.append("host/rx_backend.c does not advertise the computed LSVK_API_VERSION")
     if "hos_darwin_metal_cache_check" not in select(table, True) or "metal_cache" in select(table, False):
         failures.append("host/rx_backend.c does not give the renderer hos_darwin_metal_cache_check on macOS only")
     docs = (root / "docs/dev/reference/switches.md").read_text(encoding="utf-8")
@@ -428,7 +428,7 @@ def main():
         if r.returncode:
             raise SystemExit("FAIL: the fixture reported failures")
     print("ok: source: asked in main() after the driver's choice, before SDL's display and any thread, "
-          "macOS only; checked through MkwVkHost.metal_cache_check after create_device; the docs row")
+          "macOS only; checked through LsVkHost.metal_cache_check after create_device; the docs row")
 
 
 if __name__ == "__main__":

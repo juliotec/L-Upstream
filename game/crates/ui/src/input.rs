@@ -1,9 +1,9 @@
-//! What the renderer hands the UI each present (`MkwUiInput`, `gpu/vk/ui_draw.h`) and what the UI says back
-//! (`MkwUiOutput`), and the same as plain Rust ([`Input`]) for the UI thread and the tests.
+//! What the renderer hands the UI each present (`LsUiInput`, `gpu/vk/ui_draw.h`) and what the UI says back
+//! (`LsUiOutput`), and the same as plain Rust ([`Input`]) for the UI thread and the tests.
 
 use std::sync::Arc;
 
-/// `MKW_UI_NAV_*`: the menu's own actions, from the keys and the controller as the Insert menu reads them
+/// `LS_UI_NAV_*`: the menu's own actions, from the keys and the controller as the Insert menu reads them
 /// (`gpu/vk/vk_ui_keys.h`): each bit set the present it was pressed (the renderer repeats a held one as the menu
 /// does).
 pub mod nav {
@@ -31,7 +31,7 @@ pub mod nav {
     pub const REORDER: u32 = 1024;
 }
 
-/// `MKW_UI_IN_*`: the input's own switches.
+/// `LS_UI_IN_*`: the input's own switches.
 pub mod flag {
     /// The Insert menu is open: it has every input, the UI none.
     pub const MENU_OPEN: u32 = 1;
@@ -95,14 +95,14 @@ pub struct PopoutAsk {
     pub size_gen: u32,
 }
 
-/// `MKW_UI_POPOUT_*`: a popped-out window's flags ([`PopoutAskC::flags`]).
+/// `LS_UI_POPOUT_*`: a popped-out window's flags ([`PopoutAskC::flags`]).
 pub mod popout {
     /// The system window asked to stay above ordinary windows (Windows: topmost; SDL: always on top); with a
     /// full-screen game the system decides.
     pub const ON_TOP: u32 = 1;
 }
 
-/// `MKW_UI_OUT_*`: what the UI asks of the renderer after a present.
+/// `LS_UI_OUT_*`: what the UI asks of the renderer after a present.
 pub mod out {
     /// A window of the UI has the focus: the game and the old UI get no keys or controller (unless `PASS_INPUT`).
     pub const FOCUS: u32 = 1;
@@ -144,7 +144,7 @@ pub mod out {
     pub const LEAVES_PAD: u32 = 8192;
 }
 
-/// `MKW_UI_CURSOR_*`: the system cursor's shape the UI asks for ([`Output::cursor`]): what a click on what is under the
+/// `LS_UI_CURSOR_*`: the system cursor's shape the UI asks for ([`Output::cursor`]): what a click on what is under the
 /// pointer would do. The host shows it while the pointer is over its window and shown, and the arrow otherwise.
 pub mod cursor {
     /// The arrow: nothing under the pointer does anything on a click; also the keys' and the controller's mode, the
@@ -184,7 +184,7 @@ pub mod cursor {
     ];
 }
 
-/// `MKW_UI_BUTTON_*`: the mouse's buttons.
+/// `LS_UI_BUTTON_*`: the mouse's buttons.
 pub mod button {
     /// The left one.
     pub const LEFT: u32 = 1;
@@ -198,11 +198,11 @@ pub mod button {
     pub const X2: u32 = 16;
 }
 
-/// `MkwUiInput`: one present's input, the renderer's.
+/// `LsUiInput`: one present's input, the renderer's.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct InputC {
-    /// `MKW_UI_VERSION`.
+    /// `LS_UI_VERSION`.
     pub version: u32,
     /// [`flag`].
     pub flags: u32,
@@ -261,7 +261,7 @@ pub struct InputC {
     pub serial: u64,
 }
 
-/// `MkwUiPopoutIn`: a window the host shows popped out ([`Popout`]).
+/// `LsUiPopoutIn`: a window the host shows popped out ([`Popout`]).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct PopoutC {
@@ -277,7 +277,7 @@ pub struct PopoutC {
     pub size_gen: u32,
 }
 
-/// `MkwUiPopoutAsk`: a window the UI wants popped out ([`PopoutAsk`]); its title lives until the next present.
+/// `LsUiPopoutAsk`: a window the UI wants popped out ([`PopoutAsk`]); its title lives until the next present.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct PopoutAskC {
@@ -313,7 +313,7 @@ impl PopoutAsk {
     }
 }
 
-/// `MkwUiOutput`: what the UI asks of the renderer, as of the last tick done. Its texts are UTF-8, not
+/// `LsUiOutput`: what the UI asks of the renderer, as of the last tick done. Its texts are UTF-8, not
 /// NUL-terminated, and live until the renderer's next `game_ui_present` (the caller keeps them: [`Output`]).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]

@@ -9,7 +9,7 @@
 #include "vk_rt.h"
 #include "vk_shader.h"
 
-namespace mkwvk::rt::emitters {
+namespace lsvk::rt::emitters {
 
 /// The row is on (rt::kLanterns): the draws are looked at
 inline bool wanted() { return (mode() & kLanterns) != 0; }
@@ -34,4 +34,4 @@ uint64_t grid_bytes();
 /// How many lights are in the light grid the passes read
 uint32_t in_grid();
 
-}   // namespace mkwvk::rt::emitters
+}   // namespace lsvk::rt::emitters

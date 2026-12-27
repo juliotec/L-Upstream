@@ -243,7 +243,7 @@ TEST_CASE("the output trial: FIFO identity, adoption, expired sources dropped, c
 }
 
 namespace probe {
-using namespace mkwvk;
+using namespace lsvk;
 static bool refuse, seen_nothrow;
 struct Texture {
     static void* operator new(size_t n, const std::nothrow_t&) noexcept {

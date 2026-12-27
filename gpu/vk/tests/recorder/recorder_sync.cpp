@@ -4,9 +4,9 @@
 // backpressure, teardown and status reads, held at each point the producer must wait for it (a gate, not a timer).
 #include "cut/rec_sync_work.inc"
 #include "fake_vk.h"
-namespace mkwvk::rt {
+namespace lsvk::rt {
 #include "cut/rec_sync_xfb_capture.inc"
-} // namespace mkwvk::rt
+} // namespace lsvk::rt
 
 // ---- the arena's aligned blocks: counted (a block lost is a leak), the Nth made to fail
 static std::atomic<long> g_aligned_live{0}, g_aligned_calls{0}, g_fail_nth{0};
@@ -648,7 +648,7 @@ TEST_CASE("RX_VK_RECORDER read as the renderer reads it, its line logged once") 
         std::string out;
         CHECK(in_child([&] {
                   ScopedEnv e("RX_VK_RECORDER", r.value);
-                  mkwvk::g_on_log = [](const char* l) { logs += !std::strncmp(l, "vk: RX_VK_RECORDER", 18); };
+                  lsvk::g_on_log = [](const char* l) { logs += !std::strncmp(l, "vk: RX_VK_RECORDER", 18); };
                   const int m = rec::mode(), again = rec::mode();
                   return m == r.mode && again == m && logs == (r.line ? 1 : 0) ? 0 : 1;
               }, &out) == 0);
@@ -837,9 +837,9 @@ static void captured_draw() {
     const VkCommandBuffer cmd = H<VkCommandBuffer>(0x100);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, H<VkPipeline>(0x810));
     vkCmdSetRasterizerDiscardEnable(cmd, VK_TRUE);
-    mkwvk::rt::xfb_capture_begin(cmd, H<VkBuffer>(0x9800), 256, 4800);
+    lsvk::rt::xfb_capture_begin(cmd, H<VkBuffer>(0x9800), 256, 4800);
     vkCmdDrawIndexed(cmd, 300, 1, 6, 0, 0);
-    mkwvk::rt::xfb_capture_end(cmd);
+    lsvk::rt::xfb_capture_end(cmd);
     vkCmdSetRasterizerDiscardEnable(cmd, VK_FALSE);
 }
 TEST_CASE("a captured draw's transform feedback reaches the driver in its place, and the producer waits for none of it") {

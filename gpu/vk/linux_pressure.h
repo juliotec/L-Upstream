@@ -130,9 +130,9 @@ inline bool should_drop_modules(uint64_t total_ram_bytes, uint64_t current_short
         return true;
     }
     // (start loaded every listed program before the title, which holds its memory whether the RAM had room for it or not)
-    const mkwvk::ram_budget::Plan p =
-        mkwvk::ram_budget::plan((uint32_t)std::min<uint64_t>(total_ram_bytes >> 20, UINT32_MAX), 0, false);
-    const bool keep = p.keep_modules && (!start || p.room_mb >= mkwvk::ram_budget::kStartMb + mkwvk::ram_budget::kModulesMb);
+    const lsvk::ram_budget::Plan p =
+        lsvk::ram_budget::plan((uint32_t)std::min<uint64_t>(total_ram_bytes >> 20, UINT32_MAX), 0, false);
+    const bool keep = p.keep_modules && (!start || p.room_mb >= lsvk::ram_budget::kStartMb + lsvk::ram_budget::kModulesMb);
     return (total_ram_bytes > 0 && !keep) || current_shortfall > 0;
 }
 

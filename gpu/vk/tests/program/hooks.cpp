@@ -1,4 +1,4 @@
-// The mods' program hooks (gfx.programs, program_hooks.h; MkwVkHost 72, CURVE and HISTORY 73): matching and patching run
+// The mods' program hooks (gfx.programs, program_hooks.h; LsVkHost 72, CURVE and HISTORY 73): matching and patching run
 // game-free; the ABI and the draw path's asks read in the source; gpu/vk names no game's program, tone map or shadow tweak.
 #include "check.h"
 #include "source_text.h"
@@ -184,7 +184,7 @@ TEST_CASE("preloads have an independent limit from material replacements") {
 }
 
 TEST_CASE("preloads and keyed replacements share work across generations until the last release") {
-    using mkwvk::material_keys::Preloads;
+    using lsvk::material_keys::Preloads;
     Preloads requests;
     std::vector<Preloads::Ticket> jobs;
     const auto submit = [&](const auto& k, auto ticket) {
@@ -222,7 +222,7 @@ TEST_CASE("preloads and keyed replacements share work across generations until t
 }
 
 TEST_CASE("an empty cache retries only three times even with changing parameters") {
-    using mkwvk::material_keys::Preloads;
+    using lsvk::material_keys::Preloads;
     Preloads requests;
     unsigned queued = 0;
     Preloads::Ticket job;
@@ -814,7 +814,7 @@ TEST_CASE("the world hook names the composite") {
 TEST_CASE("the ABI and the draw path ask the table") {
     const std::string api = read_repo_file("gpu/vk/vk_api.h"), game = read_repo_file("game/game.h");
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
-    const std::string host = src_block(api, "typedef struct MkwVkHost {");
+    const std::string host = src_block(api, "typedef struct LsVkHost {");
     size_t at = 0;   // (the four members together, in order: nothing between them)
     for (const char* n : {"(*clipboard_put)", "(*game_program_hooks)", "(*game_programs_seen)", "(*scene_rgba16f)"}) {
         CAPTURE(n);

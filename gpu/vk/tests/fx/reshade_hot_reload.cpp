@@ -46,10 +46,10 @@ const GameReshadeList* hand() {
 void release(const GameReshadeList* list) { --out_lists, delete reinterpret_cast<const Handed*>(list); }
 uint64_t current() { return generation.load(); }
 void publish(std::vector<std::pair<std::string, std::string>> next) { now = std::move(next), ++generation; }
-const mkwvk::Host stand_in{hand, release, current};
+const lsvk::Host stand_in{hand, release, current};
 }  // namespace
-namespace mkwvk { const Host* host = &stand_in; }
-using namespace mkwvk::reshade;
+namespace lsvk { const Host* host = &stand_in; }
+using namespace lsvk::reshade;
 static std::string read(const Packs& list, int choice, const char* name) {
     const auto packed = list.packed(choice);
     if (!packed) return "(none)";
@@ -59,9 +59,9 @@ static std::string read(const Packs& list, int choice, const char* name) {
     return ls::reshade::read_fx_file(root / "shaders" / name, data) ? data : "(unreadable)";
 }
 namespace runtime {
-using mkwvk::reshade::Packs;
-using mkwvk::reshade::packs;
-using mkwvk::reshade::user_preset;
+using lsvk::reshade::Packs;
+using lsvk::reshade::packs;
+using lsvk::reshade::user_preset;
 struct Scene {};
 struct Program { bool depth = false; std::string of; };
 std::atomic<bool> enabled{false}, needs_tick{false}, depth_requested{false};
@@ -91,7 +91,7 @@ void list_changed() { follow_list(state()); }
 }  // namespace runtime
 namespace menu {
 namespace reshade {
-using namespace mkwvk::reshade;
+using namespace lsvk::reshade;
 using runtime::select;
 }  // namespace reshade
 struct { int reshade = 0; } opts;

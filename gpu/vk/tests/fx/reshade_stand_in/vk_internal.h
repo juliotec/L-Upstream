@@ -3,7 +3,7 @@
 #include <cstdint>
 #include "cut/rh_game_structs.inc"
 } GameReshadeList;
-namespace mkwvk {
+namespace lsvk {
 struct Host {
     const GameReshadeList* (*game_reshade_presets)(void);
     void (*game_reshade_release)(const GameReshadeList*);

@@ -102,13 +102,10 @@ extern const uint64_t *hos_region_addr, *hos_region_size;
 extern const unsigned char *hos_region_perm;
 extern uint64_t hos_program_id;                      /* (main.npdm's) */
 extern char hos_main_build_id[HOS_BUILD_ID_MAX];     /* (main's NSO build id, hex) */
-/* (oot-recomp) MKW's own hooks at fixed guest addresses (its frame pacer in nvn_native.c / nn_vi.c, its idle loop in
-   hos_thread.c) run only when the lifted main is Mario Kart World's: any other game has other code there */
-int hos_game_is_mkw(void);
 #define HOS_GAME_TITLE "Longshot"
 uint64_t hos_used_memory(uint64_t base);   /* (hos_mem.c) base + heap + the game's mapped pages: the used memory it is told */
-int hos_commit(uint64_t addr, uint64_t size);          /* (mkw_glue.c) guest pages made usable by host APIs: 1, or 0 if refused */
-/* (mkw_glue.c) host memory the game cannot go on without: never NULL (but for 0 bytes). At the commit limit a failed
+int hos_commit(uint64_t addr, uint64_t size);          /* (host_glue.c) guest pages made usable by host APIs: 1, or 0 if refused */
+/* (host_glue.c) host memory the game cannot go on without: never NULL (but for 0 bytes). At the commit limit a failed
    allocation is tried again for up to 5 s, as a guest commit is; then the out-of-memory line and notice, and the game stops.
    what names it in the log. hos_out_of_memory: that line and notice, once a run (wait: shown here, or waited for, before the
    caller stops the game) */
@@ -116,8 +113,8 @@ void *hos_xmalloc(size_t size, const char *what);
 void *hos_xcalloc(size_t count, size_t size, const char *what);
 void *hos_xrealloc(void *old, size_t size, const char *what);
 void hos_out_of_memory(int wait);
-/* (mkw_glue.c) the end of hos_alloc_failed's wait: the line, the notice and the stop (n 0: the size not known, as for
-   the renderer's C++ allocations, MkwVkHost out_of_memory). Does not return */
+/* (host_glue.c) the end of hos_alloc_failed's wait: the line, the notice and the stop (n 0: the size not known, as for
+   the renderer's C++ allocations, LsVkHost out_of_memory). Does not return */
 void hos_alloc_gave_up(size_t n, const char *what);
 int hos_mem_region(uint64_t addr, uint64_t size);      /* (hos_mem.c) the control bridge: 0 if not wholly in mapped guest memory */
 #if defined(__APPLE__)

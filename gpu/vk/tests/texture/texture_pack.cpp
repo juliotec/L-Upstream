@@ -5,7 +5,7 @@
 #include "gpu/vk/texture_pack.h"
 #include "gpu/vk/texture_ahead.h"
 #include "std_all.h"
-using namespace mkwvk;
+using namespace lsvk;
 struct Storage {   // (a texture's storage as the upload reads it, each read counted)
   std::vector<uint8_t> b;
   int runs = 0;

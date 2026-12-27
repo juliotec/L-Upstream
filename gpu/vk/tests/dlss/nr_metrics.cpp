@@ -6,7 +6,7 @@
 #include "gpu/vk/nr_metrics.h"
 #include "gpu/vk/dlss_nr_support.h"
 #include "gpu/vk/upscaler_rows.h"
-using namespace mkwvk;
+using namespace lsvk;
 using VkDevice=int; using VkQueryPool=int; using VkCommandBuffer=int;
 constexpr int VK_NULL_HANDLE=0, VK_SUCCESS=0, VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO=1;
 constexpr int VK_QUERY_TYPE_TIMESTAMP=1, VK_QUERY_RESULT_64_BIT=1;

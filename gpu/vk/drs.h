@@ -25,7 +25,7 @@
 #include <cmath>
 #include "upscaler_rows.h"
 
-namespace mkwvk::drs {
+namespace lsvk::drs {
 
 constexpr float kMinDraws = 150.0f;
 constexpr float kCpuBoundGpuShare = 0.75f;
@@ -330,4 +330,4 @@ inline Result update(State& st, const Sample& s) {
     return {Action::Hold, cur_k, cur_k, cur_pct, cur_pct, budget};
 }
 
-} // namespace mkwvk::drs
+} // namespace lsvk::drs

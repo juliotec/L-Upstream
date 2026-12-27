@@ -1,4 +1,4 @@
-/* (linux) host/mkw_glue.c's profilers, with the same variables and the same lines in the log and files:
+/* (linux) host/host_glue.c's profilers, with the same variables and the same lines in the log and files:
    HOS_PROFILE_EVERY=<seconds> (the busiest threads), HOS_THREAD_TIMES=<seconds> (threads over 5% of a core), HOS_SAMPLE=<thread
    name> + HOS_SAMPLE_FILE (one thread's stacks every millisecond), HOS_SAMPLE_ALL=<path> (every guest thread and the
    renderer's at once, every 2 ms, while <path>.go exists) and HOS_WATCH=<file> (data breakpoints on guest addresses).
@@ -11,6 +11,7 @@
    Frames are written as <module>+<offset from its load base>: longshot and longshot_vk.so,
    offsets as in their linker maps (position-independent, based at 0). */
 #include "../hos.h"
+#include "../renderer_threads.h"
 #include <dirent.h>
 #include <errno.h>
 #include <link.h>
@@ -183,7 +184,7 @@ static _Unwind_Reason_Code walk_step(struct _Unwind_Context *uc, void *p) {
 /* A walk from a signal starts at whatever instruction the thread was stopped on, and the unwinder trusts the unwind data
    it finds there: in code whose data does not hold at every instruction (a driver's, mesa's libvulkan_radeon among them,
    or a function's prologue) it can compute a frame from a bad register and read through it. On the lab's RX 580 that
-   read 0xc in _Unwind_Backtrace on mkw_vk recorder, and 0 inside libgcc's unwinder on BaseProcExecutor5, and each took
+   read 0xc in _Unwind_Backtrace on ls_vk recorder, and 0 inside libgcc's unwinder on BaseProcExecutor5, and each took
    the game down mid-profile. So a fault in a walk jumps back to the handler that started it (walk_fault, first of the
    vectored handlers), and the sample keeps the frames found before it: the interrupted rip at least */
 static __thread sigjmp_buf *walk_escape;   /* (set only while this thread's on_sample walks) */
@@ -441,13 +442,13 @@ static DWORD WINAPI sample_thread(void *p) {
 }
 
 /* (longshot) a thread the all-thread sampler must list at its next sweep, not at its next list 5 s on: the headless renderer
-   start's own thread (host/posix/display_sdl.c headless_renderer_main, named mkw_vk_start) can start and end between two
+   start's own thread (host/posix/display_sdl.c headless_renderer_main, named ls_vk_start) can start and end between two
    lists. Each call moves the generation on; a sampler that has not listed since lists again */
 static volatile unsigned relist_gen;
 void hos_prof_relist(void) { __atomic_add_fetch(&relist_gen, 1, __ATOMIC_RELEASE); }
 
 /* HOS_SAMPLE_ALL=<path> (on its own: not HOS_PROFILE_EVERY): while <path>.go exists, every 2 ms every guest thread and the renderer's
-   threads (names starting "mkw_vk") sampled one after another: a line per thread, "<ms> <name>|<frames>", 16 frames
+   threads (names starting "ls_vk") sampled one after another: a line per thread, "<ms> <name>|<frames>", 16 frames
    at most (scripts/perf.py threads, hotlist) */
 static DWORD WINAPI sample_all_thread(void *p) {
     const char *path = (const char *)p;
@@ -494,7 +495,7 @@ static DWORD WINAPI sample_all_thread(void *p) {
             const int n = tasks(all, 512);
             nt = 0;
             for (int i = 0; i < n && nt < MAXT; i++) {
-                if (all[i].tid == self || (!all[i].guest && strncmp(all[i].name, "mkw_vk", 6))) continue;
+                if (all[i].tid == self || (!all[i].guest && !HOS_IS_RENDERER_THREAD(all[i].name))) continue;
                 th[nt] = all[i].tid;
                 snprintf(tn[nt], sizeof tn[nt], "%s", all[i].name);
                 for (char *q = tn[nt]; *q; q++) if (*q == ' ' || *q == '|') *q = '_';

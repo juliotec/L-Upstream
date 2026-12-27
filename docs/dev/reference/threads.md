@@ -19,14 +19,14 @@ in [switches.md](switches.md).
 | Thread | Named | Its job |
 |---|---|---|
 | The game's threads | the game's own (main thread, Presentation Thread, job threads) | Record NVN command streams into guest memory. At each submit the host takes the capture of the pages written since the last one and hands the render thread a job (`submit_q`); a present is a job too, handed over after the main thread's CPU signal for its frame |
-| Render thread | `mkw_vk replay` (`replay_thread_main`) | Runs the jobs in hand-over order: the memory work (mirror syncs, write-backs), the replay of each command buffer into recordings, every queue submit (with the recorder thread, each part's submit decided here and made there), the frame's copy into the window. Off (Threaded rendering Off, or Auto under 4 cores, where its mode is not safe, or without buffer-pool mirrors except on the Steam Deck's APU on Linux): the replay runs on the game's submitting thread instead |
-| Recorder thread | `mkw_vk recorder` (`vk_recorder.h` `Recorder::loop`) | Makes the driver's `vkCmd*` calls the replay thread packed into its ring, in order, then each part's two `vkEndCommandBuffer` and its `vkQueueSubmit2`, while the replay goes on into the next part ([the hand-off by part](#the-hand-off-by-part)). Threaded rendering On, or Auto where its mode is safe, at any core count (`RX_VK_RECORDER`) |
-| Draw-ahead helper | `mkw_vk draw ahead` (`vk_replay.cpp` `ahead_main`, `ahead.h`) | Beside each replay, walks the same command stream up to 510 draws ahead with the state alone and prepares each plain draw: its program, pipeline, descriptors, vertex and index buffers. No Vulkan calls. The render thread takes a prepared draw while everything it was read against still holds, and makes the draw itself otherwise. On from 6 physical cores (`RX_VK_DRAW_AHEAD`, device policy's `draw_ahead`), on the core below the one the host keeps for the render thread; not pinned where it keeps none. Whatever frees or rebuilds a texture or a pool holds the helper off with an `AheadHold` first |
-| Presenter | `mkw_vk presenter` (`presenter_loop`) | Waits for the copy's fence, then makes the present. On every PC |
+| Render thread | `ls_vk replay` (`replay_thread_main`) | Runs the jobs in hand-over order: the memory work (mirror syncs, write-backs), the replay of each command buffer into recordings, every queue submit (with the recorder thread, each part's submit decided here and made there), the frame's copy into the window. Off (Threaded rendering Off, or Auto under 4 cores, where its mode is not safe, or without buffer-pool mirrors except on the Steam Deck's APU on Linux): the replay runs on the game's submitting thread instead |
+| Recorder thread | `ls_vk recorder` (`vk_recorder.h` `Recorder::loop`) | Makes the driver's `vkCmd*` calls the replay thread packed into its ring, in order, then each part's two `vkEndCommandBuffer` and its `vkQueueSubmit2`, while the replay goes on into the next part ([the hand-off by part](#the-hand-off-by-part)). Threaded rendering On, or Auto where its mode is safe, at any core count (`RX_VK_RECORDER`) |
+| Draw-ahead helper | `ls_vk draw ahead` (`vk_replay.cpp` `ahead_main`, `ahead.h`) | Beside each replay, walks the same command stream up to 510 draws ahead with the state alone and prepares each plain draw: its program, pipeline, descriptors, vertex and index buffers. No Vulkan calls. The render thread takes a prepared draw while everything it was read against still holds, and makes the draw itself otherwise. On from 6 physical cores (`RX_VK_DRAW_AHEAD`, device policy's `draw_ahead`), on the core below the one the host keeps for the render thread; not pinned where it keeps none. Whatever frees or rebuilds a texture or a pool holds the helper off with an `AheadHold` first |
+| Presenter | `ls_vk presenter` (`presenter_loop`) | Waits for the copy's fence, then makes the present. On every PC |
 
 Not covered here: frame interpolation's display thread (`gpu/vk/vk_framegen.cpp` `display_main`, which makes its own
 presents), the background workers that translate shaders and build pipelines (`vk_jobs.cpp`), the capture helpers,
-the texture threads, and the background imports' thread (`mkw_vk imports`, `vk_memory.cpp` `bg_main`, for
+the texture threads, and the background imports' thread (`ls_vk imports`, `vk_memory.cpp` `bg_main`, for
 `RX_VK_ASYNC_IMPORT`, `RX_VK_PREFETCH_CHUNKS` and `RX_VK_BG_IMPORT`, all off by default: it imports guest memory ahead of
 the replay, one driver import at a time with the replay's own, which go first: `gpu/vk/import_gate.h`).
 
@@ -288,8 +288,8 @@ Nothing above the renderer catches a C++ exception: the host is C, and a thread'
 got out ended the game with exception `0x20474343` (llvm-mingw's code for a C++ exception nothing caught) and "An
 unexpected error", with no word of what was thrown (#1280, #947). Now (`gpu/vk/cxx_escape.h`):
 
-- **Every function the renderer gives the host** (`MkwVkRenderer`, wrapped by `gpu/vk/renderer_guard.h` when
-  `mkwvk_init` returns the table) and `mkwvk_init` itself catch a `std::exception`.
+- **Every function the renderer gives the host** (`LsVkRenderer`, wrapped by `gpu/vk/renderer_guard.h` when
+  `lsvk_init` returns the table) and `lsvk_init` itself catch a `std::exception`.
 - **The render thread, the presenter and the order watch** (`sync_watch`) are started with `spawn_needed`: their bodies
   catch one, and a thread that cannot be started stops the game as out of memory.
 - **The texture decode's helper threads** (the gather of a big texture's pages, the check for holes, the unswizzle) go
@@ -340,5 +340,5 @@ starts with a full barrier), `RX_VK_READBACK_LATE=0` (every readback waits), `RX
 index buffer bound at the draw's own offset, a bind for nearly every draw). `RX_VK_CALL_COUNT=1` logs the replay's
 Vulkan calls by kind, a frame and a draw. `RX_VK_GPU_TIMELINE=1` writes each recording's submit and GPU start and end,
 the jobs, the game's fence waits and the presents to `longshot_gpu_timeline.csv`. In a Tracy capture
-([profiling.md](profiling.md#tracy)) the render thread is `mkw_vk replay` and the presenter is `mkw_vk presenter`. Runs
+([profiling.md](profiling.md#tracy)) the render thread is `ls_vk replay` and the presenter is `ls_vk presenter`. Runs
 and their write-up follow the measure skill (`.claude/skills/measure/SKILL.md`).

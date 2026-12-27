@@ -3,7 +3,7 @@
 #include "settings/internal.h"
 #include <cstring>
 
-namespace mkwvk {
+namespace lsvk {
 
 int resolution_scale() {
     return scale_twelfth::scale_ten_thousandths(ur::snap_render(upscaler(), opts.resolution));
@@ -146,4 +146,4 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
     }
 }
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -11,7 +11,7 @@
 #endif
 #include "gpu/render/rx_nvn.h"
 
-namespace mkwvk {
+namespace lsvk {
 #include "cut/dw_buffer_ref.inc"
 ;
 constexpr uint64_t kSize = 0x50000, kVirt = 1ull << 41;
@@ -170,8 +170,8 @@ static void clear_buf(VkCommandBuffer cmd, uint64_t dst, uint64_t size, uint32_t
     default: break;
     }
 }
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 
 static uint8_t old_byte(uint64_t a) { return (uint8_t)(a * 131 + 7); }
 static void reset() {

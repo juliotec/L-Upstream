@@ -23,4 +23,4 @@ between = ["#define RX_REC_CALLS", "// ---- The wrapper each vk_work.h macro cal
 
 [tls_prof_scopes]
 source = "gpu/vk/vk_internal.h"
-between = ["// (longshot) The per-draw phases (PROF_HOT)", "} // namespace mkwvk"]
+between = ["// (longshot) The per-draw phases (PROF_HOT)", "} // namespace lsvk"]

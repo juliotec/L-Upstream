@@ -47,7 +47,7 @@
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk::fsr3fi {
+namespace lsvk::fsr3fi {
 namespace {
 
 // ---- the passes and what each one binds ----
@@ -390,7 +390,7 @@ std::vector<std::pair<uint64_t, Image>> dead;
 void destroy_now(Image& t) {
     for (VkImageView v : t.levels) vkDestroyImageView(dev.device, v, nullptr);
     if (t.view) vkDestroyImageView(dev.device, t.view, nullptr);
-    if (t.image) mkwvk::destroy_image(t.image, t.memory);
+    if (t.image) lsvk::destroy_image(t.image, t.memory);
     t = Image{};
 }
 
@@ -1411,4 +1411,4 @@ void release() {
     if (!dead.empty()) free_dead();
 }
 
-} // namespace mkwvk::fsr3fi
+} // namespace lsvk::fsr3fi

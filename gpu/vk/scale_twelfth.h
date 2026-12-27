@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::scale_twelfth {
+namespace lsvk::scale_twelfth {
 
 /// Render scale in exact twelfths of output resolution:
 /// 0 = Dynamic (Auto / host DRS), 4..=12 = fixed 33%..=100% (twelfth / 12 per axis).
@@ -39,4 +39,4 @@ constexpr ScaleTwelfth drs_min_twelfth_from_option(int option) {
     return (option >= 0 && option <= 5) ? (ScaleTwelfth)(option + kMinTwelfth) : (ScaleTwelfth)6;
 }
 
-} // namespace mkwvk::scale_twelfth
+} // namespace lsvk::scale_twelfth

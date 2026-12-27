@@ -7,8 +7,8 @@
 #include <initializer_list>
 #include <utility>
 #include "vk_present_rect.h"
-using mkwvk::PresentSourceRect;
-using mkwvk::present_source_rect;
+using lsvk::PresentSourceRect;
+using lsvk::present_source_rect;
 #define EXPECT(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 using VkImage = uint64_t;
 using VkImageView = uint64_t;
@@ -57,11 +57,11 @@ struct LsSettings { int sharpness = 0; } now_settings;   // (the game's snapshot
 const LsSettings& settings_now() { return now_settings; }
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
 namespace headset { bool on() { return false; } }   // (vk_headset.h)
-enum { MKWVK_FX_PRESENT_SDR, MKWVK_FX_PRESENT_EXPANDED, MKWVK_FX_PRESENT_NATIVE };
-enum { MKWVK_FX_STAGE_SDR, MKWVK_FX_STAGE_NITS };
-int fx_present(bool pq) { return pq ? MKWVK_FX_PRESENT_NATIVE : MKWVK_FX_PRESENT_SDR; }
+enum { LSVK_FX_PRESENT_SDR, LSVK_FX_PRESENT_EXPANDED, LSVK_FX_PRESENT_NATIVE };
+enum { LSVK_FX_STAGE_SDR, LSVK_FX_STAGE_NITS };
+int fx_present(bool pq) { return pq ? LSVK_FX_PRESENT_NATIVE : LSVK_FX_PRESENT_SDR; }
 bool fx_output_any(int stage, int present) {
-    return opts.fx && stage == MKWVK_FX_STAGE_SDR && present != MKWVK_FX_PRESENT_NATIVE;
+    return opts.fx && stage == LSVK_FX_STAGE_SDR && present != LSVK_FX_PRESENT_NATIVE;
 }
 struct SpyMutex {
     bool held = false;

@@ -1,7 +1,7 @@
 // A C++ exception that leaves the renderer (#1280, #947, #1291): nothing above longshot_vk.dll catches one, and the game
-// ended with 0x20474343 saying nothing. The real headers (cxx_escape.h, renderer_guard.h) and MkwVkRenderer's table behind
+// ended with 0x20474343 saying nothing. The real headers (cxx_escape.h, renderer_guard.h) and LsVkRenderer's table behind
 // guard_renderer, each case in a process of its own: its exit code and what the game says. And by text: every member
-// guarded, mkwvk_init and the replay's threads too, the texture helpers through fork_join, no catch (...).
+// guarded, lsvk_init and the replay's threads too, the texture helpers through fork_join, no catch (...).
 #include "self_run.h"
 #include "std_all.h"
 #include <sstream>
@@ -17,7 +17,7 @@
 #define _Static_assert static_assert
 #endif
 #include "gpu/vk/renderer_guard.h"
-using namespace mkwvk;
+using namespace lsvk;
 static void fail(const char* why) {
     std::printf("FAIL %s\n", why);
     std::fflush(stdout);
@@ -91,7 +91,7 @@ static void no_threads() {   // (every thread from here asks for a stack no PC h
 static int run_case(const char* name) {
     const std::string c = name;
     cxx_escape::g_hooks = {hook_log, hook_oom, hook_fatal};
-    MkwVkRenderer t{};
+    LsVkRenderer t{};
     t.guest_imported = option;
     t.nvn_submit = submit;
     guard_renderer(t);
@@ -221,11 +221,11 @@ TEST_CASE("a C++ exception out of the renderer is said and stops the game, as ou
 #include "source_text.h"
 #include <regex>
 
-TEST_CASE("every renderer function, mkwvk_init and the replay's threads are guarded; no catch (...)") {
-    // (the function members of MkwVkRenderer, in vk_api.h's order: the first (*name) of each statement)
+TEST_CASE("every renderer function, lsvk_init and the replay's threads are guarded; no catch (...)") {
+    // (the function members of LsVkRenderer, in vk_api.h's order: the first (*name) of each statement)
     const std::string api = read_repo_file("gpu/vk/vk_api.h");
-    const size_t b0 = src_at(api, "typedef struct MkwVkRenderer {");
-    std::string body = api.substr(b0, src_at(api, "} MkwVkRenderer;") - b0);
+    const size_t b0 = src_at(api, "typedef struct LsVkRenderer {");
+    std::string body = api.substr(b0, src_at(api, "} LsVkRenderer;") - b0);
     body = std::regex_replace(body, std::regex("/\\*[\\s\\S]*?\\*/"), "");
     body = std::regex_replace(body, std::regex("//[^\\n]*"), "");
     std::vector<std::string> members;
@@ -239,7 +239,7 @@ TEST_CASE("every renderer function, mkwvk_init and the replay's threads are guar
     const std::string guard = read_repo_file("gpu/vk/renderer_guard.h");
     std::vector<std::string> guarded;
     std::stringstream glines(guard);
-    const std::regex g("^\\s*MKWVK_GUARD\\((\\w+)\\);");
+    const std::regex g("^\\s*LSVK_GUARD\\((\\w+)\\);");
     for (std::string l; std::getline(glines, l);) {
         std::smatch m;
         if (std::regex_search(l, m, g)) guarded.push_back(m[1]);
@@ -253,10 +253,10 @@ TEST_CASE("every renderer function, mkwvk_init and the replay's threads are guar
         CHECK(std::find(members.begin(), members.end(), m) != members.end());
     }
     const std::string main_src = read_repo_file("gpu/vk/vk_main.cpp");
-    CHECK(std::regex_search(src_block(main_src, "const MkwVkRenderer* mkwvk_init(const MkwVkHost* h) {"),
+    CHECK(std::regex_search(src_block(main_src, "const LsVkRenderer* lsvk_init(const LsVkHost* h) {"),
                             std::regex("try \\{\\s*return init_body\\(h\\);\\s*\\} catch \\(const std::exception& e\\) \\{\\s*"
-                                       "mkwvk::cxx_escape::escaped\\(\"mkwvk_init\", e\\);")));
-    const std::string init = src_block(main_src, "static const MkwVkRenderer* init_body(const MkwVkHost* h) {");
+                                       "lsvk::cxx_escape::escaped\\(\"lsvk_init\", e\\);")));
+    const std::string init = src_block(main_src, "static const LsVkRenderer* init_body(const LsVkHost* h) {");
     for (const char* needle : {"cxx_escape::g_hooks.log =", "cxx_escape::g_hooks.out_of_memory =", "cxx_escape::g_hooks.fatal = fatal_end;",
                                "guard_renderer(table);"}) {
         CAPTURE(needle);
@@ -273,12 +273,12 @@ TEST_CASE("every renderer function, mkwvk_init and the replay's threads are guar
     for (auto [name, fn] : std::vector<std::pair<std::string, std::string>>{{"presenter", "presenter_loop"}, {"replay", "replay_thread_main"},
                                                                           {"order", "sync_watch"}}) {
         CAPTURE(name);
-        CHECK(src_has(replay, "::mkwvk::cxx_escape::spawn_needed(\"" + name + "\", " + fn + ");"));
+        CHECK(src_has(replay, "::lsvk::cxx_escape::spawn_needed(\"" + name + "\", " + fn + ");"));
         CHECK(!src_has(replay, "std::thread(" + fn + ")"));
     }
     const std::string texture = read_repo_file("gpu/vk/vk_texture.cpp");
     CHECK_MESSAGE(!std::regex_search(texture, std::regex("\\.emplace_back\\(\\[&part")), "a helper thread started outside fork_join");
-    CHECK_MESSAGE(src_count(texture, "::mkwvk::cxx_escape::fork_join(") == 4, "the gather, the kinds check, the check, the unswizzle");
+    CHECK_MESSAGE(src_count(texture, "::lsvk::cxx_escape::fork_join(") == 4, "the gather, the kinds check, the check, the unswizzle");
     const std::string escape = std::regex_replace(read_repo_file("gpu/vk/cxx_escape.h"), std::regex("//[^\\n]*"), "");
     CHECK_MESSAGE(!std::regex_search(escape, std::regex("catch\\s*\\(\\s*\\.\\.\\.\\s*\\)")),
                   "a catch (...) would take a foreign exception from the host's crash record");

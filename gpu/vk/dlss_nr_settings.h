@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::dlss_nr {
+namespace lsvk::dlss_nr {
 /// Hundredths where NVIDIA's parameter is a float 0 to 2; skin -100 follows the local structure. strengths 0: the four
 /// strengths are not sent and the model keeps its own; 1: they are sent (the menu's Model strengths row, Applied)
 struct Settings {
@@ -51,4 +51,4 @@ struct Settled {
         return applied;
     }
 };
-} // namespace mkwvk::dlss_nr
+} // namespace lsvk::dlss_nr

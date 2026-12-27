@@ -27,7 +27,7 @@
 #include "gpu/vk/span_segments.h"   // (SegMem's planning sits in the admission excerpt)
 #include "gpu/vk/retired_give_back.h"
 
-namespace mkwvk {
+namespace lsvk {
 static unsigned checks;
 static void check(bool ok, const char* what) {
     ++checks;
@@ -671,7 +671,7 @@ static void run(bool leave_process_owned, const char* only) {
     clean();
 #endif
 }
-} // namespace mkwvk
+} // namespace lsvk
 int main(int argc, char** argv) {
-    mkwvk::run(argc > 1 && !std::strcmp(argv[1], "--process-exit"), argc > 2 && !std::strcmp(argv[1], "--case") ? argv[2] : nullptr);
+    lsvk::run(argc > 1 && !std::strcmp(argv[1], "--process-exit"), argc > 2 && !std::strcmp(argv[1], "--case") ? argv[2] : nullptr);
 }

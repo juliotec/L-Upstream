@@ -214,7 +214,7 @@ pub struct Inputs<'a> {
     pub layout: &'a Layout,
     /// The version line's define.
     pub version: String,
-    /// The renderer interface's version's define (`MKWVK_API_VERSION`), for the two files that compare it.
+    /// The renderer interface's version's define (`LSVK_API_VERSION`), for the two files that compare it.
     pub api_version: String,
     /// The shader translator's stamp (when the renderer is built).
     pub shader_stamp: Option<String>,
@@ -730,15 +730,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
     for h in ["algorithm", "cstdio", "cstdlib", "cstring", "functional", "string", "vector"] {
         vf.extend(["-include".to_string(), h.to_string()]);
     }
-    vf.extend(s(&[
-        "-std=c++20",
-        "-O2",
-        "-g0",
-        "-DNDEBUG",
-        "-Wno-everything",
-        "-DVK_NO_PROTOTYPES",
-        "-DMKWVK_BUILDING",
-    ]));
+    vf.extend(s(&["-std=c++20", "-O2", "-g0", "-DNDEBUG", "-Wno-everything", "-DVK_NO_PROTOTYPES", "-DLSVK_BUILDING"]));
     if st.release {
         vf.push("-DLONGSHOT_RELEASE".into()); // (the shaders prepared before the game)
     }

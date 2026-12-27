@@ -24,7 +24,7 @@
 #include <unistd.h>
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 // File-backed, contiguous Vulkan cache bytes. Published files are replaced, never
 // truncated. Read views retain the opened file/inode across atomic replacement.
 // External in-place truncation is not supported while a Linux view is in use.
@@ -372,4 +372,4 @@ public:
         return true;
     }
 };
-} // namespace mkwvk
+} // namespace lsvk

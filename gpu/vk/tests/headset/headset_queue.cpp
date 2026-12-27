@@ -10,7 +10,7 @@
 using VkQueue = int*;
 using XrResult = int;
 
-namespace mkwvk {
+namespace lsvk {
 static std::string said;   // (every line logged, one after another)
 static bool (*locks_held)() = nullptr;   // (whether a queue's lock is held while a line is written)
 static bool said_held = false;
@@ -40,8 +40,8 @@ namespace headset {
 #include "cut/headset_queue_hold.inc"
 #include "cut/headset_held.inc"
 }  // namespace headset
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 
 // (from another thread while the runtime's call runs, as the replay's and a second headset call's would: whether a replay submit
 // took dev.present_mu within 50 ms, and whether the session's queue's lock was held. Never tried on the calling thread, which

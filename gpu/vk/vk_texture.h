@@ -18,7 +18,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 namespace texel_codec { struct Plan; }   // (texel_codec.h: which view a texel descriptor binds and how its shader reads it)
 
 struct PackImage;   // (longshot: a texture pack's image, vk_texture.cpp; texture_pack.h)
@@ -432,4 +432,4 @@ void texture_texels_written(const nvn_tex* t);
 /// which gives it the process's affinity, as Windows starts a new thread. Nothing on Windows (vk_texture.cpp)
 void helper_thread_start();
 
-} // namespace mkwvk
+} // namespace lsvk

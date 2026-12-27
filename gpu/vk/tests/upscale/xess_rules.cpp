@@ -9,8 +9,8 @@
 #include "gpu/vk/xess_rules.h"
 #include "gpu/vk/upscaler_rows.h"
 #define NAMED(what, cond) CHECK_MESSAGE((cond), what)
-namespace xr = mkwvk::xess_rules;
-namespace ur = mkwvk::upscaler_rows;
+namespace xr = lsvk::xess_rules;
+namespace ur = lsvk::upscaler_rows;
 static int at(int percent) {   // (the preset for a share of 3840x2160, as the menu's twelfths make it)
     const int k = (int)(percent * 12 / 100.0f + 0.5f);
     return xr::preset_for((3840u * (unsigned)k + 11u) / 12u, 2160u * (unsigned)k / 12u, 3840, 2160, false);
@@ -50,9 +50,9 @@ TEST_CASE("presets, the menu's names, the library's folders, RX_VK_XESS") {
         CAPTURE(p);
         CHECK((!a || !b ? a == b : std::strcmp(a, b) == 0));
     }
-    const auto& xess_spec = mkwvk::upscaler_spec::spec_of(mkwvk::upscaler_spec::Upscaler::Xess);
-    for (int s = mkwvk::scale_twelfth::kMinTwelfth; s < mkwvk::scale_twelfth::kMaxTwelfth; s++)
-        if (mkwvk::upscaler_spec::has_twelfth(xess_spec.manual_twelfths, s))
+    const auto& xess_spec = lsvk::upscaler_spec::spec_of(lsvk::upscaler_spec::Upscaler::Xess);
+    for (int s = lsvk::scale_twelfth::kMinTwelfth; s < lsvk::scale_twelfth::kMaxTwelfth; s++)
+        if (lsvk::upscaler_spec::has_twelfth(xess_spec.manual_twelfths, s))
             NAMED("every scaled slider stop has a name", ur::xess_mode_name(s) != nullptr);
     NAMED("Auto has none", !xr::share_name(0) && !ur::xess_mode_name(0));
     // where libxess.dll is looked for

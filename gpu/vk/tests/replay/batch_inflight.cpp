@@ -3,7 +3,7 @@
 
 #include "batch_inflight.h"
 
-using namespace mkwvk::batch_inflight;
+using namespace lsvk::batch_inflight;
 
 TEST_CASE("RX_VK_BATCH_INFLIGHT parser defaults and clamps cleanly") {
     CHECK(kDefault == 1);

@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <string>
 
-namespace mkwvk::bug_report {
+namespace lsvk::bug_report {
 
 /// What a report is made of: the menu's part
 struct Inputs {
@@ -24,7 +24,7 @@ struct Inputs {
     /// Asks the renderer for a PNG of its next frame without the menu at path, answered by picture_written(ticket, ...) once it
     /// is written (settings/bug_report.cpp: vk_replay.cpp's shot_ask). False, or none: the report goes without a picture
     bool (*ask_picture)(const char* path, uint64_t ticket) = nullptr;
-    /// The builder's bug_report (MkwVkHost.builder_bug_report): 1 written, the folder in dir; 0 not, why in dir; -1 no builder
+    /// The builder's bug_report (LsVkHost.builder_bug_report): 1 written, the folder in dir; 0 not, why in dir; -1 no builder
     int (*send)(const char* version, const char* gpu, const char* options, const void* picture, size_t size, char* dir,
                 size_t cap) = nullptr;
 };
@@ -52,4 +52,4 @@ std::string shown();
 /// it (picture_wait_ms) is removed again, as the report says it has none
 void picture_written(uint64_t ticket, bool ok);
 
-}  // namespace mkwvk::bug_report
+}  // namespace lsvk::bug_report

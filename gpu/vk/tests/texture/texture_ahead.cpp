@@ -4,7 +4,7 @@
 #include "source_text.h"
 #include "gpu/vk/texture_ahead.h"
 #include "std_all.h"
-using namespace mkwvk::texture_ahead;
+using namespace lsvk::texture_ahead;
 
 TEST_CASE("the signature: a texture's shape and a sample of its storage, at its place") {
   std::vector<uint8_t> a(4096), b;

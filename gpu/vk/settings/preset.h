@@ -7,9 +7,9 @@
 
 #include <cstdint>
 
-namespace mkwvk {
+namespace lsvk {
 void drs_publish_snapshot();   // (gpu/vk/settings/: publish synchronized (upscaler, effective_resolution) snapshot)
 extern ::auto_settings::Choice auto_choice;   // (the profile auto_for_gpu chose for this PC; tier 0: none yet)
 extern uint64_t auto_fp;      // (this PC's hardware: LsCapabilities.auto_fingerprint)
 extern ::auto_settings::Tuning auto_tuning;   // (the play windows measured since the last verdict)
-} // namespace mkwvk
+} // namespace lsvk

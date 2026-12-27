@@ -6,7 +6,7 @@
 #include "load_default.h"
 #include "compute_gate.h"
 #include "setting_text.h"
-using mkwvk::setting_word;
+using lsvk::setting_word;
 // (the program_load setting as the game sets it from RX_VK_LOAD: create its Create (1), start its Start (2), else Auto)
 struct { int program_load = 0; } g_settings;
 static const auto& settings_start() {
@@ -427,7 +427,7 @@ TEST_CASE("precompile_run brakes a start that outgrew the RAM's room; a close be
                           "if (!gone_on && !braked && !prepare_stopped()) precompile_built_write(",
                           "if (!gone_on && !braked && !prepare_stopped() && (saved || pcache_in_file())) precompile_built_whole();"})
         CHECK_MESSAGE(src_has(run, h), "lacks ", h);
-    CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void mkwvk_close_asked(void) {"), "programs_start_closed();"));
+    CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void lsvk_close_asked(void) {"), "programs_start_closed();"));
     CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_programs.cpp"), "void programs_frames_note() {"),
                   "marker_counts(load_default::Marker::kLacked, ram_total_mb())"));
 }

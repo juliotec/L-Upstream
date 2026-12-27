@@ -25,7 +25,7 @@ typedef struct {TARGET targetInfo;} DISPLAYCONFIG_PATH_INFO;
 typedef struct {int unused;} DISPLAYCONFIG_MODE_INFO;
 typedef struct {int type;unsigned size;int adapterId;UINT32 id;} HEADER;
 typedef struct {HEADER header;WCHAR monitorDevicePath[128],monitorFriendlyDeviceName[128];} DISPLAYCONFIG_TARGET_DEVICE_NAME;
-typedef struct {char id[512],name[256];int width,height,flags;} MkwVkMonitor;
+typedef struct {char id[512],name[256];int width,height,flags;} LsVkMonitor;
 #define CALLBACK
 #define TRUE 1
 #define FALSE 0
@@ -40,7 +40,7 @@ typedef struct {char id[512],name[256];int width,height,flags;} MkwVkMonitor;
 #define MONITORINFOF_PRIMARY 1
 #define MONITOR_DEFAULTTONEAREST 2
 static void *hwnd;
-static MkwVkMonitor window_monitors[4];
+static LsVkMonitor window_monitors[4];
 static HMONITOR window_monitor_handles[4];
 static int window_monitor_count,scenario,queries,allocations,fail_alloc,alloc_calls;
 static int GetMonitorInfoW(HMONITOR h,MONITORINFO *mi){(void)h;wcscpy(mi->szDevice,L"DISPLAY2");mi->rcMonitor=(RECT){-1920,0,0,1080};mi->dwFlags=1;return 1;}

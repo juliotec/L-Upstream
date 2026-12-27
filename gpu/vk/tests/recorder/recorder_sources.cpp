@@ -104,7 +104,7 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
     for (const std::string& f : packed) {
         CAPTURE(f);
         REQUIRE(macros.count(f));
-        CHECK(src_has(macros[f], "::mkwvk::rec::rx_" + f + "(__VA_ARGS__)"));
+        CHECK(src_has(macros[f], "::lsvk::rec::rx_" + f + "(__VA_ARGS__)"));
         CHECK(!src_has(macros[f], "::vkx::"));
         const bool generated = std::regex_search(rec, std::regex("\\bV\\(" + f + "\\)"));
         CHECK((generated || (src_has(rec, "RX_REC_PACKER void pk_" + f + "(") &&
@@ -118,9 +118,9 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
             bounds.push_back(f);
             CAPTURE(f);
             const std::string q = kind == "K" ? "::vkx::" : "::", mask = f == "vkGetQueryPoolResults" ? ", VK_QUERY_RESULT_WAIT_BIT" : "";
-            const std::string call = timed.count(f) ? "::mkwvk::gpu_wait_stats::" + timed.at(f) + "(" + q + f + mask + ", __VA_ARGS__)"
+            const std::string call = timed.count(f) ? "::lsvk::gpu_wait_stats::" + timed.at(f) + "(" + q + f + mask + ", __VA_ARGS__)"
                                                     : q + f + "(__VA_ARGS__)";
-            CHECK(bmacros[f] == "(::mkwvk::rec::boundary(::mkwvk::rec::B_" + f + "), " + call + ")");
+            CHECK(bmacros[f] == "(::lsvk::rec::boundary(::lsvk::rec::B_" + f + "), " + call + ")");
         }
     CHECK(bmacros.size() == bounds.size());
 
@@ -170,7 +170,7 @@ TEST_CASE("the ray tracing scene's capture waits for the recorder no more than i
     }
 }
 
-static const char* const kDirect = "::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);";
+static const char* const kDirect = "::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);";
 static const std::string kUi = R"(\bui\s*::\s*record(?:_to|_capture)?\s*\()";
 static const std::string kNgx = R"(\b(?:NGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)|NVSDK_NGX_VULKAN_(?:CreateFeature|EvaluateFeature))\s*\()"
                                 R"(|\bd\s*\.\s*(?:create|evaluate)\s*\(\s*d\s*\.\s*model_(?:create|evaluate)\b)";
@@ -223,10 +223,10 @@ TEST_CASE("recordings vk_work.h cannot see come after a B_DIRECT boundary, and e
                     while (i && std::isspace((unsigned char)code[i - 1])) i--;
                     return i;
                 };
-                size_t from = at;   // (with its ::mkwvk:: if it has one)
+                size_t from = at;   // (with its ::lsvk:: if it has one)
                 if (const size_t i = back(at); i >= 2 && !code.compare(i - 2, 2, "::"))
-                    if (const size_t j = back(i - 2); j >= 5 && !code.compare(j - 5, 5, "mkwvk"))
-                        if (const size_t k = back(j - 5); k >= 2 && !code.compare(k - 2, 2, "::")) from = k - 2;
+                    if (const size_t j = back(i - 2); j >= 4 && !code.compare(j - 4, 4, "lsvk"))
+                        if (const size_t k = back(j - 4); k >= 2 && !code.compare(k - 2, 2, "::")) from = k - 2;
                 if (from && (word(code[from - 1]) || code[from - 1] == ':')) continue;
                 if (squash(code.substr(at + std::strlen(n), 8)).rfind("();", 0) != 0) continue;
                 const std::string window = code.substr(from > 600 ? from - 600 : 0, std::min<size_t>(from, 600));

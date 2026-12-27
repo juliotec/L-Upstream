@@ -4,7 +4,7 @@
 #include "check.h"
 #include "std_all.h"
 #include "wb_cpu_words_fast.h"
-namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
+namespace wb_cpu_words_fast = lsvk::wb_cpu_words_fast;
 constexpr uint64_t kPageShift = 12;
 int cw_mode = 0;
 int wb_cpu_words_fast_mode() { return cw_mode; }

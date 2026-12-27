@@ -2,7 +2,7 @@
 // summaries' causes.pipe_waits always read zero.
 #include "check.h"
 #include "gpu/vk/perf_report.h"
-namespace fs = mkwvk::fps_stats;
+namespace fs = lsvk::fps_stats;
 static int64_t given = -1;
 void perf_frame(const fs::Frame&, double, int64_t pipe_waits) { given = pipe_waits; }
 struct Host { void (*slept_ns)(int64_t*); };

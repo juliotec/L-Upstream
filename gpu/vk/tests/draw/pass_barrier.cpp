@@ -10,7 +10,7 @@
 #include <cctype>
 #include "std_all.h"
 #include <regex>
-namespace mkwvk {
+namespace lsvk {
 bool env_on(const char*) { return false; }
 int env_int(const char*, int d) { return d; }
 int wait_always = 0;   // (RX_VK_DISPATCH_WAIT, as HOS_AB gives it)
@@ -34,7 +34,7 @@ std::thread::id main_thread;
 int fails;
 }
 namespace vkx {   // (the driver: each barrier's kind recorded, its shape checked)
-using namespace mkwvk;
+using namespace lsvk;
 constexpr VkPipelineStageFlags2 kGeometry = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
     VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT |
     VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
@@ -52,7 +52,7 @@ void vkCmdPipelineBarrier2(VkCommandBuffer cmd, const VkDependencyInfo* d) {
     if (std::this_thread::get_id() == main_thread) recorded.push_back({cmd, full});
 }
 }
-namespace mkwvk::rec {   // (vk_recorder.h's packers, the recorder off: the driver's call)
+namespace lsvk::rec {   // (vk_recorder.h's packers, the recorder off: the driver's call)
 void rx_vkCmdPipelineBarrier2(VkCommandBuffer c, const VkDependencyInfo* d) { vkx::vkCmdPipelineBarrier2(c, d); }
 template <class... A> void any(A...) {}
 #define LS_RX(name) template <class... A> void rx_##name(A... a) { any(a...); }
@@ -68,7 +68,7 @@ GprofGlue::GprofGlue(VkCommandBuffer c, const char* l) : cmd(c), label(l) {}
 GprofGlue::~GprofGlue() {}
 }
 #include "cut/pb_macros.inc"
-namespace mkwvk {
+namespace lsvk {
 #include "cut/pb_barriers.inc"
 #undef thread_local
 const VkCommandBuffer A = reinterpret_cast<VkCommandBuffer>(0x10), B = reinterpret_cast<VkCommandBuffer>(0x20),
@@ -92,7 +92,7 @@ void expect(VkCommandBuffer cmd, bool inside, char want, const char* what) {
 }
 }
 static int run_case(const std::string& mode) {   // ("default", "full": RX_VK_PASS_BARRIER=full, "nofrag": RX_VK_GAME_BARRIER_FRAG=0)
-    using namespace mkwvk;
+    using namespace lsvk;
     main_thread = std::this_thread::get_id();
     const bool always_full = mode == "full", no_frag = mode == "nofrag";
     const char F = 'F', f = always_full ? 'F' : 'f';
@@ -264,8 +264,8 @@ static std::string code(const std::string& t, bool strings) {   // (comments bla
 }
 static const char* kNgx = R"(\bNGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)\s*\()";
 static const std::string kLibrary = std::string(kNgx) + R"(|\bl\s*\.\s*(?:dispatch|execute)\s*\(|\bnr_(?:create|evaluate)_feature\s*\(|(?:^|[^\w.>:])(?:as_build|mm_build)\s*\()";
-static const std::regex kNoteOther(R"((?:^|[^\w:])(?:::\s*mkwvk\s*::\s*)?note_other_work\s*\(\s*\)\s*;)"),
-    kNoteWork(R"((?:^|[^\w:])(?:::\s*mkwvk\s*::\s*)?note_work\s*\(\s*\)\s*;)");
+static const std::regex kNoteOther(R"((?:^|[^\w:])(?:::\s*lsvk\s*::\s*)?note_other_work\s*\(\s*\)\s*;)"),
+    kNoteWork(R"((?:^|[^\w:])(?:::\s*lsvk\s*::\s*)?note_work\s*\(\s*\)\s*;)");
 constexpr size_t kNear = 600;
 static std::vector<std::string> library_problems(const std::string& text, const char* call) {
     const std::string c = code(text, true);
@@ -308,9 +308,9 @@ TEST_CASE("every vkCmd* is counted, or known to need no count") {
         CAPTURE(f);
         const bool sorted = draw_pass.count(f) || other.count(f) || not_counted.count(f) || std::regex_match(f, state_only);
         CHECK_MESSAGE(sorted, "a new vkCmd* macro: say which count it is");
-        const std::string count = draw_pass.count(f) ? "::mkwvk::note_work\\(\\), " : other.count(f) ? "::mkwvk::note_other_work\\(\\), " : "";
-        const std::regex shape("\\(" + count + "(?:::mkwvk::call_count\\(::mkwvk::CK_\\w+\\), )?(?:MKWVK_GLUE\\(\"" + f +
-                               "\", __VA_ARGS__\\), )?::mkwvk::rec::rx_" + f + "\\(__VA_ARGS__\\)\\)\\s*");
+        const std::string count = draw_pass.count(f) ? "::lsvk::note_work\\(\\), " : other.count(f) ? "::lsvk::note_other_work\\(\\), " : "";
+        const std::regex shape("\\(" + count + "(?:::lsvk::call_count\\(::lsvk::CK_\\w+\\), )?(?:LSVK_GLUE\\(\"" + f +
+                               "\", __VA_ARGS__\\), )?::lsvk::rec::rx_" + f + "\\(__VA_ARGS__\\)\\)\\s*");
         CHECK_MESSAGE(std::regex_match(body, shape), body);
     }
     for (const auto* set : {&draw_pass, &other})

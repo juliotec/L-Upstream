@@ -71,7 +71,7 @@
 #endif
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game presents its own HDR10 picture, Native)
 
@@ -407,25 +407,25 @@ NVSDK_NGX_Result nr_create_feature(VkCommandBuffer cmd,NVSDK_NGX_Parameter* para
     if (nr_direct()) {
         NrDirect& d = nrd();
         void* handle = nullptr;
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the model records into cmd itself, as NGX does)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (the model records into cmd itself, as NGX does)
         const int r = d.create(d.model_create, cmd, 18, params, &handle);
         *feature = static_cast<NVSDK_NGX_Handle*>(handle);
         return r == NVSDK_NGX_Result_Success && !handle ? NVSDK_NGX_Result_Fail : (NVSDK_NGX_Result)r;
     }
 #endif
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     return NVSDK_NGX_VULKAN_CreateFeature(cmd,(NVSDK_NGX_Feature)18,params,feature);
 }
 NVSDK_NGX_Result nr_evaluate_feature(VkCommandBuffer cmd,const NVSDK_NGX_Handle* feature,const NVSDK_NGX_Parameter* params){
 #ifdef _WIN32
     if (nr_direct()) {
         NrDirect& d = nrd();
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
         return (NVSDK_NGX_Result)d.evaluate(d.model_evaluate, cmd, const_cast<NVSDK_NGX_Handle*>(feature),
                                             const_cast<NVSDK_NGX_Parameter*>(params), nullptr);
     }
 #endif
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     return NVSDK_NGX_VULKAN_EvaluateFeature(cmd,feature,params,nullptr);
 }
 void nr_release_feature(NVSDK_NGX_Handle* feature){
@@ -616,7 +616,7 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
 #else
             constexpr int reject_intensity = -1;
 #endif
-            ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+            ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
             r = reject_intensity >= 0 && controls.intensity == reject_intensity ? NVSDK_NGX_Result_FAIL_InvalidParameter :
                 nr_create_feature(cmd, candidate_params, &candidate);
             note_other_work();
@@ -682,7 +682,7 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
     }
     fp("DLSSNR.MVecScaleX", 1.0f), fp("DLSSNR.MVecScaleY", 1.0f);
     full_barrier(cmd);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     const NrSpan span = nr_time_begin(cmd);
     const NVSDK_NGX_Result r = nr_evaluate_feature(cmd, s.nr_feature, s.nr_params);
     nr_time_end(cmd, span, NVSDK_NGX_SUCCEED(r));
@@ -1556,7 +1556,7 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                               (hdr ? NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure : 0);
     const auto t0 = std::chrono::steady_clock::now();
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (NGX records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
     NVSDK_NGX_Result r = NGX_VULKAN_CREATE_DLSS_EXT(cmd, 1, 1, &s.feature, s.params, &cp);
     const double made_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     note_other_work();   // (NGX's own commands, which vk_work.h does not see: the next full_barrier is not left out)
@@ -1634,7 +1634,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
                                                       m.image_width, m.image_height, false);
         ep.pInBiasCurrentColorMask = &bias;
     }
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (NGX records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
     const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, s.feature, s.params, &ep);
     note_other_work();   // (as at its creation: the barrier after it, and the game's next one, are recorded)
     if (NVSDK_NGX_FAILED(r)) {
@@ -1922,7 +1922,7 @@ bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {
     ep.InRenderSubrectDimensions = {f.render_w, f.render_h};
     ep.InReset = f.reset;
     ep.InMVScaleX = ep.InMVScaleY = 1.0f;
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(c, st().feature, st().params, &ep);
     note_other_work();
     async_barrier(c);
@@ -1994,7 +1994,7 @@ bool async_move(const TemporalFrame& f, TemporalImage& show, const char*& why, b
         TemporalImage nr;
         nf.nr_scale = dlss_nr_scale();
         if (dlss_nr_chain(c, nf, hdr, nr)) show = nr;
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (what it recorded through vk_work.h is in c before its end)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (what it recorded through vk_work.h is in c before its end)
     }
     const bool ended = (::vkx::vkEndCommandBuffer)(c) == VK_SUCCESS;
     if (ok && !ended) async_fail("its commands were not recorded");
@@ -2644,7 +2644,7 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
         // (#1075, RX_VK_DLSS_FG_UIR=1: its frames made from the HUD-less picture alone and the HUD laid back over them, from
         // the HUD alone given with it each set (pUI). Asked at the creation only, as NGX has it: uir above)
         NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, uir ? 1u : 0u);
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (NGX records into cmd itself)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself)
         const NVSDK_NGX_Result r = NGX_VK_CREATE_DLSSG(cmd, 1, 1, &g.feature, g.params, &cp);
         note_other_work();
         if (NVSDK_NGX_FAILED(r) || !g.feature) {
@@ -2752,7 +2752,7 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
                                                                             color_format, w, h, true);
         ep.pOutputInterpFrame = &made;
         o.multiFrameIndex = (unsigned)k;
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (NGX records into cmd itself)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself)
         const NVSDK_NGX_Result r = NGX_VK_EVALUATE_DLSSG(cmd, g.feature, g.params, &ep, &o);
         note_other_work();
         if (NVSDK_NGX_FAILED(r)) {
@@ -2926,4 +2926,4 @@ void dlss_fg_close() {}
 
 #endif
 
-} // namespace mkwvk
+} // namespace lsvk

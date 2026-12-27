@@ -6,8 +6,8 @@
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/readback_early.h"
 #include "gpu/vk/setting_text.h"
-using mkwvk::SettingText;
-using mkwvk::setting_choice;
+using lsvk::SettingText;
+using lsvk::setting_choice;
 // (the late_defer setting as the game sets it from RX_VK_LATE_DEFER: unset Auto, an off word Off (1), another value On (2))
 struct { int late_defer = 0; } fixture_settings;
 static const auto& settings_start() {

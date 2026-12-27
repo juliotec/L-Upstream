@@ -29,7 +29,7 @@ struct Material;
 struct Table;
 }
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Texture;
 struct Program;
@@ -357,4 +357,4 @@ void refl_bind_set(VkCommandBuffer cmd, const Program& p, const DrawTargets& at)
 void refl_after_dispatch(VkCommandBuffer cmd, const NvnState& s, const Program& p);
 
 } // namespace rt
-} // namespace mkwvk
+} // namespace lsvk

@@ -18,11 +18,11 @@
 #include "vk_progcache.h"
 #include "vk_texture.h"
 
-namespace mkwvk {
+namespace lsvk {
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
 }
 
-namespace mkwvk::rt::emit {
+namespace lsvk::rt::emit {
 namespace {
 
 namespace re = rt_emit_spirv;
@@ -346,4 +346,4 @@ bool triangles_of(const NvnState& s, const DrawArgs& d, bool add_origin, uint32_
     return true;
 }
 
-}  // namespace mkwvk::rt::emit
+}  // namespace lsvk::rt::emit

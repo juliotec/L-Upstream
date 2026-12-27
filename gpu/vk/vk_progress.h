@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 /// The time left, from the rate over the last few seconds, not from the start: a start after one that was closed part-way skips
 /// what is on disk already in a second or two, and that burst would have promised the rest at the same speed. Nothing is said
@@ -94,7 +94,7 @@ inline std::string fill_format(const char* format, const std::vector<std::string
     return out;
 }
 
-/// A start-up screen's text as a key and its values, never its finished words (MKWVK_API_VERSION 70's way, as the menu's
+/// A start-up screen's text as a key and its values, never its finished words (LSVK_API_VERSION 70's way, as the menu's
 /// texts): "%s / %s pipelines" with "12,345" and "38,809", shown in the menu's language by formatting the key's translation
 /// once (vk_startup.cpp startup_text). A literal is its own key with no values
 struct ProgressText {
@@ -361,4 +361,4 @@ inline StartupView startup_view(const StartupState& s) {
     return v;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

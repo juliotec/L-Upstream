@@ -13,7 +13,7 @@
 #include "gpu/vk/guarded_write.h"
 #include "gpu/vk/tex_move.h"
 #include "gpu/vk/texdecode/texdecode.h"
-namespace texdecode = mkwvk::texdecode;
+namespace texdecode = lsvk::texdecode;
 typedef struct VmaAllocation_T* VmaAllocation;
 
 constexpr uint64_t kPage = 4096, kLo = 0x10000000, kSize = 6ull << 20, kVirtual = 1ull << 40, kVPage = 0x10000;

@@ -51,7 +51,7 @@
 
 namespace {
 
-using mkwvk::texdecode::Rgba8;
+using lsvk::texdecode::Rgba8;
 
 constexpr std::array<std::array<uint32_t, 2>, 14> kFootprints = {{
     {4, 4}, {5, 4}, {5, 5}, {6, 5}, {6, 6}, {8, 5}, {8, 6}, {8, 8}, {10, 5}, {10, 6}, {10, 8}, {10, 10}, {12, 10}, {12, 12},
@@ -186,10 +186,10 @@ Level make_level(uint32_t bw, uint32_t bh, uint32_t w, uint32_t h, uint32_t laye
                 std::memcpy(&l.swz[off], &l.linear[((size_t)z * l.by * l.bx + (size_t)y * l.bx + x) * 16], 16);
             }
     if (native) {   // the layout the renderer binds is texdecode's block-linear layout
-        CHECK(mkwvk::texdecode::block_linear_size(16, l.bx, l.by, 1, tile_h, 0) == layer_stride);
+        CHECK(lsvk::texdecode::block_linear_size(16, l.bx, l.by, 1, tile_h, 0) == layer_stride);
         std::vector<uint8_t> one(layer_stride);
         for (uint32_t z = 0; z < layers; z++) {
-            CHECK(mkwvk::texdecode::swizzle(one, std::span<const uint8_t>(&l.linear[(size_t)z * l.bx * l.by * 16], (size_t)l.bx * l.by * 16),
+            CHECK(lsvk::texdecode::swizzle(one, std::span<const uint8_t>(&l.linear[(size_t)z * l.bx * l.by * 16], (size_t)l.bx * l.by * 16),
                                             16, l.bx, l.by, 1, tile_h, 0));
             CHECK(!std::memcmp(one.data(), &l.swz[(size_t)z * layer_stride], layer_stride));
         }
@@ -209,7 +209,7 @@ Level make_level(uint32_t bw, uint32_t bh, uint32_t w, uint32_t h, uint32_t laye
 /// texdecode's answer for the level: w * h * layers RGBA texels, an illegal block transparent black
 std::vector<uint8_t> reference(const Level& l) {
     std::vector<uint8_t> rgba((size_t)l.w * l.h * l.layers * 4);
-    CHECK(mkwvk::texdecode::astc_decode(l.linear, l.w, l.h, l.layers, l.bw, l.bh, l.push.srgb != 0, rgba, kErrorTransparent) >= 0);
+    CHECK(lsvk::texdecode::astc_decode(l.linear, l.w, l.h, l.layers, l.bw, l.bh, l.push.srgb != 0, rgba, kErrorTransparent) >= 0);
     return rgba;
 }
 
@@ -620,7 +620,7 @@ void check_vectors_cpu(const std::vector<Vector>& vectors) {
         footprints.insert(v.bw << 8 | v.bh);
         for (int mode = 0; mode < 2; mode++) {
             uint8_t out[12 * 12 * 4];
-            const bool ok = mkwvk::texdecode::astc_decode_block(v.block, v.bw, v.bh, mode == 1, out, mkwvk::texdecode::kErrorMagenta);
+            const bool ok = lsvk::texdecode::astc_decode_block(v.block, v.bw, v.bh, mode == 1, out, lsvk::texdecode::kErrorMagenta);
             const bool astcenc_bad = v.flags >> mode & 1;
             CHECK(ok != astcenc_bad);
             CHECK(fnv(out, v.bw * v.bh * 4) == v.sum[mode]);
@@ -638,11 +638,11 @@ void check_hand_blocks_cpu() {
         const uint32_t bw = fp[0], bh = fp[1], w = bw * 4 + 3, h = bh * 3 + 1, bx = (w + bw - 1) / bw, by = (h + bh - 1) / bh;
         const std::vector<uint8_t> blocks = hand::image_blocks(bw, bh, bx, by, 0);
         std::vector<uint8_t> rgba((size_t)w * h * 4);
-        const int64_t bad = mkwvk::texdecode::astc_decode(blocks, w, h, 1, bw, bh, false, rgba, mkwvk::texdecode::kErrorMagenta);
+        const int64_t bad = lsvk::texdecode::astc_decode(blocks, w, h, 1, bw, bh, false, rgba, lsvk::texdecode::kErrorMagenta);
         CHECK(bad == 2);   // (blocks 2 and 3)
         uint8_t one[12 * 12 * 4];
         for (uint32_t i = 4; i < bx * by; i++)
-            CHECK(mkwvk::texdecode::astc_decode_block(&blocks[(size_t)i * 16], bw, bh, false, one));
+            CHECK(lsvk::texdecode::astc_decode_block(&blocks[(size_t)i * 16], bw, bh, false, one));
         texels += (uint64_t)w * h;
     }
     CHECK(texels > 0);

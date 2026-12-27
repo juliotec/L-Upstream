@@ -1,4 +1,4 @@
-"""The all-thread sampler's file (HOS_SAMPLE_ALL, host/posix/prof.c and host/mkw_glue.c sample_all_thread), read the same
+"""The all-thread sampler's file (HOS_SAMPLE_ALL, host/posix/prof.c and host/host_glue.c sample_all_thread), read the same
 way in either of its formats; every reader of it in scripts/perf.py goes through here:
 
     plain   "<ms> <thread>|<frame>;<frame>;..." a sample, innermost frame first, each module+offset
@@ -8,6 +8,9 @@ way in either of its formats; every reader of it in scripts/perf.py goes through
 lines(path) gives every line as the plain format has it ("# t0_ns", "# at" and other notes as they are); records(path) the
 samples with frames, (ms, thread, stack) as text; timed(path) the samples on the host's clock.
 """
+
+# (the renderer's threads by their names' prefix, host/renderer_threads.h; the second is captures' from before the rename)
+RENDERER = ("ls_vk", "mkw_" "vk")
 
 
 def lines(path):

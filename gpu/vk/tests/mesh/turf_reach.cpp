@@ -31,7 +31,7 @@ struct Circles {
     float link_weight;
 };
 Circles circles_of(std::array<float, 3> camera_at, std::array<float, 3> link_at) {
-    using namespace mkwvk;
+    using namespace lsvk;
     camera_words = camera_at;
     const NvnState s;
     const Stage stage;
@@ -87,7 +87,7 @@ void preset(uint density, float reach, float fade_start) {
     pc.reach = reach;
     pc.fade_start_fraction = fade_start;
     pc.quota = density;
-    pc.fade_power = mkwvk::sim_turf_population::applied_fade_power(1);
+    pc.fade_power = lsvk::sim_turf_population::applied_fade_power(1);
     pc.patch_radius_min = 0.0f;
     pc.patch_radius_step = 1.0f / 255.0f;
     pc.inverse_reference_radius = 1.0f;

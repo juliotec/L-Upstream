@@ -1385,7 +1385,7 @@ void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error) {
                 (unsigned long long)(at >> 20), (unsigned long long)n, (unsigned long long)at, why, error, (long)k);
     if (fault == FAULT_OURS || env_on("HOS_HEADLESS") || InterlockedCompareExchange(&told, 1, 0)) return;
     game_file_text(told_text, sizeof told_text, ON_WINDOWS, error);
-    /* (on a thread of its own, as the out-of-memory notice: mkw_glue.c) */
+    /* (on a thread of its own, as the out-of-memory notice: host_glue.c) */
     HANDLE t = CreateThread(NULL, 0, game_file_notice, NULL, 0, NULL);
     hos_log("romfs: %s", t ? "the player is told that the game file can't be read" : "no thread to tell the player that the game file can't be read");
     if (t) CloseHandle(t);

@@ -1,6 +1,6 @@
 # The module "longshot/stats": the renderer's frame statistics, read only (#2434: the FPS counter's numbers, which the
 # system mod fps-counter draws). Game side: api::services::stats, from host_sys::settings_link::frame_stats
-# (MkwVkRenderer.frame_stats, game/settings_caps.h LsFrameStats); the fake game: game/crates/modtool/src/testing_game/
+# (LsVkRenderer.frame_stats, game/settings_caps.h LsFrameStats); the fake game: game/crates/modtool/src/testing_game/
 # (`game.frameStats`).
 
 [namespace]

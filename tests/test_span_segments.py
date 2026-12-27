@@ -28,7 +28,7 @@ def check_source():
     for include in re.findall(r"^\s*#\s*include\s*[<\"]([^>\"]+)[>\"]", header, re.M):
         if "vulkan" in include.lower() or "vk_" in include:
             raise SystemExit("span_segments.h includes " + include + ": it stays free of Vulkan")
-    for needle in ("namespace mkwvk::span_segments", "enum class ConsumerClass", "struct Demand", "inline Plan plan(",
+    for needle in ("namespace lsvk::span_segments", "enum class ConsumerClass", "struct Demand", "inline Plan plan(",
                    "inline Status pieces(", "inline Status texel_pieces(", "inline Status windows("):
         if needle not in header:
             raise SystemExit("span_segments.h no longer has: " + needle)

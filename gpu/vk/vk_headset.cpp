@@ -37,7 +37,7 @@
 #include "thread_stack.h"   // (macOS: a thread with the renderer's stack, not the 512 KiB default)
 #include "../../third_party/openxr/include/openxr/openxr_platform.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 VkFormat unorm_of(VkFormat f);   // (vk_main.cpp)
 
@@ -383,8 +383,8 @@ struct Third {
     HeadPose poses[kPoses];   // (pose n at n % kPoses)
     uint64_t newest = 0;
     rules::Lens lens;         // (both eyes' lens with the margin: the game's camera is drawn with it)
-    bool driving = false;     // (the View is Third person, the session running, a pose located: mkwvk_headset_head answers)
-    Stamp drawn;              // (the newest fill's: mkwvk_headset_drawn)
+    bool driving = false;     // (the View is Third person, the session running, a pose located: lsvk_headset_head answers)
+    Stamp drawn;              // (the newest fill's: lsvk_headset_drawn)
     int64_t drawn_at = 0;     // (its time, ns: now_ns)
     // (for the 10 s line: whether each present took the fill of its own frame. taken: the pose the last present took;
     // repeats: presents that took a pose a present before had; skips: fills of a pose no present took before the next)
@@ -809,7 +809,7 @@ bool close_wait_over() {
 }
 
 void run() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk headset");   // (the long-hold and slow-call lines name it)
+    SetThreadDescription(GetCurrentThread(), L"ls_vk headset");   // (the long-hold and slow-call lines name it)
     State& s = st();
     if (make_commands())
         for (;;) {
@@ -903,7 +903,7 @@ Stamp stamp_now() {
 }
 
 }  // namespace headset
-}  // namespace mkwvk
+}  // namespace lsvk
 
 // doc: docs/dev/reference/headset.md#third-person
 extern "C"
@@ -912,8 +912,8 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-int mkwvk_headset_head(MkwVkHeadsetHead* out) {
-    using namespace mkwvk::headset;
+int lsvk_headset_head(LsVkHeadsetHead* out) {
+    using namespace lsvk::headset;
     if (!on()) return 0;   // (the row off: one test)
     Third& t = third();
     std::lock_guard lk(t.mu);
@@ -933,8 +933,8 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-void mkwvk_headset_drawn(uint64_t pose, float p00, float p11) {
-    using namespace mkwvk::headset;
+void lsvk_headset_drawn(uint64_t pose, float p00, float p11) {
+    using namespace lsvk::headset;
     if (!on()) return;
     Third& t = third();
     std::lock_guard lk(t.mu);

@@ -291,7 +291,7 @@ class FunctionMap(unittest.TestCase):
         maps = {"longshot-game.map": ("longshot-game", "0000000140000000", [("f_80001000", "code_hot_1.o"),
                 ("nvnQueueSubmit", "host_nvn_native.o"), ("a64_lookup", "a64_rt.o"),
                 ("f_180002000", "code_hot_1.o"), ("f_80001000__s0", "code_hot_1.o"), ("f_80001000__s0.cold.1", "lifted_80001000.o")]),
-                "longshot_vk.map": ("longshot_vk", "0000000180000000", [("_ZN5mkwvk4drawEi", "vk_vk_draw.o")]),
+                "longshot_vk.map": ("longshot_vk", "0000000180000000", [("_ZN4lsvk4drawEi", "vk_vk_draw.o")]),
                 "ntdll.dll.map": ("ntdll", "0000000180000000", [("NtWaitForSingleObject", "ntdll.o")])}
         with tempfile.TemporaryDirectory() as t:
             for f, (mod, base, rows) in maps.items():
@@ -376,7 +376,7 @@ class FunctionMap(unittest.TestCase):
             for f in ("longshot-game.map", "ntdll.dll.map"):
                 (ov / f).write_bytes((Path(t) / f).read_bytes())
             (ov / "longshot_vk.map").write_text((Path(t) / "longshot_vk.map").read_text(encoding="utf-8")
-                                                + " 0001:00000001       _ZN5mkwvk4drawEf           0000000180002000     vk_vk_draw.o\n",
+                                                + " 0001:00000001       _ZN4lsvk4drawEf           0000000180002000     vk_vk_draw.o\n",
                                                 encoding="utf-8")
             (ov / "run" / "all.txt").write_text("0 A|longshot_vk.dll+1010\n0 B|longshot_vk.dll+2010\n", encoding="utf-8")
             O = um.read_samples([str(ov / "run")], ov, None, {}.get, [])
@@ -438,10 +438,10 @@ class FunctionMap(unittest.TestCase):
         assert ["f_80002000", "game/lifted", 20.0, 9] in th["Worker"]["top"], th["Worker"]["top"]   # (the wrapped body, by its function)
         assert not gaps, gaps
         # (a C++ name shown demangled, without its parameters, when a demangler is on this PC; as it is without one)
-        shown = "mkwvk::draw" if sys.modules["profiling.symbols"].demangler() else "_ZN5mkwvk4drawEi"
+        shown = "lsvk::draw" if sys.modules["profiling.symbols"].demangler() else "_ZN4lsvk4drawEi"
         assert ["render/draw-translation", "render", 20.0, [[shown, 20.0, -1]]] in S["cats"], S["cats"]
         both = sorted(k for c in O["cats"] for k, _, _ in c[3])
-        assert both == (["mkwvk::draw(float)", "mkwvk::draw(int)"] if shown != "_ZN5mkwvk4drawEi" else ["_ZN5mkwvk4drawEf", "_ZN5mkwvk4drawEi"]), both
+        assert both == (["lsvk::draw(float)", "lsvk::draw(int)"] if shown != "_ZN4lsvk4drawEi" else ["_ZN4lsvk4drawEf", "_ZN4lsvk4drawEi"]), both
         F = P["frames"][0]
         assert (F["end"], F["ms"], F["inst"]) == ([4.0, 8.0, 12.5, 34.5, 38.5], [4.0, 4.0, 4.5, 4.0, 4.0], [3, 2, 1, 1, 1]), F
         assert F["threads"] == [["sead::MainThread", 1, [2, 1, 1, 1, 0]], ["Worker", 2, [0, 2, 0, 0, 0]]], F["threads"]

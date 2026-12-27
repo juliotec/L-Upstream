@@ -4,7 +4,7 @@
 #include "check.h"
 #include <memory>
 #include "vk_shader.h"
-namespace mkwvk {
+namespace lsvk {
 static uint32_t handles[3]{};
 static uint8_t answers[4]{0, 2, 2, 2};
 uint32_t driver_bank_word(const NvnState&, int, int, uint32_t offset) { return handles[offset / 8]; }
@@ -14,8 +14,8 @@ uint8_t texture_answer(uint32_t h) { return h ? answers[h] : 0xff; }
 uint8_t texel_answer(uint32_t h, bool, bool) { return h ? 0 : 0xff; }   // (no texel buffers here)
 uint32_t texture_slot_version(int id) { return 10 + id; }
 #include "cut/program_answers.inc"
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 using Shader::ImageFormat;
 
 static void unbind() { handles[0] = handles[1] = handles[2] = 0, answers[1] = answers[2] = answers[3] = 2; }

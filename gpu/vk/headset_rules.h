@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace mkwvk::headset_rules {
+namespace lsvk::headset_rules {
 
 struct Vec3 {
     float x = 0, y = 0, z = 0;
@@ -272,4 +272,4 @@ inline std::vector<std::string> words(const std::string& list) {
 /// family has it; -1 none (the session then shares the replay's queue and its lock)
 inline int session_queue(uint32_t family_queues, uint32_t taken) { return taken < family_queues ? (int)taken : -1; }
 
-}  // namespace mkwvk::headset_rules
+}  // namespace lsvk::headset_rules

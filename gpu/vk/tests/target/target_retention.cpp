@@ -11,7 +11,7 @@
 #include "gpu/vk/target_overlap.h"
 #include "gpu/vk/tex_btree_get_fast.h"
 #include "gpu/vk/vram_compact.h"
-namespace mkwvk {
+namespace lsvk {
 struct Texture {
   uint64_t gpu = 0, guest = 0, guest_size = 0, last_frame = 0, last_written = 0, first_written = 0, first_render_frame = 0,
            last_value = 0, bytes = 0, pad = 0;
@@ -50,8 +50,8 @@ std::vector<Texture*> choose(uint64_t completed, bool sweep, uint64_t budget) {
   for (const Evict& e : evict) out.push_back(e.tex);
   return out;
 }
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 
 constexpr int kPerLap = 60, kLapFrames = 300;
 static Texture* make_tile(uint64_t gpu, uint64_t bytes, uint64_t pad) {

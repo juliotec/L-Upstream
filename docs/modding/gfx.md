@@ -685,7 +685,7 @@ to the renderer by `longshot-game::post` (`game_post_passes`, `game_post_report`
 `api::services::gfx`'s tests and `gpu/vk/tests/fx/`. `RX_VK_FX=0` draws no mod's effect, for an A/B.
 
 The program hooks: `api::services::gfx_programs` (their checks), published by `longshot-game::programs`
-(`game_program_hooks`, `game_programs_seen`; the history blend MkwVkHost version 73), taken by `gpu/vk/program_hooks.h` (game-free; `tests/program_hooks_test.cpp`
+(`game_program_hooks`, `game_programs_seen`; the history blend LsVkHost version 73), taken by `gpu/vk/program_hooks.h` (game-free; `tests/program_hooks_test.cpp`
 through `gpu/vk/tests/program/hooks.cpp`) and applied by `gpu/vk/vk_program_hooks.cpp` and `vk_draw.cpp`; the renderer's
 rules are [architecture: program hooks](../dev/reference/architecture.md#program-hooks).
 

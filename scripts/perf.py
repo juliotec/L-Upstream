@@ -6,7 +6,7 @@ A profile folder (HOS_PROFILE=1, host/profiling.c: logs/profile-<date>-<time>/):
 
 A sample file (HOS_SAMPLE_ALL=<file>, plain or packed; a profile folder's all.txt; HOS_SLOW_FRAMES' files):
   threads   each thread's running share; what the threads wait in when no game thread runs, and when the main thread waits
-  renderer  the renderer's threads (mkw_vk...): running share, functions by inclusive and self share
+  renderer  the renderer's threads (ls_vk...): running share, functions by inclusive and self share
   cpu       sampled runs' CPU time by category, thread and function, as a publishable page (Windows captures)
 
 Other recordings:

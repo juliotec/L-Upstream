@@ -12,9 +12,9 @@ static void check(bool ok, const char* what) {
 }
 
 int main() {
-    using mkwvk::darwin_import::alignment;
-    using mkwvk::darwin_import::Range;
-    using mkwvk::darwin_import::rounded;
+    using lsvk::darwin_import::alignment;
+    using lsvk::darwin_import::Range;
+    using lsvk::darwin_import::rounded;
     // The routes: (MoltenVK's minImportedHostPointerAlignment, the process's page, vm_kernel_page_size)
     check(alignment(16384, 16384, 16384) == 16384, "native arm64: 16 KiB, as before");
     check(alignment(4096, 4096, 16384) == 16384, "Rosetta: MoltenVK and the process say 4 KiB, the hardware 16 KiB");

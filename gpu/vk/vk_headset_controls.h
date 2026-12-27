@@ -1,6 +1,6 @@
 // (longshot) The headset's controllers (docs/dev/reference/headset.md#the-controllers): OpenXR's actions on the headset's own
 // session (vk_headset.cpp), read on its thread each frame and handed to the game side as one more controller
-// (mkwvk_headset_pad, host/headset_pad.c). With the Headset row off none of this is called.
+// (lsvk_headset_pad, host/headset_pad.c). With the Headset row off none of this is called.
 #pragma once
 
 #include <vector>
@@ -8,7 +8,7 @@
 #define XR_NO_PROTOTYPES
 #include "../../third_party/openxr/include/openxr/openxr.h"
 
-namespace mkwvk::headset::controls {
+namespace lsvk::headset::controls {
 
 /// Before the instance is made: the controllers' extensions the runtime lists, added to names
 void instance_extensions(PFN_xrGetInstanceProcAddr proc, std::vector<const char*>& names);
@@ -26,4 +26,4 @@ void profile_changed();
 /// The session stops or is over: no controllers until a frame reads them again
 void stopped();
 
-}  // namespace mkwvk::headset::controls
+}  // namespace lsvk::headset::controls

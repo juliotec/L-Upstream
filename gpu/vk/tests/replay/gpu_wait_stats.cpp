@@ -6,7 +6,7 @@
 #include "gpu_wait_stats.h"
 #include "std_all.h"
 
-namespace gs = mkwvk::gpu_wait_stats;
+namespace gs = lsvk::gpu_wait_stats;
 static int boundaries, calls;
 static bool excluded;
 #define check(ok, what) CHECK_MESSAGE((ok), what)
@@ -33,7 +33,7 @@ using Device = uintptr_t;
 using Fence = uint64_t;
 struct WaitInfo { uint64_t value; };
 constexpr unsigned VK_QUERY_RESULT_WAIT_BIT = 2;
-namespace mkwvk::rec {
+namespace lsvk::rec {
 enum Bound { B_vkWaitForFences, B_vkWaitSemaphores, B_vkQueueWaitIdle, B_vkDeviceWaitIdle, B_vkGetQueryPoolResults };
 inline void boundary(Bound) {
     ++boundaries;

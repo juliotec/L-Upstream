@@ -6,8 +6,8 @@
 #include "gpu/vk/draw_key.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/sun_jitter_bias.h"
-typedef struct MkwVkJitter { uint32_t width, height, phases; } MkwVkJitter;
-namespace mkwvk {
+typedef struct LsVkJitter { uint32_t width, height, phases; } LsVkJitter;
+namespace lsvk {
 struct Texture {};
 struct NvnState {
     struct { uint32_t offset_en; } poly{};
@@ -29,9 +29,9 @@ uint64_t program_wm_sig(const Program&) { return 0; }
 uint64_t texture_destroy_generation() { return 0; }
 uint64_t frame_no = 100;
 uint64_t texture_frame_no() { return frame_no; }
-MkwVkJitter chain{}, fsr3{};
-MkwVkJitter temporal_jitter_sample() { return chain; }
-namespace fsr3_inputs { MkwVkJitter jitter_sample() { return fsr3; } }
+LsVkJitter chain{}, fsr3{};
+LsVkJitter temporal_jitter_sample() { return chain; }
+namespace fsr3_inputs { LsVkJitter jitter_sample() { return fsr3; } }
 namespace program_hooks {
 struct Targets { uint32_t colors = 0; bool depth = false; uint32_t width = 0, height = 0; };
 struct Bias { float constant, clamp, slope; bool on; };
@@ -56,7 +56,7 @@ CmdBound& bound() { return cb; }
 struct Pass { uint32_t wm_or = 0, wm_n = 0; } ps;
 Pass& pass() { return ps; }
 bool dump_on() { return false; }
-#define MKWVK_IN_VK_DRAW   // (the draw path's own: it notes the generations)
+#define LSVK_IN_VK_DRAW   // (the draw path's own: it notes the generations)
 #include "cut/sun_gen_hit.inc"
 int gen_hits = 0;
 int bias_calls = 0;
@@ -84,9 +84,9 @@ void draw(const NvnState& s, const Targets& at, const Program& p, const program_
     std::memset(&d, 0, sizeof d);
 #include "cut/sun_state_tail.inc"
 }
-}  // namespace mkwvk
-using namespace mkwvk;
-namespace sj = mkwvk::sun_jitter;
+}  // namespace lsvk
+using namespace lsvk;
+namespace sj = lsvk::sun_jitter;
 static Texture map_depth;
 static Targets sun_map(uint32_t side = 3072) {
     Targets at;

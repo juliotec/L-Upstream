@@ -4,7 +4,7 @@
 #include "settings/internal.h"
 #include <cfloat>
 
-namespace mkwvk {
+namespace lsvk {
 
 std::atomic<bool> drs_probe_dirty{false};
 
@@ -125,7 +125,7 @@ void record_overlays(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h
     if (!ui::begin(w, h)) return;
     if (ui_has) ui_draw(ui::frame_list());
     if (test) draw_test_context(w, h);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the painter records into cmd directly: what this thread recorded through vk_work.h reaches cmd first)
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (the painter records into cmd directly: what this thread recorded through vk_work.h reaches cmd first)
     ui::record(cmd, index, w, h, colour_vision);
 }
 
@@ -138,7 +138,7 @@ void record_overlays_image(VkCommandBuffer cmd, VkImage image, VkImageView view,
     }
     if (!ui::begin(w, h)) return;
     ui_draw(ui::frame_list());
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     ui::record_to(cmd, image, view, w, h, colour_vision);
 }
 
@@ -146,8 +146,8 @@ bool record_test_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, u
     if (!test_hud_enabled() || startup_on.load(std::memory_order_acquire) || !ui::begin(w, h)) return false;
     if (ui_shown()) ui_draw_capture(ui::frame_list(), w, h);
     draw_test_context(w, h);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     return ui::record_capture(cmd, image, view, w, h, fx_output_ran_of("system/colour-vision") ? colour_vision_mode() : 0);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

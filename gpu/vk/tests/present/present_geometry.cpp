@@ -6,7 +6,7 @@
 #include <limits>
 #include "gpu/vk/vk_present_rect.h"
 #include "gpu/vk/vk_present_trace.h"
-using namespace mkwvk;
+using namespace lsvk;
 using VkImage = uint64_t;
 using VkImageView = uint64_t;
 enum VkFormat { VK_FORMAT_UNDEFINED = 0, VK_FORMAT_A2B10G10R10_UNORM_PACK32 = 64 };

@@ -4,7 +4,7 @@
 #include "check.h"
 #include "source_text.h"
 #include "device_policy.h"
-using namespace mkwvk;
+using namespace lsvk;
 #include "cut/wmma16_fast_wanted.inc"
 
 TEST_CASE("WMMA16 fast K=16 default policy and RX_VK_MMA_WMMA16_FAST overrides") {

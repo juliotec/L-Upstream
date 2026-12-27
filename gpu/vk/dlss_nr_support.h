@@ -2,7 +2,7 @@
 // row's line) and the renderer (its log line). No GPU-name guesses: NGX's own answer decides.
 #pragma once
 
-namespace mkwvk::dlss_nr {
+namespace lsvk::dlss_nr {
 enum class Issue {
     none, not_built, platform, unsupported_gpu, missing_runtime, needs_upscaler, needs_driver, missing_dlss_runtime, disabled,
     unavailable, render_failed, configuration_rejected, out_of_memory, linux_opt_in, linux_runtime, runtime_path,
@@ -102,4 +102,4 @@ inline const char* message(Issue issue) {
     default: return "";
     }
 }
-} // namespace mkwvk::dlss_nr
+} // namespace lsvk::dlss_nr

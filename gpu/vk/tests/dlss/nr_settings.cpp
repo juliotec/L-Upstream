@@ -3,7 +3,7 @@
 #include "check.h"
 #include "gpu/vk/dlss_nr_settings.h"
 #include <cstdio>
-using namespace mkwvk::dlss_nr;
+using namespace lsvk::dlss_nr;
 TEST_CASE("DLSS 5's setting edits, their bounds and the working size") {
     Edits edits;
     Settings a;

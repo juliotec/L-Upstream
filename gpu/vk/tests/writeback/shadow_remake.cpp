@@ -53,16 +53,16 @@ bool create_device_buffer(uint64_t, VkBufferUsageFlags, VkBuffer& buffer, VmaAll
 }
 uint64_t vkGetBufferDeviceAddress(VkDevice, const VkBufferDeviceAddressInfo* info) { return info->buffer; }
 void logf(const char*, ...) {}
-namespace mkwvk {
+namespace lsvk {
 struct FixtureSettings { int32_t writeback_shadow_mb = 0; };
 const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }
 #include "cut/wb_shadow_remake.inc"
 }
-using mkwvk::shadow_make;
+using lsvk::shadow_make;
 
 const uint64_t MB = 1ull << 20;
 static void vram(uint64_t used, uint64_t allowed, uint64_t block_free = 0) { vram_used = used, vram_allowed = allowed, vram_block_free = block_free; }
-static void tick() { for (int i = 0; i < 120; i++) mkwvk::shadows_check_room(); }   // (120 write-backs: one check)
+static void tick() { for (int i = 0; i < 120; i++) lsvk::shadows_check_room(); }   // (120 write-backs: one check)
 static void reset(uint64_t used = 6000) {
     imported.clear(), retired_pools.clear(), dead_shadows.clear();
     shadow_bytes = 0, makes = 0, vram_known = true;

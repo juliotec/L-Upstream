@@ -16,7 +16,7 @@
 #include "gpu/vk/mod_gfx.h"
 #include "gpu/vk/framegen_auto.h"
 #include "gpu/vk/framegen_route.h"
-using namespace mkwvk;
+using namespace lsvk;
 using VmaAllocation = void*;
 constexpr int kMaxMult = 8;
 #include "cut/present_crop_state.inc"
@@ -35,7 +35,7 @@ VkFormat fx_output_nits_format(int) { std::abort(); }
 bool fx_output_run(VkCommandBuffer, const FxOutputFrame&, VkImageView, uint32_t, uint32_t, uint32_t, uint32_t, FxOutputImage*) {
     std::abort();
 }
-int fx_present(bool pq) { return pq ? MKWVK_FX_PRESENT_NATIVE : MKWVK_FX_PRESENT_SDR; }
+int fx_present(bool pq) { return pq ? LSVK_FX_PRESENT_NATIVE : LSVK_FX_PRESENT_SDR; }
 FxOutputFrame fx_frame(int stage, bool pq) { FxOutputFrame f; f.stage = stage, f.present = fx_present(pq); return f; }
 // (gpu/vk/vk_builtin_spv.h's lookup as with RX_VK_SHADER_DIR unset: the compiled-in words themselves)
 #define BUILTIN_SPV_ARGS(words) words, sizeof words

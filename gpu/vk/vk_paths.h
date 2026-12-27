@@ -24,7 +24,7 @@
 #include <optional>
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 /// A path's bytes in the renderer's buffers: host/hos_paths.h's HOS_PATH_CAP (UTF-8 takes up to three bytes for each of
 /// MAX_PATH's UTF-16 units, and the manifest's longPathAware lets a path be longer still): never MAX_PATH, which cut the
 /// host's longer game folder paths short here
@@ -97,7 +97,7 @@ inline std::string cache_path(const char* name) {
 }
 /// <game folder>/logs/<name>: the logs and traces a run writes
 inline std::string log_path(const char* name) { return game_sub_path(organized_game() ? "diagnostics/logs" : "logs", name); }
-/// The player's settings, longshot_options.ini: the host's (MkwVkHost.options_path, host/options_path.c: in the user folder
+/// The player's settings, longshot_options.ini: the host's (LsVkHost.options_path, host/options_path.c: in the user folder
 /// --user names, else beside the game), "" when it has none (no file: every row at its default). Without the host (a tool), the
 /// game folder's. vk_main.cpp. The build's compile_shaders= stays in the game folder's file (vk_draw.cpp compile_all)
 std::string options_path();
@@ -140,4 +140,4 @@ inline std::filesystem::path game_dir_path() {
     return std::filesystem::path(game_module_string()).parent_path();
 #endif
 }
-}  // namespace mkwvk
+}  // namespace lsvk

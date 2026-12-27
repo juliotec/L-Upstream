@@ -19,7 +19,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::hidden_mesh {
+namespace lsvk::hidden_mesh {
 
 constexpr uint32_t kSlots = 256;   // (a power of two; a frame's skinned meshes are a few dozen, Link 30 of them)
 // (frames in a row without colour before a mesh's depth draws are left out. The game's colour pass tests its depth EQUAL
@@ -213,4 +213,4 @@ private:
     Frame closed;   // (the frame that was over last)
 };
 
-} // namespace mkwvk::hidden_mesh
+} // namespace lsvk::hidden_mesh

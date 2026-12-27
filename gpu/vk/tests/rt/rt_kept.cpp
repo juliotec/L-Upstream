@@ -7,7 +7,7 @@
 
 #include "cut/rt_statics_orphaned.inc"
 
-namespace rt = mkwvk::rt;
+namespace rt = lsvk::rt;
 
 TEST_CASE("a kept model goes only when in the camera's view and undrawn for 30 frames") {
     const float vp[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0};   // (at the origin, looking down -z)

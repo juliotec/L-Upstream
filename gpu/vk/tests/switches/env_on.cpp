@@ -153,7 +153,7 @@ TEST_CASE("no on/off switch is read as set-means-on") {
 // A switch that is a number says so here)
 TEST_CASE("no on/off switch of host/ or game/ is read with atoi") {
     const std::set<std::string> numbers = {
-        "HOS_CORES", "HOS_PROFILE", "HOS_COND_RECORD", "HOS_FPS_TARGET", "HOS_FRAME_SLEEP_MS", "HOS_MKW_INTERVAL",
+        "HOS_CORES", "HOS_PROFILE", "HOS_COND_RECORD", "HOS_FPS_TARGET", "HOS_FRAME_SLEEP_MS",
         "RX_NVN_WATCH_AFTER", "HOS_MUTEX_TRACE", "HOS_FPS_MAX", "HOS_AUDIO_CHANNELS", "HOS_AUDIO_DEVICE", "HOS_CRASH_TEST",
         "HOS_LOG_BATCH_MS", "HOS_NVN_REC_SHIFT", "HOS_NVN_WATCH_DRAW", "HOS_SDL_VERSION", "HOS_STATS_AFTER",
         "HOS_THREAD_TIMES", "HOS_VIDEO_INPUT_LIMIT", "HOS_PROFILE_EVERY", "HOS_SHADOW_BUCKET"};

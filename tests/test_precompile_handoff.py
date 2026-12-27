@@ -295,7 +295,7 @@ int main() {
         CHECK(r == VK_SUCCESS && pl, "play's skipped compile not made after the service is back: %d", (int)r);
     }
     // (device_policy.h: MoltenVK's and KosmicKrisp's drivers alone, the switch over it)
-    using namespace mkwvk;
+    using namespace lsvk;
     DeviceFacts f;
     const VkDriverId ids[] = {VK_DRIVER_ID_NVIDIA_PROPRIETARY, VK_DRIVER_ID_AMD_PROPRIETARY, VK_DRIVER_ID_MESA_RADV,
                               VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, VK_DRIVER_ID_QUALCOMM_PROPRIETARY,

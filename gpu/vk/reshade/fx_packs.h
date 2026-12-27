@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace mkwvk::reshade {
+namespace lsvk::reshade {
 
 inline constexpr int user_preset = 1;
 inline constexpr int first_preset = 2;
@@ -65,4 +65,4 @@ struct Packs {
 /// The list now, taken from the game again when its generation moved on
 std::shared_ptr<const Packs> packs();
 
-}  // namespace mkwvk::reshade
+}  // namespace lsvk::reshade

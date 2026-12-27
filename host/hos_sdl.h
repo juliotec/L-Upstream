@@ -21,8 +21,8 @@ void hos_sdl_identity(const char *name, const char *app_id);
 void *hos_sdl_window(const char *title, int width, int height, int hidden);
 int hos_sdl_show_window(void *window);
 void hos_sdl_fullscreen(void *window, int on);   /* (the desktop's mode, borderless) */
-struct MkwVkMonitor;
-int hos_sdl_monitor_list(void *window, struct MkwVkMonitor *out, uint32_t *tokens, int cap);
+struct LsVkMonitor;
+int hos_sdl_monitor_list(void *window, struct LsVkMonitor *out, uint32_t *tokens, int cap);
 uint32_t hos_sdl_window_display(void *window); /* UINT32_MAX when unknown; SDL2 index zero is valid */
 int hos_sdl_fullscreen_target(void *window, int on, uint32_t token);
 int hos_sdl_is_fullscreen(void *window);
@@ -43,7 +43,7 @@ void hos_sdl_text_input(void *window, int on);
 /* (longshot) the cursor over the game's window shown or hidden (SDL3's SDL_ShowCursor and SDL_HideCursor, SDL2's
    SDL_ShowCursor(1 or 0); nothing in an SDL without them). Main thread */
 void hos_sdl_cursor(int shown);
-/* (longshot) the cursor's shape over the game's window: a gpu/vk/ui_draw.h MKW_UI_CURSOR_* (0 the arrow), one of SDL's system
+/* (longshot) the cursor's shape over the game's window: a gpu/vk/ui_draw.h LS_UI_CURSOR_* (0 the arrow), one of SDL's system
    cursors, each made once; nothing in an SDL without them. Main thread, only when the shape changes */
 void hos_sdl_cursor_shape(int shape);
 char *hos_sdl_clipboard(void);
@@ -75,7 +75,7 @@ typedef struct {
     int edit_start;         /* (edit: the composition's caret, characters in; -1 not given) */
     uint32_t window;        /* (longshot: the window's id, hos_sdl_window_id, of a window's, key's, text's or mouse's event; 0 none) */
 } HosSdlEvent;
-/* (longshot, MkwVkHost version 94: the pop-out windows, host/posix/display_sdl.c) a plain window (no Vulkan), borderless,
+/* (longshot, LsVkHost version 94: the pop-out windows, host/posix/display_sdl.c) a plain window (no Vulkan), borderless,
    resizable by the desktop (its edges by hos_sdl_window_hit_test, the window manager's Alt+drag; version 108), hidden, of
    width x height window units at x, y (where the system lets it place one); NULL none */
 void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y);

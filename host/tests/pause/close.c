@@ -51,8 +51,8 @@ static DWORD WaitForSingleObject(HANDLE h, DWORD ms) {   /* (the window thread's
     return 0;
 }
 static int renderer_closes, renderer_saw_wake;
-static void mkwvk_close_asked(void) { renderer_closes++, renderer_saw_wake = wake_signalled; }
-static void *GetProcAddress(HMODULE m, const char *name) { (void)m, (void)name; return (void *)mkwvk_close_asked; }
+static void lsvk_close_asked(void) { renderer_closes++, renderer_saw_wake = wake_signalled; }
+static void *GetProcAddress(HMODULE m, const char *name) { (void)m, (void)name; return (void *)lsvk_close_asked; }
 static HMODULE vk_module = &game_window;
 #ifndef _WIN32
 static int rx_end_claim;

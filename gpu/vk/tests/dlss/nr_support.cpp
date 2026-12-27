@@ -3,7 +3,7 @@
 #include "check.h"
 #include "gpu/vk/dlss_nr_support.h"
 #include <cstring>
-using namespace mkwvk::dlss_nr;
+using namespace lsvk::dlss_nr;
 static bool says(Issue i, const char* text) { return std::strstr(message(i), text) != nullptr; }
 
 TEST_CASE("NR's prerequisites, in order, and recovery") {

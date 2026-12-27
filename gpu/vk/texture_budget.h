@@ -7,7 +7,7 @@
 
 #include "mirror_budget.h"
 
-namespace mkwvk::texture_rule {
+namespace lsvk::texture_rule {
 
 constexpr uint64_t kMB = 1ull << 20;
 
@@ -47,4 +47,4 @@ inline uint64_t integrated_bytes(uint64_t allowed, uint64_t vram, bool astc_on_c
     return b;
 }
 
-}  // namespace mkwvk::texture_rule
+}  // namespace lsvk::texture_rule

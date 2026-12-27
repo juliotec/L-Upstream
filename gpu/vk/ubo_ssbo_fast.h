@@ -19,7 +19,7 @@
 #include "settings/settings.h"   // (settings_start: mirror_heat_cap_kb)
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 inline uint64_t read_span_heat_cap() noexcept {
     static const uint64_t cap =
@@ -228,4 +228,4 @@ inline UbActiveEnvelope g_ub_active{};
     return g_ub_active.may_overlap(addr, size);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

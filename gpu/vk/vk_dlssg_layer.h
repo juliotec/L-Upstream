@@ -11,7 +11,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 /// Before the instance is made: the layer's manifest written beside this DLL and its folder given to the loader
 /// (VK_ADD_LAYER_PATH). The layer's name when the loader then lists it, for the instance's layers; null otherwise, with
@@ -32,4 +32,4 @@ bool dlssg_layer_toggle_wanted();
 /// not read the gap it leaves), or the ask let go (held false: not counted against the reader's bounds)
 void dlssg_layer_held(int64_t call, int64_t sent, bool held);
 
-}  // namespace mkwvk
+}  // namespace lsvk

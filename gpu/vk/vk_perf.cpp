@@ -19,7 +19,7 @@
 #endif
 #include "vk_work.h"   // (after the others: the timestamps and the bench's copy go through RX_VK_RECORDER with the commands around them)
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 // ---- the CPU's clock T1 places the GPU's timestamps on: the one VK_KHR_calibrated_timestamps samples beside the GPU's ----
@@ -469,4 +469,4 @@ uint64_t perf_bench_read() {
     return h;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

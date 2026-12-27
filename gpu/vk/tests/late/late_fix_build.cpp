@@ -10,7 +10,7 @@
 #define NEED(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #ok); std::exit(1); } } while (0)
 constexpr uint64_t kPageShift = 12, kChunkPages = 512, kPages = 1u << 14;   // (64 MB of guest pages: vk_memory.cpp has 512 GB)
 using VkBuffer = uintptr_t;
-namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
+namespace wb_cpu_words_fast = lsvk::wb_cpu_words_fast;
 // (RX_VK_WB_CPU_WORDS_FAST, the run's CW_MODE: 0 off, 1 on, 2 both, compared)
 int wb_cpu_words_fast_mode() { static const int m = std::getenv("CW_MODE") ? std::atoi(std::getenv("CW_MODE")) : 0; return m; }
 using VkCommandBuffer = uintptr_t;
@@ -76,7 +76,7 @@ std::mutex wb_pages_mu;
 ;
 WbPages wb_pages, wb_parts, wb_direct;
 void (*wb_writers_hook)(uint64_t, uint64_t, uint64_t, uint64_t) = nullptr;   // (RX_VK_LOG_RB_WRITERS: off)
-mkwvk::PageMarks<kPages, kChunkPages> wb_ever;   // (invalidate_quick's marks: wb_pages_note sets them)
+lsvk::PageMarks<kPages, kChunkPages> wb_ever;   // (invalidate_quick's marks: wb_pages_note sets them)
 #include "cut/late_wbnote.inc"
 #include "cut/late_fix_section.inc"
 #include "cut/late_capture.inc"

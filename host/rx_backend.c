@@ -529,7 +529,7 @@ static int host_screen_size(int *width, int *height) {
     return hos_sdl_desktop_size(width, height);
 #endif
 }
-/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864 (its frame: at another
+/* (LsVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864 (its frame: at another
    shape only its cameras take it, and the presenter fits the frame to that shape, hos_main.c); the game's own
    2048 x 1152, which keeps its 16:9 for a screen (hos_main.c); else the widescreen picture hos_main.c made where an output
    is chosen or for a headset (hos_wide_reported), or the Output resolution's size widened here where it made none: not
@@ -566,29 +566,29 @@ static void host_output_picture(uint32_t *width, uint32_t *height) {
     hos_wide_shown(ow, oh, follows, headset, ws, hs, hos_wide_max_env(), &w, &h);
     *width = w, *height = h;
 }
-static void host_wide_sides(MkwVkWideSides *out) {   /* (MkwVkHost.wide_sides: the widescreen system mod's) */
+static void host_wide_sides(LsVkWideSides *out) {   /* (LsVkHost.wide_sides: the widescreen system mod's) */
     GameWideSides g = {0.0f, 0, 0, 1};
     hos_wide_ui_tick(&g);
     out->x0 = g.x0, out->side = g.side, out->possible = g.possible, out->world = g.world;
 }
-int hos_mouse_pointer(MkwVkPointer *out);   /* display.c, posix/display_sdl.c */
+int hos_mouse_pointer(LsVkPointer *out);   /* display.c, posix/display_sdl.c */
 int hos_keyboard_counts(int key);   /* nn_hid.c: the keyboard acceptance policy */
 static uint8_t *host_romfs_read(const char *rel, size_t *n, size_t limit) { return hos_romfs_read(rel, n, limit); }
 static void host_romfs_free(void *p) { free(p); }
 const char *hos_options_file(void);   /* options_path.c */
 
-/* (longshot) single key presses, by Windows' virtual key, for the renderer (MkwVkHost.take_key_press: the Insert menu's
+/* (longshot) single key presses, by Windows' virtual key, for the renderer (LsVkHost.take_key_press: the Insert menu's
    keys): the window notes each press, not a held key's repeats (host/display.c WM_KEYDOWN,
    host/posix/display_sdl.c's key-down events). A press the control bridge sent is kept as such
-   (MKW_VK_KEY_PRESS_BRIDGE): the menu takes it whatever has the desktop's focus; the window's own need the focus. */
+   (LS_VK_KEY_PRESS_BRIDGE): the menu takes it whatever has the desktop's focus; the window's own need the focus. */
 static unsigned char menu_key_press[256];
 static unsigned char game_key_press[256];   /* (the game's own latch, the mods' actions': hos_key_take_presses) */
 void hos_vk_note_key_press(unsigned key) {
-    if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], MKW_VK_KEY_PRESS_OWN, __ATOMIC_RELAXED);
+    if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], LS_VK_KEY_PRESS_OWN, __ATOMIC_RELAXED);
     if (key < sizeof game_key_press) __atomic_store_n(&game_key_press[key], 1, __ATOMIC_RELAXED);
 }
 void hos_vk_note_bridge_key_press(unsigned key) {
-    if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], MKW_VK_KEY_PRESS_BRIDGE, __ATOMIC_RELAXED);
+    if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], LS_VK_KEY_PRESS_BRIDGE, __ATOMIC_RELAXED);
     if (key < sizeof game_key_press) __atomic_store_n(&game_key_press[key], 1, __ATOMIC_RELAXED);
 }
 /* (the wheel turned in play, not over the UI: each notch (120, as Windows counts it; a touchpad's fractions added up,
@@ -612,7 +612,7 @@ void hos_key_take_presses(uint8_t out[32]) {
 int hos_vk_take_key_press(int key) {
     if ((unsigned)key >= sizeof menu_key_press) return 0;
     const int got = __atomic_exchange_n(&menu_key_press[key], 0, __ATOMIC_RELAXED);
-    return got & MKW_VK_KEY_PRESS_BRIDGE ? MKW_VK_KEY_PRESS_BRIDGE : got;   /* (both: the bridge's, so it counts) */
+    return got & LS_VK_KEY_PRESS_BRIDGE ? LS_VK_KEY_PRESS_BRIDGE : got;   /* (both: the bridge's, so it counts) */
 }
 #define host_take_key_press hos_vk_take_key_press
 
@@ -635,22 +635,22 @@ static void host_slept_ns(int64_t out[2]) {
     out[1] = hos_slept_ns[1] + __atomic_load_n(&hos_acquire_slept_ns, __ATOMIC_RELAXED);
 }
 
-/* (longshot) MkwVkHost.ab_value (version 36): host/hos.h's hos_ab_value, an inline function, as one the renderer can call. Its
+/* (longshot) LsVkHost.ab_value (version 36): host/hos.h's hos_ab_value, an inline function, as one the renderer can call. Its
    cost outside an A/B is one load, as for the host's own readers */
 static int host_ab_value(const char *name, int normal) { return hos_ab_value(name, normal); }
 
-/* (longshot) typed text for the Insert menu's text fields (MkwVkHost.take_text): the window's thread puts each character and
+/* (longshot) typed text for the Insert menu's text fields (LsVkHost.take_text): the window's thread puts each character and
    editing key in (host/display.c WM_CHAR and WM_KEYDOWN, host/posix/display_sdl.c SDL's text input and key events), the menu
    takes them out at its frames, in order. Nothing is kept while no field has the keyboard, and the window then takes no text
    (SDL's text input stopped: no input method's window over the game) */
 void hos_display_paste(void);   /* display.c, posix/display_sdl.c: the clipboard's first line put in, on the window's thread */
 void hos_display_text_area(void);   /* (version 66, the same files: the input method's windows placed again, hos_text_area) */
 void hos_display_clipboard(void);   /* (version 66: the clipboard written, hos_clipboard_take) */
-void hos_display_cursor(uint32_t shape);   /* (version 88, the same files: the cursor's shape, MKW_UI_CURSOR_*) */
+void hos_display_cursor(uint32_t shape);   /* (version 88, the same files: the cursor's shape, LS_UI_CURSOR_*) */
 void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_t height, uint32_t waiting);   /* (version 100, the same files: where a click is the UI's) */
-/* (version 94, the same files: the pop-out system windows, MkwVkHost.popouts_able, popouts, popout_show) */
+/* (version 94, the same files: the pop-out system windows, LsVkHost.popouts_able, popouts, popout_show) */
 int hos_display_popouts_able(void);
-int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max);
+int hos_display_popouts(const struct LsUiPopoutAsk *want, uint32_t nwant, LsVkPopout *got, uint32_t max);
 void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride);
 enum { TEXT_QUEUE = 256 };
 /* Private queue tag, stripped before take_text returns. Clipboard delivery is
@@ -800,9 +800,9 @@ static uintptr_t host_vulkan_loader_proc(void) {
 #endif
 
 const char *hos_game_language_chosen(void);   /* (host/nn_applet.c, host/game_host.h) */
-_Static_assert(sizeof(MkwVkFocalEllipse) == sizeof(GameFocalEllipse), "MkwVkFocalEllipse must match GameFocalEllipse");
-_Static_assert(sizeof(MkwVkFocalState) == sizeof(GameFocalState), "MkwVkFocalState must match GameFocalState");
-static int host_focal_state(MkwVkFocalState *out) {
+_Static_assert(sizeof(LsVkFocalEllipse) == sizeof(GameFocalEllipse), "LsVkFocalEllipse must match GameFocalEllipse");
+_Static_assert(sizeof(LsVkFocalState) == sizeof(GameFocalState), "LsVkFocalState must match GameFocalState");
+static int host_focal_state(LsVkFocalState *out) {
     if (!out) return 0;
     GameFocalState g;
     if (!game_focal_state(&g)) return 0;
@@ -816,8 +816,8 @@ static int host_focal_state(MkwVkFocalState *out) {
     out->cut_reset = g.cut_reset;
     return 1;
 }
-static const MkwVkHost vk_host = {
-    .version = MKWVK_API_VERSION,
+static const LsVkHost vk_host = {
+    .version = LSVK_API_VERSION,
     .log = host_log,
     .guest_base = hos_guest_base,
     .guest_size = hos_guest_size,
@@ -899,7 +899,7 @@ static const MkwVkHost vk_host = {
     .game_language = hos_game_language_chosen,   /* (version 83, #2434: the language the game plays in, host/nn_applet.c) */
     .builder_bug_report = game_builder_bug_report,   /* (version 85, longshot: the Bug report, the builder's, game/game.h) */
     .cursor = hos_display_cursor,   /* (version 88, longshot: UI's cursor shape, host/display.c, host/posix/display_sdl.c) */
-    .game_settings = game_settings,   /* (version 89: the settings, read before mkwvk_init reads any of them) */
+    .game_settings = game_settings,   /* (version 89: the settings, read before lsvk_init reads any of them) */
     .game_settings_at_start = game_settings_at_start,
     .game_reshade_presets = game_reshade_presets,   /* (version 90, longshot: the ReShade presets installed, game/game.h) */
     .game_reshade_release = game_reshade_release,
@@ -927,14 +927,14 @@ static const MkwVkHost vk_host = {
 #endif
 };
 
-static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
+static const LsVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
 static HMODULE vk_module;   /* (the last back end loaded: rx_close_asked) */
-/* (longshot) its mkwvk_texture_decode (hos_texture_decode), set once the module is loaded: before its start, which can take
+/* (longshot) its lsvk_texture_decode (hos_texture_decode), set once the module is loaded: before its start, which can take
    minutes (the shaders prepared) */
 static void *texture_decoder;
 /* (longshot) its headset's controllers (gpu/vk/vk_headset_controls.cpp, looked up by name as the decoder is): host/headset_pad.c */
 static void *headset_pad_fn, *headset_rumble_fn, *headset_head_fn, *headset_drawn_fn;
-/* (longshot) its mkwvk_gpu_writers, looked up by name too: the crash report's (hos_log_gpu_writers) */
+/* (longshot) its lsvk_gpu_writers, looked up by name too: the crash report's (hos_log_gpu_writers) */
 static void *gpu_writers_fn;
 /* (#2434) the renderer from just before its start, for rx_startup_view: the start-up screen is presented from inside the
    start, while vk is still NULL */
@@ -1001,7 +1001,7 @@ static void flush_early(void) {
 }
 
 /* dll: longshot_vk.dll (longshot_vk.so on Linux), the Vulkan back end: one export */
-static const MkwVkRenderer *load_vulkan(const char *dll) {
+static const LsVkRenderer *load_vulkan(const char *dll) {
     char path[MAX_PATH];
     const DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
     char *slash = n ? (strrchr(path, '\\') ? strrchr(path, '\\') : strrchr(path, '/')) : NULL;   /* (linux: '/') */
@@ -1025,24 +1025,24 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
     }
     vk_module = m;
     hos_start_mark("renderer");   /* (its library loaded) */
-    (void)InterlockedExchangePointer((PVOID *)&texture_decoder, (void *)GetProcAddress(m, "mkwvk_texture_decode"));   /* (longshot) */
-    (void)InterlockedExchangePointer((PVOID *)&headset_pad_fn, (void *)GetProcAddress(m, "mkwvk_headset_pad"));
-    (void)InterlockedExchangePointer((PVOID *)&headset_rumble_fn, (void *)GetProcAddress(m, "mkwvk_headset_rumble"));
-    (void)InterlockedExchangePointer((PVOID *)&gpu_writers_fn, (void *)GetProcAddress(m, "mkwvk_gpu_writers"));
-    (void)InterlockedExchangePointer((PVOID *)&headset_head_fn, (void *)GetProcAddress(m, "mkwvk_headset_head"));
-    (void)InterlockedExchangePointer((PVOID *)&headset_drawn_fn, (void *)GetProcAddress(m, "mkwvk_headset_drawn"));
-    mkwvk_init_fn init = (mkwvk_init_fn)(void *)GetProcAddress(m, "mkwvk_init");
+    (void)InterlockedExchangePointer((PVOID *)&texture_decoder, (void *)GetProcAddress(m, "lsvk_texture_decode"));   /* (longshot) */
+    (void)InterlockedExchangePointer((PVOID *)&headset_pad_fn, (void *)GetProcAddress(m, "lsvk_headset_pad"));
+    (void)InterlockedExchangePointer((PVOID *)&headset_rumble_fn, (void *)GetProcAddress(m, "lsvk_headset_rumble"));
+    (void)InterlockedExchangePointer((PVOID *)&gpu_writers_fn, (void *)GetProcAddress(m, "lsvk_gpu_writers"));
+    (void)InterlockedExchangePointer((PVOID *)&headset_head_fn, (void *)GetProcAddress(m, "lsvk_headset_head"));
+    (void)InterlockedExchangePointer((PVOID *)&headset_drawn_fn, (void *)GetProcAddress(m, "lsvk_headset_drawn"));
+    lsvk_init_fn init = (lsvk_init_fn)(void *)GetProcAddress(m, "lsvk_init");
     if (!init) {
-        hos_log("rx: %s has no mkwvk_init: nothing is drawn", path);
+        hos_log("rx: %s has no lsvk_init: nothing is drawn", path);
         return NULL;
     }
-    const MkwVkRenderer *r = init(&vk_host);
+    const LsVkRenderer *r = init(&vk_host);
     if (!r) {
-        hos_log("rx: mkwvk_init returned NULL: nothing is drawn");
+        hos_log("rx: lsvk_init returned NULL: nothing is drawn");
         return NULL;
     }
-    if (r->version != MKWVK_API_VERSION) {
-        hos_log("rx: mkwvk_init version mismatch (%u vs %u): nothing is drawn", r->version, MKWVK_API_VERSION);
+    if (r->version != LSVK_API_VERSION) {
+        hos_log("rx: lsvk_init version mismatch (%u vs %u): nothing is drawn", r->version, LSVK_API_VERSION);
         return NULL;
     }
     return r;
@@ -1051,7 +1051,7 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
 int rx_start(void *hwnd) {
     /* (longshot: Vulkan, the only renderer; RX_BACKEND, which once picked the WebGPU one, is not read) */
     const char *dll = "longshot_vk.dll";
-    const MkwVkRenderer *r = load_vulkan(dll);
+    const LsVkRenderer *r = load_vulkan(dll);
     /* (the crash report's renderer: builder/crates/crash/src/facts.rs reads it. Before start(), which prepares the shaders: a crash in there
        is a crash of this renderer too) */
     if (r) hos_log("report: renderer Vulkan");
@@ -1071,7 +1071,7 @@ int rx_start(void *hwnd) {
 /* (longshot) longshot --prepare-shaders: the Vulkan back end started with no window and no game, which prepares
    every shader in its start (gpu/vk/vk_main.cpp started_up) and is then let go. 0 when there is no usable Vulkan */
 int rx_prepare_shaders(void) {
-    const MkwVkRenderer *r = load_vulkan("longshot_vk.dll");
+    const LsVkRenderer *r = load_vulkan("longshot_vk.dll");
     return r && r->start(NULL);
 }
 /* (longshot) the window is being closed: a back end still preparing its shaders stops and keeps what it made first (a few
@@ -1100,51 +1100,51 @@ void rx_close_asked(void) {
     void hos_background_close_asked(void);
     hos_background_close_asked();
     if (!vk_module) return;
-    void (*close_asked)(void) = (void (*)(void))(void *)GetProcAddress(vk_module, "mkwvk_close_asked");
+    void (*close_asked)(void) = (void (*)(void))(void *)GetProcAddress(vk_module, "lsvk_close_asked");
     if (close_asked) close_asked();
 }
-/* (longshot) the back end's CPU texture decoder (gpu/vk/texture_decode.cpp mkwvk_texture_decode, looked up by name as
-   mkwvk_close_asked is), for the game side's upscale recipes (game/crates/longshot-game textures.rs), any thread: its answer
-   (1, 0, -1: vk_api.h's mkwvk_texture_decode_fn), -2 while rx_start has not loaded the back end yet (ask again later), -3
+/* (longshot) the back end's CPU texture decoder (gpu/vk/texture_decode.cpp lsvk_texture_decode, looked up by name as
+   lsvk_close_asked is), for the game side's upscale recipes (game/crates/longshot-game textures.rs), any thread: its answer
+   (1, 0, -1: vk_api.h's lsvk_texture_decode_fn), -2 while rx_start has not loaded the back end yet (ask again later), -3
    when there will be none (the back end did not load, or has no such export) */
 int hos_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2, const void *data,
                        uint64_t size, uint8_t *rgba) {
     void *const d = InterlockedCompareExchangePointer((PVOID *)&texture_decoder, NULL, NULL);
     if (!d) return InterlockedOr(&started, 0) ? -3 : -2;
-    return ((mkwvk_texture_decode_fn)d)(format, width, height, block_height_log2, data, size, rgba);
+    return ((lsvk_texture_decode_fn)d)(format, width, height, block_height_log2, data, size, rgba);
 }
-/* (longshot) the headset's controllers now (vk_api.h mkwvk_headset_pad_fn): 1 filled, 0 none (no renderer yet, an older one, or
+/* (longshot) the headset's controllers now (vk_api.h lsvk_headset_pad_fn): 1 filled, 0 none (no renderer yet, an older one, or
    no headset session running). Any thread */
-int hos_headset_read(MkwVkHeadsetPad *out) {
+int hos_headset_read(LsVkHeadsetPad *out) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_pad_fn, NULL, NULL);
-    return f ? ((mkwvk_headset_pad_fn)f)(out) : 0;
+    return f ? ((lsvk_headset_pad_fn)f)(out) : 0;
 }
-/* (longshot) each hand's vibration, 0 to 1 (vk_api.h mkwvk_headset_rumble_fn). Any thread */
+/* (longshot) each hand's vibration, 0 to 1 (vk_api.h lsvk_headset_rumble_fn). Any thread */
 void hos_headset_vibrate(float left, float right) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_rumble_fn, NULL, NULL);
-    if (f) ((mkwvk_headset_rumble_fn)f)(left, right);
+    if (f) ((lsvk_headset_rumble_fn)f)(left, right);
 }
-/* (longshot) the crash report's lines (host/mkw_glue.c) for the guest memory [lo, hi) of register `reg`: the programs that had it bound
-   as a storage buffer they write, the last bound first, at most two (vk_api.h mkwvk_gpu_writers_fn). An object the GPU wrote over
+/* (longshot) the crash report's lines (host/host_glue.c) for the guest memory [lo, hi) of register `reg`: the programs that had it bound
+   as a storage buffer they write, the last bound first, at most two (vk_api.h lsvk_gpu_writers_fn). An object the GPU wrote over
    looks like any other crash on a bad pointer. No lock: the thread that crashed asks */
 void hos_log_gpu_writers(const char *reg, uint64_t lo, uint64_t hi) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&gpu_writers_fn, NULL, NULL);
     if (!f) return;
-    MkwVkGpuWriter w[2];
-    const int n = ((mkwvk_gpu_writers_fn)f)(lo, hi, w, 2);
+    LsVkGpuWriter w[2];
+    const int n = ((lsvk_gpu_writers_fn)f)(lo, hi, w, 2);
     for (int i = 0; i < n; i++)
         hos_log("CRASH: the GPU could write the memory of %s (%#llx): program %016llx, storage buffer %#llx to %#llx%s, last bound "
                 "%llu frames ago, %llu times", reg, (unsigned long long)lo, (unsigned long long)w[i].program,
                 (unsigned long long)w[i].lo, (unsigned long long)w[i].hi, w[i].guessed ? " (a guessed length)" : "",
                 (unsigned long long)w[i].age, (unsigned long long)w[i].count);
 }
-/* (longshot) Third person: the head's newest pose for the game's camera (vk_api.h mkwvk_headset_head_fn): its number in *pose,
+/* (longshot) Third person: the head's newest pose for the game's camera (vk_api.h lsvk_headset_head_fn): its number in *pose,
    and in out its turn (x y z w), place (x y z, metres) and the lens both eyes fit in (half-width, half-height in tangents).
    1 filled, 0 none (no renderer yet, an older one, the View not Third person, no session running). Any thread */
 int hos_headset_head(uint64_t *pose, float out[9]) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_head_fn, NULL, NULL);
-    MkwVkHeadsetHead h;
-    if (!f || !((mkwvk_headset_head_fn)f)(&h)) return 0;
+    LsVkHeadsetHead h;
+    if (!f || !((lsvk_headset_head_fn)f)(&h)) return 0;
     *pose = h.pose;
     for (int i = 0; i < 4; i++) out[i] = h.turn[i];
     for (int i = 0; i < 3; i++) out[4 + i] = h.place[i];
@@ -1152,10 +1152,10 @@ int hos_headset_head(uint64_t *pose, float out[9]) {
     return 1;
 }
 /* (longshot) the scene camera now copied for the GPU was drawn with pose (0: none), its projection's P00 and P11
-   (vk_api.h mkwvk_headset_drawn_fn). Any thread */
+   (vk_api.h lsvk_headset_drawn_fn). Any thread */
 void hos_headset_drawn(uint64_t pose, float p00, float p11) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_drawn_fn, NULL, NULL);
-    if (f) ((mkwvk_headset_drawn_fn)f)(pose, p00, p11);
+    if (f) ((lsvk_headset_drawn_fn)f)(pose, p00, p11);
 }
 void rx_resize(int width, int height) { vk ? vk->resize(width, height) : wgr_resize(width, height); }
 const char *rx_describe(void) { return vk ? vk->describe() : wgr_describe(); }
@@ -1195,7 +1195,7 @@ static void control_picture_note(const nvn_tex *t, const int crop[4]) {
 }
 
 /* (#2434) the game's settings as a typed snapshot; what only the renderer knows. The renderer is of this host's version
-   (mkwvk_init refuses another), so no member here checks a version: MKWVK_API_VERSION is a hash, never ordered */
+   (lsvk_init refuses another), so no member here checks a version: LSVK_API_VERSION is a hash, never ordered */
 int rx_settings_apply(const LsSettings *now, const LsSettings *at_start) {
     return vk && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
 }
@@ -1221,7 +1221,7 @@ void rx_clipboard_put(const char *utf8, size_t len) {
     host_clipboard_put(utf8, len);
 }
 int rx_startup_view(LsStartupView *out) {
-    const MkwVkRenderer *const r = (const MkwVkRenderer *)InterlockedCompareExchangePointer(&startup_renderer, NULL, NULL);
+    const LsVkRenderer *const r = (const LsVkRenderer *)InterlockedCompareExchangePointer(&startup_renderer, NULL, NULL);
     return r && r->startup_view ? r->startup_view(out) : 0;
 }
 int rx_frame_stats(LsFrameStats *out, int detail) {
@@ -1301,13 +1301,13 @@ void rx_nvn_present_trial(const nvn_tex *t, const int crop[4], uint64_t generati
 int hos_dlss_jitter_clip(uint64_t projection, float out[2]) {
     static SRWLOCK lock = SRWLOCK_INIT;
     static LONG at = -1;
-    static MkwVkJitter jitter;
-    MkwVkJitter sample;
+    static LsVkJitter jitter;
+    LsVkJitter sample;
     AcquireSRWLockExclusive(&lock);
     const LONG frame = presents;
     if (frame != at) {   /* (asked once a frame: the renderer's lock is not taken for every view) */
         at = frame;
-        jitter = (MkwVkJitter){0};
+        jitter = (LsVkJitter){0};
         if (vk && vk->jitter_sample) vk->jitter_sample(&jitter);
     }
     sample = jitter;
@@ -1555,7 +1555,7 @@ int rx_control_game_setting_set(const char *key, int value, HosControlSetting *o
     }
     return 0;
 }
-int rx_control_turf_stats(MkwVkTurfStats *out) {
+int rx_control_turf_stats(LsVkTurfStats *out) {
     return vk && vk->turf_stats && vk->turf_stats(out);
 }
 void rx_nvn_event_signal(uint64_t gpu, uint32_t value) {

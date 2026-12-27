@@ -3,7 +3,7 @@
 // thread (a long frame); Off and DLSS FG making none let it go.
 #include "check.h"
 #include "std_all.h"
-namespace mkwvk {
+namespace lsvk {
 std::atomic<int> auto_dlss_settled{-1};   // (framegen_auto_dlss_update's: -1 not Auto, 0 not DLSS FG's, 1, else DLSS-G's M)
 #include "cut/fg_auto_dlss_back.inc"
 bool made = false;   // (DLSS-G's feature, as vk_dlss.cpp holds it)
@@ -15,8 +15,8 @@ int swapchain_framegen() { const int s = auto_dlss_settled.load(); return s >= 2
 void present_idle() {
 #include "cut/fg_auto_dlss_idle.inc"
 }
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 static void at(int settled) {   // (as framegen_auto_dlss_update leaves it: Auto ran DLSS-G at 2x before this 1)
     auto_dlss_settled.store(settled);
     if (settled >= 2) auto_dlss_back.store(true); else if (settled <= 0) auto_dlss_back.store(false);

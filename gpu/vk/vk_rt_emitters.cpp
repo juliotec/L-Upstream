@@ -17,7 +17,7 @@
 #include "vk_rt_emit.h"
 #include "vk_texture.h"
 
-namespace mkwvk::rt::emitters {
+namespace lsvk::rt::emitters {
 namespace {
 
 struct State {
@@ -289,4 +289,4 @@ uint64_t grid_bytes() { return rt_grid::buffer_bytes(rt_grid::Params{}); }
 
 uint32_t in_grid() { return st().book.count(); }
 
-}   // namespace mkwvk::rt::emitters
+}   // namespace lsvk::rt::emitters

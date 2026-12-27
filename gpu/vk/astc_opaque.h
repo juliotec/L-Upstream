@@ -18,8 +18,8 @@
 
 namespace astc_opaque {
 
-using mkwvk::texdecode::kAstcGray;
-using mkwvk::texdecode::kAstcOpaque;
+using lsvk::texdecode::kAstcGray;
+using lsvk::texdecode::kAstcOpaque;
 
 /// All 16 bytes zero: no block an encoder writes (a reserved mode); the padding of a layout, or an error block
 inline bool block_zero(const uint8_t* b) {
@@ -35,7 +35,7 @@ inline bool block_zero(const uint8_t* b) {
 inline uint32_t blocks_kinds(const uint8_t* p, size_t bytes, uint32_t bw, uint32_t bh, uint32_t want, bool& any) {
     for (size_t at = 0; at + 16 <= bytes && want; at += 16) {
         if (block_zero(p + at)) continue;
-        want = mkwvk::texdecode::astc_block_kind(p + at, bw, bh, want);
+        want = lsvk::texdecode::astc_block_kind(p + at, bw, bh, want);
         any = true;
     }
     return want;

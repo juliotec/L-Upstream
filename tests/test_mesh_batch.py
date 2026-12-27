@@ -160,7 +160,7 @@ def source_checks():
     require("X(vkCmdExecuteCommands)" in (VK / "vk_loader.h").read_text(encoding="utf-8"), "vk_loader.h: vkCmdExecuteCommands not loaded")
     # (RX_VK_RECORDER: the call is carried in order with the rest, though a batch is not made while the recorder is on)
     require("A(vkCmdExecuteCommands)" in (VK / "vk_recorder.h").read_text(encoding="utf-8")
-            and "#define vkCmdExecuteCommands(...) (::mkwvk::note_work(), ::mkwvk::rec::rx_vkCmdExecuteCommands(__VA_ARGS__))"
+            and "#define vkCmdExecuteCommands(...) (::lsvk::note_work(), ::lsvk::rec::rx_vkCmdExecuteCommands(__VA_ARGS__))"
             in (VK / "vk_work.h").read_text(encoding="utf-8"), "vk_recorder.h / vk_work.h: vkCmdExecuteCommands not carried")
     require("draw_mesh_batch_report(when, 120.0);" in (VK / "vk_replay.cpp").read_text(encoding="utf-8"),
             "vk_replay.cpp: the vk: mesh batch line not with the frame statistics")

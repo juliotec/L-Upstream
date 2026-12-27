@@ -9,7 +9,7 @@
 #include <tuple>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 using UploadRanges = std::vector<std::pair<uint64_t, uint64_t>>;
 
 // Both history indexes walk disjoint spans in address order.
@@ -207,4 +207,4 @@ public:
         return newest;
     }
 };
-}  // namespace mkwvk
+}  // namespace lsvk

@@ -1,7 +1,7 @@
 // (tex_desc_memo.cpp's stand-ins for the headers tex_desc_memo.h includes)
 #pragma once
 #include <cstdint>
-namespace mkwvk {
+namespace lsvk {
 constexpr int kNvnStages = 8;
 struct nvn_p_bind_buf { uint64_t addr = 0; uint64_t size = 0; };
 struct NvnState {

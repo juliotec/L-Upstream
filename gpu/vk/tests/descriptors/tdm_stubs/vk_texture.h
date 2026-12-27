@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-namespace mkwvk {
+namespace lsvk {
 struct Texture {
     uint32_t id = 0;
     bool gpu_written = false;
@@ -8,4 +8,4 @@ struct Texture {
     uint32_t levels = 1;
     uint32_t touched_epoch = 0;
 };
-} // namespace mkwvk
+} // namespace lsvk

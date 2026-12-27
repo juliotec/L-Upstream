@@ -14,7 +14,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::ram_budget {
+namespace lsvk::ram_budget {
 
 /// The game and the system in play, with none of the three (MB). On a 16 GB laptop (RTX 3060 6 GB, CachyOS, 15832 MB, memtour.py
 /// over 8 areas) the RAM left available fell to 3.1-3.4 GB, and ray tracing all on takes ~1 GB more (the game's cgroup peak
@@ -51,4 +51,4 @@ constexpr Plan plan(uint32_t ram_mb, uint32_t pcache_mb, bool marker, uint32_t s
     return p;
 }
 
-}  // namespace mkwvk::ram_budget
+}  // namespace lsvk::ram_budget

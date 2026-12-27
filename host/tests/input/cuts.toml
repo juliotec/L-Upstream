@@ -160,7 +160,7 @@ name = "a cancellation from a skipped tick arrives after the new button"
 replace = [["played == MOVIE_PLAY_PAD ? given.pause_cancel : 0", "played == MOVIE_PLAY_PAD && given.pause_cancel"]]
 
 [input_glue]
-source = "host/mkw_glue.c"
+source = "host/host_glue.c"
 parts = [{block = "uint64_t hos_title_input("}, {block = "uint64_t hos_frame_step_buttons("}]
 
 [input_left_stick]
@@ -241,7 +241,7 @@ parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", 
 # (batch 31-32: an SDL key-down reaches the key press queue on Linux)
 [kpq_api]
 source = "gpu/vk/vk_api.h"
-parts = [{between = ["enum { MKW_VK_KEY_PRESS_OWN", "\n"]}, {block = "static inline int mkw_vk_key_press_counts("}]
+parts = [{between = ["enum { LS_VK_KEY_PRESS_OWN", "\n"]}, {block = "static inline int ls_vk_key_press_counts("}]
 
 [kpq_queue]
 source = "host/rx_backend.c"

@@ -8,7 +8,7 @@
 #include <span>
 
 #include "gpu/vk/texdecode/texdecode.h"
-namespace texdecode = mkwvk::texdecode;
+namespace texdecode = lsvk::texdecode;
 
 #include "cut/tex_astc_nvn_srgb.inc"
 

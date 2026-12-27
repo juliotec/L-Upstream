@@ -65,7 +65,7 @@ TEST_CASE("the headset session's queue stalled: the close's idle wait is the ren
 }
 
 TEST_CASE("the retirement follows the probe's close, presentation and the queue's locks") {
-  const std::string close = src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void mkwvk_close_asked(void) {");
+  const std::string close = src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void lsvk_close_asked(void) {");
   const std::string sl = src_block(read_repo_file("gpu/vk/vk_dlssg.cpp"), "bool dlssg_shutdown() {\n");
   const size_t retire = close.find("present_probe_retire();"), sl_retire = sl.find("present_probe_retire();");
   REQUIRE(retire != std::string::npos);

@@ -69,14 +69,14 @@
 
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 // (longshot, a stutter: built through the pipeline cache kept across runs, with the turn and Intel's gate the game's
 // compute pipelines take. Made with none, each pass was compiled again at every start, on the render thread, inside the
 // first frame that wanted it)
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp)
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 namespace {
 
 constexpr uint32_t kLightBlock = 0x4240;           // (the fragment stage's light block, by its size: docs/dev/reference/ray-tracing.md)
@@ -901,4 +901,4 @@ void refl_after_dispatch(VkCommandBuffer cmd, const NvnState&, const Program&) {
     show(cmd, k);
 }
 
-} // namespace mkwvk::rt
+} // namespace lsvk::rt

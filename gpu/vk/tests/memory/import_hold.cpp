@@ -1,7 +1,7 @@
 // A failed host-memory import is not retried until its hold expires, and the holds are capped (import_hold.h, issue 218).
 #include "check.h"
 #include "gpu/vk/import_hold.h"
-using H = mkwvk::ImportHolds;
+using H = lsvk::ImportHolds;
 
 TEST_CASE("a failed import is held for its gap") {
     H h;

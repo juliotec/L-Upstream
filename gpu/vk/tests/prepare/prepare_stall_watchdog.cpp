@@ -17,14 +17,14 @@ static void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::millis
 // bound below is in the watchdog's seconds, a quarter of real ones)
 static constexpr int64_t kClockScale = 4;
 static void sleep_ms(unsigned ms) { Sleep((unsigned)(ms / kClockScale)); }
-struct MkwVkHost { void (*log)(const char*); void (*log_flush)(void); };
+struct LsVkHost { void (*log)(const char*); void (*log_flush)(void); };
 int64_t steady_ms();   // (cut/stall_log.inc, on the watchdog's clock)
 // (each line says when, in the watchdog's ms after the case began: the check times a stop inside the case, not around its process)
 static int64_t case_t0;
 static void host_log(const char* s) { std::printf("[log %lld] %s\n", (long long)(steady_ms() - case_t0), s); std::fflush(stdout); }
 static void host_flush() { std::fflush(stdout); }
-static const MkwVkHost host_v{host_log, host_flush};
-const MkwVkHost* host = &host_v;
+static const LsVkHost host_v{host_log, host_flush};
+const LsVkHost* host = &host_v;
 static int faults;
 static bool left, compiling, long_compiles, ends_when_asked;
 static std::atomic<bool> saving{false};

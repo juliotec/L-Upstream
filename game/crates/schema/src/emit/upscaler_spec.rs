@@ -431,7 +431,7 @@ pub fn cpp(table: &UpscalerTable) -> String {
     s.push_str("#include <cstddef>\n");
     s.push_str("#include <cstdint>\n\n");
     s.push_str("#include \"scale_twelfth.h\"\n\n");
-    s.push_str("namespace mkwvk::upscaler_spec {\n\n");
+    s.push_str("namespace lsvk::upscaler_spec {\n\n");
 
     s.push_str("enum class Upscaler : uint8_t {\n");
     for (idx, sp) in table.specs.iter().enumerate() {
@@ -580,7 +580,7 @@ pub fn cpp(table: &UpscalerTable) -> String {
          \x20   }\n\
          \x20   return static_cast<int>(spec.drs_min_twelfth);\n\
          }\n\n\
-         } // namespace mkwvk::upscaler_spec\n",
+         } // namespace lsvk::upscaler_spec\n",
     );
     s
 }

@@ -41,7 +41,7 @@ struct Info {
 };
 }   // namespace Shader
 
-namespace mkwvk {
+namespace lsvk {
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 std::vector<std::string> lines;   // (every log line, with its level)
 void logv(LogLevel level, const char* fmt, va_list ap) {
@@ -184,9 +184,9 @@ void site_indexed(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology top
 void site_plain(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo, const DrawArgs& d) {
 /* CUT_SITE_PLAIN */
 }
-}   // namespace mkwvk
+}   // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 namespace {
 int failures = 0, checks = 0;
 void expect(bool ok, const std::string& what) {

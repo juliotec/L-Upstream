@@ -5,7 +5,7 @@
 #include "std_all.h"
 #include <exception>
 #include <fstream>
-namespace shot_publish = mkwvk::shot_publish;
+namespace shot_publish = lsvk::shot_publish;
 using shot_publish::no_replace;
 using shot_publish::Result;
 void logf(const char*, ...) {}

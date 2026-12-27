@@ -59,10 +59,10 @@
 #include "vk_progcache.h"   // (program_cache_publish: the prepare run's end)
 #include "mesh_mode.h"
 #include "vk_perf.h"   // (PerfInstr: RX_VK_PERF_LINES, RX_VK_GPU_TIMELINE)
-#include "gpu_writers.h"     // (mkwvk_gpu_writers)
+#include "gpu_writers.h"     // (lsvk_gpu_writers)
 #include "pc_sleep.h"      // (how long ago the PC restarted, said at the start)
 #include "fault_place.h"   // (addr_report: the driver's word of each object's GPU addresses)
-#include "crash_markers.h"   // (mkwvk_close_asked: a close is not a crash)
+#include "crash_markers.h"   // (lsvk_close_asked: a close is not a crash)
 #include "prepare_journal.h"   // (kExitEntryLimit: the journalled preparation's exit status for one entry past its limit)
 #include "vk_fps.h"
 #include "memory_priority.h"
@@ -80,7 +80,7 @@ extern char** environ;
 #if defined(__APPLE__)
 #include "metal_archive.h"
 #include "precompile_handoff.h"   // (the compile board: the giant compiles in flight, which the archives' saver waits for)
-namespace mkwvk {
+namespace lsvk {
 precompile_handoff::Board& compile_board();   // (vk_draw.cpp)
 extern int64_t presents_now;                  // (vk_replay.cpp: the game's presents so far)
 }
@@ -103,30 +103,30 @@ static metal_archive::Archives& metal_archives = *new metal_archive::Archives;
 // (what the archives wait on: their saver while a giant compile is in flight or the game is in play; their adds from the game's
 // first frame on, when pipelines are only looked up)
 static const metal_archive::Gate metal_archive_gate{
-    [] { return mkwvk::compile_board().giants(); },
-    [] { return __atomic_load_n(&mkwvk::presents_now, __ATOMIC_RELAXED) > 0; }};
+    [] { return lsvk::compile_board().giants(); },
+    [] { return __atomic_load_n(&lsvk::presents_now, __ATOMIC_RELAXED) > 0; }};
 #endif
 
 bool load_global() {
     // (longshot: NVIDIA DLSS Frame Generation through Streamline, vk_dlssg.cpp) NVIDIA Streamline's loader in place of
     // vulkan-1.dll's when the rows as saved ask DLSS FG for frames and it started: it hooks the instance, the device, the
     // swapchain and the present, and gives vulkan-1.dll's own for the rest. Null in a build without it
-    get_instance_proc = mkwvk::dlssg_load();
+    get_instance_proc = lsvk::dlssg_load();
 #if defined(__APPLE__)
-    if (!mkwvk::host->vulkan_library) {
-        mkwvk::logf("vk: missing macOS host Vulkan library callback");
+    if (!lsvk::host->vulkan_library) {
+        lsvk::logf("vk: missing macOS host Vulkan library callback");
         return false;
     }
-    HMODULE m = mkwvk::host->vulkan_library();
+    HMODULE m = lsvk::host->vulkan_library();
     if (!m) return false;
     get_instance_proc = (PFN_vkGetInstanceProcAddr)(void*)GetProcAddress(m, "vkGetInstanceProcAddr");
-    if (!get_instance_proc) mkwvk::logf("vk: Vulkan library is missing vkGetInstanceProcAddr");
+    if (!get_instance_proc) lsvk::logf("vk: Vulkan library is missing vkGetInstanceProcAddr");
 #elif defined(_WIN32)
     // Windows Vulkan shims can intercept the executable's imports but miss calls from this DLL.
     if (get_instance_proc) {
         // (Streamline loads vulkan-1.dll itself)
-    } else if (mkwvk::host && mkwvk::host->vulkan_loader_proc) {
-        get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(mkwvk::host->vulkan_loader_proc());
+    } else if (lsvk::host && lsvk::host->vulkan_loader_proc) {
+        get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(lsvk::host->vulkan_loader_proc());
     } else {
         // Older hosts leave System32 loader resolution to the renderer. The loader chooses the drivers in use.
         HMODULE m = LoadLibraryExA("vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -144,10 +144,10 @@ bool load_global() {
 #undef VKX_LOAD
 #if defined(__APPLE__)
     if (!vkEnumerateInstanceExtensionProperties) {
-        mkwvk::logf("vk: Vulkan library is missing vkEnumerateInstanceExtensionProperties");
+        lsvk::logf("vk: Vulkan library is missing vkEnumerateInstanceExtensionProperties");
         return false;
     }
-    if (!vkCreateInstance) mkwvk::logf("vk: Vulkan library is missing vkCreateInstance");
+    if (!vkCreateInstance) lsvk::logf("vk: Vulkan library is missing vkCreateInstance");
 #endif
     return vkCreateInstance != nullptr;
 }
@@ -166,7 +166,7 @@ void load_device(VkDevice device) {
 }
 } // namespace vkx
 
-namespace mkwvk {
+namespace lsvk {
 
 bool predicted_complete();   // vk_draw.cpp: completion of explicit All preparation, including zero keys
 
@@ -195,7 +195,7 @@ int fullscreen_mode_key() {
 #endif
 }
 std::vector<gpu_choice::Card> gpu_device_cards;
-const MkwVkHost* host;
+const LsVkHost* host;
 
 std::string options_path() {
     if (host && host->options_path) {
@@ -281,7 +281,7 @@ int vrs_base_mode() {
     const int32_t s = (dev.vrs_attach && dev.vrs_attach_storage)
                           ? settings_now().variable_rate_shading
                           : settings_start().variable_rate_shading;
-    return mkwvk::vrs_adaptive::mode_from_setting(s, dev.device != VK_NULL_HANDLE, caps_ok);
+    return lsvk::vrs_adaptive::mode_from_setting(s, dev.device != VK_NULL_HANDLE, caps_ok);
 }
 
 bool vrs_attach_overlay_ready() {
@@ -374,7 +374,7 @@ int vrs_base_preset() {
     const int32_t s = (dev.vrs_attach && dev.vrs_attach_storage)
                           ? settings_now().variable_rate_shading
                           : settings_start().variable_rate_shading;
-    return mkwvk::vrs_adaptive::preset_from_setting(s);
+    return lsvk::vrs_adaptive::preset_from_setting(s);
 }
 
 const char* vrs_preset_name(int preset) {
@@ -392,7 +392,7 @@ int64_t steady_ms() {
 }
 std::atomic<int> native_zstd_default{0};
 static int parse_wb_cpu_words_fast_env() {
-    return mkwvk::wb_cpu_words_fast::parse_mode_value(getenv("RX_VK_WB_CPU_WORDS_FAST"));
+    return lsvk::wb_cpu_words_fast::parse_mode_value(getenv("RX_VK_WB_CPU_WORDS_FAST"));
 }
 int wb_cpu_words_fast_mode() {
     static const int env = parse_wb_cpu_words_fast_env();
@@ -425,13 +425,13 @@ void logf_at(LogLevel level, const char* fmt, ...) {
 // (longshot, issue 1280) The renderer's C++ allocations at Windows' commit limit (RAM plus the page file full). operator new gets
 // nothing from malloc and throws std::bad_alloc; nothing catches it (often nothing can: the unwind itself fails on its way up,
 // 0xc00000ff), and the game ends with exception 0x20474343, "An unexpected error", with no wait and no out-of-memory notice.
-// The host's own allocations wait there (host/mkw_glue.c hos_alloc_failed); this is the same for the renderer's.
-// new_refused is the renderer's new_handler (mkwvk_init): operator new calls it each time malloc refuses and tries again when it
+// The host's own allocations wait there (host/host_glue.c hos_alloc_failed); this is the same for the renderer's.
+// new_refused is the renderer's new_handler (lsvk_init): operator new calls it each time malloc refuses and tries again when it
 // returns. It returns after 50 ms, for up to 5 s, while the textures give commit back; then the host's out-of-memory line and
-// notice, and the game stops (MkwVkHost out_of_memory, version 28; an older host: thrown). A refusal more than
+// notice, and the game stops (LsVkHost out_of_memory, version 28; an older host: thrown). A refusal more than
 // kNewApartMs after this thread's last try is a new one, with a whole wait of its own. In a NewNothrow scope (vk_new.h) it
 // throws at once: that nothrow new's caller has a fallback for its null.
-// HOS_TEST_ALLOC_REFUSE=<text> (host/mkw_glue.c's test) whose text is in kNewWhat: at the 600th present one allocation too large
+// HOS_TEST_ALLOC_REFUSE=<text> (host/host_glue.c's test) whose text is in kNewWhat: at the 600th present one allocation too large
 // for any PC is asked for, to see the wait, the line, the notice and the stop in a run (new_refuse_test)
 static constexpr int kNewTries = 100;            // (100 x 50 ms: 5 s, as the host's hos_alloc_failed and commit_wait)
 static constexpr int kNewTryMs = 50;
@@ -581,7 +581,7 @@ bool create_instance() {
     setenv("shader_spilling_rate", "2", 0);
 #endif
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "mkw-recomp";
+    app.pApplicationName = "Longshot";   // (as build-core's vulkan.rs: a driver may key its cache by it)
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
@@ -2416,7 +2416,7 @@ void prepare_supervised() {
 // (precompile_run): a minute and more, before the game's first frame. They run on a thread of their own while this one, the
 // renderer's start, shows the window at once with what they are doing on it, and keeps it shown and sized; on Windows it is also
 // the window's thread, and handles its messages meanwhile (it would not answer otherwise). Closing the window stops them
-// (mkwvk_close_asked): what was made is kept, the next start goes on from there. A start without a window
+// (lsvk_close_asked): what was made is kept, the next start goes on from there. A start without a window
 // (offscreen) prepares all of it before anything else (and a console with the count on Windows)
 std::atomic<int> prep_stage{0};   // 0 the programs, 1 the pipelines the notes predict (a first start), 2 the noted pipelines
 std::atomic<size_t> prep_done{0}, prep_total{0};
@@ -2426,7 +2426,7 @@ std::atomic<bool> prep_skip[3]{};
 std::atomic<bool> prep_running{false}, prep_finished{false};
 HANDLE prep_ended = nullptr;
 #ifndef _WIN32
-const MkwVkWindow* prep_window = nullptr;   // (its size)
+const LsVkWindow* prep_window = nullptr;   // (its size)
 #endif
 void prep_progress(size_t done, size_t total) {
     prep_done.store(done, std::memory_order_relaxed);
@@ -2782,7 +2782,7 @@ bool open_window_surface(bool log_failure) {
     si.hwnd = main_window;
     if (!IsWindow(main_window) || vkCreateWin32SurfaceKHR(dev.instance, &si, nullptr, &surface) != VK_SUCCESS) return false;
 #else
-    const MkwVkWindow* w = prep_window;
+    const LsVkWindow* w = prep_window;
     if (!w || !w->create_surface(w->window, (void*)dev.instance, (void*)&surface)) {
         if (log_failure)
             logf("vk: SDL_Vulkan_CreateSurface failed; check SDL_VIDEODRIVER and the Vulkan window-system extensions");
@@ -2853,7 +2853,7 @@ void auto_profile() {
         if (!main_window && dm.dmDisplayFrequency > 1) hw.refresh_hz = (int)dm.dmDisplayFrequency;   // (as display_refresh_mhz)
     }
 #else
-    const MkwVkWindow* w = (const MkwVkWindow*)main_window;
+    const LsVkWindow* w = (const LsVkWindow*)main_window;
     if (w && w->version >= 3 && w->desktop_size) w->desktop_size(w->window, &hw.screen_w, &hw.screen_h);
 #endif
     if (main_window || !hw.refresh_hz) hw.refresh_hz = (display_refresh_mhz() + 500) / 1000;
@@ -2864,7 +2864,7 @@ void auto_profile() {
 #ifdef _WIN32
 // (longshot, #2348) AMD Windows drivers can transiently return VK_ERROR_UNKNOWN (-13) from
 // vkGetPhysicalDeviceSurfaceCapabilitiesKHR right after window/surface creation. Retry bounded
-// (3 x 50 ms) on startup only, releasing present_image_mu across the sleep so mkwvk_close_asked
+// (3 x 50 ms) on startup only, releasing present_image_mu across the sleep so lsvk_close_asked
 // is never stalled and checking dev.closing on every attempt.
 bool create_startup_swapchain(uint32_t width, uint32_t height) {
     constexpr int kMaxRetries = 3;
@@ -2923,10 +2923,10 @@ int start(void* hwnd) {
     // on every attempt — a window already closing gets no chain.
     if (!create_startup_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;
 #else
-    const MkwVkWindow* w = (const MkwVkWindow*)hwnd;
+    const LsVkWindow* w = (const LsVkWindow*)hwnd;
     prep_window = w;
-    if (w->version < 1 || w->version > MKWVK_WINDOW_VERSION) {   // (1: no refresh_mhz)
-        logf("vk: unsupported SDL window bridge version %u (expected %u)", w->version, MKWVK_WINDOW_VERSION);
+    if (w->version < 1 || w->version > LSVK_WINDOW_VERSION) {   // (1: no refresh_mhz)
+        logf("vk: unsupported SDL window bridge version %u (expected %u)", w->version, LSVK_WINDOW_VERSION);
         return 0;
     }
     if (!open_window_surface(true)) return 0;
@@ -2937,7 +2937,7 @@ int start(void* hwnd) {
         return 0;
     }
     {
-        // (longshot) the close (mkwvk_close_asked) can be asked while the renderer is still coming
+        // (longshot) the close (lsvk_close_asked) can be asked while the renderer is still coming
         // up: SDL runs it on the window's thread. present_image's guard covers presents, but the
         // initial chain is made here, outside any present — so take the same lock the close takes
         // and check its flag, the same order present_image uses (present_image_mu, then present_mu
@@ -2971,7 +2971,7 @@ const char* describe() {
     return d.c_str();
 }
 
-MkwVkRenderer table;
+LsVkRenderer table;
 
 } // namespace
 /// (longshot) The shaders are being prepared (the start-up screen): the performance summary's "map" then (perf_report.cpp)
@@ -2980,7 +2980,7 @@ bool shaders_preparing() { return prep_running.load(std::memory_order_relaxed); 
 void prepare_compiled() { prepare_compiled_seen(); }
 /// (vk_internal.h: the CPU at work, as the watchdog above last saw it; false where no watchdog runs, a game start)
 bool prepare_compiler_busy() { return prepare_cpu_busy.load(std::memory_order_relaxed); }
-} // namespace mkwvk
+} // namespace lsvk
 
 // (longshot) The programs that had guest [lo, hi) bound as a storage buffer they write, the last bound first (gpu_writers.h), for
 // the crash report (host/rx_backend.c hos_log_gpu_writers). Looked up by name. The thread that crashed calls it: no lock, no
@@ -2991,7 +2991,7 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-int mkwvk_gpu_writers(uint64_t lo, uint64_t hi, MkwVkGpuWriter* out, int max) {
+int lsvk_gpu_writers(uint64_t lo, uint64_t hi, LsVkGpuWriter* out, int max) {
     gpu_writers::Writer found[8];
     const int n = gpu_writers::table.find(lo, hi, found, max < 8 ? max : 8);
     const uint64_t newest = gpu_writers::table.newest_frame();
@@ -3015,8 +3015,8 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-void mkwvk_close_asked(void) {
-    using namespace mkwvk;
+void lsvk_close_asked(void) {
+    using namespace lsvk;
     // (before anything that takes time: the caches' saves below and the 10 s for the workers, with the window not answering. A
     // player who quits again then ends the process (Force Quit, End task), and so does the system at a log-out: that end comes
     // after a quit, and must not count as a crash either)
@@ -3116,29 +3116,29 @@ void mkwvk_close_asked(void) {
     if (had) logf("vk: the window is closing: the swapchain is let go with its images (what the compositor needs back for its final frames)");
 }
 
-static MkwVkHost host_storage;
+static LsVkHost host_storage;
 
-static const MkwVkRenderer* init_body(const MkwVkHost* h);
+static const LsVkRenderer* init_body(const LsVkHost* h);
 extern "C"
 #ifdef _WIN32
 __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-const MkwVkRenderer* mkwvk_init(const MkwVkHost* h) {
+const LsVkRenderer* lsvk_init(const LsVkHost* h) {
     try {
         return init_body(h);
     } catch (const std::exception& e) {
-        mkwvk::cxx_escape::escaped("mkwvk_init", e);   // (said, then the game stops; before the hooks are set, on stderr)
+        lsvk::cxx_escape::escaped("lsvk_init", e);   // (said, then the game stops; before the hooks are set, on stderr)
     }
 }
-/// mkwvk_init's work, behind its catch
-static const MkwVkRenderer* init_body(const MkwVkHost* h) {
-    using namespace mkwvk;
+/// lsvk_init's work, behind its catch
+static const LsVkRenderer* init_body(const LsVkHost* h) {
+    using namespace lsvk;
     if (!h) return nullptr;
     // (the host and the renderer are built together: one version, never another's)
-    if (h->version != MKWVK_API_VERSION) {
-        std::fprintf(stderr, "vk: host version mismatch: host has %u, expected %u\n", h->version, MKWVK_API_VERSION);
+    if (h->version != LSVK_API_VERSION) {
+        std::fprintf(stderr, "vk: host version mismatch: host has %u, expected %u\n", h->version, LSVK_API_VERSION);
         return nullptr;
     }
     host_storage = *h;
@@ -3187,7 +3187,7 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     // frame, and in play are let go. Without it, opening them only delays the first frame: 316 archives, 17 GB, took 239 s on an
     // M4 Max for 5 pipelines looked up, and each precompile added more)
     // (a --prepare-shaders run precompiles whatever RX_VK_PRECOMPILE says: its archives too)
-    if (precompile_wanted() || env_on("LONGSHOT_PREPARE_ONLY")) metal_archive::begin(vkx::metal_archives, mkwvk::logf, vkx::metal_archive_gate);
+    if (precompile_wanted() || env_on("LONGSHOT_PREPARE_ONLY")) metal_archive::begin(vkx::metal_archives, lsvk::logf, vkx::metal_archive_gate);
     else logf("vk: Metal binary archives: not opened (the precompile is off: RX_VK_PRECOMPILE=1 opens them)");
     logf("vk: the renderer's threads start with %zu MiB of stack (thread_stack.h; a macOS thread's own is 512 KiB)",
          thread_stack::kBytes >> 20);
@@ -3202,8 +3202,8 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     device_policy_log(dev.policy, dev.facts, [](const char* line) { logf("%s", line); });
     // (the crash report's facts, as the bug report words them: builder/crates/crash/src/facts.rs reads the last of each)
     logf("report: gpu %s", device_report_text().c_str());
-    logf("report: cpu %s", mkwvk::bug_report::cpu_text().c_str());
-    logf("report: os %s", mkwvk::bug_report::os_text().c_str());
+    logf("report: cpu %s", lsvk::bug_report::cpu_text().c_str());
+    logf("report: os %s", lsvk::bug_report::os_text().c_str());
     // (a GPU driver can stay broken from an earlier run's failure until the PC restarts: whether it did since is here, pc_sleep.h)
     if (pc_sleep::Times t; pc_sleep::read(t)) logf("vk: %s", pc_sleep::restart_text(t).c_str());
     if (!dev.mesh_shader && !dev.mesh_fallback) {
@@ -3230,7 +3230,7 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     return &table;
 }
 
-namespace mkwvk {
+namespace lsvk {
 HWND app_window() { return main_window; }   // (longshot: the Insert menu's Fullscreen row)
 
 /// (longshot) The refresh rate of the display the window is on, in mHz; 0 when not known (frame generation's Auto). Asked
@@ -3256,10 +3256,10 @@ int display_refresh_mhz() {
         mhz = (dm.dmDisplayFrequency + 1) % 6 == 0 ? (int)((dm.dmDisplayFrequency + 1) * 1000000ull / 1001)
                                                     : (int)dm.dmDisplayFrequency * 1000;
 #else
-    const MkwVkWindow* w = (const MkwVkWindow*)main_window;
+    const LsVkWindow* w = (const LsVkWindow*)main_window;
     if (w && w->version >= 2 && w->refresh_mhz) mhz = w->refresh_mhz(w->window);
 #endif
     cached.store(mhz, std::memory_order_relaxed);
     return mhz;
 }
-} // namespace mkwvk
+} // namespace lsvk

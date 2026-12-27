@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::target_overlap {
+namespace lsvk::target_overlap {
 
 /// What newer render targets drew over of a render target's storage [lo, hi), last used at frame `last_used`, added up. One
 /// counts when it starts elsewhere (the same start is drawn_over's own case), is not inside it (a view of a part of it) and
@@ -41,4 +41,4 @@ struct ShiftedOver {
     bool gone(bool layered) const { return layered ? most() : an_eighth(); }
 };
 
-} // namespace mkwvk::target_overlap
+} // namespace lsvk::target_overlap

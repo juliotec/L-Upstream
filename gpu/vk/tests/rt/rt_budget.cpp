@@ -6,7 +6,7 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace rt = mkwvk::rt;
+namespace rt = lsvk::rt;
 
 TEST_CASE("rt budget") {
     NEED("unknown", rt::default_blas_mb(0) == 768);

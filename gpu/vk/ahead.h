@@ -12,7 +12,7 @@
 #endif
 #include "vk_draw.h"
 #include "vk_state.h"
-namespace mkwvk {
+namespace lsvk {
 /// A moment's rest in a short wait for the other thread, on every CPU (LONGSHOT_PAUSE is x86's alone)
 inline void ahead_pause() {
 #if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))

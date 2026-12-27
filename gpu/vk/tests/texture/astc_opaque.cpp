@@ -11,14 +11,14 @@
 /// Every texel of the block decodes to alpha 255
 static bool decodes_opaque(const uint8_t* b, uint32_t bw, uint32_t bh) {
     uint8_t out[12 * 12 * 4];
-    if (!mkwvk::texdecode::astc_decode_block(b, bw, bh, false, out)) return false;
+    if (!lsvk::texdecode::astc_decode_block(b, bw, bh, false, out)) return false;
     for (uint32_t i = 0; i < bw * bh; i++)
         if (out[4 * i + 3] != 255) return false;
     return true;
 }
 
 TEST_CASE("which ASTC blocks are opaque or gray by their encoding") {
-    using mkwvk::texdecode::astc_block_opaque;
+    using lsvk::texdecode::astc_block_opaque;
     expect(astc_block_opaque(hand::make_void_extent(10, 200, 30, 0xFFFF).b, 6, 6), "an LDR void extent of alpha 0xFFFF");
     expect(astc_block_opaque(hand::make_void_extent(10, 200, 30, 0xFF00).b, 6, 6), "a void extent whose alpha decodes to 255");
     expect(!astc_block_opaque(hand::make_void_extent(10, 200, 30, 0xFE00).b, 6, 6), "a void extent of alpha 254");
@@ -68,13 +68,13 @@ TEST_CASE("which ASTC blocks are opaque or gray by their encoding") {
             const std::vector<uint8_t> img = hand::image_blocks(f[0], f[1], 8, 8, c);
             for (size_t at = 0; at + 16 <= img.size(); at += 16) {
                 const uint8_t* b = img.data() + at;
-                const uint32_t both = mkwvk::texdecode::astc_block_kind(b, f[0], f[1], 3);
-                expect((both & 1) == (mkwvk::texdecode::astc_block_kind(b, f[0], f[1], 1) & 1), "opaque asked alone or with gray");
-                expect((both & 2) == (mkwvk::texdecode::astc_block_kind(b, f[0], f[1], 2) & 2), "gray asked alone or with opaque");
+                const uint32_t both = lsvk::texdecode::astc_block_kind(b, f[0], f[1], 3);
+                expect((both & 1) == (lsvk::texdecode::astc_block_kind(b, f[0], f[1], 1) & 1), "opaque asked alone or with gray");
+                expect((both & 2) == (lsvk::texdecode::astc_block_kind(b, f[0], f[1], 2) & 2), "gray asked alone or with opaque");
                 if (!(both & 2)) continue;
                 grays++;
                 uint8_t out[12 * 12 * 4];
-                const bool ok = mkwvk::texdecode::astc_decode_block(b, f[0], f[1], false, out);
+                const bool ok = lsvk::texdecode::astc_decode_block(b, f[0], f[1], false, out);
                 bool gray = ok;
                 for (uint32_t i = 0; ok && i < f[0] * f[1]; i++)
                     gray = gray && out[4 * i] == out[4 * i + 1] && out[4 * i + 1] == out[4 * i + 2];
@@ -84,11 +84,11 @@ TEST_CASE("which ASTC blocks are opaque or gray by their encoding") {
     std::printf("astc_opaque: %d fixture blocks said gray, each decoding so\n", grays);
     for (uint32_t cem : {0u, 4u}) {   // (luminance, and luminance with alpha: gray whatever their values)
         const hand::Block blk = hand::make_ldr_block(6, 6, 1, 0, false, 0, cem, true, 7 + cem);
-        expect(mkwvk::texdecode::astc_block_kind(blk.b, 6, 6, 2) == 2, "a luminance mode is gray");
+        expect(lsvk::texdecode::astc_block_kind(blk.b, 6, 6, 2) == 2, "a luminance mode is gray");
     }
-    expect(mkwvk::texdecode::astc_block_kind(hand::make_void_extent(0x1010, 0x1010, 0x1010, 0x8000).b, 6, 6, 3) == 2,
+    expect(lsvk::texdecode::astc_block_kind(hand::make_void_extent(0x1010, 0x1010, 0x1010, 0x8000).b, 6, 6, 3) == 2,
            "a gray void extent with alpha: gray, not opaque");
-    expect(mkwvk::texdecode::astc_block_kind(hand::make_void_extent(0x1010, 0x2010, 0x1010, 0xFFFF).b, 6, 6, 3) == 1,
+    expect(lsvk::texdecode::astc_block_kind(hand::make_void_extent(0x1010, 0x2010, 0x1010, 0xFFFF).b, 6, 6, 3) == 1,
            "a coloured opaque void extent: opaque, not gray");
     expect(said > 0 && said < checked, "the fixture has both");
 

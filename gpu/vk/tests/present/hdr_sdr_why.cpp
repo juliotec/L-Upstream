@@ -38,7 +38,7 @@ VkFormat pick(const std::vector<VkSurfaceFormatKHR>& formats) {
     return fmt.format;
 }
 TEST_CASE("with HDR on and an SDR swapchain, the log says why") {
-    mkwvk::test_settings().hdr_paper_white = 200, mkwvk::test_settings().hdr_peak_brightness = 1000;   // (the hdr mod's)
+    lsvk::test_settings().hdr_paper_white = 200, lsvk::test_settings().hdr_peak_brightness = 1000;   // (the hdr mod's)
     const std::vector<VkSurfaceFormatKHR> sdr{{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}};
     std::vector<VkSurfaceFormatKHR> hdr = sdr;
     hdr.push_back({VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT});

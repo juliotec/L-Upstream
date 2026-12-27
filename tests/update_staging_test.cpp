@@ -19,7 +19,7 @@
 #define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
 constexpr bool kMacPaths = true;
 
-namespace mkwvk {
+namespace lsvk {
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 int error_lines = 0, locks_taken = 0, reason_lines = 0;
 const char* reason = "";   // (the reason the error lines must give)
@@ -75,9 +75,9 @@ void vkCmdUpdateBuffer(VkCommandBuffer c, VkBuffer d, VkDeviceSize off, VkDevice
 }
 
 /* CUT_CMD_UPDATE_BUFFER */
-} // namespace mkwvk
+} // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 namespace {
 int failures = 0;
 void check(bool ok, const std::string& what) {

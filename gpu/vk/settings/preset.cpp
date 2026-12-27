@@ -7,10 +7,10 @@
 
 #include "settings/preset.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 ::auto_settings::Choice auto_choice;   // (tier 0: no profile yet, before the card is known)
 uint64_t auto_fp = 0;                  // (this PC's hardware, auto_for_gpu)
 ::auto_settings::Tuning auto_tuning;   // (the play windows measured since the last verdict, auto_tune_measure)
 
-} // namespace mkwvk
+} // namespace lsvk

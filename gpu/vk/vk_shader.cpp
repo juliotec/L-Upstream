@@ -90,7 +90,7 @@ extern thread_local bool g_nvn2_miss_log_this;
 extern thread_local bool g_all_global_this;
 extern thread_local bool g_gm_port_this;
 }
-namespace mkwvk {
+namespace lsvk {
 struct NvnState;
 uint32_t compute_ssbo_table(const NvnState& s, uint32_t* count, uint32_t* layout_end);   // (vk_bank.cpp)
 void cs_layout_forget(uint64_t serial);   // (vk_bank.cpp)
@@ -178,7 +178,7 @@ void ptr_diag_log(uint64_t key, const char* kind) {
     if (!ptr_diag_on()) return;
     const auto& d = Shader::Optimization::g_pointer_diag;
     if (!d.fallback && !d.mixed && !d.split) return;
-    mkwvk::logf("vk: pointers %s %016llx: %u bound (%u with memory in the address, %u SPLIT), %u run-time search (%u through a table, "
+    lsvk::logf("vk: pointers %s %016llx: %u bound (%u with memory in the address, %u SPLIT), %u run-time search (%u through a table, "
          "%u split)",
          kind, (unsigned long long)key, d.tracked, d.mixed, d.split, d.fallback, d.fallback_table, d.fallback_split);
 }
@@ -189,7 +189,7 @@ void ptr_diag_log(uint64_t key, const char* kind) {
 #include "longshot_env.h"
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 constexpr uint32_t kControlMagic = 0x98761234;
@@ -263,7 +263,7 @@ struct StageBytes {
     uint64_t key = 0;
 };
 
-/// read: MkwVkHost's gpu_read, or its nvn_gpu_snapshot at a program's release (program_keep: no file written there)
+/// read: LsVkHost's gpu_read, or its nvn_gpu_snapshot at a program's release (program_keep: no file written there)
 bool read_stage_bytes(const nvn_stage_data& sd, StageBytes& bytes, int (*read)(uint64_t gpu, void* dst, uint64_t n)) {
     uint32_t end = 0;
     if (!sd.control || !sd.data || !read(sd.control, bytes.control.data(), kControlSize) ||
@@ -4100,4 +4100,4 @@ int64_t shader_translated() {
     return st_translated.load();
 }
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -12,11 +12,11 @@ static void *InterlockedCompareExchangePointer(void **at, void *v, void *when) {
     return was;
 }
 typedef struct { int on; } LsStartupView;
-typedef struct { unsigned version; int (*start)(void *hwnd); int (*startup_view)(LsStartupView *out); } MkwVkRenderer;
+typedef struct { unsigned version; int (*start)(void *hwnd); int (*startup_view)(LsStartupView *out); } LsVkRenderer;
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 static int wgr_start(void *hwnd) { (void)hwnd; return 0; }
 static void flush_early(void) {}
-static const MkwVkRenderer *load_vulkan(const char *dll);
+static const LsVkRenderer *load_vulkan(const char *dll);
 int rx_startup_view(LsStartupView *out);
 #include "cut/startup_view.inc"
 
@@ -28,8 +28,8 @@ static int start(void *hwnd) {
     during = rx_startup_view(&v), during_on = v.on;
     return starts;
 }
-static MkwVkRenderer fake = {79, start, view};
-static const MkwVkRenderer *load_vulkan(const char *dll) { (void)dll; return &fake; }
+static LsVkRenderer fake = {79, start, view};
+static const LsVkRenderer *load_vulkan(const char *dll) { (void)dll; return &fake; }
 int main(void) {
     LsStartupView v = {0};
     starts = 1;

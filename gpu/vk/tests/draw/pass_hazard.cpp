@@ -2,7 +2,7 @@
 // they sampled as bits (draw_key.h writes_sampled_target), and a later draw writing one of them is the hazard.
 #include "check.h"
 #include "gpu/vk/draw_key.h"
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("a draw hazards only the targets earlier draws sampled") {
     CHECK(writes_sampled_target(1u, 1u));

@@ -1,5 +1,5 @@
 // Unit tests for RX_VK_PROG_MEMO (512x4 ProgMemoTable ~160 KiB entries alone + ProgFastMru + ProgMemoCompiled + 64 KiB FastSlotAns + memo_ans_tbl).
-#define MKWVK_IN_VK_DRAW 1
+#define LSVK_IN_VK_DRAW 1
 #include "check.h"
 #include "std_all.h"
 #include "gpu/vk/flat_map.h"
@@ -52,7 +52,7 @@ struct ImageDescriptor {
 };
 } // namespace Shader
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace tex_desc_memo {
 [[gnu::always_inline]] inline uint32_t c2_read_word(const NvnState& s, int stage, uint32_t offset) {
@@ -250,9 +250,9 @@ static void reset_memo_state() {
     fx_ubo_handle = 0;
 }
 
-} // namespace mkwvk
+} // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("ProgMemoTable layout stays compact (<= 300 KB) and 512x4-way") {
     static_assert(ProgMemoTable::kSets == 512);

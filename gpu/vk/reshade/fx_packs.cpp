@@ -6,7 +6,7 @@
 #include <functional>
 #include <mutex>
 
-namespace mkwvk::reshade {
+namespace lsvk::reshade {
 
 namespace {
 
@@ -103,4 +103,4 @@ std::shared_ptr<const Packs> packs() {
     return now;
 }
 
-}  // namespace mkwvk::reshade
+}  // namespace lsvk::reshade

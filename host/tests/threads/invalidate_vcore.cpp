@@ -30,7 +30,7 @@ static bool enabled = true, producer_queued, producer_done;
 static bool require_no_lease = true, need_producer;
 static int vulkan_calls, fallback_calls;
 static uint64_t want_gpu = 0x123456789abULL, want_size = 0x100002345ULL;
-static const MkwVkRenderer* vk;
+static const LsVkRenderer* vk;
 
 static int hos_vcores_on() { return enabled; }
 static void vc_release(HosThread* t) {
@@ -91,7 +91,7 @@ static int run_case(const char* name) {
     // A separate case demonstrates producer starvation on the original wrapper, beyond the entry invariant.
     require_no_lease = std::strcmp(name, "producer") != 0;
     if (!std::strcmp(name, "zero")) want_gpu = want_size = 0;
-    MkwVkRenderer backend{};
+    LsVkRenderer backend{};
     backend.nvn_invalidate = vulkan_invalidate;
     if (quick || declined) backend.nvn_invalidate_quick = vulkan_quick, quick_answer = quick;
     vk = fallback ? nullptr : &backend;

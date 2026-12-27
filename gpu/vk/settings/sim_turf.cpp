@@ -1,5 +1,5 @@
 // The simulated turf (#2772): the renderer's own turf population (sim_turf_population.h, vk_draw.cpp), round Link (his
-// place from the game side, MkwVkHost.turf_actor_position) while the camera is near him, round the camera once it is
+// place from the game side, LsVkHost.turf_actor_position) while the camera is near him, round the camera once it is
 // away, and both, each at its share, between (#4375: sim_turf_population.h centre_link_weight). Its settings are
 // system/graphics' (game/mods/graphics/mod.toml, the sim_turf_actor_* rows of the Simulated turf page: game/mods/menu
 // layout.ts), offered where the renderer can draw it (LS_CAP_SIM_TURF: sim_turf_pools_available); the Turf preset and
@@ -15,7 +15,7 @@
 #include "settings/settings_apply.h"   // (#2434: ON_SETTINGS)
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 using namespace sim_turf_population;
 
@@ -53,4 +53,4 @@ ON_SETTINGS(sim_turf, "sim_turf_actor_renderer", "sim_turf_actor_blades", "sim_t
     select_turf_renderer(turf_renderer);
     sim_turf_sync_options();
 }
-} // namespace mkwvk
+} // namespace lsvk

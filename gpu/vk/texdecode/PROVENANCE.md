@@ -73,7 +73,7 @@ Recomp; ocarina-recomp's history.
 
 ## Changes made here
 
-- `astc.cpp`: C to C++ (`namespace mkwvk::texdecode`, `static_assert`, `<cstring>`); the decoder body is otherwise the
+- `astc.cpp`: C to C++ (`namespace lsvk::texdecode`, `static_assert`, `<cstring>`); the decoder body is otherwise the
   original. Its `goto error` paths became `return false` out of an inner `decode_block`, with the error colour written by the
   caller (C++ will not jump over initialisations; the original wrote magenta, which stays the default, and the colour is now a
   parameter, `Rgba8 error_color`, because an all-zero block is an illegal one and `vk_texture.cpp` passes transparent black, as

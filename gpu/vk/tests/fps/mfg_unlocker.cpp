@@ -4,7 +4,7 @@
 // multipliers only the mod makes (experimental_from); the field is the C header's and host-sys's mirror's.
 #include "check.h"
 #include "gpu/vk/mfg_unlocker_rules.h"
-using namespace mkwvk::mfg_unlocker_rules;
+using namespace lsvk::mfg_unlocker_rules;
 
 TEST_CASE("MFG Unlocker's rules") {
     CHECK(is_product(L"MFG Unlocker"));
@@ -45,7 +45,7 @@ TEST_CASE("MFG Unlocker's rules") {
 }
 
 TEST_CASE("the Frame gen. multiplier's values the menu tags experimental, by GPU") {
-    using mkwvk::GpuArch;
+    using lsvk::GpuArch;
     CHECK(experimental_from(GpuArch::NvidiaTuring) == 2);    // (an RTX 20: no DLSS FG of its own, every multiplier the mod's)
     CHECK(experimental_from(GpuArch::NvidiaAmpere) == 2);    // (an RTX 30)
     CHECK(experimental_from(GpuArch::NvidiaAda) == 3);       // (an RTX 40: 2x its own, 3x and up the mod's)
@@ -54,10 +54,10 @@ TEST_CASE("the Frame gen. multiplier's values the menu tags experimental, by GPU
     CHECK(experimental_from(GpuArch::Unknown) == 0);
     CHECK(experimental_from(GpuArch::AmdRdna4) == 0);
     // (the PCI device IDs gpu_arch.h classifies by: an RTX 2080, 3080, 4090, 5090)
-    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x1E87)) == 2);
-    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x2206)) == 2);
-    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x2684)) == 3);
-    CHECK(experimental_from(mkwvk::classify_gpu_arch(0x10DE, 0x2B85)) == 0);
+    CHECK(experimental_from(lsvk::classify_gpu_arch(0x10DE, 0x1E87)) == 2);
+    CHECK(experimental_from(lsvk::classify_gpu_arch(0x10DE, 0x2206)) == 2);
+    CHECK(experimental_from(lsvk::classify_gpu_arch(0x10DE, 0x2684)) == 3);
+    CHECK(experimental_from(lsvk::classify_gpu_arch(0x10DE, 0x2B85)) == 0);
     // (RX_VK_MFG_UNLOCKER_AS: an RTX series' GPU, a test)
     CHECK(experimental_from(arch_of_series(20)) == 2);
     CHECK(experimental_from(arch_of_series(30)) == 2);

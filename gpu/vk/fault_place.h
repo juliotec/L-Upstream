@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::fault_place {
+namespace lsvk::fault_place {
 
 /// The ranges said of each sort (live, gone) for one address
 inline constexpr size_t kSaid = 4;
@@ -144,4 +144,4 @@ inline std::vector<std::string> lines(uint64_t address, uint64_t precision) {
     return out;
 }
 
-}  // namespace mkwvk::fault_place
+}  // namespace lsvk::fault_place

@@ -4,7 +4,7 @@
 
 int main(void) {
     monitor_loaded=1;
-    MkwVkMonitor list[3]={{"key:A","Panel",1920,1080,HOS_MONITOR_PRIMARY|HOS_MONITOR_CURRENT},
+    LsVkMonitor list[3]={{"key:A","Panel",1920,1080,HOS_MONITOR_PRIMARY|HOS_MONITOR_CURRENT},
                          {"key:B","Panel",2560,1440,0},{"key:C","Third",3840,2160,0}};
     char checked[512];
     CHECK(hos_monitor_copy_id(checked,sizeof checked,"key:B"));
@@ -15,7 +15,7 @@ int main(void) {
     monitor_start=0; CHECK(hos_monitor_screen_size(&w,&h) && w==1920);
     monitor_start=1; hos_monitor_publish(list,3,1);
     CHECK(hos_monitor_screen_size(&w,&h) && w==1920); /* actual window wins after creation */
-    MkwVkMonitor temp=list[0];list[0]=list[1];list[1]=temp;
+    LsVkMonitor temp=list[0];list[0]=list[1];list[1]=temp;
     CHECK(hos_monitor_find(list,3,"key:B")==0); /* persistence isn't an index */
     strcpy(list[2].id,"key:B"); CHECK(hos_monitor_find(list,3,"key:B")==-1);
     hos_monitor_publish(list+1,1,0); /* selected display disappeared */

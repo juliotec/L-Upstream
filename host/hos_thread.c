@@ -109,7 +109,7 @@ struct HosThread {
        long before it that reading was (vc_by_over, 0: none) and what the thread that let the core go ran since */
     int64_t vc_cpu_from, vc_cpu[2];
     int64_t vc_by_over, vc_by_ran[2];
-    /* (longshot) the frame trace (RX_VK_FRAME_TRACE, MkwVkHost thread_times): time waiting for a core and time blocked (from
+    /* (longshot) the frame trace (RX_VK_FRAME_TRACE, LsVkHost thread_times): time waiting for a core and time blocked (from
        hos_vcore_away to hos_vcore_back, the core's wait taken out), in ns, counted while hos_fps_timing is on */
     volatile int64_t vc_wait_total, blocked_total;
     int64_t away_at;
@@ -776,7 +776,7 @@ int hos_darwin_guest_thread_name(uint64_t id, char *out, size_t cap) {
 #endif
 
 /* (mkw-recomp) Every guest thread's name and guest registers as of its last call out of lifted code, with its
-   frame chain from x29: what each thread of a stalled game waits in (mkw_glue.c, HOS_STATS_AFTER). */
+   frame chain from x29: what each thread of a stalled game waits in (host_glue.c, HOS_STATS_AFTER). */
 void hos_thread_dump(void) {
     AcquireSRWLockShared(&threads_lock);
     for (int i = 0; i < nthreads; i++) {
@@ -795,7 +795,6 @@ void hos_thread_dump(void) {
         bt[n] = 0;
         hos_log("thread %-24s lr %#llx sp %#llx x0 %#llx; frames%s", threads[i]->name, (unsigned long long)c->x[30],
                 (unsigned long long)c->x[31], (unsigned long long)c->x[0], bt);
-        if (hos_game_is_mkw() && c->x[30] == 0x825c6844ULL) continue;   /* (MKW's idle thread loop) */
         /* registers (current at the call out), with the text a register (or the word it points to) leads to */
         for (int r = 0; r < 29; r++) {
             uint64_t v = c->x[r], s = 0;
@@ -1057,7 +1056,7 @@ void hos_thread_join(HosThread *t) {
     if (away) hos_vcore_back();
 }
 
-/* (longshot) The frame trace's main-thread columns (RX_VK_FRAME_TRACE, through MkwVkHost thread_times): the thread named name's
+/* (longshot) The frame trace's main-thread columns (RX_VK_FRAME_TRACE, through LsVkHost thread_times): the thread named name's
    time so far, in ns: [0] waiting for a virtual core, [1] blocked (in a wait, a sleep or a join, the core given up), both counted
    only while hos_fps_timing is on, and [2] its CPU time. 0 when no thread has that name. On Windows the CPU time is the
    thread's cycle count (as hos_thread_cpu_ns), not GetThreadTimes: those step by the scheduler's 15.6 ms tick, so a frame's
@@ -1946,11 +1945,11 @@ void hos_sleep_logged(int64_t ns, uint64_t lr) {
     ReleaseSRWLockExclusive(&lk);
 }
 
-/* (longshot) The FPS counter's Breakdown (gpu/vk/vk_fps.cpp, through MkwVkHost slept_ns): the time slept in the game's present poll
+/* (longshot) The FPS counter's Breakdown (gpu/vk/vk_fps.cpp, through LsVkHost slept_ns): the time slept in the game's present poll
    (present.pollSleep below: waiting for its frame's GPU work) and in the window's acquire (host/nn_vi.c: the frame pacing), whichever
    thread they are on (the game simulates on its main thread and records on its presentation thread, which waits for it), and each
    thread's other guest sleeps. A clock read before and after a sleep, only while the Breakdown shows (hos_fps_timing, set by the
-   back end through MkwVkHost fps_timing): off, a load of that flag */
+   back end through LsVkHost fps_timing): off, a load of that flag */
 volatile int hos_fps_timing;
 volatile int64_t hos_poll_slept_ns, hos_acquire_slept_ns;
 _Thread_local int64_t hos_slept_ns[2];
@@ -2987,7 +2986,7 @@ int hos_vcore_has_waiter(void) {
     return t && t->vc_held && __atomic_load_n(&vc_core_waiters[t->vc_held - 1], __ATOMIC_RELAXED) > 0;
 }
 /* Lifted code calls this from its interrupt polls with the loop's guest registers still in host registers (a64_poll_cur,
-   mkw_glue.c: the poll hands over no context, so the compiler need not spill them). It, and everything it calls, must never
+   host_glue.c: the poll hands over no context, so the compiler need not spill them). It, and everything it calls, must never
    read or write the thread's guest context (Ctx) or run guest code: what it would see there may be older than the loop. A
    stall dump of a thread spinning in a polled loop shows such older registers for the same reason. */
 void hos_vcore_checkpoint(void) {

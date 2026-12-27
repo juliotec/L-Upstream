@@ -6,7 +6,7 @@
 #include "std_all.h"
 #include <iterator>
 #include "gpu/vk/wb_cpu_words_fast.h"
-namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
+namespace wb_cpu_words_fast = lsvk::wb_cpu_words_fast;
 struct Pool { uint64_t lo, hi; };
 struct VkBufferCopy { uint64_t srcOffset, dstOffset, size; };
 [[maybe_unused]] static bool mirror_on() { return true; }   // (the pools here have mirrors)

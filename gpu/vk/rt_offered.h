@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace mkwvk {
+namespace lsvk {
 
 inline bool rt_rows_offered(bool traces, uint32_t vendor, const char* device_name) {
     if (!traces) return false;
@@ -19,4 +19,4 @@ inline bool rt_rows_offered(bool traces, uint32_t vendor, const char* device_nam
     return vendor != kNvidia || !device_name || std::strstr(device_name, "RTX");
 }
 
-}   // namespace mkwvk
+}   // namespace lsvk

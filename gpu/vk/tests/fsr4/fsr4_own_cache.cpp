@@ -36,7 +36,7 @@ TEST_CASE("a new translator drops its files and keeps FSR 4's; cut-short saves a
         // system's coarse clock, can be a second ahead of that now at a second's turn)
         std::filesystem::last_write_time(dir + name + ".tmp-123-4",
                                          std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
-        mkwvk::PipelineCacheFile::cleanup_temporaries(dir, 0);
+        lsvk::PipelineCacheFile::cleanup_temporaries(dir, 0);
         CHECK(!there(dir + name + ".tmp-123-4"));
     }
 }

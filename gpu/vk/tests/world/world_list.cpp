@@ -39,7 +39,7 @@ TEST_CASE("world_list") {
 
     // ---- nothing ----
     world_list::make(nullptr, 1, store, out);
-    check(out.l.nitems == 0 && out.l.version == MKWVK_WORLD_VERSION && out.l.serial == 1, "no list: nothing, a version");
+    check(out.l.nitems == 0 && out.l.version == LSVK_WORLD_VERSION && out.l.serial == 1, "no list: nothing, a version");
 
     // ---- a line, a box, a circle ----
     std::vector<GameWorldDraw> v;
@@ -56,29 +56,29 @@ TEST_CASE("world_list") {
     v.push_back(circle);
     GameWorldList gl = list_of(v);
     world_list::make(&gl, 2, store, out);
-    check(out.l.nitems == 1 + 12 + MKWVK_WORLD_CIRCLE_SEGMENTS && out.dropped == 0 && out.shapes == 3, "1 + 12 + 48 primitives");
-    const MkwVkWorldItem& l0 = out.l.items[0];
-    check(l0.kind == MKWVK_WORLD_LINE && l0.size == (float)MKWVK_WORLD_WIDTH_MAX && l0.color == 0xFF8000FFu &&
-              l0.a[0] == 1 && l0.b[1] == 3 && l0.far_m == 60 && l0.fade_m == 12 && l0.occlude == MKWVK_WORLD_OCCLUDE_HIDE,
+    check(out.l.nitems == 1 + 12 + LSVK_WORLD_CIRCLE_SEGMENTS && out.dropped == 0 && out.shapes == 3, "1 + 12 + 48 primitives");
+    const LsVkWorldItem& l0 = out.l.items[0];
+    check(l0.kind == LSVK_WORLD_LINE && l0.size == (float)LSVK_WORLD_WIDTH_MAX && l0.color == 0xFF8000FFu &&
+              l0.a[0] == 1 && l0.b[1] == 3 && l0.far_m == 60 && l0.fade_m == 12 && l0.occlude == LSVK_WORLD_OCCLUDE_HIDE,
           "a line: its points, width capped, colour, distances");
     int axis_edges = 0;
     for (int i = 1; i <= 12; i++) {
-        const MkwVkWorldItem& e = out.l.items[i];
+        const LsVkWorldItem& e = out.l.items[i];
         int moved = 0;
         for (int k = 0; k < 3; k++) moved += e.a[k] != e.b[k];
-        axis_edges += moved == 1 && e.kind == MKWVK_WORLD_LINE;
+        axis_edges += moved == 1 && e.kind == LSVK_WORLD_LINE;
     }
     check(axis_edges == 12, "a box: 12 edges, each along one axis");
     check(out.l.items[1].far_m > 100000.0f && near(out.l.items[1].fade_m, out.l.items[1].far_m * 0.2f, 1.0),
           "maxDistance 0: no limit; a fade left out: a fifth of it");
     bool round = true;
-    for (int i = 13; i < 13 + MKWVK_WORLD_CIRCLE_SEGMENTS; i++) {
-        const MkwVkWorldItem& e = out.l.items[i];
+    for (int i = 13; i < 13 + LSVK_WORLD_CIRCLE_SEGMENTS; i++) {
+        const LsVkWorldItem& e = out.l.items[i];
         round &= near(std::hypot(e.a[0] - 10, e.a[2] + 3), 2) && e.a[1] == 5 && e.b[1] == 5;
-        round &= e.occlude == MKWVK_WORLD_OCCLUDE_HIDE;
+        round &= e.occlude == LSVK_WORLD_OCCLUDE_HIDE;
     }
-    const MkwVkWorldItem& first = out.l.items[13];
-    const MkwVkWorldItem& last = out.l.items[12 + MKWVK_WORLD_CIRCLE_SEGMENTS];
+    const LsVkWorldItem& first = out.l.items[13];
+    const LsVkWorldItem& last = out.l.items[12 + LSVK_WORLD_CIRCLE_SEGMENTS];
     check(round && near(last.b[0], first.a[0]) && near(last.b[2], first.a[2]), "a circle: 48 segments on the ground, closed");
 
     // ---- billboards: a text, a square, an image ----
@@ -102,14 +102,14 @@ TEST_CASE("world_list") {
     gl = list_of(v, 2);
     world_list::make(&gl, 3, store, out);
     check(out.l.nitems == 4 && out.l.nimages == 1, "four billboards drawn, the empty text left out, one image named");
-    const MkwVkWorldItem& t = out.l.items[0];
-    check(t.kind == MKWVK_WORLD_TEXT_ITEM && t.text_len == 128 && out.l.ntext == 128 && t.pixels == 1 &&
+    const LsVkWorldItem& t = out.l.items[0];
+    check(t.kind == LSVK_WORLD_TEXT_ITEM && t.text_len == 128 && out.l.ntext == 128 && t.pixels == 1 &&
               t.background == 0x00000080u && std::memcmp(out.l.text + t.text, long_text.data(), 128) == 0,
           "a text: its bytes cut at a character's start, its background, sized in pixels");
-    check(out.l.items[1].kind == MKWVK_WORLD_QUAD && out.l.items[1].image == 0, "a billboard with neither: a square");
+    check(out.l.items[1].kind == LSVK_WORLD_QUAD && out.l.items[1].image == 0, "a billboard with neither: a square");
     check(out.l.items[2].image == 1 && out.l.items[3].image == 1, "an image: index + 1, the same for both");
-    const MkwVkUiImage& im = out.l.images[0];
-    check(im.state == MKWVK_UI_IMAGE_READY && im.w == 2 && im.h == 3 && im.rgba && im.rgba != px.data() &&
+    const LsVkUiImage& im = out.l.images[0];
+    check(im.state == LSVK_UI_IMAGE_READY && im.w == 2 && im.h == 3 && im.rgba && im.rgba != px.data() &&
               std::memcmp(im.rgba, px.data(), px.size()) == 0 && im.id == 1,
           "the image copied, with an id of the renderer's");
     const uint8_t* held = im.rgba;
@@ -145,20 +145,20 @@ TEST_CASE("world_list") {
     check(out.l.nitems == 0 && out.dropped == 3 && out.shapes == 3, "a NaN point, an unknown shape, a negative radius: left out");
 
     // ---- the caps ----
-    v.assign(MKWVK_WORLD_ITEMS / 12 + 2, box);
+    v.assign(LSVK_WORLD_ITEMS / 12 + 2, box);
     gl = list_of(v, 5);
     world_list::make(&gl, 8, store, out);
-    check(out.l.nitems <= (uint32_t)MKWVK_WORLD_ITEMS && out.dropped > 0, "65,536 primitives at most, the rest left out");
+    check(out.l.nitems <= (uint32_t)LSVK_WORLD_ITEMS && out.dropped > 0, "65,536 primitives at most, the rest left out");
     v.clear();
-    std::vector<std::vector<uint8_t>> pixels(MKWVK_WORLD_IMAGES + 1, std::vector<uint8_t>(4, 0xFF));
-    for (int i = 0; i <= MKWVK_WORLD_IMAGES; i++) {
+    std::vector<std::vector<uint8_t>> pixels(LSVK_WORLD_IMAGES + 1, std::vector<uint8_t>(4, 0xFF));
+    for (int i = 0; i <= LSVK_WORLD_IMAGES; i++) {
         GameWorldDraw b = draw(GAME_WORLD_BILLBOARD);
         b.image = pixels[(size_t)i].data(), b.image_w = b.image_h = 1, b.image_id = 1000 + (uint64_t)i;
         v.push_back(b);
     }
     gl = list_of(v, 6);
     world_list::make(&gl, 9, store, out);
-    check(out.l.nimages == (uint32_t)MKWVK_WORLD_IMAGES && out.l.nitems == (uint32_t)MKWVK_WORLD_IMAGES && out.dropped == 1,
+    check(out.l.nimages == (uint32_t)LSVK_WORLD_IMAGES && out.l.nitems == (uint32_t)LSVK_WORLD_IMAGES && out.dropped == 1,
           "64 images a list, the 65th's billboard left out");
 
 }

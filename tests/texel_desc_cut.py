@@ -35,7 +35,7 @@ def codec_header(root):
     info = (root / "gpu/vk/eden/shader_recompiler/shader_info.h").read_text(encoding="utf-8")
     renderer = (root / "gpu/vk/texel_codec.h").read_text(encoding="utf-8")
     eden = eden[eden.index("namespace Shader {"):]
-    body = block(renderer, "namespace mkwvk::texel_codec {")
+    body = block(renderer, "namespace lsvk::texel_codec {")
     return "\n".join([
         "#pragma once",
         "#include <cstdint>",

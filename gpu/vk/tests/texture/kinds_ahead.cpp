@@ -4,7 +4,7 @@
 #include "source_text.h"
 #include "gpu/vk/kinds_ahead.h"
 #include "std_all.h"
-using namespace mkwvk::kinds_ahead;
+using namespace lsvk::kinds_ahead;
 
 namespace {
 struct Pages {   // (a page's generation by where its storage starts: what memory_written_since says of it)

@@ -49,7 +49,7 @@ namespace pcache_load {
 constexpr uint32_t kFileMb = 1400;
 /// The RAM has no room for a file of file_mb (ram_budget.h; the RAM not known: room)
 constexpr bool no_room(uint32_t ram_mb, uint32_t file_mb) {
-    return ram_mb && !mkwvk::ram_budget::plan(ram_mb, file_mb, false).read_pcache;
+    return ram_mb && !lsvk::ram_budget::plan(ram_mb, file_mb, false).read_pcache;
 }
 constexpr uint64_t kWarmMb = 512;
 /// The size NVIDIA's cache must be allowed to grow to before it is left to answer (nvidia_cache_limit.h kRoomMb)

@@ -14,7 +14,7 @@
 // (world_labels_publish); each is one quad of the frame (world_layer.h label_quad), drawn after the shapes, the nearest last.
 // Before the first such root there is no atlas and the labels' bit of world_layer_any() stays clear.
 //
-// The mods' models (gfx.world.model: game_world_models, MkwVkHost version 56) are taken with the shapes' list (world_models.h:
+// The mods' models (gfx.world.model: game_world_models, LsVkHost version 56) are taken with the shapes' list (world_models.h:
 // each mesh copied and checked once by its id) and drawn first in the same place (draw_models): each mesh's vertices and
 // indices uploaded once into a buffer of its own and its textures into images (the copies then let go), drawn by a second
 // pipeline of the renderer's own (shaders/model.vert, model.frag) with a depth image of the picture's size, cleared each
@@ -57,7 +57,7 @@
 extern const unsigned longshot_font_strong_size;
 extern const unsigned char longshot_font_strong[];
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 namespace wl = world_layer;
@@ -103,7 +103,7 @@ struct State {
     std::mutex mu;
     world_list::Store store;                // (the images the lists name, copied once)
     world_list::List list;                  // (the newest list taken, the renderer's own copy)
-    const MkwVkWorldList* held = nullptr;   // (&list.l once one was taken)
+    const LsVkWorldList* held = nullptr;   // (&list.l once one was taken)
     uint64_t have = 0;                      // (the game side's generation it was taken from)
     uint64_t serial = 0;                    // (one more for each list taken)
     uint64_t built = 0;                     // (the serial the quads were made from)
@@ -389,9 +389,9 @@ bool upload(VkCommandBuffer cmd, Img& im, const void* pixels, uint32_t bpp, uint
 /// The quads made again from the list held (its serial changed): its images' textures kept by id, made for new ones, let go
 /// for those no longer named
 void rebuild(State& s) {
-    const MkwVkWorldList& l = *s.held;
+    const LsVkWorldList& l = *s.held;
     s.needs_font = false;
-    for (uint32_t i = 0; i < l.nitems; i++) s.needs_font |= l.items[i].kind == MKWVK_WORLD_TEXT_ITEM;
+    for (uint32_t i = 0; i < l.nitems; i++) s.needs_font |= l.items[i].kind == LSVK_WORLD_TEXT_ITEM;
     const bool font = s.needs_font && bake_font(s);
     wl::build(l, font ? s.glyphs : nullptr, (float)s.font_w, (float)s.font_h, (float)kFontPx, s.ascent, s.quads, s.groups);
     for (auto it = s.images.begin(); it != s.images.end();) {
@@ -882,8 +882,8 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     std::vector<const Img*> tex(2 + (shapes ? s.held->nimages : 0), nullptr);
     tex[0] = &s.white, tex[1] = s.font.ready ? &s.font : nullptr;
     for (uint32_t i = 0; shapes && i < s.held->nimages; i++) {
-        const MkwVkUiImage& im = s.held->images[i];
-        if (im.state != MKWVK_UI_IMAGE_READY || !im.rgba || !im.w || !im.h) continue;
+        const LsVkUiImage& im = s.held->images[i];
+        if (im.state != LSVK_UI_IMAGE_READY || !im.rgba || !im.w || !im.h) continue;
         Img& t = s.images[im.id];
         if (!t.image && !t.failed) make_img(t, im.w, im.h, VK_FORMAT_R8G8B8A8_SRGB);   // (sampled as linear colour)
         if (t.image && !t.ready) upload(cmd, t, im.rgba, 4, &budget);
@@ -961,4 +961,4 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     texture_written(picture);   // (no reason: the picture is the upscale's output, as the effects after it write it)
     return true;
 }
-} // namespace mkwvk
+} // namespace lsvk

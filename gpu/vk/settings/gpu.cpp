@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 
 // (#2434: the GPU device as the run started, a restart's: set_gpu_count finds the card it names. Robust buffers and
 // ASTC as RGBA8 are read from the start's snapshot where they are used)
@@ -24,4 +24,4 @@ static const char* lock_gpu_clock() {
 }
 RENDERER_LOCK(lock_gpu_clock, "gpu_clock")
 
-} // namespace mkwvk
+} // namespace lsvk

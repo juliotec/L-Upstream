@@ -20,7 +20,7 @@
 #include "std_all.h"
 #include <cstddef>
 #include <initializer_list>
-namespace mkwvk {
+namespace lsvk {
 std::atomic<bool> gpu_clock_adapting{false};
 }
 
@@ -405,84 +405,84 @@ TEST_CASE("the GPU clock's rules and its thread") {
             return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count());
         };
         const auto r0 = std::chrono::steady_clock::now();
-        const int64_t t = mkwvk::gpu_clock_now();
+        const int64_t t = lsvk::gpu_clock_now();
         const auto r1 = std::chrono::steady_clock::now();
-        expect(mkwvk::gpu_clock_origin.time_since_epoch().count() > 0 && mkwvk::gpu_clock_origin <= test_start &&
-                   ns(r0 - mkwvk::gpu_clock_origin) <= t && t <= ns(r1 - mkwvk::gpu_clock_origin),
+        expect(lsvk::gpu_clock_origin.time_since_epoch().count() > 0 && lsvk::gpu_clock_origin <= test_start &&
+                   ns(r0 - lsvk::gpu_clock_origin) <= t && t <= ns(r1 - lsvk::gpu_clock_origin),
                "waits: the clock counts from the process's start");
     }
     {   // (a begin refused at 255 under way: gpu_clock_timed makes no end for it, which would end another's wait)
-        mkwvk::gpu_clock_adapting = true;
-        for (int k = 0; k < 255; k++) mkwvk::gpu_clock_waits.begin(mkwvk::gpu_clock_now());
-        mkwvk::gpu_clock_timed(1'000'000'000, [] { return 1; });
-        const int left = mkwvk::gpu_clock_waits.under_way();
-        for (int k = 0; k < 255; k++) mkwvk::gpu_clock_waits.end(mkwvk::gpu_clock_now());
-        expect(left == 255 && mkwvk::gpu_clock_waits.under_way() == 0, "waits: a wait not counted (255 under way) makes no end");
-        mkwvk::gpu_clock_adapting = false;
+        lsvk::gpu_clock_adapting = true;
+        for (int k = 0; k < 255; k++) lsvk::gpu_clock_waits.begin(lsvk::gpu_clock_now());
+        lsvk::gpu_clock_timed(1'000'000'000, [] { return 1; });
+        const int left = lsvk::gpu_clock_waits.under_way();
+        for (int k = 0; k < 255; k++) lsvk::gpu_clock_waits.end(lsvk::gpu_clock_now());
+        expect(left == 255 && lsvk::gpu_clock_waits.under_way() == 0, "waits: a wait not counted (255 under way) makes no end");
+        lsvk::gpu_clock_adapting = false;
     }
     {   // (gpu_clock_timed, as the renderer's entries time the game's waits: while adapting, whatever the wait answers)
-        mkwvk::gpu_clock_adapting = true;
-        const int64_t before = mkwvk::gpu_clock_waits.total.load();
-        const int r = mkwvk::gpu_clock_timed(1'000'000'000, [] {   // (the frame limiter's: 30 ms waited, then no part: -1)
+        lsvk::gpu_clock_adapting = true;
+        const int64_t before = lsvk::gpu_clock_waits.total.load();
+        const int r = lsvk::gpu_clock_timed(1'000'000'000, [] {   // (the frame limiter's: 30 ms waited, then no part: -1)
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             return -1;
         });
-        const int64_t after_skip = mkwvk::gpu_clock_waits.total.load();
-        const int64_t d0 = mkwvk::gpu_clock_now();
-        const int done = mkwvk::gpu_clock_timed(1'000'000'000, [] { return 1; });   // (the host's wait then: its fence done)
-        const int64_t d1 = mkwvk::gpu_clock_now(), after_done = mkwvk::gpu_clock_waits.total.load();
+        const int64_t after_skip = lsvk::gpu_clock_waits.total.load();
+        const int64_t d0 = lsvk::gpu_clock_now();
+        const int done = lsvk::gpu_clock_timed(1'000'000'000, [] { return 1; });   // (the host's wait then: its fence done)
+        const int64_t d1 = lsvk::gpu_clock_now(), after_done = lsvk::gpu_clock_waits.total.load();
         // (the done fence's count is within its own call, however late the scheduler ran it: nothing of the wait before)
         expect(r == -1 && done == 1 && after_skip - before >= 30'000'000 && after_done - after_skip <= d1 - d0,
                "waits: the frame limiter's wait that hands back -1 after 30 ms counts its 30 ms; the done fence after it, its own");
-        const int64_t at = mkwvk::gpu_clock_waits.total.load();
-        mkwvk::gpu_clock_timed(0, [] {   // (a poll: no timeout)
+        const int64_t at = lsvk::gpu_clock_waits.total.load();
+        lsvk::gpu_clock_timed(0, [] {   // (a poll: no timeout)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             return 0;
         });
-        expect(mkwvk::gpu_clock_waits.total.load() == at, "waits: a poll is not a wait");
-        mkwvk::gpu_clock_adapting = false;
-        mkwvk::gpu_clock_timed(1'000'000'000, [] {
+        expect(lsvk::gpu_clock_waits.total.load() == at, "waits: a poll is not a wait");
+        lsvk::gpu_clock_adapting = false;
+        lsvk::gpu_clock_timed(1'000'000'000, [] {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             return 1;
         });
-        expect(mkwvk::gpu_clock_waits.total.load() == at, "waits: not timed while the clock does not follow them");
+        expect(lsvk::gpu_clock_waits.total.load() == at, "waits: not timed while the clock does not follow them");
     }
     {   // (two threads' waits through gpu_clock_timed, one within the other: the outer one's time, not both. The outer wait
         // begins first and ends only after the inner one has, however late either thread runs; each is timed as it ran. The
         // count lies within the outer call, from just before it to just after it, and covers the outer wait's own time; both
         // are under way in the span inside the inner one, which a count of each wait's own time, apart, is not: each of these
         // holds whatever the schedule)
-        mkwvk::gpu_clock_adapting = true;
-        const int64_t before = mkwvk::gpu_clock_waits.total.load();
+        lsvk::gpu_clock_adapting = true;
+        const int64_t before = lsvk::gpu_clock_waits.total.load();
         std::atomic<bool> outer_in{false}, inner_done{false};
         int64_t outer_ns = 0, outer_call_ns = 0, inner_ns = 0;
         int inner_seen = 0;   // (the waits under way in the span, seen from within the inner one: both)
         std::thread outer([&] {
-            const int64_t c0 = mkwvk::gpu_clock_now();
-            mkwvk::gpu_clock_timed(1'000'000'000, [&] {
-                const int64_t t0 = mkwvk::gpu_clock_now();
+            const int64_t c0 = lsvk::gpu_clock_now();
+            lsvk::gpu_clock_timed(1'000'000'000, [&] {
+                const int64_t t0 = lsvk::gpu_clock_now();
                 outer_in = true;
                 while (!inner_done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                outer_ns = mkwvk::gpu_clock_now() - t0;
+                outer_ns = lsvk::gpu_clock_now() - t0;
                 return 1;
             });
-            outer_call_ns = mkwvk::gpu_clock_now() - c0;
+            outer_call_ns = lsvk::gpu_clock_now() - c0;
         });
         while (!outer_in) std::this_thread::yield();
-        mkwvk::gpu_clock_timed(1'000'000'000, [&] {
-            const int64_t t0 = mkwvk::gpu_clock_now();
-            inner_seen = mkwvk::gpu_clock_waits.under_way();
+        lsvk::gpu_clock_timed(1'000'000'000, [&] {
+            const int64_t t0 = lsvk::gpu_clock_now();
+            inner_seen = lsvk::gpu_clock_waits.under_way();
             std::this_thread::sleep_for(std::chrono::milliseconds(40));
-            inner_ns = mkwvk::gpu_clock_now() - t0;
+            inner_ns = lsvk::gpu_clock_now() - t0;
             return 1;
         });
         inner_done = true;
         outer.join();
-        const int64_t spent = mkwvk::gpu_clock_waits.total.load() - before;
+        const int64_t spent = lsvk::gpu_clock_waits.total.load() - before;
         expect(inner_seen == 2 && inner_ns >= 40'000'000 && spent >= outer_ns && spent <= outer_call_ns,
                "waits: a wait within another's, on two threads: counted once (the outer one's time, not both)");
-        mkwvk::gpu_clock_adapting = false;
+        lsvk::gpu_clock_adapting = false;
     }
     {   // (the span's own adds from threads at once: the total is the sum of what each begin and end answered it counted, none
         // lost to another's add, and none under way after them)
@@ -493,9 +493,9 @@ TEST_CASE("the GPU clock's rules and its thread") {
             threads.emplace_back([&] {
                 int64_t mine = 0;
                 for (int i = 0; i < 100'000; i++) {
-                    const int64_t began = w.begin(mkwvk::gpu_clock_now());   // (a begin counts too, with others under way)
+                    const int64_t began = w.begin(lsvk::gpu_clock_now());   // (a begin counts too, with others under way)
                     if (began < 0) continue;
-                    mine += began + w.end(mkwvk::gpu_clock_now());
+                    mine += began + w.end(lsvk::gpu_clock_now());
                 }
                 answered.fetch_add(mine);
             });
@@ -504,18 +504,18 @@ TEST_CASE("the GPU clock's rules and its thread") {
                "waits: from threads at once, the total is every change's count, none lost");
     }
     {   // (the span from threads at once: 4 threads of 100,000 waits; after them none under way, and never more than the time)
-        mkwvk::gpu_clock_adapting = true;
-        const int64_t t0 = mkwvk::gpu_clock_now(), before = mkwvk::gpu_clock_waits.total.load();
+        lsvk::gpu_clock_adapting = true;
+        const int64_t t0 = lsvk::gpu_clock_now(), before = lsvk::gpu_clock_waits.total.load();
         std::vector<std::thread> threads;
         for (int k = 0; k < 4; k++)
             threads.emplace_back([] {
-                for (int i = 0; i < 100'000; i++) mkwvk::gpu_clock_timed(1, [] { return 1; });
+                for (int i = 0; i < 100'000; i++) lsvk::gpu_clock_timed(1, [] { return 1; });
             });
         for (auto& th : threads) th.join();
-        const int64_t spent = mkwvk::gpu_clock_waits.total.load() - before, wall = mkwvk::gpu_clock_now() - t0;
-        expect(mkwvk::gpu_clock_waits.under_way() == 0 && spent > 0 && spent <= wall,
+        const int64_t spent = lsvk::gpu_clock_waits.total.load() - before, wall = lsvk::gpu_clock_now() - t0;
+        expect(lsvk::gpu_clock_waits.under_way() == 0 && spent > 0 && spent <= wall,
                "waits: from threads at once, every begin ended and the span no longer than the time it took");
-        mkwvk::gpu_clock_adapting = false;
+        lsvk::gpu_clock_adapting = false;
     }
     // (RX_VK_GPU_CLOCK=adaptive: asked by name where 1 asks for Adapt's rule, the Deck's APU (deck: or SteamDeck=1 on an
     // integrated GPU) whose level is auto; from the standard. Any other GPU: the driver's own, looked at and said)

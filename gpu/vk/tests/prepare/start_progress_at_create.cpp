@@ -5,7 +5,7 @@
 #include "std_all.h"
 #include "vk_progress.h"
 #include "start_steps.h"
-using namespace mkwvk;
+using namespace lsvk;
 typedef void (*Progress)(size_t, size_t);
 
 // (the start: its notes covered or not, a --prepare-shaders run or not; each pass a number of steps)

@@ -77,4 +77,4 @@ why = "load gives the expanded unroller to FSR 4.1.2 alone (the shader set it wa
 [[rule]]
 file = "gpu/vk/vk_main.cpp"
 has = ["fsr4_close();", "pipeline_cache_close();"]
-why = "mkwvk_close_asked stops FSR 4's builds before the pipeline cache's save"
+why = "lsvk_close_asked stops FSR 4's builds before the pipeline cache's save"

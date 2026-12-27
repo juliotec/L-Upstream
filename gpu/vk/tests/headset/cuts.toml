@@ -272,14 +272,14 @@ replace = [
 [[headset_controls.mutant]]
 name = "the D-pad's up and down bits swapped"
 replace = [
-  ["{kDpadUp, MKWVK_HAND_UP},         {kDpadRight, MKWVK_HAND_RIGHT},", "{kDpadUp, MKWVK_HAND_DOWN},       {kDpadRight, MKWVK_HAND_RIGHT},"],
-  ["{kDpadDown, MKWVK_HAND_DOWN},   {kDpadLeft", "{kDpadDown, MKWVK_HAND_UP},     {kDpadLeft"],
+  ["{kDpadUp, LSVK_HAND_UP},         {kDpadRight, LSVK_HAND_RIGHT},", "{kDpadUp, LSVK_HAND_DOWN},       {kDpadRight, LSVK_HAND_RIGHT},"],
+  ["{kDpadDown, LSVK_HAND_DOWN},   {kDpadLeft", "{kDpadDown, LSVK_HAND_UP},     {kDpadLeft"],
 ]
 
 [[headset_controls.mutant]]
 name = "every controller laid out as a gamepad"
 replace = [
-  ["return !live ? 0 : MKWVK_ACTIVE_CONTROLLER | (bound && bound->gamepad ? MKWVK_ACTIVE_GAMEPAD : 0);", "return !live ? 0 : MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD;"],
+  ["return !live ? 0 : LSVK_ACTIVE_CONTROLLER | (bound && bound->gamepad ? LSVK_ACTIVE_GAMEPAD : 0);", "return !live ? 0 : LSVK_ACTIVE_CONTROLLER | LSVK_ACTIVE_GAMEPAD;"],
 ]
 
 [[headset_controls.mutant]]
@@ -679,7 +679,7 @@ replace = [["    wake_waiters();   // (a wait of another thread's: the session i
 # (the controllers as the renderer reads them each frame: headset_controls_reader.cpp, against its own small OpenXR)
 [headset_controls_reader]
 source = "gpu/vk/vk_headset_controls.cpp"
-between = ["namespace mkwvk::headset::controls {\nnamespace {", "using namespace mkwvk::headset::controls;"]
+between = ["namespace lsvk::headset::controls {\nnamespace {", "using namespace lsvk::headset::controls;"]
 
 [[headset_controls_reader.mutant]]
 name = "a button read from the other hand"

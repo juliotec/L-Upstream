@@ -6,7 +6,7 @@
 // close, the Insert menu's Quit and Restart now and the control socket's quit all end the process at once (ExitProcess: no
 // destructor runs, no thread is joined), so the step's file was left as if the start had crashed there, and two quits in the
 // precompile dropped its notes. Nor does a process ended while it closes, after the quit (the close takes up to 10 s and more,
-// with the window not answering: a player who quits again then ends it). The close (mkwvk_close_asked, which each of them
+// with the window not answering: a player who quits again then ends it). The close (lsvk_close_asked, which each of them
 // calls first) puts every step still open back as its start found it, before anything else. gpu/vk/tests/prepare/quit_not_crash.cpp.
 #pragma once
 
@@ -70,7 +70,7 @@ inline void end(const std::string& path) {
     std::remove(path.c_str());
 }
 
-/// The player asked to quit (mkwvk_close_asked, first): every step still open has its file put back as its start found it,
+/// The player asked to quit (lsvk_close_asked, first): every step still open has its file put back as its start found it,
 /// before the close saves the caches and stops the workers, so that the process ended meanwhile (Force Quit, End task, the
 /// system at a log-out) is not taken for a crash either. A worker that crashes the driver after this is not counted: one that
 /// does so at every start crashes the next start too, which counts. From then on begin() and end() do nothing: the files stay

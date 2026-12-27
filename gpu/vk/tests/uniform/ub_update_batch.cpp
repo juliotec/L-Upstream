@@ -7,7 +7,7 @@
 #include "check.h"
 #include "std_all.h"
 #include <iterator>
-namespace mkwvk {
+namespace lsvk {
 #include "cut/dw_buffer_ref.inc"
 ;
 const VkCommandBuffer cb = (VkCommandBuffer)(uintptr_t)7;
@@ -103,9 +103,9 @@ void dispatch_owed_barrier() {}
 bool gprof_glue_on() { return false; }
 GprofGlue::GprofGlue(VkCommandBuffer c, const char* l) : cmd(c), label(l) {}
 GprofGlue::~GprofGlue() {}
-}  // namespace mkwvk
+}  // namespace lsvk
 #include "cut/inline_work_wrappers.inc"
-namespace mkwvk {
+namespace lsvk {
 void full_barrier(VkCommandBuffer cmd, const char* why = "barrier (other)");
 #include "cut/inline_full_barrier.inc"
 void u8_writes_note_gpu(uint64_t, uint64_t, const uint8_t* = nullptr) {}
@@ -138,10 +138,10 @@ void flush(const char* name, std::vector<unsigned> regions, unsigned want_update
   CHECK(cpu_writes == want_cpu);
   CHECK(barriers == regions.size() + want_updates + 1);
 }
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("uniform updates: one copy behind one barrier, split in stream order") {
-  using namespace mkwvk;
+  using namespace lsvk;
   reset();
   for (int i = 0; i < 80; i++) update(0, 0x1000 + i * 0x140 + (i % 5 == 0), 0x100 + (i % 3));
   flush("80 updates of different bytes", {80});

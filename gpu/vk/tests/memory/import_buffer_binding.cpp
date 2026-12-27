@@ -11,7 +11,7 @@
 #include "gpu/vk/fault_place.h"
 
 namespace fixture {
-namespace fault_place = mkwvk::fault_place;   // (as vk_memory.cpp, in mkwvk, finds it)
+namespace fault_place = lsvk::fault_place;   // (as vk_memory.cpp, in lsvk, finds it)
 template<class T> T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
 enum { HostMemory, DmaMemory, EveryMemory };
 enum class Fault { None, Create, Allocate, HostOOM, DeviceOOM, Unknown, Properties };
@@ -32,7 +32,7 @@ VkResult import_result = VK_SUCCESS;
 import_gate::Gate imports_gate;
 bool import_bg_thread = false;
 bool import_gate_on() { return true; }
-mkwvk::ImportHolds import_holds;
+lsvk::ImportHolds import_holds;
 std::mutex import_holds_mu;
 int64_t now_ms = 100;
 int64_t import_now_ms() { return now_ms; }
@@ -214,7 +214,7 @@ void run(const std::string& route, const std::string& test) {
     if (route != "dma") {
         assert(import_holds.rows.size() == 1);
         unsigned prior = creates; fault = Fault::None; assert(!call(route, p) && import_cooling && creates == prior);
-        now_ms += mkwvk::ImportHolds::kGapMs; assert(call(route, p) && !import_cooling);
+        now_ms += lsvk::ImportHolds::kGapMs; assert(call(route, p) && !import_cooling);
         assert(import_holds.rows.empty()); release(p);
     } else assert(import_holds.rows.empty());   // (a DMA failure must not suppress host fallback)
 }

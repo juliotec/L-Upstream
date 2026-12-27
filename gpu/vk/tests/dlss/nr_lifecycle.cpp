@@ -4,7 +4,7 @@
 #include "std_all.h"
 #include "fake_clock.h"
 #include "gpu/vk/dlss_nr_support.h"
-using namespace mkwvk;
+using namespace lsvk;
 using Clock = std::chrono::steady_clock;
 Clock::time_point now{std::chrono::seconds(100)};
 Clock::time_point fake_now() { return now; }

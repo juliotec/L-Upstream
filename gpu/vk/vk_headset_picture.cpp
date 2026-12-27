@@ -13,7 +13,7 @@
 
 #include "vk_work.h"   // (after the others: the copy goes through the recorder with the frame's other commands)
 
-namespace mkwvk::headset {
+namespace lsvk::headset {
 namespace {
 
 // (one being read, the newest done, three the GPU has yet to do, and the one being written; made as they are needed)
@@ -145,4 +145,4 @@ std::unique_lock<QueueMutex> queue_hold() {
     return std::unique_lock(dev.present_mu);
 }
 
-}  // namespace mkwvk::headset
+}  // namespace lsvk::headset

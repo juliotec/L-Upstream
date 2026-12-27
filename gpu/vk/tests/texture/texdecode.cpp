@@ -5,7 +5,7 @@
 #include "texdecode/texdecode.h"
 #include "std_all.h"
 
-using namespace mkwvk::texdecode;
+using namespace lsvk::texdecode;
 using Bytes = std::vector<uint8_t>;
 
 static uint64_t fnv(const uint8_t* p, size_t n) {

@@ -126,7 +126,7 @@ constexpr uint32_t kCostNone = 0, kCostDied = UINT32_MAX;
 inline bool marker_counts(Marker m, uint32_t ram_mb, uint32_t cost_mb = kCostNone, bool windows = false) {
     if (m == Marker::kNone) return false;
     if (m == Marker::kWaits && (windows || cost_mb == kCostNone)) return true;
-    return mkwvk::ram_budget::plan(ram_mb, 0, true, cost_mb == kCostDied ? kCostNone : cost_mb).start;
+    return lsvk::ram_budget::plan(ram_mb, 0, true, cost_mb == kCostDied ? kCostNone : cost_mb).start;
 }
 inline std::string start_cost_path(const std::string& marker_path) {
     return marker_path.substr(0, marker_path.find_last_of("\\/") + 1) + "longshot_load_start_cost.txt";

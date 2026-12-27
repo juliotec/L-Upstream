@@ -38,9 +38,9 @@ extern \"C\" {
 #endif
 
 struct HosControlGameWatch;   /* (host/control.h) */
-struct MkwUiFrame;            /* (gpu/vk/ui_draw.h) */
-struct MkwUiInput;
-struct MkwUiOutput;";
+struct LsUiFrame;            /* (gpu/vk/ui_draw.h) */
+struct LsUiInput;
+struct LsUiOutput;";
 
 /// The types game.h names but C declares elsewhere (each forward-declared in [`AFTER_INCLUDES`]): the crate's name and
 /// the C's struct.
@@ -48,9 +48,9 @@ const DECLARED_ELSEWHERE: &[(&str, &str)] = &[
     // (host/control.h's, which the crate mirrors)
     ("HosControlGameWatch", "HosControlGameWatch"),
     // (game-ui's names for gpu/vk/ui_draw.h's records)
-    ("FrameC", "MkwUiFrame"),
-    ("InputC", "MkwUiInput"),
-    ("OutputC", "MkwUiOutput"),
+    ("FrameC", "LsUiFrame"),
+    ("InputC", "LsUiInput"),
+    ("OutputC", "LsUiOutput"),
 ];
 
 /// What game.h leaves out, found in the crate's source under `dir`, every file: its `pub const`s (those named `GAME_*`

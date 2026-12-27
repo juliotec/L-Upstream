@@ -64,14 +64,14 @@
 #include "vk_rt_hit.h"   // (the cut-outs' bits, where the device has no micromaps)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 // (longshot, a stutter: built through the pipeline cache kept across runs, with the turn and Intel's gate the game's
 // compute pipelines take. Made with none, each pass was compiled again at every start, on the render thread, inside the
 // first frame that wanted it)
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp)
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 namespace {
 
 constexpr uint32_t kBlendMin = 4;                       // (NVN's blend equation MIN, as the mask's draws have it)
@@ -959,4 +959,4 @@ void mask_present() {
     di::present();   // (the lantern lights' status line: vk_rt_di.cpp)
 }
 
-} // namespace mkwvk::rt
+} // namespace lsvk::rt

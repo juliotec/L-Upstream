@@ -21,7 +21,7 @@ game's window (`hos_keyboard_layout`: the layout of the thread owning it, which 
 game was started from): until a window of the game's is in front the file's keys stay, then the game's frame lays them
 out (`keyboard_when_owed`). The start writes `key_layout` and only the lines the next start would read otherwise (a key line the file held at a US
 default, a default left empty; each start lays the defaults out from `key_layout`), so a default changed later still reaches the player. A default a layout left empty (a key of the player's at its new place) is remembered in `key_vacated` (a bit per slot, cleared by any edit of the slot), and a later layout without the clash gives it back. The Insert
-menu's W A S D, Q and R are at the same places, and the renderer repeats the four moves held (`MkwUiOutput.moves`). On
+menu's W A S D, Q and R are at the same places, and the renderer repeats the four moves held (`LsUiOutput.moves`). On
 Linux the keys are read by their place (`host/posix/display_sdl.c`) and the row is hidden: the default keys stay at
 QWERTY's places whatever it names (`keys_by_place`), a choice made on Windows kept for that profile's next start there.
 

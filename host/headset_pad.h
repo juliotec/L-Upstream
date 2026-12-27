@@ -1,6 +1,6 @@
 /* (longshot) The headset's controllers as the game side's: their buttons as a pad's (the player's Button mapping then binds
    them as any pad's), and a controller's aim as a pad's motion sensors. Plain functions over the renderer's reading
-   (gpu/vk/vk_api.h MkwVkHeadsetPad); host/headset_pad.c calls them, host/tests/pads/headset_pad.c checks them as they are.
+   (gpu/vk/vk_api.h LsVkHeadsetPad); host/headset_pad.c calls them, host/tests/pads/headset_pad.c checks them as they are.
 
    The pad: a standard pad's places, the letters where they are printed on Touch. The right hand's lower button (A) is the pad's
    bottom face button, its upper (B) the right one; the left hand's lower (X) the left one, its upper (Y) the top one. The
@@ -16,7 +16,7 @@
 #include <math.h>
 #include <stdint.h>
 
-#include "../gpu/vk/vk_api.h"   /* (MkwVkHeadsetPad, HOS_PAD_*) */
+#include "../gpu/vk/vk_api.h"   /* (LsVkHeadsetPad, HOS_PAD_*) */
 
 /* A trigger's or grip's pull as a press, with some give so a pull held at the edge does not flicker */
 #define HS_PULL_PRESS 0.55f
@@ -25,24 +25,24 @@ static inline int hs_pulled(float pull, int was) { return pull >= (was ? HS_PULL
 
 /* The controllers' buttons as a pad's (1 << HOS_PAD_*). *pulled: the triggers and grips pressed at the last read (bit 0 the
    left trigger, 1 the right, 2 the left grip, 3 the right), kept for the give. A hand with no controller presses nothing */
-static inline uint64_t hs_pad_buttons(const MkwVkHeadsetPad *p, uint32_t *pulled) {
+static inline uint64_t hs_pad_buttons(const LsVkHeadsetPad *p, uint32_t *pulled) {
     static const int lower[2] = {HOS_PAD_WEST, HOS_PAD_SOUTH}, upper[2] = {HOS_PAD_NORTH, HOS_PAD_EAST};
     static const int click[2] = {HOS_PAD_LSTICK, HOS_PAD_RSTICK}, trigger[2] = {HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER};
     static const int shoulder[2] = {HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER};
     static const struct { uint32_t bit; int pad; } own[] = {
-        {MKWVK_HAND_WEST, HOS_PAD_WEST}, {MKWVK_HAND_NORTH, HOS_PAD_NORTH}, {MKWVK_HAND_UP, HOS_PAD_UP},
-        {MKWVK_HAND_RIGHT, HOS_PAD_RIGHT}, {MKWVK_HAND_DOWN, HOS_PAD_DOWN}, {MKWVK_HAND_LEFT, HOS_PAD_LEFT},
-        {MKWVK_HAND_VIEW, HOS_PAD_BACK}};
+        {LSVK_HAND_WEST, HOS_PAD_WEST}, {LSVK_HAND_NORTH, HOS_PAD_NORTH}, {LSVK_HAND_UP, HOS_PAD_UP},
+        {LSVK_HAND_RIGHT, HOS_PAD_RIGHT}, {LSVK_HAND_DOWN, HOS_PAD_DOWN}, {LSVK_HAND_LEFT, HOS_PAD_LEFT},
+        {LSVK_HAND_VIEW, HOS_PAD_BACK}};
     uint64_t b = 0;
     uint32_t now = 0;
     for (int h = 0; h < 2; h++) {
-        const MkwVkHeadsetHand *x = &p->hand[h];
+        const LsVkHeadsetHand *x = &p->hand[h];
         if (!x->active) continue;
-        if (x->buttons & MKWVK_HAND_LOWER) b |= 1ULL << lower[h];
-        if (x->buttons & MKWVK_HAND_UPPER) b |= 1ULL << upper[h];
-        if (x->buttons & MKWVK_HAND_STICK) b |= 1ULL << click[h];
-        if (x->buttons & MKWVK_HAND_MENU) b |= 1ULL << HOS_PAD_START;
-        if (x->buttons & MKWVK_HAND_SHOULDER) b |= 1ULL << shoulder[h];
+        if (x->buttons & LSVK_HAND_LOWER) b |= 1ULL << lower[h];
+        if (x->buttons & LSVK_HAND_UPPER) b |= 1ULL << upper[h];
+        if (x->buttons & LSVK_HAND_STICK) b |= 1ULL << click[h];
+        if (x->buttons & LSVK_HAND_MENU) b |= 1ULL << HOS_PAD_START;
+        if (x->buttons & LSVK_HAND_SHOULDER) b |= 1ULL << shoulder[h];
         for (unsigned i = 0; i < sizeof own / sizeof own[0]; i++)
             if (x->buttons & own[i].bit) b |= 1ULL << own[i].pad;
         if (hs_pulled(x->trigger, (*pulled >> h) & 1)) b |= 1ULL << trigger[h], now |= 1u << h;
@@ -52,15 +52,15 @@ static inline uint64_t hs_pad_buttons(const MkwVkHeadsetPad *p, uint32_t *pulled
     return b;
 }
 
-/* Whether a controller in either hand is laid out as a gamepad (the Steam Frame's: MKWVK_ACTIVE_GAMEPAD), its face
+/* Whether a controller in either hand is laid out as a gamepad (the Steam Frame's: LSVK_ACTIVE_GAMEPAD), its face
    buttons named as an Xbox pad's: Auto layout then takes them as one (host/prompts.c hos_pad_device) */
-static inline int hs_gamepad_layout(const MkwVkHeadsetPad *p) {
-    return ((p->hand[0].active | p->hand[1].active) & MKWVK_ACTIVE_GAMEPAD) != 0;
+static inline int hs_gamepad_layout(const LsVkHeadsetPad *p) {
+    return ((p->hand[0].active | p->hand[1].active) & LSVK_ACTIVE_GAMEPAD) != 0;
 }
 
 /* The right controller's trigger pull as a pad's R2 pull (pad_sdl.c hos_sdl_pads: 0 to 1000), for the Hookshot's Squeeze
    to fire and Let go to cancel: the trigger that is the pad's right trigger (ZR by default). -1 with no right controller */
-static inline int hs_r2_pull(const MkwVkHeadsetPad *p) {
+static inline int hs_r2_pull(const LsVkHeadsetPad *p) {
     if (!p->hand[1].active) return -1;
     const float t = p->hand[1].trigger;
     return !(t > 0) ? 0 : t >= 1 ? 1000 : (int)lrintf(t * 1000.0f);
@@ -106,10 +106,10 @@ static inline int16_t hs_axis(float v) {
 /* What counts as the controllers being used (the pad used last gives the motion, host/pad_sdl.c): their buttons, and each
    trigger, grip and stick by whether it is pressed or pushed, not by how far; and a controller coming or going, as a pad just
    connected counts (pad_sdl.c), so the aim moves to them when the headset's session has them again */
-static inline uint64_t hs_used_signature(const MkwVkHeadsetPad *p) {
+static inline uint64_t hs_used_signature(const LsVkHeadsetPad *p) {
     uint64_t sig = 0;
     for (int h = 0; h < 2; h++) {
-        const MkwVkHeadsetHand *x = &p->hand[h];
+        const LsVkHeadsetHand *x = &p->hand[h];
         if (!x->active) continue;
         uint32_t s = x->buttons & 0xfffu;
         s |= (uint32_t)(x->trigger > 0.5f) << 12 | (uint32_t)(x->squeeze > 0.5f) << 13;

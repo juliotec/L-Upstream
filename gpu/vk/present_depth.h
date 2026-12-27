@@ -18,7 +18,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::present_depth {
+namespace lsvk::present_depth {
 
 /// RX_VK_PRESENT_SHOWN_WAIT: unset the rule (the present before where the skip runs), "1" its own present always (as before)
 enum class Switch { rule, own };
@@ -32,4 +32,4 @@ inline int wait_back(Switch sw, bool skip_runs, bool trial) { return sw == Switc
 /// swapchain's first present: no wait)
 inline uint64_t wait_target(uint64_t id, int back, uint64_t prev_id) { return back ? prev_id : id; }
 
-}  // namespace mkwvk::present_depth
+}  // namespace lsvk::present_depth

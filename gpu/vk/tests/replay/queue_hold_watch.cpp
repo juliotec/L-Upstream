@@ -15,7 +15,7 @@ using HANDLE = void*;
 constexpr unsigned CP_UTF8 = 65001;
 static HANDLE GetCurrentThread() { return nullptr; }
 static HRESULT GetThreadDescription(HANDLE, PWSTR* w) {
-    static const wchar_t name[] = L"mkw_vk test";
+    static const wchar_t name[] = L"ls_vk test";
     *w = (PWSTR)std::calloc(sizeof name / sizeof *name, sizeof(wchar_t));
     std::wmemcpy(*w, name, sizeof name / sizeof *name);
     return 0;
@@ -28,7 +28,7 @@ static int WideCharToMultiByte(unsigned, unsigned long, const wchar_t* w, int, c
     return n + 1;
 }
 
-namespace mkwvk {
+namespace lsvk {
 static std::string said;
 static bool (*held_now)() = nullptr;   // (whether the timed lock is held while a line is written)
 static bool said_held = false;
@@ -47,8 +47,8 @@ void queue_lock_event(int phase, bool) { events[phase]++; }
 }  // namespace rec
 #include "cut/qhw_queue_mutex.inc"
 #include "cut/qhw_watch.inc"
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 
 static QueueMutex present_mu, other_mu{false};
 static bool present_mu_held() {   // (tried from another thread: the logging one may hold it)
@@ -70,7 +70,7 @@ TEST_CASE("a long hold of dev.present_mu said, with its thread and its longest c
         sleep_ms(30);
     }
     CHECK_MESSAGE(has("vk: the replay's queue's lock (dev.present_mu) held "), said);
-    CHECK_MESSAGE(has(" ms by mkw_vk test, "), said);
+    CHECK_MESSAGE(has(" ms by ls_vk test, "), said);
     CHECK_MESSAGE(has(" ms of it in vkDeviceWaitIdle\n"), said);   // (the longest call, not the last nor the first)
     CHECK_MESSAGE((rec::events[1] == 1 && rec::events[2] == 1), "the recorder is told of the lock still");
     CHECK_MESSAGE(!said_held, "the line is written once dev.present_mu is let go");
@@ -88,6 +88,6 @@ TEST_CASE("a long hold of dev.present_mu said, with its thread and its longest c
         REQUIRE(lk.owns_lock());
         sleep_ms(110);
     }
-    CHECK_MESSAGE(has(" ms by mkw_vk test (1 more"), said);   // (no named call in this hold: the one before's is not carried over)
+    CHECK_MESSAGE(has(" ms by ls_vk test (1 more"), said);   // (no named call in this hold: the one before's is not carried over)
     CHECK_MESSAGE(has("(1 more over 100 ms since the last line)\n"), said);
 }

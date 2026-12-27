@@ -1,7 +1,7 @@
 // DLSS 5 at the exit (vk_dlss.cpp dlss_nr_close; with dlss_nr_idle, dlss_nr_chain's start and drop_nr's DLSS 5 part,
 // cut): let go before the process exits, once the GPU is done with every frame that used it (left made, its library let
 // memory go under the GPU: an MMU fault), not made again; bounded waits (0.5 s, 2 s); a stalled lock never waited for.
-// The close's call from mkwvk_close_asked is fg_exit's check.
+// The close's call from lsvk_close_asked is fg_exit's check.
 #include "check.h"
 #include "std_all.h"
 uint64_t frame_no = 0, signaled = 0, completed = 0;

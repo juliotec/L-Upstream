@@ -20,7 +20,7 @@
 bool fsr4_test_protect(void* slot, bool writable, uintptr_t* protection);
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 namespace fsr4_models {
 
 namespace {
@@ -700,4 +700,4 @@ void record_native_model(Model model) {
 }
 
 }  // namespace fsr4_models
-}  // namespace mkwvk
+}  // namespace lsvk

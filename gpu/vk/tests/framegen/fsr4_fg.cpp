@@ -8,7 +8,7 @@
 #include "check.h"
 #include "gpu/vk/framegen_route.h"
 #include "gpu/vk/thread_stack.h"
-namespace framegen_route = mkwvk::framegen_route;
+namespace framegen_route = lsvk::framegen_route;
 #include "std_all.h"
 #include <algorithm>
 #include <atomic>
@@ -52,7 +52,7 @@ struct LsSettings {
     int frame_generation = 0, frame_generation_multiplier = 2, frame_generation_by = 0, nvidia_reflex = 0, amd_anti_lag_2 = 0;
 };
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace rec { enum Boundary { B_DIRECT }; inline void boundary(Boundary) {} }
 
@@ -346,7 +346,7 @@ static int fsr4_fg_frames(VkCommandBuffer, const fsr3_inputs::Frame&, VkImage pr
 
 #include "cut/fsr4_fg_run_fn.inc"
 }  // namespace fsr4_run_test
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("FSR 4 FG header version is 4.0.2") {
     CHECK((FFX_FRAMEGENERATION_VERSION_MAJOR == 4 && FFX_FRAMEGENERATION_VERSION_MINOR == 0 &&
@@ -354,7 +354,7 @@ TEST_CASE("FSR 4 FG header version is 4.0.2") {
 }
 
 TEST_CASE("fsr4_fg_frames returns 0 on reset dispatch while keeping have_frame true") {
-    using namespace mkwvk::fsr4_test;
+    using namespace lsvk::fsr4_test;
     g_st.~State();
     new (&g_st) State;
     g_skip.store(FSR4_FG_SKIP_NONE);
@@ -400,7 +400,7 @@ TEST_CASE("fsr4_fg_frames returns 0 on reset dispatch while keeping have_frame t
 }
 
 TEST_CASE("Auto cadence gates FSR 4 FG to steady 2:1 streak and never triggers at 90@120 or 60@240") {
-    using namespace mkwvk;
+    using namespace lsvk;
     g_fsr4_wanted = true;
     fsr3fi::wanted = true;
 
@@ -472,7 +472,7 @@ TEST_CASE("Auto cadence gates FSR 4 FG to steady 2:1 streak and never triggers a
 }
 
 TEST_CASE("framegen_now caps 4x -> FSR 4 (2x) -> 4x through ON_SETTINGS(framegen)") {
-    using namespace mkwvk;
+    using namespace lsvk;
     LsSettings now;
     now.frame_generation = 2;
     now.frame_generation_multiplier = 4;
@@ -504,7 +504,7 @@ TEST_CASE("framegen_now caps 4x -> FSR 4 (2x) -> 4x through ON_SETTINGS(framegen
 
 
 TEST_CASE("fsr4_fg_run feeds PQ HUD-less source in Native HDR and falls back if PQ HUD-less is unavailable (F5)") {
-    using namespace mkwvk::fsr4_run_test;
+    using namespace lsvk::fsr4_run_test;
     const VkImage shown_img = (VkImage)(uintptr_t)0x101;
     const VkImage hudless_img = (VkImage)(uintptr_t)0x202;
     const VkImage out_img = (VkImage)(uintptr_t)0x303;
@@ -513,7 +513,7 @@ TEST_CASE("fsr4_fg_run feeds PQ HUD-less source in Native HDR and falls back if 
     hud.source = {(VkImage)(uintptr_t)0x404, (VkImageView)(uintptr_t)0x444};
     hud.layer = {(VkImage)(uintptr_t)0x505, (VkImageView)(uintptr_t)0x555};
     Img out_frame{out_img, (VkImageView)(uintptr_t)0x333};
-    mkwvk::fsr3_inputs::Frame f{};
+    lsvk::fsr3_inputs::Frame f{};
     const auto reset_spy = [&] {
         g_frames_calls = 0;
         g_frames_ret = 1;
@@ -569,7 +569,7 @@ TEST_CASE("fsr4_fg_run feeds PQ HUD-less source in Native HDR and falls back if 
 }
 
 TEST_CASE("fsr4_fg_forced takes priority over dlss_fg_most in framegen_most") {
-    using namespace mkwvk;
+    using namespace lsvk;
     opts.framegen_by = 0;
     opts.framegen = 4;
     framegen_row_publish(4);

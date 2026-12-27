@@ -9,7 +9,7 @@
 #include "drawid_direct.h"
 #include "fan_indirect.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 // (ProvokingFirst with MeshCountDraws: provoking_fallback's decision for a mesh fallback draw; vk_draw.cpp fallback_rotation)
 struct FallbackRotation {
@@ -154,4 +154,4 @@ inline void provoking_fallback_drawn(const Program&, const DrawArgs&, const Fall
 #endif
 void draw_provoking_report(const char* when, double frames);
 
-} // namespace mkwvk
+} // namespace lsvk

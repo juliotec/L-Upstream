@@ -55,7 +55,7 @@ namespace Backend::SPIRV {
 }
 } // namespace Shader
 
-namespace mkwvk {
+namespace lsvk {
 #define FINE_SCOPE(x)
 #define FINE_N(x, n)
 struct NvnState {};
@@ -564,11 +564,11 @@ void run() {
         }
     }
 }
-} // namespace mkwvk
+} // namespace lsvk
 
 int main() {
-    mkwvk::dev.features.shaderStorageImageReadWithoutFormat = mkwvk::dev.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-    mkwvk::setup_dummies();
-    mkwvk::run();
+    lsvk::dev.features.shaderStorageImageReadWithoutFormat = lsvk::dev.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+    lsvk::setup_dummies();
+    lsvk::run();
     return 0;
 }

@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 void logf(const char* fmt, ...);   // (vk_main.cpp)
 
@@ -65,4 +65,4 @@ BuiltinSpv builtin_spv(const char* name, const uint32_t* words, size_t size) {
     return {it->second.data(), it->second.size() * 4};
 }
 
-} // namespace mkwvk
+} // namespace lsvk

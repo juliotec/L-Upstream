@@ -1,4 +1,4 @@
-/* What a crash writes to the log (host/mkw_glue.c report_crash): registers, addresses and frames, never what the game's
+/* What a crash writes to the log (host/host_glue.c report_crash): registers, addresses and frames, never what the game's
    memory holds, because players attach the raw log to a report (CONTRIBUTING.md). Every byte of the guest's memory here is
    FILL, but for a frame chain, and every register points into it: a line that holds FILL holds memory. */
 #ifndef _GNU_SOURCE

@@ -35,7 +35,7 @@
 #include "shaders/fsr3_prep_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk::fsr3_inputs {
+namespace lsvk::fsr3_inputs {
 namespace {
 
 int env_switch(const char* name) {   // (-1: unset)
@@ -272,7 +272,7 @@ void note_scene_draw(const Texture* color0, uint32_t width, uint32_t height, Tex
 }
 
 void note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float wide) {
-    const MkwVkJitter j = jitter_sample();   // (its own lock, not mu)
+    const LsVkJitter j = jitter_sample();   // (its own lock, not mu)
     State& s = st();
     std::lock_guard lk(s.mu);
     if (s.cam_takes == s.tie_seen) return;   // (this draw did not take the scene camera: the key stays as the draw that did left it)
@@ -474,7 +474,7 @@ void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh) {
     s.jitter.publish(rw, rh, (uint32_t)dlss_jitter_phases(rw, rh, dw, dh), texture_frame_no());
 }
 
-MkwVkJitter jitter_sample() {
+LsVkJitter jitter_sample() {
     // (RX_VK_FSR_JITTER=0: none. 0 too once FSR has not drawn for a while: the camera as the game has it)
     static const bool off = env_switch("RX_VK_FSR_JITTER") == 0;
     State& s = st();
@@ -483,8 +483,8 @@ MkwVkJitter jitter_sample() {
 }
 
 uint32_t jitter_size(int axis) {
-    const MkwVkJitter sample = jitter_sample();
+    const LsVkJitter sample = jitter_sample();
     return axis == 2 ? sample.phases : axis ? sample.height : sample.width;
 }
 
-} // namespace mkwvk::fsr3_inputs
+} // namespace lsvk::fsr3_inputs

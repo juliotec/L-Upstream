@@ -10,7 +10,7 @@
 
 #include "upscaler_rows.h"
 
-namespace mkwvk::upscale_route {
+namespace lsvk::upscale_route {
 
 enum class Route : uint8_t {
     Network,    // (the game's own network, as itself)
@@ -117,4 +117,4 @@ inline void footer_lines(const Sample* s, int upscaler, int resolution, std::str
     if (ur::percent(resolution) == 0) out[1] += " (Auto)";
 }
 
-}   // namespace mkwvk::upscale_route
+}   // namespace lsvk::upscale_route

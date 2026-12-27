@@ -4,7 +4,7 @@
 
 #include <filesystem>
 
-namespace mkwvk::reshade {
+namespace lsvk::reshade {
 
 class PipelineCache {
 public:
@@ -21,4 +21,4 @@ private:
     VkPipelineCache cache_{};
 };
 
-}  // namespace mkwvk::reshade
+}  // namespace lsvk::reshade

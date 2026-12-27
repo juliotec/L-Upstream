@@ -18,7 +18,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::frame_overlap {
+namespace lsvk::frame_overlap {
 
 /// What one recording did, counted from the end of the recording before it to its own
 struct RecordingFacts {
@@ -122,4 +122,4 @@ struct AheadTally {
 /// The share of the parts that were final, in percent (100 with no part)
 constexpr double final_share(const AheadTally& t) { return t.parts ? 100.0 * (double)t.final_parts / (double)t.parts : 100.0; }
 
-}   // namespace mkwvk::frame_overlap
+}   // namespace lsvk::frame_overlap

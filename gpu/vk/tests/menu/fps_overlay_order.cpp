@@ -31,7 +31,7 @@ void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w,
     calls += "r";
 }
 }
-namespace mkwvk::rec {   // (RX_VK_RECORDER: the boundary before each painter's recording, logged as "d")
+namespace lsvk::rec {   // (RX_VK_RECORDER: the boundary before each painter's recording, logged as "d")
 enum Bound { B_DIRECT };
 void boundary(Bound) { calls += "d"; }
 }

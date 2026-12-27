@@ -20,7 +20,7 @@
 #include "vk_present_rect.h"
 #include "framegen_auto.h"   // (the Auto Visual FPS target and overload guard, which framegen_record reads)
 #include "framegen_route.h"  // (maker-routing boundary for HUD-less and heavy-maker checks)
-using namespace mkwvk;
+using namespace lsvk;
 int64_t gpu_time_ns() { return 0; }   // (vk_replay.cpp's: no timed recordings here)
 int framegen_target_row() { return 0; }   // (the Visual FPS target: the game's frame_generation_target, Auto)
 using VmaAllocation = void*;
@@ -122,7 +122,7 @@ NVSDK_NGX_Result NGX_VK_EVALUATE_DLSSG(VkCommandBuffer, NVSDK_NGX_Handle*, NVSDK
     evals.push_back(e);
     return NGX_OK;
 }
-namespace mkwvk::rec { enum Boundary { B_DIRECT }; inline void boundary(Boundary) {} }
+namespace lsvk::rec { enum Boundary { B_DIRECT }; inline void boundary(Boundary) {} }
 inline void note_other_work() {}
 enum DlssWhy { DLSS_OK, DLSS_NOT_BUILT };
 DlssWhy dlss_why() { return DLSS_OK; }
@@ -286,9 +286,9 @@ bool dlssg_hudless_wanted() {
     return on;
 }
 [[maybe_unused]] constexpr uint32_t FG_COPY_COMP_SPV[] = {8};
-#ifndef MKWVK_FX_STAGE_SDR
-#define MKWVK_FX_STAGE_SDR 1
-#define MKWVK_FX_STAGE_NITS 2
+#ifndef LSVK_FX_STAGE_SDR
+#define LSVK_FX_STAGE_SDR 1
+#define LSVK_FX_STAGE_NITS 2
 #endif
 bool fx_on = false;   // (a mod's output effect on the picture: the CRT filter's, Colour vision's)
 bool fx_output_any(int, int) { return fx_on; }
@@ -415,7 +415,7 @@ float pc_float(const Pass* p, int i) {
     return f;
 }
 static int run_case(const char* name) {
-    mkwvk::test_settings().hdr_paper_white = 203;   // (the paper white the HUD-less copy is encoded at)
+    lsvk::test_settings().hdr_paper_white = 203;   // (the paper white the HUD-less copy is encoded at)
     const std::string mode = name;   // (default, off: RX_VK_DLSS_FG_HUDLESS=0, uir: _UIR=1)
     fg.thread_started = true;
     fg.frames[0] = {handle<VkImage>(), nullptr, handle<VkImageView>()};

@@ -2,10 +2,10 @@
 // The mods' UI: the game side's UI thread (game/crates/ui) lays out and paints the mods' longshot/ui trees
 // into a draw list each present; the renderer only uploads what changed and draws it.
 //
-// Each present, ui_tick (renderer_tick, first) gathers the input (the mouse through MkwVkHost.pointer, read once a present
+// Each present, ui_tick (renderer_tick, first) gathers the input (the mouse through LsVkHost.pointer, read once a present
 // here; the controller's D-pad, confirm and back as the menu answers them, with its repeat; the keys from the window's
 // queue, and typed text while a field is typed into, both only while the last frame said a UI window has the focus),
-// hands it over (MkwVkHost.ui_present) and keeps the frame it gets back, the host's until the next call. ui_draw
+// hands it over (LsVkHost.ui_present) and keeps the frame it gets back, the host's until the next call. ui_draw
 // (record_overlays, into the painter's frame list, over the game and under the Insert menu) then draws it on the painter
 // (vk_paint.h: pipelines of the renderer's own, shaders/paint.vert, paint.frag and paint_gradient.frag):
 //   1. the pages the frame drops, and its images, are given back (ui::user_texture_release: destroyed once no present in
@@ -19,7 +19,7 @@
 //      mesh's triangles with their own colours. Each is cut to its clip's scissor, and to the clip's rounded rect by
 //      tessellation when it reaches one of its corners (the polygon cut by Sutherland-Hodgman, its uv and colours carried
 //      along). Colours are made the painter's (sRGB, straight alpha), so the HDR and sRGB paths are the painter's own.
-// While a field is typed into, the input method's composition comes from the host (MkwVkHost.text_compose, version 66) and its
+// While a field is typed into, the input method's composition comes from the host (LsVkHost.text_compose, version 66) and its
 // windows are placed by the field's caret (text_area); a field's selection copied or cut goes on the clipboard (clipboard_put).
 // Headless (no window), the UI is ticked with no input at the shots' size and drawn into each shot by record_overlays_image, as
 // the overlays are. Not done: the Colour vision mod's correction (it applies, as to the painter's other vertex colours).
@@ -50,16 +50,16 @@
 #include "world_depth.h"
 
 // (the host's buttons are the UI's, bit for bit, the side buttons too: the pointer's are passed on masked, #3226)
-static_assert(HOS_MOUSE_LEFT == MKW_UI_BUTTON_LEFT && HOS_MOUSE_RIGHT == MKW_UI_BUTTON_RIGHT && HOS_MOUSE_MIDDLE == MKW_UI_BUTTON_MIDDLE &&
-              HOS_MOUSE_X1 == MKW_UI_BUTTON_X1 && HOS_MOUSE_X2 == MKW_UI_BUTTON_X2 &&
-              MKW_UI_BUTTONS == (MKW_UI_BUTTON_LEFT | MKW_UI_BUTTON_RIGHT | MKW_UI_BUTTON_MIDDLE | MKW_UI_BUTTON_X1 | MKW_UI_BUTTON_X2));
+static_assert(HOS_MOUSE_LEFT == LS_UI_BUTTON_LEFT && HOS_MOUSE_RIGHT == LS_UI_BUTTON_RIGHT && HOS_MOUSE_MIDDLE == LS_UI_BUTTON_MIDDLE &&
+              HOS_MOUSE_X1 == LS_UI_BUTTON_X1 && HOS_MOUSE_X2 == LS_UI_BUTTON_X2 &&
+              LS_UI_BUTTONS == (LS_UI_BUTTON_LEFT | LS_UI_BUTTON_RIGHT | LS_UI_BUTTON_MIDDLE | LS_UI_BUTTON_X1 | LS_UI_BUTTON_X2));
 // (the menu's moves, vk_ui_keys.h pad_ways: the D-pad's bits and the left stick's are the host's)
-static_assert(mkwvk::ui_keys::kUp == HOS_PAD_UP && mkwvk::ui_keys::kDown == HOS_PAD_DOWN && mkwvk::ui_keys::kLeft == HOS_PAD_LEFT &&
-              mkwvk::ui_keys::kRight == HOS_PAD_RIGHT && mkwvk::ui_keys::kStickUp == HOS_PAD_LS_UP &&
-              mkwvk::ui_keys::kStickDown == HOS_PAD_LS_DOWN && mkwvk::ui_keys::kStickLeft == HOS_PAD_LS_LEFT &&
-              mkwvk::ui_keys::kStickRight == HOS_PAD_LS_RIGHT);
+static_assert(lsvk::ui_keys::kUp == HOS_PAD_UP && lsvk::ui_keys::kDown == HOS_PAD_DOWN && lsvk::ui_keys::kLeft == HOS_PAD_LEFT &&
+              lsvk::ui_keys::kRight == HOS_PAD_RIGHT && lsvk::ui_keys::kStickUp == HOS_PAD_LS_UP &&
+              lsvk::ui_keys::kStickDown == HOS_PAD_LS_DOWN && lsvk::ui_keys::kStickLeft == HOS_PAD_LS_LEFT &&
+              lsvk::ui_keys::kStickRight == HOS_PAD_LS_RIGHT);
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 using paint::Col;
@@ -72,8 +72,8 @@ bool ime_usable() { return host && host->text_compose && host->text_area && host
 
 // ---- the frame of this present, and what the UI asked ----
 
-const MkwUiFrame* frame = nullptr;   // (the host's until the next ui_present: never kept past it)
-std::atomic<uint32_t> asked{0};        // (MKW_UI_OUT_* of the last frame taken)
+const LsUiFrame* frame = nullptr;   // (the host's until the next ui_present: never kept past it)
+std::atomic<uint32_t> asked{0};        // (LS_UI_OUT_* of the last frame taken)
 
 // ---- the input's state across presents ----
 
@@ -92,12 +92,12 @@ ui_keys::HeldRepeats key_repeats[std::size(repeat_vks)];
 bool told_version = false, told_room = false;
 uint32_t shot_size[2] = {1280, 720};   // (headless: the size the shots are drawn at: the replay's RX_VK_SHOT_W/H, told once they are read)
 float ime_told[4] = {-1, -1, -1, -1};   // (the caret's box last given to the host: text_area once it moves)
-uint32_t cursor_told = MKW_UI_CURSOR_DEFAULT;   // (the cursor's shape last given to the host: cursor once it changes)
+uint32_t cursor_told = LS_UI_CURSOR_DEFAULT;   // (the cursor's shape last given to the host: cursor once it changes)
 // (version 94, the pop-out windows: the windows the last present asked (UI's, alive until the next present), what the host
 //  said of the shown ones at this tick's start, and each one's pixels and draw list)
-const MkwUiPopoutAsk* pop_asks = nullptr;
+const LsUiPopoutAsk* pop_asks = nullptr;
 uint32_t pop_nasks = 0;
-MkwVkPopout pop_got[8];
+LsVkPopout pop_got[8];
 uint32_t pop_ngot = 0;
 struct PopDraw {
     paint::List* list = nullptr;
@@ -120,7 +120,7 @@ bool stray_logged = false;
 
 std::unordered_map<uint32_t, paint::Texture*> pages, images;
 uint64_t serial_taken = 0;   // (the last frame whose textures were taken: a `same` frame changes none)
-bool took_any = false;       // (serial_taken is one: told to the host as MkwUiInput.taken, MKW_UI_IN_TAKEN)
+bool took_any = false;       // (serial_taken is one: told to the host as LsUiInput.taken, LS_UI_IN_TAKEN)
 uint64_t textures_gen = 0;   // (take_textures' calls: a list kept from before one may hold a texture let go)
 
 void let_go(std::unordered_map<uint32_t, paint::Texture*>& in, uint32_t id) {
@@ -132,16 +132,16 @@ void let_go(std::unordered_map<uint32_t, paint::Texture*>& in, uint32_t id) {
 
 /// What the frame changed of the textures taken: drops, fresh pages and images, each page's dirty rect. Inside the painter's
 /// frame (the textures are the painter's, uploaded by vk_paint.cpp's record)
-void take_textures(const MkwUiFrame& f) {
+void take_textures(const LsUiFrame& f) {
     textures_gen++;
     for (uint32_t i = 0; i < f.ndropped_pages; i++) let_go(pages, f.dropped_pages[i]);
     for (uint32_t i = 0; i < f.ndropped_images; i++) let_go(images, f.dropped_images[i]);
     for (uint32_t i = 0; i < f.npages; i++) {
-        const MkwUiPage& p = f.pages[i];
+        const LsUiPage& p = f.pages[i];
         if (p.fresh) {
             let_go(pages, p.id);
             paint::Texture* t = ui::user_texture_kept((int)p.width, (int)p.height,
-                                                     p.format == MKW_UI_FORMAT_RGBA8 ? paint::Format::kRgba8 : paint::Format::kAlpha8);
+                                                     p.format == LS_UI_FORMAT_RGBA8 ? paint::Format::kRgba8 : paint::Format::kAlpha8);
             if (!t) {
                 if (!told_room) told_room = true, logf("vk: UI: no room for another texture (%d at most): some glyphs not drawn", ui::kUserTextures);
                 continue;
@@ -153,7 +153,7 @@ void take_textures(const MkwUiFrame& f) {
         ui::user_texture_update(it->second, (int)p.dirty[0], (int)p.dirty[1], (int)p.dirty[2], (int)p.dirty[3], p.pixels);
     }
     for (uint32_t i = 0; i < f.nimages; i++) {
-        const MkwUiImage& im = f.images[i];
+        const LsUiImage& im = f.images[i];
         if (!im.fresh || !im.rgba) continue;
         let_go(images, im.id);
         if (paint::Texture* t = ui::user_texture((int)im.width, (int)im.height, im.rgba)) images[im.id] = t;
@@ -162,8 +162,8 @@ void take_textures(const MkwUiFrame& f) {
 
 paint::Texture* texture_of(uint32_t code) {
     if (!code) return nullptr;
-    auto& in = code & MKW_UI_PAGE_BIT ? pages : images;
-    const auto it = in.find(code & ~MKW_UI_PAGE_BIT);
+    auto& in = code & LS_UI_PAGE_BIT ? pages : images;
+    const auto it = in.find(code & ~LS_UI_PAGE_BIT);
     return it == in.end() ? nullptr : it->second;
 }
 
@@ -213,12 +213,12 @@ void encoded(const float c[4], float out[4]) {
 }
 
 /// The clip `i` of the frame pushed as a scissor (0: the whole window), over what the caller had
-void push_clip(paint::List* dl, const MkwUiFrame& f, uint32_t i) {
+void push_clip(paint::List* dl, const LsUiFrame& f, uint32_t i) {
     if (i == 0 || i >= f.nclips) {
         dl->PushClipRectFullScreen();
         return;
     }
-    const MkwUiClip& c = f.clips[i];
+    const LsUiClip& c = f.clips[i];
     dl->PushClipRect(Vec2(c.rect[0], c.rect[1]), Vec2(c.rect[2], c.rect[3]), false);
 }
 
@@ -308,12 +308,12 @@ void clip_poly(Poly& poly, const Poly& by) {
 
 /// What a quad or a mesh is cut to beyond its scissor: the clip's rounded rect, when it has radii and `box` reaches one
 /// of its corners (else null: the scissor alone is exact)
-const Poly* rounded_clip(const MkwUiFrame& f, uint32_t i, const float box[4]) {
+const Poly* rounded_clip(const LsUiFrame& f, uint32_t i, const float box[4]) {
     static Poly shape;
     static uint32_t made_for = UINT32_MAX;
     static uint64_t made_serial = 0;
     if (i == 0 || i >= f.nclips) return nullptr;
-    const MkwUiClip& c = f.clips[i];
+    const LsUiClip& c = f.clips[i];
     if (!(c.radii[0] > 0 || c.radii[1] > 0 || c.radii[2] > 0 || c.radii[3] > 0)) return nullptr;
     const float* r = c.round;
     const bool in_tl = box[0] >= r[0] + c.radii[0] || box[1] >= r[1] + c.radii[0];
@@ -447,11 +447,11 @@ void box_poly(const float r[4], const float radii[4], Poly& out) {
     round_rect(r, radii ? radii : none, 0, out);
 }
 
-void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::Texture* tex) {
+void draw_quad(paint::List* dl, const LsUiFrame& f, const LsUiQuad& q, paint::Texture* tex) {
     static Poly poly, inner;
     const Poly* cut = rounded_clip(f, q.clip, q.rect);
     switch (q.kind) {
-    case MKW_UI_QUAD_SHADOW: {   // (the shape's fill blurred by a Gaussian, per pixel in closed form and dithered: the
+    case LS_UI_QUAD_SHADOW: {   // (the shape's fill blurred by a Gaussian, per pixel in closed form and dithered: the
         // painter's AddShadow, drawn over the shape grown by 3 sigma, where it fades to nothing)
         const float sigma = std::max(q.blur, 0.0f), g = 3.0f * sigma + 1.0f;
         if (sigma < 0.25f) {   // (no blur to speak of: the shape itself, as the contract says)
@@ -494,10 +494,10 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
                       q.radii, sigma, colour);
         break;
     }
-    case MKW_UI_QUAD_MASK:
-    case MKW_UI_QUAD_IMAGE: {
+    case LS_UI_QUAD_MASK:
+    case LS_UI_QUAD_IMAGE: {
         if (!tex) break;
-        const bool mask = q.kind == MKW_UI_QUAD_MASK;
+        const bool mask = q.kind == LS_UI_QUAD_MASK;
         const bool fade = q.border[0] != q.border[2];
         if (mask && !cut && !fade) {   // (the common case: a glyph's texels, whole pixels, no edge)
             dl->AddImage(tex, Vec2(q.rect[0], q.rect[1]), Vec2(q.rect[2], q.rect[3]), Vec2(q.uv[0], q.uv[1]),
@@ -519,7 +519,7 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
         image_poly(dl, poly, tex, q.rect, q.uv, col_of(q.color), q.border);
         break;
     }
-    case MKW_UI_QUAD_GRADIENT: {
+    case LS_UI_QUAD_GRADIENT: {
         box_poly(q.rect, q.radii, poly);
         if (cut) clip_poly(poly, *cut);
         if (poly.size() < 3) break;
@@ -567,7 +567,7 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
 
 /// A mesh's triangles, each with its own colours, on the white texel; each cut to the clip's rounded rect when it
 /// reaches a corner of it
-void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
+void draw_mesh(paint::List* dl, const LsUiFrame& f, const LsUiBatch& b) {
     const bool has_round_clip =
         b.clip != 0 && b.clip < f.nclips &&
         (f.clips[b.clip].radii[0] > 0 || f.clips[b.clip].radii[1] > 0 || f.clips[b.clip].radii[2] > 0 ||
@@ -588,7 +588,7 @@ void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
             dl->PrimReserve((int)nidx, (int)nv);
             const uint32_t base = (uint32_t)dl->_VtxCurrentIdx;
             for (uint32_t vi = lo; vi <= hi; vi++) {
-                const MkwUiVertex& v = f.vertices[vi];
+                const LsUiVertex& v = f.vertices[vi];
                 dl->PrimWriteVtx(Vec2(v.pos[0], v.pos[1]), white, col_of(v.color));
             }
             for (uint32_t i = 0; i < nidx; i++) dl->PrimWriteIdx(base + (f.indices[b.first + i] - lo));
@@ -598,7 +598,7 @@ void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
         const uint32_t base = (uint32_t)dl->_VtxCurrentIdx;
         for (uint32_t i = 0; i < nidx; i++) {
             const uint32_t vi = f.indices[b.first + i];
-            const MkwUiVertex v = vi < f.nvertices ? f.vertices[vi] : MkwUiVertex{};
+            const LsUiVertex v = vi < f.nvertices ? f.vertices[vi] : LsUiVertex{};
             dl->PrimWriteVtx(Vec2(v.pos[0], v.pos[1]), white, col_of(v.color));
             dl->PrimWriteIdx(base + i);
         }
@@ -612,7 +612,7 @@ void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
         float box[4] = {1e30f, 1e30f, -1e30f, -1e30f};
         for (int k = 0; k < 3; k++) {
             const uint32_t vi = f.indices[at + k];
-            const MkwUiVertex v = vi < f.nvertices ? f.vertices[vi] : MkwUiVertex{};
+            const LsUiVertex v = vi < f.nvertices ? f.vertices[vi] : LsUiVertex{};
             Pt p{v.pos[0], v.pos[1], 0, 0, {v.color[0], v.color[1], v.color[2], v.color[3]}};
             tri.push_back(p);
             box[0] = std::min(box[0], p.x), box[1] = std::min(box[1], p.y), box[2] = std::max(box[2], p.x), box[3] = std::max(box[3], p.y);
@@ -654,11 +654,11 @@ void utf8_put(std::string& out, uint32_t c) {
 
 }  // namespace
 
-/// (MkwVkHost.ui_hits, version 100) where a click in the game's picture is the UI's (MkwUiOutput.hits, in the pixels of the
+/// (LsVkHost.ui_hits, version 100) where a click in the game's picture is the UI's (LsUiOutput.hits, in the pixels of the
 /// picture `tw` x `th` the UI laid out for), handed to the host when they changed: it tests each click at its own point,
 /// so a click that comes before the next frame is still the UI's (or the game's) by where it is. `waiting`: a press the
 /// UI was given that this output does not answer yet (the host keeps a missing left click the UI's meanwhile)
-static void tell_hits(const MkwUiOutput& out, uint32_t tw, uint32_t th, bool waiting) {
+static void tell_hits(const LsUiOutput& out, uint32_t tw, uint32_t th, bool waiting) {
     static std::vector<float> told;
     static uint32_t told_w, told_h;
     static bool told_once, told_waiting;
@@ -674,31 +674,31 @@ static void tell_hits(const MkwUiOutput& out, uint32_t tw, uint32_t th, bool wai
 
 bool ui_captures_input() {
     const uint32_t a = asked.load(std::memory_order_relaxed);
-    return (a & MKW_UI_OUT_FOCUS) && !(a & (MKW_UI_OUT_PASS_INPUT | MKW_UI_OUT_LEAVES_PAD));
+    return (a & LS_UI_OUT_FOCUS) && !(a & (LS_UI_OUT_PASS_INPUT | LS_UI_OUT_LEAVES_PAD));
 }
-bool ui_owns_text() { return (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_TEXT) != 0; }
+bool ui_owns_text() { return (asked.load(std::memory_order_relaxed) & LS_UI_OUT_TEXT) != 0; }
 
 /// The cursor in the window's pixels as one in the window's image's (the swapchain's: the same size as a rule, but not
 /// while a resize is on its way)
-static void to_image(const MkwVkPointer& p, int* x, int* y) {
+static void to_image(const LsVkPointer& p, int* x, int* y) {
     *x = p.width > 0 ? (int)((long long)p.x * (int)dev.swap_extent.width / p.width) : p.x;
     *y = p.height > 0 ? (int)((long long)p.y * (int)dev.swap_extent.height / p.height) : p.y;
 }
 
 static uint32_t nav_of(int vk) {
     switch (vk) {
-    case VK_UP: return MKW_UI_NAV_UP;
-    case VK_DOWN: return MKW_UI_NAV_DOWN;
-    case VK_LEFT: return MKW_UI_NAV_LEFT;
-    case VK_RIGHT: return MKW_UI_NAV_RIGHT;
+    case VK_UP: return LS_UI_NAV_UP;
+    case VK_DOWN: return LS_UI_NAV_DOWN;
+    case VK_LEFT: return LS_UI_NAV_LEFT;
+    case VK_RIGHT: return LS_UI_NAV_RIGHT;
     default: return 0;
     }
 }
 
 /// A held list key's repeats, as presses of it: after take_keys, whose presses they follow. Not while a Keybind listens
 /// (a repeat is no key chosen).
-static void repeat_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool front, int64_t now) {
-    const bool listens = (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_LISTENS) != 0;
+static void repeat_keys(LsUiInput& in, std::vector<uint16_t>& keys, bool front, int64_t now) {
+    const bool listens = (asked.load(std::memory_order_relaxed) & LS_UI_OUT_LISTENS) != 0;
     for (size_t i = 0; i < std::size(repeat_vks); i++) {
         const int vk = repeat_vks[i];
         const bool pressed = std::find(keys.begin(), keys.end(), (uint16_t)vk) != keys.end();
@@ -709,7 +709,7 @@ static void repeat_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool front,
     }
 }
 
-/// The held keys that move the hosted page, as UI's last output names them (MkwUiOutput.moves: the keys at W A S D's
+/// The held keys that move the hosted page, as UI's last output names them (LsUiOutput.moves: the keys at W A S D's
 /// places on the Keyboard layout's keyboard; 0 the US letter): AZERTY's Z and Q repeat, its A (a tab key there) does not
 static void repeat_moves(const uint8_t (&moves)[4]) {
     for (int i = 0; i < 4; i++) {
@@ -733,14 +733,14 @@ static bool ui_hears(int vk, bool listens) {
 }
 
 /// Key vk pressed: into keys, and as in's moves
-static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {
+static void put_key(LsUiInput& in, std::vector<uint16_t>& keys, int vk) {
     keys.push_back((uint16_t)vk);
     pad_last = false;
     in.nav |= nav_of(vk);
     switch (vk) {
-    case VK_RETURN: in.nav |= MKW_UI_NAV_CONFIRM; break;
-    case VK_ESCAPE: in.nav |= MKW_UI_NAV_BACK; break;
-    case VK_DELETE: in.nav |= MKW_UI_NAV_RESET; break;
+    case VK_RETURN: in.nav |= LS_UI_NAV_CONFIRM; break;
+    case VK_ESCAPE: in.nav |= LS_UI_NAV_BACK; break;
+    case VK_DELETE: in.nav |= LS_UI_NAV_RESET; break;
     // (Q and R, Home and End, the menu's tab keys, W, A, S and D (Core::menu_keys), Page Up and Page Down
     //  (Core::page_keys): UI's own, not while a text field is typed into or a Keybind listens)
     default: break;
@@ -748,10 +748,10 @@ static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {
 }
 
 /// A pop-out's presses, text and navigation repeats. The UI dispatches repeats after it handles the pointer.
-static void popout_keys(MkwUiInput& in, std::vector<uint16_t>& keys, std::vector<uint16_t>& repeats, std::string& typed,
-                        const MkwVkPopout& pop, uint32_t last) {
-    if (last & MKW_UI_OUT_TEXT) {
-        for (uint32_t i = 0; i < std::min<uint32_t>(pop.ntext, MKW_VK_POPOUT_TEXT); i++) {
+static void popout_keys(LsUiInput& in, std::vector<uint16_t>& keys, std::vector<uint16_t>& repeats, std::string& typed,
+                        const LsVkPopout& pop, uint32_t last) {
+    if (last & LS_UI_OUT_TEXT) {
+        for (uint32_t i = 0; i < std::min<uint32_t>(pop.ntext, LS_VK_POPOUT_TEXT); i++) {
             const uint32_t c = pop.text[i];
             if (c & HOS_TEXT_KEY) keys.push_back((uint16_t)(c & 0xFFFF));
             else if (c >= 0x20 && c != 0x7F && !(c >= 0x80 && c < 0xA0) && c <= 0x10FFFF && !(c >= 0xD800 && c < 0xE000))
@@ -760,14 +760,14 @@ static void popout_keys(MkwUiInput& in, std::vector<uint16_t>& keys, std::vector
         if (!keys.empty() || !typed.empty()) pad_last = false;
         return;
     }
-    const bool listens = (last & MKW_UI_OUT_LISTENS) != 0;
-    for (uint32_t i = 0; i < std::min<uint32_t>(pop.nkeys, MKW_VK_POPOUT_KEYS); i++)
+    const bool listens = (last & LS_UI_OUT_LISTENS) != 0;
+    for (uint32_t i = 0; i < std::min<uint32_t>(pop.nkeys, LS_VK_POPOUT_KEYS); i++)
         if (ui_hears(pop.keys[i], listens)) put_key(in, keys, pop.keys[i]);
     if (listens) return;
-    for (uint32_t i = 0; i < std::min<uint32_t>(pop.nrepeats, MKW_VK_POPOUT_REPEATS); i++) {
+    for (uint32_t i = 0; i < std::min<uint32_t>(pop.nrepeats, LS_VK_POPOUT_REPEATS); i++) {
         const uint16_t marked = pop.repeats[i];
-        if (!(marked & MKW_VK_POPOUT_REPEAT)) continue;
-        const int vk = marked & ~MKW_VK_POPOUT_REPEAT;
+        if (!(marked & LS_VK_POPOUT_REPEAT)) continue;
+        const int vk = marked & ~LS_VK_POPOUT_REPEAT;
         if (std::find(std::begin(repeat_vks), std::end(repeat_vks), vk) == std::end(repeat_vks) || !ui_hears(vk, false))
             continue;
         repeats.push_back((uint16_t)vk);
@@ -777,12 +777,12 @@ static void popout_keys(MkwUiInput& in, std::vector<uint16_t>& keys, std::vector
 }
 
 /// The keys pressed since the last present, taken from the window's queue (so the game does not see them; but its own
-/// keys of this present (ui_begin), and the modifiers unless a Keybind listens: MKW_UI_OUT_LISTENS, which takes them
+/// keys of this present (ui_begin), and the modifiers unless a Keybind listens: LS_UI_OUT_LISTENS, which takes them
 /// as its key), into keys and as in's moves. A headless run's too: the control bridge's menu_key presses come through the
 /// same queue (l8: its headless walks never left their first tab)
-static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys) {
+static void take_keys(LsUiInput& in, std::vector<uint16_t>& keys) {
     keys_taken = true;
-    const bool listens = (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_LISTENS) != 0;
+    const bool listens = (asked.load(std::memory_order_relaxed) & LS_UI_OUT_LISTENS) != 0;
     for (int vk = 0x08; vk <= 0xFE; vk++) {
         if (!ui_hears(vk, listens)) continue;
         if (!host->take_key_press(vk)) continue;
@@ -809,7 +809,7 @@ static bool menu_pointer_moved(bool reset, int x, int y) {
     return moved;
 }
 
-/// Whether the mouse stayed still since the last read (MkwVkPointer.moves): the pointer's place can still be new, as the
+/// Whether the mouse stayed still since the last read (LsVkPointer.moves): the pointer's place can still be new, as the
 /// window moved, was resized or went fullscreen under it.
 static bool pointer_still(uint32_t moves) {
     static uint32_t last;
@@ -821,17 +821,17 @@ static bool pointer_still(uint32_t moves) {
 /// What a present says of the mouse: over the window (`inside`) or not, and still or not. Still outside too: a window that
 /// leaves fullscreen can leave the mouse out of it.
 static uint32_t pointer_flags(bool inside, uint32_t moves) {
-    return (inside ? MKW_UI_IN_POINTER_IN : 0u) | (pointer_still(moves) ? MKW_UI_IN_POINTER_STILL : 0u);
+    return (inside ? LS_UI_IN_POINTER_IN : 0u) | (pointer_still(moves) ? LS_UI_IN_POINTER_STILL : 0u);
 }
 
 bool ui_modal() { return modal_now.load(std::memory_order_relaxed); }
 
-/// The present's start with the game (MkwVkHost.ui_begin): MKW_UI_SHELL_*, and the keys that are its own
+/// The present's start with the game (LsVkHost.ui_begin): LS_UI_SHELL_*, and the keys that are its own
 static uint32_t begin_present(bool front) {
     if (!host->ui_begin) return 0;
-    const uint32_t shell = host->ui_begin((front ? MKW_UI_BEGIN_FRONT : 0u) | (dev.offscreen ? MKW_UI_BEGIN_OFFSCREEN : 0u),
+    const uint32_t shell = host->ui_begin((front ? LS_UI_BEGIN_FRONT : 0u) | (dev.offscreen ? LS_UI_BEGIN_OFFSCREEN : 0u),
                                           reserved_keys);
-    const bool modal = (shell & MKW_UI_SHELL_MODAL) != 0;
+    const bool modal = (shell & LS_UI_SHELL_MODAL) != 0;
     if (modal && !modal_now.load(std::memory_order_relaxed)) {
         menu_pointer_moved(true, 0, 0);
         // (what a settings page says this PC has, asked once)
@@ -840,11 +840,11 @@ static uint32_t begin_present(bool front) {
         if (host->pad_raw && host->pad_raw() != 0) pad_last = true;
     }
     modal_now.store(modal, std::memory_order_relaxed);
-    debug_hosted.store((shell & MKW_UI_SHELL_DEBUG) != 0, std::memory_order_relaxed);
-    pause_hosted.store((shell & MKW_UI_SHELL_PAUSE) != 0, std::memory_order_relaxed);
-    pause_header_shown.store((shell & MKW_UI_SHELL_PAUSE_HEADER) != 0, std::memory_order_relaxed);
-    if (shell & MKW_UI_SHELL_KEYS) pad_last = false;
-    if (shell & MKW_UI_SHELL_PAD) pad_last = true;
+    debug_hosted.store((shell & LS_UI_SHELL_DEBUG) != 0, std::memory_order_relaxed);
+    pause_hosted.store((shell & LS_UI_SHELL_PAUSE) != 0, std::memory_order_relaxed);
+    pause_header_shown.store((shell & LS_UI_SHELL_PAUSE_HEADER) != 0, std::memory_order_relaxed);
+    if (shell & LS_UI_SHELL_KEYS) pad_last = false;
+    if (shell & LS_UI_SHELL_PAD) pad_last = true;
     return shell;
 }
 
@@ -861,8 +861,8 @@ void ui_tick() {
     tell_fonts();
     if (const int theme = settings_now().menu_theme; theme_told != theme && host->ui_theme) host->ui_theme(theme), theme_told = theme;
     const uint32_t last = asked.load(std::memory_order_relaxed);
-    MkwUiInput in{};
-    in.version = MKW_UI_VERSION;
+    LsUiInput in{};
+    in.version = LS_UI_VERSION;
     const int64_t now = prof_now();
     in.dt = last_tick ? (float)std::min((now - last_tick) / 1e9, 0.25) : 1.0f / 60.0f;
     in.now_ns = host->now_ns ? host->now_ns() : 0;   // (the present on the host's clock: what a style's drift moves by)
@@ -871,21 +871,21 @@ void ui_tick() {
     //  host, and what the shown ones did since; their pictures read back since shown. Not headless: no desktop)
     const uint32_t raw = host->pad_raw ? host->pad_raw() : 0;   // (the controller, read once: whose it is and what it does)
     const bool pop_host = !dev.offscreen && host->popouts && host->popout_show && host->popouts_able;
-    const MkwVkPopout *pop_ptr = nullptr, *pop_focus = nullptr;
-    MkwUiPopoutIn pop_in[8];
+    const LsVkPopout *pop_ptr = nullptr, *pop_focus = nullptr;
+    LsUiPopoutIn pop_in[8];
     uint32_t npop_in = 0;
     if (pop_host) {
         pop_ngot = (uint32_t)std::clamp(host->popouts(pop_asks, pop_nasks, pop_got, 8), 0, 8);
         for (uint32_t i = 0; i < pop_ngot; i++) {
-            const MkwVkPopout& g = pop_got[i];
-            pop_in[npop_in++] = MkwUiPopoutIn{g.key, g.scale, g.close, {g.size[0], g.size[1]}, g.size_gen};
+            const LsVkPopout& g = pop_got[i];
+            pop_in[npop_in++] = LsUiPopoutIn{g.key, g.scale, g.close, {g.size[0], g.size[1]}, g.size_gen};
             if (g.pointer_in && !pop_ptr) pop_ptr = &g;
             if (g.focused && !pop_focus) pop_focus = &g;
         }
         static ui_keys::PopoutFocus pop_keeps;
         const bool used = pop_focus && (pop_focus->pressed || pop_focus->nkeys || pop_focus->nrepeats || pop_focus->ntext);
         if (!pop_keeps.tick(pop_focus ? pop_focus->key : 0, raw, used,
-                            (last & (MKW_UI_OUT_TEXT | MKW_UI_OUT_LISTENS)) != 0))
+                            (last & (LS_UI_OUT_TEXT | LS_UI_OUT_LISTENS)) != 0))
             pop_focus = nullptr;
         for (auto it = pop_draws.begin(); it != pop_draws.end();) {   // (a window no longer shown: its picture let go)
             bool shown = false;
@@ -926,7 +926,7 @@ void ui_tick() {
     const auto insert_prompts = host->binding && insert_visible
         ? ui_keys::face_buttons(true, menu_pair, game_binding) : ui_keys::FaceButtons{};
     const auto navigation = ui_keys::insert_face_route(modal, hosting, pop_focus != nullptr)
-        ? insert_prompts : host->binding && (hosting || (last & MKW_UI_OUT_FOCUS) || pop_focus)
+        ? insert_prompts : host->binding && (hosting || (last & LS_UI_OUT_FOCUS) || pop_focus)
             ? ui_keys::face_buttons(false, menu_pair, game_binding) : ui_keys::FaceButtons{};
     const int confirm = navigation.confirm, back = navigation.back;
     const bool custom = navigation.custom;
@@ -935,7 +935,7 @@ void ui_tick() {
         //  control bridge's menu_key presses come through the window's queue)
         if (hosting && host->take_key_press) take_keys(in, keys);
     } else if (modal && !hosting) {   // (the game has every input and no page yet: UI gives up its field's keyboard)
-        MkwVkPointer ptr{};
+        LsVkPointer ptr{};
         if (host->pointer && host->pointer(&ptr)) in.pressed = ptr.pressed & 7u;   // (a right click: the game's)
         if (text_on && host->take_text) {
             uint32_t drop[64];
@@ -944,15 +944,15 @@ void ui_tick() {
         held_buttons = 0;
     } else {
         // the mouse, read once a present (its read clears its presses)
-        MkwVkPointer ptr{};
+        LsVkPointer ptr{};
         const bool in_game = host->pointer && host->pointer(&ptr);   // (read all the same: its presses cleared)
         if (!pop_ptr) in.flags |= pointer_flags(in_game, ptr.moves);
         if (pop_ptr) {   // (over a popped-out window: its pixels, its buttons; the game picture's pointer is nowhere)
-            in.flags |= MKW_UI_IN_POINTER_IN;
+            in.flags |= LS_UI_IN_POINTER_IN;
             in.pointer_in = pop_ptr->key;
             in.pointer[0] = pop_ptr->x, in.pointer[1] = pop_ptr->y;
-            in.buttons = pop_ptr->held & MKW_UI_BUTTONS;
-            in.pressed = pop_ptr->pressed & MKW_UI_BUTTONS;
+            in.buttons = pop_ptr->held & LS_UI_BUTTONS;
+            in.pressed = pop_ptr->pressed & LS_UI_BUTTONS;
             in.wheel[1] = (float)pop_ptr->wheel;
             if (in.pressed || pop_ptr->wheel) pad_last = false;
         } else if (in_game) {
@@ -960,30 +960,30 @@ void ui_tick() {
             to_image(ptr, &mx, &my);
             // (a mouse moved over a page: the mouse's look, not the controller's. Not the first read: a cursor resting
             //  over a page as it opens leaves the look alone)
-            if (modal && menu_pointer_moved(false, mx, my) && !(in.flags & MKW_UI_IN_POINTER_STILL)) pad_last = false;
+            if (modal && menu_pointer_moved(false, mx, my) && !(in.flags & LS_UI_IN_POINTER_STILL)) pad_last = false;
             in.pointer[0] = (float)mx, in.pointer[1] = (float)my;
-            in.buttons = ptr.held & MKW_UI_BUTTONS;   // (HOS_MOUSE_* are MKW_UI_BUTTON_*)
-            in.pressed = ptr.pressed & MKW_UI_BUTTONS;
+            in.buttons = ptr.held & LS_UI_BUTTONS;   // (HOS_MOUSE_* are LS_UI_BUTTON_*)
+            in.pressed = ptr.pressed & LS_UI_BUTTONS;
             in.wheel[1] = (float)ptr.wheel;
             if (ptr.wheel) {   // (where it turned: what it scrolls, wherever the pointer went since)
-                MkwVkPointer at = ptr;
+                LsVkPointer at = ptr;
                 at.x = ptr.wheel_x, at.y = ptr.wheel_y, at.width = ptr.wheel_width, at.height = ptr.wheel_height;
                 int wx = 0, wy = 0;
                 to_image(at, &wx, &wy);
-                in.flags |= MKW_UI_IN_WHEEL_AT;
+                in.flags |= LS_UI_IN_WHEEL_AT;
                 in.wheel_at[0] = (float)wx, in.wheel_at[1] = (float)wy;
             }
             if (in.pressed || ptr.wheel) pad_last = false;
         }
-        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & MKW_UI_BUTTONS & ~in.buttons : 0u) |
-                      (!pop_ptr && in_game ? ptr.released & MKW_UI_BUTTONS & ~in.buttons : 0u);   // (a tap's release too)
+        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & LS_UI_BUTTONS & ~in.buttons : 0u) |
+                      (!pop_ptr && in_game ? ptr.released & LS_UI_BUTTONS & ~in.buttons : 0u);   // (a tap's release too)
         held_buttons = in.buttons;
         // (the keyboard's state as the system has it)
-        if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;
-        if (front && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) in.flags |= MKW_UI_IN_CTRL;
+        if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= LS_UI_IN_SHIFT;
+        if (front && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) in.flags |= LS_UI_IN_CTRL;
         // (LEAVES_PAD: the last focus was a popped-out window's, gone since)
-        const bool ours = hosting || ((last & MKW_UI_OUT_FOCUS) && !(last & MKW_UI_OUT_LEAVES_PAD)) || pop_focus;
-        const bool pass = ours && (last & MKW_UI_OUT_PASS_INPUT) && !(last & MKW_UI_OUT_TEXT);
+        const bool ours = hosting || ((last & LS_UI_OUT_FOCUS) && !(last & LS_UI_OUT_LEAVES_PAD)) || pop_focus;
+        const bool pass = ours && (last & LS_UI_OUT_PASS_INPUT) && !(last & LS_UI_OUT_TEXT);
         const uint32_t press = raw & ~pad_held;
         pad_held = raw;
         uint32_t ways = 0;
@@ -991,23 +991,23 @@ void ui_tick() {
         if (ours && !pass && !pop_focus) {
             // the controller (never a popped-out window's: the game's): its D-pad, and its left stick in the Insert menu
             // (held: repeated as the menu's), the buttons chosen for Confirm and Back, and the shoulders
-            const uint32_t dirs[4] = {MKW_UI_NAV_UP, MKW_UI_NAV_DOWN, MKW_UI_NAV_LEFT, MKW_UI_NAV_RIGHT};
+            const uint32_t dirs[4] = {LS_UI_NAV_UP, LS_UI_NAV_DOWN, LS_UI_NAV_LEFT, LS_UI_NAV_RIGHT};
             for (int i = 0; i < 4; i++) {
                 const bool pressed = (way_press >> i & 1) != 0;
                 if (pad_repeats[i].tick(pressed, (ways >> i & 1) != 0, now) || pressed) in.nav |= dirs[i];
             }
             const uint32_t face_press = ui_keys::menu_face_presses(press, confirm, back, custom);
-            if (face_press >> confirm & 1) in.nav |= MKW_UI_NAV_CONFIRM;
-            if (face_press >> back & 1) in.nav |= MKW_UI_NAV_BACK;
-            if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_PREV;
-            if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_NEXT;
+            if (face_press >> confirm & 1) in.nav |= LS_UI_NAV_CONFIRM;
+            if (face_press >> back & 1) in.nav |= LS_UI_NAV_BACK;
+            if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= LS_UI_NAV_TAB_PREV;
+            if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= LS_UI_NAV_TAB_NEXT;
             if (press) pad_last = true;
         }
         if (ours && !pass) {
             if (pop_focus) {
                 // a popped-out window has the system's focus: its own window's keys and text (the game window has none)
                 popout_keys(in, keys, repeats, typed, *pop_focus, last);
-            } else if (last & MKW_UI_OUT_TEXT) {
+            } else if (last & LS_UI_OUT_TEXT) {
                 // a field is typed into: its characters and editing keys from the window's text input (Ctrl+V pastes)
                 uint32_t got_text[64];
                 const int n = host->take_text ? host->take_text(HOS_TEXT_ON, got_text, 64) : 0;
@@ -1028,23 +1028,23 @@ void ui_tick() {
                 repeat_keys(in, keys, front, now);
             }
         }
-        if (text_on && !(ours && (last & MKW_UI_OUT_TEXT)) && host->take_text) {   // (the field ended: no input method open)
+        if (text_on && !(ours && (last & LS_UI_OUT_TEXT)) && host->take_text) {   // (the field ended: no input method open)
             uint32_t drop[64];
             host->take_text(HOS_TEXT_OFF, drop, 64), text_on = false;
         }
         // (two opposite moves in one present, such as E and Q from the control bridge's one request: they cancel, as
         // pressed one after the other they would; the nav bits keep no order, and one alone would win)
-        for (const uint32_t pair : {MKW_UI_NAV_TAB_PREV | MKW_UI_NAV_TAB_NEXT, MKW_UI_NAV_UP | MKW_UI_NAV_DOWN,
-                                    MKW_UI_NAV_LEFT | MKW_UI_NAV_RIGHT})
+        for (const uint32_t pair : {LS_UI_NAV_TAB_PREV | LS_UI_NAV_TAB_NEXT, LS_UI_NAV_UP | LS_UI_NAV_DOWN,
+                                    LS_UI_NAV_LEFT | LS_UI_NAV_RIGHT})
             if ((in.nav & pair) == pair) in.nav &= ~pair;
-        if (pad_last) in.flags |= MKW_UI_IN_PAD;
+        if (pad_last) in.flags |= LS_UI_IN_PAD;
     }
     // (the window takes text only for a field)
     if (host->take_text && !ui_owns_text()) {
         uint32_t typed_before[64];
         host->take_text(HOS_TEXT_OFF, typed_before, 64);
     }
-    if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;
+    if (pop_host && host->popouts_able()) in.flags |= LS_UI_IN_POPOUTS;
     in.popouts = npop_in ? pop_in : nullptr, in.npopouts = npop_in;
     in.focus_in = pop_focus ? pop_focus->key : 0;
     // Pop-out focus changes navigation only. The main Insert page keeps its own prompts.
@@ -1058,9 +1058,9 @@ void ui_tick() {
     in.text = (const uint8_t*)typed.data(), in.ntext = (uint32_t)typed.size();
     in.compose = ncompose > 0 ? (const uint8_t*)compose : nullptr, in.ncompose = (uint32_t)std::max(ncompose, 0);
     in.compose_caret = ncompose > 0 ? compose_caret : -1;
-    MkwUiOutput out{};
+    LsUiOutput out{};
     // (the host hands a frame's texture changes over until told they were taken: a present with no draw loses none)
-    if (took_any) in.flags |= MKW_UI_IN_TAKEN, in.taken = serial_taken;
+    if (took_any) in.flags |= LS_UI_IN_TAKEN, in.taken = serial_taken;
     // (each present numbered: the output says the newest it answers, so a press handed in is known answered or not)
     static uint64_t in_serial, press_serial;
     in.serial = ++in_serial;
@@ -1069,11 +1069,11 @@ void ui_tick() {
     repeat_moves(out.moves);
     if (ime_usable()) {
         // (the input method's windows by the field's caret, when it moved; the selection copied, on the clipboard)
-        if ((out.flags & MKW_UI_OUT_TEXT) && memcmp(out.ime_rect, ime_told, sizeof ime_told) != 0) {
+        if ((out.flags & LS_UI_OUT_TEXT) && memcmp(out.ime_rect, ime_told, sizeof ime_told) != 0) {
             memcpy(ime_told, out.ime_rect, sizeof ime_told);
             host->text_area(out.ime_rect, tw, th);
         }
-        if ((out.flags & MKW_UI_OUT_COPY) && out.copy && out.ncopy) host->clipboard_put((const char*)out.copy, out.ncopy);
+        if ((out.flags & LS_UI_OUT_COPY) && out.copy && out.ncopy) host->clipboard_put((const char*)out.copy, out.ncopy);
     }
     // (the cursor's shape for what is under the pointer (version 88), when it changed: the window's thread sets it)
     if (out.cursor != cursor_told && host->cursor) host->cursor(cursor_told = out.cursor);
@@ -1090,15 +1090,15 @@ void ui_tick() {
                 d.w = (uint32_t)std::clamp(std::lround(pop_asks[a].size[0] * s), 1L, 8192L);
                 d.h = (uint32_t)std::clamp(std::lround(pop_asks[a].size[1] * s), 1L, 8192L);
             }
-    if (frame && frame->version != MKW_UI_VERSION) {
-        if (!told_version) told_version = true, logf("vk: UI: the game side's frames are version %u, this renderer's %u: not drawn", frame->version, MKW_UI_VERSION);
+    if (frame && frame->version != LS_UI_VERSION) {
+        if (!told_version) told_version = true, logf("vk: UI: the game side's frames are version %u, this renderer's %u: not drawn", frame->version, LS_UI_VERSION);
         frame = nullptr;
     }
     asked.store(out.flags, std::memory_order_relaxed);
 }
 
 bool ui_shown() {
-    const MkwUiFrame* f = usable() ? frame : nullptr;
+    const LsUiFrame* f = usable() ? frame : nullptr;
     return f && (f->nbatches > 0 || f->ndropped_pages > 0 || f->ndropped_images > 0 || !f->same);
 }
 
@@ -1110,10 +1110,10 @@ void ui_shot_size(uint32_t w, uint32_t h) {
 namespace {
 
 /// Batches first to first + count drawn into dl
-void draw_batches(paint::List* dl, const MkwUiFrame* f, uint32_t first, uint32_t count) {
+void draw_batches(paint::List* dl, const LsUiFrame* f, uint32_t first, uint32_t count) {
     for (uint32_t i = first; i < first + count && i < f->nbatches; i++) {
-        const MkwUiBatch& b = f->batches[i];
-        if (b.kind == MKW_UI_BATCH_MESH) {
+        const LsUiBatch& b = f->batches[i];
+        if (b.kind == LS_UI_BATCH_MESH) {
             push_clip(dl, *f, b.clip);
             draw_mesh(dl, *f, b);
             dl->PopClipRect();
@@ -1122,7 +1122,7 @@ void draw_batches(paint::List* dl, const MkwUiFrame* f, uint32_t first, uint32_t
         paint::Texture* tex = texture_of(b.texture);
         uint32_t clip = UINT32_MAX;
         for (uint32_t k = 0; k < b.count && b.first + k < f->nquads; k++) {
-            const MkwUiQuad& q = f->quads[b.first + k];
+            const LsUiQuad& q = f->quads[b.first + k];
             if (q.clip != clip) {
                 if (clip != UINT32_MAX) dl->PopClipRect();
                 clip = q.clip;
@@ -1155,11 +1155,11 @@ struct Runs {
     std::vector<std::unique_ptr<Run>> kept;   // (the last present's, in its order: each found again by its groups)
     std::vector<uint32_t> roots;              // (the open run's)
     paint::List* dl = nullptr;
-    const MkwUiFrame* f = nullptr;
+    const LsUiFrame* f = nullptr;
     size_t next = 0;
     bool keep = false;
 
-    void begin(paint::List* into, const MkwUiFrame* of, bool keeping) {
+    void begin(paint::List* into, const LsUiFrame* of, bool keeping) {
         dl = into, f = of, keep = keeping, next = 0;
         roots.clear();
     }
@@ -1281,7 +1281,7 @@ bool scene_published = false;
 
 /// A World group of occlude "depth" drawn into its cell of the labels' atlas and listed where it stands. False: no cell
 /// (the atlas full): drawn over the picture instead, tested at its point as "hide"
-bool scene_label(const MkwUiFrame* f, const MkwUiRoot& g, const float pic[4], const WorldLabelAtlas& atlas) {
+bool scene_label(const LsUiFrame* f, const LsUiRoot& g, const float pic[4], const WorldLabelAtlas& atlas) {
     namespace wl = world_layer;
     const float tw = g.rect[2] - g.rect[0], th = g.rect[3] - g.rect[1];
     if (!(tw >= 1) || !(th >= 1)) return true;
@@ -1313,14 +1313,14 @@ bool scene_label(const MkwUiFrame* f, const MkwUiRoot& g, const float pic[4], co
 }
 
 /// The frame's World groups: those tested at their point handed to the recording, the newest copy read into their shares
-void occlusion_tick(const MkwUiFrame* f, bool scene_ok) {
+void occlusion_tick(const LsUiFrame* f, bool scene_ok) {
     static std::vector<WorldAnchor> anchors;
     anchors.clear();
     for (uint32_t i = 0; i < f->nroots && f->roots; i++) {
-        const MkwUiRoot& g = f->roots[i];
-        if (g.kind != MKW_UI_ROOT_WORLD || g.occlude == MKW_UI_OCCLUDE_NONE) continue;
-        if (g.occlude == MKW_UI_OCCLUDE_DEPTH && scene_ok) continue;   // (each pixel tested in the scene)
-        const auto mode = g.occlude == MKW_UI_OCCLUDE_FADE ? world_depth::kFade : world_depth::kHide;
+        const LsUiRoot& g = f->roots[i];
+        if (g.kind != LS_UI_ROOT_WORLD || g.occlude == LS_UI_OCCLUDE_NONE) continue;
+        if (g.occlude == LS_UI_OCCLUDE_DEPTH && scene_ok) continue;   // (each pixel tested in the scene)
+        const auto mode = g.occlude == LS_UI_OCCLUDE_FADE ? world_depth::kFade : world_depth::kHide;
         anchors.push_back(WorldAnchor{g.key, g.frac[0], g.frac[1], g.depth, (uint8_t)mode});
         Occlusion& o = occlusion[g.key];
         if (!o.seen) o.since = presents;
@@ -1337,13 +1337,13 @@ void occlusion_tick(const MkwUiFrame* f, bool scene_ok) {
 }
 
 /// The World group g drawn over the picture: at its point on the window's picture, scaled about it, faded
-void draw_world(paint::List* dl, const MkwUiFrame* f, const MkwUiRoot& g, const float pic[4], float dt) {
+void draw_world(paint::List* dl, const LsUiFrame* f, const LsUiRoot& g, const float pic[4], float dt) {
     float k = 1.0f;
-    if (g.occlude != MKW_UI_OCCLUDE_NONE)
+    if (g.occlude != LS_UI_OCCLUDE_NONE)
         if (const auto it = occlusion.find(g.key); it != occlusion.end()) {
             Occlusion& o = it->second;
             const float share = o.known ? o.share : presents - o.since > kOcclusionUnknown ? 1.0f : 0.0f;
-            const auto mode = g.occlude == MKW_UI_OCCLUDE_FADE ? world_depth::kFade : world_depth::kHide;
+            const auto mode = g.occlude == LS_UI_OCCLUDE_FADE ? world_depth::kFade : world_depth::kHide;
             o.factor = world_depth::ease(o.factor, world_depth::target(mode, share), dt);
             k = o.factor;
         }
@@ -1357,7 +1357,7 @@ void draw_world(paint::List* dl, const MkwUiFrame* f, const MkwUiRoot& g, const 
 
 /// A popped-out window's root drawn into its own list, at its system window's pixels, and handed to the painter for its
 /// picture: only when the frame changed, or its size (a `same` frame drew it already)
-void draw_popout(const MkwUiFrame* f, const MkwUiRoot& g) {
+void draw_popout(const LsUiFrame* f, const LsUiRoot& g) {
     const auto it = pop_draws.find(g.key);
     if (it == pop_draws.end() || !it->second.w || !it->second.h) return;
     PopDraw& d = it->second;
@@ -1376,8 +1376,8 @@ void draw_popout(const MkwUiFrame* f, const MkwUiRoot& g) {
 namespace {
 /// The game's page and what goes with it (the root the game hosts, what it draws over it (its prompts, over the page that
 /// scrolls under them), its bar): one run (Runs)
-void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
-    for (const uint32_t kind : {(uint32_t)MKW_UI_ROOT_HOSTED, (uint32_t)MKW_UI_ROOT_OVER_HOSTED, (uint32_t)MKW_UI_ROOT_HOSTED_BAR})
+void draw_hosted(paint::List* dl, const LsUiFrame* f) {
+    for (const uint32_t kind : {(uint32_t)LS_UI_ROOT_HOSTED, (uint32_t)LS_UI_ROOT_OVER_HOSTED, (uint32_t)LS_UI_ROOT_HOSTED_BAR})
         for (uint32_t i = 0; f->roots && i < f->nroots; i++)
             if (f->roots[i].kind == kind && !runs.add(i)) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
     runs.close();
@@ -1385,7 +1385,7 @@ void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
 
 // In a window the native game draw already contains the last published body. Headless shots have no
 // preceding UI present, so draw their own body first and never publish one for a later shot.
-void draw_pause(paint::List* dl, const MkwUiFrame* f, const float pic[4], const Vec4* shot) {
+void draw_pause(paint::List* dl, const LsUiFrame* f, const float pic[4], const Vec4* shot) {
     if (!pause_header_shown.load(std::memory_order_relaxed)) return;
     if (!dev.offscreen && (f->width != dev.swap_extent.width || f->height != dev.swap_extent.height)) return;
     // A windowed pair is taken before the next UI tick. Its cached body and footer
@@ -1404,9 +1404,9 @@ void draw_pause(paint::List* dl, const MkwUiFrame* f, const float pic[4], const 
         bool started = false;
         Vec4 back{};
         for (uint32_t i = 0; i < f->nroots; ++i) {
-            const MkwUiRoot& g = f->roots[i];
-            const bool under_back = g.kind == MKW_UI_ROOT_PAUSE_BACK;
-            if (g.kind != MKW_UI_ROOT_PAUSE && !under_back) continue;
+            const LsUiRoot& g = f->roots[i];
+            const bool under_back = g.kind == LS_UI_ROOT_PAUSE_BACK;
+            if (g.kind != LS_UI_ROOT_PAUSE && !under_back) continue;
             // The game has already drawn the Back label into a capture. Its fill belongs only in the underlay.
             if (overlay && !under_back) draw_batches(dl, f, g.first, g.count);
             if (!publish) continue;
@@ -1422,8 +1422,8 @@ void draw_pause(paint::List* dl, const MkwUiFrame* f, const float pic[4], const 
     }
     const bool footer = page && (!scene || scene == f->pause_display);
     for (uint32_t i = 0; i < f->nroots; ++i) {
-        const MkwUiRoot& g = f->roots[i];
-        if (g.kind == MKW_UI_ROOT_PAUSE_HEADER || (g.kind == MKW_UI_ROOT_PAUSE_FOOTER && footer)) {
+        const LsUiRoot& g = f->roots[i];
+        if (g.kind == LS_UI_ROOT_PAUSE_HEADER || (g.kind == LS_UI_ROOT_PAUSE_FOOTER && footer)) {
             draw_batches(dl, f, g.first, g.count);
         }
     }
@@ -1439,7 +1439,7 @@ void draw_pause(paint::List* dl, const MkwUiFrame* f, const float pic[4], const 
 static void draw_ui(paint::List* dl, const Vec4* shot) {
     if (!usable() || !dl) return;
     const bool draw_popouts = !shot;
-    const MkwUiFrame* f = frame;
+    const LsUiFrame* f = frame;
     if (!f) return;
     if (!f->same || f->serial != serial_taken) take_textures(*f);   // (a `same` frame says nothing new of them)
     serial_taken = f->serial, took_any = true;
@@ -1449,7 +1449,7 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
     world_last = now;
     bool world = false, depth = false;
     for (uint32_t i = 0; i < f->nroots && f->roots; i++)
-        if (f->roots[i].kind == MKW_UI_ROOT_WORLD) world = true, depth |= f->roots[i].occlude == MKW_UI_OCCLUDE_DEPTH;
+        if (f->roots[i].kind == LS_UI_ROOT_WORLD) world = true, depth |= f->roots[i].occlude == LS_UI_OCCLUDE_DEPTH;
     // (the labels drawn in the scene: the world layer's atlas, a cell each)
     WorldLabelAtlas atlas{};
     bool scene = false;
@@ -1475,13 +1475,13 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
     const bool closed = !ui_modal(), debug = debug_hosted.load(std::memory_order_relaxed);
     bool stray = false;
     for (uint32_t i = 0; closed && !debug && f->roots && i < f->nroots; i++)
-        stray |= f->roots[i].kind == MKW_UI_ROOT_HOSTED || f->roots[i].kind == MKW_UI_ROOT_OVER_HOSTED;
+        stray |= f->roots[i].kind == LS_UI_ROOT_HOSTED || f->roots[i].kind == LS_UI_ROOT_OVER_HOSTED;
     stray_hosted = stray ? stray_hosted + 1 : 0;
     if (stray_hosted > 2 && !stray_logged) {
         stray_logged = true;
         uint64_t key = 0;
         for (uint32_t i = 0; f->roots && i < f->nroots; i++)
-            if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) key = f->roots[i].key;
+            if (f->roots[i].kind == LS_UI_ROOT_HOSTED) key = f->roots[i].key;
         logf("vk: UI: a hosted root (mod serial %u, node %u) in %u frames in a row with no page asked, not drawn: frame "
              "%llu (same %d, taken %llu), debug page %d, a page asked %d",
              (unsigned)(key >> 32), (unsigned)key, stray_hosted, (unsigned long long)f->serial, f->same ? 1 : 0,
@@ -1496,8 +1496,8 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
         static paint::List under_hud;
         bool drawing_under_hud = false;
         for (uint32_t i = 0; i < f->nroots; i++) {
-            const MkwUiRoot& g = f->roots[i];
-            if (g.kind == MKW_UI_ROOT_UNDER_GAME_HUD) {
+            const LsUiRoot& g = f->roots[i];
+            if (g.kind == LS_UI_ROOT_UNDER_GAME_HUD) {
                 // A window capture has these pixels in the game image. Never repaint them over native text.
                 if (!shot) {
                     if (!drawing_under_hud) under_hud.reset((float)f->width, (float)f->height);
@@ -1508,21 +1508,21 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
             }
             // Draw the in-game pages here and the Insert page after the rest in draw_hosted.
             // (a window popped out is drawn into its own system window, never over the game's picture)
-            if (g.kind == MKW_UI_ROOT_POPOUT) {
+            if (g.kind == LS_UI_ROOT_POPOUT) {
                 if (draw_popouts) draw_popout(f, g);
                 continue;
             }
-            if (g.kind == MKW_UI_ROOT_PAUSE || g.kind == MKW_UI_ROOT_PAUSE_BACK
-                || g.kind == MKW_UI_ROOT_PAUSE_FOOTER || g.kind == MKW_UI_ROOT_PAUSE_HEADER
-                || g.kind == MKW_UI_ROOT_HOSTED_BAR
-                || ((g.kind == MKW_UI_ROOT_HOSTED || g.kind == MKW_UI_ROOT_OVER_HOSTED) && (!closed || !debug)))
+            if (g.kind == LS_UI_ROOT_PAUSE || g.kind == LS_UI_ROOT_PAUSE_BACK
+                || g.kind == LS_UI_ROOT_PAUSE_FOOTER || g.kind == LS_UI_ROOT_PAUSE_HEADER
+                || g.kind == LS_UI_ROOT_HOSTED_BAR
+                || ((g.kind == LS_UI_ROOT_HOSTED || g.kind == LS_UI_ROOT_OVER_HOSTED) && (!closed || !debug)))
                 continue;
-            if (g.kind != MKW_UI_ROOT_WORLD) {
+            if (g.kind != LS_UI_ROOT_WORLD) {
                 if (!runs.add(i)) draw_batches(dl, f, g.first, g.count);
                 continue;
             }
             runs.close();   // (a World root is drawn each present, between the runs)
-            if (scene && g.occlude == MKW_UI_OCCLUDE_DEPTH && scene_label(f, g, pic, atlas)) continue;
+            if (scene && g.occlude == LS_UI_OCCLUDE_DEPTH && scene_label(f, g, pic, atlas)) continue;
             draw_world(dl, f, g, pic, dt);
         }
         runs.close();
@@ -1549,16 +1549,16 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
 }
 
 bool ui_hosted() {
-    const MkwUiFrame* f = usable() ? frame : nullptr;
+    const LsUiFrame* f = usable() ? frame : nullptr;
     for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
-        if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) return true;
+        if (f->roots[i].kind == LS_UI_ROOT_HOSTED) return true;
     return false;
 }
 
 void ui_draw(paint::List* dl) { draw_ui(dl, nullptr); }
 
 void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
-    const MkwUiFrame* f = usable() ? frame : nullptr;
+    const LsUiFrame* f = usable() ? frame : nullptr;
     if (!dl || !f || !f->width || !f->height || !w || !h) return;
     const float source_w = (float)f->width, source_h = (float)f->height;
     const float scale = std::min(w / source_w, h / source_h);
@@ -1573,4 +1573,4 @@ void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
     dl->set_full_clip((float)w, (float)h);
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk

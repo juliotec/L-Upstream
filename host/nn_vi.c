@@ -1,4 +1,4 @@
-/* nn::vi for MKW (TOTKPort's nn_vi.c is bound to its renderer and TOTK's frame pacing): the default display, one
+/* nn::vi (TOTKPort's nn_vi.c is bound to its renderer and TOTK's frame pacing): the default display, one
    layer, and the display's vsync event, signaled at 60 Hz by a host thread. HDR and VRR are reported unsupported,
    so the game takes its SDR path. Frames are paced at the native NVN layer's window acquire (the end of this file). */
 #include "hos.h"
@@ -368,9 +368,6 @@ void hos_vi_native_acquire(int active) {
         if (hos_fps_timing) InterlockedAdd64(&hos_acquire_slept_ns, hos_now_ns() - now);
     }
 }
-/* (mkw-recomp) MKW's frame pacer (0x806bcbb0, x19 when it sets the interval: nvn_native.c): its measured frame time
-   (+0x128, ticks), its running excess (+0x218) and interval (+0x214), logged with the frame rate */
-volatile uint64_t hos_mkw_pacer;
 /* HOS_SCAN_DT=<file prefix> (diagnostic): writes every float in guest memory between ~0.015 and ~0.04, with its
    address, four times 300 presents apart: the game's frame step is either one exact 1/60 or follows the frames */
 static void scan_dt(long long presents) {
@@ -422,7 +419,7 @@ volatile uint32_t hos_fixed_scale_bits = 0x3f800000;   /* (HOS_RES_SCALE: the fi
 volatile int hos_dynres_runs = 0;   /* (the dynamic path's frames: it fills fields the 3D reads, +8 +16 +168) */
 volatile int hos_scene_rgba16f = 0;   /* (the scene buffer RGBA16F, not R11G11B10F, f_80672260: the hook site render.sceneFormat; a
                                          mod asked for it (hos_scene_rgba16f_wanted: the hdr system mod's tone mapper) and
-                                         HDR is Native. The renderer asks for it, MkwVkHost.scene_rgba16f) */
+                                         HDR is Native. The renderer asks for it, LsVkHost.scene_rgba16f) */
 volatile int hos_scene_rgba16f_wanted = 0;   /* (set by the game side: game/crates/game-core's render::want_scene_rgba16f) */
 volatile uint64_t hos_step_probe = 0;   /* (f_80706be0's object, set by the lifted code when the frame-time hook is in this build; its
                                             +0xd58 is the game clock in 1/60 s: the site frame.stepProbe, game/sites/sites.toml) */
@@ -626,14 +623,6 @@ void hos_vi_native_presented(const int64_t phases[4]) {
         }
     }
     present_trace(n, now, phases);
-    {   /* HOS_MKW_INTERVAL=<0|1|2>: the interval MKW's pacer is held at, through its own override (+0x210, any
-           non-zero value is used as the interval): 1 (the default): a steady 60 fps; 2: 30; 0: the game's choice,
-           which with frames between 16.7 and 33 ms swings between the two (25-27 fps, stutters). Its timing counts
-           vsyncs, so an interval the renderer cannot keep slows the game down rather than dropping frames */
-        static int forced = -1;
-        if (forced < 0) forced = getenv("HOS_MKW_INTERVAL") ? atoi(getenv("HOS_MKW_INTERVAL")) : 1;
-        if (hos_mkw_pacer && forced >= 0 && forced <= 2) G32(hos_mkw_pacer + 0x210) = (uint32_t)forced;
-    }
     if (!window_start) window_start = now;
     frames_in_window++;
     /* (present-to-present intervals of the window, in buckets: which frames miss their vsync) */
@@ -651,15 +640,6 @@ void hos_vi_native_presented(const int64_t phases[4]) {
                 hist[1], hist[2], hist[3], hist[4], hist[5]);
         memset(hist, 0, sizeof hist);
         window_start = now, frames_in_window = 0;
-        const uint64_t pacer = hos_mkw_pacer, freq = pacer ? G64(0x837de940) : 0;   /* (MKW only: nvn_native.c) */
-        if (pacer && freq)
-            hos_log("vi: the game's pacer: frame work %.1f ms, excess %.1f ms, interval %d",
-                    (double)(int64_t)G64(pacer + 0x128) * 1e3 / (double)freq,
-                    (double)(int64_t)G64(pacer + 0x218) * 1e3 / (double)freq, (int)G32(pacer + 0x214)),
-            hos_log("vi: pacer raw: now %llx f0 %llx 128 %llx e8 %llx 50 %x 210 %x 22c %x freq %llu", (unsigned long long)hos_ticks(),
-                    (unsigned long long)G64(pacer + 0xf0), (unsigned long long)G64(pacer + 0x128),
-                    (unsigned long long)G64(pacer + 0xe8), G32(pacer + 0x50), G32(pacer + 0x210), *(const uint8_t *)GP(pacer + 0x22c),
-                    (unsigned long long)freq);
     }
 }
 /* (longshot, issue 3851) The renderer told when the game's own pause goes up or away (rx_option_set

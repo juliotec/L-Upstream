@@ -27,7 +27,7 @@ static GamePass shader_pass(uint32_t point, const GameOutStep* out, uint32_t blo
     GamePass p{};
     p.id = 7, p.kind = GAME_PASS_SHADER, p.point = point, p.enabled = 1, p.owner = "local/fog";
     p.spirv = kWords, p.spirv_words = 5;
-    static uint8_t block[MKWVK_FX_PARAM_BYTES]{};
+    static uint8_t block[LSVK_FX_PARAM_BYTES]{};
     p.block = block_len ? block : nullptr, p.block_len = block_len;
     p.out = out;
     return p;

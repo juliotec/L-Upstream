@@ -7,7 +7,7 @@
 #include <cmath>
 #include <regex>
 
-namespace fm = mkwvk::fsr3_math;
+namespace fm = lsvk::fsr3_math;
 
 static bool near(double a, double b, double tol) { return std::fabs(a - b) <= tol * std::max(1.0, std::fabs(b)); }
 
@@ -59,7 +59,7 @@ TEST_CASE("the projection's jitter, taken off, moves neither planes nor field of
     std::copy(p, p + 16, q);
     q[2] += 0.0004f, q[6] -= 0.0007f;
     const float clip[2] = {-q[2], -q[6]};
-    mkwvk::dlss_math::unjitter(q, clip);
+    lsvk::dlss_math::unjitter(q, clip);
     fm::Camera a, b;
     REQUIRE((fm::camera_from_projection(p, a) && fm::camera_from_projection(q, b)));
     CHECK(near(a.near_plane, b.near_plane, 1e-6));
@@ -67,7 +67,7 @@ TEST_CASE("the projection's jitter, taken off, moves neither planes nor field of
     CHECK(std::fabs(q[2]) < 1e-9f);
     CHECK(std::fabs(q[6]) < 1e-9f);
     float px[2];
-    mkwvk::dlss_math::jitter_to_pixels(clip, 1536, 864, px);
+    lsvk::dlss_math::jitter_to_pixels(clip, 1536, 864, px);
     CHECK(near(px[0], -0.0004 * 768, 1e-4));
     CHECK(near(px[1], -0.0007 * 432, 1e-4));
 }

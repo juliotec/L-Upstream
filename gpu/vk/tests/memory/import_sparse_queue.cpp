@@ -9,7 +9,7 @@
 #include "gpu/vk/fault_place.h"
 
 namespace fixture {
-namespace fault_place = mkwvk::fault_place;   // (as vk_memory.cpp, in mkwvk, finds it)
+namespace fault_place = lsvk::fault_place;   // (as vk_memory.cpp, in lsvk, finds it)
 template<class T> static T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
 struct Lock {   // (a queue's lock, which knows whether it is held)
     bool held = false;
@@ -153,7 +153,7 @@ static void vkGetDeviceQueue(VkDevice, uint32_t family, uint32_t index, VkQueue*
     *out = handle<VkQueue>(family + 1);
 }
 static void make_device(std::vector<VkQueueFlags> flags, uint32_t compute_family, bool sparse_feature, bool dma_buf_import) {
-    using mkwvk::dma_buf_sparse_family;
+    using lsvk::dma_buf_sparse_family;
     std::vector<VkQueueFamilyProperties> families;
     for (const VkQueueFlags x : flags) families.push_back({x, 1, 0, {1, 1, 1}});
     const uint32_t n = (uint32_t)families.size();
@@ -206,7 +206,7 @@ TEST_CASE("the family that binds: graphics first, then one of its own, the prese
         CAPTURE(c.what);
         VkQueueFamilyProperties families[3]{};
         for (int i = 0; i < 3; i++) families[i].queueFlags = c.flags[i], families[i].queueCount = c.counts[i];
-        CHECK(mkwvk::dma_buf_sparse_family(families, 3, 0, c.presents) == c.want);
+        CHECK(lsvk::dma_buf_sparse_family(families, 3, 0, c.presents) == c.want);
     }
 }
 }   // namespace fixture

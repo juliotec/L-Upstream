@@ -24,7 +24,7 @@
 
 #include "dlss_math.h"   // (dlss_jitter_pixels: the host's own sequence)
 
-namespace mkwvk::jitter_tie {
+namespace lsvk::jitter_tie {
 
 constexpr float kConstant = -5.0f;   // (units: the game's own constant for its decal-like effects)
 constexpr float kSlope = -0.5f;      // (by slope: the game's own; half a pixel of the surface's depth slope)
@@ -80,4 +80,4 @@ inline void apply(bool tie, float bias[3], bool& on) {
     on = true;
 }
 
-}  // namespace mkwvk::jitter_tie
+}  // namespace lsvk::jitter_tie

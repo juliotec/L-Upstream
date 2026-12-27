@@ -88,7 +88,7 @@ pub fn describe(root: &Path, env: Option<&str>) -> String {
     text.chars().map(|c| if c.is_ascii_alphanumeric() || " ._+()/-".contains(c) { c } else { '_' }).take(80).collect()
 }
 
-/// The renderer interface's version, `MKWVK_API_VERSION` (`gpu/vk/vk_api.h`): the first 32 bits of the SHA-256 of
+/// The renderer interface's version, `LSVK_API_VERSION` (`gpu/vk/vk_api.h`): the first 32 bits of the SHA-256 of
 /// [`api_headers`]' paths and texts, line ends aside (0, the value without the builder, made 1). Given only to the two
 /// files that compare it, `host/rx_backend.c` and `gpu/vk/vk_main.cpp`, which include those headers and so compile
 /// again when one changes anyway. A hash, not a number written in the header: two changes to the interface never
@@ -104,7 +104,7 @@ pub fn api_define(root: &Path) -> std::io::Result<String> {
     }
     let d = h.finalize();
     let v = u32::from_be_bytes([d[0], d[1], d[2], d[3]]).max(1);
-    Ok(format!("-DMKWVK_API_VERSION=0x{v:08x}u"))
+    Ok(format!("-DLSVK_API_VERSION=0x{v:08x}u"))
 }
 
 /// The interface's headers: `gpu/vk/vk_api.h` and every header of the tree it reaches by `#include "..."` (each beside
@@ -180,17 +180,17 @@ mod tests {
         // (the header's own form: the builder's define, else 0u)
         std::fs::write(
             d.join("gpu/vk/vk_api.h"),
-            "#include \"../../game/caps.h\"\r\n#include <stdint.h>\r\n#ifndef MKWVK_API_VERSION\r\n#define MKWVK_API_VERSION 0u\r\n#endif\r\n",
+            "#include \"../../game/caps.h\"\r\n#include <stdint.h>\r\n#ifndef LSVK_API_VERSION\r\n#define LSVK_API_VERSION 0u\r\n#endif\r\n",
         )
         .unwrap();
         std::fs::write(d.join("game/caps.h"), "typedef struct Caps { int a; } Caps;\n").unwrap();
         assert_eq!(api_headers(&d).unwrap(), ["game/caps.h", "gpu/vk/vk_api.h"]);
         let one = api_define(&d).unwrap();
         // (scripts/replay_bench.py's api_define makes the same: tests/py/test_replay_bench.py has these files')
-        assert_eq!(one, "-DMKWVK_API_VERSION=0xc8d7ce39u");
+        assert_eq!(one, "-DLSVK_API_VERSION=0x390d98c9u");
         std::fs::write(
             d.join("gpu/vk/vk_api.h"),
-            "#include \"../../game/caps.h\"\n#include <stdint.h>\n#ifndef MKWVK_API_VERSION\n#define MKWVK_API_VERSION 0u\n#endif\n",
+            "#include \"../../game/caps.h\"\n#include <stdint.h>\n#ifndef LSVK_API_VERSION\n#define LSVK_API_VERSION 0u\n#endif\n",
         )
         .unwrap();
         assert_eq!(api_define(&d).unwrap(), one, "line ends aside");

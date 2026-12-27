@@ -1,6 +1,6 @@
 // The headset's controllers as the renderer reads them (vk_headset_controls.cpp, its own code: make and frame) against a
 // small OpenXR of this check's: the Steam Frame's profile offered and bound, one of its paths held at a time, and the hand's
-// buttons the export hands the game (MkwVkHeadsetPad) checked against the Frame's table in docs/dev/reference/headset.md,
+// buttons the export hands the game (LsVkHeadsetPad) checked against the Frame's table in docs/dev/reference/headset.md,
 // written here apart from headset_controls.h. Each press its own bit on its own hand, each let go again, the grips none.
 #include "check.h"
 #include <atomic>
@@ -17,11 +17,11 @@
 #include "vk_headset_controls.h"
 #include "cut/headset_controls.inc"
 
-namespace mkwvk {   // (vk_internal.h's log, which the reader writes to)
+namespace lsvk {   // (vk_internal.h's log, which the reader writes to)
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 void logf(const char*, ...) {}
 void logf_at(LogLevel, const char*, ...) {}
-}  // namespace mkwvk
+}  // namespace lsvk
 
 #include "cut/headset_controls_reader.inc"
 
@@ -128,19 +128,19 @@ void start() {
     if (started) return;
     started = true;
     std::vector<const char*> names;
-    mkwvk::headset::controls::instance_extensions(x_proc, names);
+    lsvk::headset::controls::instance_extensions(x_proc, names);
     REQUIRE(names.size() == 1);
-    mkwvk::headset::controls::make(x_proc, (XrInstance)(uintptr_t)1, (XrSession)(uintptr_t)1);
+    lsvk::headset::controls::make(x_proc, (XrInstance)(uintptr_t)1, (XrSession)(uintptr_t)1);
     REQUIRE(suggested.count(kFrame));
-    mkwvk::headset::controls::profile_changed();
+    lsvk::headset::controls::profile_changed();
 }
 
 // One frame with these paths held: what the export would hand the game
-MkwVkHeadsetPad read(std::set<std::string> now) {
+LsVkHeadsetPad read(std::set<std::string> now) {
     held = std::move(now);
-    mkwvk::headset::controls::frame((XrSpace)(uintptr_t)1, 1);
-    std::lock_guard lk(mkwvk::headset::controls::mu);
-    return mkwvk::headset::controls::shared;
+    lsvk::headset::controls::frame((XrSpace)(uintptr_t)1, 1);
+    std::lock_guard lk(lsvk::headset::controls::mu);
+    return lsvk::headset::controls::shared;
 }
 
 }  // namespace
@@ -149,27 +149,27 @@ TEST_CASE("each of the Frame's buttons, pressed and let go, is its own bit on it
     start();
     // (docs/dev/reference/headset.md, the Steam Frame's table)
     static const struct { const char* path; int hand; uint32_t bit; } presses[] = {
-        {"/user/hand/right/input/a/click", 1, MKWVK_HAND_LOWER},
-        {"/user/hand/right/input/b/click", 1, MKWVK_HAND_UPPER},
-        {"/user/hand/right/input/x/click", 1, MKWVK_HAND_WEST},
-        {"/user/hand/right/input/y/click", 1, MKWVK_HAND_NORTH},
-        {"/user/hand/right/input/menu/click", 1, MKWVK_HAND_MENU},
-        {"/user/hand/right/input/shoulder/click", 1, MKWVK_HAND_SHOULDER},
-        {"/user/hand/right/input/thumbstick/click", 1, MKWVK_HAND_STICK},
-        {"/user/hand/left/input/dpad_up/click", 0, MKWVK_HAND_UP},
-        {"/user/hand/left/input/dpad_right/click", 0, MKWVK_HAND_RIGHT},
-        {"/user/hand/left/input/dpad_down/click", 0, MKWVK_HAND_DOWN},
-        {"/user/hand/left/input/dpad_left/click", 0, MKWVK_HAND_LEFT},
-        {"/user/hand/left/input/view/click", 0, MKWVK_HAND_VIEW},
-        {"/user/hand/left/input/shoulder/click", 0, MKWVK_HAND_SHOULDER},
-        {"/user/hand/left/input/thumbstick/click", 0, MKWVK_HAND_STICK},
+        {"/user/hand/right/input/a/click", 1, LSVK_HAND_LOWER},
+        {"/user/hand/right/input/b/click", 1, LSVK_HAND_UPPER},
+        {"/user/hand/right/input/x/click", 1, LSVK_HAND_WEST},
+        {"/user/hand/right/input/y/click", 1, LSVK_HAND_NORTH},
+        {"/user/hand/right/input/menu/click", 1, LSVK_HAND_MENU},
+        {"/user/hand/right/input/shoulder/click", 1, LSVK_HAND_SHOULDER},
+        {"/user/hand/right/input/thumbstick/click", 1, LSVK_HAND_STICK},
+        {"/user/hand/left/input/dpad_up/click", 0, LSVK_HAND_UP},
+        {"/user/hand/left/input/dpad_right/click", 0, LSVK_HAND_RIGHT},
+        {"/user/hand/left/input/dpad_down/click", 0, LSVK_HAND_DOWN},
+        {"/user/hand/left/input/dpad_left/click", 0, LSVK_HAND_LEFT},
+        {"/user/hand/left/input/view/click", 0, LSVK_HAND_VIEW},
+        {"/user/hand/left/input/shoulder/click", 0, LSVK_HAND_SHOULDER},
+        {"/user/hand/left/input/thumbstick/click", 0, LSVK_HAND_STICK},
     };
     for (const auto& p : presses) {
         CAPTURE(p.path);
-        const MkwVkHeadsetPad down = read({p.path});
+        const LsVkHeadsetPad down = read({p.path});
         CHECK(down.hand[p.hand].buttons == p.bit);
         CHECK(down.hand[1 - p.hand].buttons == 0);
-        const MkwVkHeadsetPad up = read({});
+        const LsVkHeadsetPad up = read({});
         CHECK(up.hand[0].buttons == 0);
         CHECK(up.hand[1].buttons == 0);
     }
@@ -183,16 +183,16 @@ TEST_CASE("each of the Frame's buttons, pressed and let go, is its own bit on it
 
 TEST_CASE("the Frame's grips press nothing") {
     start();
-    const MkwVkHeadsetPad p = read({"/user/hand/left/input/squeeze/click", "/user/hand/right/input/squeeze/click"});
+    const LsVkHeadsetPad p = read({"/user/hand/left/input/squeeze/click", "/user/hand/right/input/squeeze/click"});
     CHECK(p.hand[0].buttons == 0);
     CHECK(p.hand[1].buttons == 0);
 }
 
 TEST_CASE("the Frame's hands read as a gamepad's") {
     start();
-    const MkwVkHeadsetPad p = read({});
+    const LsVkHeadsetPad p = read({});
     for (int h = 0; h < 2; h++) {
         CAPTURE(h);
-        CHECK(p.hand[h].active == (MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD));
+        CHECK(p.hand[h].active == (LSVK_ACTIVE_CONTROLLER | LSVK_ACTIVE_GAMEPAD));
     }
 }

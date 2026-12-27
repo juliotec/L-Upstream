@@ -14,7 +14,7 @@
 
 #include "settings/settings_apply.h"   // (#2434: RENDERER_LOCK)
 
-namespace mkwvk {
+namespace lsvk {
 
 // (#2434: the three take a restart: the renderer reads them from the start's snapshot where it makes the threads and
 // the device, settings_start())
@@ -28,4 +28,4 @@ const char* lock_game_queue_priority() {
 } // namespace
 RENDERER_LOCK(lock_game_queue_priority, "game_queue_priority")
 
-} // namespace mkwvk
+} // namespace lsvk

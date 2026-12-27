@@ -2,7 +2,7 @@
 #include "check.h"
 #include "gpu/vk/bc_levels.h"
 
-using namespace mkwvk::bc_levels;
+using namespace lsvk::bc_levels;
 
 TEST_CASE("blocks and the first uneven level") {
     CHECK((blocks(1) == 1 && blocks(4) == 1 && blocks(5) == 2 && blocks(1365) == 342));

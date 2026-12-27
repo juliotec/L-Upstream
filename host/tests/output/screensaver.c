@@ -146,7 +146,7 @@ static void rx_close_asked(void) {
 void hos_vk_note_key_press(unsigned key) { (void)key; }   /* (host/rx_backend.c: the menu notes key presses; nothing here) */
 void hos_vk_note_wheel(int delta) { (void)delta; }   /* (host/rx_backend.c: the wheel in play; nothing here) */
 void hos_keyboard_note_dropped(void) {}   /* (nn_hid.c: Auto's once-a-run note; no policy here) */
-/* (the Insert menu's text fields, host/rx_backend.c MkwVkHost.take_text: none has the keyboard here, nothing is typed) */
+/* (the Insert menu's text fields, host/rx_backend.c LsVkHost.take_text: none has the keyboard here, nothing is typed) */
 enum { WM_CHAR = 0x102, VK_BACK = 8, VK_END = 0x23, VK_HOME = 0x24, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_INSERT = 0x2d,
        VK_DELETE = 0x2e, HOS_TEXT_KEY = 0x40000000 };
 typedef unsigned char BYTE;

@@ -11,8 +11,8 @@
 #include "gpu/vk/framegen_route.h"
 #include "gpu/vk/vk_api.h"
 
-namespace fps_stats = mkwvk::fps_stats;
-namespace framegen_route = mkwvk::framegen_route;
+namespace fps_stats = lsvk::fps_stats;
+namespace framegen_route = lsvk::framegen_route;
 struct { int fps_cap = 0, fps_cap_custom = 45, vsync = 0, framegen = 0; } opts;
 namespace headset { bool on() { return false; } }   // (vk_headset.h)
 int refresh_mhz = 0;
@@ -125,7 +125,6 @@ const LsSettings& settings_now() {
     return now_settings;
 }
 #include "cut/pp_host_pacing.inc"
-volatile uint64_t hos_mkw_pacer;
 #include "cut/pp_host_present.inc"
 #include "cut/pp_rows.inc"
 #include "cut/pp_stats.inc"

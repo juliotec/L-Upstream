@@ -12,8 +12,8 @@
 #include "cut/pc_reader.inc"
 ;
 #include "cut/pc_io.inc"
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 
 static std::vector<uint8_t> bytes(std::initializer_list<uint64_t> words, size_t cut) {
     std::vector<uint8_t> v(words.size() * 8);

@@ -222,7 +222,8 @@ fn probe_instance(pipeline_cache: bool, validation: bool) -> Vulkan {
     let app = ApplicationInfo {
         s_type: APPLICATION_INFO,
         next: std::ptr::null(),
-        application_name: if pipeline_cache { c"mkw-recomp" } else { c"longshot-builder doctor" }.as_ptr(),
+        // (the game's own, gpu/vk/vk_main.cpp, for its caches: a driver may key them by it)
+        application_name: if pipeline_cache { c"Longshot" } else { c"longshot-builder doctor" }.as_ptr(),
         application_version: 0,
         engine_name: std::ptr::null(),
         engine_version: 0,

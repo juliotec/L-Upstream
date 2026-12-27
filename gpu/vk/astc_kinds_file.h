@@ -21,7 +21,7 @@
 #include <windows.h>
 #endif
 
-namespace mkwvk::astc_kinds_file {
+namespace lsvk::astc_kinds_file {
 
 /// The file's head. The version goes up when what a block is found to be changes (astc_opaque.h), so a file of the old
 /// rule is read as no file
@@ -78,4 +78,4 @@ inline bool save(const char* path, const Entries& map) {
     return ok;
 }
 
-}  // namespace mkwvk::astc_kinds_file
+}  // namespace lsvk::astc_kinds_file

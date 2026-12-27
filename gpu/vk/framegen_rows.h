@@ -6,7 +6,7 @@
 
 #include <algorithm>
 
-namespace mkwvk::framegen_rows {
+namespace lsvk::framegen_rows {
 
 /// Effective top fixed multiplier: 8x normally, or dlss_most + 1 (clamped to [2, 8]) while DLSS FG caps it.
 inline int fixed_top(int dlss_most) {
@@ -52,4 +52,4 @@ inline int auto_settle(AutoSettle& s, int candidate, long long now_ms, long long
     return s.value;
 }
 
-} // namespace mkwvk::framegen_rows
+} // namespace lsvk::framegen_rows

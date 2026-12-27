@@ -47,7 +47,7 @@ static void key_down(int scancode, int repeat, int mod) { key_event(scancode, re
 
 int main(void) {
     int (*take)(int) = host_take_key_press;
-    CHECK(take != NULL);                        /* the renderer has the queue on Linux (MkwVkHost.take_key_press) */
+    CHECK(take != NULL);                        /* the renderer has the queue on Linux (LsVkHost.take_key_press) */
     CHECK(!take(VK_INSERT));
     key_down(73, 0, 0);                         /* Insert */
     CHECK(take(VK_INSERT));                     /* one press... */
@@ -69,14 +69,14 @@ int main(void) {
     hos_posix_window[0] = 0;
     key_event(73, 0, 0, 1);
     const int bridged = take(VK_INSERT);
-    CHECK(bridged == MKW_VK_KEY_PRESS_BRIDGE && mkw_vk_key_press_counts(bridged, 0));
+    CHECK(bridged == LS_VK_KEY_PRESS_BRIDGE && ls_vk_key_press_counts(bridged, 0));
     CHECK(!take(VK_INSERT));
     key_down(73, 0, 0);
     const int own = take(VK_INSERT);
-    CHECK(own == MKW_VK_KEY_PRESS_OWN && !mkw_vk_key_press_counts(own, 0) && mkw_vk_key_press_counts(own, 1));
+    CHECK(own == LS_VK_KEY_PRESS_OWN && !ls_vk_key_press_counts(own, 0) && ls_vk_key_press_counts(own, 1));
     key_down(73, 0, 0), key_event(73, 0, 0, 1);   /* (both before a take: the bridge's, so it counts) */
-    CHECK(take(VK_INSERT) == MKW_VK_KEY_PRESS_BRIDGE);
-    CHECK(!mkw_vk_key_press_counts(0, 1));
+    CHECK(take(VK_INSERT) == LS_VK_KEY_PRESS_BRIDGE);
+    CHECK(!ls_vk_key_press_counts(0, 1));
     hos_posix_window[0] = 1;
     /* Fast-forward toggle's F3 presses: F3's first key-down in the window, never a repeat or Alt+F3; the control
        bridge's only once SDL has said the window has the focus (focus_reported): pressed unfocused, or while the

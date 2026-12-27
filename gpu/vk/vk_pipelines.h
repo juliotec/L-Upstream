@@ -11,7 +11,7 @@
 #include "vk_internal.h"
 #include "vk_draw.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Program;
 
@@ -64,4 +64,4 @@ bool precompile_covers_notes();
 /// Report the selected RGBA16F scene preparation after saving the cache.
 void log_rgba16f_preparation_status();
 
-} // namespace mkwvk
+} // namespace lsvk

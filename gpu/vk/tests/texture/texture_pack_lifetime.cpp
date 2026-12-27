@@ -6,7 +6,7 @@
 #include "std_all.h"
 #include <condition_variable>
 #include "texture_pack.h"
-using namespace mkwvk;
+using namespace lsvk;
 // (the Vulkan and NVN names the cut code uses, with Vulkan's values: the ASTC formats' sRGB ones are the odd ones after 4x4)
 enum VkFormat {
     VK_FORMAT_UNDEFINED = 0, VK_FORMAT_R4G4B4A4_UNORM_PACK16 = 2, VK_FORMAT_R5G6B5_UNORM_PACK16 = 4,

@@ -1,4 +1,4 @@
-// host/mkw_glue.c's x64 stack walks: their cases (win_walk.c, a process each) and where the walks run (issues 383, 1584).
+// host/host_glue.c's x64 stack walks: their cases (win_walk.c, a process each) and where the walks run (issues 383, 1584).
 #include "self_run.h"
 #include "source_text.h"
 
@@ -28,7 +28,7 @@ TEST_CASE("the samplers: a thread holding the vectored handlers' lock, and a cop
 }
 
 TEST_CASE("each walk steps through unwind_step under its fault guard, on a copy taken while the thread is suspended") {
-    const std::string src = read_repo_file("host/mkw_glue.c");
+    const std::string src = read_repo_file("host/host_glue.c");
     const std::string step = src_block(src, "static int unwind_step(CONTEXT *ctx, StackRange s)");
     CHECK(src_count(src, "RtlVirtualUnwind(") == 1);
     CHECK(src_has(src_block(src, "static int step_frame("), "RtlVirtualUnwind("));

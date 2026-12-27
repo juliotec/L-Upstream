@@ -320,7 +320,7 @@ static int fixture() {
   reflex_swapchain_destroyed();
   if(cached.swapchain || cached.latency || cached.frame_marked || cached.mode!=-1)return 26;
   // (longshot) The close itself, run as the source wires it (close_now is close_seq, verbatim
-  // from mkwvk_close_asked): it sets the flag, drains the presenter, retires under the close's
+  // from lsvk_close_asked): it sets the flag, drains the presenter, retires under the close's
   // locks (the Deck's Game Mode compositor makes its final display commit as the window goes
   // away; pinned swapchain images and an un-idle device starve that commit, and the player
   // sees the last frames as garbage over the UI). After the retire, present_image must NOT

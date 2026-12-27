@@ -4,7 +4,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace mkwvk::dlss_nr {
+namespace lsvk::dlss_nr {
 struct Metrics {
     std::atomic<uint64_t> owned_bytes{0}, gpu_ns{0}, samples{0};
     std::atomic<uint64_t> evaluated_frame{UINT64_MAX};
@@ -31,4 +31,4 @@ struct MetricsView {
     bool timing_valid = false;
     uint64_t owned_bytes = 0, gpu_ns = 0, samples = 0;
 };
-} // namespace mkwvk::dlss_nr
+} // namespace lsvk::dlss_nr

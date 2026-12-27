@@ -12,7 +12,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct TemporalEngine;
 struct TemporalFrame;
@@ -59,7 +59,7 @@ int dlss_nr_scale();
 void dlss_nr_idle();
 bool dlss_nr_running();   // (asked for, or something of it still made)
 bool dlss_nr_pending();   // (a check asked for (dlss_nr_retry) waits for the recording thread)
-/// Before the process exits (mkwvk_close_asked): DLSS 5 made no more, and what it made let go by the recording thread once
+/// Before the process exits (lsvk_close_asked): DLSS 5 made no more, and what it made let go by the recording thread once
 /// the frames that used it are done on the GPU, waited for (2 s at most)
 void dlss_nr_close();
 /// dlss_nr_close was asked: each present lets DLSS 5's memory go (vk_temporal.cpp temporal_idle)
@@ -210,10 +210,10 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
 /// Frame generation at Off or Auto (no fixed multiplier: dlss_fg_frames is not asked): its feature, if made, let go and its
 /// memory back, as when the Frame generation by row changes. Each such present (vk_replay.cpp); nothing to do is one load
 void dlss_fg_idle();
-/// Before the process exits (mkwvk_close_asked, after dlss_nr_close, which has the presents let go of things): made no more,
+/// Before the process exits (lsvk_close_asked, after dlss_nr_close, which has the presents let go of things): made no more,
 /// and its feature let go by the recording thread once the frames that used it are done on the GPU, waited for (2 s at most)
 void dlss_fg_close();
 /// Each present after dlss_fg_close (vk_temporal.cpp temporal_idle, the chain's lock held): what DLSS FG made let go
 void dlss_fg_let_go();
 
-} // namespace mkwvk
+} // namespace lsvk

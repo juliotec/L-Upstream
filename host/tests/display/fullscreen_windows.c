@@ -31,7 +31,7 @@ static LONG style=WS_OVERLAPPEDWINDOW;
 static RECT position={20,30,1300,750};
 static const RECT rects[2]={{0,0,1920,1080},{-2560,0,0,1440}};
 static WINDOWPLACEMENT windowed_place;
-static MkwVkMonitor window_monitors[2]={{"one","One",1920,1080,0},{"two","Two",2560,1440,0}};
+static LsVkMonitor window_monitors[2]={{"one","One",1920,1080,0},{"two","Two",2560,1440,0}};
 static HMONITOR window_monitor_handles[2]={1,2};
 static int window_monitor_count=2;
 static void refresh_monitors(void){}

@@ -52,8 +52,8 @@ why = "the effects' SPIR-V comes from the game side's list (fx_list.h), not a ho
 [[rule]]
 file = "gpu/vk/vk_draw.cpp"
 has = [
-  "picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE",
-  "picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE",
+  "picture && !sharpen_only && fx_on && fx_run(cmd, LSVK_FX_BEFORE_UPSCALE",
+  "picture && mods && !level && fx_any() && fx_run(cmd, LSVK_FX_AFTER_UPSCALE",
 ]
 why = "a picture only Sharpness takes is given to no effect"
 
@@ -114,9 +114,9 @@ has = [
   "make_compute(s, BUILTIN_SPV(FX_STORE_E5_COMP_SPV), true, s.store_e5)",
   "make_compute(s, BUILTIN_SPV(FX_LOAD32_COMP_SPV), true, s.load_square32)",
   "s.before = VK_FORMAT_R32G32B32A32_SFLOAT;",
-  "ef.e.point == MKWVK_FX_BEFORE_UPSCALE ? s.before : VK_FORMAT_R16G16B16A16_SFLOAT",
-  "if (point == MKWVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format) && s.before == VK_FORMAT_R32G32B32A32_SFLOAT) e5_ready(s);",
-  "const bool e5 = !why && point == MKWVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format);",
+  "ef.e.point == LSVK_FX_BEFORE_UPSCALE ? s.before : VK_FORMAT_R16G16B16A16_SFLOAT",
+  "if (point == LSVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format) && s.before == VK_FORMAT_R32G32B32A32_SFLOAT) e5_ready(s);",
+  "const bool e5 = !why && point == LSVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format);",
   "texture_level0_view(target, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, VK_IMAGE_USAGE_SAMPLED_BIT)",
   "texture_level0_view(target, VK_FORMAT_R32_UINT, VK_IMAGE_USAGE_STORAGE_BIT)",
   "copy_pass(cmd, s, e5 ? s.store_e5 : s.store[rgba][root], s.img[c][at].view, store_view, w, h);",
@@ -140,6 +140,6 @@ has = [
   "*scene_swizzled = known_view && texture_sampled_moves_rgb(in, &t, hv ? &v : nullptr);",
   "const bool fx_on = fx_any();",
   "&sharpen_only,\n                                             fx_on ? &scene_swizzled : nullptr);",
-  "picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled)",
+  "picture && !sharpen_only && fx_on && fx_run(cmd, LSVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled)",
 ]
 why = "the swizzle is asked only with an effect on, and the effects are run on the same look at fx_any"

@@ -6,7 +6,7 @@
 
 #include "std_all.h"
 
-namespace movie_upscale_policy = mkwvk::movie_upscale_policy;
+namespace movie_upscale_policy = lsvk::movie_upscale_policy;
 struct Prog {
     uint64_t key = 0;
     bool failed = false;
@@ -30,9 +30,9 @@ static bool dispatch_slow_network(const Prog* cp, movie_upscale_policy::Mode mod
 }
 
 TEST_CASE("the policy") {
-    using mkwvk::movie_upscale_policy::Mode;
-    using mkwvk::movie_upscale_policy::parse;
-    using mkwvk::movie_upscale_policy::use_linear;
+    using lsvk::movie_upscale_policy::Mode;
+    using lsvk::movie_upscale_policy::parse;
+    using lsvk::movie_upscale_policy::use_linear;
 
     CHECK_MESSAGE((parse(nullptr) == Mode::Automatic), "unset defaults to automatic");
     CHECK_MESSAGE((parse("auto") == Mode::Automatic), "explicit auto uses automatic");

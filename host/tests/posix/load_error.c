@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     const char *why = load(argv[1], "absent_vk.dll", &ok, &err);
     CHECK(!ok && err == 2 && strstr(why, "absent_vk.so"));
     why = load(argv[1], "needs.dll", &ok, &err);   /* (as a longshot_vk.so from another build) */
-    CHECK(!ok && strstr(why, "mkwvk_from_another_build"));
+    CHECK(!ok && strstr(why, "lsvk_from_another_build"));
     why = load(argv[1], "good.dll", &ok, &err);
     CHECK(ok && !*why);
     return LS_DONE();

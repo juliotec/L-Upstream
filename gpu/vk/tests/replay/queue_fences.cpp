@@ -8,7 +8,7 @@
 #include <thread>
 #include "gpu/vk/queue_fences.h"
 
-using mkwvk::QueueFences;
+using lsvk::QueueFences;
 struct Recording { uint64_t value = 0, part = 0; };
 std::mutex rec_map_mu;
 std::condition_variable rec_map_cv;

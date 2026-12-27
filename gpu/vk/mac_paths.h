@@ -22,6 +22,6 @@
 #error "LS_MAC_PATHS=0 on Apple: MoltenVK's paths are not optional there"
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 inline constexpr bool kMacPaths = LS_MAC_PATHS != 0;
-} // namespace mkwvk
+} // namespace lsvk

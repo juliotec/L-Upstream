@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace mkwvk {
+namespace lsvk {
 
 enum class GpuArch : uint8_t {
     Unknown = 0,
@@ -206,4 +206,4 @@ inline bool is_rdna1(uint32_t vendor_id, uint32_t device_id, const char* device_
     return vendor_id == 0x1002 && classify_gpu_arch(vendor_id, device_id, device_name) == GpuArch::AmdRdna1;
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk

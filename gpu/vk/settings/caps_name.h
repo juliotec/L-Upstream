@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstring>
 
-namespace mkwvk {
+namespace lsvk {
 /// `name` (NUL-ended UTF-8, nullptr none) into `out` (`cap` bytes), NUL-ended, at most cap - 1 bytes of it, cut at
 /// the start of a character
 inline void caps_name(char* out, size_t cap, const char* name) {
@@ -20,4 +20,4 @@ inline void caps_name(char* out, size_t cap, const char* name) {
     std::memcpy(out, s, n);
     out[n] = 0;
 }
-} // namespace mkwvk
+} // namespace lsvk

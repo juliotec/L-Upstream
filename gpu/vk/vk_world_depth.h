@@ -13,7 +13,7 @@
 
 #include "vk_loader.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 /// A World root to test this frame: its key (vk_ui.cpp's, one a root), its point on the
 /// picture (fx, fy: 0 to 1) and its depth along the view (metres, the host's modrt_camera_project), its occlude mode
@@ -37,4 +37,4 @@ void world_depth_record(VkCommandBuffer cmd, VkImage image, VkFormat format, VkI
 /// came in since the last call (the roots keep what they had)
 bool world_depth_collect(std::vector<std::pair<uint64_t, float>>& out);
 
-}  // namespace mkwvk
+}  // namespace lsvk

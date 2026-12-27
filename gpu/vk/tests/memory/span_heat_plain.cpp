@@ -7,7 +7,7 @@
 #include <random>
 #include "vk_internal.h"
 #include "cut/span_heat_header.inc"
-using namespace mkwvk;
+using namespace lsvk;
 
 static ReadSpanTable plain_t{}, locked_t{};
 TEST_CASE("a read span's hit adds the same heat with the plain add as with the locked one") {

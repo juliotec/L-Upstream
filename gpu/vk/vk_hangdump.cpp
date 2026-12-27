@@ -21,7 +21,7 @@
 
 #include "thread_stack.h"
 
-namespace mkwvk {
+namespace lsvk {
 extern int64_t presents_now;
 
 namespace {
@@ -128,7 +128,7 @@ void hang_watch_start() {
     if (!path || !*path || started.exchange(true)) return;
     const int sec = getenv("RX_VK_HANG_SEC") ? std::max(5, atoi(getenv("RX_VK_HANG_SEC"))) : 20;
     thread_stack::thread([path, sec] {
-        SetThreadDescription(GetCurrentThread(), L"mkw_vk hang watch");
+        SetThreadDescription(GetCurrentThread(), L"ls_vk hang watch");
         int64_t last = -1;
         int still = 0;
         bool dumped = false;
@@ -141,9 +141,9 @@ void hang_watch_start() {
     }).detach();
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk
 #else
-namespace mkwvk {
+namespace lsvk {
 void hang_watch_start() {}   // (linux: no hang dump)
-}  // namespace mkwvk
+}  // namespace lsvk
 #endif

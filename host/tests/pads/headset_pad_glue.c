@@ -16,10 +16,10 @@ static struct { int headset, headset_aim_hand, stick_dead_zone_percent, stick_ra
 #define HOS_SETTING_START(field, otherwise) (set.field)
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 void hos_stick_range(int percent, int32_t v[4]) { (void)percent, (void)v; }
-static MkwVkHeadsetPad pad;
+static LsVkHeadsetPad pad;
 static int have_pad, reads, vibrates;
 static float vib[2];
-int hos_headset_read(MkwVkHeadsetPad *out) {
+int hos_headset_read(LsVkHeadsetPad *out) {
     reads++;
     if (have_pad) *out = pad;
     return have_pad;
@@ -58,7 +58,7 @@ int main(void) {
         float a[3], g[3], dt;
         int64_t used, pose_ns;
         int hand;
-        pad.hand[1].buttons = MKWVK_HAND_LOWER;
+        pad.hand[1].buttons = LSVK_HAND_LOWER;
         CHECK(hos_headset_pads(&raw, s) == 0 && raw == 0);
         CHECK(!hos_headset_live());
         CHECK(!hos_headset_aim_live(1, 0));
@@ -76,7 +76,7 @@ int main(void) {
     {
         uint64_t raw = 0;
         int32_t s[4] = {0};
-        pad.hand[1].buttons = MKWVK_HAND_LOWER, pad.hand[0].stick[0] = 0.1f, pad.hand[1].stick[0] = 0.8f;
+        pad.hand[1].buttons = LSVK_HAND_LOWER, pad.hand[0].stick[0] = 0.1f, pad.hand[1].stick[0] = 0.8f;
         CHECK(hos_headset_pads(&raw, s) == 1 && raw == 1ULL << HOS_PAD_SOUTH);
         CHECK(s[0] == 0 && s[1] == 0);   /* (inside the 20% dead zone) */
         CHECK(s[2] == hs_axis(0.8f));
@@ -308,12 +308,12 @@ int main(void) {
     /* ---- a gamepad's layout (Auto layout's, host/prompts.c hos_pad_device): only a controller laid out as one, only with
        the row on and the controllers there ---- */
     {
-        const MkwVkHeadsetPad keep = pad;
+        const LsVkHeadsetPad keep = pad;
         const int had = have_pad, was = set.headset;
         set.headset = 1, have_pad = 1;
-        pad.hand[0].active = pad.hand[1].active = MKWVK_ACTIVE_CONTROLLER;
+        pad.hand[0].active = pad.hand[1].active = LSVK_ACTIVE_CONTROLLER;
         CHECK(!hos_headset_gamepad());
-        pad.hand[1].active = MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD;
+        pad.hand[1].active = LSVK_ACTIVE_CONTROLLER | LSVK_ACTIVE_GAMEPAD;
         CHECK(hos_headset_gamepad());
         set.headset = 0;
         CHECK(!hos_headset_gamepad());

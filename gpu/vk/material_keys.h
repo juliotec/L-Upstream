@@ -11,7 +11,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace mkwvk::material_keys {
+namespace lsvk::material_keys {
 
 // A blended draw can sample another scene target before an opaque batch
 // replays. Both views can be reserved before either scene is ready.
@@ -208,4 +208,4 @@ uint64_t fault_key(const Program& p) {
     return key;
 }
 
-} // namespace mkwvk::material_keys
+} // namespace lsvk::material_keys

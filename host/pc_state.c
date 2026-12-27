@@ -61,7 +61,7 @@ static void power_mode_watch(void) {
 }
 
 static void memory(PcReading *out, uint32_t *faults) {
-    typedef struct {   /* (PROCESS_MEMORY_COUNTERS_EX, taken from kernel32 as host/mkw_glue.c does: no psapi) */
+    typedef struct {   /* (PROCESS_MEMORY_COUNTERS_EX, taken from kernel32 as host/host_glue.c does: no psapi) */
         DWORD cb, PageFaultCount;
         SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
             QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage;

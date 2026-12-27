@@ -4,7 +4,7 @@
 #include "hidden_mesh.h"
 #include "std_all.h"
 #define NEED(...) CHECK((__VA_ARGS__))
-using namespace mkwvk::hidden_mesh;
+using namespace lsvk::hidden_mesh;
 constexpr uint64_t kScene = 0x5ce7e, kOther = 0x07e4;   // (the scene's depth target, and another of its size)
 static int scene_asks = 0;
 static bool is_scene(uint64_t target) { return scene_asks++, target == kScene; }

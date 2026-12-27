@@ -6,15 +6,15 @@
 
 typedef struct HosPointer {
     SRWLOCK lock;
-    MkwVkPointer point;
+    LsVkPointer point;
     int active;
-    MkwVkPointer press;   /* first pending click, in the geometry of its event */
+    LsVkPointer press;   /* first pending click, in the geometry of its event */
     int64_t wheel;   /* 1/120 notches; a fractional notch survives a read */
-    MkwVkPointer wheel_at;   /* where the pending notch turned, in the geometry of its event: the read's wheel_* */
+    LsVkPointer wheel_at;   /* where the pending notch turned, in the geometry of its event: the read's wheel_* */
 } HosPointer;
 #define HOS_POINTER_INIT {SRWLOCK_INIT, {0}, 0, {0}, 0, {0}}
 
-static inline void hos_pointer_publish(HosPointer *p, MkwVkPointer sample, int active) {
+static inline void hos_pointer_publish(HosPointer *p, LsVkPointer sample, int active) {
     AcquireSRWLockExclusive(&p->lock);
     active = active && sample.width > 0 && sample.height > 0;
     const uint32_t pressed = p->point.pressed, released = p->point.released;
@@ -30,7 +30,7 @@ static inline void hos_pointer_publish(HosPointer *p, MkwVkPointer sample, int a
     ReleaseSRWLockExclusive(&p->lock);
 }
 
-static inline int hos_pointer_take(HosPointer *p, MkwVkPointer *out) {
+static inline int hos_pointer_take(HosPointer *p, LsVkPointer *out) {
     AcquireSRWLockExclusive(&p->lock);
     *out = p->point;
     const int active = p->active;
@@ -40,7 +40,7 @@ static inline int hos_pointer_take(HosPointer *p, MkwVkPointer *out) {
         out->width = p->press.width, out->height = p->press.height;
     }
     /* (the wheel's own point beside the pointer's: a press or a move in the same read leaves it where it turned) */
-    const MkwVkPointer *at = active && out->wheel ? &p->wheel_at : &p->point;
+    const LsVkPointer *at = active && out->wheel ? &p->wheel_at : &p->point;
     out->wheel_x = at->x, out->wheel_y = at->y, out->wheel_width = at->width, out->wheel_height = at->height;
     p->wheel %= 120;
     p->point.pressed = p->point.released = 0;

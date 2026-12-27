@@ -5,10 +5,10 @@
 #include "gpu/vk/pcache_stamp.h"
 #include "gpu/vk/warm_bounded.h"
 
-namespace mkwvk {
+namespace lsvk {
 #include "cut/computes_mix.inc"
 }
-using mkwvk::mix;
+using lsvk::mix;
 #include "cut/computes_plan_struct.inc"
 ;
 static ComputePlan plan_now;

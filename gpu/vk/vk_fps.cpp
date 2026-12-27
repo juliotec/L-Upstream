@@ -2,7 +2,7 @@
 // into a ring of the last seconds; from Breakdown on, where each frame's time went. The game simulates on its main thread and
 // records its frame on its presentation thread, which presents: the parts are that thread's. The renderer's time is its
 // entries' (submit, present, finish, which replay on the calling thread), less the waits inside them; the waits for the GPU
-// are the recording slots', the fences', the swapchain's frame fence, the game's own present poll (the host's, MkwVkHost
+// are the recording slots', the fences', the swapchain's frame fence, the game's own present poll (the host's, LsVkHost
 // slept_ns) and a present that waited for the frame's copy (NVIDIA on Linux: vk_replay.cpp present_out; the presenter
 // thread's wait for it); the pacing is the window acquire's sleep, the game's other sleeps, vsync (the swapchain's acquire
 // and present) and Reflex's or Anti-Lag 2's wait; the game is the rest, its own code on that thread and its waits for its
@@ -17,7 +17,7 @@
 #include "vk_internal.h"
 #include "vk_perf.h"   // (PerfInstr: whether its lines want the host's sleeps timed)
 
-namespace mkwvk {
+namespace lsvk {
 
 std::atomic<int> fps_level_now{0};
 const bool fps_traced = getenv("RX_VK_FRAME_TRACE") && atoi(getenv("RX_VK_FRAME_TRACE"));
@@ -211,4 +211,4 @@ float fps_graph(int64_t now, int count, fs::Frame* frames, bool* marks, double* 
     return slowest;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

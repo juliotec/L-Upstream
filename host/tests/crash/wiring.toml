@@ -2,7 +2,7 @@
 
 # (test_crash_record: the handlers the game sets and the device-lost reason)
 [[rule]]
-file = "host/mkw_glue.c"
+file = "host/host_glue.c"
 has = ["if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);", "SetUnhandledExceptionFilter(report_crash);",
        "AddVectoredExceptionHandler(1, commit_on_touch);"]
 why = "heap corruption and stack overruns are reported; the crash filter and the commit-on-touch handler are set"

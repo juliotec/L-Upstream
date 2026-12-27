@@ -4,7 +4,7 @@
 #include "gpu/vk/dlss_checks.h"
 #include <clocale>
 #include "std_all.h"
-namespace dc = mkwvk::dlss_checks;
+namespace dc = lsvk::dlss_checks;
 
 /// The menu's size for a share of the output in twelfths (gpu/vk/settings/output.cpp game_size): what the game draws the 3D at
 static void game_size(unsigned ow, unsigned oh, int k, unsigned& w, unsigned& h) { w = (ow * k + 11) / 12, h = oh * k / 12; }
@@ -131,7 +131,7 @@ TEST_CASE("DLSS's scene sizes, modes and NGX paths") {
         CHECK_MESSAGE((p.pick(0, M, true, 530, 30) == 0), "default held");
     }
     {
-        namespace rt = mkwvk::dlss_checks::retry;
+        namespace rt = lsvk::dlss_checks::retry;
         rt::Refusal r;
         CHECK_MESSAGE((rt::verdict(r, 7, 0) == rt::Verdict::None), "nothing refused");
         CHECK_MESSAGE((!rt::failed(r, 7, true, 100)), "out of video memory waits");

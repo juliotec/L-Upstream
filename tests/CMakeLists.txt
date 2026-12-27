@@ -141,7 +141,7 @@ set(LS_FORCED "SHELL:-include algorithm" "SHELL:-include cstdio" "SHELL:-include
               "SHELL:-include functional" "SHELL:-include string" "SHELL:-include vector")
 set(LS_RECOMPILER_INCLUDES "${REPO}/gpu/vk/compat" "${REPO}/gpu/compat" "${REPO}/gpu/vk/eden")
 set(LS_RECOMPILER_FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -w ${LS_FORCED})
-set(LS_RECOMPILER_DEFS _CRT_SECURE_NO_WARNINGS MKWVK_INCLUDES=2)
+set(LS_RECOMPILER_DEFS _CRT_SECURE_NO_WARNINGS LSVK_INCLUDES=2)
 if(LS_HAVE_spirv_headers)
   file(GLOB_RECURSE sirit_src CONFIGURE_DEPENDS "${REPO}/gpu/vk/sirit/src/*.cpp")
   add_library(ls_sirit STATIC ${sirit_src})

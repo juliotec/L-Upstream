@@ -10,8 +10,8 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace re = mkwvk::rt_emitters;
-namespace rg = mkwvk::rt_grid;
+namespace re = lsvk::rt_emitters;
+namespace rg = lsvk::rt_grid;
 
 namespace {
 bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps * std::max(1.0f, std::fabs(b)); }
@@ -178,12 +178,12 @@ TEST_CASE("rt panes") {
         quad(w, 0, 3, 5, 2, 1.5f);
         re::Emitter e, bulb;
         re::make_pane(lit(w, 6, 4, 2), eye, 1, e);
-        const mkwvk::rt_lights::GpuLight g = re::gpu_light(e);
+        const lsvk::rt_lights::GpuLight g = re::gpu_light(e);
         NEED("the record is an area light", near(g.area, 3.0f) && near(g.normal[2], 1.0f) && near(g.inv_radius, 1.0f / re::kPaneStop) && near(g.inv_range, 1.0f / e.range) && near(g.colour[0], e.colour[0]));
         re::BulbDraw b;
         b.rgb[0] = 6, b.alpha = 1, b.exact = b.alpha_exact = b.blended = true, b.src = re::kBlendOne, b.placed = true, b.centre[1] = 2, b.radius = 0.05f, b.tris = 80;
         re::make_bulb(b, eye, 2, bulb);
-        const mkwvk::rt_lights::GpuLight s = re::gpu_light(bulb);
+        const lsvk::rt_lights::GpuLight s = re::gpu_light(bulb);
         NEED("a sphere's has area 0 and no normal", s.area == 0.0f && s.normal[0] == 0.0f && s.normal[1] == 0.0f && s.normal[2] == 0.0f && near(s.inv_radius, 1.0f / bulb.radius));
         // (the gain: a bulb's is the live gain times the fade; a pane's is its own, times the fade alone)
         re::Emitter e1 = e, b1 = bulb;

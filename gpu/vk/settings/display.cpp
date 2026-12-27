@@ -4,7 +4,7 @@
 
 #include "settings/settings_apply.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 ON_SETTINGS(display, "fullscreen", "vsync", "upscaling") {
     take_setting(opts.fullscreen, now.fullscreen);   // (the window's too: fullscreen_tick takes F11's from it)
@@ -12,4 +12,4 @@ ON_SETTINGS(display, "fullscreen", "vsync", "upscaling") {
     take_setting(opts.upscale, now.upscaling);   // (held where nothing is scaled: lock_upscaling)
 }
 
-} // namespace mkwvk
+} // namespace lsvk

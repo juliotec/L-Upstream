@@ -2,7 +2,7 @@
 // higher line than they are made again at, so the two do not chase each other.
 #include "check.h"
 #include "gpu/vk/vram_pressure.h"
-using namespace mkwvk::vram_pressure;
+using namespace lsvk::vram_pressure;
 
 TEST_CASE("the shadows go by what is really allocated") {
     const uint64_t MB = 1 << 20;

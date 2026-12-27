@@ -132,13 +132,13 @@ TEST_CASE("RX_VK_RECORDER_FAST=0 read from the environment") {
 TEST_CASE("the fast packets") {
     rec::g_stats_log = false;
     SUBCASE("vk_work.h's call count only when on") {
-        mkwvk::call_counts[mkwvk::CK_BindPipeline] = 0;
+        lsvk::call_counts[lsvk::CK_BindPipeline] = 0;
         for (const bool on : {false, true}) {
-            mkwvk::g_call_count_on = on;
+            lsvk::g_call_count_on = on;
             vkCmdBindPipeline(H<VkCommandBuffer>(0x100), VK_PIPELINE_BIND_POINT_GRAPHICS, H<VkPipeline>(0x800));
         }
-        mkwvk::g_call_count_on = false;
-        CHECK(mkwvk::call_counts[mkwvk::CK_BindPipeline].load() == 1);
+        lsvk::g_call_count_on = false;
+        CHECK(lsvk::call_counts[lsvk::CK_BindPipeline].load() == 1);
     }
     SUBCASE("fast and over the caps, packets poisoned once run") {
         rec::g_poison = true, rec::g_fast = true;

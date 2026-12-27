@@ -19,7 +19,7 @@ TEST_CASE("position fetch default: AMD Windows proprietary compiler is off, othe
 }
 
 TEST_CASE("the device policy turns the default off from the device's facts") {
-  using namespace mkwvk;
+  using namespace lsvk;
   struct D { const char* name; bool windows; VkDriverId driver; const char* info; bool off; };
   const D devices[] = {
       {"RX 6900 XT, AMD Windows proprietary compiler", true, VK_DRIVER_ID_AMD_PROPRIETARY, "26.11.2 (AMD proprietary shader compiler)", true},

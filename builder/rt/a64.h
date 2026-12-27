@@ -235,7 +235,7 @@ uint64_t recomp_fpe_fma32(Ctx *A64_NOESC c, uint64_t a, uint64_t b, uint64_t add
 uint64_t recomp_fpe_div32(Ctx *A64_NOESC c, uint64_t a, uint64_t b);
 
 /* ---- interrupt polls: the lifted back edges' (the IR's `poll`), and the host's own long loops ------------------ */
-void a64_poll_cur(void);           /* the OS layer's: finds the thread's context itself (host/mkw_glue.c) */
+void a64_poll_cur(void);           /* the OS layer's: finds the thread's context itself (host/host_glue.c) */
 #if A64_POLLING
 #define A64_POLL(c) do { if (__builtin_expect(__atomic_load_n(&(c)->poll, __ATOMIC_RELAXED) != 0, 0)) { \
     __atomic_store_n(&(c)->poll, 0, __ATOMIC_RELAXED); a64_poll_cur(); } } while (0)

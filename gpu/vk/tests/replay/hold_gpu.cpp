@@ -5,8 +5,8 @@
 #include "source_text.h"
 #include "gpu/vk/hold_gpu.h"
 
-using mkwvk::hold_gpu::Choice;
-using mkwvk::hold_gpu::choose;
+using lsvk::hold_gpu::Choice;
+using lsvk::hold_gpu::choose;
 constexpr double kHold = 50, kMost = 1000;   // (the renderer's defaults)
 static_assert(choose(false, 10, 10, kHold, kMost) == Choice::Wait);
 static_assert(choose(true, 50, 50, kHold, kMost) == Choice::Wait);

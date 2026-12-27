@@ -10,7 +10,7 @@
 extern "C" int child_main(int argc, char** argv);
 
 TEST_CASE("the report, fatal errors and the start keep their order") {
-    const std::string glue = read_repo_file("host/mkw_glue.c"), threads = read_repo_file("host/hos_thread.c");
+    const std::string glue = read_repo_file("host/host_glue.c"), threads = read_repo_file("host/hos_thread.c");
     const std::string report = src_block(glue, "static LONG WINAPI report_crash(");
     src_in_order(report, {"record_exception(info);", "const int log_report = hos_log_crash_begin();", "hos_log(",
                           "GetModuleHandleExA("});

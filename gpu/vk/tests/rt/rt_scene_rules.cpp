@@ -75,7 +75,7 @@ TEST_CASE("micromaps' data and triangle arrays at multiples of 256, the pooled l
 }
 
 TEST_CASE("the Ray tracing rows: a device that traces and, from NVIDIA, an RTX card") {
-    using mkwvk::rt_rows_offered;
+    using lsvk::rt_rows_offered;
     for (const char* rtx : {"NVIDIA GeForce RTX 3090", "Quadro RTX 5000", "NVIDIA RTX A4000", "NVIDIA TITAN RTX"}) CHECK(rt_rows_offered(true, 0x10de, rtx));
     for (const char* not_rtx : {"NVIDIA GeForce GTX 1660 SUPER", "NVIDIA GeForce GTX 1080 Ti", "NVIDIA TITAN Xp", "NVIDIA TITAN V", "Quadro P4000", "NVIDIA T1000"})
         CHECK_FALSE(rt_rows_offered(true, 0x10de, not_rtx));

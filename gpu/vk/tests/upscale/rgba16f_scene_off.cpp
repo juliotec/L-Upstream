@@ -5,7 +5,7 @@
 #include "source_text.h"
 #include "std_all.h"
 #include "gpu/vk/upscaler_rows.h"
-namespace ur = mkwvk::upscaler_rows;
+namespace ur = lsvk::upscaler_rows;
 using VkFormat = int;
 using VkPipeline = int;
 using VkPipelineLayout = int;

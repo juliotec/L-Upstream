@@ -27,7 +27,7 @@
 #include "longshot_env.h"
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 uint16_t to_half(float f) {   // (small integers only: exact)
@@ -989,4 +989,4 @@ void coopmat_init() {
     logf("vk: native matrix multiplies on (cooperative matrices, the console's fragment layout checked)");
 }
 
-} // namespace mkwvk
+} // namespace lsvk

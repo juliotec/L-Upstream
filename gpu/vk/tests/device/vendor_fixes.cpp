@@ -3,7 +3,7 @@
 // 2 On); the device's facts filled before the device, and the translator and its cache stamp told all three.
 #include "check.h"
 #include "device_policy.h"
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("each fix on for the GPUs it is for, and forced either way by its setting") {
     struct D { const char* name; uint32_t vendor; VkDriverId driver; VkPhysicalDeviceType type; const char* info; const char* want; };

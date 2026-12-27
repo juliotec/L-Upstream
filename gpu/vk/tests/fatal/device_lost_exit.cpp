@@ -96,9 +96,9 @@ TEST_CASE("every device lost in vk_replay.cpp ends the process; replay_fatal wri
     REQUIRE(src_count(replay, "[[noreturn]] void replay_fatal(const char* why) {") == 1);
     const std::string fatal = src_block(replay, "[[noreturn]] void replay_fatal(const char* why) {");
     CHECK(src_at(fatal, "host->log_flush()") < src_at(fatal, "std::_Exit("));
-    // (host/rx_backend.c gives the back end hos_log_flush as MkwVkHost.log_flush)
+    // (host/rx_backend.c gives the back end hos_log_flush as LsVkHost.log_flush)
     const std::string backend = read_repo_file("host/rx_backend.c");
-    const size_t t0 = src_at(backend, "static const MkwVkHost vk_host = {");
+    const size_t t0 = src_at(backend, "static const LsVkHost vk_host = {");
     REQUIRE(t0 != std::string::npos);
     const std::string table = std::regex_replace(backend.substr(t0, backend.find("};", t0) - t0), std::regex("/\\*[\\s\\S]*?\\*/"), "");
     CHECK(std::regex_search(table, std::regex("\\n\\s*\\.log_flush\\s*=\\s*hos_log_flush\\s*,")));

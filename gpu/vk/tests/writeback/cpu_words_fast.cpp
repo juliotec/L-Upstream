@@ -6,7 +6,7 @@
 #include "cut/wb_cpu_words_fast.inc"
 #include "sparse_mirror.h"
 
-using namespace mkwvk::wb_cpu_words_fast;
+using namespace lsvk::wb_cpu_words_fast;
 
 struct Copy {
     uint64_t srcOffset, dstOffset, size;

@@ -7,7 +7,7 @@
 #include "gpu/vk/upscale_route.h"
 #include "std_all.h"
 #define EXPECT(name, condition) CHECK_MESSAGE((condition), (name))
-namespace fs = mkwvk::fps_stats;
+namespace fs = lsvk::fps_stats;
 static bool near(double a, double b, double e = 1e-3) { return std::fabs(a - b) <= e; }
 
 TEST_CASE("the FPS counter's levels, its ring, averages, 1% low, graph, and the footer's render lines") {
@@ -159,8 +159,8 @@ TEST_CASE("the FPS counter's levels, its ring, averages, 1% low, graph, and the 
     fs::low_text(b, sizeof b, 52.4);
     EXPECT("low text: a frame time, beside the frame time", !std::strcmp(b, "1% low 19.1 ms"));
     {   // the footer's render lines: what drew (upscale_route::Sample), and the rows as set only for what was asked for
-        namespace ur = mkwvk::upscaler_rows;
-        namespace route = mkwvk::upscale_route;
+        namespace ur = lsvk::upscaler_rows;
+        namespace route = lsvk::upscale_route;
         std::string l[2];
         const auto lines = [&](route::Route r, int engine, unsigned iw, unsigned ih, unsigned ow, unsigned oh, int upscaler,
                                int resolution, bool fxaa = false, bool native_aa = false) {

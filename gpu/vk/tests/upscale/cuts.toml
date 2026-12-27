@@ -294,7 +294,7 @@ between = ["p.resetHistory = f.reset ? 1u : 0u;", "\n"]
 # (batch 23-24: the temporal jitter's publishers, readers, replay callback and host transport)
 [tj_reader]
 source = "gpu/vk/vk_temporal.cpp"
-parts = [{block = "int slot_of(int mode)"}, {block = "MkwVkJitter temporal_jitter_sample()"}, {block = "uint32_t temporal_jitter_size(int axis)"}]
+parts = [{block = "int slot_of(int mode)"}, {block = "LsVkJitter temporal_jitter_sample()"}, {block = "uint32_t temporal_jitter_size(int axis)"}]
 
 [[tj_reader.mutant]]
 name = "a failed engine's gate is not read"
@@ -306,12 +306,12 @@ between = ["s.jitter.publish(", ";"]
 
 [tj_fsr]
 source = "gpu/vk/vk_fsr3_inputs.cpp"
-parts = [{block = "void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh)"}, {block = "MkwVkJitter jitter_sample()"},
+parts = [{block = "void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh)"}, {block = "LsVkJitter jitter_sample()"},
          {block = "uint32_t jitter_size(int axis)"}]
 
 [tj_callback]
 source = "gpu/vk/vk_replay.cpp"
-block = "void jitter_sample(MkwVkJitter* out)"
+block = "void jitter_sample(LsVkJitter* out)"
 
 [tj_host]
 source = "host/rx_backend.c"

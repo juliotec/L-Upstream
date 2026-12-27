@@ -4,7 +4,7 @@
 #include <array>
 #include <cmath>
 
-namespace mkwvk::colour_vision {
+namespace lsvk::colour_vision {
 
 constexpr bool enabled(int mode) { return mode >= 1 && mode <= 3; }
 
@@ -32,4 +32,4 @@ inline std::array<float, 3> correct_srgb(std::array<float, 3> rgb, int mode) {
     return rgb;
 }
 
-} // namespace mkwvk::colour_vision
+} // namespace lsvk::colour_vision

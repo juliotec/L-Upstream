@@ -11,7 +11,7 @@ TEST_CASE("an unfinished prediction runs again; a close is not counted as a cras
     const std::string run = src_block(draw(), "void predict_run(void (*progress)(size_t done, size_t total)) {");
     CHECK(src_at(run, "crash_markers::begin(predict_pending_path(), began + 1, began);") < src_at(run, "predict_pipelines("));
     CHECK(src_has(run, "if (!prepare_stopped()) crash_markers::end(predict_pending_path());"));
-    CHECK(src_has(src_block(main_cpp(), "void mkwvk_close_asked(void) {"), "crash_markers::close();"));
+    CHECK(src_has(src_block(main_cpp(), "void lsvk_close_asked(void) {"), "crash_markers::close();"));
     const std::string started = src_block(main_cpp(), "bool started_up() {");
     CHECK(src_count(started, "predict_pending()") >= 2);   // (the Builder's run and the console start)
     const size_t screen = src_at(main_cpp(), "void prepare_with_screen() {");

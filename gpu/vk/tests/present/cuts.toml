@@ -201,7 +201,7 @@ parts = [{between = ["struct Presenter {", "/// The copy's fence, in 100 ms step
 strip = ["tracy"]
 replace = [["presenter.cv.wait_for(lk, std::chrono::milliseconds(limit_ms), idle)", "model_wait(lk, idle)"],
            ["presenter.cv.wait(lk, idle);", "if (!model_wait(lk, idle)) problem(\"a hand-over waits without end\");"],
-           ["::mkwvk::cxx_escape::spawn_needed(\"presenter\", presenter_loop);", ""]]
+           ["::lsvk::cxx_escape::spawn_needed(\"presenter\", presenter_loop);", ""]]
 
 [aa_loop_head]
 source = "gpu/vk/vk_replay.cpp"

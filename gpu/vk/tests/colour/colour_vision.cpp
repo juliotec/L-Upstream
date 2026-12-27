@@ -5,7 +5,7 @@
 #include "gpu/vk/colour_vision.h"
 #include "std_all.h"
 #include <filesystem>
-using mkwvk::colour_vision::correct_srgb;
+using lsvk::colour_vision::correct_srgb;
 using Pixel = std::array<float, 3>;
 static float luminance(Pixel rgb) {
     for (auto& c : rgb) c = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);

@@ -5,7 +5,7 @@
 #include "reshade/fx_runtime.h"
 #include "settings/settings_apply.h"
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 // (the User preset file row: 1 + its file's place in user_names, 0 none. The file itself is reshade/selected.txt, the
@@ -59,4 +59,4 @@ void caps_reshade(LsCapabilities* out) {
     }
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk

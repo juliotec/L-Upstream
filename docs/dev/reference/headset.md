@@ -98,7 +98,7 @@ shown: the frame's display time plus a lead (`headset_rules.h lead_step`: after 
 of the way to the gap between its display and the time its pose was located for; 0 to 100 ms). It numbers the pose and
 keeps the last 64, with the lens both eyes fit in: each eye's FOV as a box in the head's tangent space (`eye_box`; an eye
 turned from the head, a canted display, by its four corner rays turned into the head's frame), the widest side each way
-of both (`enclosing`), times `kThirdMargin` (1.05: what a turn may show before its picture). `mkwvk_headset_head` hands
+of both (`enclosing`), times `kThirdMargin` (1.05: what a turn may show before its picture). `lsvk_headset_head` hands
 the newest to the game (`host/rx_backend.c hos_headset_head`): a short lock and no OpenXR call, so a runtime that stalls
 holds no game thread. While the session does not render (the headset taken off) the game has no pose: its camera is the
 game's again.
@@ -121,7 +121,7 @@ there, and the head lets go). The log says when the head starts and stops drivin
 **Which picture has which head.** Each camera update of camera zero's view is kept, its pose (0: the game's own) and the
 matrix written, in a ring of 8. At the fill that copies each view record for the GPU (`jitter.viewRows`, x28 the record,
 its draw view the 3x4 at +0x00) a record whose draw view is bit for bit one of the ring's is camera zero's: its pose and
-the projection's P00 and P11 (the lens drawn) go to the renderer (`mkwvk_headset_drawn`). The game's present takes the
+the projection's P00 and P11 (the lens drawn) go to the renderer (`lsvk_headset_drawn`). The game's present takes the
 newest one (`stamp_now`; older than 250 ms, `headset_rules.h stamp_fresh`: none) into its job; `headset::present` keeps it
 with the picture's copy, and the headset's thread finds its pose once as the picture comes, so a picture keeps its pose
 however long it is shown (a stall). The game's 10 s line counts the fills that found the newest decision and those that
@@ -171,7 +171,7 @@ A profile an extension brings is turned on at the instance's start only where th
 runtime binds the one in the player's hands; the log names it (`vk: headset: controllers: the left hand's is ...`). The
 thread reads them at each frame it runs and keeps a copy; with no frame for 200 ms (the headset taken off) there are none.
 
-`host/headset_pad.c` takes that copy as a pad's (`mkwvk_headset_pad`, looked up by name, `host/rx_backend.c`), in
+`host/headset_pad.c` takes that copy as a pad's (`lsvk_headset_pad`, looked up by name, `host/rx_backend.c`), in
 `host/nn_hid.c pads_read`, before the player's bindings, so its page binds them as any pad's:
 
 | Controller | Pad | The game, by default |
@@ -186,7 +186,7 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 The Steam Frame (`XR_VALVE_frame_controller_interaction`) has a gamepad's buttons, each where a pad has them. Without that
 extension, SteamVR offers the Frame as Touch and lays Touch's bindings over it. Its letters are an Xbox pad's, so with no
 other pad there, Auto layout takes the Frame as one (`host/prompts.c hos_pad_device`, from the renderer's
-`MKWVK_ACTIVE_GAMEPAD`) and its A B X Y are the game's A B X Y. The Frame's own inputs have actions only where the runtime
+`LSVK_ACTIVE_GAMEPAD`) and its A B X Y are the game's A B X Y. The Frame's own inputs have actions only where the runtime
 offers its profile: on another runtime the frames read nothing more than before.
 
 | Steam Frame | Pad | The game, by default |
@@ -235,7 +235,7 @@ other: whichever was used last aims, and a press on a pad without a gyroscope le
 an orientation the runtime only estimates or keeps from before (not tracked: `headset_controls.h aim_usable`), start it
 again from the next tracked pose rather than read the jump as a flick.
 
-The game's vibration on each side goes to the controller in that hand (`mkwvk_headset_rumble`), with the Controls page's
+The game's vibration on each side goes to the controller in that hand (`lsvk_headset_rumble`), with the Controls page's
 Vibration, Vibration strength and Test vibration as the pads have them. The headset's thread plays it, on every controller
 the runtime has, used or not: a player on a gamepad with the headset on feels it in the gamepad, and the VR controllers
 buzz where they lie. The Controls page's vibration line still tells only SDL's pads. The motion and the vibration go

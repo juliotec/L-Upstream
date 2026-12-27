@@ -7,7 +7,7 @@
 
 #include "vk_internal.h"   // (host: the picture's size)
 
-namespace mkwvk {
+namespace lsvk {
 
 Out shown_output() {
     if (settings_start().handheld_profile) return Out{1536, 864};
@@ -27,4 +27,4 @@ bool render_size_of(int v, uint32_t& w, uint32_t& h) {
     return upscaler_rows::render_size(upscaler(), v, o.w, o.h, w, h);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

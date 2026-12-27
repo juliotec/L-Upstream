@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Texture;
 
@@ -29,4 +29,4 @@ void tick();
 bool record(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool native_hdr);
 
 }  // namespace reshade
-}  // namespace mkwvk
+}  // namespace lsvk

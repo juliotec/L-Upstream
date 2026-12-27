@@ -141,7 +141,7 @@ static HANDLE CreateThread(void*, unsigned, unsigned (*entry)(void*), void* arg,
 [[maybe_unused]] static HANDLE GetCurrentThread() { return &current_token; }   // (a source from before the headless start's own thread calls none)
 static void SetThreadDescription(HANDLE h, const wchar_t* name) {
     if (h == &current_token) {   // (the start's thread names itself)
-        require(in_start && !std::wcscmp(name, L"mkw_vk_start"), "the start's thread not named by itself");
+        require(in_start && !std::wcscmp(name, L"ls_vk_start"), "the start's thread not named by itself");
         ++start_named;
         return;
     }

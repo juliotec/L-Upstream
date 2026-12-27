@@ -4,7 +4,7 @@
 #include "gpu/vk/vk_ui_keys.h"
 #include "gpu/vk/vk_api.h"
 #include <cstdio>
-using namespace mkwvk::ui_keys;
+using namespace lsvk::ui_keys;
 static_assert(kUp == HOS_PAD_UP && kDown == HOS_PAD_DOWN && kLeft == HOS_PAD_LEFT && kRight == HOS_PAD_RIGHT, "the D-pad");
 static_assert(kStickUp == HOS_PAD_LS_UP && kStickDown == HOS_PAD_LS_DOWN && kStickLeft == HOS_PAD_LS_LEFT &&
               kStickRight == HOS_PAD_LS_RIGHT, "the left stick's ways");

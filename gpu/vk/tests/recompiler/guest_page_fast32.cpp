@@ -41,7 +41,7 @@ static void check(uint64_t addr) {
     CHECKA(f.offset == r.offset, addr);
     if (r.in) {
         CHECKA(f.index == r.index, addr);
-        CHECKA(r.index < mkwvk::kPageTableEntries, addr);
+        CHECKA(r.index < lsvk::kPageTableEntries, addr);
         CHECKA((uint64_t(f.index) << 3) < (1ull << 32), addr);   // (the entry's byte in a 32-bit word)
         CHECKA(uint32_t(f.index << 3) == uint64_t(r.index) << 3, addr);
         ++inside;
@@ -52,8 +52,8 @@ static void check(uint64_t addr) {
 TEST_CASE("the 32-bit lookup gives every address the 64-bit lookup's answer") {
     // (the windows: page_table_census.h's)
     for (int i = 0; i < 3; ++i) {
-        CHECK(kGuestPageWindows[i].base == mkwvk::kPageWindows[i].base);
-        CHECK(kGuestPageWindows[i].bytes == mkwvk::kPageWindows[i].bytes);
+        CHECK(kGuestPageWindows[i].base == lsvk::kPageWindows[i].base);
+        CHECK(kGuestPageWindows[i].bytes == lsvk::kPageWindows[i].bytes);
     }
     std::vector<uint64_t> edges;
     for (const auto& w : kGuestPageWindows) {

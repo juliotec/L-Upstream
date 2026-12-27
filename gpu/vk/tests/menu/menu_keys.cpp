@@ -14,7 +14,7 @@
 #include <unistd.h>
 #endif
 #define NEED(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
-using namespace mkwvk::ui_keys;
+using namespace lsvk::ui_keys;
 static void expect(int a, int b, int confirm, int back, int line) {
     int c = -9, k = -9;
     confirm_back(a, b, &c, &k);

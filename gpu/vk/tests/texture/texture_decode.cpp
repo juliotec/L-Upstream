@@ -1,11 +1,11 @@
-// mkwvk_texture_decode (gpu/vk/texture_decode.cpp), the CPU decoder for the game side's upscale recipes: hand-built plain, BC1-5,
+// lsvk_texture_decode (gpu/vk/texture_decode.cpp), the CPU decoder for the game side's upscale recipes: hand-built plain, BC1-5,
 // BC7 and ASTC blocks stored block-linear as the game stores them, decoded and compared with the D3D rules' values.
 #include "std_all.h"
 
 #include "texdecode/texdecode.h"
 #include "astc_hand_blocks.h"
 
-extern "C" int mkwvk_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2,
+extern "C" int lsvk_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2,
                                     const void* data, uint64_t size, uint8_t* rgba);
 
 static int failures = 0;
@@ -22,13 +22,13 @@ enum : uint32_t {
 
 /// Blocks (cols x rows of bpb bytes, row-major) as the game stores them: block-linear, 2^th GOBs a block
 static Bytes stored(const Bytes& blocks, uint32_t bpb, uint32_t cols, uint32_t rows, uint32_t th) {
-    Bytes out(mkwvk::texdecode::block_linear_size(bpb, cols, rows, 1, th, 0), 0);
-    CHECK(mkwvk::texdecode::swizzle(out, blocks, bpb, cols, rows, 1, th, 0), "swizzle refused");
+    Bytes out(lsvk::texdecode::block_linear_size(bpb, cols, rows, 1, th, 0), 0);
+    CHECK(lsvk::texdecode::swizzle(out, blocks, bpb, cols, rows, 1, th, 0), "swizzle refused");
     return out;
 }
 static Bytes decode(uint32_t format, uint32_t w, uint32_t h, uint32_t th, const Bytes& data, int want = 1) {
     Bytes rgba((size_t)w * h * 4, 0xEE);
-    const int r = mkwvk_texture_decode(format, w, h, th, data.data(), data.size(), rgba.data());
+    const int r = lsvk_texture_decode(format, w, h, th, data.data(), data.size(), rgba.data());
     CHECK(r == want, "format %#x %ux%u: answer %d, want %d", format, w, h, r, want);
     return rgba;
 }
@@ -56,13 +56,13 @@ int main() {
     {
         const Bytes data(512, 0);
         Bytes px(16);
-        CHECK(mkwvk_texture_decode(RGBA16F, 2, 2, 0, data.data(), data.size(), px.data()) == 0, "a float format is not taken");
-        CHECK(mkwvk_texture_decode(BC4_SNORM, 2, 2, 0, data.data(), data.size(), px.data()) == 0, "a signed one is not");
-        CHECK(mkwvk_texture_decode(RGBA8, 0, 2, 0, data.data(), data.size(), px.data()) == -1, "no width: bad");
-        CHECK(mkwvk_texture_decode(RGBA8, 16385, 1, 0, data.data(), data.size(), px.data()) == -1, "past 16384: bad");
-        CHECK(mkwvk_texture_decode(RGBA8, 2, 2, 6, data.data(), data.size(), px.data()) == -1, "a block of 64 GOBs: bad");
+        CHECK(lsvk_texture_decode(RGBA16F, 2, 2, 0, data.data(), data.size(), px.data()) == 0, "a float format is not taken");
+        CHECK(lsvk_texture_decode(BC4_SNORM, 2, 2, 0, data.data(), data.size(), px.data()) == 0, "a signed one is not");
+        CHECK(lsvk_texture_decode(RGBA8, 0, 2, 0, data.data(), data.size(), px.data()) == -1, "no width: bad");
+        CHECK(lsvk_texture_decode(RGBA8, 16385, 1, 0, data.data(), data.size(), px.data()) == -1, "past 16384: bad");
+        CHECK(lsvk_texture_decode(RGBA8, 2, 2, 6, data.data(), data.size(), px.data()) == -1, "a block of 64 GOBs: bad");
         Bytes big((size_t)64 * 64 * 4);
-        CHECK(mkwvk_texture_decode(RGBA8, 64, 64, 0, data.data(), data.size(), big.data()) == -1, "data shorter than the level: bad");
+        CHECK(lsvk_texture_decode(RGBA8, 64, 64, 0, data.data(), data.size(), big.data()) == -1, "data shorter than the level: bad");
     }
     // ---- plain formats, through the block-linear layout (3 x 9 texels: a row of GOBs and two rows of blocks) ----
     {
@@ -100,7 +100,7 @@ int main() {
         const Bytes two = stored(Bytes{0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0, 0x00, 0xF8, 0x1F, 0x00, 0x55, 0x55, 0x55, 0x55,
                                        0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0, 0x00, 0xF8, 0x1F, 0x00, 0x55, 0x55, 0x55, 0x55},
                                  8, 2, 2, 0);
-        CHECK(mkwvk_texture_decode(BC1, 6, 5, 0, two.data(), two.size(), edge.data()) == 1, "BC1 6 x 5");
+        CHECK(lsvk_texture_decode(BC1, 6, 5, 0, two.data(), two.size(), edge.data()) == 1, "BC1 6 x 5");
         CHECK(texel(edge, 6, 0, 0, 255, 0, 0, 255) && texel(edge, 6, 5, 0, 0, 0, 255, 255) && texel(edge, 6, 5, 4, 0, 0, 255, 255),
               "BC1 6 x 5: each block's texels where they are, the edge ones clipped");
     }

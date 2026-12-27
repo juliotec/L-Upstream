@@ -29,7 +29,7 @@ why = "the replay takes the game's new hook list"
 
 [[rule]]
 file = "gpu/vk/fx_list.h"
-has = ["case GAME_PASS_AFTER_DRAW: return MKWVK_FX_AFTER_DRAW;"]
+has = ["case GAME_PASS_AFTER_DRAW: return LSVK_FX_AFTER_DRAW;"]
 why = "a pass after a program's draw maps to the effects' own"
 
 [[rule]]

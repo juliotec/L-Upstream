@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <initializer_list>
 
-namespace mkwvk {
+namespace lsvk {
 
 struct SettingText {
     char buf[16] = {};
@@ -32,4 +32,4 @@ inline const char* setting_word(int32_t v, std::initializer_list<const char*> wo
     return v > 0 && (size_t)v < words.size() ? words.begin()[v] : nullptr;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

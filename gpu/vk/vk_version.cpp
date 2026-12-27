@@ -5,4 +5,4 @@
 #define LONGSHOT_VERSION "unknown"
 #endif
 
-const char* mkwvk_version() { return LONGSHOT_VERSION; }
+const char* lsvk_version() { return LONGSHOT_VERSION; }

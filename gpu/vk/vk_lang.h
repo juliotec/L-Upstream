@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::i18n {
+namespace lsvk::i18n {
 
 /// The language now: an index into the menu's languages (0 English)
 int lang_now();
@@ -21,7 +21,7 @@ const char* lang_name(int index);
 /// that is not blank or a comment and names a language the game has), any case, "en-US" when none does. The menu's Auto
 /// follows it until the next start
 const std::string& game_language();
-/// The host's answer to that (MkwVkHost.game_language, set at the renderer's start; null: the rule above, read here)
+/// The host's answer to that (LsVkHost.game_language, set at the renderer's start; null: the rule above, read here)
 extern const char* (*played_language)();
 
 /// The game's languages, as longshot-builder LANGUAGES lists them (game_language='s codes), each by its own name
@@ -33,8 +33,8 @@ const char* game_lang_name(int index);
 std::vector<std::pair<std::string, std::string>> names_shown_since();
 
 /// What the renderer words itself in the menu's language (the start-up screen's texts, the statistics' footer): the
-/// engine's own strings, game/strings/<lang>.json, through MkwVkHost.engine_text (vk_lang.cpp); the English
+/// engine's own strings, game/strings/<lang>.json, through LsVkHost.engine_text (vk_lang.cpp); the English
 /// itself with no host or no such text. The string stays valid for the run
 const char* engine(const char* english);
 
-}  // namespace mkwvk::i18n
+}  // namespace lsvk::i18n

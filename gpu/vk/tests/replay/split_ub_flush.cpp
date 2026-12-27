@@ -4,16 +4,16 @@
 #include "src_rules.h"
 #include "device_policy.h"
 
-static struct { mkwvk::DevicePolicy policy; } dev;
+static struct { lsvk::DevicePolicy policy; } dev;
 
 static bool part_flush_for(int value, unsigned vendor, bool mirrored) {
     LsSettings s{};
     s.split_ub_flush = value;
-    mkwvk::DeviceFacts f;
+    lsvk::DeviceFacts f;
     f.vendor_id = vendor;
     f.device_type = mirrored ? VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU : VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    dev.policy = mkwvk::device_policy(f);
-    mkwvk::device_policy_settings(dev.policy, f, s);
+    dev.policy = lsvk::device_policy(f);
+    lsvk::device_policy_settings(dev.policy, f, s);
     REQUIRE(dev.policy.mirrors == mirrored);
 #include "cut/split_ub_decision.inc"
     return part_flush;

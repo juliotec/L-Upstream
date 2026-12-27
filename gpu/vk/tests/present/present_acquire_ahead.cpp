@@ -4,7 +4,7 @@
 #include "self_run.h"
 #include "model_swap.h"
 #include "gpu/vk/present_pace.h"
-namespace present_pace = mkwvk::present_pace;
+namespace present_pace = lsvk::present_pace;
 #ifdef _WIN32
 #define LS_HOST_WIN 1
 #endif

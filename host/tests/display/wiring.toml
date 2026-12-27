@@ -11,7 +11,7 @@ why = "the cursor's show and hide calls are found in SDL2 and SDL3"
 [[rule]]
 file = "host/rx_backend.c"
 has = [".ui_hits = hos_display_ui_hits,"]
-why = "MkwVkHost.ui_hits reaches host/display's hit test"
+why = "LsVkHost.ui_hits reaches host/display's hit test"
 
 # (test_fullscreen_monitor_platform: SDL's display calls looked up; the game's start keeps the SDL init's shape)
 [[rule]]
@@ -32,19 +32,19 @@ why = "the menu tells the window it opened or closed"
 
 [[rule]]
 file = "host/display.c"
-has = ["PostMessageA(hwnd, WM_APP + 8, free != 0", "int hos_mouse_pointer(MkwVkPointer *out)", "captured_before_menu",
+has = ["PostMessageA(hwnd, WM_APP + 8, free != 0", "int hos_mouse_pointer(LsVkPointer *out)", "captured_before_menu",
        "void hos_window_restart(void) { if (hwnd) PostMessageA(hwnd, WM_APP + 9, 0, 0); }"]
 why = "Windows lets the mouse go while the menu is open, gives the capture back, gives the renderer the free mouse, and posts Restart now"
 
 [[rule]]
 file = "host/posix/display_sdl.c"
-has = ["WM_APP + 8", "int hos_mouse_pointer(MkwVkPointer *out)", "captured_before_menu",
+has = ["WM_APP + 8", "int hos_mouse_pointer(LsVkPointer *out)", "captured_before_menu",
        "void hos_window_restart(void) { hos_posix_post_message(WM_APP + 9, 0, 0); }", "WM_APP + 9", "hos_restart_ask();"]
 why = "SDL's window does the same as Windows' for the menu's mouse and Restart now"
 
 [[rule]]
 file = "gpu/vk/vk_api.h"
-has = ["int (*pointer)(MkwVkPointer *out);"]
+has = ["int (*pointer)(LsVkPointer *out);"]
 why = "the free mouse reaches the renderer's UI"
 
 [[rule]]

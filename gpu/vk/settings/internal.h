@@ -77,13 +77,13 @@
 extern char** environ;
 #endif
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
-const char* mkwvk_version();   // (vk_version.cpp: the one renderer file builder/crates/build-compile gives the version to)
+const char* lsvk_version();   // (vk_version.cpp: the one renderer file builder/crates/build-compile gives the version to)
 #ifndef LONGSHOT_VERSION   // (a test or a screenshot fixture that compiles this file may give its own)
-#define LONGSHOT_VERSION mkwvk_version()
+#define LONGSHOT_VERSION lsvk_version()
 #endif
 
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace ur = upscaler_rows;
 int64_t slot_wait_ns();      // (vk_replay.cpp: the replay's waits for a recording slot so far)
@@ -111,4 +111,4 @@ extern std::atomic<uint64_t> auto_verdict;        // (vk_auto.cpp: what Auto (th
 extern std::atomic<bool> auto_hw_handheld;        // (vk_auto.cpp: Auto's hardware is a handheld)
 const char* dlss_preset_env();       // (settings/upscaler.cpp)
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -15,7 +15,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace mkwvk {
+namespace lsvk {
 class QueueFences {
 public:
     static constexpr size_t kKept = 8192;   // (as value_rec keeps)
@@ -46,4 +46,4 @@ private:
     std::unordered_map<uint64_t, uint64_t> last_;
     std::map<uint64_t, uint64_t> values;
 };
-}   // namespace mkwvk
+}   // namespace lsvk

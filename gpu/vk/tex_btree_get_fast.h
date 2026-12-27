@@ -16,7 +16,7 @@
 
 #include "gpu_write_history.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Texture;
 
@@ -1059,4 +1059,4 @@ struct TexGetMemo {
 static_assert(std::is_trivial_v<TexGetMemo>, "TexGetMemo must be trivial");
 static_assert(std::is_trivially_destructible_v<TexGetMemo>, "TexGetMemo must be trivially destructible");
 
-}  // namespace mkwvk
+}  // namespace lsvk

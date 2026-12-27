@@ -12,7 +12,7 @@
 #include "vk_internal.h"
 #include "upscaler_spec.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Texture;
 
@@ -215,7 +215,7 @@ bool temporal_scene_depth_is(const Texture* depth);
 bool temporal_scene_depth_jittered(const Texture* depth);
 /// (longshot) After temporal_note_scene_draw, by the same draw: when that draw took the scene camera, publishes what
 /// temporal_scene_depth_jittered answers, for the draw's depth level and layer (level 0 layer 0 only) and only when the host
-/// jittered that camera's view (jitter_tie_bias.h engine_jitter; wide: the host's wide ratio, MkwVkHost::aspect_ratio)
+/// jittered that camera's view (jitter_tie_bias.h engine_jitter; wide: the host's wide ratio, LsVkHost::aspect_ratio)
 void temporal_note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float wide);
 VkImageView temporal_reshade_depth(VkCommandBuffer cmd, uint32_t width, uint32_t height);
 
@@ -331,7 +331,7 @@ int temporal_status(char* b, size_t n);
 /// engine's scale (dlss_jitter_phases, HOS_OPT_DLSS_JITTER_PHASES)
 uint32_t temporal_jitter_size(int axis);
 /// One completed sample shared by DLSS, FSR 4 and FSR 3.1 on the chain; all zero while inactive.
-MkwVkJitter temporal_jitter_sample();
+LsVkJitter temporal_jitter_sample();
 
 // ---- what an engine is given and does ----
 
@@ -403,4 +403,4 @@ void temporal_later(std::function<void()> f);
 /// The same where the chain's lock is not held: it takes it (vk_dlss.cpp's dlss_fg_idle, on the present's path)
 void temporal_later_unheld(std::function<void()> f);
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -23,18 +23,18 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 21. Version 21 adds the opt-in `UNDER_GAME_HUD` group. The layout is unchanged, but earlier renderers would display that group over the game. Version 20 adds the output's `moves`, after `seen` (with a note in `gpu/vk/vk_api.h`, which makes a new `MKWVK_API_VERSION`, as `ui_draw.h` is no header it includes: the load-time ABI checks reject mismatched versions at `mkwvk_init` (`gpu/vk/vk_main.cpp`, `host/rx_backend.c`), and `gpu/vk/tests/settings/ui_output_abi.cpp` covers both directions). Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
+`LS_UI_VERSION` is 21. Version 21 adds the opt-in `UNDER_GAME_HUD` group. The layout is unchanged, but earlier renderers would display that group over the game. Version 20 adds the output's `moves`, after `seen` (with a note in `gpu/vk/vk_api.h`, which makes a new `LSVK_API_VERSION`, as `ui_draw.h` is no header it includes: the load-time ABI checks reject mismatched versions at `lsvk_init` (`gpu/vk/vk_main.cpp`, `host/rx_backend.c`), and `gpu/vk/tests/settings/ui_output_abi.cpp` covers both directions). Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
 The visit follows the visible body through its exit animation, even when input has already moved to another page.
 A zero visit suppresses stale body and footer groups. Replay samples only surfaces from the visit recorded by the native draw.
 
-Earlier changes (16: the output's `hits` and `seen`, the input's `wheel_at` and `serial`; 15: the pop-out ask's `flags`, `MKW_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
+Earlier changes (16: the output's `hits` and `seen`, the input's `wheel_at` and `serial`; 15: the pop-out ask's `flags`, `LS_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
 not its own.
 
 ## Getting a frame
 
 ```c
-const struct MkwUiFrame *game_ui_present(const struct MkwUiInput *in, uint32_t width, uint32_t height,
-                                           struct MkwUiOutput *out);   /* game/game.h; MkwVkHost.ui_present */
+const struct LsUiFrame *game_ui_present(const struct LsUiInput *in, uint32_t width, uint32_t height,
+                                           struct LsUiOutput *out);   /* game/game.h; LsVkHost.ui_present */
 ```
 
 - **Once a present, one call at a time.** The thread may change from one present to the next (the renderer presents
@@ -57,9 +57,9 @@ const struct MkwUiFrame *game_ui_present(const struct MkwUiInput *in, uint32_t w
 
 ## The frame
 
-| `MkwUiFrame` | |
+| `LsUiFrame` | |
 |---|---|
-| `version` | `MKW_UI_VERSION` |
+| `version` | `LS_UI_VERSION` |
 | `width`, `height` | the target it was laid out for, pixels. A resize on its way: draw it at this size into the target's top-left, cut to the target (the next frame has the new size) |
 | `same` | 1: its lists (quads, vertices, indices, clips, batches) are those of the last frame taken. A renderer that uploaded them may draw what it uploaded again; the pointers still point to the whole lists, so one that keeps nothing draws them as given |
 | `serial` | changes with every new list (a renderer may key its uploads by it) |
@@ -77,30 +77,30 @@ white). Every colour of the frame is already multiplied by the opacity of the no
 
 ### Root groups
 
-`MkwUiRoot { first, count, kind, occlude, key, anchor, frac, rect, point, metres, scale, alpha, depth, pad }` (88
+`LsUiRoot { first, count, kind, occlude, key, anchor, frac, rect, point, metres, scale, alpha, depth, pad }` (88
 bytes): every batch is in one group, the groups in order (`nroots` 0: draw the batches as they are, as one).
 
-- `MKW_UI_ROOT_SCREEN` (0): a HUD root or a window, drawn over the picture as it is.
-- `MKW_UI_ROOT_UNDER_GAME_HUD` (10) is a HUD root mounted with `underGameHud: true`. It keeps its layout in
+- `LS_UI_ROOT_SCREEN` (0): a HUD root or a window, drawn over the picture as it is.
+- `LS_UI_ROOT_UNDER_GAME_HUD` (10) is a HUD root mounted with `underGameHud: true`. It keeps its layout in
   the ordinary stack. The presenter crops the group's painted vertices to the picture and paints all such roots
   in their original order into one transparent layer. The next gameplay picture composites the last submitted
   layer after frame generation's HUD-less copy and before native HUD draws. Its bounds travel with its pixels.
   A capture uses the pixels in the gameplay picture without adding a copy over native text. The pause body
   has a separate pair of textures and a separate submission state.
-- `MKW_UI_ROOT_WORLD` (1): a World root, painted with its point at `anchor` (`frac` times the frame's size). Draw it
+- `LS_UI_ROOT_WORLD` (1): a World root, painted with its point at `anchor` (`frac` times the frame's size). Draw it
   moved so that point is at `frac` of the renderer's own picture (letterboxed to the game's aspect), scaled by `scale`
   about it, its alpha times `alpha` and its occlusion's factor: `occlude` `HIDE` or `FADE` test the scene's depth at
   its point (`point`, `depth`; the Vulkan renderer's `vk_world_depth.h`), eased; `DEPTH` draws it in the scene (the
   world layer's labels, `rect`'s pixels into a cell of their atlas, `metres` high in the world or as high as it is
   drawn); `NONE` draws it anyway. Farther ones come first. `key` is the same root's from frame to frame.
-- `MKW_UI_ROOT_HOSTED` (2): the page the game hosts (the Insert menu's body, or a mod's debug page: `longshot-game`
+- `LS_UI_ROOT_HOSTED` (2): the page the game hosts (the Insert menu's body, or a mod's debug page: `longshot-game`
   `menu_input.rs`), already laid out in its place; a renderer draws it over the engine's frame behind it, cut to that
   place, not with the rest.
-- `MKW_UI_ROOT_HOSTED_BAR` (3): that page's top Tabs' titles (the first Tabs down its Boxes from its root), with the
+- `LS_UI_ROOT_HOSTED_BAR` (3): that page's top Tabs' titles (the first Tabs down its Boxes from its root), with the
   tab keys' caps either side, when the page has a banner (`game_ui::core::Host::bar`): drawn after the page and
   outside its clip (the Insert menu's own tabs' place). The page then lays that Tabs out with no strip of its own, and
   the titles are clicked there.
-- `MKW_UI_ROOT_PAUSE` (6) draws the clipped page body inside the native pause scene, below the menu graphics.
+- `LS_UI_ROOT_PAUSE` (6) draws the clipped page body inside the native pause scene, below the menu graphics.
   The presenter paints into a second surface and publishes its texture and sampling coordinates together
   after a successful submit. If replay still needs that surface, the presenter keeps the last published
   frame until it can repaint safely.
@@ -110,29 +110,29 @@ bytes): every batch is in one group, the groups in order (`nroots` 0: draw the b
   frame generation and color grading. A failed insertion on an ordinary frame also gets this retry.
   If the retry fails, the attachment is unavailable or debug interpolation already ran, the window
   overlay draws the body. Frame generation carries the same decision for that frame.
-- `MKW_UI_ROOT_PAUSE_FOOTER` (7) and `MKW_UI_ROOT_PAUSE_HEADER` (8) draw the action buttons and overflow
+- `LS_UI_ROOT_PAUSE_FOOTER` (7) and `LS_UI_ROOT_PAUSE_HEADER` (8) draw the action buttons and overflow
   captions above the scene, below windows. Annotated captures map the pause groups and their clips
   from the fitted game picture to the full image. A windowed capture reuses the last UI tick, so it
   draws the body and footer only when that tick's visit matches the native marker in the captured frame.
   Ordinary windows retain the fit of the complete UI frame.
-- `MKW_UI_ROOT_PAUSE_BACK` (9) holds the fallback fill for the Back prompt when a replacement layout
+- `LS_UI_ROOT_PAUSE_BACK` (9) holds the fallback fill for the Back prompt when a replacement layout
   lacks the native guide windows. Its `rect` gives the button's edges in frame pixels. The normal
   pause draw puts this fill under the game lettering.
   A restore or overlay after the game drew the lettering skips the fill to keep the label legible.
 
 ### Batches
 
-`MkwUiBatch { kind, texture, first, count, clip }`. Draw the batches in their order, each over what was drawn before.
+`LsUiBatch { kind, texture, first, count, clip }`. Draw the batches in their order, each over what was drawn before.
 
-- `MKW_UI_BATCH_QUADS` (0): `count` quads from `quads[first]`, in their order. Each quad carries its own clip.
-- `MKW_UI_BATCH_MESH` (1): `count` indices from `indices[first]`, three a triangle, into `vertices`; cut to `clip`.
-- `texture`: what the batch's quads sample. 0 none; `MKW_UI_PAGE_BIT | id` an atlas page; any other value an image's
+- `LS_UI_BATCH_QUADS` (0): `count` quads from `quads[first]`, in their order. Each quad carries its own clip.
+- `LS_UI_BATCH_MESH` (1): `count` indices from `indices[first]`, three a triangle, into `vertices`; cut to `clip`.
+- `texture`: what the batch's quads sample. 0 none; `LS_UI_PAGE_BIT | id` an atlas page; any other value an image's
   id. Quads that sample nothing (shapes, shadows) are in batches of any texture. A mesh samples nothing.
 - A batch never reaches past its list's end; a renderer that finds one may skip it.
 
 ### Quads
 
-`MkwUiQuad` (112 bytes): `rect`, `uv`, `color`, `border_color`, `radii` (top-left, top-right, bottom-right,
+`LsUiQuad` (112 bytes): `rect`, `uv`, `color`, `border_color`, `radii` (top-left, top-right, bottom-right,
 bottom-left), `border` (the widths: left, top, right, bottom), `blur`, `kind`, `clip`, `pad`.
 
 On MASK and IMAGE, unequal `border[0]` and `border[2]` give the x coordinates of an opacity ramp. Multiply
@@ -224,13 +224,13 @@ this sigma". The reference renderer uses the four-sample formula above (`referen
 
 ### Meshes
 
-`MkwUiVertex { pos[2], color[4] }` (24 bytes): a Canvas's paths, filled and stroked, made triangles by the game side
+`LsUiVertex { pos[2], color[4] }` (24 bytes): a Canvas's paths, filled and stroked, made triangles by the game side
 (lyon). Their edges are anti-aliased already: each edge has a fringe a pixel wide whose outer vertices have a colour of
 0, so a renderer draws the triangles as they are, interpolating the colours, with no multisampling. Winding is either.
 
 ### Clips
 
-`MkwUiClip { rect[4], round[4], radii[4] }` (48 bytes). A pixel at `p` of a quad or mesh with clip `i` shows
+`LsUiClip { rect[4], round[4], radii[4] }` (48 bytes). A pixel at `p` of a quad or mesh with clip `i` shows
 `clip_cover(i, p)` of itself:
 
 ```glsl
@@ -253,9 +253,9 @@ never asks for more than that today.
 The glyph atlas is pages of texels the game side rasterises into (zeno, from skrifa's outlines); images are a mod's pictures, decoded by the
 game side.
 
-`MkwUiPage { id, format, width, height, dirty[4], pixels, fresh, pad }` (48 bytes): every page live, each frame.
+`LsUiPage { id, format, width, height, dirty[4], pixels, fresh, pad }` (48 bytes): every page live, each frame.
 
-- `format`: `MKW_UI_FORMAT_R8` (coverage, a byte a texel: glyph masks) or `MKW_UI_FORMAT_RGBA8` (straight-alpha RGBA,
+- `format`: `LS_UI_FORMAT_R8` (coverage, a byte a texel: glyph masks) or `LS_UI_FORMAT_RGBA8` (straight-alpha RGBA,
   sRGB-encoded bytes: colour glyphs). Sample R8 as UNORM, RGBA8 as sRGB (so it reads linear).
 - `fresh` 1: new since the last frame taken; make its texture. Its dirty rect is then the whole page.
 - `dirty` (`x, y, width, height`; width 0 nothing): what changed since the **last frame taken**, whatever frames the
@@ -265,7 +265,7 @@ game side.
   page let go is listed here first, and no batch of this frame samples it. Destroy its texture once no present in flight
   samples it (`vk_ui.cpp`: the painter's texture release, `ui::user_texture_release`, destroyed some presents later).
 
-`MkwUiImage { id, width, height, fresh, rgba }` (24 bytes): every image live. `fresh` 1: upload `rgba` (`width *
+`LsUiImage { id, width, height, fresh, rgba }` (24 bytes): every image live. `fresh` 1: upload `rgba` (`width *
 height * 4` bytes, RGBA8, straight alpha, sRGB-encoded, rows top first); 0: known, `rgba` NULL. An image's id is never 0,
 never has the page bit, and is never used again in a run. `dropped_images` as pages'.
 
@@ -296,50 +296,50 @@ drawn with a white texel or skipped; say so in the log once.
 
 ## Input, and what the UI asks
 
-`MkwUiInput` (160 bytes, `gpu/vk/ui_draw.h`) is the renderer's input of one present: `flags` (`MKW_UI_IN_*`: the
+`LsUiInput` (160 bytes, `gpu/vk/ui_draw.h`) is the renderer's input of one present: `flags` (`LS_UI_IN_*`: the
 pointer in the window, the last input the controller's, Shift, Ctrl, `taken`, pop-outs), `pointer` (the target's
-pixels), `buttons`, `pressed`, `released` (`MKW_UI_BUTTON_*`), `nav` (the arrows and the D-pad, the left stick too while the Insert menu is open, confirm and back as the
+pixels), `buttons`, `pressed`, `released` (`LS_UI_BUTTON_*`), `nav` (the arrows and the D-pad, the left stick too while the Insert menu is open, confirm and back as the
 player's A and B are bound, the shoulders, Delete; the keyboard's tab and page keys are `keys`: `Core::menu_keys`,
 `page_keys`; a held one repeated), `wheel`, `dt`, `glyphs` (the controller's face for prompts in bits 0–7, followed by one-based Confirm, Back and Compact positions in four-bit fields at bits 8, 12 and 16. Zero selects the family default), `keys` (Windows key
 codes pressed), `text` (typed UTF-8), `compose` and `compose_caret` (an input method's composition, UTF-8, its caret in
-bytes: the Vulkan renderer's from `MkwVkHost.text_compose`, version 66, which the window's thread fills from SDL's text
-editing events or Windows' `WM_IME_COMPOSITION`), `taken` (with `MKW_UI_IN_TAKEN`: the `serial` of the last frame whose
-texture changes the renderer took), `now_ns`, the pop-out windows, `wheel_at` (with `MKW_UI_IN_WHEEL_AT`: where the
+bytes: the Vulkan renderer's from `LsVkHost.text_compose`, version 66, which the window's thread fills from SDL's text
+editing events or Windows' `WM_IME_COMPOSITION`), `taken` (with `LS_UI_IN_TAKEN`: the `serial` of the last frame whose
+texture changes the renderer took), `now_ns`, the pop-out windows, `wheel_at` (with `LS_UI_IN_WHEEL_AT`: where the
 wheel turned, which it scrolls wherever the pointer went since) and `serial` (the present's number, rising: the
 output's `seen` names the newest one it answers).
 
-- `MKW_UI_IN_POINTER_STILL`: the mouse did not move since the last present (`MkwVkPointer.moves`). A new `pointer` is then
+- `LS_UI_IN_POINTER_STILL`: the mouse did not move since the last present (`LsVkPointer.moves`). A new `pointer` is then
   the window's doing (moved, resized, made fullscreen), and the keys' focus ring stays.
 - `repeat_keys` and `nrepeat_keys` carry the focused pop-out's navigation repeats. The UI applies them after
   pointer dispatch, so a click that starts a Keybind listening leaves it waiting for a fresh press.
 - **The renderer says nothing of the Insert menu.** Whether it is open, what it hosts and its size are the game's: it
-  adds `MKW_UI_IN_MENU_OPEN` and `MKW_UI_IN_HOSTED` to the input itself (`longshot-game` `menu_input.rs`). The renderer
-  calls `MkwVkHost.ui_begin` before it takes keys, whose answer says whether the game's screen has every input
-  (`MKW_UI_SHELL_*`) and which keys are the game's this present.
-- The keys, the controller and typed text are given **only while the last `out` said `MKW_UI_OUT_FOCUS`** (and not
+  adds `LS_UI_IN_MENU_OPEN` and `LS_UI_IN_HOSTED` to the input itself (`longshot-game` `menu_input.rs`). The renderer
+  calls `LsVkHost.ui_begin` before it takes keys, whose answer says whether the game's screen has every input
+  (`LS_UI_SHELL_*`) and which keys are the game's this present.
+- The keys, the controller and typed text are given **only while the last `out` said `LS_UI_OUT_FOCUS`** (and not
   `PASS_INPUT`), taken from the window's queue so the game does not see them (the keys `ui_begin` reserves are not taken: F1, Insert
-  menu's). While `MKW_UI_OUT_TEXT`, they come from the window's text input (characters into `text`, editing keys into
+  menu's). While `LS_UI_OUT_TEXT`, they come from the window's text input (characters into `text`, editing keys into
   `keys`, Ctrl+A, Ctrl+C and Ctrl+X among them; Ctrl+V pastes) and its text input is on; the input method's windows
-  are placed by `ime_rect` (`MkwVkHost.text_area`), and the field draws the composition itself.
-- The pointer is given whenever it is over the window; `MKW_UI_OUT_POINTER_OVER` says it is over a UI window now. Where
+  are placed by `ime_rect` (`LsVkHost.text_area`), and the field draws the composition itself.
+- The pointer is given whenever it is over the window; `LS_UI_OUT_POINTER_OVER` says it is over a UI window now. Where
   a click is the UI's is the output's `hits` (the windows open in the picture, as drawn, and an open dropdown's list,
   which may hang past its window; not the hosted page, nor a window popped out): the renderer hands them to the host
-  when they change (`MkwVkHost.ui_hits`, version 100, `tell_hits`), and the host tests each press and the wheel at
+  when they change (`LsVkHost.ui_hits`, version 100, `tell_hits`), and the host tests each press and the wheel at
   their own point, once, as they come, so a click before the next frame is still the window's by where it is. There
   they go to the UI's pointer alone, never the game menu's (`game_pointer`) nor the camera's capture, while the mouse
   is free (`host/display.c` `ui_owns`, `host/posix/display_sdl.c` the same); a press's release goes where the press
-  went, latched (`MkwVkPointer.released`), so a press and its release between two reads are both seen. The wheel
-  keeps its own point beside the pointer's (`MkwVkPointer.wheel_x` and `wheel_y`, the input's `wheel_at`), and the UI's
+  went, latched (`LsVkPointer.released`), so a press and its release between two reads are both seen. The wheel
+  keeps its own point beside the pointer's (`LsVkPointer.wheel_x` and `wheel_y`, the input's `wheel_at`), and the UI's
   thread never takes two presents that turned it at two points as one. While the UI has not answered a press it was
   given (`seen` below the press's `serial`: the frame with the rectangles that press changes, a window's focus, has not
   come), `ui_hits`' `waiting` keeps a left click that misses the rectangles the UI's, not the camera's, for a quarter
   of a second at most. The side buttons stay the game's controls outside the Insert menu, on both hosts.
 
-`MkwUiOutput { flags, ncopy, ime_rect, copy, label, help, nlabel, nhelp, focus, nfocus, cursor, popouts, npopouts, nhits, hits, seen, moves }` (112 bytes): `MKW_UI_OUT_FOCUS` (the game
+`LsUiOutput { flags, ncopy, ime_rect, copy, label, help, nlabel, nhelp, focus, nfocus, cursor, popouts, npopouts, nhits, hits, seen, moves }` (112 bytes): `LS_UI_OUT_FOCUS` (the game
 gets no input: `ui_captures_input` says so), `TEXT` (a field is typed into; `ime_rect` its caret), `PASS_INPUT`
 (the focused window leaves the game its keys and controller), `POINTER_OVER`, `ANIMATING` (tick again even with no
 input), `COPY` (the player copied or cut a field's selection: put `copy`, `ncopy` bytes of UTF-8, on the system's
-clipboard, `MkwVkHost.clipboard_put`; said once), `POINTER` and `PAD` (the last input was the pointer, or the
+clipboard, `LsVkHost.clipboard_put`; said once), `POINTER` and `PAD` (the last input was the pointer, or the
 controller: the Insert menu's controller bar shows in the controller's alone; every present while it holds). `LISTENS`: a
 Keybind waits for its key (every key sent, the modifiers too); with `LISTENS_PAD` it is a pad Keybind, which takes the
 Switch's controls held (`Input::pad`, the game's read through the player's bindings, filled by `longshot-game`
@@ -347,27 +347,27 @@ Switch's controls held (`Input::pad`, the game's read through the player's bindi
 Delete (clear): the controller's moves are none meanwhile, and the menu's Select with Start does not close it. `LEAVES_PAD`, with `FOCUS`: the focused window is popped out, so the renderer does not count the controller as held (`LsRendererStatus.input_held`) nor send it its moves; its press gives the UI's focus back to the game's picture (`vk_ui_keys.h`, `PopoutFocus`). `BACK` and `CLOSE` are the hosted page's, once each: Back it did not take, a `@close` control pressed (the menu closes). `label` and `help` are the focused control's own (its `label` and
 `help` props, UTF-8, NULL none), for a host that shows them (the Insert menu's help box). `focus` names the focused control for a host's status (the control bridge's `overlays.focus`): its `label`, else a Tabs' shown title, else its `focusKey`. The texts live until the next
 `game_ui_present`. `cursor` is the system cursor's shape for what is under the pointer, every present
-(`MKW_UI_CURSOR_*`: 0 the arrow, `POINTER` a hand where a click does something, `TEXT` an I-beam over a text field, the
+(`LS_UI_CURSOR_*`: 0 the arrow, `POINTER` a hand where a click does something, `TEXT` an I-beam over a text field, the
 resize and move shapes while a slider, a divider or a window is dragged; a node's `cursor` prop over its kind's; the
-arrow in the keys' and the controller's mode and with the pointer away). The renderer hands it to `MkwVkHost.cursor` when
+arrow in the keys' and the controller's mode and with the pointer away). The renderer hands it to `LsVkHost.cursor` when
 it changes; the host's window thread sets it while the cursor shows over the window (`SDL_SetCursor`, `WM_SETCURSOR`).
 `moves` are the keys at a US keyboard's W, A, S and D places on the Keyboard layout's keyboard (0: that letter), the
 hosted page's moves: the window hands over a key's first press alone, and the renderer repeats these four held, with the
 arrows and Page Up and Down (AZERTY's Z and Q move held; its A, the previous tab there, changes the tab once).
 `popouts` (`npopouts`, version 12) are the windows popped out that are mounted, every present while they are
-(`MkwUiPopoutAsk`, 56 bytes: `key`, `size` and `drag` in virtual px, `title`, `flags`, `size_gen`); the renderer hands them to
-`MkwVkHost.popouts`, which opens a system window for a new key, closes one no longer asked and sizes and titles each as
+(`LsUiPopoutAsk`, 56 bytes: `key`, `size` and `drag` in virtual px, `title`, `flags`, `size_gen`); the renderer hands them to
+`LsVkHost.popouts`, which opens a system window for a new key, closes one no longer asked and sizes and titles each as
 asked. The player can resize that system window too (its edges, the desktop's Alt+drag; on Linux, `SDL_WINDOW_RESIZABLE`
 and SDL's hit test; Windows' frameless layered pop-outs are the picture's size and are not resized): the host gives the
-size the player left it at in the input's `MkwUiPopoutIn.size` (version 18, virtual px; 0, 0 until the player resizes it;
-`MkwVkPopout.size`, `MkwVkHost` version 108), every present while it is open, and its number, `size_gen` (one more for
+size the player left it at in the input's `LsUiPopoutIn.size` (version 18, virtual px; 0, 0 until the player resizes it;
+`LsVkPopout.size`, `LsVkHost` version 108), every present while it is open, and its number, `size_gen` (one more for
 every size the player gives it, the same size again too; 0 none). The UI lays the window out at a new one
 (no smaller than its title bar's two boxes; the host keeps the system window no smaller than those and a row, or the window's own size when that is smaller) and asks it back, and tells the mod's `onResize` once it has stayed
 still a moment; the mod's `width` or `height` given again wins. The ask's `size_gen` is the newest number the UI had: the
 host sizes the window to an ask only when the ask changes, answers the player's newest resize (an older one lags the
 drag, however many steps it took) and is not the size the player gave, so the player's resize is never undone by an ask a
 present behind it; the sizes the host asked of the system that come back, late or after a newer one, are its own, never
-the player's. `flags` (version 15) holds `MKW_UI_POPOUT_ON_TOP` while the window's mod gives it `popOutOnTop`: the host asks
+the player's. `flags` (version 15) holds `LS_UI_POPOUT_ON_TOP` while the window's mod gives it `popOutOnTop`: the host asks
 for that system window to stay above ordinary windows (Windows: `WS_EX_TOPMOST`, then `HWND_TOPMOST` or `HWND_NOTOPMOST`,
 recorded once `SetWindowPos` took it, a refusal tried again; SDL: `SDL_SetWindowAlwaysOnTop`, not asked on native
 Wayland or an SDL without it), and asks the one open again when it changes. It is a request: how it stacks with a
@@ -401,7 +401,7 @@ held untaken keeps them; a newer one carries them forward (a page dirtied in bot
 2. Drop the frame's `dropped_pages` and `dropped_images` (destroy them once no present in flight samples them).
 3. For each page: `fresh`, make its texture (R8 UNORM or RGBA8 sRGB); a non-empty `dirty` rect, copy `pixels` into it.
    For each fresh image, make its texture (RGBA8 sRGB) and copy `rgba`. Nothing else is uploaded. Take a frame's
-   changes once (by its `serial`), and give that serial back as `taken` with `MKW_UI_IN_TAKEN` at the next present.
+   changes once (by its `serial`), and give that serial back as `taken` with `LS_UI_IN_TAKEN` at the next present.
 4. `same` 0: copy the quads, clips, vertices and indices where the GPU reads them (never over what a present in flight
    reads); `same` 1: draw what you copied last.
 5. One pass over the target, loading it; for each batch in order: quads instanced (a box of two triangles each, grown by

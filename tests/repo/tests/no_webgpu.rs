@@ -78,7 +78,7 @@ fn the_vulkan_back_end_starts_first() {
         load < wgr && !start.contains("if (!b"),
         "rx_start does not start the Vulkan back end first, unconditionally"
     );
-    let load = function(&backend, "static const MkwVkRenderer *load_vulkan(const char *dll) {");
+    let load = function(&backend, "static const LsVkRenderer *load_vulkan(const char *dll) {");
     assert!(
         !load.contains("WebGPU") && !load.contains("RX_BACKEND"),
         "load_vulkan still names a WebGPU renderer to fall back to"

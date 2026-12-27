@@ -2,7 +2,7 @@
 // target may take by size (fits, verdict, miss_reason), size classes, the take's switch, the idle wait and the dynamic hold.
 #include "check.h"
 #include "gpu/vk/target_pool.h"
-using namespace mkwvk::target_pool;
+using namespace lsvk::target_pool;
 constexpr unsigned long long MB = 1ull << 20;
 
 TEST_CASE("the pool's default bound") {

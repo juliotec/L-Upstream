@@ -1,4 +1,4 @@
-// DLSS Frame Generation (NGX) at the exit (vk_dlss.cpp dlss_fg_close, called by vk_main.cpp mkwvk_close_asked): the
+// DLSS Frame Generation (NGX) at the exit (vk_dlss.cpp dlss_fg_close, called by vk_main.cpp lsvk_close_asked): the
 // feature let go before the process exits, once the GPU is done with every frame that used it (recorded, not yet
 // submitted, too: the device was lost as the player quit); not made again; bounded waits (0.5 s, 2 s); a stalled lock never
 // waited for. The real code (cut) against a fake renderer whose GPU finishes two submissions later.
@@ -58,7 +58,7 @@ bool fg_possible() { return possible; }
 bool fg_asked() { return asked; }
 struct { std::mutex present_mu, present_queue_mu, presenter_queue_mu; } dev;
 using QueueMutex = std::mutex;
-namespace mkwvk { namespace rec { enum { B_QUEUE_LOCK }; bool settle_parts(int, uint64_t) { return true; } } }
+namespace lsvk { namespace rec { enum { B_QUEUE_LOCK }; bool settle_parts(int, uint64_t) { return true; } } }
 void device_wait_idle_locked() { gpu_run(0); }   // (what was submitted, done: not what is recorded alone)
 int made = 0, released = 0, params_freed = 0, evaluated_after_close = 0, sleeps = 0, freed_in_use = 0;
 std::string last_log;
@@ -136,7 +136,7 @@ namespace fake {
 }  // namespace fake
 fake::std::chrono::steady_clock::time_point fake::std::chrono::steady_clock::now() { return fake_now(); }
 void fake::std::this_thread::sleep_for(::std::chrono::milliseconds d) { fake_sleep(int(d.count())); }
-void close_asked() { closing_started = true; nr_closing = true; fake::dlss_fg_close(); }   // (mkwvk_close_asked: dlss_nr_close first)
+void close_asked() { closing_started = true; nr_closing = true; fake::dlss_fg_close(); }   // (lsvk_close_asked: dlss_nr_close first)
 void fresh(int frames_first) {
     sent.clear(); cur = {}; cur_open = false; gpu_stuck = false;
     frame_no = signaled = completed = 0;

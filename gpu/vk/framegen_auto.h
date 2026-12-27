@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::framegen_auto {
+namespace lsvk::framegen_auto {
 
 // Visual FPS target stops for the Insert menu's "Visual FPS target" row (the settings' frame_generation_target, framegen_target_row):
 // 0 = Display Hz (monitor refresh), 1 = 60, 2 = 72, 3 = 90, 4 = 120.
@@ -312,4 +312,4 @@ inline int clamp_auto_made(int n, int max_made, int64_t now, int64_t period, int
     return n;
 }
 
-} // namespace mkwvk::framegen_auto
+} // namespace lsvk::framegen_auto

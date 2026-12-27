@@ -7,7 +7,7 @@
 #include "vk_internal.h"
 #include "vk_shader.h"
 #include "vk_texture.h"
-namespace mkwvk {
+namespace lsvk {
 struct PointerEntry { uint64_t addr, size; };
 static PointerEntry g_ptrs[16]{};
 const PointerEntry* pointer_table(const NvnState&, int) { return g_ptrs; }
@@ -29,9 +29,9 @@ uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uin
 }
 uint32_t stage_handle(const NvnState&, const Stage&, uint32_t, uint32_t) { return 0; }
 #include "cut/hb_handle_of.inc"
-} // namespace mkwvk
+} // namespace lsvk
 #include "cut/tdm_memo.inc"
-namespace mkwvk {
+namespace lsvk {
 static uint64_t g_reg_gen = 1;
 static uint64_t g_destroy_gen = 1;
 static uint64_t g_samp_gen = 1;
@@ -112,10 +112,10 @@ static uint32_t xorshift(uint32_t& rng) {
     rng ^= rng << 5;
     return rng;
 }
-} // namespace mkwvk
+} // namespace lsvk
 
 TEST_CASE("the memo answers as the real resolution does") {
-    using namespace mkwvk;
+    using namespace lsvk;
     auto memo = std::make_unique<tex_desc_memo::State>();
     std::memset(memo.get(), 0, sizeof(*memo));
     for (int i = 0; i < 256; i++) {

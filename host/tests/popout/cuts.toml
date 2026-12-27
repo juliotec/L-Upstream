@@ -72,4 +72,4 @@ source = "gpu/vk/vk_ui.cpp"
 parts = [{between = ["int repeat_vks[] = {", "\n"]}, {block = "void utf8_put(std::string& out, uint32_t c) {"},
          {block = "static uint32_t nav_of(int vk) {"}, {block = "static bool reserved(int vk) {"},
          {block = "static bool ui_hears(int vk, bool listens) {"},
-         {block = "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {"}, {block = "static void popout_keys("}]
+         {block = "static void put_key(LsUiInput& in, std::vector<uint16_t>& keys, int vk) {"}, {block = "static void popout_keys("}]

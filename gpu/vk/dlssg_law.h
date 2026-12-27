@@ -37,7 +37,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::dlssg_law {
+namespace lsvk::dlssg_law {
 
 constexpr uint32_t kBatch = 2;            // (the images of a batch the rule reads)
 /// A band x falls in, by the image the driver's first_pixel_out follows, and the spread over which it reads L2
@@ -262,4 +262,4 @@ struct Reader {
     }
 };
 
-} // namespace mkwvk::dlssg_law
+} // namespace lsvk::dlssg_law

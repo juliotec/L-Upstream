@@ -35,7 +35,7 @@ std::mutex wb_pages_mu;
 ;
 WbPages wb_pages, wb_parts, wb_direct;
 void (*wb_writers_hook)(uint64_t, uint64_t, uint64_t, uint64_t) = nullptr;
-mkwvk::PageMarks<kPages, kChunkPages> wb_ever;
+lsvk::PageMarks<kPages, kChunkPages> wb_ever;
 #include "cut/late_wbnote.inc"
 #include "cut/late_capture.inc"
 ;

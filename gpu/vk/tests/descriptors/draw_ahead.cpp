@@ -30,7 +30,7 @@ static void vkCmdPushDescriptorSetKHR(VkCommandBuffer, int, VkPipelineLayout, ui
     for (uint32_t i = 0; i < n; i++) pushed_bindings.push_back(w[i].dstBinding);
 }
 
-namespace mkwvk {
+namespace lsvk {
 struct PipeEntry {};
 struct Program { VkPipelineLayout layout = 1; };
 struct Targets { Texture* depth = nullptr; int n = 0; };
@@ -94,8 +94,8 @@ static void resolve(const Special&, VkDescriptorBufferInfo&) {}
 #include "cut/ah_bind_desc.inc"
 }   // namespace ah
 #include "cut/ah_ring.inc"
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 
 namespace {
 Texture tex_a, tex_b;

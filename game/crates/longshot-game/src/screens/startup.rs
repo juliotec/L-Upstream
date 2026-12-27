@@ -1,6 +1,6 @@
 //! The start-up screen (shown while the renderer prepares its shaders and pipelines, before any mod runs): the logo,
 //! the wordmark, the build's name, what the start does with a bar, a fade in from black and its end's fade back to it.
-//! The renderer says what it shows (`MkwVkRenderer.startup_view`, `host_sys::settings_link::startup_view`), in the
+//! The renderer says what it shows (`LsVkRenderer.startup_view`, `host_sys::settings_link::startup_view`), in the
 //! menu's language already; this builds its tree on UI, in the menu's theme, and the renderer paints it as it paints
 //! every other UI frame.
 //!
@@ -25,7 +25,7 @@ pub const ID: &str = "engine:startup";
 /// Its UI serial: the mods' have `SERIAL_BIT` and count up from 1; this is far past any of theirs.
 pub const SERIAL: u32 = api::services::ui::SERIAL_BIT | 0x7fff_ff00;
 /// The logo's reserved image id (the mods' count up from 1).
-const LOGO_ID: u32 = 0x7fff_ff00; // (below MKW_UI_PAGE_BIT: an id with it names a glyph page)
+const LOGO_ID: u32 = 0x7fff_ff00; // (below LS_UI_PAGE_BIT: an id with it names a glyph page)
 /// The Hero mark's `src` and PNG.
 const LOGO_SRC: &str = "longshot-hero.png";
 const LOGO_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/longshot-hero.png"));

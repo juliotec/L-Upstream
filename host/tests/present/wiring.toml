@@ -28,7 +28,7 @@ why = "the scene's RGBA16F off and no mod asking at start; the fixed scale 1.0"
 [[rule]]
 file = "host/rx_backend.c"
 has = ["static int host_scene_rgba16f(void) { return hos_scene_rgba16f; }"]
-why = "the renderer asks the host for the scene's format (MkwVkHost.scene_rgba16f)"
+why = "the renderer asks the host for the scene's format (LsVkHost.scene_rgba16f)"
 
 [[rule]]
 file = "game/crates/game-core/src/render.rs"

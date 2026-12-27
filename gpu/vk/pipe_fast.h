@@ -9,7 +9,7 @@
 
 #include "flat_map.h"
 
-namespace mkwvk::pipe_fast {
+namespace lsvk::pipe_fast {
 
 inline constexpr size_t kLoadsSets = 128;
 inline constexpr size_t kLoadsWays = 2;
@@ -31,7 +31,7 @@ enum : uint8_t {
                      (eds3_clamp ? (uint32_t)kEdsClamp : 0u) | (eds3_a2c ? (uint32_t)kEdsA2c : 0u));
 }
 
-// Bit-exact equivalent of mkwvk::mix() in draw_key.h (kept self-contained so pipe_fast.h needs no Vulkan headers).
+// Bit-exact equivalent of lsvk::mix() in draw_key.h (kept self-contained so pipe_fast.h needs no Vulkan headers).
 [[gnu::always_inline]] inline uint64_t key_mix(uint64_t h, uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
     return h * 0xff51afd7ed558ccdull;
@@ -404,4 +404,4 @@ template <class PipeEntryT, class ProgramT, class NvnStateT, class TargetsT>
     return key;
 }
 
-} // namespace mkwvk::pipe_fast
+} // namespace lsvk::pipe_fast

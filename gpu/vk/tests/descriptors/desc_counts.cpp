@@ -6,7 +6,7 @@
 #include <sstream>
 #include "check.h"
 #include "gpu/vk/draw_key.h"
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("descriptor counts packed in one word come back as they went in; ones too big are not kept") {
     const size_t most = (1u << 21) - 1;

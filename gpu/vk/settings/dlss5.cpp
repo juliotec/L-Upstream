@@ -18,7 +18,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-namespace mkwvk {
+namespace lsvk {
 
 void dlss5_publish() {
     // (RX_VK_DLSS_NR_DEBUG: a view of the model's inputs or output for this run, never saved)
@@ -54,4 +54,4 @@ ON_SETTINGS(dlss5, "dlss5", "dlss5_resolution", "dlss5_detail", "dlss5_colour", 
     dlss5_publish();
 }
 
-} // namespace mkwvk
+} // namespace lsvk

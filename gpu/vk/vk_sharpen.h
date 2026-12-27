@@ -5,7 +5,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Texture;
 
@@ -19,4 +19,4 @@ bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in);
 /// Once a present: the copy let go after a while without a picture to sharpen, what was let go freed once the GPU is done
 void sharpen_poll();
 
-} // namespace mkwvk
+} // namespace lsvk

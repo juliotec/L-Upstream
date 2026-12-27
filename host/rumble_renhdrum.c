@@ -705,7 +705,7 @@ static int rh_join_writer(HANDLE *thread, volatile LONG *run, DWORD timeout) {
 
 static DWORD WINAPI bt_main(LPVOID arg) {
     Link *l = (Link *)arg;
-    void hos_host_thread_register_self(const char *name);   /* (mkw_glue.c) */
+    void hos_host_thread_register_self(const char *name);   /* (host_glue.c) */
     hos_host_thread_register_self("vibration (DualSense, Bluetooth)");
     HANDLE timer = rh_report_timer();
     uint8_t report[RENHDRUM_DS5_BT36_REPORT_SIZE > RENHDRUM_DS5_BT_REPORT_SIZE ? RENHDRUM_DS5_BT36_REPORT_SIZE
@@ -904,7 +904,7 @@ static volatile LONG sv_run, sv_failed;
 static uint8_t sv_format;
 static DWORD WINAPI sv_main(LPVOID unused) {
     (void)unused;
-    void hos_host_thread_register_self(const char *name);   /* (mkw_glue.c) */
+    void hos_host_thread_register_self(const char *name);   /* (host_glue.c) */
     hos_host_thread_register_self("vibration (Steam Controller)");
     HANDLE timer = rh_report_timer();
     const int64_t period = (int64_t)(sv_format == RENHDRUM_VALVE_GRIP_FORMAT_MULAW_8K ? RENHDRUM_VALVE_GRIP_PERIOD_NS_8K
@@ -1036,7 +1036,7 @@ static int sw_write(const uint8_t packet[10]) {   /* (padded to the pad's report
 }
 static DWORD WINAPI sw_main(LPVOID unused) {
     (void)unused;
-    void hos_host_thread_register_self(const char *name);   /* (mkw_glue.c) */
+    void hos_host_thread_register_self(const char *name);   /* (host_glue.c) */
     hos_host_thread_register_self("vibration (Switch Pro)");
     HANDLE timer = rh_report_timer();
     uint8_t packet[10];

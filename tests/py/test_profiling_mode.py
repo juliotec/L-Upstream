@@ -223,7 +223,7 @@ class ProfilingMode(unittest.TestCase):
             self.assertTrue('set_default("%s"' % name in env, "the mode does not set " + name)
         self.assertTrue("if (getenv(name)) return;" in block(prof, "static void set_default(const char *name, const char *value)"),
              "the mode replaces a switch already set")
-        for path in ("host/posix/prof.c", "host/mkw_glue.c"):
+        for path in ("host/posix/prof.c", "host/host_glue.c"):
             src = (ROOT / path).read_text(encoding="utf-8")
             self.assertTrue("hos_profiling_start();" in block(src, "void hos_prof_start(void) {"), path + ": the mode's thread is not started")
             self.assertTrue("else hos_sample_write(out, line);" in block(src, "static DWORD WINAPI sample_all_thread(void *p)"),

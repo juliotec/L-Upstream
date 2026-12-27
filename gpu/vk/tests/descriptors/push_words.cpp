@@ -6,7 +6,7 @@
 #include <random>
 #include <vulkan/vulkan_core.h>
 #include "gpu/vk/draw_overhead_lean.h"
-namespace mkwvk {
+namespace lsvk {
 int g_logged_mismatch = 0;
 void logf(const char* f, ...) { g_logged_mismatch += std::strstr(f, "mismatch:") != nullptr; }
 int g_ab = 1, g_ab_env = -1;
@@ -27,9 +27,9 @@ namespace bad {
 ;
 #include "cut/push_words_draw.inc"
 }
-}   // namespace mkwvk
-using namespace mkwvk;
-using namespace mkwvk::good;
+}   // namespace lsvk
+using namespace lsvk;
+using namespace lsvk::good;
 template <typename T> T handle(uint64_t v) { return (T)(uintptr_t)v; }
 static void reference(const std::vector<VkWriteDescriptorSet>& ws, std::vector<uint64_t>& words, std::vector<uint32_t>& at) {
     words.clear(), at.clear();

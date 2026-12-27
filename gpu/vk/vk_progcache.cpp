@@ -63,7 +63,7 @@
 #include "thread_stack.h"   // (thread_stack::thread: the loaders' threads, a big stack on macOS)
 #include "vk_temporal.h"   // (longshot, #1449: temporal_meshcap_program / temporal_meshcap_translated, the mesh capture's code)
 
-namespace mkwvk {
+namespace lsvk {
 
 /// (longshot) The cache's own format: raise it with any change to what a record holds or how the file or its index is laid out.
 /// 2: a stage's SPIR-V may be a reference into the shader store (spirv_pack.h), and the file's head names the store
@@ -2161,4 +2161,4 @@ unsigned prepare_cpus() {
     return prepare_workers::count(half_cpus(), usable_cpus(), avail_mb, segment_heap(), prepare_reserved_mb(), prepare_workers::kEveryCpu);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

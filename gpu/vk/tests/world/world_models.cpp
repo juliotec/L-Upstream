@@ -60,7 +60,7 @@ TEST_CASE("world_models") {
           "the mesh's vertices, indices, part and texture copied");
     check(m.parts[0].alpha == GAME_MODEL_MASK && m.parts[0].texture == 0 && m.parts[0].cutoff == 0.25f, "a part's mode, texture, cutoff");
     check(out.triangles == 2, "the triangles counted for each model");
-    check(out.items[0].color == 0xFF8000FFu && out.items[0].occlude == MKWVK_WORLD_OCCLUDE_FADE && out.items[0].transform[3] == 10 &&
+    check(out.items[0].color == 0xFF8000FFu && out.items[0].occlude == LSVK_WORLD_OCCLUDE_FADE && out.items[0].transform[3] == 10 &&
               out.items[0].far_m == 60 && out.items[0].fade_m == 12,
           "a model's tint, occlusion, transform and distances");
 
@@ -72,7 +72,7 @@ TEST_CASE("world_models") {
     // ---- distances left out ----
     v[0].max_distance = 0, v[0].fade = -1;
     world_models::make(&l, store, out);
-    check(out.items[0].far_m == (float)(4.0 * MKWVK_WORLD_FAR_ORIGIN) && std::fabs(out.items[0].fade_m - out.items[0].far_m * 0.2f) < 1,
+    check(out.items[0].far_m == (float)(4.0 * LSVK_WORLD_FAR_ORIGIN) && std::fabs(out.items[0].fade_m - out.items[0].far_m * 0.2f) < 1,
           "maxDistance 0 no limit, a fade left out a fifth of it");
 
     // ---- a transform that is not finite: that model left out ----

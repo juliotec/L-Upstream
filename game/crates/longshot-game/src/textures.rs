@@ -1,6 +1,6 @@
 //! Texture packs and recipes (`gfx.textures`): [`start`] at the game side's start, over the host's RomFS and the mods'
 //! layers ([`HostGame`]), [`reload`] when the packs change while the game runs, and `game.h`'s
-//! `game_texture_replacement*`, which the renderer reaches through `MkwVkHost`
+//! `game_texture_replacement*`, which the renderer reaches through `LsVkHost`
 //! (`gpu/vk/texture_pack.h`'s rules, `vk_texture.cpp`'s override). The work is [`api::textures`]'s; an upscale
 //! recipe's job is written on a thread of its own, off the game's start.
 

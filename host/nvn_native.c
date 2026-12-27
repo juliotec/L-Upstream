@@ -169,7 +169,7 @@ int nvn_gpu_read(uint64_t gpu, void *dst, uint64_t n) {
     }
     return 1;
 }
-/* (longshot, HOS_NVN_PROG_KEEP: a released program's stages, MkwVkHost's) nvn_gpu_read for a copy kept past the game's next
+/* (longshot, HOS_NVN_PROG_KEEP: a released program's stages, LsVkHost's) nvn_gpu_read for a copy kept past the game's next
    write: a virtual pool's mapping held still through the whole copy (vmap_lock shared: a remap waits, so a run's length and its
    pages are one mapping's), and each piece read by hos_mem_copy_out, which neither faults nor commits a page (Windows: a page the
    game gave back and the host decommitted fails the read). A page the game gave back may still read: Linux keeps the window
@@ -1897,7 +1897,7 @@ static dead_copy *dead;
 static size_t ndead, cap_dead;
 /* (longshot) HOS_NVN_PROG_KEEP: the program serials the live recordings bind. A program the game releases (nvnProgramSetShaders,
    nvnProgramFinalize) while a recording binds it has its code kept by the renderer, read at the release (nvn_program_bound,
-   MkwVkHost's): that recording, replayed after the release, draws with the program's code as it was, not with what the game
+   LsVkHost's): that recording, replayed after the release, draws with the program's code as it was, not with what the game
    has written in that memory since. A recording's serials: listed on its command buffer while it records (rec_prog; recording_lists
    looks there), counted when they become its copy's at its end (recording_copy; after its records, flatten), let go with
    the copy once the replay passed it (free_dead_copies; counted down after copy_lock, copy_unlock_let_go). Counted by serial
@@ -1993,7 +1993,7 @@ static int nvn_program_bound_scan(uint64_t serial) {
     }
     return __atomic_load_n(&prog_seen[serial % PROG_SLOTS], __ATOMIC_ACQUIRE) >= serial;
 }
-int nvn_program_bound(uint64_t serial) {   /* (MkwVkHost's: 2 a live recording binds it, 1 a recording may have bound it once, 0 none did) */
+int nvn_program_bound(uint64_t serial) {   /* (LsVkHost's: 2 a live recording binds it, 1 a recording may have bound it once, 0 none did) */
     if (!serial) return 0;
     __atomic_add_fetch(&prog_bound_readers, 1, __ATOMIC_SEQ_CST);
     const int r = nvn_program_bound_scan(serial);
@@ -3778,8 +3778,6 @@ NV(nvnWindowSetPresentInterval) {
         static int told;
         if (o->interval != I(1) && told++ < 6) hos_log("nvn: the game sets present interval %d -> %d", o->interval, I(1)), hos_backtrace();
     }
-    extern volatile uint64_t hos_mkw_pacer;   /* (nn_vi.c: its frame pacer, which calls this from 0x806bce24) */
-    if (hos_game_is_mkw() && c->x[30] == 0x806bce28) hos_mkw_pacer = c->x[19];
     int hos_vi_native_interval(Ctx *c, int requested);
     o->interval = hos_vi_native_interval(c, I(1));
 }

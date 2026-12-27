@@ -26,7 +26,7 @@
 #include <time.h>
 #endif
 
-namespace mkwvk::pc_sleep {
+namespace lsvk::pc_sleep {
 
 constexpr int64_t kLeastMs = 5000;   // (a shorter one is not said: the two clocks are read one after the other, and the thread can wait between)
 
@@ -100,4 +100,4 @@ inline Watch& watch() {
     return w;
 }
 
-}   // namespace mkwvk::pc_sleep
+}   // namespace lsvk::pc_sleep

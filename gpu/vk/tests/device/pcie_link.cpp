@@ -3,7 +3,7 @@
 #include "check.h"
 #include "gpu/vk/pcie_link.h"
 #include "std_all.h"
-using namespace mkwvk::pcie_link;
+using namespace lsvk::pcie_link;
 static bool near(double a, double b) { return std::fabs(a - b) < 1e-6; }
 TEST_CASE("the link's rules and its line") {
     CHECK(near(parse_gts("16.0 GT/s PCIe\n"), 16));

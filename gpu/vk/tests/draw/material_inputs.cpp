@@ -8,7 +8,7 @@
 #include <vulkan/vulkan.h>
 
 namespace {
-using mkwvk::NvnState;
+using lsvk::NvnState;
 #include "cut/dw_buffer_ref.inc"
 ;
 #include "cut/hm_draw_args.inc"
@@ -37,7 +37,7 @@ struct Program {
     VkPipelineLayout layout = VkPipelineLayout(4);
 };
 struct { VkPhysicalDeviceProperties props{}; VkDevice device{}; } dev;
-MkwVkHost host_data{}, *host = &host_data;
+LsVkHost host_data{}, *host = &host_data;
 uint64_t ub_prog_key;
 constexpr uint64_t limit = 1u << 20;
 constexpr uint64_t base = 0x10000, virt = 1ull << 40;

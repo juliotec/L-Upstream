@@ -34,7 +34,7 @@ why = "a pool's import, a mirror made (whole or sparse) or given back and a pool
 [[rule]]
 file = "gpu/vk/vk_main.cpp"
 has = ['page_table_census_log("close");']
-why = "mkwvk_close_asked logs the page table census's summary"
+why = "lsvk_close_asked logs the page table census's summary"
 
 # (batch 19-20, test_retired_give_back: vk_memory.cpp decides through retired_give_back.h, reads its switches by the one
 # rule, and counts what is queued once)

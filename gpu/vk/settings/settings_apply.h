@@ -9,7 +9,7 @@
 #include <initializer_list>
 #include <vector>
 
-namespace mkwvk::settings_reg {
+namespace lsvk::settings_reg {
 
 /// A module's applier: now the game's snapshot, at_start the start's (a field that takes a restart is read from it).
 /// Called on the menu's lock at every snapshot after settings_init, and once in settings_init's start pass (starting()).
@@ -49,9 +49,9 @@ int add_lock(const char* key, const char* (*why)());
 /// Every lock, in registration order
 const std::vector<Lock>& locks();
 
-} // namespace mkwvk::settings_reg
+} // namespace lsvk::settings_reg
 
-namespace mkwvk {
+namespace lsvk {
 /// The renderer holds a value now (an output preview in trial, a module's lock, the environment): a snapshot leaves it,
 /// and the next one tries again
 bool value_held(const int* value);
@@ -64,22 +64,22 @@ inline bool take_setting(int& held, int v, const char* (*lock)() = nullptr) {
     held = v;
     return true;
 }
-} // namespace mkwvk
+} // namespace lsvk
 
 /// ON_SETTINGS(name, "key", ...) { ... now.field ... }: a module's applier
 #define ON_SETTINGS(name, ...)                                                                                             \
     static void settings_##name(const LsSettings&, const LsSettings&);                                                  \
     [[maybe_unused]] static const int settings_registered_##name =                                                     \
-        ::mkwvk::settings_reg::add_settings_applier(#name, {__VA_ARGS__}, settings_##name);                                     \
+        ::lsvk::settings_reg::add_settings_applier(#name, {__VA_ARGS__}, settings_##name);                                     \
     static void settings_##name([[maybe_unused]] const LsSettings& now, [[maybe_unused]] const LsSettings& at_start)
 
 /// RENDERER_ACTION(name, "key", confirm) { ... }: a module's button, pressed by its key
 #define RENDERER_ACTION(name, key, confirm)                                                                                       \
     static void renderer_action_##name();                                                                                         \
     [[maybe_unused]] static const int renderer_action_registered_##name =                                                        \
-        ::mkwvk::settings_reg::add_press(key, renderer_action_##name, confirm);                                                           \
+        ::lsvk::settings_reg::add_press(key, renderer_action_##name, confirm);                                                           \
     static void renderer_action_##name()
 
 /// RENDERER_LOCK(fn, "key"): a module's lock function, by its setting's key, for the capabilities' locked list
 #define RENDERER_LOCK(fn, key)                                                                                                   \
-    [[maybe_unused]] static const int lock_registered_##fn = ::mkwvk::settings_reg::add_lock(key, fn);
+    [[maybe_unused]] static const int lock_registered_##fn = ::lsvk::settings_reg::add_lock(key, fn);

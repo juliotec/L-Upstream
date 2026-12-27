@@ -5,7 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include "cut/headset_rules.inc"
-using namespace mkwvk::headset_rules;
+using namespace lsvk::headset_rules;
 #define RULE(what, ...) CHECK_MESSAGE((__VA_ARGS__), what)
 static bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
 static Quat about(float x, float y, float z, float degrees) {

@@ -12,10 +12,10 @@
 //! **Colours** are linear light (Rec. 709 primaries), premultiplied by alpha, 1.0 the paper white: the renderer
 //! encodes them for its target (sRGB, or scaled to the paper white's nits for HDR).
 
-/// `MKW_UI_VERSION`: the layout of every struct below.
+/// `LS_UI_VERSION`: the layout of every struct below.
 pub const VERSION: u32 = 21;
 
-/// A quad's kind (`MKW_UI_QUAD_*`).
+/// A quad's kind (`LS_UI_QUAD_*`).
 pub mod quad {
     /// A rounded rect: its fill, and its border inside its edge (`border`'s widths a side, `border_color`).
     pub const SHAPE: u32 = 0;
@@ -31,7 +31,7 @@ pub mod quad {
     pub const GRADIENT: u32 = 4;
 }
 
-/// A batch's kind (`MKW_UI_BATCH_*`).
+/// A batch's kind (`LS_UI_BATCH_*`).
 pub mod batch {
     /// `count` quads from `first`, instanced: each is a [`super::Quad`] drawn as a box of two triangles.
     pub const QUADS: u32 = 0;
@@ -39,7 +39,7 @@ pub mod batch {
     pub const MESH: u32 = 1;
 }
 
-/// A root group's kind (`MKW_UI_ROOT_*`): where the renderer draws its batches.
+/// A root group's kind (`LS_UI_ROOT_*`): where the renderer draws its batches.
 pub mod root {
     /// Over the game's picture: a HUD root, a window.
     pub const SCREEN: u32 = 0;
@@ -68,7 +68,7 @@ pub mod root {
     pub const UNDER_GAME_HUD: u32 = 10;
 }
 
-/// `MkwUiRoot` (88 bytes): one root's batches (and its slots' fillers'), and how the renderer places them.
+/// `LsUiRoot` (88 bytes): one root's batches (and its slots' fillers'), and how the renderer places them.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct RootGroup {
@@ -102,10 +102,10 @@ pub struct RootGroup {
     pub pad: u32,
 }
 
-/// A texture of a batch (`MkwUiBatch.texture`): 0 none, an atlas page's id with [`PAGE_BIT`], else an image's id.
+/// A texture of a batch (`LsUiBatch.texture`): 0 none, an atlas page's id with [`PAGE_BIT`], else an image's id.
 pub const PAGE_BIT: u32 = 1 << 31;
 
-/// An atlas page's format (`MKW_UI_FORMAT_*`).
+/// An atlas page's format (`LS_UI_FORMAT_*`).
 pub mod format {
     /// One byte a texel: coverage (glyph masks).
     pub const R8: u32 = 1;
@@ -114,7 +114,7 @@ pub mod format {
     pub const RGBA8: u32 = 2;
 }
 
-/// One quad (`MkwUiQuad`, 112 bytes).
+/// One quad (`LsUiQuad`, 112 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Quad {
@@ -161,7 +161,7 @@ pub fn inset(r: [f32; 4], border: [f32; 4]) -> [f32; 4] {
     [r[0] + border[0], r[1] + border[1], r[2] - border[2], r[3] - border[3]]
 }
 
-/// One vertex of a mesh (`MkwUiVertex`, 24 bytes): its place and its colour (the fringe's outer vertices at 0).
+/// One vertex of a mesh (`LsUiVertex`, 24 bytes): its place and its colour (the fringe's outer vertices at 0).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Vertex {
@@ -171,7 +171,7 @@ pub struct Vertex {
     pub color: [f32; 4],
 }
 
-/// A clip (`MkwUiClip`, 48 bytes): what a quad or a mesh shows of itself. A pixel shows when it is inside `rect` and
+/// A clip (`LsUiClip`, 48 bytes): what a quad or a mesh shows of itself. A pixel shows when it is inside `rect` and
 /// inside the rounded rect `round` with `radii` (both pixels; clip 0 is the whole target, all zero).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -184,7 +184,7 @@ pub struct Clip {
     pub radii: [f32; 4],
 }
 
-/// One batch (`MkwUiBatch`): drawn in the order given, each over the last.
+/// One batch (`LsUiBatch`): drawn in the order given, each over the last.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Batch {
@@ -200,7 +200,7 @@ pub struct Batch {
     pub clip: u32,
 }
 
-/// An atlas page as the frame lists it (`MkwUiPage`): every page live, and the part of it that changed.
+/// An atlas page as the frame lists it (`LsUiPage`): every page live, and the part of it that changed.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Page {
@@ -224,7 +224,7 @@ pub struct Page {
     pub pad: u32,
 }
 
-/// An image as the frame lists it (`MkwUiImage`): every image live.
+/// An image as the frame lists it (`LsUiImage`): every image live.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Image {
@@ -240,7 +240,7 @@ pub struct Image {
     pub rgba: *const u8,
 }
 
-/// One frame of the mods' UI (`MkwUiFrame`): the renderer's from `game_ui_present` until its next call. Its pointers
+/// One frame of the mods' UI (`LsUiFrame`): the renderer's from `game_ui_present` until its next call. Its pointers
 /// first, then their counts.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]

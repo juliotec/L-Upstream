@@ -14,7 +14,7 @@
 #include "gpu/vk/import_hold.h"
 #include "gpu/vk/import_grow.h"
 
-namespace mkwvk {
+namespace lsvk {
 static void need(bool ok, const char* what) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); std::exit(1); }
 }
@@ -535,7 +535,7 @@ static int run_case(const char* only) {
     }
     return 0;
 }
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("every scan finds the import above 1 GiB behind a small one") {
     for (const char* c : {"span", "lookup", "query", "note", "drain", "takein", "takein-written", "takein-wanted", "takein-mirrored",
@@ -548,7 +548,7 @@ TEST_CASE("every scan finds the import above 1 GiB behind a small one") {
 }
 
 TEST_CASE("import_reach.h: classes, bound, the stop rule, removal of what was never added") {
-    using namespace mkwvk;
+    using namespace lsvk;
     import_reach::Reach r;
     CHECK((r.bound() == 1 && import_reach::beyond(r, 0, 1)));
     r.add(4096), r.add(16 * MiB), r.add(41747087360ull);   // (a 38.9 GiB import: one device's max_import_size)
@@ -575,4 +575,4 @@ TEST_CASE("only imported_add / imported_take change the import table, and no sca
     CHECK(!std::regex_search(mem, std::regex(R"(\.hi \+ \(1ull << 30\) <)")));
 }
 
-LS_SELF_MAIN(mkwvk::run_case)
+LS_SELF_MAIN(lsvk::run_case)

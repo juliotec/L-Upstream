@@ -927,7 +927,7 @@ static void xinput_publish(uint64_t raw, const int32_t s[4], int connected) {
    again each second); nothing while SDL has the pads */
 static DWORD WINAPI xinput_main(void *arg) {
     (void)arg;
-    void hos_host_thread_register_self(const char *name);   /* (mkw_glue.c: the thread's name) */
+    void hos_host_thread_register_self(const char *name);   /* (host_glue.c: the thread's name) */
     hos_host_thread_register_self("gamepads (XInput)");
     for (;;) {
         const int64_t now = hos_now_ns();

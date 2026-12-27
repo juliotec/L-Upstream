@@ -4,7 +4,7 @@
 #include "gpu/vk/draw_key.h"
 #include "std_all.h"
 #include <regex>
-using namespace mkwvk;
+using namespace lsvk;
 #include "cut/same_prog.inc"
 
 TEST_CASE("the same material keeps its program and pipeline") {

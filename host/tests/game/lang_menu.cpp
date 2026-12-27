@@ -14,7 +14,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-namespace mkwvk {
+namespace lsvk {
 std::string game_module_string() { return getenv("T_EXE"); }
 bool organized_game() { return false; }
 std::string options_path() { const char* p = getenv("T_OPTIONS"); return p ? p : ""; }
@@ -28,16 +28,16 @@ static int hos_atomic_write(const char* path, const void* data, size_t size) {
     const bool ok = fwrite(data, 1, size, f) == size;
     return fclose(f) == 0 && ok;
 }
-namespace mkwvk::i18n {
-// (the host's answer, MkwVkHost.game_language: T_PLAYED; unset, none, and the renderer's own rule)
+namespace lsvk::i18n {
+// (the host's answer, LsVkHost.game_language: T_PLAYED; unset, none, and the renderer's own rule)
 const char* (*played_language)() = [] { return (const char*)getenv("T_PLAYED"); };
 #include "cut/lang_menu.inc"
-}  // namespace mkwvk::i18n
+}  // namespace lsvk::i18n
 static bool same_code(const char* a, const char* b) {
     while (*a && std::tolower((unsigned char)*a) == std::tolower((unsigned char)*b)) a++, b++;
     return !*a && !*b;
 }
-const LsSettings& mkwvk::settings_start() {
+const LsSettings& lsvk::settings_start() {
     static LsSettings s{};
     static bool made = false;
     if (made) return s;
@@ -47,11 +47,11 @@ const LsSettings& mkwvk::settings_start() {
     while (f && fgets(line, sizeof line, f))
         if (!strncmp(line, "game_language=", 14)) snprintf(text, sizeof text, "%.*s", (int)strcspn(line + 14, " \t\r\n"), line + 14);
     if (f) fclose(f);
-    for (int i = 0; i < mkwvk::i18n::kGameLangCount; i++)
-        if (same_code(mkwvk::i18n::kGameLangs[i].code, text)) s.game_language = i + 1;
+    for (int i = 0; i < lsvk::i18n::kGameLangCount; i++)
+        if (same_code(lsvk::i18n::kGameLangs[i].code, text)) s.game_language = i + 1;
     return s;
 }
-using namespace mkwvk::i18n;
+using namespace lsvk::i18n;
 extern "C" int fixture_main(void) {
     printf("started: %s\n", game_language().c_str());
     return 0;

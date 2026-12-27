@@ -53,7 +53,7 @@ struct Info {
 };
 }   // namespace Shader
 
-namespace mkwvk {
+namespace lsvk {
 std::vector<std::string> lines;   // (every log line)
 void logf(const char* fmt, ...) {
     char b[2048];
@@ -163,9 +163,9 @@ uint64_t program_cache_stamp_before() {
     for (size_t i = 0; i < sizeof format; i++) h = (h ^ ((const uint8_t*)&format)[i]) * 1099511628211ull;
     return h;
 }
-}   // namespace mkwvk
+}   // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 
 namespace {
 int64_t checks = 0, failures = 0;

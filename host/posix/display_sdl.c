@@ -1,7 +1,7 @@
 /* (linux) The game's window on SDL (host/hos_sdl.c: SDL3, Wayland when there is one, else X11; or SDL2): what
    host/display.c is on Windows. The window lives on the process's main thread, as SDL wants it (hos_main.c runs the
    game on a thread of its own on Linux); the Vulkan back end makes its surface through SDL (gpu/vk/vk_api.h
-   MkwVkWindow), on a thread of its own so the window keeps answering while the shaders are prepared.
+   LsVkWindow), on a thread of its own so the window keeps answering while the shaders are prepared.
 
    The keyboard's state goes to hos_posix_keys (GetAsyncKeyState, for nn_hid.c and the Insert menu), each key pressed to
    the renderer's single presses (hos_vk_note_key_press, as host/display.c's WM_KEYDOWN), the window's focus and the
@@ -27,7 +27,7 @@ void hos_gyro_aim_focus_lost(void);   /* (host/gyro_aim.c: a sample gathered bef
 #include <windows.h>
 #include "../hos_paths.h"   /* (the game folder: its title and icon) */
 #include "../../gpu/vk/vk_api.h"
-#include "../../gpu/vk/ui_draw.h"   /* (MkwUiPopoutAsk: the pop-out windows UI asks for) */
+#include "../../gpu/vk/ui_draw.h"   /* (LsUiPopoutAsk: the pop-out windows UI asks for) */
 #include "../display_pointer.h"
 #include "../hos_video_order.h"   /* (the driver order a run asks for) */
 #include "../launcher_startup.h"
@@ -45,7 +45,7 @@ void rx_close_asked(void);
 void hos_sdl_pads_pump(void);   /* host/pad_sdl.c: controllers, on this thread, as SDL's queue wants */
 void hos_restart_ask(void);        /* (host/hos_close.c: the Insert menu's Restart now) */
 void hos_window_closed_exit(void);
-int hos_text_focus(void);           /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
+int hos_text_focus(void);           /* (host/rx_backend.c: the Insert menu's text fields, LsVkHost.take_text) */
 void hos_text_put(uint32_t c);
 void hos_text_put_utf8(const char *s, int first_line);
 void hos_vk_note_key_press(unsigned key);   /* (host/rx_backend.c: the renderer's single key presses) */
@@ -100,7 +100,7 @@ void hos_mouse_give_back(int32_t dx, int32_t dy) {
     InterlockedExchangeAdd(&mouse_dy, dy);
 }
 
-/* ---- the free mouse, for the Insert menu (gpu/vk/vk_api.h MkwVkPointer): set on the main thread, read on the renderer's ---- */
+/* ---- the free mouse, for the Insert menu (gpu/vk/vk_api.h LsVkPointer): set on the main thread, read on the renderer's ---- */
 static HosPointer pointer = HOS_POINTER_INIT;
 static int ptr_in;
 static uint32_t ptr_held;
@@ -141,7 +141,7 @@ static int hos_env_set(const char *name) {
     return v && *v;
 }
 
-/* (longshot, MkwVkHost.ui_hits, version 100) where a click in the game's picture is the UI's: its windows open there and an
+/* (longshot, LsVkHost.ui_hits, version 100) where a click in the game's picture is the UI's: its windows open there and an
    open dropdown's options, as last drawn, in the pixels of a picture ui_hits_w x ui_hits_h. Each press and the wheel are
    tested at their own point, once, as they come, as on Windows (host/display.c). Not while the camera has the mouse. The
    presenting thread tells; the window's thread reads */
@@ -170,7 +170,7 @@ void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_
 }
 /* the renderer's read of the UI's pointer: a press it takes waits for the UI's answer, from the same step (a click
    between the read and the mark sees it unread or waiting, never neither) */
-int hos_mouse_pointer(MkwVkPointer *out) {
+int hos_mouse_pointer(LsVkPointer *out) {
     AcquireSRWLockExclusive(&ui_hits_lock);
     const int active = hos_pointer_take(&pointer, out);
     if (active && out->pressed) ui_waiting = 1;   /* (until the renderer says the UI answered it) */
@@ -204,7 +204,7 @@ static void pointer_publish_with(float x, float y, uint32_t pressed, uint32_t re
     int ww = 0, wh = 0, pw = 0, ph = 0;
     hos_sdl_window_size(window, &ww, &wh);
     hos_sdl_pixel_size(window, &pw, &ph);
-    MkwVkPointer sample = {0};
+    LsVkPointer sample = {0};
     sample.width = pw, sample.height = ph;
     const double px = ww > 0 ? floor((double)x * pw / ww) : 0;
     const double py = wh > 0 ? floor((double)y * ph / wh) : 0;
@@ -275,15 +275,15 @@ static void gm_mouse_moved(float x, float y) {
     gm_mx = x, gm_my = y;
     gm_mouse_used();
 }
-/* (longshot, MkwVkHost.cursor, version 88) the cursor's shape UI asks for over what is under the pointer (gpu/vk/ui_draw.h's
-   MKW_UI_CURSOR_*): the presenting thread keeps it here when it changes, this thread sets it at its next turn; the arrow while
+/* (longshot, LsVkHost.cursor, version 88) the cursor's shape UI asks for over what is under the pointer (gpu/vk/ui_draw.h's
+   LS_UI_CURSOR_*): the presenting thread keeps it here when it changes, this thread sets it at its next turn; the arrow while
    the cursor is hidden or the mouse captured, the shape back with the cursor */
 static volatile int cursor_wanted;
 static int cursor_shape_set;
 void hos_display_cursor(uint32_t shape) { __atomic_store_n(&cursor_wanted, (int)shape, __ATOMIC_RELEASE); }
 static void cursor_apply(void) {
     gm_idle_tick();
-    /* (MKW_UI_CURSOR_NONE, 9: hidden while UI asks, the pause map's own cursor shown in its place) */
+    /* (LS_UI_CURSOR_NONE, 9: hidden while UI asks, the pause map's own cursor shown in its place) */
     const int hide = (!menu_open && hos_posix_window[0] && !gm_cursor_shown()) ||
                      __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE) == 9;
     if (hide != cursor_hidden) cursor_hidden = hide, hos_sdl_cursor(!hide);
@@ -404,7 +404,7 @@ static void keys_update(void) {
     for (int i = 0; i < 256; i++) __atomic_store_n(&hos_posix_keys[i], v[i], __ATOMIC_RELAXED);
     __atomic_store_n(&hos_posix_bridge_held, bridge, __ATOMIC_RELEASE);
 }
-/* a key pressed, for the renderer's single presses (host/rx_backend.c hos_vk_note_key_press, MkwVkHost.take_key_press),
+/* a key pressed, for the renderer's single presses (host/rx_backend.c hos_vk_note_key_press, LsVkHost.take_key_press),
    as Windows' WM_KEYDOWN notes them (host/display.c): not a held key's repeats; Shift and Ctrl as VK_SHIFT and
    VK_CONTROL; nothing with Alt (Windows sends those as WM_SYSKEYDOWN: Alt+Enter is fullscreen, not Enter). A key the
    control bridge pushed (e->bridge, hos_display_push_key) is noted as the bridge's: the menu takes it unfocused too */
@@ -418,7 +418,7 @@ static void key_press(const HosSdlEvent *e) {
     else if (vk) hos_vk_note_key_press((unsigned)vk);
 }
 
-/* ---- (longshot) typed text, for the Insert menu's text field that has the keyboard (MkwVkHost.take_text): SDL's text input on
+/* ---- (longshot) typed text, for the Insert menu's text field that has the keyboard (LsVkHost.take_text): SDL's text input on
    only while one has it (hos_text_focus), so no input method opens over the game; its editing keys, repeats too; paste ---- */
 static volatile int paste_asked;
 void hos_display_paste(void) { __atomic_store_n(&paste_asked, 1, __ATOMIC_RELEASE); }   /* (the menu's Paste: on this thread) */
@@ -472,7 +472,7 @@ int hos_display_push_key(int scancode) {
     return hos_sdl_push_key(scancode, 1) && hos_sdl_push_key(scancode, 0);
 }
 /* (longshot) the control bridge's pointer command (host/control.c, a test's mouse): action 0 moves it to x, y (the window's
-   pixels, the swapchain's as a rule: MkwVkPointer), 1 presses button there (HOS_MOUSE_* bits), 2 lets it go, 3 gives the
+   pixels, the swapchain's as a rule: LsVkPointer), 1 presses button there (HOS_MOUSE_* bits), 2 lets it go, 3 gives the
    mouse back to the real one. Published at once, as the window's own samples are, whether or not the window has the focus
    (as the bridge's keys count); not while the game has the mouse captured. 0 with no window (HOS_HEADLESS) or no size yet */
 int hos_display_pointer(int action, int x, int y, uint32_t button) {
@@ -483,7 +483,7 @@ int hos_display_pointer(int action, int x, int y, uint32_t button) {
         hos_pointer_reset(&pointer);   /* (the real mouse's next sample sets it again) */
         return 1;
     }
-    MkwVkPointer sample = {0};
+    LsVkPointer sample = {0};
     hos_pointer_size(&pointer, &sample.width, &sample.height);
     if (sample.width <= 0 || sample.height <= 0) return 0;
     uint32_t held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED);
@@ -498,7 +498,7 @@ int hos_display_pointer(int action, int x, int y, uint32_t button) {
     hos_pointer_publish(&pointer, sample, !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED));
     return 1;
 }
-static MkwVkMonitor window_monitors[HOS_MONITOR_MAX];
+static LsVkMonitor window_monitors[HOS_MONITOR_MAX];
 static uint32_t window_monitor_tokens[HOS_MONITOR_MAX];
 static int window_monitor_count;
 static void refresh_monitors(void) {
@@ -522,7 +522,7 @@ static void desktop_size(void *w, int *width, int *height) {
     (void)w;
     *width = __atomic_load_n(&desktop_w, __ATOMIC_RELAXED), *height = __atomic_load_n(&desktop_h, __ATOMIC_RELAXED);
 }
-static MkwVkWindow vk_window = {MKWVK_WINDOW_VERSION, create_surface, drawable_size, NULL, refresh_mhz, desktop_size};
+static LsVkWindow vk_window = {LSVK_WINDOW_VERSION, create_surface, drawable_size, NULL, refresh_mhz, desktop_size};
 
 /* Esc let the captured mouse go just before it opened the Insert menu (Menu shortcut "Insert, F1 or Esc"):
    the capture that comes back when the menu closes. Spent by the next capture or menu */
@@ -778,14 +778,14 @@ int hos_display_init(void) {
    reserved core: usable_cpus and usable_cores counted the process without it ("CPUs 8 (6 usable, 3 cores)" on a Steam Deck
    started headless, "8 usable, 4 cores" when it prepares or starts with a window) and Threaded rendering's Auto counted 3
    cores, and the module's threads were kept to that mask. A thread made by CreateThread starts with the process's affinity
-   (win32_posix.c thread_entry), so the module now sees what a windowed start sees. Named mkw_vk_start, so that the all-thread
-   sampler (host/posix/prof.c: guest threads and mkw_vk*) still sees the renderer's start, as it did on the game's thread: once
+   (win32_posix.c thread_entry), so the module now sees what a windowed start sees. Named ls_vk_start, so that the all-thread
+   sampler (host/posix/prof.c: guest threads and ls_vk*) still sees the renderer's start, as it did on the game's thread: once
    named, the thread asks the sampler to take its thread list again at its next sweep (hos_prof_relist), not up to 5 s later,
    when a short start would be over */
 void hos_prof_relist(void);   /* (host/posix/prof.c) */
 static DWORD WINAPI headless_renderer_main(void *p) {
     (void)p;
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk_start");   /* (itself, before the start: its pthread id is its own) */
+    SetThreadDescription(GetCurrentThread(), L"ls_vk_start");   /* (itself, before the start: its pthread id is its own) */
     hos_prof_relist();   /* (named: the all-thread sampler, if one runs, lists it at its next sweep) */
     rx_start(NULL);
     return 0;
@@ -823,13 +823,13 @@ void hos_display_wait_windowless(HANDLE game) {
 }
 
 /* the main thread's loop, until the process ends: the window once asked for, then its events */
-/* ---- (longshot, MkwVkHost version 94) the pop-out windows: a mod window UI shows in a system window of its own, beside the
+/* ---- (longshot, LsVkHost version 94) the pop-out windows: a mod window UI shows in a system window of its own, beside the
    game's (a second monitor), as host/display.c's on Windows. The renderer asks for them once a present (hos_display_popouts)
    and hands each its picture (hos_display_popout_show); this thread makes, sizes and closes them at its next turn
    (popouts_turn), puts each picture on its window's surface (over the theme's dark: SDL's windows have no see-through
    corners here) and routes their events to them (popout_event), apart from the game window's. Borderless, moved by the
    title bar UI says and resized by their edges (SDL_SetWindowHitTest) or the window manager's own ways (Alt+drag): a size
-   the player gives one goes to UI (MkwVkPopout.size, version 108), which lays the window out at it and asks it back, and
+   the player gives one goes to UI (LsVkPopout.size, version 108), which lays the window out at it and asks it back, and
    an ask sizes the window only when it changes (pop_size_*), so the player's size is never undone. Their place kept for
    the run, by key (Wayland: the compositor places them). None under gamescope (Steam Deck's Game Mode, a nested gamescope):
    one window is all it shows ---- */
@@ -885,7 +885,7 @@ static void pop_size_made(PopSize *s, int w, int h, uint32_t now) {
     s->npend = 1;
 }
 static int pop_size_near(int w, int h, int x, int y) { return w - x <= 1 && x - w <= 1 && h - y <= 1 && y - h <= 1; }
-/* (pop_lock) UI's ask at now, w x h units, answering the player's resize gen (MkwUiPopoutAsk.size_gen): 1 when the window
+/* (pop_lock) UI's ask at now, w x h units, answering the player's resize gen (LsUiPopoutAsk.size_gen): 1 when the window
    is to be sized to it. An ask is taken when it changes, and sizes the window only when it answers the player's newest
    resize (UI asks a size the player gave a present or more after the player gave it: while the player drags an edge its
    asks answer the drag's earlier steps, never to size the window back, however many steps the drag takes) and the window
@@ -946,21 +946,21 @@ typedef struct Pop {
     uint32_t id;
     int wanted, made, close, failed, shown;
     float size[2], drag[4];
-    uint32_t size_gen;   /* (the player's resize its asked size answers: MkwUiPopoutAsk.size_gen) */
+    uint32_t size_gen;   /* (the player's resize its asked size answers: LsUiPopoutAsk.size_gen) */
     char title[128];
     int titled, min_w, min_h;
     PopSize sz;   /* (its size: asked, as it is, as the player gave it) */
-    PopTop top;   /* (MKW_UI_POPOUT_ON_TOP: asked by its mod, asked of SDL) */
+    PopTop top;   /* (LS_UI_POPOUT_ON_TOP: asked by its mod, asked of SDL) */
     float scale, density;   /* (this thread's reading, for the renderer's thread) */
     int focused, pointer_in;
     float x, y;
     uint32_t held, pressed, released;
     int wheel;   /* 1/120 notches */
     uint32_t nkeys, ntext;
-    uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint16_t keys[LS_VK_POPOUT_KEYS];
     uint32_t nrepeats;
-    uint16_t repeats[MKW_VK_POPOUT_REPEATS];
-    uint32_t text[MKW_VK_POPOUT_TEXT];
+    uint16_t repeats[LS_VK_POPOUT_REPEATS];
+    uint32_t text[LS_VK_POPOUT_TEXT];
     uint8_t *pix;
     uint32_t pw, ph, pcap;
     int fresh;
@@ -1020,7 +1020,7 @@ int hos_display_popouts_able(void) {
     return able && window && renderer;
 }
 
-int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {
+int hos_display_popouts(const struct LsUiPopoutAsk *want, uint32_t nwant, LsVkPopout *got, uint32_t max) {
     int n = 0, sync = 0;
     AcquireSRWLockExclusive(&pop_lock);
     for (int i = 0; i < POP_MAX; i++) pops[i].wanted = 0;
@@ -1045,14 +1045,14 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         if (nt) memcpy(t, want[a].title, nt);
         t[nt] = 0;
         if (strcmp(t, p->title)) strcpy(p->title, t), p->titled = 0, sync = 1;
-        const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;   /* (this thread's next turn sets it on the window) */
+        const int top = (want[a].flags & LS_UI_POPOUT_ON_TOP) != 0;   /* (this thread's next turn sets it on the window) */
         pop_top_ask(&p->top, top);
     }
     for (int i = 0; i < POP_MAX; i++) {
         Pop *p = &pops[i];
         if (p->made && !p->wanted) p->made = 0, sync = 1;
         if (!p->made || !p->w || (uint32_t)n >= max) continue;
-        MkwVkPopout *g = &got[n++];
+        LsVkPopout *g = &got[n++];
         memset(g, 0, sizeof *g);
         g->key = p->key, g->scale = p->scale > 0 ? p->scale : 1.0f, g->close = (uint32_t)p->close;
         g->size[0] = p->sz.user[0], g->size[1] = p->sz.user[1], g->size_gen = p->sz.gen;   /* (the player's size, every call while it is open) */
@@ -1119,7 +1119,7 @@ static void pop_place_keep(uint64_t key, int x, int y) {
 /* (under pop_lock) UTF-8 typed, or pasted (first_line: up to its first line break), into its text as code points; a broken
    sequence left out */
 static void pop_text_utf8(Pop *p, const char *utf8, int first_line) {
-    for (const unsigned char *s = (const unsigned char *)utf8; s && *s && p->ntext < MKW_VK_POPOUT_TEXT;) {
+    for (const unsigned char *s = (const unsigned char *)utf8; s && *s && p->ntext < LS_VK_POPOUT_TEXT;) {
         uint32_t c = *s++;
         int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
         if (more) c &= 0x3F >> more;
@@ -1161,8 +1161,8 @@ static int popout_event(const HosSdlEvent *e) {
             if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
             if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
             if (vk && !(e->mod & 0x300)) {
-                if (e->repeat) mkw_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)vk);
-                else if (p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)vk;
+                if (e->repeat) ls_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)vk);
+                else if (p->nkeys < LS_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)vk;
             }
             /* (a text field's editing keys, repeats too; UI's select all, copy, cut) */
             int edit = 0;
@@ -1171,7 +1171,7 @@ static int popout_event(const HosSdlEvent *e) {
             else if (!(e->mod & 0x300) && (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_HOME || vk == VK_END || vk == VK_BACK ||
                                            vk == VK_DELETE || vk == VK_RETURN || vk == VK_ESCAPE))
                 edit = vk;
-            if (edit && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)edit;
+            if (edit && p->ntext < LS_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)edit;
             /* (Ctrl+V, Shift+Insert: the clipboard, read once the lock is let go) */
             paste = !e->repeat && ((e->key == 'v' && (e->mod & 0xC0)) || (e->scancode == 73 && (e->mod & 3)));
             break;

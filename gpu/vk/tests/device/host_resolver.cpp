@@ -27,7 +27,7 @@ static void* GetProcAddress(HMODULE, const char* name) {
 struct Host { uintptr_t (*vulkan_loader_proc)(); };
 static uintptr_t resolve() { return ++host_resolves, reinterpret_cast<uintptr_t>(&wrapped_gipa); }
 static uintptr_t fail_resolve() { return 0; }
-namespace mkwvk {
+namespace lsvk {
 [[maybe_unused]] static const Host* host;
 static PFN_vkGetInstanceProcAddr dlssg_load() { return ++streamline_loads, streamline_starts ? &streamline_gipa : nullptr; }
 }
@@ -37,7 +37,7 @@ static PFN_vkCreateInstance vkCreateInstance;
 
 TEST_CASE("the executable's resolver, the old host's fallback, a failed resolve, Streamline's loader") {
     Host h{resolve};
-    mkwvk::host = &h;
+    lsvk::host = &h;
     CHECK(load_global());
     CHECK((vkCreateInstance == wrapped_create && host_resolves == 1 && direct_loads == 0));
     h.vulkan_loader_proc = nullptr;

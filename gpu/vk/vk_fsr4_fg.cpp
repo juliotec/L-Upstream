@@ -51,7 +51,7 @@
 #endif
 #include "vk_work.h"   // (last include: barriers and commands here count for full_barrier and RX_VK_RECORDER)
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 int env_switch(const char* name) {   // (-1: unset)
@@ -578,7 +578,7 @@ int fsr4_fg_frames(VkCommandBuffer cmd, const fsr3_inputs::Frame& f, VkImage pre
     ffxReturnCode_t rp = FFX_API_RETURN_OK;
     {
         GprofSpan timed(cmd, "fsr4_fg prepare");
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
         rp = l.dispatch(&s.context->context, &prep.header);
         note_other_work();
     }
@@ -604,7 +604,7 @@ int fsr4_fg_frames(VkCommandBuffer cmd, const fsr3_inputs::Frame& f, VkImage pre
         disp.frameID = s.frame_id;
 
         GprofSpan timed(cmd, "fsr4_fg generate");
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
         rf = l.dispatch(&s.context->context, &disp.header);
         note_other_work();
     }
@@ -707,4 +707,4 @@ void fsr4_fg_close() {}
 
 #endif
 
-}  // namespace mkwvk
+}  // namespace lsvk

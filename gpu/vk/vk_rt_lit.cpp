@@ -33,11 +33,11 @@
 #include "vk_texture.h"   // (texture_frame_no)
 #include "vk_work.h"   // (after the others: its module destructions drain the recorder first, RX_VK_RECORDER=defer)
 
-namespace mkwvk {
+namespace lsvk {
 extern int64_t presents_now;   // vk_replay.cpp, read by material_variant on the draw thread
 }
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 namespace {
 
 constexpr int kCoat = 4;
@@ -381,4 +381,4 @@ void lit_present() {
     std::erase_if(coming, [](Program* v) { return ++v->coat_fade >= coat_view::kFades - 1; });
 }
 
-}   // namespace mkwvk::rt
+}   // namespace lsvk::rt

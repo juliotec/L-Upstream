@@ -18,7 +18,7 @@ struct LsSettings {
     int frame_generation = 0, frame_generation_multiplier = 2, frame_generation_by = 0, nvidia_reflex = 0, amd_anti_lag_2 = 0;
     int dlss = 1;
 };
-namespace mkwvk {
+namespace lsvk {
 struct { int framegen = 0, framegen_by = 0, reflex = 0, dlss = 1; } opts;
 static int published = 0;   // (what framegen_row_publish handed the renderer's other threads)
 static const int most_known = 1;   // (an RTX 40: DLSS-G makes one frame between two of the game's, 2x at most)
@@ -33,10 +33,10 @@ namespace fgr = framegen_rows;
 #include "cut/fg_applier_rows.inc"
 // (settings/upscaler.cpp's applier, linked after framegen.cpp: the Upscaler row)
 static void applier_upscaler(const LsSettings& now) { take_setting(opts.dlss, now.dlss); }
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("a fixed multiplier runs as its own snapshot's rows allow") {
-    using namespace mkwvk;
+    using namespace lsvk;
     struct Step { int by, upscaler, want; const char* what; };
     // (fixed at 4x throughout; by 0 DLSS FG, 1 Built-in FG; the Upscaler on (an engine) or off)
     const Step steps[] = {

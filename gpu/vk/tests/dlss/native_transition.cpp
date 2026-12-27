@@ -4,8 +4,8 @@
 #include "check.h"
 #include "std_all.h"
 #include "gpu/vk/upscaler_rows.h"
-namespace ur = mkwvk::upscaler_rows;
-namespace upscaler_spec = mkwvk::upscaler_spec;
+namespace ur = lsvk::upscaler_rows;
+namespace upscaler_spec = lsvk::upscaler_spec;
 struct ActiveUpscaler {
     upscaler_spec::Upscaler engine = upscaler_spec::Upscaler::Game;
     bool force_native_aa = false;

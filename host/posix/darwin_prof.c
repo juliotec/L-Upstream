@@ -4,6 +4,7 @@
    _Unwind_Backtrace in a signal handler cannot find that PC on Darwin (the retained 0/100 finding).
    No signal disposition, fault handler, hardware watchpoint, TLS register, or target context is changed. */
 #if defined(__APPLE__)
+#include "../renderer_threads.h"
 #include "darwin_prof.h"
 #include "darwin_wait.h"
 #include <dlfcn.h>
@@ -286,7 +287,7 @@ static DWORD WINAPI profile_thread(void *arg) {
             DarwinProfileThread *t = &threads[i];
             if (t->port == self) continue;
             const int single = p->want && strstr(t->name, p->want) && (!chosen || chosen == t->id);
-            const int every = all && now >= all_at && (t->guest || !strncmp(t->name, "mkw_vk", 6));
+            const int every = all && now >= all_at && (t->guest || HOS_IS_RENDERER_THREAD(t->name));
             if (!single && !every) continue;
             if (single && !chosen) { chosen = t->id; hos_log("prof: sampling thread \"%s\" (native tid %" PRIu64 ")", t->name, chosen); }
             DarwinSample sample;

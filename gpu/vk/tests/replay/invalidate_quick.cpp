@@ -9,7 +9,7 @@
 #include "gpu/vk/page_marks.h"
 #include <random>
 
-using mkwvk::PageMarks;
+using lsvk::PageMarks;
 
 // ---- vk_memory.cpp: the write-back pages (small: 16 chunks of 64 pages) ----
 namespace wbt {

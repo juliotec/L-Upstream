@@ -2,7 +2,7 @@
 // Panther Lake, NVIDIA Pascal to Blackwell by PCI id and name, vendors kept apart, RADV's GCN hint, is_rdna1..4 agreeing.
 #include "check.h"
 #include "gpu/vk/gpu_arch.h"
-using namespace mkwvk;
+using namespace lsvk;
 struct Case {
     const char* label;
     uint32_t vendor, device;

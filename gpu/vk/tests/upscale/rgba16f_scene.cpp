@@ -9,9 +9,9 @@
 #include "gpu/vk/upscaler_rows.h"
 #include "gpu/vk/framegen_route.h"
 #include "gpu/vk/fsr4_models.h"
-namespace ur = mkwvk::upscaler_rows;
-namespace upscaler_rows = mkwvk::upscaler_rows;
-namespace framegen_route = mkwvk::framegen_route;
+namespace ur = lsvk::upscaler_rows;
+namespace upscaler_rows = lsvk::upscaler_rows;
+namespace framegen_route = lsvk::framegen_route;
 bool fsr4_test_protect(void*, bool, uintptr_t*) { return false; }   // (fsr4_models.cpp's, for its SHA-256 alone)
 using VkFormat = int;
 constexpr int VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122, VK_FORMAT_R16G16B16A16_SFLOAT = 97;
@@ -206,7 +206,7 @@ TEST_CASE("a change of the scene's route starts a new history, and says so") {
 // a generated shader header: made from its source as it is (its SHA-256 on the first line), and its images' formats
 static std::vector<uint32_t> image_formats(const std::string& header, const std::string& comp, std::map<uint32_t, uint32_t>* binding_format = nullptr) {
     const std::string h = read_repo_file("gpu/vk/shaders/" + header), src = read_repo_file("gpu/vk/shaders/" + comp);
-    CHECK(src_has(h.substr(0, h.find('\n')), mkwvk::fsr4_models::sha256_hex(src.data(), src.size())));
+    CHECK(src_has(h.substr(0, h.find('\n')), lsvk::fsr4_models::sha256_hex(src.data(), src.size())));
     std::vector<uint32_t> w, formats;
     for (size_t at = h.find("0x"); at != std::string::npos; at = h.find("0x", at + 10)) w.push_back((uint32_t)std::stoul(h.substr(at, 10), nullptr, 16));
     REQUIRE((!w.empty() && w[0] == 0x07230203));

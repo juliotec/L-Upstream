@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 
 int fill_pipeline_list(LsPipelineList* out) {
     if (!out) return 0;
@@ -35,4 +35,4 @@ int fill_pipeline_list(LsPipelineList* out) {
     return 1;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

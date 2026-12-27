@@ -1,5 +1,5 @@
 /* (longshot, tests) the control bridge's menu_key command: a key's name as the Windows virtual key the Insert menu reads
-   (gpu/vk/settings/'s keys[], through MkwVkHost.take_key_press), the names RX_VK_MENU_SCRIPT's own where it has one.
+   (gpu/vk/settings/'s keys[], through LsVkHost.take_key_press), the names RX_VK_MENU_SCRIPT's own where it has one.
    The tabs' are Home and End, the tabs on every Keyboard layout (Q and R are other keys' on some).
    0 for a name it does not know. Header-only, so tests/control_menu_key_test.c checks it alone. */
 #ifndef HOS_CONTROL_MENU_KEY_H

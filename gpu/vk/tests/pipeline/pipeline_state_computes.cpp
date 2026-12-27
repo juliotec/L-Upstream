@@ -46,10 +46,10 @@ static bool state_v2_resolve(const StateRec2& v, StateRec& r) {
 }
 #include "cut/state_list_read.inc"
 #include "cut/computes_lists.inc"
-namespace mkwvk {
+namespace lsvk {
 #include "cut/computes_mix.inc"
 }
-using mkwvk::mix;
+using lsvk::mix;
 #include "cut/computes_plan_struct.inc"
 ;
 #include "cut/computes_plan.inc"

@@ -9,7 +9,7 @@
 #include "gpu/vk/setting_text.h"
 struct VmaAllocation_T { int id; };
 typedef VmaAllocation_T* VmaAllocation;
-namespace mkwvk {
+namespace lsvk {
 struct FixtureSettings { int32_t target_pool_idle_presents = 0; };
 const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }
 namespace rec {
@@ -49,7 +49,7 @@ void vkDestroyImage(VkDevice, VkImage i, const void*) { destroyed_images.push_ba
 uint8_t pool_pressure;
 bool pool_linux_cap = false;
 bool pool_emergency = false;
-uint64_t cap_bytes = 1ull << 30, floor_bytes_cfg = mkwvk::target_pool::kPressureFloorMB << 20;
+uint64_t cap_bytes = 1ull << 30, floor_bytes_cfg = lsvk::target_pool::kPressureFloorMB << 20;
 uint64_t st_pool_destroyed, st_pool_trim_cap, st_pool_trim_idle;
 uint64_t pool_cap() { return cap_bytes; }
 uint64_t pool_floor_bytes() { return floor_bytes_cfg; }
@@ -103,8 +103,8 @@ void run_to(uint64_t from, uint64_t to) {
   for (frame_no = from; frame_no <= to; frame_no++) pool_trim();
   frame_no = to;
 }
-uint64_t miss(mkwvk::target_pool::Miss m) { return st_miss[(int)m]; }
-using M = mkwvk::target_pool::Miss;
+uint64_t miss(lsvk::target_pool::Miss m) { return st_miss[(int)m]; }
+using M = lsvk::target_pool::Miss;
 constexpr uint64_t MB = 1ull << 20;
 
 TEST_CASE("pool_take_memory takes the smallest fit that waited a present, from the pool alone") {
@@ -195,14 +195,14 @@ TEST_CASE("pool_put, the record of takes by size, the 64-present wait and the si
   CHECK((st_pool_stolen == stolen && pool_n == 0));
   frame_no = 3000;
   dead_one(6, 91, 4 * MB);
-  frame_no = 3000 + mkwvk::target_pool::kIdlePresentsReuse;
+  frame_no = 3000 + lsvk::target_pool::kIdlePresentsReuse;
   pool_trim();
   CHECK(pool_n == 1);
   frame_no++;
   pool_trim();
   CHECK(pool_n == 0);
   by_class.clear();
-  const uint64_t cls = mkwvk::target_pool::class_bytes(401ull * 401 * 4, target_block_bytes());
+  const uint64_t cls = lsvk::target_pool::class_bytes(401ull * 401 * 4, target_block_bytes());
   frame_no = 5200;
   dead_one(6, 61, cls), dead_one(7, 62, 5 * MB);
   CHECK((by_class.size() == 1 && by_class.begin()->second.size() == 1));
@@ -210,7 +210,7 @@ TEST_CASE("pool_put, the record of takes by size, the 64-present wait and the si
   need.size = 410ull * 410 * 4;
   CHECK((take_memory(image, allocation) && allocation == &allocs[6] && by_class.empty()));
   dead_one(6, 63, cls);
-  frame_no = 5201 + mkwvk::target_pool::kIdlePresentsReuse + 1;
+  frame_no = 5201 + lsvk::target_pool::kIdlePresentsReuse + 1;
   pool_trim();
   CHECK((by_class.empty() && pool_n == 0));
   dead_one(6, 64, cls);
@@ -235,13 +235,13 @@ TEST_CASE("the dynamic hold keeps a shape's images by its use and their size") {
   VmaAllocation allocation = nullptr;
   by_class.clear(), taken_by_size.clear(), pool_use.clear(), pool_live.clear();
   need.size = 4 * MB, need.alignment = 4096;
-  const uint64_t W = mkwvk::target_pool::kHoldWindow;
+  const uint64_t W = lsvk::target_pool::kHoldWindow;
   use_on = false;
   frame_no = 8000;
   dead_one(6, 95, 4 * MB), dead_one(7, 95, 4 * MB);
   frame_no = 8002;
   CHECK((take_memory(image, allocation) && pool_n == 1));
-  frame_no = 8000 + mkwvk::target_pool::kIdlePresentsReuse + 1;
+  frame_no = 8000 + lsvk::target_pool::kIdlePresentsReuse + 1;
   pool_trim();
   CHECK((pool_n == 0 && pool_use.empty()));
   use_on = true;
@@ -295,7 +295,7 @@ TEST_CASE("the dynamic hold keeps a shape's images by its use and their size") {
   pool_live_add(97, -1), pool_live_add(96, +1), pool_live_add(96, +1);
   pool_by_age.clear(), target_pool.clear(), pool_bytes = pool_n = 0;
   run_to(moved + 501, moved + 501 + W);
-  const uint64_t late = moved + 502 + W, settle = mkwvk::target_pool::kHoldScaleSettle;
+  const uint64_t late = moved + 502 + W, settle = lsvk::target_pool::kHoldScaleSettle;
   pool_live_add(98, +1), pool_live_add(99, +1);
   run_to(late, late + 20);
   scale_now = 10000;
@@ -335,9 +335,9 @@ TEST_CASE("dynamic hold runs unrestricted inside the 48 MB cap under Linux UMA a
   pool_bytes = pool_n = 0;
   use_on = true;
   cap_bytes = 512 * MB;
-  floor_bytes_cfg = mkwvk::target_pool::kPressureFloorMB << 20;
+  floor_bytes_cfg = lsvk::target_pool::kPressureFloorMB << 20;
   pool_pressure = 0, pool_linux_cap = false, pool_emergency = false;
-  const uint64_t W = mkwvk::target_pool::kHoldWindow;
+  const uint64_t W = lsvk::target_pool::kHoldWindow;
   const uint64_t base = 50000;
   // Build up a hot shape (96) that dynamically holds for 100 presents at 16 MB; shapes 97/98 are unheld one-offs
   pool_live_add(96, +1), pool_live_add(96, +1);
@@ -390,7 +390,7 @@ TEST_CASE("dynamic hold runs unrestricted inside the 48 MB cap under Linux UMA a
   pool_trim();
   CHECK((pool_n == 0 && pool_bytes == 0));
   // F1: emergency drains MORE than 64 pooled images in a single pool_trim() and rejects post-drain returns via pool_put()
-  floor_bytes_cfg = mkwvk::target_pool::kPressureFloorMB << 20;
+  floor_bytes_cfg = lsvk::target_pool::kPressureFloorMB << 20;
   pool_pressure = 0, pool_linux_cap = false, pool_emergency = false;
   frame_no = base + W + 21;
   std::vector<VmaAllocation_T> many_allocs(70);
@@ -417,4 +417,4 @@ TEST_CASE("dynamic hold runs unrestricted inside the 48 MB cap under Linux UMA a
   pool_live_add(96, -1), pool_live_add(96, -1);
 }
 }  // namespace
-}  // namespace mkwvk
+}  // namespace lsvk

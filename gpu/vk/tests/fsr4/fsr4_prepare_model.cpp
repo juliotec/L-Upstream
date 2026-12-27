@@ -4,7 +4,7 @@
 #include <condition_variable>
 #include "std_all.h"
 #include "gpu/vk/vk_fsr4.h"
-namespace mkwvk {
+namespace lsvk {
 struct Context {};
 struct State { std::shared_ptr<Context> context; };
 struct Out { uint32_t w, h; };
@@ -39,8 +39,8 @@ template <class... A> static std::shared_ptr<Context> record(A... a) {
 #define make_context(...) (static_cast<void>(sizeof(make_context_sig(__VA_ARGS__))), record(__VA_ARGS__))
 #include "cut/fsr4_prepare_shaders.inc"
 #undef make_context
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 TEST_CASE("the picked model warmed, SDR and Native HDR, Auto and Lite") {
     for (Fsr4Model model : {FSR4_MODEL_AUTO, FSR4_MODEL_LITE})
         for (auto [hdr, env, contexts] : {std::tuple{0, -1, 1}, {2, -1, 2}, {2, 0, 1}}) {

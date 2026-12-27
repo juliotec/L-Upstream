@@ -77,7 +77,7 @@ static void check_baseline_slots() {
     opts.framegen = 1;
 }
 static Run second_with_target(double fps, int hz, int target_choice) {
-    namespace fa = mkwvk::framegen_auto;
+    namespace fa = lsvk::framegen_auto;
     refresh_mhz = hz * 1000;
     const int64_t period = fa::target_period_ns(refresh_mhz, target_choice);
     const int cap = std::min(auto_cap(), fa::target_cap(refresh_mhz, target_choice));
@@ -101,7 +101,7 @@ static Run second_with_target(double fps, int hz, int target_choice) {
     return r;
 }
 static void check_visual_fps_target() {
-    namespace fa = mkwvk::framegen_auto;
+    namespace fa = lsvk::framegen_auto;
     // Stops: 0 = Display Hz, 1 = 60, 2 = 72, 3 = 90, 4 = 120
     EXPECT(fa::target_fps_of(0) == 0);
     EXPECT(fa::target_fps_of(1) == 60);
@@ -159,9 +159,9 @@ static void check_visual_fps_target() {
         EXPECT(r.shown >= 88 && r.shown <= 91);
     }
 }
-template <class Input = mkwvk::framegen_auto::AutoInput>
-static mkwvk::framegen_auto::AutoDecision step_auto(
-    mkwvk::framegen_auto::AutoGuard& g, int64_t span_ns, int64_t gpu_ns, bool have_gpu, bool pace_bad,
+template <class Input = lsvk::framegen_auto::AutoInput>
+static lsvk::framegen_auto::AutoDecision step_auto(
+    lsvk::framegen_auto::AutoGuard& g, int64_t span_ns, int64_t gpu_ns, bool have_gpu, bool pace_bad,
     int cap_made, int64_t base_period, bool enabled, int target_choice = 0, bool heavy_maker = true) {
     Input in{span_ns, gpu_ns, have_gpu, pace_bad, cap_made, base_period, enabled};
     if constexpr (requires(Input& x) { x.target_choice = target_choice; }) {
@@ -177,7 +177,7 @@ static mkwvk::framegen_auto::AutoDecision step_auto(
     return g.step(in);
 }
 static void check_overload_guard() {
-    namespace fa = mkwvk::framegen_auto;
+    namespace fa = lsvk::framegen_auto;
     const int64_t p120 = fa::target_period_ns(120000, 0);
     // 1. Overload step-down: Radeon 860M 120 Hz feedback loop (3 -> 2 -> 1 made frames)
     {

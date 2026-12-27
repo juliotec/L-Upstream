@@ -10,7 +10,7 @@
 #include "gpu/vk/framegen_route.h"
 #include "gpu/vk/framegen_rows.h"
 #define EXPECT(x) do { if (!(x)) { std::fprintf(stdout, "FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
-namespace mkwvk {
+namespace lsvk {
 int64_t clock_ns = 1000000000;   // (the test's clock)
 int64_t now_ns() { return clock_ns; }
 int refresh_mhz = 240000, cap = 60, most = 1, running = 1;
@@ -37,9 +37,9 @@ std::atomic<int> auto_dlss_settled{-1};
 #include "cut/fg_auto_dlss_back.inc"
 #include "cut/fg_auto_dlss.inc"
 #include "cut/fg_auto_dlss_keeps.inc"
-}  // namespace mkwvk
-using namespace mkwvk;
-namespace fgr = mkwvk::framegen_rows;
+}  // namespace lsvk
+using namespace lsvk;
+namespace fgr = lsvk::framegen_rows;
 static int at(long long ms) { clock_ns += ms * 1000000; framegen_auto_dlss_update(); return auto_dlss_settled.load(); }
 static bool said(const char* text) { const bool yes = logged.find(text) != std::string::npos; logged.clear(); return yes; }
 static int run_case(const char* mode) {

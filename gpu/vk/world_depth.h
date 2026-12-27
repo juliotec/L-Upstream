@@ -2,7 +2,7 @@
 // Vulkan in them, so tests/world_depth_test.cpp runs them. vk_world_depth.cpp records the copies and reads them back.
 //
 // At the frame's gameplay upscale the scene's depth is whole (vk_temporal.cpp temporal_world_depth). For each World root the
-// host placed on the picture (MkwVkUiSurface fx, fy, and depth: metres along the view, from host/modapi/camera.c
+// host placed on the picture (LsVkUiSurface fx, fy, and depth: metres along the view, from host/modapi/camera.c
 // modrt_camera_project), kTaps texels around its point are copied out of the depth image into a small mapped buffer, and the
 // copy is read a frame or more later, once the GPU's timeline has passed it: never a wait. Each texel's device depth goes back
 // to a view distance through the scene's own projection (the camera the chain took, fsr3_math.h's d = a + b / v), and a tap
@@ -24,7 +24,7 @@ constexpr int kMaxAnchors = 128;  // (World roots tested in a frame: past them, 
 constexpr int kSlots = 4;         // (copies in flight: a frame's, read a frame or more later)
 constexpr int kBytes = 4;         // (each tap's room in the buffer: a depth copy's offsets are multiples of 4)
 
-/// A World root's occlude prop (MKWVK_UI_OCCLUDE_*): hidden behind the scene, dimmed behind it, or never tested
+/// A World root's occlude prop (LSVK_UI_OCCLUDE_*): hidden behind the scene, dimmed behind it, or never tested
 enum Mode : uint8_t { kHide = 0, kFade = 1, kNone = 2 };
 constexpr float kFadeFloor = 0.55f;  // (occlude="fade": what a root wholly behind the scene keeps of its alpha: a mark seen through a wall still reads)
 
@@ -108,7 +108,7 @@ inline float target(Mode mode, float share) {
     if (mode == kFade) return kFadeFloor + (1.0f - kFadeFloor) * share;
     return share;
 }
-/// The root counts as occluded (the host's "mods: world:" line, the event MKWVK_UI_EVENT_OCCLUDED) while under half its taps show
+/// The root counts as occluded (the host's "mods: world:" line, the event LSVK_UI_EVENT_OCCLUDED) while under half its taps show
 inline bool occluded(float share) { return share < 0.5f; }
 /// A step of the drawn factor towards its target over dt seconds: about 0.1 s from one end to the other
 inline float ease(float now, float to, float dt) {

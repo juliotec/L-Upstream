@@ -12,7 +12,7 @@
 #include "std_all.h"
 #include <utility>
 
-namespace mkwvk {
+namespace lsvk {
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
 struct Texture {
     uint32_t width = 64, height = 64, layers = 1, nvn_format = 0x25;
@@ -58,9 +58,9 @@ static void frame(Texture& t, uint32_t e, uint64_t f, uint64_t g) {
     epoch = e, frame_no = f, mem_gen = g;
     touch_written(&t);
 }
-}  // namespace mkwvk
+}  // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("a failed upload over a cleared texture is retried after exactly 30 frames") {
     Texture t;

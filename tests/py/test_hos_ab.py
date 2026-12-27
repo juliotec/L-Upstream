@@ -86,7 +86,7 @@ def wiring_checks():
             ("int (*ab_value)(const char *name, int normal);\n"
              "    /* Version 41: request a live output preview. */\n"
              "    int (*output_preview_request)(uint32_t width, uint32_t height);\n") not in api:
-        fail("gpu/vk/vk_api.h: MkwVkHost does not have ab_frame at version 34 and "
+        fail("gpu/vk/vk_api.h: LsVkHost does not have ab_frame at version 34 and "
              "ab_value (version 36) before the output preview callback")
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     if "host->ab_frame ? host->ab_frame(l_at, at) : -1" not in replay:

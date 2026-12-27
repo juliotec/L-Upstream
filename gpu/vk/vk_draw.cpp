@@ -187,9 +187,9 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vk_draw_mesh_batch.h"   // (MeshBatch's switch and tally, vk_draw_mesh_batch.cpp)
 #include "vk_draw_resolver.h"   // (the operation's resolver: draw_demands and the rest, vk_draw_resolver.cpp)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
-#define MKWVK_IN_VK_DRAW 1
+#define LSVK_IN_VK_DRAW 1
 
-namespace mkwvk {
+namespace lsvk {
 static bool route_scene_format(VkFormat f);   // (the FPS counter footer's, below upscale_stub)
 // (EvilOOT, RX_VK_DRAW_STATS: the pointer table's regions, vk_bank.cpp)
 struct PointerEntry { uint64_t addr, size; };
@@ -564,7 +564,7 @@ struct SimTurfBound {
 constexpr size_t kSimTurfPrivateMax = 8, kSimTurfSamplesPerRecording = 256;
 std::mutex sim_turf_mu;
 struct SimTurfWorkload {
-    MkwVkTurfStats counters{};
+    LsVkTurfStats counters{};
     uint64_t frame = 0;
     std::chrono::steady_clock::time_point observed;
 };
@@ -2074,7 +2074,7 @@ void play_memory_said(bool waits, const SystemMemory& m, double waited_s);
 /// size the precompile's (RX_VK_GIANT_WORDS), play's own giant compiles held while the memory pressure is critical (giant_room
 /// not 0), and a compile in flight past the stale time, unless heavy, keeping nothing of the precompile's back (stale_compile).
 /// Used under compiler_service alone. Outside the anonymous namespace: vk_main.cpp's Metal archive saver waits on the same board
-/// (mkwvk::compile_board, declared there)
+/// (lsvk::compile_board, declared there)
 precompile_handoff::Board& compile_board() {
     static precompile_handoff::Board board(precompile_handoff::giant_words(getenv("RX_VK_GIANT_WORDS")));
     static const bool watched = [] {
@@ -4995,7 +4995,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     uint16_t vloads_mask = 0;
     uint32_t fs_write_mask = 0;
     uint64_t key = 0;
-    mkwvk::pipe_fast::StateT<PipeEntry>* pf_st_ptr = nullptr;
+    lsvk::pipe_fast::StateT<PipeEntry>* pf_st_ptr = nullptr;
     auto remember_base = [&](PipeEntry* e, const uint32_t formats[8], const uint32_t vattr[16], const uint32_t divs[16],
                              uint32_t blend_en, const uint64_t blend[8], uint32_t chmask, uint32_t poly, uint32_t clamp, uint32_t a2c) {
         if (!e) return;
@@ -5031,11 +5031,11 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
         pf_st_ptr = &pipe_fast_tls();
     } else {
         pf_st_ptr = &pipe_fast_tls();
-        mkwvk::pipe_fast::StateT<PipeEntry>& pf_st = *pf_st_ptr;
+        lsvk::pipe_fast::StateT<PipeEntry>& pf_st = *pf_st_ptr;
         auto& mine = pf_st.mine;
-        eds_mask = mkwvk::pipe_fast::make_eds_mask(dev.eds3_blend, dev.eds3_polygon, dev.eds3_clamp, dev.eds3_a2c);
+        eds_mask = lsvk::pipe_fast::make_eds_mask(dev.eds3_blend, dev.eds3_polygon, dev.eds3_clamp, dev.eds3_a2c);
         pf_st.stats.calls++;
-        PipeEntry* fast_l1_pe = mkwvk::pipe_fast::lookup(pf_st, p, s, at, topo_c, eds_mask);
+        PipeEntry* fast_l1_pe = lsvk::pipe_fast::lookup(pf_st, p, s, at, topo_c, eds_mask);
         if (fast_l1_pe) {
             pf_st.stats.l1_hits++;
             if (mode == 1) {
@@ -5045,7 +5045,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
         } else {
             pf_st.stats.l1_misses++;
         }
-        key = mkwvk::pipe_fast::compute_pipeline_key(pf_st, p, s, at, topo_c, eds_mask, &vloads_mask, &fs_write_mask);
+        key = lsvk::pipe_fast::compute_pipeline_key(pf_st, p, s, at, topo_c, eds_mask, &vloads_mask, &fs_write_mask);
         if (mode == 2) {
             uint32_t formats[8]{};
             uint32_t vattr[16]{}, divs[16]{};
@@ -5079,7 +5079,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
             pipe_fast_check_record(pf_st, p, at, eds_mask, key, base_key, fast_pe, base_pe, fast_l1_pe != nullptr);
             key = base_key;
             if (base_pe) {
-                if (!fast_l1_pe) mkwvk::pipe_fast::store(pf_st, base_pe, p, s, at, topo_c, eds_mask, vloads_mask, fs_write_mask);
+                if (!fast_l1_pe) lsvk::pipe_fast::store(pf_st, base_pe, p, s, at, topo_c, eds_mask, vloads_mask, fs_write_mask);
                 if (!base_l1_pe) remember_base(base_pe, formats, vattr, divs, blend_en, blend, chmask, poly, clamp, a2c);
                 if (fast_l1_pe) FINE_N(FC_PIPE_FAST, 1);
                 else FINE_X(FC_PIPE_MAP, 1);
@@ -5087,11 +5087,11 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
             }
         }
     }
-    mkwvk::pipe_fast::StateT<PipeEntry>& pf_st = *pf_st_ptr;
+    lsvk::pipe_fast::StateT<PipeEntry>& pf_st = *pf_st_ptr;
     auto& mine = pf_st.mine;
     auto remember = [&](PipeEntry* e) {
         if (!e) return e;
-        if (mode != 0) mkwvk::pipe_fast::store(pf_st, e, p, s, at, topo_c, eds_mask, vloads_mask, fs_write_mask);
+        if (mode != 0) lsvk::pipe_fast::store(pf_st, e, p, s, at, topo_c, eds_mask, vloads_mask, fs_write_mask);
         if (mode != 1) {
             uint32_t formats[8]{};
             uint32_t vattr[16]{}, divs[16]{};
@@ -6197,7 +6197,7 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
     }
     if (!view) {   // (what a shader reads as the dummy instead: once per texture slot)
         static std::unordered_map<uint32_t, int> told;
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
         const bool deferred = known && !tex && texture_was_deferred(t.gpu);
 #else
         const bool deferred = false;
@@ -10084,7 +10084,7 @@ bool restart_in_use(bool restart, VkPrimitiveTopology topo) {
            topo != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && topo != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
 }
 
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
 [[gnu::noinline]] void dyn_fast_note_gen(DynFast& f, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
                                          bool mesh, const Program& p) noexcept {
     f.dyn_gen = state_dyn_gen(s);
@@ -10313,7 +10313,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);
     cb.dyn_fast.wm0 = d.n ? (uint32_t)d.wm[0] : 0, cb.dyn_fast.wm_n = (uint32_t)d.n;
     ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
     dyn_fast_note_gen(cb.dyn_fast, s, at, topo, mesh, p);
 #endif
 }
@@ -11192,7 +11192,7 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
 
     const bool focal_enabled = settings_now().vrs_focal_protection != 0;
     const bool have_focal = focal_enabled && focal_snap.valid;
-    const MkwVkFocalState& focal = focal_snap.state;
+    const LsVkFocalState& focal = focal_snap.state;
     const bool focal_cut = have_focal && focal_snap.cut_gen > prev_focal_cut_gen;
     const uint32_t focal_n = have_focal ? std::min(focal.ellipse_count, vrs_adaptive::kMaxFocalEllipses) : 0u;
 
@@ -12096,7 +12096,7 @@ int format_kind(VkFormat f) {   // 0 float, 1 unsigned integer, 2 signed integer
 int64_t st_clears, st_masked_clears, st_load_op_clears;
 bool clear_load_op_on();
 
-// doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 5: clears after draws get a pass of their own)
+// doc: docs/dev/reference/architecture.md#replay-rules (rule 5: clears after draws get a pass of their own)
 /// A clear after draws of the open pass: in a pass of its own, after a full barrier (begin_pass makes it). In the pass
 /// the draws before it may still read what it clears (a target they sample: the depth the fog and the lighting read):
 /// vkCmdClearAttachments is ordered with the attachments' own writes only, and the GPU cleared tiles while a draw
@@ -12155,7 +12155,7 @@ bool depth_writes_enabled(const NvnState& s, const Targets& at) {
     return depth_w || stencil_w;
 }
 
-// doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 5: a draw that samples what its pass wrote gets a pass of its own)
+// doc: docs/dev/reference/architecture.md#replay-rules (rule 5: a draw that samples what its pass wrote gets a pass of its own)
 /// A draw that samples a target this pass already wrote, or writes a target an earlier draw of this pass sampled: in
 /// a pass of its own, after a full barrier (begin_pass makes it), as for the clears above: in one pass the GPU orders
 /// the targets' writes with each other only, not with the draws' texture reads of them. (A draw that samples a target
@@ -12407,7 +12407,7 @@ static void sim_turf_begin_recording(RecordingRes& r) {
                 const uint32_t mesh_limit = sim_turf_group_limit(true);
                 const uint32_t demand = words[kSimTurfHeaderWords];
                 if (demand) sim_turf_grow_actor(&sample, demand);
-                const MkwVkTurfStats counters{words[3], sample.actor_budget, words[0], sim_turf_group_limit(false),
+                const LsVkTurfStats counters{words[3], sample.actor_budget, words[0], sim_turf_group_limit(false),
                                              mesh_groups, mesh_limit, demand, std::min(mesh_groups, mesh_limit),
                                              sample.fade_power, sample.mesh_trigger_groups};
                 std::lock_guard lock(sim_turf_workload_mu);
@@ -17703,7 +17703,7 @@ struct ProgMemoTable {
     }
 };
 TLS_OBJECT(prog_memo_tls, ProgMemoTable)
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
 struct ProgFastMru {
     uint64_t pv_gen = 0;
     uint64_t ct64 = 0;
@@ -17994,7 +17994,7 @@ TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
             pm_slow_gen_pair_cold(s, pm_ug, ent.tex_mask, ent.buf_mask, (ent.flags & 16u) != 0, ent.tex_g0, ent.tex_g1);
         }
         pm_tbl.mru[set] = (uint8_t)dst_w;
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
         if (ent.flags & (4u | 8u)) {
             const uint64_t pv_gen = state_prog_vattr_gen(s);
             if (pv_gen) {
@@ -18022,7 +18022,7 @@ TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
     if (curves_now != pm_tbl.curves_seen) [[unlikely]] {
         pm_tbl.curves_seen = curves_now;
         pm_tbl.clear();
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
         prog_fast_mru_tls().flags = 0;
 #endif
     }
@@ -18030,7 +18030,7 @@ TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
     uint64_t ct64 = 0;
     std::memcpy(&ct64, types, 8);
     const uint8_t want_at = actor_turf ? 1u : 0u;
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
     if (pm_mode == 1) [[likely]] {
         const uint64_t pv_gen = state_prog_vattr_gen(s);
         ProgFastMru& mru = prog_fast_mru_tls();
@@ -18073,7 +18073,7 @@ TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
                 hit_p = pm_validate_slow_cold(s, pm_ug, rnow, ent);
             if (hit_p) [[likely]] {
                 pm_tbl.mru[set] = (uint8_t)w;
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
                 if (ent.flags & (4u | 8u)) {
                     const uint64_t pv_gen = state_prog_vattr_gen(s);
                     if (pv_gen) {
@@ -20243,7 +20243,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (vertex_bind_reuse(vb_addr, vb_size, vb_stamp, kept_vb[b].addr, kept_vb[b].size, kept_vb[b].stamp, kept_vb[b].ok))
                 r = kept_vb[b].ref;
             else {
-#ifdef MKWVK_IN_VK_DRAW
+#ifdef LSVK_IN_VK_DRAW
                 r = fast_vi_bind(vb_addr, vb_size);
 #else
                 r = gpu_buffer_bind(vb_addr, vb_size, false);
@@ -21307,7 +21307,7 @@ static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32
     const bool takes = mods || (picture && in && temporal_sharpen_pair(in->format, picture->format));
     if (picture && takes && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
     if (picture && takes && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in)) bound().reset();
-    if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
+    if (picture && mods && !level && fx_any() && fx_run(cmd, LSVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
     if (picture && takes && !level && dev.vrs_attach) vrs_debug_overlay(cmd, picture, in);
     if (others) {
@@ -22751,7 +22751,7 @@ bool notes_lost_by_driver(bool prepared) {
     };
     // (part 0 on this thread; a helper that cannot be started leaves its part to it (the same answer, later), and a helper's
     // exception goes to escaped as any renderer thread's)
-    ::mkwvk::cxx_escape::fork_join("driver cache sample",
+    ::lsvk::cxx_escape::fork_join("driver cache sample",
                                    intel_gate_on() ? 1u : (unsigned)std::min<size_t>({usable_cpus(), 8u, by_prog.size()}),
                                    ask, ub_thread_off);
     const size_t n_asked = asked.load();
@@ -24819,7 +24819,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     VkImageView vrs_in_view = VK_NULL_HANDLE;
     VkFormat vrs_in_format = VK_FORMAT_UNDEFINED;
     if (dev.vrs) vrs_note_upscale_dispatch(s, p, &vrs_in, &vrs_in_view, &vrs_in_format);
-    if (picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
+    if (picture && !sharpen_only && fx_on && fx_run(cmd, LSVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
     if (fsr3_stand_in(cmd, s, p)) {
         if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
@@ -24968,7 +24968,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
 }
 
-int turf_stats(MkwVkTurfStats* out) {
+int turf_stats(LsVkTurfStats* out) {
     if (!sim_turf_pools_on()) return 0;
     std::lock_guard lock(sim_turf_workload_mu);
     if (!sim_turf_workload.frame || std::chrono::steady_clock::now() - sim_turf_workload.observed > std::chrono::seconds(2))
@@ -25572,9 +25572,9 @@ bool prepare_compiling() { return prepare_compiling_seen(); }
 /// (vk_internal.h: Mesa's Intel driver, whose compiler takes minutes over the game's largest programs while it works)
 bool prepare_long_compiles() { return dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA; }
 
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk {
+namespace lsvk {
 /// (longshot) n bytes copied into the recording's stream, as a buffer binding (vk_memory.cpp gpu_buffer_bind: a read whose pool is
 /// still being imported in the background); empty when there is no recording or no room
 BufferRef stream_copy(const void* src, uint64_t n) {
@@ -25629,9 +25629,9 @@ void cmd_update_buffer(VkCommandBuffer cmd, VkBuffer dst, uint64_t offset, uint6
     vkCmdUpdateBuffer(cmd, dst, offset, n, data);
 }
 
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk {
+namespace lsvk {
 // (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h: vk_draw.cpp's batch of the mesh fallback's draws, for the replay's loop)
 bool fallback_batch_pending() { return !fallback_batch().empty(); }
 /// Whether this GPU batches the fallback's draws at all (fallback_overlap_able): where not, the replay never asks the above
@@ -25748,22 +25748,22 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
              (long long)st_fb_alone.load(std::memory_order_relaxed));
     }
 }
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk::draw_glue {   // (vk_draw_quirks.h: the recording state vk_draw_quirks.cpp uses)
+namespace lsvk::draw_glue {   // (vk_draw_quirks.h: the recording state vk_draw_quirks.cpp uses)
 bool into_recording(VkCommandBuffer cmd) { return records_into_recording(cmd); }
-uint64_t alloc(uint64_t n, uint64_t align) { return mkwvk::stream_alloc(n, align); }
-bool reserve(uint64_t n, uint64_t align) { return mkwvk::stream_reserve(n, align); }
+uint64_t alloc(uint64_t n, uint64_t align) { return lsvk::stream_alloc(n, align); }
+bool reserve(uint64_t n, uint64_t align) { return lsvk::stream_reserve(n, align); }
 VkBuffer stream() { return cur ? cur->stream : VK_NULL_HANDLE; }
 uint8_t* stream_mapped() { return cur && cur->stream ? cur->mapped : nullptr; }
 bool pass_open() { return pass().open; }
 bool drawn_16bit() { return w8_drawn16; }
-bool writes_memory(const Program& p) { return mkwvk::writes_memory(p); }
+bool writes_memory(const Program& p) { return lsvk::writes_memory(p); }
 const std::vector<const Texture*>& sampled() { return gfx_sampled(); }
-uint64_t index_extent(const DrawArgs& d) { return mkwvk::index_extent(d); }
-} // namespace mkwvk::draw_glue
+uint64_t index_extent(const DrawArgs& d) { return lsvk::index_extent(d); }
+} // namespace lsvk::draw_glue
 
-namespace mkwvk {   // (vk_draw_resolver.h: the binding paths' helpers vk_draw_resolver.cpp asks, draw_glue::)
+namespace lsvk {   // (vk_draw_resolver.h: the binding paths' helpers vk_draw_resolver.cpp asks, draw_glue::)
 int vrs_effective_mode() {
     return g_vrs_mode_recorded.load(std::memory_order_acquire)
                ? g_vrs_last_mode.load(std::memory_order_relaxed)
@@ -25789,33 +25789,33 @@ void vrs_close() {
              (unsigned long long)g_vrs_focal_cuts.load(std::memory_order_relaxed));
     }
 }
-bool draw_glue::ub_snapshot_wanted() { return mkwvk::ub_snapshot_wanted(); }
-uint32_t draw_glue::uniform_used(const Stage& st, uint32_t index) { return mkwvk::uniform_used(st, index); }
-uint64_t draw_glue::uniform_bind_size(const nvn_p_bind_buf& u, uint32_t used) { return mkwvk::uniform_bind_size(u, used); }
+bool draw_glue::ub_snapshot_wanted() { return lsvk::ub_snapshot_wanted(); }
+uint32_t draw_glue::uniform_used(const Stage& st, uint32_t index) { return lsvk::uniform_used(st, index); }
+uint64_t draw_glue::uniform_bind_size(const nvn_p_bind_buf& u, uint32_t used) { return lsvk::uniform_bind_size(u, used); }
 StorageBinding draw_glue::storage_binding(const NvnState& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k,
                                           uint64_t salign) {
-    return mkwvk::storage_binding(s, st, d, k, salign);
+    return lsvk::storage_binding(s, st, d, k, salign);
 }
 uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::TextureBufferDescriptor& d, uint32_t k) {
-    return mkwvk::handle_of(s, st, d, k);
+    return lsvk::handle_of(s, st, d, k);
 }
 uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::ImageBufferDescriptor& d, uint32_t k) {
-    return mkwvk::handle_of(s, st, d, k);
+    return lsvk::handle_of(s, st, d, k);
 }
 uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::TextureDescriptor& d, uint32_t k) {
-    return mkwvk::handle_of(s, st, d, k);
+    return lsvk::handle_of(s, st, d, k);
 }
 uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::ImageDescriptor& d, uint32_t k) {
-    return mkwvk::handle_of(s, st, d, k);
+    return lsvk::handle_of(s, st, d, k);
 }
 void draw_glue::stats_demands(const NvnState& s, uint64_t prog, const DrawArgs& d, bool dispatch, DemandList& out) {
-    mkwvk::stats_demands(s, prog, d, dispatch, out);
+    lsvk::stats_demands(s, prog, d, dispatch, out);
 }
-bool draw_glue::mesh_args_rewrite_on() { return mkwvk::mesh_args_rewrite_on(); }
-uint64_t draw_glue::fallback_count_bytes(const DrawArgs& d) { return mkwvk::fallback_count_bytes(d); }
-uint64_t draw_glue::indirect_bytes(const DrawArgs& d) { return mkwvk::indirect_bytes(d); }
-uint64_t draw_glue::index_bytes(const DrawArgs& d) { return mkwvk::index_bytes(d); }
-uint64_t draw_glue::mesh_args_bytes(const DrawArgs& d) { return mkwvk::mesh_args_bytes(d); }
-uint64_t draw_glue::mesh_rewrite_bytes(const DrawArgs& d) { return mkwvk::mesh_rewrite_bytes(d); }
-void draw_glue::seg_lost(const char* what, uint64_t prog, uint64_t gpu, uint64_t size) { mkwvk::seg_lost(what, prog, gpu, size); }
-} // namespace mkwvk
+bool draw_glue::mesh_args_rewrite_on() { return lsvk::mesh_args_rewrite_on(); }
+uint64_t draw_glue::fallback_count_bytes(const DrawArgs& d) { return lsvk::fallback_count_bytes(d); }
+uint64_t draw_glue::indirect_bytes(const DrawArgs& d) { return lsvk::indirect_bytes(d); }
+uint64_t draw_glue::index_bytes(const DrawArgs& d) { return lsvk::index_bytes(d); }
+uint64_t draw_glue::mesh_args_bytes(const DrawArgs& d) { return lsvk::mesh_args_bytes(d); }
+uint64_t draw_glue::mesh_rewrite_bytes(const DrawArgs& d) { return lsvk::mesh_rewrite_bytes(d); }
+void draw_glue::seg_lost(const char* what, uint64_t prog, uint64_t gpu, uint64_t size) { lsvk::seg_lost(what, prog, gpu, size); }
+} // namespace lsvk

@@ -21,7 +21,7 @@ float clamp(float x, float lo, float hi) { return std::clamp(x, lo, hi); }
 float max(float a, float b) { return std::max(a, b); }
 #include "cut/turf_shader_fns.inc"
 
-namespace mkwvk::cxx_escape {
+namespace lsvk::cxx_escape {
 void spawn_needed(const char*, void(*)()) {}
 }
 namespace headset {   // (Third person's stamp, as vk_headset.h has it: the cut's job carries one)
@@ -195,9 +195,9 @@ TEST_CASE("the fade, the footprints, the budget's rings, the presets and the aut
         }
         return count;
     };
-    constexpr float fade_start = mkwvk::sim_turf_population::max_fade_start / 100.0f;
+    constexpr float fade_start = lsvk::sim_turf_population::max_fade_start / 100.0f;
     static_assert(fade_start == 0.43f);
-    pc.fade_power = mkwvk::sim_turf_population::applied_fade_power(1);
+    pc.fade_power = lsvk::sim_turf_population::applied_fade_power(1);
     const uint near_fade = requested(0.06f);
     const uint far_fade = requested(fade_start);
     CHECK((near_fade < far_fade * 4 / 5));
@@ -219,7 +219,7 @@ TEST_CASE("the fade, the footprints, the budget's rings, the presets and the aut
     CHECK((blade_count(footprint_density(40.0f, smallest), 0) == 5));
     CHECK((blade_count(footprint_density(0.0f, smallest), dither_bins - 1) == 0));
     CHECK((blade_count(footprint_density(0.0f, half_radius), dither_bins - 1) == 0));
-    using mkwvk::sim_turf_population::max_blades_per_patch;
+    using lsvk::sim_turf_population::max_blades_per_patch;
     pc.quota = max_blades_per_patch;
     pc.fade_start_fraction = fade_start;
     CHECK((blade_count(footprint_density(density_at(fade_start), full_radius), 0) == 150));
@@ -250,12 +250,12 @@ TEST_CASE("the fade, the footprints, the budget's rings, the presets and the aut
             first += counts[ring];
         }
     }
-    using mkwvk::sim_turf_population::AutoFade;
-    using mkwvk::sim_turf_population::Limits;
+    using lsvk::sim_turf_population::AutoFade;
+    using lsvk::sim_turf_population::Limits;
     constexpr Limits roomy{34'000'000, 35'000'000, 36'000'000};
     static_assert(roomy.capacity() == 34'000'000);
     constexpr uint32_t limit = 65'535;
-    using namespace mkwvk::sim_turf_population;
+    using namespace lsvk::sim_turf_population;
     static_assert(default_settings.density == 55 && default_settings.reach == 41 && default_settings.fade_start == 0);
     constexpr auto off = preset_settings(0, {70, 57, 12});
     static_assert(off.density == 0 && off.reach == 57 && off.fade_start == 12);

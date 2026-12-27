@@ -10,7 +10,7 @@
 #include "vk_gprof.h"
 #include "vk_work.h"   // (after the others: its timestamps go through RX_VK_RECORDER with the commands around them)
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 constexpr int kSlots = 48;                // (vk_replay.cpp's kRecordings)
@@ -109,7 +109,7 @@ void gprof_begin_recording(int slot, VkCommandBuffer cmd, VkCommandBuffer upload
         st.outer = st.run = -1;
         // (not the macro: its glue span would time itself; the recorder's packer, so it stays in order with the commands around
         // it. An upload command buffer that is not sent resets nothing: its dirty stands)
-        if (st.dirty) ::mkwvk::rec::rx_vkCmdResetQueryPool(st.cmd, pool, st.base, st.dirty);
+        if (st.dirty) ::lsvk::rec::rx_vkCmdResetQueryPool(st.cmd, pool, st.base, st.dirty);
         st.nq = 0;
     }
 }
@@ -280,4 +280,4 @@ void gprof_report(int frames) {
     acc_frames = 0;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

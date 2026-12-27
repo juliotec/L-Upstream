@@ -17,7 +17,7 @@ why = "the preparing's time a light frame is the memory mod's texture_ahead_us s
 # and the lookup before init(&vk_host))
 [[rule]]
 file = "host/rx_backend.c"
-has = ['GetProcAddress(m, "mkwvk_texture_decode")', "? -3 : -2"]
+has = ['GetProcAddress(m, "lsvk_texture_decode")', "? -3 : -2"]
 why = "the decoder is taken when the back end loads; -2 before then, -3 when there is none"
 
 [[rule]]

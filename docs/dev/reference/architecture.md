@@ -34,7 +34,7 @@ flowchart TD
     lifted <--> rt
     lifted -->|SVCs, HLE calls, NVN2 calls| host
     host -->|game_call, the guest's callbacks| lifted
-    host -->|"the op streams at each queue submit (MkwVkHost / MkwVkRenderer)"| vk
+    host -->|"the op streams at each queue submit (LsVkHost / LsVkRenderer)"| vk
 ```
 
 The lineage: mkw-recomp (Mario Kart World) supplied the first lifter, runtime, NVN2 layer and Vulkan back end, and
@@ -213,8 +213,7 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   `process_vm_readv`, or `/proc/self/mem` under the game's sandbox, on older kernels, for a run that fails, or with
   `HOS_CODE_WARM_COPY=1`). Its `code:` line in the log, once a minute, says how much code it keeps, what a pass
   costs and which way it touched.
-- **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone. For example, MKW's
-  hooks check `hos_game_is_mkw`.
+- **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone.
 
 ### The renderer
 
@@ -250,8 +249,8 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   wherever Auto's mode is safe, that makes the driver's calls for the replay and ends and submits each part it hands
   over; and a presenter thread ([threads.md](threads.md)).
 - `gpu/vk` is the only renderer. Without a usable Vulkan nothing is drawn, and the log says "no renderer".
-- The interface between the host and the renderer is `MkwVkHost` / `MkwVkRenderer` in
-  [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Its version, `MKWVK_API_VERSION`, is a hash of that header and every
+- The interface between the host and the renderer is `LsVkHost` / `LsVkRenderer` in
+  [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Its version, `LSVK_API_VERSION`, is a hash of that header and every
   header of the tree it includes (`game/game.h` with the settings snapshot and `game/settings_caps.h`,
   `gpu/render/rx_nvn.h`), which the builder computes and gives to the two files that compare it (`host/rx_backend.c`,
   `gpu/vk/vk_main.cpp`). Any change to those headers is a new version with no number to bump, and two changes to the
@@ -265,8 +264,8 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   shapes and stb_truetype glyphs on its lists, its textures copied in on the present's own command buffer as only the
   rects that changed, its colours made the target's (linear for an sRGB view, HDR10 at the paper white, the Colour
   vision mode's correction). No UI library: the menu's pages are game-ui's ([UI's draw list](ui-draw-list.md)).
-- The host publishes small samples that the renderer reads, such as the pointer (`MkwVkPointer`,
-  `host/display_pointer.h`) and the frame's jitter (`MkwVkJitter`). Each sits behind a short lock of its own. The
+- The host publishes small samples that the renderer reads, such as the pointer (`LsVkPointer`,
+  `host/display_pointer.h`) and the frame's jitter (`LsVkJitter`). Each sits behind a short lock of its own. The
   renderer never calls the window system for them, and no window call runs while one of those locks is held.
 
 Why Vulkan: the game draws its detailed geometry with NVN2 task and mesh programs, which `VK_EXT_mesh_shader` runs as
@@ -442,7 +441,7 @@ storing as the texels go in: a page the CPU wrote since the drawing keeps the CP
 mark or a capture not taken yet, asked right before the page is written and again right after, and the texels go in by
 compare-and-swap, 16 bytes at a time (`memory_publish`, `gpu/vk/guarded_write.h`). A mark can be older than the drawing:
 one the replay's collection set again on a page no capture has scanned yet, or the renderer's own. Those have a value of
-their own (`MkwVkHost.mark_older`), which any store of the game's replaces: an eviction leaves such a page alone, while a
+their own (`LsVkHost.mark_older`), which any store of the game's replaces: an eviction leaves such a page alone, while a
 texture written back because the game is about to read it goes in, unless the mark is a store's that was found after the
 drawing was recorded, and until the next capture takes the mark. Host code that writes more than a page of guest memory
 for the game marks it before its first byte as well as after its last (`hos_writing`, `host/hos.h`;
@@ -494,7 +493,7 @@ you which rule broke and on which page.
 |---|---|
 | `take_open`, `collect_open` | A capture is taken, and written pages are collected, only between recordings |
 | `seq_mismatch` | Each submission takes the capture its own submit made (`takes not paired` counts paths the check does not cover) |
-| `live reads` | Nothing the replay reads comes from live guest memory ([rule 2](#rules-from-mkw)), broken down by why no capture had the page. It counts only the pages a mirror sync copies, on every GPU. A replay read that finds no capture for its page (`memory_read_as_submitted`, `vk_memory.cpp`) takes the live page without being counted here, and what the GPU reads from a pool without a mirror is not seen here either |
+| `live reads` | Nothing the replay reads comes from live guest memory ([rule 2](#replay-rules)), broken down by why no capture had the page. It counts only the pages a mirror sync copies, on every GPU. A replay read that finds no capture for its page (`memory_read_as_submitted`, `vk_memory.cpp`) takes the live page without being counted here, and what the GPU reads from a pool without a mirror is not seen here either |
 | `gen_back` | The 64-bit page generation counter only goes up |
 | `sync_over_gpu`, `sync_over_gpu_only` | Candidates only: a mirror sync copied over a page the GPU wrote. The check reads the page back. `replaced` means a word went back to its previous value, which is either a loss or the CPU resetting a counter, and the bytes cannot tell those apart. `on a page no CPU write made dirty` is the certain part: a real loss |
 | `pages late at the replay` | Not a break. These are pages the replay found late (`RX_VK_LATE_AT_REPLAY`, on). Use `=0` to A/B against the behaviour without it |
@@ -584,7 +583,7 @@ Some rules are keyed on a fact that may be the wrong one, and settling each need
 - **Small-card sizes**, such as the mirrors' third of VRAM on a 4 GB card.
 - **The worker counts' thresholds.**
 
-## Rules from MKW
+## Replay rules
 
 These rules come from mkw-recomp. The code that keeps each one carries a `// doc:` comment pointing here, so
 read the rule before you simplify that code.
@@ -750,14 +749,14 @@ list](ui-draw-list.md). The channel, its caps and its elements are [game/DESIGN.
 UI in Rust"). These rules keep the threads apart and the game untouched when no mod has a UI.
 
 1. **The renderer reads one frame that never changes.** Once a present, on the thread that presents, `ui_tick` hands
-   the input over and takes the frame back (`MkwVkHost.ui_present`, version 64: `game/game.h` `game_ui_present`); the
+   the input over and takes the frame back (`LsVkHost.ui_present`, version 64: `game/game.h` `game_ui_present`); the
    frame is the host's until the next call, and no pointer into it is kept past that call. The Mods tab is a mod's UI
    too (the mods-tab system mod, over `longshot/mods-host`).
 2. **Nothing without a mod UI.** With no mod that has mounted anything the frame is empty: nothing is uploaded or drawn,
    and nothing of the UI service is made before a mod's first commit (gate 5, [parity-gates.md](parity-gates.md)).
 3. **A focused mod window holds the game's input back as the menu does, and the menu stays on top.** While the last
-   frame says a window has the focus (`MKW_UI_OUT_FOCUS`, unless it passes the input on: `ui_captures_input`), its
-   keys are the window's: the menu, which reads its own keys before UI takes the rest (`MkwVkHost.ui_begin`, then
+   frame says a window has the focus (`LS_UI_OUT_FOCUS`, unless it passes the input on: `ui_captures_input`), its
+   keys are the window's: the menu, which reads its own keys before UI takes the rest (`LsVkHost.ui_begin`, then
    `take_key_press`), leaves Esc to a window with the focus, so Esc closes the window instead of opening the menu. F1, Insert and the controller's
    menu button still open the menu, which then has every input, and draws over the mods' HUD and windows.
 4. **The renderer never changes a mod's value.** It hands the player's input over; the game side's widgets decide, and
@@ -835,7 +834,7 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    aside after each run and compare it with the game files' index. No tool reads the file yet (the C era's `nx2/texture_index.py --check-log` is not in this tree): compare its
    sizes and hashes with those of `modcache/texture_hashes.txt` by hand.
 
-The renderer also exports `mkwvk_texture_decode` (`gpu/vk/texture_decode.cpp`, looked up by name by `host/rx_backend.c` when
+The renderer also exports `lsvk_texture_decode` (`gpu/vk/texture_decode.cpp`, looked up by name by `host/rx_backend.c` when
 the back end loads, given to the game side as `hos_texture_decode`): level 0 of a BNTX texture made RGBA8 on the CPU for an
 upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own BC1 to BC5 and BC7 ones (`gpu/vk/tests/texture/texture_decode.cpp`).
 8. **The packs may change while the game runs.** A replacement has an id, one for its bytes and its image (path, size and
@@ -855,7 +854,7 @@ and publishes each effect as a `GAME_PASS_SHADER` pass of `game_post_passes` (`l
 them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`, plain C, no Vulkan) and draws them
 (`gpu/vk/vk_effects.cpp`); `gpu/vk/tests/fx/` checks them.
 
-1. **No effect, nothing runs.** `fx_poll` (once a present, beside `temporal_idle`) asks `game_post_passes` (MkwVkHost
+1. **No effect, nothing runs.** `fx_poll` (once a present, beside `temporal_idle`) asks `game_post_passes` (LsVkHost
    version 55) and, until a mod's effect has been listed once, only compares the list's generation. The dispatch path asks `fx_any()`, one relaxed load, before it looks for the upscale's picture
    or input; `upscale_picture` is looked for only with FSR 3.1 interpolation, ReShade, an effect on or a world layer to
    draw. `RX_VK_FX=0` keeps every effect off for an A/B.
@@ -870,7 +869,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    recursion. The renderer never compiles GLSL: the mod's author does, with the pinned glslang (docs/modding/tools.md), and `-g` keeps the
    source, which the game side compares with the mod's `.glsl`. The renderer copies a shader's words and params out of
    the game side's list as it takes it (the list is valid only until its generation has changed twice).
-3. **The points are the gameplay upscale's.** Before it: the network's input (`fx_run(..., MKWVK_FX_BEFORE_UPSCALE)` ahead
+3. **The points are the gameplay upscale's.** Before it: the network's input (`fx_run(..., LSVK_FX_BEFORE_UPSCALE)` ahead
    of every stand-in in the dispatch path), square-root encoded, decoded for the shader and encoded again. After it:
    `finish_upscale_picture`, on every path that writes the picture (FSR 3.1's, the temporal chain's, the TAAU
    stand-in's, the network's own dispatch, the upscale stub's), **before** ReShade's and `framegen_hud_before`, so frame
@@ -898,7 +897,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    last back in the picture's format, finite and not below 0. Full barriers around them, `texture_written` after, and the
    draw path's binds made again (`bound().reset()`, `descriptors_disturbed`).
 5. **GPU time is measured, capped and reported.** Two timestamps around each effect's pass, read back at the present
-   without waiting (a ring of 4 an effect); over `MKWVK_FX_BUDGET_US` (2 ms, `RX_VK_FX_BUDGET_US`) averaged over 8 frames,
+   without waiting (a ring of 4 an effect); over `LSVK_FX_BUDGET_US` (2 ms, `RX_VK_FX_BUDGET_US`) averaged over 8 frames,
    or 8 times it in one frame, the effect is stopped for the session. Each effect's state, its GPU time and why it stopped
    go to the game side through `game_post_report` when they change (its time every 60 presents), which the mod reads with
    `info()`. Its pipeline is let go on the GPU timeline, as everything retired is.
@@ -907,7 +906,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    session (`LS_ACTION_EFFECT`, `fx_player_set`): off, it is not drawn and the mod is told it is
    waiting; the page's help gives the mod's effects' GPU time beside its script's.
 7. **Output effects run at present, after everything the game draws.** `gfx.outputEffect`'s effects are listed as
-   `GAME_PASS_OUTPUT_FX` entries at `GAME_PASS_PRESENT` (MkwVkHost version 58), one entry a pass under the effect's id,
+   `GAME_PASS_OUTPUT_FX` entries at `GAME_PASS_PRESENT` (LsVkHost version 58), one entry a pass under the effect's id,
    each with its `GameOutStep` (its image's size and format, what it samples at bindings 0 to 3, the params the renderer
    fills). The window's scaling (`vk_framegen.cpp` `framegen_scale`, from the window's present, frame generation's
    display thread and the headless captures) takes them for the SDR picture, after the scaling and the sides, with the
@@ -921,7 +920,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    `hdr_encode` pass as before. The template's check allows their passes' extra samplers (`FxShaderInfo.inputs`);
    `gfx.effect`'s keep the picture alone. `fx_output_on()` (a relaxed load) is all present asks with none. Each
    present tells them whether the frame drew the game's 3D world (the game side's: the scene system mod watches
-   the world's program with `gfx.programs`, `MkwVkHost.wide_sides`, version 73; `wide_sides_tick`'s `world_now`): the `worldDrawn` param, and an effect's `when`
+   the world's program with `gfx.programs`, `LsVkHost.wide_sides`, version 73; `wide_sides_tick`'s `world_now`): the `worldDrawn` param, and an effect's `when`
    (`GAME_OUT_WORLD`, `GAME_OUT_NO_WORLD`) leaves it out of the frames without or with it. An effect's split (`GamePass.split`, version 61,
    `Effect.setSplit`) draws its last pass right of the line only, and left of it the picture it was given, through
    `fx_copy.frag` in the same rendering: a live before/after for `longshot/ui`'s `Compare`, at no extra pass. An effect's nits are RGBA16F, or RGBA32F (`GamePass.hdr`
@@ -955,7 +954,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
 What the mods ask of the renderer's handling of the game's own programs (`gfx.programs`, #2434: the game features that
 were the renderer's, such as the shadows' bias, the menus' sides, move into system mods on these).
 The game side keeps the hooks (`api::services::gfx_programs`) and publishes them whole as `game_program_hooks`
-(`longshot-game::programs`, MkwVkHost version 72; the history blend 73; the world's composite 101); the renderer takes them into `gpu/vk/program_hooks.h`'s table
+(`longshot-game::programs`, LsVkHost version 72; the history blend 73; the world's composite 101); the renderer takes them into `gpu/vk/program_hooks.h`'s table
 (plain C++, no Vulkan, `tests/program_hooks_test.cpp`) once a present in `program_hooks_poll`, and the draw path asks it.
 
 1. **The renderer knows no program.** A hook names a program by its key; what the key is, is the mod's. Nothing in
@@ -1002,7 +1001,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    `program_is_world_composite` where the opaque world is lit and the fog goes over it.
 5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
    the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
-   the host (`MkwVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
+   the host (`LsVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
    (`settings/options.h scene_rgba16f`), and where the ray tracing parts do (`rt::scene_format`,
    [ray tracing](ray-tracing.md#hdr)).
 
@@ -1210,7 +1209,7 @@ the shapes, the mods' glTF models (rule 8).
    no cell, an HDR window, a format without 8 bits a channel or `RX_VK_WORLD=0` draws it over the picture as `hide`.
 8. **Models are meshes copied once, checked, and drawn first with a depth of their own.** A mod's glTF model is read and
    checked on the game side (`content::assets::gltf` on `api::services::models`' reader thread: every offset, count and
-   index, its caps) and published with the shapes, the same generation, as its own list (`game_world_models`, MkwVkHost
+   index, its caps) and published with the shapes, the same generation, as its own list (`game_world_models`, LsVkHost
    version 56: each model a transform, a tint and its mesh). The poll copies each mesh once by its id
    (`world_models::make`) and checks it again (every index below its vertices, every part inside its indices, every
    texture's size: nothing the GPU reads is out of range whatever the list says; a bad mesh is kept as bad, never
@@ -1250,8 +1249,8 @@ reads it at the game side's start (`content::textures::recipe` checks it), befor
    pixels a job); a thread of their own (`lsmod-upscale`, `longshot-game::textures`) reads level 0 of each from the
    file the game is served for it (a mod's file in the game's place is what is upscaled), has the renderer's decoder
    make it RGBA8 on that thread, and writes `in/<file>/<name>.png`, then `job.json` last, each texture with its `"in"`
-   (`api::textures::write_job`). The decoder is `gpu/vk/texture_decode.cpp`'s `mkwvk_texture_decode`, an export the
-   host looks up by name as `mkwvk_close_asked` is, as soon as it loaded the module, and gives the game side as
+   (`api::textures::write_job`). The decoder is `gpu/vk/texture_decode.cpp`'s `lsvk_texture_decode`, an export the
+   host looks up by name as `lsvk_close_asked` is, as soon as it loaded the module, and gives the game side as
    `hos_texture_decode`. Values as stored (no sRGB conversion), one channel as grey, two as red and green. A format it
    does not take is left out of the job. `in/sources.txt` holds each picture's served file (path, size, time): a later
    start makes only what changed, and none without a recipe whose job is not done (gate 5). With no decoder (the
@@ -1268,7 +1267,7 @@ and each setting goes where its declaration's `place` says (`view.ts` `laidOut`)
 The renderer knows no menu. Whether it is open, and every way it opens and closes, is the game's (`api`
 `services/menu_input.rs`: its keys, the controller's button, the page's Back, the held close, a permission prompt, debug
 pages, the compact key, the test script), and so is the hosted page ([settings declarations](settings-declarations.md#hosting-the-menus-frame)).
-Each present the renderer calls `MkwVkHost.ui_begin` before it takes the UI's keys (`game_ui_begin`: whether the game's
+Each present the renderer calls `LsVkHost.ui_begin` before it takes the UI's keys (`game_ui_begin`: whether the game's
 page has every input, and which keys are the game's), hands the input to `ui_present`, where the game says what is
 hosted and reads the page's answer, and draws the frame it gets back. The state is one `Mutex`: presents come one at a
 time, and the game's and the control bridge's threads read it or ask it to hold or close.
@@ -1288,7 +1287,7 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   takes a restart or is read once for the run (`gpu/vk/settings/settings.h`). A feature's file of `gpu/vk/settings/`
   registers an applier (`ON_SETTINGS`) only for an effect run when a value moves, or a value the renderer holds itself
   (`take_setting`, into `settings/options.h`'s `Options`: a preview in trial, a lock); `apply_settings_snapshot`
-  (`MkwVkRenderer.settings_apply`) runs them, and `settings_init` runs every applier once first, taking the values with
+  (`LsVkRenderer.settings_apply`) runs them, and `settings_init` runs every applier once first, taking the values with
   no effect (the start pass, `settings_reg::starting()`).
 - **Settings flow one way.** The game makes every rule (`longshot-game` `engine_rules.rs`: the Quality presets, Custom,
   Auto (this PC)'s choice at a start, its Render resolution for the upscaler that runs and its tuning in play, a
@@ -1310,14 +1309,14 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   file where they part takes the Aspect ratio its size draws once the monitor is known (`longshot-game`
   `settings_now.rs` `pair_aspect_output`): a 16:9 size with the monitor's shape is never rewritten, so it follows the
   monitor each run starts on, and the closed Output resolution row shows the picture drawn (`settings_host.rs`
-  `output_closed_text`: the list's label less "Native", which stays in the open list). The renderer asks the host for the run's picture size (`MkwVkHost.output_picture`).
+  `output_closed_text`: the list's label less "Native", which stays in the open list). The renderer asks the host for the run's picture size (`LsVkHost.output_picture`).
 - **The renderer says why in codes.** A setting it locks (`RENDERER_LOCK`) and an upscaler it does not offer come back as a
   reason code (`not_dlss`, `fsr4:3`), which the game turns into the menu's text (`api` `services/renderer_reasons.rs`).
 - **What only the renderer knows goes back** as its capabilities (`LsCapabilities`: the GPUs, the upscalers that run,
   each setting it locks and why) and its status (`LsRendererStatus`, [`game/settings_caps.h`](../../../game/settings_caps.h)).
   A button of the renderer's (Bug report, the ReShade rescan...) is pressed by its key (`RENDERER_ACTION`). Save my
   pipeline list is the game's (`longshot-game` `pipeline_share.rs`): the renderer writes its list out and gives the
-  GPU's facts (`MkwVkRenderer.pipeline_list`).
+  GPU's facts (`LsVkRenderer.pipeline_list`).
   The facts it reports (Auto's choice and this PC's fingerprint, `low_spec`, `auto_preset_off`, the start's size, the
   devices' ids; `auto_load`, what it measured in play) the game takes at
   its frame (`settings_now.rs` `take_facts`).

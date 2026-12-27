@@ -5,7 +5,7 @@
 #include "gpu/vk/pre_bloom.h"
 #include "gpu/vk/upscaler_rows.h"
 #include "std_all.h"
-namespace pb = mkwvk::pre_bloom;
+namespace pb = lsvk::pre_bloom;
 
 // One pass of a frame, as vk_temporal.cpp temporal_pre_bloom sees it: a draw into the scene ('D') or one that reads it ('R',
 // with its program)
@@ -105,7 +105,7 @@ TEST_CASE("DLAA before the bloom: where in the frame it runs") {
     // ---- the menu's DLAA before the bloom row (upscaler_rows.h): changeable at DLAA alone (DLSS's other modes draw the
     // scene smaller than DLSS's picture) ----
     {
-        namespace ur = mkwvk::upscaler_rows;
+        namespace ur = lsvk::upscaler_rows;
         CHECK_MESSAGE((!ur::pre_bloom_fixed(ur::DLSS, true)), "changeable: fixed 100% DLSS (DLAA)");
         CHECK_MESSAGE((ur::pre_bloom_fixed(ur::DLSS, false)), "fixed: DLSS below Native");
         CHECK_MESSAGE((ur::pre_bloom_fixed(ur::FSR4, true)), "fixed: non-DLSS at 100%");

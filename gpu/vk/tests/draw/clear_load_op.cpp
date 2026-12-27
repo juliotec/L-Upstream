@@ -9,7 +9,7 @@
 #include "check.h"
 #include "src_rules.h"
 #include "gpu/vk/mac_paths.h"   // (kMacPaths: the MeshBatch gates of end_pass and the clears)
-using mkwvk::kMacPaths;
+using lsvk::kMacPaths;
 #include <vulkan/vulkan_core.h>
 #include <algorithm>
 #include <atomic>

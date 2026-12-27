@@ -68,7 +68,7 @@ TEST_CASE("Alt alone, a WM_SYSKEYDOWN, is a press for Fast-forward: once, and as
 }
 
 TEST_CASE("only a taken press repeats") {
-    mkwvk::ui_keys::HeldRepeats refused, accepted;
+    lsvk::ui_keys::HeldRepeats refused, accepted;
     const int64_t t = 1000000000LL;
     row_mode = 0, pad_count_now = 1, win_keydown(VK_UP);
     CHECK(!refused.tick(take() == VK_UP, true, t));

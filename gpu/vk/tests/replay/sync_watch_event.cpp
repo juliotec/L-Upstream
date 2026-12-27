@@ -12,7 +12,7 @@
 
 static std::atomic<int> failures{0};
 #define EXPECT(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); failures++; } } while (0)
-namespace mkwvk {
+namespace lsvk {
 int GetCurrentThread() { return 0; }
 void SetThreadDescription(int, const wchar_t*) {}
 std::atomic<int> sleeps{0};
@@ -123,8 +123,8 @@ template <class F> bool until(int ms, F f) {
 void asleep_idle(int64_t n = 1) { EXPECT(until(2000, [n] { return st_watch_waits[0].load() >= n; })); }
 void asleep_timed(int64_t n = 1) { EXPECT(until(2000, [n] { return st_watch_waits[1].load() >= n; })); }
 void sleep_to(Clock::time_point t) { std::this_thread::sleep_until(t); }
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 static int run_case(const char* name) {
     const std::string c = name;
     if (c == "idle") {
@@ -140,7 +140,7 @@ static int run_case(const char* name) {
         EXPECT(looks == 0);
         EXPECT(until(3000, [] { return drains.load() == 1; }));
         EXPECT(ms_between(ns_of(t0), drain_ns) >= 599 && looks == 1);
-        EXPECT(mkwvk::st_watch_kicks.load() == 1);
+        EXPECT(lsvk::st_watch_kicks.load() == 1);
     } else if (c == "signal") {
         hold = 5000;
         start_watch();
@@ -230,7 +230,7 @@ static int run_case(const char* name) {
     } else if (c == "threaded") {   // (the watch never started: Threaded rendering's job loop calls update_blocked too)
         for (int i = 0; i < 50; i++) stop(1), signal(), go(1);
         stop(1, true), stop(2), signal();
-        EXPECT(mkwvk::st_watch_kicks.load() == 0 && blocked_since_ns.load() == 0);
+        EXPECT(lsvk::st_watch_kicks.load() == 0 && blocked_since_ns.load() == 0);
     } else if (c == "off") {
         switch_on = false;
         start_watch();
@@ -238,7 +238,7 @@ static int run_case(const char* name) {
         EXPECT(sleeps >= 5 && looks == 0);
         hold = 5000;
         stop(1), signal(), stop(2, true);
-        EXPECT(mkwvk::st_watch_kicks.load() == 0 && blocked_since_ns.load() == 0);
+        EXPECT(lsvk::st_watch_kicks.load() == 0 && blocked_since_ns.load() == 0);
     } else {
         std::fprintf(stderr, "no such case: %s\n", c.c_str());
         failures++;

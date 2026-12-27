@@ -12,7 +12,7 @@
 #include "crash_markers.h"
 #include "precompile_save.h"
 
-namespace mkwvk {
+namespace lsvk {
 std::string dir, fate;
 std::atomic<bool> halt{false}, prep_running{false}, working{false}, ending{false};
 struct Event {
@@ -119,10 +119,10 @@ bool libraries_alone(void (*progress)(size_t done, size_t total)) {   // (prepar
 #include "cut/qnc_libraries.inc"
   return true;
 }
-}   // namespace mkwvk
+}   // namespace lsvk
 
-extern "C" void mkwvk_close_asked(void) {   // (as vk_main.cpp has it: the stop and the files as they are, the rest stand-ins)
-  using namespace mkwvk;
+extern "C" void lsvk_close_asked(void) {   // (as vk_main.cpp has it: the stop and the files as they are, the rest stand-ins)
+  using namespace lsvk;
 #include "cut/qnc_markers_close.inc"
   ();
   slow("the close's other parts");   // (the caches' saves, FSR 4's and DLSS's close: each can take time)
@@ -132,41 +132,41 @@ extern "C" void mkwvk_close_asked(void) {   // (as vk_main.cpp has it: the stop 
 static int run_case(const char* name) {   // ("<folder>|<step>|<fate>")
   const std::string c = name;
   const size_t a = c.find('|'), b = c.find('|', a + 1);
-  mkwvk::dir = c.substr(0, a);
+  lsvk::dir = c.substr(0, a);
   const std::string step = c.substr(a + 1, b - a - 1);
-  mkwvk::fate = c.substr(b + 1);
+  lsvk::fate = c.substr(b + 1);
   static std::atomic<bool> returned{false};
   const auto run = [step] {
-    if (step == "precompile") mkwvk::precompile();
-    else if (step == "warm") mkwvk::warm();
-    else if (step == "predict") mkwvk::predict();
-    else if (step == "libraries") mkwvk::libraries_alone(nullptr);
+    if (step == "precompile") lsvk::precompile();
+    else if (step == "warm") lsvk::warm();
+    else if (step == "predict") lsvk::predict();
+    else if (step == "libraries") lsvk::libraries_alone(nullptr);
     else std::_Exit(1);
     returned.store(true);
-    mkwvk::SetEvent(mkwvk::prep_ended);   // (prepare_with_screen's worker, once the steps return)
+    lsvk::SetEvent(lsvk::prep_ended);   // (prepare_with_screen's worker, once the steps return)
   };
-  if (mkwvk::fate == "through" || mkwvk::fate == "crash") {
+  if (lsvk::fate == "through" || lsvk::fate == "crash") {
     run();
     return 0;
   }
-  if (mkwvk::fate == "kill") {   // (ended from outside while the step works, no quit asked: End task, kill -9, power cut)
+  if (lsvk::fate == "kill") {   // (ended from outside while the step works, no quit asked: End task, kill -9, power cut)
     std::thread(run).detach();
-    while (!mkwvk::working.load() && !returned.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    while (!lsvk::working.load() && !returned.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     std::_Exit(9);
   }
   // A quit: the step at work on its thread and the close on another (the window's, the control socket's), then the
   // process ends at once, as ExitProcess does (host/posix/win32_posix.c: fflush(NULL), _exit)
-  mkwvk::prep_running.store(mkwvk::fate != "quit");   // (the start-up screen's: the close stops the workers and waits)
+  lsvk::prep_running.store(lsvk::fate != "quit");   // (the start-up screen's: the close stops the workers and waits)
   std::thread(run).detach();
-  while (!mkwvk::working.load() && !returned.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  if (mkwvk::fate.rfind("quit-killed", 0) == 0) {
+  while (!lsvk::working.load() && !returned.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  if (lsvk::fate.rfind("quit-killed", 0) == 0) {
     // (the close on the window's thread, which does not answer meanwhile: the player quits again, Force Quit or End task,
     // and the process ends there, from outside: nothing more of the close runs)
-    std::thread(mkwvk_close_asked).detach();
-    while (!mkwvk::ending.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::thread(lsvk_close_asked).detach();
+    while (!lsvk::ending.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     std::_Exit(9);
   }
-  mkwvk_close_asked();
+  lsvk_close_asked();
   std::fflush(nullptr);
   std::_Exit(0);
 }
@@ -256,13 +256,13 @@ TEST_CASE("every close path calls the close first; the close puts the files back
     CHECK(calls > 0);
   }
   CHECK(src_has(src_block(read_repo_file("host/hos_close.c"), "void hos_window_closed_exit(void) {"), "ExitProcess(0);"));
-  CHECK(src_has(src_block(read_repo_file("host/rx_backend.c"), "void rx_close_asked(void) {"), "\"mkwvk_close_asked\""));
+  CHECK(src_has(src_block(read_repo_file("host/rx_backend.c"), "void rx_close_asked(void) {"), "\"lsvk_close_asked\""));
   // (the close's first statement, past its using-directive and comments)
-  std::stringstream close(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void mkwvk_close_asked(void) {"));
+  std::stringstream close(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void lsvk_close_asked(void) {"));
   std::string first;
   for (std::string l; std::getline(close, l);) {
     l.erase(0, l.find_first_not_of(" \t"));
-    if (l.empty() || l[0] == '{' || l.rfind("//", 0) == 0 || l.rfind("using ", 0) == 0 || l.rfind("void mkwvk_close_asked", 0) == 0) continue;
+    if (l.empty() || l[0] == '{' || l.rfind("//", 0) == 0 || l.rfind("using ", 0) == 0 || l.rfind("void lsvk_close_asked", 0) == 0) continue;
     first = l;
     break;
   }

@@ -9,7 +9,7 @@
 
 #include <vulkan/vulkan.h>
 
-namespace mkwvk::draw_overhead_lean {
+namespace lsvk::draw_overhead_lean {
 
 /// Parses RX_VK_DRAW_OVERHEAD_LEAN: unset/empty -> 1 (on), "check"/"2" -> 2, "0"/"off"/"false"/"no" -> 0, else 1.
 inline int parse_mode(const char* e) noexcept {
@@ -163,4 +163,4 @@ inline bool legacy_unbindable_image(const VkWriteDescriptorSet* writes, size_t c
     return true;
 }
 
-} // namespace mkwvk::draw_overhead_lean
+} // namespace lsvk::draw_overhead_lean

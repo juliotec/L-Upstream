@@ -6,7 +6,7 @@
 #include "gpu/vk/vk_progress.h"
 #include "std_all.h"
 #include <regex>
-using namespace mkwvk;
+using namespace lsvk;
 TEST_CASE("the start-up screen's counts, time left from the recent rate, its wording and its one bar") {
     CHECK(with_commas(0) == "0");
     CHECK(with_commas(999) == "999");
@@ -186,7 +186,7 @@ TEST_CASE("a windowed start prepares behind the screen, a close stops the worker
     const std::string screen = main_cpp.substr(p, s - p);
     src_has_all(screen, {"thread_stack::thread worker(", "thread_stack::thread painter(", "present_image(nullptr", "PeekMessageA", "dev.swap_resize.store",
                          "prepare_guess(", "bar.at(", "st.whole"});
-    src_has_all(main_cpp, {"void mkwvk_close_asked(void)", "prepare_stop();"});
+    src_has_all(main_cpp, {"void lsvk_close_asked(void)", "prepare_stop();"});
     for (const char* fn : {"bool prepare_run(", "bool warm_libraries(", "void predict_run(", "void precompile_run("}) {
         CAPTURE(fn);
         CHECK(src_count(fn_body(draw, fn), "prepare_stopped()") >= 2);

@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <fstream>
 
-namespace pr = mkwvk::perf_report;
+namespace pr = lsvk::perf_report;
 namespace fsys = std::filesystem;
 
 /* stand-ins for what perf_report.cpp gives these functions */
@@ -20,19 +20,19 @@ static int post_status = 429, posts = 0;
 static void logf(const char*, ...) {}
 static bool organized_game() { return false; }
 
-/* the host's table as far as send_summary reads it (vk_api.h MkwVkHost, version 51's builder_perf_send): the builder
+/* the host's table as far as send_summary reads it (vk_api.h LsVkHost, version 51's builder_perf_send): the builder
    posts every summary; the game starts no curl of its own */
 struct StubHost { std::uint32_t version; int (*builder_perf_send)(const char* path); };
 static int stub_send(const char*) { posts++; return post_status; }
 static const StubHost served{80, stub_send};
-namespace mkwvk { static const StubHost* host = &served; }
+namespace lsvk { static const StubHost* host = &served; }
 
-namespace mkwvk {
+namespace lsvk {
 #include "cut/perf_send.inc"
 }
-using mkwvk::send_summary;
-using mkwvk::send_pending;
-using mkwvk::write_summary;
+using lsvk::send_summary;
+using lsvk::send_pending;
+using lsvk::write_summary;
 
 
 static void queue(const char* name) {
@@ -54,11 +54,11 @@ TEST_CASE("the sender's keep, drop and retry") {
     logf("");
     for (const char* n : {"100.json", "200.json", "300.json"}) queue(n);
     /* no builder serves the game: nothing is posted (no curl of its own), every summary waits */
-    mkwvk::host = nullptr;
+    lsvk::host = nullptr;
     post_status = 200, posts = 0;
     send_pending();
     CHECK_MESSAGE(!(posts != 0 || left() != 3), "no builder: ? POSTs, ? summaries left (want 0, 3)");
-    mkwvk::host = &served;
+    lsvk::host = &served;
 
     post_status = 429, posts = 0;
     send_pending();

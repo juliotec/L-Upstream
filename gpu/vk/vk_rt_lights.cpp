@@ -10,7 +10,7 @@
 #include "vk_texture.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk::rt::lights {
+namespace lsvk::rt::lights {
 namespace {
 
 struct State {
@@ -61,4 +61,4 @@ VkBuffer grid(VkCommandBuffer cmd) {
     return S.buffer;
 }
 
-}   // namespace mkwvk::rt::lights
+}   // namespace lsvk::rt::lights

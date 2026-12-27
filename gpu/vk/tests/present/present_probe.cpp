@@ -372,7 +372,7 @@ TEST_CASE("the window's close") {
 }
 
 TEST_CASE("the window's close closes the probe before its first return") {
-  const std::string close = src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void mkwvk_close_asked(void) {");
+  const std::string close = src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void lsvk_close_asked(void) {");
   const size_t at = close.find("present_probe_close();"), out = close.find("return;");
   CHECK(at != std::string::npos);
   CHECK((out == std::string::npos || at < out));

@@ -1,4 +1,4 @@
-/* The host's allocations at the commit limit (host/mkw_glue.c, issue 333), around the real hos_out_of_memory and
+/* The host's allocations at the commit limit (host/host_glue.c, issue 333), around the real hos_out_of_memory and
    hos_alloc_failed cut out (cuts.toml alloc_wait): a fake malloc that fails as Windows' does at the limit, a
    clock that Sleep moves, a notice that is counted, and a hos_fatal that returns here. No game, window or GPU.
    Built twice on any host: -DFIXTURE_LINUX=0 runs the cut code's Windows side (GlobalMemoryStatusEx, page file wording),

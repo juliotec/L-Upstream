@@ -5428,7 +5428,7 @@ fn a_shadow_is_cut_out_under_its_box() {
     assert!((a - 0.7).abs() < 0.005, "70% compact: {a}");
 }
 
-/// The host's input as the renderer sends it (vk_ui.cpp: a pad's D-pad as nav bits with MKW_UI_IN_PAD, a key as its VK
+/// The host's input as the renderer sends it (vk_ui.cpp: a pad's D-pad as nav bits with LS_UI_IN_PAD, a key as its VK
 /// in `keys` and nav bits): the output's mode, which the Insert menu's controller bar follows (out::POINTER clear: the
 /// keys' or the pad's hints; out::PAD: the pad's).
 #[test]
@@ -5445,7 +5445,7 @@ fn the_output_says_the_last_inputs_mode_keys_pad_or_pointer() {
     assert_eq!(f & out::POINTER, 0, "a key: the keys' mode");
     assert_eq!(f & out::PAD, 0, "not the pad's");
     u.tick(&Input { pointer: [400.0, 300.0], flags: flag::POINTER_IN, ..Input::default() });
-    // (the pad's D-pad: nav bits, MKW_UI_IN_PAD)
+    // (the pad's D-pad: nav bits, LS_UI_IN_PAD)
     u.tick(&Input { pointer: [400.0, 300.0], nav: navb::UP, flags: flag::PAD, ..Input::default() });
     let f = u.core.output().flags;
     assert_eq!(f & out::POINTER, 0, "the pad: no pointer");

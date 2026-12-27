@@ -169,7 +169,7 @@ static int cache_replace(const char* from, const char* to) {
 #define rename cache_replace
 #endif
 #include "gpu/vk/pipeline_cache_file.h"
-using mkwvk::PipelineCacheFile;
+using lsvk::PipelineCacheFile;
 #ifdef _WIN32
 #undef FlushViewOfFile
 #undef MoveFileExW

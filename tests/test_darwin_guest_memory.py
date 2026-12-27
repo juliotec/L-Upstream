@@ -38,7 +38,7 @@ def function(source, marker):
 
 
 def prepare(root, out):
-    names = ("host/hos.h", "host/hos_main.c", "host/hos_mem.c", "host/hos_svc.c", "host/mkw_glue.c",
+    names = ("host/hos.h", "host/hos_main.c", "host/hos_mem.c", "host/hos_svc.c", "host/host_glue.c",
              "host/rx_backend.c", "host/nvn_native.c", "host/posix/win32_posix.c",
              "host/posix/darwin_mem.c", "host/posix/darwin_mem.h", "host/posix/darwin_guest_mem.c",
              "host/posix/darwin_fault.c", "host/posix/darwin_fault.h", "host/posix/windows.h",
@@ -163,7 +163,7 @@ static void *observe_commit(void *p, SIZE_T n, DWORD type, DWORD protect) {
 }
 #define VirtualAlloc observe_commit
 '''
-    guest += take("host/mkw_glue.c", "int hos_commit(") + "#undef VirtualAlloc\n"
+    guest += take("host/host_glue.c", "int hos_commit(") + "#undef VirtualAlloc\n"
     guest += "#define GUEST_SPACE HOS_GUEST_SPACE\nstatic int startup_stderr = -1;\nint hos_guest_memfd = -1;\n"
     guest += take("host/hos_main.c", "static int reserve_guest(")
     guest += take("host/hos_mem.c", "#if defined(_WIN32)", "/* nn::os::QueryMemoryInfo(")

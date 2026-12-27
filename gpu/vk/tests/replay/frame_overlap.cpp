@@ -7,7 +7,7 @@
 
 #include "std_all.h"
 
-using namespace mkwvk::frame_overlap;
+using namespace lsvk::frame_overlap;
 
 
 // (the rules hold at compile time too)

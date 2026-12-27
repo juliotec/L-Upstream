@@ -10,7 +10,7 @@
 #include <string>
 #include "cut/headset_controls.inc"
 #include "openxr_profiles.h"
-using namespace mkwvk::headset_controls;
+using namespace lsvk::headset_controls;
 #define RULE(what, ...) CHECK_MESSAGE((__VA_ARGS__), what)
 
 static bool path_chars(const std::string& s) {
@@ -150,10 +150,10 @@ TEST_CASE("each press its own bit, as the game side reads it") {
     const struct {
         Input in;
         uint32_t bit;
-    } expect[] = {{kLower, MKWVK_HAND_LOWER},   {kUpper, MKWVK_HAND_UPPER},     {kStickClick, MKWVK_HAND_STICK},
-                  {kMenu, MKWVK_HAND_MENU},     {kShoulder, MKWVK_HAND_SHOULDER}, {kWest, MKWVK_HAND_WEST},
-                  {kNorth, MKWVK_HAND_NORTH},   {kDpadUp, MKWVK_HAND_UP},       {kDpadRight, MKWVK_HAND_RIGHT},
-                  {kDpadDown, MKWVK_HAND_DOWN}, {kDpadLeft, MKWVK_HAND_LEFT},   {kView, MKWVK_HAND_VIEW}};
+    } expect[] = {{kLower, LSVK_HAND_LOWER},   {kUpper, LSVK_HAND_UPPER},     {kStickClick, LSVK_HAND_STICK},
+                  {kMenu, LSVK_HAND_MENU},     {kShoulder, LSVK_HAND_SHOULDER}, {kWest, LSVK_HAND_WEST},
+                  {kNorth, LSVK_HAND_NORTH},   {kDpadUp, LSVK_HAND_UP},       {kDpadRight, LSVK_HAND_RIGHT},
+                  {kDpadDown, LSVK_HAND_DOWN}, {kDpadLeft, LSVK_HAND_LEFT},   {kView, LSVK_HAND_VIEW}};
     for (const auto& e : expect) {
         CAPTURE(kActions[e.in].name);
         RULE("pressed alone, its bit", hand_buttons([&](Input in) { return in == e.in; }) == e.bit);
@@ -168,9 +168,9 @@ TEST_CASE("a hand's active word") {
     REQUIRE((frame && touch));
     RULE("a path not in the tables", !profile_named("/interaction_profiles/valve/frame_controller"));
     RULE("none read", hand_active(false, frame) == 0);
-    RULE("the Frame a gamepad", hand_active(true, frame) == (MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD));
-    RULE("Touch a controller alone", hand_active(true, touch) == MKWVK_ACTIVE_CONTROLLER);
-    RULE("a profile not in the tables a controller alone", hand_active(true, nullptr) == MKWVK_ACTIVE_CONTROLLER);
+    RULE("the Frame a gamepad", hand_active(true, frame) == (LSVK_ACTIVE_CONTROLLER | LSVK_ACTIVE_GAMEPAD));
+    RULE("Touch a controller alone", hand_active(true, touch) == LSVK_ACTIVE_CONTROLLER);
+    RULE("a profile not in the tables a controller alone", hand_active(true, nullptr) == LSVK_ACTIVE_CONTROLLER);
 }
 
 TEST_CASE("an input only made where an offered profile binds it") {

@@ -11,7 +11,7 @@
 #include <cfloat>
 #include <cmath>
 
-namespace mkwvk::fsr3_math {
+namespace lsvk::fsr3_math {
 
 struct Camera {
     /// view distance = [1] / (device depth - [0]); view x = [2] * ndc x * distance, y = [3] * ndc y * distance. For the
@@ -129,4 +129,4 @@ inline bool camera_basis_from_matrices(const float projection[16], const float v
     return norm3(out.right) && norm3(out.up) && norm3(out.forward);
 }
 
-} // namespace mkwvk::fsr3_math
+} // namespace lsvk::fsr3_math

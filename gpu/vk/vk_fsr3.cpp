@@ -44,11 +44,11 @@
 #include "shaders/fsr3_shading_change_pyramid_nowave_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp: through the pipeline cache kept across runs)
 }
 
-namespace mkwvk::fsr3 {
+namespace lsvk::fsr3 {
 namespace {
 
 /// A descriptor's kind, in the binding order each pass file declares. Every pass also takes the two
@@ -224,7 +224,7 @@ State g;
 void destroy_now(Image& t) {
     for (VkImageView v : t.levels) vkDestroyImageView(dev.device, v, nullptr);
     if (t.view) vkDestroyImageView(dev.device, t.view, nullptr);
-    if (t.image) mkwvk::destroy_image(t.image, t.memory);
+    if (t.image) lsvk::destroy_image(t.image, t.memory);
     t = Image{};
 }
 
@@ -846,9 +846,9 @@ VkImageView output_view() { return g.output.view; }
 bool b10g11r11_output_supported() { return b10g11r11_supported(); }
 VkFormat output_storage_format() { return default_output_format(); }
 
-} // namespace mkwvk::fsr3
+} // namespace lsvk::fsr3
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 
@@ -1124,4 +1124,4 @@ bool fsr3_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, Vk
     return true;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

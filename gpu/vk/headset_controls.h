@@ -17,9 +17,9 @@
 #include <cstdint>
 #include <cstring>
 
-#include "vk_api.h"   // (MKWVK_HAND_*, MKWVK_ACTIVE_*: the buttons as the game side reads them)
+#include "vk_api.h"   // (LSVK_HAND_*, LSVK_ACTIVE_*: the buttons as the game side reads them)
 
-namespace mkwvk::headset_controls {
+namespace lsvk::headset_controls {
 
 /// (the gamepad-like ones after kHaptic, so a profile's list that stops at the vibration leaves them unbound)
 enum Input { kAim, kTrigger, kSqueeze, kStick, kStickClick, kLower, kUpper, kMenu, kHaptic,
@@ -127,16 +127,16 @@ inline const Profile* profile_named(const char* path) {
     return nullptr;
 }
 
-/// Each button input's bit in a hand's buttons (MKWVK_HAND_*, vk_api.h)
+/// Each button input's bit in a hand's buttons (LSVK_HAND_*, vk_api.h)
 struct ButtonBit {
     Input in;
     uint32_t bit;
 };
 inline constexpr ButtonBit kButtonBits[] = {
-    {kLower, MKWVK_HAND_LOWER},     {kUpper, MKWVK_HAND_UPPER},       {kStickClick, MKWVK_HAND_STICK},
-    {kMenu, MKWVK_HAND_MENU},       {kShoulder, MKWVK_HAND_SHOULDER}, {kWest, MKWVK_HAND_WEST},
-    {kNorth, MKWVK_HAND_NORTH},     {kDpadUp, MKWVK_HAND_UP},         {kDpadRight, MKWVK_HAND_RIGHT},
-    {kDpadDown, MKWVK_HAND_DOWN},   {kDpadLeft, MKWVK_HAND_LEFT},     {kView, MKWVK_HAND_VIEW},
+    {kLower, LSVK_HAND_LOWER},     {kUpper, LSVK_HAND_UPPER},       {kStickClick, LSVK_HAND_STICK},
+    {kMenu, LSVK_HAND_MENU},       {kShoulder, LSVK_HAND_SHOULDER}, {kWest, LSVK_HAND_WEST},
+    {kNorth, LSVK_HAND_NORTH},     {kDpadUp, LSVK_HAND_UP},         {kDpadRight, LSVK_HAND_RIGHT},
+    {kDpadDown, LSVK_HAND_DOWN},   {kDpadLeft, LSVK_HAND_LEFT},     {kView, LSVK_HAND_VIEW},
 };
 
 /// A hand's buttons from which of its inputs are pressed (pressed(Input): the action's state now)
@@ -148,9 +148,9 @@ inline uint32_t hand_buttons(Pressed pressed) {
     return b;
 }
 
-/// A hand's active word (MkwVkHeadsetHand.active): 0 no controller read; with one, its profile's gamepad layout too
+/// A hand's active word (LsVkHeadsetHand.active): 0 no controller read; with one, its profile's gamepad layout too
 inline uint32_t hand_active(bool live, const Profile* bound) {
-    return !live ? 0 : MKWVK_ACTIVE_CONTROLLER | (bound && bound->gamepad ? MKWVK_ACTIVE_GAMEPAD : 0);
+    return !live ? 0 : LSVK_ACTIVE_CONTROLLER | (bound && bound->gamepad ? LSVK_ACTIVE_GAMEPAD : 0);
 }
 
 /// OpenXR's XrSpaceLocationFlags for the orientation (XR_SPACE_LOCATION_ORIENTATION_VALID_BIT and _TRACKED_BIT:
@@ -175,4 +175,4 @@ inline bool input_path(const Profile& p, int hand, Input in, char* out, size_t c
     return true;
 }
 
-}  // namespace mkwvk::headset_controls
+}  // namespace lsvk::headset_controls

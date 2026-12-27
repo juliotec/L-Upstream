@@ -375,7 +375,7 @@ user name, saves, logs, game files or IDs are sent.
 | The tick | `send=1` in the game folder's `longshot_perf.ini` (`keep_sent=0` keeps no copies), written by the launcher |
 | Waiting and sent summaries | `perf_pending/` (48 at most): the game writes each there and sends it as it plays; what it could not send waits there for the launcher's sender. `perf_sent/`: a copy of each the relay took, exactly as sent, unless `keep_sent=0` (the game keeps all of its own, the launcher's sender trims the folder to the last 48) |
 | Relay address | The game sends to `perf_reports=` in `longshot_version.txt`, which the build's finish stamps from [`assets/addresses.ini`](../../../assets/addresses.ini) (packaged tools only: a `VERSION` or `version.txt` at the tools' root). The launcher's sender sends to its own tree's `assets/addresses.ini` (a release's tree only), never to what the game folder names |
-| Map, movies and Link's pose | the host's `hos_perf_info` (`MkwVkHost::perf_info`) |
+| Map, movies and Link's pose | the host's `hos_perf_info` (`LsVkHost::perf_info`) |
 | The launcher's sender | `longshot-builder perf-report <game folder> --send` ([build-driver's `perf.rs`](../../../builder/crates/build-driver/src/perf.rs)), started by the launcher in a process of its own; its answer is the [`perf_report` event](build-events.md#the-events). It sends each summary as the game wrote it (only `version` and `release` filled in), and drops unsent a file there that is not one ([its schema](../../../builder/crates/build-driver/src/perf/schema.rs), the game's keys and the histograms' bucket counts) |
 
 A summary goes every `RX_VK_PERF_INTERVAL` seconds of play (default 300, 60 to 840) and at exit, holds at most 16 maps,
@@ -397,7 +397,7 @@ or `RX_MAPS=<folder>` (the game folder on Linux, a folder of `.map` files on Win
 | `scripts/perf.py report` | a profile folder (`HOS_PROFILE=1`) | Where did this run's time go, and what was each stutter? Writes `report.md`, the run as a timeline (Perfetto `trace.json.gz`) and flame graphs (`speedscope.json`), and `load.json` when the folder has none |
 | `scripts/perf.py stacks` | an `HOS_SAMPLE_FILE` file (one thread) | Which functions is this thread in, inclusive and self? |
 | `scripts/perf.py threads` | a sample file | Each thread's running share; when no game thread runs, what everyone waits in; when the main thread is blocked, what runs |
-| `scripts/perf.py renderer` | a sample file | What do the renderer's threads (`mkw_vk*`) run? |
+| `scripts/perf.py renderer` | a sample file | What do the renderer's threads (`ls_vk*`) run? |
 | `scripts/perf.py chain` | an `HOS_CHAIN` file (+ a sample file of the same run) | The frame's critical path: which thread ran, waited or slept on it, and the hand-offs |
 | `scripts/perf.py cpu` | sampled run folders + Windows maps | CPU time by category, thread and function, publishable (lifted code as one row) |
 | `scripts/perf.py ab` | frame traces of `HOS_AB` runs | Is side 1 faster than side 0, with a confidence interval? |

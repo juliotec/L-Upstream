@@ -5,8 +5,8 @@
 
 #include "../../../game/game.h"   // (LsSettings, game/settings_abi.h)
 
-namespace mkwvk {
-/// The game's settings now: the latest snapshot the game handed over (MkwVkRenderer.settings_apply; the game keeps each
+namespace lsvk {
+/// The game's settings now: the latest snapshot the game handed over (LsVkRenderer.settings_apply; the game keeps each
 /// one it hands out for the run), read per use and never kept. Before the first (a renderer with no game: a test) every
 /// field is 0. Any thread
 const LsSettings& settings_now();
@@ -15,4 +15,4 @@ bool settings_start_ready();
 /// The settings as this run started with them: a setting that applies at the next start is read from here. As
 /// settings_now before the first snapshot. Any thread
 const LsSettings& settings_start();
-} // namespace mkwvk
+} // namespace lsvk

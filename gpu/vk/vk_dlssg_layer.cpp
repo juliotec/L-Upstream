@@ -55,7 +55,7 @@
 #include "dlssg_rules.h"
 #include "vk_dlssg.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 
@@ -88,7 +88,7 @@ Out& out() {
     return o;
 }
 void out_main() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk dlssg layer");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk dlssg layer");
     Out& o = out();
     std::string chunk;
     for (;;) {
@@ -810,28 +810,28 @@ void dlssg_layer_held(int64_t call, int64_t sent, bool held) {
     }
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk
 
 /// The loader's entry into the layer (interface version 2): the layer's two lookups
 extern "C" __declspec(dllexport) VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* p) {
     if (!p || p->sType != LAYER_NEGOTIATE_INTERFACE_STRUCT || p->loaderLayerInterfaceVersion < 2)
         return VK_ERROR_INITIALIZATION_FAILED;
     p->loaderLayerInterfaceVersion = 2;
-    p->pfnGetInstanceProcAddr = mkwvk::layer_GetInstanceProcAddr;
-    p->pfnGetDeviceProcAddr = mkwvk::layer_GetDeviceProcAddr;
+    p->pfnGetInstanceProcAddr = lsvk::layer_GetInstanceProcAddr;
+    p->pfnGetDeviceProcAddr = lsvk::layer_GetDeviceProcAddr;
     p->pfnGetPhysicalDeviceProcAddr = nullptr;
     return VK_SUCCESS;
 }
 
 #else  // (no Streamline in this build, or Vulkan headers without present timing or metering: no layer)
 
-namespace mkwvk {
+namespace lsvk {
 const char* dlssg_layer_prepare() { return nullptr; }
 void dlssg_layer_instance_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
 void dlssg_layer_device_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
 void dlssg_layer_device_features(void**&) {}
 bool dlssg_layer_toggle_wanted() { return false; }
 void dlssg_layer_held(int64_t, int64_t, bool) {}
-}  // namespace mkwvk
+}  // namespace lsvk
 
 #endif

@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdarg.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"FAIL %d %s\n",__LINE__,#x);exit(1);}}while(0)
-typedef struct {char id[512];char name[128];int width,height,flags;} MkwVkMonitor;
+typedef struct {char id[512];char name[128];int width,height,flags;} LsVkMonitor;
 static char logged[512];
 static int target_fail;
 static void hos_log(const char *s,...){va_list a;va_start(a,s);vsnprintf(logged,sizeof logged,s,a);va_end(a);}
@@ -14,13 +14,13 @@ static void hos_log(const char *s,...){va_list a;va_start(a,s);vsnprintf(logged,
 static volatile int hos_posix_window[4];
 static void *window=(void *)7;   /* (the display_sdl.c global set_fullscreen works on) */
 static int fullscreen;
-static MkwVkMonitor window_monitors[1];
+static LsVkMonitor window_monitors[1];
 static uint32_t window_monitor_tokens[1];
 static int window_monitor_count=0;
 static void refresh_monitors(void){}
 static int wanted_empty=1;
 static void hos_monitor_wanted(char out[512]){out[0]=wanted_empty?0:'x';out[1]=0;}
-static int hos_monitor_find(const MkwVkMonitor *l,int n,const char *w){(void)l;(void)n;(void)w;return wanted_empty?-1:0;}
+static int hos_monitor_find(const LsVkMonitor *l,int n,const char *w){(void)l;(void)n;(void)w;return wanted_empty?-1:0;}
 static int target_calls, target_on=-1;
 static int hos_sdl_fullscreen_target(void *w,int on,uint32_t token){(void)w;(void)token;target_calls++;target_on=on;return target_fail?0:1;}
 static int observed;   /* (the compositor's reply: never up under Gamescope) */

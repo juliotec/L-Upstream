@@ -436,7 +436,7 @@ TEST_CASE("the profiles it binds have the specification's inputs") {
 }
 
 namespace {
-namespace hc = mkwvk::headset_controls;
+namespace hc = lsvk::headset_controls;
 /// main's action set and actions (vk_headset_controls.cpp make): their names, types and both hands
 struct MainActions {
     XrActionSet set = XR_NULL_HANDLE;

@@ -90,7 +90,7 @@
 #include "vk_dlss.h"   // (async DLSS)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 #if defined(__APPLE__)
 extern uint64_t st_retired_imports_freed;   // (imports given back to the driver: retired_imports_give_back, below)
 #endif
@@ -1493,10 +1493,10 @@ std::vector<std::pair<uint64_t, std::vector<uint32_t>>> scanned_unqueued;
 // is stopped at a wait, and one's between that submission's hand-over and its replay, on a page its scan covered)
 std::vector<std::pair<uint64_t, uint64_t>> scanned_ranges;
 bool scan_since_collect = false;
-// (longshot; collect_mu) The stores' marks among those set again as older ones (MkwVkHost.mark_older), by page in address order,
+// (longshot; collect_mu) The stores' marks among those set again as older ones (LsVkHost.mark_older), by page in address order,
 // with the generation they were found in: newer than whatever was recorded before it, since the collection before took every mark
 std::vector<std::pair<uint32_t, uint64_t>> older_found;
-constexpr uint32_t kOlderMark = 1u << 31;   // (on a page the host's collections give: MkwVkHost.mark_older)
+constexpr uint32_t kOlderMark = 1u << 31;   // (on a page the host's collections give: LsVkHost.mark_older)
 tex_move::Watches move_watches;   // (longshot, RX_VK_TEX_MOVES; collect_mu: told of every page whose mark is taken)
 std::vector<std::pair<uint64_t, uint64_t>> moves_copied;   // (collect_mu: where the game's compaction copied to since the last line)
 std::vector<uint32_t> moves_marked;   // (collect_mu: the pages memory_moves_take took the marks of, not stamped yet; in address order)
@@ -2232,7 +2232,7 @@ bool destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc, uint64_t arena_b
             try {
                 const NewNothrow nothrow;
                 thread_stack::thread([] {
-                    SetThreadDescription(GetCurrentThread(), L"mkw_vk capture free");
+                    SetThreadDescription(GetCurrentThread(), L"ls_vk capture free");
                     std::vector<CapGone> batch;
                     for (;;) {
                         {
@@ -2457,7 +2457,7 @@ void cap_exit_note() {
 }
 int cap_prewarm_index(uint64_t size) { return size <= (32ull << 20) ? 0 : size <= (64ull << 20) ? 1 : size <= (128ull << 20) ? 2 : size <= (192ull << 20) ? 3 : size <= (256ull << 20) ? 4 : -1; }
 void cap_spare_make(uint64_t size, int index) {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk capture spare");   // (not the game's main thread's name, which it inherits)
+    SetThreadDescription(GetCurrentThread(), L"ls_vk capture spare");   // (not the game's main thread's name, which it inherits)
     VkBuffer b = VK_NULL_HANDLE;
     VmaAllocation a = nullptr;
     void* m = nullptr;
@@ -2540,7 +2540,7 @@ void cap_arena_start() {
         };
         try {
             std::thread([block, blocks, done] {
-                SetThreadDescription(GetCurrentThread(), L"mkw_vk capture arena");
+                SetThreadDescription(GetCurrentThread(), L"ls_vk capture arena");
                 const auto t0 = std::chrono::steady_clock::now();
                 double touch_ms = 0;
                 const bool ok = cap_arena_make(block, blocks, cap_usage(), &cap_shutting_down, &touch_ms);
@@ -2635,7 +2635,7 @@ bool cap_buf_get(uint64_t need, VkBuffer& buffer, VmaAllocation& alloc, void*& m
 std::vector<std::pair<uint64_t, uint64_t>> cap_ranges;   // (the mirrored pools the captures take, as of the last one)
 std::mutex cap_ranges_mu;
 uint64_t cap_ranges_ver = 1;   // (any of the captures' range lists changed: cap_ranges_mu)
-// doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 2: nothing the replay reads comes from live guest memory)
+// doc: docs/dev/reference/architecture.md#replay-rules (rule 2: nothing the replay reads comes from live guest memory)
 // (and the game's pools up to capture_pool_mb (default 64; 1: none, the value plus one) from when they are made, mirrored or not:
 // pools are imported, and mirrored, at the replay's first binding of them, two presents behind the game, and the
 // captures taken before that left them out. MK World moves its per-frame data to a new pool every so many frames:
@@ -3405,7 +3405,7 @@ struct CopyHelpers {
     bool started = false;
 } copy_helpers;
 void copy_helper_main() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk capture copy");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk capture copy");
     for (;;) {
         CopyPart w;
         {
@@ -5549,7 +5549,7 @@ void bg_start() {   // (bg_mu held)
 }
 
 void bg_main() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk imports");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk imports");
     import_bg_thread = true;   // (its imports wait for the replay's: import_pool's turn)
     for (;;) {
         std::pair<uint64_t, uint64_t> r;
@@ -7890,7 +7890,7 @@ inline void maybe_populate_read_span(Pool& p, uint64_t gpu, uint64_t off, uint64
         p.has.size(),
         p.last_bound.size(),
     };
-    mkwvk::maybe_populate_read_span(tl_span_out, view, gpu, off, size, buf, sparse_resident, gpu_bind_stamp(),
+    lsvk::maybe_populate_read_span(tl_span_out, view, gpu, off, size, buf, sparse_resident, gpu_bind_stamp(),
                                     mirror_on(), mirror_upload, mirror_epoch);
 }
 
@@ -11864,4 +11864,4 @@ void memory_import_refusal_report(double frames) {
 #endif
 }
 bool memory_mirrors_on() { return mirror_on(); }
-} // namespace mkwvk
+} // namespace lsvk

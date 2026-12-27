@@ -4,7 +4,7 @@
 #include "self_run.h"
 #include "std_all.h"
 #include "gpu/vk/game_upscale_policy.h"
-using namespace mkwvk;
+using namespace lsvk;
 static const char *configured_keys, *no_f16;
 static int key_reads;
 static const char* fixture_getenv(const char* name) {

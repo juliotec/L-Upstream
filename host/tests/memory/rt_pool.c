@@ -16,12 +16,11 @@
 volatile uint64_t hos_wide_out;
 static const char *shadow, *override;
 static unsigned output_width, output_height;
-static int setting_memory_mb, game_is_mkw;
+static int setting_memory_mb;
 static uint64_t hos_image_base = IMAGE_BASE, hos_program_size, hos_total_memory, low_hole[2][2];
 static uint32_t hos_output_size(int height) { return height ? output_height : output_width; }
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 static int hos_commit(uint64_t addr, uint64_t size) { (void)addr, (void)size; return 1; }
-static int hos_game_is_mkw(void) { return game_is_mkw; }
 #define HOS_SETTING_START(field, otherwise) (strcmp(#field, "memory_mb") ? (otherwise) : setting_memory_mb)
 #ifdef _WIN32
 static int output_boot_enabled;
@@ -48,7 +47,7 @@ uint32_t game_shadow_res_wide(uint32_t w, uint32_t h) {
 static uint64_t boot_total_memory(void) {
     const size_t n = 96ULL << 20;
     float hos_aspect_ratio = 0, hos_wide_ratio = 0;
-    (void)hos_aspect_ratio, (void)hos_wide_ratio, (void)hos_game_is_mkw, (void)hos_program_size, (void)low_hole;
+    (void)hos_aspect_ratio, (void)hos_wide_ratio, (void)hos_program_size, (void)low_hole;
     hos_mem_init(IMAGE_BASE + n);
     {
         {
@@ -99,7 +98,7 @@ int main(void) {
     for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
         output_width = cases[i].width, output_height = cases[i].height;
         hos_wide_out = cases[i].wide, override = cases[i].env, shadow = cases[i].shadow;
-        setting_memory_mb = 0, game_is_mkw = 0;
+        setting_memory_mb = 0;
         const uint64_t got = hos_rt_pool_size(cases[i].game_mib * MIB);
         if (got != cases[i].mib * MIB || hos_shadow_res_granted != cases[i].granted) {
             fprintf(stderr, "case %u: %llu bytes (room for %u)\n", i, (unsigned long long)got, hos_shadow_res_granted);
@@ -118,7 +117,7 @@ int main(void) {
        an explicit memory_mb also caps the automatic pool to what that total accommodates over 9809 MiB unless
        HOS_RT_POOL_MB overrides it. */
     output_width = 5120, output_height = 2880, hos_wide_out = 0, override = NULL, shadow = NULL;
-    setting_memory_mb = 9809, game_is_mkw = 0;
+    setting_memory_mb = 9809;
     CHECK(hos_rt_pool_size(305 * MIB) == 900 * MIB && hos_shadow_res_granted == 0);
     CHECK(boot_total_memory() == 9809 * MIB);
 #ifdef _WIN32
@@ -142,9 +141,7 @@ int main(void) {
     setting_memory_mb = 9809, override = "1220";
     CHECK(hos_rt_pool_size(305 * MIB) == 1220 * MIB);
     CHECK(boot_total_memory() == 9809 * MIB);
-    override = NULL, setting_memory_mb = 0, game_is_mkw = 1;
-    CHECK(boot_total_memory() == 9809 * MIB);
-    game_is_mkw = 0, override = "200000";
+    setting_memory_mb = 0, override = "200000";
     CHECK(boot_total_memory() == 9809 * MIB);
     return LS_DONE();
 }

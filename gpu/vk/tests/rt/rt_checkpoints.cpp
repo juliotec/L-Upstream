@@ -19,7 +19,7 @@ static void logf(const char* f, ...) {
     va_end(a);
     lines.push_back(s);
 }
-namespace mkwvk {
+namespace lsvk {
 static uint64_t texture_frame_no() { return 7; }
 static std::vector<uint32_t> set;   // (the markers recorded, by slot: the stand-in GPU's command buffer)
 static bool checkpoints_on() { return true; }
@@ -33,8 +33,8 @@ namespace {
 namespace {
 #include "cut/rcp_report.inc"
 }   // namespace
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 static uint32_t words[2 << 16];
 
 // a draw finished, the marker under test, then a draw reached and never finished: the report's RUNNING after line is the marker's

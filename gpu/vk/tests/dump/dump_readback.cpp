@@ -16,7 +16,7 @@
 #include <fstream>
 #include <limits>
 #include <optional>
-namespace mkwvk {
+namespace lsvk {
 struct Allocation {
     std::vector<uint8_t> gpu, cpu;
     bool copied=false, host=false, completed=false, destroyed=false;
@@ -96,7 +96,7 @@ int _mkdir(const char*){return 0;}
 int _wmkdir(const wchar_t*){return 0;}
 #endif
 #include "cut/dump_full_barrier.inc"
-} // namespace mkwvk
+} // namespace lsvk
 bool raw_opened=false;   // (the raw file's open, recorded: a path cut by the buffer must never reach it)
 FILE* raw_open(const char* path,const char* mode){raw_opened=true;return fopen(path,mode);}
 #ifdef _WIN32
@@ -111,8 +111,8 @@ FILE* raw_wopen(const wchar_t* path,const wchar_t* mode){raw_opened=true;return 
 #else
 #undef fopen
 #endif
-} // namespace mkwvk
-namespace mkwvk {
+} // namespace lsvk
+namespace lsvk {
 void consume_dump(bool burst_open) {
     const uint64_t value=1;
     #include "cut/dump_caller.inc"
@@ -123,11 +123,11 @@ void require(bool ok,const char* what) {
     if(!ok){std::fprintf(stderr,"FAIL %s\n",what);std::exit(1);}
 }
 template<class T> void upload(const std::vector<T>& v) {
-    mkwvk::payload.resize(v.size()*sizeof(T));
-    std::memcpy(mkwvk::payload.data(),v.data(),mkwvk::payload.size());
+    lsvk::payload.resize(v.size()*sizeof(T));
+    std::memcpy(lsvk::payload.data(),v.data(),lsvk::payload.size());
 }
 static int run_one(const std::string& which,bool coh,bool imp) {
-    using namespace mkwvk;
+    using namespace lsvk;
     dir=".";
     if(which.starts_with("long-path")) {   // (the formatted name, at and past the 1024-byte buffer)
         // The name snprintf makes: dir "/" %03d seq "_" what " #" id "_" %llx gpu ".png"; seq 0, id 1, gpu 0 here, so

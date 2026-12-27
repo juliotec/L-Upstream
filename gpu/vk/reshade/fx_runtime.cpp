@@ -27,7 +27,7 @@
 
 #include "vk_work.h"  // Order the effect with the game's recorder and barrier deduplication.
 
-namespace mkwvk::reshade {
+namespace lsvk::reshade {
 
 std::atomic<bool> enabled{false};
 std::atomic<bool> needs_tick{false};
@@ -922,4 +922,4 @@ bool record(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool native_h
     return true;
 }
 
-}  // namespace mkwvk::reshade
+}  // namespace lsvk::reshade

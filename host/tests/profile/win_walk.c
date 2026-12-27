@@ -1,4 +1,4 @@
-/* host/mkw_glue.c's x64 stack walks (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's), run case by case, each in a
+/* host/host_glue.c's x64 stack walks (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's), run case by case, each in a
    process of its own (win_walk.cpp asks for them; ported from siantm's tests/test_sampler_stack_walk.py, #1951):
    - authored functions (assembly with their own unwind data, never executed): every stop of clang's AVX return suffix
      (pops, vzeroupper, ret) gives the caller; the stops it does not cover (the body, a register-indirect jump in it, the

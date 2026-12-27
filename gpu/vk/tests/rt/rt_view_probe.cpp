@@ -10,7 +10,7 @@ using VkImageView = void*;
 constexpr VkFormat VK_FORMAT_UNDEFINED = 0, VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122;
 #define VK_NULL_HANDLE nullptr
 
-namespace mkwvk {
+namespace lsvk {
 struct Texture { int id; };
 struct Program { uint64_t key = 0; };
 struct DrawArgs {};
@@ -60,10 +60,10 @@ State& st() {
 const View& view() { return st().view; }
 #include "cut/view_note.inc"
 }  // namespace rt
-}  // namespace mkwvk
+}  // namespace lsvk
 
-using namespace mkwvk;
-using namespace mkwvk::rt;
+using namespace lsvk;
+using namespace lsvk::rt;
 
 static int failed = 0;
 #define EXPECT(c, ...) do { if (!(c)) { failed++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

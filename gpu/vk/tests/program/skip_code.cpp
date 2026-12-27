@@ -2,7 +2,7 @@
 #include "check.h"
 #include "gpu/vk/skip_code.h"
 
-using mkwvk::skip_code::matches;
+using lsvk::skip_code::matches;
 
 TEST_CASE("a program's stage keys against a skip list") {
     const char* codes = " 1:9bcda2a743ed9704 6:2c56dc1006942f74 7:4797e4cd2b870a69";

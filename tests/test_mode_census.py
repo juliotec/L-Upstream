@@ -66,9 +66,9 @@ def source_checks(src):
     if not re.search(r"draw_skip_report\(120\.0\);\n(.*\n){0,3}\s*draw_mode_census_report\(when\);", stats) or '"at present %lld"' not in stats:
         bad.append("vk_replay.cpp log_frame_stats: the census is not reported with the frame statistics")
     main_cpp = (src / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")
-    close = function(main_cpp, "void mkwvk_close_asked(void) {")
+    close = function(main_cpp, "void lsvk_close_asked(void) {")
     if 'draw_mode_census_report("at close");' not in close:
-        bad.append("vk_main.cpp mkwvk_close_asked: the census is not reported at close")
+        bad.append("vk_main.cpp lsvk_close_asked: the census is not reported at close")
     stamped = [src / f for f in STAMPED] + [f for d in STAMPED_TREES for f in sorted((src / d).rglob("*")) if f.is_file()]
     for f in stamped:
         if "mode_census" in f.read_bytes().decode("utf-8", "replace"):

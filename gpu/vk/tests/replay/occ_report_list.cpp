@@ -32,7 +32,7 @@ int pool_object;
 void* occ_pool = &pool_object;   // (the occlusion queries on)
 bool log_occlusion = true;
 bool occ_log_on() { return log_occlusion; }
-using mkwvk::NewNothrow;
+using lsvk::NewNothrow;
 std::vector<uint64_t> calls;   // (occ_slot_visible's slots, in the order it was called)
 void occ_slot_visible(uint64_t addr) { calls.push_back(addr); }
 struct {

@@ -6,7 +6,7 @@
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
-   each change (MkwVkRenderer.settings_apply), the host reads the latest (game.h game_settings). Each field is the
+   each change (LsVkRenderer.settings_apply), the host reads the latest (game.h game_settings). Each field is the
    value as longshot_options.ini holds it (a choice's first plus its index). */
 typedef struct LsSettings {
     uint32_t size;          /* sizeof(LsSettings) */

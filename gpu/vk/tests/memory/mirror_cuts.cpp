@@ -105,7 +105,7 @@ TEST_CASE("a trimmed import's old mirror waits for every live part's own") {
 }
 
 namespace bk {
-namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
+namespace wb_cpu_words_fast = lsvk::wb_cpu_words_fast;
 static bool mirrors = false;
 static int guest_lookups = 0;
 bool mirror_on() { return mirrors; }

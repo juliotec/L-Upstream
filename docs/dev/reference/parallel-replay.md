@@ -54,7 +54,7 @@ pieces rather than many small ones.
    order: counter reports and the render conditions that read them, timestamps, occlusion numbering, small buffer
    clears and copies on the CPU, uniform updates, texture-written and drawn-page marks, image layouts, mirror creation
    and sync.
-6. [The CPU saturates first](architecture.md#rules-from-mkw) (rule 7): no thread count goes up by default. A thread
+6. [The CPU saturates first](architecture.md#replay-rules) (rule 7): no thread count goes up by default. A thread
    that takes a core from the game's job chain loses the frame.
 
 ## The design: part workers behind a plan

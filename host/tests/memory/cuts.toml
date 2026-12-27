@@ -60,7 +60,7 @@ block = "static const char *guest_name("
 
 # (alloc_wait: the host's allocations at the commit limit, issue 333; thread_oom: Linux's CreateThread refused memory)
 [alloc_wait]
-source = "host/mkw_glue.c"
+source = "host/host_glue.c"
 parts = [{block = "static DWORD WINAPI oom_box(LPVOID unused)"}, {block = "static int oom_say(void)"},
          {block = "void hos_out_of_memory(int wait)"},
          {block = "static int alloc_refused(const char *what)"}, {block = "static void *alloc_try("},
@@ -86,13 +86,13 @@ between = ["typedef struct HThread {\n    HObj h;\n    pthread_t th;", "} HThrea
 source = "host/posix/win32_posix.c"
 parts = [{block = "static HThread *thread_new(void)"}, {block = "HANDLE CreateThread(void *attr, SIZE_T stack,"}]
 
-# (stack_commit, Windows: mkw_glue.c from commit_wait to the crash report, and hos_commit_init's handlers for it)
+# (stack_commit, Windows: host_glue.c from commit_wait to the crash report, and hos_commit_init's handlers for it)
 [stack_commit]
-source = "host/mkw_glue.c"
+source = "host/host_glue.c"
 between = ["static int commit_wait(void *p, SIZE_T size)", "/* A crash nothing handles"]
 
 [stack_commit_handlers]
-source = "host/mkw_glue.c"
+source = "host/host_glue.c"
 between = ["    AddVectoredExceptionHandler(1, commit_on_touch);", "    AddVectoredExceptionHandler(0, report_fatal);"]
 
 # (batch 33-34: the render-target pool's size, and the console total grown past 900 MB, #4278)
@@ -130,7 +130,7 @@ between = ["            hos_aspect_ratio = hos_wide_ratio;\n        }\n    }\n",
 
 [[memory_boot_total.mutant]]
 name = "boot skips growing console total for render-target pool"
-replace = [["if (!hos_game_is_mkw())", "if (0)"]]
+replace = [["    hos_mem_fit_rt_pool(hos_rt_pool_planned", "    if (0) hos_mem_fit_rt_pool(hos_rt_pool_planned"]]
 
 # (udmabuf: hos_main.c's /dev/udmabuf start-up check, issue 1135)
 [udmabuf_check]

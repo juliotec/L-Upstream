@@ -18,7 +18,7 @@ std::mutex light_mu;
 #include "cut/pc_linux_extra.inc"
 
 
-} // namespace mkwvk
+} // namespace lsvk
 
 namespace {
 
@@ -167,7 +167,7 @@ void test_meminfo_and_shortfall(const std::string& dir) {
 }
 
 void test_module_drop_and_reload(const std::string& dir) {
-    using namespace mkwvk;
+    using namespace lsvk;
     const std::string path = dir + "/longshot_programs.bin";
     disk_out = std::fopen(path.c_str(), "wb");
     NEED(disk_out != nullptr);

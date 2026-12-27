@@ -131,8 +131,6 @@ static void ws_floor(void) {
 }
 #endif
 
-int hos_game_is_mkw(void) { return !strcmp(hos_main_build_id, "d00e4f399e411d0613aa8d26b1c02fef"); }
-
 /* nn_fs.c */
 extern const char *hos_romfs_dir, *hos_user_dir;
 
@@ -262,7 +260,7 @@ int hos_posix_guest_discard(void *p, size_t n) {
 #endif
 #endif
 
-/* The guest window, for the renderer (MkwVkHost.guest_base and guest_size, host/rx_backend.c). */
+/* The guest window, for the renderer (LsVkHost.guest_base and guest_size, host/rx_backend.c). */
 uint8_t *hos_guest_base(void) { return A64_MEM; }
 uint64_t hos_guest_size(void) { return GUEST_SPACE; }
 
@@ -980,7 +978,7 @@ static int game_main(int argc, char **argv) {
         }
     }
 #ifndef A64_MEM_ZERO
-    if (!hos_game_is_mkw()) hos_mem_fit_rt_pool(hos_rt_pool_planned(0x13100000ULL));
+    hos_mem_fit_rt_pool(hos_rt_pool_planned(0x13100000ULL));
 #endif
     hos_log("boot: image %zu MB at %#llx, %llu MB of memory for the game", n >> 20, IMAGE_BASE,
             (unsigned long long)(hos_total_memory >> 20));

@@ -257,7 +257,7 @@ def emit_modules(args, folder):
     sources = sorted({p for directory in ("eden/shader_recompiler/backend/spirv", "eden/shader_recompiler/frontend/ir",
                                           "eden/shader_recompiler/ir_opt", "sirit/src") for p in (VK / directory).rglob("*.cpp")})
     flags = ["-std=c++20", "-include", str(VK / "compat" / "longshot_env.h"), "-O1", "-w", "-D_CRT_SECURE_NO_WARNINGS",
-             "-DVK_NO_PROTOTYPES", "-DMKWVK_INCLUDES=2"]
+             "-DVK_NO_PROTOTYPES", "-DLSVK_INCLUDES=2"]
     for header in ("algorithm", "cstdio", "cstdlib", "cstring", "functional", "string", "vector"):
         flags += ["-include", header]
     flags += ["-I" + str(p) for p in (VK / "compat", ROOT / "gpu/compat", VK / "eden", ROOT / "gpu/third_party/suyu",

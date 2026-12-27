@@ -3,6 +3,6 @@
 // run (the bug report: its default depends on it).
 #pragma once
 
-namespace mkwvk {
+namespace lsvk {
 const char* dlss_preset_env();      // (RX_VK_DLSS_PRESET for this run, as the DLSS model row takes it, or nullptr)
-} // namespace mkwvk
+} // namespace lsvk

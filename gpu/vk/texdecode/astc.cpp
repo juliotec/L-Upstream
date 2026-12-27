@@ -12,7 +12,7 @@
 
 #include <cstring>
 
-namespace mkwvk::texdecode {
+namespace lsvk::texdecode {
 namespace {
 
 // a * b into r; false (r untouched) when the product does not fit 64 bits
@@ -681,4 +681,4 @@ int64_t astc_decode(std::span<const uint8_t> blocks, uint32_t width, uint32_t he
     return bad;
 }
 
-} // namespace mkwvk::texdecode
+} // namespace lsvk::texdecode

@@ -8,7 +8,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace mkwvk::sim_turf_population {
+namespace lsvk::sim_turf_population {
 
 // Blade counts, offsets, end ring, and total demand in turf_population.comp.
 inline constexpr uint32_t ring_capacity = 8192;
@@ -160,4 +160,4 @@ struct AutoFade {
     }
 };
 
-} // namespace mkwvk::sim_turf_population
+} // namespace lsvk::sim_turf_population

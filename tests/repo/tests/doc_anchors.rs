@@ -1,4 +1,4 @@
-//! Anchors from code to the docs that hold its rules (`// doc: docs/dev/reference/architecture.md#rules-from-mkw`):
+//! Anchors from code to the docs that hold its rules (`// doc: docs/dev/reference/architecture.md#replay-rules`):
 //! every anchor in our own code (host/, game/, gpu/, scripts/; not eden, sirit or third_party) names a file under docs/
 //! that exists and, after #, a heading in it (GitHub's anchor for it). The functions that enforce a documented rule
 //! keep theirs (REQUIRED): an agent reading one sees where its rule is written before it "simplifies" it away.
@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const DIRS: [&str; 4] = ["host", "game", "gpu", "scripts"];
 const SKIP: [&str; 7] = ["eden", "sirit", "third_party", "__pycache__", "node_modules", "bin", "obj"];
 const EXTS: [&str; 12] = [".c", ".cc", ".cpp", ".h", ".hpp", ".py", ".cs", ".sh", ".comp", ".frag", ".vert", ".glsl"];
-const RULES: &str = "docs/dev/reference/architecture.md#rules-from-mkw";
+const RULES: &str = "docs/dev/reference/architecture.md#replay-rules";
 const FG_RULES: &str = "docs/dev/reference/architecture.md#frame-generations-presents";
 /// (the functions behind architecture.md's rules, each with the anchor kept just above it: file, the line the
 /// function's comment or definition starts with, the anchor's target)
@@ -93,7 +93,7 @@ fn one(target: &str, frag: Option<&str>) -> Vec<(String, String, Option<String>)
 
 #[test]
 fn the_anchor_rule() {
-    assert_eq!(slug("Rules from MKW"), "rules-from-mkw");
+    assert_eq!(slug("Replay rules"), "replay-rules");
     assert_eq!(slug("Frame generation's presents"), "frame-generations-presents");
     assert_eq!(slug("4. The lessons from MKW, as rules here"), "4-the-lessons-from-mkw-as-rules-here");
     assert_eq!(slug("Graphics pipeline `state` (A/B)"), "graphics-pipeline-state-ab");
@@ -104,7 +104,7 @@ fn the_anchor_rule() {
     assert_eq!((&m[1], m.get(2).map(|g| g.as_str())), ("docs/a.md", None));
     assert!(!check(&one("docs/dev/reference/architecture.md", Some("no-such-heading"))).is_empty());
     assert!(!check(&one("docs/none.md", None)).is_empty());
-    assert!(check(&one("docs/dev/reference/architecture.md", Some("rules-from-mkw"))).is_empty());
+    assert!(check(&one("docs/dev/reference/architecture.md", Some("replay-rules"))).is_empty());
     assert!(!check(&one("assets/none.md", None)).is_empty());
     assert!(check(&one("docs/modding/ui.md", Some("free-drawing-canvas"))).is_empty());
     assert!(

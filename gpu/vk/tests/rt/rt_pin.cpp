@@ -232,7 +232,7 @@ static void set_env(const char* k, const char* v) {
 #endif
 }
 
-namespace mkwvk {
+namespace lsvk {
 static void logf(const char* fmt, ...) {
     char b[2048];
     va_list a;
@@ -331,12 +331,12 @@ static void update_blocked() {}
 #include RT_PIN_CUT(rt_pin_guard)
 #undef __rdtsc
 #undef _WIN32
-}   // namespace mkwvk
+}   // namespace lsvk
 std::cv_status fx_sleep(fx_steady::time_point until) {
     fx::sleeps++;
-    const int notes = mkwvk::q_cv.notes;
+    const int notes = lsvk::q_cv.notes;
     if (fx::step < fx::steps.size()) fx::steps[fx::step++]();   // (the other threads meanwhile; then it runs again)
-    if (mkwvk::q_cv.notes != notes) return std::cv_status::no_timeout;
+    if (lsvk::q_cv.notes != notes) return std::cv_status::no_timeout;
     if (until == fx_steady::time_point::max()) {
         std::fprintf(stderr, "FAIL: the render thread asleep for ever (sleep %d)\n", fx::sleeps);
         std::exit(1);
@@ -345,7 +345,7 @@ std::cv_status fx_sleep(fx_steady::time_point until) {
     return std::cv_status::timeout;
 }
 
-using namespace mkwvk::rt_pin;
+using namespace lsvk::rt_pin;
 using Act = Guard::Act;
 
 // (the base 87c0d7b4's replay_thread_main: the mask, the ideal processor and the lines it gave)
@@ -545,8 +545,8 @@ static void placement() {
                 set_env("RX_VK_RT_HOME_MS", nullptr);
                 fx::g_proc = proc, fx::g_fastest = fastest;
                 fx::reset();
-                mkwvk::rt_home_on = false;
-                mkwvk::rt_place(m);
+                lsvk::rt_home_on = false;
+                lsvk::rt_place(m);
                 runs++;
 #ifdef RT_FIXTURE_WIN32
                 const bool windows = true;
@@ -575,12 +575,12 @@ static void placement() {
                       "%s: the process's affinity and the fastest cores read as the base read them", c.name);
                 const bool guard = kept && md == Mode::Home && was.wide != m;
 #ifdef RT_FIXTURE_NO_CLOCK
-                EXPECT(!mkwvk::rt_home_on, "no clock: no guard");
+                EXPECT(!lsvk::rt_home_on, "no clock: no guard");
 #else
-                EXPECT(mkwvk::rt_home_on == guard && fx::wait_sum_calls == (guard ? 1 : 0),
+                EXPECT(lsvk::rt_home_on == guard && fx::wait_sum_calls == (guard ? 1 : 0),
                       "%s, process %#llx, RX_VK_RT_HOME=%s: the guard %s", c.name, (unsigned long long)proc, en,
-                      mkwvk::rt_home_on ? "on" : "off");
-                if (guard) EXPECT(mkwvk::rt_home.home == m && mkwvk::rt_home.wide == was.wide, "%s: the guard's masks", c.name);
+                      lsvk::rt_home_on ? "on" : "off");
+                if (guard) EXPECT(lsvk::rt_home.home == m && lsvk::rt_home.wide == was.wide, "%s: the guard's masks", c.name);
 #endif
                 const std::string lines = base_log(m, want.mask);
                 if (!e && !windows)
@@ -603,12 +603,12 @@ static void placement() {
                 }
                 // (Windows refuses the mask: 0, and unset elsewhere, say what the base said, and 1 or unset arms nothing)
                 fx::reset(), fx::aff_ok = false;
-                mkwvk::rt_home_on = false;
-                mkwvk::rt_place(m);
+                lsvk::rt_home_on = false;
+                lsvk::rt_place(m);
                 if (!e && !windows)
                     EXPECT(fx::log == base_log(m, was.mask, false), "%s, unset elsewhere, refused: the base's line exactly, got:\n%s",
                           c.name, fx::log.c_str());
-                EXPECT(!mkwvk::rt_home_on && fx::ideal_calls == 0, "%s, %s, refused: no guard, no ideal processor", c.name, en);
+                EXPECT(!lsvk::rt_home_on && fx::ideal_calls == 0, "%s, %s, refused: no guard, no ideal processor", c.name, en);
 #ifdef RT_FIXTURE_WIN32
                 EXPECT(fx::log.find("placement was refused") != std::string::npos && fx::log.find("is kept to") == std::string::npos,
                       "%s, RX_VK_RT_HOME=%s, refused: said, no placement claimed:\n%s", c.name, en, fx::log.c_str());
@@ -622,14 +622,14 @@ static void placement() {
         set_env("RX_VK_RT_HOME", e);
         fx::g_proc = proc, fx::g_fastest = fastest;
         fx::reset();
-        mkwvk::rt_home_on = false;
-        mkwvk::rt_place(m);
+        lsvk::rt_home_on = false;
+        lsvk::rt_place(m);
 #ifdef RT_FIXTURE_WIN32
         const Placement was = base_place(m, true, fastest, proc);
 #else
         const Placement was = base_place(m, false, fastest, proc);
 #endif
-        EXPECT(fx::aff_mask == was.mask && !mkwvk::rt_home_on, "an efficiency core reserved, RX_VK_RT_HOME=%s: the mask %#llx, "
+        EXPECT(fx::aff_mask == was.mask && !lsvk::rt_home_on, "an efficiency core reserved, RX_VK_RT_HOME=%s: the mask %#llx, "
               "expected %#llx", e ? e : "(unset)", (unsigned long long)fx::aff_mask, (unsigned long long)was.mask);
 #ifndef RT_FIXTURE_WIN32
         if (!e) EXPECT(fx::log == base_log(m, was.mask), "an efficiency core reserved, unset elsewhere: the base's lines exactly");
@@ -646,13 +646,13 @@ static void placement() {
     set_env("RX_VK_RT_HOME", "1");
     set_env("RX_VK_RT_HOME_MS", "12");
     fx::g_proc = 0xffff, fx::g_fastest = 0xffff;
-    fx::reset(), mkwvk::rt_place(0xc000);
-    EXPECT(mkwvk::rt_home_on && mkwvk::rt_home.guard.held_ns == 12000000, "RX_VK_RT_HOME_MS=12 reaches the guard");
+    fx::reset(), lsvk::rt_place(0xc000);
+    EXPECT(lsvk::rt_home_on && lsvk::rt_home.guard.held_ns == 12000000, "RX_VK_RT_HOME_MS=12 reaches the guard");
     // (the default: RX_VK_RT_HOME unset is 1, the guard and RX_VK_RT_HOME_MS with it)
     set_env("RX_VK_RT_HOME", nullptr);
-    fx::reset(), mkwvk::rt_home = mkwvk::RtHome{}, mkwvk::rt_home_on = false, mkwvk::rt_place(0xc000);
-    EXPECT(mkwvk::rt_home_on && fx::aff_mask == 0xc000 && fx::ideal == 15 && mkwvk::rt_home.guard.held_ns == 12000000
-          && mkwvk::rt_home.wide == 0xffff && fx::log.find("vk: RX_VK_RT_HOME=1 (unset: the default): the render thread is kept to "
+    fx::reset(), lsvk::rt_home = lsvk::RtHome{}, lsvk::rt_home_on = false, lsvk::rt_place(0xc000);
+    EXPECT(lsvk::rt_home_on && fx::aff_mask == 0xc000 && fx::ideal == 15 && lsvk::rt_home.guard.held_ns == 12000000
+          && lsvk::rt_home.wide == 0xffff && fx::log.find("vk: RX_VK_RT_HOME=1 (unset: the default): the render thread is kept to "
           "logical processors 0xc000 (ideal processor 15); when it lost 12 ms") != std::string::npos,
           "unset on Windows: kept home with the guard, RX_VK_RT_HOME_MS=12 reaching it:\n%s", fx::log.c_str());
     set_env("RX_VK_RT_HOME_MS", nullptr), set_env("RX_VK_RT_HOME", nullptr);
@@ -661,7 +661,7 @@ static void placement() {
     // (round 4: RX_VK_RT_HOME_MS not understood is said only where there is a guard: with 0 the base's lines and its one)
     set_env("RX_VK_RT_HOME", "0"), set_env("RX_VK_RT_HOME_MS", "bogus");
     fx::g_proc = 0xffff, fx::g_fastest = 0xffff;
-    fx::reset(), mkwvk::rt_place(0xc000);
+    fx::reset(), lsvk::rt_place(0xc000);
     EXPECT(fx::log == base_log(0xc000, 0xffff) + "vk: RX_VK_RT_HOME=0: free to move (the placement before the default was 1)\n",
           "RX_VK_RT_HOME=0, RX_VK_RT_HOME_MS=bogus: the base's lines and 0's alone, got:\n%s", fx::log.c_str());
     EXPECT(fx::sets_calls == 0, "RX_VK_RT_HOME=0: the CPU sets not read");
@@ -672,19 +672,19 @@ static void placement() {
 
 // (the queue as it was left by the render thread: nothing queued, every job done)
 static void queue_reset() {
-    using namespace mkwvk;
+    using namespace lsvk;
     q_jobs.clear(), q_presents = 0, q_busy = false, q_done = q_handed, gate_upto = q_handed, gate_values.clear(), blocked_n = 0;
     fx::steps.clear(), fx::step = 0, fx::gate = false;
 }
-static void hand(mkwvk::JobKind k) {   // (a game's thread hands a job over: the real enqueue)
-    mkwvk::Job j;
+static void hand(lsvk::JobKind k) {   // (a game's thread hands a job over: the real enqueue)
+    lsvk::Job j;
     j.kind = k;
-    mkwvk::enqueue(std::move(j));
+    lsvk::enqueue(std::move(j));
 }
 static const int64_t kMsNs = 1000000;
 // (the render thread's job wait, the real job_wait with the guard on, the steps the other threads' meanwhile: its wake delay)
 static int64_t wake_of(std::vector<std::function<void()>> steps, bool present_held = false, bool* took = nullptr, bool guard = true) {
-    using namespace mkwvk;
+    using namespace lsvk;
     fx::steps = std::move(steps), fx::step = 0;
     const int64_t k0 = rt_woke;
     Job j;
@@ -700,7 +700,7 @@ static int64_t wake_of(std::vector<std::function<void()>> steps, bool present_he
     return rt_woke - k0;
 }
 static void queue_wake() {
-    using namespace mkwvk;
+    using namespace lsvk;
     bool took = false;
     // (a job handed over to the idle thread, which starts 35 ms later: a wake delay of 35 ms)
     queue_reset();
@@ -795,7 +795,7 @@ static void frame(double gone_ms, double cpu_ms, double wait_ms, double o14_ms, 
     for (int i = 0; i < 14; i++) fx::idle_ns[i] += gone / 2;
     fx::idle_ns[14] += gone - o14;
     fx::idle_ns[15] += gone - cpu - o15 > 0 ? gone - cpu - o15 : 0;
-    mkwvk::bh_shown(std::chrono::steady_clock::now());
+    lsvk::bh_shown(std::chrono::steady_clock::now());
 }
 static void frames_for(double seconds) {   // (normal frames: 11.5 ms, 9 on the CPU, 2.2 in its waits, others 1.5 on 14)
     const int64_t until = fx::now_ns + (int64_t)(seconds * 1e9);
@@ -813,9 +813,9 @@ static void frame_job(double gone_ms, double cpu_ms, double wait_ms, double woke
     const int64_t t0 = fx::now_ns;
     wake_of({[=] {
         fx::now_ns += (int64_t)((wait_ms - woke_ms) * 1e6);
-        hand(mkwvk::JOB_SUBMIT);
+        hand(lsvk::JOB_SUBMIT);
         fx::now_ns += (int64_t)(woke_ms * 1e6);
-    }}, false, nullptr, mkwvk::rt_home_on);
+    }}, false, nullptr, lsvk::rt_home_on);
     fx::now_ns = t0;   // (frame's clock from the wait's start again: the wait is inside its gone_ms)
     frame(gone_ms, cpu_ms, wait_ms, o14_ms, o15_ms);
 }
@@ -823,20 +823,20 @@ static void arm() {
     set_env("RX_VK_RT_HOME", "1");
     fx::g_proc = 0xffff, fx::g_fastest = 0xffff;
     fx::reset();
-    mkwvk::rt_home = mkwvk::RtHome{};
-    mkwvk::rt_home_on = false;
-    mkwvk::rt_rescue = 0, mkwvk::rt_rescue_thread = nullptr;
-    mkwvk::rt_place(0xc000);
+    lsvk::rt_home = lsvk::RtHome{};
+    lsvk::rt_home_on = false;
+    lsvk::rt_rescue = 0, lsvk::rt_rescue_thread = nullptr;
+    lsvk::rt_place(0xc000);
     set_env("RX_VK_RT_HOME", nullptr);
 }
 static void guard_wired() {
     // (the 8-core CPU with SMT, RX_VK_RT_HOME=1: through rt_place, bh_shown and rt_home_frame)
     arm();
-    EXPECT(mkwvk::rt_home_on && fx::aff_mask == 0xc000 && fx::ideal == 15, "kept home, ideal 15");
+    EXPECT(lsvk::rt_home_on && fx::aff_mask == 0xc000 && fx::ideal == 15, "kept home, ideal 15");
     frame(45, 8, 2, 45, 35);   // (held in the first second: the TSC's rate is not known yet, nothing judged)
     EXPECT(fx::aff_calls == 1 && fx::idle_calls == 0, "nothing judged or read before the TSC's rate");
     frames_for(1.2);
-    EXPECT(mkwvk::rt_home.ns_per_tsc > 0.333 && mkwvk::rt_home.ns_per_tsc < 0.334, "the TSC's rate: %f", mkwvk::rt_home.ns_per_tsc);
+    EXPECT(lsvk::rt_home.ns_per_tsc > 0.333 && lsvk::rt_home.ns_per_tsc < 0.334, "the TSC's rate: %f", lsvk::rt_home.ns_per_tsc);
     fx::reset();
     frames_for(30);
     const int reads = fx::idle_calls;
@@ -898,7 +898,7 @@ static void guard_wired() {
     fx::reset();
     fx::idle_ns[15] -= 1000000000;
     frames_for(0.1);
-    EXPECT(!mkwvk::rt_home_on && fx::aff_calls == 1 && fx::aff_mask == 0xffff && fx::log.find("went backwards") != std::string::npos,
+    EXPECT(!lsvk::rt_home_on && fx::aff_calls == 1 && fx::aff_mask == 0xffff && fx::log.find("went backwards") != std::string::npos,
           "a count went backwards: free to move, as unset");
     fx::reset();
     for (int i = 0; i < 10; i++) frame(45, 8, 2, 45, 35);
@@ -909,19 +909,19 @@ static void guard_wired() {
     fx::reset(), fx::idle_ok = false, fx::g_proc = 0;   // (and the process's affinity unreadable: threads in several groups)
     frames_for(0.1);
     fx::g_proc = 0xffff;
-    EXPECT(!mkwvk::rt_home_on && fx::aff_mask == 0xffff && fx::log.find("could not be read") != std::string::npos,
+    EXPECT(!lsvk::rt_home_on && fx::aff_mask == 0xffff && fx::log.find("could not be read") != std::string::npos,
           "the idle counts not read, the process's affinity unreadable: free to move to the wide mask, as unset");
-    EXPECT(mkwvk::rt_rescue.load() == 0, "the guard gave up and freed it: the rescue off (state %d)", mkwvk::rt_rescue.load());
+    EXPECT(lsvk::rt_rescue.load() == 0, "the guard gave up and freed it: the rescue off (state %d)", lsvk::rt_rescue.load());
     // (an affinity call refused, the process's affinity narrowed since the start: the guard gives up, said)
     arm();
     frames_for(1.2);
     frames_for(1);
     fx::reset(), fx::aff_ok = false;
     frame(45, 8, 2, 45, 35);
-    EXPECT(!mkwvk::rt_home_on && fx::log.find("failed") != std::string::npos && fx::log.find("could not be let free") != std::string::npos,
+    EXPECT(!lsvk::rt_home_on && fx::log.find("failed") != std::string::npos && fx::log.find("could not be let free") != std::string::npos,
           "a refused affinity call: the guard gives up, said:\n%s", fx::log.c_str());
-    EXPECT(mkwvk::rt_rescue.load() == 1, "the guard gave up but could not free it: the rescue still armed (state %d)",
-          mkwvk::rt_rescue.load());
+    EXPECT(lsvk::rt_rescue.load() == 1, "the guard gave up but could not free it: the rescue still armed (state %d)",
+          lsvk::rt_rescue.load());
     fx::reset();
     for (int i = 0; i < 10; i++) frame(45, 8, 2, 45, 35);
     EXPECT(fx::idle_calls == 0, "after it gave up: nothing read");
@@ -961,22 +961,22 @@ static void guard_wired() {
     frames_for(1);
     fx::reset(), fx::aff_allow = 0xfffe, fx::g_proc = 0xfffe;
     frame(45, 8, 2, 45, 35);
-    EXPECT(!mkwvk::rt_home_on && fx::aff_mask == 0xfffe && fx::log.find("free to move to 0xfffe") != std::string::npos,
+    EXPECT(!lsvk::rt_home_on && fx::aff_mask == 0xfffe && fx::log.find("free to move to 0xfffe") != std::string::npos,
           "the process's affinity narrowed: free to move within it (%#llx):\n%s", (unsigned long long)fx::aff_mask, fx::log.c_str());
     // (wide 0xc003, then the process's affinity 0xf000: none of the wide mask beside the core is left, so where it may run)
     set_env("RX_VK_RT_HOME", "1");
     fx::g_proc = 0xc003, fx::g_fastest = 0xffff;
     fx::reset();
-    mkwvk::rt_home = mkwvk::RtHome{};
-    mkwvk::rt_home_on = false;
-    mkwvk::rt_place(0xc000);
+    lsvk::rt_home = lsvk::RtHome{};
+    lsvk::rt_home_on = false;
+    lsvk::rt_place(0xc000);
     set_env("RX_VK_RT_HOME", nullptr);
-    EXPECT(mkwvk::rt_home_on && mkwvk::rt_home.wide == 0xc003, "armed with wide 0xc003");
+    EXPECT(lsvk::rt_home_on && lsvk::rt_home.wide == 0xc003, "armed with wide 0xc003");
     frames_for(1.2);
     frames_for(1);
     fx::reset(), fx::aff_allow = 0xf000, fx::g_proc = 0xf000;
     frame(45, 8, 2, 45, 35);
-    EXPECT(!mkwvk::rt_home_on && fx::aff_mask == 0xf000, "the wide mask's other core gone: free to move to the process's 0xf000, "
+    EXPECT(!lsvk::rt_home_on && fx::aff_mask == 0xf000, "the wide mask's other core gone: free to move to the process's 0xf000, "
           "not kept home (%#llx):\n%s", (unsigned long long)fx::aff_mask, fx::log.c_str());
     fx::g_proc = 0xffff;
     // (11-22's step 3, in the 10 s of a sample at every present: a 62.1 ms window, 11.4 ms on the CPU, a job wait of 49.4 ms in which it woke 32.9 ms late, both
@@ -1032,25 +1032,25 @@ static void guard_wired() {
     fx::reset();
     for (int i = 0; i < 900; i++) frame_job(11.5, 9.0, 2.2, 0.009, 1.5, 0);
     frame_job(45, 8, 37, 35, 0, 0);
-    EXPECT(fx::aff_calls == 0 && mkwvk::rt_home.guard.blocked >= 1, "a late wake with its core idle: blocked, not held (%d calls)",
+    EXPECT(fx::aff_calls == 0 && lsvk::rt_home.guard.blocked >= 1, "a late wake with its core idle: blocked, not held (%d calls)",
           fx::aff_calls);
     EXPECT(fx::log.find("woke 35.0 ms late in them") != std::string::npos && fx::log.find("at least: blocked, not held") != std::string::npos,
           "the long present's line: %s", fx::log.c_str());
     for (int i = 0; i < 20; i++) frame_job(11.5, 9.0, 2.2, 0.009, 1.5, 0);
     frame_job(45, 8, 37, 35, 45, 35);
-    EXPECT(fx::aff_calls == 1 && fx::aff_mask == 0xffff && mkwvk::rt_home.guard.holds == 1,
+    EXPECT(fx::aff_calls == 1 && fx::aff_mask == 0xffff && lsvk::rt_home.guard.holds == 1,
           "held 35 ms in its job wait, its core taken: a hold (%d calls, %llu holds)", fx::aff_calls,
-          (unsigned long long)mkwvk::rt_home.guard.holds);
+          (unsigned long long)lsvk::rt_home.guard.holds);
     EXPECT(fx::log.find("at least: held, free to move") != std::string::npos, "the held present's line");
     // (v3: going home takes the readings: the first 45 ms frame after the return home with a 35 ms hold in it is a hold at
     // once, not only the second; the count 1 -> 2 at the first of them)
     until_home();
-    EXPECT(mkwvk::rt_home.guard.holds == 1, "home after the stay");
+    EXPECT(lsvk::rt_home.guard.holds == 1, "home after the stay");
     frame(45, 8, 2, 45, 35);
-    EXPECT(mkwvk::rt_home.guard.holds == 2 && fx::aff_mask == 0xffff, "the first 45 ms frame with a 35 ms hold after going home: "
-          "a hold (%llu holds)", (unsigned long long)mkwvk::rt_home.guard.holds);
+    EXPECT(lsvk::rt_home.guard.holds == 2 && fx::aff_mask == 0xffff, "the first 45 ms frame with a 35 ms hold after going home: "
+          "a hold (%llu holds)", (unsigned long long)lsvk::rt_home.guard.holds);
     frame(45, 8, 2, 45, 35);
-    EXPECT(mkwvk::rt_home.guard.holds == 2, "the second, wide: not counted");
+    EXPECT(lsvk::rt_home.guard.holds == 2, "the second, wide: not counted");
     frames_for(8);
     EXPECT(fx::log.find("the longest wake from a job wait 35.00 ms") != std::string::npos, "the 600 presents' line: the longest wake");
     // (holds at once after each return home: stays 4 (above), 8, 16 s; home after the 16 s stay, more than kFineNs after the
@@ -1058,8 +1058,8 @@ static void guard_wired() {
     for (int stay : {8, 16}) {
         until_home();
         frame(45, 8, 2, 45, 35);
-        EXPECT(fx::aff_mask == 0xffff && mkwvk::rt_home.guard.hold_stay == stay * 1000000000ll, "a hold: %d s (%lld)", stay,
-              (long long)mkwvk::rt_home.guard.hold_stay);
+        EXPECT(fx::aff_mask == 0xffff && lsvk::rt_home.guard.hold_stay == stay * 1000000000ll, "a hold: %d s (%lld)", stay,
+              (long long)lsvk::rt_home.guard.hold_stay);
     }
     until_home();
     const int home16 = fx::idle_calls;
@@ -1068,13 +1068,13 @@ static void guard_wired() {
     // (a hold, then the move home meets a 35 ms hold itself: the first window at home has it)
     frame(45, 8, 2, 45, 35);
     EXPECT(fx::aff_mask == 0xffff, "a hold");
-    const uint64_t before_move = mkwvk::rt_home.guard.holds;
+    const uint64_t before_move = lsvk::rt_home.guard.holds;
     fx::move_hold_ns = 35 * kMsNs, fx::move_to = 0xc000;
     until_home();
     EXPECT(!fx::move_hold_ns, "the move home met the hold");
     frame(11.5, 9.0, 2.2, 1.5, 0);
-    EXPECT(mkwvk::rt_home.guard.holds == before_move + 1 && fx::aff_mask == 0xffff,
-          "held 35 ms by the move home: a hold at the first present there (%llu holds)", (unsigned long long)mkwvk::rt_home.guard.holds);
+    EXPECT(lsvk::rt_home.guard.holds == before_move + 1 && fx::aff_mask == 0xffff,
+          "held 35 ms by the move home: a hold at the first present there (%llu holds)", (unsigned long long)lsvk::rt_home.guard.holds);
     // (round 2, BeanBot's review of #2240: another program holds both processors of its core 300 ms at a time, again and
     // again, so each held present comes over 250 ms after the one before: a hold each time it is home, the stays doubling)
     arm();
@@ -1085,15 +1085,15 @@ static void guard_wired() {
         frames_for(0.5);
         const int calls = fx::aff_calls;
         frame(311.5, 9.0, 2.2, 311.5, 300);   // (held 300 ms: both processors taken by others)
-        EXPECT(fx::aff_calls == calls + 1 && fx::aff_mask == 0xffff && mkwvk::rt_home.guard.hold_stay == stay * 1000000000ll,
+        EXPECT(fx::aff_calls == calls + 1 && fx::aff_mask == 0xffff && lsvk::rt_home.guard.hold_stay == stay * 1000000000ll,
               "held 300 ms at home: one call, wide for %d s (%d calls, %lld)", stay, fx::aff_calls - calls,
-              (long long)mkwvk::rt_home.guard.hold_stay);
+              (long long)lsvk::rt_home.guard.hold_stay);
         frame(311.5, 9.0, 2.2, 311.5, 300);   // (held again while wide: nothing)
         EXPECT(fx::aff_calls == calls + 1, "held again while wide: no call");
         until_home();
     }
-    EXPECT(mkwvk::rt_home.guard.holds == 4 && mkwvk::rt_home.guard.long_holds == 4, "four holds in long windows (%llu, %llu)",
-          (unsigned long long)mkwvk::rt_home.guard.holds, (unsigned long long)mkwvk::rt_home.guard.long_holds);
+    EXPECT(lsvk::rt_home.guard.holds == 4 && lsvk::rt_home.guard.long_holds == 4, "four holds in long windows (%llu, %llu)",
+          (unsigned long long)lsvk::rt_home.guard.holds, (unsigned long long)lsvk::rt_home.guard.long_holds);
     EXPECT(fx::log.find("its core taken by others 297.8 ms at least (over 250 ms: each 155.") != std::string::npos &&
           fx::log.find(" ms): held, free to move") != std::string::npos, "the long held present's line:\n%s", fx::log.c_str());
     EXPECT(fx::log.find("held off its core (hold 4): in 311.5 ms it lost 300.3 ms") != std::string::npos, "the 4th hold's line:\n%s",
@@ -1107,7 +1107,7 @@ static int starve_n;   // (the steps the last starve's wait took: it may end onl
 static bool starve_ok;   // (the deadline wait's answer: done before its deadline)
 static int64_t starve_ns;   // (how long the last starve's wait took)
 static int starve(double ran, int steps, bool idle = false, int off_at = 0, int on_at = 0, int64_t late_ns = 0, int until_ms = 0) {
-    using namespace mkwvk;
+    using namespace lsvk;
     queue_reset();
     if (idle || until_ms) hand(JOB_SUBMIT);   // (handed over and not replayed: wait_queue_empty waits for it)
     else q_presents = presents_ahead();
@@ -1141,7 +1141,7 @@ static int starve(double ran, int steps, bool idle = false, int off_at = 0, int 
     return at;
 }
 static void rearm() {   // (RX_VK_RT_HOME unset, the 8-core CPU with SMT: placed, armed, its TSC rate known)
-    using namespace mkwvk;
+    using namespace lsvk;
     set_env("RX_VK_RT_HOME", nullptr);
     fx::g_proc = 0xffff, fx::g_fastest = 0xffff;
     fx::reset(), rt_home = RtHome{}, rt_home_on = false, rt_rescue = 0, rt_rescue_thread = nullptr;
@@ -1149,7 +1149,7 @@ static void rearm() {   // (RX_VK_RT_HOME unset, the 8-core CPU with SMT: placed
     frames_for(1.2);
 }
 static void rescue() {
-    using namespace mkwvk;
+    using namespace lsvk;
     // (the default arms it, before its first pin)
     set_env("RX_VK_RT_HOME", nullptr);
     fx::g_proc = 0xffff, fx::g_fastest = 0xffff;

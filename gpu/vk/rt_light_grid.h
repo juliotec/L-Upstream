@@ -35,7 +35,7 @@
 
 #include "rt_emitters_policy.h"
 
-namespace mkwvk::rt_grid {
+namespace lsvk::rt_grid {
 
 constexpr float kCell = 8.0f;                 // (metres)
 constexpr uint32_t kPerCell = 24;             // (lights a cell holds at most)
@@ -351,4 +351,4 @@ private:
     BookStats stats_;
 };
 
-}  // namespace mkwvk::rt_grid
+}  // namespace lsvk::rt_grid

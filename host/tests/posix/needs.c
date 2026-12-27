@@ -1,2 +1,2 @@
-extern int mkwvk_from_another_build(void);
-int use(void) { return mkwvk_from_another_build(); }
+extern int lsvk_from_another_build(void);
+int use(void) { return lsvk_from_another_build(); }

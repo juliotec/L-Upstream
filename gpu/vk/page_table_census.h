@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 struct PageWindow {
     uint64_t base, bytes, first;   // (first: the window's first entry in the table, after the windows before it)
@@ -195,4 +195,4 @@ struct PageTableCensus {
     }
 };
 
-} // namespace mkwvk
+} // namespace lsvk

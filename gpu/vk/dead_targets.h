@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::dead_targets {
+namespace lsvk::dead_targets {
 
 /// The eviction's pass (budget, hold, sweep) runs at every tenth present: texture_frame's own gate
 inline constexpr uint64_t kPassEvery = 10;
@@ -32,4 +32,4 @@ inline bool candidate(uint64_t frame_no, uint64_t last_frame, uint64_t need, uin
     return single && frame_no - last_frame >= need && last_value <= completed;
 }
 
-}  // namespace mkwvk::dead_targets
+}  // namespace lsvk::dead_targets

@@ -5,7 +5,7 @@
 #include "gpu/vk/upscaler_rows.h"
 #include <cmath>
 
-namespace ur = mkwvk::upscaler_rows;
+namespace ur = lsvk::upscaler_rows;
 static float bias(int up, int share, float offset) { return ur::upscale_lod_bias_for(up, share, offset); }
 static float expected(float r, float offset) { return std::fmin(0.0f, std::log2(r / 0.75f) + offset); }
 

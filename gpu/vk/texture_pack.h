@@ -26,7 +26,7 @@
 
 #include "astc_reuse.h"
 
-namespace mkwvk::texture_pack {
+namespace lsvk::texture_pack {
 
 /// A storage this much longer than a replaced texture's data is still looked at (the data's size hashed)
 constexpr uint64_t kSlack = 256ull << 10;
@@ -234,4 +234,4 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<Img>> by_hash_;
 };
 
-}  // namespace mkwvk::texture_pack
+}  // namespace lsvk::texture_pack

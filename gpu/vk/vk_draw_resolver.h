@@ -7,7 +7,7 @@
 #include "vk_draw.h"
 #include "vk_shader.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct StorageBinding {
     uint64_t addr = 0, size = 0;   // (the descriptor's words: the address, and the size word or a bare entry's guess)
@@ -47,4 +47,4 @@ uint64_t index_extent(const DrawArgs& d);
 void seg_lost(const char* what, uint64_t prog, uint64_t gpu, uint64_t size);
 } // namespace draw_glue
 
-} // namespace mkwvk
+} // namespace lsvk

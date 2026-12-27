@@ -5,14 +5,14 @@
 // (vk_main.cpp new_refused, #1291), and several of its reports have no "a C++ allocation refused" line before the crash: what
 // was thrown there was not a refused operator new.
 // Here the ways out of the renderer catch a std::exception and stop the game with what it was: every function it gives the host
-// (renderer_guard.h, and mkwvk_init), and the bodies of the replay's own threads (the replay, the presenter, the order watch:
+// (renderer_guard.h, and lsvk_init), and the bodies of the replay's own threads (the replay, the presenter, the order watch:
 // spawn_needed), which the host's calls hand most of the work to. A thread that cannot be started (at the commit limit its stack
 // has no commit: std::system_error) comes out of thread_stack::thread's constructor into one of those, and is out of memory there. The
 // texture decode's helper threads, started in play, go through fork_join: one that cannot be started leaves its part to the
 // caller (before, the vector of threads was destroyed with the others still running: std::terminate). escaped names the exception
 // (its type and what()) and where it came out in the log, then:
 // - std::bad_alloc (not bad_array_new_length), or a std::system_error that says no memory or no resources: out of memory, through
-//   the host's line and notice as new_refused does (MkwVkHost out_of_memory, version 28);
+//   the host's line and notice as new_refused does (LsVkHost out_of_memory, version 28);
 // - any other: the renderer's FATAL line and exit code 3 (as vk_replay.cpp replay_fatal), which the crash window shows.
 // Only std::exception is caught, never catch (...): a catch-all could take a foreign exception (an access violation, a driver's
 // MSVC exception 0xe06d7363) away from the host's crash record, which needs its backtrace.
@@ -33,7 +33,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::cxx_escape {
+namespace lsvk::cxx_escape {
 
 enum class Kind { memory, size, other };
 struct Seen {
@@ -61,7 +61,7 @@ inline Seen classify(const std::exception& e) noexcept {
     return {Kind::other, typeid(e).name()};
 }
 
-/// What escaped does (set by mkwvk_init; a test sets its own). out_of_memory and fatal do not return
+/// What escaped does (set by lsvk_init; a test sets its own). out_of_memory and fatal do not return
 struct Hooks {
     void (*log)(const char* line) = nullptr;            // (the renderer's log: logf)
     void (*out_of_memory)(const char* what) = nullptr;  // (the host's line and notice, waited for, then the stop; null: an older host)
@@ -93,7 +93,7 @@ inline Hooks g_hooks;
     stop(s.kind == Kind::memory, oom, line);
 }
 
-/// A function the host calls through MkwVkRenderer, kept with its name: Entry<&MkwVkRenderer::m>::wrap(t, "m") puts call in
+/// A function the host calls through LsVkRenderer, kept with its name: Entry<&LsVkRenderer::m>::wrap(t, "m") puts call in
 /// its place, which calls it and hands an exception out of it to escaped (renderer_guard.h, every member)
 template <auto Member> struct Entry;
 template <class T, class R, class... A, R (*T::*M)(A...)> struct Entry<M> {
@@ -189,4 +189,4 @@ template <class F> void fork_join(const char* name, unsigned n, F&& part, void (
     for (unsigned t = helpers; t < n; t++) part(t);
 }
 
-}   // namespace mkwvk::cxx_escape
+}   // namespace lsvk::cxx_escape

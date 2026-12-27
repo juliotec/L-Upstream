@@ -11,7 +11,7 @@ static int env_on(const char*) { return 0; }
 static ViPacing fps_refresh() { return {cap}; }
 #include "cut/pacing_fps_of.inc"
 #include "cut/host_vi_interval.inc"
-using mkwvk::fps_stats::cap_rate;
+using lsvk::fps_stats::cap_rate;
 
 TEST_CASE("the host keeps any cap and shows one under 60 at its own period") {
     for (int c : {30, 40, 45, 48, 50, 55, 60, 72, 90, 120, 144, 165, 240, 1000}) CHECK(fps_of(c) == c);

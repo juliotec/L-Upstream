@@ -22,7 +22,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace mkwvk::mem_account {
+namespace lsvk::mem_account {
 
 /// Where bytes are charged. VRAM: the device-local heaps, what the driver's count and allowance are about. RAM: system memory and
 /// commit. A pool can hold bytes in both (the staging arenas are VRAM behind a resizable BAR, else system memory)
@@ -229,4 +229,4 @@ inline size_t format(char* out, size_t cap, const Totals& t, uint64_t vram_allow
     return w < 0 ? 0 : std::min((size_t)w, cap - 1);
 }
 
-}  // namespace mkwvk::mem_account
+}  // namespace lsvk::mem_account

@@ -3,7 +3,7 @@
 // another on another thread, and the real Arena's destructor running a thread's queued Enc packets at its exit.
 #include "state.h"
 #include <thread>
-namespace mkwvk {
+namespace lsvk {
 void logf(const char*, ...) {}
 }
 std::atomic<int> calls{0};

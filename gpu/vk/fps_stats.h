@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <vector>
 
-namespace mkwvk::fps_stats {
+namespace lsvk::fps_stats {
 
 /// The FPS counter row (the fps-counter mod's fps_counter setting; LsFrameStats.detail): an options file from before the levels has 0 Off or 1 On,
 /// and 1 is the counter as it was, the number alone. Dev: the Breakdown and the renderer's own numbers under it (dev_line)
@@ -255,4 +255,4 @@ inline int low_text(char* b, size_t n, double fps) {
     return snprintf(b, n, ms >= 100 ? "1%% low %.0f ms" : "1%% low %.1f ms", ms);
 }
 
-} // namespace mkwvk::fps_stats
+} // namespace lsvk::fps_stats

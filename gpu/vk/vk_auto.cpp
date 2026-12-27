@@ -2,7 +2,7 @@
 // The rules that follow are the game's (longshot-game engine_rules).
 #include "settings/internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 /// (longshot) The Quality preset "Auto (this PC)", once the card is chosen (vk_main.cpp pick_device): the profile
 /// auto_settings.h picks from the hardware, and the hardware's fingerprint, both facts of the capabilities
@@ -105,4 +105,4 @@ void auto_tune_measure(double gpu_ms, double draws, double fps) {
 /// (longshot) Continuous framegen-aware host DRS (drs.h) for Render resolution = Auto (opts.resolution == 0).
 /// Fed ~1 s native-present windows from vk_replay.cpp: never mutates saved opts.resolution or writes the options file.
 
-} // namespace mkwvk
+} // namespace lsvk

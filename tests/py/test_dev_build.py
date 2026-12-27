@@ -402,10 +402,10 @@ class Windows(OnSystem):
 
     def test_dll_exports(self):
         text = ("\nThe Data Directory\n\nExport Table:\n DLL name: longshot_vk.dll\n Ordinal base: 1\n"
-                " Ordinal      RVA  Name\n       1 0x27cf70  mkwvk_close_asked\n       2 0x27cff0  mkwvk_init\n\n"
+                " Ordinal      RVA  Name\n       1 0x27cf70  lsvk_close_asked\n       2 0x27cff0  lsvk_init\n\n"
                 "The Import Tables:\n  lookup 0x1 time 0x0 fwd 0x0 name 0x2 addr 0x3\n")
-        self.assertEqual(db.dll_exports(text), {"mkwvk_close_asked", "mkwvk_init"})
-        self.assertEqual(db.dll_exports(text.replace("mkwvk_init", "other")), {"mkwvk_close_asked", "other"})
+        self.assertEqual(db.dll_exports(text), {"lsvk_close_asked", "lsvk_init"})
+        self.assertEqual(db.dll_exports(text.replace("lsvk_init", "other")), {"lsvk_close_asked", "other"})
         with open(os.path.join(ROOT, "host", "rx_backend.c"), encoding="utf-8") as f:
             host = f.read()
         for name in db.RENDERER_EXPORTS:

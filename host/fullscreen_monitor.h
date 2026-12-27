@@ -15,7 +15,7 @@ static int hos_monitor_copy_id(char *out, size_t cap, const char *id) {
     return 1;
 }
 /* A duplicated identity never resolves arbitrarily. Enumeration indices are only UI positions. */
-static int hos_monitor_find(const MkwVkMonitor *list, int count, const char *id) {
+static int hos_monitor_find(const LsVkMonitor *list, int count, const char *id) {
     int found=-1;
     if (!id || !*id) return -1;
     for (int i=0; i<count; i++) if (!strcmp(list[i].id,id)) {
@@ -25,14 +25,14 @@ static int hos_monitor_find(const MkwVkMonitor *list, int count, const char *id)
     return found;
 }
 int hos_monitor_count(void);
-int hos_monitor_info(int index, MkwVkMonitor *out);
+int hos_monitor_info(int index, LsVkMonitor *out);
 int hos_monitor_get(int index, char *id, int id_capacity, char *name, int name_capacity, int *flags);
 void hos_monitor_select(const char *id);
 int hos_monitor_screen_size(int *width, int *height);
 /* The current or main monitor's size without reading the game's settings (the saved monitor left out): the screen's
    shape the settings' migration reads, so it is known before the settings file is first opened. */
 int hos_monitor_main_size(int *width, int *height);
-void hos_monitor_publish(const MkwVkMonitor *list, int count, int window_ready);
+void hos_monitor_publish(const LsVkMonitor *list, int count, int window_ready);
 void hos_monitor_wanted(char out[512]);
 void hos_monitor_load(void);
 int hos_monitor_start_fullscreen(void);

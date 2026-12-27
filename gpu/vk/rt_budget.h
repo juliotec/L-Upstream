@@ -8,11 +8,11 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 
 /// The default budget in MB for a card with that much video memory in MB (0: not known, 768)
 inline uint32_t default_blas_mb(uint64_t vram_mb) {
     return vram_mb <= 8192 ? 768u : static_cast<uint32_t>(std::clamp<uint64_t>(vram_mb / 8, 768, 4096));
 }
 
-}  // namespace mkwvk::rt
+}  // namespace lsvk::rt

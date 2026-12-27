@@ -5,7 +5,7 @@
 #include "std_all.h"
 #include <type_traits>
 
-namespace mkwvk {
+namespace lsvk {
 thread_local uint64_t work_epoch = 0;
 thread_local bool other_work_since_barrier = true;
 thread_local bool dispatch_barrier_owed = false;   // (no dispatch of the game's here: never owed)
@@ -26,8 +26,8 @@ void logf(const char* fmt, ...) {
     std::printf("LOG: %s\n", b);
     if (g_on_log) g_on_log(b);
 }
-} // namespace mkwvk
-namespace rec = mkwvk::rec;
+} // namespace lsvk
+namespace rec = lsvk::rec;
 
 template <class F>
 struct Stub;

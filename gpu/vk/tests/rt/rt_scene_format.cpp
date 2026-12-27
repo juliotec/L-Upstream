@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <regex>
 
-namespace rt = mkwvk::rt;
+namespace rt = lsvk::rt;
 
 TEST_CASE("the scene's format: B10G11R11 always, RGBA16F only while the scene is one") {
     constexpr uint32_t kRGBA8 = 37, kRGBA16F = 97, kB10G11R11 = 122, kRGBA32F = 109, kD32 = 126;

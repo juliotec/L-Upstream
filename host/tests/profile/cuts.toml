@@ -1,4 +1,4 @@
-# Pieces of the profilers (host/slow_frames.c, host/posix/prof.c, host/mkw_glue.c) their checks compile (tests/README.md, "Cuts").
+# Pieces of the profilers (host/slow_frames.c, host/posix/prof.c, host/host_glue.c) their checks compile (tests/README.md, "Cuts").
 # (batch 35-36: the slow-frame recorder and prof.c's relist ask)
 
 [slow_frames]
@@ -19,7 +19,7 @@ source = "host/posix/prof.c"
 between = ["/* ---- one thread's stack, taken inside it ---- */", "/* the thread's frames, leaf first, into pcs;"]
 
 [prof_win_walk]
-source = "host/mkw_glue.c"
+source = "host/host_glue.c"
 between = ["typedef struct { uint64_t lo, hi; } StackRange;", "static int crash_mod_pointer("]
 replace = [["#endif", ""]]
 

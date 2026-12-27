@@ -9,7 +9,7 @@
 #include "scale_twelfth.h"
 #include "upscaler_spec.h"
 
-namespace mkwvk::upscaler_rows {
+namespace lsvk::upscaler_rows {
 
 /// The Upscaler row (opts.dlss, RX_VK_DLSS): dense 8-engine runtime enum matching `game/upscalers.toml` order.
 /// Native AA at 100% is `{engine, twelfth = 12}` rather than a separate upscaler enum value.
@@ -193,4 +193,4 @@ inline bool filter_needed(unsigned picture_w, unsigned picture_h, unsigned windo
     return !picture_w || !window_w || picture_w != window_w || picture_h != window_h;
 }
 
-} // namespace mkwvk::upscaler_rows
+} // namespace lsvk::upscaler_rows

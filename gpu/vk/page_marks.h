@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <mutex>
 
-namespace mkwvk {
+namespace lsvk {
 template <uint64_t Pages, uint64_t ChunkPages>
 class PageMarks {
     static_assert(ChunkPages > 0 && Pages % ChunkPages == 0, "whole chunks");
@@ -78,4 +78,4 @@ public:
         return false;
     }
 };
-}   // namespace mkwvk
+}   // namespace lsvk

@@ -8,7 +8,7 @@
 #include "vk_internal.h"
 #include <cstdint>
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace fsr3_inputs {
 struct Frame;
@@ -56,4 +56,4 @@ void fsr4_fg_let_go();
 /// Shutdown cleanup (vk_main.cpp close): marks closed and waits for replay-thread retirement and GPU completion
 void fsr4_fg_close();
 
-}  // namespace mkwvk
+}  // namespace lsvk

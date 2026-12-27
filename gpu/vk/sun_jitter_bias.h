@@ -14,7 +14,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::sun_jitter {
+namespace lsvk::sun_jitter {
 
 constexpr float kSlope = 2.0f, kSlopeLines = 960.0f;   // (the slope at that internal height)
 constexpr float kSlopeMax = 6.0f;                      // (320 lines and fewer)
@@ -41,4 +41,4 @@ inline float slope(uint32_t lines) {
     return s < kSlopeMax ? s : kSlopeMax;
 }
 
-}  // namespace mkwvk::sun_jitter
+}  // namespace lsvk::sun_jitter

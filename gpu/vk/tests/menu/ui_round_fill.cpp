@@ -32,7 +32,7 @@ using paint::Vec2;
 #include "cut/ui_round_fill.inc"
 #include "cut/mask_geometry.inc"
 
-static void draw_mask(paint::List* dl, const MkwUiQuad& q, paint::Texture* tex, const Poly* cut) {
+static void draw_mask(paint::List* dl, const LsUiQuad& q, paint::Texture* tex, const Poly* cut) {
     Poly poly;
     switch (q.kind) {
 #include "cut/mask_quad.inc"
@@ -42,8 +42,8 @@ static void draw_mask(paint::List* dl, const MkwUiQuad& q, paint::Texture* tex, 
 TEST_CASE("clipped glyphs fade towards either prompt without stretching their texture") {
     paint::List list;
     paint::Texture glyph;
-    MkwUiQuad q{};
-    q.kind = MKW_UI_QUAD_MASK;
+    LsUiQuad q{};
+    q.kind = LS_UI_QUAD_MASK;
     q.rect[2] = 100;
     q.rect[3] = 20;
     q.uv[2] = q.uv[3] = 1;
@@ -262,7 +262,7 @@ TEST_CASE("a run drawn alone and appended is the run drawn in place") {
 namespace runs_cut {
 uint64_t textures_gen = 0;
 int draws = 0;
-void draw_batches(paint::List* dl, const MkwUiFrame*, uint32_t first, uint32_t count) {
+void draw_batches(paint::List* dl, const LsUiFrame*, uint32_t first, uint32_t count) {
     draws++;
     const Vec2 box[4] = {{(float)first, 0}, {(float)first + 10, 0}, {(float)first + 10, (float)count}, {(float)first, (float)count}};
     dl->AddConvexPolyFilled(box, 4, paint::rgba(255, 255, 255, 255));
@@ -272,9 +272,9 @@ void draw_batches(paint::List* dl, const MkwUiFrame*, uint32_t first, uint32_t c
 
 TEST_CASE("a kept run is drawn again only for what it is drawn from, found by its groups and let go when gone") {
     using runs_cut::draws;
-    MkwUiRoot roots[3] = {};
+    LsUiRoot roots[3] = {};
     for (uint32_t i = 0; i < 3; i++) roots[i].first = 10 * i, roots[i].count = 1 + i;
-    MkwUiFrame f = {};
+    LsUiFrame f = {};
     f.serial = 1, f.nroots = 3, f.roots = roots, f.nbatches = 30;
     runs_cut::Runs runs;
     paint::List out;

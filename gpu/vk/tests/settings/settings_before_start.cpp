@@ -1,4 +1,4 @@
-// The renderer has the game's settings before anything in mkwvk_init reads them (load_global's DLSS FG start, create_device):
+// The renderer has the game's settings before anything in lsvk_init reads them (load_global's DLSS FG start, create_device):
 // vk_main.cpp's init_body up to load_global, cut, run with the real vk_api.h on a host with settings and on one without.
 #include "check.h"
 #include "vk_api.h"
@@ -7,9 +7,9 @@
 static const LsSettings* taken_now = nullptr;
 static const LsSettings* taken_start = nullptr;
 static int seen = -1;   // (what load_global found: 1 the settings, 0 none)
-namespace mkwvk {
-const MkwVkHost* host;
-static MkwVkHost host_storage;
+namespace lsvk {
+const LsVkHost* host;
+static LsVkHost host_storage;
 namespace i18n { const char* (*played_language)(void); }
 namespace cxx_escape {
 struct Hooks { void (*log)(const char*); void (*out_of_memory)(const char*); void (*fatal)(const char*); };
@@ -51,8 +51,8 @@ static const LsSettings* current_after_profile_load() {
 }
 
 TEST_CASE("renderer startup loads the profile before reading current settings") {
-    MkwVkHost h{};
-    h.version = MKWVK_API_VERSION;
+    LsVkHost h{};
+    h.version = LSVK_API_VERSION;
     h.game_settings_at_start = load_profile;
     h.game_settings = current_after_profile_load;
     taken_now = taken_start = nullptr;
@@ -65,17 +65,17 @@ TEST_CASE("renderer startup loads the profile before reading current settings") 
     CHECK(taken_start == &start_is);
 }
 TEST_CASE("a host with the old UI frames and no pause draw markers is refused before renderer startup") {
-    MkwVkHost old{};
-    old.version = MKWVK_API_VERSION + 1;   // (another interface's: 104, before the pause draw markers, was one)
-    mkwvk::host = nullptr;
+    LsVkHost old{};
+    old.version = LSVK_API_VERSION + 1;   // (another interface's: 104, before the pause draw markers, was one)
+    lsvk::host = nullptr;
     seen = -1;
     CHECK(init_body(&old) == nullptr);
-    CHECK(mkwvk::host == nullptr);
+    CHECK(lsvk::host == nullptr);
     CHECK(seen == -1);
 }
 TEST_CASE("load_global finds the host's settings applied, and still runs on a host with none yet") {
-    MkwVkHost h{};
-    h.version = MKWVK_API_VERSION;
+    LsVkHost h{};
+    h.version = LSVK_API_VERSION;
     h.out_of_memory = nullptr;
     h.game_settings = give_now, h.game_settings_at_start = give_start;
     init_body(&h);

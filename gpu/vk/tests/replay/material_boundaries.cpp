@@ -9,7 +9,7 @@
 #include "cut/occ_payload.inc"
 
 namespace {
-using mkwvk::NvnState;
+using lsvk::NvnState;
 using VkCommandBuffer = int;
 nvn_tex color{}, depth{}, other{};
 std::string events;

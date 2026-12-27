@@ -23,7 +23,7 @@
 #include <cstdio>
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace fgr = framegen_rows;
 
@@ -119,4 +119,4 @@ RENDERER_LOCK(lock_frame_generation_multiplier, "frame_generation_multiplier")
 /// framegen_running); a change within a kind runs at once)
 int framegen_restart_value(int v) { return v >= 2 ? 1 : 0; }
 
-} // namespace mkwvk
+} // namespace lsvk

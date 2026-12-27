@@ -6,7 +6,7 @@
 #include "source_text.h"
 #include "std_all.h"
 #include "part_adaptive_fast.h"
-namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
+namespace part_adaptive_fast = lsvk::part_adaptive_fast;
 struct {
     std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
     std::atomic<bool> active{false};

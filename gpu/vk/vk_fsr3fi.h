@@ -24,12 +24,12 @@
 #include "fsr3_math.h"
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 /// The most made frames between two of the game's: Frame generation's 8x (vk_framegen.cpp kMaxMult)
 constexpr uint32_t kFsr3fiMaxMade = 7;
 }
 
-namespace mkwvk::fsr3fi {
+namespace lsvk::fsr3fi {
 
 /// One made frame's inputs.
 ///
@@ -113,4 +113,4 @@ void off();
 /// while it is idle: nothing to do once they are gone
 void release();
 
-} // namespace mkwvk::fsr3fi
+} // namespace lsvk::fsr3fi

@@ -9,7 +9,7 @@
 
 #include "vk_loader.h"
 
-namespace mkwvk::headset {
+namespace lsvk::headset {
 
 /// The headset's session is there: from start() until it is closed or lost. All the rest of the renderer asks
 extern std::atomic<bool> on_flag;
@@ -26,7 +26,7 @@ void start();
 /// The game closes: the session ended, its thread joined
 void close();
 
-/// (Third person) The pose a picture was drawn with, as the game's fill told it (mkwvk_headset_drawn): pose 0 none (the game's own
+/// (Third person) The pose a picture was drawn with, as the game's fill told it (lsvk_headset_drawn): pose 0 none (the game's own
 /// camera), and the projection's P00 and P11 it was drawn with
 struct Stamp {
     uint64_t pose = 0;
@@ -46,4 +46,4 @@ struct Source {
 /// Copied for the headset, recorded into the frame's own recording, which signals the replay's timeline at value
 void present(VkCommandBuffer cmd, const Source& src, uint64_t value);
 
-}  // namespace mkwvk::headset
+}  // namespace lsvk::headset

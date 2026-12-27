@@ -129,7 +129,7 @@ void hos_darwin_vulkan_choose_driver(void) {
 }
 
 /* RX_VK_METAL_CACHE_DIR (darwin_metal_cache.h): asked once by main(), after longshot_env.txt (which may set it) and before SDL,
-   the Vulkan library or any other thread; checked by the renderer once its device is made (MkwVkHost.metal_cache_check), on a
+   the Vulkan library or any other thread; checked by the renderer once its device is made (LsVkHost.metal_cache_check), on a
    thread started after the ask */
 static DarwinMetalCacheAsked metal_cache_asked;
 void hos_darwin_metal_cache_ask(void) { metal_cache_asked = darwin_metal_cache_ask(darwin_metal_cache_system(), hos_log); }
@@ -245,6 +245,6 @@ int hos_darwin_vulkan_capture(void *window) {
 int hos_darwin_vulkan_extensions(uint32_t *count, const char *const **names) {
     *count = extension_count;
     *names = extension_names;
-    return extension_count != 0;   /* (headless, --prepare-shaders: no window was made, so no list: 0, as MkwVkHost says) */
+    return extension_count != 0;   /* (headless, --prepare-shaders: no window was made, so no list: 0, as LsVkHost says) */
 }
 #endif

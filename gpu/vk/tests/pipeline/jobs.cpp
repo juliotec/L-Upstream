@@ -15,16 +15,16 @@ constexpr int THREAD_PRIORITY_BELOW_NORMAL = -1;
 inline HANDLE GetCurrentThread() { return nullptr; }
 inline int SetThreadPriority(HANDLE, int) { return 1; }
 inline long SetThreadDescription(HANDLE, const wchar_t*) { return 0; }
-namespace mkwvk {
+namespace lsvk {
 inline void logf(const char*, ...) {}
 struct StandInDevice { struct { unsigned workers; } policy; };   // (4, or the run's RX_VK_WORKERS)
 inline StandInDevice dev{{std::getenv("RX_VK_WORKERS") ? (unsigned)std::atoi(std::getenv("RX_VK_WORKERS")) : 4u}};
 inline void ub_thread_off() {}
 inline void pipeline_cache_between_builds() {}
-}  // namespace mkwvk
+}  // namespace lsvk
 #include "cut/jobs_queue.inc"
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 using Fn = std::function<void()>;
 using namespace std::chrono_literals;
 #define NEED(x, ...) do { if (!(x)) { std::printf("FAIL:%d %s\n", __LINE__, #x); std::fflush(stdout); std::_Exit(1); } } while (0)

@@ -15,15 +15,15 @@ replace = [['#include "vk_recorder.h"', '#include "cut/rec_sync_recorder.inc"'],
 
 [[rec_sync_work.mutant]]
 name = "no drain or wait before vkEndCommandBuffer"
-replace = [["#define vkEndCommandBuffer(...) (::mkwvk::rec::boundary(::mkwvk::rec::B_vkEndCommandBuffer), ", "#define vkEndCommandBuffer(...) ("]]
+replace = [["#define vkEndCommandBuffer(...) (::lsvk::rec::boundary(::lsvk::rec::B_vkEndCommandBuffer), ", "#define vkEndCommandBuffer(...) ("]]
 
 [[rec_sync_work.mutant]]
 name = "thread: no wait before vkQueueSubmit2"
-replace = [["#define vkQueueSubmit2(...) (::mkwvk::rec::boundary(::mkwvk::rec::B_vkQueueSubmit2), ", "#define vkQueueSubmit2(...) ("]]
+replace = [["#define vkQueueSubmit2(...) (::lsvk::rec::boundary(::lsvk::rec::B_vkQueueSubmit2), ", "#define vkQueueSubmit2(...) ("]]
 
 [[rec_sync_work.mutant]]
 name = "thread: a command pool reset without waiting for the recorder"
-replace = [["#define vkResetCommandPool(...) (::mkwvk::rec::boundary(::mkwvk::rec::B_vkResetCommandPool), ", "#define vkResetCommandPool(...) ("]]
+replace = [["#define vkResetCommandPool(...) (::lsvk::rec::boundary(::lsvk::rec::B_vkResetCommandPool), ", "#define vkResetCommandPool(...) ("]]
 
 [rec_sync_recorder]
 source = "gpu/vk/vk_recorder.h"
@@ -103,12 +103,12 @@ parts = [{block = "void xfb_capture_begin("}, {block = "void xfb_capture_end("}]
 
 [[rec_sync_xfb_capture.mutant]]
 name = "thread: a capture's begin waits for the recorder"
-replace = [["    vkCmdBindTransformFeedbackBuffersEXT(cmd,", "    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);\n    vkCmdBindTransformFeedbackBuffersEXT(cmd,"]]
+replace = [["    vkCmdBindTransformFeedbackBuffersEXT(cmd,", "    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);\n    vkCmdBindTransformFeedbackBuffersEXT(cmd,"]]
 output = "the capture waited for the recorder"
 
 [[rec_sync_xfb_capture.mutant]]
 name = "thread: a capture's end waits for the recorder"
-replace = [["    vkCmdEndTransformFeedbackEXT(cmd,", "    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);\n    vkCmdEndTransformFeedbackEXT(cmd,"]]
+replace = [["    vkCmdEndTransformFeedbackEXT(cmd,", "    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);\n    vkCmdEndTransformFeedbackEXT(cmd,"]]
 output = "the capture waited for the recorder"
 
 [[rec_sync_xfb_capture.mutant]]

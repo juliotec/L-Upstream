@@ -19,7 +19,7 @@
 
 #include "null_dummies.h"
 
-namespace mkwvk {
+namespace lsvk {
 // ---- what the cut code reads ----
 struct nvn_tex;
 struct nvn_view;
@@ -298,12 +298,12 @@ void make(const std::string& how) {
     }
     for (const std::string& e : errors) std::printf("ERROR %s\n", e.c_str());
 }
-} // namespace mkwvk
+} // namespace lsvk
 
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string how = argv[1];
-    if (how == "tables") mkwvk::tables();
-    else mkwvk::make(how);
+    if (how == "tables") lsvk::tables();
+    else lsvk::make(how);
     return 0;
 }

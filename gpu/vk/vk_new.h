@@ -11,7 +11,7 @@
 // unwind to them often failed there anyway (0xc00000ff after the throw in the player reports).
 #pragma once
 
-namespace mkwvk {
+namespace lsvk {
 
 inline constinit thread_local int t_new_nothrow = 0;   // (> 0: this thread is in a nothrow new that has a fallback)
 
@@ -22,4 +22,4 @@ struct NewNothrow {
     NewNothrow& operator=(const NewNothrow&) = delete;
 };
 
-}   // namespace mkwvk
+}   // namespace lsvk

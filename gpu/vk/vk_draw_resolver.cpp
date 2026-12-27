@@ -153,7 +153,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vk_draw_resolver.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 using draw_glue::ub_snapshot_wanted;
 using draw_glue::uniform_used;
@@ -380,4 +380,4 @@ void upscale_stub_demands(const NvnState& s, DemandList& out) {
     if (temporal_wanted() || temporal_spatial()) temporal_actor_demands(out);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

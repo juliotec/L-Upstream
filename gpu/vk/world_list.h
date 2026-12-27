@@ -1,6 +1,6 @@
 // (longshot) The mods' world layer's shapes as the game side lists them (game/game.h game_world_draws: lines, boxes, circles
-// and billboards, each with its kind) made the renderer's primitives (mod_world.h's MkwVkWorldList: a box as its 12 edges, a
-// circle as its MKWVK_WORLD_CIRCLE_SEGMENTS segments, a billboard as a quad or a text), which world_layer.h builds quads of.
+// and billboards, each with its kind) made the renderer's primitives (mod_world.h's LsVkWorldList: a box as its 12 edges, a
+// circle as its LSVK_WORLD_CIRCLE_SEGMENTS segments, a billboard as a quad or a text), which world_layer.h builds quads of.
 // Everything is copied: the game side's list is valid only until its generation has changed twice, and the renderer draws
 // what it took a frame or more later. A billboard's image is copied once, by its id, and kept in the Store while a list
 // names it. No Vulkan: gpu/vk/vk_world_layer.cpp makes a list once a present when the generation moved, and
@@ -31,7 +31,7 @@ inline uint32_t rgba8(const float c[4]) {
     return out;
 }
 
-/// A billboard's image as the renderer keeps it: its pixels copied, and an id of the renderer's (MkwVkUiImage.id)
+/// A billboard's image as the renderer keeps it: its pixels copied, and an id of the renderer's (LsVkUiImage.id)
 struct Image {
     uint32_t id = 0;
     uint32_t w = 0, h = 0;
@@ -44,23 +44,23 @@ struct Store {
     uint32_t next_id = 1;
 };
 
-/// One list the renderer holds: its primitives, texts and images, and the MkwVkWorldList over them (its pointers into these
+/// One list the renderer holds: its primitives, texts and images, and the LsVkWorldList over them (its pointers into these
 /// vectors and the Store's images: valid until the next make with the same Store)
 struct List {
-    std::vector<MkwVkWorldItem> items;
+    std::vector<LsVkWorldItem> items;
     std::string text;
-    std::vector<MkwVkUiImage> images;
-    MkwVkWorldList l{};
+    std::vector<LsVkUiImage> images;
+    LsVkWorldList l{};
     uint32_t shapes = 0, dropped = 0;   // (the shapes listed; those left out: bad numbers, past the caps)
 };
 
 namespace detail {
 inline bool finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
-inline void base(const GameWorldDraw& d, MkwVkWorldItem& it) {
-    it.occlude = d.occlude <= MKWVK_WORLD_OCCLUDE_NONE ? (uint8_t)d.occlude : (uint8_t)MKWVK_WORLD_OCCLUDE_HIDE;
+inline void base(const GameWorldDraw& d, LsVkWorldItem& it) {
+    it.occlude = d.occlude <= LSVK_WORLD_OCCLUDE_NONE ? (uint8_t)d.occlude : (uint8_t)LSVK_WORLD_OCCLUDE_HIDE;
     it.color = rgba8(d.color);
     // (0: no limit, as far as a point may be from the origin and back; the fade a fifth of it when not given)
-    it.far_m = d.max_distance > 0.0f && std::isfinite(d.max_distance) ? d.max_distance : (float)(4.0 * MKWVK_WORLD_FAR_ORIGIN);
+    it.far_m = d.max_distance > 0.0f && std::isfinite(d.max_distance) ? d.max_distance : (float)(4.0 * LSVK_WORLD_FAR_ORIGIN);
     it.fade_m = d.fade >= 0.0f && std::isfinite(d.fade) ? std::fmin(d.fade, it.far_m) : it.far_m * 0.2f;
 }
 /// The UTF-8 text cut to at most cap bytes, at a character's start
@@ -80,12 +80,12 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
     out.shapes = 0, out.dropped = 0;
     for (auto& [id, im] : store.images) im.named = false;
     std::vector<uint64_t> named;   // (the images in the list's order: index + 1 is a quad's image)
-    const auto room = [&](size_t n) { return out.items.size() + n <= (size_t)MKWVK_WORLD_ITEMS; };
+    const auto room = [&](size_t n) { return out.items.size() + n <= (size_t)LSVK_WORLD_ITEMS; };
     const auto line = [&](const GameWorldDraw& d, const float a[3], const float b[3]) {
-        MkwVkWorldItem it{};
-        it.kind = MKWVK_WORLD_LINE;
+        LsVkWorldItem it{};
+        it.kind = LSVK_WORLD_LINE;
         detail::base(d, it);
-        it.size = std::isfinite(d.width) ? std::fmin(std::fmax(d.width, (float)MKWVK_WORLD_WIDTH_MIN), (float)MKWVK_WORLD_WIDTH_MAX)
+        it.size = std::isfinite(d.width) ? std::fmin(std::fmax(d.width, (float)LSVK_WORLD_WIDTH_MIN), (float)LSVK_WORLD_WIDTH_MAX)
                                          : 2.0f;
         std::memcpy(it.a, a, sizeof it.a), std::memcpy(it.b, b, sizeof it.b);
         out.items.push_back(it);
@@ -113,8 +113,8 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
             continue;
         }
         case GAME_WORLD_CIRCLE: {
-            if (!room(MKWVK_WORLD_CIRCLE_SEGMENTS) || !std::isfinite(d.radius) || d.radius < 0.0f) break;
-            const int n = MKWVK_WORLD_CIRCLE_SEGMENTS;
+            if (!room(LSVK_WORLD_CIRCLE_SEGMENTS) || !std::isfinite(d.radius) || d.radius < 0.0f) break;
+            const int n = LSVK_WORLD_CIRCLE_SEGMENTS;
             const double pi = 3.14159265358979323846;
             for (int k = 0; k < n; k++) {   // (on the ground: around y, the game's up)
                 const double t0 = 2.0 * pi * k / n, t1 = 2.0 * pi * (k + 1) / n;
@@ -126,26 +126,26 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
         }
         case GAME_WORLD_BILLBOARD: {
             if (!room(1) || !std::isfinite(d.size) || d.size <= 0.0f) break;
-            MkwVkWorldItem it{};
+            LsVkWorldItem it{};
             detail::base(d, it);
             it.pixels = d.pixels ? 1 : 0;
             it.background = rgba8(d.background);
             it.size = d.size;
             std::memcpy(it.a, d.a, sizeof it.a);
             if (d.text) {
-                const size_t n = detail::utf8_cut(d.text, MKWVK_WORLD_TEXT);
+                const size_t n = detail::utf8_cut(d.text, LSVK_WORLD_TEXT);
                 if (!n) continue;   // (an empty text: nothing to draw)
-                it.kind = MKWVK_WORLD_TEXT_ITEM;
+                it.kind = LSVK_WORLD_TEXT_ITEM;
                 it.text = (uint32_t)out.text.size(), it.text_len = (uint32_t)n;
                 out.text.append(d.text, n);
             } else {
-                it.kind = MKWVK_WORLD_QUAD;
+                it.kind = LSVK_WORLD_QUAD;
                 const uint64_t px = (uint64_t)d.image_w * d.image_h;
                 if (d.image && d.image_id && d.image_w && d.image_h && px <= (16ull << 20) / 4) {
                     size_t k = 0;
                     while (k < named.size() && named[k] != d.image_id) k++;
                     if (k == named.size()) {
-                        if (k >= (size_t)MKWVK_WORLD_IMAGES) break;   // (past 64 images in one list: not drawn)
+                        if (k >= (size_t)LSVK_WORLD_IMAGES) break;   // (past 64 images in one list: not drawn)
                         Image& im = store.images[d.image_id];
                         if (!im.id) {   // (new: its pixels copied once, an id of the renderer's)
                             im.id = store.next_id++;
@@ -169,12 +169,12 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
         it = it->second.named ? std::next(it) : store.images.erase(it);
     for (const uint64_t id : named) {
         const Image& im = store.images[id];
-        MkwVkUiImage v{};
-        v.id = im.id, v.state = MKWVK_UI_IMAGE_READY, v.w = im.w, v.h = im.h, v.rgba = im.rgba.data();
+        LsVkUiImage v{};
+        v.id = im.id, v.state = LSVK_UI_IMAGE_READY, v.w = im.w, v.h = im.h, v.rgba = im.rgba.data();
         out.images.push_back(v);
     }
-    out.l = MkwVkWorldList{};
-    out.l.version = MKWVK_WORLD_VERSION;
+    out.l = LsVkWorldList{};
+    out.l.version = LSVK_WORLD_VERSION;
     out.l.nitems = (uint32_t)out.items.size(), out.l.ntext = (uint32_t)out.text.size(), out.l.nimages = (uint32_t)out.images.size();
     out.l.serial = serial;
     out.l.items = out.items.data(), out.l.text = out.text.data(), out.l.images = out.images.data();

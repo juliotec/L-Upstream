@@ -9,8 +9,8 @@
 #include "gpu/vk/vk_state.h"
 #include "gpu/vk/part_adaptive_fast.h"
 #include <regex>
-using namespace mkwvk;
-namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
+using namespace lsvk;
+namespace part_adaptive_fast = lsvk::part_adaptive_fast;
 
 [[maybe_unused]] static void logf(const char*, ...) {}
 [[maybe_unused]] static bool env_on(const char*) { return false; }

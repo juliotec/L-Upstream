@@ -92,7 +92,7 @@ PRELUDE = r'''
 #include "gpu/vk/mesh_mode.h"
 #include "gpu/vk/memory_priority.h"
 #include "gpu/vk/setting_text.h"
-using mkwvk::SettingText; using mkwvk::setting_choice; using mkwvk::setting_word;
+using lsvk::SettingText; using lsvk::setting_choice; using lsvk::setting_word;
 struct FixtureSettings { int32_t mesh_program_path = 0, native_float_add = 0; };
 static const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }   // (every setting Auto)
 #ifndef VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME
@@ -187,7 +187,7 @@ static int cached_extensions(uint32_t* n, const char* const** names) { *n = sdl_
 static struct { int (*vulkan_extensions)(uint32_t*, const char* const**); void* (*vulkan_loader_proc)(); } host_data{cached_extensions, nullptr},
     *host = &host_data;   // (no vulkan_loader_proc: an older host, the System32 load the renderer does itself)
 static auto& fixture_host() { return host; }
-namespace mkwvk { static PFN_vkGetInstanceProcAddr dlssg_load() { return nullptr; } static auto& host = fixture_host(); }
+namespace lsvk { static PFN_vkGetInstanceProcAddr dlssg_load() { return nullptr; } static auto& host = fixture_host(); }
 static struct { VkInstance instance{}; bool swapchain_colorspace{}; } dev;
 #define VKX_GLOBAL(X) X(vkCreateInstance) X(vkEnumerateInstanceExtensionProperties) X(vkEnumerateInstanceVersion)
 '''

@@ -7,7 +7,7 @@
 #include "std_all.h"
 #include <tuple>
 #include "gpu/vk/device_policy.h"
-using namespace mkwvk;
+using namespace lsvk;
 namespace draw_fixture {
 struct { DevicePolicy policy; } dev;
 struct Program { uint64_t key; };

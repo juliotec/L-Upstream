@@ -61,7 +61,7 @@ int main() {
     CHECK(wrote_regions::any(0, 1ull << 41));
     wrote_regions::mark(0, 1ull << 41);
     CHECK(wrote_regions::any(5 * R, 5 * R + 1) && wrote_regions::any(99999 * R, 99999 * R + 1));
-    mkwvk::GpuWriteHistory history;
+    lsvk::GpuWriteHistory history;
     history.record(16, 96, 2);
     history.record(32, 56, 3);
     history.record(48, 64, 3);
@@ -85,7 +85,7 @@ int main() {
     constexpr size_t limit = 65536;
     const size_t base = live_nodes;
     {
-        mkwvk::GpuWriteHistory many;
+        lsvk::GpuWriteHistory many;
         many.watch(1, 2*limit+2, 2*limit+3);
         many.watch(2, 2*limit+3, 2*limit+4);
         many.drew(1, 2*limit+2, 2*limit+3, 1, 0); // an overflow write lands here
@@ -115,7 +115,7 @@ int main() {
 
     // Overflow across many unfinished timeline values, with intermittent polls.
     {
-        mkwvk::GpuWriteHistory backlog;
+        lsvk::GpuWriteHistory backlog;
         for (size_t i = 1; i <= 3 * limit; ++i) backlog.record(8*i, 8*i+1, i);
         CHECK(peak_nodes <= base + 2*limit + 16 && backlog.newest(8, 9) == 0);
         for (uint64_t value : {1u, 50000u, 100000u, 196608u}) {
@@ -127,7 +127,7 @@ int main() {
 
     // Ordinary sparse writes across many completed batches overflow the finished
     // index independently. Old dirtiness must survive eviction from that index.
-    mkwvk::GpuWriteHistory finished;
+    lsvk::GpuWriteHistory finished;
     finished.watch(1, 8, 9);
     finished.watch(2, 9, 10);
     finished.watch(3, 8, 9);
@@ -154,7 +154,7 @@ int main() {
     // later render. A real later write can, even if parallel workers record its
     // segment before the draw. Exercise ordinary and overflow representations.
     for (const bool overflow : {false, true}) {
-        mkwvk::GpuWriteHistory ordered;
+        lsvk::GpuWriteHistory ordered;
         ordered.watch(7, 8, 9);
         if (overflow)
             for (size_t i = 0; i < limit; ++i) ordered.record(100+2*i, 101+2*i, 7);

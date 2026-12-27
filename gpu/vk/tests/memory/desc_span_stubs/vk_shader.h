@@ -18,7 +18,7 @@ struct TextureDescriptor {
     bool shift_single_word = false;
 };
 }
-namespace mkwvk {
+namespace lsvk {
 struct Stage { int nvn_stage = 0; };
 struct Program { std::vector<Stage> stages; uint64_t key = 0; };
 }

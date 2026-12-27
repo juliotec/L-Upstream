@@ -70,6 +70,6 @@ why = "perf_report.h takes its bucket lists from the generated header, and decla
 
 [[rule]]
 file = "gpu/vk/perf_report_schema.h"
-has = ["namespace mkwvk::perf_report", "constexpr double kFrameBuckets[]", "constexpr int kFrameBucketCount", "constexpr double kFineBuckets[]",
+has = ["namespace lsvk::perf_report", "constexpr double kFrameBuckets[]", "constexpr int kFrameBucketCount", "constexpr double kFineBuckets[]",
        "constexpr int kFineBucketCount", "constexpr double kGpuBuckets[]", "constexpr int kGpuBucketCount"]
 why = "the generated header carries the three histograms the relay parses (Longshot-api's go run ./cmd/gen-game-schema)"

@@ -4,7 +4,7 @@
 #include "check.h"
 #include "std_all.h"
 #include "gpu/vk/dlss_nr_support.h"
-using namespace mkwvk;
+using namespace lsvk;
 struct State {
     std::mutex mu;
     bool nr_failed=false,nr_rejected=false;

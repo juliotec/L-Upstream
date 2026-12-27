@@ -7,7 +7,7 @@
 
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 /// The report's picture: the control bridge's kind of shot, of the next present (vk_replay.cpp shot_ask_next: an image and a
@@ -40,4 +40,4 @@ void bug_report_save() {
 // (#2434: its buttons by their keys, apart from the rows: the game's typed press)
 RENDERER_ACTION(bug_report, "bug_report", false) { bug_report_save(); }
 
-} // namespace mkwvk
+} // namespace lsvk

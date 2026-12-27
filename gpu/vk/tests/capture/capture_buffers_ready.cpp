@@ -14,7 +14,7 @@
 #include "settings_stand_in.h"   // (settings_start(): cap_buf_size's capture_min_mb, 0: its 2 MB)
 using VkBuffer = unsigned;
 using VmaAllocation = void*;
-using mkwvk::NewNothrow;
+using lsvk::NewNothrow;
 constexpr uint64_t MB = 1ull << 20;
 std::mutex cap_free_mu;
 struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; uint64_t ring = UINT64_MAX; };

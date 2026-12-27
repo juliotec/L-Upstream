@@ -1,7 +1,7 @@
 //! UI for the renderer (`game.h`'s `game_ui_present`, `game_ui_theme`, `game_ui_font`; game/DESIGN.md, "The
 //! mods' UI in Rust"): the UI thread (`game_ui::thread::UiThread`) made at the first use,
 //! the main thread's batches sent to it ([`Sink`], `api::services::ui::UiSink`), and each present's input handed
-//! over and the newest frame given back as `gpu/vk/ui_draw.h`'s `MkwUiFrame`.
+//! over and the newest frame given back as `gpu/vk/ui_draw.h`'s `LsUiFrame`.
 //!
 //! The frame stays in the thread's handle (behind one `Mutex`, taken for a copy of the input and a pointer swap), and
 //! its C view (whose arrays the view owns) beside the screens' state in [`Presents`]: both live until the next present,
@@ -172,7 +172,7 @@ pub(crate) fn places() -> [u8; 6] {
     b"WASDQR".map(|c| binds::key_on(keyboard, c))
 }
 
-/// `MkwUiPopoutIn` before `MKW_UI_VERSION` 18 (16 bytes: no `size`).
+/// `LsUiPopoutIn` before `LS_UI_VERSION` 18 (16 bytes: no `size`).
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct PopoutC16 {
@@ -268,7 +268,7 @@ unsafe fn input_of(c: &InputC) -> Input {
 ///
 /// # Safety
 ///
-/// `input` is null or a valid `MkwUiInput` (its arrays as its counts say), `out` null or writable. The caller makes
+/// `input` is null or a valid `LsUiInput` (its arrays as its counts say), `out` null or writable. The caller makes
 /// its presents one at a time, from any thread, and reads a frame and `out`'s texts only until its next call (the
 /// renderer: `present_image`'s lock).
 #[unsafe(no_mangle)]

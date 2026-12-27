@@ -1055,7 +1055,7 @@ uint64_t geom_place(const Options& o, int i) {
     return pool_at(1 + static_cast<int>(g / kPoolSize)) + g % kPoolSize;
 }
 
-World make_world(const Options& o, const MkwVkRenderer* r) {
+World make_world(const Options& o, const LsVkRenderer* r) {
     World w;
     g_pool = gp<nvn_pool>(galloc(sizeof(nvn_pool), 64));
     g_pool->magic = NVN_MAGIC('P', 'O', 'O', 'L');
@@ -1213,7 +1213,7 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 
 bool g_async = false;
 // one frame: the scene's command buffer submitted and replayed, presented, the GPU waited for. The replay's time (ms)
-double run_frame(const MkwVkRenderer* r, const World& w, const Scene& sc) {
+double run_frame(const LsVkRenderer* r, const World& w, const Scene& sc) {
     const uint64_t h = sc.stream.handle();
     const uint64_t queue = static_cast<uint64_t>(reinterpret_cast<uint8_t*>(w.queue) - g_base);
     const auto t0 = Clock::now();
@@ -1242,7 +1242,7 @@ Stats stats_of(std::vector<double> v) {
 
 // the picture: the target copied into a buffer by the GPU in a frame of its own, as a game reads one back (the target's
 // own memory is not written back: nvn_read_texels would read it as it was before the GPU drew)
-uint64_t readback_hash(const MkwVkRenderer* r, const World& w) {
+uint64_t readback_hash(const LsVkRenderer* r, const World& w) {
     Stream s;
     s.bare(NOP_BEGIN);
     s.op(NOP_COPY_STRIDE, nvn_p_copy_stride{static_cast<int64_t>(kRtW) * 4});
@@ -1290,7 +1290,7 @@ int selftest() {
         std::printf("%s: %s\n", ok ? "PASS" : "FAIL", what.c_str());
         failures += !ok;
     };
-    static MkwVkRenderer stub{};
+    static LsVkRenderer stub{};
     stub.nvn_register_sampler = [](int, const nvn_samp_par*) {};
     stub.nvn_register_texture = [](int, const nvn_tex*, const nvn_view*) {};
     stub.nvn_program_created = [](const nvn_prog*) {};
@@ -1738,8 +1738,8 @@ int main(int argc, char** argv) {
     g_census = o.census;
     g_log = std::fopen("replay_bench.log", "w");
 
-    static MkwVkHost host{};
-    host.version = MKWVK_API_VERSION;
+    static LsVkHost host{};
+    host.version = LSVK_API_VERSION;
     host.log = h_log, host.guest_base = h_guest_base, host.guest_size = h_guest_size, host.gpu_ptr = h_gpu_ptr;
     host.gpu_guest = h_gpu_guest, host.gpu_read = h_gpu_read, host.gpu_write = h_gpu_write;
     host.collect_written = h_collect_written, host.free_pages = h_free_pages, host.mark_written = h_mark_written;
@@ -1757,16 +1757,16 @@ int main(int argc, char** argv) {
     LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);   // (a path outside the ANSI code page loads too)
     HMODULE m = wargv && o.dll_arg > 0 && o.dll_arg < wargc ? LoadLibraryW(wargv[o.dll_arg]) : nullptr;
     if (!m) die("%s did not load (%lu)", o.dll.c_str(), GetLastError());
-    auto init = reinterpret_cast<mkwvk_init_fn>(reinterpret_cast<void*>(GetProcAddress(m, "mkwvk_init")));
+    auto init = reinterpret_cast<lsvk_init_fn>(reinterpret_cast<void*>(GetProcAddress(m, "lsvk_init")));
 #else
     void* m = dlopen(o.dll.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!m) die("%s did not load (%s)", o.dll.c_str(), dlerror());
-    auto init = reinterpret_cast<mkwvk_init_fn>(dlsym(m, "mkwvk_init"));
+    auto init = reinterpret_cast<lsvk_init_fn>(dlsym(m, "lsvk_init"));
 #endif
-    if (!init) die("%s has no mkwvk_init", o.dll.c_str());
-    const MkwVkRenderer* r = init(&host);
-    if (!r) die("mkwvk_init returned NULL (replay_bench.log says why)");
-    if (r->version != MKWVK_API_VERSION) die("renderer API %08x, this bench %08x: build both from one checkout's gpu/vk/vk_api.h", r->version, MKWVK_API_VERSION);
+    if (!init) die("%s has no lsvk_init", o.dll.c_str());
+    const LsVkRenderer* r = init(&host);
+    if (!r) die("lsvk_init returned NULL (replay_bench.log says why)");
+    if (r->version != LSVK_API_VERSION) die("renderer API %08x, this bench %08x: build both from one checkout's gpu/vk/vk_api.h", r->version, LSVK_API_VERSION);
     if (!r->start(nullptr)) die("the renderer did not start (replay_bench.log says why)");
 
     census_sets = o.census;

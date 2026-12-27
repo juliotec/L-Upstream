@@ -399,12 +399,12 @@ the builder then trusts: each op holds what it is given to its own rule.
   itself: when the builder serves it none, a mod's connection is refused as `unavailable`. (A run with `HOS_SANDBOX=0`
   runs the same engine in-process, `host/net_engine.c`.)
 - **Performance summaries** (the launcher's *Send performance statistics*): `gpu/vk/perf_report.cpp` hands the summary's
-  file to the builder (`MkwVkHost.builder_perf_send`: the `perf_send` op), which checks that it is a `.json` file
+  file to the builder (`LsVkHost.builder_perf_send`: the `perf_send` op), which checks that it is a `.json` file
   directly in the game folder's `perf_pending/`, reads it without following a link and posts its own copy with the
   system's curl to the stamp's `perf_reports=` address (`crash::post`): https only, no redirect, at most 1 MiB, one at a
   time, 64 a run. The answer's status decides what the renderer keeps.
 - **Saving a file in Downloads** (the Insert menu's *Save my pipeline list*): the game (`longshot-game` `pipeline_share.rs`, from the
-  renderer's facts, `MkwVkRenderer.pipeline_list`) hands the zip to the builder (`builder_link::save_download`: the
+  renderer's facts, `LsVkRenderer.pipeline_list`) hands the zip to the builder (`builder_link::save_download`: the
   `save_download` op) as a file of the game's own, never a path: on Linux a memory
   file beside the request's frame, on Windows a temporary file's handle the builder duplicates out of the game's
   process. The builder saves it in the Downloads folder your desktop names (`user-dirs.dirs`, else `~/Downloads`;
@@ -412,7 +412,7 @@ the builder then trusts: each op holds what it is given to its own rule.
   -, _ and .>.zip`), never over a link (it writes `<name>.new` fresh and renames it), at most 64 MiB, one every 2 s and
   16 a run, then opens that folder. The report is copied to the clipboard by the game itself, through the window's own
   server.
-- **The Bug report** (the Insert menu's Gameplay tab): the `bug_report` op (`MkwVkHost.builder_bug_report`). The game
+- **The Bug report** (the Insert menu's Gameplay tab): the `bug_report` op (`LsVkHost.builder_bug_report`). The game
   sends what only it knows (its version, the GPU and its driver, the settings changed) and the picture of its frame,
   written into its own temp folder, as `save_download`'s file goes. The builder writes `bug-reports/<date>_<time>/` in
   the game folder (`build_driver::bug_report`: this PC, where the player is from the log's last `map:` line, the

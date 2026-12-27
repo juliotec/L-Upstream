@@ -41,7 +41,7 @@ enum : uint32_t {
     kTexMask = 1 << 2,       //   the font's coverage (one channel) times its colour
     kTexImage = 2 << 2,      //   an image's colour times its colour
     kTexBits = 3 << 2,
-    kOccludeShift = 4,       // (MKWVK_WORLD_OCCLUDE_*: bits 4-5)
+    kOccludeShift = 4,       // (LSVK_WORLD_OCCLUDE_*: bits 4-5)
     kPixels = 1 << 6,        // (a billboard sized on the screen)
     kTexLabel = 3 << 2,      //   (texture bits 3) a World root's label from the labels' atlas: premultiplied colour
     kLabelSrgb = 1 << 7,     // (the atlas sampled through an sRGB view: its colour linear already, not sRGB codes)
@@ -146,8 +146,8 @@ inline float bias(float dist) { return 0.05f + 0.004f * dist; }
 inline bool behind_scene(float scene, float dist) { return scene < dist - bias(dist); }
 /// The fragment's alpha by its mode, where the scene is in front of it or not
 inline float occluded_alpha(int mode, bool behind) {
-    if (!behind || mode == MKWVK_WORLD_OCCLUDE_NONE) return 1.0f;
-    return mode == MKWVK_WORLD_OCCLUDE_FADE ? kFadeAlpha : 0.0f;
+    if (!behind || mode == LSVK_WORLD_OCCLUDE_NONE) return 1.0f;
+    return mode == LSVK_WORLD_OCCLUDE_FADE ? kFadeAlpha : 0.0f;
 }
 /// The scene's depth texel under a picture pixel: the scene fills the picture (the upscale stretches it whole)
 inline void scene_texel(float px, float py, float pic_w, float pic_h, float scene_w, float scene_h, int* tx, int* ty) {
@@ -224,11 +224,11 @@ inline void layout_text(const char* s, size_t n, const Glyph* glyphs, float atla
 /// The host's list as quads (the shaders' array), grouped by texture: each group's first quad and count, in out_groups as
 /// (texture, first, count); texture 0 none, 1 the font, 2 + i the list's image i. An image's quad is as wide as its shape
 /// (w / h of its height); a text's letters and its background are quads of the same point. glyphs NULL: no font (texts
-/// are left out). At most MKWVK_WORLD_ITEMS quads
+/// are left out). At most LSVK_WORLD_ITEMS quads
 struct Group {
     uint32_t texture, first, count;
 };
-inline void build(const MkwVkWorldList& l, const Glyph* glyphs, float atlas_w, float atlas_h, float line_h, float ascent,
+inline void build(const LsVkWorldList& l, const Glyph* glyphs, float atlas_w, float atlas_h, float line_h, float ascent,
                   std::vector<Quad>& out, std::vector<Group>& groups) {
     out.clear(), groups.clear();
     const uint32_t ntex = 2 + l.nimages;
@@ -236,18 +236,18 @@ inline void build(const MkwVkWorldList& l, const Glyph* glyphs, float atlas_w, f
     std::vector<LetterQuad> letters;
     size_t total = 0;
     const auto push = [&](uint32_t tex, const Quad& q) {
-        if (total >= (size_t)MKWVK_WORLD_ITEMS) return;
+        if (total >= (size_t)LSVK_WORLD_ITEMS) return;
         by[tex].push_back(q), total++;
     };
     for (uint32_t i = 0; i < l.nitems; i++) {
-        const MkwVkWorldItem& it = l.items[i];
+        const LsVkWorldItem& it = l.items[i];
         Quad q;
         std::memset(&q, 0, sizeof q);
         q.d[0] = it.far_m, q.d[1] = it.fade_m;
         q.e[0] = it.color;
-        const uint32_t occ = (uint32_t)(it.occlude <= MKWVK_WORLD_OCCLUDE_NONE ? it.occlude : 0) << kOccludeShift;
+        const uint32_t occ = (uint32_t)(it.occlude <= LSVK_WORLD_OCCLUDE_NONE ? it.occlude : 0) << kOccludeShift;
         std::memcpy(q.a, it.a, sizeof it.a);
-        if (it.kind == MKWVK_WORLD_LINE) {
+        if (it.kind == LSVK_WORLD_LINE) {
             q.a[3] = it.size;
             std::memcpy(q.b, it.b, sizeof it.b);
             q.e[1] = kFlagLine | occ;
@@ -255,12 +255,12 @@ inline void build(const MkwVkWorldList& l, const Glyph* glyphs, float atlas_w, f
             continue;
         }
         const uint32_t px = it.pixels ? (uint32_t)kPixels : 0u;
-        if (it.kind == MKWVK_WORLD_QUAD) {
+        if (it.kind == LSVK_WORLD_QUAD) {
             float aspect = 1;
             uint32_t tex = 0;
             if (it.image && it.image <= l.nimages) {
-                const MkwVkUiImage& im = l.images[it.image - 1];
-                if (im.state != MKWVK_UI_IMAGE_READY || !im.w || !im.h) continue;
+                const LsVkUiImage& im = l.images[it.image - 1];
+                if (im.state != LSVK_UI_IMAGE_READY || !im.w || !im.h) continue;
                 aspect = (float)im.w / (float)im.h, tex = 1 + it.image;
             }
             // (a unit is the height: scale = size, corners -aspect/2..aspect/2 by 0..1)
@@ -271,7 +271,7 @@ inline void build(const MkwVkWorldList& l, const Glyph* glyphs, float atlas_w, f
             push(tex, q);
             continue;
         }
-        if (it.kind != MKWVK_WORLD_TEXT_ITEM || !glyphs || !line_h || it.text + (uint64_t)it.text_len > l.ntext) continue;
+        if (it.kind != LSVK_WORLD_TEXT_ITEM || !glyphs || !line_h || it.text + (uint64_t)it.text_len > l.ntext) continue;
         float box[4];
         layout_text(l.text + it.text, it.text_len, glyphs, atlas_w, atlas_h, line_h, ascent, letters, box);
         const float scale = it.size / line_h;   // (size is the line's height: a unit is one of the font's px)
@@ -311,11 +311,11 @@ inline void build(const MkwVkWorldList& l, const Glyph* glyphs, float atlas_w, f
 /// A World root drawn in the scene, as the thread that presents hands it to the world layer (vk_world_layer.h
 /// world_labels_publish)
 struct Label {
-    float point[3];     // where it stands (metres, the game's world): MkwVkUiSurface.point
+    float point[3];     // where it stands (metres, the game's world): LsVkUiSurface.point
     float height;       // its height: px at 1080 lines of the picture, or metres when in_metres
     float aspect;       // its width over its height
     float uv[4];        // its cell's texels in the atlas, u0 v0 u1 v1 (v down)
-    float alpha;        // its fade (0 to 1): MkwVkUiSurface.alpha
+    float alpha;        // its fade (0 to 1): LsVkUiSurface.alpha
     float depth;        // metres along the view (the host's): farther ones drawn first
     bool in_metres;     // height is metres in the world (its metres prop): smaller the farther it is
 };
@@ -339,7 +339,7 @@ inline Quad label_quad(const Label& l, bool srgb) {
     q.d[0] = 1e30f, q.d[1] = 0, q.d[2] = l.depth;   // (d[2]: unused by the shaders; the order it is drawn in)
     const float a = l.alpha < 0 ? 0 : l.alpha > 1 ? 1 : l.alpha;
     q.e[0] = 0xFFFFFF00u | (uint32_t)(a * 255.0f + 0.5f);
-    q.e[1] = kFlagQuad | kTexLabel | ((uint32_t)MKWVK_WORLD_OCCLUDE_HIDE << kOccludeShift) | (l.in_metres ? 0u : (uint32_t)kPixels) |
+    q.e[1] = kFlagQuad | kTexLabel | ((uint32_t)LSVK_WORLD_OCCLUDE_HIDE << kOccludeShift) | (l.in_metres ? 0u : (uint32_t)kPixels) |
              (srgb ? (uint32_t)kLabelSrgb : 0u);
     return q;
 }
@@ -348,7 +348,7 @@ inline Quad label_quad(const Label& l, bool srgb) {
 inline void build_labels(const std::vector<Label>& labels, bool srgb, std::vector<Quad>& out) {
     out.clear();
     for (const Label& l : labels)
-        if (l.height > 0 && l.aspect > 0 && l.alpha > 0.004f && out.size() < (size_t)MKWVK_WORLD_ITEMS) out.push_back(label_quad(l, srgb));
+        if (l.height > 0 && l.aspect > 0 && l.alpha > 0.004f && out.size() < (size_t)LSVK_WORLD_ITEMS) out.push_back(label_quad(l, srgb));
     std::stable_sort(out.begin(), out.end(), [&](const Quad& x, const Quad& y) { return x.d[2] > y.d[2]; });
 }
 

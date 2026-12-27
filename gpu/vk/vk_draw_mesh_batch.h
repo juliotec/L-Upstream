@@ -8,7 +8,7 @@
 #include "mesh_batch.h"
 #include "mac_paths.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct MeshBatchTally {   // (draw_mesh_batch_report)
     std::atomic<int64_t> batches{0}, members{0}, splits{0}, slots{0}, slot_mb{0};
@@ -24,4 +24,4 @@ inline bool mesh_batch_on() { return false; }   // (mac_paths.h: MoltenVK's alon
 #endif
 int mesh_batch_most();
 
-} // namespace mkwvk
+} // namespace lsvk

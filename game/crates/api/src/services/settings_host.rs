@@ -38,7 +38,7 @@ use crate::value::{Json, ToValue, Value};
 
 use super::Services;
 
-/// The renderer's option that says the Insert menu is open (`MkwVkRenderer.option` 1).
+/// The renderer's option that says the Insert menu is open (`LsVkRenderer.option` 1).
 pub const MENU_OPEN: i32 = 1;
 /// Keys or values one call takes, at most.
 pub const KEYS_MAX: usize = 4096;

@@ -60,7 +60,7 @@ TEST_CASE("a full shot is written at a UTF-8 path outside the ANSI code page") {
 #ifdef _WIN32
 // (RX_VK_SHOTS as a process starts with it: unset is no folder; an empty one is an empty folder, not unset)
 static int run_case(const std::string& name) {
-    const auto dir = mkwvk::env_path("RX_VK_SHOTS");
+    const auto dir = lsvk::env_path("RX_VK_SHOTS");
     if (name == "unset") return !dir.has_value() && !shot_directory() ? 0 : 1;
     if (name == "empty") return dir.has_value() && dir->empty() && shot_directory() && !*shot_directory() ? 0 : 1;
     return 2;

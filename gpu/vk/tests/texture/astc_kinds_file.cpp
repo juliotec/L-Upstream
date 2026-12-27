@@ -7,7 +7,7 @@
 #include "std_all.h"
 
 TEST_CASE("the kinds file round trip and its refusals") {
-    using namespace mkwvk::astc_kinds_file;
+    using namespace lsvk::astc_kinds_file;
     TempDir dir;
     const std::string path = dir / "kinds.bin";
     Map map{{1, 0x0301}, {0xfeedfacecafebeefull, 0x0300}, {0x8000000000000001ull, 0x0101}}, back;

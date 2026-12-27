@@ -24,7 +24,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace mkwvk::dlssg_pace {
+namespace lsvk::dlssg_pace {
 
 // The switches' defaults, in microseconds (gpu/vk/tests/dlssg/dlssg_pace.cpp reads them here)
 constexpr int64_t kHoldUs = 13000;     // RX_VK_DLSSG_HOLD
@@ -162,4 +162,4 @@ struct Hold {
     }
 };
 
-} // namespace mkwvk::dlssg_pace
+} // namespace lsvk::dlssg_pace

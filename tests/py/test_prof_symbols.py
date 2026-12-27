@@ -30,7 +30,7 @@ int main(void) {
 WAIT = "_ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE"
 MAP = """ Address         Publics by Value              Rva+Base               Lib:Object
 
- 0001:00000000       _ZN5mkwvk12_GLOBAL__N_14waitEyy 0000000180001000     vk_vk_replay.o
+ 0001:00000000       _ZN4lsvk12_GLOBAL__N_14waitEyy 0000000180001000     vk_vk_replay.o
  0001:00000100       %s 0000000180001100     libc++:condition_variable.cpp.obj
  0001:00000200       vk_record_frame            0000000180001200     vk_vk_replay.o
  0001:00000300       imp__ZN2nn2os13WaitLightEventEPNS0_14LightEventTypeE 0000000180001300     vk_vk_replay.o
@@ -47,12 +47,18 @@ def perf(*args, maps=None):
 
 class Symbols(unittest.TestCase):
     def test_elf_names_stay_distinct(self):
-        names = ["mkwvk::(anonymous namespace)::build_descriptors(int)",
-                 "mkwvk::(anonymous namespace)::texture_view_of(unsigned int)",
-                 "mkwvk::Recorder::operator()(int)", "mkwvk::Recorder::operator()(float)"]
+        names = ["lsvk::(anonymous namespace)::build_descriptors(int)",
+                 "lsvk::(anonymous namespace)::texture_view_of(unsigned int)",
+                 "lsvk::Recorder::operator()(int)", "lsvk::Recorder::operator()(float)"]
         out = "\n".join("%016x t %s" % (0x1000 + i * 16, n) for i, n in enumerate(names))
         with mock.patch.object(symbols.subprocess, "run", return_value=SimpleNamespace(stdout=out)):
             self.assertEqual(symbols.load_elf("synthetic.so"), ([0x1000, 0x1010, 0x1020, 0x1030], names))
+
+    def test_the_renderers_gpu_wait_is_one_by_its_name_before_the_rename_too(self):
+        for space in ("lsvk", "mkw" "vk"):
+            wait = "longshot_vk:%s::(anonymous namespace)::wait(unsigned long long, unsigned long long)" % space
+            self.assertTrue(symbols.waiting("libc.so.6", ["libc.so.6:futex", wait]), wait)
+            self.assertFalse(symbols.waiting("libc.so.6", ["libc.so.6:memcpy", "longshot_vk:%s::draw(int)" % space]), space)
 
     def test_windows_map_threads(self):
         tmp = tmpdir(self)
@@ -94,16 +100,16 @@ class Symbols(unittest.TestCase):
         self.assertIn("imp__ZN2nn2os13WaitLightEventEPNS0_14LightEventTypeE", names)
         if not symbols.demangler():
             self.skipTest("no llvm-cxxfilt or c++filt")
-        self.assertIn("mkwvk::(anonymous namespace)::wait(unsigned long long, unsigned long long)", names)
+        self.assertIn("lsvk::(anonymous namespace)::wait(unsigned long long, unsigned long long)", names)
         self.assertTrue(next(n for n in names if "condition_variable" in n).startswith("std::__1::condition_variable::wait("))
 
     def test_waits(self):
         wait = "std::__1::condition_variable::wait(std::__1::unique_lock<std::__1::mutex>&)"
         self.assertTrue(symbols.waiting("ntdll.dll", ["ntdll.dll", "longshot_vk:" + wait, "longshot_vk:vk_record_frame"]))
         for frame in ("longshot_vk:std::__1::__libcpp_condvar_timedwait(void**, void**, timespec*)", "longshot:sleep_away",
-                      "longshot_vk:mkwvk::(anonymous namespace)::wait(unsigned long long, unsigned long long)"):
+                      "longshot_vk:lsvk::(anonymous namespace)::wait(unsigned long long, unsigned long long)"):
             self.assertTrue(symbols.waiting("ntdll.dll", ["ntdll.dll", frame]), frame)
-        self.assertFalse(symbols.waiting("ntdll.dll", ["ntdll.dll", "longshot_vk:mkwvk::(anonymous namespace)::record(int)"]))
+        self.assertFalse(symbols.waiting("ntdll.dll", ["ntdll.dll", "longshot_vk:lsvk::(anonymous namespace)::record(int)"]))
 
     def test_report_threads_table(self):
         t = tmpdir(self)
@@ -115,13 +121,13 @@ class Symbols(unittest.TestCase):
                                         "vcore_back_ns\n" + "\n".join(pres) + "\n", encoding="utf-8")
         lines = ["# t0_ns %d" % t0, "s 1 longshot_vk.dll+10", "s 2 longshot.exe+20"]
         for ms in range(18, 500, 2):
-            lines += ["%d mkw_vk_replay|=1" % ms, "%d sead::MainThread|=2" % ms]
+            lines += ["%d ls_vk_replay|=1" % ms, "%d sead::MainThread|=2" % ms]
         (d / "all.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
         (d / "process.json").write_text(json.dumps({"env": {"HOS_PROFILE": "1"}}), encoding="utf-8")
-        (d / "game.log").write_text("[hos host] prof: threads in 5 s: sead::MainThread 34%; mkw_vk replay 36%;\n",
+        (d / "game.log").write_text("[hos host] prof: threads in 5 s: sead::MainThread 34%; ls_vk replay 36%;\n",
                                     encoding="utf-8")
         perf("report", d, "--maps", t, "--no-trace")
-        rows = [r for r in (d / "report.md").read_text(encoding="utf-8").splitlines() if r.startswith("| mkw_vk")]
+        rows = [r for r in (d / "report.md").read_text(encoding="utf-8").splitlines() if r.startswith("| ls_vk")]
         self.assertEqual(len(rows), 1)
         cells = [c.strip() for c in rows[0].strip("|").split("|")]
         self.assertEqual(cells[1], "36")

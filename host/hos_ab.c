@@ -12,7 +12,7 @@
    switch whose value sets something up once, at the start or at the lift, may not.
 
    The side changes on a thread of its own (a sleep to the next flip on the host's clock, hos_now_ns), never at a present.
-   The frame trace (RX_VK_FRAME_TRACE) gets each frame's side as its ab_side column (MkwVkHost.ab_frame): -1 outside the A/B,
+   The frame trace (RX_VK_FRAME_TRACE) gets each frame's side as its ab_side column (LsVkHost.ab_frame): -1 outside the A/B,
    0 or 1, and 2 or 3 for that side's frames in a transition (a flip inside the frame, or less than AB_SETTLE_NS before its
    end), which scripts/perf.py ab leaves out. The host also sums the presents' intervals by side (rx_nvn_present) and logs
    the sums at the end of the run (hos_close_finish): "ab: ...". docs/dev/developing.md, "An A/B within one run". */
@@ -24,7 +24,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-void hos_host_thread_register_self(const char *name);   /* (mkw_glue.c: the thread's name) */
+void hos_host_thread_register_self(const char *name);   /* (host_glue.c: the thread's name) */
 
 #define AB_SETTLE_NS 300000000LL   /* (a frame that ends this soon after a flip is the transition's) */
 #define AB_PERIOD_S 3.0
@@ -172,7 +172,7 @@ int hos_ab_names(const char *name, int *value) {
     if (value) *value = ab.value;
     return 1;
 }
-int hos_ab(void) { return hos_ab_side() == 1; }   /* (TOTKPort's hos_prof.c name, which mkw_glue.c stood in for: side 1 runs) */
+int hos_ab(void) { return hos_ab_side() == 1; }   /* (TOTKPort's hos_prof.c name, which host_glue.c stood in for: side 1 runs) */
 
 /* ---- the host's sums: every present's interval by its side (rx_nvn_present, the thread that presents) */
 void hos_ab_present(void) {

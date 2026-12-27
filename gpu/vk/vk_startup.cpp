@@ -4,7 +4,7 @@
 #include "settings/internal.h"
 #include "vk_fsr4_fg.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 std::mutex startup_mu;   // (the start-up screen's view, set from its own thread)
 StartupView startup;
@@ -116,4 +116,4 @@ void startup_screen(const StartupView* view) {
     probe_upscalers_soon();
 }
 
-} // namespace mkwvk
+} // namespace lsvk

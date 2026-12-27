@@ -17,7 +17,7 @@
 #include <windows.h>   // (CompareStringOrdinal: same_folder)
 #endif
 
-namespace mkwvk::mfg_unlocker_rules {
+namespace lsvk::mfg_unlocker_rules {
 
 /// LsFrameStats.framegen_with's values: what the frame generation shown runs with
 inline constexpr uint32_t kNothing = 0, kMfgUnlocker = 1;
@@ -119,4 +119,4 @@ inline GpuArch arch_of_series(int series) {
     }
 }
 
-}  // namespace mkwvk::mfg_unlocker_rules
+}  // namespace lsvk::mfg_unlocker_rules

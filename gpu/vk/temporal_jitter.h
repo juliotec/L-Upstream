@@ -5,24 +5,24 @@
 
 #include "vk_api.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 class TemporalJitter {
     std::mutex mu;
-    MkwVkJitter sample{};
+    LsVkJitter sample{};
     uint64_t frame = 0;
 
 public:
     void publish(uint32_t width, uint32_t height, uint32_t phases, uint64_t at) {
         std::lock_guard lock(mu);
-        sample = width && height && phases ? MkwVkJitter{width, height, phases} : MkwVkJitter{};
+        sample = width && height && phases ? LsVkJitter{width, height, phases} : LsVkJitter{};
         frame = at;
     }
 
-    MkwVkJitter read(uint64_t now) {
+    LsVkJitter read(uint64_t now) {
         std::lock_guard lock(mu);
-        return frame && now - frame <= 30 ? sample : MkwVkJitter{};
+        return frame && now - frame <= 30 ? sample : LsVkJitter{};
     }
 };
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -31,7 +31,7 @@ bool held_since(uint64_t at, int v, uint64_t since) {
     }
     return false;
 }
-std::set<uint32_t> marks, marks_older;   // (a store's; no store's: a drawn picture written back, MkwVkHost.mark_older)
+std::set<uint32_t> marks, marks_older;   // (a store's; no store's: a drawn picture written back, LsVkHost.mark_older)
 constexpr uint32_t kOlderMark = 1u << 31;
 std::map<uint64_t, uint64_t> page_gens;
 uint64_t gen_now = 1;

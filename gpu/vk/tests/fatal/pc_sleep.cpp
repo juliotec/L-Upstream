@@ -4,7 +4,7 @@
 #include "gpu/vk/pc_sleep.h"
 #include "src_rules.h"
 #include "std_all.h"
-using namespace mkwvk::pc_sleep;
+using namespace lsvk::pc_sleep;
 
 static constexpr int64_t kSec = 1000, kMin = 60 * kSec, kHour = 60 * kMin;
 
@@ -55,5 +55,5 @@ TEST_CASE("this PC's clocks, and the renderer's use of them") {
     const std::string replay = read_repo_file("gpu/vk/vk_replay.cpp"), init = read_repo_file("gpu/vk/vk_main.cpp");
     CHECK(src_has(src_block(replay, "static void gpu_work_watch() {"), "pc_sleep::watch().look(t)"));
     CHECK(src_has(src_block(replay, "void gpu_hang_watch_start() {"), "gpu_work_watch();"));
-    CHECK(src_has(src_block(init, "static const MkwVkRenderer* init_body(const MkwVkHost* h) {"), "pc_sleep::restart_text(t)"));
+    CHECK(src_has(src_block(init, "static const LsVkRenderer* init_body(const LsVkHost* h) {"), "pc_sleep::restart_text(t)"));
 }

@@ -7,8 +7,8 @@
 #include "gpu/vk/draw_key.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/jitter_tie_bias.h"
-typedef struct MkwVkJitter { uint32_t width, height, phases; } MkwVkJitter;
-namespace mkwvk {
+typedef struct LsVkJitter { uint32_t width, height, phases; } LsVkJitter;
+namespace lsvk {
 struct Texture { uint32_t id = 7; };
 struct nvn_blend_st { uint8_t src_rgb, dst_rgb, eq_rgb, src_a, dst_a, eq_a; };
 struct NvnState {
@@ -47,15 +47,15 @@ enum { FC_DYN_FAST, FC_DYN_FULL, FC_DYN_CALLS };
 uint64_t frame_no = 100;
 uint64_t texture_frame_no() { return frame_no; }
 struct Camera { bool valid = false; const Texture* depth = nullptr; uint64_t frame = 0; float jitter[2] = {0, 0}; float projection[16]{}; };
-MkwVkJitter engine{};   // (what the chain hands out: 0 with Upscaler Off)
+LsVkJitter engine{};   // (what the chain hands out: 0 with Upscaler Off)
 struct State { std::mutex mu; Camera cam; uint64_t cam_takes = 0, tie_seen = 0; std::atomic<uint64_t> jittered_scene{0}; } chain;
 State& st() { return chain; }
-MkwVkJitter temporal_jitter_sample() { return engine; }
+LsVkJitter temporal_jitter_sample() { return engine; }
 #include "cut/tie_camera.inc"
 namespace fsr3_inputs {   // (FSR 3.1's own inputs: no camera here)
 State own;
 State& st() { return own; }
-MkwVkJitter jitter_sample() { return {}; }
+LsVkJitter jitter_sample() { return {}; }
 #include "cut/tie_camera_fsr3.inc"
 }  // namespace fsr3_inputs
 #else
@@ -96,8 +96,8 @@ void draw(const NvnState& s, const Targets& at) {   // (the same packed state ea
 #include "cut/tie_state_tail.inc"
 }
 #endif
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 [[maybe_unused]] static Texture scene_depth{7}, other_depth{8};
 static NvnState wall() {   // (alpha-blended, LESS_OR_EQUAL (NVN 4), depth test on, no write, no offset)
     NvnState s;
@@ -240,7 +240,7 @@ TEST_CASE("tie_bias_wanted over the light wall's draw and each condition") {
 }
 
 TEST_CASE("the rule: each condition, the bias it applies, the published key") {
-    namespace jt = mkwvk::jitter_tie;
+    namespace jt = lsvk::jitter_tie;
     jt::Draw w;
     w.switch_on = w.scene_jittered = w.tests = w.reads_destination = w.ties_win = true, w.writes = w.own_bias = false;
     CHECK(jt::wanted(w));

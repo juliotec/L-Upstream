@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace mkwvk {
+namespace lsvk {
 
 struct BuiltinSpv {
     const uint32_t* code;
@@ -21,10 +21,10 @@ struct BuiltinSpv {
 /// RX_VK_SHADER_DIR. A file is read once and kept for the process, as the compiled-in words are
 BuiltinSpv builtin_spv(const char* name, const uint32_t* words, size_t size);
 
-} // namespace mkwvk
+} // namespace lsvk
 
 /// builtin_spv for a compiled-in array, by its name: BUILTIN_SPV(CLEAR_VERT_SPV)
-#define BUILTIN_SPV(words) ::mkwvk::builtin_spv(#words, words, sizeof words)
+#define BUILTIN_SPV(words) ::lsvk::builtin_spv(#words, words, sizeof words)
 /// The same as the two arguments (words, bytes) the pipeline helpers take. Both calls give the same: the first decides, and
 /// what it decided is kept
 #define BUILTIN_SPV_ARGS(words) BUILTIN_SPV(words).code, BUILTIN_SPV(words).size

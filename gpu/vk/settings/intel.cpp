@@ -9,7 +9,7 @@
 
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 
 /// (longshot) The Intel shader compiles row: Intel graphics on Windows, the only place IntelDriverGate holds the compiler.
 /// Outside the anonymous namespace: gpu/vk/settings/'s fill_capabilities asks it too (LS_CAP_INTEL)
@@ -33,4 +33,4 @@ bool intel_prepare_side_by_side() {
 // compile time on an Iris Xe, its slow part register allocation at SIMD32)
 bool intel_quick_compute() { return settings_now().intel_quick_compute_builds != 0 && intel_compiler_row(); }
 
-} // namespace mkwvk
+} // namespace lsvk

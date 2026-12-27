@@ -377,7 +377,7 @@ TEST_CASE("vrs_frag_keeps_1x1 detects fragment storage, global writes, derivativ
 }
 
 TEST_CASE("vrs pass_cache_hit validates epoch, post_bloom learned state, and empty depth draws") {
-    using mkwvk::vrs_adaptive::pass_cache_hit;
+    using lsvk::vrs_adaptive::pass_cache_hit;
     // (a) Same frame & epoch hits for repeated scene-pass draw, learned post-bloom, or empty depth-only draw.
     CHECK(pass_cache_hit(10, 5, true, false, 10, 5, 1, false));
     CHECK(pass_cache_hit(10, 5, false, true, 10, 5, 1, false));
@@ -475,8 +475,8 @@ TEST_CASE("vrs_debug_pick_mask_locked displays only the mask attached for the cu
 }
 
 TEST_CASE("mode_from_setting and preset_from_setting map all 5 UI options and clamp when unsupported") {
-    using mkwvk::vrs_adaptive::mode_from_setting;
-    using mkwvk::vrs_adaptive::preset_from_setting;
+    using lsvk::vrs_adaptive::mode_from_setting;
+    using lsvk::vrs_adaptive::preset_from_setting;
 
     CHECK(mode_from_setting(0, false, false) == 0);
     CHECK(mode_from_setting(1, false, false) == 6);
@@ -501,8 +501,8 @@ TEST_CASE("mode_from_setting and preset_from_setting map all 5 UI options and cl
 }
 
 TEST_CASE("skin_override_rate protects skinned draws at 1x1 and should_emit_rate deduplicates state") {
-    using mkwvk::vrs_adaptive::should_emit_rate;
-    using mkwvk::vrs_adaptive::skin_override_rate;
+    using lsvk::vrs_adaptive::should_emit_rate;
+    using lsvk::vrs_adaptive::skin_override_rate;
 
     // Skinned character draws override pipeline 2x2 (1) and attachment mask (2) to 1x1 {KEEP, KEEP} (0).
     CHECK(skin_override_rate(0, true) == 0);

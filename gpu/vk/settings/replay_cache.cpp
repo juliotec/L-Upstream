@@ -7,7 +7,7 @@
 
 #include <string>
 
-namespace mkwvk {
+namespace lsvk {
 
 // (#2434: both from the game's snapshot, told to the renderer, which applies them in play: at the start pass (what the run
 // starts with), then once when either moved)
@@ -19,4 +19,4 @@ ON_SETTINGS(replay_cache, "descriptor_reuse", "sampler_cache") {
     debug_rows_apply(now.descriptor_reuse, now.sampler_cache);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

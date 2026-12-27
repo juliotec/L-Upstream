@@ -63,7 +63,7 @@
 #include "vk_framegen.h"   // (framegen_on: the cap under FIFO, fifo_min_interval_us)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the latency-sleep wait; =thread does not need to, the driver signals it)
 
-namespace mkwvk {
+namespace lsvk {
 
 int display_refresh_mhz();   // (vk_main.cpp: the window's display, mHz; 0 when not known)
 
@@ -462,4 +462,4 @@ void reflex_sleep() {
     r.frame_marked = true;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

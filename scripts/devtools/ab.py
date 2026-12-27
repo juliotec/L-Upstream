@@ -88,7 +88,7 @@ COLD = {"pipe_waits": 0, "pipelines_ms": 1.0, "translate_ms": 1.0}
 QUIET_S, WARM_MAX_S = 5, 120
 AB_PERIOD_S = 3
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")
-# (a reader's hos_ab_value("NAME", ...) in C or C++, the renderer's host->ab_value("NAME", ...) through MkwVkHost (as
+# (a reader's hos_ab_value("NAME", ...) in C or C++, the renderer's host->ab_value("NAME", ...) through LsVkHost (as
 # host/tests/ab/hos_ab. counts them), host_sys's ab_value(c"NAME", ...) in the game side's Rust)
 WIRED = re.compile(r'(?:\bhos_ab_value\(|->ab_value\(|\bab_value\(c)"([A-Z0-9_]+)"')
 INT = re.compile(r"-?\d+")

@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <span>
 
-namespace mkwvk::texdecode {
+namespace lsvk::texdecode {
 
 // ---- Block-linear (the Switch 2 GOB layout; see block_linear.cpp) ----
 // A level is `width` blocks by `height` blocks by `depth` slices of `bpb` bytes (bpb 1 to 16, the widest any NVN format has; a
@@ -76,4 +76,4 @@ uint32_t astc_block_kind(const uint8_t block[16], uint32_t bw, uint32_t bh, uint
 int64_t astc_decode(std::span<const uint8_t> blocks, uint32_t width, uint32_t height, uint32_t depth, uint32_t bw,
                     uint32_t bh, bool srgb, std::span<uint8_t> rgba, Rgba8 error_color = kErrorMagenta);
 
-} // namespace mkwvk::texdecode
+} // namespace lsvk::texdecode

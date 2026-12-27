@@ -11,8 +11,8 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace rg = mkwvk::rt_grid;
-namespace re = mkwvk::rt_emitters;
+namespace rg = lsvk::rt_grid;
+namespace re = lsvk::rt_emitters;
 
 namespace {
 bool near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps * std::max(1.0f, std::fabs(b)); }

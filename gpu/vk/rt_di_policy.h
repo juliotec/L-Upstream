@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <string>
 
-namespace mkwvk::rt_di {
+namespace lsvk::rt_di {
 
 constexpr int kBit = 32, kGiBit = 4;   // (rt::mode(): the lantern lights in the picture; and global illumination, whose term they are added to)
 
@@ -81,4 +81,4 @@ inline std::string status_line(uint32_t width, uint32_t height, uint32_t lights,
     return buf;
 }
 
-}  // namespace mkwvk::rt_di
+}  // namespace lsvk::rt_di

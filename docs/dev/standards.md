@@ -45,9 +45,10 @@ A switch is an environment variable the game reads ([how switches work](referenc
 - **One topic per change.** A fix doesn't carry a refactor; two unrelated fixes are two pull requests. Find the cause
   (a log, a trace, a measurement) before the fix.
 - **Game-specific code goes in new files** where possible. `host/` and `gpu/` stay close to mkw-recomp so
-  upstream fixes apply as a patch; each sync names its mkw-recomp base commit in the commit message. Treat local
-  mkw-recomp and Eglantine checkouts as read-only references.
-- **The GPU replay's rules** in [architecture](reference/architecture.md#rules-from-mkw) are not suggestions: nothing
+  upstream fixes apply as a patch once its names are made ours ([the table](../../gpu/PROVENANCE.md#names)); each sync
+  names its mkw-recomp base commit in the commit message. Treat local mkw-recomp and Eglantine checkouts as read-only
+  references.
+- **The GPU replay's rules** in [architecture](reference/architecture.md#replay-rules) are not suggestions: nothing
   the replay reads comes from live guest memory, waits are honoured per queue, and texture and sampler registrations
   stay in submission order.
 - **Two platforms.** Windows builds with llvm-mingw, Linux with clang/gcc. Keep host code portable, and paths UTF-8
@@ -76,7 +77,7 @@ A switch is an environment variable the game reads ([how switches work](referenc
 |---|---|
 | **Tests read the source.** A check that can't include a header cuts a function out of a source file by its text (a `cuts.toml` beside the check) and compiles it with stand-ins. Renaming or reshaping a function can break a check far from your change: the build names the cut and its marker. Update the check in the same pull request rather than weaken it, or better, move the function into a small header both include | the cut that reads the file (`git grep -l <file> -- '*cuts.toml'`) |
 | **A `doc:` comment names a rule.** `// doc: docs/<file>.md#<anchor>` (`# doc:` in Python) above a function says where the rule it keeps is written. Read the rule before you simplify a capture, a wait or a pass split away; a renamed heading is fixed in the same change | `tests/repo/tests/doc_anchors.rs` |
-| **The renderer's interface is versioned by its header.** `MKWVK_API_VERSION` is the hash of `gpu/vk/vk_api.h` and the headers it includes, which the builder computes: nothing to bump, and never compared in order. A change of the interface's meaning with no change of a header says so in a comment in `vk_api.h` | ([architecture](reference/architecture.md#the-renderer)) |
+| **The renderer's interface is versioned by its header.** `LSVK_API_VERSION` is the hash of `gpu/vk/vk_api.h` and the headers it includes, which the builder computes: nothing to bump, and never compared in order. A change of the interface's meaning with no change of a header says so in a comment in `vk_api.h` | ([architecture](reference/architecture.md#the-renderer)) |
 | **A switch has a row** in `gpu/vk/switches.def`; a removed one is a `GONE(...)` row | `tests/repo/tests/switch_table.rs` |
 | **Nothing compiled is checked in.** The SPIR-V headers in `gpu/vk/shaders/` and `gpu/vk/host_shaders/` (`*_spv.h`) and the built-in mods' compiled effects (`gen/shaders/mods`) are build outputs (.gitignore), made by `mise run shaders` (the `gen-shaders` crate, the pinned glslang) before every build: dev.py, CI and the release run it, and the builder refuses a tree whose `gen/shaders/STAMP` is out of date. A new built-in shader is a row of `builtin` in `gpu/vk/shaders/recipes.toml` | `builder/crates/gen-shaders/tests/compile_twice.rs`, `builder/crates/gen-shaders/tests/crt_shaders.rs`, and each shader's own test (`gpu/vk/tests/dlss/actor.cpp` ...) |
 | **`third_party/` matches** the `tree-sha256` in each part's `PROVENANCE.md` | `python -I scripts/check_third_party.py` |

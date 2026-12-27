@@ -2,7 +2,7 @@
 // (vendor:device:n-th of that model) and found where it is in this run's list; RX_VK_DEVICE over the row.
 #include "check.h"
 #include "gpu/vk/gpu_choice.h"
-using namespace mkwvk::gpu_choice;
+using namespace lsvk::gpu_choice;
 
 TEST_CASE("the row's choice") {
     CHECK(menu_device(0, 2) == -1);

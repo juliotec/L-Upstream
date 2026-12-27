@@ -17,7 +17,7 @@
 
 
 
-namespace mkwvk {
+namespace lsvk {
 
 // ---- what the files here ask the renderer; tests/support/menu_sources.h reads them as text ----
 int upscaler();   // (the upscaler that runs now, upscaler_rows.h's: what the Upscaler row shows)
@@ -34,4 +34,4 @@ const char* game_lang_name(int index);
 } // namespace i18n
 // ---- end of what modules ask the renderer ----
 
-} // namespace mkwvk
+} // namespace lsvk

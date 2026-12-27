@@ -4,7 +4,7 @@
 #include "check.h"
 #include "source_text.h"
 #include "device_policy.h"
-using namespace mkwvk;
+using namespace lsvk;
 static struct Dev { VkDriverId driver_id{}; DeviceFacts facts{}; DevicePolicy policy{}; } dev;
 #include "cut/gcn_shared_warp_wanted.inc"
 

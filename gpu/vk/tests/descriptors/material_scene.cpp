@@ -6,7 +6,7 @@
 #include <vulkan/vulkan.h>
 
 namespace fixture {
-namespace material_keys = mkwvk::material_keys;
+namespace material_keys = lsvk::material_keys;
 struct Image {
     VkImage image{};
     void* memory{};

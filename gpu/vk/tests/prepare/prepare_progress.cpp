@@ -5,7 +5,7 @@
 #include "source_text.h"
 #include "gpu/vk/vk_progress.h"
 #include <cstring>
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("the counts line: when it is said, and what") {
     PrepareCountsLine c;

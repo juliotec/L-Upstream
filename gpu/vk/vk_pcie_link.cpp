@@ -32,7 +32,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 constexpr VkDeviceSize kProbeBytes = 32u << 20;
@@ -305,4 +305,4 @@ void pcie_link_probe(bool pci_bus_info) {
     logf("vk: pcie link: %s; %s", measured, os);
 }
 
-} // namespace mkwvk
+} // namespace lsvk

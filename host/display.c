@@ -24,7 +24,7 @@ void hos_gyro_aim_focus_lost(void);   /* (host/gyro_aim.c: a sample gathered bef
 #include "../gpu/render/rx.h"
 void rx_close_asked(void);   /* host/rx_backend.c */
 #include "../gpu/vk/vk_api.h"
-#include "../gpu/vk/ui_draw.h"   /* (MkwUiPopoutAsk: the pop-out windows UI asks for) */
+#include "../gpu/vk/ui_draw.h"   /* (LsUiPopoutAsk: the pop-out windows UI asks for) */
 #include "display_pointer.h"
 #include "launcher_startup.h"
 #include "fullscreen_monitor.h"
@@ -36,7 +36,7 @@ void rx_close_asked(void);   /* host/rx_backend.c */
 
 uint32_t hos_restart_window(int foreground);   /* (host/hos_close.c) */
 void hos_window_closed_exit(void);
-int hos_text_focus(void);          /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
+int hos_text_focus(void);          /* (host/rx_backend.c: the Insert menu's text fields, LsVkHost.take_text) */
 void hos_text_put(uint32_t c);
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -74,7 +74,7 @@ void hos_mouse_give_back(int32_t dx, int32_t dy) {
     InterlockedExchangeAdd(&mouse_dy, dy);
 }
 
-/* the free mouse, for the Insert menu (gpu/vk/vk_api.h MkwVkPointer): set on the window's thread, read on the renderer's */
+/* the free mouse, for the Insert menu (gpu/vk/vk_api.h LsVkPointer): set on the window's thread, read on the renderer's */
 static HosPointer pointer = HOS_POINTER_INIT;
 static int menu_open, captured_before_menu;
 static int pointer_tracking;
@@ -142,7 +142,7 @@ static int gm_move_counts(int shown, LONG x, LONG y, LONG ax, LONG ay, LONG slac
 }
 
 
-/* (longshot, MkwVkHost.ui_hits, version 100) where a click in the game's picture is the UI's: its windows open there and an
+/* (longshot, LsVkHost.ui_hits, version 100) where a click in the game's picture is the UI's: its windows open there and an
    open dropdown's options, as last drawn, in the pixels of a picture ui_hits_w x ui_hits_h. Each press and the wheel are
    tested at their own point, once, as they come (a click before the next frame is still the window's by where it is),
    and the owner chosen then goes on through the capture and the mailboxes. Not while the camera has the mouse: its
@@ -170,7 +170,7 @@ void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_
 }
 /* the renderer's read of the UI's pointer: a press it takes waits for the UI's answer, from the same step (a click
    between the read and the mark sees it unread or waiting, never neither) */
-int hos_mouse_pointer(MkwVkPointer *out) {
+int hos_mouse_pointer(LsVkPointer *out) {
     AcquireSRWLockExclusive(&ui_hits_lock);
     const int active = hos_pointer_take(&pointer, out);
     if (active && out->pressed) ui_waiting = 1;   /* (until the renderer says the UI answered it) */
@@ -219,7 +219,7 @@ static void pointer_publish_to(HWND w, POINT at, uint32_t pressed, uint32_t rele
     POINT screen = at;
     const int valid = GetClientRect(w, &rc) && ClientToScreen(w, &screen);
     const int over = valid && WindowFromPoint(screen) == w;
-    MkwVkPointer sample = {0};
+    LsVkPointer sample = {0};
     sample.x = at.x, sample.y = at.y, sample.width = rc.right, sample.height = rc.bottom;
     static POINT last_screen;
     static uint32_t moves;
@@ -259,7 +259,7 @@ static void pointer_update(HWND w, uint32_t pressed, int wheel) { pointer_update
 static HANDLE renderer_up;
 static int fullscreen;
 static WINDOWPLACEMENT windowed_place;
-static MkwVkMonitor window_monitors[HOS_MONITOR_MAX];
+static LsVkMonitor window_monitors[HOS_MONITOR_MAX];
 static HMONITOR window_monitor_handles[HOS_MONITOR_MAX];
 static int window_monitor_count;
 static void
@@ -303,7 +303,7 @@ static BOOL CALLBACK collect_monitor(HMONITOR mon,HDC dc,LPRECT rect,LPARAM data
     if (!GetMonitorInfoW(mon,(MONITORINFO *)&mi)) return TRUE;
     /* EDD_GET_DEVICE_INTERFACE_NAME returns a monitor interface path, not DISPLAY1's current ordinal. */
     if (!EnumDisplayDevicesW(mi.szDevice,0,&device,1) || !device.DeviceID[0]) return TRUE;
-    MkwVkMonitor item={0};
+    LsVkMonitor item={0};
     if (!WideCharToMultiByte(CP_UTF8,0,device.DeviceID,-1,item.id,sizeof item.id,NULL,NULL)) return TRUE;
     if (!monitor_friendly_name(device.DeviceID,item.name,sizeof item.name) &&
         !WideCharToMultiByte(CP_UTF8,0,device.DeviceString,-1,item.name,sizeof item.name,NULL,NULL)) return TRUE;
@@ -496,8 +496,8 @@ static void gm_cursor_off(HWND w) {
     if (GetCursorPos(&p) && ScreenToClient(w, &p) && GetClientRect(w, &rc) && PtInRect(&rc, p)) SetCursor(NULL);
 }
 
-/* (longshot, MkwVkHost.cursor, version 88) the cursor's shape UI asks for over what is under the pointer (gpu/vk/ui_draw.h's
-   MKW_UI_CURSOR_*: the arrow, a hand over what a click works, an I-beam over a text field...): kept here, set by
+/* (longshot, LsVkHost.cursor, version 88) the cursor's shape UI asks for over what is under the pointer (gpu/vk/ui_draw.h's
+   LS_UI_CURSOR_*: the arrow, a hand over what a click works, an I-beam over a text field...): kept here, set by
    WM_SETCURSOR over the client area while the cursor shows; a change is set at once by WM_APP + 16. The system's cursors,
    each loaded once. The presenting thread asks, only when the shape changed; the window's thread sets it */
 static volatile LONG cursor_shape;
@@ -505,9 +505,9 @@ void hos_display_cursor(uint32_t shape) {
     if (InterlockedExchange(&cursor_shape, (LONG)shape) != (LONG)shape && hwnd) PostMessageA(hwnd, WM_APP + 16, 0, 0);
 }
 static HCURSOR cursor_of(LONG shape) {
-    if (shape == 9) return NULL;   /* (MKW_UI_CURSOR_NONE: hidden, the pause map's own cursor shown in its place) */
+    if (shape == 9) return NULL;   /* (LS_UI_CURSOR_NONE: hidden, the pause map's own cursor shown in its place) */
     static const LPCTSTR ids[] = {IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEWE, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEALL,
-                                  IDC_CROSS};   /* (in MKW_UI_CURSOR_*'s order) */
+                                  IDC_CROSS};   /* (in LS_UI_CURSOR_*'s order) */
     static HCURSOR loaded[sizeof ids / sizeof ids[0]];
     if (shape < 0 || shape >= (LONG)(sizeof ids / sizeof ids[0])) shape = 0;
     if (!loaded[shape]) loaded[shape] = LoadCursor(NULL, ids[shape]);
@@ -589,7 +589,7 @@ int hos_mouse_left_held(void) { return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) !
    2 while the cursor is hidden: the wheel only (no presses; the position is not one to point with) */
 int hos_mouse_game_pointer(int *x, int *y, int *w, int *h, uint32_t *pressed, int *wheel) {
     *pressed = 0, *wheel = 0;
-    MkwVkPointer sample = {0};
+    LsVkPointer sample = {0};
     const int active = hos_pointer_take(&game_pointer, &sample);
     *x = sample.x, *y = sample.y, *w = sample.width, *h = sample.height;
     if (!active) return 0;
@@ -840,7 +840,7 @@ static void log_managed_reveal(void) {
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     static int restart_waiting_for_enter;
     switch (msg) {
-    case WM_APP + 17:   /* (longshot: the pop-out windows asked changed, MkwVkHost.popouts) */
+    case WM_APP + 17:   /* (longshot: the pop-out windows asked changed, LsVkHost.popouts) */
         popouts_sync();
         return 0;
     case WM_MOUSEMOVE: {
@@ -1036,16 +1036,16 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         refresh_monitors();
         set_fullscreen(w, (int)wp);
         return 0;
-    case WM_APP + 12:   /* (longshot: the Insert menu's Paste, MkwVkHost.take_text) */
+    case WM_APP + 12:   /* (longshot: the Insert menu's Paste, LsVkHost.take_text) */
         paste_clipboard(w);
         return 0;
-    case WM_APP + 14:   /* (longshot: UI's field's caret moved, MkwVkHost.text_area) */
+    case WM_APP + 14:   /* (longshot: UI's field's caret moved, LsVkHost.text_area) */
         ime_place(w);
         return 0;
-    case WM_APP + 15:   /* (longshot: UI's copy, MkwVkHost.clipboard_put) */
+    case WM_APP + 15:   /* (longshot: UI's copy, LsVkHost.clipboard_put) */
         clipboard_write(w);
         return 0;
-    case WM_APP + 16:   /* (longshot: UI's cursor's shape changed, MkwVkHost.cursor) */
+    case WM_APP + 16:   /* (longshot: UI's cursor's shape changed, LsVkHost.cursor) */
         cursor_shape_now(w);
         return 0;
     case WM_IME_SETCONTEXT:   /* (longshot: a field shows the composition itself, so the input method's own window is not drawn) */
@@ -1269,7 +1269,7 @@ void hos_display_start(void) {
     CloseHandle(thread);
 }
 
-/* (longshot, MkwVkHost version 94) The pop-out windows: a mod window UI shows in a system window of its own, beside the game's
+/* (longshot, LsVkHost version 94) The pop-out windows: a mod window UI shows in a system window of its own, beside the game's
    (a second monitor). The renderer asks for them once a present (hos_display_popouts: opened, closed, sized; what each did
    since given back) and hands each its picture (hos_display_popout_show: BGRA premultiplied, drawn by the renderer). They
    are the game window's thread's, as it is: layered windows (UpdateLayeredWindow: the picture's alpha is the window's, its
@@ -1283,7 +1283,7 @@ typedef struct Pop {
     float size[2], drag[4];
     wchar_t title[128];
     int titled;   /* (the title set on the window is this one) */
-    int on_top, topped;   /* (MKW_UI_POPOUT_ON_TOP asked; set on the window: topmost, once SetWindowPos took it) */
+    int on_top, topped;   /* (LS_UI_POPOUT_ON_TOP asked; set on the window: topmost, once SetWindowPos took it) */
     int top_tries;        /* (SetWindowPos refused on_top this many times: tried again up to POP_TOP_TRIES) */
     uint32_t top_gen;     /* (each change of on_top a new ask, with tries of its own) */
     /* what it did since the last hos_display_popouts */
@@ -1292,10 +1292,10 @@ typedef struct Pop {
     uint32_t held, pressed, released;
     int wheel;   /* 1/120 notches */
     uint32_t nkeys, ntext;
-    uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint16_t keys[LS_VK_POPOUT_KEYS];
     uint32_t nrepeats;
-    uint16_t repeats[MKW_VK_POPOUT_REPEATS];
-    uint32_t text[MKW_VK_POPOUT_TEXT];
+    uint16_t repeats[LS_VK_POPOUT_REPEATS];
+    uint32_t text[LS_VK_POPOUT_TEXT];
     int tracking;
     /* its picture: the newest the renderer gave, painted by the window's thread */
     uint8_t *pix;
@@ -1338,7 +1338,7 @@ int hos_popout_focused(void) { return InterlockedCompareExchange(&pop_focused_no
 
 static float pop_scale(HWND w) { return (float)window_dpi(w) / 96.0f; }
 
-int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {
+int hos_display_popouts(const struct LsUiPopoutAsk *want, uint32_t nwant, LsVkPopout *got, uint32_t max) {
     int n = 0, sync = 0;
     AcquireSRWLockExclusive(&pop_lock);
     for (int i = 0; i < POP_MAX; i++) pops[i].wanted = 0;
@@ -1362,14 +1362,14 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
                               ? MultiByteToWideChar(CP_UTF8, 0, (const char *)want[a].title, (int)want[a].ntitle, t, 127) : 0;
         t[units > 0 ? units : 0] = 0;
         if (wcscmp(t, p->title)) wcscpy(p->title, t), p->titled = 0, sync = 1;
-        const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;
+        const int top = (want[a].flags & LS_UI_POPOUT_ON_TOP) != 0;
         if (p->on_top != top) p->on_top = top, p->top_tries = 0, p->top_gen++, sync = 1;
     }
     for (int i = 0; i < POP_MAX; i++) {
         Pop *p = &pops[i];
         if (p->made && !p->wanted) p->made = 0, sync = 1;   /* (no longer asked: closed by the window's thread) */
         if (!p->made || !p->w || (uint32_t)n >= max) continue;
-        MkwVkPopout *g = &got[n++];
+        LsVkPopout *g = &got[n++];
         memset(g, 0, sizeof *g);   /* (size 0, 0: the player cannot resize these, frameless WS_POPUP windows whose
                                        WM_NCHITTEST says only HTCAPTION or HTCLIENT and whose size is the picture's) */
         g->key = p->key, g->scale = pop_scale(p->w), g->close = (uint32_t)p->close;
@@ -1597,17 +1597,17 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         const int edit = wp == VK_LEFT || wp == VK_RIGHT || wp == VK_HOME || wp == VK_END || wp == VK_BACK || wp == VK_DELETE ||
                          wp == VK_RETURN || wp == VK_ESCAPE || ((wp == 'A' || wp == 'C' || wp == 'X') && GetKeyState(VK_CONTROL) < 0);
         /* (Ctrl+V, Shift+Insert: the clipboard's first line as typed, read before the lock) */
-        uint32_t paste[MKW_VK_POPOUT_TEXT];
+        uint32_t paste[LS_VK_POPOUT_TEXT];
         const uint32_t npaste = first && ((wp == 'V' && GetKeyState(VK_CONTROL) < 0) || (wp == VK_INSERT && GetKeyState(VK_SHIFT) < 0))
-                                    ? clipboard_line(w, paste, MKW_VK_POPOUT_TEXT) : 0;
+                                    ? clipboard_line(w, paste, LS_VK_POPOUT_TEXT) : 0;
         AcquireSRWLockExclusive(&pop_lock);
         Pop *p = pop_of_window(w);
         if (p) {
-            if (!first) mkw_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)wp);
-            else if (p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)wp;
+            if (!first) ls_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)wp);
+            else if (p->nkeys < LS_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)wp;
         }
-        if (p && edit && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)wp;   /* (repeats too) */
-        for (uint32_t i = 0; p && i < npaste && p->ntext < MKW_VK_POPOUT_TEXT; i++) p->text[p->ntext++] = paste[i];
+        if (p && edit && p->ntext < LS_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)wp;   /* (repeats too) */
+        for (uint32_t i = 0; p && i < npaste && p->ntext < LS_VK_POPOUT_TEXT; i++) p->text[p->ntext++] = paste[i];
         ReleaseSRWLockExclusive(&pop_lock);
         return 0;
     }
@@ -1628,7 +1628,7 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (c < 0x20 || c == 0x7F) return 0;   /* (Backspace, Enter, Esc and Ctrl+letters: WM_KEYDOWN above) */
         AcquireSRWLockExclusive(&pop_lock);
         Pop *p = pop_of_window(w);
-        if (p && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = c;
+        if (p && p->ntext < LS_VK_POPOUT_TEXT) p->text[p->ntext++] = c;
         ReleaseSRWLockExclusive(&pop_lock);
         return 0;
     }

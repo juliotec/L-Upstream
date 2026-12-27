@@ -3,7 +3,7 @@
 #include "settings/internal.h"
 #include "settings/settings_apply.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 void renderer_option_set(int id, int value) {
     if (id == HOS_OPT_RESHADE_SPLIT) {   // (a mod's before/after line over the ReShade preset: gfx.setReShadeSplit)
@@ -82,4 +82,4 @@ int fill_renderer_effects(const char* mod_id, LsEffectStatus* out, int cap) {
     return (int)all.size();
 }
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -23,13 +23,13 @@ using HMODULE = void*;
 namespace fx {
 void note(const std::string& e);
 }
-namespace mkwvk::rec {   // (vk_recorder.h's: the parts handed to the recorder, submitted before the queue's lock is tried)
+namespace lsvk::rec {   // (vk_recorder.h's: the parts handed to the recorder, submitted before the queue's lock is tried)
 enum Bound { B_QUEUE_LOCK };
 inline bool settle_parts(Bound, uint64_t) {
     fx::note("settle");
     return true;
 }
-}  // namespace mkwvk::rec
+}  // namespace lsvk::rec
 namespace sl {
 enum class Result { eOk, eErrorNotInitialized };
 struct FrameToken { uint32_t index = 0; operator uint32_t() const { return index; } };
@@ -55,8 +55,8 @@ using PFun_slReflexSleep = sl::Result(const sl::FrameToken& frame);
 using PFun_slPCLSetMarker = sl::Result(sl::PCLMarker marker, const sl::FrameToken& frame);
 using PFun_slShutdown = sl::Result();
 namespace fx {
-namespace dlssg_rules = ::mkwvk::dlssg_rules;
-namespace upscaler_spec = ::mkwvk::upscaler_spec;
+namespace dlssg_rules = ::lsvk::dlssg_rules;
+namespace upscaler_spec = ::lsvk::upscaler_spec;
 struct ActiveUpscaler {
     upscaler_spec::Upscaler engine = upscaler_spec::Upscaler::Game;
     bool force_native_aa = false;
@@ -146,10 +146,10 @@ bool ui_modal() { return menu_open; }
 void note_shown_frame(bool, int) {}
 // (the temporal chain's engines on an NVIDIA RTX GPU: DLSS and DLAA while engine_runs, AMD FSR 3.1 and Intel XeSS, not FSR 4.
 // vk_temporal.cpp's temporal_mode and vk_fsr3.cpp's choice of FSR 3.1 are their own, cut below)
-namespace upscaler_rows = ::mkwvk::upscaler_rows;
-namespace scale_twelfth = ::mkwvk::scale_twelfth;
+namespace upscaler_rows = ::lsvk::upscaler_rows;
+namespace scale_twelfth = ::lsvk::scale_twelfth;
 namespace ur = upscaler_rows;
-namespace xess_rules = ::mkwvk::xess_rules;
+namespace xess_rules = ::lsvk::xess_rules;
 enum DlssWhy { DLSS_OK, DLSS_NO_RUNTIME };
 enum FsrWhy { FSR_OK, FSR_NO_MODEL };
 enum XessWhy { XESS_OK };

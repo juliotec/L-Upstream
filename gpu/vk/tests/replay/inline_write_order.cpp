@@ -6,7 +6,7 @@
 #include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "std_all.h"
-namespace mkwvk {
+namespace lsvk {
 const VkCommandBuffer cb = (VkCommandBuffer)(uintptr_t)7;
 const VkBuffer buffer = (VkBuffer)(uintptr_t)1, stream = (VkBuffer)(uintptr_t)2;
 constexpr uint64_t base = 0x1000;
@@ -66,9 +66,9 @@ void dispatch_owed_barrier() {}
 bool gprof_glue_on() { return false; }
 GprofGlue::GprofGlue(VkCommandBuffer c, const char* l) : cmd(c), label(l) {}
 GprofGlue::~GprofGlue() {}
-}  // namespace mkwvk
+}  // namespace lsvk
 #include "cut/inline_work_wrappers.inc"
-namespace mkwvk {
+namespace lsvk {
 void full_barrier(VkCommandBuffer cmd, const char* why = "barrier (other)");
 #include "cut/inline_full_barrier.inc"
 void u8_writes_note_gpu(uint64_t, uint64_t, const uint8_t* = nullptr) {}
@@ -83,10 +83,10 @@ void reset() {
     last_barrier_cmd = VK_NULL_HANDLE;
     std::fill(memory.begin(), memory.end(), 0);
 }
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("overlapping inline writes keep stream order: chunks, unaligned copies, fallbacks, deduplicated barriers") {
-    using namespace mkwvk;
+    using namespace lsvk;
     std::vector<uint8_t> first(65536 + 16, 0x11), second(64, 0x22);
     reset();
     full_barrier(cb, "test"), full_barrier(cb, "test");

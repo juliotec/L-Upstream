@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
 }
 '''
 VK = "int vk_alpha(int x) { return x + 1; }\nint vk_beta(int x) { return vk_alpha(x) * 2; }\n"
-VK_CPP = "namespace mkwvk { int gamma(int x) { return x - 1; } }\n"
+VK_CPP = "namespace lsvk { int gamma(int x) { return x - 1; } }\n"
 GAME = "int game_secret_fn(int x) { return x ^ 0x5a; }\n"
 CUT = ("static void symbols_note(const char *why) {", "static DWORD WINAPI symbols_thread(void *p) {")
 
@@ -76,7 +76,7 @@ class ProfileSymbols(unittest.TestCase):
                             check=True).stdout.splitlines()
         want = sorted((int(x.split()[0], 16), x.split()[2]) for x in nm if x.split()[1] in "tTwW")
         self.assertEqual(sorted((int(a, 16), n) for a, n in rows), want)
-        self.assertTrue(any(n.startswith("_ZN5mkwvk5gammaEi") for _, n in rows))
+        self.assertTrue(any(n.startswith("_ZN4lsvk5gammaEi") for _, n in rows))
         beta = next(int(a, 16) for a, n in rows if n.startswith("_Z7vk_beta"))
         names = symbols.Names(str(tmp / "p1"))
         self.assertIn(names.frame("longshot_vk.so+%x" % (beta + 1)), ("longshot_vk:vk_beta(int)", "longshot_vk:vk_beta"))
@@ -84,4 +84,4 @@ class ProfileSymbols(unittest.TestCase):
         self.assertEqual(folder.default_maps(str(tmp / "p1")), str(tmp / "p1"))
         if shutil.which("c++filt"):
             gamma = next(int(a, 16) for a, n in rows if "gamma" in n)
-            self.assertIn("mkwvk::gamma", names.frame("longshot_vk.so+%x" % gamma))
+            self.assertIn("lsvk::gamma", names.frame("longshot_vk.so+%x" % gamma))

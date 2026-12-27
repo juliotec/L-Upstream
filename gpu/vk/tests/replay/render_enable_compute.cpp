@@ -7,7 +7,7 @@
 #include "cut/occ_payload.inc"
 
 namespace {
-using mkwvk::NvnState;
+using lsvk::NvnState;
 using VkCommandBuffer = int;
 struct DispatchCall { uint32_t x, y, z; uint64_t indirect; };
 std::vector<DispatchCall> dispatches;

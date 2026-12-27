@@ -4,7 +4,7 @@
 // memory the GPU wrote: a storage buffer's words over a heap block the game had made there since. The CRASH lines show the words,
 // and nothing in the log said which program had them bound. So each storage range bound to be written (vk_draw.cpp
 // build_descriptors) is noted here by its start and its program, and the crash handler asks which reach the memory it dumps
-// (mkwvk_gpu_writers, host/rx_backend.c hos_log_gpu_writers).
+// (lsvk_gpu_writers, host/rx_backend.c hos_log_gpu_writers).
 //
 // The same few hundred bindings come back every frame, so a range is one entry with a count and its newest frame, not one a
 // binding: 2048 entries, the oldest of a set of 4 replaced. The notes take one short lock, and a thread that finds it taken goes on

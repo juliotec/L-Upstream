@@ -25,7 +25,7 @@ block = "static void mouse_capture(int on) {"
 # (pointer: the mailbox, the UI's hit block, both hosts' pointer functions and their mouse messages' cases)
 [dp_win]
 source = "host/display.c"
-parts = [{between = ["/* (longshot, MkwVkHost.ui_hits", "/* Publish client coordinates"]},
+parts = [{between = ["/* (longshot, LsVkHost.ui_hits", "/* Publish client coordinates"]},
          {block = "static void pointer_publish_to("},
          {block = "static void pointer_publish_at("},
          {block = "static void pointer_update_to("},
@@ -45,7 +45,7 @@ replace = [["screen.x != last_screen.x || screen.y != last_screen.y", "at.x != l
 
 [dp_sdl]
 source = "host/posix/display_sdl.c"
-parts = [{between = ["/* (longshot, MkwVkHost.ui_hits", "/* SDL's window/mouse queries"]},
+parts = [{between = ["/* (longshot, LsVkHost.ui_hits", "/* SDL's window/mouse queries"]},
          {block = "static void pointer_publish_with("},
          {block = "static void pointer_publish_at("},
          {block = "static void pointer_update("},

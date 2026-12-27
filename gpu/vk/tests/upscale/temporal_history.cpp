@@ -7,7 +7,7 @@
 #include "std_all.h"
 #include <limits>
 #include <tuple>
-namespace dlss_math = mkwvk::dlss_math;
+namespace dlss_math = lsvk::dlss_math;
 struct State {
   uint64_t last_frame = 99, moved = 0;
   int last_format = 122;

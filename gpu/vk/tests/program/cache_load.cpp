@@ -32,8 +32,8 @@ VkShaderModule gated_module(const std::vector<uint32_t>& spirv, uint64_t program
 #undef env_on
 #undef make_module
 #undef fread
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 
 constexpr size_t kWords = 30000;   // (120 KB of SPIR-V a variant, as the game's compute programs have)
 static void save(uint64_t key, uint8_t type, uint32_t mark, size_t answers = 1, bool two_stages = false) {

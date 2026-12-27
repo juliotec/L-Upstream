@@ -56,7 +56,7 @@
 #endif
 #include "vk_work.h"   // (after the others: the barriers here count as work for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game presents its own HDR10 picture, Native)
 // (vk_draw.cpp: a pipeline cache of FSR 4's own in cache/, apart from the translator's files; a pipeline built through it)
@@ -1544,7 +1544,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     ffxReturnCode_t r;
     {
         GprofSpan timed(cmd, "fsr4 ffxDispatch (AMD's passes)");   // (RX_VK_PASS_TIMING=1: AMD's own GPU time, named)
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (ffxDispatch records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (ffxDispatch records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
         r = l.dispatch(&s.context->context, &d.header);
         note_other_work();   // (AMD's dispatches: full_barrier must not take the next barrier for a repeat of the one before them)
     }
@@ -1719,4 +1719,4 @@ bool fsr4_wants_descriptor_buffer() { return false; }
 
 #endif
 
-}  // namespace mkwvk
+}  // namespace lsvk

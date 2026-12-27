@@ -16,7 +16,7 @@
 
 #include <cstring>
 
-namespace mkwvk::texdecode {
+namespace lsvk::texdecode {
 namespace {
 
 constexpr uint32_t kMaxTile = 5;
@@ -144,4 +144,4 @@ bool swizzle_blocks(std::span<uint8_t> swizzled, std::span<const uint8_t> linear
     return true;
 }
 
-} // namespace mkwvk::texdecode
+} // namespace lsvk::texdecode

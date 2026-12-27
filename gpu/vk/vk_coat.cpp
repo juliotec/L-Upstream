@@ -23,7 +23,7 @@
 #include "vk_texture.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk::coat {
+namespace lsvk::coat {
 std::atomic<bool> on{false};
 
 namespace {
@@ -322,4 +322,4 @@ void bind_set(VkCommandBuffer cmd, const NvnState& s, const Program& p, uint32_t
     bind_block(cmd, p, k.slot, kept);
 }
 
-}   // namespace mkwvk::coat
+}   // namespace lsvk::coat

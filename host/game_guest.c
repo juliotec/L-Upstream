@@ -63,7 +63,7 @@ void hos_guest_mark(uint64_t a, unsigned size) {
 }
 
 /* ---- a read that cannot fault, for memory the game may have let go of (the mod API's memory.read: Longshot-game's
-   hosts.rs). Windows reserves the heap and commits it as the game touches it (mkw_glue.c commit_on_touch), and
+   hosts.rs). Windows reserves the heap and commits it as the game touches it (host_glue.c commit_on_touch), and
    decommits the pages the game gives back (FreeMemoryPages, UnmapPhysicalMemory): a plain read of such a page faults
    into commit_on_touch, which commits it. ReadProcessMemory on our own process copies through the kernel instead, which
    neither faults nor commits, and fails for a page with nothing behind it. Linux and the web map the window whole (a

@@ -60,3 +60,19 @@ The HDR tone mapper's PsychoV35 is the hdr system mod's now (`game/mods/hdr/src/
 tone map, MIT, `game/mods/hdr/LICENSE-renodx.md`). `ir_opt/curve_pass.h`, which finds a tone map fit's shape in the IR
 and emits a mod's curve there (the mods' CURVE program hooks), is Hookshot's: it was `scene_tonemap_pass.h`, the fit
 and the curve now the mod's.
+
+## Names
+
+mkw-recomp's names are Longshot's own here, in `gpu/`, `host/` and `game/` (`tests/repo/tests/upstream_names.rs` keeps the old
+ones out). A fix from there applies as a patch once the same replacements are made in it, in this order:
+
+| mkw-recomp | Longshot |
+|---|---|
+| `_ZN5mkwvk` (mangled) | `_ZN4lsvk` |
+| `MKWVK`, `MkwVk`, `mkwvk` | `LSVK`, `LsVk`, `lsvk` |
+| `MKW_VK`, `mkw_vk` (functions, thread names) | `LS_VK`, `ls_vk` |
+| `MKW_UI`, `MkwUi` | `LS_UI`, `LsUi` |
+| `host/mkw_glue.c` | `host/host_glue.c` |
+
+Gone with them: the Vulkan application name `mkw-recomp`, now `Longshot`; the pipeline cache's old file names
+(`mkw_vk_pipelines*`); and `hos_game_is_mkw` with what it guarded, the hooks of a game Longshot does not run.

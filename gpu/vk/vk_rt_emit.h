@@ -7,7 +7,7 @@
 #include "vk_rt.h"
 #include "vk_shader.h"
 
-namespace mkwvk::rt::emit {
+namespace lsvk::rt::emit {
 
 /// A draw's bounds (the position stream's vertices the index range names, up to 384 of them, through the object block's matrix: block ubo[0][1]). `origin` is the block's words 16 to 18
 /// as they were read, added to the matrix' place when `add_origin` is true (the lit programs' vertex stages add it, the bulbs' own does not). ok: an indexed triangle list with a
@@ -47,4 +47,4 @@ uint64_t geometry_key(const NvnState& s, const DrawArgs& d);
 /// read). false: not an indexed triangle list with a position of RGB32F or RGBA16F, or a block that is not there
 bool triangles_of(const NvnState& s, const DrawArgs& d, bool add_origin, uint32_t max_tris, std::vector<float>& out);
 
-}  // namespace mkwvk::rt::emit
+}  // namespace lsvk::rt::emit

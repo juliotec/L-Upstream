@@ -8,7 +8,7 @@
 #include <stdlib.h>
 
 static SRWLOCK monitor_lock=SRWLOCK_INIT;
-static MkwVkMonitor monitor_list[HOS_MONITOR_MAX];
+static LsVkMonitor monitor_list[HOS_MONITOR_MAX];
 static int monitor_n, monitor_window, monitor_loaded, monitor_start;
 static char monitor_want[512];
 
@@ -37,7 +37,7 @@ void hos_monitor_select(const char *id) {
     strcpy(monitor_want,checked);
     ReleaseSRWLockExclusive(&monitor_lock);
 }
-void hos_monitor_publish(const MkwVkMonitor *list,int count,int window_ready) {
+void hos_monitor_publish(const LsVkMonitor *list,int count,int window_ready) {
     if (count<0 || count>HOS_MONITOR_MAX) return;
     AcquireSRWLockExclusive(&monitor_lock);
     memcpy(monitor_list,list,(size_t)count*sizeof *list);
@@ -48,7 +48,7 @@ int hos_monitor_count(void) {
     AcquireSRWLockShared(&monitor_lock); int n=monitor_n; ReleaseSRWLockShared(&monitor_lock); return n;
 }
 int hos_monitor_get(int index,char *id,int id_capacity,char *name,int name_capacity,int *flags) {
-    MkwVkMonitor m;
+    LsVkMonitor m;
     if (!id || id_capacity<=0 || !name || name_capacity<=0 || !flags || !hos_monitor_info(index,&m)) return 0;
     m.id[sizeof m.id-1]=m.name[sizeof m.name-1]=0;
     snprintf(id,(size_t)id_capacity,"%s",m.id);
@@ -56,7 +56,7 @@ int hos_monitor_get(int index,char *id,int id_capacity,char *name,int name_capac
     *flags=m.flags;
     return 1;
 }
-int hos_monitor_info(int index,MkwVkMonitor *out) {
+int hos_monitor_info(int index,LsVkMonitor *out) {
     if (!out) return 0;
     AcquireSRWLockShared(&monitor_lock);
     int ok=index>=0 && index<monitor_n;

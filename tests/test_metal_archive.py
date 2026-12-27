@@ -31,7 +31,7 @@ two calls replaced on a device class that has them itself and on one that inheri
 through the blocks ABI, NSURL and NSArray made as CoreFoundation types, the original method reached for the fallback, a job at
 its requester's QoS class, and the staging folder an archive names removed after its save by the saver's thread.
 The source: the header is included and both calls are made on macOS only, begin() after create_device and the Metal cache
-check with the renderer's gate (the compile board's giants, the game's presents), close() in mkwvk_close_asked after the
+check with the renderer's gate (the compile board's giants, the game's presents), close() in lsvk_close_asked after the
 pipeline cache's save, and docs/dev/reference/switches.md has the switch's row.
 
     python -I -B tests/test_metal_archive.py --cxx clang++ [--source <tree>]
@@ -47,9 +47,9 @@ import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
-BEGIN = "metal_archive::begin(vkx::metal_archives, mkwvk::logf, vkx::metal_archive_gate);"
-GATE = ("static const metal_archive::Gate metal_archive_gate{\n    [] { return mkwvk::compile_board().giants(); },\n"
-        "    [] { return __atomic_load_n(&mkwvk::presents_now, __ATOMIC_RELAXED) > 0; }};")
+BEGIN = "metal_archive::begin(vkx::metal_archives, lsvk::logf, vkx::metal_archive_gate);"
+GATE = ("static const metal_archive::Gate metal_archive_gate{\n    [] { return lsvk::compile_board().giants(); },\n"
+        "    [] { return __atomic_load_n(&lsvk::presents_now, __ATOMIC_RELAXED) > 0; }};")
 CLOSE = "vkx::metal_archives.close();"
 CACHE_CHECK = "host->metal_cache_check();"
 
@@ -108,18 +108,18 @@ def check_source(root):
         failures.append("the Windows or Linux text of vk_main.cpp mentions metal_archive: it must be macOS only")
     if GATE not in apple:
         failures.append("vk_main.cpp has no archive gate of the compile board's giant compiles and the game's presents")
-    init = select(block(main, "static const MkwVkRenderer* init_body(const MkwVkHost* h) {"), True)   # (main moved mkwvk_init's work here)
+    init = select(block(main, "static const LsVkRenderer* init_body(const LsVkHost* h) {"), True)   # (main moved lsvk_init's work here)
     if BEGIN not in init:
         failures.append("init_body does not call on macOS: " + BEGIN)
     elif not init.index("if (!create_device())") < init.index(CACHE_CHECK) < init.index(BEGIN):
         failures.append("init_body begins the archives before the device is made or before Metal's cache folder is checked")
-    close = select(block(main, "void mkwvk_close_asked(void)"), True)
+    close = select(block(main, "void lsvk_close_asked(void)"), True)
     if CLOSE not in close:
-        failures.append("mkwvk_close_asked does not call on macOS: " + CLOSE)
+        failures.append("lsvk_close_asked does not call on macOS: " + CLOSE)
     elif close.index(CLOSE) < close.index("pipeline_cache_close();"):
-        failures.append("mkwvk_close_asked closes the archives before the pipeline cache's save")
+        failures.append("lsvk_close_asked closes the archives before the pipeline cache's save")
     # (a --prepare-shaders run: begun whatever RX_VK_PRECOMPILE says, and closed once its pipeline cache is saved, as its windowless
-    # end never reaches mkwvk_close_asked: BeanBot F9)
+    # end never reaches lsvk_close_asked: BeanBot F9)
     if 'precompile_wanted() || env_on("LONGSHOT_PREPARE_ONLY")) metal_archive::begin(' not in init:
         failures.append("init_body does not begin the archives in a --prepare-shaders run")
     prep = select(block(main, "bool started_up() {"), True)

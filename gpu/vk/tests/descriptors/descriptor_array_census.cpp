@@ -20,7 +20,7 @@
 #undef OUT
 #undef small
 #undef interface
-using namespace mkwvk;
+using namespace lsvk;
 struct D { unsigned count; };
 struct Info {   // (Shader::Info's four lists; each descriptor has a count)
     std::vector<D> texture_descriptors, texture_buffer_descriptors, image_descriptors, image_buffer_descriptors;
@@ -184,5 +184,5 @@ TEST_CASE("the census is the translator's cap and Shader::Info's lists; the prog
     const size_t prepared = src_at(prepare, "logf(\"vk: prepared %zu shader programs"), logged = src_at(prepare, "descriptor_arrays_log(");
     CHECK(prepared < logged);
     CHECK(src_has(prepare.substr(logged, 120), "the preparation"));
-    CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void mkwvk_close_asked(void)"), "descriptor_arrays_log(\"close\");"));
+    CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void lsvk_close_asked(void)"), "descriptor_arrays_log(\"close\");"));
 }

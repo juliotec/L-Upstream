@@ -22,7 +22,7 @@
 
 #include "texel_codec.h"   // (gpu/vk: carrier_format, declared_format; VkFormat as the renderer has it)
 
-namespace mkwvk::null_dummies {
+namespace lsvk::null_dummies {
 
 /// Stand-ins on this device (vk_texture.cpp null_dummies_on: apple is __APPLE__, null_descriptor dev.null_descriptor)
 constexpr bool wanted(bool apple, bool null_descriptor) {
@@ -215,4 +215,4 @@ constexpr uint32_t presence_words(uint32_t bits) {
     return (bits + 31u) / 32u;
 }
 
-} // namespace mkwvk::null_dummies
+} // namespace lsvk::null_dummies

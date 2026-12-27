@@ -10,11 +10,11 @@
 #include "gpu/vk/vk_api.h"
 #include "gpu/vk/vk_new.h"
 struct GaveUp : std::bad_alloc {};   // (a bad_alloc: the libraries' nothrow new turn only that into their null)
-namespace mkwvk {
+namespace lsvk {
 static int64_t now_ms = 1000000, slept_ms;
 static int sleeps, oom_calls, logs;
 static std::string oom_what, last_log;
-const MkwVkHost* host;
+const LsVkHost* host;
 int64_t steady_ms() { return now_ms; }
 void logf(const char* fmt, ...) {
     char b[512];
@@ -27,9 +27,9 @@ void logf(const char* fmt, ...) {
 #include "cut/rnh_head.inc"
 static void new_sleep_ms(int ms) { sleeps++, slept_ms += ms, now_ms += ms; }
 #include "cut/rnh_body.inc"
-}   // namespace mkwvk
-static void fake_out_of_memory(const char* what) { mkwvk::oom_calls++, mkwvk::oom_what = what; throw GaveUp(); }
-static MkwVkHost host_v28, host_none;
+}   // namespace lsvk
+static void fake_out_of_memory(const char* what) { lsvk::oom_calls++, lsvk::oom_what = what; throw GaveUp(); }
+static LsVkHost host_v28, host_none;
 static volatile size_t big = size_t(1) << 50;   // (refused on any PC)
 static void* volatile kept;
 template <class F> static int ends(F stmt) {   // 1: the host's out_of_memory ran; 2: std::bad_alloc came out; 0: returned
@@ -39,12 +39,12 @@ template <class F> static int ends(F stmt) {   // 1: the host's out_of_memory ra
 static void require(bool ok, int line) { if (!ok) std::printf("FAIL at line %d\n", line), std::exit(1); }
 #define NEED(x) require((x), __LINE__)
 static bool gave_up_after_5s() {
-    using namespace mkwvk;
+    using namespace lsvk;
     return oom_calls == 1 && oom_what == "the renderer's C++ allocations" && sleeps == 100 && slept_ms == 5000 && logs == 1 &&
            last_log.find("tried again for up to 5 s") != std::string::npos;
 }
 static int run_case(const char* c) {
-    using namespace mkwvk;
+    using namespace lsvk;
     const std::string s = c;
     host_v28.version = host_none.version = 28, host_v28.out_of_memory = fake_out_of_memory;
     host = &host_v28;

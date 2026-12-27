@@ -173,7 +173,7 @@ static bool temporal_sharpen_pair(VkFormat in, VkFormat out) {
 static void temporal_note_picture(const Texture *, uint32_t) {}
 struct Bound { void reset() {} };
 static Bound &bound() { static Bound b; return b; }
-constexpr int MKWVK_FX_AFTER_UPSCALE = 1;
+constexpr int LSVK_FX_AFTER_UPSCALE = 1;
 bool world_layer_on = false, sharpen_now = false, fx_on = false;
 unsigned world_layer_calls = 0, sharpen_calls = 0, fx_calls = 0, reshade_calls = 0, hud_calls = 0;
 static bool world_layer_any() { return world_layer_on; }

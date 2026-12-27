@@ -18,7 +18,7 @@ struct Guest {
     std::vector<uint8_t> ctl = std::vector<uint8_t>(kControlSize);
     std::vector<uint8_t> data = std::vector<uint8_t>(128);
     bool readable = true;
-    int (*gpu_read)(uint64_t p, void* out, uint64_t n) = guest_read;   // (MkwVkHost's, which read_stage_bytes takes)
+    int (*gpu_read)(uint64_t p, void* out, uint64_t n) = guest_read;   // (LsVkHost's, which read_stage_bytes takes)
 } guest;
 int guest_read(uint64_t p, void* out, uint64_t n) {
     const auto& bytes = (p & 1) ? guest.ctl : guest.data;

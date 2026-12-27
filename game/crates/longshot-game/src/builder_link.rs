@@ -910,7 +910,7 @@ fn trust_call(l: &Link, id: &str, key: &str, value: &str, from: Option<&str>) ->
 
 /// The builder's `perf_send` (build_driver::game_ops: a summary of the game folder's `perf_pending/` posted to the
 /// stamp's address): the HTTP status, 0 none (refused, busy or no answer), -1 when the game has no channel to a builder
-/// or the stamp names no address. `path` is made whole here. The renderer's sender thread, through `MkwVkHost` (it waits
+/// or the stamp names no address. `path` is made whole here. The renderer's sender thread, through `LsVkHost` (it waits
 /// up to 45 s: curl's 30 and the channel's).
 ///
 /// # Safety
@@ -1062,7 +1062,7 @@ pub fn save_download(name: &str, bytes: &[u8], show: bool) -> Option<Option<Save
 /// the builder from what only the game knows (`version`, `gpu`, `options`: NUL-terminated texts) and the picture
 /// (`size` bytes of a PNG at `picture`, none when `size` is 0), passed as `save_download`'s file is; the builder adds
 /// this PC, the switches and the logs, and opens the folder. 1 written (the folder, relative to the game folder's
-/// diagnostics, in `dir`, `cap` bytes), 0 not (why in `dir`), -1 no channel to a builder. The renderer's `MkwVkHost`,
+/// diagnostics, in `dir`, `cap` bytes), 0 not (why in `dir`), -1 no channel to a builder. The renderer's `LsVkHost`,
 /// any thread but a frame's.
 ///
 /// # Safety

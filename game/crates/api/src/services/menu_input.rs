@@ -11,7 +11,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-/// The UI's output flags this reads (`game_ui::input::out`, `gpu/vk/ui_draw.h` `MKW_UI_OUT_*`).
+/// The UI's output flags this reads (`game_ui::input::out`, `gpu/vk/ui_draw.h` `LS_UI_OUT_*`).
 pub mod out {
     /// A window of the UI has the focus.
     pub const FOCUS: u32 = 1;
@@ -109,7 +109,7 @@ pub fn list_keys(places: [u8; 6]) -> [u16; 15] {
 /// menu still has it (Confirm bound to Open menu would close the menu before its row could be chosen).
 const MENU_BUTTONS: u32 = 0b1111 | 0xFF << pad::LSHOULDER;
 
-/// `MKW_VK_KEY_PRESS_BRIDGE`: a press the control bridge sent, taken whatever has the desktop's focus.
+/// `LS_VK_KEY_PRESS_BRIDGE`: a press the control bridge sent, taken whatever has the desktop's focus.
 const PRESS_BRIDGE: i32 = 2;
 /// The hosted page of the menu.
 pub const MENU_MOD: &str = "system/menu";
@@ -612,7 +612,7 @@ impl Menu {
     }
 
     /// A present's start: the menu's keys and buttons taken and acted on, before the renderer takes the UI's keys.
-    /// `take`: one press of a key from the window's queue (0 none, `MKW_VK_KEY_PRESS_*`); `mod_keys`: the mods' keys
+    /// `take`: one press of a key from the window's queue (0 none, `LS_VK_KEY_PRESS_*`); `mod_keys`: the mods' keys
     /// as the game lists them.
     pub fn begin(&mut self, i: &Begin, take: &mut dyn FnMut(u16) -> i32, mod_keys: &dyn Fn() -> String) -> Shell {
         let was_front = !std::mem::replace(&mut self.pad_behind, !i.front);

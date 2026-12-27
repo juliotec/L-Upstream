@@ -26,7 +26,7 @@ void hos_log(const char *fmt, ...) {   /* (not static: unused where the vector w
     logged++;
 }
 static int hos_ab_value(const char *name, int normal) { (void)name; return normal; }   /* (host/hos_ab.c: no A/B here) */
-/* (host/mkw_glue.c: the host's fatal allocation path, which collect_in's list takes) */
+/* (host/host_glue.c: the host's fatal allocation path, which collect_in's list takes) */
 static void *hos_xrealloc(void *old, size_t size, const char *what) {
     void *p = realloc(old, size);
     if (!p) { printf("out of memory: %s\n", what); exit(2); }

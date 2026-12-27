@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::vrs_adaptive {
+namespace lsvk::vrs_adaptive {
 
 // Vulkan VK_KHR_fragment_shading_rate R8_UINT encoding: (log2(w) << 2) | log2(h).
 constexpr uint8_t kRate1x1 = 0u;
@@ -98,4 +98,4 @@ inline bool should_emit_rate(bool valid, bool same_cmd, uint32_t prev_rate, uint
     return !valid || !same_cmd || prev_rate != next_rate;
 }
 
-} // namespace mkwvk::vrs_adaptive
+} // namespace lsvk::vrs_adaptive

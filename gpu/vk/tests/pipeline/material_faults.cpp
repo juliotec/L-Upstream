@@ -6,7 +6,7 @@
 #include "gpu/vk/material_keys.h"
 
 namespace {
-namespace material_keys = mkwvk::material_keys;
+namespace material_keys = lsvk::material_keys;
 using VkResult = int;
 using VkShaderModule = int;
 using VkPipeline = int;

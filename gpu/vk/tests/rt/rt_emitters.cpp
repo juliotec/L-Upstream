@@ -8,7 +8,7 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace re = mkwvk::rt_emitters;
+namespace re = lsvk::rt_emitters;
 
 namespace {
 bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps * std::max(1.0f, std::fabs(b)); }
@@ -165,7 +165,7 @@ TEST_CASE("rt emitters") {
         const float range = e.range, radius = e.radius, c0 = e.colour[0];
         re::apply_gain(e, re::kGain);
         NEED("the gain scales the colour and nothing else", near(e.colour[0], c0 * 0.328f) && e.range == range && e.radius == radius && re::kGain == 0.328f);
-        const mkwvk::rt_lights::GpuLight g = re::gpu_light(e);
+        const lsvk::rt_lights::GpuLight g = re::gpu_light(e);
         NEED("the record: place, colour, one over the range and radius", g.position[1] == 2.0f && near(g.colour[0], e.colour[0]) && near(g.inv_range, 1.0f / range) && near(g.inv_radius, 1.0f / radius));
     }
 }

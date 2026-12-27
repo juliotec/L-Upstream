@@ -59,10 +59,10 @@ struct Choice {
 };
 
 // (generated from game/upscalers.toml via upscaler_spec.h so IDs never drift)
-constexpr int GAME = static_cast<int>(mkwvk::upscaler_spec::Upscaler::Game);
-constexpr int DLSS = static_cast<int>(mkwvk::upscaler_spec::Upscaler::Dlss);
-constexpr int FSR4 = static_cast<int>(mkwvk::upscaler_spec::Upscaler::Fsr4);
-constexpr int OFF = static_cast<int>(mkwvk::upscaler_spec::Upscaler::Off);
+constexpr int GAME = static_cast<int>(lsvk::upscaler_spec::Upscaler::Game);
+constexpr int DLSS = static_cast<int>(lsvk::upscaler_spec::Upscaler::Dlss);
+constexpr int FSR4 = static_cast<int>(lsvk::upscaler_spec::Upscaler::Fsr4);
+constexpr int OFF = static_cast<int>(lsvk::upscaler_spec::Upscaler::Off);
 // (RES_FULL is the Render resolution's 100%: canonical twelfths 4..=12)
 enum { RES_FULL = 12, RES_QUALITY = 8, RES_BALANCED = 7, RES_PERFORMANCE = 6, RES_ULTRA_PERFORMANCE = 4 };
 

@@ -8,7 +8,7 @@
 #include "vk_present_rect.h"
 #include "vk_state.h"
 
-namespace mkwvk {
+namespace lsvk {
 /// Reserve a clean screenshot or try inserting the body at the native marker (replay_mu).
 bool pause_body_in_scene(uint64_t display);
 /// Only a recorded draw can cancel the fallback for this present.
@@ -52,7 +52,7 @@ namespace mesh_conv {
 struct Item;   // (mesh_conv.h)
 }
 
-namespace mkwvk {
+namespace lsvk {
 
 struct DrawArgs {
     int prim = 0;
@@ -113,7 +113,7 @@ struct TurfActorSnapshot {
     bool actor_turf = false;
 };
 struct FocalSnapshot {
-    MkwVkFocalState state{};
+    LsVkFocalState state{};
     uint64_t cut_gen = 0;
     bool valid = false;
 };
@@ -123,7 +123,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipelines);
 int64_t pipelines_built();   // (draw_stats' pipelines alone: any thread)
 int driver_builds();   // (the driver's pipeline builds under way, on any thread: any thread)
-int turf_stats(MkwVkTurfStats* out);
+int turf_stats(LsVkTurfStats* out);
 void draw_stats2(int64_t* passes, int64_t* mesh, double* pipeline_ms);
 void draw_stats3(int64_t* pending_skips, int64_t* waits, double* wait_ms);
 /// (longshot) pipelines linked from stage libraries in the draw, and the libraries asked of the driver for them: had, and cold;
@@ -248,4 +248,4 @@ VkResult texture_compute_pipeline(const VkComputePipelineCreateInfo& ci, VkPipel
 bool driver_faulted_program(uint64_t key);
 void driver_faulted_module(uint64_t key);
 
-} // namespace mkwvk
+} // namespace lsvk

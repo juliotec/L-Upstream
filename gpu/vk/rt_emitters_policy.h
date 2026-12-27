@@ -42,7 +42,7 @@
 
 #include "rt_lights_policy.h"
 
-namespace mkwvk::rt_emitters {
+namespace lsvk::rt_emitters {
 
 constexpr uint32_t kCap = 1024;            // (the most lights the list can hold: the grid's capacity)
 constexpr uint32_t kLogEvery = 600;        // (frames between status lines)
@@ -364,4 +364,4 @@ inline rt_lights::GpuLight gpu_light(const Emitter& e) {
     return g;
 }
 
-}  // namespace mkwvk::rt_emitters
+}  // namespace lsvk::rt_emitters

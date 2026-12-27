@@ -5,7 +5,7 @@
 #include "check.h"
 #include "gpu/vk/dead_targets.h"
 #include "gpu/vk/target_pool.h"
-using namespace mkwvk;
+using namespace lsvk;
 TEST_CASE("the dead targets looked for at every present; the pool's idle images go after 8 presents by default") {
     CHECK_MESSAGE((dead_targets::pass_due(10) && dead_targets::pass_due(20) && dead_targets::pass_due(600)), "the pass runs at every tenth present");
     for (unsigned long long f = 1; f < 10; f++) CHECK_MESSAGE((!dead_targets::pass_due(f) && !dead_targets::pass_due(10 + f)), "and at none between");

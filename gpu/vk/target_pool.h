@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::target_pool {
+namespace lsvk::target_pool {
 
 inline constexpr uint64_t kMinMB = 256, kMaxMB = 768;
 // Maximum working-set cap kept in the render-target pool under high VRAM (97% < used <= 100% of driver allowance) or moderate
@@ -252,4 +252,4 @@ inline Fit verdict(uint64_t pooled_bytes, uint64_t pooled_offset, uint32_t poole
     return pooled_bytes * 2 <= need_bytes * 3 || pooled_bytes <= class_bytes(need_bytes, UINT64_MAX) ? Fit::fits : Fit::too_big;
 }
 
-}  // namespace mkwvk::target_pool
+}  // namespace lsvk::target_pool

@@ -11,7 +11,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace mkwvk::rt_lights {
+namespace lsvk::rt_lights {
 
 /// One light as the shaders have it (shaders/rt_lights.glsl RtLight, 48 bytes, three groups of 16). A sphere has area 0 (and normal 0); an area light has its normal (unit) and area, and
 /// inv_radius is one over the distance its shadow rays stop short of the surface (a pane is no sphere: its own glass is in the scene)
@@ -65,4 +65,4 @@ inline float diffuse_scale(const GpuLight& g, const float p[3], const float n[3]
     return a * n_dot_l * 0.31830988618f;
 }
 
-}  // namespace mkwvk::rt_lights
+}  // namespace lsvk::rt_lights

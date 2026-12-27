@@ -423,13 +423,13 @@ pub fn command_args(c: &Command, given: &J) -> Result<J, String> {
 /// Where the player put one of a mod's HUD roots.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HudPlace {
-    /// The region it is moved to (`MKWVK_UI_REGION_*`), `None`: the mod's own.
+    /// The region it is moved to (`LSVK_UI_REGION_*`), `None`: the mod's own.
     pub region: Option<u8>,
     /// Hidden.
     pub hidden: bool,
 }
 
-/// The regions' names, in their numbers' order (`MKWVK_UI_REGION_*`, as `<Hud region>` names them).
+/// The regions' names, in their numbers' order (`LSVK_UI_REGION_*`, as `<Hud region>` names them).
 pub const REGION_NAMES: [&str; 9] =
     ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
 

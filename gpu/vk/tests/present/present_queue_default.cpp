@@ -5,7 +5,7 @@
 #include "mod_toml.h"
 #include <vulkan/vulkan_core.h>
 #include "settings_stand_in.h"
-static int& row = mkwvk::test_settings().present_queue;
+static int& row = lsvk::test_settings().present_queue;
 static uint32_t choose(const std::vector<VkQueueFamilyProperties>& families) {
     const uint32_t n = (uint32_t)families.size();
 #include "cut/present_queue_choice.inc"
@@ -23,7 +23,7 @@ TEST_CASE("the presents' own queue only with the row On, and only a compute fami
     row = 1;
     CHECK(choose(nvidia) == 2);
     CHECK(choose(no_compute) == UINT32_MAX);
-    mkwvk::test_settings() = LsSettings{};   // (before the game's snapshot: Off)
+    lsvk::test_settings() = LsSettings{};   // (before the game's snapshot: Off)
     CHECK(choose(nvidia) == UINT32_MAX);
 }
 

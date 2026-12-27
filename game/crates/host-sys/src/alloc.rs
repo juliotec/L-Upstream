@@ -2,7 +2,7 @@
 //!
 //! Rust's own allocator gives up at once: the allocation fails, std prints `memory allocation of N bytes failed` and
 //! the game aborts (exit 0xC0000409 on Windows), with no crash window and no out-of-memory notice. The host's C
-//! allocations (`host/mkw_glue.c`'s `hos_alloc_failed`) and the renderer's C++ (`gpu/vk/vk_main.cpp`'s `new_refused`,
+//! allocations (`host/host_glue.c`'s `hos_alloc_failed`) and the renderer's C++ (`gpu/vk/vk_main.cpp`'s `new_refused`,
 //! issue 1280) instead try again for up to 5 s while the renderer's textures give commit back, then show the notice
 //! that says what to do and stop with a FATAL line. [`Waiting`](crate::alloc::Waiting), the game's global allocator
 //! (longshot-rs), does the same for the Rust. On Linux its end shows no notice: there the notice is the builder's box,

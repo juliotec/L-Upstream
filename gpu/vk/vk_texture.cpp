@@ -110,7 +110,7 @@
 #include "thread_stack.h"   // (macOS: a thread with the renderer's stack, not the 512 KiB default)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 uint64_t mix(uint64_t h, uint64_t v) {
@@ -1615,7 +1615,7 @@ const uint8_t* guest_bytes(uint64_t gpu, uint64_t n, std::vector<uint8_t>& scrat
                 if (!host->gpu_read(gpu + at, scratch.data() + at, std::min<uint64_t>(0x10000, b - at)))
                     std::memset(scratch.data() + at, 0, std::min<uint64_t>(0x10000, b - at));
         };
-        ::mkwvk::cxx_escape::fork_join("texture gather", nt, part, helper_thread_start);
+        ::lsvk::cxx_escape::fork_join("texture gather", nt, part, helper_thread_start);
         return scratch.data();
     }
     scratch.assign(n, 0);
@@ -3824,7 +3824,7 @@ uint32_t range_kinds(uint64_t gpu, uint64_t at, uint64_t n, uint32_t bw, uint32_
             }
             if (mine) seen.store(true, std::memory_order_relaxed);
         };
-        if (nthreads > 1) ::mkwvk::cxx_escape::fork_join("texture kinds check", nthreads, part, helper_thread_start);
+        if (nthreads > 1) ::lsvk::cxx_escape::fork_join("texture kinds check", nthreads, part, helper_thread_start);
         else part(0);
     } else {
         static thread_local std::vector<uint8_t> scratch;
@@ -4147,7 +4147,7 @@ bool upload_all_zero(Texture& tex, uint64_t total, const Ranges* dirty, bool wid
         nread.fetch_add(mine, std::memory_order_relaxed);
     };
     if (nthreads > 1 && scanned) {   // (no helper threads when it is all holes: nothing to read)
-        ::mkwvk::cxx_escape::fork_join("texture check", nthreads, part, helper_thread_start);
+        ::lsvk::cxx_escape::fork_join("texture check", nthreads, part, helper_thread_start);
     } else {
         part(0);
     }
@@ -4422,7 +4422,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
                                     std::span<const uint8_t>(rows, rows_n), (uint32_t)src_bpb, g.tw, h, 1, g.tile_h, 0);
                             }
                         };
-                        ::mkwvk::cxx_escape::fork_join("texture unswizzle", nthreads, part, helper_thread_start);
+                        ::lsvk::cxx_escape::fork_join("texture unswizzle", nthreads, part, helper_thread_start);
                         static const bool check = env_on("RX_VK_UNSWIZZLE_CHECK");   // (against one thread)
                         if (check && src) {
                             std::vector<uint8_t> ref(block_bytes);
@@ -6017,7 +6017,7 @@ bool kinds_ahead_write_file() {
 }
 constexpr uint32_t kKindsAheadWant = astc_opaque::kAstcOpaque | astc_opaque::kAstcGray;   // (every subset create() asks hits)
 void kinds_ahead_thread() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk_kinds");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk_kinds");
     helper_thread_start();
     for (;;) {
         KindsRead r;
@@ -6136,7 +6136,7 @@ void kinds_ahead_frame() {
     }
     static bool failed = false;
     if (!kinds_ahead_started && !failed && kinds_ahead_any.load(std::memory_order_relaxed)) {
-        kinds_ahead_started = ::mkwvk::cxx_escape::spawn("texture kinds", kinds_ahead_thread);
+        kinds_ahead_started = ::lsvk::cxx_escape::spawn("texture kinds", kinds_ahead_thread);
         if (!kinds_ahead_started) {   // (said in the log: the kinds are read when a texture is made)
             failed = true;
             kinds_ahead_useful.store(false, std::memory_order_relaxed);
@@ -7223,7 +7223,7 @@ std::map<uint64_t, uint64_t> vw;   // (storage start -> end of the GPU-written t
 // invalidate_quick (vk_replay.cpp), on the game's thread with its virtual core held. Marked under vw_mu as a texture is listed,
 // never taken off (page_marks.h: the order)
 PageMarks<(1ull << 39 >> 12), (1ull << 16)> vw_ever;
-#ifndef MKWVK_API_VERSION
+#ifndef LSVK_API_VERSION
 bool texture_gpu_written_ever (uint64_t lo, uint64_t size);
 #endif
 bool flushable(const Texture& t) {
@@ -10804,4 +10804,4 @@ void texture_btree_fast_close() {
          (unsigned long long)chk_mismatches.load(std::memory_order_relaxed));
 }
 
-} // namespace mkwvk
+} // namespace lsvk

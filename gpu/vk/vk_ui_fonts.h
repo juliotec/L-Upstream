@@ -2,11 +2,11 @@
 // headers: vk_paint.h's drawing needs only these.
 #pragma once
 
-namespace mkwvk::paint {
+namespace lsvk::paint {
 class Font;
 }
 
-namespace mkwvk::ui {
+namespace lsvk::ui {
 
 struct Fonts {
     paint::Font* body = nullptr;      // (rows, help, prompts)
@@ -14,4 +14,4 @@ struct Fonts {
     paint::Font* heading = nullptr;   // (tabs, titles, the wordmark)
 };
 
-} // namespace mkwvk::ui
+} // namespace lsvk::ui

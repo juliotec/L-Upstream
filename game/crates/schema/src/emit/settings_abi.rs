@@ -160,7 +160,7 @@ pub fn header(fields: &[Field]) -> String {
     let _ = writeln!(o, "#define LS_SETTINGS_ID_BYTES {ID_BYTES}\n");
     o.push_str(
         "/* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at\n   \
-         each change (MkwVkRenderer.settings_apply), the host reads the latest (game.h game_settings). Each field is the\n   \
+         each change (LsVkRenderer.settings_apply), the host reads the latest (game.h game_settings). Each field is the\n   \
          value as longshot_options.ini holds it (a choice's first plus its index). */\n\
          typedef struct LsSettings {\n    \
          uint32_t size;          /* sizeof(LsSettings) */\n    \

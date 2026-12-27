@@ -3,7 +3,7 @@
 #include "check.h"
 #include "gpu/vk/framegen_route.h"
 
-namespace fgrt = mkwvk::framegen_route;
+namespace fgrt = lsvk::framegen_route;
 
 TEST_CASE("fg_forced_maker reports launch-switch forcing") {
     CHECK(fgrt::fg_forced_maker(false) == fgrt::Maker::None);

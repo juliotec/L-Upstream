@@ -8,7 +8,7 @@
 
 #include "gpu_clock.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 /// (RX_VK_GPU_CLOCK=adaptive: gpu_clock.h Adapt) on while the state follows the game's waits: they are timed only then
 extern std::atomic<bool> gpu_clock_adapting;
@@ -44,4 +44,4 @@ void gpu_clock_device_created(bool drm);
 /// Check the Vulkan render node and its driver without allocating a power context.
 bool gpu_clock_probe(bool drm);
 
-} // namespace mkwvk
+} // namespace lsvk

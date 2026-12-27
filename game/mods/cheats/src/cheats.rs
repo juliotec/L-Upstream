@@ -108,7 +108,7 @@ pub enum CheatKind {
 }
 
 impl CheatKind {
-    /// The kind's number in the Mods tab's list (`MKWVK_CHEAT_*`: 0 heading, 1 data, 2 master, 3 not supported).
+    /// The kind's number in the Mods tab's list (`LSVK_CHEAT_*`: 0 heading, 1 data, 2 master, 3 not supported).
     #[must_use]
     pub const fn number(&self) -> u8 {
         match self {

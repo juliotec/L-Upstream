@@ -8,9 +8,9 @@
 #include <utility>
 #include "vk_present_rect.h"
 #include "gpu/vk/upscaler_rows.h"
-using mkwvk::PresentSourceRect;
-using mkwvk::present_source_rect;
-namespace ur = mkwvk::upscaler_rows;
+using lsvk::PresentSourceRect;
+using lsvk::present_source_rect;
+namespace ur = lsvk::upscaler_rows;
 using VkImage = uint64_t;
 using VkImageView = uint64_t;
 using VkSampler = uint64_t;
@@ -37,7 +37,7 @@ struct VkImageCopy { Layers srcSubresource; Offset srcOffset; Layers dstSubresou
 struct { int upscale = 0, framegen = 0; } opts;
 struct LsSettings { int unused = 0; } now_settings;
 const LsSettings& settings_now() { return now_settings; }
-constexpr int MKWVK_FX_STAGE_SDR = 1;
+constexpr int LSVK_FX_STAGE_SDR = 1;
 bool output_fx = false;   // (the mods' output effects, the CRT filter's among them)
 int fx_present(bool) { return 0; }
 bool fx_output_any(int, int) { return output_fx; }

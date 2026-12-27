@@ -12,7 +12,7 @@
 #include "shader_recompiler/shader_info.h"
 #include "shader_recompiler/texel_codec.h"
 
-namespace mkwvk::texel_codec {
+namespace lsvk::texel_codec {
 
 /// A texel buffer view is made of buffers that carry both texel usages (vk_memory.cpp's imports), so its format needs both
 /// features, whichever descriptor binds it (VUID-VkBufferViewCreateInfo-format-08778 and -08779)
@@ -149,4 +149,4 @@ Plan plan(VkFormat native, Shader::ImageFormat declared, bool storage, bool gate
     return p;
 }
 
-} // namespace mkwvk::texel_codec
+} // namespace lsvk::texel_codec

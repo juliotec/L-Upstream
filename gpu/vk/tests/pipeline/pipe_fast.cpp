@@ -16,7 +16,7 @@ struct Info {
     uint8_t frag_color_components[8]{};
 };
 } // namespace Shader
-namespace mkwvk {
+namespace lsvk {
 #include "cut/pipe_fast_nvn_types.inc"
 struct Stage {
     VkShaderStageFlagBits vk_stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -58,8 +58,8 @@ struct PipeEntry {
     bool ready = false;
 };
 #include "cut/pipe_fast_key.inc"
-} // namespace mkwvk
-using namespace mkwvk;
+} // namespace lsvk
+using namespace lsvk;
 #define EXPECT(x) CHECK_MESSAGE((x), #x)
 static uint64_t xorshift64(uint64_t& s) {
     s ^= s >> 12;
@@ -357,8 +357,8 @@ TEST_CASE("wiring: the switch, graphics_pipeline's lookup, compute and store, it
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     CHECK(src_has(draw, "#include \"pipe_fast.h\""));
     CHECK(src_has(src_block(draw, "void draw_begin_recording("), "pipe_fast_begin_recording();"));
-    src_has_all(src_block(draw, "PipeEntry* graphics_pipeline("), {"mkwvk::pipe_fast::lookup(", "mkwvk::pipe_fast::compute_pipeline_key(",
-                "mkwvk::pipe_fast::store(", "pipe_fast_check_record("});
+    src_has_all(src_block(draw, "PipeEntry* graphics_pipeline("), {"lsvk::pipe_fast::lookup(", "lsvk::pipe_fast::compute_pipeline_key(",
+                "lsvk::pipe_fast::store(", "pipe_fast_check_record("});
     CHECK(src_has(read_repo_file("gpu/vk/vk_draw.h"), "void pipe_fast_close();"));
     CHECK(src_has(read_repo_file("gpu/vk/vk_main.cpp"), "pipe_fast_close();"));
 }

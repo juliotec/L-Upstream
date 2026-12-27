@@ -79,7 +79,7 @@
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 int display_refresh_mhz();   // (vk_main.cpp: the window's display, mHz; outside the unnamed namespace, where it is defined)
 int64_t gpu_time_ns();       // (vk_replay.cpp: the GPU's time in the timed recordings so far)
 extern std::atomic<uint32_t> present_kind;   // (vk_replay.cpp: the frame log's)
@@ -217,7 +217,7 @@ int64_t now_ns() {
 // game frame time later, each at its refresh's time. The sets' frames are made once for the most a game frame may be
 // given (the refresh over 30 fps, 2 to 4). An unknown refresh counts as 60 Hz.
 int auto_cap() {
-    return mkwvk::framegen_auto::target_cap(display_refresh_mhz(), 0);
+    return lsvk::framegen_auto::target_cap(display_refresh_mhz(), 0);
 }
 int multiplier() {   // (the Insert menu's, as it runs: framegen_now; 1 Auto (its most); the game's frames alone at 0)
     const int framegen = framegen_now();
@@ -778,7 +778,7 @@ uint64_t lat_gone = 0;        // (lat_sc_mu: the swapchains of the generations u
 std::atomic<bool> lat_waits{false};
 
 void lat_shown_main(FILE* fl) {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk latency log");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk latency log");
     const auto wait_for_present = (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev.device, "vkWaitForPresentKHR");
     // (a timer of its own: wait_until_near's is the display thread's)
     const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -877,9 +877,9 @@ bool auto_guard_enabled() {
 }
 
 void display_main() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk display");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk display");
 #ifdef TRACY_ENABLE
-    HT_THREAD_NAME("mkw_vk display");
+    HT_THREAD_NAME("ls_vk display");
 #endif
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     int64_t interval = 16666667, last_at = 0;
@@ -1383,7 +1383,7 @@ void framegen_idle(bool recorded) {
 
 // Ultrawide's menu sides: while a menu shows, the sides of the middle 16:9 to show out of focus (1) or black (2), as
 // fractions of the width, and whether the frame drew the game's world (the output effects' worldDrawn and when). The game
-// side decides both (the widescreen system mod, from the programs it watches: MkwVkHost.wide_sides); the renderer only
+// side decides both (the widescreen system mod, from the programs it watches: LsVkHost.wide_sides); the renderer only
 // draws them. The middle is centred: its right edge is 1 - x0. One 8-byte atomic: frame generation's display thread reads
 // it (framegen_scale) while the replay thread writes it (wide_sides_tick)
 struct WideSides { float x0 = 0.0f; int side = 0; };
@@ -1392,8 +1392,8 @@ std::atomic<bool> wide_possible{false};   // (the sides may show: vk_replay.cpp 
 std::atomic<bool> world_now{true};        // (the frame drew the world: frame generation's display thread reads it too)
 bool wide_sides_possible() { return wide_possible.load(std::memory_order_relaxed); }
 
-/// How the game presents, for the output effects (mod_gfx.h MKWVK_FX_PRESENT_*)
-int fx_present(bool pq) { return pq ? MKWVK_FX_PRESENT_NATIVE : dev.hdr ? MKWVK_FX_PRESENT_EXPANDED : MKWVK_FX_PRESENT_SDR; }
+/// How the game presents, for the output effects (mod_gfx.h LSVK_FX_PRESENT_*)
+int fx_present(bool pq) { return pq ? LSVK_FX_PRESENT_NATIVE : dev.hdr ? LSVK_FX_PRESENT_EXPANDED : LSVK_FX_PRESENT_SDR; }
 
 FxOutputFrame fx_frame(int stage, bool pq) {
     FxOutputFrame f;
@@ -1408,7 +1408,7 @@ FxOutputFrame fx_frame(int stage, bool pq) {
 /// filter is one, game/mods/crt). Null when none ran (the caller keeps its own picture)
 VkImage output_stage(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, bool pq) {
     FxOutputImage o;
-    if (!fx_output_run(cmd, fx_frame(MKWVK_FX_STAGE_SDR, pq), src, sw, sh, dw, dh, &o)) return VK_NULL_HANDLE;
+    if (!fx_output_run(cmd, fx_frame(LSVK_FX_STAGE_SDR, pq), src, sw, sh, dw, dh, &o)) return VK_NULL_HANDLE;
     scale.output_view = o.view;
     return o.image;
 }
@@ -1425,7 +1425,7 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
     const bool scaling = opts.upscale || wide.side || shrink;
     // (the mods' output effects of the SDR picture, the CRT filter's among them; asked while the game presents Native HDR,
     // those that take only the SDR picture are marked bypassed: never applied to PQ codes)
-    const bool outfx = fx_output_any(MKWVK_FX_STAGE_SDR, fx_present(pq));
+    const bool outfx = fx_output_any(LSVK_FX_STAGE_SDR, fx_present(pq));
     if (!scaling && !outfx) return VK_NULL_HANDLE;
     if (scaling && !init_scale()) return VK_NULL_HANDLE;
     // (pq: the game's own HDR10 picture (Native HDR), PQ codes in RGB10A2. Scaled into RGB10A2 images by fg_scale_pq: through
@@ -1593,7 +1593,7 @@ VkImage framegen_hdr(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         pq ? 1.0f : 0.0f, std::clamp(s.hdr_contrast, 50, 200) / 100.0f, 1.0f, 0.0f, 0.0f};
     // (the mods' output effects that take nits: the picture graded into linear nits (hdr_nits.comp, hdr_encode.comp's light
     // before PQ), their passes over it, then PQ (hdr_pq.comp). Without one, the one pass as before)
-    if (fx_output_any(MKWVK_FX_STAGE_NITS, fx_present(pq))) {
+    if (fx_output_any(LSVK_FX_STAGE_NITS, fx_present(pq))) {
         if (!hdr.nits_tried) {
             hdr.nits_tried = true;
             const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -1622,7 +1622,7 @@ VkImage framegen_hdr(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
             const Pipe& np = hdr.nits_format == VK_FORMAT_R32G32B32A32_SFLOAT ? hdr.nits32_pipe : hdr.nits_pipe;
             pass(cmd, np, {{src, scale.linear}, {hdr.nits.view, VK_NULL_HANDLE}}, dw, dh, &pc, sizeof pc);
             FxOutputImage o;
-            const VkImageView light = fx_output_run(cmd, fx_frame(MKWVK_FX_STAGE_NITS, pq), hdr.nits.view, dw, dh, dw, dh, &o)
+            const VkImageView light = fx_output_run(cmd, fx_frame(LSVK_FX_STAGE_NITS, pq), hdr.nits.view, dw, dh, dw, dh, &o)
                                           ? o.view : hdr.nits.view;
             pass(cmd, hdr.pq_pipe, {{light, scale.linear}, {hdr.out.view, VK_NULL_HANDLE}}, dw, dh);
             return hdr.out.image;
@@ -2129,8 +2129,8 @@ bool framegen_hudless_for_dlssg(VkCommandBuffer cmd, VkImageView view, uint32_t 
     const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     const VkFormat format = native_pq ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : VK_FORMAT_R8G8B8A8_UNORM;
     const uint32_t w = source.w, h = source.h;
-    const bool fx = fx_output_any(MKWVK_FX_STAGE_SDR, fx_present(native_pq)) ||
-                    (dev.hdr && fx_output_any(MKWVK_FX_STAGE_NITS, fx_present(native_pq)));
+    const bool fx = fx_output_any(LSVK_FX_STAGE_SDR, fx_present(native_pq)) ||
+                    (dev.hdr && fx_output_any(LSVK_FX_STAGE_NITS, fx_present(native_pq)));
     if (fx && !hud.sl_fx_told) {
         hud.sl_fx_told = true;
         logf("vk: Streamline DLSS Frame Generation: a mod's output effect is on: no HUD-less picture while it is (the "
@@ -2598,7 +2598,7 @@ void framegen_queue(uint64_t value, uint64_t pause_display) {
 
 /// Each present (vk_replay.cpp): the game side's tick, and the menu sides and world it tells
 void wide_sides_tick() {
-    MkwVkWideSides g{0.0f, 0, 0, 1};
+    LsVkWideSides g{0.0f, 0, 0, 1};
     if (host && host->wide_sides) host->wide_sides(&g);
     WideSides w;
     if (g.side == 1 || g.side == 2) w.x0 = std::clamp(g.x0, 0.0f, 0.5f), w.side = g.side;
@@ -2615,4 +2615,4 @@ void fg_latency_swapchain_gone() {
     lat_gone = dev.swapchain_generation + 1;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

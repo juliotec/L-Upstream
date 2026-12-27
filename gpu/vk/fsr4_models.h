@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 namespace fsr4_models {
 
 /// Dispose of a handle returned by an unsuccessful creation before another attempt.
@@ -125,4 +125,4 @@ void record_native_model(Model model);
 Model native_model(const ScanResult& result, void* device, bool* supported = nullptr);
 
 }  // namespace fsr4_models
-}  // namespace mkwvk
+}  // namespace lsvk

@@ -75,14 +75,14 @@
 
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 // (longshot, a stutter: built through the pipeline cache kept across runs, with the turn and Intel's gate the game's
 // compute pipelines take. Made with none, each pass was compiled again at every start, on the render thread, inside the
 // first frame that wanted it)
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp)
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 namespace {
 
 
@@ -955,4 +955,4 @@ void gi_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program& p, co
 }
 
 
-} // namespace mkwvk::rt
+} // namespace lsvk::rt

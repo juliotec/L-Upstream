@@ -2,7 +2,7 @@
 // while it fits in the RAM less what the game and the system hold.
 #include "check.h"
 #include "gpu/vk/ram_budget.h"
-using namespace mkwvk::ram_budget;
+using namespace lsvk::ram_budget;
 
 TEST_CASE("the RAM's room for the three choices") {
     auto all = [](const Plan& p) { return p.start && p.keep_modules && p.read_pcache; };

@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 struct ImportHolds {
     static constexpr int64_t kGapMs = 2000;
@@ -82,4 +82,4 @@ struct ImportRefusals {
     }
 };
 
-} // namespace mkwvk
+} // namespace lsvk

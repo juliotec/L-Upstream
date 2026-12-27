@@ -2,7 +2,7 @@
 // copy of forward and reverse lists.
 #include "check.h"
 #include "gpu/vk/sim_turf_capacity.h"
-using namespace mkwvk::sim_turf_capacity;
+using namespace lsvk::sim_turf_capacity;
 
 TEST_CASE("the mirror keeps forward lists at their start, reverse ones at their occupied end") {
     CHECK((mirror_span(200, 100, 8, false) == MirrorSpan{0, 0, 800}));

@@ -10,7 +10,7 @@
 #include "gpu/render/rx_nvn.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/mirror_budget.h"
-namespace mirror_rule = mkwvk::mirror_rule;
+namespace mirror_rule = lsvk::mirror_rule;
 uint64_t device_vram_bytes() {   // (the card's own memory: 0 where a case names none)
     const char* v = std::getenv("FIXTURE_VRAM_MB");
     return v ? std::strtoull(v, nullptr, 10) << 20 : 0;
@@ -28,10 +28,10 @@ struct { int preset = 1; } opts;
 // tier memory_tier_now reads)
 static void choose(int preset, int budget) {
     opts.preset = preset;
-    mkwvk::test_settings().quality_preset = preset, mkwvk::test_settings().memory_budget = budget;
+    lsvk::test_settings().quality_preset = preset, lsvk::test_settings().memory_budget = budget;
     // (the low_vram_mips setting as the game sets it from RX_VK_LOW_VRAM_MIPS: its switch value "0" is Off, 1; else Auto)
     const char* e = std::getenv("RX_VK_LOW_VRAM_MIPS");
-    mkwvk::test_settings().low_vram_mips = e && !std::strcmp(e, "0") ? 1 : 0;
+    lsvk::test_settings().low_vram_mips = e && !std::strcmp(e, "0") ? 1 : 0;
 }
 constexpr int kAutoPreset = 6;   // (gpu/vk/settings/options.h: the Quality preset Auto (this PC), its tier's budgets in budget)
 struct { int tier = 0; } auto_choice;   // (vk_auto.cpp: Auto (this PC)'s choice for this PC, made at the start)

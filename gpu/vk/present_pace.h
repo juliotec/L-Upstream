@@ -43,7 +43,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace mkwvk::present_pace {
+namespace lsvk::present_pace {
 
 constexpr int kLateMost = 8;               // (of the last 32 frames: a quarter late, the line stops)
 constexpr int kCalm = 64;                  // (frames at the cap's rate on average before it paces again)
@@ -158,4 +158,4 @@ inline int64_t due(Line& l, int64_t now, int64_t game_at, int64_t game_wait, int
     return at;
 }
 
-}  // namespace mkwvk::present_pace
+}  // namespace lsvk::present_pace

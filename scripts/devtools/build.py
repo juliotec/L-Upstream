@@ -60,8 +60,8 @@ TOOL_ENV = {"windows-x64": {"llvm-mingw": "LONGSHOT_MINGW", "headers": "LONGSHOT
                             "sdl": "LONGSHOT_SDL_DIR", "openxr": "LONGSHOT_OPENXR"},
             "linux-x64": {"llvm": "LONGSHOT_LLVM", "sysroot": "LONGSHOT_SYSROOT", "headers": "LONGSHOT_HEADERS",
                           "ffmpeg": "LONGSHOT_FFMPEG", "sdl": "LONGSHOT_SDL2", "openxr": "LONGSHOT_OPENXR"}}
-# (what host/rx_backend.c asks the renderer's DLL for: without mkwvk_init the game draws nothing)
-RENDERER_EXPORTS = ("mkwvk_init",)
+# (what host/rx_backend.c asks the renderer's DLL for: without lsvk_init the game draws nothing)
+RENDERER_EXPORTS = ("lsvk_init",)
 CONFIG = common.DEV_BUILD   # (in the development folder's config/, beside the job queue's job_queue.json)
 
 
@@ -541,10 +541,10 @@ def cmd_vk(a):
         check_dll_exports(so, env)
     else:
         # (a renderer function left in an anonymous namespace is an undefined symbol: the game finds no renderer, opens no window)
-        nm = subprocess.run("nm -D --undefined-only '%s' | c++filt | grep mkwvk" % so, shell=True, capture_output=True, text=True)
+        nm = subprocess.run("nm -D --undefined-only '%s' | c++filt | grep lsvk" % so, shell=True, capture_output=True, text=True)
         bad = [l for l in nm.stdout.splitlines() if not l.lstrip().startswith("w ")]
         if bad:
-            die("longshot_vk.so has undefined mkwvk symbols:\n" + "\n".join(bad))
+            die("longshot_vk.so has undefined lsvk symbols:\n" + "\n".join(bad))
     say("renderer: %s (symbols checked)" % so)
     return 0
 

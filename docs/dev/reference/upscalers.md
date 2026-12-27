@@ -371,7 +371,7 @@ upscaler's own smoothing stays, the FXAA of the gameplay network's stand-in with
 The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in game/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)
 sub-pixel offset in its uniform buffers only, so shadows and culling see the unjittered camera.
 
-1. After each evaluation, the chain publishes one `MkwVkJitter` (render width, height, sequence length) in a
+1. After each evaluation, the chain publishes one `LsVkJitter` (render width, height, sequence length) in a
    `TemporalJitter` ([`temporal_jitter.h`](../../../gpu/vk/temporal_jitter.h)). It has its own small mutex, never the
    upscaler's GPU/NGX lock. A sample older than 30 renderer frames reads as inactive (all zeros).
 2. The host calls the renderer's `jitter_sample` callback once per present (`hos_dlss_jitter_clip` in
@@ -677,7 +677,7 @@ FIFO queue reaches 133 ms; with V-Sync Off it held the game at 29.5 fps where ma
 under Streamline is mailbox, not FIFO (`fg_fifo` needs `swapchain_dlssg()`, which is NGX's DLSS-G), so the limit keys on
 the menu rather than the present mode. A fixed-refresh screen was not measured.
 
-**The exit.** `mkwvk_close_asked` calls `dlssg_shutdown` whenever Streamline's loader is the renderer's: no call let in
+**The exit.** `lsvk_close_asked` calls `dlssg_shutdown` whenever Streamline's loader is the renderer's: no call let in
 any more, a Reflex sleep under way waited for, the present lock and the queue's taken and kept, the device idle, DLSS-G
 off, `slShutdown`. Each wait is 2 s at most; past it Streamline is left as it is. Left to the process's end, the plugin
 tears down in its DLL detach after its threads are gone, an access violation at every exit. A fatal end cannot wait

@@ -13,20 +13,20 @@
 #include <utility>
 #include "vk_api.h"
 
-namespace mkwvk {
+namespace lsvk {
 static uint8_t* memory;
 static int64_t clock_ns;
 static std::string test_area = "KokiriForest_Adult";
 static unsigned writes;
 static uint64_t loaded_palette;
-static MkwVkHost mock;
-const MkwVkHost* host = &mock;
-} // namespace mkwvk
+static LsVkHost mock;
+const LsVkHost* host = &mock;
+} // namespace lsvk
 
 #include "settings/fog_settings.h"
 
-using namespace mkwvk;
-using namespace mkwvk::fog_settings;
+using namespace lsvk;
+using namespace lsvk::fog_settings;
 
 constexpr uint64_t kWindow = 0x8000000000ull;
 constexpr uint64_t root = resource_start + 0x10000, ground_child = resource_start + 0x20000, sky_child = resource_start + 0x30000;

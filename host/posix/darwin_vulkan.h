@@ -62,7 +62,7 @@ void hos_darwin_vulkan_choose_driver(void);
 /* Once, from main() right after the driver's choice: RX_VK_METAL_CACHE_DIR handed to Metal before SDL, the Vulkan library or
    any other thread can use Metal (host/posix/darwin_metal_cache.h), logged */
 void hos_darwin_metal_cache_ask(void);
-/* The renderer's thread, once its device is made (MkwVkHost.metal_cache_check): logs whether Metal took that folder */
+/* The renderer's thread, once its device is made (LsVkHost.metal_cache_check): logs whether Metal took that folder */
 void hos_darwin_metal_cache_check(void);
 /* One library, retained for the process lifetime: SDL and the renderer must never use different loaders. */
 void *hos_darwin_vulkan_library(void);

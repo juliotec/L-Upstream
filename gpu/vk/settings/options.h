@@ -9,7 +9,7 @@
 #include "settings/settings.h"   // (settings_now, settings_start: the game's settings, read where they are used)
 
 
-namespace mkwvk {
+namespace lsvk {
 
 /// The values the renderer holds itself, apart from the game's snapshot: each is a setting's value as the renderer runs it
 /// while it differs from the game's (an Output resolution preview in trial, a module's lock, the environment, the
@@ -61,7 +61,7 @@ struct Options {
     int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 User (its file in reshade/selected.txt), 2.. those installed now (reshade/fx_packs.h)
 };
 extern Options opts;
-// ---- the game side (game/game.h, reached through MkwVkHost's version 49 table: gpu/vk/settings/) ----
+// ---- the game side (game/game.h, reached through LsVkHost's version 49 table: gpu/vk/settings/) ----
 // (the game's settings, every system mod's, kept by the game side: the menu draws them in place by key and sets them as the
 // player does, made at the game's next frame)
 bool game_setting_value(const char* key, int* out);   // (its value now as an int; false: no such setting, or no game side)
@@ -107,7 +107,7 @@ int output_preview_seconds();
 bool output_preview_answer(bool keep);
 void renderer_tick();             // (each frame shown: UI's input and the renderer's own work of a present)
 /// (longshot) The scene buffer is RGBA16F now, not the game's R11G11B10F: a mod asked for it with Native HDR (the host's
-/// hos_scene_rgba16f, the hook site render.sceneFormat; MkwVkHost.scene_rgba16f, version 73). The upscalers take it then
+/// hos_scene_rgba16f, the hook site render.sceneFormat; LsVkHost.scene_rgba16f, version 73). The upscalers take it then
 bool scene_rgba16f();
 int framegen_target_row();   // (the Visual FPS target: the game's frame_generation_target, 0 to 4)
 /// (longshot) The game's frame rate cap in effect, frames a second (the Game frame rate cap setting, HOS_FPS_MAX over it): 30 to
@@ -158,12 +158,12 @@ bool record_test_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, u
 /// counter and the menu. Null takes it away.
 struct StartupView;
 void startup_screen(const StartupView* view);
-/// (MkwVkRenderer.startup_view, version 78) The start-up screen as it is now, for the game side, which draws it
+/// (LsVkRenderer.startup_view, version 78) The start-up screen as it is now, for the game side, which draws it
 int fill_startup_view(LsStartupView* out);
-/// (MkwVkRenderer.frame_stats, version 79) The frame statistics a mod reads (longshot/stats); detail what it needs measured
+/// (LsVkRenderer.frame_stats, version 79) The frame statistics a mod reads (longshot/stats); detail what it needs measured
 int fill_frame_stats(LsFrameStats* out, int detail);
 int fill_pipeline_list(LsPipelineList* out);   // (settings/pipeline_list.cpp)
-/// (MkwVkRenderer.frame_samples, version 87) The frames presented after since_ns (the host's clock), oldest first, the last
+/// (LsVkRenderer.frame_samples, version 87) The frames presented after since_ns (the host's clock), oldest first, the last
 /// 4 s at most, on the host's clock: their count, out filled up to cap (the newest)
 int fill_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns);
 /// The start-up screen's fade to black as it ends: 0 none, 1 black (vk_main.cpp prepare_with_screen)
@@ -173,4 +173,4 @@ void startup_fade_to(float f);
 /// prepare_with_screen), and for a run with no window, whose start-up screen never shows (vk_temporal.cpp temporal_prewarm)
 void upscalers_probe_start();
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace mkwvk {
+namespace lsvk {
 struct Out {
     uint32_t w, h;
 };
@@ -15,4 +15,4 @@ Out shown_output();
 int twelfths(float scale);
 void game_size(float scale, uint32_t& w, uint32_t& h);
 bool render_size_of(int v, uint32_t& w, uint32_t& h);   // (Render resolution value v's 3D size now: false at Auto)
-} // namespace mkwvk
+} // namespace lsvk

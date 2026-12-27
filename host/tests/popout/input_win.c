@@ -14,9 +14,9 @@ enum { WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104 };
 #include "cut/popout_win_pop.inc"
  Pop;
 #include "model_keys.h"
-static MkwVkPopout read_pop(Pop *p) {
-    MkwVkPopout got = {0};
-    MkwVkPopout *g = &got;
+static LsVkPopout read_pop(Pop *p) {
+    LsVkPopout got = {0};
+    LsVkPopout *g = &got;
 #include "cut/popout_win_drain.inc"
     return got;
 }

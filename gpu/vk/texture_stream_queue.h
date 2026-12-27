@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace mkwvk::texture_stream {
+namespace lsvk::texture_stream {
 
 constexpr size_t kMaxDemand = 512;
 constexpr size_t kMaxRegistered = 1024;
@@ -302,4 +302,4 @@ private:
     uint64_t seq_ = 0;
 };
 
-}  // namespace mkwvk::texture_stream
+}  // namespace lsvk::texture_stream

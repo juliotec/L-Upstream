@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace mkwvk::xess_rules {
+namespace lsvk::xess_rules {
 
 /// XeSS's quality presets, smallest scale first (xess.h xess_quality_settings_t: their values in kQuality). Since XeSS 1.3
 /// each scaled preset takes any input from its own ratio up to the output (the SR developer guide's "Resolution scaling range
@@ -78,4 +78,4 @@ inline int env_mode(const char* e) {
     return v < 0 ? -1 : v;
 }
 
-}  // namespace mkwvk::xess_rules
+}  // namespace lsvk::xess_rules

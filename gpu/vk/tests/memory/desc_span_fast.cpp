@@ -16,13 +16,13 @@
 #include "gpu/vk/program_hooks.h"
 #include "gpu/vk/sparse_mirror.h"
 #include "gpu/vk/mac_paths.h"   // (kMacPaths: DescWriter::present's gate)
-namespace mkwvk {
+namespace lsvk {
 #define EXPECT(x) CHECK_MESSAGE((x), #x)
 static bool g_desc_span_fast = true;
 bool desc_span_fast_on() { return g_desc_span_fast; }
 namespace mem_test {
 #include "cut/dw_dims.inc"
-using mkwvk::PageMarks;
+using lsvk::PageMarks;
 #include "cut/dw_heat.inc"
 #include "cut/dw_pool.inc"
 ;
@@ -734,7 +734,7 @@ TEST_CASE("update_ubo_descriptors resolves only changed UBOs, the same as withou
     }
 }
 } // namespace ubo_test
-} // namespace mkwvk
+} // namespace lsvk
 
 TEST_CASE("wiring: the switch; bind_memo before the span cache; pending heat flushed at each submission's ends") {
     CHECK(src_has(read_repo_file("gpu/vk/switches.def"), "SW(RX_VK_DESC_SPAN_FAST,"));

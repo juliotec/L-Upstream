@@ -19,12 +19,12 @@ std::mutex light_mu;
 #include "cut/pc_loaded_extra.inc"
 
 
-} // namespace mkwvk
+} // namespace lsvk
 
 namespace {
 
 void test_drop_loaded(const std::string& dir) {
-    using namespace mkwvk;
+    using namespace lsvk;
     const std::string path = dir + "/longshot_programs.bin";
     disk_out = std::fopen(path.c_str(), "wb");
     NEED(disk_out != nullptr);
@@ -115,15 +115,15 @@ static int fixture_main(int argc, char** argv) {
     NEED(argc == 2 || argc == 3);
     const std::string arg = argv[1];
     if (arg == "--switch") {   // (RX_VK_DROP_LOADED_MODULES as the process has it: 1 on, 0 off)
-        std::printf("%d\n", (int)mkwvk::drop_loaded_modules_on());
+        std::printf("%d\n", (int)lsvk::drop_loaded_modules_on());
         return 0;
     }
     if (argc == 3) {   // (a shader store folder: the SPIR-V kept there, the records naming it)
-        NEED(mkwvk::store->open(argv[2]));
-        mkwvk::store_on = true;
+        NEED(lsvk::store->open(argv[2]));
+        lsvk::store_on = true;
     }
     test_drop_loaded(arg);
-    if (mkwvk::store_on) mkwvk::store->close();
+    if (lsvk::store_on) lsvk::store->close();
     return 0;
 }
 

@@ -1,4 +1,4 @@
-//! The game's settings and the renderer, #2434 (`MkwVkRenderer` version 71, `host/rx_backend.c`): the typed snapshot
+//! The game's settings and the renderer, #2434 (`LsVkRenderer` version 71, `host/rx_backend.c`): the typed snapshot
 //! the game hands over ([`apply`], `game/settings_abi.h`, [`crate::settings_abi`]) and what only the renderer knows,
 //! its capabilities ([`capabilities`]) and its status ([`status`]), `game/settings_caps.h` mirrored here; and, from
 //! version 74, the game's actions ([`action`]) and a mod's screen effects ([`effects`]), typed.
@@ -1095,7 +1095,7 @@ pub fn effects(mod_id: &str) -> Vec<LsEffectStatus> {
     }
 }
 
-/// The Output resolution's live preview (`LS_PREVIEW_*`, MkwVkRenderer.output_preview, version 76), which the game
+/// The Output resolution's live preview (`LS_PREVIEW_*`, LsVkRenderer.output_preview, version 76), which the game
 /// drives: asked for, its seconds, kept or put back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preview {

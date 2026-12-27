@@ -1,5 +1,5 @@
-/* mkw-recomp's pieces of the standalone runtime that TOTKPort's hos/ keeps elsewhere: the 64-bit guest window's
-   commit (TOTK commits its whole 4 GB window up front; MKW's 512 GB window is only reserved), and stand-ins for the
+/* The pieces of the standalone runtime that TOTKPort's hos/ keeps elsewhere (from mkw-recomp): the 64-bit guest window's
+   commit (TOTK commits its whole 4 GB window up front; a Switch 2 game's 512 GB window is only reserved), and stand-ins for the
    hooks of files not taken into host/ (the renderer and display, the profiler, mods, TOTK's own patches). */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* (dladdr and Dl_info: glibc's, behind it) */
@@ -7,6 +7,7 @@
 #include "hos.h"
 #include "hos_crash_record.h"
 #include "hos_paths.h"
+#include "renderer_threads.h"
 #include "mod_module.h"      /* (the mods' code modules a crash's registers and frames point into) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
@@ -314,7 +315,7 @@ static LONG CALLBACK stack_on_touch(EXCEPTION_POINTERS *info) {
 }
 #endif
 
-/* A crash nothing handles: what, where (mkw.exe+offset: the link map names the function), and the guest
+/* A crash nothing handles: what, where (longshot-game+offset: the link map names the function), and the guest
    state of the thread, as of its last call out of lifted code, with its frame chain from x29. */
 static uint64_t peek_guest(uint64_t a) {
     MEMORY_BASIC_INFORMATION mbi;
@@ -722,7 +723,7 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
             (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
             (unsigned long long)(rip - (uint64_t)mod));
 #ifdef _WIN32
-    {   /* the host stack from the faulting frame (x64 unwind data), as module+offset (the link map names mkw.exe's) */
+    {   /* the host stack from the faulting frame (x64 unwind data), as module+offset (the link map names longshot-game's) */
         CONTEXT ctx = *info->ContextRecord;
         const StackRange stack = own_stack();
         char hb[1024];
@@ -925,8 +926,8 @@ static DWORD WINAPI prof_thread(void *p) {
     return 0;
 }
 /* HOS_SAMPLE=<thread name> (with HOS_PROFILE_EVERY=<seconds>): that thread's instruction pointer sampled every millisecond;
-   every interval the most frequent places, as module+offset of the leaf and of the first frame in mkw.exe under it
-   (what of ours called into wgpu or the system). The link map names the functions at the mkw.exe offsets. */
+   every interval the most frequent places, as module+offset of the leaf and of the first frame in longshot-game under it
+   (what of ours called into wgpu or the system). The link map names the functions at the longshot-game offsets. */
 static DWORD WINAPI sample_thread(void *p) {
     const char *want = (const char *)p;
     const DWORD ms = (DWORD)atoi(getenv("HOS_PROFILE_EVERY")) * 1000;
@@ -1086,7 +1087,7 @@ static DWORD WINAPI thread_times_thread(void *p) {
 }
 
 /* (longshot) HOS_SAMPLE_ALL=<path> (on its own: not HOS_PROFILE_EVERY): while <path>.go exists, every 2 ms every guest thread and the
-   renderer's threads (descriptions starting "mkw_vk") are sampled at the same instant: one line per thread,
+   renderer's threads (descriptions starting "ls_vk") are sampled at the same instant: one line per thread,
    "<ms> <name>|<frames>", the frames module+offset leaf first (16 at most). What each thread does while another waits:
    the frame's critical path (scripts/perf.py threads) */
 /* HOS_WATCH=<file> (diagnostic): when <file> exists (up to 4 guest addresses in hex), CPU data breakpoints on them on
@@ -1237,7 +1238,7 @@ static DWORD WINAPI sample_all_thread(void *p) {
                     char desc[64] = "";
                     if (SUCCEEDED(GetThreadDescription(h, &d)) && d) WideCharToMultiByte(CP_UTF8, 0, d, -1, desc, sizeof desc, NULL, NULL);
                     if (d) LocalFree(d);
-                    if (!strncmp(desc, "mkw_vk", 6)) snprintf(name, sizeof name, "%s", desc);
+                    if (HOS_IS_RENDERER_THREAD(desc)) snprintf(name, sizeof name, "%s", desc);
                 }
                 if (!name[0]) { CloseHandle(h); continue; }
                 for (char *q = name; *q; q++) if (*q == ' ' || *q == '|') *q = '_';

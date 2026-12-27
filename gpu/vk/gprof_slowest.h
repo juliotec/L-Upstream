@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::gprof_slowest {
+namespace lsvk::gprof_slowest {
 
 /// A span is long at this many times its usual time, and this much over it (a barrier of 1 us that took 5 is not)
 inline constexpr double kLongTimes = 3, kLongNs = 1e6;
@@ -81,4 +81,4 @@ private:
     double ns_ = 0;
 };
 
-} // namespace mkwvk::gprof_slowest
+} // namespace lsvk::gprof_slowest

@@ -23,7 +23,7 @@
 #include <unistd.h>
 #endif
 
-namespace mkwvk::fog_settings {
+namespace lsvk::fog_settings {
 
 enum Layer : size_t { ground, sky, layer_count };
 enum Field : size_t {
@@ -615,4 +615,4 @@ void tick(int64_t now) {
     else if (stop_scan) discovered.clear();
 }
 
-} // namespace mkwvk::fog_settings
+} // namespace lsvk::fog_settings

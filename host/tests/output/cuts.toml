@@ -36,7 +36,7 @@ between = ["hwnd = CreateWindowA(", "if (window_dpi(hwnd)"]
 # (startup_view: the renderer known to the host during its start, #2434)
 [startup_view]
 source = "host/rx_backend.c"
-parts = [{between = ["static const MkwVkRenderer *vk;", "/* The game registers its first textures"]},
+parts = [{between = ["static const LsVkRenderer *vk;", "/* The game registers its first textures"]},
          {block = "int rx_start(void *hwnd) {"}, {block = "int rx_startup_view(LsStartupView *out) {"}]
 
 # (batch 33-34: the Output resolution as the host reads it, and the render-target pool it makes)

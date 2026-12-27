@@ -154,7 +154,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "perf_lines.h"   // (the bench's B arm: perf_lines::bench_b)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 MeshBatchTally mesh_batch_tally;
 /// RX_VK_MESH_BATCH, read once: the members a batch may hold (0: off)
@@ -186,4 +186,4 @@ int mesh_batch_most() {
     return n ? n : mesh_batch::kMembers;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

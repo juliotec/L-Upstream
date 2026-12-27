@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::disk::Disk;
 use crate::services::host::ItemIcons;
 
-/// `MKWVK_UI_IMAGE_*`: an image's state as a frame shows it.
+/// `LSVK_UI_IMAGE_*`: an image's state as a frame shows it.
 pub mod image_state {
     /// Being read and decoded.
     pub const LOADING: u8 = 0;
@@ -31,7 +31,7 @@ pub mod image_state {
     pub const FAILED: u8 = 2;
 }
 
-/// One image as the renderer takes it (`MkwVkUiImage`): its pixels held for as long as the frame that lists it is.
+/// One image as the renderer takes it (`LsVkUiImage`): its pixels held for as long as the frame that lists it is.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Image {
     /// The image's, never reused in a run.

@@ -436,7 +436,7 @@ gate. Nothing here answers a mod's question, grants a permission or accepts code
 For tests: one press of an Insert menu key, now, focused or not: `{"cmd":"menu_key","key":"down"}`. A headless run
 ticks the menu only with `RX_VK_SHOT_MENU=1` (which also draws it into `RX_VK_SHOTS`): without it the press waits, untaken.
 It goes straight to the renderer's key presses as a bridge press (`host/rx_backend.c` `hos_vk_note_bridge_key_press`,
-read by `MkwVkHost.take_key_press`), as `RX_VK_MENU_SCRIPT` drives the menu, but when the test asks rather than at a
+read by `LsVkHost.take_key_press`), as `RX_VK_MENU_SCRIPT` drives the menu, but when the test asks rather than at a
 time from the first present. Keys (`host/control_menu_key.h`): `insert`, `f1`, `up`, `down`, `left`, `right`,
 `confirm` (`enter`), `back` (`esc`), `tab_prev`, `tab_next` (Home and End, on every keyboard layout), `tab`, `page_up`, `page_down`, `home`, `end`,
 `delete`, `backspace`, `f10`, and the menu script's `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR`. The menu takes each key
@@ -447,7 +447,7 @@ them (use `key` or `press` for those).
 
 For tests: each key pressed then let go in the game's window, put on SDL's event queue as the keyboard's own
 (`host/posix/display_sdl.c` `hos_display_push_key`), so it goes where a real key goes: the Insert menu's key presses
-(`MkwVkHost.take_key_press`), a binding's capture, the menu's text fields. A list goes on the queue at once, so its keys
+(`LsVkHost.take_key_press`), a binding's capture, the menu's text fields. A list goes on the queue at once, so its keys
 can land in one frame. Each key is also held for 150 ms in the keyboard's state that `GetAsyncKeyState` reads, focused
 or not, so what polls held keys sees it too: a mod's action key (`longshot/input`, the mod inspector's F8), the bound
 controls. While it is held the game's window counts as in front for `hos_input_taken` (`host/game_host.c`), so
@@ -457,7 +457,7 @@ never on the desktop.
 
 ### pointer
 
-For tests: the free mouse (the one the Insert menu and the mods' UI read, `MkwVkHost.pointer`) put where the test says,
+For tests: the free mouse (the one the Insert menu and the mods' UI read, `LsVkHost.pointer`) put where the test says,
 in the window's pixels (the window image's, the swapchain's; at a desktop scale of 125 % a 1920 x 1080 picture still
 takes 0 to 1919), as the window's own samples are (`host/posix/display_sdl.c` `hos_display_pointer`). `down` presses
 `button` at the point and `up` lets it go; a click is a `down`, a `wait` of a frame or two, then an `up`, as the UI

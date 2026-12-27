@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::rt::refit {
+namespace lsvk::rt::refit {
 
 /// Frames at most between a bottom level's full builds: refits in between
 constexpr uint64_t kFullEvery = 16;
@@ -38,4 +38,4 @@ inline bool may_update(const Held& h, const Shape& now, bool indices_written, bo
            frame - h.full_at < kFullEvery;
 }
 
-}  // namespace mkwvk::rt::refit
+}  // namespace lsvk::rt::refit

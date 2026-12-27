@@ -6,7 +6,7 @@
 #include "gpu/vk/framegen_rows.h"
 
 TEST_CASE("the multiplier's top: 8x, or DLSS FG's most + 1 while it caps it; the rows' kinds") {
-    namespace fgr = mkwvk::framegen_rows;
+    namespace fgr = lsvk::framegen_rows;
     CHECK((fgr::fixed_top(0) == 8 && fgr::fixed_top(-1) == 8));
     CHECK(fgr::fixed_top(5) == 6);   // (RTX 50)
     CHECK(fgr::fixed_top(1) == 2);   // (RTX 40)

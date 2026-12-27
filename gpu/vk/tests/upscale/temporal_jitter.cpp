@@ -13,7 +13,7 @@
 #undef dlss_jitter_clip
 #define EXPECT(c) do { if (!(c)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); std::exit(1); } } while (0)
 using LONG = int;
-using mkwvk::TemporalJitter;
+using lsvk::TemporalJitter;
 using SRWLOCK = std::mutex;
 #define SRWLOCK_INIT {}
 std::atomic<int> host_lock_entries{0};
@@ -32,7 +32,7 @@ void AcquireSRWLockExclusive(SRWLOCK* lock) {
   lock->lock();
 }
 void ReleaseSRWLockExclusive(SRWLOCK* lock) { lock->unlock(); }
-static_assert(offsetof(MkwVkRenderer, jitter_sample) > offsetof(MkwVkRenderer, option_set));
+static_assert(offsetof(LsVkRenderer, jitter_sample) > offsetof(LsVkRenderer, option_set));
 std::atomic<uint64_t> clock_frame{100};
 bool env_off = false;
 const char* env_off_name = nullptr;
@@ -76,7 +76,7 @@ static bool interleave = true;   // (a publication while the callback runs: the 
 std::mutex callback_mu;
 std::condition_variable callback_cv;
 bool block_callback = false, callback_entered = false, allow_callback = false;
-void callback(MkwVkJitter* out) {
+void callback(LsVkJitter* out) {
   callbacks++;
   if (block_callback) {
     std::unique_lock lock(callback_mu);
@@ -97,22 +97,22 @@ LONG presents = 100;
 volatile float hos_wide_ratio = 16.0f / 9.0f;
 float projection_matrix[16]{};
 #define GP(p) ((void*)(uintptr_t)(p))
-MkwVkRenderer table{};
-const MkwVkRenderer* vk = &table;
-thread_local MkwVkJitter observed{};
+LsVkRenderer table{};
+const LsVkRenderer* vk = &table;
+thread_local LsVkJitter observed{};
 int dlss_jitter_clip(const float*, float, unsigned, int phases, float width, float height, float out[2]) {
   observed = {(uint32_t)width, (uint32_t)height, (uint32_t)phases};
   out[0] = out[1] = 0;
   return width && height && phases;
 }
 #include "cut/tj_host.inc"
-bool equal(MkwVkJitter a, MkwVkJitter b) { return a.width == b.width && a.height == b.height && a.phases == b.phases; }
+bool equal(LsVkJitter a, LsVkJitter b) { return a.width == b.width && a.height == b.height && a.phases == b.phases; }
 void host_read() {
   float out[2];
   hos_dlss_jitter_clip((uint64_t)(uintptr_t)projection_matrix, out);
 }
-MkwVkJitter dlss_sample() { return gpu::temporal_jitter_sample(); }
-const MkwVkJitter A{1920, 1080, 8}, B{1720, 720, 32}, NONE{};
+LsVkJitter dlss_sample() { return gpu::temporal_jitter_sample(); }
+const LsVkJitter A{1920, 1080, 8}, B{1720, 720, 32}, NONE{};
 
 static int run_case(const char* c) {
   env_off = !strcmp(c, "off");
@@ -121,7 +121,7 @@ static int run_case(const char* c) {
   gpu::fsr3_inputs::upscaled(1720, 720, 3440, 1440);
   if (!strcmp(c, "late-host")) {   // (an older caller reaching the lock after a newer frame filled the cache: no roll-back)
     interleave = false;
-    MkwVkJitter older_sample{};
+    LsVkJitter older_sample{};
     std::thread older([&] { delay_host_lock = true, host_read(), older_sample = observed; });
     {
       std::unique_lock schedule(host_schedule_mu);
@@ -129,7 +129,7 @@ static int run_case(const char* c) {
     }
     presents = 101;
     host_read();
-    const MkwVkJitter first = observed;
+    const LsVkJitter first = observed;
     gpu::publish(1720, 720, 3440, 1440);
     { std::lock_guard schedule(host_schedule_mu); release_older = true; }
     host_schedule_cv.notify_all();
@@ -142,7 +142,7 @@ static int run_case(const char* c) {
   }
   if (!strcmp(c, "parallel-host")) {   // (a second caller waits for the first's whole sample)
     interleave = false, block_callback = true;
-    MkwVkJitter first{}, second{};
+    LsVkJitter first{}, second{};
     std::thread t1([&] { host_read(), first = observed; });
     {
       std::unique_lock lock(callback_mu);

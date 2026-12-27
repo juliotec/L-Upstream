@@ -5,7 +5,7 @@
 #include "source_text.h"
 #include <regex>
 #include "gpu/vk/reactive_policy.h"
-namespace rp = mkwvk::reactive_policy;
+namespace rp = lsvk::reactive_policy;
 #ifndef SPV
 TEST_CASE("which draws, and one copy before each transparent run") {
     CHECK(rp::classify(false, false, true, true) == rp::kNothing);   // (colour written, blend, depth test, depth write)

@@ -9,7 +9,7 @@
 #include <map>
 #include <functional>
 #include <set>
-using namespace mkwvk;
+using namespace lsvk;
 void* operator new(size_t n) { if (n > (1u << 20)) std::abort(); if (void* p = std::malloc(n ? n : 1)) return p; std::abort(); }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }

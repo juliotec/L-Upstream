@@ -8,9 +8,9 @@
 #include "gpu/vk/drs.h"
 #include "gpu/vk/scale_twelfth.h"
 
-namespace ur = mkwvk::upscaler_rows;
-namespace drs = mkwvk::drs;
-namespace stw = mkwvk::scale_twelfth;
+namespace ur = lsvk::upscaler_rows;
+namespace drs = lsvk::drs;
+namespace stw = lsvk::scale_twelfth;
 
 static int checks = 0, failures = 0;
 #define EXPECT(cond) do { \

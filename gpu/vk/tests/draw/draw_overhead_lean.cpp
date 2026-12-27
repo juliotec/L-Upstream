@@ -16,7 +16,7 @@ T fake_handle(uint64_t v) {
     return reinterpret_cast<T>(static_cast<uintptr_t>(v));
 }
 } // namespace
-namespace mkwvk {
+namespace lsvk {
 struct Program {
     bool push = true;
     bool fallback = false;
@@ -69,10 +69,10 @@ uint64_t push_words_checks = 0, push_words_mismatches = 0;
 void logf(const char*, ...) {}
 #include "cut/dol_push_words.inc"
 #include "cut/dol_bind.inc"
-} // namespace mkwvk
+} // namespace lsvk
 namespace {
 TEST_CASE("parse_mode and draw()'s fast-skip predicates") {
-    using namespace mkwvk::draw_overhead_lean;
+    using namespace lsvk::draw_overhead_lean;
     EXPECT(parse_mode(nullptr) == 1);
     EXPECT(parse_mode("") == 1);
     EXPECT(parse_mode("1") == 1);
@@ -136,7 +136,7 @@ TEST_CASE("parse_mode and draw()'s fast-skip predicates") {
     }
 }
 TEST_CASE("image_unbindable refuses what bind_descriptors refuses") {
-    using namespace mkwvk::draw_overhead_lean;
+    using namespace lsvk::draw_overhead_lean;
     EXPECT(!legacy_unbindable_image(nullptr, 0, false));
     VkDescriptorImageInfo imgs[4] = {
         {fake_handle<VkSampler>(1), fake_handle<VkImageView>(10), VK_IMAGE_LAYOUT_GENERAL},
@@ -167,8 +167,8 @@ TEST_CASE("image_unbindable refuses what bind_descriptors refuses") {
     EXPECT(!legacy_unbindable_image(writes, 3, true));
 }
 TEST_CASE("words_same_store_lean as draw_key.h words_same_store over 2,000 random writes, and its bounds") {
-    using namespace mkwvk;
-    using namespace mkwvk::draw_overhead_lean;
+    using namespace lsvk;
+    using namespace lsvk::draw_overhead_lean;
     VkDescriptorBufferInfo b[4]{};
     VkDescriptorImageInfo img[4]{};
     VkBufferView tv[4]{};
@@ -225,7 +225,7 @@ TEST_CASE("words_same_store_lean as draw_key.h words_same_store over 2,000 rando
 struct WriteSet {
     std::vector<VkDescriptorBufferInfo> bufs;
     explicit WriteSet(size_t nw) : bufs(nw) {
-        std::vector<VkWriteDescriptorSet>& writes = mkwvk::dw().writes;
+        std::vector<VkWriteDescriptorSet>& writes = lsvk::dw().writes;
         writes.assign(nw, VkWriteDescriptorSet{});
         for (size_t i = 0; i < nw; ++i) {
             bufs[i] = {fake_handle<VkBuffer>(i + 1), i * 16ULL, 64};
@@ -236,19 +236,19 @@ struct WriteSet {
             w.descriptorCount = 1;
             w.pBufferInfo = &bufs[i];
         }
-        mkwvk::dw().unbindable_image = false;
+        lsvk::dw().unbindable_image = false;
     }
 };
 static bool pushed_exactly(size_t at, const WriteSet& ws, const std::vector<uint32_t>& want) {
-    if (mkwvk::g_pushes.size() <= at) return false;
-    const std::vector<VkWriteDescriptorSet>& got = mkwvk::g_pushes[at].writes;
+    if (lsvk::g_pushes.size() <= at) return false;
+    const std::vector<VkWriteDescriptorSet>& got = lsvk::g_pushes[at].writes;
     if (got.size() != want.size()) return false;
     for (size_t j = 0; j < want.size(); ++j)
         if (got[j].dstBinding != want[j] || got[j].pBufferInfo != &ws.bufs[want[j]]) return false;
     return true;
 }
 TEST_CASE("bind_descriptors_lean pushes exactly the changed writes (on the stack and past 64), then nothing") {
-    using namespace mkwvk;
+    using namespace lsvk;
     const VkCommandBuffer cmd = fake_handle<VkCommandBuffer>(0x10);
     const VkPipelineBindPoint gfx = VK_PIPELINE_BIND_POINT_GRAPHICS;
     for (int mode : {1, 2}) {   // (=check selects with words_same_store's answer, and compares the two)
@@ -319,7 +319,7 @@ TEST_CASE("bind_descriptors_lean pushes exactly the changed writes (on the stack
     }
 }
 TEST_CASE("bind_descriptors_ubo_delta pushes the changed dirty writes; check mode selects the same") {
-    using namespace mkwvk;
+    using namespace lsvk;
     const VkCommandBuffer cmd = fake_handle<VkCommandBuffer>(0x10);
     const VkPipelineBindPoint gfx = VK_PIPELINE_BIND_POINT_GRAPHICS;
     for (int mode : {1, 2}) {
@@ -346,7 +346,7 @@ TEST_CASE("bind_descriptors_ubo_delta pushes the changed dirty writes; check mod
     draw_overhead_lean_mode = 1;
 }
 TEST_CASE("pass_targets_eq over n, depth and size") {
-    using namespace mkwvk::draw_overhead_lean;
+    using namespace lsvk::draw_overhead_lean;
     VkImageView pc[8]{}, ac[8]{};
     for (int i = 0; i < 8; ++i) pc[i] = ac[i] = fake_handle<VkImageView>(100 + i);
     const VkImageView d = fake_handle<VkImageView>(900);

@@ -7,7 +7,7 @@
 #include <cwchar>
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 
 /// (longshot) Who made the made frames lately (vk_framegen.cpp framegen_maker), with Frame generation on; nullptr: none made.
 /// One name each for the FPS counter, "<engine> FG", as on the Frame generation by row; "DLSS FG paused" where DLSS FG
@@ -408,4 +408,4 @@ bool fps_take(int64_t now, int64_t shown, int64_t game, int64_t* next, int64_t* 
     return have;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -22,7 +22,7 @@
 
 #include "settings/options.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 
@@ -205,4 +205,4 @@ void antilag_input() {
     if (turn_off) send_off();
 }
 
-} // namespace mkwvk
+} // namespace lsvk

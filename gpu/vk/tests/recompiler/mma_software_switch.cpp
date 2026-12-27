@@ -9,7 +9,7 @@
 #include "check.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/gpu_arch.h"
-using mkwvk::is_rdna4;
+using lsvk::is_rdna4;
 #include "text_checks.h"
 
 enum VkDriverId { VK_DRIVER_ID_AMD_PROPRIETARY = 1, VK_DRIVER_ID_AMD_OPEN_SOURCE = 2, VK_DRIVER_ID_MESA_RADV = 3,

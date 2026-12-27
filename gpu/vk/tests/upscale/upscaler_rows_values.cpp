@@ -8,7 +8,7 @@
 #define CHECK(name, condition) do { if (!(condition)) { std::fprintf(stderr, "FAIL %s at line %d\n", name, __LINE__); return 1; } } while (0)
 
 int main() {
-    namespace ur = mkwvk::upscaler_rows;
+    namespace ur = lsvk::upscaler_rows;
     using ur::DLSS;
     using ur::GAME;
     CHECK("NR engines", ur::supports_nr(ur::DLSS) && ur::supports_nr(ur::FSR3) && ur::supports_nr(ur::FSR4));
@@ -19,7 +19,7 @@ int main() {
                                                   ur::percent(8) == 67 && ur::percent(6) == 50);
     CHECK("Balanced and Ultra Performance", ur::percent(7) == 58 && ur::percent(4) == 33);
     CHECK("values outside 4..=12 are Auto", ur::percent(13) == 0 && ur::percent(3) == 0 && ur::percent(-1) == 0);
-    for (int k = mkwvk::scale_twelfth::kMinTwelfth; k <= mkwvk::scale_twelfth::kMaxTwelfth; k++) {
+    for (int k = lsvk::scale_twelfth::kMinTwelfth; k <= lsvk::scale_twelfth::kMaxTwelfth; k++) {
         CHECK("each share is a twelfth", k * 100 / 12 == ur::percent(k) || (k * 100 + 11) / 12 == ur::percent(k));
     }
     CHECK("DLSS's mode names", !std::strcmp(ur::dlss_mode_name(8), "Quality") && !std::strcmp(ur::dlss_mode_name(7), "Balanced") &&
@@ -37,12 +37,12 @@ int main() {
           ur::tune_step(GAME, 12, 1) == 9 && ur::tune_step(GAME, 9, 1) == 8 && ur::tune_step(GAME, 8, 1) == 6 &&
           ur::tune_step(GAME, 10, 1) == 9 && ur::tune_step(GAME, 10, -1) == 12);
     // Spec masks are strictly monotonic in percent across every upscaler.
-    for (const auto& sp : mkwvk::upscaler_spec::kSpecs) {
+    for (const auto& sp : lsvk::upscaler_spec::kSpecs) {
         for (uint16_t mask : {sp.supported_twelfths, sp.manual_twelfths, sp.auto_tune_twelfths}) {
             int prev_pct = 0;
             int count = 0;
-            for (int t = mkwvk::scale_twelfth::kMinTwelfth; t <= mkwvk::scale_twelfth::kMaxTwelfth; ++t) {
-                if (!mkwvk::upscaler_spec::has_twelfth(mask, t)) continue;
+            for (int t = lsvk::scale_twelfth::kMinTwelfth; t <= lsvk::scale_twelfth::kMaxTwelfth; ++t) {
+                if (!lsvk::upscaler_spec::has_twelfth(mask, t)) continue;
                 const int p = ur::percent(t);
                 CHECK("spec twelfths strictly ascending in percent", p > prev_pct);
                 prev_pct = p;

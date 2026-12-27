@@ -124,9 +124,9 @@ TEST_CASE("world_layer") {
               "behind_scene: a wall at 5 m hides a fragment at 10 m; the fragment's own surface, within the bias, does not");
         check(!wl::behind_scene(INFINITY, 10), "behind_scene: the sky hides nothing");
         check(wl::bias(0) > 0 && wl::bias(100) > wl::bias(10), "bias: more far away");
-        check(wl::occluded_alpha(MKWVK_WORLD_OCCLUDE_HIDE, true) == 0 && wl::occluded_alpha(MKWVK_WORLD_OCCLUDE_FADE, true) > 0.3f &&
-                  wl::occluded_alpha(MKWVK_WORLD_OCCLUDE_FADE, true) < 0.34f && wl::occluded_alpha(MKWVK_WORLD_OCCLUDE_NONE, true) == 1 &&
-                  wl::occluded_alpha(MKWVK_WORLD_OCCLUDE_HIDE, false) == 1,
+        check(wl::occluded_alpha(LSVK_WORLD_OCCLUDE_HIDE, true) == 0 && wl::occluded_alpha(LSVK_WORLD_OCCLUDE_FADE, true) > 0.3f &&
+                  wl::occluded_alpha(LSVK_WORLD_OCCLUDE_FADE, true) < 0.34f && wl::occluded_alpha(LSVK_WORLD_OCCLUDE_NONE, true) == 1 &&
+                  wl::occluded_alpha(LSVK_WORLD_OCCLUDE_HIDE, false) == 1,
               "occluded_alpha: hide, fade (a third), none");
         int tx, ty;
         wl::scene_texel(1919.5f, 1079.5f, 1920, 1080, 1280, 720, &tx, &ty);
@@ -158,22 +158,22 @@ TEST_CASE("world_layer") {
 
     // ---- the renderer's list as quads ----
     {
-        MkwVkWorldItem items[5];
+        LsVkWorldItem items[5];
         std::memset(items, 0, sizeof items);
-        items[0].kind = MKWVK_WORLD_LINE, items[0].size = 2, items[0].color = 0xff0000ff, items[0].far_m = 60, items[0].fade_m = 12;
+        items[0].kind = LSVK_WORLD_LINE, items[0].size = 2, items[0].color = 0xff0000ff, items[0].far_m = 60, items[0].fade_m = 12;
         items[0].b[0] = 1;
-        items[1].kind = MKWVK_WORLD_QUAD, items[1].image = 1, items[1].size = 1, items[1].far_m = 60;   // (an image 2:1)
-        items[2].kind = MKWVK_WORLD_QUAD, items[2].image = 2, items[2].size = 1, items[2].far_m = 60;   // (still loading)
-        items[3].kind = MKWVK_WORLD_TEXT_ITEM, items[3].size = 0.5f, items[3].text = 0, items[3].text_len = 2;
-        items[3].background = 0x00000080, items[3].occlude = MKWVK_WORLD_OCCLUDE_FADE, items[3].far_m = 60;
-        items[4].kind = MKWVK_WORLD_QUAD, items[4].size = 32, items[4].pixels = 1, items[4].far_m = 60;   // (a plain square)
-        MkwVkUiImage imgs[2];
+        items[1].kind = LSVK_WORLD_QUAD, items[1].image = 1, items[1].size = 1, items[1].far_m = 60;   // (an image 2:1)
+        items[2].kind = LSVK_WORLD_QUAD, items[2].image = 2, items[2].size = 1, items[2].far_m = 60;   // (still loading)
+        items[3].kind = LSVK_WORLD_TEXT_ITEM, items[3].size = 0.5f, items[3].text = 0, items[3].text_len = 2;
+        items[3].background = 0x00000080, items[3].occlude = LSVK_WORLD_OCCLUDE_FADE, items[3].far_m = 60;
+        items[4].kind = LSVK_WORLD_QUAD, items[4].size = 32, items[4].pixels = 1, items[4].far_m = 60;   // (a plain square)
+        LsVkUiImage imgs[2];
         std::memset(imgs, 0, sizeof imgs);
         static const uint8_t px[8 * 4 * 4] = {0};
-        imgs[0] = {7, MKWVK_UI_IMAGE_READY, 8, 4, px};
-        imgs[1] = {8, MKWVK_UI_IMAGE_LOADING, 0, 0, nullptr};
-        MkwVkWorldList l{};
-        l.version = MKWVK_WORLD_VERSION, l.nitems = 5, l.items = items, l.ntext = 2, l.text = "Hi", l.nimages = 2, l.images = imgs;
+        imgs[0] = {7, LSVK_UI_IMAGE_READY, 8, 4, px};
+        imgs[1] = {8, LSVK_UI_IMAGE_LOADING, 0, 0, nullptr};
+        LsVkWorldList l{};
+        l.version = LSVK_WORLD_VERSION, l.nitems = 5, l.items = items, l.ntext = 2, l.text = "Hi", l.nimages = 2, l.images = imgs;
         wl::Glyph g[wl::kChars];
         for (int i = 0; i < wl::kChars; i++) g[i] = {0, 0, 8, 10, 0, -10, 9};
         std::vector<wl::Quad> quads;
@@ -192,7 +192,7 @@ TEST_CASE("world_layer") {
               "build: a square in pixels, as wide as high");
         const wl::Quad& bg = quads[1];
         check(bg.e[0] == 0x00000080 && (bg.e[1] & wl::kTexBits) == wl::kTexNone &&
-                  ((bg.e[1] >> wl::kOccludeShift) & 3) == MKWVK_WORLD_OCCLUDE_FADE && bg.b[0] < -9 && bg.b[2] > 9,
+                  ((bg.e[1] >> wl::kOccludeShift) & 3) == LSVK_WORLD_OCCLUDE_FADE && bg.b[0] < -9 && bg.b[2] > 9,
               "build: the text's background in its own colour, around its letters, with the text's occlusion");
         check(near(bg.a[3], 0.5 / 16, 1e-7), "build: a text's unit is its size over the font's line height");
         const wl::Quad& image = quads[5];
@@ -218,7 +218,7 @@ TEST_CASE("world_layer") {
         l.uv[0] = 0.25f, l.uv[1] = 0.5f, l.uv[2] = 0.375f, l.uv[3] = 0.5625f;
         const wl::Quad q = wl::label_quad(l, false);
         check((q.e[1] & wl::kKindMask) == wl::kFlagQuad && (q.e[1] & wl::kTexBits) == wl::kTexLabel && (q.e[1] & wl::kPixels) &&
-                  !(q.e[1] & wl::kLabelSrgb) && ((q.e[1] >> wl::kOccludeShift) & 3) == MKWVK_WORLD_OCCLUDE_HIDE,
+                  !(q.e[1] & wl::kLabelSrgb) && ((q.e[1] >> wl::kOccludeShift) & 3) == LSVK_WORLD_OCCLUDE_HIDE,
               "label_quad: a billboard of the atlas, in pixels, cut by the scene in front of it (each pixel tested)");
         check(q.a[0] == 1 && q.a[1] == 2 && q.a[2] == -20 && q.a[3] == 50 && q.b[0] == -1.5f && q.b[2] == 1.5f && q.b[1] == 0 &&
                   q.b[3] == 1,

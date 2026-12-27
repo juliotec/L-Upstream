@@ -1,7 +1,7 @@
 #include "check.h"
 #include "gpu/vk/material_keys.h"
 
-using namespace mkwvk::material_keys;
+using namespace lsvk::material_keys;
 
 TEST_CASE("inline fades and queued materials keep independent scene copies in either draw order") {
     using Copies = SceneCopies<unsigned, unsigned>;

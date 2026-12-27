@@ -17,7 +17,7 @@ struct Device {
     void* physical = nullptr;
     bool uses_mesh_fallback(bool) const { return fallback; }
 } dev;
-namespace mkwvk {
+namespace lsvk {
 #include "cut/turf_group_limit.inc"
 }
 
@@ -59,7 +59,7 @@ static uint32_t queried(bool mesh, uint32_t x, uint32_t total) {   // dev.max_me
 static uint64_t groups_at_most(bool pool) {
     const uint32_t stock = pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap;
     const uint32_t group = pool ? 32 : 64;
-    mkwvk::sim_turf_capacity::Policy policy(stock, mkwvk::sim_turf_max_records(pool, 64));
+    lsvk::sim_turf_capacity::Policy policy(stock, lsvk::sim_turf_max_records(pool, 64));
     policy.reserve(UINT32_MAX);
     policy.installed();
     return ((uint64_t)policy.capacity() + group - 1) / group;
@@ -78,21 +78,21 @@ TEST_CASE("actor turf sizes its lists to the dispatch or mesh draw limit that re
     dev.mesh_shader = false, dev.max_mesh_groups = UINT32_MAX;
     // AMD: 65535 groups a mesh draw. The reported scene's demand asked for 70,195
     dev.max_mesh_groups = 65535;
-    CHECK(mkwvk::sim_turf_group_limit(true) == 65535);
-    CHECK(mkwvk::sim_turf_max_records(true, 64) == by_range(true));
+    CHECK(lsvk::sim_turf_group_limit(true) == 65535);
+    CHECK(lsvk::sim_turf_max_records(true, 64) == by_range(true));
     // the blade list is read by a dispatch: the compute limit, whatever the mesh draw's
     dev.max_mesh_groups = 4194304;
     CHECK(groups_at_most(false) == 65535);
     // the compute fallback dispatches the pool's groups: the compute limit, not the mesh draw's
     dev.fallback = true, dev.max_mesh_groups = UINT32_MAX;
-    CHECK(mkwvk::sim_turf_group_limit(true) == 65535);
+    CHECK(lsvk::sim_turf_group_limit(true) == 65535);
     // a device with room keeps the range's size (RADV's compute dispatch; NVIDIA's mesh draws: 4,194,304 groups)
     dev.props.limits.maxComputeWorkGroupCount[0] = UINT32_MAX;
-    CHECK(mkwvk::sim_turf_max_records(true, 64) == by_range(true));
-    CHECK(mkwvk::sim_turf_max_records(false, 64) == by_range(false));
+    CHECK(lsvk::sim_turf_max_records(true, 64) == by_range(true));
+    CHECK(lsvk::sim_turf_max_records(false, 64) == by_range(false));
     dev.fallback = false, dev.max_mesh_groups = 4194304;
-    CHECK(mkwvk::sim_turf_max_records(true, 64) == by_range(true));
+    CHECK(lsvk::sim_turf_max_records(true, 64) == by_range(true));
     // a small storage range is still the smaller of the two
     dev.max_mesh_groups = 65535, dev.props.limits.maxStorageBufferRange = 1u << 24;
-    CHECK(mkwvk::sim_turf_max_records(true, 64) == ((1u << 24) - 128) / 48 / 32 * 32);
+    CHECK(lsvk::sim_turf_max_records(true, 64) == ((1u << 24) - 128) / 48 / 32 * 32);
 }

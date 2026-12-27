@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace mkwvk::game_upscale_policy {
+namespace lsvk::game_upscale_policy {
 
 inline constexpr uint64_t kGameplay75Key = 0xfd029a317a9a4b94ull;
 inline constexpr uint64_t kGameplay100Key = 0x9dc98871eb7fc101ull;
@@ -112,4 +112,4 @@ inline bool uses_fallback(uint64_t key, const Inputs& in) {
     return classify(key, in) == Path::Fallback;
 }
 
-} // namespace mkwvk::game_upscale_policy
+} // namespace lsvk::game_upscale_policy

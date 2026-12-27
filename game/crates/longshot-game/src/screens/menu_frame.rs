@@ -3,7 +3,7 @@
 //! control's help card beside it, and the prompt bar. Built here on UI (an engine screen, under the hosted page, which
 //! the renderer draws over it), so the menu needs no drawing of the renderer's own and its frame shows whether the
 //! script runtime runs or not. Where each part is, full size and compact, is `game_ui::menu_layout` (the hosted page's
-//! rects too: `crate::ui`), from the window's size, the menu's unit and its margin (`MkwUiInput.menu_unit`,
+//! rects too: `crate::ui`), from the window's size, the menu's unit and its margin (`LsUiInput.menu_unit`,
 //! `menu_safe`). A change of the player's input mode, of compact or of a text restyles the parts as they are, so their
 //! transitions run (docs/dev/reference/settings-declarations.md).
 

@@ -5,7 +5,7 @@
 #include <windows.h>
 #include "check.h"
 #include "std_all.h"
-namespace mkwvk {
+namespace lsvk {
 namespace dlss_nr { enum class Model { none, nvidia, fp16 }; enum class Issue { none }; }
 namespace rec { enum { B_DIRECT }; inline void boundary(int) {} }
 using VkCommandBuffer = void*;
@@ -44,8 +44,8 @@ __attribute__((noinline)) int __cdecl fake_release(void* h) { model += std::stri
 }
 #include "cut/nr_direct.inc"
 #include "cut/nr_back_ends.inc"
-} // namespace mkwvk
-using namespace mkwvk;
+} // namespace lsvk
+using namespace lsvk;
 TEST_CASE("DLSS 5's back ends: NGX's calls for NVIDIA's file, the model's through the forwarder for the FP16 one") {
     const char* argv[] = {nullptr, NR_FORWARDER};
     // NVIDIA's file: NGX's own calls, as before

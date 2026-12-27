@@ -1,7 +1,7 @@
 // The frame generation module's (gpu/vk/settings/framegen.cpp, #1633) that the rest of the menu uses (gpu/vk/settings/).
 #pragma once
 
-namespace mkwvk {
+namespace lsvk {
 /// Whether the Frame generation by row offers DLSS FG (where it cannot, 0 and 2 are FSR 3.1 FG: set_row)
 bool framegen_by_dlss_offered();
 /// Whether the Frame generation by row offers AMD FSR 4 FG (3)
@@ -15,4 +15,4 @@ unsigned framegen_status_bits();
 /// What the DLSS FG through row shows (LsRendererStatus.fg_through): vk_dlssg.h dlssg_through_row, a dlssg_rules.h
 /// ThroughRow
 unsigned framegen_through_row();
-} // namespace mkwvk
+} // namespace lsvk

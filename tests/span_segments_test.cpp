@@ -11,7 +11,7 @@
 #include <sys/sysctl.h>
 #endif
 
-using namespace mkwvk::span_segments;
+using namespace lsvk::span_segments;
 using u128 = unsigned __int128;
 
 namespace {

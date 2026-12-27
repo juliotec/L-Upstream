@@ -12,8 +12,8 @@
 #include <windows.h>
 #endif
 
-namespace gup = mkwvk::game_upscale_policy;
-namespace ur = mkwvk::upscaler_rows;
+namespace gup = lsvk::game_upscale_policy;
+namespace ur = lsvk::upscaler_rows;
 using Path = gup::Path;
 
 // vk_shader.cpp's key file and save/prepare/load commit paths, over stubs
@@ -178,8 +178,8 @@ TEST_CASE("a WMMA16 network that fails the fit check: kept ones run the software
 TEST_CASE("the network follows the renderer's effective resolution, not the saved row") {
   // (canonical twelfths: 0 Auto, 4 33%, 5 42%, 6 50%, 7 58%, 8 67%, 9 75%, 10 83%, 11 92%, 12 100%)
   // Auto under host DRS starts Game's own at 100%: the 100% network, which the software multiplies run (F7)
-  mkwvk::drs::State st;
-  const int auto_id = mkwvk::drs::effective_resolution(st, 0, ur::GAME, false, true);
+  lsvk::drs::State st;
+  const int auto_id = lsvk::drs::effective_resolution(st, 0, ur::GAME, false, true);
   CHECK(ur::percent(auto_id) == 100);
   CHECK(gup::gameplay_key_for_resolution(auto_id) == gup::kGameplay100Key);
   CHECK(path(auto_id, software()) == Path::Software);

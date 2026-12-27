@@ -11,7 +11,7 @@
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (mma_software, mma_wmma16: Game's own fallback hint)
 #include "vk_fsr4_fg.h"   // (fsr4_fg_forced: RX_VK_FSR4_FG=1)
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace {
 /// A name copied into a fixed field, NUL-ended, cut at a character's end (caps_name)
@@ -209,4 +209,4 @@ RENDERER_LOCK(lock_upscaling, "upscaling")
 
 // (#2434: the Controls page's Reset to defaults, by its key apart from the rows)
 
-} // namespace mkwvk
+} // namespace lsvk

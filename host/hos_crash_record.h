@@ -84,5 +84,5 @@ void hos_crash_quit_asked(void);
 /* Failing-thread path: plain stores into the block, then the wait for the builder (Linux SIGSTOP, Windows the events). The
    first caller wins and gets 1; a competing fault waits for the builder's read and never overwrites it */
 int hos_crash_record_write(const HosCrashContext *context);
-/* mkw_glue.c: adapt a normal fatal call, including hos_fatal and renderer FATAL */
+/* host_glue.c: adapt a normal fatal call, including hos_fatal and renderer FATAL */
 void hos_crash_record_fatal(const uint64_t *guest_registers, int reason);

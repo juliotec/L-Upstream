@@ -21,7 +21,7 @@
 } } while (0)
 static int g_failures = 0;
 static const char* g_ctx = "init";
-namespace mkwvk {
+namespace lsvk {
 namespace ur = upscaler_rows;
 typedef void* VmaAllocation;
 struct DeviceState {
@@ -710,11 +710,11 @@ static void run_negative_and_transition_checks() {
         EXPECT(temporal_scene_now());
     }
 }
-} // namespace mkwvk
+} // namespace lsvk
 
 TEST_CASE("frame generation holds on 2D menus and loads for every maker and mode, and runs on every 3D route") {
-    mkwvk::run_2d_matrix();
-    mkwvk::run_3d_gameplay_matrix();
-    mkwvk::run_negative_and_transition_checks();
+    lsvk::run_2d_matrix();
+    lsvk::run_3d_gameplay_matrix();
+    lsvk::run_negative_and_transition_checks();
     CHECK(g_failures == 0);
 }

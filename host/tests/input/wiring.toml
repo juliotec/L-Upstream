@@ -1,6 +1,6 @@
 # The host's input wiring (tests/README.md): text a source must have (or lack).
 
-# (#2434 f, MKWVK 75: the host reads the game's settings snapshot)
+# (#2434 f, LSVK 75: the host reads the game's settings snapshot)
 [[rule]]
 file = "gpu/vk/vk_replay.cpp"
 lacks = ["t.option = "]

@@ -17,8 +17,8 @@ struct TextureDescriptor {
     bool shift_single_word = false;
 };
 } // namespace Shader
-namespace mkwvk {
+namespace lsvk {
 struct Stage {
     int nvn_stage = 0;
 };
-} // namespace mkwvk
+} // namespace lsvk

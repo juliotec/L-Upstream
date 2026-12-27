@@ -135,7 +135,7 @@ static const char *choose_language(void) {
 }
 /* (longshot) the game's language for the game side (game/crates/longshot-game, content.read's own language) */
 const char *hos_game_language(void) { return desired_language(); }
-/* (longshot) that, for the renderer (MkwVkHost.game_language), once the game chose it, NULL before: an earlier choice,
+/* (longshot) that, for the renderer (LsVkHost.game_language), once the game chose it, NULL before: an earlier choice,
    before the mods' game languages are known, would keep a mod's language from the game for the run */
 const char *hos_game_language_chosen(void) {
     AcquireSRWLockShared(&language_lock);

@@ -7,7 +7,7 @@
 #include <cstring>
 
 TEST_CASE("the video-memory text, the warning past the allowance (once, again after dropping under), DLSS's advice") {
-    namespace sl = mkwvk::status_line;
+    namespace sl = lsvk::status_line;
     constexpr uint64_t GB = 1ull << 30;
     char b[256];
     sl::vram_text(b, sizeof b, 7 * GB + GB / 10, 8 * GB, true);

@@ -3,7 +3,7 @@
 #include "check.h"
 #include "source_text.h"
 #include "gpu/vk/texture_budget.h"
-using namespace mkwvk::texture_rule;
+using namespace lsvk::texture_rule;
 constexpr uint64_t MB = 1ull << 20, GB = 1ull << 30, RAM = 32 * GB;
 
 TEST_CASE("a dedicated card: its size class, at most 11 GB, at most 75% of what the driver allows") {

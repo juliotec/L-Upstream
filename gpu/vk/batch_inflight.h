@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace mkwvk::batch_inflight {
+namespace lsvk::batch_inflight {
 
 constexpr uint32_t kDefault = 1;       // desktop RADV default: flush when idle (no change outside Steam Deck)
 constexpr uint32_t kDeckDefault = 2;   // Steam Deck APU default: keep 2 batches queued in flight under batch_submits
@@ -32,4 +32,4 @@ inline bool should_flush(uint64_t done, uint64_t flushed, uint32_t min_inflight)
     return flushed < done || (flushed - done) < static_cast<uint64_t>(min_inflight);
 }
 
-} // namespace mkwvk::batch_inflight
+} // namespace lsvk::batch_inflight

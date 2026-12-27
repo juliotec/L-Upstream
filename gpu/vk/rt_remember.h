@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 
 constexpr uint32_t kUnseen = 30;   // (frames a kept model in the camera's view goes undrawn before it goes)
 
@@ -22,4 +22,4 @@ inline bool in_view(const float vp[16], const float p[3], float margin = 0.9f) {
 }
 
 
-}  // namespace mkwvk::rt
+}  // namespace lsvk::rt

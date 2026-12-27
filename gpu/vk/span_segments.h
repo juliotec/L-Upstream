@@ -59,7 +59,7 @@
 #include <span>
 #include <vector>
 
-namespace mkwvk::span_segments {
+namespace lsvk::span_segments {
 
 // What a cut through a view costs, heaviest first
 enum class ConsumerClass : uint8_t {
@@ -428,4 +428,4 @@ inline Status texel_pieces(uint64_t L, uint64_t H, std::span<const uint64_t> cut
     return Status::Ok;
 }
 
-} // namespace mkwvk::span_segments
+} // namespace lsvk::span_segments

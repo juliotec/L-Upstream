@@ -102,7 +102,7 @@ pub enum Store {
 /// (`game/settings_abi.h`, made by `schema-gen` from the area mods' `mod.toml`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reader {
-    /// The renderer (`gpu/vk`), through `MkwVkRenderer.settings_apply`.
+    /// The renderer (`gpu/vk`), through `LsVkRenderer.settings_apply`.
     Renderer,
     /// The host's C (`host/`), through `game_settings()`.
     Host,

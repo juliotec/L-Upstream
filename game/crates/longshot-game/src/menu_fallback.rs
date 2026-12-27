@@ -32,7 +32,7 @@ pub const MENU_MODS: [&str; 2] = ["system/menu", "system/mods-tab"];
 pub const MENU: &str = "system/menu";
 /// The Output resolution setting's key.
 pub const RESOLUTION: &str = "output_res";
-/// The renderer's option that says the Insert menu is open (`MkwVkRenderer.option` 1).
+/// The renderer's option that says the Insert menu is open (`LsVkRenderer.option` 1).
 #[cfg(test)]
 const MENU_OPEN: i32 = 1;
 /// The most options a `Choice` takes (the UI channel's cap).

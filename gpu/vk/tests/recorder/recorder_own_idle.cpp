@@ -255,7 +255,7 @@ static int run_case(const std::string& c) {
     vkx::vkCmdWriteTimestamp2 = gated_timestamp;
     vkx::vkResetDescriptorPool = seen_reset_descriptor_pool;
     vkx::vkEndCommandBuffer = seen_end;
-    mkwvk::g_on_log = [](const char* l) {
+    lsvk::g_on_log = [](const char* l) {
         if (std::strstr(l, "reused before the recorder ran its last end")) logs_own++;
         if (std::strstr(l, "no WaitOnAddress here")) logs_idle++;
     };

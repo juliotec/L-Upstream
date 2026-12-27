@@ -6,7 +6,7 @@
 
 #include "vk_texture.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 extern bool dump_armed;
 /// The frame being recorded is dumped (asked at every texture of every draw: a read here, not a call into vk_dump.cpp)
@@ -30,4 +30,4 @@ void dump_write();
 /// Publish a complete PNG (vk_replay.cpp): rgba is w x h RGBA8, alpha left out. False preserves an old destination.
 bool write_png(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h);
 
-} // namespace mkwvk
+} // namespace lsvk

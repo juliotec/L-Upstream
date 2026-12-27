@@ -9,8 +9,8 @@ namespace paint {
 #include "cut/paint_types.inc"
 }
 namespace {
-using mkwvk::PresentSourceRect;
-using mkwvk::present_source_rect;
+using lsvk::PresentSourceRect;
+using lsvk::present_source_rect;
 std::string commands;
 constexpr uint32_t sw = 1440, sh = 1080;
 constexpr uint64_t value = 45, visit = 0x10000000b;

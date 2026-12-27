@@ -1,7 +1,7 @@
 // (longshot) The headset's controllers (vk_headset_controls.h, docs/dev/reference/headset.md#the-controllers): one action set
 // with an action for each input of headset_controls.h, bound in every profile there that the runtime offers, attached to the
 // headset's session. The headset's thread reads them each frame (frame) and keeps a copy under a lock; the game side takes it
-// as one more controller (mkwvk_headset_pad: host/headset_pad.c) and asks for the vibration (mkwvk_headset_rumble), which the
+// as one more controller (lsvk_headset_pad: host/headset_pad.c) and asks for the vibration (lsvk_headset_rumble), which the
 // same thread plays. The game never waits for the headset, nor it for the game.
 #include "vk_headset_controls.h"
 
@@ -17,7 +17,7 @@
 #include "vk_headset.h"
 #include "vk_internal.h"
 
-namespace mkwvk::headset::controls {
+namespace lsvk::headset::controls {
 namespace {
 namespace hc = headset_controls;
 static_assert(hc::kOrientationValid == XR_SPACE_LOCATION_ORIENTATION_VALID_BIT &&
@@ -60,7 +60,7 @@ int64_t rumble_sent_ns[2] = {};
 
 // what the game side reads
 std::mutex mu;
-MkwVkHeadsetPad shared{};   // (under mu)
+LsVkHeadsetPad shared{};   // (under mu)
 int64_t shared_ns = 0;      // (under mu: when a frame last read them; 0 none since the session stopped)
 std::atomic<uint32_t> recentres{0};
 // the vibration the game side asks for: each hand's amplitude and when it was asked
@@ -225,9 +225,9 @@ void frame(XrSpace room, XrTime time) {
     sy.countActiveActionSets = 1, sy.activeActionSets = &active;
     if (XR_FAILED(xrSyncActions(session, &sy))) return;   // (XR_SESSION_NOT_FOCUSED succeeds: each action then reads inactive)
     if (profiles_due) profiles_due = false, say_profiles();
-    MkwVkHeadsetPad pad{};
+    LsVkHeadsetPad pad{};
     for (int h = 0; h < 2; h++) {
-        MkwVkHeadsetHand& o = pad.hand[h];
+        LsVkHeadsetHand& o = pad.hand[h];
         bool live = false;
         o.trigger = get_float(hc::kTrigger, h, &live);
         o.squeeze = get_float(hc::kSqueeze, h, &live);
@@ -269,9 +269,9 @@ void stopped() {
     rumble_playing[0] = rumble_playing[1] = 0;   // (a session's end stops its vibration)
 }
 
-}  // namespace mkwvk::headset::controls
+}  // namespace lsvk::headset::controls
 
-using namespace mkwvk::headset::controls;
+using namespace lsvk::headset::controls;
 
 // doc: docs/dev/reference/headset.md#the-controllers
 extern "C"
@@ -280,8 +280,8 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-int mkwvk_headset_pad(MkwVkHeadsetPad* out) {
-    if (!mkwvk::headset::on()) return 0;   // (the row off: one test)
+int lsvk_headset_pad(LsVkHeadsetPad* out) {
+    if (!lsvk::headset::on()) return 0;   // (the row off: one test)
     std::lock_guard lk(mu);
     if (!shared_ns || now_ns() - shared_ns > kStaleNs) return 0;
     *out = shared;
@@ -294,8 +294,8 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-void mkwvk_headset_rumble(float left, float right) {
-    if (!mkwvk::headset::on()) return;
+void lsvk_headset_rumble(float left, float right) {
+    if (!lsvk::headset::on()) return;
     rumble_amp[0].store(left, std::memory_order_relaxed);
     rumble_amp[1].store(right, std::memory_order_relaxed);
     rumble_at.store(now_ns(), std::memory_order_release);

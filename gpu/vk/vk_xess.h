@@ -10,7 +10,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct TemporalEngine;
 
@@ -46,4 +46,4 @@ void xess_device_features(void** first, void** tail);
 /// XeSS as the temporal upscaler's engine (Intel XeSS and its Native AA on the Upscaler row); nullptr where it is not built
 const TemporalEngine* xess_engine();
 
-}  // namespace mkwvk
+}  // namespace lsvk

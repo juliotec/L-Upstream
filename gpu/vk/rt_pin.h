@@ -53,7 +53,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::rt_pin {
+namespace lsvk::rt_pin {
 
 enum class Mode { Free, Home, Strict };
 
@@ -222,4 +222,4 @@ private:
     }
 };
 
-}   // namespace mkwvk::rt_pin
+}   // namespace lsvk::rt_pin

@@ -60,7 +60,7 @@ typedef void* HANDLE;
 static HANDLE GetCurrentThread() { return nullptr; }
 static void SetThreadDescription(HANDLE, const wchar_t*) {}
 
-namespace mkwvk {
+namespace lsvk {
 static std::mutex stage_mu;
 static std::string stage_said;   // (the presenter's line for a slow stage, the last one)
 static bool stage_said_locked = false;   // (and whether presenter.mu was held while it was written)
@@ -172,8 +172,8 @@ static void check(bool ok, const char* what, bool stop = false) {   // (stop: th
   failures += !ok;
   if (!ok && stop) finish();
 }
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 int main() {
   present_gate = (VkSemaphore)6;
   std::thread(presenter_loop).detach();

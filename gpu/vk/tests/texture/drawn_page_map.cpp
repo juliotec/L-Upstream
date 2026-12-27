@@ -18,7 +18,7 @@
 // -Wdangling-reference can take it for a reference to the temporary Run. It is the vector's element)
 #pragma GCC diagnostic ignored "-Wdangling-reference"
 #endif
-namespace mkwvk {
+namespace lsvk {
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
 struct PackImage;   // (a texture pack's image, vk_texture.cpp: none here)
 struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h has them)
@@ -55,7 +55,7 @@ std::map<TextureKey, std::unique_ptr<Texture>> textures;
 std::unordered_multimap<uint64_t, Texture*> by_gpu;
 uint64_t frame_no = 1, rec_value = 0, completed_value = 0;
 std::map<uint64_t, std::pair<uint64_t, uint64_t>> gpu_owned;
-mkwvk::GpuOwnedBTree gpu_owned_btree;
+lsvk::GpuOwnedBTree gpu_owned_btree;
 // (RX_VK_TEX_BTREE_GET_FAST, the run's FAST: 0 the map, 1 the tree, 2 both, compared)
 int tex_btree_fast_cur_mode() { static const int m = std::getenv("FAST") ? std::atoi(std::getenv("FAST")) : 0; return m; }
 void sync_gpu_owned_mode(int) {}
@@ -185,9 +185,9 @@ Texture* live(Texture* tex) {
 
     return nullptr;
 }
-}  // namespace mkwvk
+}  // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 namespace {
 int failed = 0;
 Ranges span(uint64_t lo, uint64_t hi) {

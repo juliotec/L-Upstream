@@ -1,5 +1,5 @@
 // Mods' network engine in a run with no builder (host/net_engine.c, compiled as it is): its address rule's special
-// ranges; and MkwVkHost's builder op (version 51) then version 54-56's members, together and in order (gpu/vk/vk_api.h).
+// ranges; and LsVkHost's builder op (version 51) then version 54-56's members, together and in order (gpu/vk/vk_api.h).
 #include "check.h"
 #include "source_text.h"
 #include <regex>
@@ -18,11 +18,11 @@ TEST_CASE("the in-process engine's address rule") {
     CHECK((!bnet_peer_refused("203.0.113.5", 0) && !bnet_peer_refused("192.0.1.1", 0)));
 }
 
-TEST_CASE("MkwVkHost's builder op, then version 54-56's members, together and in order") {
+TEST_CASE("LsVkHost's builder op, then version 54-56's members, together and in order") {
     const std::string api = read_repo_file("gpu/vk/vk_api.h");
-    const std::string host = api.substr(src_at(api, "typedef struct MkwVkHost"));
+    const std::string host = api.substr(src_at(api, "typedef struct LsVkHost"));
     std::vector<std::string> members;
-    const std::string table = host.substr(0, host.find("} MkwVkHost;"));
+    const std::string table = host.substr(0, host.find("} LsVkHost;"));
     const std::regex member(R"(\(\*(\w+)\))");
     for (std::sregex_iterator m(table.begin(), table.end(), member), end; m != end; ++m) members.push_back((*m)[1]);
     const std::vector<std::string> run = {"builder_perf_send", "game_texture_replacement", "game_texture_replacement_image",

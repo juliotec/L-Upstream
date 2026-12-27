@@ -81,7 +81,7 @@ parts = [
 
 [pb_work]
 source = "gpu/vk/vk_work.h"
-between = ["namespace mkwvk {\nextern thread_local uint64_t work_epoch;", "} // namespace mkwvk"]
+between = ["namespace lsvk {\nextern thread_local uint64_t work_epoch;", "} // namespace lsvk"]
 end_first = true
 
 [ra_pool]
@@ -328,12 +328,12 @@ parts = [
 
 [pb_macros]
 source = "gpu/vk/vk_work.h"
-between = ["#define MKWVK_CMD0_(a", "\n\n\n// (diag, RX_VK_CALL_COUNT"]
+between = ["#define LSVK_CMD0_(a", "\n\n\n// (diag, RX_VK_CALL_COUNT"]
 
 [[pb_macros.mutant]]
 name = "a dispatch counted as a draw pass's work"
 replace = [
-  ["#define vkCmdDispatch(...) (::mkwvk::note_other_work(),", "#define vkCmdDispatch(...) (::mkwvk::note_work(),"],
+  ["#define vkCmdDispatch(...) (::lsvk::note_other_work(),", "#define vkCmdDispatch(...) (::lsvk::note_work(),"],
 ]
 
 [pb_barriers]

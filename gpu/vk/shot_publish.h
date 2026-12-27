@@ -14,7 +14,7 @@
 #include <unistd.h>
 #endif
 
-namespace mkwvk::shot_publish {
+namespace lsvk::shot_publish {
 
 enum class Result { published, occupied, unsupported, failed };
 
@@ -43,4 +43,4 @@ inline Result no_replace(const std::filesystem::path& source, const std::filesys
 #endif
 }
 
-}   // namespace mkwvk::shot_publish
+}   // namespace lsvk::shot_publish

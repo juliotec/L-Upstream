@@ -720,10 +720,10 @@ break the order, which is the layout's.
   The current option is checked. Up and Down move the cursor (held, they repeat and the list
   scrolls to keep it in view), Confirm chooses its option and closes it with the focus on the `Choice`, Back (Esc, B)
   closes it choosing nothing, Left and Right do nothing while it is open, and any other key closes it. The pointer
-  over a row moves the same cursor. A host reads the mode from its output (`MKW_UI_OUT_POINTER` for the pointer's,
-  `MKW_UI_OUT_PAD` for the controller's; the Insert menu's hint bar shows with the keys and the controller, not the
+  over a row moves the same cursor. A host reads the mode from its output (`LS_UI_OUT_POINTER` for the pointer's,
+  `LS_UI_OUT_PAD` for the controller's; the Insert menu's hint bar shows with the keys and the controller, not the
   pointer; a page the host opens starts in the keys' mode) and an open
-  dropdown from `MKW_UI_OUT_DROPDOWN`.
+  dropdown from `LS_UI_OUT_DROPDOWN`.
 - **Scrolling moves as a platform's does.** The focus moved past a `Scroll`'s or a `List`'s view springs it into view
   (critically damped, about 0.25 s), a row's room past the control too (`REVEAL_MARGIN`: the next row going down, the one
   before going up); a new target while it moves (a held D-pad's repeats) keeps the speed it has, so

@@ -8,7 +8,7 @@
 
 #include "scale_twelfth.h"
 
-namespace mkwvk::upscaler_spec {
+namespace lsvk::upscaler_spec {
 
 enum class Upscaler : uint8_t {
     Game = 0,
@@ -141,4 +141,4 @@ constexpr int effective_drs_min_twelfth(const UpscalerSpec& spec, int saved_min_
     return static_cast<int>(spec.drs_min_twelfth);
 }
 
-} // namespace mkwvk::upscaler_spec
+} // namespace lsvk::upscaler_spec

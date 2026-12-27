@@ -178,7 +178,7 @@ def build_and_run(args, tree, folder, base, extra=(), defines=()):
                       'eden/shader_recompiler/frontend/ir', 'eden/shader_recompiler/ir_opt', 'sirit/src')
                       for p in (vk / directory).rglob('*.cpp')})
     flags = ['-std=c++20', '-include', str(vk / 'compat' / 'longshot_env.h'), '-O1', '-w', '-D_CRT_SECURE_NO_WARNINGS',
-             '-DVK_NO_PROTOTYPES', '-DMKWVK_INCLUDES=2', *defines]
+             '-DVK_NO_PROTOTYPES', '-DLSVK_INCLUDES=2', *defines]
     if base:
         flags.append(base)
     if args.arch:

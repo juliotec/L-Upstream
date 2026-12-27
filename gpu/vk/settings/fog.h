@@ -2,6 +2,6 @@
 
 #include <cstdint>
 
-namespace mkwvk {
+namespace lsvk {
 void fog_tick(int64_t now);
 }

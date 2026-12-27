@@ -14,7 +14,7 @@
 #include <cstring>
 #include <string>
 
-namespace mkwvk::dlss_nr {
+namespace lsvk::dlss_nr {
 
 enum class Model { none, nvidia, fp16 };
 
@@ -136,4 +136,4 @@ inline bool fp16_known(const std::string& hex) {
     return false;
 }
 
-} // namespace mkwvk::dlss_nr
+} // namespace lsvk::dlss_nr

@@ -4,10 +4,10 @@
 
 #include "vk_rt.h"
 
-namespace mkwvk::rt::lights {
+namespace lsvk::rt::lights {
 
 /// The grid's buffer, current for this frame: what changed since the last call is written into `cmd` (outside a render pass), with a barrier after it. VK_NULL_HANDLE: the buffer
 /// could not be made. The lights held are vk_rt_emitters.h's
 VkBuffer grid(VkCommandBuffer cmd);
 
-}   // namespace mkwvk::rt::lights
+}   // namespace lsvk::rt::lights

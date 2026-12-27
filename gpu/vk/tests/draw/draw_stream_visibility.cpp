@@ -15,7 +15,7 @@
 #include <exception>
 #include <condition_variable>
 #include <utility>
-namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
+namespace part_adaptive_fast = lsvk::part_adaptive_fast;
 static void require(bool ok,const char* why) { if(!ok) { std::fprintf(stderr,"FAIL: %s\n",why); std::exit(1); } }
 struct Allocation { std::vector<uint8_t> cpu,visible; };
 using VmaAllocation=Allocation*;

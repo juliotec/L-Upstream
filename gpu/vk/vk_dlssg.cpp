@@ -79,7 +79,7 @@
 
 #include "vk_work.h"   // (vk_recorder.h's settle_parts, for the exit; the last include, as everywhere)
 
-namespace mkwvk {
+namespace lsvk {
 
 int display_refresh_mhz();   // (vk_main.cpp: the window's display's refresh, 0 when not known)
 HWND app_window();   // (vk_main.cpp: the game's window)
@@ -719,7 +719,7 @@ bool dlssg_shutdown() {
         return true;
     }
     // (the parts handed to the recorder submitted first: QueueMutex::try_lock does not wait for them)
-    ::mkwvk::rec::settle_parts(::mkwvk::rec::B_QUEUE_LOCK, 2000000000ull);
+    ::lsvk::rec::settle_parts(::lsvk::rec::B_QUEUE_LOCK, 2000000000ull);
     if (!lock_within(dev.present_mu)) {   // (the queue's lock: submits, and device_wait_idle_locked's)
         present_image_mu.unlock();
         logf("vk: Streamline: the queue stayed busy for 2 s: left running for the exit");
@@ -1152,11 +1152,11 @@ void dlssg_hold(int64_t game_at, int64_t game_wait) {
     if (const int64_t target = p.hold.target(game_at, game_wait, hold_now())) hold_until(target);
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk
 
 #else  // (no Streamline SDK in this build: nothing of it is there, and nothing is said)
 
-namespace mkwvk {
+namespace lsvk {
 
 PFN_vkGetInstanceProcAddr dlssg_load() { return nullptr; }
 bool dlssg_loaded() { return false; }
@@ -1183,6 +1183,6 @@ void dlssg_hold(int64_t, int64_t) {}
 void dlssg_before_present(bool) {}
 bool dlssg_shutdown() { return false; }
 
-}  // namespace mkwvk
+}  // namespace lsvk
 
 #endif

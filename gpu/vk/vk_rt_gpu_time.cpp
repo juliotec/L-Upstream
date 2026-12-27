@@ -12,7 +12,7 @@
 #include "vk_texture.h"
 #include "vk_work.h"   // (after the others: the timestamps go through the recorder with the commands around them)
 
-namespace mkwvk::rt::gpu_time {
+namespace lsvk::rt::gpu_time {
 namespace {
 
 constexpr int kRing = 8;               // (frames in flight whose timestamps are kept until read)
@@ -192,4 +192,4 @@ void cpu_add(const char* name, int64_t ns) {
     a.ns += (double)ns, a.n++;
 }
 
-}  // namespace mkwvk::rt::gpu_time
+}  // namespace lsvk::rt::gpu_time

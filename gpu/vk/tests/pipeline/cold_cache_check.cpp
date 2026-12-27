@@ -153,7 +153,7 @@ static VkPipeline build_graphics(Program&, const NvnState&, Targets, VkPrimitive
 }
 
 }  // namespace stub
-namespace mkwvk::cxx_escape {
+namespace lsvk::cxx_escape {
 // (fork_join's stand-in: part(0) on this thread, part(1) .. part(n - 1) on threads of their own, all joined before it returns;
 // its n counted as the participants)
 template <class F> void fork_join(const char*, unsigned n, F&& part, void (*start)() = nullptr) {
@@ -170,7 +170,7 @@ template <class F> void fork_join(const char*, unsigned n, F&& part, void (*star
     part(0u);
     for (std::thread& t : pool) t.join();
 }
-}  // namespace mkwvk::cxx_escape
+}  // namespace lsvk::cxx_escape
 namespace stub {
 #include "cut/notes_lost_by_driver.inc"
 }  // namespace stub

@@ -15,7 +15,7 @@ block = "int hos_vi_native_interval("
 source = "host/nn_vi.c"
 parts = [{between = ["enum { FPS_UNCAPPED", "static int64_t next_frame_at"]}, {block = "static DWORD WINAPI vsync_main("},
          {between = ["static int64_t next_frame_at", "int hos_vi_native_interval("]}, {block = "int hos_vi_native_interval("},
-         {between = ["static int64_t shown_at", "/* (mkw-recomp) MKW's frame pacer"]}]
+         {between = ["static int64_t shown_at", "/* HOS_SCAN_DT="]}]
 replace = [["fps_refresh(void) {", "fps_refresh(void) {\n    ++fps_refreshes;"]]
 
 [[pp_host_pacing.mutant]]

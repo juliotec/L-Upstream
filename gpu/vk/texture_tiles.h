@@ -5,7 +5,7 @@
 #include <cstring>
 #include <span>
 
-namespace mkwvk::texture_tiles {
+namespace lsvk::texture_tiles {
 inline bool unswizzle(std::span<uint8_t> dest, std::span<const uint8_t> src,
                       uint64_t pitch, uint32_t height, uint32_t tile_height) {
     if (!pitch || pitch % 64 || !height || height % 8 || tile_height > 5 || pitch > dest.size() / height)
@@ -35,4 +35,4 @@ inline bool unswizzle(std::span<uint8_t> dest, std::span<const uint8_t> src,
     }
     return true;
 }
-} // namespace mkwvk::texture_tiles
+} // namespace lsvk::texture_tiles

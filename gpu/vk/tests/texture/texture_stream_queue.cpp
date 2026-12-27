@@ -5,7 +5,7 @@
 #include "gpu/vk/texture_stream_queue.h"
 #include <vector>
 
-using namespace mkwvk::texture_stream;
+using namespace lsvk::texture_stream;
 
 TEST_CASE("eligibility keeps terrain, arrays, large surfaces, and non-ASTC strictly P0 sync") {
     CHECK(eligible_small_astc(true, 512, 512, 1));

@@ -9,8 +9,8 @@
 #include <regex>
 
 
-namespace pr = mkwvk::perf_report;
-namespace fs = mkwvk::fps_stats;
+namespace pr = lsvk::perf_report;
+namespace fs = lsvk::fps_stats;
 
 static fs::Frame frame(float ms, float game, float render, float gpu_wait, float pace) {
     fs::Frame f;
@@ -369,7 +369,7 @@ TEST_CASE("the wiring: on with the tick, a frame at each present, the events whe
     const std::string cpp = read_repo_file("gpu/vk/perf_report.cpp"), header = read_repo_file("gpu/vk/perf_report.h");
     for (const char* f : {"perf_curl.cpp", "perf_curl.h", "perf_os.h", "perf_os_posix.cpp", "perf_os_win.cpp"})
         CHECK_MESSAGE(!std::filesystem::exists(repo_path(std::string("gpu/vk/") + f)), f);   // (the builder posts the summaries)
-    CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void mkwvk_close_asked(void) {"), "perf_report_final(-1)"));
+    CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_main.cpp"), "void lsvk_close_asked(void) {"), "perf_report_final(-1)"));
     CHECK(src_has(src_block(cpp, "void summarize("), "if (!ticked(folder))"));   // (unticked while the game runs: it stops)
     CHECK(src_has(src_block(cpp, "void summarize("), "if (now) finish_sample();"));   // (a summary mid-second keeps sampling)
     CHECK(src_has(src_block(cpp, "void perf_frame("), "if (!current || since_map >= kMapEvery) {"));

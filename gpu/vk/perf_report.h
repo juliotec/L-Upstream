@@ -20,7 +20,7 @@
 #include "fps_stats.h"
 #include "perf_report_schema.h"   // (generated from Longshot-api's telemetry/perf/schema.go)
 
-namespace mkwvk::perf_report {
+namespace lsvk::perf_report {
 
 template <size_t N>
 inline int bucket_of(double ms, const double (&bounds)[N]) {
@@ -412,4 +412,4 @@ inline SendResult send_result(int http) {
 }
 inline bool drop_after(SendResult r) { return r == SendResult::Sent || r == SendResult::Refused; }
 
-}   // namespace mkwvk::perf_report
+}   // namespace lsvk::perf_report

@@ -44,7 +44,7 @@
 #include "settings/settings.h"   // (settings_start: the load workers' settings)
 #include "setting_text.h"          // (program_load as RX_VK_LOAD's text, for load_default::choose)
 
-namespace mkwvk {
+namespace lsvk {
 
 ProgramCensus census;
 thread_local UseCounters use_counters;
@@ -501,7 +501,7 @@ void programs_load_decide(bool native_mesh) {
         const std::string why = cost_mb == load_default::kCostDied
                                     ? std::string("a start before the title began here and did not reach the title")
                                     : std::to_string(ram_mb) + " MB of RAM has no room for every listed program before the title (" +
-                                          std::to_string(cost_mb ? cost_mb : mkwvk::ram_budget::kStartMb) +
+                                          std::to_string(cost_mb ? cost_mb : lsvk::ram_budget::kStartMb) +
                                           (cost_mb ? " MB at this install's last such start" : " MB: none measured here") + ")";
         logf("vk: longshot_load_start.txt (%s) not followed: %s (ram_budget.h, %s; program_load Start: before the title all "
              "the same)", kind == load_default::Marker::kLacked ? "listed pipelines in no cache" : "first uses waited for loads",
@@ -520,7 +520,7 @@ void programs_load_decide(bool native_mesh) {
             }
         }
         start_by_marker = ram_mb != 0 && !(on_windows && kind == load_default::Marker::kWaits);
-        start_room_mb = mkwvk::ram_budget::plan(ram_mb, 0, false).room_mb;
+        start_room_mb = lsvk::ram_budget::plan(ram_mb, 0, false).room_mb;
     }
     load_mode.store(c.create ? 1 : 0, std::memory_order_release);
     logf("vk: programs are loaded %s: %s (program_load, RX_VK_LOAD=create or start, says which)",
@@ -1138,4 +1138,4 @@ void descriptor_arrays_log(const char* when) {
     for (const std::string& line : lines) logf("%s", line.c_str());
 }
 
-} // namespace mkwvk
+} // namespace lsvk

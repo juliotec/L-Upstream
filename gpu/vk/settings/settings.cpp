@@ -4,7 +4,7 @@
 #include "settings/internal.h"
 #include "settings/settings_apply.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 Options opts;
 
@@ -21,7 +21,7 @@ unsigned upscalers_available() {
 int upscaler() { return fsr3_wanted() ? (int)ur::FSR3 : temporal_spatial() ? temporal_row() : temporal_mode(); }
 bool dlss5_offered() { return dlss_nr_offered(); }   // (vk_dlss.cpp: its DLL looked for once a run)
 bool dlss5_model_offered() { return dlss_nr_model_offered(); }   // (vk_dlss.cpp: an RTX 50 with both of DLSS 5's files)
-/// The Output resolution's live preview under way: the game asked the renderer for it (MkwVkRenderer.
+/// The Output resolution's live preview under way: the game asked the renderer for it (LsVkRenderer.
 /// output_preview) and has not answered or seen it end. The rows that change the output's shape or the preview's path
 /// wait for it (row_fixed)
 bool preview_busy() { return output_preview_seconds() != 0; }
@@ -237,14 +237,14 @@ int apply_settings_snapshot(const LsSettings* now, const LsSettings* at_start) {
     return 1;
 }
 
-// ---- (longshot) the game side, through MkwVkHost (vk_api.h, version 49): its settings by key, the colour vision mode the
+// ---- (longshot) the game side, through LsVkHost (vk_api.h, version 49): its settings by key, the colour vision mode the
 // menu's palette follows (settings/options.h's "the game side") ----
 namespace {
 /// The game side's table, or nullptr while there is none
-const MkwVkHost* game_side() { return host && host->game_setting_count && host->game_setting_row ? host : nullptr; }
+const LsVkHost* game_side() { return host && host->game_setting_count && host->game_setting_row ? host : nullptr; }
 /// The game's setting of this key now, nullptr for none
 const GameSettingRow* game_row_now(const char* key) {
-    const MkwVkHost* g = game_side();
+    const LsVkHost* g = game_side();
     if (!g || !key) return nullptr;
     const int n = g->game_setting_count();
     for (int i = 0; i < n; i++)
@@ -253,13 +253,13 @@ const GameSettingRow* game_row_now(const char* key) {
 }
 } // namespace
 bool game_setting_value(const char* key, int* out) {
-    const MkwVkHost* g = game_side();
+    const LsVkHost* g = game_side();
     if (!g || !game_row_now(key)) return false;
     *out = g->game_setting_get(key);
     return true;
 }
 void game_setting_store(const char* key, int value) {
-    if (const MkwVkHost* g = game_side(); g && g->game_setting_set) g->game_setting_set(key, value);
+    if (const LsVkHost* g = game_side(); g && g->game_setting_set) g->game_setting_set(key, value);
 }
 int colour_vision_mode() {
     // (the Colour vision mod's setting: its output effect corrects the picture, and the Insert menu, drawn after every
@@ -268,4 +268,4 @@ int colour_vision_mode() {
     return game_setting_value("colour_vision", &mode) && mode >= 1 && mode <= 3 ? mode : 0;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

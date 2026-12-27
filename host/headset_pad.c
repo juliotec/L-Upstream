@@ -12,7 +12,7 @@
 #include "headset_pad.h"
 #include "stick_filter.h"   /* (hos_filter_stick, stick_max) */
 
-int hos_headset_read(MkwVkHeadsetPad *out);           /* host/rx_backend.c */
+int hos_headset_read(LsVkHeadsetPad *out);           /* host/rx_backend.c */
 void hos_headset_vibrate(float left, float right);   /* host/rx_backend.c */
 void hos_stick_range(int percent, int32_t v[4]);      /* host/nn_hid.c */
 
@@ -27,7 +27,7 @@ static unsigned hands_seen;   /* (their hands there at that read, bit 0 left, 1 
 int hos_headset_pads(uint64_t *raw, int32_t stick[4]) {
     static uint32_t pulled;   /* (unguarded, as pads_read's own statics are: one reader at a time in practice) */
     static int said = -1;
-    MkwVkHeadsetPad p;
+    LsVkHeadsetPad p;
     const int live = headset_on() && hos_headset_read(&p) && (p.hand[0].active || p.hand[1].active);
     if (live != said) {
         if (live || said > 0) hos_log("hid: VR controllers %s", live ? "in use, as a pad" : "gone");
@@ -70,7 +70,7 @@ int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell) 
    the renderer's 200 ms (their input stale) is no reason to let every pad's held input go */
 int hos_headset_live(void) {
     static int64_t seen_ns;   /* (when they were last there; any thread: atomic) */
-    MkwVkHeadsetPad p;
+    LsVkHeadsetPad p;
     if (!headset_on()) return 0;
     const int64_t now = hos_now_ns();
     if (hos_headset_read(&p) && (p.hand[0].active || p.hand[1].active)) {
@@ -84,7 +84,7 @@ int hos_headset_live(void) {
 /* (prompts.c hos_pad_device, prompts_face.c Auto's face; any thread) whether the controllers there now are laid out as
    a gamepad (hs_gamepad_layout) */
 int hos_headset_gamepad(void) {
-    MkwVkHeadsetPad p;
+    LsVkHeadsetPad p;
     return headset_on() && hos_headset_read(&p) && hs_gamepad_layout(&p);
 }
 
@@ -95,7 +95,7 @@ int hos_headset_gamepad(void) {
    poll is doing. After the headset itself was late 100 to 200 ms, a read before the poll's next reading gets none, once */
 int hos_headset_aim_live(int hand, int64_t pose_ns) {
     const int aim = headset_on() ? HOS_SETTING(headset_aim_hand, 2) - 1 : -1;
-    MkwVkHeadsetPad p;
+    LsVkHeadsetPad p;
     if (aim < 0 || aim > 1 || hand != aim || !hos_headset_read(&p) || !p.hand[aim].aimed) return 0;
     const int64_t age = p.time_ns - pose_ns;
     return age >= 0 && age <= 100000000;
@@ -115,7 +115,7 @@ int hos_headset_motion(int64_t now, float accel[3], float gyro[3], float *dt_out
     static int have, last_hand = -1;
     static HsSmooth smooth;
     const int hand = headset_on() ? HOS_SETTING(headset_aim_hand, 2) - 1 : -1;
-    MkwVkHeadsetPad p;
+    LsVkHeadsetPad p;
     *dt_out = 0;
     if (hand < 0 || hand > 1 || !hos_headset_read(&p) || !p.hand[hand].aimed) {
         have = 0;

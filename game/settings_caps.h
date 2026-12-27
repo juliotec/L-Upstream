@@ -1,7 +1,7 @@
 /* What the renderer alone knows, for the game's settings (#2434): its capabilities (what this PC can run, which the area
    mods' declarations name in "needs" and "choiceNeeds", and the lists "choicesFrom" names) and its status (what it does
    now). The game owns every setting and their values (game/settings_abi.h, LsSettings); the renderer reports these
-   through MkwVkRenderer.capabilities and .renderer_status (gpu/vk/vk_api.h, version 71), takes the game's actions through
+   through LsVkRenderer.capabilities and .renderer_status (gpu/vk/vk_api.h, version 71), takes the game's actions through
    .renderer_action and lists a mod's screen effects through .renderer_effects (version 74), and the game reads them through
    host_sys::settings_link. Hand-written: host-sys's settings_link.rs mirrors it, and its tests hold the two together
    and LS_CAP_*'s order to api::settings::decl::CAPABILITIES. */
@@ -260,7 +260,7 @@ enum {
     LS_ACTION_OPEN = 9         /* the menu opened, as its key opens it (settingsHost.open); nothing when it is open; taken by the
                                   game itself, never the renderer */
 };
-/* (MkwVkRenderer.output_preview's op, version 76) the Output resolution's live preview, which the game drives */
+/* (LsVkRenderer.output_preview's op, version 76) the Output resolution's live preview, which the game drives */
 enum {
     LS_PREVIEW_REQUEST = 1,   /* asked for, of w x h: 1 taken (the renderer and the host can stage it now), 0 not */
     LS_PREVIEW_SECONDS = 2,   /* -1 waiting, positive the seconds left to keep it, -2 ended (shown, then over), 0 none or
@@ -281,15 +281,15 @@ typedef struct LsRendererAction {
 #define LS_FX_WHY_BYTES 128
 /* One of a mod's screen effects as the renderer runs it, in the order they run */
 typedef struct LsEffectStatus {
-    uint8_t point;        /* where it runs: gpu/vk/mod_gfx.h MKWVK_FX_BEFORE_UPSCALE ... */
+    uint8_t point;        /* where it runs: gpu/vk/mod_gfx.h LSVK_FX_BEFORE_UPSCALE ... */
     uint8_t on;           /* the mod's switch */
     uint8_t player_on;    /* the player's switch */
-    uint8_t state;        /* MKWVK_FX_WAITING, _RUNNING, _STOPPED, _UNSUPPORTED (mod_gfx.h) */
+    uint8_t state;        /* LSVK_FX_WAITING, _RUNNING, _STOPPED, _UNSUPPORTED (mod_gfx.h) */
     uint32_t gpu_us;      /* its GPU time a frame, in microseconds, 0 not measured */
     char why[LS_FX_WHY_BYTES];   /* why it is stopped or not drawn, "" none (English, cut to fit) */
 } LsEffectStatus;
 
-/* Save my pipeline list (MkwVkRenderer.pipeline_list): the renderer writes its list out and says what it alone knows;
+/* Save my pipeline list (LsVkRenderer.pipeline_list): the renderer writes its list out and says what it alone knows;
    the game makes and saves the zip (longshot-game pipeline_share.rs). Texts UTF-8, NUL-ended */
 typedef struct LsPipelineList {
     uint32_t size;          /* sizeof(LsPipelineList) */
@@ -305,7 +305,7 @@ typedef struct LsPipelineList {
     int32_t hdr;            /* 0 off, 1 Expanded, 2 Native */
 } LsPipelineList;
 
-/* (#2434) The start-up screen as the renderer has it now (MkwVkRenderer.startup_view, version 78): the game side draws it
+/* (#2434) The start-up screen as the renderer has it now (LsVkRenderer.startup_view, version 78): the game side draws it
    (longshot-game screens/startup.rs, on UI). Its texts are in the menu's language already, UTF-8, NUL-ended */
 typedef struct LsStartupView {
     uint32_t size;            /* sizeof(LsStartupView) */
@@ -325,7 +325,7 @@ typedef struct LsStartupView {
     char menu_lang[16];       /* the menu's language now (its BCP-47 code, as LsRendererStatus.menu_lang): always filled */
 } LsStartupView;
 
-/* (#2434) The frame statistics a mod reads (MkwVkRenderer.frame_stats, version 79; longshot/stats, permission stats.read):
+/* (#2434) The frame statistics a mod reads (LsVkRenderer.frame_stats, version 79; longshot/stats, permission stats.read):
    what the FPS counter showed, measured only while a mod asks (detail, LS_STATS_*: what is measured is the most asked
    within the last second). The renderer writes them four times a second, the graph's columns sixty times */
 #define LS_STATS_FPS 1         /* the frame rate */
@@ -338,7 +338,7 @@ typedef struct LsStartupView {
 #define LS_STATS_RT_PARTS 3    /* fps_stats.h RenderPart */
 #define LS_STATS_DEV_LINES 11  /* fps_stats.h DevLine */
 #define LS_STATS_COLUMNS 64    /* the graph's 4 s, a column each 62.5 ms */
-#define LS_STATS_SAMPLES 4096  /* MkwVkRenderer.frame_samples (version 87): the most frames one read gives */
+#define LS_STATS_SAMPLES 4096  /* LsVkRenderer.frame_samples (version 87): the most frames one read gives */
 typedef struct LsStatsColumn {
     int64_t at_ns;            /* its slowest frame's present (the frame's own id while it scrolls by), 0 none */
     float ms;                 /* that frame's time, 0 none */
@@ -380,7 +380,7 @@ typedef struct LsFrameStats {
     int64_t slot_ns;          /* the newest column's slot's start on the host's clock (hos_now_ns), ns; 0 none: column i's
                                  slot starts (LS_STATS_COLUMNS - 1 - i) slots of 62.5 ms before it */
 } LsFrameStats;
-/* (MkwVkRenderer.frame_samples, version 87: longshot/stats history's raw frames) Each frame is an LsStatsColumn: at_ns its
+/* (LsVkRenderer.frame_samples, version 87: longshot/stats history's raw frames) Each frame is an LsStatsColumn: at_ns its
    present on the host's clock (hos_now_ns), ms present to present, its parts and the render thread's when measured
    (Breakdown), marked: it built shaders or left draws out */
 

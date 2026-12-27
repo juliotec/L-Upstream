@@ -37,7 +37,7 @@
 #include "setting_text.h"
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 std::atomic<bool> gpu_clock_adapting{false};
 
@@ -466,4 +466,4 @@ bool gpu_clock_probe(bool) { return false; }
 void gpu_clock_device_created(bool) {}
 #endif
 
-} // namespace mkwvk
+} // namespace lsvk

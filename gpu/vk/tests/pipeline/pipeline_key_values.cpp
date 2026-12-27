@@ -8,7 +8,7 @@
 #include <array>
 #include <random>
 
-namespace mkwvk {
+namespace lsvk {
 struct NvnState {   // (the fields the key reads)
     nvn_blend_st blend[8]{};
     nvn_color_st color{};
@@ -29,7 +29,7 @@ struct Info {
     std::array<uint8_t, 8> frag_color_components{};
 };
 }
-namespace mkwvk {
+namespace lsvk {
 struct Stage { VkShaderStageFlagBits vk_stage = VK_SHADER_STAGE_VERTEX_BIT; Shader::Info info; };
 struct Program { uint64_t key = 0, variant = 0; bool mesh = false, fallback = false; std::vector<Stage> stages; };
 struct Texture;
@@ -38,7 +38,7 @@ struct Texture;
 struct { bool eds3_blend = false, eds3_polygon = false, eds3_clamp = false, eds3_a2c = false; } dev;
 #include "cut/key_draw.inc"
 }
-using namespace mkwvk;
+using namespace lsvk;
 
 struct Case {   // (an ordinary program's draw into one RGBA8 target with D24S8, every dynamic state)
     uint64_t key = 0x0123456789ABCDEF, variant = 0xFEDCBA9876543210;

@@ -1,4 +1,4 @@
-/* A thread stack at Windows' commit limit (#1772), around mkw_glue.c's commit waits and the handlers hos_commit_init
+/* A thread stack at Windows' commit limit (#1772), around host_glue.c's commit waits and the handlers hos_commit_init
    registers from them: the process fills a Job object's commit limit and a thread grows a reserved 64 MB stack.
    stack_commit.cpp runs each case in its own process. */
 #define WIN32_LEAN_AND_MEAN

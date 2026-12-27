@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* (longshot) macOS: Metal's shader cache in a folder the caller chooses (RX_VK_METAL_CACHE_DIR). The host asks for it at its
    start (host/hos_main.c main, through host/posix/darwin_vulkan.c) and the renderer has it checked once its device is made
-   (MkwVkHost.metal_cache_check). The process's calls are passed in, so tests/test_metal_cache_dir.py runs this with made-up
+   (LsVkHost.metal_cache_check). The process's calls are passed in, so tests/test_metal_cache_dir.py runs this with made-up
    Metal and CoreFoundation calls.
 
    MoltenVK compiles every pipeline with Metal, and Metal keeps what it compiled in a file cache of its own: by default

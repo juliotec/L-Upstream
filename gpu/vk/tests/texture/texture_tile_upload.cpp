@@ -6,17 +6,17 @@
 #include "texdecode/texdecode.h"
 #include "std_all.h"
 #include <random>
-namespace texture_tiles = mkwvk::texture_tiles;
+namespace texture_tiles = lsvk::texture_tiles;
 using texture_tiles::unswizzle;
-namespace texdecode = mkwvk::texdecode;
-namespace mkwvk::texdecode {
+namespace texdecode = lsvk::texdecode;
+namespace lsvk::texdecode {
 unsigned fallback_calls;
 bool counted_deswizzle(std::span<uint8_t> linear, std::span<const uint8_t> swizzled, uint32_t bpb, uint32_t width, uint32_t height,
                        uint32_t depth, uint32_t tile_h, uint32_t tile_d) {
   ++fallback_calls;
   return deswizzle(linear, swizzled, bpb, width, height, depth, tile_h, tile_d);
 }
-}  // namespace mkwvk::texdecode
+}  // namespace lsvk::texdecode
 unsigned refusals;
 void texdecode_refused(const char*, const char*) { ++refusals; }
 #define deswizzle counted_deswizzle

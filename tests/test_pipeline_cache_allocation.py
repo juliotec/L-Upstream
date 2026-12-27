@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
         CHECK(fstat(sparse_fd, &sparse) == 0 && sparse.st_size == (off_t)capacity);
         CHECK(close(sparse_fd) == 0);
 
-        auto output = mkwvk::PipelineCacheFile::writable(path, capacity);
+        auto output = lsvk::PipelineCacheFile::writable(path, capacity);
         CHECK(!output.empty() && output.size() == capacity);
         std::filesystem::path temporary;
         for (const auto& entry : std::filesystem::directory_iterator(area)) {
@@ -68,13 +68,13 @@ int main(int argc, char** argv) {
         CHECK(reserved.st_blocks > empty.st_blocks);
         CHECK(reserved.st_blocks >= (blkcnt_t)((capacity + 511) / 512));
         {
-            auto old = mkwvk::PipelineCacheFile::read(path, valid);
+            auto old = lsvk::PipelineCacheFile::read(path, valid);
             CHECK(!old.empty() && old.data()[63] == 42);
         }
         std::memset(output.data(), 90, capacity);
         CHECK(output.publish(capacity));
         CHECK(stat(path.c_str(), &published) == 0 && published.st_size == (off_t)capacity);
-        auto read = mkwvk::PipelineCacheFile::read(path, [](const uint8_t* head, uint64_t n) {
+        auto read = lsvk::PipelineCacheFile::read(path, [](const uint8_t* head, uint64_t n) {
             return n == capacity && head[0] == 90;
         });
         CHECK(!read.empty() && read.data()[capacity - 1] == 90);
@@ -95,15 +95,15 @@ int main(int argc, char** argv) {
         limited = original;
         limited.rlim_cur = 4096;
         CHECK(setrlimit(RLIMIT_FSIZE, &limited) == 0);
-        auto refused = mkwvk::PipelineCacheFile::writable(path, capacity);
+        auto refused = lsvk::PipelineCacheFile::writable(path, capacity);
         CHECK(refused.empty() && refused.data() == nullptr && refused.size() == 0 && !refused.rejected());
         CHECK(setrlimit(RLIMIT_FSIZE, &original) == 0);
         CHECK(sigaction(SIGXFSZ, &previous, nullptr) == 0);
         {
-            auto old = mkwvk::PipelineCacheFile::read(path, valid);
+            auto old = lsvk::PipelineCacheFile::read(path, valid);
             CHECK(!old.empty() && old.data()[63] == 42);
         }
-        auto retry = mkwvk::PipelineCacheFile::writable(path, capacity);
+        auto retry = lsvk::PipelineCacheFile::writable(path, capacity);
         CHECK(!retry.empty() && retry.size() == capacity && retry.reset());
         std::puts("{\"limitBytes\":4096,\"refusedEmpty\":true,\"oldOutputPreserved\":true,\"retryPassed\":true}");
     }

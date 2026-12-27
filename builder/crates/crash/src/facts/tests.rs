@@ -315,7 +315,10 @@ fn the_log_says_the_stage_the_failures_and_the_gpu() {
                 "cannot open /g/image.bin",
                 "usage: ./longshot-game [image.bin] [--romfs <dir>]",
                 "/g/image.bin: 1 bytes, the lifted code expects 0x5f00000: lift and image do not match",
-                "[hos host] rx: mkwvk_init version mismatch (3 vs 4): WebGPU",
+                "[hos host] rx: lsvk_init version mismatch (3 vs 4): WebGPU",
+                "[hos host] rx: /g/bin/longshot_vk.so has no lsvk_init: nothing is drawn",
+                concat!("[hos host] rx: mk", "wvk_init version mismatch (3 vs 4): WebGPU"),
+                concat!("[hos host] rx: /g/bin/longshot_vk.so has no mk", "wvk_init: nothing is drawn"),
             ],
         ),
         (

@@ -35,7 +35,7 @@
 #include "settings/settings.h"   // (settings_start: image_block_mb, image_prealloc_blocks)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
 
-namespace mkwvk {
+namespace lsvk {
 
 VmaAllocator vma;
 
@@ -536,7 +536,7 @@ void reap_tell(std::chrono::steady_clock::time_point now) {
     reap_peak_count = reap_queue.size(), reap_peak_bytes = reap_held();
 }
 void reaper() {
-    SetThreadDescription(GetCurrentThread(), L"mkw_vk reaper");
+    SetThreadDescription(GetCurrentThread(), L"ls_vk reaper");
     std::unique_lock lk(reap_mu);
     for (;;) {
         reap_cv.wait(lk, [] { return !reap_queue.empty() && !compact_in_pass && !pass_waiting; });
@@ -1341,4 +1341,4 @@ bool system_heap_usage(uint64_t* used, uint64_t* budget) {
     return dev.memory_budget && t != 0;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

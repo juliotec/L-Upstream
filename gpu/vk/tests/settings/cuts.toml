@@ -10,10 +10,10 @@ parts = [{between = ["hw.integrated = ", "\n    for (uint32_t i = 0; i < dev.mem
 name = "Steam's flag makes a handheld of a discrete card"
 replace = [["(deck && atoi(deck) == 1 && hw.integrated)", "(deck && atoi(deck) == 1)"]]
 
-# (batch 22) mkwvk_init's start, up to the instance: the settings taken before load_global
+# (batch 22) lsvk_init's start, up to the instance: the settings taken before load_global
 [init_body_head]
 source = "gpu/vk/vk_main.cpp"
-between = ["static const MkwVkRenderer* init_body(const MkwVkHost* h) {", "    if (!create_instance()) {"]
+between = ["static const LsVkRenderer* init_body(const LsVkHost* h) {", "    if (!create_instance()) {"]
 
 [[init_body_head.mutant]]
 name = "the host's settings not taken before load_global"
@@ -27,18 +27,18 @@ replace = [["const LsSettings* at_start = host->game_settings_at_start();", "con
 
 [[init_body_head.mutant]]
 name = "a pre-pause host is accepted with incompatible UI frames"
-replace = [["h->version != MKWVK_API_VERSION", "h->version != MKWVK_API_VERSION && h->version != MKWVK_API_VERSION + 1"]]
+replace = [["h->version != LSVK_API_VERSION", "h->version != LSVK_API_VERSION && h->version != LSVK_API_VERSION + 1"]]
 
 # (ui_output_abi: the same start for its version check alone, so init_body_head's settings mutants stay settings_before_start's)
 [init_body_version]
 source = "gpu/vk/vk_main.cpp"
-between = ["static const MkwVkRenderer* init_body(const MkwVkHost* h) {", "    if (!create_instance()) {"]
+between = ["static const LsVkRenderer* init_body(const LsVkHost* h) {", "    if (!create_instance()) {"]
 
 [[init_body_version.mutant]]
 name = "a host of another version accepted"
-replace = [["h->version != MKWVK_API_VERSION", "h->version != MKWVK_API_VERSION && h->version != MKWVK_API_VERSION + 1"]]
+replace = [["h->version != LSVK_API_VERSION", "h->version != LSVK_API_VERSION && h->version != LSVK_API_VERSION + 1"]]
 
-# (ui_output_abi: the host's load of the renderer library, which refuses a renderer of an older MkwUiOutput)
+# (ui_output_abi: the host's load of the renderer library, which refuses a renderer of an older LsUiOutput)
 [load_vulkan]
 source = "host/rx_backend.c"
-between = ["static const MkwVkRenderer *load_vulkan(const char *dll) {", "\nint rx_start(void *hwnd) {"]
+between = ["static const LsVkRenderer *load_vulkan(const char *dll) {", "\nint rx_start(void *hwnd) {"]

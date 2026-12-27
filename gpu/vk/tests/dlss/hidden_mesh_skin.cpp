@@ -10,7 +10,7 @@ using VkFormat = int;
 constexpr VkFormat VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122;
 using VkQueryPool = void*;
 #define VK_NULL_HANDLE nullptr
-namespace mkwvk {
+namespace lsvk {
 struct Texture { int id; };
 #include "cut/hm_skinned_draw.inc"
 ;
@@ -70,8 +70,8 @@ static void draw_part(const NvnState& s, const Program& p, const DrawArgs& d, co
 #include "cut/hm_draw_part.inc"
     temporal_note_skinned_draw(skinned);
 }
-} // namespace mkwvk
-using namespace mkwvk;
+} // namespace lsvk
+using namespace lsvk;
 
 // A synthetic scene draw with vertex attributes in stream 0 and vertex-stage uniform buffers in bindings 1, 3 and 4.
 struct Va { uint32_t fmt, offset; };

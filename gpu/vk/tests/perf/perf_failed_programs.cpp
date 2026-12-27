@@ -6,7 +6,7 @@
 #include "gpu/vk/perf_report.h"
 #include "std_all.h"
 
-namespace pr = mkwvk::perf_report;
+namespace pr = lsvk::perf_report;
 
 /* stand-ins for what the renderer gives perf_report.cpp: its translation counts (vk_shader.cpp shader_stats: the failed,
    and of them the programs that did not translate, the networks left out being the rest), the swapchain's generation and

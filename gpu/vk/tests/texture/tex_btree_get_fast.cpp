@@ -6,12 +6,12 @@
 #include <random>
 #include "gpu_write_history.h"
 #include "cut/tex_btree_header.inc"
-namespace mkwvk {
+namespace lsvk {
 struct Texture {
     uint32_t id = 0;
 };
-}  // namespace mkwvk
-using namespace mkwvk;
+}  // namespace lsvk
+using namespace lsvk;
 #define EXPECT(x) REQUIRE_MESSAGE((x), #x)
 static uint64_t ref_gpu_owned_since(const std::map<uint64_t, std::pair<uint64_t, uint64_t>>& m,
                                     uint64_t gpu, uint64_t n) {

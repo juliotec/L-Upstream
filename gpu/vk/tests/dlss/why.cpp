@@ -8,7 +8,7 @@
 #include <string_view>
 #include "gpu/vk/dlss_checks.h"
 #include <regex>
-using namespace mkwvk;
+using namespace lsvk;
 namespace fs = std::filesystem;
 #include "cut/dlss_why_enum.inc"
 std::atomic<int> g_why{-1};

@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk::work_trail {
+namespace lsvk::work_trail {
 
 constexpr uint32_t kOps = 1u << 15;     // (~8 frames of a heavy area's draws; at most 3 or 4 are ever on their way)
 constexpr uint32_t kParts = 1u << 8;    // (more than the recordings' slots, so every unfinished one is here)
@@ -261,4 +261,4 @@ inline std::string mesh_line(const Trail& t, bool lost, bool ok, uint64_t now) {
     return line;
 }
 
-}   // namespace mkwvk::work_trail
+}   // namespace lsvk::work_trail

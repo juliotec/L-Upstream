@@ -4,7 +4,7 @@
 #include "check.h"
 #include "source_text.h"
 #include "gpu/vk/present_depth.h"
-using namespace mkwvk::present_depth;
+using namespace lsvk::present_depth;
 
 
 constexpr int64_t kMs = 1000000;

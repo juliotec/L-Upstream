@@ -13,11 +13,11 @@ why = "the player is told so too"
 # (the controllers: the host finds the renderer's two exports by the names the renderer gives them)
 [[rule]]
 file = "host/rx_backend.c"
-has = ['GetProcAddress(m, "mkwvk_headset_pad")', 'GetProcAddress(m, "mkwvk_headset_rumble")']
+has = ['GetProcAddress(m, "lsvk_headset_pad")', 'GetProcAddress(m, "lsvk_headset_rumble")']
 why = "the host looks the headset's controllers up by name when the back end loads"
 [[rule]]
 file = "gpu/vk/vk_headset_controls.cpp"
-has = ["int mkwvk_headset_pad(MkwVkHeadsetPad* out) {", "void mkwvk_headset_rumble(float left, float right) {",
+has = ["int lsvk_headset_pad(LsVkHeadsetPad* out) {", "void lsvk_headset_rumble(float left, float right) {",
        "            hc::aim_usable(l.locationFlags)) {"]
 why = "the renderer exports them under the names the host looks up, and a controller aims only while its orientation is tracked"
 [[rule]]
@@ -59,11 +59,11 @@ why = "the start's eye-size ask looks for the loader where the renderer does: th
 # (Third person: the head's pose to the game's camera, and which pose each picture was drawn with, back to the headset)
 [[rule]]
 file = "host/rx_backend.c"
-has = ['GetProcAddress(m, "mkwvk_headset_head")', 'GetProcAddress(m, "mkwvk_headset_drawn")']
+has = ['GetProcAddress(m, "lsvk_headset_head")', 'GetProcAddress(m, "lsvk_headset_drawn")']
 why = "the host looks Third person's two exports up by name when the back end loads"
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"
-has = ["int mkwvk_headset_head(MkwVkHeadsetHead* out) {", "void mkwvk_headset_drawn(uint64_t pose, float p00, float p11) {",
+has = ["int lsvk_headset_head(LsVkHeadsetHead* out) {", "void lsvk_headset_drawn(uint64_t pose, float p00, float p11) {",
        "s.shown_posed = pose_of(p.head.pose, hp);"]
 why = "the renderer exports them under the names the host looks up, and a picture keeps the pose it came with"
 [[rule]]

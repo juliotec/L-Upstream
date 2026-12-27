@@ -21,7 +21,7 @@ std::mutex vw_mu;
 std::map<uint64_t, uint64_t> vw;
 std::map<int, std::unique_ptr<Texture>> textures;
 std::multimap<uint64_t, Texture*> by_gpu;
-mkwvk::PageMarks<(1ull << 39 >> 12), (1ull << 16)> vw_ever;
+lsvk::PageMarks<(1ull << 39 >> 12), (1ull << 16)> vw_ever;
 void retire_cancel_remapped(uint64_t, uint64_t) {}
 bool flushable(const Texture&) { return true; }
 uint64_t memory_generation() { return 5; }

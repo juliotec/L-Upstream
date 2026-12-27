@@ -9,7 +9,7 @@
 #include <vulkan/vulkan.h>
 #include "std_all.h"
 #include "gpu/vk/fault_place.h"
-namespace fault_place = mkwvk::fault_place;
+namespace fault_place = lsvk::fault_place;
 static std::vector<std::string> logs;
 static void logf(const char* format, ...) {
     char line[1024];

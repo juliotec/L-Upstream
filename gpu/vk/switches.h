@@ -24,7 +24,7 @@
 #include <cstring>
 #include <string>
 
-namespace mkwvk::switches {
+namespace lsvk::switches {
 
 enum class Kind { diag, tune, kill, attempt, hw, player };
 inline const char* kind_name(Kind k) {
@@ -139,4 +139,4 @@ template <class Log> int report(const char* const* env, Log log) {
     return n_set;
 }
 
-} // namespace mkwvk::switches
+} // namespace lsvk::switches

@@ -1,6 +1,6 @@
 """The quick reads of a sample file, each printed to the terminal (scripts/perf.py stacks, threads, renderer).
 
-stacks    one thread's samples (HOS_SAMPLE=<thread> + HOS_SAMPLE_FILE, host/mkw_glue.c): a line of module+offset frames a
+stacks    one thread's samples (HOS_SAMPLE=<thread> + HOS_SAMPLE_FILE, host/host_glue.c): a line of module+offset frames a
           sample, leaf first. The functions by inclusive share (in the stack at all) and self share (the leaf), and the leaf
           modules.
 threads   an all-thread file (HOS_SAMPLE_ALL; a profile folder's all.txt; HOS_SLOW_FRAMES' files): every 2 ms each guest and
@@ -10,7 +10,7 @@ threads   an all-thread file (HOS_SAMPLE_ALL; a profile folder's all.txt; HOS_SL
           share; for the instants when no game thread runs (the frame waits on something outside the game's CPU work): what
           each serial thread waits in and what the renderer's threads do; for the instants when the main thread is blocked:
           how many game threads run and the functions they are in.
-renderer  an all-thread file: for the renderer's threads (named mkw_vk...), the share of samples running
+renderer  an all-thread file: for the renderer's threads (named ls_vk...), the share of samples running
           (leaf in Longshot or the GPU driver), and the functions by inclusive and self share of the running samples.
 """
 import collections, itertools, os, stat
@@ -97,7 +97,7 @@ def threads(path, names, top=25):
         print("  %5.1f%%  %s" % (100.0 * c / seen[th], th))
 
     def is_game(th):
-        return not th.startswith("mkw_vk")
+        return not th.startswith(samples.RENDERER)
 
     idle = [t for t in ticks.values() if not any(r for th, (r, _) in t.items() if is_game(th))]
     print("-- no game thread running: %.1f%% of instants" % (100.0 * len(idle) / max(1, n)))
@@ -151,7 +151,7 @@ def renderer(path, names, top=40):
     incl, self_ = collections.Counter(), collections.Counter()
     nrun = 0
     for _, th, st in samples.records(path):
-        if not th.startswith("mkw_vk"):
+        if not th.startswith(samples.RENDERER):
             continue
         frames = st.split(";")
         seen[th] += 1
@@ -173,4 +173,3 @@ def renderer(path, names, top=40):
     print("-- self")
     for k, c in self_.most_common(top):
         print("  %5.1f%%  %s" % (100.0 * c / max(1, nrun), k[:90]))
-

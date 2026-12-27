@@ -11,7 +11,7 @@
 #include "vk_state.h"
 #include "vk_texture.h"
 
-namespace mkwvk::tex_desc_memo {
+namespace lsvk::tex_desc_memo {
 
 constexpr size_t kSets = 2048;
 constexpr size_t kWays = 4;
@@ -370,4 +370,4 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
     st.ssbo_mru[set] = w;
 }
 
-} // namespace mkwvk::tex_desc_memo
+} // namespace lsvk::tex_desc_memo

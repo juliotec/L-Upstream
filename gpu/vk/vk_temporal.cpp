@@ -130,7 +130,7 @@
 #include "vk_reactive.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 namespace ur = upscaler_rows;
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);   // (vk_draw.cpp, RX_VK_CHECKPOINTS)
@@ -2323,7 +2323,7 @@ bool temporal_scene_size(uint32_t width, uint32_t height) {
                                         s.out_h.load(std::memory_order_relaxed));
 }
 
-MkwVkJitter temporal_jitter_sample() {
+LsVkJitter temporal_jitter_sample() {
     static const bool off = env_switch("RX_VK_DLSS_JITTER") == 0;
     static const bool fsr3_off = env_switch("RX_VK_FSR_JITTER") == 0;   // (longshot: FSR 3.1's own switch, on the chain too)
     State& s = st();
@@ -2335,7 +2335,7 @@ MkwVkJitter temporal_jitter_sample() {
 }
 
 uint32_t temporal_jitter_size(int axis) {
-    const MkwVkJitter sample = temporal_jitter_sample();
+    const LsVkJitter sample = temporal_jitter_sample();
     return axis == 2 ? sample.phases : axis ? sample.height : sample.width;
 }
 
@@ -2611,7 +2611,7 @@ bool temporal_scene_depth_is(const Texture* depth) {
 }
 
 void temporal_note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float wide) {
-    const MkwVkJitter j = temporal_jitter_sample();   // (its own lock, not mu)
+    const LsVkJitter j = temporal_jitter_sample();   // (its own lock, not mu)
     State& s = st();
     std::lock_guard lk(s.mu);
     if (s.cam_takes == s.tie_seen) return;   // (this draw did not take the scene camera: the key stays as the draw that did left it)
@@ -3853,4 +3853,4 @@ bool temporal_vrs_inputs(uint64_t frame, uint32_t rw, uint32_t rh, TemporalVrsIn
     return true;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

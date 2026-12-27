@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 Options opts;
 
@@ -85,11 +85,11 @@ const std::vector<SettingsApplier>& settings_appliers() { return applier_list();
 bool starting() { return hooks::start; }
 } // namespace settings_reg
 
-} // namespace mkwvk
+} // namespace lsvk
 
 namespace {
 
-using namespace mkwvk;
+using namespace lsvk;
 int failures = 0;
 
 void need(bool ok, const char* what) {

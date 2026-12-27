@@ -5,7 +5,7 @@
 
 #include "vk_rt.h"
 
-namespace mkwvk::rt::di {
+namespace lsvk::rt::di {
 
 /// The row is on and global illumination with it (rt_di_policy.h active): the term has a way into the lit programs
 bool wanted();
@@ -27,4 +27,4 @@ void inject(VkCommandBuffer cmd, const Frame& frame);
 /// Once a frame, at the game's present: the status line comes every 600 frames (RX_VK_RT_LOG)
 void present();
 
-}  // namespace mkwvk::rt::di
+}  // namespace lsvk::rt::di

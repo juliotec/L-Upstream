@@ -28,7 +28,7 @@ static void cleanup_cases(const std::filesystem::path& parent) {
 #ifndef _WIN32
     const auto link=root/"longshot_vk_pipelines.bin.tmp-a2B3c4";CHECK(symlink(target.c_str(),link.c_str())==0);
 #endif
-    CHECK(mkwvk::PipelineCacheFile::cleanup_temporaries(folder)==2);
+    CHECK(lsvk::PipelineCacheFile::cleanup_temporaries(folder)==2);
     CHECK((!fs::exists(abandoned)&&!fs::exists(play)));
     for(const auto& p:{young,other,malformed,suffix,published,directory,target,hard})CHECK(fs::exists(p));
 #ifndef _WIN32
@@ -36,32 +36,32 @@ static void cleanup_cases(const std::filesystem::path& parent) {
 #endif
     std::set<fs::path> before;for(const auto& entry:fs::directory_iterator(root))before.insert(entry.path());
     const auto bytes=published.u8string();const std::string destination(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-    auto writer=mkwvk::PipelineCacheFile::writable(destination,128);CHECK(!writer.empty());
+    auto writer=lsvk::PipelineCacheFile::writable(destination,128);CHECK(!writer.empty());
     fs::path live;for(const auto& entry:fs::directory_iterator(root))if(!before.count(entry.path()))live=entry.path();
     CHECK(!live.empty());fs::last_write_time(live,old);
-    CHECK((mkwvk::PipelineCacheFile::cleanup_temporaries(folder)==0&&fs::exists(live)));
+    CHECK((lsvk::PipelineCacheFile::cleanup_temporaries(folder)==0&&fs::exists(live)));
     memset(writer.data(),42,128);CHECK(writer.publish(64));
     CHECK((!fs::exists(live)&&fs::file_size(published)==64));
     CHECK(fs::last_write_time(published)>old+std::chrono::hours(24));
-    CHECK(mkwvk::PipelineCacheFile::cleanup_temporaries(folder)==0);
+    CHECK(lsvk::PipelineCacheFile::cleanup_temporaries(folder)==0);
 }
 TEST_CASE("a cache file written, read, replaced and cleaned up") {
     TempDir tmp;
     const std::string dir = tmp.path.string();
     std::string path=dir+"/owned-\xC3\xA9-cache.bin";
     auto valid=[](const uint8_t* h,uint64_t n){return n==128 && h[0]==42;};
-    CHECK(mkwvk::PipelineCacheFile::read(path,valid).empty());
-    CHECK(!mkwvk::PipelineCacheFile::read(path,valid).rejected());
+    CHECK(lsvk::PipelineCacheFile::read(path,valid).empty());
+    CHECK(!lsvk::PipelineCacheFile::read(path,valid).rejected());
     {
-        auto out=mkwvk::PipelineCacheFile::writable(path,256);CHECK(!out.empty());
+        auto out=lsvk::PipelineCacheFile::writable(path,256);CHECK(!out.empty());
         memset(out.data(),42,256);CHECK(!out.publish(257));CHECK(out.publish(128));
     }
     {
-        auto in=mkwvk::PipelineCacheFile::read(path,valid);CHECK(in.size()==128);
+        auto in=lsvk::PipelineCacheFile::read(path,valid);CHECK(in.size()==128);
         for(size_t i=0;i<in.size();++i)CHECK(in.data()[i]==42);
-        {auto abandoned=mkwvk::PipelineCacheFile::writable(path,512);CHECK(!abandoned.empty());memset(abandoned.data(),99,512);}
+        {auto abandoned=lsvk::PipelineCacheFile::writable(path,512);CHECK(!abandoned.empty());memset(abandoned.data(),99,512);}
         auto moved=std::move(in);CHECK(in.empty());CHECK(moved.size()==128);
-        auto replaced=mkwvk::PipelineCacheFile::writable(path,256);CHECK(!replaced.empty());memset(replaced.data(),43,256);
+        auto replaced=lsvk::PipelineCacheFile::writable(path,256);CHECK(!replaced.empty());memset(replaced.data(),43,256);
 #if defined(_WIN32)
         CHECK(!replaced.publish(128)); // Windows refuses replacing an active mapped destination.
 #else
@@ -70,33 +70,33 @@ TEST_CASE("a cache file written, read, replaced and cleaned up") {
         CHECK(moved.data()[0]==42); // Existing view retains old bytes.
     }
 #if defined(_WIN32)
-    CHECK(!mkwvk::PipelineCacheFile::read(path,valid).empty());
-    {auto retry=mkwvk::PipelineCacheFile::writable(path,128);CHECK(!retry.empty());memset(retry.data(),43,128);CHECK(retry.publish(128));}
+    CHECK(!lsvk::PipelineCacheFile::read(path,valid).empty());
+    {auto retry=lsvk::PipelineCacheFile::writable(path,128);CHECK(!retry.empty());memset(retry.data(),43,128);CHECK(retry.publish(128));}
 #endif
-    CHECK(mkwvk::PipelineCacheFile::read(path,valid).empty());
-    CHECK(mkwvk::PipelineCacheFile::read(path,valid).rejected());
+    CHECK(lsvk::PipelineCacheFile::read(path,valid).empty());
+    CHECK(lsvk::PipelineCacheFile::read(path,valid).rejected());
     auto current=[](const uint8_t* h,uint64_t n){return n==128&&h[0]==43;};
-    CHECK(!mkwvk::PipelineCacheFile::read(path,current).empty());
-    CHECK(mkwvk::PipelineCacheFile::writable(path,0).empty());
-    CHECK(mkwvk::PipelineCacheFile::read(dir,current).empty());
+    CHECK(!lsvk::PipelineCacheFile::read(path,current).empty());
+    CHECK(lsvk::PipelineCacheFile::writable(path,0).empty());
+    CHECK(lsvk::PipelineCacheFile::read(dir,current).empty());
 #if !defined(_WIN32)
     {
-        auto mapped=mkwvk::PipelineCacheFile::read(path,current);CHECK(!mapped.empty());
+        auto mapped=lsvk::PipelineCacheFile::read(path,current);CHECK(!mapped.empty());
         CHECK(unlink(path.c_str())==0);CHECK(mapped.data()[127]==43);
     }
-    CHECK(mkwvk::PipelineCacheFile::read(path,current).empty());
-    {auto restored=mkwvk::PipelineCacheFile::writable(path,128);CHECK(!restored.empty());memset(restored.data(),43,128);CHECK(restored.publish(128));}
+    CHECK(lsvk::PipelineCacheFile::read(path,current).empty());
+    {auto restored=lsvk::PipelineCacheFile::writable(path,128);CHECK(!restored.empty());memset(restored.data(),43,128);CHECK(restored.publish(128));}
     std::string link=path+".link";CHECK(symlink(path.c_str(),link.c_str())==0);
-    {auto linked=mkwvk::PipelineCacheFile::read(link,current);CHECK((linked.size()==128&&linked.data()[127]==43));}
+    {auto linked=lsvk::PipelineCacheFile::read(link,current);CHECK((linked.size()==128&&linked.data()[127]==43));}
     CHECK(unlink(link.c_str())==0);
     std::string pipe=path+".pipe";CHECK(mkfifo(pipe.c_str(),0600)==0);
-    CHECK(mkwvk::PipelineCacheFile::read(pipe,current).empty());CHECK(unlink(pipe.c_str())==0);
+    CHECK(lsvk::PipelineCacheFile::read(pipe,current).empty());CHECK(unlink(pipe.c_str())==0);
     CHECK(chmod(path.c_str(),0640)==0);
-    {auto saved=mkwvk::PipelineCacheFile::writable(path,128);CHECK(!saved.empty());memset(saved.data(),43,128);CHECK(saved.publish(128));}
+    {auto saved=lsvk::PipelineCacheFile::writable(path,128);CHECK(!saved.empty());memset(saved.data(),43,128);CHECK(saved.publish(128));}
     struct stat mode{};CHECK((stat(path.c_str(),&mode)==0&&(mode.st_mode&0777)==0640));
     const mode_t previous=umask(0077);
     const std::string fresh=path+".private";
-    {auto saved=mkwvk::PipelineCacheFile::writable(fresh,128);CHECK(!saved.empty());memset(saved.data(),43,128);CHECK(saved.publish(128));}
+    {auto saved=lsvk::PipelineCacheFile::writable(fresh,128);CHECK(!saved.empty());memset(saved.data(),43,128);CHECK(saved.publish(128));}
     umask(previous);CHECK((stat(fresh.c_str(),&mode)==0&&(mode.st_mode&0777)==0600));
 #endif
     size_t leaked=0;

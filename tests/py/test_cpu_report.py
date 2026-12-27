@@ -64,9 +64,9 @@ ELF_GAME_MAP = """             VMA              LMA     Size Align Out     In   
 """
 ELF_VK_MAP = """             VMA              LMA     Size Align Out     In      Symbol
              1000             1000     2000    16 .text
-             1000             1000     2000    16         longshot_vk.so.lto.vk_vk_draw.o:(.text._ZN5mkwvk4drawEv)
-             1000             1000     1000     1                 _ZN5mkwvk4drawEv
-             2000             2000     1000     1                 _ZN5mkwvk5otherEv
+             1000             1000     2000    16         longshot_vk.so.lto.vk_vk_draw.o:(.text._ZN4lsvk4drawEv)
+             1000             1000     1000     1                 _ZN4lsvk4drawEv
+             2000             2000     1000     1                 _ZN4lsvk5otherEv
 """   # (its first row a page in: a segment of headers alone before it, the image's base still 0)
 # (the Rust builder's objects: a hot function's piece, the indirect-call helper of its runtime, a mod body's cold part by its name alone,
 # a lifted unit's symbol by its object alone, a float helper emitted into a lifted unit)
@@ -255,7 +255,7 @@ class Helpers(unittest.TestCase):
         n = rep.Names(str(lm))
         got = {f: n.of(f)[4] for f in ("longshot+1010", "longshot-game+2010", "longshot_vk.so+1010", "libc.so.6+101b",
                                        "libc.so.6+2040", "libc.so.6+3045", "longshot+4010")}
-        want = {"longshot+1010": "f_80001000", "longshot-game+2010": "hos_cv_sleep", "longshot_vk.so+1010": "_ZN5mkwvk4drawEv",
+        want = {"longshot+1010": "f_80001000", "longshot-game+2010": "hos_cv_sleep", "longshot_vk.so+1010": "_ZN4lsvk4drawEv",
                 "libc.so.6+101b": "syscall", "libc.so.6+2040": "memcpy", "libc.so.6+3045": "__nptl_death_event",
                 "longshot+4010": "[longshot-game .plt]"}
         if got != want:

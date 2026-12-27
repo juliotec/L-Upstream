@@ -8,8 +8,8 @@
 #include "std_all.h"
 
 #include "cut/thr_rule.inc"
-using namespace mkwvk::threaded;
-namespace threaded = mkwvk::threaded;
+using namespace lsvk::threaded;
+namespace threaded = lsvk::threaded;
 
 // ---- usable_cores on stand-ins: the affinity mask, GetLogicalProcessorInformation, usable_cpus
 typedef uintptr_t DWORD_PTR, ULONG_PTR;
@@ -78,7 +78,7 @@ static bool hook() {
 }
 
 // ---- the menu's threaded_choice, cut, on stand-ins (the row, the cores, the pools' mirrors)
-namespace mkwvk {
+namespace lsvk {
 struct LsSettings { int threaded_rendering = 0; };
 static LsSettings start_settings;
 static const LsSettings& settings_start() { return start_settings; }
@@ -99,7 +99,7 @@ static void logf(const char* f, ...) {
     va_end(ap);
 }
 #include "cut/thr_choice.inc"
-} // namespace mkwvk
+} // namespace lsvk
 
 TEST_CASE("the rule: both threads from 4 cores, the recorder thread alone below, On and Off the player's word") {
     CHECK((AUTO == 0 && ON == 1 && OFF == 2));
@@ -274,11 +274,11 @@ TEST_CASE("the menu's threaded_choice: Auto's safety gates and the mirrors, run"
         CHECK(in_child([&] {
                   for (const char* g : {"RX_VK_CAPTURE", "RX_VK_LOW_SPEC", "RX_VK_DUMP", "RX_VK_BENCH"}) unsetenv(g);
                   if (k.gate) setenv(k.gate, k.value, 1);
-                  mkwvk::start_settings.threaded_rendering = k.setting;
-                  mkwvk::fake_cores = k.cores, mkwvk::fake_mirrors = k.mirrors, mkwvk::fake_deck = k.deck;
-                  const Choice& c = mkwvk::threaded_choice();
-                  std::printf("render=%d recorder=%d asked=%d\n", (int)c.render_thread, (int)c.recorder_thread, mkwvk::mirrors_asked);
-                  return c.render_thread == (bool)k.render && c.recorder_thread == (bool)k.recorder && mkwvk::mirrors_asked == k.asked ? 0 : 1;
+                  lsvk::start_settings.threaded_rendering = k.setting;
+                  lsvk::fake_cores = k.cores, lsvk::fake_mirrors = k.mirrors, lsvk::fake_deck = k.deck;
+                  const Choice& c = lsvk::threaded_choice();
+                  std::printf("render=%d recorder=%d asked=%d\n", (int)c.render_thread, (int)c.recorder_thread, lsvk::mirrors_asked);
+                  return c.render_thread == (bool)k.render && c.recorder_thread == (bool)k.recorder && lsvk::mirrors_asked == k.asked ? 0 : 1;
               }, &out) == 0);
         INFO(out);
         CHECK(src_count(out, "LOG: vk: Threaded rendering: ") == 1);

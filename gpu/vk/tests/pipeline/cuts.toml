@@ -202,7 +202,7 @@ replace = [["ask ? &cold : nullptr", "nullptr"]]
 # (batch 11: the job queues, and what a failed shader or pipeline job leaves behind)
 [jobs_queue]
 source = "gpu/vk/vk_jobs.cpp"
-between = ["namespace mkwvk {\nnamespace {", "} // namespace mkwvk"]
+between = ["namespace lsvk {\nnamespace {", "} // namespace lsvk"]
 
 [[jobs_queue.mutant]]
 name = "jobs_wait runs a queued job and leaves it in the queue for a worker"

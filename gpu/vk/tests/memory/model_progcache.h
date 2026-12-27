@@ -1,5 +1,5 @@
 // The program cache's stand-ins (a Vulkan with counted modules, the disk files, zstd) its checks compile vk_progcache.cpp's
-// cut functions over; include it, then the cuts, then close namespace mkwvk.
+// cut functions over; include it, then the cuts, then close namespace lsvk.
 #pragma once
 #include "std_all.h"
 #include <cstddef>
@@ -61,7 +61,7 @@ namespace fallback_lanes {
 inline bool spirv_lane_free(const uint32_t*, size_t) { return false; }
 }
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Dev {
     uintptr_t device = 1;

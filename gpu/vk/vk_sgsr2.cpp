@@ -25,7 +25,7 @@
 #include "shaders/sgsr2_upscale_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 
 /// The passes' push constants (each shader's Params)
@@ -293,4 +293,4 @@ bool sgsr2_supported() { return dev.device && dev.push_descriptor && vkCmdPushDe
 
 const TemporalEngine* sgsr2_engine() { return &kEngine; }
 
-} // namespace mkwvk
+} // namespace lsvk

@@ -9,7 +9,7 @@
 #include "perf_op.h"
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Texture;
 
@@ -52,4 +52,4 @@ void perf_bench_release();   // (bench_frame, on the replay thread once its last
 /// Once that recording is done: the copy's 64-bit FNV-1a, 0 when none was made
 uint64_t perf_bench_read();
 
-} // namespace mkwvk
+} // namespace lsvk

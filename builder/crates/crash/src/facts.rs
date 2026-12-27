@@ -243,8 +243,9 @@ impl LogFacts {
         if line.starts_with("cannot open ")
             || line.starts_with("usage: ")
             || has(": lift and image do not match")
-            || has("] rx: mkwvk_init version mismatch")
-            || has(" has no mkwvk_init")
+            // (lsvk_init, and the name it had before in an older log)
+            || has("vk_init version mismatch")
+            || (has(" has no ") && has("vk_init"))
         {
             self.files = true;
         }
@@ -275,7 +276,7 @@ impl LogFacts {
         }
         if has("] mem: Windows is out of memory")
             || has("] mem: out of memory (RAM and swap)")
-            // (the host's out-of-memory FATAL, host/mkw_glue.c alloc_gave_up: alone at Linux's Rust end, which waits
+            // (the host's out-of-memory FATAL, host/host_glue.c alloc_gave_up: alone at Linux's Rust end, which waits
             // for no line, when another thread claimed the line above and had not written it yet)
             || has("] FATAL: out of memory (RAM plus ")
             || after("] mem: commit of ").is_some_and(|a| a.contains(" failed (error "))

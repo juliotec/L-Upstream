@@ -1262,7 +1262,7 @@ static void cmd_option_get(int ci, const JDoc *d, int req, const char *id) {
     reply_end(c, &b);
 }
 static void cmd_turf_stats(Conn *c, const char *id) {
-    MkwVkTurfStats stats;
+    LsVkTurfStats stats;
     Buf b = {0};
     reply_start(&b, id, 1);
     if (G.game->turf_stats && G.game->turf_stats(&stats))
@@ -2644,15 +2644,15 @@ extern volatile int64_t hos_present_count;   /* (display.c, posix/display_sdl.c:
 const char *rx_describe(void);
 int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *height);
 int rx_control_picture(HosControlPicture *out);
-int rx_control_state(char *out, size_t cap);   /* (rx_backend.c: MkwVkRenderer.control_state) */
+int rx_control_state(char *out, size_t cap);   /* (rx_backend.c: LsVkRenderer.control_state) */
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx);
 int rx_control_shot_pair(const char *path, int64_t after,
                          int (*done)(void*, int64_t, int, const char*), void *ctx);
 int rx_control_game_setting(int index, HosControlSetting *out);   /* (rx_backend.c: game.h's game_setting_*) */
 int rx_control_game_setting_set(const char *key, int value, HosControlSetting *out);
-int rx_control_setting(int index, HosControlSetting *out);   /* (rx_backend.c: MkwVkSetting's fields) */
+int rx_control_setting(int index, HosControlSetting *out);   /* (rx_backend.c: LsVkSetting's fields) */
 int rx_control_setting_set(const char *key, int value, HosControlSetting *out);
-int rx_control_turf_stats(MkwVkTurfStats *out);
+int rx_control_turf_stats(LsVkTurfStats *out);
 int hos_mem_region(uint64_t addr, uint64_t size);           /* (hos_mem.c) */
 uint8_t *hos_guest_base(void);                              /* (rx_backend.c) */
 void hos_mark_written(const void *p, uint64_t n);          /* (hos_mem.c: the GPU mirror picks the pages up) */

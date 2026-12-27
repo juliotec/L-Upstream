@@ -7,7 +7,7 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace rl = mkwvk::rt_lights;
+namespace rl = lsvk::rt_lights;
 
 namespace {
 bool near(float a, float b, float eps = 1e-5f) { return std::fabs(a - b) <= eps * std::max(1.0f, std::fabs(b)); }

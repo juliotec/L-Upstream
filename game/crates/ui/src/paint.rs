@@ -200,7 +200,7 @@ pub struct PaintCx<'a> {
     pub editor: Option<(u32, &'a mut Editor)>,
     /// The caret shows this present.
     pub caret_on: bool,
-    /// The controller's glyphs (`MkwUiInput.glyphs`).
+    /// The controller's glyphs (`LsUiInput.glyphs`).
     pub glyphs: u32,
     /// The tab keys' names the keys' prompts and a hosted page's banner show ("Q R" on a US keyboard).
     pub tab_keys: &'a str,

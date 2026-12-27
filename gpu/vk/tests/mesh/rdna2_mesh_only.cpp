@@ -15,7 +15,7 @@ Device choose(unsigned vendor, unsigned device, int mesh_mode, const char* setti
     Device dev{{vendor, device}};
     const struct { bool bufferDeviceAddress; } f12{can_address};
     const auto env_on = [no_fallback](const char*) { return no_fallback; };
-    mkwvk::test_settings().task_mesh_fallback = !setting ? 0 : setting[0] == '1' ? 2 : 1;
+    lsvk::test_settings().task_mesh_fallback = !setting ? 0 : setting[0] == '1' ? 2 : 1;
 #include "cut/mesh_rdna2_setup.inc"
     return dev;
 }

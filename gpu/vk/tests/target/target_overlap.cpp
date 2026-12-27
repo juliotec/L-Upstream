@@ -3,7 +3,7 @@
 #include "check.h"
 #include "gpu/vk/target_overlap.h"
 #include "std_all.h"
-namespace mkwvk {
+namespace lsvk {
 struct Texture {
   uint64_t gpu = 0, guest_size = 0, last_frame = 0, last_written = 0, first_render_frame = 1;
   bool gpu_written = true;
@@ -31,10 +31,10 @@ static bool dead(uint64_t lo, uint64_t hi, const std::vector<Span>& newer) {
   ;
   return drawn_over_shifted(&all[0]);
 }
-}  // namespace mkwvk
+}  // namespace lsvk
 
 TEST_CASE("a transient target drawn over from a shifted start is dead") {
-  using mkwvk::dead;
+  using lsvk::dead;
   const uint64_t size = 768ull * 432 * 8, a = 0x10005db1600, b = a + 0x128200, e = a + size, s16 = size / 16;
   CHECK(dead(a, e, {{b, b + size, 101}}));
   CHECK(dead(b, b + size, {{a, e, 101}}));
@@ -56,14 +56,14 @@ TEST_CASE("a transient target drawn over from a shifted start is dead") {
   CHECK_FALSE(dead(a, a + 64 * 1024, {{a - 5 * 1024, a + 5 * 1024, 101}, {a - 2 * 1024, a + 4 * 1024, 101}}));
   // RX_VK_TARGET_LAYERS_OVER: the 3072 x 3072 x 3 D16 shadow cascades made again 0x2600 along
   const uint64_t c = 3072ull * 3072 * 2 * 3, c0 = 0x1000093c200, c1 = c0 - 0x2600;
-  mkwvk::layers_of_first = 3;
+  lsvk::layers_of_first = 3;
   CHECK_FALSE(dead(c0, c0 + c, {{c1, c1 + c, 101}}));
-  mkwvk::layers_over = true;
+  lsvk::layers_over = true;
   CHECK(dead(c0, c0 + c, {{c1, c1 + c, 101}}));
   CHECK(dead(c0, c0 + 8 * 4096, {{c0 - 4096, c0 + 7 * 4096, 101}}));
   CHECK_FALSE(dead(c0, c0 + 8 * 4096, {{c0 - 4096, c0 + 7 * 4096 - 1, 101}}));
   CHECK_FALSE(dead(c0, c0 + c, {{c0 - 4096, c0 + c / 3, 101}}));
   CHECK_FALSE(dead(c0, c0 + c, {{c1, c1 + c, 100}}));
-  mkwvk::layers_of_first = 1;
+  lsvk::layers_of_first = 1;
   CHECK(dead(a, a + 8 * 4096, {{a + 7 * 4096, a + 20 * 4096, 101}}));
 }

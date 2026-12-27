@@ -6,7 +6,7 @@
 #include "gpu/vk/work_trail.h"
 #include "src_rules.h"
 #include "std_all.h"
-using namespace mkwvk::work_trail;
+using namespace lsvk::work_trail;
 
 static std::string name(char kind, uint64_t key) { return std::string("other ") + kind + std::to_string(key); }
 static std::vector<std::string> lost_report(const Trail& t, bool ok, uint64_t now) { return report(t, true, ok, now, false, name); }

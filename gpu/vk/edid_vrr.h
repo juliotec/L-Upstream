@@ -12,7 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace mkwvk::edid_vrr {
+namespace lsvk::edid_vrr {
 
 struct Range {
     int min_hz = 0, max_hz = 0;   // (min 0: none. max 0 with a min: no top of its own, the video mode's)
@@ -40,4 +40,4 @@ inline Range hdmi_forum(const uint8_t* e, size_t n) {
     return {};
 }
 
-}  // namespace mkwvk::edid_vrr
+}  // namespace lsvk::edid_vrr

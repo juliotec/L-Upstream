@@ -1,7 +1,7 @@
 // (longshot) A texture of the game's BNTX files, level 0, made RGBA8 on the CPU: the input picture of an upscale recipe's job
 // (the game side's textures, game/crates/longshot-game textures.rs, through host/rx_backend.c's hos_texture_decode;
-// docs/modding/textures.md#upscale-recipes). Looked up by name (mkwvk_texture_decode, gpu/vk/vk_api.h): it needs no
-// Vulkan and no mkwvk_init, and runs on the caller's thread.
+// docs/modding/textures.md#upscale-recipes). Looked up by name (lsvk_texture_decode, gpu/vk/vk_api.h): it needs no
+// Vulkan and no lsvk_init, and runs on the caller's thread.
 //
 // The Switch 2's block-linear layout and ASTC are texdecode's (gpu/vk/texdecode: the renderer's own CPU paths). BC1 to BC5
 // and BC7 are decoded here, by the D3D block compression rules (S3TC's BC1 to BC3, RGTC's BC4 and BC5, BPTC's BC7 with its
@@ -241,7 +241,7 @@ __declspec(dllexport)
 #else
 __attribute__((visibility("default")))
 #endif
-int mkwvk_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2, const void* data,
+int lsvk_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2, const void* data,
                          uint64_t size, uint8_t* rgba) {
     const Form f = form_of(format);
     if (f.kind == NONE) return 0;
@@ -255,12 +255,12 @@ int mkwvk_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint3
     } catch (...) {
         return -1;
     }
-    if (!mkwvk::texdecode::deswizzle(linear, std::span<const uint8_t>((const uint8_t*)data, (size_t)size), f.bpb, cols, rows, 1,
+    if (!lsvk::texdecode::deswizzle(linear, std::span<const uint8_t>((const uint8_t*)data, (size_t)size), f.bpb, cols, rows, 1,
                                      block_height_log2, 0))
         return -1;
     const size_t out_bytes = (size_t)width * height * 4;
     if (f.kind == ASTC)   // (an error block decodes magenta, as astcenc's: still a picture)
-        return mkwvk::texdecode::astc_decode(linear, width, height, 1, f.bw, f.bh, false, std::span<uint8_t>(rgba, out_bytes)) < 0
+        return lsvk::texdecode::astc_decode(linear, width, height, 1, f.bw, f.bh, false, std::span<uint8_t>(rgba, out_bytes)) < 0
                    ? -1 : 1;
     if (f.kind == PLAIN) {
         for (uint64_t i = 0, n = (uint64_t)width * height; i < n; i++) {

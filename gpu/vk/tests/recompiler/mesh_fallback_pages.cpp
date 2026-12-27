@@ -95,8 +95,8 @@ TEST_CASE("only the fallback's task and mesh stages take the table for mesh_fall
     const char* suffix[] = {"", "2", "3"};
     for (int i = 0; i < 3; i++) {
         char base[96], bytes[96];
-        std::snprintf(base, sizeof base, "kGuestPagesBase%s = 0x%llxull;", suffix[i], (unsigned long long)mkwvk::kPageWindows[i].base);
-        std::snprintf(bytes, sizeof bytes, "kGuestPagesBytes%s = %lluull << 30;", suffix[i], (unsigned long long)(mkwvk::kPageWindows[i].bytes >> 30));
+        std::snprintf(base, sizeof base, "kGuestPagesBase%s = 0x%llxull;", suffix[i], (unsigned long long)lsvk::kPageWindows[i].base);
+        std::snprintf(bytes, sizeof bytes, "kGuestPagesBytes%s = %lluull << 30;", suffix[i], (unsigned long long)(lsvk::kPageWindows[i].bytes >> 30));
         need(emit, base, "the shader's page table windows are not the ones vk_memory.cpp writes");
         need(emit, bytes, "the shader's page table windows are not the ones vk_memory.cpp writes");
     }

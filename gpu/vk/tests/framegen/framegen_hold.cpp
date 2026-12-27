@@ -5,7 +5,7 @@
 #include "self_run.h"
 #include "std_all.h"
 #include "gpu/vk/framegen_route.h"
-namespace framegen_route = mkwvk::framegen_route;
+namespace framegen_route = lsvk::framegen_route;
 struct { int framegen; } opts;
 struct { bool offscreen = false; } dev;
 struct { bool failed = false; } fg;

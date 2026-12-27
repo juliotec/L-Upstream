@@ -6,7 +6,7 @@
 
 #define NEED(name, ...) CHECK_MESSAGE((__VA_ARGS__), name)
 
-namespace di = mkwvk::rt_di;
+namespace di = lsvk::rt_di;
 
 TEST_CASE("rt di") {
     // the bit: it needs global illumination's

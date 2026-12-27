@@ -58,24 +58,24 @@ class ApiVersion(unittest.TestCase):
             (root / "gpu" / "vk").mkdir(parents=True)
             (root / "game").mkdir()
             api = root / "gpu" / "vk" / "vk_api.h"
-            guard = b"#ifndef MKWVK_API_VERSION\r\n#define MKWVK_API_VERSION 0u\r\n#endif\r\n"   # (the header's own form)
+            guard = b"#ifndef LSVK_API_VERSION\r\n#define LSVK_API_VERSION 0u\r\n#endif\r\n"   # (the header's own form)
             api.write_bytes(b'#include "../../game/caps.h"\r\n#include <stdint.h>\r\n' + guard)
             (root / "game" / "caps.h").write_bytes(b"typedef struct Caps { int a; } Caps;\n")
             self.assertEqual(rb.api_headers(root), ["game/caps.h", "gpu/vk/vk_api.h"])
-            self.assertEqual(rb.api_define(root), "-DMKWVK_API_VERSION=0xc8d7ce39u")
+            self.assertEqual(rb.api_define(root), "-DLSVK_API_VERSION=0x390d98c9u")
             api.write_bytes(b'#include "../../game/caps.h"\n#include <stdint.h>\n' + guard.replace(b"\r\n", b"\n"))
-            self.assertEqual(rb.api_define(root), "-DMKWVK_API_VERSION=0xc8d7ce39u")   # (line ends aside)
+            self.assertEqual(rb.api_define(root), "-DLSVK_API_VERSION=0x390d98c9u")   # (line ends aside)
             (root / "game" / "caps.h").write_bytes(b"typedef struct Caps { int a, b; } Caps;\n")
-            self.assertNotEqual(rb.api_define(root), "-DMKWVK_API_VERSION=0xc8d7ce39u")
+            self.assertNotEqual(rb.api_define(root), "-DLSVK_API_VERSION=0x390d98c9u")
 
     def test_a_tree_from_before_the_hash_takes_its_own_number(self):
-        # (main before this change: #define MKWVK_API_VERSION 108, no #ifndef; its renderer says 108, its bench must too)
+        # (main before this change: #define LSVK_API_VERSION 108, no #ifndef; its renderer says 108, its bench must too)
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "gpu" / "vk").mkdir(parents=True)
-            (Path(d) / "gpu" / "vk" / "vk_api.h").write_text("#define MKWVK_API_VERSION 108   /* (108, ...) */\n")
+            (Path(d) / "gpu" / "vk" / "vk_api.h").write_text("#define LSVK_API_VERSION 108   /* (108, ...) */\n")
             self.assertIsNone(rb.api_define(d))
 
     def test_the_trees_interface_is_vk_api_h_and_what_it_includes(self):
-        self.assertRegex(rb.api_define(rb.ROOT), r"^-DMKWVK_API_VERSION=0x[0-9a-f]{8}u$")   # (this tree: hashed)
+        self.assertRegex(rb.api_define(rb.ROOT), r"^-DLSVK_API_VERSION=0x[0-9a-f]{8}u$")   # (this tree: hashed)
         self.assertEqual(rb.api_headers(rb.ROOT)[-1], "gpu/vk/vk_api.h")
         self.assertIn("game/settings_caps.h", rb.api_headers(rb.ROOT))

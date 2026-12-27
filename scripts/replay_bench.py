@@ -9,7 +9,7 @@ the game".
         [-- <bench options>]
 
 Each side's bench is built from the source tree its renderer was (--src-a, --src-b; default this checkout): a renderer
-takes a host of its own interface only, MKWVK_API_VERSION, the hash of gpu/vk/vk_api.h and the headers it includes.
+takes a host of its own interface only, LSVK_API_VERSION, the hash of gpu/vk/vk_api.h and the headers it includes.
 
 Each run is its own process from an empty folder; A and B alternate. It prints each run's JSON line, then the medians:
 the scene's and the empty frame's replay time, and the replay's time per draw or dispatch: of the fastest frames
@@ -78,18 +78,18 @@ def api_headers(root):
 
 
 def api_define(root):
-    """MKWVK_API_VERSION for the tree at root, as the builder gives it to the game and the renderer
+    """LSVK_API_VERSION for the tree at root, as the builder gives it to the game and the renderer
     (builder/crates/build-compile/src/generated/version.rs, api_define): the first 32 bits of the SHA-256 of
     api_headers' paths and texts, line ends aside, 0 made 1. A bench pairs only with a renderer of the same headers.
     None for a tree from before the hash, whose vk_api.h writes its version as a number and has no #ifndef for the
     builder's define (this tree's has one, round its 0u fallback): its bench takes that number"""
     api = (Path(root) / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8", errors="replace")
-    if not re.search(r"(?m)^#ifndef MKWVK_API_VERSION\b", api):
+    if not re.search(r"(?m)^#ifndef LSVK_API_VERSION\b", api):
         return None
     h = hashlib.sha256()
     for rel in api_headers(root):
         h.update(rel.encode() + b"\0" + (Path(root) / rel).read_bytes().replace(b"\r\n", b"\n") + b"\0")
-    return "-DMKWVK_API_VERSION=0x%08xu" % max(1, int.from_bytes(h.digest()[:4], "big"))
+    return "-DLSVK_API_VERSION=0x%08xu" % max(1, int.from_bytes(h.digest()[:4], "big"))
 
 
 def build(cc, cxx, headers, out, source=None, root=ROOT):

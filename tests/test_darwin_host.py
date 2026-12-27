@@ -108,7 +108,7 @@ def check(args, out):
             if not code:
                 code, _ = cpu.run([*launcher, str(executable)], source, env, target, "host-execute", timeout=30)
                 failures += bool(code)
-                profile_env = dict(env, HOS_PROFILE="1", HOS_THREAD_TIMES="1", HOS_SAMPLE="mkw_vk_fixture",
+                profile_env = dict(env, HOS_PROFILE="1", HOS_THREAD_TIMES="1", HOS_SAMPLE="ls_vk_fixture",
                                    HOS_SAMPLE_FILE=str(target / "single.samples"), HOS_SAMPLE_ALL=str(target / "all.samples"))
                 (target / "all.samples.go").write_text("authored fixture\n", encoding="utf-8")
                 code, _ = cpu.run([*launcher, str(executable), "--profile"], source, profile_env, target, "profile-execute", timeout=15)
@@ -117,7 +117,7 @@ def check(args, out):
                     one = (target / "single.samples").read_text(encoding="utf-8").splitlines()
                     every = (target / "all.samples").read_text(encoding="utf-8").splitlines()
                     good = bool(one) and all("+" in row and ";" in row for row in one)
-                    good = good and any(" mkw_vk_fixture|" in row and ";" in row for row in every)
+                    good = good and any(" ls_vk_fixture|" in row and ";" in row for row in every)
                     print(f"profile_files arch={arch} single_lines={len(one)} all_lines={len(every)} valid={int(good)}", flush=True)
                     failures += not good
         if "darwin_process" in objects and "hos_relaunch" in objects:

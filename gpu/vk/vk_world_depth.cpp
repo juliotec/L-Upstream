@@ -15,7 +15,7 @@
 #include "world_depth.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 namespace {
 namespace wd = world_depth;
 
@@ -167,4 +167,4 @@ bool world_depth_collect(std::vector<std::pair<uint64_t, float>>& out) {
     return true;
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk

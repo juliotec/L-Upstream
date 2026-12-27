@@ -17,7 +17,7 @@
 #include "texel_codec.h"
 #include "program_hooks.h"   // (longshot: program_hooks::Curve)
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Stage {
     int nvn_stage = 0;   // 0 vertex, 1 fragment, 5 compute (what its banks are read for)
@@ -321,7 +321,7 @@ double shader_translate_ms();
 double shader_translate_wait_ms();
 void program_released(const nvn_prog* p);
 /// (longshot) HOS_NVN_PROG_KEEP: at a program's release, on the game's thread, its stages' bytes if a recording may have bound
-/// it (MkwVkHost::nvn_program_bound), read by MkwVkHost::nvn_gpu_snapshot, for the draws after the release (codes_of, cs_layout);
+/// it (LsVkHost::nvn_program_bound), read by LsVkHost::nvn_gpu_snapshot, for the draws after the release (codes_of, cs_layout);
 /// kept: a new entry (unread: its stages that did not read, which have no code); program_kept_drop, at a present, lets them go,
 /// and their code by serial, once no live recording and no queue's state binds them (bound: a queue's state has it bound)
 struct ProgramKept {
@@ -377,4 +377,4 @@ texel_codec::Plan texel_plan(VkFormat native, Shader::ImageFormat declared, bool
 /// The same for a descriptor whose shader has no codec (an array): the format's own view when it can be made, else a zero view
 texel_codec::Plan texel_plan_native(VkFormat native, Shader::ImageFormat declared, bool storage);
 
-} // namespace mkwvk
+} // namespace lsvk

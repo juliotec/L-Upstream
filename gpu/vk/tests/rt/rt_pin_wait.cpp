@@ -2,7 +2,7 @@
 // fps_rt_waited cut from vk_fps.h/.cpp: once asked, with the Breakdown off, by kind, kind -1 not in the lane, one thread only.
 #include "check.h"
 #include "std_all.h"
-namespace mkwvk {
+namespace lsvk {
 namespace fps_stats {
 enum RenderPart { kRtWork, kRtGpu, kRtIdle, kRtParts };
 }
@@ -17,8 +17,8 @@ static bool fps_breakdown_on() { return breakdown; }
 std::atomic<int64_t> rt_wait[fs::kRtParts];
 std::atomic<bool> rt_running{false};
 #include "cut/fps_rt_wait.inc"
-}   // namespace mkwvk
-using namespace mkwvk;
+}   // namespace lsvk
+using namespace lsvk;
 static void wait_ms(int kind, int ms) {
     FpsRtWait w(kind);
     now_ns += ms * 1000000ll;

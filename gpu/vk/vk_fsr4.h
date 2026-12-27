@@ -5,7 +5,7 @@
 // library (such as fsr4-vk's amd_fidelityfx_upscaler_vk.so) in their place.
 #pragma once
 
-namespace mkwvk {
+namespace lsvk {
 
 struct TemporalEngine;
 
@@ -28,7 +28,7 @@ FsrWhy fsr4_why();
 void fsr4_probe();
 /// Prepare the supported FSR 4 pipeline variants during --prepare-shaders, using an offscreen frame.
 void fsr4_prepare_shaders();
-/// The window closing (mkwvk_close_asked, before the pipeline cache's save): the tuned layers' background builds stopped,
+/// The window closing (lsvk_close_asked, before the pipeline cache's save): the tuned layers' background builds stopped,
 /// the one in the driver waited for (10 s at most). Nothing in a build without FSR
 void fsr4_close();
 /// (linux) a Vulkan FSR 4 library is there and records with descriptor buffers: the device has to enable them
@@ -36,4 +36,4 @@ bool fsr4_wants_descriptor_buffer();
 /// FSR 4 as the temporal upscaler's engine (FSR 4 and its native AA on the Upscaler row); nullptr in a build without it
 const TemporalEngine* fsr4_engine();
 
-}  // namespace mkwvk
+}  // namespace lsvk

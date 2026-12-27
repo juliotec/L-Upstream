@@ -135,6 +135,6 @@ TEST_CASE("never a wait, and nothing with no World root") {
     CHECK(src_has(twd.substr(0, twd.find('{') + 80), "{\n    if (!world_depth_wanted() || !in || !out) return;"));
     src_has_all(twd, {"note_output(out, out_level);", "!texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation())", "world_depth_record("});
     src_lacks(twd, {"s.cam.valid = false"});
-    src_has_all(repo_block("gpu/vk/vk_ui.cpp", "void occlusion_tick(const MkwUiFrame* f, bool scene_ok) {"),
+    src_has_all(repo_block("gpu/vk/vk_ui.cpp", "void occlusion_tick(const LsUiFrame* f, bool scene_ok) {"),
                 {"if (!anchors.empty() || !occlusion.empty()) world_depth_publish(anchors);", "if (!occlusion.empty() && world_depth_collect(got))"});
 }

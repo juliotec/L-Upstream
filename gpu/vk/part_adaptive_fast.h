@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace mkwvk::part_adaptive_fast {
+namespace lsvk::part_adaptive_fast {
 
 inline bool is_ascii_space(char c) noexcept {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
@@ -158,6 +158,6 @@ inline bool verify_upload_submit(bool upload_begun, bool uploads_recorded,
     return true;
 }
 
-} // namespace mkwvk::part_adaptive_fast
+} // namespace lsvk::part_adaptive_fast
 
 #endif // LONGSHOT_GPU_VK_PART_ADAPTIVE_FAST_H

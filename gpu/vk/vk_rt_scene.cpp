@@ -117,19 +117,19 @@
 #include "vk_rt_gpu_time.h"   // (RX_VK_RT_LOG: the passes' GPU time, by name)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 // (longshot, a stutter: built through the pipeline cache kept across runs, with the turn and Intel's gate the game's
 // compute pipelines take. Made with none, each pass was compiled again at every start, on the render thread, inside the
 // first frame that wanted it)
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp)
-} // namespace mkwvk
+} // namespace lsvk
 
-namespace mkwvk {
+namespace lsvk {
 uint64_t fallback_records_now();   // (vk_draw.cpp: the mesh fallback's records buffer, the last fallback draw's on this thread)
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
 }
 
-namespace mkwvk::rt {
+namespace lsvk::rt {
 
 // (vk_rt.h's makers' helpers: here, after vk_work.h, as no header calls vkDestroy*)
 TempSetLayout::~TempSetLayout() {
@@ -4712,7 +4712,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
         gpu_time::Span micromap_span(cmd, "rt scene: micromaps");
         full_barrier(cmd, "barrier (rt scene: before the micromaps)");
         checkpoint_mark(cmd, micromaps.size(), 'O');   // (RX_VK_CHECKPOINTS; through vk_work.h: before the boundary, as the build reads it)
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
         mm_build(cmd, (uint32_t)micromaps.size(), micromaps.data());
         note_other_work();   // (not a draw pass's: the next pass starts with the full barrier)
     }
@@ -4736,7 +4736,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
         gpu_time::Span blas_span(cmd, "rt scene: bottom levels built");
         const auto b0 = std::chrono::steady_clock::now();
         checkpoint_mark(cmd, infos.size(), 'L');   // (RX_VK_CHECKPOINTS; through vk_work.h: before the boundary, as the build reads it)
-        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
+        ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
         as_build(cmd, (uint32_t)infos.size(), infos.data(), ranges.data());
         note_other_work();   // (not a draw pass's)
         gpu_time::cpu_add("blas build (recording)", (std::chrono::steady_clock::now() - b0).count());
@@ -4820,7 +4820,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
     tr.primitiveCount = count;
     const VkAccelerationStructureBuildRangeInfoKHR* trp = &tr;
     checkpoint_mark(cmd, count, 'T');   // (RX_VK_CHECKPOINTS; through vk_work.h: before the boundary, as the build reads it)
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
     as_build(cmd, 1, &ti, &trp);
     note_other_work();   // (not a draw pass's)
     full_barrier(cmd, "barrier (rt scene: the top level built)");
@@ -5371,4 +5371,4 @@ void scene_present() {
     }
 }
 
-} // namespace mkwvk::rt
+} // namespace lsvk::rt

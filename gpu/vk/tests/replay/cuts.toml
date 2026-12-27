@@ -89,16 +89,16 @@ replace = [["if (ahead > 0)", "check_ahead(ahead, sizeof(values) / sizeof(values
 # (batch 11: inline GPU writes in stream order)
 [inline_work_note]
 source = "gpu/vk/vk_work.h"
-between = ["extern thread_local uint64_t work_epoch;", "} // namespace mkwvk\n#define MKWVK_CMD0_"]
+between = ["extern thread_local uint64_t work_epoch;", "} // namespace lsvk\n#define LSVK_CMD0_"]
 
 [inline_work_wrappers]
 source = "gpu/vk/vk_work.h"
-parts = [{between = ["#define MKWVK_CMD0_(", "\n\n#define vkCmdPipelineBarrier2"]}, {between = ["#define vkCmdPipelineBarrier2(", "\n"]},
+parts = [{between = ["#define LSVK_CMD0_(", "\n\n#define vkCmdPipelineBarrier2"]}, {between = ["#define vkCmdPipelineBarrier2(", "\n"]},
          {between = ["#define vkCmdCopyBuffer(", "\n"]}, {between = ["#define vkCmdUpdateBuffer(", "\n"]}]
 
 [[inline_work_wrappers.mutant]]
 name = "an inline update is not counted as other work"
-replace = [['(::mkwvk::note_other_work(), MKWVK_GLUE("vkCmdUpdateBuffer"', '(MKWVK_GLUE("vkCmdUpdateBuffer"']]
+replace = [['(::lsvk::note_other_work(), LSVK_GLUE("vkCmdUpdateBuffer"', '(LSVK_GLUE("vkCmdUpdateBuffer"']]
 
 [inline_full_barrier]
 source = "gpu/vk/vk_texture.cpp"
@@ -148,7 +148,7 @@ parts = [{between = ["#define vkWaitForFences(...) ", "\n"]}, {between = ["#defi
 [[gpu_wait_macros.mutant]]
 name = "fence waits counted as timeline waits"
 replace = [["gpu_wait_stats::fences(::vkx::vkWaitForFences, __VA_ARGS__)",
-            "gpu_wait_stats::timed(::mkwvk::gpu_wait_stats::kTimeline, true, ::vkx::vkWaitForFences, __VA_ARGS__)"]]
+            "gpu_wait_stats::timed(::lsvk::gpu_wait_stats::kTimeline, true, ::vkx::vkWaitForFences, __VA_ARGS__)"]]
 
 # (test_occ_report_list: RX_VK_OCC_LIST, a stopped queue's samples-passed reports from a list made at the submit)
 [occ_payload]
@@ -199,7 +199,7 @@ replace = [["    static const int v = [] {\n        const char* e = getenv(\"RX_
 [occ_ahead_refused]
 source = "gpu/vk/vk_replay.cpp"
 between = ["const uint8_t* op_next(const uint8_t* p) {", "nvn_p_wait_event wait_at(const uint8_t* p) {"]
-replace = [["v.reserve(std::max(v.size() + 3,", "if (v.size() && mkwvk::t_new_nothrow) throw std::bad_alloc();\n            v.reserve(std::max(v.size() + 3,"]]
+replace = [["v.reserve(std::max(v.size() + 3,", "if (v.size() && lsvk::t_new_nothrow) throw std::bad_alloc();\n            v.reserve(std::max(v.size() + 3,"]]
 
 [occ_bh]
 source = "gpu/vk/vk_replay.cpp"
@@ -670,7 +670,7 @@ between = ["constexpr int64_t kQueueHoldLongMs = 100;", "const bool rec_queue_ho
 
 [[qhw_watch.mutant]]
 name = "the recorder no longer told of the lock"
-replace = [["    ::mkwvk::rec::queue_lock_event(phase, settles);\n    if (settles && phase == 1", "    if (settles && phase == 1"]]
+replace = [["    ::lsvk::rec::queue_lock_event(phase, settles);\n    if (settles && phase == 1", "    if (settles && phase == 1"]]
 
 [[qhw_watch.mutant]]
 name = "a named call of an earlier hold kept"

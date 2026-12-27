@@ -14,7 +14,7 @@ void logf(const char*, ...) {}
 static void* GetCurrentThread() { return nullptr; }   // (the queue's thread names itself: the shim's call, a stand-in)
 static void SetThreadDescription(void*, const wchar_t*) {}
 using VkBuffer = uintptr_t;
-using mkwvk::NewNothrow;
+using lsvk::NewNothrow;
 struct VmaAllocationT {};
 using VmaAllocation = VmaAllocationT*;
 std::atomic<bool> cap_shutting_down{false};

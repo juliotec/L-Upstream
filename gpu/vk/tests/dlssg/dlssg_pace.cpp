@@ -3,7 +3,7 @@
 // presents on a made-up clock, in nanoseconds
 #include "gpu/vk/dlssg_pace.h"
 #include "std_all.h"
-using namespace mkwvk::dlssg_pace;
+using namespace lsvk::dlssg_pace;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 constexpr int64_t kMs = 1000000, kUs = 1000;
 constexpr int64_t kStart = 5000 * kMs;   // (the clock at the first present)

@@ -230,8 +230,8 @@ public:
 #include "cut/uiv_paint.inc"
 }  // namespace paint
 using namespace paint;
-MkwUiFrame live{0, 2560, 1440};
-const MkwUiFrame* frame = &live;
+LsUiFrame live{0, 2560, 1440};
+const LsUiFrame* frame = &live;
 bool usable() { return true; }
 struct { bool offscreen = false; VkExtent2D swap_extent{}; } dev;
 std::atomic<bool> pause_header_shown{true}, pause_hosted{true};
@@ -257,7 +257,7 @@ void pause_body(const List* body, uint32_t, uint32_t, const float*, Vec4 back, u
 }
 }
 Vec4 picture;
-void draw_batches(List* list, const MkwUiFrame*, uint32_t first, uint32_t) {
+void draw_batches(List* list, const LsUiFrame*, uint32_t first, uint32_t) {
     list->PushClipRect({picture.x, picture.y}, {picture.x + picture.z, picture.y + picture.w}, true);
     list->draw(picture.y + 0.25f * picture.w, picture.x + first * 0.25f * picture.z, first);
     list->PopClipRect();
@@ -322,9 +322,9 @@ TEST_CASE("the capture draws the UI in its own viewport") {
 }
 
 TEST_CASE("an annotated shot maps the pause groups and their clips to the picture, with ordinary UI fitted separately") {
-    MkwUiRoot roots[] = {{1, 1, MKW_UI_ROOT_PAUSE_HEADER}, {0, 1, MKW_UI_ROOT_PAUSE}, {4, 1, MKW_UI_ROOT_PAUSE_FOOTER},
-                         {2, 1, MKW_UI_ROOT_PAUSE_BACK}};
-    MkwUiFrame f{0, 1200, 900};
+    LsUiRoot roots[] = {{1, 1, LS_UI_ROOT_PAUSE_HEADER}, {0, 1, LS_UI_ROOT_PAUSE}, {4, 1, LS_UI_ROOT_PAUSE_FOOTER},
+                         {2, 1, LS_UI_ROOT_PAUSE_BACK}};
+    LsUiFrame f{0, 1200, 900};
     f.roots = roots, f.nroots = 4, f.pause_display = 11;
     dev.swap_extent = {f.width, f.height};
     const auto near = [](float a, float b) { return std::abs(a - b) < 0.001f; };
@@ -376,9 +376,9 @@ TEST_CASE("a sparse headless shot has its own body under its header and footer, 
     const float pic[4] = {0, 0, 640, 360};
     picture = {0, 0, 640, 360};
     dev.swap_extent = {640, 360};
-    MkwUiRoot roots[] = {{'H', 1, MKW_UI_ROOT_PAUSE_HEADER}, {'A', 1, MKW_UI_ROOT_PAUSE}, {'F', 1, MKW_UI_ROOT_PAUSE_FOOTER},
-                         {'K', 1, MKW_UI_ROOT_PAUSE_BACK}};
-    MkwUiFrame f{};
+    LsUiRoot roots[] = {{'H', 1, LS_UI_ROOT_PAUSE_HEADER}, {'A', 1, LS_UI_ROOT_PAUSE}, {'F', 1, LS_UI_ROOT_PAUSE_FOOTER},
+                         {'K', 1, LS_UI_ROOT_PAUSE_BACK}};
+    LsUiFrame f{};
     f.width = 640, f.height = 360, f.roots = roots, f.nroots = 4, f.pause_display = 11;
     const auto render = [&](bool live_frame) {
         List list;

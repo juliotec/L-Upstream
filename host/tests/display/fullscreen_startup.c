@@ -3,7 +3,7 @@
 #include "cut/fsm_common.inc"
 
 int main(void) {
-    MkwVkMonitor list[2]={{"key:A","Panel",1920,1200,HOS_MONITOR_PRIMARY},{"key:B","Wide",3440,1440,0}};
+    LsVkMonitor list[2]={{"key:A","Panel",1920,1200,HOS_MONITOR_PRIMARY},{"key:B","Wide",3440,1440,0}};
     hos_monitor_publish(list,2,0);
     int w=0,h=0;
     CHECK(hos_monitor_main_size(&w,&h) && w==1920 && h==1200);

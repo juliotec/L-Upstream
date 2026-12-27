@@ -145,7 +145,7 @@ inline vec2 subgroupShuffleXor(vec2 v, uint mask) {
 } // namespace vrs_shader_cut
 
 using namespace vrs_shader_cut;
-namespace hdr = mkwvk::vrs_adaptive;
+namespace hdr = lsvk::vrs_adaptive;
 
 static float quantize_unorm8(float x) {
     return std::round(std::clamp(x, 0.0f, 1.0f) * 255.0f) / 255.0f;

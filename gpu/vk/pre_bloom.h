@@ -22,7 +22,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::pre_bloom {
+namespace lsvk::pre_bloom {
 
 constexpr uint32_t kSamplers = 32;   // (a frame's samplers listed: the Market's frame has 6, its bloom's the fifth)
 
@@ -68,4 +68,4 @@ inline Trigger learn(const Frame& f) {
     return t;
 }
 
-} // namespace mkwvk::pre_bloom
+} // namespace lsvk::pre_bloom

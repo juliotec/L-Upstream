@@ -4,7 +4,7 @@
 #include "check.h"
 #include "draw_key.h"
 #include <algorithm>
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("vertex_bind_reuse: the same stream while the pools' generation holds") {
     CHECK(vertex_bind_reuse(0x1000, 64, 3, 0x1000, 64, 3, 1));

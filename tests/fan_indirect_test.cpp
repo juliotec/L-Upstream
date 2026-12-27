@@ -47,7 +47,7 @@ struct Info {
 
 constexpr int NVN_DRAW_PRIMITIVE_QUADS = 0x7;   // (nvn_api.h)
 
-namespace mkwvk {
+namespace lsvk {
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 std::vector<std::string> lines;   // (every log line, with its level)
 void logv(LogLevel level, const char* fmt, va_list ap) {
@@ -235,9 +235,9 @@ void draw_sites(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo,
 }
 #undef SKIP_HERE
 
-}   // namespace mkwvk
+}   // namespace lsvk
 
-using namespace mkwvk;
+using namespace lsvk;
 
 static int checks = 0, failures = 0;
 #define CHECK(c, ...)                                                                                                                  \

@@ -1,7 +1,7 @@
 //! The engine's own texts in the menu's language: what the game draws itself, not a mod (the start-up screen, the menu
 //! frame's prompts, the fallback menu; the FPS counter's are the fps-counter mod's own, #2434). One strings set, `game/strings/<lang>.json`, in the mods'
 //! format (`longshot/i18n`: keyed by the English text), built into the game. The renderer asks through
-//! `MkwVkHost.engine_text` ([`game_engine_text`]); the fallback menu with [`text`]. A text no file has is the English.
+//! `LsVkHost.engine_text` ([`game_engine_text`]); the fallback menu with [`text`]. A text no file has is the English.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CStr, CString, c_char};
@@ -71,7 +71,7 @@ pub fn text(english: &str) -> String {
     text_in(&menu_lang(), english)
 }
 
-/// `MkwVkHost.engine_text`: `english` in `lang` as a C string valid for the run, or `english` itself (never null for a
+/// `LsVkHost.engine_text`: `english` in `lang` as a C string valid for the run, or `english` itself (never null for a
 /// non-null `english`). Any thread.
 ///
 /// # Safety

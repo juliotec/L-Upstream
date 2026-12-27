@@ -7,7 +7,7 @@
 #include "gpu/vk/nvidia_cache_limit.h"
 #include "gpu/vk/pipeline_cache_file.h"
 #include "std_all.h"
-using mkwvk::PipelineCacheFile;
+using lsvk::PipelineCacheFile;
 static std::string case_dir(const char* rel) { return std::string(getenv("CASE_DIR") ? getenv("CASE_DIR") : ".") + "/" + rel; }
 #ifndef _WIN32
 #include "gpu/vk/compute_gate.h"

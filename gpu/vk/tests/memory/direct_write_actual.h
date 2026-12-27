@@ -1,7 +1,7 @@
 // The direct-buffer binding and its write pages as vk_memory.cpp has them (cut), in its order.
 #pragma once
 #include "gpu/vk/page_marks.h"
-using mkwvk::PageMarks;
+using lsvk::PageMarks;
 #include "cut/dw_pages.inc"
 // (async DLSS: a frame's tail, its own stamp and its copies, which a case gives; none: bound in place)
 inline std::atomic<uint64_t> tail_stamp{0};

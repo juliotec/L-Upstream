@@ -17,7 +17,7 @@
 #define SPIRV_PACK_NO_ZSTD   // (blobs kept as they are)
 #include "spirv_pack.h"
 
-namespace mkwvk {
+namespace lsvk {
 struct DiskRecord { int64_t at; size_t size; uint32_t kind; };
 std::string test_cache_dir, test_log;
 bool env_on(const char* name) {
@@ -37,7 +37,7 @@ void logf(const char* fmt, ...) {
 const uint64_t STAMP = 0x5354414d50303031ull;
 uint64_t program_cache_stamp() { return STAMP; }
 #include "cut/progcache_store_record.inc"
-}   // namespace mkwvk
+}   // namespace lsvk
 
 namespace fs = std::filesystem;
 static int run_case(const char* name) {
@@ -48,7 +48,7 @@ static int run_case(const char* name) {
     if (s.put(w, 4) < 0) return std::puts("FAIL: no blob put"), 1;
     return std::printf("store %08x\n", s.id()), 0;
   }
-  using namespace mkwvk;
+  using namespace lsvk;
   test_cache_dir = std::string(getenv("TEST_CACHE")) + "/";
   disk_init();
   std::printf("disk_on %d\nstore_on %d\nstore_id %08x\nstore_folder %s\nkeys %zu\n", disk_on ? 1 : 0, store_on ? 1 : 0,
@@ -90,7 +90,7 @@ static std::string records(uint64_t first_key, int n) {
   }
   return d;
 }
-static std::string cache_file(const fs::path& p, uint32_t id, uint64_t stamp = mkwvk::STAMP, int n = 3) {
+static std::string cache_file(const fs::path& p, uint32_t id, uint64_t stamp = lsvk::STAMP, int n = 3) {
   fs::create_directories(p.parent_path());
   std::string d((const char*)&MAGIC, 4);
   d.append((const char*)&id, 4).append((const char*)&stamp, 8).append(records(0x1000, n));
@@ -246,7 +246,7 @@ TEST_CASE("a recorded store's files deleted (its lock left): the file kept, a wa
   CHECK_FALSE(fs::exists(gone / "spirv.zpack"));   // (no store made in its folder)
   const fs::path fallback = c.cache / "longshot_programs.fallback.bin";
   REQUIRE(fs::is_regular_file(fallback));
-  cache_file(fallback, (uint32_t)std::stoul(o["store_id"], nullptr, 16), mkwvk::STAMP, 2);
+  cache_file(fallback, (uint32_t)std::stoul(o["store_id"], nullptr, 16), lsvk::STAMP, 2);
   CHECK(c.start()["keys"] == "2");
   CHECK(rd(c.bin()) == before);
   CHECK(c.recorded(0x12345678, gone));
@@ -485,10 +485,10 @@ TEST_CASE("the default store, the cache's own: kept, the record names it") {
 TEST_CASE("a translator update: as main, begun from the default store's copy") {
   Case c("translator-update");
   const uint32_t b = c.store(c.def), a = c.store(c.built);
-  cache_file(c.bin(), a, mkwvk::STAMP ^ 1);
+  cache_file(c.bin(), a, lsvk::STAMP ^ 1);
   c.write_record(a, c.built);
   char copy[64];
-  snprintf(copy, sizeof copy, "spirv.pack.programs-%016llx", (unsigned long long)mkwvk::STAMP);
+  snprintf(copy, sizeof copy, "spirv.pack.programs-%016llx", (unsigned long long)lsvk::STAMP);
   cache_file(c.def / copy, b);
   const Out o = c.start();
   SHOW(o);
@@ -559,7 +559,7 @@ TEST_CASE("as before: another store named, LONGSHOT_SHADER_STORE=0, another stam
   Case s("stamp");
   const uint32_t b = s.store(s.built);
   s.store(s.def);
-  cache_file(s.bin(), b, mkwvk::STAMP ^ 1);
+  cache_file(s.bin(), b, lsvk::STAMP ^ 1);
   o = s.start();
   CHECK(o["disk_on"] == "1");
   CHECK(o["keys"] == "0");

@@ -11,7 +11,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct Program;
 struct PipeNote;
@@ -33,7 +33,7 @@ void programs_start_measure(bool begin);
 /// longshot_load_start_cost.txt, so that the next starts load programs at create
 bool programs_start_over();
 void programs_start_brake();
-/// (the window closed or the game quit: mkwvk_close_asked) A start the marker took, closed in order before the title, is not one
+/// (the window closed or the game quit: lsvk_close_asked) A start the marker took, closed in order before the title, is not one
 /// that died (out of memory): the cost found at its start goes back in longshot_load_start_cost.txt, in place of its 0. Any
 /// thread, once a process: from then on no start arms that file, and neither the title nor the brake writes it
 void programs_start_closed();
@@ -78,9 +78,9 @@ struct PipelineSource {
 PipelineSource& pipeline_source();
 
 // ---- the game's side (its own threads) ----
-/// The game gave a program its shaders (MkwVkRenderer::nvn_program_created): its stages are in the game's memory now
+/// The game gave a program its shaders (LsVkRenderer::nvn_program_created): its stages are in the game's memory now
 void programs_created(const nvn_prog* p);
-/// The game frees a program, or gives it other shaders (MkwVkRenderer::nvn_program_released, before the replay hears of it)
+/// The game frees a program, or gives it other shaders (LsVkRenderer::nvn_program_released, before the replay hears of it)
 void programs_freed(const nvn_prog* p);
 /// The game presents a frame (vk_replay.cpp present, the presenting thread)
 void programs_presented();
@@ -170,4 +170,4 @@ struct ProgramUse {
 void programs_play_begin();
 extern std::atomic<bool> programs_in_play;
 
-} // namespace mkwvk
+} // namespace lsvk

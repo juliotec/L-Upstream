@@ -1,6 +1,6 @@
 //! The performance summary's game part (`game.h`'s `hos_perf_info` and
 //! `hos_perf_tracking`): the map line and Link's pose (`game_core::travel`'s), with the host's version and movie totals.
-//! The renderer's thread (`gpu/vk/perf_report.cpp`, through `MkwVkHost`).
+//! The renderer's thread (`gpu/vk/perf_report.cpp`, through `LsVkHost`).
 
 use core::ffi::{c_char, c_int};
 
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn hos_perf_info(
 }
 
 /// Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,
-/// `MkwVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
+/// `LsVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
 /// paused game, a load in play), 0 before play, and from the title or the file select until his first update after it.
 /// Whatever camera is active (#4375). The renderer's thread.
 ///
@@ -84,7 +84,7 @@ pub struct GameFocalEllipse {
 }
 
 /// Automatic screen-space focal payload for content-adaptive VRS (`game.h`'s `GameFocalState`,
-/// `MkwVkHost.focal_state`).
+/// `LsVkHost.focal_state`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct GameFocalState {
@@ -97,7 +97,7 @@ pub struct GameFocalState {
 }
 
 /// Projects active focal targets into normalized screen space (`game.h`'s `game_focal_state`,
-/// `MkwVkHost.focal_state`). Returns 1 when `out` is filled, 0 when null.
+/// `LsVkHost.focal_state`). Returns 1 when `out` is filled, 0 when null.
 ///
 /// # Safety
 ///

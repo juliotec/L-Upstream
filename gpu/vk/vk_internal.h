@@ -31,11 +31,11 @@
 
 typedef struct VmaAllocation_T* VmaAllocation;   // (vk_mem_alloc.h's handle)
 
-namespace mkwvk {
+namespace lsvk {
 
 extern std::vector<std::string> gpu_device_names;
 extern std::vector<gpu_choice::Card> gpu_device_cards;   // (the same GPUs' models, for the row's saved card: gpu_choice.h)
-extern const MkwVkHost* host;
+extern const LsVkHost* host;
 void logf(const char* fmt, ...);
 // (longshot) A line at another level than info, as host/hos.h's hos_log_at: "[trace] " leads its text, after the host's thread tag
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
@@ -206,7 +206,7 @@ struct Device {
     std::vector<VkSemaphore> swap_rendered;   // present waits belong to acquired images, not frame slots
     QueueMutex present_mu;   // (the swapchain: presents and resizes; the replay's queue's submits)
     std::atomic<uint64_t> swap_resize{0};   // (a new window size, width << 32 | height: the next present makes the swapchain)
-    // (longshot) the window is closing (mkwvk_close_asked, host/display.c, host/posix/display_sdl.c): the close retires the
+    // (longshot) the window is closing (lsvk_close_asked, host/display.c, host/posix/display_sdl.c): the close retires the
     // swapchain itself and drains every presenter, so after that there is nothing to present to and present_image must not
     // make a new chain. Only a close sets this (a window closed by the compositor's own death takes the lost-surface path)
     std::atomic<bool> closing{false};
@@ -367,7 +367,7 @@ void guest_cpu_wrote(uint64_t gpu, uint64_t n);
 /// just before) at GPU address gpu, only where `was` still is. A page the game has written after generation gen keeps the game's
 /// bytes: one stamped since, and, of the pages wholly in [marks_lo, marks_hi), one with a write mark or in a capture whose pages
 /// have no stamp yet. A page the game is about to read (`read`) is asked for its stores' marks alone, not for one that may be
-/// older than the texture's drawing (MkwVkHost.mark_older) and was not found after it. The bytes of the pages kept are added to
+/// older than the texture's drawing (LsVkHost.mark_older) and was not found after it. The bytes of the pages kept are added to
 /// `kept`, the ranges written to `back`. false: some of it is not mapped
 using GuestRanges = std::vector<std::pair<uint64_t, uint64_t>>;   // (GPU addresses, [first, second))
 /// What the write-backs of one pass wrote: marked as written (a texture over it uploads) when this goes, after all of them. Not as
@@ -868,7 +868,7 @@ extern std::atomic<int> skip_tail_want;
 /// (vk_draw.cpp, a gameplay upscale's dispatch) Its program, as the game binds it: the replay ends a part right before the next
 /// dispatch of it (vk_replay.cpp)
 void skip_tail_note_upscale(uint64_t serial, uint64_t code);
-/// (vk_replay.cpp, MkwVkRenderer::nvn_skip_tail_wait) the game's frame limiter's wait for the frame of fence f up to its upscale: 1
+/// (vk_replay.cpp, LsVkRenderer::nvn_skip_tail_wait) the game's frame limiter's wait for the frame of fence f up to its upscale: 1
 /// done, 0 not yet or out of time, -1 not for this frame (the old wait)
 int skip_tail_wait(uint64_t f, uint64_t timeout_ns);
 uint64_t memory_generation();
@@ -1120,17 +1120,17 @@ bool prepare_journal_overdue();
 void prepare_restart_forgive();
 void prepare_left_workers_note();   // (longshot, vk_draw.cpp) predict_run or precompile_run left workers inside the driver
 bool prepare_left_workers();
-void fill_replay_table(MkwVkRenderer& t);     // vk_replay.cpp
+void fill_replay_table(LsVkRenderer& t);     // vk_replay.cpp
 struct NvnState;
 /// Per-stage uniform-buffer binding generation sidecar for NvnState (vk_replay.cpp), kept out of vk_state.h so NvnState layout stays unchanged.
 const uint64_t* state_ubo_gen(const NvnState& s);
 /// Runtime A/B switch RX_VK_CMD_FAST (read at draw_begin_recording): descriptor update templates, push-constant dedup, pass target serials, and vertex state slice.
 bool cmd_fast_on();
 
-} // namespace mkwvk
+} // namespace lsvk
 
 // ---- a scoped timer per phase of the replay (logged per frame with the frame statistics) ----
-namespace mkwvk {
+namespace lsvk {
 enum ProfPhase { PROF_SUBMIT, PROF_PRESENT, PROF_DRAW, PROF_DESC, PROF_TEXGET, PROF_UPLOAD, PROF_PIPE, PROF_PROGRAM,
                  PROF_CMDS, PROF_DISPATCH, PROF_MEMSYNC, PROF_QSUBMIT, PROF_SLOTWAIT, PROF_COUNT };
 extern int64_t prof_ns[PROF_COUNT];
@@ -1222,7 +1222,7 @@ struct ProfScopeHot {
         t.open--;
     }
 };
-} // namespace mkwvk
-#define PROF(phase) ::mkwvk::ProfScope prof_scope_##phase(::mkwvk::phase)
-#define PROF_HOT(phase) ::mkwvk::ProfScopeHot prof_scope_##phase(::mkwvk::phase)   // (the per-draw phases: sampled, above)
-#define PROF_EXACT() ::mkwvk::ProfScope prof_scope_exact(-1)   // (a slow, rare path inside them: timed exactly, above)
+} // namespace lsvk
+#define PROF(phase) ::lsvk::ProfScope prof_scope_##phase(::lsvk::phase)
+#define PROF_HOT(phase) ::lsvk::ProfScopeHot prof_scope_##phase(::lsvk::phase)   // (the per-draw phases: sampled, above)
+#define PROF_EXACT() ::lsvk::ProfScope prof_scope_exact(-1)   // (a slow, rare path inside them: timed exactly, above)

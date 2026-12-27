@@ -16,7 +16,7 @@ static void vkDestroyImageView(VkDevice, VkImageView v, const VkAllocationCallba
     CHECK(!b.images);
     b.views++;
 }
-namespace mkwvk {
+namespace lsvk {
 static std::vector<std::function<void()>> laters;
 static void temporal_later(std::function<void()> f) { laters.push_back(std::move(f)); }
 static uint64_t vk_retirement_value() { return signaled + 1; }
@@ -41,9 +41,9 @@ State g;
 }  // namespace
 #include "cut/fsr3_release_fn.inc"
 }  // namespace fsr3
-}  // namespace mkwvk
+}  // namespace lsvk
 
-using namespace mkwvk::fsr3;
+using namespace lsvk::fsr3;
 TEST_CASE("release while the GPU is behind: every image and view freed once, later") {
     uintptr_t next = 1, mipped = 0;
     size_t made = 0;
@@ -65,7 +65,7 @@ TEST_CASE("release while the GPU is behind: every image and view freed once, lat
         signaled++, gpu_done = signaled;
         if (frame == 4) {
             std::vector<std::function<void()>> due;
-            due.swap(mkwvk::laters);
+            due.swap(lsvk::laters);
             for (auto& f : due) f();
         }
     }

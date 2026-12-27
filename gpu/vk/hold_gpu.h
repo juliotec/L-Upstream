@@ -11,7 +11,7 @@
 // at most since they stopped, so a wait that never ends cannot hold them for good.
 #pragma once
 
-namespace mkwvk::hold_gpu {
+namespace lsvk::hold_gpu {
 enum class Choice { Wait, Hold, Force };
 
 /// gpu_wait: a thread of the game's is waiting for the GPU now
@@ -23,4 +23,4 @@ constexpr Choice choose(bool gpu_wait, double held_ms, double since_gpu_wait_ms,
     if (gpu_wait || since_gpu_wait_ms <= hold_ms) return Choice::Hold;
     return Choice::Force;
 }
-}   // namespace mkwvk::hold_gpu
+}   // namespace lsvk::hold_gpu

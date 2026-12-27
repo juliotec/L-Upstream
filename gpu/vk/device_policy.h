@@ -50,7 +50,7 @@
 #include "upscaler_rows.h"
 #include "vram_compact.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct DeviceFacts {
     // who
@@ -1066,7 +1066,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
         p.threaded_auto_render = cpu.render_thread, p.threaded_auto_recorder = cpu.recorder_thread;
     }
     p.drop_modules_small_ram =
-        !f.windows && f.ram > 0 && !mkwvk::ram_budget::plan((uint32_t)(f.ram >> 20), 0, false).keep_modules;
+        !f.windows && f.ram > 0 && !lsvk::ram_budget::plan((uint32_t)(f.ram >> 20), 0, false).keep_modules;
     p.native_zstd_keep_core = f.intel() && f.integrated();
     return p;
 }
@@ -1386,4 +1386,4 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
     }
 }
 
-}  // namespace mkwvk
+}  // namespace lsvk

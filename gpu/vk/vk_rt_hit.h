@@ -10,7 +10,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "vk_rt.h"
 
-namespace mkwvk::rt::hit {
+namespace lsvk::rt::hit {
 
 /// RX_VK_RT_ALPHA, read once: 1 on (the default), 0 off
 bool wanted();
@@ -104,4 +104,4 @@ const uint32_t* gi_shader(bool fetch, size_t* words);
 VkBuffer table();
 VkBuffer bits();
 
-}   // namespace mkwvk::rt::hit
+}   // namespace lsvk::rt::hit

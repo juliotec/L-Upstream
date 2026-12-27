@@ -74,9 +74,9 @@ TEST_CASE("the draw path notes them and the crash report asks") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     CHECK(src_has(draw, "gpu_writers::table.note(guest, guest + n, p.key, texture_frame_no(), bare || n == wide_n);"));
     CHECK(src_has(draw, "gpu_writers::table.note(guest, guest + pc.size, p.key, texture_frame_no(), bare || n == wide_n);"));
-    CHECK(src_has(read_repo_file("gpu/vk/vk_main.cpp"), "int mkwvk_gpu_writers(uint64_t lo, uint64_t hi, MkwVkGpuWriter* out, int max) {"));
-    CHECK(src_has(read_repo_file("host/rx_backend.c"), "GetProcAddress(m, \"mkwvk_gpu_writers\")"));
-    const std::string report = src_block(read_repo_file("host/mkw_glue.c"), "static LONG WINAPI report_crash(");
+    CHECK(src_has(read_repo_file("gpu/vk/vk_main.cpp"), "int lsvk_gpu_writers(uint64_t lo, uint64_t hi, LsVkGpuWriter* out, int max) {"));
+    CHECK(src_has(read_repo_file("host/rx_backend.c"), "GetProcAddress(m, \"lsvk_gpu_writers\")"));
+    const std::string report = src_block(read_repo_file("host/host_glue.c"), "static LONG WINAPI report_crash(");
     CHECK(src_has(report, "hos_log_gpu_writers(name, base, base + 0x120);"));
     CHECK(src_has(report, "crash_host_pointers(names, regs, asked);"));
     // (the crashed thread may hold the table's lock: the reader takes none)

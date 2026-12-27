@@ -13,7 +13,7 @@
 #include "compat/longshot_env.h"
 #endif
 
-namespace mkwvk::wb_cpu_words_fast {
+namespace lsvk::wb_cpu_words_fast {
 
 enum Mode { kOff = 0, kOn = 1, kCheck = 2 };
 
@@ -308,4 +308,4 @@ bool sparse_all_present(const std::vector<CopyT>& runs, uint64_t block_size, Has
     return true;
 }
 
-} // namespace mkwvk::wb_cpu_words_fast
+} // namespace lsvk::wb_cpu_words_fast

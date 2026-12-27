@@ -3,7 +3,7 @@
 #include "check.h"
 #include "gpu/vk/dlss_nr_model.h"
 #include "std_all.h"
-using namespace mkwvk::dlss_nr;
+using namespace lsvk::dlss_nr;
 static std::string sha(const std::string& s) {
     Sha256 h;
     h.update(s.data(), s.size());

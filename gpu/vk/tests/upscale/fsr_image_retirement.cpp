@@ -10,7 +10,7 @@
 #include "std_all.h"
 #include <condition_variable>
 #include <utility>
-namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
+namespace part_adaptive_fast = lsvk::part_adaptive_fast;
 using VmaAllocation = void*;
 struct { VkDevice device{}; VkQueue queue{}; std::mutex present_mu; } dev;
 VkSemaphore timeline = reinterpret_cast<VkSemaphore>(uintptr_t(1));
@@ -28,7 +28,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice, VkImageView v, const VkA
     need(!b.image, "view must precede its image");
     b.views++;
 }
-namespace mkwvk {
+namespace lsvk {
 void destroy_image(VkImage image, VmaAllocation) {
     auto& b = bundles[reinterpret_cast<uintptr_t>(image)];
     need(gpu_done >= b.required, "image destroyed while GPU use is pending");

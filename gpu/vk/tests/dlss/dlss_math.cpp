@@ -4,7 +4,7 @@
 #include "check.h"
 #include "gpu/vk/dlss_math.h"
 #include "std_all.h"
-namespace dm = mkwvk::dlss_math;
+namespace dm = lsvk::dlss_math;
 static bool near(float a, float b, float eps = 1e-5f) { return std::fabs(a - b) <= eps; }
 static void mul(const float* a, const float* b, float* out) {   // (row major 4x4: out = a * b)
     for (int r = 0; r < 4; r++)

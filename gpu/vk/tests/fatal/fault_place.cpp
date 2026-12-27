@@ -5,8 +5,8 @@
 #include "gpu/vk/fault_place.h"
 #include "src_rules.h"
 #include "std_all.h"
-using mkwvk::fault_place::Ledger;
-using mkwvk::fault_place::Range;
+using lsvk::fault_place::Ledger;
+using lsvk::fault_place::Range;
 static bool any(const std::vector<std::string>& lines, const char* s) {
     return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(s) != std::string::npos; });
 }
@@ -90,12 +90,12 @@ TEST_CASE("the driver's word: an object and its memory at one base, an unbind of
     CHECK(any(l.place(0x51000, 0x1000, 200), "was in image 0x9 at 0x50000..0x60000"));
     for (uint64_t i = 20; i < 24; i++) l.made({i, 0x10000}, {0x10000, 0x20000, "buffer", i, 0});
     r = l.place(0x11000, 0x1000, 0);
-    CHECK(r.size() == mkwvk::fault_place::kSaid + 1);
+    CHECK(r.size() == lsvk::fault_place::kSaid + 1);
     CHECK(any(r, "in 2 more"));
 }
 
 TEST_CASE("the report's lines: the renderer's buffers, then the driver's word once it gave any") {
-    using namespace mkwvk::fault_place;
+    using namespace lsvk::fault_place;
     buffer_made(3, 0x70000, 0x1000, "a buffer in VRAM");
     auto r = lines(0x70000, 0x1000);
     REQUIRE(r.size() == 1);

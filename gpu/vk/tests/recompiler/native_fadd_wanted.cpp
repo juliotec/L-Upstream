@@ -10,7 +10,7 @@
 #include "check.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "device_policy.h"
-using namespace mkwvk;
+using namespace lsvk;
 static_assert(VK_DRIVER_ID_AMD_PROPRIETARY == 1 && VK_DRIVER_ID_MESA_RADV == 3 && VK_DRIVER_ID_NVIDIA_PROPRIETARY == 4 &&
               VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS == 5 && VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA == 6 && VK_DRIVER_ID_MESA_NVK == 24);
 #include "cut/native_fadd_wanted.inc"

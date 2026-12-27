@@ -7,8 +7,8 @@
 #include "cut/headset_pad.inc"
 
 static int near(float a, float b, float e) { return fabsf(a - b) < e; }
-static MkwVkHeadsetPad both(void) {
-    MkwVkHeadsetPad p;
+static LsVkHeadsetPad both(void) {
+    LsVkHeadsetPad p;
     memset(&p, 0, sizeof p);
     p.hand[0].active = p.hand[1].active = 1;
     p.hand[0].aim[3] = p.hand[1].aim[3] = 1;
@@ -25,17 +25,17 @@ int main(void) {
     /* ---- the buttons: a standard pad's places ---- */
     {
         uint32_t pulled = 0;
-        MkwVkHeadsetPad p = both();
+        LsVkHeadsetPad p = both();
         CHECK(hs_pad_buttons(&p, &pulled) == 0 && pulled == 0);
         const struct { int hand; uint32_t button; int pad; } each[] = {
-            {1, MKWVK_HAND_LOWER, HOS_PAD_SOUTH},  {1, MKWVK_HAND_UPPER, HOS_PAD_EAST},   {0, MKWVK_HAND_LOWER, HOS_PAD_WEST},
-            {0, MKWVK_HAND_UPPER, HOS_PAD_NORTH},  {0, MKWVK_HAND_STICK, HOS_PAD_LSTICK}, {1, MKWVK_HAND_STICK, HOS_PAD_RSTICK},
-            {0, MKWVK_HAND_MENU, HOS_PAD_START},   {1, MKWVK_HAND_MENU, HOS_PAD_START},
+            {1, LSVK_HAND_LOWER, HOS_PAD_SOUTH},  {1, LSVK_HAND_UPPER, HOS_PAD_EAST},   {0, LSVK_HAND_LOWER, HOS_PAD_WEST},
+            {0, LSVK_HAND_UPPER, HOS_PAD_NORTH},  {0, LSVK_HAND_STICK, HOS_PAD_LSTICK}, {1, LSVK_HAND_STICK, HOS_PAD_RSTICK},
+            {0, LSVK_HAND_MENU, HOS_PAD_START},   {1, LSVK_HAND_MENU, HOS_PAD_START},
             /* (a gamepad-like controller's, the Steam Frame's: its own places on either hand) */
-            {0, MKWVK_HAND_SHOULDER, HOS_PAD_LSHOULDER}, {1, MKWVK_HAND_SHOULDER, HOS_PAD_RSHOULDER},
-            {1, MKWVK_HAND_WEST, HOS_PAD_WEST},    {1, MKWVK_HAND_NORTH, HOS_PAD_NORTH},  {0, MKWVK_HAND_UP, HOS_PAD_UP},
-            {0, MKWVK_HAND_RIGHT, HOS_PAD_RIGHT},  {0, MKWVK_HAND_DOWN, HOS_PAD_DOWN},    {0, MKWVK_HAND_LEFT, HOS_PAD_LEFT},
-            {0, MKWVK_HAND_VIEW, HOS_PAD_BACK},
+            {0, LSVK_HAND_SHOULDER, HOS_PAD_LSHOULDER}, {1, LSVK_HAND_SHOULDER, HOS_PAD_RSHOULDER},
+            {1, LSVK_HAND_WEST, HOS_PAD_WEST},    {1, LSVK_HAND_NORTH, HOS_PAD_NORTH},  {0, LSVK_HAND_UP, HOS_PAD_UP},
+            {0, LSVK_HAND_RIGHT, HOS_PAD_RIGHT},  {0, LSVK_HAND_DOWN, HOS_PAD_DOWN},    {0, LSVK_HAND_LEFT, HOS_PAD_LEFT},
+            {0, LSVK_HAND_VIEW, HOS_PAD_BACK},
         };
         for (size_t i = 0; i < sizeof each / sizeof *each; i++) {
             p = both();
@@ -62,20 +62,20 @@ int main(void) {
         CHECK(hs_pad_buttons(&p, &pulled) == 0 && pulled == 0);
         /* a hand with no controller presses nothing, whatever it held last */
         p = both(), pulled = 0;
-        p.hand[0].active = 0, p.hand[0].buttons = MKWVK_HAND_LOWER | MKWVK_HAND_MENU, p.hand[0].trigger = 1;
-        p.hand[1].buttons = MKWVK_HAND_UPPER;
+        p.hand[0].active = 0, p.hand[0].buttons = LSVK_HAND_LOWER | LSVK_HAND_MENU, p.hand[0].trigger = 1;
+        p.hand[1].buttons = LSVK_HAND_UPPER;
         CHECK(hs_pad_buttons(&p, &pulled) == bit(HOS_PAD_EAST) && pulled == 0);
     }
     /* ---- a gamepad's layout: a hand's controller laid out as one (the Steam Frame's), not a Touch-style one ---- */
     {
-        MkwVkHeadsetPad p = both();
+        LsVkHeadsetPad p = both();
         CHECK(!hs_gamepad_layout(&p));
-        p.hand[1].active = MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD;
+        p.hand[1].active = LSVK_ACTIVE_CONTROLLER | LSVK_ACTIVE_GAMEPAD;
         CHECK(hs_gamepad_layout(&p));
-        p = both(), p.hand[0].active = MKWVK_ACTIVE_GAMEPAD | MKWVK_ACTIVE_CONTROLLER, p.hand[1].active = 0;
+        p = both(), p.hand[0].active = LSVK_ACTIVE_GAMEPAD | LSVK_ACTIVE_CONTROLLER, p.hand[1].active = 0;
         CHECK(hs_gamepad_layout(&p));
         uint32_t pulled = 0;   /* (the flag is no press: the buttons as without it) */
-        p.hand[0].buttons = MKWVK_HAND_UP;
+        p.hand[0].buttons = LSVK_HAND_UP;
         CHECK(hs_pad_buttons(&p, &pulled) == bit(HOS_PAD_UP));
     }
     /* ---- the sticks ---- */
@@ -83,15 +83,15 @@ int main(void) {
     CHECK(hs_axis(7) == 32767 && hs_axis(-7) == -32767 && hs_axis(NAN) == 0);
     /* ---- what counts as used: pressed or pushed, not how far ---- */
     {
-        MkwVkHeadsetPad p = both();
+        LsVkHeadsetPad p = both();
         const uint64_t rest = hs_used_signature(&p);
         p.hand[0].stick[0] = 0.2f, p.hand[1].trigger = 0.3f;
         CHECK(hs_used_signature(&p) == rest);
         p.hand[0].stick[0] = 0.8f;
         CHECK(hs_used_signature(&p) != rest);
-        p = both(), p.hand[1].buttons = MKWVK_HAND_LOWER;
+        p = both(), p.hand[1].buttons = LSVK_HAND_LOWER;
         CHECK(hs_used_signature(&p) != rest);
-        p = both(), p.hand[0].buttons = MKWVK_HAND_VIEW;   /* (the highest bit, the Frame's View) */
+        p = both(), p.hand[0].buttons = LSVK_HAND_VIEW;   /* (the highest bit, the Frame's View) */
         CHECK(hs_used_signature(&p) != rest);
         p = both(), p.hand[1].active = 0;
         CHECK(hs_used_signature(&p) != rest);   /* (a controller gone counts too) */
@@ -173,7 +173,7 @@ int main(void) {
     CHECK(hs_rumble_amp(0.1f, 1, 0.6f, 100, 1) == 0);
     /* ---- the right trigger's pull as a pad's R2 (0 to 1000), for the Hookshot; none without a right controller ---- */
     {
-        MkwVkHeadsetPad p = both();
+        LsVkHeadsetPad p = both();
         p.hand[0].trigger = 0.9f, p.hand[1].trigger = 0.6f;
         CHECK(hs_r2_pull(&p) == 600);
         p.hand[1].trigger = 1.2f;

@@ -421,7 +421,7 @@ void hos_profiling_start(void) {
     hos_log("prof: profiling mode (HOS_PROFILE=1): this run's profile is in %s", prof_dir);
 }
 
-/* ---- the all-thread samplers' lines (host/posix/prof.c, host/mkw_glue.c sample_all_thread), "<ms> <thread>|<frames>":
+/* ---- the all-thread samplers' lines (host/posix/prof.c, host/host_glue.c sample_all_thread), "<ms> <thread>|<frames>":
    as they are, or with HOS_SAMPLE_PACKED each distinct stack once. Only the sampler's thread calls it. A stack is known by a
    64-bit hash of its text (a collision would give a sample another stack: about one in 10^8 runs of a million stacks) */
 static uint64_t *pk_keys;   /* (hash | 1, 0 empty) */

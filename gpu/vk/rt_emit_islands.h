@@ -14,7 +14,7 @@
 
 #include "rt_emitters_policy.h"
 
-namespace mkwvk::rt_emitters {
+namespace lsvk::rt_emitters {
 
 constexpr float kWeld = 0.001f;         // (metres: vertices closer than this are one place)
 constexpr uint32_t kIslandsMax = 64;    // (shapes a draw gives; the rest are left out)
@@ -128,4 +128,4 @@ inline std::vector<PaneDraw> island_shapes(const std::vector<float>& world, bool
     return out;
 }
 
-}  // namespace mkwvk::rt_emitters
+}  // namespace lsvk::rt_emitters

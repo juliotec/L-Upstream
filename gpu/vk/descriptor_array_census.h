@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace mkwvk {
+namespace lsvk {
 
 struct ArrayCensus {
     enum Kind : int { kTexture, kTextureBuffer, kImage, kImageBuffer, kKinds };
@@ -160,4 +160,4 @@ struct ArrayCensus {
     }
 };
 
-} // namespace mkwvk
+} // namespace lsvk

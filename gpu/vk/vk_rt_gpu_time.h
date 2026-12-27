@@ -12,7 +12,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk::rt::gpu_time {
+namespace lsvk::rt::gpu_time {
 
 /// RX_VK_RT_LOG is set (read once): the timing is on
 bool on();
@@ -33,4 +33,4 @@ struct Span {
 /// CPU time of a function, ns, added to the report as "vk: rt cpu: <name>" (a no-op when off)
 void cpu_add(const char* name, int64_t ns);
 
-}  // namespace mkwvk::rt::gpu_time
+}  // namespace lsvk::rt::gpu_time

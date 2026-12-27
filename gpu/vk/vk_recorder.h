@@ -73,9 +73,9 @@
 #include "longshot_env.h"   // (env_on: the switches' one rule; the checks paste it ahead of this file themselves)
 #endif
 
-namespace mkwvk {
+namespace lsvk {
 void logf(const char* fmt, ...);        // (vk_main.cpp)
-} // namespace mkwvk
+} // namespace lsvk
 
 // The calls the recorder carries. V: value arguments only (handles, numbers, enums), one generic packer; A: arrays or structs behind
 // pointers, a packer of their own below. vk_work.h has a macro for each (the test checks the two lists agree).
@@ -114,7 +114,7 @@ void logf(const char* fmt, ...);        // (vk_main.cpp)
     K(vkDestroySurfaceKHR) K(vkDestroyDevice) K(vkDestroyInstance) K(vkFreeMemory)                                                 \
     M(vmaDestroyBuffer) M(vmaDestroyImage) M(vmaInvalidateAllocation) M(vmaFreeMemory) M(vmaDestroyAllocator) M(vmaDestroyPool)
 
-namespace mkwvk::rec {
+namespace lsvk::rec {
 
 enum Op : uint16_t {
 #define RX_REC_OP(f) OP_##f,
@@ -261,11 +261,11 @@ inline int mode_init() {
     // it first: its stores)
     if (!g_mode.compare_exchange_strong(was, m, std::memory_order_release, std::memory_order_acquire)) return was;
     if (m == DEFER)
-        ::mkwvk::logf("vk: RX_VK_RECORDER=defer: vkCmd* packed and held, drained in order at each command buffer begin, end and "
+        ::lsvk::logf("vk: RX_VK_RECORDER=defer: vkCmd* packed and held, drained in order at each command buffer begin, end and "
                       "reset, submit, wait, readback, destruction and replay lock release%s",
                       g_poison.load(std::memory_order_relaxed) ? "; the arena poisoned after each drain" : "");
     else if (m == THREAD && g_parts.load(std::memory_order_relaxed))
-        ::mkwvk::logf("vk: RX_VK_RECORDER=thread: vkCmd* packed on the replay thread and run in order by a recorder thread, "
+        ::lsvk::logf("vk: RX_VK_RECORDER=thread: vkCmd* packed on the replay thread and run in order by a recorder thread, "
                       "handed over by part (RX_VK_RECORDER_PARTS): a part's packets at its end, and its end and submit made by "
                       "the recorder; the replay waits for it at a reset, begin, destruction or direct recording, and for a part's "
                       "submit where a wait, a fence or the queue needs it; ring %zu KB, the recorder waits on the ring after %llu "
@@ -279,7 +279,7 @@ inline int mode_init() {
                       g_slot_begin.load(std::memory_order_relaxed) ? "; a recording slot's resets and begins made by the recorder"
                                    : "; RX_VK_RECORDER_SLOT_BEGIN=0: a recording slot's resets and begins made by the render thread");
     else if (m == THREAD)
-        ::mkwvk::logf("vk: RX_VK_RECORDER=thread: vkCmd* packed on the replay thread and run in order by a recorder thread; the "
+        ::lsvk::logf("vk: RX_VK_RECORDER=thread: vkCmd* packed on the replay thread and run in order by a recorder thread; the "
                       "replay waits for it at each command buffer begin, end and reset, submit, wait, readback, destruction and "
                       "replay lock release (RX_VK_RECORDER_PARTS=0); ring %zu KB, spin %s%llu us%s%s%s",
                       g_ring_bytes >> 10, g_idle_wait || g_spin_ns ? "" : "adaptive 20-",
@@ -411,7 +411,7 @@ inline void (*g_test_producer_waits)() = nullptr;   // (tests: called in wait_id
 /// The recorder thread cannot go on (an exception out of a driver call): logged, written to stderr and the process ended, as
 /// vk_replay.cpp's replay_fatal does (exit code 3). Never swallowed: a packet not run is a command lost
 [[noreturn]] inline void recorder_fatal(const char* why) {
-    ::mkwvk::logf("vk: FATAL: RX_VK_RECORDER=thread: the recorder thread: %s", why);
+    ::lsvk::logf("vk: FATAL: RX_VK_RECORDER=thread: the recorder thread: %s", why);
     std::fprintf(stderr, "vk: FATAL: RX_VK_RECORDER=thread: the recorder thread: %s\n", why);
     std::fflush(stderr);
     std::_Exit(3);
@@ -505,7 +505,7 @@ struct Recorder {
     void note_escape(Bound k) {
         escapes.fetch_add(1, std::memory_order_relaxed);
         if (!logged_escape.exchange(true, std::memory_order_relaxed))
-            ::mkwvk::logf("vk: RX_VK_RECORDER_PARTS: a wait for the recorder at %s, under the queue's lock, while the recorder waited "
+            ::lsvk::logf("vk: RX_VK_RECORDER_PARTS: a wait for the recorder at %s, under the queue's lock, while the recorder waited "
                           "for that lock for a part's submit: not waited for (counted in the stats line; logged once)",
                           bound_name(k));
     }
@@ -576,7 +576,7 @@ struct Recorder {
         const uint64_t target = W.load(std::memory_order_acquire);
         if (idle_at(target)) return;
         if (!logged_foreign.exchange(true, std::memory_order_relaxed))
-            ::mkwvk::logf("vk: RX_VK_RECORDER=thread: a command buffer or recorded call on a thread without the replay lock while the "
+            ::lsvk::logf("vk: RX_VK_RECORDER=thread: a command buffer or recorded call on a thread without the replay lock while the "
                           "recorder was busy: made after the recorder caught up (counted in the stats line; logged once)");
         const uint64_t t0 = now_ns();
         spin([&] { return idle_at(target) || queue_escaped(); });
@@ -719,7 +719,7 @@ inline bool Recorder::start() {   // (the producer, its first packet)
         }
         if (!base) {
             broken.store(true);
-            ::mkwvk::logf("vk: RX_VK_RECORDER=thread: no memory for the recorder's ring (%zu KB): every call made directly", c >> 10);
+            ::lsvk::logf("vk: RX_VK_RECORDER=thread: no memory for the recorder's ring (%zu KB): every call made directly", c >> 10);
             return false;
         }
         cap = c, mask = c - 1;
@@ -733,7 +733,7 @@ inline bool Recorder::start() {   // (the producer, its first packet)
     spin_limit = 0;   // (set by the recorder: g_spin_ns, or adaptive)
     if (g_idle_wait && (!g_wait_on_address || !g_wake_by_address)) {
         g_idle_wait = false;
-        ::mkwvk::logf("vk: RX_VK_RECORDER_IDLE=wait: no WaitOnAddress here: the recorder idles with the spin and a condition variable");
+        ::lsvk::logf("vk: RX_VK_RECORDER_IDLE=wait: no WaitOnAddress here: the recorder idles with the spin and a condition variable");
     }
     parts = g_parts.load(std::memory_order_relaxed);
     chunk = std::min<uint64_t>(g_chunk_bytes, cap / 4);
@@ -743,7 +743,7 @@ inline bool Recorder::start() {   // (the producer, its first packet)
         th = thread_stack::thread([this] { main(); });
     } catch (...) {
         broken.store(true);
-        ::mkwvk::logf("vk: RX_VK_RECORDER=thread: the recorder thread could not be started: every call made directly");
+        ::lsvk::logf("vk: RX_VK_RECORDER=thread: the recorder thread could not be started: every call made directly");
         return false;
     }
     starts.fetch_add(1);
@@ -1127,7 +1127,7 @@ inline void Recorder::log_stats(double secs) {
     }
     // (a frame: the presents note_frame counted; with none (the checks, a stop) only the per-batch figures mean anything)
     const double per = fr ? (double)fr : 1.0;
-    ::mkwvk::logf("vk: recorder: %llu packets run in %.1f s (busy %.2f s, spun idle %.2f s, slept %llu times, %llu of them under 200 "
+    ::lsvk::logf("vk: recorder: %llu packets run in %.1f s (busy %.2f s, spun idle %.2f s, slept %llu times, %llu of them under 200 "
                   "us), %llu calls made directly (no room); %llu batches over %llu frames (%.1f a frame, %.0f packets a batch), %llu "
                   "parts ended and submitted by it%s; the render thread (the replay lock's holder) waited for it %llu times, %.2f ms "
                   "(%.1f times, %.2f ms a frame); every thread %llu times, %.2f ms in all, the longest %.2f ms%s",
@@ -1135,9 +1135,9 @@ inline void Recorder::log_stats(double secs) {
                   (unsigned long long)dr, (unsigned long long)bt, (unsigned long long)fr, bt / per, bt ? (double)pk / bt : 0.0,
                   (unsigned long long)pr, parts ? "" : " (RX_VK_RECORDER_PARTS=0)", (unsigned long long)pn, pns / 1e6, pn / per,
                   pns / 1e6 / per, (unsigned long long)tot_n, tot_ns / 1e6, max_ns / 1e6, top);
-    if (esc) ::mkwvk::logf("vk: recorder: %llu waits given up under the queue's lock, the recorder waiting for it", (unsigned long long)esc);
+    if (esc) ::lsvk::logf("vk: recorder: %llu waits given up under the queue's lock, the recorder waiting for it", (unsigned long long)esc);
     if (pr)   // (parts: what its busy time was. Waiting for the queue's lock is no work: a present holding it, mostly)
-        ::mkwvk::logf("vk: recorder: of its busy %.2f s, %.2f s in parts' ends and submits (the longest %.2f ms), %.2f s of that "
+        ::lsvk::logf("vk: recorder: of its busy %.2f s, %.2f s in parts' ends and submits (the longest %.2f ms), %.2f s of that "
                       "blocked on the queue's lock (%llu times, the longest %.2f ms), so %.2f s in the ends, submits and holds; %.2f s "
                       "running the other packets; %.0f packets a frame",
                       busy / 1e9, pns_rec / 1e9, pmax / 1e6, lns / 1e9, (unsigned long long)ln, lmax / 1e6,
@@ -1210,7 +1210,7 @@ inline void slot_begin(uint64_t end_pos) {
         return;
     }
     if (!g_rec.logged_own.exchange(true, std::memory_order_relaxed))
-        ::mkwvk::logf("vk: RX_VK_RECORDER_OWN=1: a recording slot reused before the recorder ran its last end: its resets wait for "
+        ::lsvk::logf("vk: RX_VK_RECORDER_OWN=1: a recording slot reused before the recorder ran its last end: its resets wait for "
                       "the recorder, as without the switch (logged once)");
 }
 inline void slot_done() { t_slot_ready = false; }
@@ -1621,7 +1621,7 @@ struct Enc {
             if (md == DEFER) drain();   // (what is held first, in order; this call's partial copies let go with it)
             else a->rewind(m);
             if (a->failures++ == 0)
-                ::mkwvk::logf("vk: RX_VK_RECORDER: no arena memory for %s (%zu bytes held, %zu in chunks, hard budget %zu): the "
+                ::lsvk::logf("vk: RX_VK_RECORDER: no arena memory for %s (%zu bytes held, %zu in chunks, hard budget %zu): the "
                               "held packets drained, the call made directly (logged once a thread)",
                               op_name(op), held, a->capacity, g_hard_budget);
             direct();
@@ -1648,7 +1648,7 @@ struct Enc {
             g->wait_idle(B_NOMEM);
             g->direct.fetch_add(1, std::memory_order_relaxed);
             if (!g->logged_direct.exchange(true, std::memory_order_relaxed))
-                ::mkwvk::logf("vk: RX_VK_RECORDER=thread: %s did not fit in the room a packet is given (%zu bytes): made directly once "
+                ::lsvk::logf("vk: RX_VK_RECORDER=thread: %s did not fit in the room a packet is given (%zu bytes): made directly once "
                               "the recorder had run what was before it (logged once)",
                               op_name(op), g->room);
             direct();
@@ -2301,4 +2301,4 @@ RX_REC_PACKER void pk_vkCmdEndTransformFeedbackEXT(VkCommandBuffer cb, uint32_t 
 }
 inline constexpr auto& rx_vkCmdEndTransformFeedbackEXT = Route<::vkx::vkCmdEndTransformFeedbackEXT, pk_vkCmdEndTransformFeedbackEXT>::call;
 
-} // namespace mkwvk::rec
+} // namespace lsvk::rec

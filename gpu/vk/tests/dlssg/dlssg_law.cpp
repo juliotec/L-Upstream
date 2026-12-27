@@ -6,7 +6,7 @@
 // them near 12 ms under L1, and spread over 3 ms under L2. Nothing here comes from a run of the game
 #include "gpu/vk/dlssg_law.h"
 #include "std_all.h"
-using namespace mkwvk::dlssg_law;
+using namespace lsvk::dlssg_law;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 constexpr int64_t kHz = 10000000, kMs = kHz / 1000, kS = kHz;
 constexpr int64_t kFrame = kHz / 60;       // (the game at 60 fps)

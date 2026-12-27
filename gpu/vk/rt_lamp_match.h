@@ -17,7 +17,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace mkwvk::rt_lamp_match {
+namespace lsvk::rt_lamp_match {
 
 constexpr uint32_t kRecords = 256, kRecordFloats = 24;   // (the table's records read, and a record's size in floats)
 constexpr uint32_t kTypePoint = 100, kTypeSpot = 1;      // (the record's types that are lanterns' lamps)
@@ -113,4 +113,4 @@ inline uint32_t without_lamped(std::vector<Light>& lights, Matcher& m, uint64_t 
     return gone;
 }
 
-}  // namespace mkwvk::rt_lamp_match
+}  // namespace lsvk::rt_lamp_match

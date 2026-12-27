@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <initializer_list>
 
-namespace mkwvk::darwin_import {
+namespace lsvk::darwin_import {
 struct Range { uint64_t lo = 0, hi = 0; };
 
 inline bool rounded(uint64_t lo, uint64_t hi, uint64_t alignment, uint64_t end, Range& out) {
@@ -22,4 +22,4 @@ inline uint64_t alignment(uint64_t driver, uint64_t process_page, uint64_t hardw
     for (const uint64_t x : {driver, process_page, hardware_page}) a = x > a ? x : a;
     return a & (a - 1) ? 0 : a;
 }
-} // namespace mkwvk::darwin_import
+} // namespace lsvk::darwin_import

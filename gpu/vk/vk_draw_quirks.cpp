@@ -157,7 +157,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vk_draw_quirks.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
-namespace mkwvk {
+namespace lsvk {
 
 // ---- (longshot, CountDraws: count_draws.h) A count draw on a device without drawIndirectCount: its records rewritten on the GPU into
 // the recording's arena (count_rewrite, at draw()'s pre-pass point), then drawn as a plain indirect draw of maxDrawCount records.
@@ -1159,4 +1159,4 @@ void draw_provoking_report(const char* when, double frames) {
     l_listed = listed, l_rotated = rotated;
 }
 
-} // namespace mkwvk
+} // namespace lsvk

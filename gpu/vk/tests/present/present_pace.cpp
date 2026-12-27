@@ -4,7 +4,7 @@
 #include "check.h"
 #include "source_text.h"
 #include "gpu/vk/present_pace.h"
-using namespace mkwvk::present_pace;
+using namespace lsvk::present_pace;
 
 
 constexpr int64_t kMs = 1000000, kUs = 1000;

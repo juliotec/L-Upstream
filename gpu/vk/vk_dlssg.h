@@ -8,7 +8,7 @@
 
 #include "vk_internal.h"
 
-namespace mkwvk {
+namespace lsvk {
 
 struct TemporalFrame;
 
@@ -107,7 +107,7 @@ void dlssg_swapchain_made();
 /// Streamline gives up for the run
 void dlssg_before_present(bool game_frame);
 
-/// The window is closing, before the host ends the process (vk_main.cpp mkwvk_close_asked: the window's close, Quit and the
+/// The window is closing, before the host ends the process (vk_main.cpp lsvk_close_asked: the window's close, Quit and the
 /// Insert menu's Restart): Streamline shut down while the threads it needs still run. Left to the process's end, the DLSS-G
 /// plugin tore its frame generation down in its DLL detach, after ExitProcess had ended them: an access violation at every
 /// exit. In order: no dlssg_* call let in any more; a Reflex sleep under way waited for, with the present lock free (that
@@ -118,4 +118,4 @@ void dlssg_before_present(bool game_frame);
 /// without it. Not a fatal end's: vk_replay.cpp replay_fatal ends the process before the DLLs' detach instead
 bool dlssg_shutdown();
 
-} // namespace mkwvk
+} // namespace lsvk

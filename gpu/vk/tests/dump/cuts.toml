@@ -3,7 +3,7 @@
 
 [dump_source]
 source = "gpu/vk/vk_dump.cpp"
-between = ["namespace mkwvk {\nbool dump_armed", "} // namespace mkwvk"]
+between = ["namespace lsvk {\nbool dump_armed", "} // namespace lsvk"]
 
 [dump_caller]
 source = "gpu/vk/vk_replay.cpp"

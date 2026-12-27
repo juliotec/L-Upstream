@@ -5,7 +5,7 @@
 
 #include "std_all.h"
 
-using namespace mkwvk::gprof_slowest;
+using namespace lsvk::gprof_slowest;
 
 namespace {
 constexpr double kMs = 1e6;

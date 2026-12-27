@@ -6,7 +6,7 @@
 #include "std_all.h"
 #include "longshot_env.h"
 #include "gpu_wait_stats.h"
-namespace gpu_wait_stats = mkwvk::gpu_wait_stats;
+namespace gpu_wait_stats = lsvk::gpu_wait_stats;
 using VkSwapchainKHR = uint64_t;
 using VkLatencyMarkerNV = int;
 constexpr uint64_t VK_NULL_HANDLE = 0;

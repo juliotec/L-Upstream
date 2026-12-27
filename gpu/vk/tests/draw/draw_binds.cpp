@@ -4,7 +4,7 @@
 #include <cstdint>
 #include "check.h"
 #include "gpu/vk/draw_key.h"
-using namespace mkwvk;
+using namespace lsvk;
 
 TEST_CASE("vertex_set_same and index_bind_same") {
     uint64_t addr[16]{}, size[16]{}, caddr[16]{}, csize[16]{};

@@ -11,7 +11,7 @@
 #include "compat/longshot_env.h"
 #include "gpu/vk/material_keys.h"
 
-namespace material_keys = mkwvk::material_keys;
+namespace material_keys = lsvk::material_keys;
 
 // Only the collaborators outside pipeline-state construction are stood in.
 namespace Shader {
@@ -163,9 +163,9 @@ struct BufferRef {
 #include "cut/pstate_kept_vertex.inc"
 KeptVertex kept_vb[16]{};
 #include "draw_key.h"
-using mkwvk::vertex_bind_reuse;
-using mkwvk::vertex_set_same;
-using mkwvk::vertex_bind_range;
+using lsvk::vertex_bind_reuse;
+using lsvk::vertex_set_same;
+using lsvk::vertex_bind_range;
 unsigned vertex_binds = 0, pipeline_binds = 0, buffer_lookups = 0, binding_errors = 0;
 bool model_stride_valid = false;
 VkBuffer zero_buffer = reinterpret_cast<VkBuffer>(uintptr_t{1});
