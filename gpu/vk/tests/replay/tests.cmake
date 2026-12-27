@@ -66,3 +66,5 @@ ls_test(queue_hold_watch SOURCES queue_hold_watch.cpp CUTS qhw_queue_mutex qhw_w
         -Wno-unused-function)
 # (RX_VK_TEXELS_NO_WAIT: a WriteTexels with the render thread waits for no GPU work)
 ls_test(write_texels_no_wait SOURCES write_texels_no_wait.cpp CUTS write_texels texels_written_job texels_written_case WARN)
+# (#1514: compute dispatches are not gated by render enable)
+ls_test(render_enable_compute SOURCES render_enable_compute.cpp CUTS occ_payload render_enable_dispatch_ops render_enable_walk_dispatch WARN)

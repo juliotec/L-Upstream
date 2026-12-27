@@ -729,3 +729,24 @@ replace = [["memory_writeback_ever(guest, j.tex.L.size)", "false"]]
 [[texels_written_case.mutant]]
 name = "a GPU write in place is logged as a write-back"
 replace = [["pools_mirrored() && ", ""]]
+
+# (#1514: compute dispatches run regardless of render enable)
+[render_enable_dispatch_ops]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "case NOP_DISPATCH: {"}, {block = "case NOP_DISPATCH_INDIRECT: {"}]
+
+[[render_enable_dispatch_ops.mutant]]
+name = "direct dispatch gated on s.render_enabled"
+replace = [["            if (!s.render_enabled) st_dispatches_render_off++;\n            skip_tail_before_dispatch(cmd, s);\n            dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor, focal_state);\n            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);", "            if (s.render_enabled) {\n                skip_tail_before_dispatch(cmd, s);\n                dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor, focal_state);\n                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);\n            }"]]
+
+[[render_enable_dispatch_ops.mutant]]
+name = "indirect dispatch gated on s.render_enabled"
+replace = [["            if (!s.render_enabled) st_dispatches_render_off++;\n            skip_tail_before_dispatch(cmd, s);\n            dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor, focal_state);\n            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);", "            if (s.render_enabled) {\n                skip_tail_before_dispatch(cmd, s);\n                dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor, focal_state);\n                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);\n            }"]]
+
+[render_enable_walk_dispatch]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT:", "        default:\n            if (fault && h.op == NOP_BIND_TEX)"]
+
+[[render_enable_walk_dispatch.mutant]]
+name = "dry pass dispatch gated on s.render_enabled"
+replace = [["pass = false;", "if (s.render_enabled) pass = false;"]]

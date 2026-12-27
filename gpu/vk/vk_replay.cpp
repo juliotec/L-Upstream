@@ -2115,7 +2115,7 @@ T payload(const uint8_t* a, uint32_t bytes) {
     return v;
 }
 
-int64_t st_barriers, st_ub_updates, st_ub_overlays, st_submits;
+int64_t st_barriers, st_ub_updates, st_ub_overlays, st_submits, st_dispatches_render_off;
 std::map<int32_t, int64_t> st_barrier_flags;   // (the game's nvnCommandBufferBarrier bits: how many of each combination, the frame log)
 std::mutex st_barrier_flags_mu;
 struct BarrierFlagTls {
@@ -3865,20 +3865,18 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
         }
         case NOP_DISPATCH: {
             const auto d = payload<nvn_p_dispatch>(a, avail);
-            if (s.render_enabled) {
-                skip_tail_before_dispatch(cmd, s);
-                dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor, focal_state);
-                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);
-            }
+            if (!s.render_enabled) st_dispatches_render_off++;
+            skip_tail_before_dispatch(cmd, s);
+            dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor, focal_state);
+            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);
             break;
         }
         case NOP_DISPATCH_INDIRECT: {
             const auto d = payload<nvn_p_dispatch_indirect>(a, avail);
-            if (s.render_enabled) {
-                skip_tail_before_dispatch(cmd, s);
-                dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor, focal_state);
-                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);
-            }
+            if (!s.render_enabled) st_dispatches_render_off++;
+            skip_tail_before_dispatch(cmd, s);
+            dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor, focal_state);
+            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);
             break;
         }
         default:   // (the state ops)
@@ -4179,7 +4177,7 @@ void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, cons
             break;
         }
         case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT:
-            if (s.render_enabled) pass = false;
+            pass = false;
             break;
         default:
             if (fault && h.op == NOP_BIND_TEX) break;   // (=check-fault: the control)
@@ -7534,6 +7532,12 @@ void log_frame_stats() {
         logf("vk: a frame: %.1f clears (%.1f logical clears folded into LOAD_OP_CLEAR, %.1f masked)",
              (st_clears - l_clears) / 120.0, (load_op_clears - l_load_op) / 120.0, (masked - l_masked) / 120.0);
         l_clears = st_clears, l_masked = masked, l_load_op = load_op_clears;
+        static int64_t l_di_ro;
+        if (st_dispatches_render_off != l_di_ro) {
+            logf("vk: %lld compute dispatches attempted with render enable off in 120 presents",
+                 (long long)(st_dispatches_render_off - l_di_ro));
+            l_di_ro = st_dispatches_render_off;
+        }
         draw_skip_report(120.0);
         {   // (ModeCensus, Apple only: polygon modes and restart-off strips so far, vk_draw.h)
             char when[48];
