@@ -66,6 +66,10 @@ This PC's development folder (scripts/devtools/home.py):
     dev.py paths [NAME]                     where it is and what it holds (~/.local/share/longshot-dev,
                                             %LOCALAPPDATA%\\longshot-dev, or LONGSHOT_DEV_HOME)
     dev.py migrate [--dry-run]              move what older tools kept in ~/.cache and ~/.config/longshot into it
+Log stutter triage (scripts/devtools/triage_log.py):
+    dev.py triage-log [PATH] [--top N] [--json]
+                                            summarise slowest status windows, compiled play-file pipelines,
+                                            vi: slow for stretches, script runtime warnings, and peak GPU time
 What the development tools keep on disk (scripts/devtools/disk.py):
     dev.py disk [--btrfs] [--prune [--older-than DAYS] [--yes]]
                                             each folder's size and last use, the total and the free space; --prune:
@@ -78,13 +82,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (python -I leaves the script's folder off the path)
-from devtools import ab, build, checks, disk, fakeheadset, gametests, home, jobqueue, packs, routes, shimmer, smoke, testchanged, update  # noqa: E402
+from devtools import ab, build, checks, disk, fakeheadset, gametests, home, jobqueue, packs, routes, shimmer, smoke, testchanged, triage_log, update  # noqa: E402
 
 
 def parser():
     p = argparse.ArgumentParser(prog="dev.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="group", required=True, metavar="COMMAND")
-    for m in (build, ab, gametests, smoke, fakeheadset, checks, testchanged, routes, jobqueue, packs, home, disk, update, shimmer):
+    for m in (build, ab, gametests, smoke, fakeheadset, checks, testchanged, routes, jobqueue, packs, home, disk, update, shimmer, triage_log):
         m.add_commands(sub)
     return p
 
