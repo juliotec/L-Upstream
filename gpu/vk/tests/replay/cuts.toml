@@ -730,6 +730,23 @@ replace = [["memory_writeback_ever(guest, j.tex.L.size)", "false"]]
 name = "a GPU write in place is logged as a write-back"
 replace = [["pools_mirrored() && ", ""]]
 
+# (#1513: nvnCommandBufferReportValue writes {value, 0, timestamp} in replay order)
+[report_value_case]
+source = "gpu/vk/vk_replay.cpp"
+block = "case NOP_REPORT_VALUE: {"
+
+[[report_value_case.mutant]]
+name = "NOP_REPORT_VALUE drops guest_cpu_write"
+replace = [["            guest_cpu_write(r.addr, rec, sizeof rec);\n", ""]]
+
+[[report_value_case.mutant]]
+name = "NOP_REPORT_VALUE forgets memory_cpu_owned"
+replace = [["            memory_cpu_owned(host->gpu_guest(r.addr), sizeof rec);\n", ""]]
+
+[[report_value_case.mutant]]
+name = "NOP_REPORT_VALUE forgets occ_slot_next"
+replace = [["            if (occ_pool) occ_slot_next(r.addr);   // (any earlier pending occlusion query at this slot must not overwrite r.value)\n", ""]]
+
 # (#1514: compute dispatches run regardless of render enable)
 [render_enable_dispatch_ops]
 source = "gpu/vk/vk_replay.cpp"

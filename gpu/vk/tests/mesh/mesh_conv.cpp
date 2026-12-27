@@ -425,7 +425,8 @@ TEST_CASE("RX_VK_MESH_CONV: every indirect mesh draw reads its arguments' count 
     // (the scan: what it stops at and what it passes, against rx_nvn.h's ops)
     for (uint32_t o : {(uint32_t)NOP_DISPATCH, (uint32_t)NOP_DISPATCH_INDIRECT, (uint32_t)NOP_COPY_B2B, (uint32_t)NOP_CLEAR_BUF,
                        (uint32_t)NOP_SIGNAL_EVENT, (uint32_t)NOP_WAIT_EVENT, (uint32_t)NOP_COPY_B2T, (uint32_t)NOP_COPY_T2B,
-                       (uint32_t)NOP_COPY_T2T, (uint32_t)NOP_CLEAR_TEX, (uint32_t)NOP_REPORT_COUNTER})
+                       (uint32_t)NOP_COPY_T2T, (uint32_t)NOP_CLEAR_TEX, (uint32_t)NOP_REPORT_COUNTER,
+                       (uint32_t)NOP_REPORT_VALUE})
         CHECK_MESSAGE(mesh_conv::kind_of(ops, o) == mesh_conv::OpKind::Stop, "the scan steps over op ", o);
     // (slots: every x word at 0 mod 12, slots never overlapping while the ring holds them)
     {

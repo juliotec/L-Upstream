@@ -94,4 +94,5 @@ TEST_CASE("replay checks explicit buffer writes before recording or issuing them
     before("case NOP_CLEAR_BUF: {", "glass_before_write(cmd, c0.dst, c0.size)", "guest_cpu_write(");
     before("case NOP_SIGNAL_EVENT: {", "glass_before_write(cmd, e.gpu, 4)", "gpu_write(cmd,");
     before("case NOP_REPORT_COUNTER: {", "glass_before_write(cmd,", "guest_cpu_write(");
+    before("case NOP_REPORT_VALUE: {", "glass_before_write(cmd,", "guest_cpu_write(");
 }

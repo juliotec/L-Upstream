@@ -657,6 +657,19 @@ block = "NV(nvnSyncWait)"
 name = "a never-fenced sync returns TIMEOUT_EXPIRED instead of FAILED"
 replace = [["RET(NVN_SYNC_WAIT_RESULT_FAILED); return;", "RET(NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED); return;"]]
 
+# (#1513: nvnCommandBufferReportValue records NOP_REPORT_VALUE with (addr, value, pad=0) and capped log)
+[nvn_report_value]
+source = "host/nvn_native.c"
+block = "NV(nvnCommandBufferReportValue)"
+
+[[nvn_report_value.mutant]]
+name = "nvnCommandBufferReportValue forgets pad = 0"
+replace = [["    r->pad = 0;\n", ""]]
+
+[[nvn_report_value.mutant]]
+name = "nvnCommandBufferReportValue swaps value and addr"
+replace = [["    r->addr = U64(2);\n    r->value = U32(1);", "    r->addr = U64(1);\n    r->value = U32(2);"]]
+
 # (batch 31-32: the device's modes, a null texture builder, texture handles)
 [nvn_device_modes]
 source = "host/nvn_native.c"

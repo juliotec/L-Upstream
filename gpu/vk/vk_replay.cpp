@@ -2219,6 +2219,25 @@ bool cpu_signal_uncaptured(uint64_t gpu) {
 }
 uint64_t ts_anchor_ns = 0;   // (the last present's time: counter timestamps are scaled from it)
 
+// (timestamps on the guest tick clock in counter ticks (19.2 MHz, nvnDeviceGetTimestampInNanoseconds converts), the
+// replay's time; occlusion counts grow with every draw, as in the WebGPU renderer)
+// doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 4: GPU timestamps drive dynamic resolution)
+// (the GPU's time as the game measures it: from the frame's present on, at RX_VK_TS_SCALE (default 0.1) times the real
+// clock. The reports are written as the replay records them, so the real clock gave the replay's time and its lag, not
+// the GPU's. RX_VK_TS_SCALE=1: the real clock; RX_VK_TS_GLOBAL=1: scaled from the start, not from each present. The
+// timestamp_scale_milli setting is RX_VK_TS_SCALE in thousandths: 0 Auto, else n + 1.)
+uint64_t report_timestamp_ticks() {
+    static const double ts_scale = settings_start().timestamp_scale_milli > 0 ? (settings_start().timestamp_scale_milli - 1) / 1000.0 : 0.1;
+    static const bool ts_global = env_on("RX_VK_TS_GLOBAL");
+    static uint64_t ts_base = 0;
+    uint64_t ns = host->ticks() * 32;
+    if (ts_scale != 1.0) {
+        const uint64_t base = ts_global ? (ts_base ? ts_base : (ts_base = ns)) : std::min(ns, ts_anchor_ns ? ts_anchor_ns : ns);
+        ns = base + (uint64_t)((double)(ns - base) * ts_scale);
+    }
+    return ns * 12 / 625;
+}
+
 /// (longshot) The binding of up to n bytes of guest memory from gpu that one import holds, n cut to its length: all of it when an
 /// import can hold it; else the part in the game pool holding gpu (a range across two pools has no import: pool_lookup), or,
 /// outside every pool, none for the bytes up to the next one. None too when the range's import failed (logged there)
@@ -2882,6 +2901,7 @@ void mesh_conv_at_barrier(VkCommandBuffer cmd, const uint8_t* next, const uint8_
         mesh_conv::make_ops(NOP_END, NOP_BARRIER, NOP_DRAW_MESH, pass_ops, sizeof pass_ops / sizeof pass_ops[0]);
     static constexpr mesh_conv::Known known[] = {
         {NOP_REPORT_COUNTER, offsetof(nvn_p_counter, addr), mesh_conv::kFixed, 16},
+        {NOP_REPORT_VALUE, offsetof(nvn_p_report_value, addr), mesh_conv::kFixed, 16},
         {NOP_SIGNAL_EVENT, offsetof(nvn_p_signal, gpu), mesh_conv::kFixed, 4},
         {NOP_COPY_B2B, offsetof(nvn_p_copy_bb, dst), offsetof(nvn_p_copy_bb, size), 0},
         {NOP_CLEAR_BUF, offsetof(nvn_p_clear_buf, dst), offsetof(nvn_p_clear_buf, size), 0}};
@@ -3292,7 +3312,7 @@ bool fallback_batch_goes_on(uint32_t op, const uint8_t* a, uint32_t avail, Room 
     // ends, so they go out with the report's part. A render condition is read on the CPU from the reports, its answer in
     // each draw's state)
     static constexpr uint32_t kState[] = {
-        NOP_RESET_COUNTER, NOP_REPORT_COUNTER, NOP_BEGIN, NOP_JUMP, NOP_CALL, NOP_VIEWPORTS, NOP_SCISSOR, NOP_DEPTH_RANGE,
+        NOP_RESET_COUNTER, NOP_REPORT_COUNTER, NOP_REPORT_VALUE, NOP_BEGIN, NOP_JUMP, NOP_CALL, NOP_VIEWPORTS, NOP_SCISSOR, NOP_DEPTH_RANGE,
         NOP_BIND_PROGRAM, NOP_BIND_STATE, NOP_BIND_VATTR, NOP_BIND_VSTREAM, NOP_BIND_VBUF, NOP_BIND_BUFS, NOP_BIND_UBO,
         NOP_BIND_SSBO, NOP_BIND_TEX, NOP_BIND_SAMP, NOP_BIND_IMG, NOP_STENCIL, NOP_POLY_OFFSET, NOP_BLEND_COLOR,
         NOP_PRIMITIVE_RESTART, NOP_DEPTH_CLAMP, NOP_RASTER_DISCARD, NOP_RENDER_ENABLE, NOP_COPY_STRIDE, NOP_PUSH_CONST,
@@ -3579,30 +3599,13 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             const OccRun occ_run = occ_close(s, (uint32_t)c.type == NVN_COUNTER_TYPE_SAMPLES_PASSED);
             const bool flag_written = (c.type & NVN_COUNTER_WRITTEN) != 0;   // (a clear flag: nvn_native.c wrote it as it was recorded)
             const bool samples = (uint32_t)c.type == NVN_COUNTER_TYPE_SAMPLES_PASSED;
-            // (timestamps on the guest tick clock in counter ticks (19.2 MHz, nvnDeviceGetTimestampInNanoseconds
-            // converts), the replay's time; occlusion counts grow with every draw, as in the WebGPU renderer)
-            // doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 4: GPU timestamps drive dynamic resolution)
-            // (the GPU's time as the game measures it: from the frame's present on, at RX_VK_TS_SCALE (default 0.1)
-            // times the real clock. The reports are written as the replay records them, so the real clock gave the
-            // replay's time and its lag, not the GPU's: MKW's dynamic resolution moved every frame (each new size a
-            // new set of ~20 render targets, re-registered textures, 20-25 ms of replay a frame) and kept low. The
-            // GPU takes 6-7 ms a frame at the resolution it then holds. RX_VK_TS_SCALE=1: the real clock;
-            // RX_VK_TS_GLOBAL=1: scaled from the start, not from each present.)
-            // (the timestamp_scale_milli setting, RX_VK_TS_SCALE in thousandths: 0 Auto, else n + 1)
-            static const double ts_scale = settings_start().timestamp_scale_milli > 0 ? (settings_start().timestamp_scale_milli - 1) / 1000.0 : 0.1;
-            static const bool ts_global = env_on("RX_VK_TS_GLOBAL");
-            static uint64_t ts_base = 0;
-            uint64_t ns = host->ticks() * 32;
-            if (ts_scale != 1.0) {
-                const uint64_t base = ts_global ? (ts_base ? ts_base : (ts_base = ns)) : std::min(ns, ts_anchor_ns ? ts_anchor_ns : ns);
-                ns = base + (uint64_t)((double)(ns - base) * ts_scale);
-            }
+            const uint64_t ts = report_timestamp_ticks();
             // (longshot) Every samples-passed report reads 4096: everything visible. The count of 16 a draw since the reset went
             // up and down from frame to frame, and the game's sun visibility followed it: for one frame in ~70 the sunlight left the
             // ground and the haze brightened over the whole picture (one-frame flicker, most of it at load-in; 30-52 per 2,700
             // frames in Kokiri, 4-6 with this, RX 7900 GRE). RX_VK_OCC_FIXED=<n>: that value; -1: the per-draw count as before
             static const int64_t occ_fixed = getenv("RX_VK_OCC_FIXED") ? atoll(getenv("RX_VK_OCC_FIXED")) : 4096;
-            const uint64_t rec[2] = {samples ? (occ_fixed >= 0 ? (uint64_t)occ_fixed : s.samples_passed) : 0, ns * 12 / 625};
+            const uint64_t rec[2] = {samples ? (occ_fixed >= 0 ? (uint64_t)occ_fixed : s.samples_passed) : 0, ts};
             if (dump_on())
                 logf("vk: dump-op %03d REPORT_COUNTER type %d at %#llx: %llu", dump_seq(), (int)c.type,
                      (unsigned long long)c.addr, (unsigned long long)rec[0]);
@@ -3618,6 +3621,17 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             // (longshot) the GPU's count over it once its queries are done (occ_collect); a run whose count is not known is only
             // freed. The slot's report sequence moves on with every report
             occ_reported(occ_run, c.addr, rec[1], flag_written, rec_cur_value);
+            break;
+        }
+        case NOP_REPORT_VALUE: {
+            const auto r = payload<nvn_p_report_value>(a, avail);
+            const uint64_t rec[2] = {r.value, report_timestamp_ticks()};
+            if (dump_on())
+                logf("vk: dump-op %03d REPORT_VALUE %u at %#llx", dump_seq(), r.value, (unsigned long long)r.addr);
+            glass_before_write(cmd, r.addr, sizeof rec);
+            guest_cpu_write(r.addr, rec, sizeof rec);
+            memory_cpu_owned(host->gpu_guest(r.addr), sizeof rec);
+            if (occ_pool) occ_slot_next(r.addr);   // (any earlier pending occlusion query at this slot must not overwrite r.value)
             break;
         }
         case NOP_RESET_COUNTER: {
@@ -4138,6 +4152,8 @@ void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, cons
             break;
         case NOP_REPORT_COUNTER:
             occ_close(s, (uint32_t)payload<nvn_p_counter>(a, avail).type == NVN_COUNTER_TYPE_SAMPLES_PASSED);
+            break;
+        case NOP_REPORT_VALUE:
             break;
         case NOP_RESET_COUNTER:
             if (payload<nvn_p_counter>(a, avail).type == NVN_COUNTER_TYPE_SAMPLES_PASSED) {

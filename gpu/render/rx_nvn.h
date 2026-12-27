@@ -155,7 +155,7 @@ typedef struct { uint32_t stride, divisor; } nvn_vs_st;
 typedef struct { uint32_t op, size; } nvn_op_hdr;
 enum {
     NOP_END, NOP_JUMP, NOP_BEGIN, NOP_CALL,
-    NOP_SIGNAL_EVENT, NOP_REPORT_COUNTER, NOP_COPY_B2B, NOP_UPDATE_UB,   /* CPU-visible side effects */
+    NOP_SIGNAL_EVENT, NOP_REPORT_COUNTER, NOP_REPORT_VALUE, NOP_COPY_B2B, NOP_UPDATE_UB,   /* CPU-visible side effects */
     NOP_SET_RT, NOP_CLEAR_COLOR, NOP_CLEAR_DS, NOP_VIEWPORTS, NOP_SCISSOR, NOP_DEPTH_RANGE,
     NOP_BIND_PROGRAM, NOP_BIND_STATE, NOP_BIND_VATTR, NOP_BIND_VSTREAM, NOP_BIND_VBUF,
     NOP_BIND_UBO, NOP_BIND_SSBO, NOP_BIND_TEX, NOP_BIND_SAMP,
@@ -208,6 +208,7 @@ typedef struct { float rgba[4]; } nvn_p_blend_color;
 typedef struct { uint64_t gpu; uint32_t mode, value; } nvn_p_signal;   /* event: its 32-bit value's GPU address */
 typedef struct { uint64_t gpu; uint32_t mode, value; } nvn_p_wait_event;   /* (the same, and the wait's condition) */
 typedef struct { uint64_t type, addr; } nvn_p_counter;
+typedef struct { uint64_t addr; uint32_t value, pad; } nvn_p_report_value;
 #define NVN_COUNTER_WRITTEN (1ull << 32)   /* (type: the report's counter word is in memory already: a clear flag, host/nvn_native.c) */
 typedef struct { uint64_t src, dst, size; } nvn_p_copy_bb;
 typedef struct { uint64_t dst, size; /* data follows */ } nvn_p_update_ub;
