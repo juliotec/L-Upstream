@@ -8,7 +8,7 @@
 #include "ui_draw.h"
 #include "overlay_brightness.h"
 namespace rec {
-using mkwvk::paint::overlay_white_nits;
+using lsvk::paint::overlay_white_nits;
 bool can_make = true, can_draw = true;
 void logf(const char*, ...) {}
 std::string calls;

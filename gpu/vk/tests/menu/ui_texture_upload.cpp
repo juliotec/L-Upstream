@@ -7,7 +7,7 @@
 #include "settings_stand_in.h"
 #include "overlay_brightness.h"
 #include "std_all.h"
-using mkwvk::paint::overlay_white_nits;
+using lsvk::paint::overlay_white_nits;
 static void require(bool ok, const char* why) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); std::exit(1); }
 }
@@ -389,8 +389,8 @@ static void check_pause() {
     // Overlay dimming (hdr_overlay_brightness < 100%): native PQ keeps dimmed white; non-native-PQ decodes against scene white.
     dev.hdr = true;
     srgb_target = false;
-    mkwvk::test_settings().hdr_paper_white = 200;
-    mkwvk::test_settings().hdr_overlay_brightness = 60;
+    lsvk::test_settings().hdr_paper_white = 200;
+    lsvk::test_settings().hdr_overlay_brightness = 60;
     body.display = 20;
     paint_layer(pause_layer, cmd, body);
     publish(true);
@@ -407,7 +407,7 @@ static void check_pause() {
     require(dimmed_pq.pipe && pipe_decode.at(dimmed_pq.pipe) == 0 && dimmed_pq.white == 120,
             "native-PQ target keeps dimmed overlay paper white");
     present_native_pq = false;
-    mkwvk::test_settings().hdr_overlay_brightness = 100;
+    lsvk::test_settings().hdr_overlay_brightness = 100;
     hide_layer(pause_layer);
     timeline_done = 41;
     presents += kFramesLater;

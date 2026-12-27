@@ -2,7 +2,7 @@
 // 100% and unset (0) stay bit-identical to clamped paper white; 40-100% scales proportionally.
 #include "overlay_brightness.h"
 
-using mkwvk::paint::overlay_white_nits;
+using lsvk::paint::overlay_white_nits;
 
 TEST_CASE("overlay_white_nits preserves paper white at 100% and unset 0") {
     CHECK(overlay_white_nits(200, 100) == 200.0f);

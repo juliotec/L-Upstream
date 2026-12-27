@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace mkwvk::paint {
+namespace lsvk::paint {
 
 constexpr float overlay_white_nits(int paper_white_nits, int overlay_brightness_pct) {
     const int clamped_white = std::clamp(paper_white_nits, 80, 400);
@@ -13,4 +13,4 @@ constexpr float overlay_white_nits(int paper_white_nits, int overlay_brightness_
     return (float)(clamped_white * clamped_pct) / 100.0f;
 }
 
-} // namespace mkwvk::paint
+} // namespace lsvk::paint
