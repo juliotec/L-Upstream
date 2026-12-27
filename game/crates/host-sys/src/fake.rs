@@ -70,6 +70,7 @@ struct Host {
     movie: MovieState,
     movie_menus: Vec<(u64, crate::movie::MenuChoice)>,
     mouse: MouseState,
+    wide_out: u64,
     ab: HashMap<String, i32>,
     dirs: HashMap<crate::paths::Dir, PathBuf>,
     switches: HashMap<String, String>,
@@ -358,6 +359,11 @@ pub struct MouseState {
 /// Sets the free mouse.
 pub fn set_mouse(state: MouseState) {
     with(|h| h.mouse = state);
+}
+
+/// Sets the widescreen picture's size returned by `info::wide_out` (`(0, 0)` for default 16:9).
+pub fn set_wide_out(w: u32, h: u32) {
+    with(|h_| h_.wide_out = u64::from(w) | (u64::from(h) << 32));
 }
 
 /// Runs an A/B's side 1 for a switch: `paths::ab_value` of that name gives `value` (`None`: no A/B for it).

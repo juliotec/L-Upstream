@@ -489,6 +489,11 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64, vtable: u64, no
     }
 }
 
+/// Whether a mod tab row replaces the stock pause header (`hit` then expects projected canvas coordinates).
+pub(in crate::menus) fn has_custom_view() -> bool {
+    lock(&HEADER).view.is_some()
+}
+
 /// The Minus menu's panel's row is the header's, with its mod tabs: its clicks are the header's (`hit`).
 pub(in crate::menus) fn panel_row() -> bool {
     let header = lock(&HEADER);

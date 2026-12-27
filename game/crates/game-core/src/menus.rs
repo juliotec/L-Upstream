@@ -367,13 +367,14 @@ fn row_scale(button: u64) -> f32 {
 
 /// Where a list's rows show, as the mouse is measured (lowest, highest): one scrolled out of here, behind the title bar
 /// too, is not the mouse's. Options has the title bar at the picture's top, which is higher below 16:9.
-fn list_shown(vt: u64) -> (f32, f32) {
-    match vt {
+fn list_shown(vt: u64, scale: f32) -> (f32, f32) {
+    let (lo, hi) = match vt {
         layout::THREADS_VTABLE => (-885.0, 670.0),
         layout::OPTIONS_VTABLE => (f32::MIN, 1080.0 / system_overlay_up() - 180.0),
         layout::LOAD_VTABLE => (f32::MIN, 900.0),
         _ => (f32::MIN, f32::MAX),
-    }
+    };
+    (if lo == f32::MIN { lo } else { lo * scale }, if hi == f32::MAX { hi } else { hi * scale })
 }
 
 /// Whether the mouse is on the "Back" prompt at the bottom right (no button's): the fixed box, for a screen whose
@@ -656,7 +657,10 @@ fn hit_test(screen: u64, h: &mut Hit, scope: HitScope) {
         }
     });
     list_boxes(h);
-    let (shown_lo, shown_hi) = list_shown(peek64(screen));
+    if h.n == 0 {
+        return;
+    }
+    let (shown_lo, shown_hi) = list_shown(peek64(screen), row_scale(h.button[0]));
     if h.y < shown_lo || h.y > shown_hi {
         return;
     }
@@ -1264,11 +1268,8 @@ impl Mouse {
         let ready_id = if pause_registered::custom_controls_active() { None } else { ready_page };
         let scope = if pause { HitScope::Pause(ready_id) } else { HitScope::Screen };
         let scale = (3840.0 / w as f32).max(2160.0 / h as f32);
-        [self.hit.x, self.hit.y] = if pause && pause_pages::template_visible() {
-            pause_pages::Canvas::current(w as f32, h as f32).point(px as f32, py as f32)
-        } else {
-            [(px - w / 2) as f32 * scale, (h / 2 - py) as f32 * scale]
-        };
+        let canvas = pause_pages::Canvas::current(w as f32, h as f32);
+        [self.hit.x, self.hit.y] = canvas.point(px as f32, py as f32);
         self.hit.hit = 0;
         let mut moved = !hidden && (px != self.last_x || py != self.last_y);
         if !hidden {
@@ -1295,8 +1296,8 @@ impl Mouse {
             let held = host_sys::mouse::left_held();
             let was_down = self.ldown;
             let mut grab = !item_model;
-            let (hx, hy) = (self.hit.x, self.hit.y);
-            if pressed & MOUSE_LEFT != 0 && !self.ldown && model_page.is_some_and(|page| page.drags_model(hx, hy)) {
+            let (mx, my) = ((px - w / 2) as f32 * scale, (h / 2 - py) as f32 * scale);
+            if pressed & MOUSE_LEFT != 0 && !self.ldown && model_page.is_some_and(|page| page.drags_model(mx, my)) {
                 hit_test(screen, &mut self.hit, scope);
                 grab = self.hit.hit == 0;
             }
@@ -1341,8 +1342,7 @@ impl Mouse {
                     pressed |= MOUSE_LEFT;
                     px = self.lx0;
                     py = self.ly0;
-                    self.hit.x = (px - w / 2) as f32 * scale;
-                    self.hit.y = (h / 2 - py) as f32 * scale;
+                    [self.hit.x, self.hit.y] = canvas.point(px as f32, py as f32);
                 }
                 if trace() {
                     let what = if self.ldrag { "the drag's end" } else { "a click" };
@@ -1370,7 +1370,8 @@ impl Mouse {
             let k = wheel.unsigned_abs();
             // (the wheel scrolls a list, or turns the pages)
             let (mut list, mut pan_off) = (!keys, keys);
-            let on_tabs = !hidden && self.hit.y > layout::TAB_BAR_FROM_Y && self.hit.y < 1080.0;
+            let on_tabs =
+                !hidden && (h / 2 - py) as f32 * scale > layout::TAB_BAR_FROM_Y && (h / 2 - py) as f32 * scale < 1080.0;
             let panel_turn = page >= 0 && (keys || on_tabs);
             if panel_turn {
                 self.panel_wheel(page, wheel, now);
@@ -1479,8 +1480,9 @@ impl Mouse {
         }
         // A caption chooses a destination. The L and R prompts take the ordinary native step.
         let tab_now = if pause { pause_registered::turn_time(now) } else { now };
+        let (mx, my) = ((px - w / 2) as f32 * scale, (h / 2 - py) as f32 * scale);
         if pause && pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
-            let tab = tab_at(self.hit.x, self.hit.y);
+            let tab = if pause_header::has_custom_view() { tab_at(self.hit.x, self.hit.y) } else { tab_at(mx, my) };
             match tab {
                 Some(PauseTab::Left) => host_sys::input::tap("0:L/120"),
                 Some(PauseTab::Right) => host_sys::input::tap("0:R/120"),
@@ -1506,26 +1508,28 @@ impl Mouse {
             if pause { selected_page.map(TabTarget::Pause) } else { (page >= 0).then_some(TabTarget::Panel(page)) };
         self.turn_tabs(screen, current, tab_now);
         if keys {
-            self.key_items(c, screen, &mut pressed, moved, now);
+            self.key_items(c, screen, &mut pressed, moved, now, (mx, my));
         }
         if page >= 0 && pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
             // (with mod tabs after the Map, the row is the header's, drawn in the pause canvas: its point there)
-            let row = pause_header::panel_row()
-                .then(|| pause_pages::Canvas::current(w as f32, h as f32).point(px as f32, py as f32));
-            self.panel_click(page, map, row, now);
+            let row = pause_header::panel_row().then(|| canvas.point(px as f32, py as f32));
+            self.panel_click(page, map, row, now, mx, my);
         }
         // A prompt at the bottom right, off the buttons: a guide the overlays' fills noted taps its key (Back's B,
         // a mod's X ...); else the "Back" prompt's fixed box (B), on every screen with one (the title's load list, the
         // pause menu, the map).
         if pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
             let (x, y) = (self.hit.x, self.hit.y);
+            let (px_u, py_u) = if pause || page >= 0 { (x, y) } else { (mx, my) };
             // A registered page's Back button owns its entire painted area, even on an
             // ultrawide menu where the stock fallback would leave an extra hit box.
             let back = if pause { pause_pages::footer::back_hit(x, y) } else { None };
-            let prompt = if back.is_none() { prompt_at(x, y, pause || page >= 0) } else { None };
+            let prompt = if back.is_none() { prompt_at(px_u, py_u, pause || page >= 0) } else { None };
             let tap = match prompt.and_then(guide_tap) {
                 Some(tap) => Some(tap),
-                None if back.unwrap_or_else(|| on_back_prompt(x, if pause { y } else { back_box_y(y) })) => {
+                None if back
+                    .unwrap_or_else(|| on_back_prompt(mx, if pause || page >= 0 { my } else { back_box_y(my) })) =>
+                {
                     Some(BACK_TAP)
                 }
                 None => None,
@@ -1646,7 +1650,16 @@ impl Mouse {
     /// page) the items sit in a ring round the stones; without (a child's) only the stones are shown, further apart.
     /// The key is the page's whole choice: so the mouse moved onto an item sets that item's key and calls the page's
     /// own refresh, silently; a click on an item is Details (A) for it, once it is the one chosen (given up after 2 s).
-    fn key_items(&mut self, c: &mut impl Caller, screen: u64, pressed: &mut u32, moved: bool, now: i64) {
+    fn key_items(
+        &mut self,
+        c: &mut impl Caller,
+        screen: u64,
+        pressed: &mut u32,
+        moved: bool,
+        now: i64,
+        pos: (f32, f32),
+    ) {
+        let (mx, my) = pos;
         if now - self.keys.keys_ns > 1_000_000_000 {
             // The page shown anew: the layout from the items' panes, found as the page finds them to place its glow;
             // the Emerald's x tells them apart (a child's wider row: about -680, the ring's -430). The panes'
@@ -1690,7 +1703,7 @@ impl Mouse {
             }
             let ix = if self.keys.adult || item.cx == 0.0 { item.x } else { item.cx };
             let r = if self.keys.adult { 190.0f32 } else { 240.0 };
-            let (dx, dy) = (self.hit.x - ix, self.hit.y - item.y);
+            let (dx, dy) = (mx - ix, my - item.y);
             let d = dx * dx + dy * dy;
             if d < r * r && (want < 0 || d < best) {
                 want = i as i32;
@@ -1749,8 +1762,7 @@ impl Mouse {
     /// the bottom right ("World Map" / "Current Location" with Y, "Back" with B) and the panel's tab bar (Key Items,
     /// Threads of Time, Map; L and R): the map's screen has the mouse while the Map page is shown, so a tab is that many
     /// pages from it.
-    fn panel_click(&mut self, page: i32, map: bool, row: Option<[f32; 2]>, now: i64) {
-        let (x, y) = (self.hit.x, self.hit.y);
+    fn panel_click(&mut self, page: i32, map: bool, row: Option<[f32; 2]>, now: i64, x: f32, y: f32) {
         let mut tap = String::new();
         // (the header's row with mod tabs after the Map: its tabs where it drew them, tested in its own canvas)
         let header_tab = row.and_then(|[x, y]| pause_header::hit(x, y)).map(|hit| match hit {
@@ -2880,6 +2892,70 @@ mod tests {
     }
 
     #[test]
+    fn mouse_tick_follows_menu_projection_below_16_9() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                pause_pages::set_menu_projection([1.0; 2]);
+                host_sys::fake::set_wide_out(0, 0);
+            }
+        }
+        let _alone = lock(&MENU_STATE);
+        let _reset = Reset;
+        host_sys::fake::reset();
+        host_sys::fake::map(0x8000_0000, 0x1000);
+        host_sys::fake::set_now(1_000_000_000_000);
+        let plain = screen(0x8000_0600, 0x1234);
+        let mut m = Mouse::new();
+        for (w, h, proj, want_x, want_y) in [
+            // 4:3 Screen's edges: qx = 32/27, qy = 8/9, fit = 0.84375 -> (-500, -620) * fit
+            (1440, 1080, [32.0 / 27.0, 8.0 / 9.0], -421.875_f32, -523.125_f32),
+            // 16:10 Screen's edges: qx = 1 / 0.9, qy = 1, fit = 0.9 -> (-500, -620) * fit
+            (1728, 1080, [1.0 / 0.9, 1.0], -450.0_f32, -558.0_f32),
+            // 16:9: qx = 1, qy = 1, fit = 1
+            (1920, 1080, [1.0, 1.0], -500.0_f32, -620.0_f32),
+        ] {
+            host_sys::fake::set_wide_out(w as u32, h as u32);
+            pause_pages::set_menu_projection(proj);
+            let scale_x = w as f32 * proj[0] / 3840.0;
+            let scale_y = h as f32 * proj[1] / 2160.0;
+            let px = w / 2 + (want_x * scale_x).round() as i32;
+            let py = h / 2 - (want_y * scale_y).round() as i32;
+            let pointer =
+                host_sys::mouse::Pointer { x: px, y: py, width: w, height: h, pressed: 0, wheel: 0, hidden: false };
+            host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(pointer), ..Default::default() });
+            host_sys::fake::advance(50_000_000);
+            m.tick(&mut crate::call::OwnThread, plain);
+            assert!(
+                (m.hit.x - want_x).abs() < 2.0 && (m.hit.y - want_y).abs() < 2.0,
+                "{w}x{h} proj {proj:?}: hit = ({}, {}), expected ({want_x}, {want_y})",
+                m.hit.x,
+                m.hit.y
+            );
+        }
+        // Stock pause menu at 4:3: fixed Back fallback stays in middle-16:9 coords (1600..1900, -1080..-960).
+        let (w, h) = (1440, 1080);
+        host_sys::fake::set_wide_out(w as u32, h as u32);
+        pause_pages::set_menu_projection([32.0 / 27.0, 8.0 / 9.0]);
+        let pause_screen = screen(0x8000_0700, layout::PAUSE_BODY_VTABLE);
+        let scale = (3840.0 / w as f32).max(2160.0 / h as f32);
+        let before = host_sys::fake::taps().len();
+        let back_ptr = host_sys::mouse::Pointer {
+            x: w / 2 + (1750.0 / scale).round() as i32,
+            y: h / 2 - (-1020.0 / scale).round() as i32,
+            width: w,
+            height: h,
+            pressed: MOUSE_LEFT,
+            wheel: 0,
+            hidden: false,
+        };
+        host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(back_ptr), ..Default::default() });
+        host_sys::fake::advance(300_000_000);
+        m.tick(&mut crate::call::OwnThread, pause_screen);
+        assert_eq!(host_sys::fake::taps().len() - before, 1, "4:3 stock pause Back prompt fires");
+    }
+
+    #[test]
     fn the_back_fallback_converts_a_click_s_y_below_16_9_through_the_mouse() {
         let _alone = lock(&MENU_STATE);
         host_sys::fake::reset();
@@ -3333,16 +3409,18 @@ mod tests {
     #[test]
     fn a_narrower_picture_shows_options_rows_above_the_16_9_title_bar_to_the_mouse() {
         let _alone = lock(&MENU_STATE);
-        // (4:3: the picture 1440 up, its title bar from 1260)
+        // (4:3: the squeezed title bar ends at (1080/0.75 - 180) * 0.84375 = 1063.125 in projected canvas units;
+        // row 0 at 1111.2 is behind the bar, row 1 at 967.8 is visible below it)
         set_system_overlay_up(0.75);
         let mut s = Scrolling::scaled(0x84c0_f108, true, 0.84375);
         s.pad_to(Scrolling::ROWS - 1);
-        let rows = [0, 1].map(|row| (row, s.y(row)));
-        for (row, y) in rows {
-            assert!((900.0..1260.0).contains(&y), "row {row} at {y}");
-            s.frame(y as i32, 0);
-            assert_eq!(s.focused(), Some(row), "a row shown under the bar, at {y}");
-        }
+        let (r0, r1) = (s.y(0), s.y(1));
+        assert!(r0 > 1063.125 && r0 < 1260.0, "row 0 behind bar at {r0}");
+        s.frame(r0 as i32, 0);
+        assert_eq!(s.focused(), Some(Scrolling::ROWS - 1), "row 0 behind the squeezed title bar stays unfocused");
+        assert!((900.0 * 0.84375..=1063.125).contains(&r1), "row 1 visible under bar at {r1}");
+        s.frame(r1 as i32, 0);
+        assert_eq!(s.focused(), Some(1), "a row shown under the bar, at {r1}");
         set_system_overlay_up(1.0);
     }
 

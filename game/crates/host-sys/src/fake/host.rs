@@ -103,7 +103,7 @@ impl Global<i32> {
 
 // (the ones the stand-in has at the host's start, 0, for good)
 pub(crate) static hos_chain_on: Global<i32> = Global { get: |_| 0, set: |_, _| {} };
-pub(crate) static hos_wide_out: Global<u64> = Global { get: |_| 0, set: |_, _| {} };
+pub(crate) static hos_wide_out: Global<u64> = Global { get: |h| h.wide_out, set: |h, v| h.wide_out = v };
 pub(crate) static hos_shadow_res_granted: Global<u32> = Global { get: |_| 0, set: |_, _| {} };
 pub(crate) static hos_control_on: Global<i32> = Global { get: |_| 0, set: |_, _| {} };
 pub(crate) static hos_present_count: Global<i64> = Global { get: |_| 0, set: |_, _| {} };
