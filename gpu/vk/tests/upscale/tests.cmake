@@ -69,3 +69,5 @@ ls_test(fsr3fi_made_failure SOURCES fsr3fi_made_failure.cpp
 
 # Game's own upscaling path, and what the menu's hint reports of it (the key file and save/load paths of vk_shader.cpp, cut)
 ls_test(game_upscale_policy SOURCES game_upscale_policy.cpp CUTS game_upscale_key_file game_upscale_translate_save game_upscale_seed_commit game_upscale_note_loaded WARN)
+# (#1606: upscalers check saved depth/color textures by per-ID destruction)
+ls_test(per_id_tombstone SOURCES per_id_tombstone.cpp CUTS tomb_gone_note tomb_still_resolved tomb_fsr3_save tomb_fsr3_guard WARN)

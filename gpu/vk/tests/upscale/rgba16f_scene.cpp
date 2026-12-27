@@ -15,7 +15,7 @@ namespace framegen_route = mkwvk::framegen_route;
 bool fsr4_test_protect(void*, bool, uintptr_t*) { return false; }   // (fsr4_models.cpp's, for its SHA-256 alone)
 using VkFormat = int;
 constexpr int VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122, VK_FORMAT_R16G16B16A16_SFLOAT = 97;
-struct Texture { int format = 122; };
+struct Texture { int format = 122; uint32_t id = 1; };
 struct { int framegen = 2; } opts;
 static int mode = ur::GAME;
 static bool tone = false, enabled = false;

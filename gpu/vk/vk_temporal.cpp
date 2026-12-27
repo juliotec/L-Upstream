@@ -244,6 +244,7 @@ struct Camera {
     float near_z = 0, far_z = 0, fov_y = 0;   // (its projection's, 0 when it is not a plain perspective one)
     uint32_t width = 0, height = 0;
     Texture* depth = nullptr;
+    uint32_t depth_id = 0;    // (depth->id when taken: checked with texture_still_resolved)
     uint64_t depth_gen = 0;   // (texture_destroy_generation when taken: a depth texture destroyed since is not used)
     uint64_t frame = 0;       // (texture_frame_no when taken)
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
@@ -2216,7 +2217,7 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     const bool plain = std::isfinite(n) && n > 0.0f && p11 > 0.0f && (!std::isfinite(f) || f > n);
     k.near_z = plain ? n : 0.0f, k.far_z = plain ? (std::isfinite(f) ? f : 1e9f) : 0.0f;
     k.fov_y = plain ? 2.0f * std::atan(1.0f / p11) : 0.0f;
-    k.width = width, k.height = height, k.depth = depth, k.depth_gen = texture_destroy_generation(), k.frame = now;
+    k.width = width, k.height = height, k.depth = depth, k.depth_id = depth ? depth->id : 0, k.depth_gen = texture_destroy_generation(), k.frame = now;
     k.scene_format = color0->format;
     k.color = color0;
     k.valid = true;
@@ -3082,7 +3083,7 @@ void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view
     } skins_done{s};
     const uint64_t now = texture_frame_no();
     if (!cam.valid || now - cam.frame > 1 || in->width != cam.width || in->height != cam.height) return;
-    if (cam.depth_gen != texture_destroy_generation() || !temporal_scene_format(cam.scene_format)) return;
+    if (!texture_still_resolved(cam.depth_id, cam.depth_gen, texture_destroy_generation()) || !temporal_scene_format(cam.scene_format)) return;
     const uint32_t rw = in->width, rh = in->height;
     if (cam.depth->width != rw || cam.depth->height != rh || !(cam.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
         cam.depth->samples != VK_SAMPLE_COUNT_1_BIT || !(cam.depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
@@ -3243,7 +3244,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     // (before the bloom the scene is linear light whatever its format: the RGBA16F scene's route is the network's)
     const bool rgba_scene = !pre && scene_rgba16f() && ur::takes_rgba16f_scene(mode) &&
                         temporal_scene_format(VK_FORMAT_R16G16B16A16_SFLOAT);
-    if (cam.depth_gen != texture_destroy_generation()) return no("the scene depth may be gone");
+    if (!texture_still_resolved(cam.depth_id, cam.depth_gen, texture_destroy_generation())) return no("the scene depth may be gone");
     const uint32_t rw = in->width, rh = in->height;
     const uint32_t ow = std::max(1u, out->width >> out_level), oh = std::max(1u, out->height >> out_level);
     if (rw != cam.width || rh != cam.height) return no("the input is not the scene's size");
@@ -3609,7 +3610,7 @@ void temporal_world_depth(VkCommandBuffer cmd, bool known, const Texture* in, co
     note_output(out, out_level);   // (the scene sizes temporal_note_scene_draw takes follow from it, with no engine too)
     const Camera& c = s.cam;
     if (!c.valid || texture_frame_no() - c.frame > 1 || in->width != c.width || in->height != c.height || !c.depth ||
-        c.depth_gen != texture_destroy_generation())
+        !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()))
         return;
     world_depth_record(cmd, c.depth->image, c.depth->format, c.depth->aspect, c.depth->samples, c.depth->width,
                        c.depth->height, c.width, c.height, c.projection);
@@ -3624,7 +3625,7 @@ bool temporal_world_scene(TemporalScene& out) {
     State& s = st();
     std::lock_guard lk(s.mu);
     const Camera& c = s.world_cam;   // (not cam: the upscaler that drew this frame's upscale took it, before the world layer)
-    if (!c.valid || texture_frame_no() - c.frame > 1 || !c.depth || c.depth_gen != texture_destroy_generation() || !c.width ||
+    if (!c.valid || texture_frame_no() - c.frame > 1 || !c.depth || !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()) || !c.width ||
         !c.height)
         return false;
     std::memcpy(out.view_projection, c.current, sizeof out.view_projection);
@@ -3640,7 +3641,7 @@ bool temporal_scene_depth(const Texture* in, TemporalScene& out) {
     std::lock_guard lk(s.mu);
     const Camera& c = s.cam;   // (the camera of the scene the upscale is about to take: as temporal_world_depth's)
     if (!c.valid || texture_frame_no() - c.frame > 1 || in->width != c.width || in->height != c.height || !c.depth ||
-        c.depth_gen != texture_destroy_generation())
+        !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()))
         return false;
     std::memcpy(out.view_projection, c.current, sizeof out.view_projection);
     std::memcpy(out.projection, c.projection, sizeof out.projection);

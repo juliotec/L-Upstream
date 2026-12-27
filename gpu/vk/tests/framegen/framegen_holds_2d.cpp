@@ -44,6 +44,7 @@ struct Texture {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    uint32_t id = 1;
 };
 struct PreBloomFrame {};
 struct PreBloomTrigger {};
@@ -54,6 +55,7 @@ struct Camera {
     float near_z = 0, far_z = 0, fov_y = 0;
     uint32_t width = 0, height = 0;
     Texture* depth = nullptr;
+    uint32_t depth_id = 0;
     uint64_t depth_gen = 0;
     uint64_t frame = 0;
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
@@ -86,6 +88,7 @@ static TemporalState& st() { return g_ts; }
 static uint64_t g_frame_no = 100;
 static uint64_t texture_frame_no() { return g_frame_no; }
 static uint64_t texture_destroy_generation() { return 1; }
+static bool texture_still_resolved(uint32_t id, uint64_t since, uint64_t now) { return id != 0 && since == now; }
 static bool g_scene_rgba16f = false;
 static bool scene_rgba16f() { return g_scene_rgba16f; }
 static bool g_fsr3_on_chain = true;

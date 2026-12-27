@@ -491,3 +491,44 @@ block = "void program_note_loaded(const Program& p) {"
 [[game_upscale_note_loaded.mutant]]
 name = "cached program load forgets a kept software-multiply network"
 replace = [["if (!Shader::Backend::SPIRV::Wmma16Fits(profile_pinned(threads), ir)) software_remember(p.key);", "(void)Shader::Backend::SPIRV::Wmma16Fits(profile_pinned(threads), ir);"]]
+
+# (#1606: per-ID destruction tracker used by upscaler saved-texture guards)
+[tomb_gone_note]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["constexpr uint32_t kGoneLog", "void gone_note(uint32_t id) {"]}, {block = "void gone_note(uint32_t id) {"}]
+
+[[tomb_gone_note.mutant]]
+name = "gone_note forgets per-id slot"
+replace = [["    else if (id != 0) gone_id_gen[id & (kGoneIdSlots - 1)].store((uint16_t)next, std::memory_order_release);\n", ""]]
+
+[tomb_still_resolved]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool texture_still_resolved(uint32_t id, uint64_t since, uint64_t now) {"
+
+[[tomb_still_resolved.mutant]]
+name = "texture_still_resolved allows id 0"
+replace = [["if (!id || since > now || now - since >= 32768) return false;", "if (since > now || now - since >= 32768) return false;"]]
+
+[[tomb_still_resolved.mutant]]
+name = "texture_still_resolved ignores gone_all_gen"
+replace = [["    if (gone_all_gen.load(std::memory_order_acquire) > since) return false;\n", ""]]
+
+[[tomb_still_resolved.mutant]]
+name = "texture_still_resolved ignores ring overflow"
+replace = [["if (!id || since > now || now - since >= 32768) return false;", "if (!id || since > now) return false;"]]
+
+[tomb_fsr3_save]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+between = ["    k.width = width,", "    s.cam_takes++;"]
+
+[[tomb_fsr3_save.mutant]]
+name = "vk_fsr3_inputs forgets depth_id"
+replace = [["k.depth_id = depth ? depth->id : 0, ", ""]]
+
+[tomb_fsr3_guard]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+between = ["    const uint64_t now = texture_frame_no();\n    if (!cam.valid", "    const uint32_t rw = in->width"]
+
+[[tomb_fsr3_guard.mutant]]
+name = "vk_fsr3_inputs reverts to global destroy generation"
+replace = [["!texture_still_resolved(cam.depth_id, cam.depth_gen, texture_destroy_generation())", "cam.depth_gen != texture_destroy_generation()"]]
