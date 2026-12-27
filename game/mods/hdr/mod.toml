@@ -86,3 +86,19 @@ abi = ["renderer"]
 shownIf = "hdr"
 shownIn = [2]
 place = { tab = "hdr_custom", order = 50 }
+
+[[settings]]
+id = "hdr_overlay_brightness"
+type = "slider"
+min = 40
+max = 100
+step = 5
+default = 100
+unit = "%"
+label = "HDR overlay brightness"
+help = "Dims Longshot's own overlays (Insert menu, mod panels, FPS counter) relative to HDR paper white without changing the game picture."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "hdr"
+place = { tab = "hdr_custom", order = 60 }

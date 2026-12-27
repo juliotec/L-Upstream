@@ -297,6 +297,8 @@
   "HD rumble (RenHDrum)": "HD Rumble (RenHDrum)",
   "HDR Vibrance": "Żywość kolorów HDR",
   "HDR contrast": "Kontrast HDR",
+  "HDR overlay brightness": "Jasność nakładek HDR",
+  "Dims Longshot's own overlays (Insert menu, mod panels, FPS counter) relative to HDR paper white without changing the game picture.": "Przyciemnia własne nakładki Longshot (menu Insert, panele modów, licznik FPS) względem bieli papieru HDR bez zmiany obrazu gry.",
   "HDR paper white": "Poziom bieli HDR",
   "HDR peak brightness": "Szczyt jasności HDR",
   "HDR tone mapper": "Mapowanie tonów HDR",

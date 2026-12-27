@@ -173,6 +173,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("handheld_profile", "&opts.handheld"),
     ("hdr", "&opts.hdr"),
     ("hdr_contrast", "&opts.hdr_contrast"),
+    ("hdr_overlay_brightness", "game:HDR"),
     ("hdr_paper_white", "&opts.hdr_white"),
     ("hdr_peak_brightness", "&opts.hdr_peak"),
     ("hdr_tone_mapper", "&opts.hdr_tonemap"),

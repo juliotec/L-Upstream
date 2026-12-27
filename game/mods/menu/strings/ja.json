@@ -297,6 +297,8 @@
   "HD rumble (RenHDrum)": "HD 振動 (RenHDrum)",
   "HDR Vibrance": "HDR色彩強調",
   "HDR contrast": "HDRコントラスト",
+  "HDR overlay brightness": "HDR オーバーレイ輝度",
+  "Dims Longshot's own overlays (Insert menu, mod panels, FPS counter) relative to HDR paper white without changing the game picture.": "ゲームの映像を変えずに、Longshot 独自のオーバーレイ（Insert メニュー、Mod パネル、FPS カウンター）の明るさを HDR ペーパーホワイト基準で抑えます。",
   "HDR paper white": "HDRペーパーホワイト",
   "HDR peak brightness": "HDRピーク輝度",
   "HDR tone mapper": "HDRトーンマッパー",

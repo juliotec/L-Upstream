@@ -213,6 +213,7 @@ pub const LAYOUT_TEXT: &str = concat!(
     "hdr_peak_brightness int32_t 0\n",
     "hdr_contrast int32_t 0\n",
     "hdr_tone_mapper int32_t 0\n",
+    "hdr_overlay_brightness int32_t 0\n",
     "nvn_rec_shift int32_t 0\n",
     "shadow_bucket int32_t 0\n",
     "pad_speaker_buffer_ms int32_t 0\n",
@@ -581,6 +582,7 @@ pub struct LsSettings {
     pub hdr_peak_brightness: i32,
     pub hdr_contrast: i32,
     pub hdr_tone_mapper: i32,
+    pub hdr_overlay_brightness: i32,
     pub nvn_rec_shift: i32,
     pub shadow_bucket: i32,
     pub pad_speaker_buffer_ms: i32,
@@ -718,7 +720,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 332] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 333] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -917,6 +919,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 332] = [
     ("hdr_peak_brightness", "int", &["renderer"], false),
     ("hdr_contrast", "int", &["renderer"], false),
     ("hdr_tone_mapper", "int", &["renderer"], false),
+    ("hdr_overlay_brightness", "int", &["renderer"], false),
     ("nvn_rec_shift", "int", &["host"], true),
     ("shadow_bucket", "int", &["host"], true),
     ("pad_speaker_buffer_ms", "int", &["host"], false),
@@ -1269,6 +1272,7 @@ impl LsSettings {
             hdr_peak_brightness: 0,
             hdr_contrast: 0,
             hdr_tone_mapper: 0,
+            hdr_overlay_brightness: 0,
             nvn_rec_shift: 0,
             shadow_bucket: 0,
             pad_speaker_buffer_ms: 0,
@@ -1607,6 +1611,7 @@ impl LsSettings {
             "hdr_peak_brightness" => self.hdr_peak_brightness = v,
             "hdr_contrast" => self.hdr_contrast = v,
             "hdr_tone_mapper" => self.hdr_tone_mapper = v,
+            "hdr_overlay_brightness" => self.hdr_overlay_brightness = v,
             "nvn_rec_shift" => self.nvn_rec_shift = v,
             "shadow_bucket" => self.shadow_bucket = v,
             "pad_speaker_buffer_ms" => self.pad_speaker_buffer_ms = v,
@@ -1947,6 +1952,7 @@ impl LsSettings {
             "hdr_peak_brightness" => self.hdr_peak_brightness,
             "hdr_contrast" => self.hdr_contrast,
             "hdr_tone_mapper" => self.hdr_tone_mapper,
+            "hdr_overlay_brightness" => self.hdr_overlay_brightness,
             "nvn_rec_shift" => self.nvn_rec_shift,
             "shadow_bucket" => self.shadow_bucket,
             "pad_speaker_buffer_ms" => self.pad_speaker_buffer_ms,

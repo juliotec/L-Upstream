@@ -451,7 +451,7 @@ const PLACED: Record<string, readonly string[]> = {
     "# accessibility", "colour_vision",
   ],
   hdr_custom: [
-    "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper",
+    "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper", "hdr_overlay_brightness",
   ],
   // (Graphics: Global (the preset, the profile, the frame rate cap, the FPS counter), Upscaling, Neural Rendering, then
   //  Detail as a section, Ray tracing first, and More graphics settings)
@@ -1477,7 +1477,7 @@ export default {
     await press(game, "hdr_custom");
     assert.ok(shows(game, "Customize HDR"), "the page's title");
     assert.deepEqual(drawnKeys(game), ["@back", "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast",
-      "hdr_tone_mapper"], "the HDR tuning's rows");
+      "hdr_tone_mapper", "hdr_overlay_brightness"], "the HDR tuning's rows");
   },
 
   "Gameplay: the HUD's groups on a page its link shows from Middle 16:9 on": async (game: Game, assert: Assert) => {

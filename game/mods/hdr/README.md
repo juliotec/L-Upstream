@@ -6,10 +6,12 @@ HDR (#2434; it was the renderer's Tone mapper row and its `scene_tonemap_pass.h`
 ## Settings and keys
 
 Its `mod.toml` declares the HDR section's rows with their keys in `longshot_options.ini` as players' files hold them
-(`game/crates/api/tests/settings_keys.rs`'s FROZEN): `hdr`, `hdr_paper_white`, `hdr_peak_brightness`, `hdr_contrast` and
-`hdr_tone_mapper`. The first four are the renderer's values (`"abi"`: the settings snapshot): the HDR10 swapchain, the
-paper white and peak the game is told, the Expanded picture's grade. The menu system mod draws the rows in the HDR section,
-with the HDR row's hint of why HDR stays SDR.
+(`game/crates/api/tests/settings_keys.rs`'s FROZEN): `hdr`, `hdr_paper_white`, `hdr_peak_brightness`, `hdr_contrast`,
+`hdr_tone_mapper` and `hdr_overlay_brightness`. The first four and `hdr_overlay_brightness` are the renderer's values
+(`"abi"`: the settings snapshot): the HDR10 swapchain, the paper white and peak the game is told, the Expanded
+picture's grade, and the overlay-only brightness multiplier for Longshot's own UI (Insert menu, mod panels and FPS
+counter; the game picture is unchanged). The menu system mod draws the rows in the HDR section, with the HDR row's
+hint of why HDR stays SDR.
 
 ## What it does
 

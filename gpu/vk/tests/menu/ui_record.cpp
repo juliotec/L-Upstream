@@ -6,7 +6,9 @@
 #include "check.h"
 #include "std_all.h"
 #include "ui_draw.h"
+#include "overlay_brightness.h"
 namespace rec {
+using mkwvk::paint::overlay_white_nits;
 bool can_make = true, can_draw = true;
 void logf(const char*, ...) {}
 std::string calls;
@@ -16,7 +18,7 @@ List frame;
 std::vector<Texture*> live;
 bool upload(VkCommandBuffer, Texture&) { calls += "U"; return can_make; }
 struct { std::vector<VkImageView> swap_views; std::vector<VkImage> swap_images; bool hdr = false, offscreen = false; } dev;
-struct LsSettings { int hdr_paper_white = 200; } now_settings;   // (the game's snapshot)
+struct LsSettings { int hdr_paper_white = 200; int hdr_overlay_brightness = 100; } now_settings;   // (the game's snapshot)
 const LsSettings& settings_now() { return now_settings; }
 int64_t presents = 0;
 uint64_t capture_until = 0;

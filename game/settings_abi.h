@@ -220,6 +220,7 @@ typedef struct LsSettings {
     int32_t hdr_peak_brightness;             /* hdr_peak_brightness (hdr: renderer) */
     int32_t hdr_contrast;                    /* hdr_contrast (hdr: renderer) */
     int32_t hdr_tone_mapper;                 /* hdr_tone_mapper (hdr: renderer) */
+    int32_t hdr_overlay_brightness;          /* hdr_overlay_brightness (hdr: renderer) */
     int32_t nvn_rec_shift;                   /* nvn_rec_shift (host-settings: host, at the next start) */
     int32_t shadow_bucket;                   /* shadow_bucket (host-settings: host, at the next start) */
     int32_t pad_speaker_buffer_ms;           /* pad_speaker_buffer_ms (host-settings: host) */
@@ -566,6 +567,7 @@ typedef struct LsSettings {
     "hdr_peak_brightness int32_t 0\n" \
     "hdr_contrast int32_t 0\n" \
     "hdr_tone_mapper int32_t 0\n" \
+    "hdr_overlay_brightness int32_t 0\n" \
     "nvn_rec_shift int32_t 0\n" \
     "shadow_bucket int32_t 0\n" \
     "pad_speaker_buffer_ms int32_t 0\n" \
@@ -896,6 +898,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(hdr_peak_brightness, "hdr_peak_brightness") \
     X(hdr_contrast, "hdr_contrast") \
     X(hdr_tone_mapper, "hdr_tone_mapper") \
+    X(hdr_overlay_brightness, "hdr_overlay_brightness") \
     X(nvn_rec_shift, "nvn_rec_shift") \
     X(shadow_bucket, "shadow_bucket") \
     X(pad_speaker_buffer_ms, "pad_speaker_buffer_ms") \

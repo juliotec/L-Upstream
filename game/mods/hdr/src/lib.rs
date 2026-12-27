@@ -1,10 +1,12 @@
 //! HDR, a system mod: the HDR settings, and RenoDX's PsychoV35 tone map for the game's own HDR (#2434; it was the
 //! renderer's `ir_opt/scene_tonemap_pass.h` and `psychov35.h`, and its Tone mapper row).
 //!
-//! **HDR**, **paper white**, **peak brightness** and **contrast** (`hdr`, `hdr_paper_white`, `hdr_peak_brightness`,
-//! `hdr_contrast`): declared here, their keys as players' option files hold them; their effect is the renderer's, which
-//! reads them from the settings snapshot (`"abi"`): the HDR10 swapchain, the paper white and the peak the game is told,
-//! the Expanded picture's grade. Nothing of them is this crate's code.
+//! **HDR**, **paper white**, **peak brightness**, **contrast** and **overlay brightness** (`hdr`, `hdr_paper_white`,
+//! `hdr_peak_brightness`, `hdr_contrast`, `hdr_overlay_brightness`): declared here, their keys as players' option files
+//! hold them; their effect is the renderer's, which reads them from the settings snapshot (`"abi"`): the HDR10
+//! swapchain, the paper white and the peak the game is told, the Expanded picture's grade, and the overlay-only
+//! brightness multiplier for Longshot's own UI (leaving the game picture unchanged). Nothing of them is this crate's
+//! code.
 //!
 //! **HDR tone mapper** (`hdr_tone_mapper`): with HDR on Native and an HDR display (the renderer's `hdr`), PsychoV35.
 //! The mod puts it in the game's scene mapping programs as a curve patch (`gfx.programs.patchCurve`, [`psychov35`]):
@@ -143,7 +145,17 @@ mod tests {
         assert_eq!(m.id, ID);
         assert_eq!(m.permissions.as_ref(), ["gfx.curve"]);
         let keys: Vec<&str> = m.settings.iter().map(|s| s.key.as_ref()).collect();
-        assert_eq!(keys, ["hdr", "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper"]);
+        assert_eq!(
+            keys,
+            [
+                "hdr",
+                "hdr_paper_white",
+                "hdr_peak_brightness",
+                "hdr_contrast",
+                "hdr_tone_mapper",
+                "hdr_overlay_brightness"
+            ]
+        );
         for s in m.settings.iter() {
             assert!(matches!(s.store, api::settings::Store::Options), "{}", s.key);
         }

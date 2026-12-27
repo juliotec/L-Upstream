@@ -5,7 +5,9 @@
 #include "self_run.h"
 #include "source_text.h"
 #include "settings_stand_in.h"
+#include "overlay_brightness.h"
 #include "std_all.h"
+using mkwvk::paint::overlay_white_nits;
 static void require(bool ok, const char* why) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); std::exit(1); }
 }
@@ -146,6 +148,7 @@ static bool draw_offscreen(VkCommandBuffer, const Offscreen& off, VkFormat, Colo
 }
 static int builds, decode;
 static std::map<VkPipeline, VkPipelineColorBlendAttachmentState> blends;
+static std::map<VkPipeline, int> pipe_decode;
 static VkResult extern_guarded_graphics(VkPipelineCache, const VkGraphicsPipelineCreateInfo* info, VkPipeline* pipeline) {
     ++builds;
     if (fault == "pipeline") return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -161,6 +164,7 @@ static VkResult extern_guarded_graphics(VkPipelineCache, const VkGraphicsPipelin
     }
     *pipeline = handle<VkPipeline>();
     blends[*pipeline] = info->pColorBlendState->pAttachments[0];
+    pipe_decode[*pipeline] = decode;
     return VK_SUCCESS;
 }
 static void check_blend(VkPipeline pipeline, VkBlendFactor source) {
@@ -381,6 +385,34 @@ static void check_pause() {
     presents += kFramesLater;
     reap(false);
     require(!under_game_hud_active() && sets.empty() && images.empty() && views.empty(), "both layers retired");
+
+    // Overlay dimming (hdr_overlay_brightness < 100%): native PQ keeps dimmed white; non-native-PQ decodes against scene white.
+    dev.hdr = true;
+    srgb_target = false;
+    mkwvk::test_settings().hdr_paper_white = 200;
+    mkwvk::test_settings().hdr_overlay_brightness = 60;
+    body.display = 20;
+    paint_layer(pause_layer, cmd, body);
+    publish(true);
+    retirement = 41;
+    const auto dimmed_expanded = pause_binding(target, 40, 20);
+    // pipeline_for caches earlier (format, decode) builds, so inspect the bound pipeline's recorded conversion rather than global decode.
+    require(dimmed_expanded.pipe && pipe_decode.at(dimmed_expanded.pipe) == 3 && dimmed_expanded.white == 200,
+            "non-native-PQ target normalizes against scene paper white to preserve overlay dimming");
+    const auto dimmed_linear = pause_binding(VK_FORMAT_R16G16B16A16_SFLOAT, 40, 20);
+    require(dimmed_linear.pipe && pipe_decode.at(dimmed_linear.pipe) == 2 && dimmed_linear.white == 200,
+            "linear HDR target normalizes against scene paper white to preserve overlay dimming");
+    present_native_pq = true;
+    const auto dimmed_pq = pause_binding(VK_FORMAT_A2B10G10R10_UNORM_PACK32, 40, 20);
+    require(dimmed_pq.pipe && pipe_decode.at(dimmed_pq.pipe) == 0 && dimmed_pq.white == 120,
+            "native-PQ target keeps dimmed overlay paper white");
+    present_native_pq = false;
+    mkwvk::test_settings().hdr_overlay_brightness = 100;
+    hide_layer(pause_layer);
+    timeline_done = 41;
+    presents += kFramesLater;
+    reap(false);
+    require(sets.empty() && images.empty() && views.empty(), "dimmed pause layer retired");
 }
 
 static void check_vertices() {

@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "colour_vision.h"
+#include "overlay_brightness.h"
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "vk_draw.h"          // (extern_guarded_graphics, extern_guarded_shader_module)
 #include "vk_game_font.h"     // (the game's font files; stb_truetype, a static copy)
@@ -1021,7 +1022,8 @@ bool upload(VkCommandBuffer cmd, Texture& tex) {
         ci.format = tex.format == Format::kAlpha8 ? VK_FORMAT_R8_UNORM : srgb_target ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
         // A later screenshot can target SDR even when this image was made for HDR. Keep dirty rects in one encoding.
         tex.srgb = ci.format == VK_FORMAT_R8G8B8A8_SRGB;
-        tex.pq_white = dev.hdr && ci.format == VK_FORMAT_R8G8B8A8_UNORM ? (float)std::clamp(settings_now().hdr_paper_white, 80, 400) : 0;
+        tex.pq_white = dev.hdr && ci.format == VK_FORMAT_R8G8B8A8_UNORM
+            ? overlay_white_nits(settings_now().hdr_paper_white, settings_now().hdr_overlay_brightness) : 0;
         ci.extent = {(uint32_t)tex.w, (uint32_t)tex.h, 1};
         ci.mipLevels = ci.arrayLayers = 1;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1385,7 +1387,8 @@ struct SceneSurface {
     VkFormat format = VK_FORMAT_UNDEFINED;
     Vec2 uv0{}, uv1{};
     Vec4 back{};
-    float white = 0;   // (zero for SDR, otherwise the paper white of this PQ surface)
+    float white = 0;         // (zero for SDR, otherwise the overlay paper white this PQ surface was encoded at)
+    float scene_white = 0;   // (zero for SDR, otherwise the scene paper white used to decode non-native-PQ targets)
     uint64_t display = 0;   // the visit whose pixels were painted, zero when hidden
     uint64_t replay_read = 0;
     Vec4 bounds{};
@@ -1496,10 +1499,12 @@ void paint_layer(SceneLayer& layer, VkCommandBuffer cmd, const SceneBody& body) 
         return;
     }
     Colours plain;
-    // Text, shapes, gradients and any cached RGBA images use the same paper white.
+    // Text, shapes, gradients and any cached RGBA images use the same overlay paper white.
     plain.hdr = dev.hdr && !srgb_target;
-    plain.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
+    const float scene_white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
+    plain.white = overlay_white_nits(settings_now().hdr_paper_white, settings_now().hdr_overlay_brightness);
     layer.spare.white = plain.hdr ? plain.white : 0;
+    layer.spare.scene_white = plain.hdr ? scene_white : 0;
     // Clear one extra texel where linear sampling can reach outside the painted crop. Keep its viewport exact.
     const VkExtent2D clear{std::min(body.w + 1, size.width), std::min(body.h + 1, size.height)};
     const bool painted = draw_offscreen(cmd, {body.list, tex.image, tex.view, body.w, body.h, !tex.up}, format, plain, clear);
@@ -1711,9 +1716,13 @@ static SceneBinding scene_binding(SceneLayer& layer, VkFormat format, uint64_t v
     const bool linear_target = is_srgb(format) || format == VK_FORMAT_B10G11R11_UFLOAT_PACK32
         || format == VK_FORMAT_R16G16B16A16_SFLOAT || format == VK_FORMAT_R32G32B32A32_SFLOAT;
     Conversion decode = Conversion::None;
+    float white = layer.current.white;
     if (layer.current.white > 0) {
         const bool native_pq = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && present_native_pq.load(std::memory_order_relaxed);
-        if (!native_pq) decode = linear_target ? Conversion::PqToLinear : Conversion::PqToSrgb;
+        if (!native_pq) {
+            decode = linear_target ? Conversion::PqToLinear : Conversion::PqToSrgb;
+            white = layer.current.scene_white > 0 ? layer.current.scene_white : layer.current.white;
+        }
     } else if (linear_target != is_srgb(layer.current.format)) {
         // An sRGB image view supplies linear samples. A UNORM scene expects display-encoded RGB.
         decode = linear_target ? Conversion::SrgbToLinear : Conversion::LinearToSrgb;
@@ -1721,7 +1730,7 @@ static SceneBinding scene_binding(SceneLayer& layer, VkFormat format, uint64_t v
     const VkPipeline pipe = pipeline_for(format, false, true, decode);
     if (!pipe) return {};
     layer.current.replay_read = std::max({layer.current.replay_read, value, vk_retirement_value()});
-    return {pipe, pipe_layout, layer.current.tex.set, layer.current.uv0, layer.current.uv1, layer.current.white,
+    return {pipe, pipe_layout, layer.current.tex.set, layer.current.uv0, layer.current.uv1, white,
             layer.current.back, layer.current.bounds};
 }
 
@@ -1820,7 +1829,8 @@ static bool record_target(VkCommandBuffer cmd, VkImage image, VkImageView view, 
     }
     Colours colours;
     colours.srgb = is_srgb(format);
-    colours.mode = mode, colours.hdr = hdr, colours.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
+    colours.mode = mode, colours.hdr = hdr;
+    colours.white = overlay_white_nits(settings_now().hdr_paper_white, settings_now().hdr_overlay_brightness);
     if (off.list && off.image && off.view && off.w && off.h && off.list->IdxBuffer.Size) {   // (its glyphs and images are up)
         Colours plain;   // (the labels: linear for an sRGB target alone; the scene's own passes after the world layer
                          // apply the Colour vision mode and HDR10 to them)

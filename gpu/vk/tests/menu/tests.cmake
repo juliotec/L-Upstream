@@ -27,7 +27,7 @@ ls_test(ui_keys SOURCES ui_keys.cpp CUTS ui_take_keys ui_repeat_keys FLAGS -Wno-
 ls_test(ui_record SOURCES ui_record.cpp CUTS uir_offscreen uir_record uiv_paint uiv_capture uiv_pause NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-parameter -Wno-missing-field-initializers WARN)
 ls_test(ui_texture_upload SOURCES ui_texture_upload.cpp CUTS uit_ring uit_texture uit_state uit_uploader uit_pause uit_fixture uit_choose uit_vertices
-        NO_DOCTEST NEEDS vulkan_headers FLAGS -O1 -Wno-missing-field-initializers WARN)
+        NO_DOCTEST NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wno-missing-field-initializers WARN)
 # (batch 35-36: UI's drawer: ui_draw.h's C twins, the draw's, cursor's and pop-outs' wiring)
 ls_test(ui_renderer SOURCES ui_renderer.cpp ui_draw_c.c ui_on_top.c ui_pop_size.c CUTS ui_sdl_on_top ui_pop_top ui_pop_size
         FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-function)
