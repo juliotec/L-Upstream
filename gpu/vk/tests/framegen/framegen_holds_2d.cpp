@@ -88,7 +88,6 @@ static TemporalState& st() { return g_ts; }
 static uint64_t g_frame_no = 100;
 static uint64_t texture_frame_no() { return g_frame_no; }
 static uint64_t texture_destroy_generation() { return 1; }
-static bool texture_still_resolved(uint32_t id, uint64_t since, uint64_t now) { return id != 0 && since == now; }
 static bool g_scene_rgba16f = false;
 static bool scene_rgba16f() { return g_scene_rgba16f; }
 static bool g_fsr3_on_chain = true;
