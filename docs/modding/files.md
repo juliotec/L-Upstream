@@ -31,6 +31,9 @@ mods/
   03-patch/romfs/UI/Other.bntx.zs.lspatch         an asset patch of the game's UI/Other.bntx.zs (below)
 ```
 
+A file in `romfs/` is always served. One a setting of your mod's chooses goes in the mod's `variants/` folder instead, and
+its content module serves it: [a file of your own by a setting](content.md#a-file-of-your-own-by-a-setting-serve).
+
 The layers are built at each start, before the game opens its first file, and again while the game runs when a folder
 mod's `romfs`, `patches` or content module changes ([hot reload](dev.md#files-content-and-patches)). The log says what
 each mod's layer holds:

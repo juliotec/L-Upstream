@@ -7173,6 +7173,335 @@
    }
   },
   {
+   "name": "serves: a file of the mod's variants/ at a RomFS path as it is, a sound's stream left to the sound, one alias or serve a path, none under another's file, and refusals",
+   "mod": "local/serve",
+   "game": {
+    "mals": [
+     "Mals/USen.Product.1.sarc.zs"
+    ],
+    "tables": {}
+   },
+   "decls": [
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/red/Sword.bntx.zs",
+      "to": "UI/Tex/Icon/Made_Sword.bntx.zs"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/plain.bin",
+      "to": "Made/Plain.bin"
+     }
+    },
+    {
+     "kind": "sound",
+     "def": {
+      "replace": "BGM_Made_Field",
+      "file": "music/field.ogg"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/field.bwav",
+      "to": "Sound/Resource/Stream/BGM_Made_Field.bwav"
+     }
+    },
+    {
+     "kind": "alias",
+     "def": {
+      "from": "Made/A.bin",
+      "to": "Made/Copy.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/other.bin",
+      "to": "made/PLAIN.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/other.bin",
+      "to": "Made/Copy.bin"
+     }
+    },
+    {
+     "kind": "alias",
+     "def": {
+      "from": "Made/A.bin",
+      "to": "Made/Plain.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "romfs/Made/X.bin",
+      "to": "Made/X.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/../mod.toml",
+      "to": "Made/X.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "game:Made/A.bin",
+      "to": "Made/X.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin.LsPatch",
+      "to": "Made/X.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "Made/X.bin.zs"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "../X.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "Made/CON.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "to": "Made/X.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "Made/X.bin",
+      "when": true
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "Made/Plain.bin/B.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "made/COPY.bin/Deep/B.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "MADE"
+     }
+    },
+    {
+     "kind": "alias",
+     "def": {
+      "from": "Made/A.bin",
+      "to": "ui/tex/icon"
+     }
+    },
+    {
+     "kind": "alias",
+     "def": {
+      "from": "Made/A.bin",
+      "to": "Made/PLAIN.bin/B.bin"
+     }
+    },
+    {
+     "kind": "serve",
+     "def": {
+      "file": "variants/x.bin",
+      "to": "Made/Plain"
+     }
+    },
+    {
+     "kind": "alias",
+     "def": {
+      "from": "Made/A.bin",
+      "to": "Made/Plain.bin2/B.bin"
+     }
+    }
+   ],
+   "results": [
+    {
+     "result": "UI/Tex/Icon/Made_Sword.bntx.zs"
+    },
+    {
+     "result": "Made/Plain.bin"
+    },
+    {
+     "result": "BGM_Made_Field"
+    },
+    {
+     "result": "Sound/Resource/Stream/BGM_Made_Field.bwav"
+    },
+    {
+     "result": "Made/Copy.bin"
+    },
+    {
+     "error": "made/PLAIN.bin is served by this mod already"
+    },
+    {
+     "error": "Made/Copy.bin is this mod's alias already"
+    },
+    {
+     "error": "Made/Plain.bin is served by this mod already"
+    },
+    {
+     "error": "is a file in the mod's variants/ folder"
+    },
+    {
+     "error": "is a file in the mod's variants/ folder"
+    },
+    {
+     "error": "is a file in the mod's variants/ folder"
+    },
+    {
+     "error": "is an asset patch"
+    },
+    {
+     "error": "both end in .zs, or neither does"
+    },
+    {
+     "error": "is a path in the game's RomFS"
+    },
+    {
+     "error": "which is no name every system holds"
+    },
+    {
+     "error": "a serve has \"file\""
+    },
+    {
+     "error": "a serve has the field \"when\", which it does not take"
+    },
+    {
+     "error": "Made/Plain.bin is served by this mod"
+    },
+    {
+     "error": "Made/Copy.bin is this mod's alias"
+    },
+    {
+     "error": "Made/Plain.bin is served by this mod"
+    },
+    {
+     "error": "UI/Tex/Icon/Made_Sword.bntx.zs is served by this mod"
+    },
+    {
+     "error": "Made/Plain.bin is served by this mod"
+    },
+    {
+     "result": "Made/Plain"
+    },
+    {
+     "result": "Made/Plain.bin2/B.bin"
+    }
+   ],
+   "outputs": {
+    "romfs/Sound/Resource/Stream/BGM_Made_Field.bwav": {
+     "from": "bwav:game:music/field.ogg"
+    },
+    "romfs/UI/Tex/Icon/Made_Sword.bntx.zs": {
+     "from": "variants/red/Sword.bntx.zs"
+    },
+    "romfs/Made/Plain.bin": {
+     "from": "variants/plain.bin"
+    },
+    "romfs/Made/Copy.bin": {
+     "from": "game:Made/A.bin"
+    },
+    "romfs/Made/Plain": {
+     "from": "variants/x.bin"
+    },
+    "romfs/Made/Plain.bin2/B.bin": {
+     "from": "game:Made/A.bin"
+    },
+    "plan.json": {
+     "content": 1,
+     "mod": "local/serve",
+     "decls": [
+      {
+       "kind": "serve",
+       "def": {
+        "file": "variants/red/Sword.bntx.zs",
+        "to": "UI/Tex/Icon/Made_Sword.bntx.zs"
+       }
+      },
+      {
+       "kind": "serve",
+       "def": {
+        "file": "variants/plain.bin",
+        "to": "Made/Plain.bin"
+       }
+      },
+      {
+       "kind": "sound",
+       "def": {
+        "replace": "BGM_Made_Field",
+        "file": "music/field.ogg"
+       }
+      },
+      {
+       "kind": "serve",
+       "def": {
+        "file": "variants/field.bwav",
+        "to": "Sound/Resource/Stream/BGM_Made_Field.bwav"
+       }
+      },
+      {
+       "kind": "alias",
+       "def": {
+        "from": "Made/A.bin",
+        "to": "Made/Copy.bin"
+       }
+      },
+      {
+       "kind": "serve",
+       "def": {
+        "file": "variants/x.bin",
+        "to": "Made/Plain"
+       }
+      },
+      {
+       "kind": "alias",
+       "def": {
+        "from": "Made/A.bin",
+        "to": "Made/Plain.bin2/B.bin"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
    "name": "a changed game actor plays another's sounds, its own where that one has none (sounds); refusals",
    "mod": "local/shadow-voice",
    "defaultLanguage": "USen",

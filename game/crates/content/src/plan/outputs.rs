@@ -2125,11 +2125,11 @@ impl Content {
         }
     }
 
-    /// Each alias, the player's own game file the stage copies (`game:<from>`) to `romfs/<to>`. Made after the mod's
-    /// other files: a path one of them makes already (a sound's stream, an item's icon, an animation) is that file's,
-    /// and the alias is left out.
+    /// Each alias, the player's own game file the stage copies (`game:<from>`) to `romfs/<to>`, and each serve, the
+    /// mod's own file copied there as it is. Made after the mod's other files: a path one of them makes already (a
+    /// sound's stream, an item's icon, an animation) is that file's, and the alias or the serve is left out.
     fn aliases(&self, o: &mut Out<'_>) {
-        for e in self.decls.iter().filter(|e| e.kind == Kind::Alias) {
+        for e in self.decls.iter().filter(|e| matches!(e.kind, Kind::Alias | Kind::Serve)) {
             let path = format!("romfs/{}", e.name);
             let taken = |f: &Output| {
                 f.path.eq_ignore_ascii_case(&path)
@@ -2138,7 +2138,12 @@ impl Content {
             if o.files.iter().any(taken) {
                 continue;
             }
-            o.copy(path, format!("game:{}", str_field(&e.json, "from").unwrap_or_default()));
+            let from = if e.kind == Kind::Serve {
+                str_field(&e.json, "file").unwrap_or_default().to_owned()
+            } else {
+                format!("game:{}", str_field(&e.json, "from").unwrap_or_default())
+            };
+            o.copy(path, from);
         }
     }
 

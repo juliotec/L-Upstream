@@ -58,6 +58,7 @@ pub(super) fn check(c: &Content, k: Kind, src: Src<'_>) -> Result<Checked, Decla
         Kind::Patrol => patrol_ok(c, d),
         Kind::Schedule => schedule_ok(c, d),
         Kind::Alias => alias_ok(c, d),
+        Kind::Serve => serve_ok(c, d),
         Kind::AnimationFile => animation_file_ok(c, d),
     };
     name.map(|name| Checked { name, own_id }).map_err(|why| DeclareError::Invalid { why })
@@ -2243,9 +2244,69 @@ fn alias_ok(c: &Content, d: &Json) -> R<String> {
             cut(to, 60)
         );
     }
-    if c.decls.iter().any(|e| e.kind == Kind::Alias && e.name.eq_ignore_ascii_case(to)) {
-        bail!("{} is this mod's alias already", cut(to, 60));
+    path_free(c, to)?;
+    Ok(to.to_owned())
+}
+
+/// One alias or serve a path in a mod, its letters in any case (the RomFS has one file there), and none under another's
+/// path: that one would be a file and a folder.
+fn path_free(c: &Content, to: &str) -> R {
+    for e in c.decls.iter().filter(|e| matches!(e.kind, Kind::Alias | Kind::Serve)) {
+        let is = if e.kind == Kind::Alias { "is this mod's alias" } else { "is served by this mod" };
+        if e.name.eq_ignore_ascii_case(to) {
+            bail!("{} {is} already", cut(to, 60));
+        }
+        if path_under(&e.name, to) || path_under(to, &e.name) {
+            bail!(
+                "{} cannot be served: {} {is}, and one of the two paths would be both a file and a folder",
+                cut(to, 60),
+                cut(&e.name, 60)
+            );
+        }
     }
+    Ok(())
+}
+
+/// Whether `path` is somewhere under the folder `dir`, the letters of both in any case.
+fn path_under(dir: &str, path: &str) -> bool {
+    let (dir, path) = (dir.as_bytes(), path.as_bytes());
+    path.get(dir.len()) == Some(&b'/') && path[..dir.len()].eq_ignore_ascii_case(dir)
+}
+
+/// A file of the mod's own (`file`, in its [`super::VARIANTS`] folder) served as it is at a RomFS path (`to`, by an
+/// alias's rules: [`new_path_ok`]): both end in `.zs`, or neither does. From that folder alone, so what `mod check` says
+/// of it, and a release's mark for replaced game files, hold for every file served. Named by `to`.
+fn serve_ok(c: &Content, d: &Json) -> R<String> {
+    only(d, &["file", "to"], "a serve")?;
+    let (Some(file), Some(to)) = (str_field(d, "file"), str_field(d, "to")) else {
+        bail!(
+            "a serve has \"file\", a file in the mod's variants/ folder (\"variants/red/X.bntx.zs\"), and \"to\", a \
+             path in the game's RomFS (\"UI/X.bntx.zs\")"
+        );
+    };
+    if !file_ok(file) || !file.starts_with(super::VARIANTS) {
+        bail!(
+            "a serve's \"file\" is a file in the mod's variants/ folder (\"variants/red/X.bntx.zs\"), not \"{}\"",
+            cut(file, 60)
+        );
+    }
+    if file.to_ascii_lowercase().ends_with(crate::binpatch::EXTENSION) {
+        bail!(
+            "a serve's \"file\" is served as it is: {} is an asset patch, which is applied from romfs/ alone",
+            cut(file, 60)
+        );
+    }
+    if let Err(why) = new_path_ok(to) {
+        bail!("a serve's \"to\" {}: {why}", cut(to, 60));
+    }
+    if is_zs(file) != is_zs(to) {
+        bail!(
+            "a serve's \"file\" and \"to\" both end in .zs, or neither does: the file is served as it is ({} to {})",
+            cut(file, 60),
+            cut(to, 60)
+        );
+    }
+    path_free(c, to)?;
     Ok(to.to_owned())
 }
 
@@ -2322,7 +2383,7 @@ pub(super) fn root_scale(m: &Json) -> Option<[f32; 3]> {
     Some([one(x)?, one(y)?, one(z)?])
 }
 
-/// The longest RomFS path an alias names.
+/// The longest RomFS path an alias or a serve names.
 pub(super) const ROMFS_PATH: usize = 255;
 /// The most parts an alias's `to` has: the layers walk a mod's RomFS 24 folders deep.
 pub(super) const ROMFS_PARTS: usize = 24;
@@ -2343,8 +2404,8 @@ pub(crate) fn romfs_path_ok(p: &str) -> bool {
         && p.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-/// Why a mod's new file (an alias's `to`, a file an asset patch makes) cannot be written and served at a path, if it
-/// cannot.
+/// Why a mod's new file (an alias's or a serve's `to`, a file an asset patch makes) cannot be written and served at a
+/// path, if it cannot.
 pub fn new_path_ok(to: &str) -> Result<(), String> {
     if !romfs_path_ok(to) {
         return Err(format!(

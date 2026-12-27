@@ -66,11 +66,12 @@ file, and never again in that session:
   `has()` is asked anew. A setting without `restart` is read as it is at the start, and a later change of it is not seen
   until the module runs again. A setting of scope `save` reads its default there (no save is loaded).
 - It needs the permission **`content.add`** (the player is asked: "Can add new items, characters and places to your
-  game"), or, for a module that only gives [typed patches](#typed-patches), **`content.patch`** alone. Without the grant it
-  does not run, and nothing is added; each declaration needs its own (`patch` and `particleLimit` need `content.patch`,
-  the others `content.add`).
+  game"), or, for a module that only gives [typed patches](#typed-patches) and [files of its
+  own](#a-file-of-your-own-by-a-setting-serve), **`content.patch`** alone. Without the grant it
+  does not run, and nothing is added; each declaration needs its own (`patch`, `serve` and `particleLimit` need
+  `content.patch`, the others `content.add`).
 - A mod with `content.add` cannot be `multiplayer = "local"`: what it adds is part of the world everyone plays in. A
-  module of typed patches alone may be, as a mod's `patches/` files may.
+  module of typed patches and `serve` alone may be, as a mod's `patches/` and `romfs/` files may.
 - `"entry"` is optional with a content module: a mod that only adds things needs no script.
 - A throw in the content module (a declaration refused, your own bug) adds **nothing** of the mod's content. The rest of
   the mod still loads. The player gets one notice as play begins, and the mod's line in the Mods tab says why and asks
@@ -1111,7 +1112,7 @@ Any [patch file](files.md#typed-patches-changing-keys-not-whole-files) a mod's `
 (`texts`, with `file`; `create` for a file the archive lacks), new flags (`flags`), events of an event flow (`flow`);
 and `from`, to make a new file of another. The content stage writes it as such a file of your mod, so
 it applies, conflicts and is logged exactly as the file would be. It needs the permission **`content.patch`** (low: "Can
-change the game's data in checked ways"); a content module that only calls `patch` or `particleLimit` needs no `content.add`. A patch the file's rules refuse (no `target`, an op that is not one, two kinds
+change the game's data in checked ways"); a content module that only calls `patch`, `serve` or `particleLimit` needs no `content.add`. A patch the file's rules refuse (no `target`, an op that is not one, two kinds
 of ops) is refused here with the same reason, and your mod's content is not added; an op that does not apply to the
 player's file (a key or path it lacks, a text with an unknown tag) is left out and named in the log, as the file's is.
 It returns nothing.
@@ -1220,7 +1221,8 @@ A `from` the game does not have, or cannot read (over 256 MiB, or not decoded), 
 write that failed (a full disk). A `to` the game has already is served the copy in its place, as a file of your mod's
 `romfs/` would be, and two mods' files at one path follow the list's order ([files](files.md)). A `to` one of your
 mod's own declarations makes already (a `sound`'s stream, an item's icon) is that declaration's: the alias is left
-out. One alias a path in a mod.
+out. One alias or [`serve`](#a-file-of-your-own-by-a-setting-serve) a path in a mod, and none under another's `to`
+(`Made/A` and `Made/A/B.bin`): `Made/A` would be both a file and a folder, and the second call throws.
 
 To change the copy, ship your changes rather than the changed file: an [asset patch](files.md#asset-patches) at
 `romfs/<to>.lspatch` applies onto the copy (in place of the game's file at `to`, when the game has one), and a
@@ -1242,6 +1244,66 @@ it changes) is copied as the player's game serves it, reworded, while `extract` 
 made that way names other bytes and is not applied. For such a file, make the patch against the copy itself: the
 file `romfs/<to>` in one of the folders of the game folder's `modcache/content/` (one for each mod's content stage),
 written at the first start with the alias.
+
+## A file of your own by a setting (serve)
+
+A file in your mod's `romfs/` is always served. `serve` serves one only when your content module says so, so a setting
+can choose it:
+
+```toml
+# mod.toml
+content = "src/content.ts"
+permissions = ["content.patch"]
+requires = ["content.serve"]
+
+[[settings]]
+id = "red_sword"
+type = "toggle"
+label = "Red sword"
+default = false
+restart = true            # the content module reads it only at the start
+```
+
+```ts
+// src/content.ts
+import { serve } from "longshot/content";
+import settings from "longshot/settings";
+
+if (settings.get("red_sword")) {
+  serve({
+    file: "variants/red/Weapon_Sword_Master.bntx.zs",    // a file of your mod's
+    to: "UI/Tex/Icon/Weapon_Sword_Master.bntx.zs",       // where the game finds it
+  });
+}
+```
+
+Mark the setting **`restart`**: the content module runs while the game starts, so a change shows from the next start.
+
+It is for a file the game finds by a name no patch can change: the pause menu's icons (`UI/Tex/Icon/<actor>.bntx.zs`, and
+their shadows, `UI/Tex/IconSh/<actor>_Sh.bntx.zs`) are looked up by the actor's name. Where the game names the file in its
+data (an actor's model in its `ModelInfo`), ship each one in `romfs/` under a name of its own and choose with a
+[typed patch](#typed-patches) instead.
+
+| Field | What |
+|---|---|
+| `file` | the file, in your mod's `variants/` folder (small letters, at the mod's top; any folders below it), at most 64 MB. It is served as it is, so a `.zs` is a zstd frame already, as in `romfs/`. Not an asset patch (`.lspatch`) |
+| `to` | the RomFS path it is served at, by the rules of [`alias`](#a-game-file-at-another-path-alias)'s `to`; it ends in `.zs` when `file` does, and not when it does not |
+
+It needs `content.patch`, and returns `to`. A mod that uses it adds `"content.serve"` to
+[`requires`](manifest.md#dependencies): an older Longshot has no `serve`, and would add nothing of the module's.
+
+- **`variants/` is `romfs/`'s equal for what may be in it**: your own files and changed ones, never an unmodified file of
+  the game's. `mod check` warns of each file of the game's formats in it, and a release with a `variants/` folder is
+  marked as replacing game files. Anywhere else in the mod such a file is refused.
+- **Your `romfs/` wins.** A file of your mod's `romfs/` (or `romfslite/`) at `to` is always served in its place, and the
+  log says so: `mods: <id>: content: serve() at <to> has no effect: ...`. Keep a file the setting chooses out of `romfs/`;
+  with the setting off and nothing served, the game's own file (or another mod's) is.
+- Two mods' files at one path follow the list's order ([files](files.md)). A `to` that one of your other declarations makes
+  (a `sound`'s stream) is that declaration's, and the `serve` is left out. One `serve` or `alias` a path, and none under
+  another's `to`, as for [`alias`](#a-game-file-at-another-path-alias).
+- A [typed patch](files.md#typed-patches-changing-keys-not-whole-files) of `to` applies to the served file, as to any file
+  of your mod's.
+- A `file` that is not there is not served: the log says which, and it is tried again at the next start.
 
 ## Flags
 

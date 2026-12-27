@@ -13,8 +13,8 @@
 //! - the mod's own data: a JSON import (its `with { type: "json" }`, the file there, JSON, shipped) and each
 //!   `longshot/files` call with a literal path (the path's rules, the file or folder there, shipped, UTF-8 or JSON, a
 //!   file within its read's limits);
-//! - files of the game's own formats outside `romfs/`, which a package never carries (spec 12.5), and in `romfs/`,
-//!   a warning that recommends an asset patch (the index shows a warning for whole game files);
+//! - files of the game's own formats outside `romfs/` and `variants/`, which a package never carries (spec 12.5), and in
+//!   those a warning (the index shows one for whole game files), which recommends an asset patch in `romfs/`;
 //! - `mod data`'s output anywhere in the folder ([`crate::gamedata`]);
 //! - budget hints (spec 7.5): scripts past the 2 MB a package's script may be, every-frame callbacks, an
 //!   `actors.list()` with no filter, a loop that cannot end.
@@ -100,7 +100,7 @@ const UI_SURFACES: &[(&str, &str)] = &[
     ("DebugPage", "ui.settings"),
 ];
 
-/// The game's own formats by their first bytes: a package never carries one outside `romfs/`.
+/// The game's own formats by their first bytes: a package never carries one outside `romfs/` and `variants/`.
 const MAGICS: &[(&[u8], &str)] = &[
     (b"SARC", "a SARC archive"),
     (b"Yaz0", "a Yaz0-compressed file"),
@@ -775,13 +775,22 @@ fn package(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
                     f.rel.split_once('/').map_or("", |(_, r)| r)
                 ),
             );
+        } else if f.rel.starts_with(content::plan::VARIANTS) {
+            report.warning(
+                "package.variants",
+                Some(&f.rel),
+                format!(
+                    "{kind} in variants/, for content.serve: a whole game file, which the index shows a warning for; \
+                     never an unmodified game file (spec 12.5, 15.4)"
+                ),
+            );
         } else {
             report.error(
                 "package.game_file",
                 Some(&f.rel),
                 format!(
-                    "{kind}, outside romfs/: a package carries scripts, typed patches, text and authored assets, never \
-                     the game's own files or anything made from them (spec 12.5){}",
+                    "{kind}, outside romfs/ and variants/: a package carries scripts, typed patches, text and authored \
+                     assets, never the game's own files or anything made from them (spec 12.5){}",
                     if f.rel.to_ascii_lowercase().ends_with(".anim.bfres") {
                         "; an animation of your own is kept with the glTF mod anim made it of, beside it under the same \
                          name, so mod check can make it again and see it is yours"
@@ -1170,10 +1179,19 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         let s = test_mod(
             "lint-game-files",
             json!({}),
-            &[("data/thing.dat", "SARC\0\0\0\0"), ("romfs/Pack/A.pack.zs", "x")],
+            &[
+                ("data/thing.dat", "SARC\0\0\0\0"),
+                ("romfs/Pack/A.pack.zs", "x"),
+                ("variants/red/A.bntx.zs", "x"),
+                ("data/variants/A.bntx.zs", "x"),
+            ],
         );
         let l = lint_of(s.path());
         assert!(has(&l, &["error data/thing.dat", "a SARC archive, outside romfs/"]), "{l:#?}");
+        // (content.serve's folder, at the mod's top alone: a warning there, as in romfs/)
+        assert!(has(&l, &["warning variants/red/A.bntx.zs", "in variants/", "a whole game file"]), "{l:#?}");
+        assert!(!has(&l, &["error variants/"]), "{l:#?}");
+        assert!(has(&l, &["error data/variants/A.bntx.zs", "outside romfs/ and variants/"]), "{l:#?}");
         assert!(
             has(
                 &l,

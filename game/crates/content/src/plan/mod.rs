@@ -88,6 +88,10 @@ pub fn link_tmp(part: &str) -> bool {
     part.get(..LINK_TMP.len()).is_some_and(|p| p.eq_ignore_ascii_case(LINK_TMP))
 }
 
+/// The folder of a mod that holds the files `content.serve` serves: whole files of the game's formats, which a package
+/// may carry there and in `romfs/` alone (`mod check`), and which count as replacing the game's.
+pub const VARIANTS: &str = "variants/";
+
 /// Files a plan keeps as read by its module's sync reads, at most.
 pub const READS: usize = 8192;
 /// Points of one path, at most.
@@ -147,10 +151,12 @@ pub enum Kind {
     Alias,
     /// `content.animationFile`: an animation file of the mod's own, made of clips of the game's.
     AnimationFile,
+    /// `content.serve`: a file of the mod's own (in [`VARIANTS`]) served at a RomFS path.
+    Serve,
 }
 
 impl Kind {
-    const ALL: [Kind; 18] = [
+    const ALL: [Kind; 19] = [
         Kind::Item,
         Kind::Actor,
         Kind::Model,
@@ -169,6 +175,7 @@ impl Kind {
         Kind::Schedule,
         Kind::Alias,
         Kind::AnimationFile,
+        Kind::Serve,
     ];
 
     /// Its name as the content module and the plan write it ("item", "changeActor" ...).
@@ -193,6 +200,7 @@ impl Kind {
             Kind::Schedule => "schedule",
             Kind::Alias => "alias",
             Kind::AnimationFile => "animationFile",
+            Kind::Serve => "serve",
         }
     }
 
@@ -210,7 +218,8 @@ impl Kind {
     /// Named by the mod's own id. The others are named by what they name: a text by its label, a change by the
     /// placement's id, a modelOf by the name given, a changeActor by the game's actor (its id the stage's own, "C" and
     /// 8 hex digits, for its skin's and animations' names), a patch by nothing, a message file by its file, a sound by
-    /// the stream it replaces, a patrol and a schedule by the placement that walks, an alias by the path it serves.
+    /// the stream it replaces, a patrol and a schedule by the placement that walks, an alias and a serve
+    /// by the path they serve.
     fn has_id(self) -> bool {
         !matches!(
             self,
@@ -224,6 +233,7 @@ impl Kind {
                 | Kind::Patrol
                 | Kind::Schedule
                 | Kind::Alias
+                | Kind::Serve
         )
     }
 

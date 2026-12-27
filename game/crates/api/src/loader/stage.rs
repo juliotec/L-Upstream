@@ -35,7 +35,7 @@
 //!
 //! With no mod that has a content module, nothing here runs (and `game_init` makes no services for it).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -348,6 +348,52 @@ fn recipe_file(from: &str) -> &str {
 fn game_copy(from: &str) -> Option<(&str, bool)> {
     let icon = from.strip_prefix(content::plan::GAME_ICON).map(|f| (f, true));
     icon.or_else(|| from.strip_prefix("game:").map(|f| (f, false)))
+}
+
+/// The files of a mod's own `romfs/` and `romfslite/` (which the layers serve over what its content stage makes there),
+/// looked up by their RomFS paths, the letters in any case: each folder is listed once, when first looked in.
+struct OwnFiles<'a> {
+    disk: &'a dyn crate::disk::Disk,
+    /// The mod's folder.
+    root: &'a Path,
+    /// The folders looked in, by their paths in `root`.
+    folders: HashMap<String, OwnFolder>,
+}
+
+/// A folder's files and folders (`true`: a folder), by their names' keys: each its name on the disk.
+type OwnFolder = HashMap<(String, bool), String>;
+
+impl<'a> OwnFiles<'a> {
+    fn new(disk: &'a dyn crate::disk::Disk, root: &'a Path) -> Self {
+        OwnFiles { disk, root, folders: HashMap::new() }
+    }
+
+    /// The mod's own file at the RomFS path `rel`: its path in the mod's folder.
+    fn find(&mut self, rel: &str) -> Option<String> {
+        let mut parts: Vec<_> = rel.split('/').map(|p| (content::layers::key(p), true)).collect();
+        parts.last_mut()?.1 = false;
+        ["romfs", "romfslite"].into_iter().find_map(|top| {
+            parts.iter().try_fold(top.to_owned(), |at, part| {
+                let name = self.folder(&at).get(part)?;
+                Some(format!("{at}/{name}"))
+            })
+        })
+    }
+
+    /// The folder `at`; an empty one when it is not there.
+    fn folder(&mut self, at: &str) -> &OwnFolder {
+        let (disk, root) = (self.disk, self.root);
+        self.folders.entry(at.to_owned()).or_insert_with(|| {
+            let mut folder = OwnFolder::new();
+            for e in disk.list(&root.join(at)).unwrap_or_default() {
+                let dir = e.kind == EntryKind::Dir;
+                if let Some(name) = e.name.filter(|_| dir || e.kind == EntryKind::File) {
+                    folder.entry((content::layers::key(&name), dir)).or_insert(name);
+                }
+            }
+            folder
+        })
+    }
 }
 
 /// The last writes that say nothing of a file: before 1981, in 100 ns ticks (none known, and the 1980-01-01 a package's
@@ -1075,6 +1121,17 @@ impl Loader {
             },
             (host_sys::time::now_ns() - t0) / 1_000_000
         ));
+        // (its own romfs/ and romfslite/ are layered over its stage's files: said, as the setting would seem to do
+        // nothing)
+        let mut own_files = OwnFiles::new(self.cfg.disk.as_ref(), &root);
+        for e in c.entries().filter(|e| e.kind == content::plan::Kind::Serve) {
+            if let Some(own) = own_files.find(e.name) {
+                warn(&format!(
+                    "mods: {id}: content: serve() at {} has no effect: the mod's own {own} is always served there",
+                    e.name
+                ));
+            }
+        }
         self.rows[i].content_out = Some(dir);
         self.content_kept.retain(|(k, _)| k != &id);
         self.content_kept.push((id, c));

@@ -55,7 +55,8 @@ release too.
   [asset patch](files.md#asset-patches) (`romfs/<path>.lspatch`, made with [`mod asset`](tools.md#asset)): it copies the
   spans the diff finds from each player's own game and stores every other byte literally: your changes, and possibly
   unchanged bytes beside them, up to the whole file ([what a patch stores](lspatch.md); `mod asset diff` says each
-  patch's size). A whole modified game file in `romfs/` is allowed too, and the index shows a warning beside a
+  patch's size). A whole modified game file in `romfs/`, or in `variants/` for
+  [`serve`](content.md#a-file-of-your-own-by-a-setting-serve), is allowed too, and the index shows a warning beside a
   release that ships one.
 - **Never in it**: an unmodified game file, keys, the game's code, dumps, or anything else made from the game (your
   `extracted-assets/`, a generated `*.skeleton.gltf`), not even in the repository's history. No compiled programs or

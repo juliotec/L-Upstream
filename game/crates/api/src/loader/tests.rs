@@ -1,8 +1,8 @@
 use std::borrow::Cow;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use super::*;
-use crate::disk::{EditLock, FaultDisk, Locking, MemDisk, Taker};
+use crate::disk::{EditLock, Entry, FaultDisk, Locking, MemDisk, Taker};
 use crate::mods::{Manifest, ModCx, ModError};
 use crate::script::StartError;
 use crate::value::Value;
@@ -3893,7 +3893,8 @@ impl crate::call::CallHost for StageHost {
 }
 
 /// A stand-in engine: a content module is lines of `<kind> <declaration's JSON>`, each declared as the module's call
-/// would (`throw <why>` fails it; `if <feature> <line>` is the line where `has()` says the feature is there).
+/// would (`throw <why>` fails it; `if <feature> <line>` is the line where `has()` says the feature is there, `on
+/// <setting> <line>` the line where the mod's setting is true).
 struct Declares {
     disk: Arc<MemDisk>,
     ran: Vec<String>,
@@ -3917,6 +3918,16 @@ impl crate::script::ContentRunner for Declares {
                 }
                 None => line,
             };
+            let line = match line.strip_prefix("on ").and_then(|l| l.split_once(' ')) {
+                Some((setting, line)) => {
+                    let v = crate::bindings::SettingsApi::get(services, &mut cx, setting).map_err(|e| e.message)?;
+                    if v.as_str() != "true" {
+                        continue;
+                    }
+                    line
+                }
+                None => line,
+            };
             let (kind, def) = line.split_once(' ').unwrap_or((line, ""));
             if kind == "throw" {
                 return Err(def.to_owned());
@@ -3928,6 +3939,7 @@ impl crate::script::ContentRunner for Declares {
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
                 "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
+                "serve" => ContentApi::serve(services, &mut cx, &def).map(drop),
                 "animationFile" => ContentApi::animation_file(services, &mut cx, &def).map(drop),
                 "model" => ContentApi::model(services, &mut cx, &def).map(drop),
                 "setting" => {
@@ -4337,6 +4349,211 @@ fn alias_patch_applies(patch_at: &str) {
     let (made, seen) = start(&rom, &mut run);
     assert_eq!(made.as_deref(), Some(&updated[..]), "not applied onto another version");
     assert_eq!(seen, made, "and the reader sees the copy as it is, as the merge serves it");
+}
+
+/// A mod whose content module serves `variants/red/<name>` at `to` while its setting `red` (marked `restart`) is on,
+/// granted `content.patch` alone.
+fn serve_mod(disk: &MemDisk, file: &str, to: &str) {
+    disk.put(
+        "/p/mods/mooki/serve/mod.toml",
+        "id = \"mooki/serve\"\nname = \"s\"\nversion = \"1.0.0\"\napi = \"0.3\"\nruntime = \"js\"\nmultiplayer = \
+         \"local\"\ncontent = \"content.js\"\npermissions = [\"content.patch\"]\n[[settings]]\nid = \"red\"\ntype = \
+         \"toggle\"\nlabel = \"Red\"\ndefault = false\nrestart = true\n",
+    );
+    disk.put("/p/mods/mooki/serve/content.js", format!("on red serve {{\"file\": \"{file}\", \"to\": \"{to}\"}}"));
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/serve\",\"granted\":[\"content.patch\"]}]}");
+}
+
+/// One start of [`serve_mod`]'s with its setting `red` so: the layers published, and the loader.
+fn serve_start(
+    disk: &Arc<MemDisk>,
+    rom: &DiskRom,
+    red: bool,
+    sizes: Option<(&dyn content::restbl::SizeHost, &Path)>,
+) -> (content::layers::Layers, Loader) {
+    let mut stage = Services::new(crate::services::ServicesConfig {
+        setting_switch: Box::new(move |id, key| {
+            (id == "mooki/serve" && key == "red").then(|| if red { "1" } else { "0" }.to_owned())
+        }),
+        ..Services::config_for_tests(Arc::clone(disk) as Arc<dyn Disk>)
+    });
+    let mut run = Declares { disk: Arc::clone(disk), ran: Vec::new() };
+    let mut l = Loader::new(config(disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1, "{:?}", host_sys::fake::log_lines());
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(rom), sizes);
+    (layers, l)
+}
+
+/// The log's lines that say a `serve` has no effect.
+fn serves_without_effect() -> Vec<String> {
+    let said = host_sys::fake::log_lines();
+    said.into_iter().map(|(_, t)| t).filter(|t| t.contains("serve() at") && t.contains("has no effect")).collect()
+}
+
+#[test]
+fn a_content_serve_serves_the_mods_own_file_while_its_setting_is_on() {
+    const TO: &str = "UI/Tex/Icon/Made_Sword.bntx.zs";
+    const FILE: &str = "/p/mods/mooki/serve/variants/red/Sword.bntx.zs";
+    let disk = Arc::new(MemDisk::new());
+    serve_mod(&disk, "variants/red/Sword.bntx.zs", TO);
+    disk.put(FILE, "the red icon");
+    let rom = boots_game(&disk);
+    let at = |red: bool| served(&serve_start(&disk, &rom, red, None).0, &disk, TO);
+    assert_eq!(at(false), None, "off: the game's own file, and nothing of variants/ is served by itself");
+    assert_eq!(at(true).as_deref(), Some(&b"the red icon"[..]), "on: the mod's file, byte for byte");
+    assert!(!rom.zs.lock().unwrap().iter().any(|p| p.ends_with(TO)), "a .zs is not packed a second time");
+    assert_eq!(at(false), None, "off again: the game's own");
+    disk.put(FILE, "a redder, larger icon");
+    assert_eq!(at(true).as_deref(), Some(&b"a redder, larger icon"[..]), "the file changed is served as it is now");
+    assert_eq!(serves_without_effect(), [""; 0]);
+}
+
+#[test]
+fn a_content_serve_of_a_file_not_there_serves_nothing_until_it_is() {
+    const TO: &str = "Made/Copy.bin";
+    let disk = Arc::new(MemDisk::new());
+    serve_mod(&disk, "variants/red/a.bin", TO);
+    let rom = boots_game(&disk);
+    assert_eq!(served(&serve_start(&disk, &rom, true, None).0, &disk, TO), None);
+    let said = host_sys::fake::log_lines();
+    assert!(said.iter().any(|(_, t)| t.contains("variants/red/a.bin cannot be read")), "{said:?}");
+    disk.put("/p/mods/mooki/serve/variants/red/a.bin", "red");
+    assert_eq!(served(&serve_start(&disk, &rom, true, None).0, &disk, TO).as_deref(), Some(&b"red"[..]));
+}
+
+/// The mod's own `romfs/` is over what its content module serves, in any case of the path: said in the log, and only
+/// while the setting asks for the file.
+#[test]
+fn a_file_of_the_mods_romfs_is_served_over_a_content_serve_and_the_log_says_so() {
+    for (own, says) in
+        [("romfs/made/COPY.bin", true), ("romfslite/Made/Copy.bin", true), ("romfs/Made/Other.bin", false)]
+    {
+        let disk = Arc::new(MemDisk::new());
+        serve_mod(&disk, "variants/red/a.bin", "Made/Copy.bin");
+        disk.put("/p/mods/mooki/serve/variants/red/a.bin", "red");
+        disk.put(format!("/p/mods/mooki/serve/{own}"), "always");
+        let rom = boots_game(&disk);
+        let before = serves_without_effect().len();
+        serve_start(&disk, &rom, false, None);
+        assert_eq!(serves_without_effect().len(), before, "{own}: not served, nothing to say");
+        let (layers, _) = serve_start(&disk, &rom, true, None);
+        let want = if says { "always" } else { "red" };
+        assert_eq!(served(&layers, &disk, "Made/Copy.bin").as_deref(), Some(want.as_bytes()), "{own}");
+        let said = serves_without_effect();
+        assert_eq!(said.len() - before, usize::from(says), "{own}: {said:?}");
+        assert!(!says || said.last().is_some_and(|t| t.contains(own)), "{own}: named as it is on the disk: {said:?}");
+    }
+}
+
+/// A disk that keeps which folders are listed.
+struct Lists {
+    mem: Arc<MemDisk>,
+    seen: Mutex<Vec<PathBuf>>,
+}
+
+impl Disk for Lists {
+    fn read(&self, path: &Path, limit: usize) -> Result<Vec<u8>, DiskError> {
+        self.mem.read(path, limit)
+    }
+    fn read_inside(&self, root: &Path, rel: &str, limit: usize) -> Result<Vec<u8>, DiskError> {
+        self.mem.read_inside(root, rel, limit)
+    }
+    fn list(&self, dir: &Path) -> Option<Vec<Entry>> {
+        self.seen.lock().unwrap().push(dir.to_path_buf());
+        self.mem.list(dir)
+    }
+    fn kind(&self, path: &Path) -> Option<EntryKind> {
+        self.mem.kind(path)
+    }
+    fn meta(&self, path: &Path) -> Option<(u64, u64)> {
+        self.mem.meta(path)
+    }
+    fn write_atomic(&self, path: &Path, data: &[u8]) -> bool {
+        self.mem.write_atomic(path, data)
+    }
+    fn write_in_place(&self, path: &Path, data: &[u8]) -> bool {
+        self.mem.write_in_place(path, data)
+    }
+    fn rename(&self, from: &Path, to: &Path) -> bool {
+        self.mem.rename(from, to)
+    }
+    fn link(&self, from: &Path, to: &Path) -> bool {
+        self.mem.link(from, to)
+    }
+    fn remove_file(&self, path: &Path) -> bool {
+        self.mem.remove_file(path)
+    }
+    fn remove_dir(&self, path: &Path) -> bool {
+        self.mem.remove_dir(path)
+    }
+    fn sync_dir(&self, path: &Path) {
+        self.mem.sync_dir(path);
+    }
+    fn make_dirs(&self, path: &Path) -> bool {
+        self.mem.make_dirs(path)
+    }
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
+        self.mem.edit_lock(profile)
+    }
+    fn file_lock(&self, path: &Path, alone: bool) -> Locking {
+        self.mem.file_lock(path, alone)
+    }
+}
+
+/// Looking for the mod's own files under what it serves lists a folder of its `romfs/` once a start, however many files
+/// it serves there, on a start that runs the module and on one that keeps its plan.
+#[test]
+fn many_content_serves_list_a_folder_of_the_mods_romfs_once() {
+    const ICONS: &str = "/p/mods/mooki/serve/romfs/UI/Tex/Icon";
+    let starts = |serves: usize| {
+        let mem = Arc::new(MemDisk::new());
+        serve_mod(&mem, "variants/red/0.bin", "UI/Tex/Icon/Red0.bin");
+        let lines = (0..serves).map(|n| {
+            mem.put(format!("/p/mods/mooki/serve/variants/red/{n}.bin"), "red");
+            mem.put(format!("{ICONS}/Always{n}.bin"), "always");
+            format!("serve {{\"file\": \"variants/red/{n}.bin\", \"to\": \"UI/Tex/Icon/Red{n}.bin\"}}\n")
+        });
+        let lines: String = lines.collect();
+        mem.put("/p/mods/mooki/serve/content.js", lines);
+        let rom = boots_game(&mem);
+        [(); 2].map(|()| {
+            let disk = Arc::new(Lists { mem: Arc::clone(&mem), seen: Mutex::default() });
+            let mut run = Declares { disk: Arc::clone(&mem), ran: Vec::new() };
+            let mut l = Loader::new(config(&mem, &[]));
+            l.cfg.disk = Arc::clone(&disk) as Arc<dyn Disk>;
+            l.scan();
+            assert_eq!(
+                l.content_stage(&mut Services::for_tests(Arc::clone(&mem) as Arc<dyn Disk>), &mut run, rom.stage()),
+                1
+            );
+            let seen = disk.seen.lock().unwrap();
+            seen.iter().filter(|d| d.as_path() == Path::new(ICONS)).count()
+        })
+    };
+    let one = starts(1);
+    assert!(one.iter().all(|&n| n > 0), "the folder is looked in: {one:?}");
+    assert_eq!(starts(30), one, "30 files served there: no more than for one");
+}
+
+/// A served file larger than the game's gets its room in the resource size table, as one of `romfs/` does (without, the
+/// game never loads it).
+#[test]
+fn the_size_table_has_room_for_a_content_serve() {
+    let disk = Arc::new(MemDisk::new());
+    serve_mod(&disk, "variants/red/big.ainb", HOLD_GRAPH);
+    disk.put("/p/mods/mooki/serve/variants/red/big.ainb", vec![7u8; 100_000]);
+    assert!(disk.make_dirs(Path::new("/g/modcache")));
+    let sizes = HoldSizes { rom: hold_game(&disk), full: false };
+    let raised = |red: bool| {
+        let host = Some((&sizes as &dyn content::restbl::SizeHost, Path::new("/g/modcache")));
+        serve_start(&disk, &sizes.rom, red, host).1.start_sizes.flatten()
+    };
+    assert_eq!(raised(false), None, "the game's own table");
+    let table = raised(true).expect("a table with the file's size");
+    let entry = u32::from_le_bytes(table[table.len() - 4..].try_into().unwrap());
+    assert!(entry > 100_000, "the entry holds the file: {entry}");
 }
 
 /// An alias of a file the build rewords for the PC (a text archive) copies the reworded file the player's game serves,

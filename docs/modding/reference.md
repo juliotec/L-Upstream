@@ -4761,7 +4761,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
 
 ### item()
 
@@ -5012,6 +5012,24 @@ One of the game's own files served at another path of its RomFS too: where the g
 | Since | 0.1 |
 | Feature | `content.alias` |
 | `def` | [`value`](#values): The alias: `{ from, to }`, two RomFS paths (docs/modding/content.md#a-game-file-at-another-path-alias) |
+| Returns | `string`: The path it is served at (`to`), as given. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### serve()
+
+```
+serve(def: value) -> string
+```
+
+A file of the mod's own served at a path of the game's RomFS, as one in its `romfs/` is, but only when the content module says so: for a file that follows a setting marked `restart`, where no patch can choose it (an item's icon in the pause menu, which the game finds by the actor's name). The file is in the mod's `variants/` folder, which `mod check` warns of as it does of `romfs/`: never an unmodified file of the game's. It is served as it is, from the next start after the setting changes. A file of the mod's `romfs/` at `to` is always served in its place, which the log says; a path the mod's other declarations make (a sound's stream) is theirs. A `file` that is not there is not served: the log says so, and it is tried again at the next start (docs/modding/content.md#a-file-of-your-own-by-a-setting-serve).
+
+| | |
+|---|---|
+| Permission | `content.patch` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.serve` |
+| `def` | [`value`](#values): The file: `{ file, to }`, a path in the mod's `variants/` and a RomFS path (docs/modding/content.md#a-file-of-your-own-by-a-setting-serve) |
 | Returns | `string`: The path it is served at (`to`), as given. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -11583,6 +11601,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.read.version` | function |
 | `content.schedule` | function |
 | `content.schedule.states` | option |
+| `content.serve` | function |
 | `content.sound` | function |
 | `content.text` | function |
 | `content.tree` | function |

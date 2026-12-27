@@ -517,6 +517,14 @@ export type ContentAlias = {
    *  `from` does (and not when it does not). */
   readonly to: string;
 };
+/** A file of the mod's own served at a path of the game's RomFS (docs/modding/content.md#a-file-of-your-own-by-a-setting-serve). */
+export type ContentServe = {
+  /** The mod's file, in its `variants/` folder, such as `"variants/red/Weapon_Sword_Master.bntx.zs"`. */
+  readonly file: string;
+  /** Where the game finds it, by the rules of `ContentAlias`'s `to`; ending in `.zs` when `file` does (and not when it
+   *  does not). */
+  readonly to: string;
+};
 /** An animation file of the mod's own, made on the player's PC of clips of the game's: the mod ships nothing of them
  *  (docs/modding/assets.md#clips-of-the-games-animationfile). */
 export type ContentAnimationFile = {
@@ -927,6 +935,24 @@ params = [
   { name = "def", type = "value", doc = "The alias: `{ from, to }`, two RomFS paths (docs/modding/content.md#a-game-file-at-another-path-alias)" },
 ]
 ts = "alias(def: ContentAlias): string"
+returns = { type = "string", doc = "The path it is served at (`to`), as given." }
+
+[[function]]
+name = "serve"
+since = "0.1"
+permission = "content.patch"
+contexts = ["content"]
+doc = """A file of the mod's own served at a path of the game's RomFS, as one in its `romfs/` is, but only when the content \
+module says so: for a file that follows a setting marked `restart`, where no patch can choose it (an item's icon in the \
+pause menu, which the game finds by the actor's name). The file is in the mod's `variants/` folder, which `mod check` \
+warns of as it does of `romfs/`: never an unmodified file of the game's. It is served as it is, from the next start \
+after the setting changes. A file of the mod's `romfs/` at `to` is always served in its place, which the log says; a \
+path the mod's other declarations make (a sound's stream) is theirs. A `file` that is not there is not served: the log \
+says so, and it is tried again at the next start (docs/modding/content.md#a-file-of-your-own-by-a-setting-serve)."""
+params = [
+  { name = "def", type = "value", doc = "The file: `{ file, to }`, a path in the mod's `variants/` and a RomFS path (docs/modding/content.md#a-file-of-your-own-by-a-setting-serve)" },
+]
+ts = "serve(def: ContentServe): string"
 returns = { type = "string", doc = "The path it is served at (`to`), as given." }
 
 [[function]]
