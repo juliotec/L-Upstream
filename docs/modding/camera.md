@@ -168,7 +168,8 @@ view, and the window stays inside it, so a tile's edges are never missing what t
 renderer works out again from the game's own projection (the scene's depth for an effect, `depthModel`) is of the
 whole view, not the tile's. Screen-space effects of the game that work on the
 whole picture (its bloom, its depth of field) are worked out per tile, so a seam may show where they spread across
-the edge; keep them off, or take tiles with some overlap and blend them. A temporal upscaler (DLSS, FSR) and the
+the edge. Take the tiles with some overlap and blend them, and turn the vignette and the blurs off meanwhile
+([`gfx.setPost`](gfx.md#the-games-own-screen-effects); it does not reach the bloom). A temporal upscaler (DLSS, FSR) and the
 anti-aliasing blend each frame with the ones before: after each change of lens, wait a few frames before taking the
 picture (with the game paused nothing else moves, so the frames settle on the new tile).
 
@@ -181,6 +182,7 @@ import time from "longshot/time";
 const grid = 3;
 const pause = game.pause();
 const view = camera.override();   // where the game's camera is
+const post = gfx.setPost({ vignette: 0, depthBlur: 0, edgeBlur: 0 });   // (permission gfx.post) no seams from these
 for (let row = 0; row < grid; row++) {
   for (let col = 0; col < grid; col++) {
     view.setLens({ tile: { grid, col, row } });
@@ -188,6 +190,7 @@ for (let row = 0; row < grid; row++) {
     await gfx.screenshot({ name: `tile_${row}_${col}` });
   }
 }
+post.release();
 view.release();
 pause.release();
 ```

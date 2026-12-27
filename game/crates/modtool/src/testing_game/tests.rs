@@ -1596,6 +1596,71 @@ export default {
     passes(&s, "fx");
 }
 
+/// `gfx.setPost` through the script API: every handle's numbers multiply, this mod's and another's, a `set` changes what
+/// it names, a refused call changes nothing, and a release or a stop gives the game's own back.
+#[test]
+fn the_screen_effects_are_softened_and_given_back() {
+    let s = Scratch::new("setpost");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Post", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["gfx.post"] }}"#
+        ))
+    };
+    s.write("post/mod.toml", manifest("local/post"));
+    s.write("post/src/main.js", "export {};\n");
+    s.write("other/mod.toml", manifest("local/other"));
+    s.write(
+        "other/src/main.js",
+        r#"import gfx from "longshot/gfx";
+gfx.setPost({ vignette: 0.5, defeatFilter: 0 });
+"#,
+    );
+    s.write(
+        "post/test/t.test.js",
+        r#"import gfx from "longshot/gfx";
+import { has } from "longshot";
+const own = { vignette: 1, depthBlur: 1, edgeBlur: 1, defeatFilter: 1 };
+export default {
+  "softened, changed and given back": async (game, assert) => {
+    assert.deepEqual(game.gfx.post, own);
+    const other = game.addMod("../other");
+    await game.frames(2);
+    assert.ok(has("gfx.setPost"), "here in the fake game's build");
+    const theirs = { ...own, vignette: 0.5, defeatFilter: 0 };
+    assert.deepEqual(game.gfx.post, theirs, "one left out is the game's own");
+    const post = gfx.setPost({ vignette: 0, depthBlur: 0.5, defeatFilter: 1 });
+    assert.deepEqual(game.gfx.post, { ...theirs, vignette: 0, depthBlur: 0.5 }, "a 0 of either mod's wins");
+    post.set({ vignette: 0.5 });
+    const both = { vignette: 0.25, depthBlur: 0.5, edgeBlur: 1, defeatFilter: 0 };
+    assert.deepEqual(game.gfx.post, both, "they multiply, and one left out of set() stays");
+    for (const bad of [{ vignette: 1, edgeBlur: 1.5 }, { vignette: 1, edgeBlur: NaN }, { vignette: 1, bloom: 0 }]) {
+      assert.throws(() => post.set(bad), { name: "ArgumentError" });
+      assert.throws(() => gfx.setPost(bad), { name: "ArgumentError" });
+    }
+    assert.deepEqual(game.gfx.post, both, "refused: nothing changed");
+    post.release();
+    post.release();
+    assert.throws(() => post.set({}), { name: "StaleHandleError" });
+    assert.deepEqual(game.gfx.post, theirs, "the other's alone");
+    other.stop();
+    await game.frames(1);
+    assert.deepEqual(game.gfx.post, own, "the game's own again");
+  },
+  "a mod's handles have an end": async (game, assert) => {
+    await game.frames(1);
+    const held = [];
+    for (let i = 0; i < 8; i++) held.push(gfx.setPost({}));
+    assert.throws(() => gfx.setPost({}), /set[(][)]/, "the mod's most");
+    for (const h of held) h.release();
+    gfx.setPost({ edgeBlur: 0 }).release();
+    assert.deepEqual(game.gfx.post, own, "released: room for more, and the game's own");
+  },
+};"#,
+    );
+    passes(&s, "post");
+}
+
 /// The rupees' range is the wallet's size, read from the flag `player.state().maxRupees` reads, up to the Giant's
 /// Wallet's 1000: both setters take 1000 with it, refuse 501 with the Adult's Wallet and leave the balance (#3516).
 #[test]

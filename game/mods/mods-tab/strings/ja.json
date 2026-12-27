@@ -163,6 +163,7 @@
  "Can see what happens in your game": "ゲームで何が起きているかを見られます",
  "Can see what this PC is: the names of its processor, graphics card and driver, which can identify it (never with the network)": "このPCが何かを見られます: プロセッサー、グラフィックカード、ドライバーの名前で、PCを特定できることがあります（ネットワークとは併用しません）",
  "Can show its own page in the Mods tab": "MODタブに専用ページを表示できます",
+ "Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat)": "ゲームの画面効果を弱めたりオフにしたりできます（ビネット、ぼかし、やられたときの暗転）",
  "Can switch your mods on and off, change their settings and permissions, and restart the game": "MODのオン・オフ、設定と権限の変更、ゲームの再起動ができます",
  "Can take away characters, enemies and things that are in your game": "ゲーム内にあるキャラクター、敵、物を消せます",
  "Can talk to <origin>": "<origin> と通信できます",

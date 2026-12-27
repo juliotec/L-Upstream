@@ -54,6 +54,7 @@ manifest's permissions](manifest.md#permissions)).
 | `gfx.curve` | Can change the colours of the game's picture (its tone map) | low | 0.1 | `programs.patchCurve()` (`longshot/gfx`) |
 | `gfx.constants` | Can change numbers the game's graphics programs read (draw distances) | medium | 0.1 | `programs.scaleConstant()` (`longshot/gfx`), [`ProgramHook`](reference.md#programhook-handle)`.setFactor()` |
 | `gfx.particles` | Can hide or change the game's own particle effects (sparks, dust, smoke) | low | 0.1 | `particles.replace()` (`longshot/gfx`), `particles.hide()` (`longshot/gfx`) |
+| `gfx.post` | Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat) | low | 0.1 | `setPost()` (`longshot/gfx`), [`PostEffects`](reference.md#posteffects-handle)`.set()` |
 | `net:<origin>` | Can talk to <origin> | medium | 0.1 | `longshot/net` ([net.md](net.md)) |
 | `net:*` | Can talk to any server on the internet | high | 0.1 | `longshot/net` ([net.md](net.md)) |
 | `net.lan` | Can talk to devices on your home network | high | 0.1 | `longshot/net` ([net.md](net.md)) |

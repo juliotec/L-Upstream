@@ -621,6 +621,9 @@ impl World {
         game_core::action_prompt::lack_for_tests(false);
         game_core::hud::lock_on::lack_for_tests(false);
         game_core::hud::lock_on::hide(false);
+        // (what picks the screen effects' programs: gfx.setPost)
+        w.function(Location::postfx_programs);
+        game_core::postfx::set(game_core::postfx::Factors::OWN);
         w.make_flags();
         w.make_link();
         w.make_attention();

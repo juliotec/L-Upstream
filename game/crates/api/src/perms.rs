@@ -63,7 +63,7 @@ pub struct Grants {
     held: Arc<BTreeSet<ManifestPermission>>,
     /// The schema's permissions it holds (tiers above included), as [`Permission::bit`]s: made again at each change,
     /// so [`Grants::holds`] is one test, with no parse, lookup or allocation.
-    bits: u64,
+    bits: u128,
 }
 
 impl Grants {
@@ -90,7 +90,7 @@ impl Grants {
 
     /// The schema's permissions it holds, as bits ([`Permission::bit`]).
     #[must_use]
-    pub fn bits(&self) -> u64 {
+    pub fn bits(&self) -> u128 {
         self.bits
     }
 
@@ -375,7 +375,7 @@ pub struct Perms {
     /// Each running mod's grants (main thread).
     running: BTreeMap<String, Grants>,
     /// What the running mods hold together, as bits ([`Perms::running_bits`]).
-    any_bits: u64,
+    any_bits: u128,
     /// The test runners ([`Perms::runner_of`]) by their ids.
     runners: BTreeMap<String, Runner>,
     /// The runners made so far: the last one's run.
@@ -773,7 +773,7 @@ impl Perms {
     /// The schema's permissions any running mod holds, as bits: made again at each change of a running mod's
     /// grants, so a step that runs only while some mod holds a permission asks with one test a frame.
     #[must_use]
-    pub fn running_bits(&self) -> u64 {
+    pub fn running_bits(&self) -> u128 {
         self.any_bits
     }
 
@@ -1211,6 +1211,8 @@ mod tests {
     fn the_running_mods_bits_follow_their_starts_and_stops() {
         let mut p = Perms::new();
         assert_eq!(p.running_bits(), 0);
+        let every = Permission::ALL.into_iter().fold(0, |b, p| b | p.bit());
+        assert_eq!(every.count_ones() as usize, Permission::ALL.len(), "each its own bit");
         p.started("a/x", Grants::from_names(["ui.hud"]));
         p.started("a/y", Grants::from_names(["state.read"]));
         assert!(p.running_bits() & Permission::UiHud.bit() != 0);

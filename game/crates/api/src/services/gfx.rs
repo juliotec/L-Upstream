@@ -28,7 +28,7 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     BillboardOptions, EffectApi, EffectInfo, EffectPoint, EffectState, GfxApi, GfxWorldApi, HandleType, ModelOptions,
-    RendererState, Rotation, ScreenshotOptions, Vec3, WorldOcclude, WorldShapeApi, WorldStyle,
+    PostOptions, RendererState, Rotation, ScreenshotOptions, Vec3, WorldOcclude, WorldShapeApi, WorldStyle,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult};
@@ -1175,6 +1175,10 @@ impl GfxApi for Services {
     fn coat(&self, cx: &mut CallCx<'_>, options: &Json) -> ApiResult<Handle> {
         let main = cx.main()?;
         self.coat_make(main, cx.mod_id, &options.to_value()?)
+    }
+
+    fn set_post(&self, cx: &mut CallCx<'_>, options: &PostOptions) -> ApiResult<Handle> {
+        self.post_add(cx, options)
     }
 
     fn renderer(&self, _cx: &mut CallCx<'_>) -> ApiResult<RendererState> {

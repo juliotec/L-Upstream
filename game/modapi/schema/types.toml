@@ -2265,6 +2265,40 @@ permission = "none"
 contexts = ["mod"]
 doc = "Takes the coat off: it fades out. A second release does nothing."
 
+[[record]]
+name = "PostOptions"
+since = "0.1"
+options = true
+doc = """How much of the game's own screen effects is left (`gfx.setPost`): each 0 (none) to 1 (the game's own). A field \
+this version does not have is an ArgumentError."""
+fields = [
+  { name = "vignette", type = "number", doc = "The darkened corners and edges." },
+  { name = "depthBlur", type = "number", doc = "The blur of what is out of focus, far or near, in play and in cutscenes. Between 0 and 1 it also weakens an edge blur of the same cutscene; at 0 it does not." },
+  { name = "edgeBlur", type = "number", doc = "The blur toward the picture's edges." },
+  { name = "defeatFilter", type = "number", doc = "The dark that closes in around Link when he is defeated, until only a circle is lit." },
+]
+
+[[handle]]
+name = "PostEffects"
+since = "0.1"
+release = "release"
+doc = "The game's own screen effects as a mod wants them (`gfx.setPost`), until it is released or the mod stops."
+
+[[handle.function]]
+name = "set"
+since = "0.1"
+permission = "gfx.post"
+contexts = ["mod"]
+doc = "Changes some of the effects from the next frame: each one left out stays as this handle has it. An ArgumentError changes none."
+params = [{ name = "options", type = "PostOptions", doc = "What changes: `{ vignette?, depthBlur?, edgeBlur?, defeatFilter? }`." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Gives the effects back: the game's own from the next frame, as far as no other handle softens them. A second release does nothing."
+
 [[handle]]
 name = "ProgramHook"
 since = "0.1"

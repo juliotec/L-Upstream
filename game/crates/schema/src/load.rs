@@ -836,11 +836,11 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             raw,
         });
     }
-    // (a mod's grants are a 64-bit mask whose bit 0 is "none": 63 permissions at most)
-    if permissions.len() > 63 {
+    // (a mod's grants are a 128-bit mask whose bit 0 is "none": 127 permissions at most)
+    if permissions.len() > 127 {
         return fail(
             "api.toml",
-            format!("{} permissions: a mod's grants are 64 bits, bit 0 none, so 63 at most", permissions.len()),
+            format!("{} permissions: a mod's grants are 128 bits, bit 0 none, so 127 at most", permissions.len()),
         );
     }
     if contexts.is_empty() || phases.is_empty() {

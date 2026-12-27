@@ -4024,7 +4024,7 @@ import gfx from "longshot/gfx";
 
 Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders the renderer runs as a pass over the picture at a point the mod names (`effect`), or as a chain of passes over the finished picture at present (`outputEffect`). A shader sees the picture and its params, nothing else, and nothing reads its output back; and the mod's own glTF models (`model`), which its world layer (`gfx.world`) draws inside the scene with its shapes. Since 0.1.
 
-Exports: `effect`, `outputEffect`, `coat`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
+Exports: `effect`, `outputEffect`, `coat`, `setPost`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
 
 ### effect()
 
@@ -4078,6 +4078,24 @@ Lays a coat over whatever faces the sky, snow for one: the ground, the roofs, th
 | Feature | `gfx.coat` |
 | `options` | [`value`](#values): `{ amount?, color?, fade?, shelters? }`: how much lies (0 to 1; left out, 1), its colour (`#rrggbb`; left out, white), the seconds the amount takes to change (0 to 60; left out, 1) and the places it stays out of (at most 512). |
 | Returns | [Coat](#coat-handle): The coat, until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### setPost()
+
+```
+setPost(options: PostOptions) -> PostEffects
+```
+
+Softens the game's own screen effects or turns them off, from the next frame: its vignette, its depth blur, its edge blur and the dark that closes in on defeat. Each number is how much of the game's effect is left, 1 the game's own and 0 none; one left out is 1. The mod keeps them as a handle, whose `set()` changes them. Every handle's numbers multiply, this mod's and the others': two at 0.5 leave a quarter, and one at 0 is enough to turn an effect off. Released, or the mod stopped, the game's own are back in the next frame. Nothing here turns on what the player turned off: with Depth of field Off the game draws no depth blur, edge blur or vignette whatever a mod asks. An ArgumentError for a number outside 0 to 1 or a name this version does not have. A mod holds at most 8 handles (LimitError past that). NotAvailableError on a game build without the effects' places (`has("gfx.setPost")`).
+
+| | |
+|---|---|
+| Permission | `gfx.post` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.setPost` |
+| `options` | [PostOptions](#postoptions-record): How much of each effect is left: `{ vignette?, depthBlur?, edgeBlur?, defeatFilter? }`. |
+| Returns | [PostEffects](#posteffects-handle): The effects as this mod wants them, until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### renderer()
@@ -7843,6 +7861,39 @@ Takes the coat off: it fades out. A second release does nothing.
 | Since | 0.1 |
 | Throws | `ArgumentError`, `ContextError` |
 
+### PostEffects (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The game's own screen effects as a mod wants them (`gfx.setPost`), until it is released or the mod stops. Since 0.1.
+
+#### PostEffects.set()
+
+```
+set(options: PostOptions) -> void
+```
+
+Changes some of the effects from the next frame: each one left out stays as this handle has it. An ArgumentError changes none.
+
+| | |
+|---|---|
+| Permission | `gfx.post` |
+| Since | 0.1 |
+| `options` | [PostOptions](#postoptions-record): What changes: `{ vignette?, depthBlur?, edgeBlur?, defeatFilter? }`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### PostEffects.release()
+
+```
+release() -> void
+```
+
+Gives the effects back: the game's own from the next frame, as far as no other handle softens them. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### ProgramHook (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A hook of the mod's on one of the game's graphics programs (`gfx.programs`): applied from the next frame until it is released or the mod stops. Since 0.1.
@@ -10695,6 +10746,17 @@ A record. The renderer's state, as `gfx.renderer()` reads it. Since 0.1.
 | `nativeHdr` | `bool` | It presents the game's own HDR10 picture (the HDR row's Native): an output effect without `hdr` is bypassed. |  |
 | `menuOpen` | `bool` | The Insert menu is open. |  |
 
+### PostOptions (record)
+
+An options record: every field may be left out. How much of the game's own screen effects is left (`gfx.setPost`): each 0 (none) to 1 (the game's own). A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `vignette` | `number` | The darkened corners and edges. |  |
+| `depthBlur` | `number` | The blur of what is out of focus, far or near, in play and in cutscenes. Between 0 and 1 it also weakens an edge blur of the same cutscene; at 0 it does not. |  |
+| `edgeBlur` | `number` | The blur toward the picture's edges. |  |
+| `defeatFilter` | `number` | The dark that closes in around Link when he is defeated, until only a circle is lit. |  |
+
 ### WorldStyle (record)
 
 An options record: every field may be left out. How a line, a box or a circle of the world layer is drawn: each field may be left out. A field this version does not have is an ArgumentError. Since 0.1.
@@ -11604,6 +11666,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `gfx.programs.watch` | function |
 | `gfx.renderer` | function |
 | `gfx.screenshot` | function |
+| `gfx.setPost` | function |
 | `gfx.setReShadeSplit` | function |
 | `gfx.world` | namespace |
 | `gfx.world.billboard` | function |

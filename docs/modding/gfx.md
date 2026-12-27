@@ -573,6 +573,53 @@ snow.release();              // (it fades out over 1 s, its shelters kept till i
 In the fake game `game.gfx.coat` is the coat as the renderer was last given it, `{ amount, color }`: the amount as faded
 so far, the colour linear.
 
+## The game's own screen effects
+
+`gfx.setPost(options)` (permission `gfx.post`, low: *Can soften or turn off the game's own screen effects*) turns the
+game's own vignette, blurs and the defeat's darkness down or off:
+
+| Option | The game's effect |
+|---|---|
+| `vignette` | the darkened corners and edges |
+| `depthBlur` | the blur of what is out of focus, far or near, in play and in cutscenes |
+| `edgeBlur` | the blur toward the picture's edges |
+| `defeatFilter` | the dark that closes in around Link when he is defeated, until only a circle is lit |
+
+Each is how much of the effect is left, from 0 (none) to 1 (the game's own). Leave one out and it is the game's own.
+
+```ts
+import gfx from "longshot/gfx";
+// (no vignette, half the blur)
+const post = gfx.setPost({ vignette: 0, depthBlur: 0.5 });
+// (the blur as the game has it; the vignette stays off)
+post.set({ depthBlur: 1 });
+// (all of it the game's own again)
+post.release();
+```
+
+- **From the next frame.** The call returns a `PostEffects`, which holds until it is released (`release()`, or a
+  `using` block's end) or the mod stops. To fade an effect, call `set()` each frame. Keep one handle and change it:
+  a mod has at most 8.
+- **All handles multiply.** Two at 0.5, one mod's or two mods', leave a quarter of the effect, and one at 0 is enough
+  to turn it off. No load order matters, and no mod can turn up what another turned down.
+- **The player's setting comes first.** With *Depth of field* Off in the Insert menu, the game draws no depth blur, no
+  edge blur and no vignette, whatever a mod asks.
+- **Most of it is in cutscenes.** That is where the game uses the vignette, the edge blur and a strong depth blur. In
+  ordinary play its depth blur only starts about a kilometre away. Set `defeatFilter` before Link is defeated: the
+  Game Over screen shows a still picture taken with it.
+- **Don't expect speed.** With the vignette and both blurs at 0, a cutscene that has them saves a few hundredths of a
+  millisecond of GPU time (on an RTX 5080). Ordinary play saves nothing, and an effect at 0.5 costs what the game's own
+  does.
+- **The two blurs share their softness.** Where a cutscene uses both, a `depthBlur` between 0 and 1 also weakens the
+  edge blur, down to almost none near 0. `depthBlur: 0` leaves the edge blur whole. So a `depthBlur` faded to 0 there
+  ends with the edge blur jumping back: set it to 0 at once, or fade `edgeBlur` to 0 with it.
+- **What stays.** Fades to black, a map's colours and the bloom are other effects.
+- **Not above 1.** To make an effect stronger, draw your own with [`gfx.effect`](#the-template).
+
+A number outside 0 to 1, or a name this version does not have, is an `ArgumentError`, and then nothing changes.
+`has("gfx.setPost")` says whether this build has it. For [tiled photos](camera.md#tiled-photos), turn both
+blurs and the vignette off while the tiles are taken: they are worked out for each tile, and the seams would show.
+
 ## The game's particle effects
 
 `gfx.particles` (permission `gfx.particles`, low: *Can hide or change the game's own particle effects*) replaces or
@@ -671,6 +718,10 @@ program, buffer, word, factor, reciprocal }`: a test sets a setting, waits a fra
 `game.particleName(name)` is the effect the game would play for `name` now, by the particle rules of the last frame (with
 every effect loaded): a rule's `to`, `""` where one hides it, else `name`.
 
+`game.gfx.post` is how much of each of the game's own screen effects is left (`gfx.setPost`), every mod's handles
+together: `{ vignette, depthBlur, edgeBlur, defeatFilter }`. The fake game draws no picture and has no *Depth of field*
+row, so the player's Off is not in it.
+
 `gfx.setReShadeSplit(split)` draws the same before/after line over the player's ReShade preset (the Insert menu's
 ReShade row): without the preset left of the line, with it right of it; `null` removes it, as the mod's stop does. It
 costs nothing more than the preset (only the right part is copied back) and shows nothing while no preset is on.
@@ -692,6 +743,9 @@ rules are [architecture: program hooks](../dev/reference/architecture.md#program
 The particle rules: `api::services::particles` (their checks and order), published by `game_core::particles` for the
 site `particles.name`, an inline table rule where the game's effect links read an effect's name; what was read of the
 game and how the site answers: [particles](../dev/reference/particles.md).
+
+The game's own screen effects: `api::services::post` (the handles and their product), handed to `game_core::postfx` for
+the `postfx.*` sites; what was read of the game and how each site answers: [post effects](../dev/reference/post-effects.md).
 
 ### What a game run must confirm
 

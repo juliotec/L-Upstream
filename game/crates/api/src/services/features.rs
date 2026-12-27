@@ -338,6 +338,8 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "game.songPlayed" => &["ocarina.melody"],
         // (the effect links' name read, where the mods' rules give an effect another's name or none)
         _ if member("gfx.particles") => game_core::particles::SITES,
+        // (the game's own screen effects, where it draws them)
+        "gfx.setPost" => game_core::postfx::SITES,
         // (every list of the effects playing, made as long as the slots the patch raises)
         "content.particleLimit" => game_core::particles::LIMIT_SITES,
         // (the lock-on cursor's arrows: the attention system's own hide, game_core::hud::lock_on)
@@ -384,6 +386,10 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     // (every site of the limit's, not any of them: the call asks the same)
     if name == "content.particleLimit" {
         return game_core::particles::limit_available();
+    }
+    // (the game's own screen effects: every site and the programs' picker, before gfx's own prefix)
+    if name == "gfx.setPost" {
+        return game_core::postfx::available();
     }
     // (the game's particle effects by name: both sites, before gfx's own prefix)
     if is_member(name, "gfx.particles") {
@@ -840,6 +846,24 @@ mod tests {
         assert!(named("content.patch", kind, false, Drawn::default()), "a patch needs none");
         host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
         assert!(named(name, kind, false, Drawn::default()), "the build places it");
+        host_sys::fake::set_build("", "");
+    }
+
+    /// `gfx.setPost` is here where the build places every site of the screen effects and names what picks their programs.
+    #[test]
+    fn the_screen_effects_are_here_with_their_sites() {
+        let name = "gfx.setPost";
+        assert_eq!(sites_of(name), game_core::postfx::SITES);
+        let kind = Feature::ALL.iter().find(|f| f.name() == name).expect("the schema's feature").kind();
+        let build = game_core::layout::queries::BUILD;
+        host_sys::fake::reset();
+        game_core::locations::fake::set_for_build(build);
+        host_sys::fake::set_build("t", "00112233445566778899aabbccddeeff00112233");
+        assert!(!named(name, kind, false, Drawn::default()), "no site placed");
+        host_sys::fake::set_build("t", build);
+        assert!(named(name, kind, false, Drawn::default()), "the build places them");
+        game_core::locations::fake::reset();
+        assert!(!named(name, kind, false, Drawn::default()), "the programs' picker not named");
         host_sys::fake::set_build("", "");
     }
 

@@ -32,6 +32,7 @@ pub mod particles;
 pub mod pause;
 pub mod player;
 pub mod pose;
+pub mod postfx;
 pub mod queries;
 pub mod rays;
 pub mod render;

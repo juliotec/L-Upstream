@@ -139,7 +139,8 @@ doc = "The game's navmesh, where its characters walk: the closest point on it to
 name = "longshot/gfx"
 doc = """Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders run over the picture before or after the \
 upscaler (docs/modding/gfx.md), the world layer, `gfx.world`: lines, boxes, circles and billboards drawn inside the \
-3D scene (docs/modding/world.md), and the game's own particle effects replaced or hidden by name, `gfx.particles`."""
+3D scene (docs/modding/world.md), the game's own particle effects replaced or hidden by name, `gfx.particles`, and its own screen effects (vignette, \
+blurs, the defeat's darkness) softened or turned off, `gfx.setPost`."""
 
 [[module]]
 name = "longshot/memory"
@@ -788,6 +789,14 @@ since = "0.1"
 # (gfx.particles.replace and hide.) Low: where the game plays an effect it is given another of its own effects that it
 # has loaded, or its links' own "no effect" (game_core::particles); nothing of the mod's runs there, and where the game
 # has no effect of the name loaded, its own plays. At worst the game looks wrong (an effect missing or another in its place) until the mod stops.
+
+[[permission]]
+name = "gfx.post"
+risk = "low"
+told = "Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat)"
+since = "0.1"
+# (gfx.setPost.) Low: four numbers from 0 to 1 that only take away from what the game draws (game_core::postfx); no code
+# or shader of the mod's, nothing read back, no GPU time added, and never more than the player's own settings leave.
 
 [[permission]]
 name = "net:<origin>"

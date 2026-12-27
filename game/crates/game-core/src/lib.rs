@@ -58,6 +58,7 @@ pub mod pause;
 pub mod pause_buttons;
 pub mod player;
 pub mod pose;
+pub mod postfx;
 mod pouch_rows;
 pub mod prompts;
 pub mod queries;

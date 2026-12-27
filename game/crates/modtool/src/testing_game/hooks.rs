@@ -1554,6 +1554,12 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "gfxReshadeSplit" => Ok(json!(g.post.reshade_split_now())),
         "gfxConstants" => Ok(g.programs.constants()),
         "gfxCoat" => Ok(g.coat.now()),
+        "gfxPost" => {
+            let f = game_core::postfx::now();
+            Ok(
+                json!({ "vignette": f.vignette, "depthBlur": f.depth_blur, "edgeBlur": f.edge_blur, "defeatFilter": f.defeat_filter }),
+            )
+        }
         "gfxReport" => {
             let id = a["id"].as_u64().ok_or("gfx.report(effect): an effect of game.gfx.effects")?;
             g.post.set_report(id, &a["report"]);

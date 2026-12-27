@@ -1498,6 +1498,8 @@
           get constants() { return call("gfxConstants"); },
           /** the coat as the renderer was last given it (gfx.coat): `{ amount, color }`, the colour linear */
           get coat() { return call("gfxCoat"); },
+          /** how much of each of the game's own screen effects is left, by every mod together (gfx.setPost) */
+          get post() { return call("gfxPost"); },
           info(id) {
             const e = effects().find((x) => x.id === id);
             return e ? { at: e.at, enabled: e.enabled, state: e.state, reason: e.reason, gpuMs: e.gpuMs } : null;

@@ -83,8 +83,9 @@ picks, not the levels the game then picks.
 Three additional sites from siantm's #3082 lower bloom resolution, toggle depth of field and cap volumetric fog
 resolution. All three leave their default (`Original` / `On`) untouched. Lower bloom resolution keeps the glow and
 blur passes. Turning **Depth of field** off clears the enable register read at `dof.enable` (`f_8027f550`, the single
-draw entry for both classic gameplay DoF and cutscene lens DoF) without modifying guest memory, and keeps the site
-dormant while On. The fog cap only lowers the three per-view scales above the limit. When **Disable volumetric fog**
+draw entry of [the game's screen effects](../../../docs/dev/reference/post-effects.md), so its edge blur and vignette go
+too) without modifying guest memory, and keeps the site dormant while On. The fog cap only lowers the three per-view
+scales above the limit. When **Disable volumetric fog**
 (`system/fog:fog_volumetric_off`) is On, `volumeFog.resScale` is capped at `50%` (`0.5`) automatically without altering
 the saved **Fog resolution limit**; turning it back Off restores the saved limit on the next frame. None of the three
 changes with a distance preset.

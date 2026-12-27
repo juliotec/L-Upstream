@@ -88,6 +88,7 @@ pub mod pad_routes;
 mod particles;
 mod pause_menu;
 pub mod poses;
+mod post;
 mod progress;
 mod progress_host;
 pub mod recordings;
@@ -208,6 +209,7 @@ pub struct Services {
     programs: RefCell<gfx_programs::ProgramsService>,
     coat: RefCell<coat::CoatService>,
     particles: RefCell<particles::ParticlesService>,
+    post: RefCell<post::PostService>,
     pad: RefCell<pad_routes::PadRoutesService>,
     models: RefCell<models::ModelsService>,
     files: RefCell<files::FilesService>,
@@ -318,6 +320,7 @@ impl Services {
             programs: RefCell::default(),
             coat: RefCell::default(),
             particles: RefCell::default(),
+            post: RefCell::default(),
             pad: RefCell::default(),
             models: RefCell::default(),
             files: RefCell::default(),

@@ -521,6 +521,14 @@ declare module "longshot/testing" {
     readonly constants: { owner: string; program: string; buffer: number; word: number; factor: number; reciprocal: boolean }[];
     /** The coat (gfx.coat) as the renderer was last given it: how much lies now, faded, and its colour, linear. */
     readonly coat: { readonly amount: number; readonly color: readonly [number, number, number] };
+    /** How much of each of the game's own screen effects is left (gfx.setPost), 0 (none) to 1 (the game's own): every
+     *  mod's handles together, as the game would draw them. The player's Depth of field Off is not in it. */
+    readonly post: {
+      readonly vignette: number;
+      readonly depthBlur: number;
+      readonly edgeBlur: number;
+      readonly defeatFilter: number;
+    };
     /** What the effect's handle's info() answers now. */
     info(id: number): { at: string; enabled: boolean; state: FakeEffect["state"]; reason: string | null; gpuMs: number | null };
     readonly world: {

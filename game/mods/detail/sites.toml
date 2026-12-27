@@ -603,8 +603,9 @@ at = "after"
 shape = "data"
 thread = "worker"
 args = ["x0:ptr:dof", "w8:u8:enable"]
-# e0f3ccfa: f_8027f550 is the sole draw entry for both classic gameplay DoF (mode 0) and cutscene lens DoF (mode 1,
-# tail-calling f_83515de0); clearing w8 takes the same return as when dof+0x10e0 is 0, without writing guest memory.
+# e0f3ccfa: f_8027f550 is the sole draw entry for both kinds of DoF: mode 0, which play and cutscenes use, and a camera's
+# lens (mode 1, tail-calling f_83515de0), which nothing in the game's files asks for (docs/dev/reference/post-effects.md);
+# clearing w8 takes the same return as when dof+0x10e0 is 0, without writing guest memory.
 signature_offset = 0x24
 signature = "52821c08 38686808 7100051f 54000001/ff00001f"   # (mov w8, #0x10e0; ldrb w8, [x0, x8]; cmp w8, #1; b.ne *)
 guards = [{ offset = 0xa8, signature = "b947c2a8 35000008/ff00001f" }]   # (ldr w8, [x21, #0x7c0]; cbnz w8, *: classic vs lens DoF)

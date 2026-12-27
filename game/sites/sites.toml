@@ -4547,6 +4547,39 @@ guards = [
 ]
 builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0x2c4 }
 
+# The game's own screen effects softened or turned off for the mods (gfx.setPost; game_core::postfx,
+# docs/dev/reference/post-effects.md): the vignette, the blur of what is far or near, the blur at the picture's edges,
+# and the dark that closes in on defeat. No row has an engine callback: the two called ones are put on only while a mod asks.
+[[site]]
+name = "postfx.settings"
+doc = "The depth of field draw (which also draws the edge blur and the vignette) has loaded the settings it draws this view with (x15), before it reads the first; x2 the draw's own record, whose +0x10 holds them for the rest of the draw"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x2:ptr:draw", "x15:ptr:settings"]
+# e0f3ccfa: f_80280270 loads x15 once here and again from [x20, #0x10] (x20 = x2) after each call it makes: both are set,
+# to a changed copy. The guards are one read of each kind the copy relies on.
+signature_offset = 0x4c
+signature = "0a080129 f942e80b 6b0a013f 1a9f3129 f869d96f 394061e9 3940e1ea"   # (and w9, w9, w8; ldr x11, [x0, #1488]; cmp w9, w10; csel w9, w9, wzr, lo; the site: ldr x15, [x11, w9, sxtw #3]; ldrb w9, [x15, #24]; ldrb w10, [x15, #56])
+guards = [
+    { offset = 0x40, signature = "aa0203f4" },              # (mov x20, x2)
+    { offset = 0x74, signature = "bd4239e0" },              # (ldr s0, [x15, #0x238]: the level)
+    { offset = 0x3b4, signature = "f9400a88" },             # (ldr x8, [x20, #0x10]: the settings again)
+    { offset = 0x370, signature = "39560188" },             # (ldrb w8, [x12, #0x580]: the last field read)
+]
+builds.e0f3ccfa = { fn = "f_80280270", offset = 0x5c }
+
+[[site]]
+name = "postfx.defeat"
+doc = "The last draw of the picture has loaded the defeat's dark filter: whether it is on (w10) and how strong (s0), before it stores both for its shader"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["w10:u32:on", "s0:f32:strength"]
+signature_offset = 0x450
+signature = "3940452a bd401d20 f841412b 1200014a f803c10b 3900e10a bd004500"   # (ldrb w10, [x9, #0x11]; ldr s0, [x9, #0x1c]; ldur x11, [x9, #0x14]; the site: and w10, w10, #1; stur x11, [x8, #0x3c]; strb w10, [x8, #0x38]; str s0, [x8, #0x44])
+builds.e0f3ccfa = { fn = "f_80697370", offset = 0x45c }
+
 # ---- The named locations: a function or a datum of the game's, or a field's offset in one of its structs, that the
 # game side's Rust reads by its name
 # (game/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named
@@ -5085,6 +5118,9 @@ builds.e0f3ccfa = { data = 0x84c07b30 }
 [[location]]
 name = "wide.keepSystemOverlay"
 builds.e0f3ccfa = { data = 0x84c0f4a0 }
+[[location]]
+name = "postfx.programs"          # (what picks a block of post-effect settings its programs, kept in the block: game_core::postfx)
+builds.e0f3ccfa = { fn = "f_8034c860" }
 # the present and the output preview (host/nvn_native.c, through hos_locations_resolved)
 [[location]]
 name = "present.framework"        # (the slot of the game's framework, whose +0xd8 is its graphics: the preview's swap)

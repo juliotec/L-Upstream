@@ -117,6 +117,23 @@ returns = { type = "Coat", doc = "The coat, until it is released or the mod stop
 throws = ["LimitError"]
 
 [[function]]
+name = "setPost"
+since = "0.1"
+permission = "gfx.post"
+contexts = ["mod"]
+doc = """Softens the game's own screen effects or turns them off, from the next frame: its vignette, its depth blur, its \
+edge blur and the dark that closes in on defeat. Each number is how much of the game's effect is left, 1 the game's own and 0 \
+none; one left out is 1. The mod keeps them as a handle, whose `set()` changes them. Every \
+handle's numbers multiply, this mod's and the others': two at 0.5 leave a quarter, and one at 0 is enough to turn an \
+effect off. Released, or the mod stopped, the game's own are back in the next frame. Nothing here turns on what the \
+player turned off: with Depth of field Off the game draws no depth blur, edge blur or vignette whatever a mod asks. \
+An ArgumentError for a number outside 0 to 1 or a name this version does not have. A mod holds at most 8 handles \
+(LimitError past that). NotAvailableError on a game build without the effects' places (`has("gfx.setPost")`)."""
+params = [{ name = "options", type = "PostOptions", doc = "How much of each effect is left: `{ vignette?, depthBlur?, edgeBlur?, defeatFilter? }`." }]
+returns = { type = "PostEffects", doc = "The effects as this mod wants them, until it is released or the mod stops." }
+throws = ["LimitError", "NotAvailableError"]
+
+[[function]]
 name = "renderer"
 since = "0.1"
 permission = "none"

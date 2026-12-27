@@ -403,7 +403,7 @@ fn permissions(o: &mut String, s: &Schema) {
         "    pub fn by_name(name: &str) -> Option<Self> {{\n        Self::ALL.into_iter().find(|p| p.name() == name)\n    }}\n"
     );
     let _ = writeln!(o, "    /// Its bit in a mod's grants.");
-    let _ = writeln!(o, "    pub const fn bit(self) -> u64 {{\n        1u64 << (self as u8)\n    }}\n}}\n");
+    let _ = writeln!(o, "    pub const fn bit(self) -> u128 {{\n        1u128 << (self as u8)\n    }}\n}}\n");
     let mask = |pick: &dyn Fn(&crate::model::Permission) -> bool| -> String {
         let bits: Vec<String> = s
             .permissions
@@ -415,12 +415,12 @@ fn permissions(o: &mut String, s: &Schema) {
     };
     let _ = writeln!(
         o,
-        "/// The permissions only a system mod may hold, as bits.\npub const PERM_SYSTEM_MASK: u64 = {};",
+        "/// The permissions only a system mod may hold, as bits.\npub const PERM_SYSTEM_MASK: u128 = {};",
         mask(&|p| p.system)
     );
     let _ = writeln!(
         o,
-        "/// The ways off the PC (spec 12.5: never held with raw game data), as bits.\npub const PERM_OFF_PC_MASK: u64 = {};",
+        "/// The ways off the PC (spec 12.5: never held with raw game data), as bits.\npub const PERM_OFF_PC_MASK: u128 = {};",
         mask(&|p| p.off_pc)
     );
     let names: Vec<String> = s.permissions.iter().filter(|p| !p.name.contains('<')).map(|p| lit(&p.name)).collect();

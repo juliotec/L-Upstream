@@ -410,6 +410,10 @@ locations! {
     /// The engine's frame step: how far this camera update advances.
     camera_gyroGlobalStep = "camera.gyroGlobalStep",
 
+    // ---- the game's own screen effects (crate::postfx) ----
+    /// What picks a block of post-effect settings its programs (the block).
+    postfx_programs = "postfx.programs",
+
     // ---- the present and the output preview (host/nvn_native.c reads it, by its name) ----
     /// The slot of the game's framework object (its graphics at +0xd8), whose flag the preview's window swap sets.
     present_framework = "present.framework",
