@@ -128,7 +128,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -351,6 +351,23 @@ A [filtered event](#filteredevent): the listener gets only the payloads equal to
 | Permission | `state.read` |
 | Feature | `game.songPlayed` |
 | Payload | [SongPlayed](#songplayed-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### songbookPreview
+
+```
+songbookPreview.on(listener: (e: SongbookPreview) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). A player confirmed Listen to the melody in the Songbook and the game accepted that song's preview. Reported once per activation at the next acquire. Focus, cancellation, lessons and recognised performances do not produce this event. At most 16 actions per frame. Requires the Songbook's accepted preview action. In a fake game, call `allowSongbookPreview()` before starting the mod.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #50 in its order |
+| Permission | `state.read` |
+| Feature | `game.songbookPreview` |
+| Payload | [SongbookPreview](#songbookpreview-record) |
 | Since | 0.1 |
 | on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
@@ -9659,6 +9676,16 @@ An options record: every field may be left out. The options of `progress.text`. 
 |---|---|---|---|
 | `language` | `string` | A language of the menu (`en`, `fr`, `pt-BR`, `zh-Hant`); left out, the menu's. |  |
 
+### SongbookPreview (record)
+
+A record. A confirmed Songbook preview, independent of the ocarina's recognition and note timing. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame reporting the confirmation. |  |
+| `song` | [Song](#song-enum) | The song the Songbook accepted for preview. |  |
+| `activation` | `int` | A positive, increasing action number for this run, stable across repeated reports of one confirmation. |  |
+
 ### SongPlayed (record)
 
 A record. What `songPlayed` carries: the song the ocarina recognised, and how it was played. Since 0.1.
@@ -11301,7 +11328,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -11498,6 +11525,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.saveWriting` | event |
 | `game.skipsCutscenes` | function |
 | `game.songPlayed` | event |
+| `game.songbookPreview` | event |
 | `game.state` | function |
 | `game.state.timeOfDay` | field |
 | `game.textShown` | filter |

@@ -2308,6 +2308,20 @@ signature_offset = 0x28
 signature = "b9422008 91008260 f9400bf3 7100351f 5a9f1101 a8c27bfd"   # (ldr w8, [x0, #0x220]; add x0, x19, #0x20; ldr x19, [sp, #0x10]; cmp w8, #0xd; csinv w1, w8, wzr, ne; ldp x29, x30, [sp], #0x20)
 builds.e0f3ccfa = { fn = "f_82a7c980", offset = 0x3c }
 
+# One accepted action, before playback splits between a standard song and a custom recording.
+# Moving the cursor or choosing an unavailable song never takes this path.
+[[site]]
+name = "ocarina.songbookPreview"
+engine = "hos_site_ocarina_songbook_preview"
+doc = "The Songbook accepted Listen to the melody, with the selected song in Song order."
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["w20:u32:song"]
+signature_offset = 0xd8
+signature = "54000000/ff00001f b9022e74 aa1f03e1"
+builds.e0f3ccfa = { fn = "f_832b4af0", offset = 0xdc }
+
 # A looping animation one frame long (the frozen Zoras under the ice in adult Zora's Domain: start 0, end 1) is one pose
 # (issue 988; game/crates/game-core/src/video.rs on_anim_loop_step, registered in game/crates/game-core/src/engine.rs).
 [[site]]

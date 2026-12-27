@@ -913,9 +913,24 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "texts" => Ok(J::Array(g.world.texts.clone())),
-        "allowTextShown" => {
-            if !g.previews.iter().any(|p| p == "game.textShown") {
-                g.previews.push("game.textShown".into());
+        "songbookPreview" => {
+            let name = str_of(&a["song"], "songbookPreview: expected a song")?;
+            let song = api::bindings::Song::ALL
+                .iter()
+                .position(|s| s.name() == name)
+                .and_then(|i| u8::try_from(i).ok())
+                .ok_or("songbookPreview: unknown song")?;
+            let activation = a["activation"]
+                .as_i64()
+                .filter(|n| (1..(1_i64 << 53)).contains(n))
+                .ok_or("songbookPreview: expected a positive safe integer activation")?;
+            game_core::songbook::preview_started(activation, song);
+            Ok(J::Null)
+        }
+        "allowTextShown" | "allowSongbookPreview" => {
+            let feature = if op == "allowTextShown" { "game.textShown" } else { "game.songbookPreview" };
+            if !g.previews.iter().any(|p| p == feature) {
+                g.previews.push(feature.into());
             }
             if let Some(s) = services {
                 s.set_previews_on(g.previews.clone());

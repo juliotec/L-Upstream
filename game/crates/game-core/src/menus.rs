@@ -150,7 +150,7 @@ pub(crate) fn note_screen(vt: u64) {
 
 // ---- reading the game's objects ----
 
-fn trace() -> bool {
+pub(crate) fn trace() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| switch_on("HOS_MENU_TRACE"))
 }

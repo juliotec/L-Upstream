@@ -144,6 +144,18 @@ it instead (`content.flag`'s `bind`, docs/modding/game-events.md#songs). A filte
 of playing, or both: `songPlayed.on(fn, { song: "sunsSong", source: "microphone" })`."""
 
 [[event]]
+name = "songbookPreview"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 50
+payload = "SongbookPreview"
+doc = """A player confirmed Listen to the melody in the Songbook and the game accepted that song's preview. \
+Reported once per activation at the next acquire. Focus, cancellation, lessons and recognised performances \
+do not produce this event. At most 16 actions per frame. Requires the Songbook's accepted preview action. \
+In a fake game, call `allowSongbookPreview()` before starting the mod."""
+
+[[event]]
 name = "flagsChanged"
 since = "0.1"
 permission = "state.read"

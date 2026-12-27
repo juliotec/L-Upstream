@@ -150,6 +150,30 @@ flag({ id: "Sung", kind: "bool", bind: "ocarina.sung" });   // a flow patch's "f
 Both come from the hook site `ocarina.melody`: `has("game.songPlayed")` says whether this game build has it, and so
 whether a bound flag is set.
 
+## Songbook previews (Preview)
+
+`game.songbookPreview` reports a **Listen to the melody** action accepted by the Songbook. The song is the
+one handed to playback. Moving the cursor, closing the list and choosing an unavailable song are silent.
+Holding the button through one acceptance produces one event. Choosing the same song again starts a new
+activation. Listening to a preview is independent of playing a song in the field (`game.songPlayed`).
+
+A listener needs `state.read`. Check `has("game.songbookPreview")` before subscribing, or list the feature
+in `requires` if the mod depends on it. A confirmation reports `{ frame, song, activation }` at acquire. The
+activation is a positive, increasing safe integer within this run. Repeated observations of the same action
+produce a single notification. A frame keeps the first 16 distinct confirmations. At acquire, a return to title,
+a load, a different map or working save, or no eligible listeners discards pending notifications. An observation
+cannot change what plays.
+
+To check the hook without installing a mod, run with `HOS_MENU_TRACE=1`. Open the ocarina, hold ZL to show
+the list, then try the actions above. Look for one `menu: songbook preview song=N` line per accepted preview.
+`N` is the index in [Song](reference.md#song-enum), starting at zero. The Song of Time is 4. A custom
+recording only counts once the Songbook offers **Listen** for it. Expect 12 for each accepted preview
+of that entry and no line for the blank slot.
+
+In the fake game, call `game.allowSongbookPreview()` before the mod starts, enter a map and advance one frame.
+`game.songbookPreview("sunsSong", 1)` then submits an accepted selection. Repeat the number for a duplicate
+or use a greater one for a new selection. `game.playSong` still reports recognition independently.
+
 ## textShown (Preview)
 
 `textShown(filter)` lets a mod change a text the game is about to show in a message box (dialogue, a sign, Navi): the

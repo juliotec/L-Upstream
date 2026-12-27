@@ -49,6 +49,8 @@ pub(crate) struct GameEvents {
     texts_on: bool,
     /// The flags bound to `"ocarina.sung"` as last handed to the game side.
     song_binds: Vec<u32>,
+    /// The map and working save in which accepted previews are being observed.
+    songbook: Option<(String, u32)>,
 }
 
 /// Placements' flags `game.flags.placement` keeps where it found, at most (a read after the first is one entry).
@@ -623,6 +625,40 @@ impl Services {
     /// no one, and loses what it saw.
     pub(crate) fn heard(&self, scripts: &dyn ScriptHost, ev: EventId, permission: crate::bindings::Permission) -> bool {
         scripts.listened(ev as u16) && scripts_subs(scripts, ev).iter().any(|(id, _)| self.delivers(id, permission))
+    }
+
+    /// One notification per accepted Songbook action. No calls into scripts from a menu thread.
+    pub(crate) fn songbook_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        let event = EventId::GameSongbookPreview;
+        let listen = self.heard(scripts, event, Permission::StateRead) && self.feature_by_name("game.songbookPreview");
+        if !listen && self.game_events.get_mut().songbook.is_none() {
+            return;
+        }
+        use game_core::state::Mode;
+        let now = if listen {
+            game_core::state::read()
+                .filter(|s| s.loading == Some(false) && !matches!(s.mode, Mode::Title | Mode::Loading))
+                .and_then(|s| s.map)
+                .filter(|m| !m.is_empty() && m.is_ascii())
+                .map(|m| (m, self.storage.get_mut().save_serial()))
+        } else {
+            None
+        };
+        let last = &mut self.game_events.get_mut().songbook;
+        if *last != now {
+            game_core::songbook::reset(now.is_some());
+            *last = now;
+            return;
+        }
+        if now.is_none() {
+            return;
+        }
+        let frame = self.frame_no();
+        for start in game_core::songbook::take() {
+            let Some(&song) = Song::ALL.get(usize::from(start.song)) else { continue };
+            let payload = crate::bindings::SongbookPreview { frame, song, activation: start.activation };
+            scripts.fire(main, self, event as u16, &payload.to_value(), None);
+        }
     }
 
     /// `game.state()`'s value now (a native mod's through [`super::ModApi::game_state`]).

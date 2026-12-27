@@ -3241,6 +3241,62 @@ changed.on((e) => {
 }
 
 #[test]
+fn songbook_requires_a_producer_and_a_distinct_confirmation_in_the_same_map() {
+    let s = a_mod(
+        "songbook-preview",
+        r#"import { has } from "longshot";
+import { songbookPreview } from "longshot/game";
+import log from "longshot/log";
+if (has("game.songbookPreview")) {
+  songbookPreview.on(({ song, activation }) => log.info(`accepted ${song} ${activation}`));
+} else {
+  log.info("no producer");
+}"#,
+        r#"export default {
+  "missing": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.ok(game.logs.some((l) => l.text === "no producer"));
+  },
+  "accepted": async (game, assert) => {
+    game.allowSongbookPreview().enterMap("test-field");
+    await game.frames(1);
+    const said = () => game.logs.map((l) => l.text).filter((t) => t.startsWith("accepted "));
+    assert.throws(() => game.songbookPreview("bad", 1), /unknown song/);
+    assert.throws(() => game.songbookPreview("sunsSong", 0), /activation/);
+    game.songbookPreview("sunsSong", 1).songbookPreview("sunsSong", 1);
+    game.songbookPreview("songOfTime", 2);
+    await game.frames(1);
+    assert.deepEqual(said(), ["accepted sunsSong 1", "accepted songOfTime 2"]);
+    game.songbookPreview("songOfTime", 2).songbookPreview("sunsSong", 3);
+    game.enterMap("another-map");
+    await game.frames(1);
+    game.songbookPreview("sariasSong", 4);
+    await game.frames(1);
+    assert.deepEqual(said(), ["accepted sunsSong 1", "accepted songOfTime 2", "accepted sariasSong 4"]);
+    game.saveGame(0);
+    game.loadSlot(0);
+    await game.frames(2);
+    game.songbookPreview("sariasSong", 5);
+    game.loadSlot(0);
+    await game.frames(2);
+    game.songbookPreview("sunsSong", 6);
+    await game.frames(1);
+    assert.deepEqual(said(), ["accepted sunsSong 1", "accepted songOfTime 2", "accepted sariasSong 4", "accepted sunsSong 6"]);
+    game.songbookPreview("scarecrowsSong", 7).songbookPreview("scarecrowsSong", 7);
+    game.songbookPreview("scarecrowsSong", 8);
+    await game.frames(1);
+    assert.deepEqual(said().slice(4), ["accepted scarecrowsSong 7", "accepted scarecrowsSong 8"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for name in ["missing", "accepted"] {
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{r:#?}");
+    }
+}
+
+#[test]
 fn songs_played_their_filter_and_a_flag_bound_to_how() {
     let s = a_mod(
         "songs",

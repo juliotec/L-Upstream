@@ -443,6 +443,16 @@ values = [
 ]
 
 [[record]]
+name = "SongbookPreview"
+since = "0.1"
+doc = "A confirmed Songbook preview, independent of the ocarina's recognition and note timing."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame reporting the confirmation." },
+  { name = "song", type = "Song", doc = "The song the Songbook accepted for preview." },
+  { name = "activation", type = "int", doc = "A positive, increasing action number for this run, stable across repeated reports of one confirmation." },
+]
+
+[[record]]
 name = "SongPlayed"
 since = "0.1"
 doc = "What `songPlayed` carries: the song the ocarina recognised, and how it was played."

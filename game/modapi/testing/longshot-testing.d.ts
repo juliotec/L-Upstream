@@ -1210,6 +1210,10 @@ declare module "longshot/testing" {
      *  mods' content flags bound to "ocarina.sung" are set at once (true heard, false on the buttons), and songPlayed is
      *  told at the next frame, as in the game. */
     playSong(song: Song, options?: { source?: SongSource }): this;
+    /** Supply an accepted-action observer for the Songbook in this fake game. Call before the first frame. */
+    allowSongbookPreview(): this;
+    /** Report an accepted preview. Use increasing safe integers, repeating a number to model a duplicate. */
+    songbookPreview(song: Song, activation: number): this;
     /** The player's GameDataList, as flags.evaluate, enumValue, enumValues and enumArray read it: Enum flags and
      *  EnumArray flags (`enumArrays`) by name with their values' names in order, and BoolExp flags by name as the
      *  game's rules (postfix steps `[opcode, operand]`, a name for a flag or an enum value, a number for a number: 0 a

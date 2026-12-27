@@ -553,6 +553,7 @@ impl World {
         SPAWN_REFUSE.with_borrow_mut(Vec::clear);
         SPAWN_NEXT.set(0);
         game_core::spawn::fake_reset();
+        game_core::songbook::fake_reset();
         // (game-core keeps Link's tokens and pieces of heart in globals: none counted yet in a new world)
         game_core::player::progress(None, None);
         game_core::texts::fake_reset();

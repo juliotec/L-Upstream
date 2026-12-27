@@ -1282,6 +1282,11 @@
       },
       get optimized() { return call("optimized"); },
       allowTextShown() { call("allowTextShown"); return self(); },
+      allowSongbookPreview() { call("allowSongbookPreview"); return self(); },
+      songbookPreview(song, activation) {
+        call("songbookPreview", { song, activation });
+        return self();
+      },
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },
       setGameHudShown(on) { call("setGameHudShown", !!on); return self(); },
       get paused() { return call("paused"); },

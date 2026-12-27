@@ -192,6 +192,7 @@ ocarina.waitOwner	core
 ocarina.waitDone	core
 ocarina.waitReset	core
 ocarina.melody	core
+ocarina.songbookPreview	core
 anim.loopStep	core
 anim.loopStepOther	core
 anim.loopPose	core

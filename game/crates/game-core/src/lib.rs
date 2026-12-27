@@ -69,6 +69,7 @@ pub mod rules;
 pub mod save_now;
 pub mod session;
 pub mod skips;
+pub mod songbook;
 pub mod songs;
 pub mod sounds;
 pub mod spawn;

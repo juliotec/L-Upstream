@@ -101,6 +101,8 @@ impl Services {
         game_sites::cost_step!("services.title_entry_told", self.title_entry_step(main, scripts));
         // (storage.save.flagChanged at 48)
         game_sites::cost_step!("services.save_flags", self.save_flags_step(main, scripts));
+        // (game.songbookPreview at 50)
+        game_sites::cost_step!("services.songbook", self.songbook_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

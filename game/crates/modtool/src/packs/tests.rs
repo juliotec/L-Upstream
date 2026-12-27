@@ -278,7 +278,15 @@ fn version_record_omits_preview_only_services() {
 #[test]
 fn version_record_has_what_the_supported_build_gives() {
     let (s, b) = setup("pack-build-features");
-    let needs = ["map.layer", "map.override", "ui.surface.minimap", "items.checked", "items.granted", "actors.list"];
+    let needs = [
+        "map.layer",
+        "map.override",
+        "ui.surface.minimap",
+        "items.checked",
+        "items.granted",
+        "actors.list",
+        "game.songbookPreview",
+    ];
     // (a fake game of this thread's without the lock-on cursor's sites is no part of the record's)
     game_core::hud::lock_on::lack_for_tests(true);
     let info = run(&b, &["version-info", "--version", "v5.0.0"]);

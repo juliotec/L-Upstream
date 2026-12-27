@@ -171,7 +171,7 @@ impl Asked<'_> {
     fn has(&self, f: Feature) -> bool {
         let name = f.name();
         let removed = self.removed.iter().any(|r| is_member(name, r));
-        !removed && named_with(name, f.kind(), self.audio_groups, self.drawn, &self.previews)
+        !removed && named_with(name, f.kind(), self.audio_groups, self.drawn, Some(&self.previews))
     }
 }
 
@@ -349,13 +349,15 @@ fn sites_of(name: &str) -> &'static [&'static str] {
 /// Whether the feature of that name and kind is here (`audio_groups`: the audio mix knows the game's groups;
 /// `drawn`: what the renderer draws).
 fn named(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn) -> bool {
-    named_with(name, kind, audio_groups, drawn, &[])
+    named_with(name, kind, audio_groups, drawn, None)
 }
 
-/// [`named`], with the preview features in `previews` here.
-fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, previews: &[String]) -> bool {
+/// A build report has no running services. In a simulated game, even an empty preview list
+/// is deliberate: the fixture must supply a producer before its events can be tested.
+fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, previews: Option<&[String]>) -> bool {
     use game_core::state::field as st;
-    if (PREVIEW_ABSENT.contains(&name) && !previews.iter().any(|p| p == name)) || !drawn_for(name, drawn) {
+    let enabled = || previews.is_some_and(|names| names.iter().any(|p| p == name));
+    if (PREVIEW_ABSENT.contains(&name) && !enabled()) || !drawn_for(name, drawn) {
         return false;
     }
     // (a stand-in's map screens, the fake game's: here whatever the build places)
@@ -395,12 +397,17 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         return own;
     }
     // (a Preview feature a fake game shows, its sites placed: there, as a game run that showed it would make it)
-    if PREVIEW_ABSENT.contains(&name) && previews.iter().any(|p| p == name) {
+    if PREVIEW_ABSENT.contains(&name) && enabled() {
         return true;
     }
     let items = game_core::items::features();
     let rules = game_core::rules::features();
     match name {
+        "game.songbookPreview" => {
+            let producer =
+                if host_sys::FAKE && previews.is_some() { enabled() } else { game_core::songbook::available() };
+            producer && state_has(st::MODE | st::LOADING | st::MAP)
+        }
         // (all of its sites, not any of them)
         "game.pauseMenu.addPage" => game_core::menus::pause_pages::pages_available(),
         "game.pauseMenu.addFooterButton" => game_core::menus::pause_pages::footer_available(),

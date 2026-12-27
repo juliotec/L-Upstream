@@ -1,6 +1,9 @@
 //! The songs: where the player's game lists its actors (no guest memory here: a file of the RomFS, and the shape of
 //! the table in it).
 
+/// The song handed to playback by the Songbook's Listen action.
+pub const SONGBOOK_SONG: usize = 20;
+
 /// The folder of the game's tables.
 pub const TABLE_DIR: &str = "RSDB";
 /// The actor table's name: this, a number, then [`ACTOR_TABLE_SUFFIX`]; the last by name is the one read.
