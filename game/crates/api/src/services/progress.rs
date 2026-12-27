@@ -11,8 +11,8 @@
 //!
 //! **The placements.** The catalogue names them by map, actor and rank (`progress::resolve`), never by id: at the first
 //! ask (a call, or a listener at a step) a thread of its own reads those maps' placements through the content reader
-//! (the player's own game files, as `content.read.placements` reads them) and resolves them, once for the run. Until
-//! then `states()` is null and `catalogue()` and `details()` wait.
+//! (the player's own game files, without the mods' changes `content.read.placements` sees) and resolves them, once for
+//! the run. Until then `states()` is null and `catalogue()` and `details()` wait.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};

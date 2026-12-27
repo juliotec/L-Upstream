@@ -477,7 +477,7 @@ const PLACED: Record<string, readonly string[]> = {
     "disable_low_health_warning", "area_name_banner",
     "skip_opening", "> discord_settings", "> seasonal_events_page", "bug_report", "save",
     "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_corner_scroll", "progress_corner_page",
-    "progress_corner_toggle", "progress_page", "progress_marks", "progress_marks_distance",
+    "progress_corner_toggle", "progress_page", "progress_contents", "progress_marks", "progress_marks_distance",
   ],
   // (system/seasonal-events's page: a heading an event: its switch, then its mod's rows)
   seasonal_events_page: [

@@ -1,8 +1,9 @@
 //! What `content.read`'s two readers share: which files a read reads and how its answer is made of them, over the
 //! files as one reader serves them ([`Served`]). The game's reader (`longshot-game::reader`) serves the RomFS as the
-//! layers serve it once every mod's change is in; the content stage's ordered view (`crate::loader::view`) serves the
-//! game's files with the changes of the mods above the module that reads. So a map's placements and a page of the maps
-//! file read the same files, by the same rules, and answer in the same values, whichever reads them.
+//! layers serve it once every mod's change is in, and the player's own alone for the Progress catalogue's
+//! placements; the content stage's ordered view (`crate::loader::view`) serves the game's files with the changes of the
+//! mods above the module that reads. So a map's placements and a page of the maps file read the same files, by the same
+//! rules, and answer in the same values, whichever reads them.
 
 use std::rc::Rc;
 

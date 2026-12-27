@@ -14,6 +14,7 @@ import { after, now } from "longshot/time";
 import { catalogue as progressCatalogue, changed, details, lists, states, text } from "longshot/progress";
 import log from "longshot/log";
 import { registry } from "longshot/mods";
+import settings from "longshot/settings";
 import { save } from "longshot/storage";
 import { PlacementReads, STORY, Texts, areaMaps, areaOf, catalogueOf, mapAreaOf, nearestArea, placeId, poesCaught }
   from "./view.ts";
@@ -57,14 +58,20 @@ export function brokenWhy(): string {
   return broken;
 }
 
-/** The catalogue's texts in the menu's language, made again when it changes */
+/** The catalogue's texts in the menu's language, made again when it changes, or whether chests say what they hold */
 let texts: Texts | null = null;
 let textsLang = "";
+settings.changed.on("progress_contents", () => {
+  texts = null;
+  // (the menu opens over the Select menu's page, and beside a popped-out window: they show the names it left)
+  for (const fn of onChangeFns)
+    fn();
+});
 export function textsNow(): Texts {
   const language = lang();
   if (!texts || language !== textsLang) {
     textsLang = language;
-    texts = new Texts((key) => text(key, { language }));
+    texts = new Texts((key) => text(key, { language }), settings.get("progress_contents") !== false);
   }
   return texts;
 }

@@ -194,6 +194,44 @@ fn two_lines_of_a_kind_in_a_list_never_have_the_same_name() {
     assert!(same.is_empty(), "lines a list shows alike:\n{}", same.join("\n"));
 }
 
+/// With the Progress mod's "Show what chests hold" off, a chest shows by `<id>.where`, else its name, and its detail:
+/// none says what it holds or whether it is trapped, in any language, and two of an area never read alike. A
+/// chest without a reward text is named by what it holds, so it always has a `where`.
+#[test]
+fn a_chest_shown_by_its_place_never_says_what_it_holds() {
+    let c = shipped();
+    for (n, l) in LANGUAGES.iter().enumerate() {
+        let s = &STRINGS[n];
+        let mut named = HashMap::new();
+        for i in c.items.iter().filter(|i| i.kind == "chest") {
+            let place = s.get(&format!("{}.where", i.id));
+            let reward = s.get(&format!("{}.reward", i.id));
+            assert!(place.is_some() || reward.is_some(), "{} in {l}: named by what it holds", i.id);
+            let name = place.unwrap_or(&s[&i.id]).to_lowercase();
+            let detail = s.get(&format!("{}.detail", i.id)).map(|d| d.to_lowercase()).unwrap_or_default();
+            let holds = reward.unwrap_or(&s[&i.id]).to_lowercase();
+            // (the thing by its bare word too: "the chest (key)" for a Small Key)
+            let bare =
+                ["key", "clé", "llave", "shield", "bouclier", "escudo"].into_iter().filter(|w| holds.contains(w));
+            for said in bare.chain([holds.as_str()]) {
+                assert!(!name.contains(said) && !detail.contains(said), "{} in {l}: {name:?}, {detail:?}", i.id);
+            }
+            let trap = [&["trap", "freezes"][..], &["piég", "gèle"], &["tramp", "congela "]][n];
+            assert!(
+                !trap.iter().any(|w| name.contains(w) || detail.contains(w)),
+                "{} in {l}: {name:?}, {detail:?}",
+                i.id
+            );
+            if let Some(other) = named.insert((&i.area, name.clone()), &i.id) {
+                panic!("{l}: {name:?} in {}: {other} and {}", i.area, i.id);
+            }
+        }
+        for key in s.keys().filter_map(|k| k.strip_suffix(".where")) {
+            assert!(key.starts_with("chest.") && c.line(key).is_some(), "{key} in {l}: no chest's");
+        }
+    }
+}
+
 /// The corner panel shows a hint on one line of 278 px (companions.tsx) and cuts the rest: what a player misses must not
 /// be what is cut. A limit in characters is a heuristic, not a width: the hints of this length, measured in the panel's
 /// font, fit. What a hint has no room for goes in the detail.
@@ -1516,32 +1554,14 @@ fn the_poe_collector_quest_marks_all_ten_sales_not_one() {
     }
 }
 
-/// #4054: a chest whose item is found nowhere else counts as opened once the item is owned, from the item alone (the
-/// Lens of Truth chest was reported still pending once opened, for a cause not known), and a trapped chest says it
-/// counts once broken (the game sets its key then, not when its lid opens and its trap freezes Link).
+/// A chest's line is done by the chest alone, never by the item it holds in the original game: with a randomizer that
+/// item comes from elsewhere, and its line read done with the chest still closed. A trapped chest says it counts once
+/// broken (#4054: the game sets its key then, not when its lid opens and its trap freezes Link).
 #[test]
-fn a_chest_of_a_one_of_a_kind_item_counts_with_the_item_and_a_trapped_one_once_broken() {
-    let c = shipped();
-    for (id, item) in [
-        ("chest.kokiri_forest.kokiri_sword_chest", "IsGet.Weapon_Sword_Kokiri"),
-        ("chest.inside_the_deku_tree.fairy_slingshot_chest", "IsGet.Weapon_Range_SlingShot"),
-        ("chest.dodongo_cavern.bomb_bag_chest", "IsGet.Item_BombBag_Small"),
-        ("chest.inside_jabu_jabu_belly.boomerang_chest", "IsGet.Item_Boomerang"),
-        ("chest.graveyard.hookshot_chest", "IsGet.Item_Hookshot"),
-        ("chest.forest_temple.fairy_bow_chest", "IsGet.Weapon_Range_Bow"),
-        ("chest.fire_temple.megaton_hammer_chest", "IsGet.Item_Hammer"),
-        ("chest.ice_cavern.iron_boots_chest", "IsGet.Armor_Adult_HeavyBoot"),
-        ("chest.water_temple.longshot_chest", "IsGet.Item_Longshot"),
-        ("chest.bottom_of_the_well.lenses_of_truth_chest", "IsGet.Armor_GlassTruth"),
-        ("chest.shadow_temple.hover_boots_chest", "IsGet.Armor_Adult_HoverBoot"),
-        ("chest.desert_colossus.silver_gauntlets_chest", "IsGet.Armor_Adult_Gauntlet_Silver"),
-        ("chest.desert_colossus.mirror_shield_chest", "IsGet.Weapon_Shield_Mirror"),
-        ("chest.gerudo_training_ground.maze_path_final_chest", "IsGet.Item_Arrow_Ice"),
-        ("chest.inside_ganon_castle.shadow_trial_golden_gauntlets_chest", "IsGet.Armor_Adult_Gauntlet_Gold"),
-    ] {
-        let (_, l) = c.line(id).unwrap();
-        assert!(!l.done(&Save::read(&save(&[], &[], &[])).unwrap()), "{id}: not done in a new save");
-        assert!(l.done(&Save::read(&save(&[(hash(item.as_bytes()), 1)], &[], &[])).unwrap()), "{id}: {item} owned");
+fn a_chest_counts_by_itself_not_by_its_item_and_a_trapped_one_once_broken() {
+    for i in shipped().items.iter().filter(|i| i.kind == "chest") {
+        let own = |t: &str| t.starts_with("bool IsTreasureBoxOpen.") || t.starts_with("key ");
+        assert!(i.test_text.split('/').all(own), "{}: {}", i.id, i.test_text);
     }
     for id in SOURCE
         .lines()

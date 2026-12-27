@@ -206,6 +206,25 @@ impl Served for Layered {
     }
 }
 
+/// The RomFS as the player's own game has it, whatever the mods' layers serve: what the Progress catalogue's ranks are
+/// counted on ([`ReadJob::Placements`]' `whole`). A randomizer swaps the big and small chests of a map for each other by
+/// what it puts in them: they keep their ids, but the rank of each among the chests of its actor is another.
+struct Own;
+
+impl Served for Own {
+    fn file(&self, rel: &str) -> Option<std::rc::Rc<Vec<u8>>> {
+        let zs = content::plan::is_zs(rel);
+        let data = if zs { host_sys::romfs::read_zs(rel, FILE_MAX) } else { host_sys::romfs::read(rel, FILE_MAX) };
+        data.map(std::rc::Rc::new)
+    }
+    fn exists(&self, rel: &str) -> bool {
+        host_sys::romfs::stat(rel).is_some()
+    }
+    fn folder(&self, dir: &str) -> Option<Vec<(String, bool)>> {
+        host_sys::romfs::list(dir).map(|own| own.into_iter().map(|e| (e.name, e.is_dir)).collect())
+    }
+}
+
 fn json_text(text: Option<String>) -> Option<String> {
     text.map(|t| content::read::json_string(t.as_bytes()))
 }
@@ -573,7 +592,8 @@ impl ContentReader for RomfsReader {
             }
             ReadJob::Component { actor, name } => Ok(self.component(actor, name)),
             ReadJob::Placements { map, param, actor, whole } => {
-                served::placements(&Layered, map, param.as_deref(), actor.as_deref(), *whole)
+                let from: &dyn Served = if *whole { &Own } else { &Layered };
+                served::placements(from, map, param.as_deref(), actor.as_deref(), *whole)
             }
             ReadJob::MapFrame { map } => Self::map_frame(map),
             ReadJob::MapParam { page } => served::map_param(&Layered, page),
@@ -623,6 +643,7 @@ mod tests {
         };
         host_sys::fake::reset();
         host_sys::fake::put_romfs("RSDB/ActorInfo.Product.100.rstbl.byml.zs", &table(&["Enemy_Octorok"]));
+        let _held = PUBLISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = std::env::temp_dir().join(format!("longshot-reader-tables-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut b = content::layers::LAYERS.builder();
@@ -640,6 +661,58 @@ mod tests {
         let row = |table: &str, key: &str| r.read(&ReadJob::Row { table: table.into(), key: key.into() }).unwrap();
         assert!(row("ModTable", "Mod_Row").is_some(), "a table only the layer has");
         assert!(row("ActorInfo", "Enemy_Keese").is_some(), "the layer's newer version");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Held by a test from the layers it publishes to its last read: `LAYERS` is the process's, and a publish replaces
+    /// all of it.
+    static PUBLISHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The Progress catalogue's placements are the game's own, whatever a mod's layer serves: a randomizer that turns the
+    /// first small chest of a map into a big one must not move the next ones up a rank. A mod's `placements` are the
+    /// layers'.
+    #[test]
+    fn the_catalogues_ranks_are_counted_on_the_games_own_maps() {
+        use content::byml::{Dict, Document, Node};
+        let map = |chests: &[(u64, &str)]| {
+            let actors = chests
+                .iter()
+                .map(|(id, actor)| {
+                    let mut d = Dict::new();
+                    d.insert("Gyaml", Node::string(actor));
+                    d.insert("Hash", Node::UInt64(*id));
+                    Node::Dict(d)
+                })
+                .collect();
+            let mut root = Dict::new();
+            root.insert("Actors", Node::Array(actors));
+            Document { big_endian: false, version: 7, root: Some(Node::Dict(root)) }.write().unwrap()
+        };
+        let _held = PUBLISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rel = "Banc/Grove/Grove_Child_Dynamic.bcett.byml.zs";
+        host_sys::fake::reset();
+        host_sys::fake::put_romfs(rel, &map(&[(1, "Chest_Small"), (2, "Chest_Small"), (3, "Chest_Big")]));
+        let dir = std::env::temp_dir().join(format!("longshot-reader-ranks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = map(&[(1, "Chest_Big"), (2, "Chest_Small"), (3, "Chest_Small")]);
+        let file = dir.join("Grove_Child_Dynamic.bcett.byml.zs");
+        std::fs::write(&file, &bytes).unwrap();
+        let mut b = content::layers::LAYERS.builder();
+        b.add(&content::layers::key(rel), &file, rel, bytes.len() as u64, 1, false, 1);
+        b.publish();
+        let ids = |whole: bool| -> Vec<String> {
+            let job = ReadJob::Placements {
+                map: "Grove_Child".into(),
+                param: None,
+                actor: Some("Chest_Small".into()),
+                whole,
+            };
+            let json = RomfsReader::default().read(&job).unwrap().unwrap();
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+            rows.iter().map(|r| r["id"].as_str().unwrap().trim_start_matches('0').to_owned()).collect()
+        };
+        assert_eq!(ids(true), ["1", "2"], "the catalogue's: the game's own map");
+        assert_eq!(ids(false), ["2", "3"], "a mod's: as the layers serve it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

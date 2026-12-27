@@ -995,6 +995,8 @@
   "List": "Elenco",
   "Counters": "Contatori",
   "Map": "Mappa",
+  "Show what chests hold": "Mostra il contenuto dei forzieri",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Cosa contiene ogni forziere nel gioco originale, ovunque Progress lo mostri. No: un forziere appare solo con il suo luogo, così non lo sai in anticipo (né leggi qualcosa di sbagliato con un randomizer).",
   "Labels over chests and Skulltulas": "Etichette su forzieri e Skulltula",
   "Label distance": "Distanza delle etichette",
   "Built-in": "Integrate",

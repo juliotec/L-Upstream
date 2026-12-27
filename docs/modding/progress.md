@@ -12,8 +12,10 @@ so a line's state is the same in both. The game works the states out once for ev
 The file names each placement (a chest, a Piece of Heart, a Gold Skulltula) by its map, its actor and its rank among
 that actor's placements there, never by its id: ids are the game's data. Both readers turn those into ids from the
 player's own game files: the game at the first ask of the run (a call, or a listener of `changed`), on a thread of its
-own, in a fraction of a second. So `catalogue()` and `details()` return promises, and `states()` is null until then. A
-placement a game lacks (a map a mod changed) leaves its line never done, with no `placements`; the log names it.
+own, in a fraction of a second. So `catalogue()` and `details()` return promises, and `states()` is null until then. The
+ranks are those of the game's own maps, whatever a mod changes in them (a randomizer that swaps big and small chests
+moves no line), where `content.read.placements` reads the maps as the mods leave them. A placement a game lacks leaves
+its line never done, with no `placements`; the log names it.
 
 ## The catalogue
 
@@ -78,8 +80,9 @@ each entry is `{ key, textKey }`, `key` what a line says and `textKey` the key o
 ## Texts
 
 The catalogue's texts are strings by key, read with `text(key)`, in the menu's language unless `{ language }` asks for
-another: a line's name under its `id`, then `<id>.reward`, `<id>.needs` and `<id>.detail` where the line has one, and
-`chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` and `needs.<word>` (each `textKey` of `lists()`). A
+another: a line's name under its `id`, then `<id>.reward`, `<id>.needs` and `<id>.detail` where the line has one (a
+chest named by what it holds, or as trapped, has `<id>.where` too: its name by its place, to show it without
+giving that away), and `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` and `needs.<word>` (each `textKey` of `lists()`). A
 chest's, a Piece of Heart's, a Heart Container's, a Gold Skulltula's, a Great Fairy's, a magic bean's, a trade's and the
 Skulltula House's rewards' names are short, the thing alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"), for
 a list that shows the kind by its icon or group; two lines of a kind in one area for the same thing say after it what is

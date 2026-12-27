@@ -994,6 +994,8 @@
   "List": "Lista",
   "Counters": "Contadores",
   "Map": "Mapa",
+  "Show what chests hold": "Mostrar o conteúdo dos baús",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "O que cada baú contém no jogo original, em tudo o que o Progress mostra. Desligado: um baú aparece só pelo seu lugar, para você não saber de antemão (nem ler algo errado com um randomizer).",
   "Labels over chests and Skulltulas": "Etiquetas sobre baús e Skulltulas",
   "Label distance": "Distância das etiquetas",
   "Built-in": "Integrados",

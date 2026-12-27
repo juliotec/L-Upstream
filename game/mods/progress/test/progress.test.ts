@@ -194,6 +194,20 @@ export default {
     assert.equal(cell(bridge, FR, bridge.lines[0], "available", WORDS).text, "Boomerang", "the French one's capital");
   },
 
+  "a chest says what it holds, or only where it is with the setting off; the other kinds always say theirs": async (_game, assert) => {
+    const own = (k: string): string | null => text(k, { language: "en" });
+    const c = cat([{ id: "chest.forest_temple.fairy_bow_chest" }, { id: "chest.kokiri_forest.midos_chest_top_left" },
+      { id: "heart.a.x", kind: "heart" }]);
+    const [bow, midos, heart] = c.lines, on = new Texts(own), off = new Texts(own, false);
+    assert.equal(on.name(bow), "Fairy Bow");
+    assert.equal(off.name(bow), "Stalfos Waves");
+    assert.equal(off.name(midos), on.name(midos), "a name that gives nothing away stays");
+    assert.equal(cell(c, on, midos, "available", WORDS).text, "Blue Rupee");
+    assert.ok(cell(c, off, midos, "available", WORDS).text !== "Blue Rupee", "the value cell");
+    assert.equal(off.parts(midos)[0], "", "the line in full");
+    assert.equal(new Texts((k) => k === "heart.a.x.reward" ? "container" : null, false).parts(heart)[0], "Container");
+  },
+
   "inside Hyrule Field, Link's area is the one of the line nearest him, else the lake or the ranch the save last named": async (_game, assert) => {
     assert.equal(areaOf("HyruleField_Child", null), "HyruleField");
     assert.equal(areaOf("HyruleField", "LakeHylia"), "LakeHylia");
@@ -1692,6 +1706,45 @@ export default {
     game.setSetting("progress_page", 0);
     await game.frames(1);
     assert.throws(() => menu.openPause({ id: "progress" }), /no visible pause page/, "off again: gone");
+  },
+
+  // (the menu opens over the page and the panel: neither waits for a line's state to change)
+  "Show what chests hold, switched while they show, changes the Minus menu's page and the side panel": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_corner", 2);
+    game.setSetting("progress_page", 4);
+    game.enterMap("KokiriForest_Child", { age: "child" });
+    for (let f = 0; f < 10 * 60 && !hudText(game).includes("Kokiri Sword"); f += 10)
+      await game.frames(10);
+    assert.ok(hudText(game).includes("Kokiri Sword"), "the panel, on: " + hudText(game));
+    game.setSetting("progress_contents", false);
+    await game.frames(60);
+    assert.ok(/Past the Crawl Hole/.test(hudText(game)) && !hudText(game).includes("Kokiri Sword"), "the panel, off: " + hudText(game));
+    game.setSetting("progress_contents", true);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Blue Rupee");
+    await drawn(game);
+    game.setSetting("progress_contents", false);
+    await drawn(game);
+    assert.ok(/Past the Crawl Hole/.test(game.ui.text()) && !/Kokiri Sword|Blue Rupee/.test(game.ui.text()),
+      "the page, off: " + game.ui.text().slice(0, 600));
+    game.setSetting("progress_contents", true);
+    await drawn(game);
+    assert.ok(/Kokiri Sword/.test(game.ui.text()) && /Blue Rupee/.test(game.ui.text()), "the page, on again");
+  },
+
+  // (shown by its key with the row Off, a redraw must not end it)
+  "Show what chests hold, switched while the side panel shows by its key, leaves it up": async (game, assert) => {
+    game.setSetting("progress_corner_toggle", { key: "F4", pad: null });
+    await kakariko(game, 1);
+    game.setSetting("progress_corner", 0);
+    await game.frames(60);
+    await key(game, "F4");
+    assert.ok(hudText(game).includes("9 feasible"), "shown by the key");
+    game.setSetting("progress_contents", false);
+    await game.frames(60);
+    assert.ok(hudText(game).includes("9 feasible"), "still shown");
   },
 
   // (the controller's way in with no chord: Minus, then R from the Map to the page)

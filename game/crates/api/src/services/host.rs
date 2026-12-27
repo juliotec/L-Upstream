@@ -722,7 +722,8 @@ pub enum ReadJob {
         param: Option<String>,
         /// Only this actor's.
         actor: Option<String>,
-        /// Every one asked for or none ([`content::read::PlacementQuery::whole`]): the Progress catalogue's ranks.
+        /// Every one asked for or none ([`content::read::PlacementQuery::whole`]), from the player's own game whatever
+        /// the mods' layers serve: the Progress catalogue's ranks.
         whole: bool,
     },
     /// What a map's picture on the map screen shows of the world ([`content::read::map_frame`]).

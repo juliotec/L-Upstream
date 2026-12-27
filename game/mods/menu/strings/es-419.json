@@ -1000,6 +1000,8 @@
   "List": "Lista",
   "Counters": "Contadores",
   "Map": "Mapa",
+  "Show what chests hold": "Mostrar el contenido de los cofres",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Lo que contiene cada cofre en el juego original, en todo lo que muestra Progress. Desactivado: un cofre aparece solo por su lugar, para que no lo sepas de antemano (ni leas algo falso con un randomizer).",
   "Labels over chests and Skulltulas": "Etiquetas sobre cofres y Skulltulas",
   "Label distance": "Distancia de las etiquetas",
   "Built-in": "Integrados",

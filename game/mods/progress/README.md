@@ -12,7 +12,7 @@ names of the kinds an icon and a group say are short ("Cliff Chest"), in the cor
 there without the area's name the panel's title already says ("Lost Woods, bridge" under Lost Woods: "Bridge",
 `withoutPlace`); the labels in the world (Labels over chests and Skulltulas) say them so too: a chip each, the game's map icon
 (else its kind's built-in one) and the short name with neither its kind's word nor its area, on a dark rounded box, a
-stem and a dot down to its place. The header has the totals (Gold Skulltulas and
+stem and a dot down to its place. Show what chests hold (Gameplay tab, on at first) off: a chest never says what it holds, here nor in the companions (`Texts`). The header has the totals (Gold Skulltulas and
 Pieces of Heart among them), Show (feasible now, what is left so far, or all) and the kinds of reward shown, both kept
 between openings. Its key (F2, or both stick presses on a controller; the player's own: the key on the Gameplay tab, the chord in the Mods tab) opens and closes it, and
 so does the Select (Minus) menu: with the Gameplay tab's In Select menu row set to a layout (Off at

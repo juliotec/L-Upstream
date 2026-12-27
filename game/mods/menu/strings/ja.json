@@ -1003,6 +1003,8 @@
   "List": "リスト",
   "Counters": "カウンター",
   "Map": "マップ",
+  "Show what chests hold": "宝箱の中身を表示",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "元のゲームでの各宝箱の中身を、Progressの表示すべてに出します。オフ：宝箱は場所だけで表示され、中身が事前に分かりません（ランダマイザーで誤った中身が出ることもありません）。",
   "Labels over chests and Skulltulas": "宝箱と黄金のスタルチュラのラベル",
   "Label distance": "ラベルの表示距離",
   "Built-in": "組み込み",

@@ -994,6 +994,8 @@
   "List": "Liste",
   "Counters": "Zähler",
   "Map": "Karte",
+  "Show what chests hold": "Truheninhalt anzeigen",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Was jede Truhe im Originalspiel enthält, überall, wo Progress etwas anzeigt. Aus: Eine Truhe erscheint nur mit ihrem Ort, damit du den Inhalt nicht vorher kennst (und mit einem Randomizer nichts Falsches liest).",
   "Labels over chests and Skulltulas": "Markierungen über Truhen und Skulltulas",
   "Label distance": "Reichweite der Markierungen",
   "Built-in": "Eingebaut",

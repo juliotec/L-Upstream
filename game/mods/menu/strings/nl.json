@@ -987,6 +987,8 @@
   "List": "Lijst",
   "Counters": "Tellers",
   "Map": "Kaart",
+  "Show what chests hold": "Inhoud van kisten tonen",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Wat elke kist in het originele spel bevat, overal waar Progress iets toont. Uit: een kist wordt alleen met haar plek getoond, zodat je het niet vooraf weet (en met een randomizer niets verkeerds leest).",
   "Labels over chests and Skulltulas": "Labels boven kisten en Skulltula's",
   "Label distance": "Afstand van de labels",
   "Built-in": "Ingebouwd",

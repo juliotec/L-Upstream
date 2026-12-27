@@ -20,9 +20,9 @@ names, as `content.read.placements` takes them. A reference stands where an id w
 flag `IsTreasureBoxOpen.@...`. Each reader resolves the text against the player's own game files before reading it
 (`resolve`: the game's service through its content reader, the modtool ops through the builder's romfs);
 `Catalogue::read` refuses a text with a reference left. A reference the player's game does not have is written 0: its
-line is never done, and its effects are dropped so it is never marked. The game reads the maps as its mods change them,
-the modtool ops the game's own: a mod that adds a placement of the same actor to a map, with a smaller id, moves a
-rank in the game only. The tests resolve against made-up ids
+line is never done, and its effects are dropped so it is never marked. Both read the maps as the player's own game has
+them, not as a mod changes them: a mod that adds a placement, or turns a small chest into a big one as a randomizer does,
+would move the ranks of the others, while each placement keeps its id. The tests resolve against made-up ids
 (`test_placements`).
 
 - `#chapter <n>`: the story's chapters, numbered from 0 in order (names: the string `chapter.<n>`).
@@ -53,7 +53,9 @@ rank in the game only. The tests resolve against made-up ids
 ## `strings/<language>.json`
 
 The texts, by key: a line's name under its id, and `<id>.reward`, `<id>.needs`, `<id>.detail` (each only when it has
-one); `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. The names of a chest, a Piece of Heart, a Heart
+one), and a chest's `<id>.where` when its name says what it holds ("Fairy Bow") or that it is trapped: its
+name by its place ("Stalfos Waves"), for a list that keeps the contents to itself (the Progress mod's Show what chests hold), its detail never
+saying them, though it can say the place again; `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. The names of a chest, a Piece of Heart, a Heart
 Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade and the Skulltula House's rewards are short, the thing
 alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. Two lines of a
 kind in one area never have the same name: with the same thing, each says after it what is done ("Keaton Mask: borrow",

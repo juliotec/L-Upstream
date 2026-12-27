@@ -994,6 +994,8 @@
   "List": "Lista",
   "Counters": "Liczniki",
   "Map": "Mapa",
+  "Show what chests hold": "Pokaż zawartość skrzyń",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Co każda skrzynia zawiera w oryginalnej grze, wszędzie, gdzie pokazuje to Progress. Wył.: skrzynia jest nazwana tylko miejscem, więc nie znasz zawartości z góry (ani nie czytasz błędnej przy randomizerze).",
   "Labels over chests and Skulltulas": "Etykiety nad skrzyniami i Skulltulami",
   "Label distance": "Zasięg etykiet",
   "Built-in": "Wbudowane",

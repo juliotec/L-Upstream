@@ -996,6 +996,8 @@
   "List": "Liste",
   "Counters": "Compteurs",
   "Map": "Carte",
+  "Show what chests hold": "Afficher le contenu des coffres",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Ce que contient chaque coffre dans le jeu d'origine, partout où Progress l'affiche. Désactivé : un coffre n'est nommé que par son emplacement, pour ne pas savoir à l'avance (ni lire une erreur avec un randomizer).",
   "Labels over chests and Skulltulas": "Étiquettes sur coffres et Skulltulas",
   "Label distance": "Distance des étiquettes",
   "Built-in": "Intégrés",

@@ -1003,6 +1003,8 @@
   "List": "清單",
   "Counters": "計數",
   "Map": "地圖",
+  "Show what chests hold": "顯示寶箱內容",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "在 Progress 的所有介面中顯示原版遊戲裡每個寶箱的內容。關閉：寶箱只按位置顯示，不會提前知道內容（使用隨機器時也不會看到錯誤的內容）。",
   "Labels over chests and Skulltulas": "寶箱和黃金蜘蛛的標籤",
   "Label distance": "標籤顯示距離",
   "Built-in": "內建",

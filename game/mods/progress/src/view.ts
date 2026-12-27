@@ -901,11 +901,12 @@ const capital = (s: string): string => s ? s[0].toUpperCase() + s.slice(1) : s;
 
 /** The catalogue's texts in one language, each read once: `of` is longshot/progress's text (a test's table in the
  *  tests), its keys a line's id for its name, `<id>.reward`, `.needs`, `.detail`, `chapter.<n>`, `place.<key>`,
- *  `kind.<kind>` and `reward.<reward>` */
+ *  `kind.<kind>` and `reward.<reward>`; without `contents`, a chest never says what it holds (its name is then
+ *  `<id>.where`, when its own does) */
 export class Texts {
   private readonly kept = new Map<string, string>();
 
-  constructor(private readonly of: (key: string) => string | null) {}
+  constructor(private readonly of: (key: string) => string | null, private readonly contents = true) {}
 
   /** The text of `key` ("" when the catalogue has none) */
   get(key: string): string {
@@ -917,8 +918,12 @@ export class Texts {
     return t;
   }
 
+  private hides(l: Line): boolean {
+    return !this.contents && l.kind === "chest";
+  }
+
   name(l: Line): string {
-    return this.get(l.id) || l.id;
+    return (this.hides(l) && this.get(`${l.id}.where`)) || this.get(l.id) || l.id;
   }
 
   chapter(n: number): string {
@@ -939,7 +944,7 @@ export class Texts {
 
   /** Reward, needs, detail, as the catalogue writes them: each shows on its own, so each starts with a capital */
   parts(l: Line): [string, string, string] {
-    return [capital(this.get(`${l.id}.reward`)), capital(this.get(`${l.id}.needs`)), capital(this.get(`${l.id}.detail`))];
+    return [this.hides(l) ? "" : capital(this.get(`${l.id}.reward`)), capital(this.get(`${l.id}.needs`)), capital(this.get(`${l.id}.detail`))];
   }
 }
 

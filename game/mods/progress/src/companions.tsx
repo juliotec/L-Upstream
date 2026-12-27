@@ -491,6 +491,17 @@ action("progress_corner_page").pressed.on(() => {
 settings.changed.on("progress_corner", () => {
   cornerHidden = cornerPeek = false;
 });
+// (the names change: what shows is taken down, and shown again with them at the next tick, the panel its key shows too:
+//  its lines, given the same line and states, would keep the names they were drawn with)
+settings.changed.on("progress_contents", () => {
+  if (corner?.isMounted) {
+    const peek = cornerPeek;
+    hideCorner();
+    cornerPeek = peek;
+    cornerArea = "";
+  }
+  clearMarks();
+});
 settings.changed.on("progress_corner_scroll", () => {
   if (cornerEnd)
     endCorner(cornerPages);

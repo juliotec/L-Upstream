@@ -1006,6 +1006,8 @@
   "List": "목록",
   "Counters": "카운터",
   "Map": "지도",
+  "Show what chests hold": "상자 내용물 표시",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "원래 게임에서 각 상자에 든 것을 Progress의 모든 화면에 표시합니다. 끔: 상자가 위치로만 표시되어 내용물을 미리 알 수 없습니다(랜더마이저에서 잘못된 내용물이 보이지도 않습니다).",
   "Labels over chests and Skulltulas": "상자와 황금 스탈튤라 라벨",
   "Label distance": "라벨 표시 거리",
   "Built-in": "기본 제공",

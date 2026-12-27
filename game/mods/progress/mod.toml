@@ -66,6 +66,14 @@ default = 0
 help = "A Progress tab in the Select (Minus) menu, after the Map: R on the Map opens it. List: your area and its kinds of secrets, what is within reach and the story's next step. Counters: found / total for each kind, and the nearest within reach. Map: your area's map with its secrets. Full: everything the Progress window has."
 
 [[settings]]
+id = "progress_contents"
+type = "toggle"
+label = "Show what chests hold"
+place = { tab = "gameplay", section = "progress", order = 17 }
+default = true
+help = "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer)."
+
+[[settings]]
 id = "progress_marks"
 type = "toggle"
 label = "Labels over chests and Skulltulas"

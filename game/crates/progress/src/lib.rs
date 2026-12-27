@@ -106,7 +106,7 @@ impl Test {
 /// One thing to do.
 pub struct Item {
     /// Its id: `<kind>.<area>.<name>`, lower case, named, stable (API: mods and saved achievements refer to it). Its
-    /// texts are the strings `<id>` (its name), `<id>.reward`, `<id>.needs` and `<id>.detail` ([`text`]).
+    /// texts are the strings `<id>` (its name), `<id>.reward`, `<id>.needs`, `<id>.detail` and `<id>.where` ([`text`]).
     pub id: String,
     /// The chapter of the story it belongs to (an index below [`Catalogue::chapters`]).
     pub chapter: usize,
@@ -633,7 +633,7 @@ static STRINGS: [LazyLock<HashMap<String, String>>; 3] = [
 ];
 
 /// A text of the catalogue by its key (a line's id for its name, `<id>.reward`, `<id>.needs`, `<id>.detail`,
-/// `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`, `needs.<word>`), in `language` (`fr`, `es`, `pt-BR`:
+/// `<id>.where`, `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`, `needs.<word>`), in `language` (`fr`, `es`, `pt-BR`:
 /// the language, else its part before `-`), in English when that language does not have it; `None` for a key no
 /// language has.
 pub fn text(language: &str, key: &str) -> Option<&'static str> {

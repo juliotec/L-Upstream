@@ -1007,6 +1007,8 @@
   "List": "Список",
   "Counters": "Счётчики",
   "Map": "Карта",
+  "Show what chests hold": "Показывать содержимое сундуков",
+  "What each chest holds in the original game, in all that Progress shows. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer).": "Что лежит в каждом сундуке в оригинальной игре, везде, где это показывает Progress. Выкл.: сундук назван только по месту, чтобы не знать заранее (и не читать неверное с рандомайзером).",
   "Labels over chests and Skulltulas": "Метки над сундуками и скультулами",
   "Label distance": "Дальность меток",
   "Built-in": "Встроенные",
