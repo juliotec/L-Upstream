@@ -644,6 +644,7 @@ SW(RX_VK_NO_PREDICT, kill, bool, "off: predict_run builds the predicted pipeline
 SW(RX_VK_NO_PROGRAM_CACHE, kill, bool, "program cache and pipeline notes read and written", "1 neither reads nor writes longshot_programs.bin and the pipeline and compute notes.")
 SW(RX_VK_NO_STATE_LIST, kill, bool, "pipeline state list recorded and prepared from", "1 turns off recording pipeline states to the state list and preparing pipelines from it.")
 SW(RX_VK_NO_SUBGROUP_PIN, kill, bool, "subgroup size pinned to 32 where the device supports size control", "Stops pinning shader stages to a subgroup size of 32.")
+SW(RX_VK_NO_VRS_SUBGROUP, kill, bool, "off: adaptive VRS mask uses 16-lane subgroup reduction when computeFullSubgroups and BASIC+SHUFFLE (16..64 lanes) hold", "=1 disables the subgroup-shuffle VRS mask shader and falls back to FP16/FP32 LDS.")
 SW(RX_VK_NO_WRITEBACK, attempt, bool, "off: GPU writes are copied back to guest memory", "GPU writes to mirrored pools are not copied back to guest memory (an experiment, for A/B).")
 SW(RX_VK_NR_TEST_REJECT_INTENSITY, diag, int, "unset: no injected rejection", "Only in LONGSHOT_NR_TESTING builds: reject a matching NR intensity setting to exercise rollback to the working model; has no effect in ordinary builds.")
 SW(RX_VK_OCC_DRY, diag, bool, "off", "Occlusion queries are made and read but the reports are left at 4096, to time the queries alone.")

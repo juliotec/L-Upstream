@@ -1,16 +1,23 @@
 #version 450
-#ifdef VRS_FP16
+#ifdef VRS_SUBGROUP
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#elif defined(VRS_FP16)
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #endif
 // (RX_VK_VRS=adaptive) Lean 4-step content-adaptive VRS shading-rate mask generator (gpu/vk/vrs_adaptive.h).
-// 2x2 VRS tiles per 8x8 workgroup (4 tiles/WG, 16 coalesced quad-center bilinear RGB taps/tile + 2 unaveraged
-// L-probes for 1-px stripes/checkerboards, 1 single barrier).
+// 2x2 VRS tiles per 64-thread workgroup (4 tiles/WG, 16 coalesced quad-center bilinear RGB taps/tile + 2 unaveraged
+// L-probes for 1-px stripes/checkerboards; VRS_SUBGROUP uses zero LDS and zero barriers, fallback uses 1 barrier + FP16/FP32 LDS).
 // Dynamic pc.tile_size (8x8 AMD/Intel, 16x16 NVIDIA — never hardcoded):
-//   1. Display-perceptual tone-mapped RGB exp2(0.42 * log2(c / (c + 1.0))) with Rec.709 delta weights (FP16 LDS when shaderFloat16)
+//   1. Display-perceptual tone-mapped RGB exp2(0.42 * log2(c / (c + 1.0))) with Rec.709 delta weights (FP32 registers in VRS_SUBGROUP, FP16 LDS when shaderFloat16)
 //   2. Color-only contrast + smooth minor-axis anisotropic relaxation (promotes 1D edges to 1x2/2x1)
 //   3. Optional 1-tap RG16F motion reprojection + edge-protected directional contrast relaxation (2..10 px/frame)
 //   4. Unified RGBA8_UNORM history (fast-attack/slow-decay EMA with 1-LSB floor) + independent X/Y Schmitt triggers
+#ifdef VRS_SUBGROUP
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+#else
 layout(local_size_x = 8, local_size_y = 8) in;
+#endif
 
 layout(binding = 0) uniform sampler2D scene_color;
 layout(binding = 1) uniform sampler2D scene_motion;
@@ -224,6 +231,45 @@ vec2 px_to_uv(vec2 px, vec2 max_px, vec2 inv_in) {
     return clamp(px, vec2(0.5), max_px) * inv_in;
 }
 
+#ifdef VRS_SUBGROUP
+vec2 tile_contrast_subgroup_16(vec3 c_tap, vec3 l_tap, int q_idx, uint lane_base) {
+    const int col = q_idx & 3;
+    const int row = q_idx >> 2;
+    const uint right_lane = lane_base + uint(min(col + 1, 3) + row * 4);
+    const uint down_lane = lane_base + uint(col + min(row + 1, 3) * 4);
+    const vec3 c_right = subgroupShuffle(c_tap, right_lane);
+    const vec3 c_down = subgroupShuffle(c_tap, down_lane);
+    const float dh = (col < 3) ? perceptual_delta(c_right, c_tap) : 0.0;
+    const float dv = (row < 3) ? perceptual_delta(c_down, c_tap) : 0.0;
+
+    // Pair the 6 L-probes in registers (q_idx 0 compares 1/2 vs 0; q_idx 3 compares 4/5 vs 3).
+    const uint l_peer_h = lane_base + uint(q_idx == 3 ? 4 : 1);
+    const uint l_peer_v = lane_base + uint(q_idx == 3 ? 5 : 2);
+    const vec3 lh = subgroupShuffle(l_tap, l_peer_h);
+    const vec3 lv = subgroupShuffle(l_tap, l_peer_v);
+    const bool is_l_anchor = (q_idx == 0 || q_idx == 3);
+    const float l_hx = is_l_anchor ? perceptual_delta(lh, l_tap) : 0.0;
+    const float l_vy = is_l_anchor ? perceptual_delta(lv, l_tap) : 0.0;
+
+    // 16-lane vec2 butterfly reduction (8 shuffles; requires only VK_SUBGROUP_FEATURE_BASIC_BIT | SHUFFLE_BIT).
+    vec2 hx = vec2(dh, max(dh, l_hx));
+    vec2 vy = vec2(dv, max(dv, l_vy));
+    vec2 hx_p, vy_p;
+    hx_p = subgroupShuffleXor(hx, 1u); hx = vec2(hx.x + hx_p.x, max(hx.y, hx_p.y));
+    hx_p = subgroupShuffleXor(hx, 2u); hx = vec2(hx.x + hx_p.x, max(hx.y, hx_p.y));
+    hx_p = subgroupShuffleXor(hx, 4u); hx = vec2(hx.x + hx_p.x, max(hx.y, hx_p.y));
+    hx_p = subgroupShuffleXor(hx, 8u); hx = vec2(hx.x + hx_p.x, max(hx.y, hx_p.y));
+    vy_p = subgroupShuffleXor(vy, 1u); vy = vec2(vy.x + vy_p.x, max(vy.y, vy_p.y));
+    vy_p = subgroupShuffleXor(vy, 2u); vy = vec2(vy.x + vy_p.x, max(vy.y, vy_p.y));
+    vy_p = subgroupShuffleXor(vy, 4u); vy = vec2(vy.x + vy_p.x, max(vy.y, vy_p.y));
+    vy_p = subgroupShuffleXor(vy, 8u); vy = vec2(vy.x + vy_p.x, max(vy.y, vy_p.y));
+
+    return vec2(mix(hx.x * (1.0 / 12.0), hx.y, kGradMaxBlend),
+                mix(vy.x * (1.0 / 12.0), vy.y, kGradMaxBlend));
+}
+#endif
+
+#ifndef VRS_SUBGROUP
 #ifdef VRS_FP16
 // 4 tiles per 8x8 workgroup: 16 bilinear taps + 6 L-probes stored in FP16 LDS (528 B/WG vs 1,056 B/WG FP32).
 // perceptual_rgb and perceptual_delta stay in FP32 to avoid subnormal dark cliffs, HDR reciprocal flush, and FTZ edge collapse.
@@ -234,14 +280,25 @@ shared f16vec3 s_l[4][6];
 shared vec3 s_c[4][16];
 shared vec3 s_l[4][6];
 #endif
+#endif
 
 void main() {
+#ifdef VRS_SUBGROUP
+    // Derive linear index from subgroup IDs so (tile_idx, q_idx) and lane_base match by construction
+    // (requires REQUIRE_FULL_SUBGROUPS_BIT, 16 <= subgroupSize <= 64, and local_size_x = 64).
+    const uint sid = gl_SubgroupID * gl_SubgroupSize + gl_SubgroupInvocationID;
+    const int tile_idx = int(sid >> 4u);
+    const int q_idx = int(sid & 15u);
+    const ivec2 tile_local = ivec2(tile_idx & 1, tile_idx >> 1);
+    const ivec2 q = ivec2(q_idx & 3, q_idx >> 2);
+#else
     const ivec2 tile_local = ivec2(gl_LocalInvocationID.xy >> 2u);
     const ivec2 q = ivec2(gl_LocalInvocationID.xy & 3u);
-    const ivec2 tile = ivec2(gl_WorkGroupID.xy) * 2 + tile_local;
-    const bool in_bounds = all(lessThan(tile, pc.grid_size));
     const int tile_idx = tile_local.y * 2 + tile_local.x;
     const int q_idx = q.y * 4 + q.x;
+#endif
+    const ivec2 tile = ivec2(gl_WorkGroupID.xy) * 2 + tile_local;
+    const bool in_bounds = all(lessThan(tile, pc.grid_size));
 
     const vec2 render_f = max(vec2(pc.render_size), vec2(1.0));
     const vec2 tile_f = vec2(pc.tile_size);
@@ -251,6 +308,27 @@ void main() {
     const ivec2 tile_orig = tile * pc.tile_size;
     const bool sqrt_enc = (pc.flags & kFlagColorSqrtEncoded) != 0u;
 
+#ifdef VRS_SUBGROUP
+    // Step 1: 1 coalesced bilinear RGB tap per thread + 6 parallel L-probes in registers (zero LDS, zero barriers).
+    vec3 c_tap = vec3(0.0);
+    vec3 l_tap = vec3(0.0);
+    if (in_bounds) {
+        const vec2 px = (vec2(tile) + (vec2(q) + 0.5) * 0.25) * tile_f;
+        c_tap = perceptual_rgb(textureLod(scene_color, px_to_uv(px, max_px, inv_in), 0.0).rgb, sqrt_enc);
+        if (q_idx < 6) {
+            const ivec2 p0 = tile_orig + (pc.tile_size >> 2);
+            const ivec2 p1 = tile_orig + ((pc.tile_size * 5) >> 3);
+            const int l_sub = q_idx < 3 ? q_idx : (q_idx - 3);
+            const ivec2 off = (l_sub == 1) ? ivec2(1, 0) : ((l_sub == 2) ? ivec2(0, 1) : ivec2(0, 0));
+            const ivec2 probe_px = (q_idx < 3 ? p0 : p1) + off;
+            l_tap = perceptual_rgb(texelFetch(scene_color, clamp(probe_px, ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+        }
+    }
+    const uint lane_base = gl_SubgroupInvocationID & ~15u;
+    const vec2 contrast = tile_contrast_subgroup_16(c_tap, l_tap, q_idx, lane_base);
+
+    if (!in_bounds || q_idx != 0) return;
+#else
     // Step 1: 1 coalesced bilinear RGB tap per thread, dead-center on each 2x2 quad (8x8) or 4x4 sub-quad (16x16),
     // plus 6 parallel unaveraged L-probe fetches across lanes 0..5 before the single barrier.
     if (in_bounds) {
@@ -290,6 +368,7 @@ void main() {
         c[i] = vec3(s_c[tile_idx][i]);
     }
     const vec2 contrast = tile_contrast_4x4(c, fine_hx, fine_vy);
+#endif
 
     const bool has_motion = (pc.flags & kFlagHasMotion) != 0u;
     const ivec2 mid_px = tile_orig + (pc.tile_size >> 1);

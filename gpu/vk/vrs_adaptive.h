@@ -84,6 +84,15 @@ inline uint32_t skin_override_rate(uint32_t rate, bool is_skin) {
     return (is_skin && (rate == 1u || rate == 2u)) ? 0u : rate;
 }
 
+// Uses the 16-lane subgroup-shuffle reduction (vrs_mask_subgroup_comp) when compute supports BASIC+SHUFFLE,
+// full subgroups are supported (REQUIRE_FULL_SUBGROUPS_BIT), and 16 <= min..max subgroup size <= 64.
+inline bool use_subgroup_mask(bool compute_subgroups, bool has_basic_and_shuffle,
+                              bool compute_full_subgroups, uint32_t subgroup_min,
+                              uint32_t subgroup_max, bool disabled = false) {
+    if (disabled || !compute_subgroups || !has_basic_and_shuffle || !compute_full_subgroups) return false;
+    return subgroup_min >= 16u && subgroup_max > 0u && subgroup_max <= 64u;
+}
+
 // State-dedup predicate avoiding redundant vkCmdSetFragmentShadingRateKHR calls.
 inline bool should_emit_rate(bool valid, bool same_cmd, uint32_t prev_rate, uint32_t next_rate) {
     return !valid || !same_cmd || prev_rate != next_rate;

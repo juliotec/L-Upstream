@@ -174,6 +174,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vrs_adaptive.h" // (RX_VK_VRS=adaptive: compute mask constants & layout)
 #include "shaders/vrs_mask_comp_spv.h"
 #include "shaders/vrs_mask_fp16_comp_spv.h"
+#include "shaders/vrs_mask_subgroup_comp_spv.h"
 #include "shaders/vrs_debug_comp_spv.h"
 #include "shaders/vrs_debug_rgba_comp_spv.h"
 #include "tex_desc_memo.h"   // (RX_VK_TEX_DESC_MEMO: per-thread 2-way memo for sampled texture descriptors)
@@ -10901,11 +10902,18 @@ bool vrs_ensure_adaptive_pipe(VkPipeline& out_pipe, VkPipelineLayout& out_layout
             if (made == VK_SUCCESS) made = vkCreateSampler(dev.device, &si, nullptr, &p.linear);
             si.magFilter = si.minFilter = VK_FILTER_NEAREST;
             if (made == VK_SUCCESS) made = vkCreateSampler(dev.device, &si, nullptr, &p.point);
+            constexpr VkSubgroupFeatureFlags kVrsSgOps = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
+            const bool want_subgroup = vrs_adaptive::use_subgroup_mask(
+                (dev.subgroup_stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0,
+                (dev.subgroup_ops & kVrsSgOps) == kVrsSgOps,
+                dev.vk13.computeFullSubgroups != 0,
+                dev.subgroup_min, dev.subgroup_max, env_on("RX_VK_NO_VRS_SUBGROUP"));
             const bool want_fp16 = dev.vk12.shaderFloat16 && !env_on("RX_VK_NO_F16");
-            bool used_fp16 = want_fp16;
-            bool fp16_fallback = false;
-            const auto build_pipe = [&](bool fp16) -> VkPipeline {
-                const auto spv = fp16 ? BUILTIN_SPV(VRS_MASK_FP16_COMP_SPV) : BUILTIN_SPV(VRS_MASK_COMP_SPV);
+            enum class VrsPipeMode { Subgroup, Fp16, Fp32 };
+            const auto build_pipe = [&](VrsPipeMode mode) -> VkPipeline {
+                const auto spv = mode == VrsPipeMode::Subgroup ? BUILTIN_SPV(VRS_MASK_SUBGROUP_COMP_SPV)
+                               : mode == VrsPipeMode::Fp16     ? BUILTIN_SPV(VRS_MASK_FP16_COMP_SPV)
+                                                               : BUILTIN_SPV(VRS_MASK_COMP_SPV);
                 VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                 mi.codeSize = spv.size;
                 mi.pCode = spv.code;
@@ -10914,19 +10922,33 @@ bool vrs_ensure_adaptive_pipe(VkPipeline& out_pipe, VkPipelineLayout& out_layout
                     IntelDriverGate gate;
                     if (guarded_shader_module(&mi, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
                 }
+                const VkPipelineShaderStageCreateFlags stage_flags =
+                    mode == VrsPipeMode::Subgroup ? VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT : 0;
                 VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-                ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+                ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, stage_flags,
+                            VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
                 ci.layout = p.layout;
                 VkPipeline out = VK_NULL_HANDLE;
                 if (!m || texture_compute_pipeline(ci, out) != VK_SUCCESS) out = VK_NULL_HANDLE;
                 if (m) vkDestroyShaderModule(dev.device, m, nullptr);
                 return out;
             };
-            p.pipe = build_pipe(want_fp16);
-            if (want_fp16 && !p.pipe && made == VK_SUCCESS) {
-                used_fp16 = false;
-                fp16_fallback = true;
-                p.pipe = build_pipe(false);
+            const char* mode_label = "fp32";
+            if (want_subgroup && made == VK_SUCCESS) {
+                p.pipe = build_pipe(VrsPipeMode::Subgroup);
+                if (p.pipe) mode_label = "subgroup";
+            }
+            if (!p.pipe && want_fp16 && made == VK_SUCCESS) {
+                p.pipe = build_pipe(VrsPipeMode::Fp16);
+                if (p.pipe) mode_label = want_subgroup ? "fp16 (subgroup fallback)" : "fp16";
+            }
+            if (!p.pipe && made == VK_SUCCESS) {
+                p.pipe = build_pipe(VrsPipeMode::Fp32);
+                if (p.pipe)
+                    mode_label = (want_subgroup && want_fp16) ? "fp32 (subgroup+fp16 fallback)"
+                               : want_fp16                    ? "fp32 (fp16 fallback)"
+                               : want_subgroup                ? "fp32 (subgroup fallback)"
+                                                              : "fp32";
             }
             if (!p.pipe || !p.layout || !p.linear || !p.point) {
                 if (p.pipe) vkDestroyPipeline(dev.device, p.pipe, nullptr), p.pipe = VK_NULL_HANDLE;
@@ -10935,7 +10957,7 @@ bool vrs_ensure_adaptive_pipe(VkPipeline& out_pipe, VkPipelineLayout& out_layout
                 if (p.layout) vkDestroyPipelineLayout(dev.device, p.layout, nullptr), p.layout = VK_NULL_HANDLE;
             }
             logf("vk: vrs: adaptive compute mask pipeline %s (%s)", p.pipe ? "ready" : "failed (falling back to foveated)",
-                 made != VK_SUCCESS ? "setup failed" : (used_fp16 ? "fp16" : (fp16_fallback ? "fp32 (fp16 fallback)" : "fp32")));
+                 made != VK_SUCCESS ? "setup failed" : mode_label);
         } else {
             logf("vk: vrs: adaptive compute mask unavailable (no push descriptors; falling back to foveated)");
         }

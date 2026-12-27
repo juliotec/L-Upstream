@@ -907,6 +907,11 @@ block = "bool vrs_is_skinned_draw("
 source = "gpu/vk/shaders/vrs_mask.comp"
 between = ["const uint kRate1x1", "vec2 px_to_uv("]
 
+[vrs_mask_subgroup]
+source = "gpu/vk/shaders/vrs_mask.comp"
+between = ["vec2 tile_contrast_subgroup_16(", "#ifndef VRS_SUBGROUP"]
+replace = [["#endif", ""]]
+
 [vrs_adaptive_image_struct]
 source = "gpu/vk/vk_draw.cpp"
 block = "struct VrsAdaptiveImage {"

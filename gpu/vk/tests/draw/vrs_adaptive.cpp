@@ -60,6 +60,7 @@ inline vec3 operator/(vec3 a, vec3 b) { return {a.r / b.r, a.g / b.g, a.b / b.b}
 
 inline float min(float a, float b) { return a < b ? a : b; }
 inline vec2 min(vec2 a, vec2 b) { return {min(a.x, b.x), min(a.y, b.y)}; }
+inline int min(int a, int b) { return a < b ? a : b; }
 inline uint min(uint a, uint b) { return a < b ? a : b; }
 inline float max(float a, float b) { return a > b ? a : b; }
 inline float dot(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
@@ -88,6 +89,58 @@ inline bvec2 lessThan(vec2 a, vec2 b) { return {a.x < b.x, a.y < b.y}; }
 inline bvec3 greaterThan(vec3 a, vec3 b) { return {a.r > b.r, a.g > b.g, a.b > b.b}; }
 
 #include "cut/vrs_mask_math.inc"
+
+// Lockstep SIMT stand-ins for VK_SUBGROUP_FEATURE_SHUFFLE_BIT (up to 64-lane waves, 4 tiles/wave).
+namespace sg_sim {
+constexpr uint kMaxLanes = 64u;
+constexpr int kMaxVecCalls = 8;
+constexpr int kMaxXorCalls = 24;
+static uint g_wave_size = 64u;
+static uint g_cur_lane = 0u;
+static bool g_capture_vec = false;
+static int g_vec_call = 0;
+static int g_xor_call = 0;
+static int g_cur_xor_round = 0;
+static int g_last_vec_calls = 0;
+static int g_last_xor_calls = 0;
+static bool g_bounds_ok = true;
+static vec3 g_vec_buf[kMaxVecCalls][kMaxLanes]{};
+static vec2 g_xor_buf[kMaxXorCalls][kMaxLanes]{};
+} // namespace sg_sim
+
+inline vec3 subgroupShuffle(vec3 v, uint lane) {
+    if (lane >= sg_sim::g_wave_size || (lane & ~15u) != (sg_sim::g_cur_lane & ~15u)) {
+        sg_sim::g_bounds_ok = false;
+        return vec3(0.0f);
+    }
+    const int k = sg_sim::g_vec_call++;
+    if (k >= sg_sim::kMaxVecCalls) {
+        sg_sim::g_bounds_ok = false;
+        return vec3(0.0f);
+    }
+    if (sg_sim::g_capture_vec) {
+        sg_sim::g_vec_buf[k][sg_sim::g_cur_lane] = v;
+        return v;
+    }
+    return sg_sim::g_vec_buf[k][lane];
+}
+
+inline vec2 subgroupShuffleXor(vec2 v, uint mask) {
+    const uint target = sg_sim::g_cur_lane ^ mask;
+    if (target >= sg_sim::g_wave_size || (target & ~15u) != (sg_sim::g_cur_lane & ~15u)) {
+        sg_sim::g_bounds_ok = false;
+        return vec2(0.0f);
+    }
+    const int k = sg_sim::g_xor_call++;
+    if (k >= sg_sim::kMaxXorCalls) {
+        sg_sim::g_bounds_ok = false;
+        return vec2(0.0f);
+    }
+    if (k == sg_sim::g_cur_xor_round) sg_sim::g_xor_buf[k][sg_sim::g_cur_lane] = v;
+    return (k < sg_sim::g_cur_xor_round) ? sg_sim::g_xor_buf[k][target] : vec2(0.0f);
+}
+
+#include "cut/vrs_mask_subgroup.inc"
 
 } // namespace vrs_shader_cut
 
@@ -521,4 +574,129 @@ TEST_CASE("FP16 LDS storage preserves parity on dark subnormals, HDR highlights,
         CHECK(std::fabs(got - ref) < 1e-5f);
         CHECK(std::fabs(lds - ref) <= 2.5e-4f);
     }
+}
+
+static void run_subgroup_wave(const vec3 c_in[64], const vec3 l_in[64], vec2 out[64], uint wave_size = 64u) {
+    sg_sim::g_wave_size = wave_size;
+    sg_sim::g_bounds_ok = true;
+    sg_sim::g_capture_vec = true;
+    for (uint lane = 0u; lane < wave_size; lane++) {
+        sg_sim::g_cur_lane = lane;
+        sg_sim::g_vec_call = 0;
+        sg_sim::g_xor_call = 0;
+        sg_sim::g_cur_xor_round = 0;
+        (void)tile_contrast_subgroup_16(c_in[lane], l_in[lane], int(lane & 15u), lane & ~15u);
+        sg_sim::g_last_vec_calls = sg_sim::g_vec_call;
+        sg_sim::g_last_xor_calls = sg_sim::g_xor_call;
+    }
+    sg_sim::g_capture_vec = false;
+    const int rounds = sg_sim::g_last_xor_calls;
+    for (int r = 0; r <= rounds; r++) {
+        sg_sim::g_cur_xor_round = r;
+        for (uint lane = 0u; lane < wave_size; lane++) {
+            sg_sim::g_cur_lane = lane;
+            sg_sim::g_vec_call = 0;
+            sg_sim::g_xor_call = 0;
+            out[lane] = tile_contrast_subgroup_16(c_in[lane], l_in[lane], int(lane & 15u), lane & ~15u);
+        }
+    }
+}
+
+TEST_CASE("subgroup mask gating checks compute stage, BASIC+SHUFFLE, full subgroups, 16..64 lanes, and kill switch") {
+    // RDNA 3.5 (min 32, max 64), NVIDIA Wave32 (32..32), fixed 16-lane (16..16).
+    CHECK(hdr::use_subgroup_mask(true, true, true, 32u, 64u));
+    CHECK(hdr::use_subgroup_mask(true, true, true, 32u, 32u));
+    CHECK(hdr::use_subgroup_mask(true, true, true, 16u, 16u));
+    // Reject variable subgroup < 16 (e.g. Intel min 8), missing min (0), max > 64 (128), missing full subgroups,
+    // missing compute stage, missing shuffle ops, and RX_VK_NO_VRS_SUBGROUP kill switch.
+    CHECK_FALSE(hdr::use_subgroup_mask(true, true, true, 8u, 16u));
+    CHECK_FALSE(hdr::use_subgroup_mask(true, true, true, 0u, 32u));
+    CHECK_FALSE(hdr::use_subgroup_mask(true, true, true, 32u, 128u));
+    CHECK_FALSE(hdr::use_subgroup_mask(true, true, true, 32u, 0u));
+    CHECK_FALSE(hdr::use_subgroup_mask(true, true, false, 32u, 64u));
+    CHECK_FALSE(hdr::use_subgroup_mask(false, true, true, 32u, 64u));
+    CHECK_FALSE(hdr::use_subgroup_mask(true, false, true, 32u, 64u));
+    CHECK_FALSE(hdr::use_subgroup_mask(true, true, true, 32u, 64u, true));
+}
+
+TEST_CASE("16-lane subgroup reduction matches tile_contrast_4x4 across 4 simultaneous tiles") {
+    vec3 c_wave[64]{};
+    vec3 l_wave[64]{};
+    vec3 tiles[4][16]{};
+    vec2 ref[4]{};
+
+    // Tile 0: single bright star on pitch-black sky (1x1 on all presets).
+    const vec3 black = perceptual_rgb(vec3(0.0f), false);
+    const vec3 star = perceptual_rgb(vec3(0.5f), false);
+    for (int i = 0; i < 16; i++) tiles[0][i] = black;
+    tiles[0][5] = star;
+    ref[0] = tile_contrast_4x4(tiles[0], 0.0f, 0.0f);
+
+    // Tile 1: isoluminant red/blue vertical boundary (1x2).
+    const vec3 red_cloud = perceptual_rgb(vec3(1.0f, 0.0f, 0.0f), false);
+    const vec3 blue_sky = perceptual_rgb(vec3(0.0f, 0.20f, 0.964f), false);
+    for (int i = 0; i < 16; i++) tiles[1][i] = (i % 4 < 2) ? red_cloud : blue_sky;
+    ref[1] = tile_contrast_4x4(tiles[1], 0.0f, 0.0f);
+
+    // Tile 2: flat bilinear taps with 1-px vertical stripe + horizontal probe caught by L-probes only.
+    const vec3 mid = perceptual_rgb(vec3(0.5f), false);
+    for (int i = 0; i < 16; i++) tiles[2][i] = mid;
+    l_wave[2 * 16 + 0] = perceptual_rgb(vec3(0.2f), false);
+    l_wave[2 * 16 + 1] = perceptual_rgb(vec3(0.8f), false);
+    l_wave[2 * 16 + 2] = perceptual_rgb(vec3(0.2f), false);
+    l_wave[2 * 16 + 3] = perceptual_rgb(vec3(0.3f), false);
+    l_wave[2 * 16 + 4] = perceptual_rgb(vec3(0.4f), false);
+    l_wave[2 * 16 + 5] = perceptual_rgb(vec3(0.9f), false);
+    const float fine_hx2 = max(perceptual_delta(l_wave[2 * 16 + 1], l_wave[2 * 16 + 0]),
+                               perceptual_delta(l_wave[2 * 16 + 4], l_wave[2 * 16 + 3]));
+    const float fine_vy2 = max(perceptual_delta(l_wave[2 * 16 + 2], l_wave[2 * 16 + 0]),
+                               perceptual_delta(l_wave[2 * 16 + 5], l_wave[2 * 16 + 3]));
+    ref[2] = tile_contrast_4x4(tiles[2], fine_hx2, fine_vy2);
+
+    // Tile 3: out-of-bounds zeroed tile (verifies zero cross-tile bleed in a mixed 64-lane wave).
+    for (int i = 0; i < 16; i++) tiles[3][i] = vec3(0.0f);
+    ref[3] = tile_contrast_4x4(tiles[3], 0.0f, 0.0f);
+
+    for (int t = 0; t < 4; t++)
+        for (int i = 0; i < 16; i++) c_wave[t * 16 + i] = tiles[t][i];
+
+    vec2 got[64]{};
+    run_subgroup_wave(c_wave, l_wave, got, 64u);
+    REQUIRE(sg_sim::g_bounds_ok);
+    REQUIRE(sg_sim::g_last_vec_calls == 4);
+    REQUIRE(sg_sim::g_last_xor_calls == 8);
+    for (int t = 0; t < 4; t++) {
+        for (int q = 0; q < 16; q++) {
+            const vec2 g = got[t * 16 + q];
+            CHECK(std::fabs(g.x - ref[t].x) < 1e-6f);
+            CHECK(std::fabs(g.y - ref[t].y) < 1e-6f);
+        }
+        for (uint preset : {kPresetQuality, kPresetBalanced, kPresetPerformance}) {
+            const uint r_ref = evaluate_tile_step(ref[t].x, ref[t].y, vec2(0.0f), false, false, vec4(0.0f), 1080, preset).out_code;
+            const uint r_sg = evaluate_tile_step(got[t * 16].x, got[t * 16].y, vec2(0.0f), false, false, vec4(0.0f), 1080, preset).out_code;
+            CHECK(r_sg == r_ref);
+        }
+    }
+
+    // Synthetic asymmetric 4x4 tile exercising all 12 horizontal + 12 vertical pairs at wave_size = 16.
+    vec3 asym[16]{};
+    vec3 asym_c[64]{};
+    vec3 asym_l[64]{};
+    uint32_t seed = 0x12345678u;
+    auto next_f = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return float((seed >> 8) & 0xFFFFu) / 65535.0f;
+    };
+    for (int i = 0; i < 16; i++) {
+        asym[i] = perceptual_rgb(vec3(next_f(), next_f(), next_f()), false);
+        asym_c[i] = asym[i];
+    }
+    for (int i = 0; i < 6; i++) asym_l[i] = perceptual_rgb(vec3(next_f(), next_f(), next_f()), false);
+    const float asym_hx = max(perceptual_delta(asym_l[1], asym_l[0]), perceptual_delta(asym_l[4], asym_l[3]));
+    const float asym_vy = max(perceptual_delta(asym_l[2], asym_l[0]), perceptual_delta(asym_l[5], asym_l[3]));
+    const vec2 asym_ref = tile_contrast_4x4(asym, asym_hx, asym_vy);
+    run_subgroup_wave(asym_c, asym_l, got, 16u);
+    REQUIRE(sg_sim::g_bounds_ok);
+    CHECK(std::fabs(got[0].x - asym_ref.x) < 1e-6f);
+    CHECK(std::fabs(got[0].y - asym_ref.y) < 1e-6f);
 }
