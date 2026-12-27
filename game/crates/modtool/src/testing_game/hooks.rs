@@ -938,6 +938,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "setGamePaused" => {
+            if a.as_bool() != Some(true)
+                && let Some(s) = services
+            {
+                s.equipment_page_left();
+            }
             g.world.set_game_paused(a.as_bool().unwrap_or(false));
             Ok(J::Null)
         }
@@ -1055,12 +1060,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             };
             let open = op == "menuOpenPause";
             pause_menu::select(open, owner, id)?;
+            if let Some(s) = services {
+                s.equipment_page_left();
+            }
             if open {
                 g.world.set_game_paused(true);
             }
             Ok(J::Null)
         }
         "menuClosePause" => {
+            if let Some(s) = services {
+                s.equipment_page_left();
+            }
             pause_menu::close();
             g.world.set_game_paused(false);
             Ok(J::Null)
@@ -1260,6 +1271,27 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             };
             game_core::debug::set_gait_for_test(gait);
             Ok(J::Null)
+        }
+        "allowEquipmentCards" => {
+            for name in ["items.equipmentConfirmed", "items.setClearOnReselect"] {
+                if !g.previews.iter().any(|p| p == name) {
+                    g.previews.push(name.into());
+                }
+            }
+            if let Some(s) = services {
+                s.set_previews_on(g.previews.clone());
+            }
+            Ok(J::Null)
+        }
+        "confirmEquipment" => {
+            let item = str_of(a, "confirmEquipment: expected an actor name")?;
+            let s = services.ok_or("confirmEquipment: wait for a frame with the mod running")?;
+            if !s.feature_by_name("items.equipmentConfirmed") && !s.feature_by_name("items.setClearOnReselect") {
+                return Err("confirmEquipment: call allowEquipmentCards first".into());
+            }
+            let Some(card) = g.world.confirm_equipment(item) else { return Ok(J::Bool(false)) };
+            s.equipment_card(card);
+            Ok(J::Bool(true))
         }
         // (what Link wears in a slot: its PlayerStatus flag, and for the accessory and the boots whether it is on)
         "setEquipment" => {

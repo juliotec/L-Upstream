@@ -26,6 +26,7 @@ pub use registered::{
     pointer_back, remove_footer_action, remove_owner, remove_page, set_covered_actions, set_owner_grant,
     set_page_label, set_page_visible, show_custom_body, step_page, take_footer_presses, valid_page_id, wheel_turn,
 };
+pub(crate) use registered::{StockVisit, stock_visit};
 mod strip;
 
 /// Native transform and picture hooks shared by pause pages and Widescreen.

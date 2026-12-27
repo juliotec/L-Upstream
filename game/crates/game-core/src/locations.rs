@@ -108,6 +108,8 @@ locations! {
     items_clearLiveEquipment = "items.clearLiveEquipment",
     /// Notifies listeners of a native equipment change.
     items_equipmentChanged = "items.equipmentChanged",
+    /// Redraws the open Equipment page from the current assignments.
+    items_refreshEquipmentPage = "items.refreshEquipmentPage",
     /// Sets whether Link wears the assigned accessory, without clearing the slot.
     items_setAccessoryWorn = "items.setAccessoryWorn",
     /// Reads a magic value in the pouch's player context.

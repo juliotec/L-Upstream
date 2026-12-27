@@ -67,6 +67,7 @@ pub fn install(wiring: Wiring) {
 pub fn callbacks() -> Vec<EngineCallback> {
     let mut v = vec![
         // ---- the host's features on sites (this module) ----
+        rust("items.equipmentCard", crate::gear::cards::on_confirm),
         rust("items.shortcutConfirm", crate::equipment::shortcut_confirm),
         rust("items.nativeSelected", crate::equipment::native_selected),
         rust("items.quickSelectFilter", crate::quick_select::filter_entry),

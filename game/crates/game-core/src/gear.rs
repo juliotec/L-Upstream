@@ -6,6 +6,9 @@ use crate::layout::items::{LIVE_EQUIPMENT, POUCH_SAVE_CONTEXT};
 use crate::locations::Location;
 use crate::{items, mem, quick_select, travel};
 
+/// Confirmed actions on the stock Equipment page.
+pub mod cards;
+
 const EQUIPMENT_LIST: u64 = 1;
 const MASK_CATEGORY: u64 = 9;
 const BOOTS_CATEGORY: u64 = 10;
@@ -97,7 +100,10 @@ pub struct Assignment {
 }
 
 fn current_actor(context: quick_select::Context, slot: Slot) -> Option<String> {
-    let mut caller = OwnThread;
+    read_actor(&mut OwnThread, context, slot)
+}
+
+fn read_actor(caller: &mut impl Caller, context: quick_select::Context, slot: Slot) -> Option<String> {
     let manager = GameData::current()?;
     let record = mem::at(context.pouch, POUCH_SAVE_CONTEXT.offset(), 8)?;
     let output = caller.stack_pointer()?.checked_sub(16)? & !15;
@@ -226,6 +232,12 @@ fn name_frame(caller: &mut OwnThread, name: &str) -> Option<u64> {
     mem::write_bytes(frame, 0, &text).then_some(frame)
 }
 
+fn clear_named(caller: &mut OwnThread, pouch: u64, name: &str) -> Option<()> {
+    let frame = name_frame(caller, name)?;
+    caller.call_at(Location::items_clearEquipment.func()?, frame, &[pouch, frame, 0, 0, 0]).ok()?;
+    Some(())
+}
+
 fn apply_inner(slot: Slot, desired: Option<&str>) -> Option<()> {
     let context = quick_select::context()?;
     let current = current_actor(context, slot)?;
@@ -258,8 +270,7 @@ fn apply_inner(slot: Slot, desired: Option<&str>) -> Option<()> {
         None
     };
     if !name.is_empty() {
-        let frame = name_frame(&mut caller, name)?;
-        caller.call_at(Location::items_clearEquipment.func()?, frame, &[context.pouch, frame, 0, 0, 0]).ok()?;
+        clear_named(&mut caller, context.pouch, name)?;
     }
     if let Some((clear_live, equipment)) = live_tunic {
         // Selecting Armor_Adult_Normal in the game clears the adult tunic's live slot.

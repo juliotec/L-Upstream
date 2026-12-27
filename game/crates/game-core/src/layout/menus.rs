@@ -140,6 +140,8 @@ pub const SYSTEM_OVERLAY_GUIDES: (u64, u64) = (0x2b8, 0x2c0);
 pub const PAUSE_OVERLAY_VTABLE: u64 = 0x84c0_8aa0;
 /// The pause menu's body (`PlusMenu_00`).
 pub const PAUSE_BODY_VTABLE: u64 = PAUSE_SCREEN_VTABLE;
+/// Controller the stock pause body passes to the Equipment page redraw.
+pub const EQUIPMENT_PAGE: Field<u64> = Field::new(0x310);
 /// The screen canvas's two 4x4 projection matrices, the second flipping the Y axis.
 pub const SCREEN_PROJECTION: u64 = 0x1b8 + 8;
 /// The embedded pane table of the screen's layout (`MenuOverlay_00` for the header, `PlusMenu_00` for the body).

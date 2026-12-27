@@ -110,6 +110,21 @@ params = [{ name = "slot", type = "EquipmentSlot", doc = "The native equipment s
 returns = { type = "bool", doc = "True when the change was made or the slot was already empty." }
 
 [[function]]
+name = "setClearOnReselect"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Requests that confirming the assigned weapon or shield on the Equipment page clear that slot. \
+Selecting a different item keeps the normal operation. Each mod owns its requests until released, revoked or stopped. \
+The first active requester owns the journal entry for a confirmed clear. The request never enables general writes \
+while paused. Requires a build that can refresh the Equipment page after the clear."""
+params = [
+  { name = "slot", type = "EquipmentSlot", doc = "The slot. Only weapon and shield support this action." },
+  { name = "enabled", type = "bool", doc = "True requests it. False releases this mod's request." },
+]
+throws = ["ArgumentError"]
+
+[[function]]
 name = "equipmentWorn"
 since = "0.1"
 permission = "items.read"
@@ -206,6 +221,17 @@ payload = "ItemGrantedEvent"
 doc = """An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's \
 `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the \
 items were added. Rupees and hearts are not items here (`player.state()` has them)."""
+
+[[event]]
+name = "equipmentConfirmed"
+since = "0.1"
+permission = "items.read"
+phase = "acquire"
+order = 51
+payload = "EquipmentConfirmation"
+doc = """Reports an eligible card accepted on the stock Equipment page, even when the assignment stays the same. \
+The selection and previous assignment describe the decision, independent of the outcome. At most 16 confirmations \
+per frame. Leaving the page or changing saves discards pending observations."""
 
 [[event]]
 name = "equipmentChanged"

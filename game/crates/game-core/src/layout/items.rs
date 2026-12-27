@@ -3,6 +3,13 @@
 
 use crate::mem::Field;
 
+/// The stock Equipment page's call to equipByName, before the assignment.
+pub const CARD_POUCH: usize = 0;
+/// The selected actor name in the game's string wrapper.
+pub const CARD_NAME: usize = 1;
+/// Equipment page retained by the caller for its redraw after assigning the card.
+pub const CARD_PAGE: usize = 21;
+
 /// An item's name, its NUL included (the game's own are ASCII, at most 0x5f).
 pub const ITEM_CAP: usize = 64;
 /// The pouch's add and count take a name shorter than this.

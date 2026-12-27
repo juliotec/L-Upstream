@@ -108,6 +108,32 @@ Use `equipmentWorn("accessory")` to read whether the assigned item is active, `s
 to switch it on or off, and `clearEquipment("accessory")` to clear the assignment. On older builds the eligibility
 check can reject the Lens or a mask outside the pouch. Leave the current assignment alone when that happens.
 
+## Equipment cards (Preview)
+
+The stock Equipment page reports a choice when it accepts a card, before it assigns the item. Check each
+feature with `has` or list it in `requires`. A build can support observation without supporting a clear.
+
+- `items.equipmentConfirmed` needs `items.read`. A confirmed choice reports the slot, selected item and previous
+  assignment even if they match. Use `equipmentChanged` to observe what Link actually wears. A card describes
+  the decision before the result. Moving the cursor and using Quick Select do not confirm cards.
+- `items.setClearOnReselect(slot, enabled)` needs `state.write`. A mod may request this separately for
+  `"weapon"` and `"shield"`. A reselect can clear only the same owned, eligible item in that slot on the same
+  visit, map, age and working save. An ordinary switch keeps its normal behavior. The first requester owns
+  the journal entry for a confirmed clear. Stopping, losing the grant or releasing the request drops that
+  owner's pending clears. If a save request or completion arrives during the checks, the clear can wait
+  for the next save update. The original visit and item still have to match. The confirmation is sent
+  just once. This leaves `clearEquipment` restricted to gameplay.
+
+To check the hook without installing a mod, run with `HOS_MENU_TRACE=1` and open Equipment. Confirm an
+available card twice. Expect one `menu: equipment confirmed` line each time. The second should show
+the selected item as the previous assignment. A greyed-out card, moving the cursor and backing out
+produce no confirmations. With no clear requested, the item stays equipped.
+
+In the fake game, call `game.allowEquipmentCards()` before starting the mod. Enter a map, give Link an eligible item
+with `game.setHeld`, and advance a frame. Open `game.menu.openPause("equipment")`, then use
+`game.confirmEquipment(actor)`. It returns whether the fake page accepted the card. Advance one frame to
+process a reselect. Changing pages or closing the menu discards pending actions.
+
 ## Giving items
 
 Queued rewards wait while the game is saving. A delay of five seconds or more is reported in the log.

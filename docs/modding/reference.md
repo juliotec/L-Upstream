@@ -1579,7 +1579,7 @@ import items from "longshot/items";
 
 Items: the places Link checks, the items that reach his inventory, and items a mod gives. Items and places are named by the game's own names (an item's actor name, a map's name and a placement id), as docs/dev/reference/items.md says. Since 0.1.
 
-Exports: `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `checked`, `granted`, `equipmentChanged`, `checksReset`, and `default`.
+Exports: `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `setClearOnReselect`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `checked`, `granted`, `equipmentConfirmed`, `equipmentChanged`, `checksReset`, and `default`.
 
 ### grant()
 
@@ -1709,6 +1709,24 @@ Clears an equipped actor from the requested slot in gameplay using the game's ow
 | Feature | `items.clearEquipment` |
 | `slot` | [EquipmentSlot](#equipmentslot-enum): The native equipment slot. |
 | Returns | `bool`: True when the change was made or the slot was already empty. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### setClearOnReselect()
+
+```
+setClearOnReselect(slot: EquipmentSlot, enabled: bool) -> void
+```
+
+Requests that confirming the assigned weapon or shield on the Equipment page clear that slot. Selecting a different item keeps the normal operation. Each mod owns its requests until released, revoked or stopped. The first active requester owns the journal entry for a confirmed clear. The request never enables general writes while paused. Requires a build that can refresh the Equipment page after the clear.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `items.setClearOnReselect` |
+| `slot` | [EquipmentSlot](#equipmentslot-enum): The slot. Only weapon and shield support this action. |
+| `enabled` | `bool`: True requests it. False releases this mod's request. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### equipmentWorn()
@@ -1922,6 +1940,23 @@ An [event](#event). An item reached Link's inventory, whatever gave it: a chest,
 | Permission | `items.read` |
 | Feature | `items.granted` |
 | Payload | [ItemGrantedEvent](#itemgrantedevent-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### equipmentConfirmed
+
+```
+equipmentConfirmed.on(listener: (e: EquipmentConfirmation) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). Reports an eligible card accepted on the stock Equipment page, even when the assignment stays the same. The selection and previous assignment describe the decision, independent of the outcome. At most 16 confirmations per frame. Leaving the page or changing saves discards pending observations.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #51 in its order |
+| Permission | `items.read` |
+| Feature | `items.equipmentConfirmed` |
+| Payload | [EquipmentConfirmation](#equipmentconfirmation-record) |
 | Since | 0.1 |
 | on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
@@ -9509,6 +9544,17 @@ A record. The game's state as a whole, in one game frame. Frozen. Since 0.1.
 | `savedPlace` | `string`? | The place the game last named for the save's caption (its `CaptionData.LocationName`, such as `LakeHylia` inside the map `HyruleField`): finer than `map`, but written when the game saves, so it can be behind where Link is now. Null before a save is loaded. |  |
 | `loading` | `bool` | The game's own flag that a map loads, on the title screen too: a save's load from the file select sets it while `mode` still says `title` (there is no map yet). `mode` is `loading` for a load once Link is in a map. |  |
 
+### EquipmentConfirmation (record)
+
+A record. An accepted Equipment card. Selectors and assignments use the game's actor names. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The frame receiving the confirmation. |  |
+| `slot` | [EquipmentSlot](#equipmentslot-enum) | The slot of the accepted card. |  |
+| `item` | `string` | What the player selected. |  |
+| `was` | `string`? | What was assigned to this slot before the action, null if empty. |  |
+
 ### EquipmentChangedEvent (record)
 
 A record. What `items.equipmentChanged` reports for one slot. Swords, shields and tunics report the equipped item. The accessory (a mask or the Lens of Truth on D-pad Up) and boots (on D-pad Down) report the assigned item while Link wears it and null while it is off. Since 0.1.
@@ -11328,7 +11374,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -11597,6 +11643,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `items.checksReset` | event |
 | `items.clearEquipment` | function |
 | `items.equipmentChanged` | event |
+| `items.equipmentConfirmed` | event |
 | `items.equipmentEligible` | function |
 | `items.equipmentWorn` | function |
 | `items.grant` | function |
@@ -11610,6 +11657,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `items.remove` | function |
 | `items.selectNativeItem` | function |
 | `items.setAccessoryWorn` | function |
+| `items.setClearOnReselect` | function |
 | `items.setEquipment` | function |
 | `items.setEquipmentWorn` | function |
 | `items.setQuickSelectHidden` | function |

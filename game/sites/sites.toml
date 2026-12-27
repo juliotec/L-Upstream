@@ -4000,6 +4000,20 @@ offset = 0x200
 args = ["x21:ptr:node", "x22:ptr:shop", "x23:u64:at", "w0:u32:price"]
 
 [[site]]
+name = "items.equipmentCard"
+engine = "game_equipment_card"
+doc = "The stock Equipment menu accepted a card and is about to assign it, including on reselect."
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:pouch", "x1:ptr:name", "x21:ptr:page"]
+# At the stock page's call to items.equipByName, before the assignment replaces the old slot.
+# Ineligible cards do not reach this call. Quick Select and direct equipment writes have other callers.
+signature_offset = 0x344
+signature = "2a1f03e3 94000000/fc000000 f94002c0"
+builds.e0f3ccfa = { fn = "f_833da470", offset = 0x348 }
+
+[[site]]
 name = "items.shortcutConfirm"
 engine = "game_equipment_confirm"
 doc = "Custom confirmation skips native equip and continues through the selected tile's normal animation"
@@ -4628,6 +4642,10 @@ builds.e0f3ccfa = { fn = "f_810cceb0" }
 [[location]]
 name = "items.equipmentChanged"
 builds.e0f3ccfa = { fn = "f_833cc230" }
+# The same page redraws its cards and Link after the stock assignment, taking the page alone.
+[[location]]
+name = "items.refreshEquipmentPage"
+builds.e0f3ccfa = { fn = "f_80a90240" }
 [[location]]
 name = "items.setAccessoryWorn"
 builds.e0f3ccfa = { fn = "f_833c7760" }

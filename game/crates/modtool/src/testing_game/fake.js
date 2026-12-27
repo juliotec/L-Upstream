@@ -1339,6 +1339,8 @@
         call("setEquipment", { slot, item: item ?? null, worn });
         return self();
       },
+      allowEquipmentCards() { call("allowEquipmentCards"); return self(); },
+      confirmEquipment(item) { return call("confirmEquipment", item); },
       get lockOnBlocked() { return call("lockOnBlocked"); },
       navmesh(areas) {
         call("navmesh", areas === undefined ? null : areas);

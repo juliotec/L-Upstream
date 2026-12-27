@@ -39,6 +39,7 @@ impl Services {
     fn acquire(&mut self, main: &MainThread, frame: u64, dt: f64, scripts: &mut dyn ScriptHost) {
         self.frame_no.set(frame);
         self.pause_menu_permissions();
+        self.reselect_permissions();
         self.log_rings.set_frame(i64::try_from(frame).unwrap_or(i64::MAX));
         game_sites::cost_step!("services.frame_begin", scripts.frame_begin(main, frame));
         // (before any script runs or reads: Link's life and heart containers held to a write)
@@ -103,6 +104,8 @@ impl Services {
         game_sites::cost_step!("services.save_flags", self.save_flags_step(main, scripts));
         // (game.songbookPreview at 50)
         game_sites::cost_step!("services.songbook", self.songbook_step(main, scripts));
+        // (items.equipmentConfirmed at 51, after the slot changes already visible this frame)
+        game_sites::cost_step!("services.equipment_cards", self.equipment_cards_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

@@ -386,6 +386,7 @@ rules.rupees	core
 rules.bottle	core
 rules.price	core
 rules.priceOther	core
+items.equipmentCard	core
 items.shortcutConfirm	core
 items.nativeSelected	core
 items.quickSelectFilter	core

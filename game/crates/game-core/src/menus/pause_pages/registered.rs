@@ -288,6 +288,8 @@ struct Scene {
     body_bound: bool,
     settled: bool,
     last_native_turn: Option<i64>,
+    // A cached screen can close and reopen on the same stock category.
+    stock_epoch: u64,
     header_ready: bool,
     native_back: Option<BackPulse>,
     covered_actions: Vec<u64>,
@@ -366,6 +368,13 @@ impl Scene {
                 || self.last_native_turn.is_some_and(|since| now - since >= TURN_READY_NS))
     }
 
+    fn end_page_input(&mut self) {
+        self.stock_epoch = self.stock_epoch.wrapping_add(1);
+        self.clear_page_input();
+    }
+
+    // A stock present also flushes hosted input when no custom body is visible.
+    // This alone does not end the stock page's visit.
     fn clear_page_input(&mut self) {
         self.native_back = None;
         self.covered_actions.clear();
@@ -376,7 +385,7 @@ impl Scene {
     fn release_body(&mut self) {
         self.selected = None;
         self.motion = None;
-        self.clear_page_input();
+        self.end_page_input();
         self.cue = None;
         self.display = 0;
         self.input_closed = false;
@@ -420,7 +429,7 @@ impl Scene {
         if self.visit != 0 && !self.covered {
             self.covered = true;
             self.visit = next_input_key();
-            self.clear_page_input();
+            self.end_page_input();
         }
     }
 
@@ -435,7 +444,7 @@ impl Scene {
         self.stock_click = None;
         self.jump = None;
         self.cue = None;
-        self.clear_page_input();
+        self.end_page_input();
         self.input_closed = true;
         self.visit = 0;
         self.consumed_input = Default::default();
@@ -477,7 +486,7 @@ impl Scene {
             self.motion = Some(Motion { from, to, clock, started: now, right });
             self.selected = to;
             self.begin_visit();
-            self.clear_page_input();
+            self.end_page_input();
             if crate::menus::trace() {
                 host_sys::log::info(&format!("menu: registered pause page {to:?}"));
             }
@@ -525,6 +534,7 @@ impl Scene {
         });
         let to = jump.map_or(step, |jump| jump.to);
         self.last_native_turn = Some(now);
+        self.stock_epoch = self.stock_epoch.wrapping_add(1);
         self.native = Some(to);
         self.settled = false;
         let destination = jump.and_then(|jump| jump.custom);
@@ -1249,6 +1259,9 @@ pub(in crate::menus) fn native(
         return;
     }
     s.body_bound = true;
+    if s.native != selected {
+        s.stock_epoch = s.stock_epoch.wrapping_add(1);
+    }
     s.native = selected;
     s.body_animation = animation;
     if s.manager_closed {
@@ -1890,6 +1903,41 @@ pub(super) fn manager_open() -> Option<bool> {
 // Call outside REGISTRY because the fallback takes the header lock first.
 fn menu_open() -> bool {
     manager_open().unwrap_or_else(|| super::header::overlay_visible(true))
+}
+
+/// Identifies a settled stock category even when its screen is cached between openings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StockVisit {
+    pub(crate) screen: u64,
+    session: u64,
+    epoch: u64,
+}
+
+impl Scene {
+    fn stock_visit(&self, session: u64, page: PageId, now: i64) -> Option<StockVisit> {
+        (self.screen != 0
+            && self.native == Some(page)
+            && self.settled
+            && self.can_select(now)
+            && !self.manager_closed
+            && !self.input_closed
+            && !self.covered
+            && !self.custom_controls_active(now))
+        .then_some(StockVisit { screen: self.screen, session, epoch: self.stock_epoch })
+    }
+}
+
+/// A custom body, a transition or another screen on top cannot accept a delayed stock action.
+pub(crate) fn stock_visit(page: PageId) -> Option<StockVisit> {
+    if !menu_open() || crate::menus::pause_page_covered() {
+        return None;
+    }
+    let visit = {
+        let mut r = lock(&REGISTRY);
+        let now = r.scene.now();
+        r.scene.stock_visit(r.session, page, now)?
+    };
+    crate::menus::stock_focused(visit.screen, page).then_some(visit)
 }
 
 /// The pause session and registration hosting the body at the carousel handoff.
@@ -3235,6 +3283,43 @@ mod tests {
         gone(screen);
         host_sys::fake::reset();
         assert_eq!(displayed_page(), 0);
+    }
+
+    #[test]
+    fn stock_actions_survive_presents_without_a_custom_body() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        let screen = 7;
+        started(screen);
+        native(screen, Some(Equipment), Some(Equipment), None, 10);
+        let visit = || {
+            let r = lock(&REGISTRY);
+            r.scene.stock_visit(r.session, Equipment, 11)
+        };
+        let first = visit().unwrap();
+        for state in [OverlayState::Visible, OverlayState::Stalled] {
+            state.page_press(None);
+            assert!(visit() == Some(first));
+        }
+        gone(screen);
+        assert!(visit().is_none());
+    }
+
+    #[test]
+    fn stock_actions_do_not_follow_a_cached_screen_through_a_close_or_turn() {
+        let mut scene = Scene { screen: 7, body_bound: true, native: Some(Items), settled: true, ..Scene::default() };
+        let first = scene.stock_visit(1, Items, 10).unwrap();
+        assert!(scene.stock_visit(1, Items, 11) == Some(first));
+        assert!(scene.stock_visit(1, System, 11).is_none());
+        scene.close_input();
+        assert!(scene.stock_visit(1, Items, 12).is_none());
+        scene.reopen_input();
+        let second = scene.stock_visit(1, Items, 13).unwrap();
+        assert!(first != second);
+        scene.native_turn(Items, System, 14);
+        assert!(scene.stock_visit(1, Items, 14).is_none());
+        scene.native_turn(System, Items, 15);
+        scene.settled = true;
+        assert!(scene.stock_visit(1, Items, 16).is_some_and(|visit| visit != second));
     }
 
     #[test]

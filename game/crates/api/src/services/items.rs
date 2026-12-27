@@ -411,6 +411,14 @@ struct SavedKey {
     count: i32,
 }
 
+/// One confirmed card. Tied to its original requester, even if another mod wants the same action.
+struct PendingCard {
+    card: game_core::gear::cards::Card,
+    owner: Option<ModId>,
+    save: u32,
+    notify: bool,
+}
+
 /// The items service's state.
 #[derive(Default)]
 pub(crate) struct ItemsService {
@@ -460,6 +468,8 @@ pub(crate) struct ItemsService {
     /// What Link wore at the last read, by slot ([`EQUIPMENT_SLOTS`]' order): `None` a slot not read since no mod
     /// listened to `items.equipmentChanged` (or the title), `Some(None)` nothing worn there ([`worn_changes`]).
     worn_seen: [Option<Option<String>>; 5],
+    clear_on_reselect: Vec<(game_core::gear::Slot, ModId)>,
+    cards: Vec<PendingCard>,
     pub(crate) path: Option<PathBuf>,
 }
 
@@ -1400,6 +1410,124 @@ impl Services {
         }
     }
 
+    /// Keep a confirmed card until the next acquire. A later selection supersedes an earlier clear of
+    /// the same slot, including when the bounded queue cannot keep another observation.
+    pub fn equipment_card(&self, card: game_core::gear::cards::Card) {
+        let mut it = self.items.borrow_mut();
+        let slot = card.slot();
+        for earlier in &mut it.cards {
+            if earlier.card.slot() == slot {
+                earlier.owner = None;
+            }
+        }
+        if it.cards.len() < 16 {
+            let owner = it.clear_on_reselect.iter().find(|r| r.0 == slot).map(|r| r.1.clone());
+            let save = self.storage.borrow().save_serial();
+            it.cards.push(PendingCard { card, owner, save, notify: true });
+        }
+    }
+
+    /// Ending the stock page visit invalidates its actions, including a close and reopen in the same frame.
+    pub fn equipment_page_left(&self) {
+        self.items.borrow_mut().cards.clear();
+    }
+
+    /// Cancel each revoked request before any callback can register a new one. The final
+    /// grant alone would miss a revoke followed by a regrant in the same frame.
+    pub(super) fn reselect_permissions(&self) {
+        if self.items.borrow().clear_on_reselect.is_empty() {
+            return;
+        }
+        for (id, granted) in self.perms.borrow().changes_to(Permission::StateWrite) {
+            if !granted {
+                self.drop_reselect(&ModId::new(id), None);
+            }
+        }
+    }
+
+    fn drop_reselect(&self, id: &ModId, slot: Option<game_core::gear::Slot>) {
+        let mut it = self.items.borrow_mut();
+        let remove = |s| slot.is_none_or(|wanted| wanted == s);
+        for slot in [game_core::gear::Slot::Weapon, game_core::gear::Slot::Shield] {
+            if remove(slot) && it.clear_on_reselect.iter().find(|r| r.0 == slot).is_some_and(|r| &r.1 == id) {
+                game_core::gear::cards::owner_changed(slot);
+            }
+        }
+        it.clear_on_reselect.retain(|(s, owner)| owner != id || !remove(*s));
+        for pending in &mut it.cards {
+            if pending.owner.as_ref() == Some(id) && remove(pending.card.slot()) {
+                pending.owner = None;
+            }
+        }
+    }
+
+    /// Apply only actions requested before confirmation. Finish all decisions before running any listeners.
+    pub(crate) fn equipment_cards_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        use crate::bindings::EquipmentConfirmation;
+        use crate::journal::{NativeChange, NativeWrite};
+        use crate::storage::EquipmentWrite;
+
+        let event = EventId::ItemsEquipmentConfirmed;
+        let tell =
+            self.heard(scripts, event, Permission::ItemsRead) && self.feature_by_name("items.equipmentConfirmed");
+        let want = tell || !self.items.get_mut().clear_on_reselect.is_empty();
+        for card in game_core::gear::cards::take(want) {
+            self.equipment_card(card);
+        }
+        if self.items.get_mut().cards.is_empty() {
+            return;
+        }
+        let mut events = Vec::new();
+        for mut pending in std::mem::take(&mut self.items.get_mut().cards) {
+            let card = &pending.card;
+            if pending.save != self.storage.get_mut().save_serial()
+                || self.storage.get_mut().item_save(card.observed_at()) != ItemSave::Current
+                || !card.current()
+            {
+                continue;
+            }
+            if pending.notify
+                && tell
+                && let Some(slot) = EQUIPMENT_SLOTS.into_iter().find(|s| native_slot(*s) == card.slot())
+            {
+                let (item, was) = card.selection();
+                events.push(EquipmentConfirmation {
+                    frame: self.frame_no(),
+                    slot,
+                    item: item.to_owned(),
+                    was: was.map(str::to_owned),
+                });
+            }
+            let Some(owner) = &pending.owner else { continue };
+            if !self.writes_from(owner)
+                || !self.holds_p(owner, Permission::StateWrite)
+                || !self.feature_by_name("items.setClearOnReselect")
+            {
+                continue;
+            }
+            let mut wait = false;
+            if let Some((before, after)) = card.clear_reselected(main, || {
+                let state = self.storage.get_mut().equipment_write();
+                wait = state == EquipmentWrite::WaitForSaveFrame;
+                state == EquipmentWrite::Ready
+            }) {
+                self.journal.get_mut().write(
+                    main,
+                    owner,
+                    Write::Native(NativeWrite::Equipment(NativeChange { before, after })),
+                );
+            } else if wait {
+                // Only the write waits. Keep its original request and recheck all guards
+                // next frame, without sending the confirmation a second time.
+                pending.notify = false;
+                self.items.get_mut().cards.push(pending);
+            }
+        }
+        for e in events {
+            scripts.fire(main, self, event as u16, &e.to_value(), None);
+        }
+    }
+
     /// `items.equipmentChanged`: what Link wears read each frame while a mod that may be told listens (in any mode but
     /// the title: a save loaded from it is no change), each slot that changed told once ([`worn_changes`]). While none
     /// listens nothing is read, and the next listener's first frame takes what he wears then with nothing told.
@@ -1762,6 +1890,7 @@ impl Services {
     /// in this game finds none of their keys known; one given whose add the game has yet to report is kept by its tag,
     /// so its `items.granted` still names the mod and key.
     pub(crate) fn items_gone(&self, id: &ModId) {
+        self.drop_reselect(id, None);
         let mut it = self.items.borrow_mut();
         if id.as_str().starts_with("tests:") {
             let owner = owner_of(id);
@@ -1857,6 +1986,26 @@ impl ItemsApi for Services {
     fn clear_equipment(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot) -> ApiResult<bool> {
         let slot = native_slot(slot);
         self.change_native_gear(cx, slot, || game_core::gear::apply(slot, None))
+    }
+
+    fn set_clear_on_reselect(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot, enabled: bool) -> ApiResult<()> {
+        let _ = cx.main()?;
+        if !matches!(slot, EquipmentSlot::Weapon | EquipmentSlot::Shield) {
+            return Err(ApiError::argument("only weapon and shield can be cleared on reselect"));
+        }
+        let slot = native_slot(slot);
+        if enabled {
+            let mut it = self.items.borrow_mut();
+            if !it.clear_on_reselect.iter().any(|(s, id)| *s == slot && id == cx.mod_id) {
+                if !it.clear_on_reselect.iter().any(|(s, _)| *s == slot) {
+                    game_core::gear::cards::owner_changed(slot);
+                }
+                it.clear_on_reselect.push((slot, cx.mod_id.clone()));
+            }
+        } else {
+            self.drop_reselect(cx.mod_id, Some(slot));
+        }
+        Ok(())
     }
 
     fn equipment_worn(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot) -> ApiResult<Option<bool>> {

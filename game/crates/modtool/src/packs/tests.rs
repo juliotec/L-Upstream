@@ -286,6 +286,8 @@ fn version_record_has_what_the_supported_build_gives() {
         "items.granted",
         "actors.list",
         "game.songbookPreview",
+        "items.equipmentConfirmed",
+        "items.setClearOnReselect",
     ];
     // (a fake game of this thread's without the lock-on cursor's sites is no part of the record's)
     game_core::hud::lock_on::lack_for_tests(true);

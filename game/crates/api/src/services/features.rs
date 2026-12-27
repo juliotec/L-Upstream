@@ -520,6 +520,13 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "items.held" => items.held,
         "items.equipmentEligible" | "items.setEquipment" | "items.clearEquipment" => game_core::gear::available(),
         "items.equipmentWorn" | "items.equipmentChanged" => game_core::gear::available(),
+        "items.equipmentConfirmed" | "items.setClearOnReselect" => {
+            let simulated = host_sys::FAKE && previews.is_some();
+            let producer = if simulated { enabled() } else { game_core::gear::cards::placed() };
+            producer
+                && game_core::gear::cards::available()
+                && (name != "items.setClearOnReselect" || simulated || game_core::gear::cards::can_clear())
+        }
         "items.setEquipmentWorn" | "items.setAccessoryWorn" => game_core::gear::wear_available(),
         "items.nativeItemEligible" | "items.nativeItemSelected" | "items.selectNativeItem" => {
             game_core::quick_select::selection_available()

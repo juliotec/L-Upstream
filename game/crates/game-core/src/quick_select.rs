@@ -128,8 +128,15 @@ fn is_hidden_actor(wrapper: u64) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Context {
     pub(crate) pouch: u64,
-    pub(crate) actor: u64,
+    // Distinguish menu reads from cached candidates bound to a live player.
+    actor: Option<u64>,
     pub(crate) age: u64,
+}
+
+impl Context {
+    pub(crate) fn for_pouch(pouch: u64, age: u64) -> Option<Self> {
+        (pouch != 0 && age <= 1).then_some(Self { pouch, actor: None, age })
+    }
 }
 
 pub(crate) fn context() -> Option<Context> {
@@ -137,10 +144,17 @@ pub(crate) fn context() -> Option<Context> {
         invalidate_candidates();
         return None;
     }
+    let mut current = pouch_context()?;
+    current.actor = Some(player::actor()?);
+    Some(current)
+}
+
+// Pouch identity alone. Gameplay operations still require context() and its live player.
+pub(crate) fn pouch_context() -> Option<Context> {
     let pouch = mem::read_ptr(mem::read_ptr(Location::items_pouch.addr(), 0)?, 0)?;
     let state = mem::read_ptr(mem::read_ptr(Location::items_pouchState.addr(), 0)?, 0)?;
     let age = u64::from(layout::SHORTCUT_AGE.read(state)?);
-    (age <= 1).then_some(Context { pouch, actor: player::actor()?, age })
+    Context::for_pouch(pouch, age)
 }
 
 fn native_id(caller: &mut OwnThread, pouch: u64, name: u64) -> Option<i32> {

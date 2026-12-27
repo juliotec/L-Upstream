@@ -9591,6 +9591,209 @@ export default {
 }
 
 #[test]
+fn equipment_cards_distinguish_reselect_switch_and_a_lost_page() {
+    let s = a_mod(
+        "equipment-cards",
+        r#"import { has } from "longshot";
+import * as items from "longshot/items";
+import log from "longshot/log";
+if (has("items.equipmentConfirmed")) {
+  items.equipmentConfirmed.on(({ slot, item, was }) => log.info(`card ${slot} ${item} ${was}`));
+}
+if (has("items.setClearOnReselect")) {
+  items.setClearOnReselect("weapon", true);
+  items.setClearOnReselect("shield", true);
+  items.setClearOnReselect("shield", true);
+  try { items.setClearOnReselect("boots", true); } catch (e) { log.info(e.name); }
+} else {
+  log.info("no card action");
+}"#,
+        r#"import * as items from "longshot/items";
+const sword = "Weapon_Sword_Kokiri", shield = "Weapon_Shield_Deku", next = "Weapon_Shield_Hylian";
+const w = "PlayerStatus.EquipWeapon", s = "PlayerStatus.EquipShield";
+async function enter(game) {
+  game.allowEquipmentCards().enterMap("test-field", { age: "child" })
+    .setHeld(sword, 1).setHeld(shield, 1).setHeld(next, 1).setHeld("Weapon_Sword_Master", 1)
+    .setEquipment("weapon", sword).setEquipment("shield", shield);
+  await game.frames(2);
+}
+export default {
+  "missing": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.ok(game.logs.some((l) => l.text === "no card action"));
+  },
+  "confirm": async (game, assert) => {
+    await enter(game);
+    assert.ok(game.logs.some((l) => l.text === "ArgumentError"));
+    assert.equal(game.confirmEquipment(sword), false);
+    game.menu.openPause("equipment");
+    assert.equal(game.confirmEquipment("Weapon_Sword_Master"), false);
+    game.setHeld("Armor_Adult_Normal", 1);
+    assert.equal(game.confirmEquipment("Armor_Adult_Normal"), false);
+    assert.ok(game.confirmEquipment(sword));
+    assert.ok(game.confirmEquipment(shield));
+    await game.frames(1);
+    assert.deepEqual([game.flag(w), game.flag(s)], ["", ""]);
+    assert.ok(game.confirmEquipment(sword));
+    assert.ok(game.confirmEquipment(next));
+    await game.frames(1);
+    assert.deepEqual([game.flag(w), game.flag(s)], [sword, next]);
+    assert.deepEqual(game.logs.map((l) => l.text).filter((t) => t.startsWith("card ")), [
+      `card weapon ${sword} ${sword}`, `card shield ${shield} ${shield}`,
+      `card weapon ${sword} null`, `card shield ${next} null`,
+    ]);
+  },
+  "default adult tunic": async (game, assert) => {
+    const normal = "Armor_Adult_Normal", goron = "Armor_Adult_Goron", zora = "Armor_Adult_Zora";
+    game.allowEquipmentCards().enterMap("test-field", { age: "adult" })
+      .setHeld(normal, 1).setHeld(goron, 1).setHeld(zora, 1).setEquipment("tunic", goron);
+    await game.frames(2);
+    game.menu.openPause("equipment");
+    assert.ok(game.confirmEquipment(normal), "an adult can choose the default tunic");
+    await game.frames(1);
+    assert.equal(game.flag("PlayerStatus.EquipArmor"), "");
+    assert.ok(game.confirmEquipment(zora));
+    await game.frames(1);
+    assert.equal(game.flag("PlayerStatus.EquipArmor"), zora);
+    assert.deepEqual(game.logs.map((l) => l.text).filter((t) => t.startsWith("card ")), [
+      `card tunic ${normal} ${goron}`, `card tunic ${zora} null`,
+    ]);
+  },
+  "stale": async (game, assert) => {
+    await enter(game);
+    game.menu.openPause("equipment");
+    assert.ok(game.confirmEquipment(sword));
+    game.menu.closePause().openPause("equipment");
+    assert.ok(game.confirmEquipment(shield));
+    assert.ok(game.confirmEquipment(next));
+    await game.frames(1);
+    assert.deepEqual([game.flag(w), game.flag(s)], [sword, next]);
+    assert.ok(game.confirmEquipment(next));
+    game.setEquipment("shield", shield);
+    await game.frames(1);
+    assert.equal(game.flag(s), shield);
+    assert.ok(game.confirmEquipment(sword));
+    game.revoke("state.write");
+    await game.frames(1);
+    assert.equal(game.flag(w), sword);
+  },
+  "a regrant cannot revive a previous request": async (game, assert) => {
+    await enter(game);
+    game.menu.openPause("equipment");
+    assert.ok(game.confirmEquipment(shield));
+    game.revoke("state.write").grant("state.write");
+    await game.frames(1);
+    assert.equal(game.flag(s), shield);
+    assert.ok(game.confirmEquipment(shield));
+    await game.frames(1);
+    assert.equal(game.flag(s), shield);
+    items.setClearOnReselect("shield", true);
+    assert.ok(game.confirmEquipment(shield));
+    await game.frames(1);
+    assert.equal(game.flag(s), "", "the runner can make a new request with the restored grant");
+  },
+  "stopping restores an unsaved clear after leaving Equipment": async (game, assert) => {
+    await enter(game);
+    game.saveGame(0);
+    game.menu.openPause("equipment");
+    assert.ok(game.confirmEquipment(shield));
+    await game.frames(1);
+    assert.equal(game.flag(s), "");
+    game.menu.closePause();
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(s), shield);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write", "items.read", "ui.hud"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (6, 0, 0), "{r:#?}");
+}
+
+#[test]
+fn equipment_cards_undo_a_clear_that_followed_an_autosave_request() {
+    use api::storage::Note;
+    use game_core::locations::Location;
+    use host_sys::{call::CallResult, fake};
+
+    // Let the save finish after a real confirmation has run through Services. A guard
+    // waiting for all autosaves would skip the clear. Marking it saved or omitting the
+    // journal write would leave the shield unequipped after the requester stopped.
+    let s = a_mod(
+        "equipment-save-order",
+        r#"import * as items from "longshot/items";
+import log from "longshot/log";
+items.equipmentConfirmed.on(() => log.info("accepted"));
+items.setClearOnReselect("shield", true);"#,
+        r#"import log from "longshot/log";
+export default { "during autosave": async (game, assert) => {
+    const shield = "Weapon_Shield_Deku", slot = "PlayerStatus.EquipShield";
+    game.allowEquipmentCards().enterMap("test-field", { age: "child" })
+      .setHeld(shield, 1).setEquipment("shield", shield);
+    await game.frames(2);
+    game.saveGame(0);
+    game.menu.openPause("equipment");
+    log.info("save requested");
+    await game.frames(1);
+    assert.ok(game.confirmEquipment(shield));
+    await game.frames(1);
+    const confirmations = () => game.logs.filter(l => l.text === "accepted").length;
+    assert.equal(confirmations(), 1);
+    assert.equal(game.flag(slot), shield, "a save note arrived during eligibility");
+    await game.frames(1);
+    assert.equal(game.flag(slot), "");
+    assert.equal(confirmations(), 1, "retry only the write");
+    log.info("save finished");
+    await game.frames(2);
+    game.menu.closePause();
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(slot), shield);
+} };"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write", "items.read", "ui.hud"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let text =
+        api::manifest::file::read(s.path(), usize::MAX).expect("read").expect("a mod.toml").json().expect("json");
+    let manifest = Arc::new(api::manifest::parse(&text, api::manifest::Reader::Player).expect("a manifest"));
+    let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = std::fs::canonicalize(s.path()).expect("the folder");
+    let mut session = session::Session::new(&root, manifest);
+    let notes = session.services().storage.borrow().notes();
+    let mut sent = Vec::new();
+    let report = session
+        .run(find_tests(&root), None, 0, &mut |line| {
+            if line.ends_with("save requested") {
+                sent.push(Note::Request);
+                notes.note(Note::Request);
+                // Stage the save inside the first eligibility query, after save_frame
+                // and before the clear. The next frame must retry the same decision.
+                let during = notes.clone();
+                let first = std::cell::Cell::new(true);
+                fake::add_function(Location::items_shortcutAllowed.addr(), move |_| {
+                    if first.replace(false) {
+                        during.note(Note::Staged(0));
+                    }
+                    CallResult { x0: 1, ..Default::default() }
+                });
+            } else if line.ends_with("save finished") {
+                sent.push(Note::Written(0));
+                notes.note(Note::Written(0));
+            }
+        })
+        .expect("a run");
+    assert_eq!(report["tests"][0]["status"], "passed", "{report}");
+    assert_eq!(sent, [Note::Request, Note::Written(0)]);
+}
+
+#[test]
 fn native_hud_actions_restore_unsaved_changes_and_preserve_later_game_state() {
     let s = a_mod(
         "native-hud-undo",

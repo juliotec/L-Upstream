@@ -78,6 +78,28 @@ fn site(name: &str, context: &mut Ctx) -> i32 {
 }
 
 impl World {
+    /// Simulate the Equipment page accepting a valid choice. A switch updates the fake game's
+    /// assignment normally. A reselect leaves it alone until any registered action is processed.
+    pub(crate) fn confirm_equipment(&mut self, item: &str) -> Option<game_core::gear::cards::Card> {
+        let child = game_core::state::read()?.child?;
+        let (index, assignment) = if item == "Armor_Adult_Normal" {
+            // This card resets the tunic slot. It is not a Quick Select entry.
+            (!child && owns(item)).then_some((2, ""))?
+        } else {
+            let index = equipment_slot(item)?;
+            if !allowed(item, child) {
+                return None;
+            }
+            (index, item)
+        };
+        let slot = game_core::gear::Slot::ALL[index];
+        let card = game_core::gear::cards::Card::from_test_menu(slot, item)?;
+        if card.selection().1.unwrap_or_default() != assignment {
+            self.set_equipment(index, assignment, true);
+        }
+        Some(card)
+    }
+
     fn native_function(&mut self, location: Location, run: impl Fn(&[u64]) -> u64 + 'static) -> u64 {
         let address = self.method(location);
         fake::add_function(address, move |args| CallResult { x0: run(args), ..Default::default() });

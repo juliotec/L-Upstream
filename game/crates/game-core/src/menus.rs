@@ -620,6 +620,17 @@ fn pause_page(button: u64) -> Option<&'static pause_pages::StockPage> {
     pause_pages::by_layout(&page_name(pane_owner(button)))
 }
 
+/// Confirm the live screen's focused layout independently of the registered category.
+fn stock_focused(screen: u64, page: PageId) -> bool {
+    screen != 0
+        && peek64(screen) == layout::PAUSE_BODY_VTABLE
+        && layout::SCREEN_FOCUSED
+            .read_ptr(screen)
+            .and_then(|entry| layout::ENTRY_BUTTON.read_ptr(entry))
+            .and_then(pause_page)
+            .is_some_and(|body| body.id == page)
+}
+
 #[derive(Clone, Copy)]
 enum HitScope {
     Screen,

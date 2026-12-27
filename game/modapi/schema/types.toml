@@ -196,6 +196,17 @@ values = [
 ]
 
 [[record]]
+name = "EquipmentConfirmation"
+since = "0.1"
+doc = "An accepted Equipment card. Selectors and assignments use the game's actor names."
+fields = [
+  { name = "frame", type = "int", doc = "The frame receiving the confirmation." },
+  { name = "slot", type = "EquipmentSlot", doc = "The slot of the accepted card." },
+  { name = "item", type = "string", doc = "What the player selected." },
+  { name = "was", type = "string?", doc = "What was assigned to this slot before the action, null if empty." },
+]
+
+[[record]]
 name = "EquipmentChangedEvent"
 since = "0.1"
 doc = """What `items.equipmentChanged` reports for one slot. Swords, shields and tunics report the equipped item. \

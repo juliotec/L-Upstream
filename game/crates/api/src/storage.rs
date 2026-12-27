@@ -300,6 +300,14 @@ pub(crate) enum ItemSave {
     PendingLoad(u64),
 }
 
+/// Whether a confirmed card can still make a native change in its original playthrough.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EquipmentWrite {
+    Ready,
+    WaitForSaveFrame,
+    Stale,
+}
+
 /// The most slot changes kept between two reads of them (more are dropped, oldest first).
 const SLOT_CHANGES: usize = 64;
 
@@ -2027,6 +2035,27 @@ impl Storage {
         queue.pending.is_empty().then(game_core::items::observation)
     }
 
+    /// Order an equipment change against worker requests immediately before calling the game.
+    /// A request already processed by `save_asked` owns its snapshot, so the file may still be
+    /// writing. Let the next storage frame process new save notes. Never wait through a load
+    /// or account change, and never hold the notes lock over the call into the game.
+    pub(crate) fn equipment_write(&self) -> EquipmentWrite {
+        if self.lock().unknown_load {
+            return EquipmentWrite::Stale;
+        }
+        let notes = self.notes.queue();
+        if notes.displaced_load.is_some()
+            || notes.displaced_mount.is_some()
+            || notes.pending.iter().any(|q| q.note.is_load() || matches!(q.note, Note::Mount(_)))
+        {
+            EquipmentWrite::Stale
+        } else if notes.pending.is_empty() {
+            EquipmentWrite::Ready
+        } else {
+            EquipmentWrite::WaitForSaveFrame
+        }
+    }
+
     pub(crate) fn grant_save_pending(&self) -> bool {
         {
             let s = self.lock();
@@ -3641,6 +3670,48 @@ mod tests {
             let saved = disk.text("/u/modstore/save/0001/slot_05/a~b.json").unwrap();
             assert!(saved.contains(&format!("\"k\":{want}")), "closed {late} ns past the wait: {saved}");
         }
+    }
+
+    #[test]
+    fn an_equipment_change_after_the_request_belongs_to_the_next_save() {
+        use crate::call::ModId;
+        use crate::journal::{NativeChange, NativeWrite, Write};
+        use game_core::gear::{Assignment, Slot};
+
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.watch(&main);
+        let id = ModId::new("a/mod");
+        let notes = s.notes();
+        notes.note(Note::Read(0));
+        assert_eq!(s.equipment_write(), EquipmentWrite::Stale);
+        at(&mut s, &main, &mut j, 0);
+        notes.note(Note::Request);
+        assert_eq!(s.equipment_write(), EquipmentWrite::WaitForSaveFrame);
+        at(&mut s, &main, &mut j, SECOND);
+        assert!(s.grant_save_pending());
+        assert_eq!(s.equipment_write(), EquipmentWrite::Ready);
+        let gear = |actor: &str| Assignment { age: 0, slot: Slot::Shield, actor: actor.to_owned(), worn: false };
+        let change = NativeChange { before: gear("Weapon_Shield_Hylian"), after: gear("") };
+        j.write(&main, &id, Write::Native(NativeWrite::Equipment(change)));
+        notes.note(Note::Staged(0));
+        notes.note(Note::Written(0));
+        assert_eq!(s.equipment_write(), EquipmentWrite::WaitForSaveFrame);
+        at(&mut s, &main, &mut j, 2 * SECOND);
+        assert_eq!(s.equipment_write(), EquipmentWrite::Ready);
+        assert_eq!((j.count(&id).saved, j.count(&id).unsaved), (0, 1));
+        notes.note(Note::Request);
+        notes.note(Note::Staged(0));
+        notes.note(Note::Written(0));
+        at(&mut s, &main, &mut j, 3 * SECOND);
+        assert_eq!((j.count(&id).saved, j.count(&id).unsaved), (1, 0));
+        notes.note(Note::UnknownLoad);
+        assert_eq!(s.equipment_write(), EquipmentWrite::Stale);
+        at(&mut s, &main, &mut j, 4 * SECOND);
+        assert_eq!(s.equipment_write(), EquipmentWrite::Stale);
     }
 
     /// F13: the pause menu's Save comes with no request. Past an earlier request's wait (one the save manager held back),

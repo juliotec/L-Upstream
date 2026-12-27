@@ -1055,6 +1055,10 @@ declare module "longshot/testing" {
      *  nothing; for the accessory and the boots, `worn` (true when left out) whether it is on. items.equipmentChanged
      *  tells the change at the next frame. */
     setEquipment(slot: EquipmentSlot, item: string | null, options?: { worn?: boolean }): this;
+    /** Give the fake game the stock Equipment page's accepted-card hooks before starting the mod. */
+    allowEquipmentCards(): this;
+    /** Confirm a known, owned, eligible card on the open Equipment page. False when refused. */
+    confirmEquipment(item: string): boolean;
     /** Whether Link's lock-on is held invalid now (a mod's `player.blockLockOn`), as the game reads it: from the frame
      *  after the block, a lock-on that stood (setTarget) ends, none starts, and Navi attends to nothing
      *  (setAttention). */
