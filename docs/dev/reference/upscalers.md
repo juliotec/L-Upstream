@@ -844,6 +844,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `RX_VK_DLSSG_LAYER=0`, `RX_VK_DLSSG_LAYER_CSV=<file>`, `RX_VK_DLSSG_RECT=0` | Without Longshot's layer under Streamline (so no toggle); what the layer sees, in a file; DLSS-G given the whole swapchain image, bars included (as even on the RTX 4090, 0.8 ms more latency) |
 | `RX_VK_DLSSG_HUDLESS=0` | DLSS-G given the swapchain image alone, without the picture from before the HUD (**The HUD**), as before #1075's for Streamline |
 | `RX_VK_FSR_FG_HUDLESS=0`, `RX_VK_FSR_FG_HUD_LAYER=0`, `RX_VK_FSR_FG_HUD=0` | A/B the HUD handling |
+| `RX_VK_TEMPORAL_FAST=0` | Disable generation-stamped turf tables, 1/600-frame turf/meshcap stats sampling (1-workgroup meshcap count pass), and narrowed `meshcap_clear` barriers; restore per-frame fills, per-frame stats, and `ALL_COMMANDS_BIT` barriers |
 
 ## Tools and checks
 

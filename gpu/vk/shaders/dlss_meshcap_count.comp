@@ -31,7 +31,7 @@ void main() {
     const uint i = gl_GlobalInvocationID.x;
     const uint slots = min(a.w[kCounterA], pc.max_slots);
     if (i == 0u) a.w[kInstances] = slots;
-    if (i >= slots) return;
+    if (pc.pad != 0u || i >= slots) return;
     atomicAdd(a.w[kStats], 1u);
     const uint sa = pc.slots_a + i * kSlotWordsA;
     const uint key = a.w[sa], vertices = min(a.w[sa + 1u], kCorners);

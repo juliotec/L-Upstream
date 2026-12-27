@@ -126,6 +126,7 @@
 #include "shaders/mako_scale_comp_spv.h"
 #include "shaders/mako_scale_rgba_comp_spv.h"
 #include "reshade/fx_runtime.h"
+#include "vk_gprof.h"   // (RX_VK_PASS_TIMING=1: GPU timestamps for the temporal chain's passes)
 #include "vk_reactive.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
@@ -468,8 +469,11 @@ struct State {
     } turf_tables[2], turf_work;
     int turf_at = 0;                 // (this frame's table)
     uint32_t turf_slots = 0;         // (the tables' slots, as a power of two: dlss_turf::slots_for; 0: no tables yet)
+    dlss_turf::GenState turf_gen{};  // (RX_VK_TEMPORAL_FAST: 1..255 generation counter and epoch-wrap clear flags)
+    bool turf_window_sampled = false;   // (RX_VK_TEMPORAL_FAST: one paired frame sampled per kCaptureTell window)
     bool turf_tried = false;
     Upload turf_counts[6];
+    bool turf_counts_valid[6]{};
     int turf_counts_at = 0;
     // (RX_VK_VRS=adaptive) Latest frame's prep inputs (color, optional motion) for vrs_mask.comp.
     TemporalVrsInputs vrs_in{};
@@ -515,6 +519,8 @@ struct State {
     VkPipelineLayout meshcap_count_layout = VK_NULL_HANDLE;
     VkPipeline meshcap_count = VK_NULL_HANDLE;
     Upload meshcap_stats[6];
+    bool meshcap_stats_valid[6]{};
+    bool meshcap_window_sampled = false;   // (RX_VK_TEMPORAL_FAST: one valid frame sampled per kCaptureTell window)
     int meshcap_stats_at = 0;
     uint64_t meshcap_sum[dlss_meshcap::kStatWords]{}, meshcap_sum_frames = 0;
     // (since the last status line: the poses taken as their draws read them, and those copied from the game's memory at the
@@ -1162,6 +1168,7 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
     std::memcpy(head + 16, before, 64);
     head[32] = cam.jitter[0], head[33] = cam.jitter[1], head[34] = (float)rw, head[35] = (float)rh;
     flush_mapped(u.memory, dlss_actor::kHeadWords * 4);
+    GprofSpan gp(cmd, "actor_motion");
     stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                   VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                   VK_ACCESS_2_SHADER_READ_BIT);   // (the poses copied)
@@ -1491,6 +1498,7 @@ int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t
     std::memset(head, 0, dlss_actor::kHeadWords * 4);
     head[32] = cam.jitter[0], head[33] = cam.jitter[1], head[34] = (float)rw, head[35] = (float)rh;
     flush_mapped(u.memory, dlss_actor::kHeadWords * 4);
+    GprofSpan gp(cmd, "capture_motion");
     stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT, VK_ACCESS_2_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
                   VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);   // (the captures written)
     // (the motion image: actor motion's pass drew into it just before, and this pass loads it and draws over it)
@@ -1639,8 +1647,21 @@ bool turf_tables_fit(State& s, uint32_t want) {
         s.turf_tables[i] = made[i];
     }
     s.turf_slots = want, s.turf_then_frame = 0;
+    s.turf_gen.reset();
+    s.turf_window_sampled = false;
     logf("vk: upscaler: turf motion: 2 tables of %llu MB made (2^%u slots)", (unsigned long long)(dlss_turf::table_bytes(want) >> 20), want);
     return true;
+}
+
+/// RX_VK_TEMPORAL_FAST (default on): generation-stamped turf tables, per-window stats sampling, and narrowed
+/// meshcap_clear barriers. Placed outside the top env_dlss() block so dlssg_shutdown's cut stays standalone.
+static bool temporal_fast() {
+    static const bool on = [] {
+        const bool v = env_on_or("RX_VK_TEMPORAL_FAST", 1);
+        if (!v) logf("vk: upscaler: temporal fast path off (RX_VK_TEMPORAL_FAST=0)");
+        return v;
+    }();
+    return on;
 }
 
 /// What a noted turf draw's blades go by (dlss_turf::Frame)
@@ -1686,59 +1707,77 @@ int turf_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uin
         settings_start().dlss_actor_tolerance > 0 ? (uint32_t)(settings_start().dlss_actor_tolerance - 1) : 64u;
     const State::TurfBuffer& table_now = s.turf_tables[s.turf_at];
     const State::TurfBuffer& table_then = s.turf_tables[s.turf_at ^ 1];
-    vkCmdFillBuffer(cmd, table_now.buffer, 0, table_bytes, 0);
-    vkCmdFillBuffer(cmd, s.turf_work.buffer, 0, dlss_turf::kWorkBytes, 0);
-    stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.turf_keys);
+    const bool fast = temporal_fast();
+    const bool want_stats = !fast || (!s.turf_window_sampled && pair);
+    uint32_t gen_now = 0;
+    bool clear_table = true;
+    if (fast) {
+        clear_table = s.turf_gen.advance(s.turf_at);
+        gen_now = s.turf_gen.gen;
+    }
     std::vector<TurfPush> pushes;
     std::array<std::array<TurfDraw, dlss_turf::kPoolsMost>, 2> kept{};
     uint32_t of_kind[2] = {0, 0};   // (each kind's pools so far this frame: the next one's order; kPoolsMost at most)
     size_t to_draw = 0;
-    for (size_t n = 0; n < picked.size(); n++) {
-        const TurfDraw& t = noted[picked[n]];
-        const uint32_t kind = t.type & 1, order = of_kind[kind]++;
-        const TurfDraw& was = s.turf_then[kind][order];
-        const dlss_turf::Frame goes = turf_frame_of(t), went = turf_frame_of(was);
-        TurfPush p = dlss_turf::push(goes, pair && was.pool ? &went : nullptr, (uint32_t)n, s.turf_slots, sw);
-        p.records_at = t.records_at, p.count_at = t.count_at, p.capacity = t.capacity, p.type = t.type;
-        p.cut = t.cut, p.tolerance = tolerance;
-        to_draw += (p.mode & dlss_turf::kPaired) != 0;
-        if (!scene[picked[n]]) s.turf_off_scene++;
-        const VkDescriptorBufferInfo bi[5] = {{t.records, t.records_offset, t.records_range},
-                                              {t.header, t.header_offset, t.header_range},
-                                              {table_now.buffer, 0, table_bytes},
-                                              {table_then.buffer, 0, table_bytes},
-                                              {s.turf_work.buffer, 0, dlss_turf::kWorkBytes}};
-        VkWriteDescriptorSet w[5]{};
-        for (uint32_t i = 0; i < 5; i++) {
-            w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[i].pBufferInfo = &bi[i];
+    {
+        GprofSpan gp(cmd, "dlss_turf_keys");
+        if (clear_table) vkCmdFillBuffer(cmd, table_now.buffer, 0, table_bytes, 0);
+        vkCmdFillBuffer(cmd, s.turf_work.buffer, 0, dlss_turf::kWorkBytes, 0);
+        stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.turf_keys);
+        for (size_t n = 0; n < picked.size(); n++) {
+            const TurfDraw& t = noted[picked[n]];
+            const uint32_t kind = t.type & 1, order = of_kind[kind]++;
+            const TurfDraw& was = s.turf_then[kind][order];
+            const dlss_turf::Frame goes = turf_frame_of(t), went = turf_frame_of(was);
+            TurfPush p = dlss_turf::push(goes, pair && was.pool ? &went : nullptr, (uint32_t)n, s.turf_slots, sw);
+            p.records_at = t.records_at, p.count_at = t.count_at, p.capacity = t.capacity, p.type = t.type;
+            p.cut = t.cut, p.tolerance = tolerance;
+            p.mode |= (want_stats ? dlss_turf::kWantStats : 0u) | ((gen_now & 0xffu) << 24);
+            to_draw += (p.mode & dlss_turf::kPaired) != 0;
+            if (!scene[picked[n]]) s.turf_off_scene++;
+            const VkDescriptorBufferInfo bi[5] = {{t.records, t.records_offset, t.records_range},
+                                                  {t.header, t.header_offset, t.header_range},
+                                                  {table_now.buffer, 0, table_bytes},
+                                                  {table_then.buffer, 0, table_bytes},
+                                                  {s.turf_work.buffer, 0, dlss_turf::kWorkBytes}};
+            VkWriteDescriptorSet w[5]{};
+            for (uint32_t i = 0; i < 5; i++) {
+                w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[i].pBufferInfo = &bi[i];
+            }
+            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.turf_keys_layout, 0, 5, w);
+            vkCmdPushConstants(cmd, s.turf_keys_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof p, &p);
+            vkCmdDispatch(cmd, (t.capacity + 63) / 64, 1, 1);
+            kept[kind][order] = t;
+            pushes.push_back(p);
         }
-        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.turf_keys_layout, 0, 5, w);
-        vkCmdPushConstants(cmd, s.turf_keys_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof p, &p);
-        vkCmdDispatch(cmd, (t.capacity + 63) / 64, 1, 1);
-        kept[kind][order] = t;
-        pushes.push_back(p);
-    }
-    // (the table, the counts and the draws' arguments written: the draw reads them, and the counts are copied out)
-    stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
-    {   // (the counts, for the log: read back from the ring's oldest copy, six frames on, then this frame's copied into it)
-        State::Upload& c = s.turf_counts[s.turf_counts_at];
-        s.turf_counts_at = (s.turf_counts_at + 1) % (int)(sizeof s.turf_counts / sizeof s.turf_counts[0]);
-        if (c.buffer) {
-            invalidate_mapped(c.memory, dlss_turf::kCountWords * 4);
-            const uint32_t* w = (const uint32_t*)c.map;
-            for (int k = 0; k < 7; k++) s.turf_sum[k] += w[k];
-            s.turf_read++;
-        } else if (!create_buffer_cached(dlss_turf::kCountWords * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, c.buffer, c.memory, &c.map)) {
-            c = {};
-        }
-        if (c.buffer) {
-            const VkBufferCopy region{0, 0, dlss_turf::kCountWords * 4};
-            vkCmdCopyBuffer(cmd, s.turf_work.buffer, c.buffer, 1, &region);
+        // (the table, the counts and the draws' arguments written: the draw reads them, and the counts are copied out)
+        stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+        {   // (the counts, for the log: read back from the ring's oldest copy, six frames on, then this frame's copied into it)
+            const int idx = s.turf_counts_at;
+            State::Upload& c = s.turf_counts[idx];
+            s.turf_counts_at = (idx + 1) % (int)(sizeof s.turf_counts / sizeof s.turf_counts[0]);
+            if (c.buffer && s.turf_counts_valid[idx]) {
+                invalidate_mapped(c.memory, dlss_turf::kCountWords * 4);
+                const uint32_t* w = (const uint32_t*)c.map;
+                for (int k = 0; k < 7; k++) s.turf_sum[k] += w[k];
+                s.turf_read++;
+                s.turf_counts_valid[idx] = false;
+            }
+            if (want_stats) {
+                if (!c.buffer && !create_buffer_cached(dlss_turf::kCountWords * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, c.buffer, c.memory, &c.map))
+                    c = {};
+                if (c.buffer) {
+                    const VkBufferCopy region{0, 0, dlss_turf::kCountWords * 4};
+                    vkCmdCopyBuffer(cmd, s.turf_work.buffer, c.buffer, 1, &region);
+                    s.turf_counts_valid[idx] = true;
+                    s.turf_window_sampled = true;
+                }
+            }
         }
     }
     s.turf_frames++, s.turf_pools += picked.size();
@@ -1756,6 +1795,7 @@ int turf_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uin
              s.turf_sum[0] / n, s.turf_sum[1] / n, s.turf_sum[2] / n, s.turf_sum[3] / n, s.turf_sum[6] / n, s.turf_sum[4] / n,
              s.turf_sum[5] / n);
         s.turf_pools = s.turf_drawn = s.turf_unpaired = s.turf_off_scene = s.turf_read = s.turf_two_of_a_kind = 0;
+        s.turf_window_sampled = false;
         for (auto& v : s.turf_sum) v = 0;
     }
     // (this frame's table and what its blades went by are the next frame's "before")
@@ -1769,6 +1809,7 @@ int turf_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uin
             u = {}, to_draw = 0;
     }
     if (to_draw) {
+        GprofSpan gp(cmd, "dlss_turf_fill");
         // (the cameras' block, as actor motion's: this frame's camera with its jitter, the frame before's without)
         float* head = (float*)u.map;
         std::memcpy(head, cam.current, 64);
@@ -1815,10 +1856,14 @@ int turf_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uin
         vkCmdEndRendering(cmd);
         s.turf_drawn += (uint64_t)drawn;
     }
-    // (the tables and the work buffer read here are filled again by the next frame's pass: that waits for these reads)
-    stage_barrier(cmd, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT,
-                  VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    // (the tables and the work buffer read/written here are filled/written again by the next frame's pass)
+    stage_barrier(cmd,
+                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
+                      (fast ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : 0),
+                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                      (fast ? VK_ACCESS_2_SHADER_WRITE_BIT : 0),
+                  VK_PIPELINE_STAGE_2_TRANSFER_BIT | (fast ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : 0),
+                  VK_ACCESS_2_TRANSFER_WRITE_BIT | (fast ? VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT : 0));
     return drawn;
 }
 
@@ -1961,12 +2006,15 @@ int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, 
     const uint64_t frame = texture_frame_no();
     int drawn = 0;
     const int at = (int)(frame & 1);
+    const bool fast = temporal_fast();
     float reproject[16];
     const bool used = !s.meshcap_clean[at] && s.meshcap_used[at] == frame;
     if (used && dlss_meshcap::history_fits(history, last, frame) && dlss_math::reprojection(cam.current, before, reproject)) {
+        const bool want_stats = !fast || !s.meshcap_window_sampled;
         State::Upload& u = s.meshcap_uploads[s.meshcap_upload_at];
         s.meshcap_upload_at = (s.meshcap_upload_at + 1) % (int)(sizeof s.meshcap_uploads / sizeof s.meshcap_uploads[0]);
         if (u.buffer || create_buffer_cached(dlss_actor::kHeadWords * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, u.buffer, u.memory, &u.map)) {
+            GprofSpan gp(cmd, "meshcap");
             float* head = (float*)u.map;
             std::memset(head, 0, dlss_actor::kHeadWords * 4);
             head[32] = cam.jitter[0], head[33] = cam.jitter[1], head[34] = (float)rw, head[35] = (float)rh;
@@ -1992,28 +2040,36 @@ int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, 
                 dlss_meshcap::CountPush c;
                 c.arena = p.arena, c.slots_a = p.slots_a, c.slots_b = p.slots_b, c.map = p.map;
                 c.max_slots = dlss_meshcap::kLayout.max_slots, c.half_w = 0.5f * (float)rw, c.half_h = 0.5f * (float)rh, c.limit = limit;
+                c.pad = want_stats ? 0u : 1u;
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.meshcap_count);
                 vkCmdPushConstants(cmd, s.meshcap_count_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof c, &c);
-                vkCmdDispatch(cmd, (dlss_meshcap::kLayout.max_slots + 63) / 64, 1, 1);
+                if (want_stats) vkCmdDispatch(cmd, (dlss_meshcap::kLayout.max_slots + 63) / 64, 1, 1);
+                else vkCmdDispatch(cmd, 1, 1, 1);
                 // (its counts, copied out next, and the draw's instance count, read by the draw below)
                 stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                               VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                               VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-                State::Upload& h = s.meshcap_stats[s.meshcap_stats_at];
-                s.meshcap_stats_at = (s.meshcap_stats_at + 1) % (int)(sizeof s.meshcap_stats / sizeof s.meshcap_stats[0]);
-                if (h.buffer) {
+                const int idx = s.meshcap_stats_at;
+                State::Upload& h = s.meshcap_stats[idx];
+                s.meshcap_stats_at = (idx + 1) % (int)(sizeof s.meshcap_stats / sizeof s.meshcap_stats[0]);
+                if (h.buffer && s.meshcap_stats_valid[idx]) {
                     invalidate_mapped(h.memory, dlss_meshcap::kTrash * 4);
                     const uint32_t* w = (const uint32_t*)h.map;
                     for (uint32_t k = 0; k < dlss_meshcap::kStatWords; k++)
                         s.meshcap_sum[k] = k + 1 == dlss_meshcap::kStatWords ? std::max<uint64_t>(s.meshcap_sum[k], w[dlss_meshcap::kStats + k])
                                                                                : s.meshcap_sum[k] + w[dlss_meshcap::kStats + k];
                     s.meshcap_sum_frames++;
-                } else if (!create_buffer_cached(dlss_meshcap::kTrash * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, h.buffer, h.memory, &h.map)) {
-                    h = {};
+                    s.meshcap_stats_valid[idx] = false;
                 }
-                if (h.buffer) {
-                    const VkBufferCopy region{0, 0, dlss_meshcap::kTrash * 4};
-                    vkCmdCopyBuffer(cmd, s.meshcap_arenas[at].buffer, h.buffer, 1, &region);
+                if (want_stats) {
+                    if (!h.buffer && !create_buffer_cached(dlss_meshcap::kTrash * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, h.buffer, h.memory, &h.map))
+                        h = {};
+                    if (h.buffer) {
+                        const VkBufferCopy region{0, 0, dlss_meshcap::kTrash * 4};
+                        vkCmdCopyBuffer(cmd, s.meshcap_arenas[at].buffer, h.buffer, 1, &region);
+                        s.meshcap_stats_valid[idx] = true;
+                        s.meshcap_window_sampled = true;
+                    }
                 }
             }
             stage_barrier(cmd, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -2050,12 +2106,31 @@ int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, 
     bool clears = false;
     for (int i = 0; i < 2; i++) clears |= !s.meshcap_clean[i] && (i == at || s.meshcap_used[i] != frame);
     if (clears) {
-        stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        for (int i = 0; i < 2; i++)
-            if (!s.meshcap_clean[i] && (i == at || s.meshcap_used[i] != frame)) meshcap_clear(cmd, s, i);
-        stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                      VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+        GprofSpan gp(cmd, "meshcap_clear");
+        if (fast) {
+            const VkPipelineStageFlags2 mesh_stages =
+                dev.mesh_shader ? (VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT) : 0;
+            stage_barrier(cmd,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
+                              VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | mesh_stages,
+                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                              VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            for (int i = 0; i < 2; i++)
+                if (!s.meshcap_clean[i] && (i == at || s.meshcap_used[i] != frame)) meshcap_clear(cmd, s, i);
+            stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
+                              VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | mesh_stages,
+                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                              VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        } else {
+            stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            for (int i = 0; i < 2; i++)
+                if (!s.meshcap_clean[i] && (i == at || s.meshcap_used[i] != frame)) meshcap_clear(cmd, s, i);
+            stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+        }
     }
     if (++s.meshcap_frames % kCaptureTell == 0) {
         const double f = s.meshcap_sum_frames ? (double)s.meshcap_sum_frames : 1.0;
@@ -2070,6 +2145,7 @@ int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, 
              m[0] / f, m[1] / f, m[2] / f, m[3] / f, m[4] / f, m[5] / f, m[6] / f, m[7] / f, m[8] / 16.0,
              dlss_meshcap::limit_of(getenv("RX_VK_DLSS_MESHCAP_LIMIT")));
         s.meshcap_runs = s.meshcap_drawn = s.meshcap_unpaired = s.meshcap_dirty = s.meshcap_later = 0;
+        s.meshcap_window_sampled = false;
         for (auto& v : s.meshcap_sum) v = 0;
         s.meshcap_sum_frames = 0;
     }
@@ -3129,6 +3205,7 @@ void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view
     full_barrier(cmd);   // (the scene's colour and depth, written before)
     texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     {
+        GprofSpan gp(cmd, "dlss_prep");
         const VkDescriptorImageInfo info[5] = {{s.point, in_view, VK_IMAGE_LAYOUT_GENERAL},
                                                {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
@@ -3413,6 +3490,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     const VkPipelineLayout out_layout = rgba ? s.out_rgba_layout : hdr ? s.out_hdr_layout : s.out_layout;
 
     const auto prep = [&] {
+        GprofSpan gp(cmd, "dlss_prep");
         const VkDescriptorImageInfo info[5] = {{s.point, in_view, VK_IMAGE_LAYOUT_GENERAL},
                                                {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
@@ -3536,6 +3614,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     if (!async_moved && !fuse_out && dlss_nr_chain(cmd, f, hdr, nr_picture)) final_picture = nr_picture;   // (else on the compute queue, behind DLSS)
     checkpoint_mark(cmd, key, 'o');
     const auto output_pass = [ow, oh, sampler = native ? s.linear : s.point, final_picture, out_view = out_view, out_pipe, out_layout](VkCommandBuffer cmd) {
+        GprofSpan gp(cmd, "dlss_out");
         const int32_t opc[2] = {(int32_t)ow, (int32_t)oh};
         const VkDescriptorImageInfo info[2] = {{sampler, final_picture.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, out_view, VK_IMAGE_LAYOUT_GENERAL}};

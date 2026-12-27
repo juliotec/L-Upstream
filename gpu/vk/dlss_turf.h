@@ -143,10 +143,35 @@ struct Push {
     float cut = 0;             // (the pre-pass's alpha cut on the blade's outline; 0: none)
     uint32_t tolerance = 0;    // (the steps a blade may be off the scene's depth and still be drawn)
     float reach = 0;           // (Switch::reach)
-    uint32_t mode = 0;         // (kShow, kPaired, the pool's number in the frame from bit 8, the table's slots from bit 16)
+    uint32_t mode = 0;         // (kShow, kPaired, kWantStats, the pool's number in the frame from bit 8, the table's slots from bit 16, generation 1..255 from bit 24)
 };
 static_assert(sizeof(Push) == 112, "dlss_turf.glsl's push constants");
-constexpr uint32_t kShow = 1, kPaired = 2;
+constexpr uint32_t kShow = 1, kPaired = 2, kWantStats = 4;
+
+/// 8-bit generation stamping inside a table slot's first word (when RX_VK_TEMPORAL_FAST is on): bits 23..30 hold
+/// generation 1..255 (0: empty or legacy full-clear 31-bit tag), bits 0..22 hold the hash tag (22 varying bits with
+/// turf_key's `| 1u`), and bit 31 is kShared. Matches shaders/dlss_turf.glsl.
+constexpr uint32_t kGenShift = 23u, kGenMask = 0x7f800000u, kGenTagBits = 0x007fffffu;
+constexpr uint32_t kTagBits = 0x7fffffffu, kShared = 0x80000000u;
+
+/// Tracks the 1..255 generation counter and one-time epoch-wrap clears for the two ping-pong turf tables.
+struct GenState {
+    uint32_t gen = 0;
+    bool need_clear[2]{true, true};
+    constexpr void reset() { gen = 0, need_clear[0] = need_clear[1] = true; }
+    constexpr uint32_t prev() const { return gen == 0u ? 0u : (gen == 1u ? 255u : gen - 1u); }
+    /// Advances generation 1..255 (wrapping 255 -> 1 and scheduling a one-time clear of both tables), returning
+    /// whether table `at` must be cleared before writing this frame's generation.
+    constexpr bool advance(int at) {
+        if (++gen > 255u) {
+            gen = 1u;
+            need_clear[0] = need_clear[1] = true;
+        }
+        const bool clear = need_clear[at & 1];
+        need_clear[at & 1] = false;
+        return clear;
+    }
+};
 
 /// A pool's push constants: what its blades go by now, and what the same kind of blade went by the frame before
 /// (then: null when that frame's table cannot be paired with, or had no draw of the kind; this frame's then stand

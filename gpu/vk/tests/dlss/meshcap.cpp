@@ -292,3 +292,20 @@ TEST_CASE("the chain and the draw recording hang the mesh capture where the othe
     REQUIRE(a != std::string::npos);
     CHECK(a < b);
 }
+
+TEST_CASE("meshcap fast path: stats gated by pc.pad with 1-workgroup instance write, and narrowed meshcap_clear barriers") {
+    const std::string count = read_repo_file("gpu/vk/shaders/dlss_meshcap_count.comp");
+    const std::string chain = read_repo_file("gpu/vk/vk_temporal.cpp");
+    // Invocation 0 still writes kInstances before pc.pad gates stats atomics
+    CHECK(src_at(count, "if (i == 0u) a.w[kInstances] = slots;") < src_at(count, "if (pc.pad != 0u || i >= slots) return;"));
+    CHECK(src_has(chain, "const bool want_stats = !fast || !s.meshcap_window_sampled;"));
+    CHECK(src_has(chain, "c.pad = want_stats ? 0u : 1u;"));
+    CHECK(src_has(chain, "else vkCmdDispatch(cmd, 1, 1, 1);"));
+    CHECK(src_has(chain, "if (h.buffer && s.meshcap_stats_valid[idx]) {"));
+    CHECK(src_has(chain, "s.meshcap_stats_valid[idx] = true;"));
+    CHECK(src_has(chain, "s.meshcap_window_sampled = true;"));
+    CHECK(src_has(chain, "s.meshcap_window_sampled = false;"));
+    CHECK(src_has(chain, "dev.mesh_shader ? (VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT) : 0;"));
+    CHECK(src_has(chain, "VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);"));
+    CHECK(src_has(chain, "GprofSpan gp(cmd, \"meshcap_clear\");"));
+}

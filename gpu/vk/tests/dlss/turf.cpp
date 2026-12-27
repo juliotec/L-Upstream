@@ -208,16 +208,72 @@ TEST_CASE("the stages' push constants are dlss_turf::Push's, and their table is 
     CHECK(src_has(shared, "void turf_key(vec3 root, uint kind, out uint slot, out uint tag) {"));
     for (const std::string* text : {&keys, &vert}) {
         CHECK(src_has(*text, "turf_key(root, pc.type, slot, tag);"));
-        CHECK(src_has(*text, "if ((t & kTagBits) != tag) continue;"));
         CHECK(src_has(*text, "if ((t & kShared) != 0u) break;"));
     }
-    const size_t take = src_at(keys, "if (was == 0u) {"), write = src_at(keys, "now.w[s + 1u] = lean.x, now.w[s + 2u] = lean.y, now.w[s + 3u] = lean.z;");
-    const size_t other = src_at(keys, "if ((was & kTagBits) != tag) continue;"), mark = src_at(keys, "atomicOr(now.w[s], kShared);");
+    CHECK(src_has(keys, "if ((t & kTagBits) != want_then) continue;"));
+    CHECK(src_has(vert, "if ((t & kTagBits) != tag) continue;"));
+    const size_t take = src_at(keys, "if (claimed) {"), write = src_at(keys, "now.w[s + 1u] = lean.x, now.w[s + 2u] = lean.y, now.w[s + 3u] = lean.z;");
+    const size_t other = src_at(keys, "if ((was & kTagBits) != want_now) continue;"), mark = src_at(keys, "atomicOr(now.w[s], kShared);");
     REQUIRE(take != std::string::npos);
     CHECK(take < write);
     CHECK(write < other);   // (the only write of a direction is in the empty slot's branch)
     CHECK(other < mark);
     CHECK(keys.find("now.w[s + 1u] =", write + 1) == std::string::npos);
+}
+
+TEST_CASE("turf fast path: generation-stamp rollover (255 -> 1), disjoint tag bits, stats gating, and default-on switch") {
+    const std::string shared = read_repo_file("gpu/vk/shaders/dlss_turf.glsl");
+    const std::string keys = read_repo_file("gpu/vk/shaders/dlss_turf_keys.comp");
+    const std::string vert = read_repo_file("gpu/vk/shaders/dlss_turf.vert");
+    const std::string chain = read_repo_file("gpu/vk/vk_temporal.cpp");
+    // Bit layout from dlss_turf.h: 23-bit tag + 8-bit generation + kShared = 32 bits; kWantStats = 4 does not overlap
+    CHECK(dlss_turf::kWantStats == 4u);
+    CHECK(((dlss_turf::kShow | dlss_turf::kPaired) & dlss_turf::kWantStats) == 0u);
+    CHECK((dlss_turf::kGenMask | dlss_turf::kGenTagBits) == dlss_turf::kTagBits);
+    CHECK((dlss_turf::kGenMask & dlss_turf::kGenTagBits) == 0u);
+    CHECK((dlss_turf::kShared & dlss_turf::kTagBits) == 0u);
+    CHECK((0xffu << dlss_turf::kGenShift) == dlss_turf::kGenMask);
+    CHECK(src_has(shared, "const uint kWantStats = 4u;"));
+    CHECK(src_has(shared, "const uint kGenShift = 23u, kGenMask = 0x7f800000u, kGenTagBits = 0x007fffffu;"));
+    CHECK(src_has(shared, "uint turf_gen_now() { return pc.mode >> 24; }"));
+    CHECK(src_has(shared, "uint turf_gen_then(uint gen) { return gen == 0u ? 0u : (gen == 1u ? 255u : gen - 1u); }"));
+    // Rollover tested directly on dlss_turf::GenState (shared with vk_temporal.cpp)
+    dlss_turf::GenState gs;
+    CHECK(gs.prev() == 0u);
+    int at = 0;
+    for (int f = 0; f < 258; f++) {
+        const bool clears = gs.advance(at);
+        if (f == 0) { CHECK(gs.gen == 1u); CHECK(clears); CHECK(gs.prev() == 255u); }
+        else if (f == 1) { CHECK(gs.gen == 2u); CHECK(clears); CHECK(gs.prev() == 1u); }
+        else if (f < 255) { CHECK(!clears); CHECK(gs.prev() == (uint32_t)f); }
+        else if (f == 255) { CHECK(gs.gen == 1u); CHECK(clears); CHECK(gs.prev() == 255u); }
+        else if (f == 256) { CHECK(gs.gen == 2u); CHECK(clears); CHECK(gs.prev() == 1u); }
+        else { CHECK(gs.gen == 3u); CHECK(!clears); CHECK(gs.prev() == 2u); }
+        at ^= 1;
+    }
+    gs.reset();
+    CHECK(gs.gen == 0u);
+    CHECK(gs.need_clear[0]);
+    CHECK(gs.need_clear[1]);
+    CHECK(src_has(chain, "env_on_or(\"RX_VK_TEMPORAL_FAST\", 1)"));
+    CHECK(src_has(chain, "clear_table = s.turf_gen.advance(s.turf_at);"));
+    CHECK(src_has(chain, "s.turf_gen.reset();"));
+    // Stats gating (per-window first paired frame) and ring validity
+    CHECK(src_has(keys, "coherent buffer Now { uint w[]; } now;"));
+    CHECK(src_has(keys, "const uint cur = atomicAdd(now.w[s], 0u);"));
+    CHECK(src_has(keys, "const bool want_stats = (pc.mode & kWantStats) != 0u;"));
+    CHECK(src_has(keys, "if (want_stats && (pc.mode & 2u) != 0u) {"));
+    CHECK(src_has(keys, "if (want_stats) atomicAdd(work.w[0], count);"));
+    CHECK(src_has(keys, "if (want_stats) atomicAdd(work.w[1], 1u);"));
+    CHECK(src_has(keys, "if (want_stats) atomicAdd(work.w[2], 1u);"));
+    CHECK(src_has(keys, "if (want_stats) atomicAdd(work.w[3], 1u);"));
+    CHECK(src_has(keys, "if (want_stats) atomicAdd(work.w[6], 1u);"));
+    CHECK(src_has(vert, "if (gen_then == 0u ? t == 0u : (t & kGenMask) != gen_then_bits) break;"));
+    CHECK(src_has(chain, "const bool want_stats = !fast || (!s.turf_window_sampled && pair);"));
+    CHECK(src_has(chain, "if (c.buffer && s.turf_counts_valid[idx]) {"));
+    CHECK(src_has(chain, "s.turf_window_sampled = true;"));
+    CHECK(src_has(chain, "s.turf_window_sampled = false;"));
+    CHECK(src_has(chain, "(fast ? VK_ACCESS_2_SHADER_WRITE_BIT : 0),"));
 }
 
 TEST_CASE("a pool's push constants: the frame before's values, or this frame's when there is none to pair with") {

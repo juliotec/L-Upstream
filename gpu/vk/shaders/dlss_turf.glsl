@@ -24,14 +24,19 @@ layout(push_constant) uniform P {
     uint tolerance;     // (the steps a blade may be off the scene's depth and still be drawn)
     float reach;        // (blades farther than this from the camera keep the motion under them; 0: every blade)
     uint mode;          // (bit 0: every pixel drawn gets one fixed motion, to see what is drawn; bit 1: the frame before's
-                        // table is that frame's; bits 8-15: the pool's number in the frame; bits 16-20: the table's
-                        // slots, as a power of two)
+                        // table is that frame's; bit 2: gather stats into work.w[0..6]; bits 8-15: the pool's number in
+                        // the frame; bits 16-20: the table's slots, as a power of two; bits 24-31: generation 1..255, or
+                        // 0 for legacy full-clear 31-bit tags)
 } pc;
 
 // The table: slots of four words, a blade's tag (0: free) and its direction's three words; turf_slots() of them, a
 // power of two that is twice the pools' room or more (gpu/vk/dlss_turf.h slots_for), kProbes tried for a blade
 const uint kProbes = 16u;
+const uint kWantStats = 4u;
+const uint kGenShift = 23u, kGenMask = 0x7f800000u, kGenTagBits = 0x007fffffu;
 uint turf_slots() { return 1u << ((pc.mode >> 16) & 31u); }
+uint turf_gen_now() { return pc.mode >> 24; }
+uint turf_gen_then(uint gen) { return gen == 0u ? 0u : (gen == 1u ? 255u : gen - 1u); }
 // The grid a root is rounded to for its key: finer than two blades are apart, coarser than a float's last bits
 const float kGrid = 4096.0;
 

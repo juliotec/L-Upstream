@@ -38,13 +38,16 @@ void main() {
     if (pc.reach > 0.0 && distance(root, pc.eye_now) > pc.reach) return;
     uint slot, tag;
     turf_key(root, pc.type, slot, tag);
+    const uint gen_then = turf_gen_then(turf_gen_now());
+    const uint gen_then_bits = gen_then << kGenShift;
+    if (gen_then != 0u) tag = gen_then_bits | (tag & kGenTagBits);
     vec3 leant = vec3(0.0);
     bool found = false;
     const uint mask = turf_slots() - 1u;
     for (uint k = 0u; k < kProbes && !found; k++) {
         const uint s = ((slot + k) & mask) * 4u;
         const uint t = then.w[s];
-        if (t == 0u) break;
+        if (gen_then == 0u ? t == 0u : (t & kGenMask) != gen_then_bits) break;
         if ((t & kTagBits) != tag) continue;
         if ((t & kShared) != 0u) break;   // (two blades had this tag: its direction may be the other's)
         leant = uintBitsToFloat(uvec3(then.w[s + 1u], then.w[s + 2u], then.w[s + 3u]));
