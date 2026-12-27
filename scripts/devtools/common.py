@@ -175,9 +175,21 @@ def on_ram(path, table=None):
     return kind in ("tmpfs", "ramfs")
 
 
+def existing_ancestor(path):
+    """path itself when it exists, else its nearest existing parent folder (so disk_usage and stat work on a target
+    folder not created yet)."""
+    p = os.path.abspath(path)
+    while p and not os.path.exists(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return p
+
+
 def disk_free_gb(path):
     try:
-        return shutil.disk_usage(path).free / GB
+        return shutil.disk_usage(existing_ancestor(path)).free / GB
     except OSError:
         return None
 

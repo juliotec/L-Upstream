@@ -827,6 +827,30 @@ def without_queue_vars(environ):
     return {k: v for k, v in environ.items() if k != "LONGSHOT_JOB" and not k.startswith("LONGSHOT_JOB_")}
 
 
+def warn_low_disk(s, cwd, environ=None):
+    """Warn when cwd or the development folder's drive is below LONGSHOT_QUEUE_MIN_DISK_GB (0 disables), once per
+    filesystem so a checkout and dev_home() on the same drive do not warn twice."""
+    floor = number(s, "LONGSHOT_QUEUE_MIN_DISK_GB")
+    if floor <= 0:
+        return
+    dev_home = (environ or {}).get("LONGSHOT_DEV_HOME") or common.dev_home()
+    seen = set()
+    for path in (cwd, dev_home):
+        target = common.existing_ancestor(path)
+        try:
+            dev = os.stat(target).st_dev
+        except OSError:
+            dev = 0
+        if dev:
+            if dev in seen:
+                continue
+            seen.add(dev)
+        free = common.disk_free_gb(target)
+        if free is not None and free < floor:
+            say("%.1f GB free on %s's drive (below %.0f GB): run `dev.py disk --prune` to clean old bases, targets "
+                "and work folders" % (free, path, floor))
+
+
 def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=None):
     """Queue, wait, run cmd (in cwd, with environ); returns its exit status. Inside a job already (job_here: this process's
     environment or environ says so, or a running job's process is above this one) it runs cmd directly, with that job's
@@ -862,11 +886,7 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
     lock = os.path.join(qdir, ".lock")
     said, last_idle, child, job, scoped = None, 0.0, None, None, False
     noise = Noise(cpu_sets(s)[1], noise_file)
-    if cpu == "heavy":
-        free = common.disk_free_gb(cwd)
-        if free is not None and free < number(s, "LONGSHOT_QUEUE_MIN_DISK_GB"):
-            say("%.0f GB free on this drive: clean up old workspaces, game folders and caches (Tooling's "
-                "scripts/workspaces.py clean)" % free)
+    warn_low_disk(s, cwd, environ)
     try:
         with common.Lock(lock):
             write_ticket(qdir, me)

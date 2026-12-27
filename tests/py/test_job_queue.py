@@ -762,3 +762,77 @@ class WindowsConsole(unittest.TestCase):
                            creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden, timeout=60, check=True)
             with open(said) as f:
                 self.assertEqual(f.read(), "quiet", "proc_start sent a Ctrl+C to every process of its console")
+
+
+class LowDisk(unittest.TestCase):
+    def test_disk_free_gb_climbs_to_existing_ancestor(self):
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "not-created-yet", "nested")
+            self.assertIsNotNone(common.disk_free_gb(missing))
+
+    def test_light_mode_warns_and_checks_dev_home_drive(self):
+        with tempfile.TemporaryDirectory() as d:
+            qdir = os.path.join(d, "q")
+            state = os.path.join(d, "s")
+            cwd = os.path.join(d, "repo")
+            dev_home = os.path.join(d, "dev-home")
+            os.makedirs(cwd)
+            os.makedirs(dev_home)
+            env = dict(os.environ, LONGSHOT_QUEUE_DIR=qdir, LONGSHOT_QUEUE_STATE=state, LONGSHOT_DEV_HOME=dev_home,
+                       LONGSHOT_QUEUE_SCOPE="0", LONGSHOT_QUEUE_MIN_FREE_GB="0", LONGSHOT_QUEUE_MAX_PRESSURE="100",
+                       LONGSHOT_QUEUE_MAX_SWAP_GB="100000", LONGSHOT_QUEUE_MIN_DISK_GB="40")
+            for k in [k for k in env if k == "LONGSHOT_JOB" or k.startswith("LONGSHOT_JOB_")]:
+                del env[k]
+            real_stat = os.stat
+
+            def fake_stat(p, *a, **kw):
+                st = real_stat(p, *a, **kw)
+                norm = os.path.normcase(os.path.abspath(p))
+                if norm == os.path.normcase(os.path.abspath(dev_home)):
+                    return mock.Mock(st_dev=st.st_dev + 1)
+                return st
+
+            def fake_free(p):
+                return 12.4 if os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(dev_home)) else 120.0
+
+            said = []
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(os, "stat", side_effect=fake_stat), \
+                    mock.patch.object(common, "disk_free_gb", side_effect=fake_free), \
+                    mock.patch.object(q, "say", side_effect=said.append), \
+                    mock.patch.object(q, "job_env", lambda e, *a: dict(e)):
+                rc = q.run("vk-test", "light", [sys.executable, "-c", "pass"], environ=env, cwd=cwd)
+            self.assertEqual(rc, 0)
+            low = [m for m in said if "dev.py disk --prune" in m]
+            self.assertEqual(len(low), 1, said)
+            self.assertIn("12.4 GB", low[0])
+            self.assertIn(dev_home, low[0])
+
+    def test_same_drive_warns_only_once_and_zero_disables(self):
+        with tempfile.TemporaryDirectory() as d:
+            qdir = os.path.join(d, "q")
+            state = os.path.join(d, "s")
+            cwd = os.path.join(d, "repo")
+            dev_home = os.path.join(d, "dev-home")
+            os.makedirs(cwd)
+            os.makedirs(dev_home)
+            env = dict(os.environ, LONGSHOT_QUEUE_DIR=qdir, LONGSHOT_QUEUE_STATE=state, LONGSHOT_DEV_HOME=dev_home,
+                       LONGSHOT_QUEUE_SCOPE="0", LONGSHOT_QUEUE_MIN_FREE_GB="0", LONGSHOT_QUEUE_MAX_PRESSURE="100",
+                       LONGSHOT_QUEUE_MAX_SWAP_GB="100000", LONGSHOT_QUEUE_MIN_DISK_GB="40")
+            for k in [k for k in env if k == "LONGSHOT_JOB" or k.startswith("LONGSHOT_JOB_")]:
+                del env[k]
+            said = []
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(common, "disk_free_gb", return_value=8.0), \
+                    mock.patch.object(q, "say", side_effect=said.append), \
+                    mock.patch.object(q, "job_env", lambda e, *a: dict(e)):
+                rc = q.run("same-drive", "build", [sys.executable, "-c", "pass"], environ=env, cwd=cwd)
+                self.assertEqual(rc, 0)
+                low = [m for m in said if "dev.py disk --prune" in m]
+                self.assertEqual(len(low), 1, said)
+                said.clear()
+                env_off = dict(env, LONGSHOT_QUEUE_MIN_DISK_GB="0")
+                with mock.patch.dict(os.environ, env_off, clear=True):
+                    rc = q.run("disk-off", "build", [sys.executable, "-c", "pass"], environ=env_off, cwd=cwd)
+                self.assertEqual(rc, 0)
+                self.assertEqual([m for m in said if "dev.py disk --prune" in m], [])
