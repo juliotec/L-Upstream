@@ -187,7 +187,8 @@ The launcher keeps everything in a few folders. Choose other places in **Setting
 | The launcher itself | `%LOCALAPPDATA%\Programs\LongshotLauncher` | `~/.local/share/longshot/LongshotLauncher.AppImage` |
 
 A portable launcher keeps its data in `Longshot\data` beside the program (profiles, versions, save backups, launcher
-settings and logs; recordings in each profile's `user` folder) and its cache in `Longshot\cache`.
+settings and logs; recordings in each profile's `user` folder) and its cache in `Longshot\cache`. An older portable
+copy uses `LongshotLauncher-data\` beside the launcher on Windows, or `<AppImage>.home/` beside the AppImage on Linux.
 
 **The game folder** is where a version's built game lives: `builds\default` in that version's folder, inside
 **Installed versions**. It holds the game's logs (`diagnostics\logs\longshot_log.txt`), its bug reports

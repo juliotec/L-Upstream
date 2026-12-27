@@ -17,7 +17,9 @@ If the benchmark runs well but the game is slow somewhere else, the profiling ru
 ## 1. Turn on the profiling mode
 
 In your profile's folder (`%LOCALAPPDATA%\Longshot\data\profiles\<profile>` on Windows,
-`~/.local/share/longshot/profiles/<profile>` on Linux: [where the files go](updates-and-saves.md#where-the-files-go)),
+`~/.local/share/longshot/profiles/<profile>` on Linux, or `Longshot\data\profiles\<profile>` beside a portable launcher;
+older Windows portable copies use `LongshotLauncher-data\profiles\<profile>`;
+[where the files go](updates-and-saves.md#where-the-files-go)),
 create a text file named **`longshot_env.txt`**, next to `profile.json`, that contains this line:
 
 ```
