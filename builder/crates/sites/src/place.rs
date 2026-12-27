@@ -204,7 +204,7 @@ pub fn summary(sites: &[Site], found: &Found) -> String {
 /// what the host gives the sites ([`site_table::Tables::host`]), for the rules' values. Every site that does not fit is named.
 pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) -> Result<Placement, ResolveError> {
     let mut out = Placement::default();
-    let mut bad = Vec::new();
+    let (mut bad, mut gone) = (Vec::new(), Vec::new());
     let (mut after, mut before, mut replaced) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     let (mut branches, mut allows, mut jumps) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for s in sites {
@@ -265,6 +265,7 @@ pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) ->
         let here = format!("f_{entry:08x}+{offset:#x}");
         let Some(kind) = f.kind(pc) else {
             bad.push(format!("  {}: {here} is not an instruction of the function", s.name));
+            gone.push((s.name.clone(), entry, pc));
             continue;
         };
         if let Some((fits, what)) = needs(c.form)
@@ -408,7 +409,7 @@ pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) ->
         out.sites.push(placed);
     }
     if !bad.is_empty() {
-        return Err(ResolveError::DoNotFit(bad));
+        return Err(ResolveError::DoNotFit { lines: bad, gone });
     }
     out.log.push(summary(sites, found));
     Ok(out)

@@ -6,7 +6,9 @@
 use build_compile::{Built as Compiled, Failure, Outcome, Stopped};
 use build_core::report::{Format, Reporter};
 use build_core::{Error, Result};
-use build_driver::stages::{AssetPlaces, Assets, Check, Compile, Disk, GameFiles, GameRead, Patches, RomfsPlaced};
+use build_driver::stages::{
+    AssetPlaces, Assets, Check, Compile, Disk, GameFiles, GameRead, Lift, LiftAsk, Lifted, Patches, RomfsPlaced,
+};
 use build_driver::{BuildOptions, GameSource, Places, Stages, build, layout};
 use game_files::patches::{Kind, PatchFile};
 use std::collections::BTreeSet;
@@ -1432,17 +1434,21 @@ fn nso(mem: &[u8]) -> Vec<u8> {
     raw
 }
 
-/// [`FakeGame`]'s read stage with one mod, `local/stray`, whose patch ([`STRAY`]) the build takes behind a switch, the
+/// A mod's patch in the same place that ends the function there: a ret.
+const GONE: u32 = 0xd65f_03c0;
+
+/// [`FakeGame`]'s read stage with one mod, `local/stray`, whose patch (`word`) the build takes behind a switch, the
 /// mod on or off in the profile: main is in the exefs (the game's own bytes), and the image takes the patch while the
 /// build does (the mod on, or its switch).
 struct SwitchedGame {
     game: FakeGame,
     on: bool,
+    word: u32,
 }
 
 impl SwitchedGame {
     fn files(&self) -> Vec<PatchFile> {
-        let writes = STRAY.to_le_bytes().into_iter().enumerate().map(|(i, b)| (0x14 + i as u64, b)).collect();
+        let writes = self.word.to_le_bytes().into_iter().enumerate().map(|(i, b)| (0x14 + i as u64, b)).collect();
         vec![PatchFile {
             mod_name: "local/stray".into(),
             file: "stray.ips".into(),
@@ -1492,17 +1498,40 @@ impl GameFiles for SwitchedGame {
     }
 }
 
+/// The lift, which finds a hook site of f0's gone while the image has [`GONE`].
+struct GoneLift;
+
+impl Lift for GoneLift {
+    fn lift(&self, ask: &LiftAsk, r: &Reporter) -> Result<Lifted> {
+        let mem = std::fs::read(ask.image.join("image.bin")).unwrap();
+        if mem[0x14..0x18] != GONE.to_le_bytes() {
+            return build_driver::stages::LiftStage.lift(ask, r);
+        }
+        let sites = vec![build_core::GoneSite { name: "t.gone".into(), code: 0x10..0x1c }];
+        Err(Error::SitesGone { sites, detail: "t.gone: f_80000010+0x8".into() })
+    }
+}
+
 /// A whole build of [`SwitchedGame`] (`on`: the mod in the profile) into the game folder it names, with its events.
 fn switched_build(name: &str, on: bool) -> (Result<()>, PathBuf, Vec<serde_json::Value>) {
+    switched_build_with(name, on, STRAY, &build_driver::stages::LiftStage)
+}
+
+/// [`switched_build`] with this patch and lift.
+fn switched_build_with(
+    name: &str,
+    on: bool,
+    word: u32,
+    lift: &dyn Lift,
+) -> (Result<()>, PathBuf, Vec<serde_json::Value>) {
     let d = scratch(name);
     let root = tree(&d);
     let out = d.join("Longshot");
     let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), &out);
     (o.root, o.work, o.store, o.prepare_shaders) = (Some(root), Some(d.join("work")), Some(d.join("store")), false);
-    let game = SwitchedGame { game: FakeGame { romfs_done: AtomicBool::new(false) }, on };
+    let game = SwitchedGame { game: FakeGame { romfs_done: AtomicBool::new(false) }, on, word };
     let compile = FakeCompile { fail: AtomicBool::new(false) };
-    let lift = build_driver::stages::LiftStage;
-    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let st = Stages { game: &game, lift, compile: &compile, assets: &PendingAssets };
     let p = places(&o);
     let buf = Buf::default();
     let built = build::build(&o, &p, &st, &Reporter::to(Format::Json, Box::new(buf.clone()))).map(|_| ());
@@ -1538,6 +1567,21 @@ fn a_switched_mod_off_whose_patch_calls_where_no_code_is_built_in_off() {
     assert_eq!(image[0x14..0x18], 0x9100_0400u32.to_le_bytes(), "f0's own add: the mod off, as the profile has it");
     let logs: Vec<&str> = ev.iter().filter(|e| e["type"] == "log").filter_map(|e| e["text"].as_str()).collect();
     assert!(logs.iter().any(|l| l.contains("local/stray") && l.contains("80000200")), "{logs:#?}");
+}
+
+/// A mod whose patch leads a function away before one of Longshot's hooks in it, behind a switch, so in the image though
+/// the mod is off. Off, it is built in as the profile has it, and the build goes on without its patch. On, the build
+/// stops and names it.
+#[test]
+fn a_switched_mod_that_takes_a_hook_s_code_stops_the_build_only_when_on() {
+    let (built, out, _) = switched_build_with("gone-off", false, GONE, &GoneLift);
+    built.unwrap();
+    assert!(!out.join(game_files::switches::FILE).exists(), "local/stray still a switch");
+    let (built, _, _) = switched_build_with("gone-on", true, GONE, &GoneLift);
+    let e = built.unwrap_err();
+    assert_eq!(e.code(), "mod_takes_hooked_code", "{e:?}");
+    let text = e.to_string();
+    assert!(text.contains("local/stray (exefs/stray.ips)") && text.contains("t.gone"), "{text}");
 }
 
 /// A compile of a tree whose one tool, `cc`, has one header: no unit of it compiles without the header's text.

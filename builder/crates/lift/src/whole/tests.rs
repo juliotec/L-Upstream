@@ -2039,6 +2039,13 @@ fn cut_units(
 
 /// The folder of the lift of [`cut_units`]' program, which has these `entries`.
 fn cut_program(name: &str, code: &[(u64, u32)], spans: &[std::ops::Range<u64>], entries: &[u64]) -> PathBuf {
+    let o = cut_options(name, code, spans, entries);
+    run(&o, &quiet()).unwrap();
+    o.gen_dir
+}
+
+/// What lifts [`cut_program`]'s program.
+fn cut_options(name: &str, code: &[(u64, u32)], spans: &[std::ops::Range<u64>], entries: &[u64]) -> LiftOptions {
     let dir = scratch(name);
     let mut o = options(&dir);
     o.codegen.slim = llvm::Slim::ON;
@@ -2087,8 +2094,7 @@ fn cut_program(name: &str, code: &[(u64, u32)], spans: &[std::ops::Range<u64>], 
         words(fde.into(), &[12, 1, start.wrapping_sub(fde + 8), size]);
     }
     std::fs::write(&bin, mem).unwrap();
-    run(&o, &quiet()).unwrap();
-    o.gen_dir
+    o
 }
 
 /// The B at `from` to `to`, which is after it.
@@ -2263,6 +2269,191 @@ fn a_mod_that_jumps_back_into_a_function_leaves_every_register_there() {
     for (name, span) in [("cut-mod", F0..F0 + 16), ("cut-mod-loose", BASE + 0x80..BASE + 0x84)] {
         let unit = cut_units(name, &code, &one(span), module);
         assert!(unit(F0).contains(&place(9)), "{name}: x9 is not stored for the code at x: {}", unit(F0));
+    }
+}
+
+/// The B at `from` to `to`, which is before it.
+fn b_back(from: u64, to: u64) -> u32 {
+    0x1800_0000 - ((from - to) / 4) as u32
+}
+
+/// The site tables of `t.inner`, a site after the instruction at `offset` of the function at `entry`, in `dir`.
+fn inner_site(dir: &Path, entry: u64, offset: u64, signature: &str) -> PathBuf {
+    let t = dir.join("tables-inner");
+    std::fs::create_dir_all(t.join("sites")).unwrap();
+    let def = format!(
+        "format = 1\n\n[[site]]\nname = \"t.inner\"\ndoc = \"past its function's start\"\nat = \"after\"\n\
+         shape = \"event\"\nthread = \"serial\"\nsignature_offset = {offset}\nsignature = \"{signature}\"\n\
+         builds.{} = {{ fn = \"f_{entry:08x}\", offset = {offset} }}\n",
+        &BUILD[..8]
+    );
+    std::fs::write(t.join("sites").join("sites.toml"), def).unwrap();
+    t
+}
+
+#[test]
+fn a_site_past_the_start_of_a_function_a_mod_hooks_at_its_first_instruction_is_placed() {
+    // (f: b stub, a mod's patch over its first instruction; x0 = x0 + 3; ret. stub, in the mod's module: x0 = x0 + 2,
+    // the instruction the patch took; b f + 4. Nothing else leads to the stub. The site: after f's second instruction)
+    let (f, stub) = (BASE + 0x40, BASE + 0x820);
+    let code = [
+        (f, b(f, stub)),
+        (f + 4, 0x9100_0c00),
+        (f + 8, 0xd65f_03c0),
+        (BASE + 0x810, 0xd61f_0020), // (the module's start, an entry: br x1)
+        (stub, 0x9100_0800),
+        (stub + 4, b_back(stub + 4, f + 4)),
+    ];
+    let mut o = cut_options("entry-hook-site", &code, &one(f..f + 12), &[]);
+    o.tables = Some(inner_site(o.gen_dir.parent().unwrap(), f, 4, "91000c00 d65f03c0"));
+    run(&o, &quiet()).unwrap();
+    let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{f:08x}.ll"))).unwrap();
+    assert!(unit.contains("@hos_site_on_t_inner"), "{unit}");
+    let table = std::fs::read_to_string(o.gen_dir.join("table.c")).unwrap();
+    assert!(!table.contains("a64_ijump_cut"), "f is whole: no function has to keep every register for it");
+}
+
+#[test]
+fn a_site_a_mod_s_hook_never_comes_back_to_is_named_with_the_code_up_to_it() {
+    // (as above, but the stub goes elsewhere for good: br x1. The offsets are main's, as a patch file's are)
+    let (f, stub) = (BASE + 0x40, BASE + 0x820);
+    let code =
+        [(f, b(f, stub)), (f + 4, 0x9100_0c00), (f + 8, 0xd65f_03c0), (BASE + 0x810, 0xd61f_0020), (stub, 0xd61f_0020)];
+    let mut o = cut_options("entry-hook-gone", &code, &one(f..f + 12), &[]);
+    o.tables = Some(inner_site(o.gen_dir.parent().unwrap(), f, 4, "91000c00 d65f03c0"));
+    let Err(e) = run(&o, &quiet()) else { panic!("a site of no function's was placed") };
+    let Error::SitesGone { sites, detail } = &e else { panic!("{e:?}") };
+    let [site] = &sites[..] else { panic!("{sites:?}") };
+    assert_eq!((site.name.as_str(), &site.code), ("t.inner", &(0x40..0x48)));
+    assert!(detail.contains("is not an instruction of the function"), "{detail}");
+}
+
+/// A mod's hook that goes back by a plain jump alone, but for `moved` ([`plain_hook`]). By offset, the mod's from 0x810.
+const PLAIN_HOOK: &[(u64, u32)] = &[
+    // caller: calls `patched`; x1 = its own x19 after it
+    (0x40, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0x44, 0xd280_00b3), // mov x19, #0x5
+    (0x48, 0x9400_0006), // bl 0x60
+    (0x4c, 0xaa13_03e1), // mov x1, x19
+    (0x50, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0x54, 0xd65f_03c0), // ret
+    // patched: a jump out in its middle, through a stub
+    (0x60, 0xa9bf_7bf3), // stp x19, x30, [sp, #-0x10]!
+    (0x64, 0xd280_0073), // mov x19, #0x3
+    (0x68, 0x1400_0006), // b 0x80
+    // (where `moved` jumps back to)
+    (0x6c, 0x9100_0660), // add x0, x19, #0x1
+    (0x70, 0xa8c1_7bf3), // ldp x19, x30, [sp], #0x10
+    (0x74, 0xd65f_03c0), // ret
+    // the stub
+    (0x80, 0xd61f_00c0), // br x6
+    // the hook, which goes back through `moved`
+    (0x810, 0xd61f_0120), // br x9
+];
+
+/// What lifts [`PLAIN_HOOK`], with these entries besides `moved`, the instruction the patch took and then the rest of
+/// `patched`, at this offset.
+fn plain_hook(name: &str, more: &[u64], moved: u64) -> LiftOptions {
+    let rest = [
+        (moved, 0x9100_0673),     // add x19, x19, #0x1
+        (moved + 4, 0xd503_201f), // nop
+        (moved + 8, b_back(moved + 8, 0x6c)),
+    ];
+    let code: Vec<(u64, u32)> = PLAIN_HOOK.iter().chain(&rest).map(|&(at, w)| (BASE + at, w)).collect();
+    let entries: Vec<u64> = more.iter().chain(&[moved]).map(|at| BASE + at).collect();
+    cut_options(name, &code, &[BASE + 0x40..BASE + 0x58, BASE + 0x60..BASE + 0x78], &entries)
+}
+
+/// The C program of [`a_register_lives_through_a_hook_that_goes_back_by_a_plain_jump`], twice (the jumps' caches empty,
+/// then filled); `MOVED` is the address of `moved`.
+const PLAIN_HARNESS: &str = r#"
+#include "a64.h"
+#include <stdio.h>
+void imp_hosted(Ctx *c) { (void)c; }
+void nvn2_dispatch(Ctx *c, const char *name, void **cache) { (void)c; (void)name; (void)cache; }
+void a64_poll_cur(void) {}
+void a64_ijump_hook(Ctx *c, uint64_t target) { (void)c; (void)target; }
+int main(void) {
+    static Ctx c;
+    static _Alignas(16) uint64_t stack[512];
+    const uint64_t sp = (uintptr_t)(stack + 512) - A64_HOST_BASE;
+    for (int round = 0; round < 2; round++) {
+        c = (Ctx){0};
+        c.x[31] = sp;
+        c.x[6] = 0x80000810;
+        c.x[9] = MOVED;
+        a64_icall(&c, 0x80000040);
+        if (c.halted || c.x[31] != sp || c.x[0] != 5 || c.x[1] != 5) {
+            printf("x0 %llu, x19 %llu; not 5, 5\n", (unsigned long long)c.x[0], (unsigned long long)c.x[1]);
+            return 1;
+        }
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_register_lives_through_a_hook_that_goes_back_by_a_plain_jump() {
+    let Some(cc) = clang() else { return };
+    // (the stub a function of its own, and a part of `patched`; `moved` in the game's code, and in the mod's)
+    let shapes: [(&str, &[u64], u64); 3] =
+        [("plain-hook", &[0x80], 0x84), ("plain-hook-within", &[], 0x84), ("plain-hook-mod", &[0x80], 0x820)];
+    for (name, stub, moved) in shapes {
+        let o = plain_hook(name, stub, moved);
+        run(&o, &quiet()).unwrap();
+        runs(&cc, &o.gen_dir, &PLAIN_HARNESS.replace("MOVED", &format!("{:#x}", BASE + moved)));
+    }
+}
+
+#[test]
+fn a_hook_that_goes_back_by_a_plain_jump_cuts_functions_only_with_a_mod_s_module() {
+    // (the function that jumps to the hook: the stub, or `patched` with the stub in it)
+    for (name, stub, jumps) in [("plain-hook-cut", &[0x80][..], 0x80), ("plain-hook-within-cut", &[], 0x60)] {
+        let o = plain_hook(name, stub, 0x84);
+        run(&o, &quiet()).unwrap();
+        let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{:08x}.ll", BASE + jumps))).unwrap();
+        assert!(unit.contains("call void @a64_ijump_cut("), "{name}: {unit}");
+        // (the same code with a module of the game's own in the mod's place: nothing is patched in, nothing cut)
+        let o = plain_hook(&format!("{name}-no-mod"), stub, 0x84);
+        let json = o.image.join("image.json");
+        let text = std::fs::read_to_string(&json).unwrap();
+        assert!(text.contains("mod0.subsdk9"));
+        std::fs::write(&json, text.replace("mod0.subsdk9", "subsdk9")).unwrap();
+        run(&o, &quiet()).unwrap();
+        let table = std::fs::read_to_string(o.gen_dir.join("table.c")).unwrap();
+        assert!(!table.contains("a64_ijump_cut"), "{name}: a function of a game with no mod is cut");
+    }
+}
+
+#[test]
+fn a_hook_that_goes_back_by_a_compare_and_branch_is_known() {
+    // (`moved`, in the mod's module, goes back with cbz xzr, always taken; a ret after it)
+    let moved = 0x820;
+    let o = plain_hook("plain-hook-cbz", &[0x80], moved);
+    let bin = o.image.join("image.bin");
+    let mut mem = std::fs::read(&bin).unwrap();
+    let back = 0xb400_001f | (0x8_0000 - ((moved + 8 - 0x6c) / 4) as u32) << 5;
+    put(&mut mem, BASE + moved + 8, &back.to_le_bytes());
+    put(&mut mem, BASE + moved + 12, &0xd65f_03c0u32.to_le_bytes());
+    std::fs::write(&bin, mem).unwrap();
+    run(&o, &quiet()).unwrap();
+    let hook = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{:08x}.ll", BASE + 0x810))).unwrap();
+    assert!(hook.contains("call void @a64_ijump_cut("), "{hook}");
+}
+
+#[test]
+fn a_hook_that_goes_back_only_with_a_mod_switched_off_is_known() {
+    // (another mod, on, has `moved` return before its jump, or in its place: a switch of the game's)
+    for (name, at, off) in [("before", 0x88, 0xd503_201f), ("in-place", 0x8c, b_back(0x8c, 0x6c))] {
+        let mut o = plain_hook(&format!("plain-hook-switched-{name}"), &[0x80], 0x84);
+        let bin = o.image.join("image.bin");
+        let mut mem = std::fs::read(&bin).unwrap();
+        put(&mut mem, BASE + at, &0xd65f_03c0u32.to_le_bytes());
+        std::fs::write(&bin, mem).unwrap();
+        o.switches = switch_word(at, off, 0xd65f_03c0);
+        run(&o, &quiet()).unwrap();
+        let hook = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{:08x}.ll", BASE + 0x810))).unwrap();
+        assert!(hook.contains("call void @a64_ijump_cut("), "{name}: {hook}");
     }
 }
 
@@ -2534,13 +2725,17 @@ int main(void) {
 #[test]
 fn a_register_lives_through_a_hook_whatever_its_stub_jumps_to() {
     let Some(cc) = clang() else { return };
-    let gen_dir = hooked_program("cut-runs");
+    runs(&cc, &hooked_program("cut-runs"), HOOKED_HARNESS);
+}
+
+/// The lift in `gen_dir` compiled with the C program `harness`, which runs and finds nothing wrong.
+fn runs(cc: &str, gen_dir: &Path, harness: &str) {
     let rt = gen_dir.join("rt");
-    std::fs::write(gen_dir.join("harness.c"), HOOKED_HARNESS).unwrap();
-    let files = std::fs::read_dir(&gen_dir).unwrap().map(|e| e.unwrap().path());
+    std::fs::write(gen_dir.join("harness.c"), harness).unwrap();
+    let files = std::fs::read_dir(gen_dir).unwrap().map(|e| e.unwrap().path());
     let units = files.filter(|p| p.extension().is_some_and(|x| x == "ll"));
     let exe = gen_dir.join("harness.exe");
-    let r = Command::new(&cc)
+    let r = Command::new(cc)
         .args(["-O1", "-Wno-override-module", "-mcx16", "-I"])
         .arg(&rt)
         .args(["harness.c", "table.c", "imports.c", "rt/a64_rt.c", "rt/a64_fp.c"].map(|f| gen_dir.join(f)))

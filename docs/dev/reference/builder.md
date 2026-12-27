@@ -445,7 +445,10 @@ smaller. What the game sees is the same; the host's diagnostics may see a regist
   gen/table.c with a table of the registers each function gives its caller there (`Summary::gives`: the rest of a function
   all of them, a hook or a function's cold part those it changes, an ordinary function none). It puts the others back as
   they were before the jump: an ordinary function has them in its own variables, and leaves anything in the context. A
-  build without a cut function has neither the table nor the call.
+  build without a cut function has neither the table nor the call. A hook that a patch's plain `b` leads to and that goes
+  back by a plain `b` is no such jump: the walk follows both, and the function stays whole, with the hook a part of it
+  (unless the hook is a function of its own, one that is exported, called or listed in the module's unwind table, or whose
+  address something takes).
   A function's saves are left out also where it hands the address of another place of its frame to other code, which is
   trusted to stay in what it was given: one that looked past it would load what the stack held before in place of the
   caller's register (a store there changes nothing: the caller keeps its register whatever the function loads back).
@@ -525,7 +528,9 @@ switches' table (`exefs_switch.txt`) is given to the lift (`LiftOptions::switche
   profile, rebuilds the image and patch lists, and discovers the remaining switches again. Their code is then lifted
   as any mod's without a switch is. Built in, such a function is the version of the profile's state: when that
   version calls or branches where no code is (and the game's own code does not), the build stops first, without
-  making the image again, and names the mods and the place (`unsafe_patch_switch`).
+  making the image again, and names the mods and the place (`unsafe_patch_switch`). The affected mods are fixed the
+  same way where a hook site is in no function, since one's patch leads that function away before it: a mod that is off
+  is then out of the way, and one that is on stops the build (`mod_takes_hooked_code`).
 
 After the hook-site check, the read stage compares the valid patch files, including those of mods that are off.
 If files write different values at one byte, all mods writing it need a build to switch. Among the files that are

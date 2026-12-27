@@ -135,7 +135,8 @@ fn mod_address_constants(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64>
     calls
 }
 
-/// Of [`mod_address_constants`], those a mod module jumps to.
+/// Of [`mod_address_constants`], those a mod module jumps to. A plain `b` there needs no entry: the walk follows it, and
+/// an entry would cut the function in two.
 pub fn mod_jump_targets(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
     mod_branch_targets(image, modules).1
 }
@@ -180,46 +181,6 @@ fn mod_branch_targets(image: &Image, modules: &[ModuleInfo]) -> (BTreeSet<u64>, 
                     break;
                 }
             }
-        }
-    }
-    if modules.iter().any(|m| is_mod_module(&m.name)) {
-        let mut spans = module::fde_spans(image, main);
-        spans.sort_by_key(|r| (r.start, r.end));
-        let mut most = 0;
-        let ends: Vec<u64> = spans
-            .iter()
-            .map(|r| {
-                most = r.end.max(most);
-                most
-            })
-            .collect();
-        let strictly_inside = |t: u64| {
-            let before = spans.partition_point(|r| r.start < t);
-            before.checked_sub(1).is_some_and(|i| t < ends[i])
-        };
-        let mut scan_direct_b = |range: Range<u64>| {
-            for pc in range.step_by(4) {
-                if let Some(Kind::B(t)) = image.word(pc).map(|w| Kind::of(w, pc))
-                    && main.text.contains(&t)
-                    && strictly_inside(t)
-                {
-                    jumps.insert(t);
-                }
-            }
-        };
-        for m in modules.iter().filter(|m| is_mod_module(&m.name)) {
-            scan_direct_b(m.text.clone());
-        }
-        // (only the uncovered gaps of main's .text: patch stubs live there, never inside an unwind span)
-        let mut cursor = main.text.start;
-        for r in &spans {
-            if r.start > cursor {
-                scan_direct_b(cursor..r.start.min(main.text.end));
-            }
-            cursor = cursor.max(r.end);
-        }
-        if cursor < main.text.end {
-            scan_direct_b(cursor..main.text.end);
         }
     }
     (calls, jumps)
@@ -483,60 +444,5 @@ mod tests {
         assert!(!found.contains(&(main_base + 0x148)), "a call strictly inside a function main's unwind table has");
         assert!(found.contains(&(main_base + 0x140)), "a call of that function's start");
         assert!(found.contains(&(main_base + 0x14C)), "a jump back into that function (after a patch's stub)");
-    }
-
-    #[test]
-    fn mod_direct_b_into_main_span_is_a_jump_target() {
-        let (main_base, mod_base) = (0x8000_0000u64, 0x8000_1000u64);
-        let b = |pc: u64, to: u64| 0x1400_0000u32 | ((((to as i64 - pc as i64) >> 2) as u32) & 0x03ff_ffff);
-        let mut mem = vec![0u8; 0x1100];
-        let put = |mem: &mut [u8], at: u64, ws: &[u32]| {
-            for (i, w) in ws.iter().enumerate() {
-                mem[at as usize + 4 * i..][..4].copy_from_slice(&w.to_le_bytes());
-            }
-        };
-        // main's .eh_frame_hdr at 0x200: one function [0x140..0x160), whose FDE is at 0x240
-        put(&mut mem, 0x200, &[0x3B03_1B01, 0, 1, (0x140u32).wrapping_sub(0x200), 0x40]);
-        put(&mut mem, 0x240, &[12, 1, (0x140u32).wrapping_sub(0x248), 0x20]);
-        // uncovered main padding: direct b to span interior (0x14C) and span start (0x140)
-        put(&mut mem, 0x180, &[b(main_base + 0x180, main_base + 0x14C), b(main_base + 0x184, main_base + 0x140)]);
-        // mod module: direct b to span interior (0x154)
-        put(&mut mem, 0x1000, &[b(mod_base, main_base + 0x154)]);
-        let module = |name: &str, base: u64, size: u64, text: u64| image::Module {
-            name: name.into(),
-            base,
-            size,
-            build_id: String::new(),
-            segments: vec![image::Segment { name: ".text".into(), addr: base, size: text }],
-        };
-        let img = image::Image::new(
-            main_base,
-            mem,
-            vec![module("main", main_base, 0x300, 0x200), module("mod0.subsdk0", mod_base, 0x100, 0x100)],
-        )
-        .unwrap();
-        let info = |name: &str, base: u64, text: std::ops::Range<u64>| ModuleInfo {
-            name: name.into(),
-            base,
-            size: text.end - base,
-            text,
-            init_fini: Vec::new(),
-            symbols: Vec::new(),
-            relocs: Vec::new(),
-            init_array: Vec::new(),
-            eh_frame_hdr: 0..0,
-            eh_funcs: Vec::new(),
-        };
-        let main = ModuleInfo {
-            size: 0x300,
-            eh_frame_hdr: 0x200..0x214,
-            ..info("main", main_base, main_base..main_base + 0x200)
-        };
-        let mod0 = info("mod0.subsdk0", mod_base, mod_base..mod_base + 0x100);
-        let got = mod_jump_targets(&img, &[main.clone(), mod0]);
-        assert!(got.contains(&(main_base + 0x14C)), "direct b from main padding into span interior: {got:?}");
-        assert!(got.contains(&(main_base + 0x154)), "direct b from mod module into span interior: {got:?}");
-        assert!(!got.contains(&(main_base + 0x140)), "span start is not a mid-function target: {got:?}");
-        assert!(mod_jump_targets(&img, &[main]).is_empty(), "without mod modules, main padding is not scanned");
     }
 }

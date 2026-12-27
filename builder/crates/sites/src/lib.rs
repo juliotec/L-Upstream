@@ -84,9 +84,14 @@ pub enum ResolveError {
         .0.join("\n")
     )]
     InTheLift(Vec<String>),
-    /// Found sites that do not fit the lift (a line each).
-    #[error("hooks: {} site(s) do not fit the lift:\n{}", .0.len(), .0.join("\n"))]
-    DoNotFit(Vec<String>),
+    /// Found sites that do not fit the lift.
+    #[error("hooks: {} site(s) do not fit the lift:\n{}", lines.len(), lines.join("\n"))]
+    DoNotFit {
+        /// A line each.
+        lines: Vec<String>,
+        /// Those whose instruction is not one of their function: the name, the function and the instruction.
+        gone: Vec<(String, u64, u64)>,
+    },
     /// Named locations that do not fit the image, the lift or the game's list (a line each).
     #[error(
         "hooks: {} named location(s) do not fit the image:\n{}\nA location names a function, a datum or a field's \
@@ -202,7 +207,7 @@ pub fn apply(tables: &Tables, image: &Image, plan: &Plan) -> Result<Option<(Vec<
         )));
     }
     // (a vslot site is hooked at run time, in its slot: nothing in the code, its slot checked here)
-    vslot::locate(&sites, image, plan).map_err(ResolveError::DoNotFit)?;
+    vslot::locate(&sites, image, plan).map_err(|lines| ResolveError::DoNotFit { lines, gone: Vec::new() })?;
     let lift = Lift::new(image, plan);
     let mut found = Found::new();
     let mut modules: Vec<&str> = sites.iter().map(|s| s.module.as_str()).collect();
@@ -236,7 +241,8 @@ pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, 
     // (each vslot site's slot, for the game to put its thunk in: `vslot.<name>`)
     let host = tables.host()?;
     let sites = load(tables, &id, host.as_ref())?.map(|l| l.sites).unwrap_or_default();
-    let slots = vslot::locate(&sites, image, plan).map_err(ResolveError::DoNotFit)?;
+    let slots =
+        vslot::locate(&sites, image, plan).map_err(|lines| ResolveError::DoNotFit { lines, gone: Vec::new() })?;
     if locs.is_empty() {
         return Ok(slots);
     }

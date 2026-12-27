@@ -16,4 +16,4 @@ pub mod lock;
 mod error;
 mod sys;
 
-pub use error::{Error, IoContext, NoCode, Result, disk_full, is_disk_full};
+pub use error::{Error, GoneSite, IoContext, NoCode, Result, disk_full, is_disk_full};

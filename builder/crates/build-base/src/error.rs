@@ -23,6 +23,15 @@ pub enum Error {
         /// The affected function and target.
         detail: String,
     },
+    /// Hook sites whose instruction is no longer in their function: patches lead it elsewhere and it does not come back.
+    /// The driver, which knows the mods' patches, names those that do.
+    #[error("the hook sites: {detail}")]
+    SitesGone {
+        /// Those sites.
+        sites: Vec<GoneSite>,
+        /// Every site at fault, a line each.
+        detail: String,
+    },
     /// A reason the player can act on, in their words: a file missing, the wrong game version, a full disk.
     #[error("{text}")]
     Player {
@@ -71,7 +80,7 @@ impl Error {
             Error::Player { code, .. } => code,
             Error::Io { .. } => "io",
             Error::Tool { .. } => "tool_failed",
-            Error::Format { .. } => "bad_data",
+            Error::Format { .. } | Error::SitesGone { .. } => "bad_data",
         }
     }
 
@@ -102,6 +111,15 @@ pub struct NoCode {
     pub target: u64,
     /// The function's switched mods, each with whether it is on in that version.
     pub mods: std::collections::BTreeMap<String, bool>,
+}
+
+/// A hook site of [`Error::SitesGone`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoneSite {
+    /// Its name.
+    pub name: String,
+    /// From its function's entry to the end of its instruction, as offsets in main.
+    pub code: std::ops::Range<u64>,
 }
 
 /// Whether `e` is a full drive: ENOSPC or EDQUOT (a user's quota) on Unix, ERROR_DISK_FULL (112) or

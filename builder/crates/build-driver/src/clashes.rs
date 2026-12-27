@@ -2,7 +2,8 @@
 //! naming the site (docs/dev/reference/hooks.md). Here, over game-files' patches and the sites' tables, so neither of
 //! those crates depends on the other.
 
-use build_core::{Error, Result};
+use build_core::report::Reporter;
+use build_core::{Error, GoneSite, Result};
 use game_files::nso::Nso;
 use game_files::patches::{Kind, PatchFile};
 use std::collections::BTreeMap;
@@ -173,6 +174,147 @@ pub fn refuse(main: &Nso, tables: &sites::Tables, files: &mut [PatchFile]) -> Re
     Ok(refused.into_iter().collect())
 }
 
+/// Where the instruction `w` at `pc` leads: the branch it may take, whether the next instruction may run after it, and
+/// whether it jumps through a register. A call comes back, so it leads on as any plain instruction does.
+fn leads(w: u32, pc: u64) -> (Option<u64>, bool, bool) {
+    let k = a64::Kind::of(w, pc);
+    let on = !matches!(k, a64::Kind::B(_) | a64::Kind::Br(_) | a64::Kind::Ret | a64::Kind::Trap);
+    (k.target(), on, matches!(k, a64::Kind::Br(_)))
+}
+
+/// How far past a site the walk to it goes ([`Changed::reaches`]): a loop's body may come back to it from there.
+const PAST: u64 = 0x1_0000;
+
+/// The most instructions a walk reads: a hook's tail jumps can lead it through a whole module.
+const WALK: usize = 0x1_0000;
+
+/// Main with some patch files' writes, as a walk reads it, at offsets in main.
+struct Changed<'a> {
+    main: &'a [u8],
+    /// The instruction at an offset outside main: the mods' code modules.
+    rest: &'a dyn Fn(u64) -> Option<u32>,
+    /// The instructions the files change, by offset.
+    words: BTreeMap<u64, u32>,
+}
+
+impl<'a> Changed<'a> {
+    /// The files' writes are only the bytes that differ from the game's, so the rest of an instruction is read from
+    /// main. Where two files write a byte, the later one's is taken, as the image takes it.
+    fn new(main: &'a [u8], rest: &'a dyn Fn(u64) -> Option<u32>, files: &[&PatchFile]) -> Changed<'a> {
+        let mut words: BTreeMap<u64, u32> = BTreeMap::new();
+        for &(at, byte) in files.iter().flat_map(|f| &f.writes) {
+            let word = words.entry(at & !3).or_insert_with_key(|&w| game(main, w).unwrap_or_default());
+            let shift = 8 * (at % 4);
+            *word = (*word & !(0xff << shift)) | (u32::from(byte) << shift);
+        }
+        Changed { main, rest, words }
+    }
+
+    /// Whether an instruction in `code` leads elsewhere than the game's own.
+    fn turns(&self, code: &std::ops::Range<u64>) -> bool {
+        self.words.range(code.clone()).any(|(&at, &w)| game(self.main, at).is_none_or(|g| leads(w, at) != leads(g, at)))
+    }
+
+    /// Whether the last instruction of `code` is reached from its first, as the lift follows a function: both ways of
+    /// a branch, over calls, into a mod's code and back. Not through a register: the cases of a jump table are not seen.
+    fn reaches(&self, code: &std::ops::Range<u64>) -> bool {
+        let near = code.start..code.end + PAST;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut next = vec![code.start];
+        while let Some(at) = next.pop() {
+            if at.wrapping_add(4) == code.end {
+                return true;
+            }
+            if seen.len() >= WALK || !seen.insert(at) {
+                continue;
+            }
+            let word = match self.words.get(&at) {
+                Some(&w) => Some(w),
+                None if at < self.main.len() as u64 => near.contains(&at).then(|| game(self.main, at)).flatten(),
+                None => (self.rest)(at),
+            };
+            let Some(word) = word else { continue };
+            let (to, on, _) = leads(word, at);
+            next.extend(to);
+            next.extend(on.then(|| at.wrapping_add(4)));
+        }
+        false
+    }
+}
+
+/// The game's own instruction at an offset in `main`.
+fn game(main: &[u8], at: u64) -> Option<u32> {
+    main.get(usize::try_from(at).ok()?..)?.first_chunk().map(|b| u32::from_le_bytes(*b))
+}
+
+/// The patch files the image takes that keep the code of `sites` from being reached: those of each mod that does so
+/// with no other mod's files, so usually all of them have to go. Where none does alone (two do together,
+/// or the lift can't follow a hook that [`Changed::reaches`] can), those that make an instruction before the site lead
+/// elsewhere than the game's own in `main` (its image). `rest`: the instruction at an offset outside main,
+/// where the mods' code modules are.
+pub fn over_sites<'f>(
+    main: &[u8],
+    rest: &dyn Fn(u64) -> Option<u32>,
+    files: &'f [PatchFile],
+    sites: &[GoneSite],
+) -> Vec<&'f PatchFile> {
+    let mut mods: BTreeMap<&str, Vec<&PatchFile>> = BTreeMap::new();
+    for f in files.iter().filter(|f| f.takes()) {
+        mods.entry(&f.mod_name).or_default().push(f);
+    }
+    let game_own = Changed::new(main, rest, &[]);
+    let with: BTreeMap<&str, Changed> = mods.iter().map(|(m, files)| (*m, Changed::new(main, rest, files))).collect();
+    let mut over = std::collections::BTreeSet::new();
+    for GoneSite { code, .. } in sites {
+        let mut who: Vec<&str> = Vec::new();
+        if game_own.reaches(code) {
+            who.extend(with.iter().filter(|(_, c)| !c.reaches(code)).map(|(m, _)| m));
+        }
+        let code = if who.is_empty() {
+            who.extend(with.keys());
+            code.clone()
+        } else {
+            code.start..code.end + PAST
+        };
+        let turns = |f: &PatchFile| Changed::new(main, rest, &[f]).turns(&code);
+        over.extend(
+            (0..files.len())
+                .filter(|&i| files[i].takes() && who.contains(&files[i].mod_name.as_str()) && turns(&files[i])),
+        );
+    }
+    over.into_iter().map(|i| &files[i]).collect()
+}
+
+/// What stops the build when `sites` are gone from their functions ([`Error::SitesGone`], all of it in `detail`): for the
+/// player, the mods of the files `over` them ([`over_sites`]) and what to do. With none, the builder's own failure.
+pub fn sites_gone(over: &[&PatchFile], sites: Vec<GoneSite>, detail: String, r: &Reporter) -> Error {
+    let mut mods: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for f in over {
+        mods.entry(&f.mod_name).or_default().push(&f.file);
+    }
+    if mods.is_empty() {
+        return Error::SitesGone { sites, detail };
+    }
+    r.log(format!("the hook sites: {detail}"));
+    let named: Vec<String> = mods.iter().map(|(m, files)| format!("{m} (exefs/{})", files.join(", exefs/"))).collect();
+    let (change, them, ask) = if mods.len() == 1 {
+        ("changes", "it", "its author for a version")
+    } else {
+        ("change", "them", "their authors for versions")
+    };
+    let names: Vec<&str> = sites.iter().map(|s| s.name.as_str()).collect();
+    Error::player(
+        "mod_takes_hooked_code",
+        format!(
+            "{} {change} code of the game that Longshot uses too, in a way the builder can't follow, so the game can't \
+             be built with {them}. Turn {them} off in the Mods tab and build again, or ask {ask} made for Longshot. \
+             Longshot's hooks there: {}.",
+            named.join(", "),
+            names.join(", ")
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +340,79 @@ mod tests {
             fingerprint: None,
             guards: Vec::new(),
         }
+    }
+
+    /// Hook sites a patch leads the game away from: the error names the mod that is on and writes between the function's
+    /// start and the site, its file, and the sites. A mod that is off, or writes elsewhere, is not named; with none to
+    /// name it stays the builder's own error.
+    #[test]
+    fn the_mod_that_takes_a_hooked_function_s_code_is_named() {
+        // (the game's code: mov w8, #30 all over, but a cbz at 0x140)
+        let mut main = 0x5280_03c8u32.to_le_bytes().repeat(0x100);
+        main[0x140..0x144].copy_from_slice(&0x3400_0080u32.to_le_bytes());
+        // (a jump to a mod's own code, at 0x4000 on, which never comes back)
+        let b = 0x1400_1000u32;
+        // (as a patch file's are kept: the bytes that differ)
+        let writes = |at: u64, w: u32| -> Vec<(u64, u8)> {
+            (at..).zip(w.to_le_bytes()).filter(|&(at, x)| main[at as usize] != x).collect()
+        };
+        let file = |mod_name: &str, file: &str, on: bool, at: u64| PatchFile {
+            mod_name: mod_name.into(),
+            file: file.into(),
+            hash: String::new(),
+            kind: Kind::Code,
+            note: String::new(),
+            on,
+            writes: writes(at, b),
+            switch: None,
+        };
+        let sites = [GoneSite { name: "player.update".into(), code: 0x100..0x250 }];
+        // (a mod's hook at 0x8000, which goes back to 0x104)
+        let rest = |at: u64| (at == 0x8000).then_some(0x17ff_e041);
+        let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
+        let said = |files: &[PatchFile]| {
+            sites_gone(&over_sites(&main, &rest, files, &sites), sites.to_vec(), "a line".into(), &r)
+        };
+        let word = |at: u64, w: u32| PatchFile { writes: writes(at, w), ..file("Beside", "n.ips", true, at) };
+        // (another number: two bytes of it; a call; the cbz on another register, to the same place)
+        for w in [word(0x120, 0x5280_0788), word(0x120, 0x9400_0010), word(0x140, 0x3400_0081)] {
+            assert!(over_sites(&main, &rest, std::slice::from_ref(&w), &sites).is_empty(), "{:x?}", w.writes);
+        }
+        // (a ret; the cbz to another place, one byte of it; a plain instruction over it)
+        for w in [word(0x120, 0xd65f_03c0), word(0x140, 0x3400_00a0), word(0x140, 0x5280_03c8)] {
+            assert_eq!(over_sites(&main, &rest, std::slice::from_ref(&w), &sites).len(), 1, "{:x?}", w.writes);
+        }
+        let number = word(0x120, 0x5280_0788);
+        let elsewhere = [file("Off", "a.ips", false, 0x100), file("Beside", "b.ips", true, 0x250), number];
+        let e = said(&elsewhere);
+        assert_eq!((e.code(), e.to_string().as_str()), ("bad_data", "the hook sites: a line"));
+        let [off, beside, number] = elsewhere;
+        let e = said(&[off, beside, number, file("Wheel", "c.ips", true, 0x100)]);
+        assert_eq!(e.code(), "mod_takes_hooked_code");
+        let text = e.to_string();
+        assert!(text.starts_with("Wheel (exefs/c.ips) changes code"), "{text}");
+        assert!(text.contains("Turn it off") && text.contains("player.update"), "{text}");
+        assert!(!text.contains("Off (") && !text.contains("Beside"), "{text}");
+        let two = said(&[file("Wheel", "c.ips", true, 0x100), file("Ring", "d.ips", true, 0x200)]).to_string();
+        assert!(two.starts_with("Ring (exefs/d.ips), Wheel (exefs/c.ips) change code"), "{two}");
+        assert!(two.contains("Turn them off"), "{two}");
+        // (mods the site is reached with, beside one that ends the function: the cbz to another place, a hook that
+        // comes back, a branch both ways of which go on)
+        let named = |files: &[PatchFile]| -> Vec<String> {
+            over_sites(&main, &rest, files, &sites).iter().map(|f| f.mod_name.clone()).collect()
+        };
+        let of = |mod_name: &str, at: u64, w: u32| PatchFile { mod_name: mod_name.into(), ..word(at, w) };
+        let ends = || of("Ends", 0x200, 0xd65f_03c0);
+        for fine in [of("Fine", 0x140, 0x3400_00a0), of("Fine", 0x100, 0x1400_1fc0), of("Fine", 0x120, 0x3400_0080)] {
+            assert_eq!(named(&[fine.clone(), ends()]), ["Ends"], "{:x?}", fine.writes);
+        }
+        // (a mod's later file writes a nop over its earlier one's ret x16, and the other way round: every byte of both)
+        let twice = |a: u32, b: u32| named(&[of("Two", 0x120, a), of("Two", 0x120, b), ends()]);
+        assert_eq!(twice(0xd65f_0200, 0xd503_201f), ["Ends"]);
+        assert_eq!(twice(0xd503_201f, 0xd65f_0200), ["Two", "Ends"]);
+        // (two that each leave a way there, and none together: the cbz gone, and a ret on the way past it)
+        let ret = of("Ret", 0x144, 0xd65f_03c0);
+        assert_eq!(named(&[of("Cbz", 0x140, 0x5280_03c8), ret]), ["Cbz", "Ret"]);
     }
 
     /// A mod that points a call to its own code where a site runs before that call, or skips that call alone, and its

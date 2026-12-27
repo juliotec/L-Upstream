@@ -19,7 +19,7 @@ use crate::{env, runtimes, shaders};
 use build_base::{Error, IoContext, Result, fsx};
 use build_compile::{Failure, Outcome, Stopped};
 use build_core::report::{Event, Format, Reporter, Stage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -754,7 +754,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             let lifted = loop {
                 ask.switches = lift::whole::switches::Switches::parse(&patches.switches)
                     .map_err(|e| Error::format("the mods' switches", e))?;
-                match st.lift.lift(&ask, r) {
+                let (mods, detail) = match st.lift.lift(&ask, r) {
                     Err(Error::PatchSwitch { mods, no_code, detail })
                         if patches.files.iter().any(|f| f.switch.is_some() && mods.contains(&f.mod_name)) =>
                     {
@@ -764,13 +764,30 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
                         if let Some(t) = no_code.iter().find(|t| t.mods.iter().all(|(m, &v)| on(m) == v)) {
                             return Err(no_code_error(t));
                         }
-                        r.log(format!("exefs: {detail}. Fixing those mods as selected for this build."));
-                        game_files::switches::fix(&mut patches.files, &mods);
-                        patches.update_lists(&game_files::nso::Nso::load(&p.work.exefs.join("main"))?);
-                        st.game.image(&p.work.exefs, &mut patches, &hle, &p.work.image, r)?;
+                        (mods, detail)
+                    }
+                    Err(Error::SitesGone { sites, detail }) => {
+                        // (a mod behind a switch is in the image though it is off: built in as the profile has it, first)
+                        let main = game_files::nso::Nso::load(&p.work.exefs.join("main"))?;
+                        let image = image::Image::load(&p.work.image)
+                            .map_err(|e| Error::format("the game's image", e.to_string()))?;
+                        let base = image.module("main").map_or(image.base(), |m| m.base);
+                        let rest = |at: u64| image.insn(base.wrapping_add(at));
+                        let over = crate::clashes::over_sites(&main.image, &rest, &patches.files, &sites);
+                        let switched: BTreeSet<String> =
+                            over.iter().filter(|f| f.switch.is_some()).map(|f| f.mod_name.clone()).collect();
+                        if switched.is_empty() {
+                            return Err(crate::clashes::sites_gone(&over, sites, detail, r));
+                        }
+                        (switched, detail)
                     }
                     result => break result?,
-                }
+                };
+                let names = mods.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+                r.log(format!("exefs: built in as selected for this build, without a switch: {names}. {detail}"));
+                game_files::switches::fix(&mut patches.files, &mods);
+                patches.update_lists(&game_files::nso::Nso::load(&p.work.exefs.join("main"))?);
+                st.game.image(&p.work.exefs, &mut patches, &hle, &p.work.image, r)?;
             };
             let lifted_list = crate::modsites::lifted(&p.work.gen_dir, !ask.mod_sites.is_empty());
             let mod_list = crate::modsites::list(&mod_sites, lifted_list.as_deref());

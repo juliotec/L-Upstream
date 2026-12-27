@@ -547,7 +547,19 @@ pub fn edits(o: &LiftOptions, image: &image::Image, host: &Host, plan: &cfg::pla
         Some(t) => match sites::apply(&sites::Tables::new(t), image, plan) {
             Ok(Some((table, p))) => (table, Some(p)),
             Ok(None) => (Vec::new(), None),
-            Err(e) => return Err(Error::format("the hook sites", e.to_string())),
+            Err(e) => {
+                let detail = e.to_string();
+                let gone = match e {
+                    sites::ResolveError::DoNotFit { gone, .. } if !gone.is_empty() => gone,
+                    _ => return Err(Error::format("the hook sites", detail)),
+                };
+                let base = image.module("main").map_or(image.base(), |m| m.base);
+                let site = |(name, entry, pc): (String, u64, u64)| build_core::GoneSite {
+                    name,
+                    code: entry.wrapping_sub(base)..(pc + 4).wrapping_sub(base),
+                };
+                return Err(Error::SitesGone { sites: gone.into_iter().map(site).collect(), detail });
+            }
         },
         None => (Vec::new(), None),
     };
@@ -763,7 +775,8 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
         Some(sh)
     };
     let mut shapes = per_function(&entries, jobs, shape);
-    let back = cfg::entries::mod_jump_targets(&s.image, &modules);
+    let mut back = cfg::entries::mod_jump_targets(&s.image, &modules);
+    back.extend(direct_jumps_back(s, &modules));
     let cut = cut_functions(s, &modules, &spans, &starts, &shapes, &back);
     if !cut.is_empty() {
         r.log(format!("lift: {} functions keep every register: a jump may go into the middle of one", cut.len()));
@@ -810,12 +823,54 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
     (sums, texts)
 }
 
+/// Where direct branches go into the middle of a function of main's (strictly inside an unwind span) from a function that
+/// starts outside of them all, in a mod's module or in main's code between them (a patch's stub): one that a jump
+/// through a register may have entered, with registers of the function it goes back into ([`cut_functions`]). They are no
+/// entries: such a branch is followed, so the function that holds it has the rest of the other too. One that only main's
+/// own functions lead to (a patch over a function's first instruction, its stub, and back) is a part of those, which
+/// stay whole. Read in every version of a function that the mods' switches change; none without a mod's module.
+fn direct_jumps_back(s: &Session, modules: &[cfg::module::ModuleInfo]) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    let Some(main) = modules.iter().find(|m| m.name == "main").filter(|_| s.plan.live_slots) else { return out };
+    let spans = unwind_spans(&s.image, std::slice::from_ref(main));
+    // (the latest end of the spans up to each: they may nest)
+    let mut most = 0;
+    let ends: Vec<u64> = spans
+        .iter()
+        .map(|r| {
+            most = r.end.max(most);
+            most
+        })
+        .collect();
+    let within = |a: u64, before: usize| before.checked_sub(1).is_some_and(|i| a < ends[i]);
+    let covered = |a: u64| within(a, spans.partition_point(|r| r.start <= a));
+    let inside = |a: u64| within(a, spans.partition_point(|r| r.start < a));
+    let mut read = |f: &cfg::plan::Function, word: &dyn Fn(u64) -> Option<u32>| {
+        for pc in f.pcs() {
+            use cfg::Kind::{B, BCond, Cbz, Tbz};
+            if let Some(B(t) | BCond(t) | Cbz(t) | Tbz(t)) = word(pc).map(|w| cfg::Kind::of(w, pc))
+                && inside(t)
+            {
+                out.insert(t);
+            }
+        }
+    };
+    for (e, f) in s.plan.functions.iter().filter(|(e, _)| !covered(**e)) {
+        read(f, &|pc| s.image.insn(pc));
+        for v in s.switched.get(e).into_iter().flat_map(|sw| &sw.versions) {
+            read(&v.function, &|pc| v.words.get(&pc).copied().or_else(|| s.image.insn(pc)));
+        }
+    }
+    out
+}
+
 /// The functions a jump through a register may go into the middle of, or come from, with what they left in any register
 /// ([`llvm::Shape::cut`]): the calling convention, which the summaries take such a jump to keep, says nothing there.
 /// Those of an unwind span with an entry inside it, not a span's start, and a BR with no table (a label whose address
-/// data holds, so that the span's own code jumps to it). And where a mod's module jumps back into a game function
-/// (`back`, [`cfg::entries::mod_jump_targets`], but for an unwind span's start): the code it jumps to, the module's
-/// functions that jump, and main's that do and no unwind table has, the patches' stubs that lead to the module.
+/// data holds, so that the span's own code jumps to it). And where a mod jumps back into a game function (`back`,
+/// [`cfg::entries::mod_jump_targets`] and [`direct_jumps_back`], but for an unwind span's start): the code it jumps to,
+/// that span's functions if one of them jumps (it may be whole, with no entry inside it), the module's functions that
+/// jump, and main's that do and no unwind table has, the patches' stubs that lead to the module.
 fn cut_functions(
     s: &Session,
     modules: &[cfg::module::ModuleInfo],
@@ -844,8 +899,9 @@ fn cut_functions(
     }
     let loose = parts.remove(&usize::MAX).unwrap_or_default();
     let jumps = |e: &u64| shapes[e].jumps();
-    let labels = |p: &&Vec<u64>| p.len() > 1 && p.iter().any(|e| !starts.contains(e));
-    cut.extend(parts.values().filter(labels).filter(|p| p.iter().any(jumps)).flatten());
+    let into: BTreeSet<usize> = back.difference(starts).filter_map(|&t| span(t)).collect();
+    let labels = |i: &usize, p: &[u64]| into.contains(i) || p.len() > 1 && p.iter().any(|e| !starts.contains(e));
+    cut.extend(parts.iter().filter(|(i, p)| labels(i, p) && p.iter().any(jumps)).flat_map(|(_, p)| p));
     let mut back = back.difference(starts).peekable();
     if back.peek().is_some() {
         let within = |e: u64, of: fn(&str) -> bool| modules.iter().any(|m| of(&m.name) && m.text.contains(&e));
