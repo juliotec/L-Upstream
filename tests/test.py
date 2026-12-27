@@ -165,6 +165,31 @@ def manifest(build):
     return {r[0]: (r[1], Path(r[2])) for r in read_lines(build / "tests.tsv") if len(r) >= 3}
 
 
+def omitted(build, areas, pattern):
+    """omitted.tsv (tests/CMakeLists.txt): [(check, missing_need)] left out at configure time that match areas and -R"""
+    if not pattern:
+        return []
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return []
+    prefixes = tuple(area + "/" for area in areas)
+    rows = [(r[0], r[1]) for r in read_lines(build / "omitted.tsv") if len(r) >= 2]
+    return sorted((n, need) for n, need in rows if (not prefixes or n.startswith(prefixes)) and rx.search(n))
+
+
+def report_omitted(missed):
+    """Print configure-omitted checks matching -R and return a short summary suffix for the result line"""
+    if not missed:
+        return ""
+    for n, need in missed[:20]:
+        say("OMITTED: %s (needs %s)" % (n, need))
+    if len(missed) > 20:
+        say("OMITTED: ... and %d more" % (len(missed) - 20))
+    needs = ", ".join(sorted({need for _, need in missed}))
+    return ", %d omitted (needs %s)" % (len(missed), needs)
+
+
 def listed(build, filters):
     """The checks ctest would run: {name: (executable, labels)}"""
     r = subprocess.run([which("ctest"), "--test-dir", str(build), "--show-only=json-v1"] + filters,
@@ -220,12 +245,14 @@ def run_cpp(a, areas, results, jobs):
     if a.mutants:
         return run_mutants(a, build, areas, results, t)
     sel = selection(a, areas)
+    missed = omitted(build, areas, a.R)
     chosen = listed(build, sel + no_gpu())
     if not chosen:   # (nothing is built: an empty selection would build every check)
         # (an area that selects nothing fails under --strict, a -L always; a -R that matches no C/C++ check is fine
         # as long as another part ran one: main() judges that)
+        omit_note = report_omitted(missed)
         return result("FAIL" if a.L or (a.strict and areas) else "none",
-                      "no check selected" + ("" if gpu_on() else " (gpu checks run only with LS_GPU=1)"))
+                      "no check selected" + ("" if gpu_on() else " (gpu checks run only with LS_GPU=1)") + omit_note)
     before, failed_before = executables(build), last_failed(build)
     if a.L or a.R:   # (only the chosen checks' executables: `-L gpu` builds no other renderer check)
         man = manifest(build)
@@ -287,11 +314,13 @@ def run_cpp(a, areas, results, jobs):
         bad_skips = [n for n in skipped if a.strict and "may_skip" not in chosen.get(n, (None, set()))[1]]
         for n in skipped:
             say("SKIPPED: %s%s" % (n, "  (not labelled may_skip: a failure under --strict)" if n in bad_skips else ""))
+        omit_note = report_omitted(missed)
         detail = "%d failed of %d, %d skipped" % (failed, ran, len(skipped)) if counts else "ctest: no tests"
         if alone:
             detail += " (%d alone, after the rest)" % len(alone)
         if bad_skips:
             detail += " (%d not allowed to)" % len(bad_skips)
+        detail += omit_note
         fail = any(r.returncode for r in runs) or bad_skips or (not ran and (a.L or (a.strict and (areas or a.R))))
         result("FAIL" if fail else "ok", detail)
     return finish

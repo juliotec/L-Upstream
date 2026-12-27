@@ -69,5 +69,57 @@ class Configure(unittest.TestCase):
                 self.assertEqual(self.programs(strict=True, failing=failing, why=why), ran)
 
 
+class OmittedChecks(unittest.TestCase):
+    """Checks omitted at configure time (missing NEEDS) must be surfaced when -R matches them."""
+
+    def setUp(self):
+        self.build = tmpdir(self)
+        (self.build / "bin").mkdir()
+        (self.build / "tests.tsv").write_text("renderer/framegen_hold\tframegen_hold\t%s\n" % (self.build / "bin" / "framegen_hold"),
+                                              encoding="utf-8")
+        (self.build / "omitted.tsv").write_text(
+            "renderer/framegen_holds_2d\tvulkan_headers\n"
+            "host/linux_only\tlinux\n",
+            encoding="utf-8",
+        )
+
+    def _run(self, areas, regex, chosen):
+        args = mock.Mock(coverage=False, build=str(self.build), strict=False, mutants=False,
+                         L=[], R=regex, jobs=1, changed=False, junit=None)
+        results, lines = [], []
+
+        def fake_run(cmd, **_):
+            if "ctest" in str(cmd[0]):
+                return mock.Mock(returncode=0, stdout="100% tests passed, 0 tests failed out of 1\n")
+            return mock.Mock(returncode=0, stdout="")
+
+        with mock.patch.object(runner, "configure", return_value=None), \
+                mock.patch.object(runner, "listed", return_value=chosen), \
+                mock.patch.object(runner, "which", lambda name: name), \
+                mock.patch.object(runner, "say", lines.append), \
+                mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
+            finish = runner.run_cpp(args, areas, results, 1)
+            if callable(finish):
+                finish()
+        return results, lines
+
+    def test_omitted_check_is_reported_when_filter_runs_a_lookalike(self):
+        chosen = {"renderer/framegen_hold": (self.build / "bin" / "framegen_hold", set())}
+        results, lines = self._run(["renderer"], "holds_2d|framegen", chosen)
+        self.assertIn("OMITTED: renderer/framegen_holds_2d (needs vulkan_headers)", lines)
+        self.assertFalse(any("host/linux_only" in l for l in lines))
+        self.assertIn("1 omitted (needs vulkan_headers)", results[-1][3])
+
+    def test_omitted_check_is_reported_when_nothing_else_matched(self):
+        results, lines = self._run(["renderer"], "framegen_holds_2d", {})
+        self.assertIn("OMITTED: renderer/framegen_holds_2d (needs vulkan_headers)", lines)
+        self.assertIn("1 omitted (needs vulkan_headers)", results[-1][3])
+
+    def test_invalid_regex_in_R_does_not_crash_omitted_lookup(self):
+        results, lines = self._run(["renderer"], "[", {})
+        self.assertEqual(lines, [])
+        self.assertEqual(results[-1][1], "none")
+
+
 if __name__ == "__main__":
     unittest.main()
