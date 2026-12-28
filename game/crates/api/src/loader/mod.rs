@@ -623,6 +623,8 @@ pub struct Loader {
     reload_key_was: bool,
     /// [`Loader::scan`] ran.
     scanned: bool,
+    /// [`Loader::map_mod`], from the scan.
+    map_mod: bool,
     /// Each row's id and switch as the start made them ([`Loader::changed`] compares with them), with those of the
     /// mods that joined the running game since.
     start_rows: Vec<(String, u16)>,
@@ -1331,6 +1333,7 @@ impl Loader {
             themes_seen: themes::Seen::default(),
             reload_key_was: false,
             scanned: false,
+            map_mod: false,
             start_rows: Vec::new(),
             removed_later: Vec::new(),
             next: None,
@@ -1480,6 +1483,13 @@ impl Loader {
         self.found.iter().find(|f| f.ok() && f.id == r.id).and_then(|f| f.manifest.clone())
     }
 
+    /// Whether a mod that was in the list at the start asks for `map.draw`, switched on or not: the game makes its
+    /// screens' pool as it boots, and one switched on later needs its room too.
+    #[must_use]
+    pub fn map_mod(&self) -> bool {
+        self.map_mod
+    }
+
     /// Whether the game runs its test mode (`--mod-tests`, `HOS_MOD_TESTS` set and not 0): the mods tested are the
     /// development mods it was given (`LONGSHOT_DEV_MODS`), each on, and granted what its manifest lists (of the unsafe
     /// tier only what the profile's trust file grants it); the profile's own mods are not looked at, its list is
@@ -1570,6 +1580,8 @@ impl Loader {
         self.put_systems();
         self.code_status();
         self.grant_accepted_code();
+        // (every copy found: a mod that is off has none chosen; before the resolve, which asks what blocks a row)
+        self.map_mod = self.found.iter().filter_map(|f| f.manifest.as_deref()).any(|m| m.asks(Permission::MapDraw));
         self.resolve_scan();
         self.exefs_status();
         for r in &mut self.rows {

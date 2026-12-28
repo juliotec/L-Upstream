@@ -8683,6 +8683,32 @@ fn a_recipe_waits_for_the_next_start_and_so_does_a_pack_that_is_not_watched() {
     assert!(!row(&l, "a/grass").live, "not watched: switched at the next start");
 }
 
+/// The game makes its screens' pool as it boots, with the map markers' room where a mod of the list may draw on the map
+/// (#4695): one that is off counts and can be switched on, and one added while the game runs waits when the list had
+/// none.
+#[test]
+fn a_map_mod_waits_for_the_next_start_when_the_list_had_none() {
+    const MAP: &str = "optionalPermissions = [\"map.draw\"]\n";
+    let disk = Arc::new(MemDisk::new());
+    profile(&disk, &[]);
+    disk.put("/p/mods/readme.txt", "x");
+    let (main, mut services, mut l, mut s) = running_looks(&disk);
+    assert!(!l.map_mod());
+    add_script(&disk, "a/map", MAP);
+    changed_now(&mut l, &main, &mut services, &mut s);
+    let r = row(&l, "a/map");
+    assert_eq!(r.state, State::Held, "{}", r.why);
+    assert!(!r.live && note(&l, "a/map").contains("draws on the map"), "{}", note(&l, "a/map"));
+    assert_ne!(l.changed(), 0);
+
+    // (the next start has it in the list, off: the room is there, and another map mod joins the running game)
+    let (main, mut services, mut l, mut s) = running_looks(&disk);
+    assert!(l.map_mod() && !row(&l, "a/map").enabled);
+    add_script(&disk, "a/other", MAP);
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert!(row(&l, "a/other").live);
+}
+
 #[test]
 fn the_watchs_notice_of_a_new_folder_adds_it() {
     let disk = Arc::new(MemDisk::new());

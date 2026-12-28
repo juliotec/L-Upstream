@@ -348,6 +348,22 @@ pub mod text_flags {
     pub const MANAGER_REG: usize = 0;
 }
 
+/// The pool of the game's screens ([`crate::fixes::screens_pool`]), StaticScreenHeap, as the UI module's settings
+/// (f_83213890) size it, and the module heaps as f_83b7b340 makes them.
+pub mod screens_pool {
+    /// screens.poolSize: the pool's size (x8), the constant 0x1c8f000 as shipped.
+    pub const POOL_SIZE_REG: usize = 8;
+    /// screens.moduleHeap: the heap's size (x0); screens.moduleHeapUse: its use (x0).
+    pub const MODULE_HEAP_REG: usize = 0;
+    /// Where f_83b7b340 keeps the module's name: a pointer to its text at sp + 8.
+    pub const MODULE_NAME: u64 = 8;
+    /// The UI module's name.
+    pub const UI: &[u8; 3] = b"UI\0";
+    /// What a marker's room takes of the pool: its place entry (0xc0), its slot's pointer (8) and name (0x50), and the
+    /// slot's copy of the icon's layout (measured: the map screen 5,435,392 bytes larger with 512 markers' room).
+    pub const MARKER_BYTES: u64 = 10_616;
+}
+
 /// The preload manager, OptimizeChangeBancMgr ([`crate::fixes::ocb_hold`]), as f_80d32c00 builds it and f_832b9880,
 /// f_832ba540 and f_832ba400 read it.
 pub mod ocb {

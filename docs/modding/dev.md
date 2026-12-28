@@ -84,8 +84,9 @@ ReShade presets, textures, [Menu themes](themes.md)) and nothing a start makes:
 
 These wait for the next start, and the tab says which: an added mod with code (`sites.toml`, `exefs/`, `native/`,
 `cheats/`), its own save folder or save flags, a game language, a content module, a `recipe.json` (it sizes what a
-start makes), a script with game files or textures, nothing at all, or an emulators' layout mod with more than `romfs/`; a mod that one of those needs; and the removal of a mod
-that plays and could not have been added this way. **Restart now** is offered for them.
+start makes), `map.draw` when no mod in the list asked for it at the start ([the map](map.md)), a script with game
+files or textures, nothing at all, or an emulators' layout mod with more than `romfs/`; a mod that one of those needs;
+and the removal of a mod that plays and could not have been added this way. **Restart now** is offered for them.
 
 A mod that looked for an optional dependency once, at its start, does not see one added later.
 

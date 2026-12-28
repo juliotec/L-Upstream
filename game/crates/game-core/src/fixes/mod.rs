@@ -20,6 +20,8 @@
 //!   out (sound.stopQueueAdd, a wrap; the crash entering adult Lost Woods).
 //! - [`text_flags`]: the list of a frame's text flag changes made longer (flags.textSetUp, flags.update; the crash after
 //!   the Trial of the Hero).
+//! - [`screens_pool`]: the pool the game makes its screens in made larger by the map markers' room and a spare
+//!   (screens.poolSize, screens.moduleHeap*; the crash as the save list opens with a map mod).
 //!
 //! Each module's engine callbacks are listed in its `ENGINE_CALLBACKS` (site name, callback), for `engine::install`.
 //! Most of their sites are outcome sites on the game's worker threads, reached at high rates: their paths allocate
@@ -32,6 +34,7 @@ pub mod heap_retry;
 pub mod high_fps;
 pub mod ocb_hold;
 pub mod owned_horse;
+pub mod screens_pool;
 pub mod sound_queue;
 pub mod tex_compact;
 pub mod text_flags;

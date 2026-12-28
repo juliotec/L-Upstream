@@ -114,6 +114,9 @@ void hos_guest_wake32(uint64_t a, int all);
 /* `size` bytes of guest memory from the system region, aligned to `align`, zeroed, never freed; 0 when the region
    is full. */
 uint64_t hos_sys_alloc(uint64_t size, uint64_t align);
+/* The game's automatic memory total grown by the `bytes` one of its heaps is made larger by (a total the player chose
+   stays); before the guest's first instruction. */
+void hos_mem_grow_total(uint64_t bytes);
 /* The calling guest thread's nn::os TLS slot (`GetTlsValue`; host/hos_thread.c); 0 off a guest thread or past the
    slots. */
 uint64_t hos_guest_tls_get(uint32_t slot);

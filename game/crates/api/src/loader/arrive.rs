@@ -53,6 +53,8 @@ impl Loader {
             Some("its recipe sizes what the game's start makes")
         } else if m.lists(Permission::GfxTextures) || has("textures") {
             Some("it replaces textures")
+        } else if m.asks(Permission::MapDraw) && !self.map_mod {
+            Some("it draws on the map, and the game's start makes the room for that")
         } else if !m.has_script() {
             Some("it has no script, files, ReShade presets, textures or Menu themes")
         } else {

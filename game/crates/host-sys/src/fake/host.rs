@@ -143,6 +143,10 @@ pub(crate) unsafe fn hos_sys_alloc(size: u64, align: u64) -> u64 {
     super::sys_alloc(size, align).unwrap_or(0)
 }
 
+pub(crate) unsafe fn hos_mem_grow_total(bytes: u64) {
+    super::grow_total(bytes);
+}
+
 pub(crate) unsafe fn hos_free(p: *mut c_void) {
     with(|h| h.given.remove(&(p as usize)));
 }

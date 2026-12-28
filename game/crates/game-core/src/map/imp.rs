@@ -3568,6 +3568,28 @@ mod tests {
         assert!(u64::from(PLACE_ROOM) * lm::PLACE_STRIDE < u64::from(u32::MAX));
     }
 
+    /// The game makes all its screens in one pool of a fixed size, the save list as it opens. With the markers' room
+    /// the map screen takes more of it, and a pool of the game's own size could have too little left for the save list
+    /// beside another mod's screens: the game crashed as the list opened (#4695).
+    #[test]
+    fn the_screens_pool_has_the_markers_room_beside_the_games() {
+        /// The pool's size as the game makes it.
+        const SHIPPED: u64 = 0x1c8_f000;
+        /// What the map screen takes more with the room (10,657,040 bytes of the pool, 5,221,648 without it).
+        const TAKEN: u64 = 10_657_040 - 5_221_648;
+        let _g = serial();
+        crate::fixes::screens_pool::set_map_mod(true);
+        let mut regs = guest::Ctx::zeroed();
+        regs.x[8] = SHIPPED;
+        crate::engine::run_site("screens.poolSize", &mut regs);
+        assert!(
+            regs.x[8] >= SHIPPED + TAKEN,
+            "the pool is {} bytes: the markers' room leaves the other screens {} of their {SHIPPED}",
+            regs.x[8],
+            regs.x[8] - TAKEN
+        );
+    }
+
     #[test]
     fn navi_has_its_lines_by_name() {
         let _g = serial();

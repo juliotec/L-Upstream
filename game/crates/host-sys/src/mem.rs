@@ -104,6 +104,13 @@ pub fn sys_alloc(size: u64, align: u64) -> Option<u64> {
     (a != 0).then_some(a)
 }
 
+/// The game's automatic memory total grown by the `bytes` one of its heaps is made larger by, so its other heaps keep
+/// their room (`hos_mem_grow_total`; a total the player chose stays). Before the guest's first instruction.
+pub fn grow_total(bytes: u64) {
+    // SAFETY: a value call, on the host's main thread before the guest runs.
+    unsafe { crate::host::hos_mem_grow_total(bytes) }
+}
+
 /// Frees memory the host's C allocated and handed to the game side (a data rule's table the C published).
 ///
 /// # Safety

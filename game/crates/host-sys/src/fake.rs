@@ -63,6 +63,7 @@ struct Host {
     wakes: Vec<(u64, bool)>,
     sys_next: u64,
     sys_fail: bool,
+    total_grown: u64,
     romfs_dir: Option<String>,
     resolved: HashMap<String, String>,
     move_stick_held: bool,
@@ -255,6 +256,16 @@ pub const SYS_BASE: u64 = 0x0100_0000;
 /// Makes every `mem::sys_alloc` fail (`true`), as a full system region does.
 pub fn set_sys_fail(fail: bool) {
     with(|h| h.sys_fail = fail);
+}
+
+/// What the game's memory total was asked to grow by (`mem::grow_total`), every call's bytes together.
+#[must_use]
+pub fn total_grown() -> u64 {
+    with(|h| h.total_grown)
+}
+
+pub(crate) fn grow_total(bytes: u64) {
+    with(|h| h.total_grown += bytes);
 }
 
 pub(crate) fn sys_alloc(size: u64, align: u64) -> Option<u64> {

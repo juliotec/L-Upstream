@@ -25,6 +25,7 @@
 # the mods' camera switches (camera.followFlags to camera.modeRiding) after camera.lockOnPitch, 2026-12-26;
 # player.rollButton to player.rollTurn (a mod's roll) after player.lockOnPick, 2026-12-26.
 # postfx.* (the mods' softened screen effects) after hud.lockOnHidden, 2026-12-26.
+# screens.* (the screens' pool with the map markers' room, #4695) after output.afterGraphicsHeap, 2026-12-28.
 
 text.letterStep	system/text
 opening.request	core
@@ -310,6 +311,9 @@ output.rtPool	core
 output.graphicsHeap	core
 output.graphicsHeapUse	core
 output.afterGraphicsHeap	core
+screens.poolSize	core
+screens.moduleHeap	core
+screens.moduleHeapUse	core
 hud.screenUpdate	core
 hud.dpadIcon	core
 hud.lockOnHidden	core

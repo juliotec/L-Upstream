@@ -1,7 +1,8 @@
-/* host/nn_applet.c hos_rt_pool_size, host/hos_mem.c hos_mem_fit_rt_pool and host/hos_main.c's start (#4278): a 512 MiB
-   floor (305 crashed in Castle Town's guard house), 4K, 5K and ultrawide growth, HOS_RT_POOL_MB as given, room for the
-   sun's larger shadow map within 900 MiB (issue 2274), and the console's total grown past 9809 MiB by any pool room
-   past 900 MiB (rounded up to 2 MiB) when memory_mb is Auto so ModuleSystem still fits boot and save-slots (#3509). */
+/* host/nn_applet.c hos_rt_pool_size, host/hos_mem.c hos_mem_fit_rt_pool and hos_mem_grow_total (#4695), and
+   host/hos_main.c's start (#4278): a 512 MiB floor (305 crashed in Castle Town's guard house), 4K, 5K and ultrawide
+   growth, HOS_RT_POOL_MB as given, room for the sun's larger shadow map within 900 MiB (issue 2274), and the console's
+   total grown past 9809 MiB by any pool room past 900 MiB (rounded up to 2 MiB) when memory_mb is Auto so ModuleSystem
+   still fits boot and save-slots (#3509). */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,5 +144,17 @@ int main(void) {
     CHECK(boot_total_memory() == 9809 * MIB);
     setting_memory_mb = 0, override = "200000";
     CHECK(boot_total_memory() == 9809 * MIB);
+    /* The screens' pool with the map markers' room (#4695, game_core::fixes::screens_pool): 13,824,000 bytes more, 14 MiB
+       in 2 MiB steps, beside what the render targets' pool grew the total by; none on a total the player chose. */
+    output_width = 7680, output_height = 2160, override = NULL;
+    CHECK(boot_total_memory() == (9809 + 474) * MIB);
+    hos_mem_grow_total(13824000);
+    CHECK(hos_total_memory == (9809 + 474 + 14) * MIB);
+    hos_mem_grow_total(0);
+    CHECK(hos_total_memory == (9809 + 474 + 14) * MIB);
+    setting_memory_mb = 9809;
+    CHECK(boot_total_memory() == 9809 * MIB);
+    hos_mem_grow_total(13824000);
+    CHECK(hos_total_memory == 9809 * MIB);
     return LS_DONE();
 }

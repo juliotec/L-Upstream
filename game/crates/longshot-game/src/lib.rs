@@ -142,6 +142,8 @@ pub extern "C" fn game_init() -> c_int {
     api::system::set_loading(
         registry::NATIVE_MODS.iter().map(|m| format!("system/{}", m.name)).filter(|id| loader.loads(id)).collect(),
     );
+    // (the screens' pool, made as the game boots: with the markers' room for a map mod, on now or switched on later)
+    game_core::fixes::screens_pool::set_map_mod(loader.map_mod());
     // (the game languages the mods add, before the host reads the game's language: the language chosen, a mod's,
     // is played in its base, and its mod's texts go into the base's text archive below)
     game_language::publish(&loader);

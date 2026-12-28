@@ -34,6 +34,9 @@ unsafe extern "C" {
     /// `size` bytes of guest memory from the system region, aligned to `align`, zeroed, never freed; 0 when the region
     /// is full.
     pub fn hos_sys_alloc(size: u64, align: u64) -> u64;
+    /// The game's automatic memory total grown by the `bytes` one of its heaps is made larger by (a total the player chose
+    /// stays); before the guest's first instruction.
+    pub fn hos_mem_grow_total(bytes: u64);
     /// The calling guest thread's nn::os TLS slot (`GetTlsValue`; host/hos_thread.c); 0 off a guest thread or past the
     /// slots.
     pub fn hos_guest_tls_get(slot: u32) -> u64;
@@ -762,6 +765,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_guest_wait32(_: u64, _: u32, _: u32) -> c_int { 0 }
     pub unsafe extern "C" fn hos_guest_wake32(_: u64, _: c_int) {}
     pub unsafe extern "C" fn hos_sys_alloc(_: u64, _: u64) -> u64 { 0 }
+    pub unsafe extern "C" fn hos_mem_grow_total(_: u64) {}
     pub unsafe extern "C" fn hos_guest_tls_get(_: u32) -> u64 { 0 }
     pub unsafe extern "C" fn hos_guest_tls_set(_: u32, _: u64) {}
     pub unsafe extern "C" fn hos_free(_: *mut c_void) {}

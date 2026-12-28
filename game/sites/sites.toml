@@ -3283,6 +3283,48 @@ signature_offset = 0x60
 signature = "f9000fe8 52800024 94000000/fc000000"   # (str x8, [sp, #0x18]; mov w4, #1; bl *)
 builds.e0f3ccfa = { fn = "f_80b72340", offset = 0x68 }
 
+# The pool the game makes its screens in made larger while a mod may draw on the map, and the UI module's heap, which
+# holds it, by as much (game_core::fixes::screens_pool, #4695).
+[[site]]
+name = "screens.poolSize"
+engine = "hos_site_screens_pool_size"
+doc = "The UI module's settings have made the size of the screens' pool in x8 (0x1c8f000 as shipped; its movk), before they store it: the callback may raise it"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x8:u64:size"]
+# e0f3ccfa: f_83213890, which fills the settings the UI module is made with: the pool's size goes to their +0x50.
+signature_offset = 0x1f14
+signature = "529e0008 d2810009 72a03908 f2c20009 a9052a68"   # (mov w8, #0xf000; mov x9, #0x800; movk w8, #0x1c8, lsl #16; movk x9, #0x1000, lsl #32; stp x8, x10, [x19, #0x50])
+builds.e0f3ccfa = { fn = "f_83213890", offset = 0x1f1c }
+
+[[site]]
+name = "screens.moduleHeap"
+engine = "hos_site_screens_module_heap"
+doc = "A module heap is about to be made, its size in x0, its module's name at [sp, #8]: the UI's, which holds the screens' pool, grown by as much as the pool"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x0:u64:size"]
+# e0f3ccfa: f_83b7b340, at output.graphicsHeap's instruction (the bl to f_809df710).
+builds.e0f3ccfa = { fn = "f_83b7b340", within = "output.graphicsHeap", offset = 0xfc, guards = [
+    # (the module's name, its vtable's +0xc8 asked for it, kept at sp + 8)
+    { offset = 0xb0, signature = "f9400008 f9406508 d63f0100 b94002a8 f94006a9 f90007e0" },
+] }
+
+[[site]]
+name = "screens.moduleHeapUse"
+engine = "hos_site_screens_module_heap_use"
+doc = "A module heap's use (x0) is about to be taken off its module's budget, which aborts below zero, the module's name at [sp, #8]: the UI's counts as the shipped one"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x0:u64:used"]
+# e0f3ccfa: f_83b7b340, at output.graphicsHeapUse's instruction.
+builds.e0f3ccfa = { fn = "f_83b7b340", within = "output.graphicsHeapUse", offset = 0x1a0, guards = [
+    { offset = 0xb0, signature = "f9400008 f9406508 d63f0100 b94002a8 f94006a9 f90007e0" },
+] }
+
 # The gameplay HUD's placement (#1855, the widescreen mod): a menu screen's update runs inside hos_gameplay_hud_screen
 # (game/crates/longshot-game's sysmods.rs), which calls the update itself, between code before and after it that keeps
 # its state on the host's stack, every way out of the update included. menu.update is at the same function's entry,

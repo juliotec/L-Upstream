@@ -144,11 +144,13 @@ the picture's texels from its map (a few pixels: the soft edge where the game dr
 hidden. Longshot reads a picture's map once a run, the first time the minimap shows it, so for its first frames only
 the window and the picture's edge judge, as on a mirrored world.
 
-The map screens have room for the mods' markers only when they are made while a running mod holds `map.draw` (so a
-player with no map mod pays nothing for it). Mods start before the game makes its screens, so this is the case unless
-a mod holding `map.draw` is switched on, or granted it, later in the session: a screen the game made before then shows
-only as many of the mods' markers as fit beside the game's own ten places a page, and the Mods tab notes that a
-restart may be needed to show the change whole.
+The map screens have room for the mods' markers only when they are made while a running mod holds `map.draw`, and the
+memory for it is set aside as the game boots, when a mod in the list asks for `map.draw`, switched on or off (so a
+player with no map mod pays nothing for it). With none in it, a map mod added while the game runs waits for the next
+start. Mods start before the game makes its screens, so the room is there unless a mod holding `map.draw` is switched
+on, or granted it, later in the session: a screen the game made before then shows only as many of the mods' markers as
+fit beside the game's own ten places a page, and the Mods tab notes that a restart may be needed to show the change
+whole.
 
 `has("map.layer.minimap")` says whether the minimap shows the layers' markers in this build, and
 `has("map.layer.file")` whether a marker's picture can be a PNG of the mod's (else such a marker is a
