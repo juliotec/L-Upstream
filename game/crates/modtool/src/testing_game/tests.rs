@@ -10880,6 +10880,51 @@ update.on(() => {
 }
 
 #[test]
+fn a_refused_ninth_travel_keeps_the_eighth_waiting() {
+    let s = a_mod(
+        "travel-capacity",
+        r#"import { state, update } from "longshot/game";
+import { setAge } from "longshot/player";
+import { travel } from "longshot/world";
+import log from "longshot/log";
+const age = () => setAge("adult");
+const warp = () => travel("Hyrule Field");
+let asked = false;
+update.on(() => {
+  const map = state().map;
+  if (asked || !map) return;
+  asked = true;
+  const [first, last] = map === "age-last" ? [warp, age] : [age, warp];
+  for (let i = 1; i <= 9; i++) {
+    const request = i === 9 ? last() : first();
+    request.then((r) => log.info(`trip ${i} ${r.done} ${r.why}`));
+  }
+});"#,
+        r#"async function fill(game, assert, map) {
+  game.enterMap(map);
+  await game.frames(4);
+  const replies = game.logs.map((l) => l.text).filter((t) => t.startsWith("trip ")).sort();
+  for (let i = 1; i <= 7; i++) assert.ok(replies[i - 1].startsWith(`trip ${i} false replaced by a later travel`));
+  // The fake game never takes a trip. Only the eighth should still be waiting.
+  assert.deepEqual(replies.slice(7), ["trip 9 false too many travels waiting"]);
+}
+export default {
+  "age overflow": (game, assert) => fill(game, assert, "age-last"),
+  "map overflow": (game, assert) => fill(game, assert, "map-last"),
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write"] }"#,
+        ),
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
+}
+
+#[test]
 fn a_travels_starter_is_a_listed_actor() {
     let s = Scratch::new("travel-starter");
     s.write(

@@ -187,18 +187,25 @@ fn actor_keys(main: &MainThread) -> Vec<(u64, String)> {
 }
 
 impl Services {
-    fn travel_queue(&self, cx: &CallCx<'_>, ticket: Option<game_core::travel::Ticket>, age: bool, promise: Promise) {
+    fn travel_queue(
+        &self,
+        cx: &CallCx<'_>,
+        ask: impl FnOnce() -> Option<game_core::travel::Ticket>,
+        age: bool,
+        promise: Promise,
+    ) {
         let settle: fn(Promise, Json) =
             if age { crate::bindings::resolve::player_set_age } else { crate::bindings::resolve::world_travel };
         let mut w = self.world.borrow_mut();
-        let Some(ticket) = ticket.filter(|t| t.0 > 0) else {
-            settle(promise, travel_json(false, None, Some("the game has no such destination")));
-            return;
-        };
+        // Asking replaces the game's waiting trip, so check for room before asking.
         if w.travels.len() >= TRAVELS {
             settle(promise, travel_json(false, None, Some("too many travels waiting")));
             return;
         }
+        let Some(ticket) = ask().filter(|t| t.0 > 0) else {
+            settle(promise, travel_json(false, None, Some("the game has no such destination")));
+            return;
+        };
         w.travels.push(Travel { promise, settle, ticket, frames: 0 });
         host_sys::log::info(&format!(
             "travel: {} asked for {} (ticket {})",
@@ -218,7 +225,7 @@ impl Services {
                 return Err(ApiError::argument(format!("an age is \"child\" or \"adult\", not {shown:?}")));
             }
         };
-        self.travel_queue(cx, Some(game_core::travel::ask_age(adult)), true, promise);
+        self.travel_queue(cx, || Some(game_core::travel::ask_age(adult)), true, promise);
         Ok(())
     }
 
@@ -525,7 +532,7 @@ impl WorldApi for Services {
                 Some(game_core::actors::ActorRef { address: a.address, serial: a.serial })
             }
         };
-        self.travel_queue(cx, game_core::travel::ask_teleport_by(i, starter), false, promise);
+        self.travel_queue(cx, || game_core::travel::ask_teleport_by(i, starter), false, promise);
         Ok(())
     }
 
