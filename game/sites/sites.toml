@@ -369,6 +369,93 @@ signature_offset = 0x188c
 signature = "94000000/fc000000 bd00da60 b9416668 35000008/ff00001f bd40da60 1e282800"   # (bl *; str s0, [x19, #0xd8]; ldr w8, [x19, #0x164]; cbnz w8, *; ldr s0, [x19, #0xd8]; fadd s0, s0, s8)
 builds.e0f3ccfa = { fn = "f_8072da10", offset = 0x1894 }   # (ldr w8, [x19, #0x164]: the two paths' join)
 
+# The mods' two camera switches (game_core::camera::turn; camera.setAutoTurn and camera.setLockOnMode). No engine callback: each
+# site gets its callback while a mod asks, and costs its flag's load otherwise.
+[[site]]
+name = "camera.followFlags"
+doc = "The follow camera has read the flags it picks its state by (x28; x19 the node, x24 the state the camera's nodes share)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "x24:ptr:shared", "x28:u64:flags"]
+# e0f3ccfa: ExecutePlayerCameraChase's update, f_80644c80 (camera.update's): x28 is the shared state's flag word (+0x218),
+# just read. The state's choice after it takes two of its bits as the game's own holds: bit 9, no reset is taken (the swing
+# behind Link a press of ZL with nothing to lock on to asks for: 80648b0c, 8064555c), and bit 1, the camera does not follow by
+# itself (states 2 and 3 go to 4, the player's, where the angles stay, and so does 5, a heading the map asks for, once that
+# ends; 6 wins over it). Of the high half only bit 47 is read later.
+signature_offset = 0x8c0
+signature = "f9410f1c 3748001c/fff8001f b9453308 39488709"   # (ldr x28, [x24, #0x218]; tbnz w28, #9, *; ldr w8, [x24, #0x530]; ldrb w9, [x24, #0x221])
+builds.e0f3ccfa = { fn = "f_80644c80", offset = 0x8c4 }
+
+[[site]]
+name = "camera.followStart"
+doc = "The follow camera begins and is about to pick its first state (x23 the shared state's flags; x19 the node, x24 the shared state)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "x24:ptr:shared", "x23:u64:flags"]
+# e0f3ccfa: the same node's start, f_8064cdf0, as another camera (an aim, a lock-on) gives the view back: bit 1 of x23 (the
+# flag word at +0x218) starts it in state 4, at the view's yaw and pitch; without it a reset asked for swings it behind Link
+# (state 0), and state 3 eases the pitch to its rest. x23 is loaded again before its next use on both paths.
+signature_offset = 0x258
+signature = "1a880508 37000009/fff8001f 37080017/fff8001f 394123e8"   # (cinc w8, w8, ne; tbnz w9, #0, *; tbnz w23, #1, *; ldrb w8, [sp, #0x48])
+builds.e0f3ccfa = { fn = "f_8064cdf0", offset = 0x260 }
+
+[[site]]
+name = "camera.followRide"
+doc = "The riding camera has asked whether the right stick is at rest (w0 bit 0; x19 the node, x23 the shared state)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["w0:u32:rest", "x19:ptr:node", "x23:ptr:shared"]
+# e0f3ccfa: ExecutePlayerCameraHorse's update, f_827d71c0: with the stick at rest its state (+0x180) 1 turns the yaw's goal
+# behind the horse; moved, the state is 2, the player's, at the view's own angles, until the node begins again or the state
+# is one it does not know (it then picks again).
+signature_offset = 0x150
+signature = "94000000/fc000000 2a0003f8 36000000/fff8001f b941827b 51000768"   # (bl *; mov w24, w0; tbz w0, #0, *; ldr w27, [x19, #0x180]; sub w8, w27, #1)
+builds.e0f3ccfa = { fn = "f_827d71c0", offset = 0x158 }
+
+[[site]]
+name = "camera.modeOnFoot"
+doc = "The player camera's switcher has read what holds a lock-on (w8), to pick the camera of Link on foot"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:locks"]
+# e0f3ccfa: ExecutePlayerCameraSwitcher's update, f_827df960: w8 is the lock-on's byte (+0xbb0 of the shared state): bit 0 a
+# target, bit 4 the player's lock-on, bit 5 one the game forces, bit 6 a framing with no press (a boss). With 4 and 6 not
+# set the switcher picks the camera it would with no lock-on. Every later test of the byte on foot loads it again for
+# something else.
+signature_offset = 0xbe0
+signature = "396ec2c8 d2c0040a f2e0100a ea0a013f"   # (ldrb w8, [x22, #0xbb0]; mov x10, #0x2000000000; movk x10, #0x80, lsl #48; tst x9, x10)
+builds.e0f3ccfa = { fn = "f_827df960", offset = 0xbe4 }
+
+[[site]]
+name = "camera.modeSwimming"
+doc = "The player camera's switcher has read what holds a lock-on (w8), to pick the camera of Link swimming"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:locks"]
+# e0f3ccfa: the same update, where Link swims: bits 0 and 4 pick the swimming lock-on's camera, else a swimming one.
+signature_offset = 0xb04
+signature = "396ec2c8 5280022a 6a28015f"   # (ldrb w8, [x22, #0xbb0]; mov w10, #0x11; bics wzr, w10, w8)
+builds.e0f3ccfa = { fn = "f_827df960", offset = 0xb08 }
+
+[[site]]
+name = "camera.modeRiding"
+doc = "The player camera's switcher has read whether a rider's reset stands (w8 bit 3), to pick the riding camera or the one behind the horse"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:own"]
+# e0f3ccfa: the same update, where Link rides with no lock-on: w8 is the switcher's own byte (+0x3c), whose bit 3 a press of
+# ZL sets and letting go of it clears. Set, the switcher picks a camera of its own that swings behind the horse (31); clear,
+# the riding camera (30). w8 is written again just after the test.
+signature_offset = 0xb28
+signature = "3940f268 721d011f 528003c8 1a9413ea"   # (ldrb w8, [x19, #0x3c]; tst w8, #8; mov w8, #30; csel w10, wzr, w20, ne)
+builds.e0f3ccfa = { fn = "f_827df960", offset = 0xb2c }
+
 # The game's menus' mouse (game_core::menus).
 [[site]]
 name = "menu.focus"

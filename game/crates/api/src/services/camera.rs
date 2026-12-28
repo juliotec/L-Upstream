@@ -10,7 +10,7 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     CameraAngles, CameraApi, CameraAttach, CameraLens, CameraLook, CameraOverrideApi, CameraRig, CameraState, Feature,
-    GameMode, GamePauseApi, HandleType, Vec3,
+    GameMode, GamePauseApi, HandleType, LockOnCamera, Vec3,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -18,6 +18,7 @@ use crate::journal::LiveKey;
 use crate::value::Handle;
 
 use super::Services;
+use super::camera_turn::{CameraTurn, Switch};
 use super::slots::Slots;
 
 /// Metres from the world's origin a view may be set: past it is no place in a map.
@@ -335,6 +336,8 @@ pub(crate) struct CameraService {
     turned_ns: i64,
     /// The mods' field-of-view factors (`setFovScale`), in the order they were first set, each a live effect.
     fov_scales: Vec<(ModId, f64, LiveKey)>,
+    /// The mods' asks of the follow camera (`setAutoTurn`, `setLockOnMode`).
+    pub(super) turn: CameraTurn,
 }
 
 impl Default for CameraService {
@@ -354,6 +357,7 @@ impl Default for CameraService {
             proj_frame: -1,
             turned_ns: 0,
             fov_scales: Vec::new(),
+            turn: CameraTurn::default(),
         }
     }
 }
@@ -976,6 +980,14 @@ impl CameraApi for Services {
         c.fov_scales.push((id, scale, key));
         c.publish_fov_scale();
         Ok(())
+    }
+
+    fn set_auto_turn(&self, cx: &mut CallCx<'_>, enabled: bool) -> ApiResult<()> {
+        self.camera_switch(cx, Switch::Still, !enabled)
+    }
+
+    fn set_lock_on_mode(&self, cx: &mut CallCx<'_>, mode: LockOnCamera) -> ApiResult<()> {
+        self.camera_switch(cx, Switch::Free, mode == LockOnCamera::Free)
     }
 
     fn state(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<CameraState>> {

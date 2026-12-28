@@ -2659,7 +2659,7 @@ import camera from "longshot/camera";
 
 The camera the game draws with: read it each frame, and set a view in its place under the claim `camera` (one mod at a time: a first-person mod and a photo mode cannot both own it). Since 0.1.
 
-Exports: `state`, `override`, `setFovScale`, `follow`, and `default`.
+Exports: `state`, `override`, `setFovScale`, `setAutoTurn`, `setLockOnMode`, `follow`, and `default`.
 
 ### state()
 
@@ -2712,6 +2712,40 @@ Scales the gameplay camera's vertical field of view by a factor of the mod's, fr
 | Since | 0.1 |
 | Feature | `camera.setFovScale` |
 | `scale` | `number`: The factor on the game's angle, 0.1 to 10 (1: the game's). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### setAutoTurn()
+
+```
+setAutoTurn(enabled: bool) -> void
+```
+
+Stops the follow camera turning by itself (`false`): behind Link as he moves on foot, in water or on a horse, when he guards or the target button finds no target (so neither that button nor a click of the right stick recenters), and when an aim or a lock-on ends. The stick and the mouse still turn it, and lock-on's own camera, aims, the turn down a crawl hole as Link enters it and the turns the game's story asks for stay. No claim: it stays off while any mod asks. `true` takes this mod's ask away, as the mod stopping does, and the camera follows again from where it is, or, if the player turned it meanwhile, when the game next would after a turn of the stick. The ask pauses while the mod's permission is taken back.
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `camera.setAutoTurn` |
+| `enabled` | `bool`: False: the camera does not turn by itself. True: this mod asks nothing (the start). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### setLockOnMode()
+
+```
+setLockOnMode(mode: LockOnCamera) -> void
+```
+
+Keeps the ordinary follow camera, turned by the stick and the mouse, while Link is locked on or the game frames a boss (`"free"`): the lock-on itself is the game's, and its target may leave the screen. Aims, lock-ons the game forces and riding keep the game's cameras. The follow camera still turns behind Link as he moves, unless `setAutoTurn(false)` stops it too. No claim: the camera stays free while any mod asks. `"game"` takes this mod's ask away, as the mod stopping does, in a lock-on too. The ask pauses while the mod's permission is taken back.
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `camera.setLockOnMode` |
+| `mode` | [LockOnCamera](#lockoncamera-enum): `free`: the follow camera stays. `game`: this mod asks nothing (the start). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### follow()
@@ -9338,6 +9372,15 @@ An enum: one of these strings. Which way a camera override looks (`CameraRig.loo
 | `input` | Along its yaw and pitch, which the right stick turns each frame (as the player holds it, before any mod's filter: 120 degrees a second across, 90 up and down, at full tilt; up looks up), and `setAngles` sets. They start where the game's camera looks. |
 | `fixed` | Along its yaw and pitch, which only `setAngles` changes. They start where the game's camera looks. |
 
+### LockOnCamera (enum)
+
+An enum: one of these strings. The camera while Link is locked on (`camera.setLockOnMode`). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `game` | The game's: it frames Link and the target. |
+| `free` | The ordinary follow camera, which the stick and the mouse turn. |
+
 ### RayKind (enum)
 
 An enum: one of these strings. What a ray hits, by kind: each the game's own collision layers of that kind. Since 0.1.
@@ -11597,7 +11640,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `camera.override.lens` | option |
 | `camera.override.near` | option |
 | `camera.override.roll` | option |
+| `camera.setAutoTurn` | function |
 | `camera.setFovScale` | function |
+| `camera.setLockOnMode` | function |
 | `camera.state` | function |
 | `camera.state.fov` | field |
 | `content` | namespace |

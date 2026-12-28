@@ -997,6 +997,8 @@
     const camera = Object.freeze({
       set(view) { call("cameraSet", view ?? null); return self(); },
       get view() { return call("cameraView"); },
+      get autoTurn() { return call("cameraAutoTurn"); },
+      get lockOnMode() { return call("cameraLockOnMode"); },
     });
     const members = {
       /** The renderer's frame statistics as longshot/stats reads them (null: none): longshot-testing.d.ts FakeStats */

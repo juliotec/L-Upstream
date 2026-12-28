@@ -1792,6 +1792,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "cameraView" => Ok(g.camera.view()),
+        // (what the mods ask of the follow camera, as the game's camera sites read it: setAutoTurn, setLockOnMode)
+        "cameraAutoTurn" => Ok(json!(!game_core::camera::turn::still())),
+        "cameraLockOnMode" => Ok(json!(if game_core::camera::turn::free() { "free" } else { "game" })),
         "gameReads" => Ok(g.input.game_reads()),
         "presses" => Ok(J::Array(g.input.presses.clone())),
         "rumbles" => Ok(J::Array(g.input.rumbles.clone())),

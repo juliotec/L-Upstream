@@ -58,6 +58,39 @@ A view built within 250 ms (`LIVE_NS`) is the camera now; an older one means non
 sounds. It takes the recorded matrix when it was recorded with the eye and its rows are orthonormal, else builds the
 rows from eye and target; points nearer than 5 cm (`PROJECT_NEAR`) are not projected.
 
+## The follow camera's two switches
+
+`camera.setAutoTurn(false)` and `camera.setLockOnMode("free")` (`game_core::camera::turn`) ask the game for what it already
+does. The player's camera is one node of many at a time (the follow camera, the riding one, an aim's, a lock-on's); a
+switcher picks it. Six worker sites sit just after the game has read the flags it decides by, and change the register,
+never the game's flags:
+
+| Site | What the callback changes | Asked by |
+|---|---|---|
+| `camera.followFlags` | the follow camera's flags: bit 1 (no following: its state 4, the player's) and bit 9 (no reset behind Link) | `setAutoTurn`; bit 9 alone by `setLockOnMode`, from a lock-on until its button is let go, and for the one update between a press and its lock-on (the press is put back if none came) |
+| `camera.followStart` | bit 1 as the follow camera begins after another: it starts at the view's angles | `setAutoTurn`; `setLockOnMode` as an aim ends in a lock-on |
+| `camera.followRide` | the riding camera's "the stick is at rest" to no: its state 2, the player's | `setAutoTurn` |
+| `camera.modeRiding` | the switcher's "a rider's reset stands" to no: ZL keeps the riding camera instead of the one behind the horse | `setAutoTurn` |
+| `camera.modeOnFoot`, `camera.modeSwimming` | the lock-on's byte without the player's lock-on and the boss framing (bits 4 and 6), while bit 5, a forced one, is not set | `setLockOnMode` |
+
+While a map loads and its arrival plays (`camera::arrival`, which the native mouse camera shares; counted here by the
+game's frames, as the follow camera may not run while Link stands where he arrived) nothing is held, so a new map's
+camera starts where the game puts it; only the switcher still picks the free camera in a lock-on. A mode that limits how
+far aside the view may look (`turn::limits_yaw`; in the game's files Crawl alone, 35 degrees) also starts as in the game,
+which first turns the view down the hole (its state 0): state 4 would cut the view to the limit in one frame. State 0 runs
+to its end with bit 1 set, and state 4 follows. The mouse camera keeps
+an aim's view at its end while auto turn is off, as with the Controls row Disable camera centering.
+
+State 4 holds while the shared state's player's bit is set. The callback sets it and remembers that it did
+(`turn::OURS`); once the last ask ends it clears the bit at the camera's next update, the follow or the riding one's, if
+it is still its own, and the camera follows from where it is. A turn of the stick meanwhile, even in that update, makes
+the bit the game's.
+
+The asks are kept per mod in `services::camera_turn`, each a live effect in the journal. The frame's step
+(`services.camera_turn`) counts those of running mods that hold `camera.write` and publishes two bits; the sites have a
+callback only while an ask stands or something is to be given back. Otherwise each costs its flag's load, and the frame's step
+one flag's check (`Services::camera_turns`).
+
 ## An override and its rig
 
 `camera.override(rig)` takes the claim `camera` (one mod at a time), starts from the game's view now and publishes an

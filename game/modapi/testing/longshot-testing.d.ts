@@ -279,6 +279,12 @@ declare module "longshot/testing" {
     readonly view: null | { readonly position: Vec3; readonly target: Vec3; readonly fov: number | null;
       readonly overridden: boolean; readonly near?: number | null; readonly drivesPlayerFacing?: boolean;
       readonly roll: number; readonly lens: null | { readonly zoom: number; readonly x: number; readonly y: number } };
+    /** Whether the game's camera turns by itself now, as its next update takes it: false from the frame after a mod's
+     *  `camera.setAutoTurn(false)`, every mod's together. */
+    readonly autoTurn: boolean;
+    /** The camera of a lock-on now, as its next update takes it: "free" from the frame after a mod's
+     *  `camera.setLockOnMode("free")`, every mod's together. */
+    readonly lockOnMode: "game" | "free";
   }
 
   /** The game's memory (longshot/memory: the unsafe tier): parts a test maps, shared by the game's mods. */

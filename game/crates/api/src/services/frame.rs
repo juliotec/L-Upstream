@@ -139,6 +139,8 @@ impl Services {
         // (whether a block of Link's lock-on stands, after the update listeners and the undos: a stopped mod's blocks
         // gone with it; and the mods' preferred lock-on targets)
         game_sites::cost_step!("services.lock_on", self.lock_on_step(main));
+        // (what the mods ask of the follow camera, a stopped mod's gone with it)
+        game_sites::cost_step!("services.camera_turn", self.camera_turn_step(main));
         // (the roll a mod asked of Link: settled, or given up)
         game_sites::cost_step!("services.roll", self.roll_step(main, dt));
         // (the mods' particle rules, a stopped mod's gone with it)

@@ -1756,6 +1756,15 @@ values = [
   { name = "fixed", doc = "Along its yaw and pitch, which only `setAngles` changes. They start where the game's camera looks." },
 ]
 
+[[enum]]
+name = "LockOnCamera"
+since = "0.1"
+doc = "The camera while Link is locked on (`camera.setLockOnMode`)."
+values = [
+  { name = "game", doc = "The game's: it frames Link and the target." },
+  { name = "free", doc = "The ordinary follow camera, which the stick and the mouse turn." },
+]
+
 [[record]]
 name = "CameraOffset"
 since = "0.1"

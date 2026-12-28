@@ -340,6 +340,9 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "items.checked" | "items.grant" | "items.pending" | "items.remove" => &["items.pouchAdd"],
         "items.granted" => &["items.pouchAdded"],
         "camera.override.near" | "camera.setFovScale" => &["camera.lens"],
+        // (all of each are needed, `named_with` checks that)
+        "camera.setAutoTurn" => &game_core::camera::turn::AUTO_TURN_SITES,
+        "camera.setLockOnMode" => &game_core::camera::turn::LOCK_ON_SITES,
         "camera.override.drivePlayerFacing" => &["camera.update"],
         "camera.override.roll" => &["camera.view"],
         "camera.override.lens" => &["camera.lens", "jitter.viewRows", "jitter.viewRowX", "jitter.viewRowY"],
@@ -617,6 +620,10 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "camera" | "camera.state" | "camera.state.fov" | "camera.override" => state_has(st::MODE),
         // (the core's lens: through camera.lens, above)
         "camera.setFovScale" => state_has(st::MODE),
+        // (a build placing some of a switch's sites would stop some of the camera's turns and not others)
+        "camera.setAutoTurn" | "camera.setLockOnMode" => {
+            state_has(st::MODE) && sites_of(name).iter().all(|s| placed(s))
+        }
         // (a rig's options: each through its site, above)
         "camera.override.near" => state_has(st::MODE),
         // (the view site writes a rolled view's matrix; the lens is put on the projection's rows at the jitter sites)
@@ -761,6 +768,25 @@ mod tests {
         host_sys::fake::set_build("t", "00112233445566778899aabbccddeeff00112233");
         assert!(!with_placed(|_| true, || field("player.state.gait")), "another build");
         assert!(!here("player.speeds"), "another build");
+    }
+
+    /// The camera's two switches are here only with every one of their sites placed.
+    #[test]
+    fn the_cameras_switches_need_every_site_of_theirs() {
+        thread_local! {
+            static GONE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+        }
+        host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
+        game_core::locations::fake::set_for_build(game_core::layout::queries::BUILD);
+        for name in ["camera.setAutoTurn", "camera.setLockOnMode"] {
+            let here = || named(name, FeatureKind::Function, false, Drawn::default());
+            assert!(with_placed(|_| true, here), "{name}: all placed");
+            assert!(!with_placed(|_| false, here), "{name}: none");
+            for gone in sites_of(name) {
+                GONE.set(gone);
+                assert!(!with_placed(|s| s != GONE.get(), here), "{name}: without {gone}");
+            }
+        }
     }
 
     #[test]

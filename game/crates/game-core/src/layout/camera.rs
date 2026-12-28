@@ -162,6 +162,82 @@ pub mod nodes {
     pub const TARGET_VTABLE: u64 = 0x849e_1448;
 }
 
+/// The mods' two camera switches ([`crate::camera::turn`]): the registers at their sites, and what is read and written
+/// of the state the camera's nodes share. Read in the code of the build e0f3ccfa.
+pub mod turn {
+    use crate::mem::Field;
+
+    pub use super::nodes::{SHARED_MASK_A, SHARED_MASK_A_BIT, SHARED_MASK_B, SHARED_MASK_B_BITS};
+
+    /// `camera.followFlags`: the register holding the node ...
+    pub const FLAGS_NODE_REG: usize = 19;
+    /// ... the shared state ...
+    pub const FLAGS_SHARED_REG: usize = 24;
+    /// ... and its flags (+0x218), just read.
+    pub const FLAGS_REG: usize = 28;
+    /// `camera.followStart`: the register holding the node ...
+    pub const START_NODE_REG: usize = 19;
+    /// ... the shared state ...
+    pub const START_SHARED_REG: usize = 24;
+    /// ... and its flags.
+    pub const START_FLAGS_REG: usize = 23;
+    /// `camera.followRide`: the register holding the node ...
+    pub const RIDE_NODE_REG: usize = 19;
+    /// ... the shared state ...
+    pub const RIDE_SHARED_REG: usize = 23;
+    /// ... and whether the stick is at rest (bit 0).
+    pub const RIDE_REST_REG: usize = 0;
+    /// `camera.modeOnFoot` and `camera.modeSwimming`: the register holding what holds a lock-on ([`LOCKS`]).
+    pub const MODE_LOCKS_REG: usize = 8;
+    /// `camera.modeRiding`: the register holding the switcher's own bits ...
+    pub const MODE_RIDING_REG: usize = 8;
+    /// ... that a rider's reset stands: ZL, from its press until it is let go.
+    pub const MODE_RIDING_RESET: u64 = 1 << 3;
+
+    /// Of the shared flags: the follow camera does not follow by itself.
+    pub const FLAGS_NO_FOLLOW: u64 = 1 << 1;
+    /// ... and it takes no reset behind Link.
+    pub const FLAGS_NO_RESET: u64 = 1 << 9;
+
+    /// Of the shared state: the camera's input this frame, a bit each.
+    pub const SHARED_INPUT: Field<u32> = Field::new(0x530);
+    /// ... the reset behind Link is asked for: its button pressed since the last update.
+    pub const INPUT_RESET: u32 = 1 << 1;
+    /// ... its button is held.
+    pub const INPUT_RESET_HELD: u32 = 1 << 2;
+    /// ... the right stick is at rest.
+    pub const INPUT_AT_REST: u32 = 1 << 4;
+    /// Of the shared state: a word with, in bit 0, that the player turned the camera last. The follow camera stays in its
+    /// state 4 while it is set.
+    pub const SHARED_MANUAL: Field<u32> = Field::new(0x7d8);
+    /// ... that bit.
+    pub const SHARED_MANUAL_BIT: u32 = 1;
+
+    /// From a follow camera's node to the settings of its mode (PlayerCameraParamChase).
+    pub const NODE_MODE: Field<u64> = Field::new(0x28);
+    /// Of a mode's settings: LngLimitAngleDegree, how far aside of Link's heading the view may look, in degrees; none when
+    /// it is not above 0. Of the game's modes Crawl has 35, and every other one -1.
+    pub const MODE_YAW_LIMIT: Field<f32> = Field::new(0x1f4);
+
+    /// The riding camera's state: 1 turning with the horse, 2 the player's.
+    pub const RIDE_STATE: Field<u32> = Field::new(0x180);
+    /// ... the player's.
+    pub const RIDE_STATE_PLAYER: u32 = 2;
+    /// ... one the node does not know, from which it picks its own again.
+    pub const RIDE_STATE_PICK: u32 = 3;
+
+    /// From a camera node to the object with [`LOCKS`], as the nodes' updates walk there: each step a pointer.
+    pub const NODE_TO_LOCKS: [u64; 5] = [0x8, 0x8, 0x1f0, 0x270, 0x360];
+    /// What holds a lock-on, the byte the switcher picks its camera by.
+    pub const LOCKS: Field<u8> = Field::new(0xbb0);
+    /// ... there is a target.
+    pub const LOCK_TARGET: u8 = 1 << 0;
+    /// ... the game forces the lock-on.
+    pub const LOCK_FORCED: u8 = 1 << 5;
+    /// ... the player holds one (bit 4), or the game frames a boss with no press (bit 6): what the free camera leaves out.
+    pub const LOCK_FREED: u8 = 1 << 4 | 1 << 6;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

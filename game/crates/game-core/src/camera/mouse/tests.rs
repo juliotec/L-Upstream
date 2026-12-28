@@ -138,6 +138,18 @@ impl Fake {
     }
 }
 
+impl Signs for Fake {
+    fn loading(&mut self) -> bool {
+        self.loading
+    }
+    fn event(&mut self) -> bool {
+        self.event
+    }
+    fn map(&mut self) -> Option<u32> {
+        self.map
+    }
+}
+
 impl Host for Fake {
     fn movie_active(&mut self) -> bool {
         self.movie >= 0 || self.armed
@@ -180,15 +192,6 @@ impl Host for Fake {
     }
     fn inverted(&mut self, vertical: bool) -> bool {
         if vertical { self.invert_y } else { self.invert_x }
-    }
-    fn loading(&mut self) -> bool {
-        self.loading
-    }
-    fn event(&mut self) -> bool {
-        self.event
-    }
-    fn map(&mut self) -> Option<u32> {
-        self.map
     }
     fn log(&mut self, _line: &str) {}
     fn now(&mut self) -> i64 {

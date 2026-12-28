@@ -8,7 +8,7 @@ member; [`photo-mode`](examples/photo-mode) is a worked example. How it works in
 | Permission | Allows |
 |---|---|
 | `state.read` | `camera.state()` |
-| `camera.write` | `camera.override()` and its handle's setters, `camera.setFovScale()`, `game.pause()`, `longshot/ui`'s `hideGameHud()` |
+| `camera.write` | `camera.override()` and its handle's setters, `camera.setFovScale()`, `camera.setAutoTurn()`, `camera.setLockOnMode()`, `game.pause()`, `longshot/ui`'s `hideGameHud()` |
 
 ## Reading the camera
 
@@ -42,6 +42,56 @@ kept within 5 to 140 degrees (before a screen narrower than 16:9 adds to it). On
 cutscene's or a conversation's camera keeps its own angle, and so do portraits, reflections and the UI. The game's own
 lens applies it, with no script running there, and `state().fov` reads the angle after it. An override with a `fov` sets
 the angle in its place. The built-in Field of view setting (`game/mods/fov`) is this call and a slider.
+
+## The camera left where the player turned it: camera.setAutoTurn
+
+```js
+import { has } from "longshot";
+import camera from "longshot/camera";
+
+if (has("camera.setAutoTurn")) {
+  camera.setAutoTurn(false);   // only the player turns the camera
+  camera.setAutoTurn(true);    // this mod asks nothing more
+}
+```
+
+The game's camera turns by itself: behind Link as he moves on foot, in water or on a horse, behind him at once when he
+guards or the target button finds nothing to lock on to, and back behind him when an aim or a lock-on ends.
+`setAutoTurn(false)` stops all of that from the camera's next update. The right stick and the mouse turn it as before, and
+it still moves with Link and keeps clear of walls. Lock-on's own camera, aims, and the turns the game's story asks for (a
+cutscene, a place that sets its own view, a new map's start) stay the game's.
+
+- **The target button no longer recenters**, on foot, swimming or riding, as guarding and recentering are one press in the
+  game; nor does a click of the right stick. If players may miss it, give them a key that calls `setAutoTurn(true)`, and
+  `false` again after.
+- Where the game lets the view look only so far, it still brings it there: down the hole as Link crawls into one, and
+  tilted down as he dives. The view then stays there for the player to turn.
+- In a new map the camera starts as the game sets it and then stays there: the game would also tilt it as Link takes his
+  first steps (by 9 degrees in Kakariko Village), which it now leaves to the player.
+- **After `true`** the camera follows Link again at once, from where it is; on a moving horse it swings round behind it.
+  If the player turned it while the call stood, it follows as the game does after any turn of the stick: not until the
+  game's next reset (the target button) or its own wait.
+- `true` takes only this mod's ask away: it never turns on what the player turned off with the Controls tab's **Disable
+  camera centering**, which this call neither reads nor writes.
+
+## The free camera in a lock-on: camera.setLockOnMode
+
+```js
+camera.setLockOnMode("free");        // the camera stays the player's while Link is locked on
+camera.setLockOnMode("game");        // the game's framing again, in a lock-on too
+```
+
+With `"free"` the ordinary follow camera stays while Link is locked on, on foot and swimming, and where the game frames a
+boss without a press. The lock-on is the game's in every other way: Link faces and circles his target, and the target
+button lets go of it. The target may leave the screen: the camera no longer looks for it. An aim, a lock-on the game itself
+forces and riding keep the game's cameras. The follow camera still turns behind Link as he moves; with `setAutoTurn(false)`
+beside it, only the player turns the camera.
+
+With nothing to lock on to, the target button recenters as in the game, one camera update later. While the game frames a
+boss it does not recenter.
+
+Neither call takes a claim. Each stands while any running mod that holds `camera.write` asks, and a mod's asks end when it
+stops. `camera.override` sets the view in place of whatever the game's camera does, so it wins over both.
 
 ## Setting the view: camera.override
 
@@ -252,7 +302,8 @@ works there too, flying over a world that goes on.
 ```
 
 `game.camera.set(view)` is the game's camera from then on (`null`: none), `game.camera.view` the view the game would draw
-(its `fov` after the mods' `setFovScale`, as the game's lens draws it).
+(its `fov` after the mods' `setFovScale`, as the game's lens draws it). `game.camera.autoTurn` and `game.camera.lockOnMode`
+say what the game's camera is asked now (`setAutoTurn`, `setLockOnMode`), every mod's together.
 `game.claimHeldBy("camera", "other/mod")` makes another mod hold the camera. `game.paused` and `game.hudHidden` say
 whether the mod holds the game still and its HUD hidden; the fake game, like the game, can do both, and
 `game.allowPause(false)` and `game.allowHideHud(false)` make it a game build that cannot (or `new FakeGame({ pausable:

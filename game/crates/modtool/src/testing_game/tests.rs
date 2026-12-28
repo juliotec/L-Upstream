@@ -1399,6 +1399,86 @@ export default {
     passes(&s, "w");
 }
 
+/// The camera's two switches (`camera.setAutoTurn`, `camera.setLockOnMode`), as the game's camera reads them: each mod's
+/// ask stands until it takes it away, is stopped or loses the permission, and the mods' asks stand together.
+#[test]
+fn the_cameras_switches_stand_while_a_mod_that_may_asks() {
+    let s = Scratch::new("camera-switches");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Switches", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["camera.write"],
+  "requires": ["camera.setAutoTurn", "camera.setLockOnMode"],
+  "settings": [{{ "id": "still", "type": "toggle", "label": "Still", "default": false }},
+    {{ "id": "free", "type": "toggle", "label": "Free", "default": false }}] }}"#
+        ))
+    };
+    s.write("switches/mod.toml", manifest("local/switches"));
+    s.write(
+        "switches/src/main.js",
+        r#"import camera from "longshot/camera";
+import settings, { changed } from "longshot/settings";
+changed.on(() => {
+  camera.setAutoTurn(!settings.get("still"));
+  camera.setLockOnMode(settings.get("free") ? "free" : "game");
+});
+"#,
+    );
+    // (a mod beside it, asking for both from its start)
+    s.write("other/mod.toml", manifest("local/other"));
+    s.write(
+        "other/src/main.js",
+        r#"import camera from "longshot/camera";
+camera.setAutoTurn(false);
+camera.setLockOnMode("free");
+"#,
+    );
+    s.write(
+        "switches/test/t.test.js",
+        r#"import camera from "longshot/camera";
+const now = (game) => [game.camera.autoTurn, game.camera.lockOnMode];
+export default {
+  "each its own, and the game's again": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.deepEqual(now(game), [true, "game"]);
+    game.setSetting("still", true);
+    await game.frames(2);
+    assert.deepEqual(now(game), [false, "game"]);
+    game.setSetting("free", true);
+    game.setSetting("still", false);
+    await game.frames(2);
+    assert.deepEqual(now(game), [true, "free"]);
+    game.setSetting("free", false);
+    await game.frames(2);
+    assert.deepEqual(now(game), [true, "game"]);
+    assert.throws(() => camera.setLockOnMode("off"), "ArgumentError");
+  },
+  "two mods, a stop and a permission taken back": async (game, assert) => {
+    const other = game.addMod("../other");
+    game.enterMap("test-field");
+    game.setSetting("still", true);
+    await game.frames(2);
+    assert.deepEqual(now(game), [false, "free"]);
+    game.setSetting("still", false);
+    await game.frames(2);
+    assert.deepEqual(now(game), [false, "free"], "the other mod's ask stands");
+    game.setSetting("still", true);
+    other.stop();
+    await game.frames(2);
+    assert.deepEqual(now(game), [false, "game"], "its stop gives back what no other asks");
+    game.revoke("camera.write");
+    await game.frames(2);
+    assert.deepEqual(now(game), [true, "game"], "no ask counts without the permission");
+    game.stop();
+    await game.frames(2);
+    assert.deepEqual(now(game), [true, "game"]);
+  },
+};"#,
+    );
+    passes(&s, "switches");
+}
+
 /// `player.blockLockOn` through the script API: a block ends a lock-on that stood and keeps any from starting, from
 /// the frame after it is taken, across a map change; released, or its mod stopped, lock-on is the game's again; every
 /// mod's blocks stand together; at most 16 a mod.
