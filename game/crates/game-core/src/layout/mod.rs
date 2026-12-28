@@ -16,6 +16,7 @@ pub mod engine;
 pub mod fixes;
 pub mod flags;
 pub mod fluid_effects;
+pub mod grapple;
 pub mod guard;
 pub mod heart_protection;
 pub mod hud;

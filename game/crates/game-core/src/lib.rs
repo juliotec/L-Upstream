@@ -35,6 +35,7 @@ pub mod cast;
 pub mod controls;
 pub mod debug;
 pub mod edits;
+pub mod grapple;
 pub mod heart_gauge;
 pub mod heart_protection;
 pub mod hud;

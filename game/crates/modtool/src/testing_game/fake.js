@@ -1289,6 +1289,10 @@
         call("songbookPreview", { song, activation });
         return self();
       },
+      allowGrappleBounces() { call("allowGrappleBounces"); return self(); },
+      grappleContact(tool, { result = "bounce", link = true } = {}) {
+        return call("grappleContact", { tool, result, link });
+      },
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },
       setGameHudShown(on) { call("setGameHudShown", !!on); return self(); },
       get paused() { return call("paused"); },

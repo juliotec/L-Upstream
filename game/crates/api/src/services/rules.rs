@@ -4,7 +4,7 @@
 //!
 //! Kinds: the damage taken and dealt and the actors' life (one table), what placements and events give
 //! (`rules.rewards`, under the shared claim `items.rewards`), skipped events, what shops ask (`rules.prices`, under the
-//! shared claim `items.prices`), the heal, fall and rupee scales, and what bottles are filled with. A table is the
+//! shared claim `items.prices`), the heal, fall and rupee scales, bottle contents and grapple bounces. A table is the
 //! running mods' rules in load order, then the order each mod added them. While no rule of a kind was ever set nothing
 //! of it is published (its sites cost one load); when its last rule goes its table is taken back.
 //!
@@ -52,6 +52,8 @@ pub const SCALES_MAX: usize = 256;
 pub const SCALES_PER_MOD: usize = 256;
 /// Bottle rules of one mod.
 pub const BOTTLES_PER_MOD: usize = 256;
+/// Grapple rules across all mods. Each mod can hold a separate handle per tool.
+const GRAPPLES_MAX: usize = 256;
 
 const REWARD_CLAIM: &str = "items.rewards";
 const PRICE_CLAIM: &str = "items.prices";
@@ -65,6 +67,7 @@ enum Kind {
     Price,
     Scale(ScaleKind),
     Bottle,
+    Grapple,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +79,7 @@ enum Rule {
     Price { price: Price, has_map: bool },
     Scale(ScaleKind, game_core::rules::ScaleRule),
     Bottle(Bottle),
+    Grapple(game_core::grapple::Tools),
 }
 
 impl Rule {
@@ -87,6 +91,7 @@ impl Rule {
             Rule::Price { .. } => Kind::Price,
             Rule::Scale(k, _) => Kind::Scale(*k),
             Rule::Bottle(_) => Kind::Bottle,
+            Rule::Grapple(_) => Kind::Grapple,
         }
     }
 
@@ -150,6 +155,7 @@ impl Default for RulesService {
             + game_core::layout::skips::SKIPS_MAX
             + game_core::layout::rewards::PRICES_MAX
             + SCALES_MAX
+            + GRAPPLES_MAX
             + game_core::layout::rewards::BOTTLES_MAX;
         Self {
             rules: Slots::new(HandleType::Rule, cap),
@@ -431,6 +437,62 @@ impl Services {
         a
     }
 
+    /// A fresh simulated world clears its selection. Republish the running companions on the next rules step.
+    pub fn grapple_world_reset(&mut self) {
+        self.rules.get_mut().mark(Kind::Grapple);
+    }
+
+    /// Reclaim a runner's handles if its parent stopped or restarted without a switch event.
+    /// Runners are outside the load order, so only their quota and journal need clearing here.
+    pub(super) fn grapple_followers(&self, main: &MainThread, id: &ModId) {
+        let perms = self.perms.borrow();
+        for runner in perms.followers(id.as_str()) {
+            if !perms.holds_p(runner, crate::bindings::Permission::StateWrite) {
+                self.drop_grapple_rules(main, runner);
+            }
+        }
+    }
+
+    /// Process every withdrawal before scripts run, even if the same frame restores the grant.
+    pub(super) fn grapple_permissions(&self, main: &MainThread) {
+        let mut removed = false;
+        for (owner, granted) in self.perms.borrow().changes_to(crate::bindings::Permission::StateWrite) {
+            if !granted {
+                removed |= self.drop_grapple_rules(main, owner);
+            }
+        }
+        if removed {
+            // Clear only the tools whose last owner withdrew. New rules still wait for rules_step.
+            game_core::grapple::retain(main, Self::grapple_tools(&self.rules_of(Kind::Grapple)));
+        }
+    }
+
+    fn drop_grapple_rules(&self, main: &MainThread, owner: &str) -> bool {
+        let handles: Vec<_> = self
+            .rules
+            .borrow()
+            .rules
+            .iter()
+            .filter(|(_, id, entry)| id.as_str() == owner && entry.rule.kind() == Kind::Grapple)
+            .map(|(h, _, _)| h)
+            .collect();
+        let mut removed = false;
+        for handle in handles {
+            removed |= self.live_end(self.rule_drop(main, &ModId::new(owner), handle));
+        }
+        removed
+    }
+
+    fn grapple_tools(rules: &[Rule]) -> game_core::grapple::Tools {
+        let mut tools = game_core::grapple::Tools::default();
+        for rule in rules {
+            if let Rule::Grapple(selection) = rule {
+                tools.include(*selection);
+            }
+        }
+        tools
+    }
+
     /// A rule taken out: its live key; the kind's claim given back with its last.
     fn rule_drop(&self, main: &MainThread, id: &ModId, h: Handle) -> Option<LiveKey> {
         let (kind, live, last) = {
@@ -467,7 +529,7 @@ impl Services {
 
     /// The rules' frame, after `update`: each changed kind's table made and published; the host's map for the rules
     /// that name one.
-    pub(crate) fn rules_step(&mut self, _main: &MainThread) {
+    pub(crate) fn rules_step(&mut self, main: &MainThread) {
         {
             let r = self.rules.get_mut();
             if r.published.contains(&Kind::Reward) && game_core::rewards::given() != r.rewards_told {
@@ -536,6 +598,10 @@ impl Services {
                     let t: Vec<Bottle> =
                         rules.iter().filter_map(|x| if let Rule::Bottle(b) = x { Some(*b) } else { None }).collect();
                     game_core::rewards::bottles_set(&t).is_ok()
+                }
+                Kind::Grapple => {
+                    game_core::grapple::publish(main, Self::grapple_tools(&rules));
+                    true
                 }
             };
             if ok {
@@ -923,6 +989,18 @@ impl RulesRupeesApi for Services {
             })?),
         };
         self.scale_add(cx, ScaleKind::Rupees, s, 10.0, key)
+    }
+}
+
+impl Services {
+    pub(super) fn add_grapple_rule(&self, cx: &CallCx<'_>, tools: game_core::grapple::Tools) -> ApiResult<Handle> {
+        self.rule_add(
+            cx,
+            Rule::Grapple(tools),
+            Some((2, "a mod may have two grapple rules at once (remove one first)")),
+            (GRAPPLES_MAX, "no room for another grapple rule now"),
+            None,
+        )
     }
 }
 

@@ -1740,6 +1740,277 @@ export default {
     passes(&s, "pick");
 }
 
+#[test]
+fn grapple_rules_only_change_selected_surface_rejections() {
+    let s = a_mod(
+        "grapple-bounces",
+        r#"import { has } from "longshot";
+import { grappleBounces } from "longshot/rules";
+import { update } from "longshot/game";
+import { get } from "longshot/settings";
+import log from "longshot/log";
+if (has("rules.grappleBounces.add")) {
+  for (const bad of [{}, { hookshot: false, longshot: false }]) {
+    try { grappleBounces.add(bad); } catch (e) { log.info(e.name); }
+  }
+  let first = grappleBounces.add({ hookshot: true });
+  grappleBounces.add({ longshot: true });
+  try { grappleBounces.add({ hookshot: true }); } catch (e) { log.info(e.name); }
+  update.on(() => {
+    if (get("warn_at") === 2 && first) { first.remove(); first = null; }
+  });
+} else {
+  log.info("no bounce site");
+}"#,
+        r#"export default {
+  "missing": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.ok(game.logs.some((l) => l.text === "no bounce site"));
+    assert.equal(game.grappleContact("hookshot"), false);
+    assert.equal(game.grappleContact("hookshot", { result: "latch" }), true);
+  },
+  "rules": async (game, assert) => {
+    game.allowGrappleBounces().enterMap("test-field");
+    await game.frames(2);
+    const errors = game.logs.map((l) => l.text).filter((t) => t === "ArgumentError" || t === "LimitError");
+    assert.deepEqual(errors, ["ArgumentError", "ArgumentError", "LimitError"]);
+    const hook = (o) => game.grappleContact("hookshot", o);
+    const long = (o) => game.grappleContact("longshot", o);
+    assert.deepEqual([hook(), long()], [true, true]);
+    for (const result of ["miss", "outOfRange", "blocked", "cancel", "interaction"]) {
+      assert.equal(hook({ result }), false);
+      assert.equal(long({ result }), false);
+    }
+    assert.equal(hook({ link: false }), false);
+    assert.ok(hook({ result: "latch", link: false }));
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    assert.equal(hook(), false);
+    assert.ok(long());
+    game.revoke("state.write");
+    await game.frames(2);
+    assert.equal(long(), false);
+  },
+  "restoring a grant does not restore old rules": async (game, assert) => {
+    game.allowGrappleBounces().enterMap("test-field");
+    await game.frames(2);
+    assert.ok(game.grappleContact("hookshot"));
+    game.revoke("state.write").grant("state.write");
+    await game.frames(1);
+    assert.equal(game.grappleContact("hookshot"), false);
+    assert.equal(game.grappleContact("longshot"), false);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (3, 0, 0), "{r:#?}");
+}
+
+#[test]
+fn grapple_runner_loses_its_rules_when_the_tested_mod_restarts() {
+    check_grapple_runner("script", true);
+}
+
+#[test]
+fn grapple_runner_loses_its_rules_when_a_mod_without_code_restarts() {
+    check_grapple_runner("plain", false);
+}
+
+fn check_grapple_runner(parent: &str, with_code: bool) {
+    let s = Scratch::new(&format!("grapple-runner-{parent}"));
+    let manifest = |id: &str, code: bool| {
+        let entry = if code { r#""runtime": "js", "entry": "main.js","# } else { "" };
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "local/{id}", "name": "Grapple", "version": "0.1.0", "api": "0.1", {entry}
+  "multiplayer": "all", "permissions": ["state.read", "state.write", "storage"],
+  "settings": [{{ "id": "strength", "type": "slider", "label": "Strength", "min": 1, "max": 5, "step": 1,
+                 "default": 1 }}] }}"#
+        ))
+    };
+    s.write("hook/mod.toml", manifest("hook", true));
+    s.write(
+        "hook/main.js",
+        r#"import { grappleBounces } from "longshot/rules";
+grappleBounces.add({ hookshot: true });"#,
+    );
+    s.write("root/mod.toml", manifest(parent, with_code));
+    if with_code {
+        s.write("root/main.js", "export {};");
+    }
+    s.write(
+        "root/test/runner.test.js",
+        r#"import permissions from "longshot/permissions";
+import { grappleBounces } from "longshot/rules";
+export default {
+  "runner rules do not survive a lost grant": async (game, assert) => {
+    game.allowGrappleBounces().enterMap("test-field");
+    game.addMod("../hook");
+    await game.frames(2);
+    const tools = () => ["hookshot", "longshot"].map(tool => game.grappleContact(tool));
+    const add = () => grappleBounces.add({ longshot: true });
+    assert.ok(permissions.has("state.write"));
+    const old = add();
+    const another = add();
+    assert.throws(add, /two grapple rules/);
+    await game.frames(1);
+    assert.deepEqual(tools(), [true, false], "only loaded mods publish their rules");
+    await game.turnOff();
+    assert.equal(permissions.has("state.write"), false);
+    assert.throws(add, /state\.write/);
+    game.input.setPad({});
+    await game.press("b", 2);
+    assert.equal(permissions.has("input.write"), false, "only the setup call holds input.write");
+    assert.deepEqual(tools(), [true, false], "the other owner keeps Hookshot");
+    await game.turnOn();
+    assert.ok(permissions.has("state.write"));
+    assert.equal(old.remove(), false, "stale runner grapple handle survived the parent restart");
+    const fresh = add();
+    const second = add();
+    assert.throws(add, /two grapple rules/);
+    assert.equal(another.remove(), false);
+    game.revoke("state.write").grant("state.write");
+    await game.frames(1);
+    assert.equal(fresh.remove(), false);
+    assert.equal(second.remove(), false);
+    assert.ok(add().remove());
+    assert.deepEqual(tools(), [true, false]);
+  },
+  "runner rules expire on hot reload even without a script entry": async (game, assert) => {
+    game.seedStorage("profile", { note: "kept" });
+    game.allowGrappleBounces().enterMap("test-field");
+    game.addMod("../hook");
+    await game.frames(2);
+    game.setSetting("strength", 3);
+    const add = () => grappleBounces.add({ longshot: true });
+    const first = add();
+    const second = add();
+    assert.throws(add, /two grapple rules/);
+    const check = () => {
+      assert.ok(permissions.has("storage") && permissions.has("state.read") && permissions.has("state.write"));
+      assert.equal(game.storedData("profile").note, "kept");
+      assert.equal(game.setting("strength"), 3);
+      assert.ok(game.grappleContact("hookshot"), "the other owner keeps Hookshot");
+      assert.equal(game.grappleContact("longshot"), false);
+    };
+    await game.frames(1);
+    check();
+    const before = game.reloads;
+    await game.hotReload();
+    assert.equal(game.reloads, before + 1);
+    await game.frames(1);
+    check();
+    assert.equal(first.remove(), false, "runner handle survived hot reload");
+    assert.equal(second.remove(), false);
+    const fresh = add();
+    const another = add();
+    assert.throws(add, /two grapple rules/);
+    assert.ok(fresh.remove() && another.remove());
+  },
+};"#,
+    );
+    passes(&s, "root");
+}
+
+#[test]
+fn grapple_selection_of_a_running_companion_survives_a_fresh_game() {
+    let s = Scratch::new("grapple-fresh");
+    for id in ["root", "hook"] {
+        s.write(
+            &format!("{id}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "local/{id}", "name": "Grapple", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"] }}"#
+            )),
+        );
+    }
+    s.write("root/main.js", "export {};");
+    s.write(
+        "hook/main.js",
+        r#"import { grappleBounces } from "longshot/rules";
+grappleBounces.add({ hookshot: true });"#,
+    );
+    s.write(
+        "root/test/fresh.test.js",
+        r#"export default {
+  "only the companion selected Hookshot": async (game, assert) => {
+    game.allowGrappleBounces().enterMap("test-field");
+    const feature = "rules.grappleBounces.add";
+    const hook = game.addMod("../hook");
+    await game.frames(2);
+    assert.ok(hook.started && !hook.stopped);
+    assert.ok(game.grappleContact("hookshot"));
+    assert.equal(game.grappleContact("longshot"), false);
+    game.fresh().allowGrappleBounces().enterMap("test-field");
+    assert.equal(game.grappleContact("hookshot"), false, "the world starts empty");
+    await game.frames(2);
+    assert.ok(game.hasFeature(feature));
+    assert.equal(game.mod("local/hook"), hook);
+    assert.ok(hook.started && !hook.stopped, "the companion is still running");
+    assert.ok(game.grappleContact("hookshot"), "fresh lost the running companion's Hookshot");
+    assert.equal(game.grappleContact("longshot"), false);
+    game.fresh().enterMap("test-field");
+    await game.frames(2);
+    assert.equal(game.hasFeature(feature), false);
+    assert.equal(game.grappleContact("hookshot"), false);
+    game.allowGrappleBounces();
+    await game.frames(2);
+    assert.ok(game.grappleContact("hookshot"));
+    hook.stop();
+    await game.frames(2);
+    assert.equal(game.grappleContact("hookshot"), false);
+  },
+};"#,
+    );
+    passes(&s, "root");
+}
+
+#[test]
+fn grapple_rules_are_withdrawn_only_for_the_owner_revoked_or_stopped() {
+    let s = Scratch::new("grapple-owners");
+    for (id, rule) in [("both", "{ hookshot: true, longshot: true }"), ("hook", "{ hookshot: true }")] {
+        s.write(
+            &format!("{id}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "local/{id}", "name": "Grapple", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"] }}"#
+            )),
+        );
+        s.write(
+            &format!("{id}/src/main.js"),
+            format!(
+                r#"import {{ grappleBounces }} from "longshot/rules";
+grappleBounces.add({rule});"#
+            ),
+        );
+    }
+    s.write(
+        "both/test/owners.test.js",
+        r#"export default {
+  "a shared selection stays until its last owner stops": async (game, assert) => {
+    game.allowGrappleBounces().enterMap("test-field");
+    const hook = game.addMod("../hook");
+    const selections = () => ["hookshot", "longshot"].map(tool => game.grappleContact(tool));
+    await game.frames(2);
+    assert.deepEqual(selections(), [true, true]);
+    game.revoke("state.write");
+    await game.frames(2);
+    assert.deepEqual(selections(), [true, false]);
+    hook.stop();
+    await game.frames(2);
+    assert.deepEqual(selections(), [false, false]);
+    assert.ok(game.grappleContact("hookshot", { result: "latch" }));
+    assert.equal(game.grappleContact("longshot", { result: "miss" }), false);
+  },
+};"#,
+    );
+    passes(&s, "both");
+}
+
 /// `gfx.particles` through the script API: an effect's name is replaced or hidden from the next frame, a pattern takes
 /// what it matches, the later mod in the load order wins (of one mod's, the rule made later), and a release or a stop
 /// gives the game's own back; bad names are refused (#4221).

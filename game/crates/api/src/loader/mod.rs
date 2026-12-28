@@ -3563,7 +3563,7 @@ impl Loader {
             self.edits_done += 1;
             self.tab_dirty = true;
         }
-        let answers = services.perms.get_mut().frame(main);
+        let answers = services.permission_frame(main);
         // (a permission the player just took back: what it holds goes now, not at the next frame)
         services.title_menu_check();
         for (id, json) in answers.saves {

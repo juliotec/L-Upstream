@@ -28,6 +28,14 @@ impl Services {
         }
     }
 
+    /// Apply permission switches and withdraw requests before callbacks can run or drain
+    /// the permission events. Both the loader and the testing game start their frame here.
+    pub fn permission_frame(&mut self, main: &MainThread) -> crate::perms::PermsFrame {
+        let answers = self.perms.get_mut().frame(main);
+        self.grapple_permissions(main);
+        answers
+    }
+
     /// The frame's `frame` or `update` event, its payload (the frame's number and seconds) made only for a listener.
     fn fire_frame(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost, ev: EventId, dt: f64) {
         if scripts.listened(ev as u16) {

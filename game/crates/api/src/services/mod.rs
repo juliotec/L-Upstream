@@ -61,6 +61,7 @@ pub mod game;
 pub mod gfx;
 pub mod gfx_output;
 pub mod gfx_programs;
+mod grapple_bounces;
 pub mod hooks;
 pub mod host;
 pub mod i18n;
@@ -511,6 +512,7 @@ impl Services {
         self.manifests.get_mut().insert(id.clone(), Arc::clone(m));
         self.perms.get_mut().started(id.as_str(), grants.clone());
         self.pause_menu_followers(id);
+        self.grapple_followers(main, id);
         let storage = self.storage.get_mut();
         // (any mod may write the game's state, so the journal follows the saves whatever it holds)
         storage.watch(main);
@@ -526,6 +528,13 @@ impl Services {
         order.push(id.clone());
     }
 
+    /// End a mod's grants, including a tested mod with no code of its own.
+    /// A runner can outlive that mod and lose the grants it inherited.
+    pub fn grants_gone(&mut self, main: &MainThread, id: &ModId) {
+        self.perms.get_mut().gone(id.as_str());
+        self.grapple_followers(main, id);
+    }
+
     /// A mod stopped (its faults, a switch, its start failed): every live effect it made undone, newest first, its
     /// unsaved writes to the game's state put back at the next frame's writes (each only where the game still holds
     /// what the mod wrote: game/DESIGN.md, "The undo journal"), its claims free, its grants and requests gone.
@@ -539,7 +548,7 @@ impl Services {
         }
         self.journal.get_mut().undo(id);
         self.claims.get_mut().gone(id.as_str());
-        self.perms.get_mut().gone(id.as_str());
+        self.grants_gone(main, id);
         self.pause_menu_followers(id);
         self.settings.get_mut().detach(id.as_str());
         self.running.get_mut().remove(id);

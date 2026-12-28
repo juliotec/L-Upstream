@@ -22,6 +22,7 @@ struct Scripts {
     started: Vec<String>,
     stopped: Vec<String>,
     fired: Vec<(u16, Option<String>)>,
+    on_permission: Option<fn()>,
     reap: Vec<(ModId, crate::script::Stop)>,
     fail: Option<String>,
     /// What the entry of `fail` threw, when not "its entry threw".
@@ -56,6 +57,11 @@ impl ScriptHost for Scripts {
     fn fire(&mut self, _: &MainThread, _: &mut Services, event: u16, _: &Value, to: Option<&ModId>) {
         self.fired.push((event, to.map(ToString::to_string)));
         let path = crate::bindings::EVENTS[usize::from(event)].path;
+        if path == "permissions.changed"
+            && let Some(check) = self.on_permission
+        {
+            check();
+        }
         if matches!(path, "dev.reloading" | "stopping") {
             let to = to.map_or("all", ModId::as_str);
             self.calls.push(format!("fire {path} {to}"));
@@ -157,6 +163,68 @@ fn a_script_held_by_the_sandbox_says_the_sandboxs_reason() {
     let row = &l.rows()[l.row("a/lib").unwrap()];
     assert_eq!(row.state, State::Cannot);
     assert!(row.why.contains("user.max_user_namespaces=0"), "{}", row.why);
+}
+
+#[test]
+fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant() {
+    use crate::bindings::{GrappleBouncesRule, RulesGrappleBouncesApi};
+    use crate::call::{CallCx, TestHost};
+    use game_core::grapple::{Tool, test_bounce};
+
+    let disk = Arc::new(MemDisk::new());
+    profile(&disk, &[("a/both", true), ("a/hook", true)]);
+    for id in ["a/both", "a/hook"] {
+        disk.put(
+            format!("/p/mods/{id}/mod.toml"),
+            script_mod(id, "") + "multiplayer = \"all\"\noptionalPermissions = [\"state.write\"]\n",
+        );
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    services.set_previews_on(vec!["rules.grappleBounces.add".into()]);
+    let mut loader = Loader::new(config(&disk, &[]));
+    loader.start(&main, &mut services);
+    let mut scripts = Scripts::default();
+    frames(&mut loader, &mut services, &mut scripts);
+    let switch = |id: &str, on| Edit::Permission { id: id.into(), name: "state.write".into(), on };
+    let add = |services: &Services, id: &str, longshot| {
+        assert!(services.perms.borrow().has(id, "state.write"));
+        let rule = GrappleBouncesRule { hookshot: Some(true), longshot: Some(longshot) };
+        let mut host = TestHost::default();
+        let id = ModId::new(id);
+        RulesGrappleBouncesApi::add(services, &mut CallCx::on_main(&main, &id, &mut host), &rule).unwrap();
+    };
+    loader.tab().edit(switch("a/hook", true));
+    loader.frame(&main, &mut services, &mut scripts);
+    add(&services, "a/hook", false);
+    for regrant in [false, true] {
+        loader.tab().edit(switch("a/both", true));
+        loader.frame(&main, &mut services, &mut scripts);
+        add(&services, "a/both", true);
+        services.rules_step(&main);
+        assert!(test_bounce(Tool::Longshot));
+        scripts.on_permission = Some(|| {
+            assert!(test_bounce(Tool::Hookshot), "the second owner keeps Hookshot");
+            assert!(!test_bounce(Tool::Longshot), "withdraw before the loader delivers the change");
+        });
+        scripts.fired.clear();
+        loader.tab().edit(switch("a/both", false));
+        if regrant {
+            loader.tab().edit(switch("a/both", true));
+        }
+        loader.frame(&main, &mut services, &mut scripts);
+        let changes = scripts
+            .fired
+            .iter()
+            .filter(|(n, _)| crate::bindings::EVENTS[usize::from(*n)].path == "permissions.changed");
+        assert_eq!(changes.count(), 1 + usize::from(regrant));
+        scripts.on_permission = None;
+        services.frame(&main, game_sites::Phase::Acquire, 1, 0.01, &mut scripts);
+        assert_eq!(services.perms.borrow().has("a/both", "state.write"), regrant);
+        assert!(test_bounce(Tool::Hookshot));
+        assert!(!test_bounce(Tool::Longshot), "the handle cannot come back with its permission");
+    }
 }
 
 #[test]

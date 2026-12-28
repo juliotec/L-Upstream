@@ -509,6 +509,7 @@ impl Session {
                     // (its stores on the disk, as a game that closed has them: the writer done)
                     self.services.storage.borrow().wait_written(5_000_000_000);
                 }
+                self.services.grapple_world_reset();
                 let mut g = self.game.borrow_mut();
                 g.started = None;
                 g.stopped = None;
@@ -984,6 +985,8 @@ impl Session {
                 host_sys::log::info(&format!("script runtime: {id}: {why}"));
                 self.stop_mod(&why);
                 self.services.claims.get_mut().declare(id.as_str(), &claims);
+            } else {
+                self.stop_without_code(&id);
             }
         }
         let mut g = self.game.borrow_mut();
@@ -1009,10 +1012,14 @@ impl Session {
         let id = ModId::new(self.game.borrow().id.as_str());
         self.scripts.stop(&self.main, &id, why);
         self.reap();
-        // (one with no code: not loaded any more, its test's grants gone)
-        if self.services.loaded_in_run(&id) && !self.services.runs(&id) {
-            self.services.loaded_without_code_one(&self.main, &id, false);
-            self.services.perms.get_mut().gone(id.as_str());
+        self.stop_without_code(&id);
+    }
+
+    /// A tested mod with no code has no script to reap, but its runner still follows its grants.
+    fn stop_without_code(&mut self, id: &ModId) {
+        if self.services.loaded_in_run(id) && !self.services.runs(id) {
+            self.services.loaded_without_code_one(&self.main, id, false);
+            self.services.grants_gone(&self.main, id);
         }
     }
 
@@ -1074,7 +1081,7 @@ impl Session {
             g.input.before_frame();
             (g.world.frame, dt)
         };
-        let _ = self.services.perms.get_mut().frame(&self.main);
+        let _ = self.services.permission_frame(&self.main);
         // (the workers' turns run here, between the frames, and only here (the pool is held): what they answer is there
         //  at this frame's together step. A worker is idle only with no turn running or due and no promise of its
         //  outstanding (a read on the reader's thread), one condition under the pool's lock, so its reads, the turns

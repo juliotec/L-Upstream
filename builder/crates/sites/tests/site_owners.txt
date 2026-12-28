@@ -397,6 +397,7 @@ rewards.dungeonSmallKey	core
 rewards.dungeonMap	core
 rewards.dungeonCompass	core
 rewards.dungeonBossKey	core
+rules.grappleBounce	core
 rules.heal	core
 rules.fall	core
 rules.rupees	core

@@ -3027,6 +3027,16 @@ fields = [
 ]
 
 [[record]]
+name = "GrappleBouncesRule"
+since = "0.1"
+options = true
+doc = "Select at least one of Link's tools. An omitted or false field leaves that tool to the game and other mods."
+fields = [
+  { name = "hookshot", type = "bool", doc = "Let the Hookshot latch when an impact would bounce." },
+  { name = "longshot", type = "bool", doc = "Let the Longshot latch when an impact would bounce." },
+]
+
+[[record]]
 name = "ScaleRule"
 since = "0.1"
 options = true

@@ -4079,6 +4079,19 @@ signature_offset = 4
 signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5286c2e3 2a0103f3"   # (as the map's, with IsGetBossKey's hash)
 builds.e0f3ccfa = { fn = "f_832a30e0" }
 
+# Link's grapple at a real impact, before the game consumes the surface result.
+[[site]]
+name = "rules.grappleBounce"
+engine = "hos_site_rules_grapple_bounce"
+doc = "Link's grapple after the impact surface test, before the game combines it with the other latch condition."
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["w0:bool:hookable", "x24:ptr:receiver", "x27:ptr:projectile", "x25:ptr:impact"]
+signature_offset = 0x468
+signature = "aa0003e0/ffc003ff 94000000/fc000000 7940d328"
+builds.e0f3ccfa = { fn = "f_83063a80", offset = 0x470 }
+
 # The mods' scale rules (docs/dev/reference/actors.md, "Heals and falls"; docs/dev/reference/items.md, "Rupee gains").
 [[site]]
 name = "rules.heal"

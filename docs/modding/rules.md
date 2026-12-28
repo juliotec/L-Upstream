@@ -323,6 +323,34 @@ rule for the same content wins, across mods too; at most 256 a mod, the mods tog
 not confirmed by a run yet. In the fake game, `game.bottleFor(content)` is what a bottle the game would fill with
 `content` is filled with now. Where the game fills one: [docs/dev/reference/items.md](../dev/reference/items.md#what-a-bottle-is-filled-with).
 
+## Grapple bounces
+
+Use `grappleBounces.add({ hookshot: true, longshot: true })` from `longshot/rules` to let Link's
+grappling tools pass the surface check when an impact would bounce. Select at least one tool.
+The game chooses the contact, checks reach and handles its other interactions. The rule does not
+move Link directly, change aiming, give him either tool or start a pull on a miss.
+
+Require `rules.grappleBounces.add` and request `state.write`. A tool stays enabled while any active rule
+selects it. A mod may keep two handles. Calling a handle's `remove()` or stopping the mod withdraws
+its selection at the next rules step. Losing `state.write` clears the mod's grapple rules before
+permission callbacks run. If permission returns, even in the same frame, call `add` again to register
+a new rule.
+
+To check the hook without installing a mod, run with `HOS_MENU_TRACE=1`. Fire the Hookshot at a
+nearby wall that normally bounces it back. Expect one `grapple: Hookshot surface accepted=false changed=false`
+line and the usual return. Try a normal latch target within reach. Expect `accepted=true changed=false`
+and a normal pull. Repeat with the Longshot and look for `grapple: Longshot`. Aiming, cancelling or
+firing into empty space without contact should produce no grapple line.
+
+The trace only observes the decision. A script calls `grappleBounces.add({ hookshot: true })` to change
+Hookshot bounces. After the next rules step, repeat the wall shot. Expect `accepted=false changed=true`
+and the game to handle the rest of the latch. Ordinary successes and the unselected Longshot stay unchanged.
+Remove the rule and repeat to check the original bounce.
+
+In a test, call `game.allowGrappleBounces()` before starting the mod. After a frame,
+`game.grappleContact("hookshot")` reports whether a simulated bounce would latch.
+`game.grappleContact("longshot", { result: "miss" })` always returns false.
+
 ## Skips
 
 `rules.skips` skips one-shot events (cutscenes) by the event's name, as the Skip title screen mod's Skip opening skips the
@@ -415,5 +443,6 @@ LimitError.
 | Scales | `heals`, `falls`, `rupees` | 256 | 256 |
 | Skips | `skips` | 256 | 256 |
 | Bottles | `bottles` | 256 | 256 |
+| Grapples | `grappleBounces` | 2 | 256 |
 | Rewards | `rewards` | 4,096 | 4,096 (of them 1,024 events' gives) |
 | Prices | `prices` | 4,096 | 4,096 |

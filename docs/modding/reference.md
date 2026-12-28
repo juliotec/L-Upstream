@@ -2775,7 +2775,7 @@ import rules from "longshot/rules";
 
 Data rules: values the game applies on its own threads, with no script running then. A rule is set ahead of time and stays until it is removed or the mod stops. How rules of several mods combine: docs/modding/rules.md. Since 0.1.
 
-Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, and `default`.
+Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, and `default`.
 
 ### remove()
 
@@ -2981,6 +2981,28 @@ Adds a rule: from the frame the game can read the contents' names (the rules are
 | Feature | `rules.bottles.add` |
 | `rule` | [BottleRule](#bottlerule-record): The rule: which content, and what instead. |
 | Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### grappleBounces
+
+A namespace: `grappleBounces` and its members. Let Link's Hookshot or Longshot latch on an impact that the game would reject at the surface check. Since 0.1. Feature `rules.grappleBounces`.
+
+### grappleBounces.add()
+
+```
+grappleBounces.add(rule: GrappleBouncesRule) -> Rule
+```
+
+From the next frame, let the selected tools pass the surface check on a bounce. The game still chooses the hit, enforces range and handles other interactions. Each tool stays enabled while any active rule selects it. A mod can hold two rules at once and all mods together can hold 256. Removing a rule or stopping the mod withdraws its selection at the next rules step. Losing state.write clears the mod's grapple rules before permission callbacks run. If permission returns, even in the same frame, call add again to register a new rule.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.grappleBounces.add` |
+| `rule` | [GrappleBouncesRule](#grapplebouncesrule-record): Which tools to enable. |
+| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/actors
@@ -11113,6 +11135,15 @@ An options record: every field may be left out. A bottle rule: data the game app
 | `where` | [BottleWhere](#bottlewhere-record) | The fill. |  |
 | `give` | [BottleGive](#bottlegive-record) | What instead. |  |
 
+### GrappleBouncesRule (record)
+
+An options record: every field may be left out. Select at least one of Link's tools. An omitted or false field leaves that tool to the game and other mods. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hookshot` | `bool` | Let the Hookshot latch when an impact would bounce. |  |
+| `longshot` | `bool` | Let the Longshot latch when an impact would bounce. |  |
+
 ### ScaleRule (record)
 
 An options record: every field may be left out. A scale rule: data the game applies to an amount it works out, on its own threads (docs/modding/rules.md#scales). `scale` must be given. Since 0.1.
@@ -11964,6 +11995,8 @@ A field's feature is the path of the function returning its record (or a list of
 | `rules.damageTaken.add` | function |
 | `rules.falls` | namespace |
 | `rules.falls.add` | function |
+| `rules.grappleBounces` | namespace |
+| `rules.grappleBounces.add` | function |
 | `rules.heals` | namespace |
 | `rules.heals.add` | function |
 | `rules.prices` | namespace |

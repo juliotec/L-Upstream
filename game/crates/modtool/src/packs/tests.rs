@@ -288,6 +288,8 @@ fn version_record_has_what_the_supported_build_gives() {
         "game.songbookPreview",
         "items.equipmentConfirmed",
         "items.setClearOnReselect",
+        "rules.grappleBounces",
+        "rules.grappleBounces.add",
     ];
     // (a fake game of this thread's without the lock-on cursor's sites is no part of the record's)
     game_core::hud::lock_on::lack_for_tests(true);

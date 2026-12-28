@@ -1143,6 +1143,13 @@ declare module "longshot/testing" {
     }): this;
     /** What the game cannot do yet, done as a later game would: game.textShown's filters (showText). */
     allowTextShown(): this;
+    /** Enable rules.grappleBounces in this fake game before starting a mod. */
+    allowGrappleBounces(): this;
+    /** Whether the simulated shot latches. The default is a real bounce by Link. */
+    grappleContact(tool: "hookshot" | "longshot", contact?: {
+      result?: "bounce" | "latch" | "miss" | "outOfRange" | "cancel" | "blocked" | "interaction";
+      link?: boolean;
+    }): boolean;
     /** The game shows a text in a message box: at the next frame game.textShown's filters get it, in load order. */
     showText(text: string, from?: { file?: string; label?: string }): this;
     /** Every text showText gave the game, and what the filters made of it ("" when one cancelled). */

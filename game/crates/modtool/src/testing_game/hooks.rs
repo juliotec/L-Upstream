@@ -913,6 +913,33 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "texts" => Ok(J::Array(g.world.texts.clone())),
+        "allowGrappleBounces" => {
+            let name = "rules.grappleBounces.add";
+            if !g.previews.iter().any(|p| p == name) {
+                g.previews.push(name.into());
+            }
+            if let Some(s) = services {
+                s.set_previews_on(g.previews.clone());
+            }
+            Ok(J::Null)
+        }
+        "grappleContact" => {
+            use game_core::grapple::{Tool, test_bounce};
+            let tool = match a["tool"].as_str() {
+                Some("hookshot") => Tool::Hookshot,
+                Some("longshot") => Tool::Longshot,
+                _ => return Err("grappleContact: expected hookshot or longshot".into()),
+            };
+            let link = a["link"].as_bool().ok_or("grappleContact: expected link to be a boolean")?;
+            Ok(J::Bool(match a["result"].as_str() {
+                Some("latch") => true,
+                Some("bounce") => {
+                    link && services.is_some_and(|s| s.feature_by_name("rules.grappleBounces.add")) && test_bounce(tool)
+                }
+                Some("miss" | "outOfRange" | "cancel" | "blocked" | "interaction") => false,
+                _ => return Err("grappleContact: unknown result".into()),
+            }))
+        }
         "songbookPreview" => {
             let name = str_of(&a["song"], "songbookPreview: expected a song")?;
             let song = api::bindings::Song::ALL

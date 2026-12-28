@@ -69,7 +69,7 @@ impl Hits {
 }
 
 /// The game's codes for the item on ZR (the word at `layout::ZR_ITEM`).
-mod code {
+pub(crate) mod code {
     pub const SLINGSHOT: u32 = 0x04;
     pub const HOOKSHOT: u32 = 0x05;
     pub const LONGSHOT: u32 = 0x06;

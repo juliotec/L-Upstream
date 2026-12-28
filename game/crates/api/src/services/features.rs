@@ -420,6 +420,15 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     }
     let items = game_core::items::features();
     let rules = game_core::rules::features();
+    let grapple_bounces = || {
+        if host_sys::FAKE
+            && let Some(names) = previews
+        {
+            names.iter().any(|p| p == "rules.grappleBounces.add")
+        } else {
+            game_core::grapple::placed()
+        }
+    };
     match name {
         "game.songbookPreview" => {
             let producer =
@@ -559,10 +568,11 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "items.setQuickSelectHidden" => game_core::quick_select::filter_available(),
         "items.registerUsable" | "items.isSelected" | "items.setUsableCount" => game_core::equipment::available(),
         "content.item.independentSlot" => game_core::equipment::independent_slots_available(),
-        "rules" | "rules.remove" => rules.damage || rules.spawn,
+        "rules" | "rules.remove" => rules.damage || rules.spawn || grapple_bounces(),
         "rules.damageTaken" | "rules.damageTaken.add" | "rules.damageDealt" | "rules.damageDealt.add" => rules.damage,
         "rules.actorLife" | "rules.actorLife.add" => rules.spawn,
         "rules.skips" | "rules.skips.add" => true,
+        "rules.grappleBounces" | "rules.grappleBounces.add" => grapple_bounces(),
         "rules.rewards" | "rules.rewards.add" => game_core::rewards::features(),
         "rules.heals" | "rules.heals.add" => scale_has(game_core::rules::ScaleKind::Heal),
         "rules.falls" | "rules.falls.add" => scale_has(game_core::rules::ScaleKind::Fall),
