@@ -1158,10 +1158,41 @@ pub enum TicketState {
     Gone,
 }
 
+/// A guarded mod request originates in one play session. Captured only on request, never polled
+/// during idle updates. Keep the player serial too, as a reload can return to the same map.
+#[derive(Debug, PartialEq, Eq)]
+struct Origin {
+    data: GameData,
+    map: String,
+    child: bool,
+    player: ActorRef,
+    // Even a return to the same map, player slot and working save must not carry a trip across the title.
+    title_seen: Option<i64>,
+}
+
+impl Origin {
+    fn here() -> Option<Self> {
+        let data = GameData::current()?;
+        let title_seen = crate::menus::title_seen_ns();
+        let seen = crate::player::seen_ns()?;
+        if title_seen.is_some_and(|title| title > seen) || crate::state::loading(data)? || crate::state::event_copied()?
+        {
+            return None;
+        }
+        Some(Self {
+            data,
+            map: crate::state::map(data).filter(|m| !m.is_empty())?,
+            child: crate::state::child(data)?,
+            player: crate::player::actor_ref()?,
+            title_seen,
+        })
+    }
+}
+
 /// The queue: one ask waiting at most (a later one replaces it), the one being taken, and the last one done.
 #[derive(Debug, Default)]
 struct BridgeQueue {
-    asked: Option<Ask>,
+    asked: Option<(Ask, Option<Origin>)>,
     ticket: i32,
     /// The ticket taken by Link's update and not done yet (not replaced meanwhile).
     taking: i32,
@@ -1173,9 +1204,9 @@ impl BridgeQueue {
         Self { asked: None, ticket: 0, taking: 0, done: None }
     }
 
-    fn ask(&mut self, a: Ask) -> Ticket {
+    fn ask(&mut self, a: Ask, origin: Option<Origin>) -> Ticket {
         self.ticket = self.ticket.wrapping_add(1).max(1);
-        self.asked = Some(a);
+        self.asked = Some((a, origin));
         Ticket(self.ticket)
     }
 
@@ -1196,8 +1227,19 @@ impl BridgeQueue {
         }
     }
 
-    fn take(&mut self) -> Option<(Ticket, Ask)> {
-        let a = self.asked.take()?;
+    fn cancel_if_left(&mut self, ticket: Ticket, here: impl FnOnce() -> Option<Origin>) {
+        if self.ticket == ticket.0
+            && let Some((_, Some(origin))) = &self.asked
+            && here().as_ref() != Some(origin)
+        {
+            self.cancel(ticket);
+        }
+    }
+
+    fn take(&mut self, here: impl FnOnce() -> Option<Origin>) -> Option<(Ticket, Ask)> {
+        // The player can change between the service's last check and this update.
+        self.cancel_if_left(Ticket(self.ticket), here);
+        let (a, _) = self.asked.take()?;
         self.taking = self.ticket;
         Some((Ticket(self.ticket), a))
     }
@@ -1212,9 +1254,9 @@ static BRIDGE: Mutex<BridgeQueue> = Mutex::new(BridgeQueue::new());
 /// Whether an ask waits: Link's every update reads this one word, not the lock.
 static BRIDGE_ASKED: AtomicBool = AtomicBool::new(false);
 
-fn ask(a: Ask) -> Ticket {
+fn ask(a: Ask, origin: Option<Origin>) -> Ticket {
     let mut q = lock(&BRIDGE);
-    let t = q.ask(a);
+    let t = q.ask(a, origin);
     BRIDGE_ASKED.store(true, Ordering::Release);
     t
 }
@@ -1229,12 +1271,30 @@ pub fn ask_teleport(index: usize) -> Option<Ticket> {
 /// doors start the leaving event, which walks Link to that door's anchors. An actor gone by the time it is taken leaves
 /// Link to start it.
 pub fn ask_teleport_by(index: usize, starter: Option<ActorRef>) -> Option<Ticket> {
-    (index < DESTINATIONS.len()).then(|| ask(Ask::Teleport(index, starter)))
+    (index < DESTINATIONS.len()).then(|| ask(Ask::Teleport(index, starter), None))
 }
 
 /// Asks for the age switch to the adult (`true`) or the child (`hos_game_age_ask`), as a teleport is asked.
 pub fn ask_age(adult: bool) -> Ticket {
-    ask(Ask::Age { adult })
+    ask(Ask::Age { adult }, None)
+}
+
+/// A mod's map change or age switch while still here. A missing origin leaves a waiting trip alone.
+#[must_use]
+pub fn ask_while_here(request: Ask) -> Option<Ticket> {
+    if matches!(request, Ask::Teleport(i, _) if i >= DESTINATIONS.len()) {
+        return None;
+    }
+    Some(ask(request, Some(Origin::here()?)))
+}
+
+/// Withdraw a guarded trip if its origin has changed, even if the player returns before the next update.
+pub fn cancel_if_left(t: Ticket) {
+    let mut q = lock(&BRIDGE);
+    q.cancel_if_left(t, Origin::here);
+    if q.asked.is_none() {
+        BRIDGE_ASKED.store(false, Ordering::Release);
+    }
 }
 
 /// Where an ask is (`hos_game_teleport_result`).
@@ -1260,12 +1320,20 @@ pub(crate) fn take() -> Option<(Ticket, Ask)> {
     }
     let mut q = lock(&BRIDGE);
     BRIDGE_ASKED.store(false, Ordering::Release);
-    q.take()
+    q.take(Origin::here)
 }
 
 /// What came of an ask taken.
 pub(crate) fn finish(t: Ticket, outcome: Outcome) {
     lock(&BRIDGE).finish(t, outcome);
+}
+
+/// Let the testing game take the waiting trip and answer it through the normal ticket queue.
+#[cfg(feature = "fake")]
+pub fn fake_answer(outcome: Outcome) -> Option<(Ticket, Ask)> {
+    let (ticket, ask) = take()?;
+    finish(ticket, outcome);
+    Some((ticket, ask))
 }
 
 // ---- where Link is: the map lock's ----
@@ -2104,20 +2172,59 @@ pub(crate) mod tests {
     #[test]
     fn the_queue_keeps_one_ask_and_its_outcome() {
         let mut q = BridgeQueue::new();
-        let first = q.ask(Ask::Teleport(2, None));
-        let second = q.ask(Ask::Age { adult: true });
+        let first = q.ask(Ask::Teleport(2, None), None);
+        let second = q.ask(Ask::Age { adult: true }, None);
         assert_eq!(q.state(first), TicketState::Gone, "replaced by a later ask");
         assert_eq!(q.state(second), TicketState::Waiting);
-        assert_eq!(q.take(), Some((second, Ask::Age { adult: true })));
-        assert_eq!(q.take(), None);
+        assert_eq!(q.take(|| panic!("no origin needed")), Some((second, Ask::Age { adult: true })));
+        assert_eq!(q.take(Origin::here), None);
         assert_eq!(q.state(second), TicketState::Waiting, "being taken");
-        let third = q.ask(Ask::Teleport(5, None));
+        let third = q.ask(Ask::Teleport(5, None), None);
         q.finish(second, Outcome::AlreadyThatAge);
         assert_eq!(q.state(second), TicketState::Done(Outcome::AlreadyThatAge));
         q.cancel(third);
         assert_eq!(q.state(third), TicketState::Gone);
-        assert_eq!(q.take(), None, "a cancelled ask is not taken");
+        assert_eq!(q.take(Origin::here), None, "a cancelled ask is not taken");
         assert_eq!(q.state(Ticket(0)), TicketState::Gone);
+    }
+
+    #[test]
+    fn a_guarded_request_only_runs_from_its_original_map_and_player() {
+        let origin = || Origin {
+            data: GameData::at(1),
+            map: "field".into(),
+            child: true,
+            player: ActorRef { address: 2, serial: 3 },
+            title_seen: None,
+        };
+        let mut q = BridgeQueue::new();
+        for request in [Ask::Age { adult: true }, Ask::Teleport(2, None)] {
+            for other in [
+                None,
+                Some(Origin { map: "house".into(), ..origin() }),
+                Some(Origin { child: false, ..origin() }),
+                Some(Origin { title_seen: Some(12), ..origin() }),
+                Some(Origin { data: GameData::at(4), ..origin() }),
+                Some(Origin { player: ActorRef { address: 2, serial: 5 }, ..origin() }),
+            ] {
+                let ticket = q.ask(request, Some(origin()));
+                assert_eq!(q.take(|| other), None);
+                assert_eq!(q.state(ticket), TicketState::Gone);
+            }
+            let left = q.ask(request, Some(origin()));
+            q.cancel_if_left(left, || None);
+            assert_eq!(q.take(|| Some(origin())), None, "a return cannot revive a trip");
+            let ticket = q.ask(request, Some(origin()));
+            q.cancel_if_left(left, || panic!("another trip"));
+            q.cancel_if_left(ticket, || Some(origin()));
+            assert_eq!(q.take(|| Some(origin())), Some((ticket, request)));
+            q.cancel(ticket);
+            assert_eq!(q.state(ticket), TicketState::Waiting, "already taken");
+            q.finish(ticket, Outcome::AlreadyThatAge);
+            let original = q.ask(request, None);
+            assert_eq!(q.take(|| panic!("unguarded")), Some((original, request)));
+            q.finish(original, Outcome::AlreadyThatAge);
+        }
     }
 
     #[test]

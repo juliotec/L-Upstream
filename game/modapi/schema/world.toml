@@ -131,21 +131,23 @@ name = "travel"
 since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
-features = ["world.travel.starter"]
+features = ["world.travel.starter", "world.travel.whileHere"]
 doc = """Takes Link to another map, through the game's own map change (the event request an entrance sends: the map \
 loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: \
 asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one \
 (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles \
 `{ done: false }`, and the game \
 takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's \
-first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`."""
+first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`. The queue tracks up to eight \
+requests for both travel and age changes together. A refusal at capacity leaves the waiting trip in place. \
+Use `{ whileHere: true }` to tie the request to the current player and map until the game takes it."""
 params = [
   { name = "map", type = "string", doc = "The destination, by its name as `destinations()` gives it (`\"Hyrule Field (Market side)\"`: its own arrival), or a map's name (either age's: the one for Link's age is used; a map two destinations share arrives as the first)." },
   { name = "options", type = "TravelOptions", optional = true, doc = "How Link goes there." },
 ]
 returns = { type = "value", async = true, doc = """`{ done, map, why }`: `done` true when the game was asked (`map` the map it loads, for Link's age), false with `why` when it was not (Link's age has no map there, an event playing, another travel in its place).""" }
 ts = "travel(map: string, options?: TravelOptions): Promise<{ done: boolean; map: string | null; why: string | null }>"
-throws = ["UnknownNameError", "ArgumentError"]
+throws = ["UnknownNameError", "ArgumentError", "NotAvailableError"]
 unknown_name = { list = "maps", param = "map" }
 
 # The world's state by name (api::services::world over the game's own flags: docs/dev/reference/world.md, "The

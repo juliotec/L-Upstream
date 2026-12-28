@@ -10924,6 +10924,273 @@ export default {
     assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
 }
 
+/// The script submits both public calls. Only the Rust test takes the real queue's request,
+/// through the same fake-only helper the loader tests use. No testing API action is added.
+#[test]
+fn guarded_travel_takes_the_requested_age_destination_and_starter_once() {
+    use game_core::actors::{self, ActorRef};
+    use game_core::travel::{Ask, DESTINATIONS, Outcome, fake_answer};
+    let s = a_mod_granted(
+        "travel-take",
+        r#"["state.read", "state.write", "actors.read"]"#,
+        r#"import actors from "longshot/actors";
+import log from "longshot/log";
+import { setAge } from "longshot/player";
+import { travel } from "longshot/world";
+export default {
+  "each guarded trip is handed to the game once": async (game, assert) => {
+    game.enterMap("field");
+    game.setActor("door", { file: "Obj_Test_Door" });
+    game.setActor("other", { file: "Obj_Other" });
+    await game.frames(3);
+    const replies = [];
+    const record = r => replies.push([r.done, r.map, r.why]);
+    setAge("adult", { whileHere: true }).then(record);
+    log.info("take guarded age");
+    await game.frames(4);
+    assert.deepEqual(replies, [[true, "adult arrival", null]]);
+    const [door] = actors.list({ file: "Obj_Test_Door" });
+    travel("Kakariko Village", { whileHere: true, starter: door.key }).then(record);
+    log.info("take guarded map");
+    await game.frames(5);
+    assert.deepEqual(replies, [[true, "adult arrival", null], [true, "map arrival", null]]);
+  },
+};"#,
+    );
+    let text =
+        api::manifest::file::read(s.path(), usize::MAX).expect("read").expect("a mod.toml").json().expect("json");
+    let manifest = Arc::new(api::manifest::parse(&text, api::manifest::Reader::Player).expect("a manifest"));
+    let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = std::fs::canonicalize(s.path()).expect("the folder");
+    let mut session = session::Session::new(&root, manifest);
+    let main = game_sites::MainThread::for_tests();
+    let mut taken = Vec::new();
+    let report = session
+        .run(find_tests(&root), None, 0, &mut |line| {
+            let (expected, map) = if line.ends_with("take guarded age") {
+                (Ask::Age { adult: true }, "adult arrival")
+            } else if line.ends_with("take guarded map") {
+                let index = DESTINATIONS.iter().position(|d| d.name == "Kakariko Village").expect("destination");
+                let door = (0..actors::count(&main))
+                    .filter_map(|i| actors::at(&main, i))
+                    .find(|a| a.file == "Obj_Test_Door")
+                    .expect("listed door");
+                let starter = ActorRef { address: door.address, serial: door.serial };
+                (Ask::Teleport(index, Some(starter)), "map arrival")
+            } else {
+                return;
+            };
+            let (ticket, ask) = fake_answer(Outcome::Sent { map: map.into(), accepted: true }).expect("waiting trip");
+            assert_eq!(ask, expected);
+            assert!(fake_answer(Outcome::AlreadyThatAge).is_none(), "nothing else waiting");
+            taken.push(ticket);
+        })
+        .expect("a run");
+    assert_eq!(report["tests"][0]["status"], "passed", "{report}");
+    assert_eq!(taken.len(), 2);
+    assert_ne!(taken[0], taken[1]);
+}
+
+/// Unlike a mod with an empty entry, this parent is loaded for its data and never starts a script.
+/// The same test runner observes its own previous request after each lifecycle change.
+#[test]
+fn guarded_travel_follows_a_loaded_parent_without_an_entry() {
+    let s = Scratch::new("travel-no-entry");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/no-entry", "name": "No entry", "version": "0.1.0", "api": "0.1",
+  "multiplayer": "all", "permissions": ["state.read", "state.write"] }"#,
+        ),
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import { has } from "longshot/permissions";
+import { setAge } from "longshot/player";
+import { travel } from "longshot/world";
+const here = { whileHere: true };
+function replies(trip) {
+  const results = [];
+  trip.then(r => results.push([r.done, r.map]));
+  return results;
+}
+async function start(game, assert) {
+  game.enterMap("field");
+  await game.frames(2);
+  assert.ok(has("state.write"));
+}
+function restart(change) {
+  return async (game, assert) => {
+    await start(game, assert);
+    const old = replies(setAge("adult", here));
+    await game.frames(3);
+    assert.deepEqual(old, [], "the runner can wait while its parent is loaded");
+    await change(game, assert);
+    await game.frames(3);
+    assert.ok(has("state.write"));
+    assert.deepEqual(old, [[false, null]], "one reply before submitting anything else");
+    const next = replies(travel("Hyrule Field", here));
+    await game.frames(3);
+    assert.deepEqual(next, [], "the new request waits");
+    game.toTitle();
+    await game.frames(3);
+    assert.deepEqual(next, [[false, null]]);
+    assert.deepEqual(old, [[false, null]], "the old reply never repeats");
+  };
+}
+export default {
+  "off and on": restart(async (game, assert) => {
+    await game.turnOff();
+    assert.ok(!has("state.write"));
+    await game.turnOn();
+  }),
+  "hot reload without a frame off": restart(async game => {
+    await game.hotReload();
+  }),
+  "fresh start on the same map": restart(game => {
+    game.fresh();
+    game.enterMap("field");
+  }),
+  "a default trip still waits through the switch": async (game, assert) => {
+    await start(game, assert);
+    const original = replies(setAge("adult"));
+    await game.turnOff();
+    await game.turnOn();
+    await game.frames(3);
+    assert.deepEqual(original, []);
+    const later = replies(travel("Hyrule Field"));
+    await game.frames(3);
+    assert.deepEqual(original, [[false, null]]);
+    assert.deepEqual(later, []);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (4, 0, 0), "{r:#?}");
+}
+
+#[test]
+fn guarded_travel_only_waits_here() {
+    let s = a_mod(
+        "travel-here",
+        "",
+        r#"import { has, NotAvailableError } from "longshot";
+import { setAge } from "longshot/player";
+import { travel } from "longshot/world";
+import { has as permitted } from "longshot/permissions";
+const guard = { whileHere: true };
+const age = () => setAge("adult", guard);
+const warp = () => travel("Hyrule Field", guard);
+function replies(request) {
+  const out = [];
+  request.then(r => out.push([r.done, r.map, r.why]));
+  return out;
+}
+const ended = [[false, null, "the trip was replaced or its original play context ended"]];
+async function start(game, assert) {
+  game.enterMap("field");
+  await game.frames(2);
+  assert.ok(has("player.setAge.whileHere") && has("world.travel.whileHere"));
+}
+function leaving(request, change) {
+  return async (game, assert) => {
+    await start(game, assert);
+    const result = replies(request());
+    await game.frames(3);
+    assert.deepEqual(result, []);
+    change(game);
+    await game.frames(3);
+    game.enterMap("field");
+    await game.frames(3);
+    assert.deepEqual(result, ended);
+  };
+}
+export default {
+  "new map": leaving(age, g => g.enterMap("house")),
+  "new age": leaving(warp, g => g.setState({ age: "adult" })),
+  "loading": leaving(age, g => g.setState({ loading: true })),
+  "event": leaving(warp, g => g.setState({ mode: "movie" })),
+  "player lost": leaving(age, g => g.setPlayer(null)),
+  "title": leaving(warp, g => g.toTitle()),
+  "missing guards never submit a default trip": async (game, assert) => {
+    await start(game, assert);
+    const original = replies(setAge("adult"));
+    for (const [feature, request] of [["player.setAge.whileHere", age], ["world.travel.whileHere", warp]]) {
+      game.removeFeature(feature);
+      assert.ok(!has(feature));
+      let missing = false;
+      try { await request(); } catch (e) { missing = e instanceof NotAvailableError; }
+      assert.ok(missing);
+    }
+    await game.frames(3);
+    assert.deepEqual(original, []);
+  },
+  "same map and slot loaded again": async (game, assert) => {
+    await start(game, assert);
+    game.saveGame(0);
+    game.loadSlot(0);
+    await game.frames(4);
+    const result = replies(age());
+    await game.frames(3);
+    assert.deepEqual(result, []);
+    game.loadSlot(0);
+    await game.frames(3);
+    assert.deepEqual(result, ended);
+  },
+  "restored grant starts fresh": async (game, assert) => {
+    await start(game, assert);
+    const old = replies(age());
+    await game.frames(2);
+    assert.deepEqual(old, []);
+    game.revoke("state.write").grant("state.write");
+    await game.frames(3);
+    assert.ok(permitted("state.write"));
+    assert.deepEqual(old, ended);
+    const next = replies(warp());
+    await game.frames(3);
+    assert.deepEqual(next, []);
+  },
+  "no origin leaves a default trip in place": async (game, assert) => {
+    game.toTitle();
+    await game.frames(2);
+    const original = replies(setAge("adult"));
+    const missing = replies(warp());
+    await game.frames(3);
+    assert.deepEqual(missing, [[false, null, "not in play"]]);
+    game.enterMap("field");
+    await game.frames(3);
+    assert.deepEqual(original, []);
+    const unguarded = replies(travel("Hyrule Field", { whileHere: false }));
+    game.enterMap("house");
+    await game.frames(3);
+    assert.equal(original.length, 1);
+    assert.deepEqual(unguarded, []);
+  },
+  "full queue leaves a guarded request in place": async (game, assert) => {
+    await start(game, assert);
+    for (let i = 0; i < 7; i++) setAge("child");
+    const last = replies(warp());
+    const refused = replies(age());
+    await game.frames(3);
+    assert.deepEqual(last, []);
+    assert.deepEqual(refused, [[false, null, "too many travels waiting"]]);
+    game.toTitle();
+    await game.frames(3);
+    assert.deepEqual(last, ended);
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write"] }"#,
+        ),
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (11, 0, 0), "{r:#?}");
+}
+
 #[test]
 fn a_travels_starter_is_a_listed_actor() {
     let s = Scratch::new("travel-starter");

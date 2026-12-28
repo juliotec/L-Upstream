@@ -19,6 +19,8 @@ fn fs_from(dir: &Path) -> String {
 
 #[derive(Default)]
 struct Scripts {
+    observe_travel: Option<game_core::travel::Ticket>,
+    at_permission: Vec<game_core::travel::TicketState>,
     started: Vec<String>,
     stopped: Vec<String>,
     fired: Vec<(u16, Option<String>)>,
@@ -57,10 +59,13 @@ impl ScriptHost for Scripts {
     fn fire(&mut self, _: &MainThread, _: &mut Services, event: u16, _: &Value, to: Option<&ModId>) {
         self.fired.push((event, to.map(ToString::to_string)));
         let path = crate::bindings::EVENTS[usize::from(event)].path;
-        if path == "permissions.changed"
-            && let Some(check) = self.on_permission
-        {
-            check();
+        if path == "permissions.changed" {
+            if let Some(check) = self.on_permission {
+                check();
+            }
+            if let Some(ticket) = self.observe_travel {
+                self.at_permission.push(game_core::travel::ticket_state(ticket));
+            }
         }
         if matches!(path, "dev.reloading" | "stopping") {
             let to = to.map_or("all", ModId::as_str);
@@ -6108,10 +6113,161 @@ fn a_changed_folder_rebuilds_the_layers_while_the_game_runs() {
     assert!(served(&LAYERS, &disk, "UI/x.bin").is_some());
 }
 
+// The control bridge and the services share one process-wide waiting trip.
+static TRAVEL: Mutex<()> = Mutex::new(());
+
+/// One reply, not just a promise dropped and its outstanding count decremented.
+fn travel_reply(main: &MainThread, to: &crate::call::Settlements) -> serde_json::Value {
+    let answers = to.take(main);
+    let [(1, crate::call::Settled::Whole(Ok(Value::Json(result))))] = answers.as_slice() else {
+        panic!("expected exactly one settlement, got {answers:?}");
+    };
+    serde_json::from_str(result.as_str()).unwrap()
+}
+
+#[test]
+fn guarded_travel_is_withdrawn_before_the_loaders_permission_callbacks() {
+    use crate::call::Settlements;
+    use game_core::travel::{TicketState, cancel, ticket_state};
+    let _guard = TRAVEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let disk = Arc::new(MemDisk::new());
+    for id in ["a/on", "b/on"] {
+        add_script(&disk, id, "multiplayer = \"all\"\noptionalPermissions = [\"state.write\"]\n");
+    }
+    disk.put(
+        "/p/profile.json",
+        r#"{"v":1,"mods":[{"id":"a/on","on":true,"granted":["state.write"]},
+                          {"id":"b/on","on":true,"granted":["state.write"]}]}"#,
+    );
+    let main = MainThread::for_tests();
+    let (mut l, mut services) = started_on(&disk, config(&disk, &[]));
+    let refused = |to: &Settlements| {
+        let reply = travel_reply(&main, to);
+        assert_eq!(reply["done"], false);
+        assert!(reply["map"].is_null());
+        assert!(reply["why"].is_string());
+    };
+    let runner = "tests:a/on";
+    services.perms.get_mut().runner_of(runner, "a/on", crate::perms::Grants::default());
+    for (owner, expected) in [
+        (Some("a/on"), TicketState::Gone),
+        (Some(runner), TicketState::Gone),
+        (Some("b/on"), TicketState::Waiting),
+        (None, TicketState::Waiting),
+    ] {
+        let (t, replies) = services.waiting_travel(owner, false);
+        let mut scripts = Scripts { observe_travel: Some(t), ..Scripts::default() };
+        for on in [false, true] {
+            l.tab().edit(Edit::Permission { id: "a/on".into(), name: "state.write".into(), on });
+        }
+        l.frame(&main, &mut services, &mut scripts);
+        assert!(services.holds(&ModId::new("a/on"), "state.write"));
+        assert_eq!(scripts.at_permission, [expected.clone(), expected], "{owner:?}");
+        cancel(t);
+        services.world_step(&main);
+        refused(&replies);
+    }
+    let (replaced_runner, former) = services.waiting_travel(Some(runner), false);
+    services.perms.get_mut().runner_of(runner, "a/on", crate::perms::Grants::default());
+    services.world_step(&main);
+    assert_eq!(ticket_state(replaced_runner), TicketState::Gone);
+    refused(&former);
+    let (expiring, timeout) = services.waiting_travel(Some("a/on"), true);
+    services.world_step(&main);
+    assert_eq!(ticket_state(expiring), TicketState::Gone);
+    refused(&timeout);
+    let (old, replaced) = services.waiting_travel(Some("a/on"), true);
+    let (new, live) = services.waiting_travel(Some(runner), false);
+    services.world_step(&main);
+    assert_eq!(ticket_state(old), TicketState::Gone);
+    refused(&replaced);
+    assert_eq!(ticket_state(new), TicketState::Waiting);
+    services.mod_stopped(&main, &ModId::new("b/on"));
+    assert_eq!(ticket_state(new), TicketState::Waiting);
+    assert_eq!(live.outstanding(), 1);
+    let run = services.perms.borrow().runner_run(runner).expect("live runner");
+    services.mod_stopped(&main, &ModId::new("a/on"));
+    assert_eq!(services.perms.borrow().runner_run(runner), Some(run));
+    assert_eq!(ticket_state(new), TicketState::Gone);
+    services.world_step(&main);
+    refused(&live);
+    services.world_step(&main);
+    assert!(live.take(&main).is_empty());
+}
+
+#[test]
+fn guarded_travel_already_taken_still_answers_the_runner_after_its_parent_stops() {
+    use crate::perms::Grants;
+    use game_core::travel::{Outcome, TicketState, cancel, fake_answer, ticket_state};
+    let _guard = TRAVEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let disk = Arc::new(MemDisk::new());
+    add_script(&disk, "a/on", "");
+    add_script(&disk, "b/on", "");
+    disk.put("/p/profile.json", r#"{"v":1,"mods":[{"id":"a/on","on":true},{"id":"b/on","on":true}]}"#);
+    let main = MainThread::for_tests();
+    let (_, mut s) = started_on(&disk, config(&disk, &[]));
+    let runner = "tests:a/on";
+    s.perms.get_mut().runner_of(runner, "a/on", Grants::from_names(["state.write"]));
+    let run = s.perms.borrow().runner_run(runner).expect("live runner");
+    s.perms.get_mut().runner_setup(runner, true);
+    let (sent, live) = s.waiting_travel(Some(runner), false);
+    s.perms.get_mut().runner_setup(runner, false);
+    let taken = fake_answer(Outcome::Sent { map: "field".into(), accepted: true });
+    assert_eq!(taken, Some((sent, game_core::travel::Ask::Age { adult: true })));
+    let (other, pending) = s.waiting_travel(None, false);
+    s.mod_stopped(&main, &ModId::new("a/on"));
+    assert_eq!(s.perms.borrow().runner_run(runner), Some(run));
+    s.world_step(&main);
+    assert_eq!(travel_reply(&main, &live), serde_json::json!({"done":true, "map":"field", "why":null}));
+    assert_eq!(ticket_state(other), TicketState::Waiting);
+    assert_eq!(pending.outstanding(), 1);
+    cancel(other);
+    s.world_step(&main);
+    assert_eq!(travel_reply(&main, &pending)["done"], false);
+    assert!(live.take(&main).is_empty());
+}
+
+#[test]
+fn guarded_travel_keeps_only_its_own_runners_setup_grant() {
+    use crate::perms::Grants;
+    use game_core::travel::{TicketState, ticket_state};
+    let _guard = TRAVEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let disk = Arc::new(MemDisk::new());
+    add_script(&disk, "a/on", "");
+    disk.put("/p/profile.json", r#"{"v":1,"mods":[{"id":"a/on","on":true}]}"#);
+    let main = MainThread::for_tests();
+    let (_, mut s) = started_on(&disk, config(&disk, &[]));
+    let runner = "tests:a/on";
+    let setup = Grants::from_names(["state.write"]);
+    s.perms.get_mut().runner_of(runner, "a/on", setup.clone());
+    assert!(!s.holds(&ModId::new(runner), "state.write"));
+    let (plain, denied) = s.waiting_travel(Some(runner), false);
+    s.world_step(&main);
+    assert_eq!(ticket_state(plain), TicketState::Gone, "no borrowed grant for ordinary test code");
+    assert_eq!(travel_reply(&main, &denied)["done"], false);
+    s.perms.get_mut().runner_setup(runner, true);
+    let (old, former) = s.waiting_travel(Some(runner), false);
+    s.perms.get_mut().runner_setup(runner, false);
+    s.world_step(&main);
+    assert_eq!(ticket_state(old), TicketState::Waiting, "the setup that asked still runs");
+    s.perms.get_mut().runner_of(runner, "a/on", setup);
+    s.world_step(&main);
+    assert_eq!(ticket_state(old), TicketState::Gone);
+    assert_eq!(travel_reply(&main, &former)["done"], false);
+    s.perms.get_mut().runner_setup(runner, true);
+    let (own, stopped) = s.waiting_travel(Some(runner), false);
+    s.perms.get_mut().runner_setup(runner, false);
+    s.mod_stopped(&main, &ModId::new(runner));
+    assert_eq!(ticket_state(own), TicketState::Gone);
+    assert_eq!(stopped.outstanding(), 0, "the recipient itself is gone");
+    assert!(stopped.take(&main).is_empty());
+}
+
 /// A file the game opened before a map load, changed after it: noted as one that may need a restart, and nothing asks
 /// the game for a map change to show it (dev mode's reload did, which could start a story event: Longshot #3148).
 #[test]
 fn a_file_changed_after_a_map_load_is_noted_and_takes_no_one_to_a_map() {
+    let _guard = TRAVEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     use crate::services::restart_note::RestartNote;
     use game_core::watch::MapEvent;
     static LAYERS: content::layers::Layers = content::layers::Layers::new();

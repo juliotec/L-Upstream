@@ -528,6 +528,17 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.setRollRate" | "player.clearRollRate" => {
             player_has(game_core::player::field::ROLLING) && game_core::anim::features().rate
         }
+        "player.setAge.whileHere" | "world.travel.whileHere" => {
+            use game_core::locations::Location;
+            // These are build placements. The player and managers themselves need only be live when asked.
+            placed("player.update")
+                && placed("menu.update")
+                && Location::actors_vtable.addr() != 0
+                && Location::flags_manager.addr() != 0
+                && Location::state_eventMgr.addr() != 0
+                && player_has(game_core::player::field::PRESENT)
+                && state_has(st::MODE | st::MAP | st::LOADING | st::AGE | st::EVENT)
+        }
         "player.setAge"
         | "world"
         | "world.destinations"
@@ -752,6 +763,30 @@ mod tests {
         let out = f();
         PLACED.with(|c| c.set(None));
         out
+    }
+
+    #[test]
+    fn guarded_travel_requires_both_player_and_menu_updates() {
+        use game_core::locations::{Location, fake};
+        host_sys::fake::reset();
+        fake::reset();
+        fake::set_for_build(game_core::layout::queries::BUILD);
+        for name in ["player.setAge.whileHere", "world.travel.whileHere"] {
+            let feature = Feature::ALL.iter().find(|f| f.name() == name).expect("guard in the schema");
+            assert!(matches!(feature.kind(), FeatureKind::Option));
+            let here = || named(name, feature.kind(), false, Drawn::default());
+            assert!(with_placed(|_| true, here), "the build has the guard before a game starts");
+            assert!(!with_placed(|s| s != "player.update", here));
+            assert!(!with_placed(|s| s != "menu.update", here));
+            for location in [Location::flags_manager, Location::state_eventMgr, Location::actors_vtable] {
+                let saved = location.addr();
+                assert_ne!(saved, 0, "the supported build names {location:?}");
+                fake::set(location, 0);
+                assert!(!with_placed(|_| true, here), "{name} without {location:?}");
+                fake::set(location, saved);
+            }
+        }
+        fake::reset();
     }
 
     /// `player.setSpeedRate` and `clearSpeedRate` are here only when every site where the game sets Link's

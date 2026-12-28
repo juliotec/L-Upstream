@@ -394,14 +394,20 @@ impl QuickJsHost {
         // (the runner holds the mod's grants alone, as they change: its tests run as the mod does; its setup API adds
         // the runner's own for each of its calls, testing.rs's native.setup)
         let setup = api::perms::Grants::from_names(crate::testing::RUNNER_GRANTS.iter().copied());
-        let runner = format!("tests:{id}");
-        services.perms.get_mut().runner_of(&runner, id.as_str(), setup);
-        let host = RuntimeHost::for_mod(ModId::new(runner.as_str()), root.to_path_buf(), false);
+        let runner = ModId::new(format!("tests:{id}"));
+        // A dropped live run can be retried in the same control frame. Its reap still ends
+        // grants and effects by id. Do not lend that id to a new entry until then.
+        if self.find(&runner).is_some() || self.stopped_now.iter().any(|(old, _)| old == &runner) {
+            return Err(format!("the previous tests of {id} are stopping: retry after the next frame"));
+        }
+        services.perms.get_mut().runner_of(runner.as_str(), id.as_str(), setup);
+        let host = RuntimeHost::for_mod(runner.clone(), root.to_path_buf(), false);
         let limits = self.limits;
         let shared = Rc::clone(&self.shared);
         let filter = filter.filter(|f| !f.is_empty()).map(str::to_string);
         let made = self.lend(main, services, || -> Result<Rc<ModState>, String> {
             let m = crate::runtime::make(host, &limits, &shared).map_err(|e| e.to_string())?;
+            services.travel_watch(&m.id, &m.travel_stop);
             m.tests.set(true);
             {
                 let mut t = m.testing.borrow_mut();
@@ -423,7 +429,7 @@ impl QuickJsHost {
         });
         // (a runner that did not start stops as a reaped one does: its grants go, none of its setup's reaching a later
         // frame, and what its files did as they loaded with them, a grant they queued too)
-        let made = made.inspect_err(|_| services.mod_stopped(main, &ModId::new(runner.as_str())))?;
+        let made = made.inspect_err(|_| services.mod_stopped(main, &runner))?;
         host_sys::log::info(&format!(
             "mod tests: {id}: {n} test file{} of test/ run{}{}",
             if n == 1 { "" } else { "s" },
@@ -556,6 +562,7 @@ impl ScriptHost for QuickJsHost {
         let shared = Rc::clone(&self.shared);
         let made = self.lend(main, services, || -> Result<Rc<ModState>, String> {
             let state = crate::runtime::make(host, &limits, &shared).map_err(|e| e.to_string())?;
+            services.travel_watch(&state.id, &state.travel_stop);
             if let Err(why) = state.run_entry(&m.entry, ENTRY_NS) {
                 Self::destroy(&state);
                 return Err(why);
@@ -675,7 +682,7 @@ impl ScriptHost for QuickJsHost {
         let Some(i) = self.running.iter().position(|m| &m.id == id) else { return };
         let m = self.running.remove(i);
         if !m.stopped.get() {
-            m.stopped.set(true);
+            m.mark_stopped();
             *m.stop_why.borrow_mut() = why.to_string();
         }
         // (told at the next reap, as the trait says: the loader undoes what it made there)

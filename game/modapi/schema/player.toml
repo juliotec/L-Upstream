@@ -326,14 +326,19 @@ name = "setAge"
 since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
+features = ["player.setAge.whileHere"]
 doc = """Makes Link the child or the adult, as the Debug tab's Switch age does: the game's own age flag \
 (`Sequence_IsChildhood`) set, then the map loaded again for that age (the same place's map of the other age, else the \
 Market's) through the game's map change, as `world.travel` is (the same queue, the same waits). For a randomizer's \
-starting age. Already that age: nothing is done, and it settles `{ done: true, map: null }`."""
-params = [{ name = "age", type = "string", doc = "`\"child\"` or `\"adult\"`." }]
+starting age. Already that age: nothing is done, and it settles `{ done: true, map: null }`. Use `{ whileHere: true }` \
+for an action tied to the current player and map. This does not change the destination or the Market fallback."""
+params = [
+  { name = "age", type = "string", doc = "`\"child\"` or `\"adult\"`." },
+  { name = "options", type = "AgeSwitchOptions", optional = true, doc = "Whether to require the current player and map until the game takes the request." },
+]
 returns = { type = "value", async = true, doc = """`{ done, map, why }`, as `world.travel` settles.""" }
-ts = "setAge(age: \"child\" | \"adult\"): Promise<{ done: boolean; map: string | null; why: string | null }>"
-throws = ["ArgumentError"]
+ts = "setAge(age: \"child\" | \"adult\", options?: AgeSwitchOptions): Promise<{ done: boolean; map: string | null; why: string | null }>"
+throws = ["ArgumentError", "NotAvailableError"]
 
 [[function]]
 name = "provideStat"

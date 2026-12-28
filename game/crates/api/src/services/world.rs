@@ -6,6 +6,10 @@
 //! is settled by ticket once taken (or given up after [`TRAVEL_WAIT_FRAMES`]). With nothing asked, a frame costs a
 //! load.
 
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use game_sites::MainThread;
 
 use crate::bindings::{CastOptions, GameMode, Permission, RayKind, RayOptions, TravelOptions, Vec3, WorldApi, resolve};
@@ -75,12 +79,41 @@ const SHAPE_MAX: f64 = 50.0;
 /// The largest height of a capsule, in metres.
 const HEIGHT_MAX: f64 = 100.0;
 
+struct TravelScope {
+    owner: ModId,
+    runner: Option<u64>,
+    /// Only the setup that made this request may keep using its own grant, for this run alone.
+    setup: bool,
+    save: u32,
+}
+
 struct Travel {
     promise: Promise,
     /// `world.travel`'s or `player.setAge`'s resolver.
     settle: fn(Promise, Json),
     ticket: game_core::travel::Ticket,
+    /// Only a guarded trip belongs to the originating mod instance and working save.
+    while_here: Option<TravelScope>,
     frames: i64,
+}
+
+/// Held by one script instance and the world service. A fault can stop the script after the
+/// loader's reap, even after the world's step. Withdraw its ticket at the stop itself, without
+/// borrowing services, running callbacks or taking a live runner's reply away.
+#[derive(Default)]
+pub struct TravelStop {
+    stopped: Cell<bool>,
+    waiting: Cell<Option<game_core::travel::Ticket>>,
+}
+
+impl TravelStop {
+    /// Only the latest request can still be waiting in the game's single slot.
+    pub fn stop(&self) {
+        self.stopped.set(true);
+        if let Some(ticket) = self.waiting.take() {
+            game_core::travel::cancel(ticket);
+        }
+    }
 }
 
 /// The world service's state.
@@ -88,6 +121,7 @@ struct Travel {
 pub(crate) struct WorldService {
     rays: Vec<Ray>,
     travels: Vec<Travel>,
+    scripts: BTreeMap<ModId, Rc<TravelStop>>,
 }
 
 /// An actor's key (`actors.list`'s `key`: `<id>.<generation>`) as the list's handle.
@@ -187,13 +221,24 @@ fn actor_keys(main: &MainThread) -> Vec<(u64, String)> {
 }
 
 impl Services {
-    fn travel_queue(
-        &self,
-        cx: &CallCx<'_>,
-        ask: impl FnOnce() -> Option<game_core::travel::Ticket>,
-        age: bool,
-        promise: Promise,
-    ) {
+    /// Register the actual script before its entry runs. Native and content-only parents
+    /// have no script to stop and retain their normal loader lifetime.
+    pub fn travel_watch(&self, id: &ModId, stop: &Rc<TravelStop>) {
+        self.world.borrow_mut().scripts.insert(id.clone(), Rc::clone(stop));
+    }
+
+    fn travel_scope(&self, owner: ModId) -> TravelScope {
+        let perms = self.perms.borrow();
+        let runner = perms.runner_run(owner.as_str());
+        let setup = perms
+            .setup_run(owner.as_str())
+            .is_some_and(|run| perms.setup_runs(Permission::StateWrite).any(|(_, r)| r == run));
+        TravelScope { owner, runner, setup, save: self.storage.borrow().save_serial() }
+    }
+
+    fn travel_queue(&self, cx: &CallCx<'_>, request: game_core::travel::Ask, while_here: bool, promise: Promise) {
+        use game_core::travel::{self, Ask};
+        let age = matches!(request, Ask::Age { .. });
         let settle: fn(Promise, Json) =
             if age { crate::bindings::resolve::player_set_age } else { crate::bindings::resolve::world_travel };
         let mut w = self.world.borrow_mut();
@@ -202,11 +247,36 @@ impl Services {
             settle(promise, travel_json(false, None, Some("too many travels waiting")));
             return;
         }
-        let Some(ticket) = ask().filter(|t| t.0 > 0) else {
-            settle(promise, travel_json(false, None, Some("the game has no such destination")));
+        let scope = while_here.then(|| self.travel_scope(cx.mod_id.clone()));
+        let mut stops = [None, None];
+        let ticket = if while_here {
+            let perms = self.perms.borrow();
+            stops[0] = w.scripts.get(cx.mod_id);
+            stops[1] = perms.runner_parent(cx.mod_id.as_str()).and_then(|id| w.scripts.get(id));
+            if stops.iter().flatten().any(|s| s.stopped.get()) {
+                settle(promise, travel_json(false, None, Some("the script stopped")));
+                return;
+            }
+            if self.game_mode() != GameMode::Play {
+                settle(promise, travel_json(false, None, Some("not in play")));
+                return;
+            }
+            travel::ask_while_here(request)
+        } else {
+            match request {
+                Ask::Age { adult } => Some(travel::ask_age(adult)),
+                Ask::Teleport(index, starter) => travel::ask_teleport_by(index, starter),
+            }
+        };
+        let Some(ticket) = ticket.filter(|t| t.0 > 0) else {
+            let why = if while_here { "no current player and map in play" } else { "the game has no such destination" };
+            settle(promise, travel_json(false, None, Some(why)));
             return;
         };
-        w.travels.push(Travel { promise, settle, ticket, frames: 0 });
+        for s in stops.into_iter().flatten() {
+            s.waiting.set(Some(ticket));
+        }
+        w.travels.push(Travel { promise, settle, ticket, while_here: scope, frames: 0 });
         host_sys::log::info(&format!(
             "travel: {} asked for {} (ticket {})",
             cx.mod_id,
@@ -216,7 +286,10 @@ impl Services {
     }
 
     /// `player.setAge`.
-    pub(crate) fn travel_age(&self, cx: &CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {
+    pub(crate) fn travel_age(&self, cx: &CallCx<'_>, age: &str, while_here: bool, promise: Promise) -> ApiResult<()> {
+        if while_here && !self.feature_by_name("player.setAge.whileHere") {
+            return Err(ApiError::not_available("player.setAge.whileHere"));
+        }
         let adult = match age {
             "adult" => true,
             "child" => false,
@@ -225,13 +298,55 @@ impl Services {
                 return Err(ApiError::argument(format!("an age is \"child\" or \"adult\", not {shown:?}")));
             }
         };
-        self.travel_queue(cx, || Some(game_core::travel::ask_age(adult)), true, promise);
+        self.travel_queue(cx, game_core::travel::Ask::Age { adult }, while_here, promise);
         Ok(())
+    }
+
+    /// A withdrawal ends the old trip even when another switch grants the permission back before the next update.
+    pub(super) fn travel_permissions(&mut self) {
+        let trips = self.world.get_mut().travels.as_slice();
+        if trips.is_empty() {
+            return;
+        }
+        for (id, granted) in self.perms.get_mut().changes_to(Permission::StateWrite) {
+            if !granted {
+                for t in trips {
+                    if t.while_here.as_ref().is_some_and(|scope| scope.owner.as_str() == id && !scope.setup) {
+                        game_core::travel::cancel(t.ticket);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A test runner may use the grants of a loaded parent which has no script to start.
+    fn travel_owner(&self, id: &ModId) -> bool {
+        self.writes_from(id)
+            || self.perms.borrow().runner_parent(id.as_str()).is_some_and(|p| self.loaded_no_code.borrow().contains(p))
+    }
+
+    /// Check before callbacks on a new save and again after the frame's calls. The game also checks
+    /// the live origin when it takes the ticket, independently of these observations.
+    pub(super) fn check_travel(&self) {
+        for t in &self.world.borrow().travels {
+            if let Some(scope) = &t.while_here {
+                let lost = scope.save != self.storage.borrow().save_serial()
+                    || !self.travel_owner(&scope.owner)
+                    || (!scope.setup && !self.holds_p(&scope.owner, Permission::StateWrite))
+                    || self.perms.borrow().runner_run(scope.owner.as_str()) != scope.runner;
+                if lost {
+                    game_core::travel::cancel(t.ticket);
+                } else {
+                    game_core::travel::cancel_if_left(t.ticket);
+                }
+            }
+        }
     }
 
     /// The world's frame (after `update`, before the Promises settle): the rays answered or given up, and the travels
     /// taken settled.
     pub(crate) fn world_step(&mut self, main: &MainThread) {
+        self.check_travel();
         let running = !self.running.get_mut().is_empty();
         let frame = self.frame_no();
         let w = self.world.get_mut();
@@ -282,16 +397,42 @@ impl Services {
                     (t.settle)(t.promise, travel_json(false, None, Some(&why.to_string())));
                 }
                 TicketState::Gone => {
-                    let why = "replaced by a later travel (a mod's, the Debug tab's or the control bridge's)";
+                    let why = if t.while_here.is_some() {
+                        "the trip was replaced or its original play context ended"
+                    } else {
+                        "replaced by a later travel (a mod's, the Debug tab's or the control bridge's)"
+                    };
                     (t.settle)(t.promise, travel_json(false, None, Some(why)));
                 }
             }
         }
     }
 
-    /// A stopped mod's rays let go.
+    /// A runner can outlive its parent. Withdraw only its waiting ticket on the stop itself,
+    /// even if grants return before a frame. Keep the reply, including a trip the game took.
+    pub(super) fn travel_followers(&mut self, _main: &MainThread, id: &ModId) {
+        let perms = self.perms.get_mut();
+        for t in &self.world.get_mut().travels {
+            if let Some(scope) = &t.while_here
+                && perms.runner_parent(scope.owner.as_str()) == Some(id.as_str())
+            {
+                game_core::travel::cancel(t.ticket);
+            }
+        }
+    }
+
+    /// A stopped recipient's own rays and guarded trips let go.
     pub(crate) fn world_gone(&self, main: &MainThread, id: &ModId) {
         let mut w = self.world.borrow_mut();
+        w.scripts.remove(id);
+        w.travels.retain(|t| {
+            let Some(scope) = &t.while_here else { return true };
+            if &scope.owner == id {
+                game_core::travel::cancel(t.ticket);
+                return false;
+            }
+            true
+        });
         w.rays.retain(|r| {
             if &r.owner == id {
                 game_core::rays::cancel(main, r.slot);
@@ -497,6 +638,9 @@ impl WorldApi for Services {
     }
 
     fn travel(&self, cx: &mut CallCx<'_>, map: &str, options: &TravelOptions, promise: Promise) -> ApiResult<()> {
+        if options.while_here == Some(true) && !self.feature_by_name("world.travel.whileHere") {
+            return Err(ApiError::not_available("world.travel.whileHere"));
+        }
         // (a destination's own name first: two share a map, Hyrule Field and its Market side)
         let by_name = game_core::travel::DESTINATIONS.iter().position(|d| d.name == map);
         let index = by_name.or_else(|| {
@@ -532,7 +676,12 @@ impl WorldApi for Services {
                 Some(game_core::actors::ActorRef { address: a.address, serial: a.serial })
             }
         };
-        self.travel_queue(cx, || game_core::travel::ask_teleport_by(i, starter), false, promise);
+        self.travel_queue(
+            cx,
+            game_core::travel::Ask::Teleport(i, starter),
+            options.while_here.unwrap_or(false),
+            promise,
+        );
         Ok(())
     }
 
@@ -589,6 +738,30 @@ impl WorldApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::Settlements;
+    use std::sync::Arc;
+
+    impl Services {
+        /// A live ticket with the service's bookkeeping, without a player. Loader tests check owner
+        /// withdrawal before a callback. The testing game exercises submission with a real origin.
+        pub(crate) fn waiting_travel(
+            &mut self,
+            owner: Option<&str>,
+            expiring: bool,
+        ) -> (game_core::travel::Ticket, Arc<Settlements>) {
+            let ticket = game_core::travel::ask_age(true);
+            let replies = Arc::new(Settlements::default());
+            let while_here = owner.map(|id| self.travel_scope(ModId::new(id)));
+            self.world.get_mut().travels.push(Travel {
+                ticket,
+                while_here,
+                promise: replies.promise(1),
+                settle: resolve::player_set_age,
+                frames: if expiring { TRAVEL_WAIT_FRAMES - 1 } else { 0 },
+            });
+            (ticket, replies)
+        }
+    }
 
     #[test]
     fn the_states_are_named_once_and_travel_answers_are_records() {

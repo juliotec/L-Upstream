@@ -1222,3 +1222,155 @@ fn level_name(l: LogLevel) -> &'static str {
 fn loads_without_code(id: &ModId, m: &ModManifest) -> bool {
     m.entry.is_none() && !crate::native::registry().iter().any(|n| n.manifest().id == id.as_str())
 }
+
+#[cfg(test)]
+fn travel_folder(name: &str) -> (crate::testing::Scratch, PathBuf, Arc<ModManifest>) {
+    use crate::testing::{Scratch, toml_of};
+    let s = Scratch::new(name);
+    let manifest = r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+        "entry": "src/main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"] }"#;
+    s.write("mod.toml", toml_of(manifest));
+    let root = std::fs::canonicalize(s.path()).expect("the folder");
+    let manifest =
+        Arc::new(api::manifest::parse(manifest.as_bytes(), api::manifest::Reader::Player).expect("a manifest"));
+    (s, root, manifest)
+}
+
+#[cfg(test)]
+fn start_in_play(root: &Path, manifest: &Arc<ModManifest>) -> Session {
+    let mut sim = Session::new(root, Arc::clone(manifest));
+    {
+        let mut g = sim.game.borrow_mut();
+        g.world.set_map("field");
+        g.world.set_child(true);
+        g.world.set_mode(super::world::Mode::Play);
+        g.world.set_link(true);
+    }
+    sim.start_mod().expect("started");
+    sim
+}
+
+/// The production loader reaps before the service frame. Link can take a trip after the frame,
+/// before the loader hears of a script stopped by its third fault. Probe at that boundary, not
+/// after Session::frame's simulator-only reap.
+#[test]
+fn guarded_travel_stops_before_reap() {
+    use game_core::travel::{Ask, Outcome, fake_answer};
+    let _one = super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (s, root, manifest) = travel_folder("travel-fault");
+    let owner = ModId::new("local/t");
+    let runner = ModId::new("tests:local/t");
+    let request = r#"setAge("adult", { whileHere: true }).then(r => log.info("answer " + r.done));"#;
+    let code = |ask: &str, at: u8, throws: u8| {
+        format!(
+            r#"import {{ update }} from "longshot/game";
+import {{ setAge }} from "longshot/player";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {{
+  if (++n === {at}) {{ {ask} log.info("submitted"); }}
+  if (n <= {throws}) throw new Error("fixture fault");
+}});"#
+        )
+    };
+    let mut results = Vec::new();
+    for (who, stop) in [
+        ("guarded", "live"),
+        ("runner", "live"),
+        ("ordinary", "update"),
+        ("guarded", "update"),
+        ("runner", "update"),
+        ("guarded", "late"),
+        ("runner", "late"),
+    ] {
+        let ask = match who {
+            "runner" => "",
+            "ordinary" => r#"setAge("adult");"#,
+            _ => request,
+        };
+        s.write("src/main.js", code(ask, 3, if stop == "update" { 3 } else { 2 }));
+        let mut sim = start_in_play(&root, &manifest);
+        if who == "runner" {
+            s.write("src/runner.js", code(request, 2, 0));
+            sim.services.perms.get_mut().runner_of(runner.as_str(), owner.as_str(), Grants::default());
+            let m = ScriptMod { id: runner.clone(), root: root.clone(), entry: "src/runner.js".into(), system: false };
+            sim.scripts.start(&sim.main, &mut sim.services, &m).expect("runner");
+        }
+        sim.frame();
+        sim.frame();
+        assert!(!sim.scripts.stopped(&owner));
+        let dt = FRAME_NS as f64 / 1e9;
+        sim.game.borrow_mut().world.frame(dt);
+        sim.services.frame(&sim.main, Phase::Acquire, 3, dt, &mut sim.scripts);
+        if stop == "late" {
+            sim.scripts.fault_mod(&sim.main, &owner, "after the service frame", "third fault");
+        }
+        assert_eq!(sim.scripts.stopped(&owner), stop != "live");
+        assert!(sim.services.runs(&owner), "not reaped yet");
+        let sender = if who == "runner" { &runner } else { &owner };
+        assert!(sim.rings.lines_since(sender, 0).iter().any(|l| l.text == "submitted"));
+        let take = fake_answer(Outcome::AlreadyThatAge);
+        if let Some((_, ask)) = take {
+            assert_eq!(ask, Ask::Age { adult: true });
+        }
+        results.push((who, stop, take.is_some()));
+        sim.reap();
+        if who == "runner" {
+            sim.frame();
+            sim.frame();
+            let lines = sim.rings.lines_since(&runner, 0);
+            let answers: Vec<_> = lines.iter().filter(|l| l.text.starts_with("answer ")).collect();
+            assert_eq!(answers.len(), 1);
+            assert_eq!(answers[0].text, format!("answer {}", take.is_some()));
+            sim.scripts.stop(&sim.main, &runner, "test ended");
+            sim.reap();
+        }
+    }
+    let taken: Vec<_> = results.iter().map(|(_, _, yes)| *yes).collect();
+    assert_eq!(taken, [true, true, true, false, false, false, false], "pre-reap claims: {results:?}");
+}
+
+/// A dropped mod_test and another for the same mod can reach one control frame. Their runner
+/// ids coincide. Reaping the first must not take the second's grant or already taken reply.
+#[test]
+fn guarded_travel_survives_a_dropped_live_test_and_retry() {
+    use game_core::travel::{Ask, Outcome, fake_answer};
+    let _one = super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (s, root, manifest) = travel_folder("travel-retry");
+    s.write("src/main.js", "export {};");
+    s.write(
+        "test/t.test.js",
+        r#"import { setAge } from "longshot/player";
+import log from "longshot/log";
+const trip = setAge("adult", { whileHere: true }).then(r => log.info("arrived " + r.done));
+export default { "travel": async () => { await trip; } };"#,
+    );
+    let mut sim = start_in_play(&root, &manifest);
+    sim.frame();
+    let owner = ModId::new("local/t");
+    let runner = ModId::new("tests:local/t");
+    let start = |sim: &mut Session| {
+        let hooks = Rc::new(FakeHooks::new(Rc::clone(&sim.game), 0));
+        sim.scripts.start_tests(&sim.main, &mut sim.services, &owner, &root, None, hooks)
+    };
+    start(&mut sim).expect("first live run");
+    assert_eq!(sim.scripts.poll_tests(), script::TestPoll::Running);
+    sim.scripts.cancel_tests();
+    assert!(fake_answer(Outcome::AlreadyThatAge).is_none(), "first run withdrawn");
+    if let Err(why) = start(&mut sim) {
+        assert!(why.contains("retry"), "explicit retry: {why}");
+        sim.reap();
+        assert_eq!(sim.services.perms.borrow().runner_parent(runner.as_str()), None);
+        start(&mut sim).expect("retry after reap");
+    }
+    let (_, ask) = fake_answer(Outcome::AlreadyThatAge).expect("second run asked at module load");
+    assert_eq!(ask, Ask::Age { adult: true });
+    sim.reap();
+    let granted = sim.services.perms.borrow().has(runner.as_str(), "state.write");
+    sim.frame();
+    sim.frame();
+    assert!(sim.services.runs(&owner));
+    let lines = sim.rings.lines_since(&runner, 0);
+    let replies = lines.iter().filter(|l| l.text == "arrived true").count();
+    assert_eq!((granted, replies), (true, 1), "second live runner after the first was reaped");
+}

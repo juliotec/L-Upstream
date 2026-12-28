@@ -3087,6 +3087,35 @@ impl World {
     }
 }
 
+/// A new occupant of Link's slot has no observation until its own update. It must neither take
+/// the old player's trip nor supply a new request with a serial under the old observation.
+#[test]
+fn guarded_travel_needs_the_player_that_updated() {
+    use game_core::travel::{Ask, TicketState, ask_age, ask_while_here, cancel_if_left, ticket_state};
+    let _one = super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut world = World::new();
+    world.set_map("field");
+    world.set_child(true);
+    world.set_mode(Mode::Play);
+    world.set_link(true);
+    let serial = world.link + la::SERIAL.offset();
+    let first = game_core::player::actor_ref().expect("player in play").serial;
+    let original = ask_age(true);
+    host_sys::fake::write_u32(serial, first.wrapping_add(1));
+    let request = Ask::Age { adult: true };
+    assert_eq!(ask_while_here(request), None, "reused before submission");
+    assert_eq!(ticket_state(original), TicketState::Waiting);
+    world.seen();
+    let trip = ask_while_here(request).expect("the replacement updated");
+    assert_eq!(ticket_state(original), TicketState::Gone);
+    cancel_if_left(trip);
+    assert_eq!(ticket_state(trip), TicketState::Waiting);
+    host_sys::fake::write_u32(serial, first.wrapping_add(2));
+    world.seen();
+    cancel_if_left(trip);
+    assert_eq!(ticket_state(trip), TicketState::Gone, "reused while waiting on the same map");
+}
+
 #[cfg(test)]
 mod sound_tests {
     use super::{ActorSpec, Mode, World};

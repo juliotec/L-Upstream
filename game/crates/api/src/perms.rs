@@ -700,6 +700,11 @@ impl Perms {
         self.runners.get(runner).map(|r| r.of.as_str())
     }
 
+    /// A runner can be replaced under the same id while its mod keeps running.
+    pub(crate) fn runner_run(&self, runner: &str) -> Option<u64> {
+        self.runners.get(runner).map(|r| r.run)
+    }
+
     /// The runner's setup calls the game (`true`) or no longer: whether it did before.
     pub fn runner_setup(&mut self, runner: &str, on: bool) -> bool {
         let Some(r) = self.runners.get_mut(runner) else { return false };

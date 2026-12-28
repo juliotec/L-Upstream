@@ -33,6 +33,7 @@ impl Services {
     pub fn permission_frame(&mut self, main: &MainThread) -> crate::perms::PermsFrame {
         let answers = self.perms.get_mut().frame(main);
         self.grapple_permissions(main);
+        self.travel_permissions();
         answers
     }
 

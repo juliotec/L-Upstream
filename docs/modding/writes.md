@@ -269,6 +269,23 @@ takes one every 8 s. Link arrives at the map's first entrance; `player.setPositi
 mod wants. A door that a mod sends Link through gives its actor's key as `starter` (`has("world.travel.starter")`): the
 game walks him through it as it fades. An input recording keeps the travel, not its starter: replayed, Link starts it.
 
+For an action that belongs to the current map, use `world.travel(destination, { whileHere: true })` or
+`player.setAge(age, { whileHere: true })`. List the corresponding feature in the manifest's `requires` or check
+`has("world.travel.whileHere")` or `has("player.setAge.whileHere")` before calling. If the action needs the guard
+and that check fails, skip the request. Older APIs may ignore the extra argument or reject the option. A build
+that knows the option but cannot provide the guard raises `NotAvailableError` when asked to use it.
+
+The call requires play and a known player and map. An observed load, event, return to the title, change of working
+save, map, age or player, or stopping the mod cancels the waiting request. Withdrawing `state.write` cancels it
+even if restored in the same frame. A long pause can lose the current player. The game checks the player, map, age
+and load state again when taking the request. A cancelled request settles with `done: false` while the mod runs.
+Once the game takes a trip it cannot be withdrawn. Check `mapLoaded` and `game.state()` for the actual arrival.
+
+Leave the option out for a randomizer's starting age or another request that should wait for play. A guarded
+age change uses the usual entrance for the other age, including the Market fallback. It does not preserve exact
+coordinates. The API tracks up to eight unresolved requests across both calls. A ninth refused at capacity
+leaves the last accepted ticket in place.
+
 ## The world's state
 
 `world.setState(name, value)` (`longshot/world`) turns a part of the game's story state on or off by name, for a

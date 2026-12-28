@@ -14,10 +14,10 @@ use std::rc::Rc;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActorInfo, Age, EventId, FilterId, FlagChange, FlagsChange, Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode,
-    GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, Permission, PlayerApi, PlayerAttention, PlayerChanges,
-    PlayerSpeeds, PlayerStat, PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource,
-    SpeedRateOptions, TextShown, Vec3,
+    ActorInfo, Age, AgeSwitchOptions, EventId, FilterId, FlagChange, FlagsChange, Gait, GameApi, GameFlagKind,
+    GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, Permission, PlayerApi,
+    PlayerAttention, PlayerChanges, PlayerSpeeds, PlayerStat, PlayerState, PositionOptions, SaveWriting, Song,
+    SongPlayed, SongSource, SpeedRateOptions, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -1086,8 +1086,8 @@ impl PlayerApi for Services {
         self.player_clear_roll_rate(cx)
     }
 
-    fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {
-        self.travel_age(cx, age, promise)
+    fn set_age(&self, cx: &mut CallCx<'_>, age: &str, options: &AgeSwitchOptions, promise: Promise) -> ApiResult<()> {
+        self.travel_age(cx, age, options.while_here == Some(true), promise)
     }
 
     fn provide_stat(&self, cx: &mut CallCx<'_>, stat: PlayerStat, value: &Json) -> ApiResult<()> {

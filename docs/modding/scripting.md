@@ -1272,6 +1272,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `player.roll`,
 `player.set`,
 `player.setAge`,
+`player.setAge.whileHere`,
 `player.setFullMagicHighlight`,
 `player.setPosition`,
 `player.setRollRate`,
@@ -1437,7 +1438,8 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `world.state`,
 `world.states`,
 `world.travel`,
-`world.travel.starter`
+`world.travel.starter`,
+`world.travel.whileHere`
 <!-- /generated:features -->
 
 ```js

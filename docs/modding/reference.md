@@ -1228,10 +1228,10 @@ Ends this mod's rate of Link's rolls (`setRollRate`): the other mods' stay.
 ### setAge()
 
 ```
-setAge(age: string) -> Promise<value>
+setAge(age: string, options?: AgeSwitchOptions) -> Promise<value>
 ```
 
-Makes Link the child or the adult, as the Debug tab's Switch age does: the game's own age flag (`Sequence_IsChildhood`) set, then the map loaded again for that age (the same place's map of the other age, else the Market's) through the game's map change, as `world.travel` is (the same queue, the same waits). For a randomizer's starting age. Already that age: nothing is done, and it settles `{ done: true, map: null }`.
+Makes Link the child or the adult, as the Debug tab's Switch age does: the game's own age flag (`Sequence_IsChildhood`) set, then the map loaded again for that age (the same place's map of the other age, else the Market's) through the game's map change, as `world.travel` is (the same queue, the same waits). For a randomizer's starting age. Already that age: nothing is done, and it settles `{ done: true, map: null }`. Use `{ whileHere: true }` for an action tied to the current player and map. This does not change the destination or the Market fallback.
 
 | | |
 |---|---|
@@ -1240,6 +1240,7 @@ Makes Link the child or the adult, as the Debug tab's Switch age does: the game'
 | Since | 0.1 |
 | Feature | `player.setAge` |
 | `age` | `string`: `"child"` or `"adult"`. |
+| `options` | [AgeSwitchOptions](#ageswitchoptions-record): Whether to require the current player and map until the game takes the request. |
 | Returns | a Promise of [`value`](#values): `{ done, map, why }`, as `world.travel` settles. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
@@ -4007,7 +4008,7 @@ The places `travel` can take Link: each its name and a pair of the game's map na
 travel(map: string, options?: TravelOptions) -> Promise<value>
 ```
 
-Takes Link to another map, through the game's own map change (the event request an entrance sends: the map loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles `{ done: false }`, and the game takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`.
+Takes Link to another map, through the game's own map change (the event request an entrance sends: the map loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles `{ done: false }`, and the game takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`. The queue tracks up to eight requests for both travel and age changes together. A refusal at capacity leaves the waiting trip in place. Use `{ whileHere: true }` to tie the request to the current player and map until the game takes it.
 
 | | |
 |---|---|
@@ -10616,12 +10617,21 @@ An options record: every field may be left out. The options of `input.press`: ea
 |---|---|---|---|
 | `seconds` | [Seconds](#seconds-unit) | How long the button is held, 0.01 to 60; left out, 0.1 (a tap the game sees for a few frames). |  |
 
+### AgeSwitchOptions (record)
+
+An options record: every field may be left out. Optional guards for an age request. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `whileHere` | `bool` | Require play when asked. Cancel a waiting trip on a load, event, return to title, change of player, map, age or working save, mod stop or withdrawal of state.write. Defaults to false so a starting age can be requested before play. |  |
+
 ### TravelOptions (record)
 
 An options record: every field may be left out. The options of `world.travel`: each may be left out. A field this version does not have is an ArgumentError. Since 0.1.
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
+| `whileHere` | `bool` | Require play when asked. Cancel a waiting trip on a load, event, return to title, change of player, map, age or working save, mod stop or withdrawal of state.write. Defaults to false. The destination is unchanged. |  |
 | `starter` | `string` | The actor that starts the map change's event, by its key (`actors.list`'s `key`), as the game's own doors start it: a doorway's entrance actor (`FieldAndDungeonEntranceEventRequestActor`), whose anchor the leaving event walks Link to through the doorway while the screen fades. Left out, or gone by the time the travel is taken, Link starts it, and the event walks him toward the map's origin; so does an input recording's replay, which does not keep the starter. A key of no listed actor: `{ done: false }`. |  |
 
 ### RumbleOptions (record)
@@ -11946,6 +11956,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.roll` | function |
 | `player.set` | function |
 | `player.setAge` | function |
+| `player.setAge.whileHere` | option |
 | `player.setFullMagicHighlight` | function |
 | `player.setPosition` | function |
 | `player.setRollRate` | function |
@@ -12112,6 +12123,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `world.states` | function |
 | `world.travel` | function |
 | `world.travel.starter` | option |
+| `world.travel.whileHere` | option |
 
 ## Reserved modules
 

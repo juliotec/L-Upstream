@@ -533,6 +533,7 @@ impl Services {
     pub fn grants_gone(&mut self, main: &MainThread, id: &ModId) {
         self.perms.get_mut().gone(id.as_str());
         self.grapple_followers(main, id);
+        self.travel_followers(main, id);
     }
 
     /// A mod stopped (its faults, a switch, its start failed): every live effect it made undone, newest first, its
@@ -582,6 +583,7 @@ impl Services {
     pub fn save_frame(&mut self, main: &MainThread, now_ns: i64, on_title: Option<bool>) {
         game_core::quick_select::invalidate_candidates();
         self.storage.get_mut().frame(main, now_ns, on_title, self.journal.get_mut());
+        self.check_travel();
         self.sync_grant_slots(main);
     }
 

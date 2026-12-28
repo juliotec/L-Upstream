@@ -108,15 +108,27 @@ pub struct Player {
     pub air_peak: Option<f32>,
 }
 
-/// The last update's actor and when it was (both written by it, read by anyone: each whole).
+/// The player update is the sole writer. The sequence is odd while publishing the actor, serial, time and
+/// air peak together. Readers needing a pair or the whole identity check that the sequence stayed even.
 struct LastSeen {
+    seq: AtomicU32,
     actor: AtomicU64,
+    /// Zero if the serial could not be read, otherwise one plus the observed u32.
+    serial: AtomicU64,
     ns: AtomicI64,
+    /// Float bits with bit 32 set when the peak was available.
+    peak: AtomicU64,
 }
 
 impl LastSeen {
     const fn new() -> Self {
-        Self { actor: AtomicU64::new(0), ns: AtomicI64::new(0) }
+        Self {
+            seq: AtomicU32::new(0),
+            actor: AtomicU64::new(0),
+            serial: AtomicU64::new(0),
+            ns: AtomicI64::new(0),
+            peak: AtomicU64::new(0),
+        }
     }
 }
 
@@ -152,59 +164,21 @@ pub fn progress(tokens: Option<u32>, pieces: Option<u32>) {
     PIECES.store(v(pieces), Ordering::Relaxed);
 }
 
-/// Link's update, after its checks (`game_player_seen`): his actor, his air peak as his own thread has it, and now.
+/// Link's update after the movement and player checks (`game_player_seen`). Sample the serial while the
+/// verified actor is live on its own thread, alongside the air peak its life component updates on this thread.
+/// A deferred request must never take a new occupant's serial from an old observation.
 pub fn seen(actor: u64) {
-    with_seen(|l| l.actor.store(actor, Ordering::Relaxed));
-    sample_air_peak(actor);
-    with_seen(|l| l.ns.store(host_sys::time::now_ns(), Ordering::Release));
-}
-
-/// His air peak as his last update's site sampled it, with the actor it is his for: written by [`sample_air_peak`]
-/// alone (his update's site, on the one thread updating him), read by anyone as a pair (`seq` odd while it is
-/// written). `peak` is the float's bits, with bit 32 set when it was read.
-struct PeakSample {
-    seq: AtomicU32,
-    actor: AtomicU64,
-    peak: AtomicU64,
-}
-
-impl PeakSample {
-    const fn new() -> Self {
-        Self { seq: AtomicU32::new(0), actor: AtomicU64::new(0), peak: AtomicU64::new(0) }
-    }
-}
-
-#[cfg(not(any(test, feature = "fake")))]
-static PEAK_SAMPLE: PeakSample = PeakSample::new();
-
-// (a fake game's memory is its thread's, and so is its sample: the tests run fake games side by side)
-#[cfg(any(test, feature = "fake"))]
-std::thread_local! {
-    static PEAK_SAMPLE: PeakSample = const { PeakSample::new() };
-}
-
-fn with_sample<R>(f: impl FnOnce(&PeakSample) -> R) -> R {
-    #[cfg(not(any(test, feature = "fake")))]
-    {
-        f(&PEAK_SAMPLE)
-    }
-    #[cfg(any(test, feature = "fake"))]
-    {
-        PEAK_SAMPLE.with(f)
-    }
-}
-
-/// His air peak sampled on his own thread, at his update's site (`player.update`, in his movement update): the life
-/// component's update that keeps it runs on that thread in his frame, so the value is one a whole update left, never
-/// half of a store in progress. Published with `actor` as one pair for [`air_peak`].
-fn sample_air_peak(actor: u64) {
-    let v = air_peak_now(actor).map_or(0, |y| (1 << 32) | u64::from(y.to_bits()));
-    with_sample(|p| {
+    let serial = crate::layout::actors::SERIAL.read(actor).map_or(0, |v| u64::from(v) + 1);
+    let peak = air_peak_now(actor).map_or(0, |y| (1 << 32) | u64::from(y.to_bits()));
+    let now = host_sys::time::now_ns();
+    with_seen(|p| {
         let s = p.seq.load(Ordering::Relaxed);
         p.seq.store(s.wrapping_add(1), Ordering::Relaxed);
         fence(Ordering::Release);
         p.actor.store(actor, Ordering::Relaxed);
-        p.peak.store(v, Ordering::Relaxed);
+        p.serial.store(serial, Ordering::Relaxed);
+        p.peak.store(peak, Ordering::Relaxed);
+        p.ns.store(now, Ordering::Release);
         p.seq.store(s.wrapping_add(2), Ordering::Release);
     });
 }
@@ -286,7 +260,7 @@ fn air_peak_now(actor: u64) -> Option<f32> {
 /// sample was being written through every look. No guest memory is read here.
 #[must_use]
 pub fn air_peak(actor: u64) -> Option<f32> {
-    with_sample(|p| {
+    with_seen(|p| {
         for _ in 0..4 {
             let s = p.seq.load(Ordering::Acquire);
             if s & 1 == 1 {
@@ -388,6 +362,33 @@ fn now_actor_by(read: impl Fn(mem::Field<u64>, u64) -> Option<u64>) -> Option<u6
 #[must_use]
 pub fn actor() -> Option<u64> {
     now_actor()
+}
+
+/// The identity verified at Link's last update for a deferred operation. Fail closed during publication,
+/// after a slot reuse or while the actor is being torn down. Guest reads here are bounded copies.
+#[must_use]
+pub fn actor_ref() -> Option<crate::actors::ActorRef> {
+    use crate::layout::actors as a;
+    with_seen(|p| {
+        let seq = p.seq.load(Ordering::Acquire);
+        if seq & 1 != 0 {
+            return None;
+        }
+        let address = p.actor.load(Ordering::Relaxed);
+        let serial = u32::try_from(p.serial.load(Ordering::Relaxed).checked_sub(1)?).ok()?;
+        let ns = p.ns.load(Ordering::Relaxed);
+        if ns == 0 || !(0..PLAYER_PRESENT_NS).contains(&host_sys::time::now_ns().checked_sub(ns)?) {
+            return None;
+        }
+        if !is_link_by(address, |f, base| f.copy(base))
+            || (a::STATE_TEARDOWN_FIRST..=a::STATE_TEARDOWN_LAST).contains(&a::STATE.copy(address)?)
+            || a::SERIAL.copy(address)? != serial
+        {
+            return None;
+        }
+        fence(Ordering::Acquire);
+        (p.seq.load(Ordering::Relaxed) == seq).then_some(crate::actors::ActorRef { address, serial })
+    })
 }
 
 /// Whether `actor` is Link's, as his last update left it, however long ago: for a site in an actor's own update, which
@@ -879,6 +880,29 @@ mod tests {
         fake::write_u64(LINK + 624, COMPONENTS);
         fake::write_u64(COMPONENTS + 800, MOVEMENT);
         fake::write_u64(MOVEMENT + 24, LINK);
+    }
+
+    #[test]
+    fn player_identity_needs_one_complete_recent_sample() {
+        use crate::layout::actors as a;
+        link();
+        fake::set_now(10);
+        fake::write_u32(LINK + a::SERIAL.offset(), u32::MAX);
+        seen(LINK);
+        assert_eq!(actor_ref().unwrap().serial, u32::MAX);
+        with_seen(|p| {
+            let seq = p.seq.load(Ordering::Relaxed);
+            p.seq.store(seq.wrapping_add(1), Ordering::Release);
+            assert!(actor_ref().is_none(), "publication in progress");
+            p.seq.store(seq.wrapping_add(2), Ordering::Release);
+        });
+        fake::advance(PLAYER_PRESENT_NS);
+        assert!(actor_ref().is_none(), "old timestamp");
+        fake::write_u32(LINK + a::SERIAL.offset(), 0);
+        seen(LINK);
+        assert_eq!(actor_ref().unwrap().serial, 0);
+        seen(0);
+        assert!(actor_ref().is_none());
     }
 
     /// [`is_link_by`] with bounded reads, checked to agree with the copied reads [`target`] and [`attention`] use.

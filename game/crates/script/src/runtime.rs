@@ -252,6 +252,7 @@ pub(crate) struct ModState {
     slow_bucket: RefCell<crate::budget::SlowBucket>,
     pub frame_faulted: Cell<bool>,
     pub stopped: Cell<bool>,
+    pub travel_stop: Rc<api::services::world::TravelStop>,
     pub stop_why: RefCell<String>,
     /// Its faults stopped it: their count and the last one's place and reason (the reap's `Stop::faults`).
     pub stop_faults: RefCell<Option<api::script::FaultStop>>,
@@ -340,6 +341,7 @@ impl ModState {
             slow_bucket: RefCell::new(crate::budget::SlowBucket::default()),
             frame_faulted: Cell::new(false),
             stopped: Cell::new(false),
+            travel_stop: Rc::default(),
             stop_why: RefCell::new(String::new()),
             stop_faults: RefCell::new(None),
             last_error: RefCell::new(String::new()),
@@ -943,6 +945,12 @@ impl ModState {
         }
     }
 
+    /// End pending guarded travel immediately, including a stop outside a lent service call.
+    pub fn mark_stopped(&self) {
+        self.stopped.set(true);
+        self.travel_stop.stop();
+    }
+
     /// Stopped for the session (once; logged): its subscriptions are no longer called; it is destroyed by the reap,
     /// outside its own callbacks.
     pub fn stop(&self, why: &str) {
@@ -950,7 +958,7 @@ impl ModState {
             return;
         }
         *self.stop_why.borrow_mut() = cut(why, 255);
-        self.stopped.set(true);
+        self.mark_stopped();
         self.inspect(host_sys::log::Level::Warn, &self.stop_why.borrow());
         if self.system {
             host_sys::log::error(&format!(
