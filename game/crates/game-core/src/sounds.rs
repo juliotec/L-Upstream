@@ -53,7 +53,9 @@ fn table(user: u64) -> Option<(u64, u32)> {
     if layout::TABLE_READY.read(t)? != 1 {
         return None;
     }
-    let header = ptr(t, layout::TABLE_HEADER)?;
+    // The header and event array can be packed on four-byte boundaries. The count stays aligned,
+    // and mem::read copies unaligned key pointers byte by byte. The table still requires eight-byte alignment.
+    let header = layout::TABLE_HEADER.read_ptr(t).filter(|p| p & 3 == 0)?;
     let count = layout::HEADER_COUNT.read(header)?;
     if count == 0 {
         return Some((0, 0));
@@ -61,7 +63,8 @@ fn table(user: u64) -> Option<(u64, u32)> {
     if count > KEYS_MAX {
         return None;
     }
-    Some((ptr(t, layout::TABLE_EVENTS)?, count))
+    let events = layout::TABLE_EVENTS.read_ptr(t).filter(|p| p & 3 == 0)?;
+    Some((events, count))
 }
 
 /// The text of a key at `at`: 1 to [`KEY_MAX`] bytes of printable ASCII (no space), else `None`. Read a page at a
@@ -296,6 +299,50 @@ mod tests {
         assert!(mem::write::<u8>(SOUNDS + 0x400, layout::TABLE_READY.offset(), 0));
         assert_eq!(keys(ACTOR), None);
         assert!(mem::write::<u64>(COMPONENTS, layout::SOUND_OBJECT.offset(), 0));
+        assert_eq!(keys(ACTOR), None);
+    }
+
+    #[test]
+    fn a_table_header_can_be_aligned_like_its_count() {
+        actor_with(&["Short_00"]);
+        let table = SOUNDS + 0x400;
+        let header = SOUNDS + 0x504;
+        let event = key(ACTOR, "Short_00").unwrap();
+        let object = live(ACTOR, event).unwrap();
+        assert!(mem::write::<u32>(header, layout::HEADER_COUNT.offset(), 1));
+        assert!(mem::write::<u64>(table, layout::TABLE_HEADER.offset(), header));
+        assert_eq!(keys(ACTOR).expect("four-byte-aligned header"), ["Short_00"]);
+        assert_eq!(find(ACTOR, "Short_00"), Found::Key(event));
+        assert_eq!(live(ACTOR, event), Some(object));
+        // A bad count and a header not even aligned for a count still give no table.
+        assert!(mem::write::<u32>(header, layout::HEADER_COUNT.offset(), KEYS_MAX + 1));
+        assert_eq!(keys(ACTOR), None);
+        assert!(mem::write_bytes(header + 2, layout::HEADER_COUNT.offset(), &1u32.to_le_bytes()));
+        assert!(mem::write::<u64>(table, layout::TABLE_HEADER.offset(), header + 2));
+        assert_eq!(keys(ACTOR), None);
+    }
+
+    #[test]
+    fn a_packed_event_array_preserves_the_live_key_check() {
+        actor_with(&["Short_00", "Short_01"]);
+        let table = SOUNDS + 0x400;
+        let events = SOUNDS + 0x804;
+        let a = key(ACTOR, "Short_00").unwrap();
+        let b = key(ACTOR, "Short_01").unwrap();
+        let object = live(ACTOR, b).unwrap();
+        for key in [a, b] {
+            let off = u64::from(key.index) * layout::EVENT_SIZE + layout::EVENT_KEY.offset();
+            assert!(mem::write_bytes(events, off, &key.text.to_le_bytes()));
+        }
+        assert!(mem::write::<u64>(table, layout::TABLE_EVENTS.offset(), events));
+        assert_eq!(find(ACTOR, "Short_01"), Found::Key(b));
+        assert_eq!(keys(ACTOR).unwrap(), ["Short_00", "Short_01"]);
+        assert_eq!(live(ACTOR, b), Some(object));
+        let second = layout::EVENT_SIZE + layout::EVENT_KEY.offset();
+        assert!(mem::write_bytes(events, second, &a.text.to_le_bytes()));
+        assert_eq!(live(ACTOR, b), None);
+        assert!(mem::write_bytes(events + 2, second, &b.text.to_le_bytes()));
+        assert!(mem::write::<u64>(table, layout::TABLE_EVENTS.offset(), events + 2));
         assert_eq!(keys(ACTOR), None);
     }
 
