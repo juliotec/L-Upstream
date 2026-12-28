@@ -65,9 +65,10 @@ bridge"), and a detail, shown under its name, never starts by saying the name or
 not "Shield grave, opened at night: ..."); a line listed under Story or Side quests keeps its area in its detail. Where a name
 shows alone, its kind's word goes before it: `named.<kind>` (`chest`, `boss` for a Heart Container, `heart`, `fairy`,
 `bean`, `skulltula`, `trade`, `skulltula_house`); `kind.boss` names the Heart Containers' group (the Progress
-window's). English (`en.json`) has every key, French (`fr.json`) and Spanish (`es.json`) too; a language without a
-key falls back to English (`text`). The other languages of the menu are to be translated into new files beside these,
-and listed in `LANGUAGES`.
+window's). English (`en.json`) has every key, and so do the menu's other languages: French (`fr.json`), Spanish
+(`es.json`, also used for `es-419`), German (`de.json`), Italian (`it.json`), Japanese (`ja.json`), Korean (`ko.json`),
+Dutch (`nl.json`), Polish (`pl.json`), Brazilian Portuguese (`pt-BR.json`), Russian (`ru.json`), Simplified Chinese
+(`zh-Hans.json`) and Traditional Chinese (`zh-Hant.json`); a language without a key falls back to English (`text`).
 
 ## The save
 

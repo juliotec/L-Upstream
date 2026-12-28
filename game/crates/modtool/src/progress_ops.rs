@@ -616,7 +616,9 @@ mod tests {
         s.write("saves/save/new/slot_01/caption.sav", caption);
         assert_eq!(save_progress(s.path(), &read(1, None)).unwrap()["saved_area"], "GerudoValley");
         let ja = save_progress(s.path(), &read(1, Some("ja"))).unwrap();
-        assert_eq!(ja["lines"][index(CLIFF)]["name"], cliff["name"], "a language with no texts: English");
+        assert_eq!(ja["lines"][index(CLIFF)]["name"], "クリフチェスト");
+        let sv = save_progress(s.path(), &read(1, Some("sv"))).unwrap();
+        assert_eq!(sv["lines"][index(CLIFF)]["name"], cliff["name"], "a language with no texts: English");
         assert_eq!(save_progress(s.path(), &read(2, None)).unwrap_err().code, "not_found");
         assert_eq!(save_progress(s.path(), &read(100, None)).unwrap_err().code, "bad_args");
     }

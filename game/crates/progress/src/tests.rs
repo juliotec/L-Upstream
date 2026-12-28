@@ -76,7 +76,7 @@ fn every_text_of_the_built_in_catalogue_is_written() {
     let id = &c.items[0].id;
     assert_eq!(text("fr-CA", id), text("fr", id), "a language's part before -");
     assert_eq!(text("es-419", id), text("es", id), "a language's part before -");
-    assert_eq!(text("ja", id), text("en", id), "a language without its texts: English");
+    assert_eq!(text("sv", id), text("en", id), "a language without its texts: English");
     assert_eq!(text("en", "no.such.key"), None);
 }
 
@@ -143,10 +143,61 @@ fn the_short_names_never_repeat_their_kinds_word() {
 #[test]
 fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
     // (an area's short forms, in each language, as names said them)
-    const SHORT: [(&str, [&str; 3]); 3] = [
-        ("KakarikoVillage", ["kakariko", "cocorico", "kakariko"]),
-        ("Market", ["castle town", "citadelle", "ciudadela"]),
-        ("HountedWasteland", ["haunted wasteland", "désert hanté", "desierto encantado"]),
+    const SHORT: [(&str, [&str; 13]); 3] = [
+        (
+            "KakarikoVillage",
+            [
+                "kakariko",
+                "cocorico",
+                "kakariko",
+                "kakariko",
+                "calbarico",
+                "カカリコ",
+                "카카리코",
+                "kakariko",
+                "kakariko",
+                "kakariko",
+                "какарико",
+                "卡卡利科",
+                "卡卡利科",
+            ],
+        ),
+        (
+            "Market",
+            [
+                "castle town",
+                "citadelle",
+                "ciudadela",
+                "markt",
+                "mercato",
+                "城下町",
+                "성 시내",
+                "markt",
+                "rynek",
+                "mercado",
+                "рынок",
+                "海拉鲁市场",
+                "海拉魯市場",
+            ],
+        ),
+        (
+            "HountedWasteland",
+            [
+                "haunted wasteland",
+                "désert hanté",
+                "desierto encantado",
+                "gespensterwüste",
+                "deserto infestato",
+                "幻影の砂漠",
+                "환영의 사막",
+                "spookwoestijn",
+                "nawiedzone pustkowia",
+                "deserto assombrado",
+                "призрачная пустошь",
+                "幽灵荒原",
+                "幽靈荒原",
+            ],
+        ),
     ];
     let c = shipped();
     for i in &c.items {
@@ -216,7 +267,22 @@ fn a_chest_shown_by_its_place_never_says_what_it_holds() {
             for said in bare.chain([holds.as_str()]) {
                 assert!(!name.contains(said) && !detail.contains(said), "{} in {l}: {name:?}, {detail:?}", i.id);
             }
-            let trap = [&["trap", "freezes"][..], &["piég", "gèle"], &["tramp", "congela "]][n];
+            let trap: &[&str] = match n {
+                0 => &["trap", "freezes"],
+                1 => &["piég", "gèle"],
+                2 => &["tramp", "congela "],
+                3 => &["falle ", "einfriert", "gefriert", "friert"],
+                4 => &["trappola", "congela ", "congelano", "congelamento"],
+                5 => &["罠", "トラップ", "冷凍", "凍りつく"],
+                6 => &["함정", "트랩", "동결", "냉동"],
+                7 => &["valstrik", "bevriest", "bevriezen", "invriezen"],
+                8 => &["pułap", "zamrażanie", "zamarza", "przymarza"],
+                9 => &["armadilha", "congela ", "congelam", "congelamento"],
+                10 => &["ловуш", "заморажив", "заморозк", "замерза"],
+                11 => &["陷阱", "冰冻", "冻结", "冰封"],
+                12 => &["陷阱", "冰凍", "凍結", "冰封"],
+                _ => unreachable!(),
+            };
             assert!(
                 !trap.iter().any(|w| name.contains(w) || detail.contains(w)),
                 "{} in {l}: {name:?}, {detail:?}",

@@ -623,13 +623,24 @@ pub fn test_placements(text: &str) -> Placements {
 
 /// The languages the catalogue's texts are written in (`strings/<language>.json`), English first: the one every key
 /// has, which the others fall back to.
-pub const LANGUAGES: [&str; 3] = ["en", "fr", "es"];
+pub const LANGUAGES: [&str; 13] =
+    ["en", "fr", "es", "de", "it", "ja", "ko", "nl", "pl", "pt-BR", "ru", "zh-Hans", "zh-Hant"];
 
 /// The texts of each of [`LANGUAGES`], by key, read at their first use.
-static STRINGS: [LazyLock<HashMap<String, String>>; 3] = [
+static STRINGS: [LazyLock<HashMap<String, String>>; 13] = [
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/en.json")).unwrap_or_default()),
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/fr.json")).unwrap_or_default()),
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/es.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/de.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/it.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/ja.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/ko.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/nl.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/pl.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/pt-BR.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/ru.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/zh-Hans.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/zh-Hant.json")).unwrap_or_default()),
 ];
 
 /// A text of the catalogue by its key (a line's id for its name, `<id>.reward`, `<id>.needs`, `<id>.detail`,

@@ -89,8 +89,9 @@ a list that shows the kind by its icon or group; two lines of a kind in one area
 done ("Keaton Mask: borrow", "Keaton Mask: pay"). Where a name shows alone, put its kind's word before it:
 `named.<kind>` (`chest`, `boss` for a Heart Container (a heart line with a `<id>.reward`), `heart`, `fairy`, `bean`,
 `skulltula`, `trade`, and `skulltula_house` for the `quest.*.skulltula_house_*` lines), none for the other kinds. They
-are in English, French and Spanish for now; another language gets the English text until it has its own. An area's
-name as the game writes it is `content.read.mapName(area)`: prefer it where the game has one.
+are in English, French, Spanish (also `es-419`), German, Italian, Japanese, Korean, Dutch, Polish, Brazilian
+Portuguese, Russian, Simplified Chinese and Traditional Chinese for now; another language gets the English text until
+it has its own. An area's name as the game writes it is `content.read.mapName(area)`: prefer it where the game has one.
 
 ## States
 
