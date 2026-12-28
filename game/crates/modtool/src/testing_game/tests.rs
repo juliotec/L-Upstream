@@ -6292,6 +6292,43 @@ fn tests_are_found_in_test_tests_and_beside_the_sources() {
     assert_eq!(find_tests(s.path()), ["src/d.test.ts", "test/a.test.ts", "test/deep/b.test.js", "tests/c.test.mjs"]);
 }
 
+/// A mod with many test files has each of them loaded and its tests listed: none is left out of a run that then passes.
+#[test]
+fn every_test_file_of_a_mod_with_many_runs() {
+    let s = a_mod("many-files", "", "export default {};");
+    let want: Vec<String> = (0..300).map(|i| format!("t{i:03}")).collect();
+    for name in &want {
+        s.write(&format!("test/{name}.test.js"), format!("export default {{ {name}: () => {{}} }};"));
+    }
+    let names = std::cell::RefCell::new(Vec::new());
+    // (the names alone, listed in one game: a game for each test takes long)
+    let list = |n: &str| {
+        names.borrow_mut().push(n.to_owned());
+        false
+    };
+    run_picked(s.path(), None, false, &mut |_| {}, Some(&list)).expect("a run");
+    let names = names.into_inner();
+    assert_eq!(names.len(), want.len(), "tests listed of those there");
+    assert_eq!(names, want);
+}
+
+/// Test files that don't fit in a mod's memory fail the run, and the result says so and how many files there are, not
+/// each one's path.
+#[test]
+fn test_files_past_the_memory_fail_the_run_and_say_so() {
+    let s = a_mod("over-memory", "", "export default { t: () => {} };");
+    s.write("test/big.test.js", "const a = []; for (;;) a.push(new Array(1e5).fill(0));");
+    let mut b = FakeBuilder::new("over-memory");
+    b.output = OutputMode::Json;
+    let (r, text) = b.run(&["test", &s.path().to_string_lossy()]);
+    assert!(r.is_err(), "the command fails: {text}");
+    let doc: serde_json::Value = serde_json::from_str(text.trim()).expect("one JSON document");
+    assert_eq!((&doc["ok"], &doc["result"]["passed"], &doc["result"]["failed"]), (&false.into(), &0.into(), &1.into()));
+    let t = &doc["result"]["tests"][0];
+    assert!(t["error"].as_str().is_some_and(|e| e.contains("64 MB a mod may use")), "{t}");
+    assert_eq!(t["file"], "2 test files");
+}
+
 #[test]
 fn a_write_to_an_actor_is_made_at_its_next_update() {
     let s = Scratch::new("writes");

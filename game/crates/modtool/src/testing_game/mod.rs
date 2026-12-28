@@ -40,9 +40,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::{Error, Result};
 
-/// Test files in a mod, at most.
-pub const TEST_FILES: usize = script::testing::TEST_FILES;
-
 /// How a test ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -124,7 +121,7 @@ pub fn find_tests(root: &Path) -> Vec<String> {
         for e in rd.flatten() {
             let Ok(name) = e.file_name().into_string() else { continue };
             let Ok(ft) = e.file_type() else { continue };
-            if name.starts_with('.') || name == "node_modules" || ft.is_symlink() || out.len() >= TEST_FILES {
+            if name.starts_with('.') || name == "node_modules" || ft.is_symlink() {
                 continue;
             }
             let sub = format!("{rel}/{name}");
@@ -226,7 +223,10 @@ pub fn run_picked(
                 // (the runner could not run: a test file that does not compile or throws as it loads)
                 out.tests.push(TestResult {
                     name: "(the test files)".into(),
-                    file: files.join(", "),
+                    file: match files.as_slice() {
+                        [one] => one.clone(),
+                        all => format!("{} test files", all.len()),
+                    },
                     status: Status::Error,
                     message: why,
                     stack: String::new(),

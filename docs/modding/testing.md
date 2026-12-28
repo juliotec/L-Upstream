@@ -26,9 +26,11 @@ and runs only there.
 ## A test file
 
 Tests live in `test/**/*.test.ts` (or `.tsx`, `.mts`, `.js`, `.mjs`). `mod test` also reads `tests/` and a `*.test.ts`
-beside the sources in `src/`, which the game's test mode does not, so keep to `test/` for both. None of them ships in
-the mod's package. `Longshot.exe mod init --test` starts a mod with one, `test/main.test.ts`. The default export maps
-each test's name to a function, or to an object with options:
+beside the sources in `src/`, which the game's test mode does not, so keep to `test/` for both. There is no limit on
+their number: every file runs. They load together within a mod's [budgets](scripting.md): 64 MB of memory and, in the
+real game, 1 s of CPU to load them (compiling TypeScript not counted). When they don't fit, the run fails and says which
+was passed. None of them ships in the mod's package. `Longshot.exe mod init --test` starts a mod with one,
+`test/main.test.ts`. The default export maps each test's name to a function, or to an object with options:
 
 ```ts
 import type { Tests } from "longshot/testing";

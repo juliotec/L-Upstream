@@ -31,8 +31,6 @@ pub const EXIT_FAILED: i32 = 1;
 /// A batch run's exit code: the run did not finish (no mod found, out of time, the report not written).
 pub const EXIT_UNFINISHED: i32 = 2;
 
-/// Test files of one mod, at most.
-pub const TEST_FILES: usize = 128;
 /// The runner's entry's name (made here, compiled in place of a file).
 pub const ENTRY_NAME: &str = "longshot-tests-entry.js";
 /// The permissions the runner's own setup holds besides the mod's (`native.setup`: what the setup API calls, and
@@ -143,7 +141,8 @@ pub fn is_test_file(n: &str) -> bool {
 }
 
 /// The test files of `root`'s `test/` (four folders deep at most, no hidden one, no link, no `node_modules`), as paths
-/// under `root`, sorted.
+/// under `root`, sorted. However many: what bounds them is the runner's budgets (its heap, and in the game its
+/// entry's CPU time, compiling TypeScript left out), past which the run fails and says so.
 #[must_use]
 pub fn find_tests(root: &Path) -> Vec<String> {
     fn walk(root: &Path, rel: &str, out: &mut Vec<String>, depth: usize) {
@@ -151,7 +150,7 @@ pub fn find_tests(root: &Path) -> Vec<String> {
         for e in rd.flatten() {
             let Ok(name) = e.file_name().into_string() else { continue };
             let Ok(ft) = e.file_type() else { continue };
-            if name.starts_with('.') || ft.is_symlink() || out.len() >= TEST_FILES {
+            if name.starts_with('.') || ft.is_symlink() {
                 continue;
             }
             let sub = format!("{rel}/{name}");
@@ -570,6 +569,22 @@ mod tests {
         assert!(e.contains("import * as t0 from \"./test/a.test.ts\";\n"));
         assert!(e.contains("run([[\"test/a.test.ts\", t0], [\"test/b.test.js\", t1]], { longshot, game,"));
         assert!(is_test_file("x.test.mts") && !is_test_file("x.ts") && !is_test_file(".test.ts"));
+    }
+
+    /// None is left out: a run that dropped some would pass without them.
+    #[test]
+    fn every_test_file_is_found_however_many() {
+        let dir = std::env::temp_dir().join(format!("longshot-find-tests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("test")).unwrap();
+        let files: Vec<String> = (0..300).map(|i| format!("test/f{i:03}.test.js")).collect();
+        for f in &files {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let found = find_tests(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.len(), files.len(), "test files found of those there");
+        assert_eq!(found, files);
     }
 
     #[test]
