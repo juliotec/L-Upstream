@@ -163,3 +163,13 @@ pub fn headset_drawn(pose: u64, p00: f32, p11: f32) {
     // SAFETY: plain values.
     unsafe { crate::host::hos_headset_drawn(pose, p00, p11) }
 }
+
+/// A VR controller's aim now (`hos_headset_aim`, host/headset_pad.c): its turn in the room (x y z w, the head's room: -z
+/// the way it points), `hand` 0 the left, 1 the right; `None` while that hand's controller is not there or not aimed.
+#[must_use]
+pub fn headset_aim(hand: i32) -> Option<[f32; 4]> {
+    let mut out = [0f32; 4];
+    // SAFETY: four floats the host writes.
+    let got = unsafe { crate::host::hos_headset_aim(hand, out.as_mut_ptr()) };
+    (got != 0).then_some(out)
+}

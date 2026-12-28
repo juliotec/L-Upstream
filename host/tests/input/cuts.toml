@@ -33,6 +33,11 @@ parts = [{between = ["static uint64_t flight_input;", "\n\n"]}, {block = "static
 source = "host/headset_pad.h"
 block = "enum { HS_SOURCE_NONE"
 
+# (Third person's Move direction: the left stick's turn, npad_states' move_direction_case)
+[hs_move_turn]
+source = "host/headset_pad.h"
+block = "static inline void hs_move_turn("
+
 [input_hid_read]
 source = "host/nn_hid.c"
 parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
@@ -118,6 +123,18 @@ replace = [["return env ? !env_value_off(env) : menu != 0 || hos_headset_live();
 [input_hid_npad]
 source = "host/nn_hid.c"
 parts = [{block = "static uint64_t stick_way("}, {block = "static uint64_t pad_left_stick_way("}, {block = "static void page_arrows("}, {block = "static void stick_witness("}, {block = "static void npad_states("}]
+
+[[input_hid_npad.mutant]]
+name = "Move direction turns the stick with the game's pause menu up"
+replace = [["if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())", "if (!hos_input_held() && hos_headset_move_now(move_turn))"]]
+
+[[input_hid_npad.mutant]]
+name = "Move direction turns the stick with the Insert menu up"
+replace = [["if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())", "if (hos_headset_move_now(move_turn) && !game_menu_screen_up())"]]
+
+[[input_hid_npad.mutant]]
+name = "Move direction's turn not given to the game"
+replace = [["        hs_move_turn(stick, move_turn[0], move_turn[1]);\n", "        (void)move_turn;\n"]]
 
 [[input_hid_npad.mutant]]
 name = "the free camera takes L, R and the sticks from the game's pause menu"

@@ -101,6 +101,39 @@ int hos_headset_aim_live(int hand, int64_t pose_ns) {
     return age >= 0 && age <= 100000000;
 }
 
+/* (game_host.h) Move direction's Controller: a hand's aim turn now (x y z w) into out: 1 while its controller is there and
+   aimed, else 0. Any thread */
+int hos_headset_aim(int hand, float out[4]) {
+    LsVkHeadsetPad p;
+    if (hand < 0 || hand > 1 || !headset_on() || !hos_headset_read(&p) || !p.hand[hand].active || !p.hand[hand].aimed)
+        return 0;
+    memcpy(out, p.hand[hand].aim, 4 * sizeof *out);
+    return 1;
+}
+
+/* Move direction (docs/dev/reference/headset.md#move-direction): the left stick's turn game-core's camera asked for at its
+   last update, its cosine's bits low and its sine's high (one word: never half of one turn and half of another), and the
+   time it lapses at (0 none): a camera that stops updating (a load, the title) leaves the stick as it is by itself */
+static uint64_t move_turn_bits;
+static int64_t move_until;
+void hos_headset_move(float turn, int64_t until_ns) {
+    const float c = cosf(turn), s = sinf(turn);
+    uint32_t cb, sb;
+    memcpy(&cb, &c, sizeof cb), memcpy(&sb, &s, sizeof sb);
+    __atomic_store_n(&move_turn_bits, (uint64_t)sb << 32 | cb, __ATOMIC_RELAXED);
+    __atomic_store_n(&move_until, until_ns, __ATOMIC_RELEASE);
+}
+/* (nn_hid.c npad_states) the turn now: 1 with its cosine and sine in cs, 0 none (none asked, or lapsed). One load while
+   none is asked */
+int hos_headset_move_now(float cs[2]) {
+    const int64_t until = __atomic_load_n(&move_until, __ATOMIC_ACQUIRE);
+    if (!until || hos_now_ns() >= until) return 0;
+    const uint64_t b = __atomic_load_n(&move_turn_bits, __ATOMIC_RELAXED);
+    const uint32_t cb = (uint32_t)b, sb = (uint32_t)(b >> 32);
+    memcpy(&cs[0], &cb, sizeof cb), memcpy(&cs[1], &sb, sizeof sb);
+    return 1;
+}
+
 /* (pad_sdl.c motion_poll, its thread only) The Aim hand's controller as a pad's motion sensors: -1 none now (the row Off, no
    headset, that hand not tracked); else its reading into accel and gyro (the pad frame: m/s^2, rad/s), *used_ns the last
    time the controllers' own input changed (0 never), *hand the hand and *dt the time since the pose before (s, the poses' own

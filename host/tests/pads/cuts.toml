@@ -248,14 +248,51 @@ replace = [["(was->hands & ~hands) != 0", "was->hands != hands"]]
 name = "Vibration strength not applied"
 replace = [["a *= (float)strength / 100.0f;", ""]]
 
+[[headset_pad.mutant]]
+name = "the left stick turned the other way round"
+replace = [["double tx = x * c - y * s, ty = x * s + y * c;", "double tx = x * c + y * s, ty = -x * s + y * c;"]]
+output = "forward turned 90 degrees left is full left: expected -32767, 0, seen 32767, 0"
+
+[[headset_pad.mutant]]
+name = "a turned push past the range bent onto the edge axis by axis"
+replace = [["if (most > 32767.0) tx *= 32767.0 / most, ty *= 32767.0 / most;", "tx = fmin(fmax(tx, -32767.0), 32767.0), ty = fmin(fmax(ty, -32767.0), 32767.0), (void)most;"]]
+output = "the corner turned 20 left is shortened along its own way"
+
+[[headset_pad.mutant]]
+name = "a turned push past the range left past it"
+replace = [["if (most > 32767.0) tx *= 32767.0 / most, ty *= 32767.0 / most;", "(void)most;"]]
+output = "the corner turned 45 left is straight forward, at the edge"
+
 # (host/headset_pad.c: the controllers' glue, over a stubbed renderer and settings)
 [headset_pad_glue]
 source = "host/headset_pad.c"
 parts = [{block = "static int headset_on(void) {"}, {between = ["static int r2_seen = -1;", "/* (nn_hid.c pads_read, its reader's thread)"]},
          {block = "int hos_headset_pads(uint64_t *raw"}, {block = "int hos_headset_hookshot(int pad"},
-         {block = "int hos_headset_live(void) {"}, {block = "int hos_headset_gamepad(void) {"}, {block = "int hos_headset_aim_live(int hand"}, {block = "int hos_headset_motion(int64_t now"},
+         {block = "int hos_headset_live(void) {"}, {block = "int hos_headset_gamepad(void) {"}, {block = "int hos_headset_aim_live(int hand"},
+         {block = "int hos_headset_aim(int hand"}, {between = ["static uint64_t move_turn_bits;", "void hos_headset_move("]},
+         {block = "void hos_headset_move(float turn"}, {block = "int hos_headset_move_now(float cs"}, {block = "int hos_headset_motion(int64_t now"},
          {between = ["static volatile uint32_t side_amp[2];", "void hos_headset_rumble_side("]},
          {block = "void hos_headset_rumble_side(int side"}, {block = "void hos_headset_rumble_poll(int64_t now"}]
+
+[[headset_pad_glue.mutant]]
+name = "Move direction's turn never lapsing"
+replace = [["if (!until || hos_now_ns() >= until) return 0;", "if (!until) return 0;"]]
+output = "a turn asked 250 ms ago: expected lapsed, seen still turning"
+
+[[headset_pad_glue.mutant]]
+name = "Move direction's turn kept when taken back"
+replace = [["if (!until || hos_now_ns() >= until) return 0;", "if (hos_now_ns() >= until && until) return 0;"]]
+output = "none asked"
+
+[[headset_pad_glue.mutant]]
+name = "Move direction's sine stored as the cosine"
+replace = [["(uint64_t)sb << 32 | cb", "(uint64_t)cb << 32 | cb"]]
+output = "a turn of 90 degrees left asked: expected cos 0, sin 1"
+
+[[headset_pad_glue.mutant]]
+name = "a hand's aim handed out with that controller not aimed"
+replace = [[" || !p.hand[hand].active || !p.hand[hand].aimed)\n        return 0;", " || !p.hand[hand].active)\n        return 0;"]]
+output = "the left controller not aimed: expected no aim, seen one"
 
 [[headset_pad_glue.mutant]]
 name = "a pose read again as a new turn"

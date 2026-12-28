@@ -227,7 +227,7 @@ bool read_presses(const char* text, std::vector<Press>& out, std::string& why) {
 enum class Profile { kTouch, kSimple };
 
 struct Config {
-    double hz = 90, turn = 25, pitch = 0, sway = 0;
+    double hz = 90, turn = 25, yaw = 0, pitch = 0, sway = 0;
     double fov[4] = {-50, 50, 50, -50};   // (the left eye's, degrees: left, right, up, down; the right eye's its mirror image)
     double cant[2] = {0, 0};
     uint32_t eye_w = 2064, eye_h = 2208;
@@ -265,6 +265,7 @@ const Switch kSwitches[] = {
     {"FAKE_XR_LOG", [](const char*, Config&, std::string&) { return true; }},   // (log_file reads it)
     {"FAKE_XR_HZ", NUM(hz, 10, 1000, "frames a second, 10 to 1000")},
     {"FAKE_XR_TURN", NUM(turn, 0, 180, "degrees, 0 to 180")},
+    {"FAKE_XR_YAW", NUM(yaw, -180, 180, "degrees, -180 to 180")},
     {"FAKE_XR_PITCH", NUM(pitch, -89, 89, "degrees, -89 to 89")},
     {"FAKE_XR_SWAY", NUM(sway, 0, 10, "metres, 0 to 10")},
     {"FAKE_XR_FOV", [](const char* v, Config& c, std::string& why) {
@@ -976,7 +977,7 @@ struct Head {
 Head head_at(const Session& s, const Config& c, XrTime t) {
     const double secs = (double)(t - s.began) * 1e-9;
     Head h;
-    h.yaw = c.turn * kDeg * std::sin(secs * 2.0 * M_PI / 8.0);
+    h.yaw = (c.yaw + c.turn * std::sin(secs * 2.0 * M_PI / 8.0)) * kDeg;
     h.pitch = c.pitch * kDeg;
     const double sway = c.sway, a = secs * 2.0 * M_PI / 5.0;
     h.at = {(float)(sway * std::sin(a)), (float)(sway * (std::cos(a) - 1)), (float)(0.5 * sway * std::sin(2 * a))};

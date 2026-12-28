@@ -29,10 +29,13 @@ has = ["pad_headphones_forget(pad);"]
 why = "closing a pad forgets its jack reader (host/tests/pads/headphones)"
 
 # (the VR controllers, host/headset_pad.c: a pad read before Button mapping, the game's vibration on each side, the poll that
-# plays it, and the Aim hand's turn over the poses' own time)
+# plays it, the Aim hand's turn over the poses' own time, and Third person's Move direction turning the player's left stick
+# with no game menu up)
 [[rule]]
 file = "host/nn_hid.c"
-has = ["controlled += hos_headset_pads(&raw, s);", "return env ? !env_value_off(env) : menu != 0 || hos_headset_live();",
+has = ["controlled += hos_headset_pads(&raw, s);",
+       "    hos_pad_hook(connected, played, &buttons, stick);\n    /* (longshot) Third person's Move direction", "    if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())\n        hs_move_turn(stick, move_turn[0], move_turn[1]);",
+       "return env ? !env_value_off(env) : menu != 0 || hos_headset_live();",
        "hos_headset_rumble_side(dev, fmaxf(vibration_amp[dev][0], vibration_amp[dev][1]));",
        "hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);",
        "const int r2 = hos_headset_hookshot(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &fell);",

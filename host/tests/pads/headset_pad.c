@@ -2,6 +2,7 @@
    with no controller pressing nothing), a controller's aim as a pad's motion sensors (gravity at rest, a turn as its rate in
    the controller's own frame, the shorter way round, the smoothing), and the game's vibration as theirs. */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "c_check.h"
 #include "cut/headset_pad.inc"
@@ -19,6 +20,17 @@ static uint64_t bit(int pad) { return 1ULL << pad; }
 static void about(float x, float y, float z, float degrees, float q[4]) {
     const float h = degrees / 57.29578f / 2;
     q[0] = x * sinf(h), q[1] = y * sinf(h), q[2] = z * sinf(h), q[3] = cosf(h);
+}
+
+/* Move direction: the stick (x, y) turned by `degrees` (left positive), against what it should be, printed when not */
+static void turned_is(int32_t x, int32_t y, float degrees, int32_t want_x, int32_t want_y, const char *what) {
+    int32_t s[2] = {x, y};
+    const float r = degrees / 57.29578f;
+    hs_move_turn(s, degrees == 0 ? 1.0f : cosf(r), degrees == 0 ? 0.0f : sinf(r));
+    if (abs(s[0] - want_x) > 1 || abs(s[1] - want_y) > 1) {
+        fprintf(stderr, "FAIL %s: expected %d, %d, seen %d, %d\n", what, want_x, want_y, s[0], s[1]);
+        ls_failed = 1;
+    }
 }
 
 int main(void) {
@@ -233,6 +245,20 @@ int main(void) {
         CHECK(hs_zr_fell_with_source(&w, 0, F, 0, 1) == 1);
         CHECK(hs_zr_fell_with_source(&w, 1, F, 0, 1 | 1 << 16) == 0);   /* (both: XInput's twin of an SDL pad) */
         CHECK(hs_zr_fell_with_source(&w, 0, F, 0, 1 | 1 << 16) == 0);   /* (let go, both still there: a let-go) */
+    }
+    /* ---- Move direction: the left stick turned (x right, y forward; left positive) ---- */
+    {
+        turned_is(0, 32767, 90, -32767, 0, "forward turned 90 degrees left is full left");
+        turned_is(0, 32767, -90, 32767, 0, "forward turned 90 degrees right is full right");
+        turned_is(0, 20000, 180, 0, -20000, "half forward turned round is half back");
+        turned_is(10000, 0, 90, 0, 10000, "a little right turned 90 left is a little forward");
+        turned_is(0, 32767, 30, -16384, 28377, "forward turned 30 left keeps its length");
+        /* (a keyboard's corner, full on both axes, turned 45 left: straight left, held to the axis's range along its own way) */
+        turned_is(32767, 32767, 45, 0, 32767, "the corner turned 45 left is straight forward, at the edge");
+        turned_is(32767, 32767, 20, 15280, 32767,
+                  "the corner turned 20 left is shortened along its own way, not bent onto the edge");
+        /* (no turn: exactly as it was, -32768 too) */
+        turned_is(-32768, 1234, 0, -32768, 1234, "no turn leaves the stick exactly");
     }
     return LS_DONE();
 }

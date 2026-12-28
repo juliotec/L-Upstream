@@ -180,3 +180,16 @@ static inline float hs_rumble_amp(float game, int testing, float mod, int streng
     a *= (float)strength / 100.0f;
     return a < 0 ? 0 : a > 1 ? 1 : a;
 }
+
+/* Third person's Move direction (docs/dev/reference/headset.md#move-direction): the left stick (x right, y up, -32767 to
+   32767 an axis) turned by the turn whose cosine is c and sine s, left positive: its forward goes that far round to the
+   left, as the room's yaw does. A turned push past an axis's range is shortened along its own way, so its direction is
+   kept; c 1 and s 0 leave it exactly as it was */
+static inline void hs_move_turn(int32_t stick[2], float c, float s) {
+    if (c == 1.0f && s == 0.0f) return;
+    const double x = stick[0], y = stick[1];
+    double tx = x * c - y * s, ty = x * s + y * c;
+    const double most = fmax(fabs(tx), fabs(ty));
+    if (most > 32767.0) tx *= 32767.0 / most, ty *= 32767.0 / most;
+    stick[0] = (int32_t)lrint(tx), stick[1] = (int32_t)lrint(ty);
+}

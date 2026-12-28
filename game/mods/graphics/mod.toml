@@ -457,6 +457,27 @@ hideWhen = "headset == 0"
 abi = ["renderer", "host"]
 place = { tab = "graphics", section = "more", after = "headset" }
 
+# (Third person's movement direction: docs/dev/reference/headset.md#move-direction. The game moves Link by the view it
+# draws, the head's; the game's camera works out the left stick's turn to the way asked at each update
+# (game_core::camera::move_dir), the host turns the stick at each read (host/nn_hid.c npad_states), so a change shows at
+# once)
+[[settings]]
+id = "headset_move"
+type = "choice"
+options = [
+  { label = "Camera", hint = "The left stick moves Link by the game's camera." },
+  { label = "Headset", hint = "The left stick moves Link where you face." },
+  { label = "Controller", hint = "The left stick moves Link where your left controller points." },
+]
+default = 0
+label = "Move direction"
+help = "In Third person: which way the left stick's forward moves Link."
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1"
+abi = ["host"]
+place = { tab = "graphics", section = "more", after = "headset_view" }
+
 [[settings]]
 id = "ultrawide"
 hintWhen = [

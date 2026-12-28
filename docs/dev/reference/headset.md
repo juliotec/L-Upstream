@@ -159,6 +159,44 @@ play ends it at once. While it stands, the Detail mod's 30 s line ends with a ch
 model looks seen again, how many changed their steady size and how many their size by the game's own rule (its README
 says what each counts).
 
+### Move direction
+
+The game moves Link by the view it draws: with the head on camera zero his stick's forward is where the head looks
+(turn the head 90 degrees left, push forward, and he runs 90 degrees left of the game's camera), not where the game's
+camera points. The **Move direction** row (key `headset_move`, after View, shown with VR Headset on and View Third
+person) says which way it is. **Camera** (0, the default) is the game camera's own forward, as on a screen: the head's
+turn taken back. **Headset** (1) is where the player faces; **Controller** (2) where the left VR controller points (its
+aim pose, in the same room as the head), wherever the head looks. Yaw only: the heading on the room's floor, pitch and
+roll left out (looking down at Link's feet does not change it); within about 6 degrees of straight up or down there is
+none and the last holds. Read live.
+
+At each camera update of camera zero (`game/crates/game-core/src/camera/move_dir.rs`, from `head.rs`'s `on_view`, with
+the game's own matrix and the one drawn) the heading wanted is put on the game's camera as the head is (a turn about the
+room's up alone), and the stick's turn is the angle round the world's up from the drawn view's forward to that one
+(Camera's: to the game camera's own forward). It is handed to the host (`hos_headset_move`) with a time 250 ms on: each
+update asks again (an update that finds the head's own matrix asks for the last turn again, if it still may be), and
+where updates stop (a load, the title) the stick is as the game reads it by itself. Only with the head on camera zero
+(Third person with a pose; not in a movie, at the title, the file select or a load), the game's state play (no event:
+cutscenes and conversations, whose choices take the stick; not paused), no game menu up, and the player camera following
+Link (`camera.update`'s state 3 or 4: a first-person aim leaves it in another while the stick aims). Controller needs the
+left controller there and aimed; without it the stick is as the drawn view has it.
+
+The host turns the stick at each of the player's reads (`host/nn_hid.c npad_states`, `host/headset_pad.h hs_move_turn`):
+every source's left stick (a pad's, the VR controllers' as a pad, the keys', the control bridge's), after the free camera
+and the flight took theirs, not with Insert or a game menu up (`game_menu_screen_up`). It comes after the mods'
+controller (`hos_pad_hook`): the mods' reads, filters and transforms have the player's own stick, and a filter's draft is
+turned as the player's is. A push the turn takes past an axis's range is shortened along its own way. A recording
+records the turned stick; its playback is not turned again. None asked: one load.
+
+Lines: on a change, `camera: move direction: Headset: the stick by the head` (or `Camera: ... by the game's camera`,
+`Controller: ... by the left controller`, `Headset: the stick as the drawn view's: a menu is up`, `...: an event plays`,
+`...: paused`, `...: the camera does not follow Link`, `Controller: ...: no left controller`, `off: the View is not Third
+person`; a change at most once a second), and every 10 s while it turns `camera: move direction: Camera: the stick
+turned -90.0 degrees from the drawn view's, 600 updates` (with the heading in the room for Headset and Controller).
+
+The game's camera follows Link as it always does: running across its view swings it round behind him, and the head's
+view with it, as the game's camera does when the stick is pushed sideways.
+
 ## The controllers
 
 The headset's controllers are one more controller, beside the pads SDL and XInput read. `gpu/vk/vk_headset_controls.cpp`

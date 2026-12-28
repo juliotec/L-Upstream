@@ -170,15 +170,16 @@ pub fn benchmark_launch_conflicts(read: impl Fn(&str) -> Option<String>) -> Vec<
 }
 
 /// The Graphics and Display tabs' rows a benchmark preset's run leaves to the player: the screen and the device it runs
-/// on (a headset and its View), the HUD's placement, the benchmark's own rows. `quality_preset` is set to Custom, never its
-/// default (Auto (this PC) picks per PC).
-const NOT_STANDARD: [&str; 11] = [
+/// on (a headset, its View and Move direction), the HUD's placement, the benchmark's own rows. `quality_preset` is set to
+/// Custom, never its default (Auto (this PC) picks per PC).
+const NOT_STANDARD: [&str; 12] = [
     "fullscreen",
     "fullscreen_monitor",
     "fullscreen_mode",
     "gpu_device",
     "headset",
     "headset_view",
+    "headset_move",
     "custom_output_size",
     "output_res",
     "ultrawide",

@@ -1505,5 +1505,12 @@
   "Zora's Fountain": "조라의 샘",
   "Zora's River": "조라강",
   "Zora's Sapphire": "조라 사파이어",
-  "Kakariko Village (alternative)": "카카리코 마을 (다른 구역)"
+  "Kakariko Village (alternative)": "카카리코 마을 (다른 구역)",
+  "Move direction": "이동 방향",
+  "Camera": "카메라",
+  "Headset": "헤드셋",
+  "The left stick moves Link by the game's camera.": "왼쪽 스틱이 게임 카메라를 기준으로 링크를 움직입니다.",
+  "The left stick moves Link where you face.": "왼쪽 스틱이 바라보는 방향으로 링크를 움직입니다.",
+  "The left stick moves Link where your left controller points.": "왼쪽 스틱이 왼쪽 컨트롤러가 가리키는 방향으로 링크를 움직입니다.",
+  "In Third person: which way the left stick's forward moves Link.": "3인칭에서 왼쪽 스틱을 앞으로 밀 때 링크가 움직이는 방향."
 }

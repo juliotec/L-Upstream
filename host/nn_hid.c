@@ -2076,6 +2076,18 @@ static void npad_states(Ctx *c) {
     /* (the mods' controller, host/pad_mods.c: the player's read recorded, then the mods' filters, consumed buttons and
        presses; with no mod using input, one relaxed load) */
     hos_pad_hook(connected, played, &buttons, stick);
+    /* (longshot) Third person's Move direction (docs/dev/reference/headset.md#move-direction): the left stick turned from
+       the drawn view's way, which the game moves Link by (the head's), to the game camera's, the head's yaw alone or the
+       left VR controller's, as the game's camera worked it out at its last update
+       (host/headset_pad.c; none asked: one load). Every source's stick (a pad's, the VR controllers', the keys', the
+       bridge's), after the free camera and the flight took theirs and after the mods' controller, whose filters and reads
+       have the player's own stick and whose draft is turned as the player's is; before the recording, which keeps it
+       turned (a playback's recorded stick replaces this read's just below: never turned twice). Not with Insert or a game
+       menu up, whose stick is its own */
+    int hos_headset_move_now(float cs[2]);   /* (headset_pad.c) */
+    float move_turn[2];
+    if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())
+        hs_move_turn(stick, move_turn[0], move_turn[1]);
     /* (no stick direction bits 16-23 in the state: the game's own controllers take bits 16-19 as the D-pad, so the left
        stick pushed forward, bit 17, held one and A pressed while running forward did not roll. They work out the
        sticks' directions from the axes themselves) */

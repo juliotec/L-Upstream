@@ -154,6 +154,7 @@ typedef struct LsSettings {
     char gpu_device_id[LS_SETTINGS_ID_BYTES]; /* gpu_device (graphics: renderer, at the next start) */
     int32_t headset;                         /* headset (graphics: renderer, host, at the next start) */
     int32_t headset_view;                    /* headset_view (graphics: renderer, host) */
+    int32_t headset_move;                    /* headset_move (graphics: host) */
     int32_t ultrawide;                       /* ultrawide (graphics: renderer, host, at the next start) */
     int32_t lens_of_truth_eye;               /* lens_of_truth_eye (graphics: renderer, at the next start) */
     int32_t output_res_w;                    /* output_res (graphics: renderer, host, at the next start) */
@@ -501,6 +502,7 @@ typedef struct LsSettings {
     "gpu_device_id char 512\n" \
     "headset int32_t 0\n" \
     "headset_view int32_t 0\n" \
+    "headset_move int32_t 0\n" \
     "ultrawide int32_t 0\n" \
     "lens_of_truth_eye int32_t 0\n" \
     "output_res_w int32_t 0\n" \
@@ -841,6 +843,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(amd_anti_lag_2, "amd_anti-lag_2") \
     X(headset, "headset") \
     X(headset_view, "headset_view") \
+    X(headset_move, "headset_move") \
     X(ultrawide, "ultrawide") \
     X(lens_of_truth_eye, "lens_of_truth_eye") \
     X(handheld_profile, "handheld_profile") \

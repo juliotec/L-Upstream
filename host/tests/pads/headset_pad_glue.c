@@ -2,7 +2,7 @@
    sticks take the dead zone and Invert camera and lose to a pad pushed further; the right trigger's pull is the Hookshot's;
    the Aim hand's turn is read once a pose, over
    the poses' own times, and started again at a recentre or another hand; the vibration is asked again while it plays and
-   stopped once. */
+   stopped once; Move direction's turn holds until it lapses, and a hand's aim is handed out only while it is there. */
 #include <math.h>
 #include <string.h>
 #include "c_check.h"
@@ -320,6 +320,38 @@ int main(void) {
         set.headset = 1, have_pad = 0;
         CHECK(!hos_headset_gamepad());
         pad = keep, have_pad = had, set.headset = was;
+    }
+    /* ---- Move direction: the turn the camera asked for holds until it lapses; none asked, none; a hand's aim for game-core
+       only while that controller is there and aimed ---- */
+    {
+        float cs[2] = {9, 9};
+        CHECK(!hos_headset_move_now(cs));   /* (none asked yet) */
+        hos_headset_move(1.5707964f, glue_now + 250000000LL);
+        if (!hos_headset_move_now(cs) || fabsf(cs[0]) > 1e-6f || fabsf(cs[1] - 1) > 1e-6f) {
+            fprintf(stderr, "FAIL a turn of 90 degrees left asked: expected cos 0, sin 1, seen %g, %g\n", cs[0], cs[1]);
+            ls_failed = 1;
+        }
+        glue_now += 249000000LL;
+        CHECK(hos_headset_move_now(cs));   /* (still within its time) */
+        glue_now += 1000000LL;
+        if (hos_headset_move_now(cs)) fprintf(stderr, "FAIL a turn asked 250 ms ago: expected lapsed, seen still turning\n"), ls_failed = 1;
+        hos_headset_move(0.5f, glue_now + 250000000LL);
+        hos_headset_move(0, 0);
+        if (hos_headset_move_now(cs)) fprintf(stderr, "FAIL a turn taken back (none asked): expected none, seen one\n"), ls_failed = 1;
+        const LsVkHeadsetPad keep = pad;
+        const int had = have_pad;
+        float q[4] = {0};
+        have_pad = 1, pad.hand[0].active = pad.hand[0].aimed = 1;
+        about_y(90, pad.hand[0].aim);
+        CHECK(hos_headset_aim(0, q) && fabsf(q[1] - pad.hand[0].aim[1]) < 1e-6f && fabsf(q[3] - pad.hand[0].aim[3]) < 1e-6f);
+        pad.hand[0].aimed = 0;
+        if (hos_headset_aim(0, q)) fprintf(stderr, "FAIL the left controller not aimed: expected no aim, seen one\n"), ls_failed = 1;
+        pad.hand[0].aimed = 1, pad.hand[0].active = 0;
+        if (hos_headset_aim(0, q)) fprintf(stderr, "FAIL no left controller: expected no aim, seen one\n"), ls_failed = 1;
+        pad.hand[0].active = 1, have_pad = 0;
+        CHECK(!hos_headset_aim(0, q));
+        CHECK(!hos_headset_aim(2, q));
+        pad = keep, have_pad = had;
     }
     return LS_DONE();
 }

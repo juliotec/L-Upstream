@@ -2,6 +2,7 @@
    pads behind another window, frame-clock holds, toggles, the mouse's buttons, Npad states with buttons alone (#1253,
    #1306, #3334). input_background.cpp runs each case in a process of its own. */
 #include "gpu/vk/compat/longshot_env.h"
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
 #include "cut/hs_source.inc"   /* (headset_pad.h HS_SOURCE_*: read_input's record of where the input came from) */
 ;
+#include "cut/hs_move_turn.inc"   /* (headset_pad.h: Move direction's turn of the left stick) */
 #include "cut/input_hid_head.inc"
 #include "cut/input_attr.inc"
 #include "cut/input_api_sw_bind.inc"
@@ -243,8 +245,16 @@ int game_flight_shortcut_ready(void) { CHECK(!"unexpected cheat readiness query"
 uint64_t game_jump_button(void) { CHECK(!"unexpected Jump button query"); return 0; }
 /* (the Debug tab's Free camera, a game menu up, and that menu's 200 ms ending right after the next ask: free_camera_case) */
 static int free_camera_row, game_menu_up, game_menu_ending;
+/* (Move direction's turn the camera asked for, host/headset_pad.c: none unless move_direction_case asks one) */
+static int move_asked;
+static float move_cs[2];
+int hos_headset_move_now(float cs[2]) {
+    if (!move_asked) return 0;
+    cs[0] = move_cs[0], cs[1] = move_cs[1];
+    return 1;
+}
 int game_menu_screen_up(void) {
-    CHECK(free_camera_row && "unexpected game menu query: no flight here");
+    CHECK((free_camera_row || move_asked) && "unexpected game menu query: no flight here");
     const int up = game_menu_up;
     if (game_menu_ending) game_menu_up = 0;
     return up;
@@ -985,6 +995,37 @@ static void free_camera_case(void) {
     CHECK(free_camera_height == 0 && free_camera_axes == 0);
 }
 
+/* Third person's Move direction: with a turn asked (90 degrees left), the game is given the player's left stick turned
+   (forward full left, a little right a little forward), the right stick as it was; with a game menu up its stick is the
+   menu's, as pushed; with Insert up as pushed; a recording keeps the turned stick and its playback is not
+   turned again; none asked, as pushed and no menu asked about (move_asked 0: the stub's check) */
+static void move_direction_case(void) {
+    front = bridge_active = 1;
+    move_asked = 1, move_cs[0] = 0, move_cs[1] = 1;
+    bridge_buttons = 0, bridge_stick[0] = 0, bridge_stick[1] = 32767, bridge_stick[2] = 9000;
+    packet4(0, -32767, 0, 9000, 0);   /* forward: full left */
+    bridge_stick[0] = 12000, bridge_stick[1] = 0;
+    packet4(0, 0, 12000, 9000, 0);   /* a little right: a little forward */
+    game_menu_up = 1;   /* the pause menu up: as pushed */
+    packet4(0, 12000, 0, 9000, 0);
+    game_menu_up = 0, menu_open = 1;   /* the Insert menu up: the bridge's stick as pushed, never turned */
+    packet4(0, 12000, 0, 9000, 0);
+    menu_open = 0;
+    /* a recording keeps the stick turned, and its playback gives the game that, not turned again */
+    movie_active = 1;
+    bridge_stick[0] = 0, bridge_stick[1] = 32767;
+    packet4(0, -32767, 0, 9000, 0);
+    if (movie_pad.stick[0] != -32767 || movie_pad.stick[1] != 0)
+        fprintf(stderr, "FAIL the recording of forward turned 90 left: expected -32767, 0, seen %d, %d\n", movie_pad.stick[0],
+                movie_pad.stick[1]), exit(1);
+    movie_read = MOVIE_PLAY_PAD;
+    packet4(movie_pad.bits, -32767, 0, 9000, 0);
+    movie_read = MOVIE_MERGE, movie_active = 0;
+    move_asked = 0;   /* none asked: as pushed */
+    bridge_stick[0] = 12000, bridge_stick[1] = 0;
+    packet4(0, 12000, 0, 9000, 0);
+}
+
 /* With Mouse camera on Native, the camera's angles are the mouse's own, put back at every update, unless the player's
    right stick turns the camera (host/mouse_native.c hos_mouse_native_stick). Behind another window with Controller in
    background on, the pad's right stick reached the game but the native camera was never told, so it put its angles
@@ -1186,7 +1227,7 @@ static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"stick-directions", stick_directions_case}, {"background-stick", background_stick_case},
     {"background-stick-exclusive", background_stick_exclusive_case}, {"held-input", held_input_case},
     {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case}, {"touch-buttons", touch_buttons_case},
-    {"free-camera", free_camera_case}, {"popout", popout_case},
+    {"free-camera", free_camera_case}, {"popout", popout_case}, {"move-direction", move_direction_case},
 };
 int input_case(const char *name) {
     CHECK(!pads_in_background(NULL, 0));   /* out of the box: the window in front only */

@@ -351,6 +351,13 @@ int hos_headset_head(uint64_t *pose, float out[9]);
 /* host/rx_backend.c: the game's scene camera now copied for the GPU was drawn with pose (0: none, the game's own camera),
    and the projection's P00 and P11: the next present's picture is that pose's. */
 void hos_headset_drawn(uint64_t pose, float p00, float p11);
+/* host/headset_pad.c: a VR controller's aim now (hand 0 left, 1 right): its turn in the room (x y z w, the head's room:
+   -z the way it points) into out. 1 while that hand's controller is there and aimed, 0 none (no headset, no session). */
+int hos_headset_aim(int hand, float out[4]);
+/* host/headset_pad.c: Third person's Move direction (docs/dev/reference/headset.md#move-direction): the left stick the
+   game reads turned by `turn` radians (left positive: its forward that far round to the left) until `until_ns` (the
+   host's clock), 0 none. Each camera update asks again; the player's read turns it (host/nn_hid.c npad_states). */
+void hos_headset_move(float turn, int64_t until_ns);
 /* host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
    `volatile uint64_t`). */
 extern volatile uint64_t hos_wide_out;

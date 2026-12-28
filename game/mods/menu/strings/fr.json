@@ -1495,5 +1495,12 @@
   "Zora's Fountain": "Fontaine Zora",
   "Zora's River": "Rivière Zora",
   "Zora's Sapphire": "Saphir zora",
-  "Kakariko Village (alternative)": "Village de Cocorico (alternative)"
+  "Kakariko Village (alternative)": "Village de Cocorico (alternative)",
+  "Move direction": "Direction de déplacement",
+  "Camera": "Caméra",
+  "Headset": "Casque",
+  "The left stick moves Link by the game's camera.": "Le stick gauche déplace Link selon la caméra du jeu.",
+  "The left stick moves Link where you face.": "Le stick gauche déplace Link là où vous regardez.",
+  "The left stick moves Link where your left controller points.": "Le stick gauche déplace Link là où pointe votre manette gauche.",
+  "In Third person: which way the left stick's forward moves Link.": "En troisième personne : où le stick gauche vers l'avant déplace Link."
 }

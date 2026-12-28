@@ -151,6 +151,15 @@ pub fn pad_transform(t: Option<&crate::ffi::HosPadTransform>) {
     unsafe { crate::host::hos_pad_transform(at) }
 }
 
+/// Third person's Move direction (`hos_headset_move`, host/headset_pad.c): the left stick the game reads turned by
+/// `turn` radians (left positive: its forward that far round to the left) until `until_ns` (the host's clock); `None`,
+/// as read. The camera's updates ask again while they want it, so it lapses by itself when they stop.
+pub fn headset_move(turn: Option<(f32, i64)>) {
+    let (turn, until) = turn.unwrap_or((0.0, 0));
+    // SAFETY: plain values.
+    unsafe { crate::host::hos_headset_move(turn, until) }
+}
+
 /// The motion the game is handed now (`hos_pad_motion`): `None` while it is handed a controller lying still
 /// (Motion controls off, no controller with a gyroscope, the window behind another).
 #[must_use]

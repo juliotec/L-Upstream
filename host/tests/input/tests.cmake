@@ -1,5 +1,5 @@
 # The host's input checks (tests/README.md): the pads, keyboard and mouse as read_input routes them, the Npad states.
-ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS hs_source input_hid_head input_attr
+ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS hs_source hs_move_turn input_hid_head input_attr
         input_api_sw_bind input_api_pad input_api_keys input_sprint_blocked input_hid_state input_pad_player input_hid_read input_hid_npad input_glue
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -Wno-missing-field-initializers DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(left_stick SOURCES left_stick.c NO_DOCTEST CUTS input_left_stick WARN)

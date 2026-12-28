@@ -133,11 +133,12 @@ function wantKeys(page: string): string[] {
       continue;   // (the banner's power menu's)
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand" || e === "headset_view"
-      || declOf(e)?.hideWhen === "motion_style != 1" || (e === "keyboard_layout" && !keyboardRow))) {
+      || e === "headset_move" || declOf(e)?.hideWhen === "motion_style != 1"
+      || (e === "keyboard_layout" && !keyboardRow))) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
-      //  the Output resolution's row while it is Custom; Aim hand and View are shown with the VR Headset on, off in the
-      //  fake; the Custom gyro rows are hidden with Motion style at its default Original: their own tests; the Keyboard
-      //  layout is hidden off Windows, and drawn, so expected, on it)
+      //  the Output resolution's row while it is Custom; Aim hand, View and Move direction are shown with the VR Headset
+      //  on, off in the fake; the Custom gyro rows are hidden with Motion style at its default Original: their own tests;
+      //  the Keyboard layout is hidden off Windows, and drawn, so expected, on it)
       continue;
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
       out.push(e.own);
@@ -163,7 +164,8 @@ function wantSections(page: string): string[] {
     }
     // (as wantKeys: DLSS 5's rows, and a link shown with a row on, are not drawn in the fake: Neural Rendering is not)
     const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "dlss_pre_bloom" || e === "drs_min_scale"
-      || e === "headset_aim_hand" || e === "headset_view" || (e === "keyboard_layout" && !keyboardRow) : "link" in e && !!e.shownWith && !e.whateverValue;
+      || e === "headset_aim_hand" || e === "headset_view" || e === "headset_move" || (e === "keyboard_layout" && !keyboardRow)
+      : "link" in e && !!e.shownWith && !e.whateverValue;
     if (pending && !hidden && (typeof e !== "string" || declOf(e))) {
       out.push(pending);
       pending = null;
@@ -462,7 +464,7 @@ const PLACED: Record<string, readonly string[]> = {
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "variable_rate_shading", "vrs_focal_protection", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "fluid_simulation_off",
     "ground_mist_off", "> fog_settings",
-    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset", "headset_view",
+    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset", "headset_view", "headset_move",
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
   audio: [
@@ -714,11 +716,11 @@ export default {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || isPicked(d.key) || d.key === "dlss5" || d.key === "dlss_fg_through"
           || d.key === "dlss_pre_bloom" || d.key === "custom_output_size" || d.key === "headset_aim_hand"
-          || d.key === "headset_view" || (d.key === "keyboard_layout" && !keyboardRow)
+          || d.key === "headset_view" || d.key === "headset_move" || (d.key === "keyboard_layout" && !keyboardRow)
           || d.key === "save" || d.key === "restart" || d.key === "quit")
           continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom; Aim
-                      //  hand and View only with the VR Headset on; Keyboard layout only on Windows, where it is checked
-                      //  like the others)
+                      //  hand, View and Move direction only with the VR Headset on; Keyboard layout only on Windows, where
+                      //  it is checked like the others)
         const n = input(game, d.key);
         // (a slider with named values (presets) is a Choice of them and Custom)
         assert.equal(n.kind, d.presets ? "Choice" : INPUT[d.kind], `${d.key}'s input`);
@@ -1339,6 +1341,20 @@ export default {
     await reread(game);
     const keys = drawnKeys(game);
     assert.ok(keys.indexOf("headset_view") === keys.indexOf("headset") + 1, `VR Headset on: View after it: ${keys}`);
+  },
+
+  "Move direction: after View while View is Third person, gone with Screen in the room or VR Headset off": async (
+    game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    await showTab(game, TABS.findIndex((t) => t.key === "graphics"));
+    assert.ok(!drawnKeys(game).includes("headset_move"), `VR Headset off: no Move direction: ${drawnKeys(game)}`);
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    assert.ok(!drawnKeys(game).includes("headset_move"), `Screen in the room: no Move direction: ${drawnKeys(game)}`);
+    game.menu.setRow("headset_view", { value: 1 });
+    await reread(game);
+    const keys = drawnKeys(game);
+    assert.ok(keys.indexOf("headset_move") === keys.indexOf("headset_view") + 1, `Third person: Move direction after View: ${keys}`);
   },
 
   "DLSS 5: its settings link shows while DLSS 5 is shown and On, and opens its page, the preset at the top": async (

@@ -18,6 +18,8 @@
 //!
 //! - **Steady decisions**: while the head drives camera zero it asks for them ([`super::steady`]): model detail by
 //!   distance and the sun's nearest shadow map steady (the Detail and Shadows mods).
+//! - **Move direction**: the game moves Link by the view drawn, so with the head on it the stick follows the head; each
+//!   camera update works out the turn to the way the Move direction row asks ([`super::move_dir`]).
 //!
 //! With the View Screen in the room (or no headset) [`on_view`] and [`on_fill`] are one relaxed load each.
 
@@ -87,7 +89,7 @@ pub fn third_person() -> bool {
 /// Why the game's camera is drawn as it is now, though the View is Third person: a movie, the title or the file select, a
 /// map loading; `None` when the head may drive it: play, an event, the pause menu (the game's state's play, event and
 /// paused modes). A long event in which Link never updates for 90 s reads as the title there, and the head lets go.
-fn not_now() -> Option<&'static str> {
+fn not_now(mode: Option<crate::state::Mode>) -> Option<&'static str> {
     use crate::state::Mode;
     if crate::video::movie_playing() {
         return Some("a movie plays");
@@ -97,7 +99,7 @@ fn not_now() -> Option<&'static str> {
     if crate::menus::title_seen_ns().is_some_and(|t| seen.is_none_or(|s| t > s)) {
         return Some("the title");
     }
-    match crate::state::read().map(|s| s.mode) {
+    match mode {
         Some(Mode::Play | Mode::Paused | Mode::Movie) => None,
         Some(Mode::Loading) => Some("a map loads"),
         Some(Mode::Title) | None => Some("the title"),
@@ -259,13 +261,15 @@ pub fn on_view(view: u64) {
         if was {
             set_lens(None);
             super::steady::stop();
+            super::move_dir::stop("off: the View is not Third person");
             lock().why_not = "-";
         }
         return;
     }
     let out = view + crate::layout::debug::VIEW_MATRIX;
     let Some(game) = debug::read_matrix(out) else { return };
-    let why = not_now();
+    let mode = crate::state::read().map(|s| s.mode);
+    let why = not_now(mode);
     let head = if why.is_none() { host_sys::info::headset_head() } else { None };
     let before = newest(&lock());
     let (write, d) = decide(&game, head.as_ref(), before);
@@ -277,6 +281,14 @@ pub fn on_view(view: u64) {
     if asks_steady(&d) {
         super::steady::posed(now);
     }
+    // (the left stick's turn, from the view drawn to the way the Move direction row asks: when the site ran again over the
+    // head's matrix, which is no game camera, the turn worked out last is asked again if it still may be)
+    let views = match &write {
+        Some(m) => Some((&game, m)),
+        None if d.pose == 0 => Some((&game, &game)),
+        None => None,
+    };
+    super::move_dir::on_update(views, head.as_ref().filter(|_| d.pose != 0), mode, now);
     // (what the head does: when it changes, and every SAY_NS while it drives; said once the lock is let go)
     let why_not = why.unwrap_or(if d.pose != 0 { "" } else { "the headset gives no pose" });
     let mut say = Vec::new();

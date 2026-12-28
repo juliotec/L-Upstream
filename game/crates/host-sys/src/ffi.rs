@@ -270,6 +270,13 @@ unsafe extern "C" {
     /// host/rx_backend.c: the game's scene camera now copied for the GPU was drawn with pose (0: none, the game's own camera),
     /// and the projection's P00 and P11: the next present's picture is that pose's.
     pub fn hos_headset_drawn(pose: u64, p00: f32, p11: f32);
+    /// host/headset_pad.c: a VR controller's aim now (hand 0 left, 1 right): its turn in the room (x y z w, the head's room:
+    /// -z the way it points) into out. 1 while that hand's controller is there and aimed, 0 none (no headset, no session).
+    pub fn hos_headset_aim(hand: c_int, out: *mut f32) -> c_int;
+    /// host/headset_pad.c: Third person's Move direction (docs/dev/reference/headset.md#move-direction): the left stick the
+    /// game reads turned by `turn` radians (left positive: its forward that far round to the left) until `until_ns` (the
+    /// host's clock), 0 none. Each camera update asks again; the player's read turns it (host/nn_hid.c npad_states).
+    pub fn hos_headset_move(turn: f32, until_ns: i64);
     /// host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
     /// `volatile uint64_t`).
     pub static hos_wide_out: AtomicU64;
@@ -837,6 +844,8 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_headset_eye(_: *mut u32, _: *mut u32) -> c_int { 0 }
     pub unsafe extern "C" fn hos_headset_head(_: *mut u64, _: *mut f32) -> c_int { 0 }
     pub unsafe extern "C" fn hos_headset_drawn(_: u64, _: f32, _: f32) {}
+    pub unsafe extern "C" fn hos_headset_aim(_: c_int, _: *mut f32) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_headset_move(_: f32, _: i64) {}
     pub unsafe extern "C" fn hos_game_folder() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_saves_root() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_saves_profile(_: *const c_char) {}

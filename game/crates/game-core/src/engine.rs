@@ -285,6 +285,7 @@ fn on_save_pause_release(cx: &mut SiteCx<'_, '_>) -> i32 {
 /// both.
 fn on_camera_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     let camera = cx.guest().x(layout::MOUSE_CAMERA_REG);
+    crate::camera::move_dir::player_camera(camera);
     if !crate::camera::facing_hook(camera) {
         crate::camera::mouse::update(camera);
     }

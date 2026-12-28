@@ -1502,5 +1502,12 @@
   "Zora's Fountain": "卓拉之泉",
   "Zora's River": "卓拉河",
   "Zora's Sapphire": "卓拉藍寶石",
-  "Kakariko Village (alternative)": "卡卡利科村（備選）"
+  "Kakariko Village (alternative)": "卡卡利科村（備選）",
+  "Move direction": "移動方向",
+  "Camera": "鏡頭",
+  "Headset": "頭顯",
+  "The left stick moves Link by the game's camera.": "左搖桿按遊戲鏡頭移動林克。",
+  "The left stick moves Link where you face.": "左搖桿讓林克朝你面向的方向移動。",
+  "The left stick moves Link where your left controller points.": "左搖桿讓林克朝左手把所指的方向移動。",
+  "In Third person: which way the left stick's forward moves Link.": "第三人稱時：左搖桿向前推讓林克朝哪個方向移動。"
 }

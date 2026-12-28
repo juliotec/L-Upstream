@@ -1506,5 +1506,12 @@
   "Zora's Fountain": "Источник реки Зора",
   "Zora's River": "Река Зора",
   "Zora's Sapphire": "Сапфир зора",
-  "Kakariko Village (alternative)": "Деревня Какарико (альтернативная)"
+  "Kakariko Village (alternative)": "Деревня Какарико (альтернативная)",
+  "Move direction": "Направление движения",
+  "Camera": "Камера",
+  "Headset": "Гарнитура",
+  "The left stick moves Link by the game's camera.": "Левый стик двигает Линка относительно камеры игры.",
+  "The left stick moves Link where you face.": "Левый стик двигает Линка туда, куда вы смотрите.",
+  "The left stick moves Link where your left controller points.": "Левый стик двигает Линка туда, куда указывает левый контроллер.",
+  "In Third person: which way the left stick's forward moves Link.": "От третьего лица: куда левый стик вперёд двигает Линка."
 }

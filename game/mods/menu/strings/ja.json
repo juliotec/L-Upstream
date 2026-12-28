@@ -1502,5 +1502,12 @@
   "Zora's Fountain": "ゾーラの泉",
   "Zora's River": "ゾーラ川",
   "Zora's Sapphire": "ゾーラのサファイア",
-  "Kakariko Village (alternative)": "カカリコ村（別）"
+  "Kakariko Village (alternative)": "カカリコ村（別）",
+  "Move direction": "移動方向",
+  "Camera": "カメラ",
+  "Headset": "ヘッドセット",
+  "The left stick moves Link by the game's camera.": "左スティックでゲームのカメラを基準にリンクが動きます。",
+  "The left stick moves Link where you face.": "左スティックで向いている方向にリンクが動きます。",
+  "The left stick moves Link where your left controller points.": "左スティックで左コントローラーが指す方向にリンクが動きます。",
+  "In Third person: which way the left stick's forward moves Link.": "三人称で、左スティックを前に倒したときにリンクが動く方向。"
 }

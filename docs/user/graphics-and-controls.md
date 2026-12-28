@@ -143,6 +143,7 @@ preset.
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
 | | View | Screen in the room, Third person: how the game is shown in the headset (shown with VR Headset on; [Headset](advanced.md#headset)) | Screen in the room |
+| | Move direction | Camera, Headset, Controller: which way the left stick moves Link in Third person: by the game's camera, where you face, where your left controller points (shown with View Third person; [Headset](advanced.md#headset)) | Camera |
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |

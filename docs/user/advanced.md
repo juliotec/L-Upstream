@@ -89,6 +89,12 @@ the file select and loads stay on the screen. A change shows at once. While your
 stays steady as you look around (as Steady model detail does), and so does the sun's nearest shadow map (as Steady sun
 shadows' Always does, unless it is Off); your rows are not changed.
 
+**Move direction** (beside View, shown in Third person) says which way the left stick's forward moves Link. **Camera**
+(the default) moves him by the game's camera, as on a screen, wherever you look. **Headset** moves him where you face:
+turn your head and push forward, and he runs that way. **Controller** moves him where your left VR controller points.
+Only the turn left and right counts, not looking up or down. In menus, conversations, cutscenes and first-person aiming
+the stick is the game's as always. The game's camera still swings behind Link as he runs, and the view with it.
+
 **The picture's size** in Third person is the headset's own: at the start the game asks the runtime for its eye size and
 uses it as the Output resolution for that run (a Quest 3 on WiVRn: 2064x2160, a little taller than wide), so the picture
 around you and the game's window on your monitor both take that shape. It is not saved: the Output resolution row

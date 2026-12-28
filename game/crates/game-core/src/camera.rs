@@ -30,6 +30,7 @@ mod arrival;
 pub mod head;
 pub mod lens;
 pub mod mouse;
+pub mod move_dir;
 pub mod steady;
 pub mod turn;
 

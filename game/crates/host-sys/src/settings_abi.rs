@@ -147,6 +147,7 @@ pub const LAYOUT_TEXT: &str = concat!(
     "gpu_device_id char 512\n",
     "headset int32_t 0\n",
     "headset_view int32_t 0\n",
+    "headset_move int32_t 0\n",
     "ultrawide int32_t 0\n",
     "lens_of_truth_eye int32_t 0\n",
     "output_res_w int32_t 0\n",
@@ -516,6 +517,7 @@ pub struct LsSettings {
     pub gpu_device_id: [u8; 512],
     pub headset: i32,
     pub headset_view: i32,
+    pub headset_move: i32,
     pub ultrawide: i32,
     pub lens_of_truth_eye: i32,
     pub output_res_w: i32,
@@ -720,7 +722,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 333] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 334] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -857,6 +859,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 333] = [
     ("gpu_device", "gpu", &["renderer"], true),
     ("headset", "int", &["renderer", "host"], true),
     ("headset_view", "int", &["renderer", "host"], false),
+    ("headset_move", "int", &["host"], false),
     ("ultrawide", "aspect", &["renderer", "host"], true),
     ("lens_of_truth_eye", "int", &["renderer"], true),
     ("output_res", "size", &["renderer", "host"], true),
@@ -1206,6 +1209,7 @@ impl LsSettings {
             gpu_device_id: [0; 512],
             headset: 0,
             headset_view: 0,
+            headset_move: 0,
             ultrawide: 0,
             lens_of_truth_eye: 0,
             output_res_w: 0,
@@ -1550,6 +1554,7 @@ impl LsSettings {
             "gpu_device" => self.gpu_device = v,
             "headset" => self.headset = v,
             "headset_view" => self.headset_view = v,
+            "headset_move" => self.headset_move = v,
             "ultrawide" => self.ultrawide = v,
             "lens_of_truth_eye" => self.lens_of_truth_eye = v,
             "handheld_profile" => self.handheld_profile = v,
@@ -1891,6 +1896,7 @@ impl LsSettings {
             "gpu_device" => self.gpu_device,
             "headset" => self.headset,
             "headset_view" => self.headset_view,
+            "headset_move" => self.headset_move,
             "ultrawide" => self.ultrawide,
             "lens_of_truth_eye" => self.lens_of_truth_eye,
             "handheld_profile" => self.handheld_profile,
