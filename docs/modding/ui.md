@@ -1289,8 +1289,10 @@ them first: [features](api-guide.md#features-has-and-notavailableerror)).
   puts it above the spot).
 
 The game places every anchor each frame from where the map is drawn, with no script running: nothing renders again as
-the player scrolls or zooms. An anchor is hidden while its spot is off the map's visible area, on a page the map has not
-loaded, or on a floor it does not show. A mod's map roots place 512 anchors at most, the first in the tree's order. A
+the player scrolls or zooms. An anchor is hidden while its spot is off the map's visible area (on the pause map the
+area less the game's controls round it, on the minimap its window), on a page the map has not loaded, or on a floor
+it does not show. On a field minimap a spot over no map is hidden too, off its picture's opaque part, as a marker is:
+[the map](map.md#markers). A mod's map roots place 512 anchors at most, the first in the tree's order. A
 `MapAnchor` or `MapSide` outside a map root never shows.
 
 **`MapSide`**: its children as a panel over the pause map, docked inside the map's visible area against its right edge
@@ -1308,8 +1310,8 @@ pause-menu controls (the title, the button hints), which the game draws in one p
 point before the HUD is under the map itself. So a map root is drawn first of the mods' UI: over the World labels,
 under every HUD root, window and the Insert menu. It is kept off the game's controls by where it may draw: the map's
 visible area. On the pause map that is the map less the game's controls round it, each read from where the game draws
-it this frame: the floor list and the area's title (left), the item column (right), the pause menu's tab bar (top) and
-its button hints (bottom). The map's cursor keeps to the same area.
+it this frame: the floor list and the area's title (left), the item column and the World Map button (right), the pause
+menu's tab bar (top) and its button hints (bottom). The map's cursor keeps to the same area.
 
 **The map's cursor** is Longshot's own (the game's map has none): while a mod has it on (`cursor.enable()`,
 [map](map.md#the-cursor)) and the pause map is up, the UI draws its reticle where it is: a ring and a dot in the menu

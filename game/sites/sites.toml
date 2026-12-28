@@ -599,6 +599,33 @@ signature = "b9437008 7100011f/ffc003ff 5400000b/ff00001f"   # (ldr w8, [x0, #0x
 builds.e0f3ccfa = { fn = "f_80222cf0" }
 
 [[site]]
+name = "map.placeOffMap"
+engine = "hos_site_map_place_off_map"
+doc = "A place entry (w24 its index, x19 the icons) is about to be drawn: non-zero sends an off-map mod marker down the game's hidden path, the one a place not found yet takes (it hides the entry's part and places nothing)"
+at = "jump"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x19:ptr:icons", "w24:u32:index"]
+# e0f3ccfa: f_80222cf0, the place icons' update: at +0xbc, `cbz w8, +0x548` after the entry's name's first byte is
+# loaded (0: the update's fallback, which draws the entry in its slot); a name that does not look up ends at +0x3b0,
+# the hidden path a place not found yet takes.
+builds.e0f3ccfa = { fn = "f_80222cf0", within = "map.iconUpdate", offset = 0xbc, to = 0x3b0, guards = [
+    # (the registers the callback reads, set at the entry: x19 the icons (x0), x24 the index from 0, and w11 the
+    #  entries' stride, 0xc0, which the entry of an index is read by)
+    { offset = 0x4c, signature = "aa0003f3 aa1f03f8 52900015 5280180b" },
+    # (the entry of index w24 read from x19's place list, its capacity at +0x1e0 and its array at +0x1e8; its name's
+    #  first byte loaded into w8, then the `cbz w8` on it this site hooks: the branch's target (imm19) moves when the
+    #  game is rebuilt, its opcode and register do not, so it is masked)
+    { offset = 0x88, signature = "b941e268 f940f669 93407f17 3900c3ff 6b18011f 9a9f82e8 9b0b2508 f9401109 b980290a 8b0a0129 381ff13f f9401108 39400108 34000008/ff00001f" },
+    # (the loop's step: the entry count read again from x19, x24 one on, the stride set again)
+    { offset = 0xe04, signature = "b9837268 91000718 5280180b" },
+    # (the hidden path's head at +0x3b0: the slot of the index, kept to the slots' count, its part loaded. The
+    #  fallback's head at +0x548 shares the first five words and differs in the sixth.)
+    { offset = 0x3b0, signature = "b940e268 f9407669 eb08031f 9a9f3308 f8687920 f9401016" },
+] }
+
+[[site]]
 name = "map.placeListSize"
 engine = "hos_site_map_place_list_size"
 doc = "A map's place list is about to be allocated (mov w1, #0x780: ten entries): the callback sets w1 in its place"

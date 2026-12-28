@@ -768,6 +768,13 @@ pub fn panel_frame() -> Option<u64> {
     (screen != 0 && at != 0 && host_sys::time::now_ns() - at < 200_000_000).then_some(screen)
 }
 
+/// Notes a panel frame screen (and when), as [`tick`] does: for the map's tests of the area it keeps clear of.
+#[cfg(test)]
+pub(crate) fn note_panel_frame(screen: u64) {
+    PANEL_FRAME.store(screen, Ordering::Relaxed);
+    PANEL_FRAME_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
+}
+
 fn pause_screen() -> u64 {
     PAUSE_SCREEN.load(Ordering::Relaxed)
 }

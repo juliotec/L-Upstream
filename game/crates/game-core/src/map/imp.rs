@@ -5,11 +5,15 @@
 //!   icons read once, there, for that screen's icons object); `map.iconUpdate`, each drawn frame of a map, notes the
 //!   frame with two atomics and, only while a mod has markers or overrides or a screen still holds some ([`NEED`]),
 //!   takes the lock and writes what is due: the mods' markers into the place list when the page, the floor, the kind
-//!   or a layer changed, and the ticks' overrides when they or the page changed. The pools' sites grow the place list
-//!   and its slots as each map screen is made, only while [`set_marker_room`] is on. The overrides' sites
-//!   (`map.chestShown`, `map.chestDone`, `map.bossShown`, `map.tabletsShown`, `map.minimapTicks`, `map.placeShown`,
-//!   `map.totals*`) cost a relaxed load while nothing is overridden, and take no lock while the overrides stay as they
-//!   are. `navi.voiceTick` plays a line a mod asked for.
+//!   or a layer changed, and the ticks' overrides when they or the page changed; `map.placeOffMap`, for each place
+//!   entry the update draws, sends a mod marker whose centre is off the map down the game's own hidden path, the one
+//!   a place not found yet takes: off the rectangle the game keeps its own icons in, or on the minimap off what it
+//!   shows (the map's geometry read once an update, [`Engine::note_frame`]). The pools' sites
+//!   grow the place list and its slots as each map screen is made, only while [`set_marker_room`] is on. The
+//!   overrides' sites (`map.chestShown`, `map.chestDone`, `map.bossShown`, `map.tabletsShown`,
+//!   `map.minimapTicks`, `map.placeShown`, `map.totals*`) cost a relaxed load while nothing is overridden, and take
+//!   no lock while the overrides stay as they are.
+//!   `navi.voiceTick` plays a line a mod asked for.
 //! - **the main thread** (the services): everything else, reading the screens' memory and the state the sites keep,
 //!   never calling the game. With no consumer ([`set_consumers`]) and nothing of a mod's on, the frame's step is one
 //!   load.
@@ -61,7 +65,7 @@ const SCREENS: usize = 4;
 const OPEN_PRESENTS: i64 = 2;
 
 /// The sites the map's features need: all of them, or `available()` says no.
-const SITES: [&str; 3] = ["map.pageSetup", "map.pageLoaded", "map.iconUpdate"];
+const SITES: [&str; 4] = ["map.pageSetup", "map.pageLoaded", "map.iconUpdate", "map.placeOffMap"];
 /// The sites the markers' room needs.
 const POOL_SITES: [&str; 8] = [
     "map.placeListSize",
@@ -79,6 +83,7 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("map.pageSetup", on_page_setup),
     ("map.pageLoaded", on_page_loaded),
     ("map.iconUpdate", on_icon_update),
+    ("map.placeOffMap", on_place_off_map),
     ("map.placeListSize", on_place_list_size),
     ("map.placeListCount", on_place_list_count),
     ("map.placeSlotsSize", on_place_slots_size),
@@ -148,6 +153,8 @@ struct Engine {
     /// The pages' frames in the world, as the services gave them ([`set_page_frame`]): `None`, a page the maps' files
     /// have no frame of; a page not here is one not read yet.
     frames: HashMap<String, Option<PageFrame>>,
+    /// The field minimap pictures' opaque parts, as the services gave them ([`set_see_through`]), by picture.
+    see: HashMap<String, Arc<SeeThrough>>,
     last: HashMap<u8, Screen>,
     panes: HashMap<u64, HashMap<String, u64>>,
     /// The layouts whose panes were logged once ([`Engine::panes_note`]).
@@ -435,31 +442,49 @@ impl Engine {
     }
 
     fn placement(&mut self, kind: MapKind) -> Option<Placement> {
-        let hud = hud()?;
         let (m, screen, _) = self.to_hud(kind)?;
-        let names: &[&str] = if kind == MapKind::Minimap { &lm::MINIMAP_CLIPS } else { &lm::PAUSE_CLIPS };
-        let full = Rect { x: 0.0, y: 0.0, w: hud[0], h: hud[1] };
-        let clip = match self.panes_of(screen) {
-            Some(panes) => {
-                let rects: Vec<Rect> = names
-                    .iter()
-                    .filter_map(|n| panes.get(*n))
-                    .filter_map(|&p| game::pane(p))
-                    .filter_map(|p| geom::pane_rect(&p.m, p.size, hud))
-                    .collect();
-                rects.into_iter().try_fold(full, geom::intersect)
-            }
-            None => Some(full),
-        }?;
-        let clip = if kind == MapKind::Pause { self.pause_area(screen, hud, clip).0 } else { clip };
+        let (clip, _) = self.clip_of(screen, kind)?;
         Some(Placement { clip, origin: [m.tx, m.ty], scale: [m.a, m.d], alpha: game::alpha(screen) })
     }
 
-    /// The pause map's area: `clip` (its icons' clip, the whole screen) narrowed to its parchment ([`lm::PAUSE_AREA`])
-    /// and to the side of each of its own controls the map is on ([`lm::PAUSE_LEFT`] ...), those drawn; and what it
-    /// was narrowed by, for the log.
-    fn pause_area(&mut self, screen: u64, hud: [f32; 2], clip: Rect) -> (Rect, String) {
-        let Some(panes) = self.panes_of(screen) else { return (clip, "no panes".into()) };
+    /// The map's visible area, HUD pixels, on `screen` of `kind`, and whether a clip pane was read: its clip panes
+    /// intersected (a minimap's icons' and field's; a pause map's icons'), an empty rect when the panes read do not
+    /// overlap (nothing visible); the whole screen when no clip pane was read (#4229 F9: the map's surfaces and
+    /// conversions keep it). A pause map's is narrowed to the controls round it: the cursor, anchors and panels keep
+    /// to it, while the marker site judges by the rectangle in a place's slot ([`marker_off_map`]), and on the
+    /// minimap by this area too when it was read.
+    fn clip_of(&mut self, screen: u64, kind: MapKind) -> Option<(Rect, bool)> {
+        let hud = hud()?;
+        let names: &[&str] = if kind == MapKind::Minimap { &lm::MINIMAP_CLIPS } else { &lm::PAUSE_CLIPS };
+        let full = Rect { x: 0.0, y: 0.0, w: hud[0], h: hud[1] };
+        let rects: Vec<Rect> = self.panes_of(screen).map_or_else(Vec::new, |panes| {
+            names
+                .iter()
+                .filter_map(|n| panes.get(*n))
+                .filter_map(|&p| game::pane(p))
+                .filter_map(|p| geom::pane_rect(&p.m, p.size, hud))
+                .collect()
+        });
+        let read = !rects.is_empty();
+        // (#4229 F2: panes that do not overlap leave nothing visible: an empty area, which hides every marker on the
+        //  minimap; with no clip pane read the minimap has no view, and a marker is still judged by its slot's
+        //  rectangle)
+        let mut clip = full;
+        for r in rects {
+            clip = geom::intersect(clip, r).unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+        }
+        let clip = if kind == MapKind::Pause { self.pause_area(screen, hud, clip, false).0 } else { clip };
+        Some((clip, read))
+    }
+
+    /// The pause map's area: `clip` (its icons' clip) narrowed to a parchment the layout has ([`lm::PAUSE_AREA`])
+    /// and to the side of each of its own controls the map is on ([`lm::PAUSE_LEFT`] ...), those drawn; and, with
+    /// `note`, what it was narrowed by, for the log (never made on the drawing path). It is the area the cursor,
+    /// anchors and panels keep to; markers are not judged by it.
+    fn pause_area(&mut self, screen: u64, hud: [f32; 2], clip: Rect, note: bool) -> (Rect, Vec<String>) {
+        let Some(panes) = self.panes_of(screen) else {
+            return (clip, if note { vec!["no panes".into()] } else { Vec::new() });
+        };
         let rect = |name: &str| -> Option<Rect> {
             let &at = panes.get(name)?;
             if lm::PANE_FLAGS.read(at).is_none_or(|f| f & 1 == 0) {
@@ -475,7 +500,9 @@ impl Engine {
                 && let Some(i) = geom::intersect(out, r)
             {
                 out = i;
-                by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                if note {
+                    by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                }
             }
         }
         // (a control narrows the area only from its own side of the screen: a third of it in)
@@ -495,29 +522,30 @@ impl Engine {
                 };
                 if nx1 - nx0 >= hud[0] / 4.0 && ny1 - ny0 >= hud[1] / 4.0 {
                     out = Rect { x: nx0, y: ny0, w: nx1 - nx0, h: ny1 - ny0 };
-                    by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                    if note {
+                        by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                    }
                 }
             }
         }
         // (the pause menu's own, of the panel's frame (`MenuOverlay_00`), not this layout: its tab bar across the top and
         //  its button hints at the bottom)
-        let (top, bottom, menu_by) = self.menu_bars(hud);
+        let (top, bottom, menu_by) = self.menu_bars(hud, note);
         let (y0, y1) = (top.map_or(out.y, |t| out.y.max(t)), bottom.map_or(out.y + out.h, |b| (out.y + out.h).min(b)));
         if y1 - y0 >= hud[1] / 4.0 && (y0 != out.y || y1 != out.y + out.h) {
             out = Rect { x: out.x, y: y0, w: out.w, h: y1 - y0 };
             by.extend(menu_by);
         }
-        let note = if by.is_empty() { "nothing".to_owned() } else { by.join(", ") };
-        (out, note)
+        (out, by)
     }
 
     /// The pause menu's bars round the map, read from the panel's frame as it is drawn now ([`crate::menus::panel_frame`]):
     /// where its tab bar ends (the bottom of its drawn panes that span a third of the screen across from its top edge,
     /// in its top quarter; else its band as the menus' clicks measure it, [`tab_bar_bottom`]) and where its button hints
     /// start (the top of its guides shown in the bottom third, and of its drawn panes in the bottom quarter that reach the
-    /// bottom tenth: the hints' bar and their keys); with what each was read from, for the log. None of either while the
-    /// frame is not running.
-    fn menu_bars(&mut self, hud: [f32; 2]) -> (Option<f32>, Option<f32>, Vec<String>) {
+    /// bottom tenth: the hints' bar and their keys); with `note`, what each was read from, for the log. None of either
+    /// while the frame is not running.
+    fn menu_bars(&mut self, hud: [f32; 2], note: bool) -> (Option<f32>, Option<f32>, Vec<String>) {
         let Some(frame) = crate::menus::panel_frame() else { return (None, None, Vec::new()) };
         let (w, h) = (hud[0], hud[1]);
         let (mut top, mut bottom, mut by) = (None::<f32>, None::<f32>, Vec::new());
@@ -527,35 +555,45 @@ impl Engine {
             let r = Rect { x: a[0].min(b[0]), y: a[1].min(b[1]), w: (b[0] - a[0]).abs(), h: (b[1] - a[1]).abs() };
             if r.y + r.h / 2.0 > h * 2.0 / 3.0 {
                 bottom = Some(bottom.map_or(r.y, |v| v.min(r.y)));
-                by.push(format!("a hint {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                if note {
+                    by.push(format!("a hint {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                }
             }
         }
         if let Some(panes) = self.panes_of(frame) {
-            let mut bars: Vec<(String, Rect)> = panes
+            let mut bars: Vec<(&str, Rect)> = panes
                 .iter()
                 .filter(|(_, at)| lm::PANE_FLAGS.read(**at).is_some_and(|f| f & 1 != 0))
                 .filter_map(|(n, &at)| {
-                    Some((n.clone(), game::pane(at).and_then(|p| geom::pane_rect(&p.m, p.size, hud))?))
+                    Some((n.as_str(), game::pane(at).and_then(|p| geom::pane_rect(&p.m, p.size, hud))?))
                 })
                 .filter(|(_, r)| r.h < h / 4.0)
                 .collect();
-            bars.sort_by(|a, b| a.0.cmp(&b.0));
+            if note {
+                bars.sort_by_key(|(n, _)| *n);
+            }
             // (a bar pane drawn across the top's bottom, else the tab bar's band as the menus' clicks have it: its tabs
             //  are parts with no box of their own; at the bottom, every pane drawn there, the hints' keys too)
             for (n, r) in bars {
                 if r.w >= w / 3.0 && r.y <= h * 0.05 && r.y + r.h <= h / 4.0 {
                     top = Some(top.map_or(r.y + r.h, |v| v.max(r.y + r.h)));
-                    by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                    if note {
+                        by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                    }
                 } else if r.y + r.h >= h * 0.9 && r.y >= h * 3.0 / 4.0 {
                     bottom = Some(bottom.map_or(r.y, |v| v.min(r.y)));
-                    by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                    if note {
+                        by.push(format!("{n} {:.0},{:.0} {:.0}x{:.0}", r.x, r.y, r.w, r.h));
+                    }
                 }
             }
         }
         if top.is_none() {
             let y = tab_bar_bottom(hud);
             top = Some(y);
-            by.push(format!("the tab bar to {y:.0}"));
+            if note {
+                by.push(format!("the tab bar to {y:.0}"));
+            }
         }
         (top, bottom, by)
     }
@@ -616,7 +654,8 @@ impl Engine {
         }
         if kind == MapKind::Pause {
             let full = Rect { x: 0.0, y: 0.0, w: hud[0], h: hud[1] };
-            let (r, by) = self.pause_area(screen, hud, full);
+            let (r, by) = self.pause_area(screen, hud, full, true);
+            let by = if by.is_empty() { "nothing".to_owned() } else { by.join(", ") };
             out.push_str(&format!(", the area {:.0},{:.0} {:.0}x{:.0} by {by}", r.x, r.y, r.w, r.h));
             // (the pause menu's frame's panes too, once a layout: its tab bar's and its hints' names)
             if let Some(frame) = crate::menus::panel_frame() {
@@ -726,9 +765,17 @@ impl Engine {
             .collect()
     }
 
+    /// The icon update's work: the markers' list ([`Self::fill`]), then the map's geometry for the site that judges
+    /// each entry as the update draws it ([`Self::note_frame`]).
+    fn update(&mut self, icons: u64) -> Option<Arc<Vec<pictures::Job>>> {
+        let out = self.fill(icons);
+        self.note_frame(icons);
+        out
+    }
+
     /// The icon update's work on a screen: the mods' markers into its place list, the ticks' overrides. What it
     /// hands back is the pictures to bind (outside the lock: they call the game).
-    fn update(&mut self, icons: u64) -> Option<Arc<Vec<pictures::Job>>> {
+    fn fill(&mut self, icons: u64) -> Option<Arc<Vec<pictures::Job>>> {
         let i = self.screens.iter().position(|r| r.icons == icons)?;
         let screen = self.screens[i].screen;
         let kind = game::kind(screen)?;
@@ -868,6 +915,121 @@ impl Engine {
         self.need();
         Some(pics)
     }
+
+    /// Reads the map's geometry for the icon update about to draw `icons`' page, kept for the site that judges each
+    /// place entry as it is drawn ([`marker_off_map`]): a [`Frame`], and on a field minimap its picture's opaque part
+    /// ([`Self::see_of`]). Once an update, no entry's state kept. A screen with no marker entry in its place list
+    /// ([`Rec::used`]) has nothing to judge: the site answers the game's rule, and the geometry is not read (#4229 F3).
+    fn note_frame(&mut self, icons: u64) {
+        let screen = self.screens.iter().find(|r| r.icons == icons).filter(|r| r.used > 0).map(|r| r.screen);
+        let Some((screen, kind)) = screen.and_then(|s| Some((s, game::kind(s)?))) else {
+            FRAME.set(None);
+            SEE.set(None);
+            return;
+        };
+        let pane = game::map_to_pane(screen, icons);
+        // (the minimap shows less than the game keeps its icons in: its window, cut by its clip panes; a pause map
+        //  has no such part, the game drawing its own icons wherever its rectangle reaches)
+        let view = (kind == MapKind::Minimap)
+            .then(|| {
+                let (clip, _) = self.clip_of(screen, kind).filter(|&(_, read)| read)?;
+                let m = game::map_to_layout(screen, icons)?.then(&geom::layout_to_hud(hud()?));
+                Some((m, clip))
+            })
+            .flatten();
+        FRAME.set((pane.is_some() || view.is_some()).then_some(Frame { pane, view }));
+        SEE.set((kind == MapKind::Minimap).then(|| self.see_of(screen, icons)).flatten());
+    }
+
+    /// The opaque part of the picture the minimap `screen` shows, and map space onto the picture
+    /// ([`game::picture_uv`]), once it is read ([`set_see_through`]): on a field only, a dungeon's picture lying on a
+    /// parchment that fills the clip; and not on a mirrored world, whose picture's drawing is not read.
+    fn see_of(&self, screen: u64, icons: u64) -> Option<(Arc<SeeThrough>, geom::Affine)> {
+        if game::floor(icons).is_some() || lm::SCREEN_MIRRORED.read(screen) == Some(1) {
+            return None;
+        }
+        let see = self.see.get(&game::mini_picture(screen)?)?;
+        Some((Arc::clone(see), game::picture_uv(icons)?))
+    }
+
+    /// Whether a point `xz` of the page the screen of `kind` shows is over its map's picture: on a field minimap, not
+    /// over a see-through part of it ([`Self::see_of`]); true elsewhere, and while none is read.
+    fn pictured(&self, kind: MapKind, xz: [f32; 2]) -> bool {
+        let Some(r) = self.of(kind).filter(|_| kind == MapKind::Minimap) else { return true };
+        self.see_of(r.screen, r.icons).is_none_or(|(see, uv)| see.opaque(uv.apply(xz)))
+    }
+}
+
+/// The map's geometry as an icon update reads it for the marker site.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    /// Page map space to the icons' pane ([`game::map_to_pane`]), where the game's rectangle for its icons is.
+    pane: Option<geom::Affine>,
+    /// On a minimap, page map space to HUD pixels, and the area its clip panes show.
+    view: Option<(geom::Affine, Rect)>,
+}
+
+thread_local! {
+    /// The map's geometry for the icon update running on this thread ([`Engine::note_frame`]). `None`: no map read,
+    /// or none to read it from.
+    static FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
+    /// ... and on a field minimap its picture's opaque part, with map space onto the picture. `None`: none read.
+    static SEE: RefCell<Option<(Arc<SeeThrough>, geom::Affine)>> = const { RefCell::new(None) };
+}
+
+/// The place entry `index` of `icons`' place list, as the place update reads it: the entry at `index` when it is
+/// below the list's capacity ([`lm::ICONS_PLACE_CAP`], 0x1e0: the guard at f_80222cf0+0x88 is
+/// `ldr w8,[x19,#0x1e0]; ...; cmp w8,w24; csel x8,x23,xzr,hi; madd x8,x8,x11,x9`, so past it the game reads entry 0;
+/// the slot count at 0xe0 is the hidden path's, for the slot).
+fn place_entry(icons: u64, index: u32) -> Option<u64> {
+    let array = lm::ICONS_PLACES.read_ptr(icons)?;
+    let cap = lm::ICONS_PLACE_CAP.read(icons).unwrap_or(0);
+    let i = if index < cap { u64::from(index) } else { 0 };
+    Some(array + i * lm::PLACE_STRIDE)
+}
+
+/// Whether the place `id` is one of the mods' markers ([`MARKER_ID`]) whose centre the game would move, its spot in
+/// the icons' pane (`frame.pane`) off the rectangle the game keeps its icons in (`clamp`, [`game::place_clamp`]); or,
+/// on a minimap, off the area it shows (`frame.view`), or on a field one over a see-through texel of its picture
+/// (`see`: the picture's opaque part, and map space onto it), where no map is drawn. A marker is judged by its centre,
+/// as the game judges its own icons, so one whose centre is on the map is drawn whole, overhanging its edge. With no
+/// rectangle, view or picture read, the game's rule. The game's own places are never off it.
+fn marker_off_map(
+    id: u64,
+    spot: [f32; 2],
+    frame: Frame,
+    clamp: Option<[f32; 4]>,
+    see: Option<&(Arc<SeeThrough>, geom::Affine)>,
+) -> bool {
+    let moved = frame.pane.zip(clamp).is_some_and(|(m, [x0, y0, x1, y1])| {
+        let [x, y] = m.apply(spot);
+        x < x0 || x > x1 || y < y0 || y > y1
+    });
+    id & MARKER_ID_MASK == MARKER_ID
+        && (moved
+            || frame.view.is_some_and(|(m, clip)| !geom::inside(clip, m.apply(spot)))
+            || see.is_some_and(|(see, uv)| !see.opaque(uv.apply(spot))))
+}
+
+/// The site's answer for one place entry: what the place update does with it. A marker off the map is
+/// [`Answer::Hidden`] and everything else is [`Answer::Game`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    /// The game's own rule: its test of the entry's name decides (a named place is looked up; a marker, whose name is
+    /// empty, falls to the update's fallback).
+    Game,
+    /// The game's hidden path, the one a place not found yet takes: the entry's part is hidden and nothing is placed.
+    Hidden,
+}
+
+impl Answer {
+    /// The hook's answer: the jump taken for the hidden path.
+    fn hook(self) -> i32 {
+        match self {
+            Answer::Game => 0,
+            Answer::Hidden => 1,
+        }
+    }
 }
 
 /// The cursor's targets: the markers placed and the game's icons drawn, each where it is drawn (`m`: page to HUD), those
@@ -922,6 +1084,9 @@ pub fn take_changes() -> Vec<ScreenChange> {
                     {
                         out.push(ScreenChange { now: Screen { open: false, ..w.clone() }, was: Some(w) });
                     }
+                    // (#4229: the screen's record may still hold the markers it drew: recomputed, the icon update
+                    //  goes off with the screen instead of staying on until the next page load)
+                    e.need();
                 }
             }
         }
@@ -944,6 +1109,63 @@ pub fn set_page_frame(page: &str, frame: Option<PageFrame>) {
         }
         e.frames.insert(page.to_owned(), frame);
     });
+}
+
+/// A field minimap picture's opaque part, read (the services': decoded the first time the minimap shows it, each
+/// picture once a run, and kept for it): a marker whose centre is over a see-through texel of the picture the minimap
+/// shows is hidden. `None`: let go.
+pub fn set_see_through(picture: &str, see: Option<SeeThrough>) {
+    with(|e| match see {
+        Some(see) => {
+            e.see.insert(picture.to_owned(), Arc::new(see));
+        }
+        None => {
+            e.see.remove(picture);
+        }
+    });
+}
+
+/// A field minimap's picture as its screen shows it this frame: its opaque part, and map space onto it as fractions
+/// of the picture. A caller with many spots makes one and keeps it.
+#[derive(Clone)]
+pub struct FieldPicture {
+    see: Arc<SeeThrough>,
+    uv: geom::Affine,
+}
+
+impl FieldPicture {
+    /// Whether a point `xz` of the page is over the picture's opaque part.
+    #[must_use]
+    pub fn pictured(&self, xz: [f32; 2]) -> bool {
+        self.see.opaque(self.uv.apply(xz))
+    }
+}
+
+/// The picture the field minimap of `kind` shows, if any: what its opaque part keeps each spot to, read once for many
+/// spots.
+#[must_use]
+pub fn field_picture(kind: MapKind) -> Option<FieldPicture> {
+    if !available() {
+        return None;
+    }
+    with(|e| {
+        let r = e.of(kind).filter(|_| kind == MapKind::Minimap)?;
+        let (see, uv) = e.see_of(r.screen, r.icons)?;
+        Some(FieldPicture { see, uv })
+    })
+}
+
+/// The picture the minimap shows while it is on a field (a page with no floors): the one whose opaque part
+/// [`set_see_through`] takes.
+#[must_use]
+pub fn minimap_picture() -> Option<String> {
+    if !available() {
+        return None;
+    }
+    with(|e| {
+        let r = e.of(MapKind::Minimap)?;
+        game::floor(r.icons).is_none().then(|| game::mini_picture(r.screen)).flatten()
+    })
 }
 
 impl PageFrame {
@@ -1203,10 +1425,12 @@ pub fn game_icons(page: &str) -> Vec<GameIcon> {
 }
 
 impl Rec {
-    /// What the icon update changed in the game's own lists and has to put back once nothing asks for it (#4048: a
-    /// facility hidden by the last override, removed): markers written, ticks changed, places put away.
+    /// What the icon update changed in the game's own lists and has to keep going for until nothing asks for it
+    /// (#4048: a facility hidden by the last override, removed; #4229: marker entries parked at [`PUT_AWAY`], which the
+    /// site must go on hiding, or the game draws them clamped into their slot): marker entries in use ([`Rec::used`],
+    /// parked ones too), ticks changed, places put away.
     fn holds_game_state(&self) -> bool {
-        self.filled.is_some_and(|f| f.3 > 0) || !self.ticks.is_empty() || !self.places_hidden.is_empty()
+        self.used > 0 || !self.ticks.is_empty() || !self.places_hidden.is_empty()
     }
 }
 
@@ -1350,9 +1574,9 @@ pub fn to_screen(kind: MapKind, spot: &Spot) -> Option<[f32; 2]> {
         }
         let (m, _, _) = e.to_hud(kind)?;
         let at = m.apply(spot.xz);
-        // (only on the map's visible area, as the anchors are placed)
+        // (only on the map's visible area, as the anchors are placed, and on a field minimap's picture, as the markers)
         let p = e.placement(kind)?;
-        geom::inside(p.clip, at).then_some(at)
+        (geom::inside(p.clip, at) && e.pictured(kind, spot.xz)).then_some(at)
     })
 }
 
@@ -1459,7 +1683,10 @@ fn cursor_step(e: &mut Engine) {
     }
     let open = e.screen(MapKind::Pause).is_some_and(|s| s.open && s.view == MapView::Area);
     let clip = if open { e.placement(MapKind::Pause).map(|p| p.clip) } else { None };
-    let Some(clip) = clip else {
+    // (#4229 F3: disjoint clip panes read as an empty area, not none: nothing is visible, so the cursor is hidden as
+    //  with no map, rather than clamped to the area's corner (0, 0) and shown over an invisible map. `clip_of` tells
+    //  the place site an area read from none; on the minimap an empty area hides every marker.)
+    let Some(clip) = clip.filter(|c| c.w > 0.0 && c.h > 0.0) else {
         e.cursor.hide();
         return;
     };
@@ -1720,6 +1947,10 @@ fn on_page_loaded(cx: &mut SiteCx<'_, '_>) -> i32 {
 fn on_icon_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     let icons = cx.guest().x(0);
     note_drawn(icons);
+    // (the place update judges by this update's geometry only: [`Engine::note_frame`] sets it again below, or it
+    // stays none, and the site answers the game's rule: a frame of another screen is never used)
+    FRAME.set(None);
+    SEE.set(None);
     let mut floor = FLOOR_ASK.load(Ordering::Relaxed);
     if floor != NO_FLOOR
         && host_sys::time::present_count() - FLOOR_ASKED_AT.load(Ordering::Relaxed) > FLOOR_ASK_PRESENTS
@@ -1752,6 +1983,36 @@ fn on_icon_update(cx: &mut SiteCx<'_, '_>) -> i32 {
         pictures::bind(cx.guest(), icons, &pics);
     }
     0
+}
+
+/// `map.placeOffMap` (jump, at the place update's test of a place's name): the `index`th place entry of
+/// `icons`' place list is about to be drawn: [`Answer::Hidden`] sends an off-map mod marker down the game's own hidden
+/// path, the one a place not found yet takes (`0x802230a0`: it hides the entry's part and places nothing, the other
+/// entries drawn as before); the game's own places, and markers on the map, take the game's branch.
+fn on_place_off_map(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !NEED.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let g = cx.guest();
+    let (icons, index) = (g.x(lm::PLACE_ICONS_REG), g.w(lm::PLACE_INDEX_REG));
+    SEE.with_borrow(|see| off_map_answer(icons, index, FRAME.get(), see.as_ref())).hook()
+}
+
+/// The site's answer for the entry `index` of `icons`' place list, with the map's geometry as the update read it
+/// (`frame`; `None`: not read, so the game's rule; `see`, a field minimap's picture's opaque part): [`Answer::Hidden`]
+/// for a mod marker off the map ([`marker_off_map`]), [`Answer::Game`] for everything else.
+fn off_map_answer(
+    icons: u64,
+    index: u32,
+    frame: Option<Frame>,
+    see: Option<&(Arc<SeeThrough>, geom::Affine)>,
+) -> Answer {
+    let Some(frame) = frame else { return Answer::Game };
+    let Some(entry) = place_entry(icons, index) else { return Answer::Game };
+    let (Some(id), Some(x), Some(z)) = (lm::SPOT_ID.read(entry), lm::SPOT_X.read(entry), lm::SPOT_Z.read(entry)) else {
+        return Answer::Game;
+    };
+    if marker_off_map(id, [x, z], frame, game::place_clamp(icons, index), see) { Answer::Hidden } else { Answer::Game }
 }
 
 /// The map screens are made with room for the mods' markers ([`set_marker_room`]).
@@ -1968,10 +2229,19 @@ fn on_totals(cx: &mut SiteCx<'_, '_>) -> i32 {
 mod tests {
     use super::*;
 
+    /// Tests here share the engine's globals (the HUD's size, `NEED`, `SEEN`, the floor asked, the engine itself)
+    /// and run on threads of their own: one test at a time.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The pause map's area ends at the tab bar's band, a twelfth of the picture down: 60 px at 720p, 90 at 1080p,
     /// the same on a wider picture (the layout fits by its height).
     #[test]
     fn the_tab_bar_ends_a_twelfth_down_on_every_picture() {
+        let _g = serial();
         assert!((tab_bar_bottom([1280.0, 720.0]) - 60.0).abs() < 1e-3);
         assert!((tab_bar_bottom([1920.0, 1080.0]) - 90.0).abs() < 1e-3);
         assert!((tab_bar_bottom([2560.0, 1080.0]) - 90.0).abs() < 1e-3);
@@ -1979,6 +2249,7 @@ mod tests {
 
     #[test]
     fn every_callback_names_a_site() {
+        let _g = serial();
         for (site, _) in ENGINE_CALLBACKS {
             assert!(game_sites::SiteId::by_name(site).is_some(), "{site}");
         }
@@ -1987,8 +2258,42 @@ mod tests {
         }
     }
 
+    /// #4229: the map has a site of its own that sends an off-map marker down the game's hidden path: the place
+    /// update's test of a place's name, with the engine's callback installed for it.
+    #[test]
+    fn the_map_has_the_site_that_hides_an_off_map_marker() {
+        let _g = serial();
+        let site = "map.placeOffMap";
+        assert!(SITES.contains(&site), "the map's features need {site}");
+        assert!(ENGINE_CALLBACKS.iter().any(|(n, _)| *n == site), "the map's callbacks list {site}");
+        assert!(game_sites::SiteId::by_name(site).is_some(), "{site} is a site of the tables");
+        assert!(crate::engine::callbacks().iter().any(|c| c.site == site), "{site} has its engine callback");
+    }
+
+    /// #4229: the site's row names the registers its callback reads (x19 the icons, w24 the index), and the callback
+    /// reads them by the layout's constants: a row and a callback that drift apart would read another entry.
+    #[test]
+    fn the_off_map_sites_registers_are_the_ones_the_callback_reads() {
+        let _g = serial();
+        let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sites/sites.toml"));
+        let start = text.find("name = \"map.placeOffMap\"").expect("map.placeOffMap's row");
+        let row = &text[start..];
+        let row = &row[..row.find("\n[[").unwrap_or(row.len())];
+        let args = row.lines().find_map(|l| l.trim().strip_prefix("args = ")).expect("the row's args");
+        let regs: Vec<(char, usize)> = args
+            .split('"')
+            .filter(|a| a.contains(':'))
+            .map(|a| {
+                let (r, _) = a.split_once(':').expect("a register and its kind");
+                (r.chars().next().expect("a register's letter"), r[1..].parse().expect("its number"))
+            })
+            .collect();
+        assert_eq!(regs, [('x', lm::PLACE_ICONS_REG), ('w', lm::PLACE_INDEX_REG)], "the row's registers: {args}");
+    }
+
     #[test]
     fn an_override_of_a_placement_wins_over_its_kind() {
+        let _g = serial();
         let mut o = Overrides::default();
         o.screens[0].kinds.insert(kind_key(GameIconKind::Chest), (Show::Never, None));
         o.screens[0].placements.insert(0x12, (Show::Always, Some(true)));
@@ -2001,6 +2306,7 @@ mod tests {
 
     #[test]
     fn only_what_a_site_draws_is_said_overridden() {
+        let _g = serial();
         let mut o = Overrides::default();
         for k in [GameIconKind::Tablet, GameIconKind::Facility, GameIconKind::Skull, GameIconKind::Boss] {
             o.screens[0].kinds.insert(kind_key(k), (Show::Never, Some(true)));
@@ -2019,6 +2325,7 @@ mod tests {
     /// An override for one screen is drawn on that screen only; one for both, on each (#4048).
     #[test]
     fn a_place_put_away_keeps_the_icon_update_on_until_it_is_back() {
+        let _g = serial();
         let mut r = Rec::default();
         assert!(!r.holds_game_state());
         r.places_hidden.insert(0x40, [1.0, 2.0]);
@@ -2040,7 +2347,7 @@ mod tests {
     /// not open, though its icons still update; the pause map is not judged by them.
     #[test]
     fn a_minimap_the_game_hides_is_not_open() {
-        let _one = lock(&SEEN_TESTS);
+        let _g = serial();
         const MINI: u64 = 0x8a10_0000;
         const MINI_ICONS: u64 = 0x8a20_0000;
         const PAUSE: u64 = 0x8a30_0000;
@@ -2072,10 +2379,15 @@ mod tests {
 
     const MAP_CLASS: u64 = 0x8f00_0000;
 
-    /// An engine with a minimap in the stand-in's memory, on a 3840 x 2160 picture: its icons placed by a pane of
-    /// scale 1, and its layout's panes `clips`, each a name, its scale and the HUD rect it is drawn at with a scale of
-    /// 1 (left, top, width, height).
+    /// An engine with a minimap in the stand-in's memory: [`fake_map`] of [`MapKind::Minimap`].
     fn fake_minimap(clips: &[(&str, f32, [f32; 4])]) -> Engine {
+        fake_map(MapKind::Minimap, clips)
+    }
+
+    /// An engine with a map screen of `kind` in the stand-in's memory, on a 3840 x 2160 picture: its icons placed by
+    /// a pane of scale 1, and its layout's panes `clips`, each a name, its scale and the HUD rect it is drawn at with
+    /// a scale of 1 (left, top, width, height), drawn (a pane's flags, bit 0).
+    fn fake_map(kind: MapKind, clips: &[(&str, f32, [f32; 4])]) -> Engine {
         const SCREEN: u64 = 0x8e10_0000;
         const ICONS: u64 = 0x8e20_0000;
         const PARENT: u64 = 0x8e30_0000;
@@ -2086,7 +2398,7 @@ mod tests {
         const PANES: u64 = 0x8e80_0000;
         host_sys::fake::reset();
         set_hud_size(lm::CANVAS);
-        fake_screen(SCREEN, MapKind::Minimap, ICONS);
+        fake_screen(SCREEN, kind, ICONS);
         for (at, size) in [
             (ICONS, 0x500),
             (PARENT, 0x100),
@@ -2126,16 +2438,53 @@ mod tests {
             host_sys::fake::write_u64(NAMES + 8 * i, text);
             let centre = [x + w / 2.0 - lm::CANVAS[0] / 2.0, lm::CANVAS[1] / 2.0 - (y + h / 2.0)];
             pane(PANES + lm::PANE_STRIDE * i, *scale, centre, [*w, *h]);
+            // (drawn, as the game's panes on screen are: the pause map's area is narrowed by its drawn ones)
+            let _ = lm::PANE_FLAGS.write(PANES + lm::PANE_STRIDE * i, 1);
         }
         let mut e = Engine::default();
         e.screens.push(Rec { screen: SCREEN, icons: ICONS, ..Rec::default() });
         e
     }
 
+    /// A pause menu panel frame screen (`MenuOverlay_00`, [`crate::menus::note_panel_frame`]) at `frame`, with a
+    /// layout of `panes`: each a name and the HUD rect it is drawn at with a scale of 1 (3840 x 2160), drawn.
+    fn fake_panel_frame(frame: u64, panes: &[(&str, [f32; 4])]) -> u64 {
+        const LAYOUT: u64 = 0x8ed1_0000;
+        const TABLE: u64 = 0x8ed2_0000;
+        const RES: u64 = 0x8ed3_0000;
+        const NAMES: u64 = 0x8ed4_0000;
+        const FIRST: u64 = 0x8ed5_0000;
+        for (at, size) in
+            [(frame, 0x100), (LAYOUT, 0x100), (TABLE, 0x200), (RES, 0x100), (NAMES, 0x1000), (FIRST, 0x1000)]
+        {
+            host_sys::fake::map(at, size);
+        }
+        let _ = lm::SCREEN_LAYOUT.write(frame, LAYOUT);
+        let _ = lm::LAYOUT_TABLE.write(LAYOUT, TABLE);
+        let _ = lm::TABLE_RES.write(TABLE, RES);
+        let _ = lm::TABLE_FIRST_PANE.write(TABLE, FIRST);
+        let _ = lm::TABLE_COUNT.write(TABLE, u16::try_from(panes.len()).expect("a few panes"));
+        let _ = lm::RES_PANE_NAMES.write(RES, NAMES);
+        for (i, (name, [x, y, w, h])) in (0u64..).zip(panes) {
+            let text = NAMES + 0x100 + 0x40 * i;
+            host_sys::fake::write(text, format!("{name}\0").as_bytes());
+            host_sys::fake::write_u64(NAMES + 8 * i, text);
+            let centre = [x + w / 2.0 - lm::CANVAS[0] / 2.0, lm::CANVAS[1] / 2.0 - (y + h / 2.0)];
+            let mut f = [0.0f32; lm::PANE_TRANSFORM_FLOATS + 2];
+            (f[0], f[4], f[9], f[10]) = (1.0, 1.0, centre[0], centre[1]);
+            (f[lm::PANE_TRANSFORM_FLOATS], f[lm::PANE_TRANSFORM_FLOATS + 1]) = (*w, *h);
+            let bytes: Vec<u8> = f.iter().flat_map(|v| v.to_le_bytes()).collect();
+            host_sys::fake::write(FIRST + lm::PANE_STRIDE * i + lm::PANE_TRANSFORM, &bytes);
+            let _ = lm::PANE_FLAGS.write(FIRST + lm::PANE_STRIDE * i, 1);
+        }
+        frame
+    }
+
     /// A dungeon's minimap is the square its icons are clipped to, drawn by the game to its corners: a spot in a
     /// corner is on it.
     #[test]
     fn a_spot_in_a_dungeon_minimaps_corner_is_on_it() {
+        let _g = serial();
         let mut e = fake_minimap(&[
             ("S_MapIcon_00", 1.0, [3181.0, 1495.0, 550.0, 550.0]),
             ("S_FieldMini_00", 0.0, [2832.0, 1374.0, 960.0, 960.0]),
@@ -2152,6 +2501,7 @@ mod tests {
     /// one, narrows nothing.
     #[test]
     fn a_field_minimap_is_its_fields_area_to_its_corners() {
+        let _g = serial();
         let mut e = fake_minimap(&[
             ("S_MapIcon_00", 1.0, [1392.0, -66.0, 3840.0, 3840.0]),
             ("S_FieldMini_00", 1.0, [2832.0, 1374.0, 960.0, 960.0]),
@@ -2163,10 +2513,549 @@ mod tests {
         assert!(geom::inside(p.clip, [3778.0, 2146.0]), "its bottom-right corner, at the picture's edge");
     }
 
+    /// The game's own place entries a page's icons are made with, below the mods' markers.
+    const GAME_PLACES: u64 = 10;
+    /// The place entries and slots a map screen has room for (the game's and the mods').
+    const MAP_ROOM: u32 = 522;
+
+    /// The #4229 tests' page: the icons' pane reaching past the field's visible strip.
+    const TALL_PAGE: [(&str, f32, [f32; 4]); 2] = [
+        ("S_MapIcon_00", 1.0, [1392.0, -66.0, 3840.0, 3840.0]),
+        ("S_FieldMini_00", 1.0, [2832.0, 1374.0, 960.0, 960.0]),
+    ];
+
+    /// #4229's screen: a `kind` map on the fake `clips`, its place list in the stand-in's memory (the game's 10
+    /// places, room for 522), and a layer of markers at `spots` on page "P". The engine, its icons object, and where
+    /// the first marker after the game's places is written.
+    fn marker_map(kind: MapKind, clips: &[(&str, f32, [f32; 4])], spots: &[[f32; 2]]) -> (Engine, u64, u64) {
+        const PLACES: u64 = 0x9100_0000;
+        let mut e = fake_map(kind, clips);
+        // (the stand-in's build places the map's sites, and the map's pools: the markers' room)
+        host_sys::fake::set_build("t", "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348");
+        host_sys::fake::map(PLACES, (u64::from(MAP_ROOM) * lm::PLACE_STRIDE) as usize);
+        let icons = e.screens[0].icons;
+        let _ = lm::ICONS_PLACES.write(icons, PLACES);
+        let _ = lm::ICONS_PLACE_CAP.write(icons, MAP_ROOM);
+        let _ = lm::ICONS_PLACE_SLOT_COUNT.write(icons, MAP_ROOM);
+        let _ = lm::ICONS_PLACE_COUNT.write(icons, i32::try_from(GAME_PLACES).unwrap());
+        let mut store = layers::Store::default();
+        let list: Vec<_> = spots
+            .iter()
+            .enumerate()
+            .map(|(n, &xz)| {
+                let mut m = layers::tests_marker(&format!("m{n}"));
+                m.spot.xz = xz;
+                m
+            })
+            .collect();
+        store.set(&LayerKey { owner: 1, name: "l".into(), order: 0 }, list).unwrap();
+        e.pages = Arc::new(store.pages());
+        e.screens[0].page = "P".to_owned();
+        e.screens[0].game_places = GAME_PLACES;
+        (e, icons, PLACES + GAME_PLACES * lm::PLACE_STRIDE)
+    }
+
+    /// Where the `n`th marker after the game's places is written, `first` being its 0th as `marker_map` gives it.
+    fn marker_spot(first: u64, n: u64) -> Option<[f32; 2]> {
+        let at = first + n * lm::PLACE_STRIDE;
+        Some([lm::SPOT_X.read(at)?, lm::SPOT_Z.read(at)?])
+    }
+
+    /// The geometry the site judges by, as the icon update of `icons` read it.
+    fn frame(e: &mut Engine, icons: u64) -> Option<Frame> {
+        e.update(icons);
+        FRAME.get()
+    }
+
+    /// #4229: on a tall narrow page the icons' pane (`S_MapIcon_00`) reaches past the field's visible strip
+    /// (`S_FieldMini_00`): a marker scrolled off the strip is sent down the game's hidden path, and one on it is
+    /// drawn. A marker is judged by its centre, as the map anchors are.
+    #[test]
+    fn a_marker_scrolled_off_the_minimap_is_hidden() {
+        let _g = serial();
+        let (mut e, icons, first) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 50.0], [300.0, 150.0]]);
+        // (3.2 px a metre, the HUD 3840 x 2160: [300, 50] is at 2880, 1240, above the field's pane; [300, 150] at
+        //  2880, 1560, on it)
+        let frame = frame(&mut e, icons);
+        assert_eq!(off_map_answer(icons, marker(0), frame, None), Answer::Hidden, "off the visible map: hidden");
+        assert_eq!(off_map_answer(icons, marker(1), frame, None), Answer::Game, "on it: drawn");
+        assert_eq!(marker_spot(first, 0), Some([300.0, 50.0]), "its spot kept: the game clamps a place it draws");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: a field's minimap picture is see-through round the area's map (Sacred Forest Meadow's is a strip): a
+    /// marker on the strip whose centre is over a see-through texel of the picture the minimap shows is hidden, one
+    /// over its opaque part, or within the margin round it, drawn; on a mirrored world, whose picture's drawing is not
+    /// read, the clip alone judges.
+    #[test]
+    fn a_marker_over_the_field_pictures_see_through_part_is_hidden() {
+        const NAME: u64 = 0x8ea0_0000;
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[-120.0, 0.0], [-30.0, 0.0], [75.0, 0.0]]);
+        let screen = e.screens[0].screen;
+        // (the picture's middle on the strip's: its 300 m over the strip's 960 px at 3.2 px a metre)
+        let parent = lm::ICONS_PLACE_PARENT.read_ptr(icons).expect("the icons' pane");
+        let mut m = [0.0f32; lm::PANE_TRANSFORM_FLOATS];
+        (m[0], m[4], m[9], m[10]) = (1.0, 1.0, 1392.0, -774.0);
+        host_sys::fake::write(parent + lm::PANE_TRANSFORM, &m.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+        host_sys::fake::map(NAME, 0x40);
+        host_sys::fake::write(NAME, b"Mini_P_00\0");
+        let _ = lm::SCREEN_MINI_PICTURE.write(screen, NAME);
+        // (64 x 1, its first 16 texels opaque: the markers at its texels 6, 25 (in the margin round them) and 48)
+        let rgba: Vec<u8> = (0..64).flat_map(|x| [0, 0, 0, if x < 16 { 255 } else { 0 }]).collect();
+        let see = SeeThrough::from_rgba(64, 1, &rgba, 128).expect("a 64 x 1 picture");
+        e.see.insert("Mini_P_00".to_owned(), Arc::new(see));
+        let answers = |e: &mut Engine| {
+            let frame = frame(e, icons);
+            SEE.with_borrow(|see| [0, 1, 2].map(|n| off_map_answer(icons, marker(n), frame, see.as_ref())))
+        };
+        assert_eq!(answers(&mut e), [Answer::Game, Answer::Game, Answer::Hidden], "over no map: hidden");
+        // (toScreen and the map anchors keep to the same)
+        let pictured = |e: &Engine, kind| [-120.0, -30.0, 75.0].map(|x| e.pictured(kind, [x, 0.0]));
+        assert_eq!(pictured(&e, MapKind::Minimap), [true, true, false]);
+        assert_eq!(pictured(&e, MapKind::Pause), [true; 3], "no pause map shown: none judged");
+        let _ = lm::SCREEN_MIRRORED.write(screen, 1);
+        assert_eq!(answers(&mut e), [Answer::Game; 3], "mirrored: all on the strip");
+        assert_eq!(pictured(&e, MapKind::Minimap), [true; 3]);
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: `to_screen` keeps a spot to the field picture as the markers do (not only to the clip), and
+    /// `minimap_picture` names the picture the minimap shows, on a field only: a dungeon's picture fills the clip and
+    /// is not read.
+    #[test]
+    fn a_spot_over_the_field_pictures_see_through_part_is_off_the_screen() {
+        const NAME: u64 = 0x8ea0_0000;
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[]);
+        let screen = e.screens[0].screen;
+        // (the picture's middle on the strip's: its 300 m over the strip's 960 px at 3.2 px a metre)
+        let parent = lm::ICONS_PLACE_PARENT.read_ptr(icons).expect("the icons' pane");
+        let mut m = [0.0f32; lm::PANE_TRANSFORM_FLOATS];
+        (m[0], m[4], m[9], m[10]) = (1.0, 1.0, 1392.0, -774.0);
+        host_sys::fake::write(parent + lm::PANE_TRANSFORM, &m.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+        host_sys::fake::map(NAME, 0x40);
+        host_sys::fake::write(NAME, b"Mini_P_00\0");
+        let _ = lm::SCREEN_MINI_PICTURE.write(screen, NAME);
+        // (the icons' page, "P", as the screen reads it)
+        const PAGE: u64 = 0x8eb0_0000;
+        host_sys::fake::map(PAGE, 0x40);
+        host_sys::fake::write(PAGE, b"P\0");
+        let _ = lm::ICONS_PAGE_NAME.write(icons, PAGE);
+        // (64 x 1, its first 16 texels opaque: u = 0.5 + x / 300 is 0.1, 0.4 and 0.75 at x -120, -30 and 75)
+        let rgba: Vec<u8> = (0..64).flat_map(|x| [0, 0, 0, if x < 16 { 255 } else { 0 }]).collect();
+        let see = SeeThrough::from_rgba(64, 1, &rgba, 128).expect("a 64 x 1 picture");
+        e.see.insert("Mini_P_00".to_owned(), Arc::new(see));
+        frame(&mut e, icons);
+        seen_set(&e.screens);
+        note_drawn(icons);
+        *engine() = Some(e);
+        assert_eq!(minimap_picture().as_deref(), Some("Mini_P_00"), "the picture the minimap shows");
+        let spot = |x: f32| Spot { page: "P".into(), xz: [x, 0.0], floor: None };
+        assert!(to_screen(MapKind::Minimap, &spot(-120.0)).is_some(), "over the opaque part");
+        assert!(to_screen(MapKind::Minimap, &spot(-30.0)).is_some(), "in the margin round it");
+        assert_eq!(to_screen(MapKind::Minimap, &spot(75.0)), None, "over the see-through part: not on the map");
+        // (the picture read once answers each spot, the pause map showing none)
+        let pic = field_picture(MapKind::Minimap).expect("the picture, read once");
+        assert_eq!([-120.0, -30.0, 75.0].map(|x| pic.pictured([x, 0.0])), [true, true, false]);
+        assert!(!field_picture(MapKind::Minimap).is_some_and(|p| p.pictured([75.0, 0.0])));
+        assert!(field_picture(MapKind::Pause).is_none(), "the pause map shows no field picture");
+        let _ = lm::ICONS_HAS_FLOORS.write(icons, 1);
+        assert_eq!(minimap_picture(), None, "a dungeon's picture fills the clip: none read");
+        assert!(to_screen(MapKind::Minimap, &spot(75.0)).is_some(), "no picture: the clip alone judges");
+        *engine() = None;
+    }
+
+    /// #4229: a field picture's part reaches [`SeeThrough::MARGIN`] texels round its opaque texels, across, down and
+    /// diagonally, and no further; off the picture is no part of it.
+    #[test]
+    fn a_pictures_part_reaches_its_margin_round_its_opaque_texels() {
+        let side = 41u32;
+        let rgba: Vec<u8> =
+            (0..side * side).flat_map(|i| [0, 0, 0, if i == 20 * side + 20 { 255 } else { 0 }]).collect();
+        let see = SeeThrough::from_rgba(side, side, &rgba, 128).expect("a 41 x 41 picture");
+        let at = |x: i32, y: i32| see.opaque([(x as f32 + 0.5) / side as f32, (y as f32 + 0.5) / side as f32]);
+        let r = i32::try_from(SeeThrough::MARGIN).expect("a few texels");
+        for d in [-r, r] {
+            assert!(at(20 + d, 20) && at(20, 20 + d) && at(20 + d, 20 + d) && at(20 + d, 20 - d), "the margin: {d}");
+        }
+        for d in [-r - 1, r + 1] {
+            assert!(!at(20 + d, 20) && !at(20, 20 + d) && !at(20 + d, 20 + d), "past it: {d}");
+        }
+        assert!(!see.opaque([-0.01, 0.5]) && !see.opaque([1.0, 0.5]) && !see.opaque([f32::NAN, 0.5]), "off it");
+        assert_eq!(SeeThrough::from_rgba(side, side, &rgba[4..], 128), None, "not its size");
+    }
+
+    /// The index of the `n`th marker after the game's places.
+    fn marker(n: usize) -> u32 {
+        u32::try_from(GAME_PLACES as usize + n).unwrap()
+    }
+
+    /// #4229: the callback reads the registers the site's row names (x19 the icons, w24 the index): an off-map marker
+    /// is sent down the hidden path, where the same icons and an entry on the map, at the registers it does not name,
+    /// are left to the game.
+    #[test]
+    fn the_off_map_callback_reads_the_sites_registers() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 50.0], [300.0, 150.0]]);
+        assert!(frame(&mut e, icons).is_some(), "the update read the map's geometry");
+        NEED.store(true, Ordering::Relaxed);
+        let mut raw = guest::Ctx::zeroed();
+        {
+            let mut g = guest::GuestCtx::new(&mut raw);
+            g.set_x(lm::PLACE_ICONS_REG, icons);
+            g.set_w(lm::PLACE_INDEX_REG, marker(0));
+            // (the registers the site does not name: the same icons, an entry on the map)
+            g.set_x(0, icons);
+            g.set_w(1, marker(1));
+        }
+        let answer = crate::engine::run_site("map.placeOffMap", &mut raw);
+        assert_eq!(answer, Answer::Hidden.hook(), "the off-map marker: the hidden path");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: a marker is judged by its centre, as a map anchor is: a centre just inside the map's edge is drawn,
+    /// one just outside is not. (The map's left edge, 2832 px, is x 285 at 3.2 px a metre.)
+    #[test]
+    fn a_marker_is_hidden_by_its_centres_side_of_the_maps_edge() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[285.5, 150.0], [284.5, 150.0]]);
+        let frame = frame(&mut e, icons);
+        assert_eq!(off_map_answer(icons, marker(0), frame, None), Answer::Game, "its centre just inside: drawn");
+        assert_eq!(off_map_answer(icons, marker(1), frame, None), Answer::Hidden, "just outside: hidden");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// The place slots of `icons` in the stand-in's memory, `n` of them, each with the rectangle the game keeps its
+    /// icons in (`+0x2c`: left, bottom, right, top, in the icons' pane; f_8078a050 writes one into every slot).
+    fn fake_slots(icons: u64, n: u32, rect: [f32; 4]) {
+        const ARRAY: u64 = 0x9200_0000;
+        const SLOTS: u64 = 0x9300_0000;
+        const STRIDE: u64 = 0x80;
+        // (mapped once a test, then written again)
+        if lm::ICONS_PLACE_SLOTS.read_ptr(icons) != Some(ARRAY) {
+            host_sys::fake::map(ARRAY, 8 * MAP_ROOM as usize);
+            host_sys::fake::map(SLOTS, (STRIDE * u64::from(MAP_ROOM)) as usize);
+        }
+        for i in 0..u64::from(n) {
+            let slot = SLOTS + STRIDE * i;
+            host_sys::fake::write_u64(ARRAY + 8 * i, slot);
+            host_sys::fake::write(slot + 0x2c, &rect.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+        }
+        let _ = lm::ICONS_PLACE_SLOTS.write(icons, ARRAY);
+        let _ = lm::ICONS_PLACE_SLOT_COUNT.write(icons, n);
+    }
+
+    /// The pause map's panes at 3840 x 2160, as the game drew them: its icons' clip is wider than the screen, and the
+    /// layout has no parchment pane, only the controls round the map.
+    const PAUSE_PAGE: [(&str, f32, [f32; 4]); 4] = [
+        ("S_MapIcon_00", 1.0, [40.5, -700.5, 3840.0, 3840.0]),
+        ("T_MapTitle_00", 1.0, [-327.0, 370.5, 1030.5, 180.0]),
+        ("A_DungeonItem_00", 1.0, [3486.0, 1087.5, 199.5, 199.5]),
+        ("Pa_Guide_01", 1.0, [3666.0, 1918.0, 100.5, 100.5]),
+    ];
+
+    /// Where a field's pause map keeps its icons: half its 2600 x 1872 picture each way from its middle.
+    const PAUSE_RECT: [f32; 4] = [-1300.0, -936.0, 1300.0, 936.0];
+
+    /// A spot of `fake_map`'s page that the game places at `at` in the icons' pane, up positive (3.2 units a metre).
+    fn pane_spot(at: [f32; 2]) -> [f32; 2] {
+        [at[0] / 3.2, -at[1] / 3.2]
+    }
+
+    /// #4229: a pause map's marker is hidden exactly when the game would move it: when its spot is strictly off the
+    /// rectangle the game keeps its own icons in. Just inside each side it is drawn, on each edge too, just outside
+    /// hidden, with the pause map's controls drawn.
+    #[test]
+    fn a_pause_maps_marker_is_hidden_where_the_game_would_move_it() {
+        let _g = serial();
+        let spots = [
+            [-1299.0, 0.0],
+            [-1301.0, 0.0],
+            [1299.0, 0.0],
+            [1301.0, 0.0],
+            [0.0, -935.0],
+            [0.0, -937.0],
+            [0.0, 935.0],
+            [0.0, 937.0],
+            // (exactly on each edge: the game moves an icon only when it is strictly past the rectangle)
+            [-1300.0, 0.0],
+            [1300.0, 0.0],
+            [0.0, -936.0],
+            [0.0, 936.0],
+        ]
+        .map(pane_spot);
+        let (mut e, icons, _) = marker_map(MapKind::Pause, &PAUSE_PAGE, &spots);
+        fake_slots(icons, MAP_ROOM, PAUSE_RECT);
+        let read = frame(&mut e, icons);
+        let hidden = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+            .map(|n| off_map_answer(icons, marker(n), read, None) == Answer::Hidden);
+        assert_eq!(
+            hidden,
+            [false, true, false, true, false, true, false, true, false, false, false, false],
+            "left, right, bottom, top; then each edge"
+        );
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: the rectangle is read from the game, each side as it is; it needs no clip pane. A slot the game has set
+    /// no rectangle in leaves the marker to the game.
+    #[test]
+    fn the_games_rectangle_is_read_from_the_entrys_slot() {
+        let _g = serial();
+        let spots = [pane_spot([0.0, 500.0]), pane_spot([0.0, -500.0])];
+        let (mut e, icons, _) = marker_map(MapKind::Pause, &[], &spots);
+        fake_slots(icons, MAP_ROOM, [-100.0, -600.0, 100.0, 400.0]);
+        let read = frame(&mut e, icons);
+        assert_eq!(off_map_answer(icons, marker(0), read, None), Answer::Hidden, "above its top");
+        assert_eq!(off_map_answer(icons, marker(1), read, None), Answer::Game, "above its bottom");
+        // (the slots fewer than the entry's index: slot 0's, as the place update reads it)
+        fake_slots(icons, 1, [-100.0, -600.0, 100.0, 400.0]);
+        assert_eq!(game::place_clamp(icons, marker(0)), Some([-100.0, -600.0, 100.0, 400.0]), "past the slots");
+        fake_slots(icons, MAP_ROOM, [0.0; 4]);
+        assert_eq!(off_map_answer(icons, marker(0), read, None), Answer::Game, "not set: the game's rule");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: the minimap keeps its icons in a rectangle the same way: a marker off it is hidden though a clip pane
+    /// reaches further.
+    #[test]
+    fn a_minimaps_marker_off_the_games_rectangle_is_hidden() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 150.0], [310.0, 150.0]]);
+        // (300 m is 960 units, 310 m is 992)
+        fake_slots(icons, MAP_ROOM, [-980.0, -980.0, 980.0, 980.0]);
+        let read = frame(&mut e, icons);
+        assert_eq!(off_map_answer(icons, marker(0), read, None), Answer::Game, "in both: drawn");
+        assert_eq!(off_map_answer(icons, marker(1), read, None), Answer::Hidden, "off the rectangle: hidden");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: Kakariko Village's pause map: the World Map button (`Pa_Guide_01`) stands in the corner right of the
+    /// map, so it must not end the map's area at its top over the whole width. It is a control on the right: its
+    /// left edge, 3666 at 3840 x 2160, is past the item column's 3486, so the area stays 2782.5 wide (x 703.5 to
+    /// 3486) and still ends above the pause menu's button hints (top 1998), reaching the reported markers at y 1930
+    /// and 1969. The area is what the cursor, map anchors and panels keep to; markers are hidden by the game's
+    /// rectangle in their slot, not by it.
+    #[test]
+    fn the_world_map_button_does_not_end_the_pause_maps_area_at_its_top() {
+        let _g = serial();
+        host_sys::fake::reset();
+        // (the pause map's panes at 3840 x 2160, as the game drew them at 2560 x 1440, times 1.5)
+        let clips = [
+            ("S_MapIcon_00", 1.0, [40.5, -700.5, 3840.0, 3840.0]),
+            ("T_MapTitle_00", 1.0, [-327.0, 370.5, 1030.5, 180.0]),
+            ("A_DungeonItem_00", 1.0, [3486.0, 1087.5, 199.5, 199.5]),
+            ("Pa_Guide_01", 1.0, [3666.0, 1918.0, 100.5, 100.5]),
+        ];
+        let mut e = fake_map(MapKind::Pause, &clips);
+        let screen = e.screens[0].screen;
+        host_sys::fake::set_now(1_000_000_000);
+        // (the panel frame's bottom prompt: Pa_Guide_00's top 1332 at 2560 x 1440 is 1998 at 3840 x 2160)
+        let frame = fake_panel_frame(0x8ed0_0000, &[("Pa_Guide_00", [3615.0, 1998.0, 199.5, 199.5])]);
+        crate::menus::note_panel_frame(frame);
+        let hud = lm::CANVAS;
+        let full = Rect { x: 0.0, y: 0.0, w: hud[0], h: hud[1] };
+        let area = e.pause_area(screen, hud, full, false).0;
+        crate::menus::note_panel_frame(0);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(area.x, 703.5) && near(area.w, 2782.5), "x {:.1} w {:.1}", area.x, area.w);
+        assert!(near(area.y, 180.0), "top: the tab bar's band, y {:.1}", area.y);
+        assert!(near(area.y + area.h, 1998.0), "bottom: the button hints, y {:.1}", area.y + area.h);
+        assert!(area.y + area.h > 1918.0, "not the World Map button's top");
+        assert!(near(area.x + area.w, 3486.0), "right: the item column, not the button's 3666");
+        assert!(geom::inside(area, [2000.0, 1930.0]) && geom::inside(area, [2000.0, 1969.0]));
+    }
+
+    /// #4229: with the item column (`A_DungeonItem_00`) not drawn, the World Map button still ends the pause map's
+    /// area on the right: its left edge, 3666 at 3840 x 2160.
+    #[test]
+    fn the_world_map_button_ends_the_pause_maps_area_when_the_item_column_is_hidden() {
+        let _g = serial();
+        crate::menus::note_panel_frame(0);
+        let mut e = fake_map(MapKind::Pause, &PAUSE_PAGE);
+        let screen = e.screens[0].screen;
+        let item = *e.panes_of(screen).expect("the panes").get("A_DungeonItem_00").expect("the item column");
+        let _ = lm::PANE_FLAGS.write(item, 0);
+        let hud = lm::CANVAS;
+        let full = Rect { x: 0.0, y: 0.0, w: hud[0], h: hud[1] };
+        let area = e.pause_area(screen, hud, full, false).0;
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(area.x, 703.5), "left: the title's edge, x {:.1}", area.x);
+        assert!(near(area.x + area.w, 3666.0), "right: the World Map button's left edge, x {:.1}", area.x + area.w);
+    }
+
+    /// #4229: the game's own place entries are never sent down the hidden path, wherever they are: the site judges
+    /// only the mods' markers.
+    #[test]
+    fn the_games_own_places_are_never_hidden() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 50.0]]);
+        let frame = frame(&mut e, icons);
+        // (a game place far off the map: the game draws it as it does)
+        let array = lm::ICONS_PLACES.read_ptr(icons).expect("the place list");
+        let _ = lm::SPOT_ID.write(array, 0x1234);
+        let _ = lm::SPOT_X.write(array, 1.0e7);
+        let _ = lm::SPOT_Z.write(array, 1.0e7);
+        assert_eq!(off_map_answer(icons, 0, frame, None), Answer::Game, "a game place, off the map: left to the game");
+        assert_eq!(off_map_answer(icons, marker(0), frame, None), Answer::Hidden, "a marker off it: hidden");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: an entry the list no longer uses (a marker put away at [`PUT_AWAY`]) is hidden too, as the game would
+    /// clamp it into its slot's corner.
+    #[test]
+    fn an_unused_entry_is_hidden() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 150.0]]);
+        let frame = frame(&mut e, icons);
+        assert_eq!(off_map_answer(icons, marker(0), frame, None), Answer::Game, "on the map");
+        // (the list filled again with fewer markers: the entry is put away)
+        let array = lm::ICONS_PLACES.read_ptr(icons).expect("the place list");
+        let at = array + u64::from(marker(0)) * lm::PLACE_STRIDE;
+        let _ = lm::SPOT_X.write(at, PUT_AWAY[0]);
+        let _ = lm::SPOT_Z.write(at, PUT_AWAY[1]);
+        assert_eq!(off_map_answer(icons, marker(0), frame, None), Answer::Hidden, "put away: hidden");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229 F1: clearing the last layer parks its entries at [`PUT_AWAY`] instead of dropping them from the list, so
+    /// the icon update must stay on ([`NEED`]) and the site must keep hiding them; else the game draws them clamped
+    /// into their slot (the old edge pile).
+    #[test]
+    fn parked_entries_stay_hidden_after_the_last_layer_is_cleared() {
+        let _g = serial();
+        let (mut e, icons, first) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 50.0]]);
+        assert!(frame(&mut e, icons).is_some(), "a marker: the geometry is read");
+        assert_eq!(marker_spot(first, 0), Some([300.0, 50.0]), "the marker written");
+        // (the layer cleared, as set_layer does it: the page published again, the generation moved on)
+        let key = LayerKey { owner: 1, name: "l".into(), order: 0 };
+        e.store.set(&key, Vec::new()).unwrap();
+        republish(&mut e);
+        assert!(frame(&mut e, icons).is_some(), "the update parks the entry, the geometry read for it");
+        assert_eq!(marker_spot(first, 0), Some(PUT_AWAY), "parked, the entry kept in the list");
+        assert!(NEED.load(Ordering::Relaxed), "the update stays on while the parked entry is in the list");
+        let mut raw = guest::Ctx::zeroed();
+        {
+            let mut g = guest::GuestCtx::new(&mut raw);
+            g.set_x(lm::PLACE_ICONS_REG, icons);
+            g.set_w(lm::PLACE_INDEX_REG, marker(0));
+        }
+        assert_eq!(
+            crate::engine::run_site("map.placeOffMap", &mut raw),
+            Answer::Hidden.hook(),
+            "the parked entry: still the hidden path, through the callback"
+        );
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: the map screen closed while its record still holds the markers it drew: the icon update goes off with
+    /// the screen, rather than staying on until the next page load.
+    #[test]
+    fn the_icon_update_goes_off_when_the_map_closes() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 150.0]]);
+        assert!(frame(&mut e, icons).is_some(), "the update read the markers");
+        assert!(NEED.load(Ordering::Relaxed), "the screen holds them: the update on");
+        let screen = e.screens[0].screen;
+        *engine() = Some(e);
+        // (the screen gone: its memory is no map's now)
+        host_sys::fake::write_u64(screen, 0);
+        assert!(take_changes().is_empty(), "nothing was open to the changes");
+        assert!(!NEED.load(Ordering::Relaxed), "the screen gone: the update off");
+        *engine() = None;
+    }
+
+    /// #4229 F2: two clip panes that do not overlap leave nothing visible: the frame is still read (an empty
+    /// minimap view), and every marker is hidden by it, rather than the empty area read as no view and all left to
+    /// the game. F9: no clip pane read leaves the minimap view none, while the map's placement keeps the whole
+    /// screen.
+    #[test]
+    fn disjoint_clips_hide_every_marker() {
+        let _g = serial();
+        let clips =
+            [("S_MapIcon_00", 1.0, [0.0, 0.0, 100.0, 100.0]), ("S_FieldMini_00", 1.0, [500.0, 500.0, 100.0, 100.0])];
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &clips, &[[300.0, 150.0]]);
+        let read = frame(&mut e, icons).expect("the panes read, disjoint: an area, empty");
+        let clip = read.view.expect("the minimap's view").1;
+        assert_eq!((clip.w, clip.h), (0.0, 0.0), "the panes do not overlap");
+        assert_eq!(
+            off_map_answer(icons, marker(0), Some(read), None),
+            Answer::Hidden,
+            "no marker is inside an empty area"
+        );
+        // (no clip pane read at all: the minimap has no view, while its placement keeps the whole screen)
+        let (mut e, icons, _) =
+            marker_map(MapKind::Minimap, &[("S_Other_00", 1.0, [0.0, 0.0, 10.0, 10.0])], &[[300.0, 150.0]]);
+        assert_eq!(frame(&mut e, icons).and_then(|f| f.view), None, "no clip pane read: no view");
+        let whole = Rect { x: 0.0, y: 0.0, w: lm::CANVAS[0], h: lm::CANVAS[1] };
+        assert_eq!(e.placement(MapKind::Minimap).map(|p| p.clip), Some(whole), "placed on the whole screen");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: a frame not read (no map transform, or no marker entry to judge) hides nothing: the game's own drawing
+    /// as it was. An index past the place list's capacity reads entry 0, the clamp the place update makes (its
+    /// guard at `+0x88` reads the capacity at 0x1e0; the slot count at 0xe0 is the hidden path's, for the slot).
+    #[test]
+    fn no_geometry_hides_nothing() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 50.0]]);
+        let frame = frame(&mut e, icons);
+        assert!(frame.is_some(), "the update read the map's geometry");
+        assert_eq!(off_map_answer(icons, marker(0), None, None), Answer::Game, "no geometry: drawn");
+        assert_eq!(place_entry(icons, MAP_ROOM + 3), place_entry(icons, 0), "past the capacity: entry 0");
+        // (the clamp is the list's capacity at 0x1e0, as the update's is, not the slot count at 0xe0)
+        let _ = lm::ICONS_PLACE_SLOT_COUNT.write(icons, MAP_ROOM + 100);
+        assert_eq!(place_entry(icons, MAP_ROOM + 3), place_entry(icons, 0), "a larger slot count: still the capacity");
+        let _ = lm::ICONS_PLACE_CAP.write(icons, MAP_ROOM + 100);
+        assert_ne!(place_entry(icons, MAP_ROOM + 3), place_entry(icons, 0), "inside the capacity: its own entry");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
+    /// #4229: a map whose clip panes leave nothing visible reads as an empty area, not none: the cursor is hidden as
+    /// with no map, rather than clamped to the area's corner (0, 0) and shown over an invisible map.
+    #[test]
+    fn an_empty_clip_hides_the_cursor() {
+        let _g = serial();
+        let shown = |clips: &[(&str, f32, [f32; 4])]| {
+            let mut e = fake_map(MapKind::Pause, clips);
+            let (screen, icons) = (e.screens[0].screen, e.screens[0].icons);
+            // (the pause map open on its area page, its icons drawn this frame)
+            let _ = lm::SCREEN_AREA_SHOWN.write(screen, 1);
+            seen_set(&e.screens);
+            note_drawn(icons);
+            e.cursor.want(1, true, false);
+            cursor_step(&mut e);
+            (e.placement(MapKind::Pause).map(|p| p.clip), e.cursor.pos())
+        };
+        // (the icons' pane off the picture: the area read is empty, and the cursor is hidden, not put at its corner)
+        assert_eq!(
+            shown(&[("S_MapIcon_00", 1.0, [5000.0, 5000.0, 100.0, 100.0])]),
+            (Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }), None),
+            "nothing visible: hidden"
+        );
+        let (clip, pos) = shown(&[("S_MapIcon_00", 1.0, [100.0, 100.0, 500.0, 500.0])]);
+        assert_eq!(clip, Some(Rect { x: 100.0, y: 100.0, w: 500.0, h: 500.0 }));
+        assert!(pos.is_some(), "the map visible: shown");
+    }
+
+    /// #4229: a frame is this update's: one read for a screen the update no longer has is let go, so the site answers
+    /// the game's rule rather than a stale screen's geometry.
+    #[test]
+    fn a_frame_is_never_an_earlier_updates() {
+        let _g = serial();
+        let (mut e, icons, _) = marker_map(MapKind::Minimap, &TALL_PAGE, &[[300.0, 50.0]]);
+        assert!(frame(&mut e, icons).is_some(), "the update read the map's geometry");
+        e.note_frame(0xdead_0000);
+        assert_eq!(FRAME.get(), None, "no screen of the update's: no frame");
+        NEED.store(false, Ordering::Relaxed);
+    }
+
     /// #4048 F1: a facility put away by an override is put back once the last override is removed: the icon update
     /// stays needed until the screen's update has put it back.
     #[test]
     fn removing_the_last_override_keeps_the_update_on_until_the_facility_is_back() {
+        let _g = serial();
         host_sys::fake::reset();
         const SCREEN: u64 = 0x8f10_0000;
         fake_screen(SCREEN, MapKind::Pause, 0x8f20_0000);
@@ -2192,6 +3081,7 @@ mod tests {
     /// not answer for the page: the minimap's does.
     #[test]
     fn a_kept_pause_record_whose_screen_moved_on_does_not_answer_for_the_page() {
+        let _g = serial();
         host_sys::fake::reset();
         const PAUSE: u64 = 0x8f30_0000;
         const MINI: u64 = 0x8f40_0000;
@@ -2213,6 +3103,7 @@ mod tests {
     /// minimap's answer says so, the pause map's is the game's own (both ticks taken).
     #[test]
     fn the_minimap_shows_none_of_the_games_ticks_but_those_shown_always() {
+        let _g = serial();
         host_sys::fake::reset();
         const MINI: u64 = 0x8f80_0000;
         const ICONS: u64 = 0x8f90_0000;
@@ -2251,7 +3142,7 @@ mod tests {
     /// transforms). The cursor's target is there too.
     #[test]
     fn the_boss_room_is_where_its_face_is_drawn() {
-        let _one = lock(&SEEN_TESTS);
+        let _g = serial();
         host_sys::fake::reset();
         const PAUSE: u64 = 0x8d10_0000;
         const ICONS: u64 = 0x8d20_0000;
@@ -2520,6 +3411,7 @@ mod tests {
 
     #[test]
     fn a_question_of_the_pause_map_reads_its_record_whichever_was_made_first() {
+        let _g = serial();
         let both = |pause_open| [(0, Some(MapKind::Minimap), true), (1, Some(MapKind::Pause), pause_open)].into_iter();
         assert_eq!(screen_showing(both(true), None), Some(1));
         assert_eq!(screen_showing(both(true), Some(MapKind::Pause)), Some(1));
@@ -2535,6 +3427,7 @@ mod tests {
 
     #[test]
     fn an_override_on_one_screen_is_that_screens_alone() {
+        let _g = serial();
         let ov = |select, show, on| Override { select, show, done: None, on };
         set_overrides(
             vec![
@@ -2559,6 +3452,7 @@ mod tests {
 
     #[test]
     fn a_point_is_on_the_page_whose_frame_holds_it() {
+        let _g = serial();
         let frame = PageFrame { x: [100.0, -100.0], z: [-50.0, 50.0], floors: vec![(0, -10.0), (1, 5.0), (-1, -30.0)] };
         assert_eq!(frame.floor_at(0.0), Some(0));
         assert_eq!(frame.floor_at(5.0), Some(1));
@@ -2582,12 +3476,9 @@ mod tests {
         assert_eq!(world_to_page("P", [1.0, 2.0, 3.0]), Some([1.0, 3.0]));
     }
 
-    /// The tests that set which screens drew ([`SEEN`]): one at a time.
-    static SEEN_TESTS: Mutex<()> = Mutex::new(());
-
     #[test]
     fn the_seen_screens_keep_their_entries() {
-        let _one = lock(&SEEN_TESTS);
+        let _g = serial();
         let rec = |icons| Rec { icons, ..Rec::default() };
         seen_set(&[rec(0x100), rec(0x200)]);
         SEEN.iter().find(|s| s.icons.load(Ordering::Relaxed) == 0x200).unwrap().present.store(7, Ordering::Relaxed);
@@ -2608,6 +3499,7 @@ mod tests {
 
     #[test]
     fn a_markers_badges_are_its_done_ones_counted() {
+        let _g = serial();
         let mut m = layers::tests_marker("m");
         assert_eq!(badge_frame(&m), 0);
         m.badges = vec![Badge { done: true }, Badge { done: false }];
@@ -2622,6 +3514,7 @@ mod tests {
 
     #[test]
     fn the_targets_are_the_placed_markers_and_icons_on_the_map() {
+        let _g = serial();
         let k = LayerKey { owner: 1, name: "l".into(), order: 0 };
         let placed = vec![(k.clone(), "in".to_owned(), [10.0, 10.0]), (k.clone(), "out".to_owned(), [500.0, 10.0])];
         let icon = |x: f32| GameIcon {
@@ -2644,6 +3537,7 @@ mod tests {
 
     #[test]
     fn a_page_the_files_have_no_frame_of_holds_no_point() {
+        let _g = serial();
         assert_eq!(page_at([0.0, 0.0, 0.0], Some("TestPending")), Some(("TestPending".into(), None)), "not read yet");
         set_page_frame("TestMissing", None);
         assert_eq!(page_at([0.0, 0.0, 0.0], Some("TestMissing")), None, "read: no frame");
@@ -2655,6 +3549,7 @@ mod tests {
 
     #[test]
     fn the_last_floor_asked_wins() {
+        let _g = serial();
         // (floor 1 shown: 2, then 1 again before the icon update: nothing left to make)
         ask_floor(0x1000, Some(1), 2);
         assert_eq!(FLOOR_ASK.load(Ordering::Relaxed), 2);
@@ -2668,18 +3563,21 @@ mod tests {
 
     #[test]
     fn the_pools_fit_a_page_of_markers() {
+        let _g = serial();
         assert_eq!(PLACE_ROOM as usize, lm::GAME_PLACES as usize + MAX_MARKERS_PER_PAGE);
         assert!(u64::from(PLACE_ROOM) * lm::PLACE_STRIDE < u64::from(u32::MAX));
     }
 
     #[test]
     fn navi_has_its_lines_by_name() {
+        let _g = serial();
         assert!(NAVI_LINES.contains(&"Attention_00"));
         assert!(!navi_say("nope", false));
     }
 
     #[test]
     fn nothing_answers_without_the_sites() {
+        let _g = serial();
         // (the stand-in host's build places no map site)
         assert!(!available());
         assert_eq!(screen(MapKind::Pause), None);

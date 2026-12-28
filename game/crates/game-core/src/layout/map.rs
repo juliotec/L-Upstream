@@ -48,6 +48,9 @@ pub const SCREEN_MAY_SHOW: Field<u8> = Field::new(0x2356);
 /// 1 while the world is drawn mirrored (the page load: a GameData bool, or the icons' mode 2): a spot's X is negated
 /// on the map (f_80228b60).
 pub const SCREEN_MIRRORED: Field<u8> = Field::new(0x2362);
+/// The picture the minimap shows, loaded after each page load (`P_ReplaceFieldMini_00`'s): a string, its characters'
+/// pointer here, `Mini_` and the page's picture (`Mini_SacredForestMeadow_Child_00`).
+pub const SCREEN_MINI_PICTURE: Field<u64> = Field::new(0x12a0);
 
 /// The screen's states ([`SCREEN_STATE`]).
 pub const STATE_OPENING: u8 = 1;
@@ -118,7 +121,7 @@ pub mod panes {
     pub const PIC_FIELD: &str = "P_PicField_00";
     /// The field's group.
     pub const FIELD: &str = "N_Field_01";
-    /// The page's button guide.
+    /// The page's World Map button (a control in the corner right of the map).
     pub const GUIDE: &str = "Pa_Guide_01";
     /// A dungeon page's floor list.
     pub const FLOOR_TABS: &str = "N_FloorTab_00";
@@ -145,22 +148,23 @@ pub mod panes {
 /// The panes that clip the minimap's map, intersected: its icons' (a dungeon's square) and its field's. Not the
 /// dungeon picture's (`S_MapTex_00`), which on a field can keep a dungeon's size while the field's icons are past it.
 pub const MINIMAP_CLIPS: [&str; 2] = [panes::CLIP_ICONS, panes::CLIP_FIELD_MINI];
-/// The panes that clip the pause map's: its icons' area (as large as the screen: [`PAUSE_AREA`] narrows it).
+/// The panes that clip the pause map's: its icons' area (wider than the screen).
 pub const PAUSE_CLIPS: [&str; 1] = [panes::CLIP_ICONS];
-/// The pause map's parchment, where it shows the map (the area the mods' map UI and the cursor keep to), when the
-/// layout has it drawn: the clip is narrowed to it first.
+/// A parchment pane the clip of the mods' map UI and the cursor is narrowed to first, when the layout has it drawn.
+/// [`MAP_LAYOUT`] has no pane of this name, so it narrows nothing there.
 pub const PAUSE_AREA: [&str; 1] = ["P_TapestryMask_00"];
 /// The pause map's own controls round its map, each drawn, by the side of the screen it is on: the clip ends at the
-/// edge each faces the map with (the floor list's right edge, the item column's left, the button guide's top). The
-/// `A_` panes are the controls' bounds (their `N_` groups are points: `N_FloorTab_00`'s rect is not the list's).
+/// edge each faces the map with (the floor list's right edge and the title's, the item column's left and the World
+/// Map button's). The `A_` panes are the controls' bounds (their `N_` groups are points: `N_FloorTab_00`'s rect is
+/// not the list's). They narrow the cursor's area, anchors and panels, not the marker site.
 pub const PAUSE_LEFT: [&str; 2] = ["A_FloorTab_00", panes::TITLE];
-/// ... on the right.
-pub const PAUSE_RIGHT: [&str; 1] = ["A_DungeonItem_00"];
+/// ... on the right: the item column and the World Map button.
+pub const PAUSE_RIGHT: [&str; 2] = ["A_DungeonItem_00", panes::GUIDE];
 /// ... at the top: none of this layout's (the tab bar and the bottom's button hints are the pause menu's own layout,
 /// not `MapMenu_00`: the panel's frame, `MenuOverlay_00`, which `map::imp`'s `menu_bars` reads them from).
 pub const PAUSE_TOP: [&str; 0] = [];
-/// ... at the bottom.
-pub const PAUSE_BOTTOM: [&str; 1] = [panes::GUIDE];
+/// ... at the bottom: none of this layout's (the pause menu's button hints are `MenuOverlay_00`'s, as at the top).
+pub const PAUSE_BOTTOM: [&str; 0] = [];
 /// A pane's flags: bit 0 drawn (f_8022aea0 sets it).
 pub const PANE_FLAGS: Field<u8> = Field::new(0xa8);
 /// The flags a pane is drawn with (f_81559dc0), each pane above it, up through the layouts it hangs in, with bit 0. A
@@ -321,10 +325,12 @@ pub const CARPENTERS_LEFT: u32 = 0x6a46_6d6b;
 
 /// A slot: its part (a layout part, a pointer).
 pub const SLOT_PART: Field<u64> = Field::new(0x20);
+/// The rectangle the game keeps a slot's icon in, in the icons' pane (up positive): its left, bottom, right and top.
+/// The icons' updates move a spot off it to its edge (f_80222cf0 at `+0xd8c`, the other kinds' the same); the page's
+/// set-up writes it into every slot (f_80789f30, f_8078a050): half the map picture's size each way.
+pub const SLOT_CLAMP: [Field<f32>; 4] = [Field::new(0x2c), Field::new(0x30), Field::new(0x34), Field::new(0x38)];
 /// ... 1 while shown.
 pub const SLOT_SHOWN: Field<u8> = Field::new(0x2a);
-/// In a place slot's part: the pane its icon is drawn in.
-pub const PLACE_PART_PANE: u64 = 0xe00;
 /// A part's layout, whose root pane `map.paneRoot` gives (the part + this).
 pub const PART_LAYOUT: u64 = 0x40;
 /// The pane a chest's pictures are drawn at, in its slot's part: its picture's middle is that pane's origin.
@@ -414,6 +420,10 @@ pub const CHEST_COMPASS_REG: usize = 9;
 pub const CHEST_DONE_ENTRY_REG: usize = 9;
 /// A chest's entry's opened byte (the chests' update stores its flag there each frame; 1 draws the opened look).
 pub const CHEST_OPENED: Field<u8> = Field::new(0x18);
+/// `map.placeOffMap` (its row in `game/sites/sites.toml`: `args = ["x19:ptr:icons", "w24:u32:index"]`): the icons.
+pub const PLACE_ICONS_REG: usize = 19;
+/// ... the place entry's index.
+pub const PLACE_INDEX_REG: usize = 24;
 /// `map.bossShown` (after `ldrb w9, [x0, #0x45b]`): the icons (x0) and the compass (w9).
 pub const BOSS_ICONS_REG: usize = 0;
 /// ... the compass.

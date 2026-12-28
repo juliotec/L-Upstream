@@ -839,7 +839,8 @@ pub trait InPlace: Send + Sync {
 /// The game's own UI pictures (`images.rs`): for `<Icon item>` an item's icon in the pause menu's textures, a mod's
 /// new item's too, for `<Image map>` the map screen's picture of an area and for `<Icon mapIcon>` one of the map
 /// screen's icons; each from the files the game is served, made RGBA8 by the renderer's decoder. Called on the images'
-/// thread; the pixels go to the renderer alone, never to a script.
+/// thread, and on the map service's frames' thread for a field minimap's picture (its opaque part, for the game side);
+/// the pixels go to the renderer and the game side alone, never to a script.
 pub trait ItemIcons: Send + Sync {
     /// The icon of the item `item` (an actor's name, checked by the caller): its width, height and RGBA8 pixels, or
     /// why there is none.

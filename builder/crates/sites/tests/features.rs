@@ -83,6 +83,42 @@ fn the_cloth_sites_jump_to_their_ways_out_behind_their_guards() {
     assert_eq!((g.get(&0x58bc), g.get(&0x58c0)), (Some(&(0x7200_0d29, u32::MAX)), Some(&(0x5400_0000, 0xff00_001f))));
 }
 
+/// #4229: the map's off-map marker site jumps past the entry's name test into the hidden path, the one a place not
+/// found yet takes: its target, that path's head and the registers its callback reads are guarded.
+#[test]
+fn an_off_map_marker_jumps_to_the_hidden_path_its_guard_names() {
+    let (sites, ..) = all();
+    let c = code(&sites, "map.placeOffMap", 0x8022_2cf0, Form::Jump);
+    assert_eq!(c.offset, Some(0xbc), "at the test of the entry's name");
+    assert_eq!(c.to, Some(0x3b0), "to the hidden path a place not found yet takes");
+    let g = guarded(c);
+    // (the registers the callback reads: x19 the icons, set from x0 at the entry; x24 the index, from 0 there, one
+    //  on at the loop's step after the count is read again from x19; w11 the entries' stride, set at both; the entry
+    //  of index w24 read from x19's list)
+    assert_eq!(g.get(&0x4c), Some(&(0xaa00_03f3, u32::MAX)), "mov x19, x0");
+    assert_eq!(g.get(&0x50), Some(&(0xaa1f_03f8, u32::MAX)), "mov x24, xzr");
+    assert_eq!(g.get(&0x54), Some(&(0x5290_0015, u32::MAX)), "mov w21, #0x8000");
+    assert_eq!(g.get(&0x58), Some(&(0x5280_180b, u32::MAX)), "mov w11, #0xc0");
+    assert_eq!(g.get(&0xe04), Some(&(0xb983_7268, u32::MAX)), "ldrsw x8, [x19, #0x370]");
+    assert_eq!(g.get(&0xe08), Some(&(0x9100_0718, u32::MAX)), "add x24, x24, #1");
+    assert_eq!(g.get(&0xe0c), Some(&(0x5280_180b, u32::MAX)), "mov w11, #0xc0, again");
+    assert_eq!(g.get(&0x88), Some(&(0xb941_e268, u32::MAX)), "ldr w8, [x19, #0x1e0]");
+    assert_eq!(g.get(&0x8c), Some(&(0xf940_f669, u32::MAX)), "ldr x9, [x19, #0x1e8]");
+    assert_eq!(g.get(&0x90), Some(&(0x9340_7f17, u32::MAX)), "sxtw x23, w24");
+    assert!((0x88..0xbc).step_by(4).all(|at| g.get(&at).is_some_and(|&(_, m)| m == u32::MAX)), "+0x88 to the test");
+    // (the entry's name's first byte loaded into w8, and the `cbz w8` on it this site hooks: its opcode and register
+    //  held, the branch's target (imm19) masked, as it moves when the game is rebuilt)
+    assert_eq!(g.get(&0xb8), Some(&(0x3940_0108, u32::MAX)), "the name byte loaded");
+    assert_eq!(g.get(&0xbc), Some(&(0x3400_0008, 0xff00_001f)), "the test of it, its target free");
+    // (the hidden path's head: ldr w8, [x19, #0xe0]; ldr x9, [x19, #0xe8]; subs xzr, x24, x8;
+    //  csel x8, x24, xzr, lo; ldr x0, [x9, x8, lsl #3]; ldr x22, [x0, #0x20]: each exact)
+    let want = [0xb940_e268, 0xf940_7669, 0xeb08_031f, 0x9a9f_3308, 0xf868_7920, 0xf940_1016];
+    for (i, w) in want.into_iter().enumerate() {
+        let at = 0x3b0 + 4 * i as u64;
+        assert_eq!(g.get(&at), Some(&(w, u32::MAX)), "map.placeOffMap's guard at {at:#x}");
+    }
+}
+
 const PHASE0: u64 = 0x8043_5860; // (phase 0's second half: the module loops, then the sound system's update)
 const UPDATE: u64 = 0x8012_f9c0; // (the sound system's update, xlink's)
 

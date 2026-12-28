@@ -149,6 +149,22 @@ pub trait MapGame: Send + Sync {
     fn set_page_frame(&self, page: &str, frame: Option<gm::PageFrame>) {
         let _ = (page, frame);
     }
+    /// The picture the minimap shows on a field (`game_core::map::minimap_picture`), whose opaque part is read for
+    /// [`Self::set_see_through`]. None by default: a stand-in draws no picture.
+    fn minimap_picture(&self) -> Option<String> {
+        None
+    }
+    /// A field minimap picture's opaque part, or none (`game_core::map::set_see_through`): the markers over its
+    /// see-through part are hidden.
+    fn set_see_through(&self, picture: &str, see: Option<gm::SeeThrough>) {
+        let _ = (picture, see);
+    }
+    /// The picture a screen shows this frame, if any (`game_core::map::FieldPicture`): what the map surface keeps each
+    /// spot to, read once for many spots. None by default: a stand-in draws no picture.
+    fn field_picture(&self, kind: GKind) -> Option<gm::FieldPicture> {
+        let _ = kind;
+        None
+    }
     /// Whether the cursor is shown on the open pause map now (`game_core::map::cursor_shown`): the input service takes
     /// the right stick and A from the game while it is.
     fn cursor_shown(&self) -> bool {
@@ -249,6 +265,15 @@ impl MapGame for GameMap {
     fn set_page_frame(&self, page: &str, frame: Option<gm::PageFrame>) {
         gm::set_page_frame(page, frame);
     }
+    fn minimap_picture(&self) -> Option<String> {
+        gm::minimap_picture()
+    }
+    fn set_see_through(&self, picture: &str, see: Option<gm::SeeThrough>) {
+        gm::set_see_through(picture, see);
+    }
+    fn field_picture(&self, kind: GKind) -> Option<gm::FieldPicture> {
+        gm::field_picture(kind)
+    }
     fn cursor_shown(&self) -> bool {
         gm::cursor_shown()
     }
@@ -344,15 +369,18 @@ pub(crate) struct MapService {
 
 /// The pages' frames in the world (`game_core::map::set_page_frame`), read off the main thread from the maps' files
 /// (`content.read.mapFrame`'s reader) the first time a page is needed: a page a map screen loads, the map Link is on,
-/// a page `pageAt` names.
+/// a page `pageAt` names; and the opaque part of the picture the minimap shows on a field
+/// (`game_core::map::set_see_through`), decoded the first time it shows.
 #[derive(Default)]
 struct PageFrames {
     /// The pages asked of the reader, answered or not (each once a run).
     asked: BTreeSet<String>,
-    /// The reader's thread's queue, made at the first page.
-    tx: Option<std::sync::mpsc::Sender<String>>,
+    /// The minimap pictures asked, read or not (each once a run).
+    pictures: BTreeSet<String>,
+    /// The reader's thread's queue, made at the first ask.
+    tx: Option<std::sync::mpsc::Sender<MapAsk>>,
     /// Its answers.
-    rx: Option<std::sync::mpsc::Receiver<(String, Option<gm::PageFrame>)>>,
+    rx: Option<std::sync::mpsc::Receiver<MapRead>>,
     /// The map Link was on at the last look.
     map: Option<String>,
     /// The pages seen needed this run (a screen's, Link's map), frames read or not: where a placement's icon is
@@ -364,6 +392,22 @@ struct PageFrames {
 
 /// At most this many pages are asked of the reader in a run (the game's maps are fewer).
 const PAGES_ASKED: usize = 512;
+/// At most this many minimap pictures are decoded in a run (the game has 51).
+const PICTURES_ASKED: usize = 64;
+
+/// What the frames' thread reads ([`PageFrames`]).
+enum MapAsk {
+    /// A page's frame.
+    Frame(String),
+    /// A field minimap picture's opaque part.
+    SeeThrough(String),
+}
+
+/// ... what it read.
+enum MapRead {
+    Frame(String, Option<gm::PageFrame>),
+    SeeThrough(String, Option<gm::SeeThrough>),
+}
 
 impl Default for MapService {
     fn default() -> Self {
@@ -772,6 +816,18 @@ fn page_frame(reader: &dyn super::host::ContentReader, page: &str) -> Option<gm:
     }
 }
 
+/// A field minimap picture's opaque part, decoded with the game's pictures (on the frames' thread): its texels as
+/// opaque as a map picture's drawn part takes them ([`content::read::DRAWN_ALPHA`]).
+fn see_through(icons: Option<&dyn super::host::ItemIcons>, picture: &str) -> Option<gm::SeeThrough> {
+    match icons?.map_picture(picture) {
+        Ok((w, h, rgba)) => gm::SeeThrough::from_rgba(w, h, &rgba, content::read::DRAWN_ALPHA),
+        Err(why) => {
+            host_sys::log::warn(&format!("script runtime: the minimap picture {picture:?}: {why}"));
+            None
+        }
+    }
+}
+
 impl Services {
     /// The game's map: the stand-in's when the hosts give one, else the game's own.
     pub(crate) fn map_game(&self) -> Arc<dyn MapGame> {
@@ -1123,7 +1179,7 @@ impl Services {
     }
 
     /// The pages needed now asked of the reader (each once a run): those the map screens have loaded and the map Link
-    /// is on; and the frames read since given the game side.
+    /// is on; and the picture the minimap shows on a field, its opaque part asked once a run too.
     fn map_frames_step(&mut self, game: &dyn MapGame) {
         let mut want: Vec<String> = [GKind::Pause, GKind::Minimap]
             .into_iter()
@@ -1142,57 +1198,100 @@ impl Services {
             }
             self.map_frame_ask(&page);
         }
-    }
-
-    /// The pages' frames the reader's thread has read since the last frame given the game side (a page with none:
-    /// `None`, so `pageAt` answers null where no page holds a point). Every frame, consumer or none: one channel's
-    /// look while nothing was asked.
-    fn map_frames_take(&mut self, game: &dyn MapGame) {
-        let f = &mut self.map.get_mut().frames;
-        let Some(rx) = &f.rx else { return };
-        for (page, frame) in rx.try_iter() {
-            if frame.is_some() {
-                f.none.remove(&page);
-            } else {
-                f.none.insert(page.clone());
-            }
-            game.set_page_frame(&page, frame);
+        if let Some(picture) = game.minimap_picture() {
+            self.map_see_through_ask(&picture);
         }
     }
 
-    /// A page's frame asked of the reader's thread, once a run: read from `content.read.mapFrame`'s reader, made at
-    /// the first ask. Nothing without a reader (the fake game's frames are its own).
+    /// The pages' frames the reader's thread has read since the last frame given the game side (a page with none:
+    /// `None`, so `pageAt` answers null where no page holds a point), and the minimap pictures' opaque parts. Every
+    /// frame, consumer or none: one channel's look while nothing was asked.
+    fn map_frames_take(&mut self, game: &dyn MapGame) {
+        let f = &mut self.map.get_mut().frames;
+        let Some(rx) = &f.rx else { return };
+        for read in rx.try_iter() {
+            match read {
+                MapRead::Frame(page, frame) => {
+                    if frame.is_some() {
+                        f.none.remove(&page);
+                    } else {
+                        f.none.insert(page.clone());
+                    }
+                    game.set_page_frame(&page, frame);
+                }
+                MapRead::SeeThrough(picture, see) => game.set_see_through(&picture, see),
+            }
+        }
+    }
+
+    /// A page's frame asked of the reader's thread, once a run: read from `content.read.mapFrame`'s reader.
     fn map_frame_ask(&self, page: &str) {
         if page_ok(page).is_err() {
             return;
         }
         let mut m = self.map.borrow_mut();
         let f = &mut m.frames;
-        if f.asked.contains(page) || f.asked.len() >= PAGES_ASKED {
+        if f.asked.contains(page) || f.asked.len() >= PAGES_ASKED || !self.map_reader(f) {
             return;
-        }
-        if f.tx.is_none() {
-            let Some(reader) = self.hosts.borrow().reader.clone() else { return };
-            let (tx, rx_pages) = std::sync::mpsc::channel::<String>();
-            let (tx_frames, rx) = std::sync::mpsc::channel();
-            let made = std::thread::Builder::new().name("lsmap-frames".into()).stack_size(1 << 20).spawn(move || {
-                for page in rx_pages {
-                    let frame = page_frame(reader.as_ref(), &page);
-                    if tx_frames.send((page, frame)).is_err() {
-                        return;
-                    }
-                }
-            });
-            if made.is_err() {
-                return;
-            }
-            f.tx = Some(tx);
-            f.rx = Some(rx);
         }
         f.asked.insert(page.to_owned());
         if let Some(tx) = &f.tx {
-            let _ = tx.send(page.to_owned());
+            let _ = tx.send(MapAsk::Frame(page.to_owned()));
         }
+    }
+
+    /// A field minimap picture's opaque part asked of the reader's thread, once a run: decoded with the game's
+    /// pictures. Its name is read from the game, and checked as a page's is before it names a file.
+    fn map_see_through_ask(&self, picture: &str) {
+        if page_ok(picture).is_err() {
+            return;
+        }
+        let mut m = self.map.borrow_mut();
+        let f = &mut m.frames;
+        if f.pictures.contains(picture) || f.pictures.len() >= PICTURES_ASKED || !self.map_reader(f) {
+            return;
+        }
+        f.pictures.insert(picture.to_owned());
+        if let Some(tx) = &f.tx {
+            let _ = tx.send(MapAsk::SeeThrough(picture.to_owned()));
+        }
+    }
+
+    /// The reader's thread, made at the first ask: false without a reader (the fake game's frames are its own).
+    fn map_reader(&self, f: &mut PageFrames) -> bool {
+        if f.tx.is_some() {
+            return true;
+        }
+        let (reader, icons) = {
+            let hosts = self.hosts.borrow();
+            (hosts.reader.clone(), hosts.icons.clone())
+        };
+        let Some(reader) = reader else { return false };
+        let (tx, rx_asks) = std::sync::mpsc::channel::<MapAsk>();
+        let (tx_reads, rx) = std::sync::mpsc::channel();
+        let made = std::thread::Builder::new().name("lsmap-frames".into()).stack_size(1 << 20).spawn(move || {
+            for ask in rx_asks {
+                let read = match ask {
+                    MapAsk::Frame(page) => {
+                        let frame = page_frame(reader.as_ref(), &page);
+                        MapRead::Frame(page, frame)
+                    }
+                    MapAsk::SeeThrough(picture) => {
+                        let see = see_through(icons.as_deref(), &picture);
+                        MapRead::SeeThrough(picture, see)
+                    }
+                };
+                if tx_reads.send(read).is_err() {
+                    return;
+                }
+            }
+        });
+        if made.is_err() {
+            return false;
+        }
+        f.tx = Some(tx);
+        f.rx = Some(rx);
+        true
     }
 
     /// The kind of the game's icon of a placement, from the pages the game loaded into a map screen this session (the

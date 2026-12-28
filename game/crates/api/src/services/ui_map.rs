@@ -160,6 +160,8 @@ impl Services {
             f.views[usize::from(i)] = Some(v);
             screens[usize::from(i)] = Some((s, p));
         }
+        // (a field minimap's picture read once a screen a frame, not once an anchor: each anchor keeps to it)
+        let pictures = screens.each_ref().map(|s| s.as_ref().and_then(|(screen, _)| game.field_picture(screen.kind)));
         let ids: Vec<ModId> = self.ui.borrow().mods.keys().cloned().collect();
         for id in &ids {
             let owner = self.ui_map_owner(id);
@@ -178,7 +180,12 @@ impl Services {
                     let spot = spot_of(&props.map, &marker, &|pos| game.page_at(pos, None), &|page, pos| {
                         game.world_to_page(page, pos)
                     });
-                    if let Some(at) = spot.and_then(|s| anchor_point(screen, place, &s)) {
+                    // (off a field minimap's picture its marker is hidden: so is the anchor)
+                    let shown = &pictures[usize::from(v)];
+                    let on = |s: &Spot| {
+                        anchor_point(screen, place, s).filter(|_| shown.as_ref().is_none_or(|p| p.pictured(s.xz)))
+                    };
+                    if let Some(at) = spot.and_then(|s| on(&s)) {
                         f.anchors.insert((u.serial, node), [at[0] / picture[0], at[1] / picture[1]]);
                     }
                 }

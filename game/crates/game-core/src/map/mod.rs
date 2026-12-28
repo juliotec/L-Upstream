@@ -276,6 +276,200 @@ pub struct PageFrame {
     pub floors: Vec<(i32, f32)>,
 }
 
+/// A field minimap picture's opaque part, a bit a texel ([`set_see_through`]): the minimap draws its page's picture
+/// whole inside its clip, and a field's picture is see-through round the area's map (Sacred Forest Meadow's is a
+/// strip), so a marker whose centre is over a see-through texel is over no map, and is not drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeeThrough {
+    w: u32,
+    h: u32,
+    /// Row by row from the top, each row starting a word, a bit set where the texel is opaque.
+    bits: Vec<u64>,
+}
+
+impl SeeThrough {
+    /// How far round the picture's opaque texels its part reaches, in texels across and down: the game draws a few of
+    /// its own places in the soft edge round an area's map, up to 17.4 texels past its opaque texels (the Great Fairy
+    /// fountains of Hyrule Castle, Death Mountain Trail, the Desert Colossus and Ganon's castle), and a mod's marker on
+    /// one of them is drawn as the game's own icon is.
+    pub const MARGIN: usize = 18;
+
+    /// The opaque part of an RGBA8 picture `w` x `h` (rows top first): its texels at least `alpha` opaque, and those
+    /// within [`Self::MARGIN`] of one. `None` when `rgba` is not the picture's size. Unlike the rest of this file it
+    /// is not cheap (a pass over the whole picture, and the margin grown from it): made on a worker thread. It holds
+    /// the mask alone, a bit a texel, and grows it in place with a few rows' scratch, so its own memory is the mask's
+    /// (8 MiB at an 8192-side picture) plus some tens of KiB, whatever the picture's bytes.
+    #[must_use]
+    pub fn from_rgba(w: u32, h: u32, rgba: &[u8], alpha: u8) -> Option<Self> {
+        let (wu, hu) = (w as usize, h as usize);
+        let n = wu.checked_mul(hu).filter(|&n| n > 0)?;
+        if rgba.len() != n.checked_mul(4)? {
+            return None;
+        }
+        let rw = wu.div_ceil(64);
+        // (the mask straight from the picture's rows: a bit a texel, never a byte a texel)
+        let mut bits = vec![0u64; hu.checked_mul(rw)?];
+        for (y, row) in rgba.chunks_exact(wu * 4).enumerate() {
+            let out = &mut bits[y * rw..(y + 1) * rw];
+            for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+                if px[3] >= alpha {
+                    out[x / 64] |= 1 << (x % 64);
+                }
+            }
+        }
+        grow_across(&mut bits, wu, hu);
+        grow_down(&mut bits, wu, hu);
+        Some(Self { w, h, bits })
+    }
+
+    /// Whether the texel at `at` (fractions of the picture's width and height from its top left) is opaque: not off
+    /// the picture.
+    #[must_use]
+    pub fn opaque(&self, at: [f32; 2]) -> bool {
+        let (x, y) = (at[0] * self.w as f32, at[1] * self.h as f32);
+        if !(x >= 0.0 && y >= 0.0 && x < self.w as f32 && y < self.h as f32) {
+            return false;
+        }
+        let (x, y) = (x as usize, y as usize);
+        let rw = (self.w as usize).div_ceil(64);
+        (self.bits[y * rw + x / 64] >> (x % 64)) & 1 == 1
+    }
+}
+
+/// The bit at `x` of a row of `w` bits, its words `row`.
+fn row_bit(row: &[u64], x: usize) -> bool {
+    (row[x / 64] >> (x % 64)) & 1 == 1
+}
+
+/// Each row's set bits spread [`SeeThrough::MARGIN`] either way, in place, a row at a time (the rows' scratch is
+/// one row, the one being grown).
+fn grow_across(bits: &mut [u64], w: usize, h: usize) {
+    let rw = w.div_ceil(64);
+    let r = SeeThrough::MARGIN;
+    let mut row = vec![0u64; rw];
+    for y in 0..h {
+        let at = y * rw;
+        row.copy_from_slice(&bits[at..at + rw]);
+        // (how many are set within `r` of `x`, kept as `x` moves along the row)
+        let mut near = (0..r.min(w)).filter(|&x| row_bit(&row, x)).count();
+        for x in 0..w {
+            if x + r < w && row_bit(&row, x + r) {
+                near += 1;
+            }
+            if x > r && row_bit(&row, x - r - 1) {
+                near -= 1;
+            }
+            let word = &mut bits[at + x / 64];
+            let m = 1u64 << (x % 64);
+            if near > 0 {
+                *word |= m;
+            } else {
+                *word &= !m;
+            }
+        }
+    }
+}
+
+/// Each column's set bits spread [`SeeThrough::MARGIN`] above and below, in place, a row at a time: the rows a row
+/// reads after it are still the picture's, and those before it are kept in a ring of the margin's rows until their
+/// last reader leaves the window.
+fn grow_down(bits: &mut [u64], w: usize, h: usize) {
+    let rw = w.div_ceil(64);
+    let r = SeeThrough::MARGIN;
+    // (the last `r + 1` rows written, as they were)
+    let mut past = vec![0u64; (r + 1) * rw];
+    // (how many set rows are in the window, a column each)
+    let mut near = vec![0u16; w];
+    for y in 0..r.min(h) {
+        let row = &bits[y * rw..(y + 1) * rw];
+        for (x, n) in near.iter_mut().enumerate() {
+            if row_bit(row, x) {
+                *n += 1;
+            }
+        }
+    }
+    for y in 0..h {
+        if y + r < h {
+            let row = &bits[(y + r) * rw..(y + r + 1) * rw];
+            for (x, n) in near.iter_mut().enumerate() {
+                if row_bit(row, x) {
+                    *n += 1;
+                }
+            }
+        }
+        let slot = y % (r + 1);
+        past[slot * rw..(slot + 1) * rw].copy_from_slice(&bits[y * rw..(y + 1) * rw]);
+        let row = &mut bits[y * rw..(y + 1) * rw];
+        for (x, &n) in near.iter().enumerate() {
+            let m = 1u64 << (x % 64);
+            if n > 0 {
+                row[x / 64] |= m;
+            } else {
+                row[x / 64] &= !m;
+            }
+        }
+        if y >= r {
+            // (the row that left the window: its ring slot is the one its own step wrote, still unread)
+            let old = (y - r) % (r + 1);
+            let row = &past[old * rw..(old + 1) * rw];
+            for (x, n) in near.iter_mut().enumerate() {
+                if row_bit(row, x) {
+                    *n -= 1;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The opaque part as it is defined, over plain booleans: the texels at least `alpha` opaque, and every texel
+    /// within [`SeeThrough::MARGIN`] of one.
+    fn by_hand(w: usize, h: usize, rgba: &[u8], alpha: u8) -> Vec<bool> {
+        let opaque: Vec<bool> = rgba.as_chunks::<4>().0.iter().map(|px| px[3] >= alpha).collect();
+        let r = SeeThrough::MARGIN;
+        let mut out = vec![false; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                out[y * w + x] = (y.saturating_sub(r)..=(y + r).min(h - 1))
+                    .any(|yy| (x.saturating_sub(r)..=(x + r).min(w - 1)).any(|xx| opaque[yy * w + xx]));
+            }
+        }
+        out
+    }
+
+    /// #4229: the opaque part is a texel's alpha against the threshold, grown the margin across and down, for every
+    /// width (rows not a whole word too), height (past the margin) and threshold; and its memory is the mask's: the
+    /// 8192-side cap's picture has its side in bits a row, not bytes a texel.
+    #[test]
+    fn a_pictures_part_is_its_opaque_texels_and_their_margin() {
+        for (w, h) in [(1, 1), (5, 3), (64, 2), (65, 3), (130, 70), (8192, 1), (1, 8192)] {
+            let mut seed = 0x2545_f491_4f6c_dd1du64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let rgba: Vec<u8> = (0..w * h).flat_map(|_| [0, 0, 0, (next() % 256) as u8]).collect();
+            for alpha in [0u8, 128, 255] {
+                let see = SeeThrough::from_rgba(w as u32, h as u32, &rgba, alpha).expect("its size");
+                let want = by_hand(w, h, &rgba, alpha);
+                for y in 0..h {
+                    for x in 0..w {
+                        let at = [(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32];
+                        assert_eq!(see.opaque(at), want[y * w + x], "{w}x{h} at {x},{y}, alpha {alpha}");
+                    }
+                }
+                assert_eq!(see.bits.len(), h * (w.div_ceil(64)), "a bit a texel: the mask alone");
+            }
+        }
+        assert_eq!(SeeThrough::from_rgba(2, 2, &[0; 15], 128), None, "not its size");
+    }
+}
+
 mod imp;
 
 pub use imp::*;

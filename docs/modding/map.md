@@ -129,7 +129,20 @@ outside the mod's folder) is an `ArgumentError`. Past a limit, the call (`set`, 
   icons): a mod that fills a page leaves none for another;
 - a mod's layers name at most **16 PNGs** at once, all its layers together (a PNG named by many markers counts once).
 
-A marker on a page the game has no map of is kept, and drawn nowhere.
+A marker on a page the game has no map of is kept, and drawn nowhere. A marker whose centre is off the map picture
+is not drawn, on the pause map and the minimap alike: where the game would move one of its own icons to keep it on the
+picture, Longshot hides the mod's. Longshot judges a marker by its centre, so one just past the edge is hidden while
+one on the edge or just inside it is drawn whole. Nothing else hides a marker on the pause map: the floor list, the
+title, the item column, the World Map button and the button hints hide none; a marker on the picture under one of them
+is drawn as the game's own icons are there, and one off the picture is hidden by the picture's edge alone. The cursor
+and a mod's `MapAnchor`s keep to their own area instead ([the map surface](ui.md#the-map-surface)), so near the
+picture's edge a hidden marker can still be picked, or have its anchor shown.
+
+On the minimap a marker is also not drawn outside its window, or over no map: an area's picture there is see-through
+round its map (Sacred Forest Meadow's is a narrow strip), and a marker over a see-through part of it, more than 18 of
+the picture's texels from its map (a few pixels: the soft edge where the game draws some of its own places), is
+hidden. Longshot reads a picture's map once a run, the first time the minimap shows it, so for its first frames only
+the window and the picture's edge judge, as on a mirrored world.
 
 The map screens have room for the mods' markers only when they are made while a running mod holds `map.draw` (so a
 player with no map mod pays nothing for it). Mods start before the game makes its screens, so this is the case unless

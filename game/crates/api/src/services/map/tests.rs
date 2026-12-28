@@ -9,7 +9,7 @@ use super::*;
 use crate::call::{CallCx, ModId};
 use crate::disk::MemDisk;
 use crate::manifest::Reader;
-use crate::services::host::{Drawn, Hosts};
+use crate::services::host::{Drawn, Hosts, ItemIcons};
 use crate::services::together::tests::{Host, manifest};
 
 /// What the stand-in was given and answers.
@@ -37,6 +37,10 @@ struct Seen {
     pictures: Vec<(u64, bool)>,
     /// The pictures put to rest, by key, in order.
     rested: Vec<u64>,
+    /// The minimap's picture, while one is set.
+    picture: Option<String>,
+    /// The pictures' opaque parts given it (`true`) and let go, by name, in order.
+    see_through: Vec<(String, bool)>,
 }
 
 #[derive(Default)]
@@ -168,6 +172,12 @@ impl MapGame for Stand {
     }
     fn rest_picture(&self, key: u64) {
         self.seen().rested.push(key);
+    }
+    fn minimap_picture(&self) -> Option<String> {
+        self.seen().picture.clone()
+    }
+    fn set_see_through(&self, picture: &str, see: Option<gm::SeeThrough>) {
+        self.seen().see_through.push((picture.to_owned(), see.is_some()));
     }
 }
 
@@ -875,4 +885,72 @@ fn a_mod_that_only_asks_page_at_gets_the_pages_frames_read() {
     assert_eq!(at(&s, 0.0, 5.0, "Deku"), Some(("Deku".into(), Some(0))));
     assert_eq!(at(&s, 400.0, 0.0, "Deku"), None, "outside its frame");
     assert_eq!(at(&s, 0.0, 0.0, "Nowhere"), None, "the maps' files have no such page");
+}
+
+/// The game's icons, made up: a map picture `Good` (4 x 1, its first and third texels opaque), none of another name.
+struct Icons;
+
+impl ItemIcons for Icons {
+    fn icon(&self, _item: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("no icon".into())
+    }
+    fn map_picture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        match name {
+            "Good" => Ok((4, 1, vec![0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0])),
+            _ => Err("the game has no map picture of that name".into()),
+        }
+    }
+    fn map_icon(&self, _name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("no icon".into())
+    }
+    fn ui_texture(&self, _name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("no texture".into())
+    }
+}
+
+/// #4229: the minimap's field picture is asked once a run, its opaque part read on the frames' thread and given the
+/// game side; a name that is no page's is not asked, and a picture that fails to decode is let go (`None`), not kept.
+#[test]
+fn a_field_minimaps_picture_is_read_once_a_run_and_its_part_given() {
+    let main = MainThread::for_tests();
+    let (mut s, stand) = services(&main);
+    let map = s.hosts.borrow().map.clone();
+    s.set_hosts(Hosts {
+        map,
+        reader: Some(Arc::new(Frames) as Arc<dyn crate::services::host::ContentReader>),
+        icons: Some(Arc::new(Icons) as Arc<dyn ItemIcons>),
+        drawn: Drawn { map: true, ..Drawn::default() },
+        ..Hosts::default()
+    });
+    // (the frames' thread answers: wait for it, taking what it read)
+    let wait = |s: &mut Services, want: usize| {
+        let t0 = std::time::Instant::now();
+        while stand.seen().see_through.len() < want {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10), "the frames' thread answers");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            s.map_frames_take(stand.as_ref());
+        }
+    };
+    stand.seen().picture = Some("Good".into());
+    s.map_frames_step(stand.as_ref());
+    wait(&mut s, 1);
+    assert_eq!(stand.seen().see_through, [("Good".to_owned(), true)], "its part given the game side");
+    // (once a run: a second frame asks it no more)
+    s.map_frames_step(stand.as_ref());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    s.map_frames_take(stand.as_ref());
+    assert_eq!(stand.seen().see_through.len(), 1, "asked once a run");
+    assert_eq!(s.map.borrow().frames.pictures.len(), 1);
+    // (no page's name: not asked)
+    stand.seen().picture = Some("not/a/page".into());
+    s.map_frames_step(stand.as_ref());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    s.map_frames_take(stand.as_ref());
+    assert_eq!(stand.seen().see_through.len(), 1, "no page's name: not asked");
+    assert_eq!(s.map.borrow().frames.pictures.len(), 1);
+    // (not decoded: let go, not kept)
+    stand.seen().picture = Some("Bad".into());
+    s.map_frames_step(stand.as_ref());
+    wait(&mut s, 2);
+    assert_eq!(stand.seen().see_through[1], ("Bad".to_owned(), false), "not decoded: let go");
 }

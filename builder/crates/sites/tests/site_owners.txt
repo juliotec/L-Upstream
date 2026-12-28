@@ -72,6 +72,7 @@ pauseButtons.gone	core
 map.pageSetup	core
 map.pageLoaded	core
 map.iconUpdate	core
+map.placeOffMap	core
 map.placeListSize	core
 map.placeListCount	core
 map.placeSlotsSize	core

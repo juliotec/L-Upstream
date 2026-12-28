@@ -49,6 +49,33 @@ pub fn page(icons: u64) -> String {
     lm::ICONS_PAGE_NAME.read_ptr(icons).and_then(|p| string(p, 64)).unwrap_or_default()
 }
 
+/// The picture the minimap `screen` shows ([`lm::SCREEN_MINI_PICTURE`]).
+#[must_use]
+pub fn mini_picture(screen: u64) -> Option<String> {
+    lm::SCREEN_MINI_PICTURE.read_ptr(screen).and_then(|p| string(p, 64)).filter(|s| !s.is_empty())
+}
+
+/// Map space to a field minimap's picture, as fractions of it from its top left: the game draws the picture over the
+/// page's capture, its middle at the capture's origin and its side the capture's height, and places the icons from the
+/// same numbers, so whatever the minimap's zoom and scroll, `u = 0.5 + (x + offset.x - origin.x) / height`, and `v` the
+/// same of Z.
+#[must_use]
+pub fn picture_uv(icons: u64) -> Option<Affine> {
+    let f = |field: crate::mem::Field<f32>| field.read(icons);
+    let (origin, height) = ([f(lm::ICONS_ORIGIN_X)?, f(lm::ICONS_ORIGIN_Y)?], f(lm::ICONS_SCALE)?);
+    let offset = [f(lm::ICONS_OFFSET_X)?, f(lm::ICONS_OFFSET_Z)?];
+    let k = 1.0 / height;
+    let m = Affine {
+        a: k,
+        b: 0.0,
+        c: 0.0,
+        d: k,
+        tx: (offset[0] - origin[0]) * k + 0.5,
+        ty: (offset[1] - origin[1]) * k + 0.5,
+    };
+    m.finite().then_some(m)
+}
+
 /// The floor shown, on a page with floors.
 #[must_use]
 pub fn floor(icons: u64) -> Option<i32> {
@@ -129,12 +156,12 @@ pub fn panes(table: u64) -> HashMap<String, u64> {
     out
 }
 
-/// What the icons say of their map, and the pane they are drawn in: map space to the layout. Every map layer places
-/// an icon at its spot divided by the pane's own scale ([`lm::PANE_SCALE_X`]), then the pane's transform draws it.
+/// Map space to the icons' pane (up positive), as the icons say and the game places an icon there (f_80228b60),
+/// before the game keeps it in its slot's rectangle ([`place_clamp`]).
 #[must_use]
-pub fn map_to_layout(screen: u64, icons: u64) -> Option<Affine> {
+pub fn map_to_pane(screen: u64, icons: u64) -> Option<Affine> {
     let f = |field: crate::mem::Field<f32>| field.read(icons);
-    let frame = MapFrame {
+    MapFrame {
         origin: [f(lm::ICONS_ORIGIN_X)?, f(lm::ICONS_ORIGIN_Y)?],
         scale: f(lm::ICONS_SCALE)?,
         across: f(lm::ICONS_ACROSS)?,
@@ -142,7 +169,25 @@ pub fn map_to_layout(screen: u64, icons: u64) -> Option<Affine> {
         zoom: f(lm::ICONS_ZOOM)?,
         offset: [f(lm::ICONS_OFFSET_X)?, f(lm::ICONS_OFFSET_Z)?],
         mirrored: lm::SCREEN_MIRRORED.read(screen) == Some(1),
-    };
+    }
+    .to_pane()
+}
+
+/// The rectangle the game keeps the `index`th place icon in ([`lm::SLOT_CLAMP`]: left, bottom, right, top), read from
+/// the slot its update reads: the entry's own, slot 0 past the slots. `None` while the game has set none.
+#[must_use]
+pub fn place_clamp(icons: u64, index: u32) -> Option<[f32; 4]> {
+    let (count, array) = (lm::ICONS_PLACE_SLOT_COUNT, lm::ICONS_PLACE_SLOTS);
+    let at = slot(icons, count, array, u64::from(index)).or_else(|| slot(icons, count, array, 0))?;
+    let [x0, y0, x1, y1] = lm::SLOT_CLAMP.map(|f| f.read(at).filter(|v| v.is_finite()));
+    let r = [x0?, y0?, x1?, y1?];
+    (r[2] > r[0] && r[3] > r[1]).then_some(r)
+}
+
+/// What the icons say of their map, and the pane they are drawn in: map space to the layout. Every map layer places
+/// an icon at its spot divided by the pane's own scale ([`lm::PANE_SCALE_X`]), then the pane's transform draws it.
+#[must_use]
+pub fn map_to_layout(screen: u64, icons: u64) -> Option<Affine> {
     let parent = lm::ICONS_PLACE_PARENT.read_ptr(icons)?;
     let own = Affine {
         a: 1.0 / lm::PANE_SCALE_X.read(parent)?,
@@ -152,7 +197,7 @@ pub fn map_to_layout(screen: u64, icons: u64) -> Option<Affine> {
         tx: 0.0,
         ty: 0.0,
     };
-    let m = frame.to_pane()?.then(&own).then(&Affine::from_pane(&pane(parent)?.m));
+    let m = map_to_pane(screen, icons)?.then(&own).then(&Affine::from_pane(&pane(parent)?.m));
     m.finite().then_some(m)
 }
 
@@ -631,6 +676,8 @@ mod tests {
         const PLACES: u64 = 0x8f50_0000;
         const PARTS: u64 = 0x9000_0000;
         const N: u64 = 8;
+        // (in a place slot's part: the pane its icon is drawn in, as read in game, 2026-12-18)
+        const PLACE_PART_PANE: u64 = 0xe00;
         let drawn = Affine { a: 0.5, b: 0.0, c: 0.0, d: 0.5, tx: 1456.0, ty: -230.0 };
         fake_map(drawn, [0.5, 0.5]);
         let _ = lm::SCREEN_IS_MINIMAP.write(SCREEN, 1);
@@ -648,7 +695,7 @@ mod tests {
             let _ = lm::SLOT_PART.write(slot, part);
             let _ = lm::SPOT_X.write(PLACES + i * lm::PLACE_STRIDE, spot[0]);
             let _ = lm::SPOT_Z.write(PLACES + i * lm::PLACE_STRIDE, spot[1]);
-            fake_pane(part + lm::PLACE_PART_PANE, Affine { a: 0.0, b: 0.0, c: 0.0, d: 0.0, tx: at[0], ty: at[1] });
+            fake_pane(part + PLACE_PART_PANE, Affine { a: 0.0, b: 0.0, c: 0.0, d: 0.0, tx: at[0], ty: at[1] });
         };
         for i in 0..N {
             host_sys::fake::map(PARTS + 0x1000 * i, 0x1000);
@@ -672,5 +719,23 @@ mod tests {
     fn a_parent_pane_of_no_scale_places_nothing() {
         fake_map(Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }, [0.0, 0.5]);
         assert_eq!(map_to_layout(SCREEN, ICONS), None);
+    }
+
+    /// #4229: map space to fractions of the picture, each axis from its own origin and offset (X's the picture's
+    /// across, Z's its down), a metre the picture's height's fraction both ways. Points off both axes: at Z = 0 a
+    /// flipped Z would agree.
+    #[test]
+    fn a_picture_takes_a_metre_the_same_across_and_down_from_each_axis_origin() {
+        fake_map(Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }, [1.0, 1.0]);
+        let _ = lm::ICONS_OFFSET_X.write(ICONS, 2.0);
+        let _ = lm::ICONS_OFFSET_Z.write(ICONS, -3.0);
+        let m = picture_uv(ICONS).expect("a transform");
+        let k = 1.0 / FRAME.scale;
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5;
+        let want = |x: f32, z: f32| [0.5 + (x + 2.0 - FRAME.origin[0]) * k, 0.5 + (z - 3.0 - FRAME.origin[1]) * k];
+        for (x, z) in [(0.0, 0.0), (10.0, 20.0), (-7.5, 41.25), (300.0, -90.0)] {
+            assert!(near(m.apply([x, z]), want(x, z)), "{x},{z}: {:?} is not {:?}", m.apply([x, z]), want(x, z));
+        }
+        assert_eq!((m.a, m.d), (k, k), "a metre the same across and down");
     }
 }

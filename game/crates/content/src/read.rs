@@ -997,7 +997,7 @@ pub fn floor_params(data: &[u8], map: &str, floors: &mut [MapFloor]) -> Result<(
 
 /// How opaque a map picture's pixel is at least to be part of the map drawn on it ([`drawn_part`]): the soft glow
 /// round an area's map, more see-through, is left out.
-const DRAWN_ALPHA: u8 = 128;
+pub const DRAWN_ALPHA: u8 = 128;
 
 /// The part of an RGBA8 picture `w` x `h` (`rgba`, rows top to bottom) a map is drawn on, its pixels at least
 /// [`DRAWN_ALPHA`] opaque: `[left, top, right, bottom]` as fractions of its width and height. A small area's map
