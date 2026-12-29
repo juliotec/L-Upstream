@@ -1342,13 +1342,24 @@ pub fn compile_only(
         // (and its runtime header's module ABI as the compiled tree's: that tree's host is compiled against it)
         stages::check_module_abi(&p.work.gen_dir, &p.root)?;
     }
+    // (no lift here: the lift's runtime, which the host is compiled against, as this builder's lift writes it)
+    if c.mode == build_compile::Mode::Runtime {
+        stages::check_tree_module_abi(&p.root)?;
+        // (a folder of its own: a lift in the work folder keeps the header that says its units' ABI)
+        c.gen_dir = p.work.dir.join("runtime-gen");
+        lift::whole::write_runtime(&c.gen_dir)?;
+        c.settings.march.get_or_insert_with(|| crate::prebuilt_runtime::CPU.into());
+    }
     // (the units' texts the lift did not write, made again as the compile needs them; only where it compiles the
     // lifted units, so that the lift's switches are not read, nor refused, for the renderer alone or a dry run)
     let texts = match c.mode {
         build_compile::Mode::Game | build_compile::Mode::GameOnly => {
             stages::lift_texts(&alone_ask(&p.root, &p.work, &p.stores, p.jobs), None)?
         }
-        build_compile::Mode::RendererOnly | build_compile::Mode::DryRun | build_compile::Mode::ThirdPartySet(_) => None,
+        build_compile::Mode::RendererOnly
+        | build_compile::Mode::DryRun
+        | build_compile::Mode::ThirdPartySet(_)
+        | build_compile::Mode::Runtime => None,
     };
     c.ir_text = texts.clone().map(|t| build_compile::IrSource(t as std::sync::Arc<dyn build_compile::IrText>));
     let outcome = st.compile.compile(&c, r);
@@ -1380,6 +1391,29 @@ pub fn compile_only(
             Err(f.error())
         }
     }
+}
+
+/// The runtime with no game in it ([`build_compile::Mode::Runtime`]), compiled and written to `dir`
+/// ([`crate::prebuilt_runtime`]).
+pub fn runtime_only(
+    p: &Places,
+    upscalers: &[Upscaler],
+    dir: &Path,
+    st: &Stages,
+    r: &Reporter,
+) -> Result<build_compile::Built> {
+    if upscalers.contains(&Upscaler::Dlss) {
+        return Err(Error::format("--runtime", "NVIDIA's DLSS SDK never goes into a runtime for every player"));
+    }
+    let b = compile_only(p, upscalers, Some(build_compile::Mode::Runtime), st, r)?;
+    let s = ToolVars::of_tree(&p.root).settings();
+    let files: Vec<&Path> = [&b.game, &b.renderer].into_iter().flatten().map(PathBuf::as_path).collect();
+    let version = build_compile::generated::version::describe(&p.root, s.version.as_deref());
+    let cpu = s.march.unwrap_or_else(|| crate::prebuilt_runtime::CPU.into());
+    let m = crate::prebuilt_runtime::write(dir, &files, s.windows, version, cpu)?;
+    let mb = m.files.values().map(|f| f.size).sum::<u64>() >> 20;
+    r.log(format!("the runtime: {} for {}, {mb} MB, in {}", m.version, m.platform, dir.display()));
+    Ok(b)
 }
 
 #[cfg(test)]

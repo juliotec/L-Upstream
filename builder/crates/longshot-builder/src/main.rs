@@ -137,7 +137,7 @@ const DEV_USAGE: &str =
        longshot-builder dev image --game <...> --work <dir> [--out <folder>] [--root <tools>]
        longshot-builder dev index --game <file.nup | file.nx | dump folder> --out <folder>
        longshot-builder dev compile --work <dir> [--root <tools>] [--store <dir>] [--jobs N] [--upscaler ..]
-                              [--only renderer|game | --dry-run | --third-party-objects <dir>]
+                              [--only renderer|game | --dry-run | --third-party-objects <dir> | --runtime <dir>]
        longshot-builder dev prepare <folder> [--compile-shaders most|all] [--jobs N]
        longshot-builder dev share <folder> [--out <dir>]
        longshot-builder dev sources
@@ -189,6 +189,8 @@ struct Args {
     dry_run: bool,
     /// `compile --third-party-objects <dir>`: the release's third-party set, written there.
     third_party_objects: Option<PathBuf>,
+    /// `compile --runtime <dir>`: the runtime with no game in it, written there.
+    runtime_out: Option<PathBuf>,
     guest_profile: Option<GuestProfile>,
     /// `--profile <id | dir>`: a launcher's profile id or a profile folder (play::resolve_profile).
     profile: Option<String>,
@@ -316,6 +318,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
                 })
             }
             "--third-party-objects" if cmd == "compile" => a.third_party_objects = Some(value()?.into()),
+            "--runtime" if cmd == "compile" => a.runtime_out = Some(value()?.into()),
             "--vulkan-probe" if cmd == "doctor" => a.vulkan_probe = true,
             flag if !dev
                 && matches!(cmd, "build" | "doctor" | "verify")
@@ -383,6 +386,11 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             "runtime" => need(&a.folder, "a folder (<dir>)").or_else(|| runtime_missing(&a)),
             "image" => need(&a.game, "--game").or_else(|| need(&a.work, "--work")),
             "index" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
+            "compile"
+                if a.runtime_out.is_some() && (a.dry_run || a.only.is_some() || a.third_party_objects.is_some()) =>
+            {
+                Some(Usage("compile: --runtime goes with no --dry-run, --only or --third-party-objects".into()))
+            }
             "compile" => need(&a.work, "--work"),
             "sources" | "stamps" | "storage" => None,
             other => Some(Usage(format!("unknown command dev {other:?}"))),
@@ -991,7 +999,11 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
                 (None, true) => Some(build_driver::CompileMode::DryRun),
                 (None, false) => a.only.clone(),
             };
-            let b = build::compile_only(&p, a.upscalers.as_deref().unwrap_or_default(), mode, &st, r)?;
+            let upscalers = a.upscalers.as_deref().unwrap_or_default();
+            let b = match &a.runtime_out {
+                Some(dir) => build::runtime_only(&p, upscalers, dir, &st, r)?,
+                None => build::compile_only(&p, upscalers, mode, &st, r)?,
+            };
             r.log(format!("compile: {} of {} units compiled now", b.compiled, b.units));
         }
         "sources" => {
@@ -1926,6 +1938,10 @@ mod tests {
             args("dev compile --work w --third-party-objects t").ok().unwrap().third_party_objects,
             Some(PathBuf::from("t"))
         );
+        assert_eq!(args("dev compile --work w --runtime r").ok().unwrap().runtime_out, Some(PathBuf::from("r")));
+        for other in ["--dry-run", "--only renderer", "--third-party-objects t"] {
+            assert!(args(&format!("dev compile --work w --runtime r {other}")).is_err(), "--runtime with {other}");
+        }
         assert!(args("dev build --game g --out o --jobs -1").is_err());
         let f = args("dev build --game g --out o --cache c --ngx-sdk n --builder-exe b").ok().unwrap().flags;
         assert_eq!(

@@ -207,6 +207,7 @@ For developers, to run and time a stage alone. Each takes `--output json`.
 | `... compile --only renderer\|game` | The renderer alone (no lift needed: `dev.py vk`), or the game without the renderer |
 | `... compile --dry-run` | What it would compile, and which files it reads are missing; nothing compiled |
 | `... compile --third-party-objects <dir>` | The release's prebuilt third-party set, written to `<dir>`; no game needed |
+| `... compile --runtime <dir>` | [The runtime with no game in it](builder.md#the-runtime), for any `game.so` or `game.dll` of the same module ABI, written to `<dir>` with its manifest; no game needed, and a lift in `--work` left as it is. At `x86-64-v3` unless `RX_MARCH` says another level |
 
 `dev` also holds the lifter's parts alone (`lift`, `discover`, `sites`,
 `profile`, `site-hooks`, `words`, `decode`; [the builder](builder.md#the-whole-lift)) and `tools` (`tools.lock`). A

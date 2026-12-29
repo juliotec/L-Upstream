@@ -10,7 +10,7 @@
 #     check in tests-cpp, the Python tools' tests in tests-py, at once). A pull request's Full runs the Rust packages its files are in and the
 #     ones that depend on them (scripts/ci_rust_affected.py); main runs all
 #   Main (a push to main, or a run by hand that asks for it): Full, and the renderer for Windows and with AMD FSR 4 on
-#     both, every check's must-fail variants (tests/test.py --mutants), the builder end to end on a synthetic game, the
+#     both, the runtime with no game in it for both, every check's must-fail variants (tests/test.py --mutants), the builder end to end on a synthetic game, the
 #     Rust tests again in release (rust-release), and the C/C++ checks' coverage
 #
 # Two summary jobs, `Fast` and `Full`, are main's required checks: each fails when a job of its tier failed or was
@@ -1335,6 +1335,31 @@ jobs:
           failed=0
           compile windows longshot_vk.dll || failed=1
           compile windows-fsr4 longshot_vk.dll --upscaler fsr4 || failed=1
+          exit "$failed"
+      # (what a release will carry, so that a player's build compiles the game's code alone: the host, the game's Rust and
+      # the renderer with no game in them, checked by the builder that made them. In stores of its own: the renderer's
+      # above hold its objects alone)
+      - name: The runtime with no game in it, for Linux and Windows (main)
+        if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}
+        run: |
+          set -o pipefail
+          win="$RUNNER_TEMP/win-tools"
+          "$BUILDER" dev tools install "$PWD" --system linux-x64 --cache "$RUNNER_TEMP/tools-cache" \
+            --only llvm sysroot headers ffmpeg sdl openxr
+          "$BUILDER" dev tools install "$win" --system windows-x64 --cache "$RUNNER_TEMP/tools-cache" --only headers ffmpeg sdl openxr
+          LONGSHOT_MINGW=$(python3 -I scripts/longshot_builder.py llvm-mingw "$RUNNER_TEMP/llvm" --host linux)
+          runtime() {   # <system>, its switches in the environment
+            if ! "$BUILDER" dev compile --runtime "$RUNNER_TEMP/runtime-$1" --upscaler fsr4 --work "$RUNNER_TEMP/rt-$1" \
+                --root "$PWD" --store "$RUNNER_TEMP/rt-store" --jobs "$(nproc)"; then
+              echo "::error::the runtime with no game in it ($1) failed"
+              return 1
+            fi
+            cat "$RUNNER_TEMP/runtime-$1/runtime.json"
+          }
+          failed=0
+          runtime linux || failed=1
+          RX_TARGET=windows LONGSHOT_MINGW="$LONGSHOT_MINGW" LONGSHOT_HEADERS="$win/tools/headers" LONGSHOT_FFMPEG="$win/tools/ffmpeg" \
+            LONGSHOT_SDL_DIR="$win/tools/sdl" LONGSHOT_OPENXR="$win/tools/openxr" runtime windows || failed=1
           exit "$failed"
       - if: ${{ success() && needs.plan.outputs.save == 'true' && steps.store-linux.outputs.cache-hit != 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

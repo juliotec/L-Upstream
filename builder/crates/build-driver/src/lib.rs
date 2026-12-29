@@ -37,6 +37,7 @@ pub mod net_ask;
 pub mod options;
 pub mod perf;
 pub mod play;
+pub mod prebuilt_runtime;
 pub mod read;
 pub mod runtimes;
 pub mod sdk;

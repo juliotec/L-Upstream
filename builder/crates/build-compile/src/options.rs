@@ -21,6 +21,9 @@ pub enum Mode {
     /// The release's set of third-party objects, into this folder ([`crate::prebuilt`]): those alone compiled, nothing
     /// linked, no game needed.
     ThirdPartySet(PathBuf),
+    /// The runtime with no game in it, no lift needed (a release's, for every player's game module): the executable,
+    /// which exports all a module can ask for ([`crate::surface`]), and the renderer's module.
+    Runtime,
 }
 
 /// A profile build's half: count branches, or build with a profile.

@@ -1,8 +1,9 @@
-//! `longshot-packager compile`: the two compiles of `longshot-builder compile` a release's jobs need, which need no game,
+//! `longshot-packager compile`: the compiles a release's jobs need, which need no game,
 //! with the builder's arguments and through the same code (`build_driver::build::compile_only`), so a set's objects have
 //! the keys a player's build asks for:
 //!
 //! - `--third-party-objects <dir>`: the release's third-party set, written to `<dir>`;
+//! - `--runtime <dir>`: the runtime with no game in it, for every player's game module (`build_driver::prebuilt_runtime`);
 //! - `--dry-run`: what a player's build would compile and which of its files are missing, nothing compiled (`release
 //!   dry-run` runs it for a tree whose own builder can't run here: Windows', cross-built on Linux).
 
@@ -22,6 +23,7 @@ struct Args {
     cache: Option<String>,
     output: Option<build_driver::modhook::Output>,
     third_party_objects: Option<PathBuf>,
+    runtime: Option<PathBuf>,
     dry_run: bool,
 }
 
@@ -48,6 +50,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--cache" => a.cache = Some(value()?.clone()),
             "--output" => a.output = Some(build_driver::modhook::Output::parse(value()?)?),
             "--third-party-objects" => a.third_party_objects = Some(value()?.into()),
+            "--runtime" => a.runtime = Some(value()?.into()),
             "--dry-run" => a.dry_run = true,
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -55,8 +58,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
     if a.work.is_none() {
         return Err("--work is needed".into());
     }
-    if a.third_party_objects.is_some() == a.dry_run {
-        return Err("--third-party-objects <dir> or --dry-run is needed, one of them".into());
+    if [a.third_party_objects.is_some(), a.runtime.is_some(), a.dry_run].iter().filter(|x| **x).count() != 1 {
+        return Err("--third-party-objects <dir>, --runtime <dir> or --dry-run is needed, one of them".into());
     }
     Ok(a)
 }
@@ -64,11 +67,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
 fn compile(a: &Args, r: &Reporter) -> build_core::Result<()> {
     let t = std::time::Instant::now();
     let p = build::stage_places(a.root.as_deref(), a.work.as_deref(), None, a.store.as_deref(), a.jobs)?;
-    let mode = match &a.third_party_objects {
-        Some(dir) => CompileMode::ThirdPartySet(std::path::absolute(dir).unwrap_or_else(|_| dir.clone())),
-        None => CompileMode::DryRun,
+    let compile = |mode| build::compile_only(&p, &a.upscalers, Some(mode), &Stages::real(), r);
+    let b = match (&a.third_party_objects, &a.runtime) {
+        (Some(dir), _) => {
+            compile(CompileMode::ThirdPartySet(std::path::absolute(dir).unwrap_or_else(|_| dir.clone())))?
+        }
+        (None, Some(dir)) => build::runtime_only(&p, &a.upscalers, dir, &Stages::real(), r)?,
+        (None, None) => compile(CompileMode::DryRun)?,
     };
-    let b = build::compile_only(&p, &a.upscalers, Some(mode), &Stages::real(), r)?;
     r.log(format!("compile: {} of {} units compiled now", b.compiled, b.units));
     r.log(format!("compile took {:.1} s", t.elapsed().as_secs_f64()));
     Ok(())
@@ -117,6 +123,8 @@ mod tests {
         assert!(args("--dry-run").is_err(), "--work is needed");
         assert!(args("--work w").is_err(), "no game's compile here: longshot-builder's");
         assert!(args("--work w --dry-run --third-party-objects o").is_err());
+        assert!(args("--work w --runtime o --dry-run").is_err());
+        assert_eq!(args("--work w --runtime o --upscaler fsr4").unwrap().runtime, Some("o".into()));
         assert!(args("--work w --only renderer").is_err());
     }
 }

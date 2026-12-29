@@ -398,6 +398,14 @@ pub fn module_abi_here() -> u32 {
     module_abi(h).expect("rt/a64.h defines A64_MODULE_ABI")
 }
 
+/// The lift's runtime ([`files::RUNTIME`]) in `gen_dir`, with no lift: what a runtime with no game in it is compiled
+/// against.
+pub fn write_runtime(gen_dir: &Path) -> Result<()> {
+    files::RUNTIME
+        .iter()
+        .try_for_each(|(name, text)| fsx::write_if_changed(&gen_dir.join("rt").join(name), text.as_bytes()).map(|_| ()))
+}
+
 /// The gen/ files a lift writes besides the units.
 const OTHER_FILES: &[&str] = &[
     "table.c",

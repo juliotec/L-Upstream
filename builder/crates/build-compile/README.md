@@ -15,7 +15,8 @@ each object the store already holds by its key, compiles the rest under the memo
   key the headers each compile read; [`src/state.rs`](src/state.rs): what the last build learned
   (`compile_state.json`).
 - [`src/schedule.rs`](src/schedule.rs): the scheduler under the memory gate; [`src/compile.rs`](src/compile.rs): one
-  unit; [`src/link.rs`](src/link.rs): the links, each skipped when nothing it reads changed.
+  unit; [`src/link.rs`](src/link.rs): the links, each skipped when nothing it reads changed;
+  [`src/surface.rs`](src/surface.rs): the names a runtime with no game in it exports for the game modules to come.
 - [`src/toolchain.rs`](src/toolchain.rs): clang, the target, the sysroot, the CPU; [`src/packages.rs`](src/packages.rs):
   the libraries and headers from outside the tree.
 - [`src/prebuilt.rs`](src/prebuilt.rs): the release's third-party objects; [`src/vk_profile.rs`](src/vk_profile.rs):

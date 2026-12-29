@@ -1689,3 +1689,41 @@ fn a_build_that_fails_on_a_damaged_tool_says_so_and_the_next_one_has_it_whole() 
     assert!(one("sources").join(sources::COMPLETE).is_file() && one("tools").join(sources::COMPLETE).is_file());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// A stand-in compile of the runtime alone: it needs the lift's runtime where the options say, and nothing else.
+struct RuntimeCompile;
+
+impl Compile for RuntimeCompile {
+    fn compile(&self, o: &build_compile::Options, _: &Reporter) -> Result<Outcome> {
+        assert_eq!((&o.mode, o.settings.march.is_some()), (&build_compile::Mode::Runtime, true));
+        assert!(o.gen_dir.join("rt/a64.h").is_file() && o.gen_dir.join("rt/a64_fp.c").is_file());
+        std::fs::create_dir_all(&o.build_dir).unwrap();
+        let exe = o.build_dir.join(build_core::game_layout::program_name(o.settings.windows));
+        let vk = o.build_dir.join(if o.settings.windows { "longshot_vk.dll" } else { "longshot_vk.so" });
+        std::fs::write(&exe, b"exe").unwrap();
+        std::fs::write(&vk, b"vk").unwrap();
+        Ok(Outcome::Built(Compiled { game: Some(exe), renderer: Some(vk), ..Compiled::default() }))
+    }
+}
+
+/// The runtime alone, made in a work folder that holds a lift of another module ABI: the lift's header stays, so a later
+/// compile of its units is still refused.
+#[test]
+fn a_runtime_alone_leaves_the_lift_in_its_work_folder() {
+    let d = scratch("runtime-alone");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let p = build::stage_places(Some(&root), Some(&d.join("work")), None, Some(&d.join("store")), Some(2)).unwrap();
+    let header = p.work.gen_dir.join("rt/a64.h");
+    std::fs::create_dir_all(header.parent().unwrap()).unwrap();
+    let old = "#define A64_MODULE_ABI 2\n";
+    std::fs::write(&header, old).unwrap();
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &RuntimeCompile, assets: &PendingAssets };
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+    let out = d.join("runtime");
+    build::runtime_only(&p, &[], &out, &st, &r).unwrap();
+    assert!(build_driver::prebuilt_runtime::open(&out, cfg!(windows)).is_ok());
+    assert_eq!(std::fs::read_to_string(&header).unwrap(), old);
+    assert!(build::runtime_only(&p, &[build_driver::Upscaler::Dlss], &out, &st, &r).is_err(), "NVIDIA's SDK");
+}

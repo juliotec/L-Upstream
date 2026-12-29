@@ -56,7 +56,11 @@ class WindowsOnLinuxTests(unittest.TestCase):
         self.assertEqual(job.count("--upscaler fsr4 || failed=1"), 2)
         self.assertIn('if [ "$TIER" = main ] || [ "$FSR4" = true ]; then', job)
         self.assertIn('grep -q "with AMD FSR 4"', job)
-        self.assertEqual(job.count("if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}"), 4)
+        self.assertEqual(job.count("if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}"), 5)
+        # (the runtime with no game in it: one function, for Linux and, with its switch, for Windows)
+        self.assertEqual(job.count('"$BUILDER" dev compile --runtime'), 1)
+        self.assertEqual(re.findall(r"runtime (\w+) \|\| failed=1", job), ["linux", "windows"])
+        self.assertRegex(job, r"RX_TARGET=windows LONGSHOT_MINGW=")
         windows = ci[ci.index("\n  windows-compile:\n"):]
         windows = windows[:windows.index("\n\n  # ")]
         self.assertIn("--dirs host,game,gpu", windows)

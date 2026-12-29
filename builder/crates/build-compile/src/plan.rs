@@ -171,6 +171,9 @@ pub struct Plan {
     pub link_game: bool,
     /// Whether the lifted game is a module of its own ([`Module::GameModule`]), linked before the executable.
     pub split: bool,
+    /// The runtime alone ([`Mode::Runtime`]): no module here to say what it needs, so the executable exports its whole
+    /// surface.
+    pub alone: bool,
     /// What the link that takes the hot units adds (`RX_HOT_LTO`, [`hot_lto_link`]): the game module's with
     /// [`Plan::split`], else the executable's. Empty: the hot units are plain objects.
     pub hot_lto_link: Vec<String>,
@@ -240,7 +243,8 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     let tp_cpu = &tc.third_party_cpu;
     let with_lift = !matches!(o.mode, Mode::RendererOnly);
     let game = !matches!(o.mode, Mode::RendererOnly);
-    let renderer = matches!(o.mode, Mode::Game | Mode::RendererOnly | Mode::DryRun | Mode::ThirdPartySet(_));
+    let renderer =
+        matches!(o.mode, Mode::Game | Mode::RendererOnly | Mode::DryRun | Mode::ThirdPartySet(_) | Mode::Runtime);
     let gen_dir = &l.gen_dir;
     let unit = |name: String, module, kind, cc: &Path, src: PathBuf, obj: &str, flags: Vec<String>| Unit {
         name,
@@ -260,7 +264,9 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     // (RX_GAME_MODULE: the lifted game in game.so, position-independent. The IR's calls between its own functions and
     // its loads of its own data stay direct: the version script makes every symbol but ls_game_module local, so lld
     // binds them inside the module and relaxes their GOT loads; only the runtime's functions and data are imported)
-    p.split = match st.game_link {
+    p.alone = o.mode == Mode::Runtime;
+    let game_link = if p.alone { GameLink::Module { libc_in_module: true } } else { st.game_link };
+    p.split = match game_link {
         GameLink::Static => false,
         // (Windows: x86-64 COFF is position-independent as it is, and a global the IR only declares is reached through
         // a pointer the import fills. llvm-mingw's linker and import libraries, no other's)
@@ -366,7 +372,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
         tracy_flags.push(inc(&tracy_public));
     }
     if game {
-        p.link_game = matches!(o.mode, Mode::Game | Mode::GameOnly);
+        p.link_game = matches!(o.mode, Mode::Game | Mode::GameOnly | Mode::Runtime);
         if linux {
             match packages::ffmpeg_linux(st) {
                 Ok((c, libs)) => {
@@ -503,6 +509,9 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     }
     if let Mode::ThirdPartySet(_) = o.mode {
         p.units.retain(|u| u.third_party);
+    }
+    if p.alone {
+        p.units.retain(|u| u.module != Module::GameModule);
     }
     Ok(p)
 }
@@ -670,8 +679,9 @@ fn plan_host(
         }
         // (RX_GAME_MODULE=1: the guest libc's hooks in the module beside their callers, against the module's own
         // tables: not the runtime's side of rt/a64.h)
-        let libc_in_module =
-            p.split && name == "nn_libc.c" && matches!(st.game_link, GameLink::Module { libc_in_module: true });
+        let libc_in_module = p.split
+            && name == "nn_libc.c"
+            && (p.alone || matches!(st.game_link, GameLink::Module { libc_in_module: true }));
         if libc_in_module {
             f.retain(|x| x != "-DA64_RUNTIME");
             f.extend(module_c_flags(linux));
@@ -803,7 +813,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
         p.notes.push(format!("the Vulkan back end: with NVIDIA DLSS (NVIDIA's NGX SDK in {})", sdk.display()));
         plan_dlss_plugin(i, p, &sdk, &vkh);
     }
-    let sl = packages::sl_sdk(st, &l.r("third_party/streamline"), p.ngx.is_some());
+    let sl = packages::sl_sdk(st, &l.r("third_party/streamline"), p.ngx.is_some() || p.alone);
     if let Some(why) = sl.1 {
         p.notes.push(why);
     }
@@ -1249,6 +1259,11 @@ mod tests {
 
     /// [`module_plan`] with `RX_HOT_LTO` set to `lto` (or unset) and `more` lines in units.txt.
     fn game_plan(link: Option<&str>, windows: bool, lto: Option<&str>, more: &str) -> Result<Plan> {
+        plan_of(Mode::GameOnly, link, windows, lto, more)
+    }
+
+    /// [`game_plan`] in `mode`, with stand-in header packages.
+    fn plan_of(mode: Mode, link: Option<&str>, windows: bool, lto: Option<&str>, more: &str) -> Result<Plan> {
         let d = crate::testdir(&format!("module-plan-{}-{windows}", link.unwrap_or("static")));
         let (gen_dir, ffmpeg) = (d.join("gen"), d.join("ffmpeg"));
         std::fs::create_dir_all(&gen_dir).unwrap();
@@ -1260,17 +1275,25 @@ mod tests {
                 std::fs::write(f, "").unwrap();
             }
         }
+        let headers = d.join("headers");
+        for pkg in &packages::VK_HEADERS {
+            let f = headers.join(pkg.folder).join("1/include").join(pkg.probe);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, pkg.needs.unwrap_or_default()).unwrap();
+        }
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let mut o = Options::new(&root, &d);
         o.gen_dir = gen_dir;
-        o.mode = Mode::GameOnly;
+        o.mode = mode;
         let ffmpeg = ffmpeg.display().to_string();
         o.settings = crate::Settings::from_lookup(|n| match n {
             "RX_GAME_MODULE" => link.map(String::from),
             "RX_HOT_LTO" => lto.map(String::from),
             "LONGSHOT_FFMPEG" => Some(ffmpeg.clone()),
+            "LONGSHOT_HEADERS" => Some(headers.display().to_string()),
             _ => None,
         });
+        o.settings.windows = windows;
         let tc = Toolchain {
             windows,
             mingw: windows.then(|| "llvm-mingw".into()),
@@ -1297,6 +1320,26 @@ mod tests {
             shader_stamp: None,
             vk_pgo: Pgo::Off,
         })
+    }
+
+    /// The runtime alone: what `RX_GAME_MODULE=1` leaves in the executable, each unit built as there, and the renderer;
+    /// nothing of a lift but the runtime's own files, so none is needed.
+    #[test]
+    fn the_runtime_alone_is_the_split_build_s_without_its_module() {
+        for windows in [false, true] {
+            let split = module_plan(Some("1"), windows).unwrap();
+            let alone = plan_of(Mode::Runtime, Some("1"), windows, None, "").unwrap();
+            assert!(alone.alone && alone.split && alone.link_game && !split.alone);
+            let game = |p: &Plan| -> Vec<(String, Vec<String>)> {
+                p.units.iter().filter(|u| u.module == Module::Game).map(|u| (u.name.clone(), u.flags.clone())).collect()
+            };
+            assert_eq!(game(&alone), game(&split), "windows {windows}");
+            assert!(alone.units.iter().all(|u| u.module != Module::GameModule));
+            assert!(alone.units.iter().any(|u| u.module == Module::Renderer));
+            let lifted: Vec<&str> =
+                alone.units.iter().filter(|u| u.kind.from_lift()).map(|u| u.name.as_str()).collect();
+            assert_eq!(lifted, ["a64_fp.c"]);
+        }
     }
 
     #[test]
@@ -1468,7 +1511,7 @@ mod tests {
                 native_cpu: None,
                 native_features: vec![],
             };
-            let plan = |ngx_sdk: Option<PathBuf>| {
+            let plan = |ngx_sdk: Option<PathBuf>, alone: bool| {
                 let mut o = Options::new(&root, &d);
                 o.mode = Mode::RendererOnly;
                 (o.settings.windows, o.settings.ngx_sdk) = (windows, ngx_sdk);
@@ -1482,11 +1525,11 @@ mod tests {
                     vk_pgo: Pgo::Off,
                 };
                 let headers = Some([d.join("vkh"), d.join("spv"), d.join("vma")]);
-                let mut p = Plan { vk_headers: headers, ..Plan::default() };
+                let mut p = Plan { vk_headers: headers, alone, ..Plan::default() };
                 plan_renderer(&inputs, &mut p, &[]).unwrap();
                 p.units
             };
-            let (without, with) = (plan(None), plan(Some(sdk.clone())));
+            let (without, with) = (plan(None, false), plan(Some(sdk.clone()), false));
             // (Streamline's two files, Windows: its MIT headers, still taken only with DLSS)
             let renderer = |units: &[Unit]| -> Vec<(String, Vec<String>)> {
                 let own = units.iter().filter(|u| u.module == Module::Renderer);
@@ -1494,6 +1537,11 @@ mod tests {
                 own.map(|u| (u.name.clone(), u.flags.clone())).collect()
             };
             assert!(renderer(&with).len() > 50 && renderer(&without) == renderer(&with), "windows {windows}");
+            // (the runtime for every player: the renderer of a player with DLSS, Streamline's files too)
+            let all = |units: &[Unit]| -> Vec<Vec<String>> {
+                units.iter().filter(|u| u.module == Module::Renderer).map(|u| u.flags.clone()).collect()
+            };
+            assert_eq!(all(&plan(None, true)), all(&with), "windows {windows}: the runtime alone");
             let sdk = sdk.display().to_string();
             let taken: Vec<&Unit> = with.iter().filter(|u| u.flags.iter().any(|f| f.contains(&sdk))).collect();
             assert!(!taken.is_empty() && taken.iter().all(|u| u.module == Module::DlssPlugin), "{taken:?}");

@@ -15,7 +15,7 @@ cargo run --release -p longshot-packager -- ...   # a developer's
 ```
 longshot-packager tools check | install | add | make        (tools.lock)
 longshot-packager release sources | unpack | attach | dry-run | last-objects | fetch-bases | deltas | files | recomplauncher
-longshot-packager compile --work <dir> --third-party-objects <dir> | --dry-run
+longshot-packager compile --work <dir> --third-party-objects <dir> | --runtime <dir> | --dry-run
 ```
 
 Each takes `--output json`: the builder's JSON Lines events on stdout and nothing else, as `longshot-builder dev` says
@@ -34,9 +34,10 @@ them (build-core's [`report::console`](../build-core/src/report/console.rs)).
 - [`src/release_deltas.rs`](src/release_deltas.rs): `fetch-bases` (the channel's last 3 releases' full files, from the
   release API by curl, each checked against its manifest), `deltas` (`zstd --patch-from` from each, checked to give the
   full file back, and the manifest), `files` (a release's stamps, bases, deltas and manifest together);
-- [`src/compile.rs`](src/compile.rs): the two game-free compiles of `longshot-builder dev compile`, through
-  `build_driver::build::compile_only`: `--third-party-objects` (the release's prebuilt set) and `--dry-run` (for
-  `release dry-run` over a tree whose own builder can't run on the runner: Windows').
+- [`src/compile.rs`](src/compile.rs): the game-free compiles of `longshot-builder dev compile`, through
+  `build_driver::build`: `--third-party-objects` (the release's prebuilt set), `--runtime` (the runtime with no game in
+  it, for every player's game module) and `--dry-run` (for `release dry-run` over a tree whose own builder can't run on
+  the runner: Windows').
 
 ## Used by / uses
 

@@ -31,6 +31,7 @@ pub mod rust_store;
 pub mod schedule;
 pub mod state;
 pub mod store;
+pub mod surface;
 pub mod toolchain;
 pub mod vk_profile;
 
@@ -535,6 +536,10 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
         )?;
         let pre = generated::reshade_preprocessor(&o.root.join("third_party/reshade_fx/source"))?;
         generated::write(&l.made.join("reshade_preprocessor.cpp"), pre.as_bytes())?;
+        if tc.windows && !cfg!(windows) {
+            // (Streamline's sl_security.h names Windows' softpub.h so, which llvm-mingw's file is only where case is not told)
+            generated::write(&l.made.join("Softpub.h"), b"#include_next <softpub.h>\n")?;
+        }
         Some(generated::shader_stamp::stamp(&o.root.join("gpu/vk"))?)
     } else {
         None
@@ -1280,7 +1285,17 @@ fn links(
     // (RX_GAME_MODULE: the module first, whose imports the executable then keeps and exports)
     let mut import_files = Vec::new();
     let mut imports = link::Imports::default();
-    if p.link_game && p.split && tc.windows {
+    if p.link_game && p.alone {
+        let mut files = objs(Module::Game);
+        files.extend(rust.get(o, r, tc, l)?.iter().filter(|a| surface::is_archive(a)).map(PathBuf::from));
+        imports.strong = surface::names(&files)?;
+        r.log(format!("the runtime alone: {} names for a game module", imports.strong.len()));
+    }
+    if p.link_game && p.alone && tc.windows {
+        let def = l.out.join("game_imports.def");
+        build_base::fsx::write_if_changed(&def, link::exports_def(&imports.strong).as_bytes())?;
+        import_files = vec![def.display().to_string()];
+    } else if p.link_game && p.split && tc.windows {
         // (Windows: the names the module lacks first, then the executable that exports them, then the module)
         let names = match module_needs(r, tc, l, p, cc_id, &threads)? {
             Ok(n) => n,
@@ -1290,16 +1305,18 @@ fn links(
         build_base::fsx::write_if_changed(&def, link::exports_def(&names).as_bytes())?;
         import_files = vec![def.display().to_string()];
     } else if p.link_game && p.split {
-        let so = l.out.join(GAME_MODULE_SO);
-        match link_game_module(r, tc, l, p, cc_id, &threads, &so)? {
-            Ok(i) => imports = i,
-            Err(f) => return Ok(Err(f)),
+        if !p.alone {
+            let so = l.out.join(GAME_MODULE_SO);
+            match link_game_module(r, tc, l, p, cc_id, &threads, &so)? {
+                Ok(i) => imports = i,
+                Err(f) => return Ok(Err(f)),
+            }
+            game_module = Some(so);
         }
         let (script, list) = (l.out.join("game_imports.ld"), l.out.join("game_imports.list"));
         link::write_import_lists(&script, &list, &imports)?;
         import_files =
             vec![script.display().to_string(), format!("-Wl,--export-dynamic-symbol-list={}", list.display())];
-        game_module = Some(so);
     }
     if p.link_game {
         let exe = l.out.join(game_exe_name(!tc.windows));
@@ -1405,13 +1422,13 @@ fn links(
             let mb = std::fs::metadata(&exe).map_or(0, |m| m.len() >> 20);
             r.log(format!("linked {}: {mb} MB ({:.0}s)", exe.display(), compile::since(t)));
         }
-        if p.split && tc.windows {
+        if p.split && !p.alone && tc.windows {
             let dll = l.out.join(GAME_MODULE_DLL);
             if let Err(f) = link_game_module_windows(r, tc, l, p, cc_id, &threads, &exe, &dll)? {
                 return Ok(Err(f));
             }
             game_module = Some(dll);
-        } else if game_module.is_some() {
+        } else if p.split && linux {
             // (the design's export-list check: every import of the module defined by the executable, else the module
             // would not load, RTLD_NOW naming one symbol at a time)
             let missing = link::missing_exports(&exe, &imports)?;

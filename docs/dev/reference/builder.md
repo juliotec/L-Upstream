@@ -807,7 +807,16 @@ carries a runtime built in CI). The lifted game is linked apart, as `game.so` (`
   `game.dll` is linked against it, so any runtime's executable serves. That file marks each variable `DATA`, by the
   section it lies in: a variable taken for a function would be read as the bytes of a jump. A thread-local cannot be
   imported and stops the build. The module finds the executable by its file name, `longshot-game.exe`.
-- **Not yet**: play from the store.
+- **The runtime with no game in it** (`compile --runtime <dir>`, `build_compile::Mode::Runtime`): the executable and the
+  renderer's module, built with no lift and no game, for modules made later on another PC. There is no module to ask what
+  it needs, so the executable exports every name its objects and the game's Rust define that starts as the runtime's do
+  (`a64_`, `entry_sym_`, `hos_`, `imp_`, `nvn2_`, `recomp_`: `build-compile`'s `surface`, about 3,100 names where the
+  game asks for 1,500); a name that is hidden or thread-local is left out. Streamline's two files are compiled in on
+  Windows, as its headers are MIT and its libraries the player's; NVIDIA's DLSS SDK is refused, its plugin being the
+  player's own build's. `<dir>/runtime.json` (`build_driver::prebuilt_runtime`) says the version, the platform, the CPU
+  level, the module ABI and each file's SHA-256, and the builder that wrote it reads it back, so a runtime that does not
+  fit its own builder stops there.
+- **Not yet**: a release that carries the runtime, and play from the store.
 
 ## The guest profile
 
