@@ -7,7 +7,8 @@ constexpr unsigned long long MB = 1ull << 20;
 
 TEST_CASE("the pool's default bound") {
   CHECK(default_mb(0) == 256);
-  const unsigned long long table[][2] = {{2048, 256}, {3300, 275}, {7000, 583}, {9500, 768}, {11229, 768}, {23000, 768}};
+  const unsigned long long table[][2] = {{512, 96}, {1152, 96}, {1600, 133}, {2048, 170}, {2400, 200}, {3071, 255},
+                                         {3072, 256}, {3300, 275}, {7000, 583}, {9500, 768}, {11229, 768}, {23000, 768}};
   for (const auto& r : table) CHECK_MESSAGE(default_mb(r[0] << 20) == r[1], r[0], " MB allowed");
 }
 

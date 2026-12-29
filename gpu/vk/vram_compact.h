@@ -46,6 +46,7 @@ inline uint64_t run_from(uint64_t min_free, bool is_pressed) { return is_pressed
 /// was not made and the device was lost (the Deku Tree's last cutscene)
 inline uint64_t blocks_at_start(uint64_t heap, uint64_t block, bool holds_textures, bool integrated) {
     if (!holds_textures || !block || integrated) return 0;
+    if (heap && heap <= (3584ull << 20)) return 0;   // (< 4 GB cards: pinned blocks risk OOM; keep heap == 0 unknown fallback)
     // (8 GB or less, as vma_block's: an 8 GB card reports 8176 to 8192 MB, and every one of them is an 8 GB card here)
     if (heap <= GLOBAL_MIN_GRAPHICS_REQ) return std::clamp<uint64_t>(heap / 100 * 8 / block, 2, 12);
     return std::clamp<uint64_t>(heap / 100 * 15 / block, 2, 24);
@@ -108,9 +109,10 @@ inline uint64_t reclaimable(uint64_t block_free, uint64_t pool_free) { return st
 /// The texture budget that holds the count, as it will be once a run has given `reclaim` back, at pct% of the allowance:
 /// what the textures hold (total) less the excess, and never more than the budget was
 /// Sane texture working set floor to prevent thrashing and downward budget ratcheting.
-/// Preserves a 1800 MB baseline on < 8 GB cards for complex open-world scenes (e.g. Kokiri Forest, Hyrule Field).
+/// Preserves a 1800 MB baseline on 3072-8191 MiB cards (45% of allowed below 3072 MiB) for complex open-world scenes (e.g. Kokiri Forest, Hyrule Field).
 inline uint64_t texture_min_floor(uint64_t allowed) {
     if (!allowed) return 0;
+    if (allowed < (3072ull << 20)) return allowed * 45 / 100;   // (< 4 GB cards: 45%-50% window below allowed / 2)
     if (allowed < GLOBAL_MIN_GRAPHICS_REQ) return 1800ull << 20;
     return std::max<uint64_t>(1800ull << 20, allowed / 4);
 }

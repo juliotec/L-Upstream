@@ -38,7 +38,8 @@ std::atomic<bool> image_pool_tried{};
 std::once_flag image_pool_once;
 bool texture_pool_tried{}, image_pool_small{};
 uint64_t texture_pool_kept{};
-uint64_t image_block() { return 128ull << 20; }
+uint64_t stub_image_block = 128ull << 20;
+uint64_t image_block() { return stub_image_block; }
 const char* compact_env;
 const char* prealloc_env;   // (RX_VK_IMAGE_PREALLOC's text: the image_prealloc_blocks setting is it plus one)
 const char* block_env;   // (RX_VK_IMAGE_BLOCK_MB's text: the image_block_mb setting; image_block() above stands for it at 128)
@@ -82,6 +83,11 @@ static int run_case(const char* name) {
     if (!std::strcmp(name, "prealloc-off")) prealloc_env = "0";
     const bool integrated = !std::strcmp(name, "integrated");
     if (integrated) dev.props.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    const bool small_vram = !std::strcmp(name, "small-vram");
+    if (small_vram) {
+        dev.memory.memoryHeaps[0].size = 2ull << 30;
+        stub_image_block = 16ull << 20;
+    }
     fail_prealloc = !std::strcmp(name, "fallback");
     fail_all = !std::strcmp(name, "failed-pool");
     VmaPool utility = images_pool();
@@ -92,7 +98,7 @@ static int run_case(const char* name) {
         PCHECK(calls == 4 && requested[0] == 0 && requested[1] == 5 && requested[2] == 0 && requested[3] == 0);
         PCHECK(!texture_small_pool && requested_block[3] == vram_size_class::kSmallBlockBytes);
     } else {
-        const size_t wanted = prealloc_env ? size_t(std::atoi(prealloc_env)) : integrated ? 0 : 5;   // (8% of an 8 GB heap in 128 MB blocks)
+        const size_t wanted = prealloc_env ? size_t(std::atoi(prealloc_env)) : integrated || small_vram ? 0 : 5;   // (8% of an 8 GB heap in 128 MB blocks)
         PCHECK(utility && sampled);
         PCHECK(utility->info.minBlockCount == (compact || fail_prealloc ? 0 : wanted));
         PCHECK(sampled->info.minBlockCount == (fail_prealloc ? 0 : wanted));
@@ -107,10 +113,12 @@ static int run_case(const char* name) {
         PCHECK(sampled->info.priority == (priority && compact ? 0.25f : 0.5f));
         if (compact) PCHECK(texture_pool_kept == sampled->info.minBlockCount * image_block());
         if (fail_prealloc) PCHECK(calls == 4 && requested[1] == 5 && requested[2] == 0 && requested[3] == 0);
-        // (the small textures': blocks of its own size, none kept at the start, the textures' priority)
+        // (the small textures': blocks of its own size, capped at image_block() on small cards, none kept at the start, the textures' priority)
         PCHECK(!compact == !texture_small_pool);
+        const uint64_t expected_small_block = small_vram ? (16ull << 20) : vram_size_class::kSmallBlockBytes;
+        if (small_vram) PCHECK(sampled->info.blockSize == (16ull << 20) && texture_small_pool->info.blockSize == (16ull << 20));
         if (compact) PCHECK(texture_small_pool->info.memoryTypeIndex == 7 && texture_small_pool->info.minBlockCount == 0 &&
-                           texture_small_pool->info.blockSize == vram_size_class::kSmallBlockBytes &&
+                           texture_small_pool->info.blockSize == expected_small_block &&
                            texture_small_pool->info.priority == sampled->info.priority);
     }
     const int before = calls;
@@ -123,7 +131,7 @@ LS_SELF_MAIN(run_case)
 
 TEST_CASE("the pool constructors, case by case") {
     for (const char* name : {"default", "compaction-off", "override", "prealloc-off", "fallback", "failed-pool", "integrated",
-                             "priority", "priority-compaction-off", "block-set", "block-set-compaction-off"}) {
+                             "small-vram", "priority", "priority-compaction-off", "block-set", "block-set-compaction-off"}) {
         const SelfRun r = run_self(name);
         CAPTURE(r.out);
         CHECK_MESSAGE(r.status == 0, name);
@@ -171,8 +179,11 @@ TEST_CASE("the pools, the budget and compaction use the rule") {
           "                                                 dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)"});
     need(src_block(vma, "static void make_images_pool() {"),
          {"make_pool(pi, blocks_at_start(!vram_compact::enabled(getenv(\"RX_VK_COMPACT\"))), image_pool)", "made at the start"});
+    need(src_block(vma, "uint64_t image_block() {"),
+         {"settings_start().image_block_mb > 0", "policy_rule::texture_pool_block(device_local_heap_bytes())"});
     need(src_block(vma, "VmaPool textures_pool() {"),
-         {"texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * image_block();", "(%llu at start)"});
+         {"texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * image_block();", "(%llu at start)",
+          "std::min<uint64_t>(image_block(), vram_size_class::kSmallBlockBytes)"});
     need(src_block(vma, "static size_t make_pool("), {"pi.minBlockCount = n;", "pi.minBlockCount = 0;"});
     need(src_block(vma, "bool textures_pool_usage("),   // (pool by pool: textures_pool_returnable.cpp)
          {"uint64_t kept = texture_pool_kept;", "*kept_bytes = kept;", "*reserved_bytes = texture_pool_kept;"});

@@ -25,8 +25,8 @@ uint64_t held(uint64_t allowed, uint64_t other, uint64_t textures, uint64_t at_s
 
 TEST_CASE("the blocks made at the start, by card") {
     using namespace vram_compact;
-    // 8% (2 to 12 blocks) at 8 GB and below to limit pinned preallocs, 15% (2 to 24 blocks) above
-    const struct { uint64_t gb, blocks; } cards[] = {{2, 2}, {4, 2}, {6, 3}, {8, 5}, {12, 14}, {16, 19}, {24, 24}, {32, 24}};
+    // 0 at <= 3584 MiB (2-3 GB cards: pinned blocks risk OOM), 8% (2 to 12 blocks) up to 8 GB, 15% (2 to 24 blocks) above
+    const struct { uint64_t gb, blocks; } cards[] = {{2, 0}, {4, 2}, {6, 3}, {8, 5}, {12, 14}, {16, 19}, {24, 24}, {32, 24}};
     for (const auto& c : cards) {
         CHECK(blocks_at_start(c.gb * GB, kBlock, true, false) == c.blocks);
         // and none in a pool the sampled textures are not made in: nothing would fill them
@@ -34,6 +34,12 @@ TEST_CASE("the blocks made at the start, by card") {
         // nor on an integrated GPU, whose heap is the PC's RAM: VMA would keep them for the whole run
         CHECK(blocks_at_start(c.gb * GB, kBlock, true, true) == 0);
     }
+    CHECK(blocks_at_start(0, 32 * MB, true, false) == 2);           // (unknown heap preserved)
+    CHECK(blocks_at_start(2 * GB, 32 * MB, true, false) == 0);
+    CHECK(blocks_at_start(3 * GB, 32 * MB, true, false) == 0);
+    CHECK(blocks_at_start(3584 * MB, 32 * MB, true, false) == 0);
+    CHECK(blocks_at_start(3585 * MB, 32 * MB, true, false) == 8);   // (above 3.5 GiB: unchanged)
+    CHECK(blocks_at_start(4 * GB, 32 * MB, true, false) == 10);     // (4 GiB discrete: unchanged)
     CHECK(blocks_at_start(8 * GB, 32 * MB, true, false) == 12);    // (RX_VK_IMAGE_BLOCK_MB=32, vma_block's on 8 GB)
     // an 8 GB card reports 8176 to 8192 MB: the same blocks for each, as VMA's block sizes (vma_block) have it
     CHECK((blocks_at_start(8176 * MB, 32 * MB, true, false) == 12 && blocks_at_start(8188 * MB, 32 * MB, true, false) == 12));

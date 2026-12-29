@@ -206,9 +206,10 @@ inline uint64_t cap_spare_max(uint64_t allowed) {
     return allowed && allowed <= 6 * kGB + 512 * kMB ? 32 * kMB : ~0ull;
 }
 
-/// The idle staging arenas kept (vk_texture.cpp texture_frame): 128 MB where the driver allows 6.5 GB or less (with resizable
-/// BAR the arenas are VRAM: an RTX 4050 Laptop held 256 MB of its 5.7 GB idle), else 256 MB
+/// The idle staging arenas kept (vk_texture.cpp texture_frame): 64 MB under 3 GiB allowed, 128 MB up to 6.5 GB (with resizable
+/// BAR the arenas are VRAM: an RTX 4050 Laptop held 256 MB of its 5.7 GB idle), else 256 MB (0 unknown: 256 MB)
 inline uint64_t staging_keep(uint64_t allowed) {
+    if (allowed && allowed < 3072 * kMB) return 64 * kMB;   // (< 4 GB cards; keep 4-6 GB at 128 MB, unknown 0 at 256 MB)
     return (allowed && allowed <= 6 * kGB + 512 * kMB ? 128 : 256) * kMB;
 }
 
@@ -216,6 +217,8 @@ inline uint64_t staging_keep(uint64_t allowed) {
 /// or less, to halve the fragmentation there; 64 and 32 MB above
 inline uint64_t vma_block(uint64_t heap) { return heap <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? 32 * kMB : 64 * kMB; }
 inline uint64_t target_block(uint64_t heap) { return heap <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? 16 * kMB : 32 * kMB; }
+/// Texture pool VMA block size by heap: 16 MB on <= 3.5 GiB cards to halve slack without changing vma_block or target_block.
+inline uint64_t texture_pool_block(uint64_t heap) { return heap && heap <= 3584 * kMB ? 16 * kMB : 32 * kMB; }
 
 /// The background workers (vk_jobs.cpp start): 6 from 16 hardware threads, else a third of them, 2 to 4
 inline unsigned workers(unsigned cpus) { return cpus >= 16 ? 6u : std::clamp(cpus / 3, 2u, 4u); }
@@ -1040,7 +1043,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.wb_shadow_cap = wb_shadow_cap(allowed, integrated);
     p.cap_spare_max = cap_spare_max(allowed);
     p.staging_keep = staging_keep(allowed);
-    p.image_blocks_at_start = (uint32_t)vram_compact::blocks_at_start(heap, 32 * kMB, true, integrated);
+    p.image_blocks_at_start = (uint32_t)vram_compact::blocks_at_start(heap, texture_pool_block(heap), true, integrated);
     p.vma_block = vma_block(heap), p.target_block = target_block(heap);
     p.count_line_pct = (uint32_t)vram_compact::count_line_pct(integrated);
     p.room_in_blocks_rule = !integrated;

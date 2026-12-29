@@ -1,9 +1,9 @@
-// The render target pool's bound by default (vk_texture.cpp pool_cap): a twelfth of what the driver allows the process, from 256 MB
-// to 768 MB. The game makes its transient targets (a 384 x 384 depth target, 1280 x 720, 640 x 360 and 2560 x 1440 ones) at shifted
+// The render target pool's bound by default (vk_texture.cpp pool_cap): a twelfth of what the driver allows the process, 96 to 256 MB
+// below 3 GiB allowed and 256 MB to 768 MB at 3 GiB or above. The game makes its transient targets (a 384 x 384 depth target, 1280 x 720, 640 x 360 and 2560 x 1440 ones) at shifted
 // offsets of a scratch heap every frame; a dead one is reusable a frame or two after it is let go, once the GPU is done with it, so
 // the pool has to hold two or three frames of them. At 256 MB it held less than that at 2560 x 1440: in Castle Town's market at
 // night it destroyed ~22,000 images in 100 s for being over its bound and the replay made as many again, two a frame (vkDestroyImage
-// and vmaCreateImage ~20 % of the render thread). On a small card a twelfth stays near the old 256 MB.
+// and vmaCreateImage ~20 % of the render thread). Below 3 GiB allowed a twelfth scales down to a 96 MB floor (256 MB unknown).
 #pragma once
 
 #include <algorithm>
@@ -32,7 +32,9 @@ inline constexpr uint64_t kIdlePresents = 8;
 /// The default bound in MB for a driver allowance of `allowed` bytes (0: not known, the minimum)
 inline uint64_t default_mb(uint64_t allowed) {
     if (!allowed) return kMinMB;
-    return std::clamp<uint64_t>((allowed >> 20) / 12, kMinMB, kMaxMB);
+    const uint64_t mb = (allowed >> 20) / 12;
+    if (allowed < (3072ull << 20)) return std::clamp<uint64_t>(mb, 96, kMinMB);   // (< 4 GB cards; 3072 / 12 == 256)
+    return std::clamp<uint64_t>(mb, kMinMB, kMaxMB);
 }
 
 /// Minimum target-pool floor in bytes kept under high VRAM (97% < used <= 100%) or moderate Linux UMA pressure

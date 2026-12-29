@@ -312,6 +312,8 @@ static int run_case(const char*) {
         {"RX 5700 (8 GB), AMD's Windows driver (RDNA 1 compiler)", 0x1002, 0x731F, VK_DRIVER_ID_AMD_PROPRIETARY, 0x800161u, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, "25.9.1 (AMD proprietary shader compiler)", "AMD Radeon RX 5700", 1, 0, 8176ull, 7378ull, 16300ull, 12u, 12u, 6u, 0, 1, 0, 0, 0, 1, 1, 64u, 64u, 0x20u},
         {"Ryzen 9 7900X's graphics (32 GB), AMD's Windows driver, on 8 of 24 threads", 0x1002, 0x164E, VK_DRIVER_ID_AMD_PROPRIETARY, 0x800161u, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, "26.10.1 (AMD proprietary shader compiler)", "AMD Radeon(TM) Graphics", 1, 0, 16300ull, 10232ull, 32600ull, 24u, 8u, 4u, 1, 1, 0, 0, 0, 1, 1, 64u, 64u, 0xFFu},
         {"Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)", 0x1002, 0x1114, VK_DRIVER_ID_AMD_PROPRIETARY, 0x8001A0u, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, "26.10.1 (LLPC)", "AMD Radeon(TM) 860M Graphics", 1, 0, 6144ull, 12288ull, 26283ull, 16u, 16u, 8u, 1, 1, 1, 1, 0, 1, 1, 64u, 64u, 0xF0u},
+        {"MX330 (2 GB), NVIDIA's Windows driver", 0x10DE, 0x1D16, VK_DRIVER_ID_NVIDIA_PROPRIETARY, 0x0u, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, "581.57", "NVIDIA GeForce MX330", 1, 0, 2048ull, 1600ull, 16200ull, 8u, 8u, 4u, 0, 1, 0, 0, 1, 1, 1, 32u, 32u, 0x0u},
+        {"GTX 1060 (3 GB), NVIDIA's Windows driver", 0x10DE, 0x1C02, VK_DRIVER_ID_NVIDIA_PROPRIETARY, 0x0u, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, "581.57", "NVIDIA GeForce GTX 1060 3GB", 1, 0, 3072ull, 2400ull, 16200ull, 8u, 8u, 4u, 0, 1, 0, 0, 1, 1, 1, 32u, 32u, 0x0u},
     };
     int k = 0;
     for (const D& d : devices) {
@@ -650,6 +652,17 @@ static int run_case(const char*) {
     std::printf("RULE 150 %lld\n", (long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; f.steam_deck_env = true; return f.handheld() * 2 + device_policy(f).kinds_ahead; }());
     std::printf("RULE 151 %lld\n", (long long)[] { DeviceFacts f{}; f.vendor_id = 0x8086; f.device_id = 0x56A0; f.driver_id = VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS; f.driver_version = 101u << 14 | 9175u; f.float32_atomic_add = true; f.windows = true; return device_policy(f).native_float_add; }());
     std::printf("RULE 152 %lld\n", (long long)[] { DeviceFacts f{}; f.vendor_id = 0x8086; f.device_id = 0x56A0; f.driver_id = VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS; f.driver_version = 101u << 14 | 9175u; f.float32_atomic_add = false; f.windows = true; return device_policy(f).native_float_add; }());
+    std::printf("RULE 153 %lld\n", mbs(policy_rule::staging_keep(1600 * policy_rule::kMB)));
+    std::printf("RULE 154 %lld\n", mbs(policy_rule::staging_keep(2400 * policy_rule::kMB)));
+    std::printf("RULE 155 %lld\n", mbs(policy_rule::staging_keep(3072 * policy_rule::kMB - 1)));
+    std::printf("RULE 156 %lld\n", mbs(policy_rule::staging_keep(3072 * policy_rule::kMB)));
+    std::printf("RULE 157 %lld\n", mbs(policy_rule::texture_pool_block(0)));
+    std::printf("RULE 158 %lld\n", mbs(policy_rule::texture_pool_block(2048 * policy_rule::kMB)));
+    std::printf("RULE 159 %lld\n", mbs(policy_rule::texture_pool_block(3072 * policy_rule::kMB)));
+    std::printf("RULE 160 %lld\n", mbs(policy_rule::texture_pool_block(3584 * policy_rule::kMB)));
+    std::printf("RULE 161 %lld\n", mbs(policy_rule::texture_pool_block(3585 * policy_rule::kMB)));
+    std::printf("RULE 162 %lld\n", mbs(policy_rule::texture_pool_block(4096 * policy_rule::kMB)));
+    std::printf("RULE 163 %lld\n", mbs(policy_rule::texture_pool_block(8192 * policy_rule::kMB)));
     {   // (the number switch's parser alone)
         double v = 7;
         std::string got;
@@ -698,6 +711,8 @@ static const std::vector<WantPc> kPcs = {
     {"RX 5700 (8 GB), AMD's Windows driver (RDNA 1 compiler)", {"draw_ahead", "kinds_ahead", "bc_small_runs", "acquire_ahead", "fetch_bounds", "networks_left_out", "nan_bits", "rt_fetch_default_off", "mesh_fallback_strict_fmul", "bc_copy_per_layer", "gather_offset", "frag_shuffle_fallback", "position_invariant", "mesh_no_optimizer", "amd_cloth_no_optimizer", "fault_gate_serial", "compute_gate_amd", "allowance_at_count_rule", "mirrors", "split_ub_flush", "warp64", "fsr4_tune", "fsr4_arrays_to_buffer", "fsr4_compact_builds", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 2, 0, 4, 4769, 2044, 614, 115, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3, 0}, false},
     {"Ryzen 9 7900X's graphics (32 GB), AMD's Windows driver, on 8 of 24 threads", {"bc_small_runs", "acquire_ahead", "fetch_bounds", "networks_left_out", "nan_bits", "rt_fetch_default_off", "mesh_fallback_strict_fmul", "bc_copy_per_layer", "gather_offset", "frag_shuffle_fallback", "position_invariant", "mesh_no_optimizer", "amd_cloth_no_optimizer", "fault_gate_serial", "compute_gate_amd", "allowance_at_count_rule", "split_ub_flush", "warp64", "fsr4_tune", "fsr4_arrays_to_buffer", "fsr4_compact_builds", "astc_bc_all", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 2, 0, 16, 4096, 3072, 768, 128, 512, -1, 256, 0, 64, 32, 90, 1, 6, 4, 8, 6, 4, 0}, false},
     {"Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)", {"draw_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "fetch_bounds", "networks_left_out", "bc_copy_per_layer", "gather_offset", "frag_shuffle_fallback", "position_invariant", "mesh_no_optimizer", "amd_cloth_no_optimizer", "fault_gate_serial", "compute_gate_amd", "allowance_at_count_rule", "split_ub_flush", "native_float_add", "warp64", "mma_wmma16_fast", "fsr4_tune", "fsr4_postpass_wave64", "fsr4_compact_builds", "astc_bc_all", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 2, 0, 16, 4096, 1700, 768, 128, 512, -1, 256, 0, 32, 16, 90, 1, 6, 4, 8, 6, 4, 0}, false},
+    {"MX330 (2 GB), NVIDIA's Windows driver", {"kinds_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "inline_deku_web_loads", "nv_checkpoints", "allowance_at_count_rule", "mirrors", "split_ub_flush", "small_vram_textures", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 1, 85, 4, 1194, 682, 133, 64, 200, 32, 64, 0, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0}, true},
+    {"GTX 1060 (3 GB), NVIDIA's Windows driver", {"kinds_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "inline_deku_web_loads", "nv_checkpoints", "allowance_at_count_rule", "mirrors", "split_ub_flush", "small_vram_textures", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 1, 85, 4, 1792, 1024, 200, 64, 300, 32, 64, 0, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0}, true},
 };
 struct WantEnv { const char* what; int pc; std::vector<std::pair<std::string, std::string>> fields; long long mask; std::vector<std::string> ignored; std::vector<std::vector<std::string>> named; bool logged; };
 static const std::vector<WantEnv> kEnv = {
@@ -977,6 +992,17 @@ static const std::vector<WantRule> kRules = {
     {"(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; f.steam_deck_env = true; return f.handheld() * 2 + device_policy(f).kinds_ahead; }()", 1},
     {"(long long)[] { DeviceFacts f{}; f.vendor_id = 0x8086; f.device_id = 0x56A0; f.driver_id = VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS; f.driver_version = 101u << 14 | 9175u; f.float32_atomic_add = true; f.windows = true; return device_policy(f).native_float_add; }()", 1},
     {"(long long)[] { DeviceFacts f{}; f.vendor_id = 0x8086; f.device_id = 0x56A0; f.driver_id = VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS; f.driver_version = 101u << 14 | 9175u; f.float32_atomic_add = false; f.windows = true; return device_policy(f).native_float_add; }()", 0},
+    {"mbs(policy_rule::staging_keep(1600 * policy_rule::kMB))", 64},
+    {"mbs(policy_rule::staging_keep(2400 * policy_rule::kMB))", 64},
+    {"mbs(policy_rule::staging_keep(3072 * policy_rule::kMB - 1))", 64},
+    {"mbs(policy_rule::staging_keep(3072 * policy_rule::kMB))", 128},
+    {"mbs(policy_rule::texture_pool_block(0))", 32},
+    {"mbs(policy_rule::texture_pool_block(2048 * policy_rule::kMB))", 16},
+    {"mbs(policy_rule::texture_pool_block(3072 * policy_rule::kMB))", 16},
+    {"mbs(policy_rule::texture_pool_block(3584 * policy_rule::kMB))", 16},
+    {"mbs(policy_rule::texture_pool_block(3585 * policy_rule::kMB))", 32},
+    {"mbs(policy_rule::texture_pool_block(4096 * policy_rule::kMB))", 32},
+    {"mbs(policy_rule::texture_pool_block(8192 * policy_rule::kMB))", 32},
 };
 static const std::vector<std::pair<int, std::string>> kArch = {{0, "nvidia_ampere"}, {1, "nvidia_ada"}, {2, "nvidia_turing"}, {3, "amd_rdna2"}, {4, "amd_rdna4"}, {9, "amd_gcn"}, {10, "amd_vega"}, {11, "amd_rdna2"}, {23, "amd_rdna1"}, {25, "amd_rdna3"}, {13, "intel_gen12"}, {15, "intel_battlemage"}, {17, "intel_alchemist"}, {19, "unknown"}};
 static const int kAmdWin = 3, kAmdLlpc = 25;

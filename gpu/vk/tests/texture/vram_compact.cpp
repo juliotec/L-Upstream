@@ -49,6 +49,25 @@ TEST_CASE("the compaction's rules") {
         CHECK((held_budget(big, total, 5100 * MB, 0, a, 80) == 1800 * MB));               // (clamped at the floor, as before)
         CHECK((floor_within(1800 * MB, 6128 * MB, 0) == 1800 * MB));                      // (no allowance known: as it was)
     }
+    {   // < 3072 MiB allowed (2-3 GB cards): texture_min_floor scales to 45% (45%-50% hysteresis window), while 0 and >= 3072 MiB stay invariant
+        CHECK((texture_min_floor(0) == 0));
+        CHECK((texture_min_floor(1600 * MB) == 1600 * MB * 45 / 100));   // 720 MiB
+        CHECK((texture_min_floor(2400 * MB) == 2400 * MB * 45 / 100));   // 1080 MiB
+        CHECK((texture_min_floor(3072 * MB - 1) == (3072 * MB - 1) * 45 / 100));
+        CHECK((texture_min_floor(3072 * MB) == 1800 * MB));
+        CHECK((texture_min_floor(3300 * MB) == 1800 * MB));
+        CHECK((texture_min_floor(8192 * MB - 1) == 1800 * MB));
+        CHECK((texture_min_floor(8192 * MB) == 2048 * MB));
+        // update_dynamic_floor keeps a 45%-50% window on 2-3 GB cards instead of locking at 1800 MiB
+        const uint64_t a2 = 1600 * MB;
+        CHECK((update_dynamic_floor(0, 600 * MB, 1200 * MB, 1200 * MB, a2) == 720 * MB));
+        CHECK((update_dynamic_floor(720 * MB, 900 * MB, 1200 * MB, 1200 * MB, a2) == 752 * MB));
+        CHECK((update_dynamic_floor(900 * MB, 900 * MB, 1200 * MB, 1200 * MB, a2) == 800 * MB));   // clamped at allowed / 2
+        CHECK((update_dynamic_floor(784 * MB, 900 * MB, 1560 * MB, 1500 * MB, a2) == 720 * MB));  // emergency > 97%
+        const uint64_t a3 = 2400 * MB;
+        CHECK((update_dynamic_floor(0, 1000 * MB, 1800 * MB, 1800 * MB, a3) == 1080 * MB));
+        CHECK((update_dynamic_floor(1500 * MB, 1500 * MB, 1800 * MB, 1800 * MB, a3) == 1200 * MB));
+    }
     CHECK((held_budget(budget, 5600 * MB, 100 * MB, 215 * MB, allowed, 85) == budget));           // (more to give back than is used)
     // the hold's pass keeps a live texture used in the last ten seconds: the eviction's own 60 presents is not enough for it
     CHECK((kHoldUnused == 180));

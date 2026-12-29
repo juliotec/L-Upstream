@@ -100,12 +100,14 @@ VmaPool image_pool = VK_NULL_HANDLE;
 std::atomic<bool> image_pool_tried{false};   // (set last, once image_pool and image_pool_small are written: a reader that sees it sees both)
 std::once_flag image_pool_once;
 bool image_pool_small = false;   // (its blocks the 8 MB ones: an image they do not take gets a memory object of its own)
-// (the image_block_mb setting, RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size; 0 Auto, 32, and 8 for the images' pool while
+// (the image_block_mb setting, RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size; 0 Auto, 16 on <= 3.5 GiB heaps else 32, and 8 for the images' pool while
 // the textures are compacted (images_pool). VMA keeps one block empty for
 // the next image, 128 MB of VRAM that a 64 MB block would halve, at twice the memory objects: the driver allows ~4096, the
 // imported pools take ~2400. Read at the first pool, not at the start of the library: the settings are not there yet)
 uint64_t image_block() {
-    static const uint64_t v = (uint64_t)(settings_start().image_block_mb > 0 ? std::max(16, settings_start().image_block_mb) : 32) << 20;
+    static const uint64_t v = settings_start().image_block_mb > 0
+                                  ? ((uint64_t)std::max(16, settings_start().image_block_mb) << 20)
+                                  : policy_rule::texture_pool_block(device_local_heap_bytes());
     return v;
 }
 
@@ -244,15 +246,16 @@ VmaPool textures_pool() {
     pi.blockSize = image_block();
     pi.priority = memory_tiers().textures;
     texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * image_block();
+    const uint64_t small_block = std::min<uint64_t>(image_block(), vram_size_class::kSmallBlockBytes);
     VmaPoolCreateInfo spi{};
     spi.memoryTypeIndex = type;
-    spi.blockSize = vram_size_class::kSmallBlockBytes;
+    spi.blockSize = small_block;
     spi.priority = memory_tiers().textures;
     make_pool(spi, 0, texture_small_pool);
     logf("vk: textures from size-class pools: large %llu MB blocks (%llu at start), small <=%llu KB in %llu MB blocks%s",
          (unsigned long long)(image_block() >> 20), (unsigned long long)(texture_pool_kept / image_block()),
          (unsigned long long)(vram_size_class::kSmallMaxBytes >> 10),
-         (unsigned long long)(vram_size_class::kSmallBlockBytes >> 20), texture_pool ? "" : ": not made");
+         (unsigned long long)(small_block >> 20), texture_pool ? "" : ": not made");
     return texture_pool;
 }
 // (longshot, RX_VK_SIZE_CLASS_REAL=1) The pool picked by the size the driver gives the image, not by 4 bytes a texel whatever its
