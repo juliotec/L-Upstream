@@ -920,8 +920,9 @@ Linux, and a card without mesh shaders or VRAM mirrors runs other code.
    `assets/profile_recordings/<name>.profdata.xz`, in place of the one that PC had, and makes the profile again of all of
    them, so no count of an older recording stays. Without `--publish` it only writes `work/longshot_vk.profdata`, for a
    test build with `RX_VK_PGO=<file>`. It takes the `llvm-profdata` of the build tools, or another with
-   `--llvm-profdata`: of the same LLVM version as the compiler that counted. llvm-mingw's cannot read a Linux recording
-   (it is built without zlib), so publish one on Linux.
+   `--llvm-profdata`: of the same major LLVM version as the compiler that counted. llvm-mingw's cannot read a Linux recording
+   (it is built without zlib), so publish one on Linux, or on Windows with the one of rustup's `llvm-tools` component
+   (`--llvm-profdata <path>`; 1.99.0's made main's profile again with the same counts).
 4. Measure it against main's, and ship it in a pull request: the recording, `SHA256SUMS` beside it, the profile made
    again, and the recording's note in `assets/profiles/README.md`.
 
