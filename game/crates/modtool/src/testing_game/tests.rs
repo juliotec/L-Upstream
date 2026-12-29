@@ -5258,6 +5258,44 @@ mount(jsxs(Window, { title: "W", children: [
     assert_eq!(status_of(&r, "behind").status, Status::Passed, "{r:#?}");
 }
 
+/// The kit's primary button has dark ink for the accent's fill: with the focus, which gives it another fill, its ink is a
+/// plain button's, light.
+#[test]
+fn a_focused_primary_button_can_be_read() {
+    let s = a_mod(
+        "primary-focus",
+        r#"import { Window, mount } from "longshot/ui";
+import { Button } from "longshot/ui/kit";
+import { jsx, jsxs } from "longshot/ui/jsx-runtime";
+mount(jsxs(Window, { title: "W", children: [
+  jsx(Button, { focusKey: "plain", children: "Plain" }),
+  jsx(Button, { focusKey: "main", variant: "primary", children: "Main" }),
+] }), { open: true });"#,
+        r#"export default {
+  "primary": async (game, assert) => {
+    await game.frames(3);
+    const look = (key) => { const { color, background } = game.ui.look(game.ui.find({ focusKey: key })); return { color, background }; };
+    const focus = async (key) => {
+      for (let i = 0; i < 4 && (game.ui.focused().pointer || game.ui.focused().control !== game.ui.find({ focusKey: key }).id); i++) {
+        game.ui.nav(key === "main" ? "down" : "up");
+        await game.frames(20);
+      }
+      assert.equal(game.ui.focused().control, game.ui.find({ focusKey: key }).id, key);
+    };
+    game.ui.click(game.ui.find({ focusKey: "plain" }));   // (the window given the focus, then the keys' look)
+    await focus("plain");
+    const plain = look("plain");
+    assert.deepEqual(look("main").color, game.ui.color("$accentInk"), "dark on the accent's fill");
+    await focus("main");
+    assert.deepEqual(look("main"), plain, "the focused look of a plain button, its ink too");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.window\"")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "primary").status, Status::Passed, "{r:#?}");
+}
+
 /// `notify()` from a script: drawn in the engine's tree, replaced by its key, gone after its time.
 #[test]
 fn a_scripts_notice_is_drawn_replaced_and_gone() {

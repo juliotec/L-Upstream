@@ -166,7 +166,9 @@ const s = styles({
   buttonGhost: { background: "transparent", borderColor: "transparent" },
   buttonRow: { alignSelf: "stretch", disabled: { opacity: 0.45 }, press: { background: "$hover" } },
   // (primary: an important action, the accent's fill)
-  buttonPrimary: { background: "$accent", borderColor: "$accent", color: "$accentInk", hover: { background: "$accent" } },
+  // (focused, a plain button's look with its light text: the highlight's edge can't be told from the accent's fill)
+  buttonPrimary: { background: "$accent", borderColor: "$accent", color: "$accentInk", hover: { background: "$accent" },
+    focus: { background: "$hover", color: "$ink" } },
   label: { textWrapMode: "noWrap" },
   // (a checkbox, the launcher's: a small rounded well, sand-edged under the pointer, sage (the theme's good colour)
   //  with a dark check when on)
