@@ -225,7 +225,7 @@ fn check_bundle(pin: &Member, bytes: &[u8]) -> Result<(ModManifest, bool)> {
     if m.id != pin.id || m.version.to_string() != pin.version || digest(&files) != pin.sha256 {
         return Err(failed(format!("{}: bundled mod does not match pin", pin.id)));
     }
-    Ok((m, files.keys().any(|name| api::loader::is_code_file(name, false))))
+    Ok((m, files.keys().any(|name| api::loader::is_code_file(name, false, None))))
 }
 
 pub(super) fn digest(files: &Files) -> String {

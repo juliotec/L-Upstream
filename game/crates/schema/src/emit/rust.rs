@@ -557,7 +557,7 @@ pub fn rust(s: &Schema) -> String {
     let _ = writeln!(o, "/// What a feature names.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]");
     let _ = writeln!(
         o,
-        "pub enum FeatureKind {{\n    Namespace,\n    Function,\n    Option,\n    Event,\n    Filter,\n    Module,\n    Field,\n}}\n"
+        "pub enum FeatureKind {{\n    Namespace,\n    Function,\n    Option,\n    Event,\n    Filter,\n    Module,\n    Field,\n    Manifest,\n}}\n"
     );
     let _ = writeln!(
         o,
@@ -591,6 +591,7 @@ pub fn rust(s: &Schema) -> String {
             crate::model::FeatureKind::Filter => "Filter",
             crate::model::FeatureKind::Module => "Module",
             crate::model::FeatureKind::Field => "Field",
+            crate::model::FeatureKind::Manifest => "Manifest",
         };
         let _ = writeln!(o, "            Feature::{} => FeatureKind::{kind},", camel(&f.name));
     }

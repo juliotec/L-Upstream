@@ -533,9 +533,11 @@ impl ModBundle {
         let m = api::manifest::parse_toml(&manifest, api::manifest::Reader::Player)
             .map_err(|e| OpError::new("failed", crate::moddir::refusal(&e)))?;
         let want_exefs = m.lists(api::bindings::Permission::Exefs);
-        let code_count = files.iter().filter(|(r, _)| api::loader::is_code_file(r, want_exefs)).count();
-        let single_sites =
-            code_count == 1 && files.iter().any(|(r, _)| api::loader::is_code_file(r, want_exefs) && r == "sites.toml");
+        // (its [exefs.choice] is one of its code files too, though no file: hashed where mod.toml is, its place by name)
+        let choice = m.exefs_choice.as_ref().filter(|_| want_exefs);
+        let is_code = |r: &str| api::loader::is_code_file(r, want_exefs, choice);
+        let code_count = files.iter().filter(|(r, _)| is_code(r)).count() + usize::from(choice.is_some());
+        let single_sites = code_count == 1 && files.iter().any(|(r, _)| is_code(r) && r == "sites.toml");
         let mut order: Vec<usize> = (0..files.len()).collect();
         order.sort_by(|&a, &b| files[a].0.cmp(&files[b].0));
         let mut folder_h = {
@@ -557,9 +559,17 @@ impl ModBundle {
                 return Err(OpError::new("cancelled", "cancelled"));
             }
             let (digest, n) = if rel == file::NAME {
+                if let (Some(fh), Some(c)) = (folder_h.as_mut().filter(|_| !folder_code_overflow), choice) {
+                    use content::archive::Digest as _;
+                    let text = c.text();
+                    fh.update(code_mods::choice::ENTRY.as_bytes());
+                    fh.update([0]);
+                    fh.update((text.len() as u64).to_le_bytes());
+                    fh.update(text.as_bytes());
+                }
                 // Reuse the already-read manifest bytes so digest, permissions, and code_hash agree.
                 (mods_stamp::hex(&mods_stamp::sha256(&manifest)), manifest.len() as u64)
-            } else if api::loader::is_code_file(rel, want_exefs) {
+            } else if is_code(rel) {
                 use content::archive::Digest as _;
                 let max = if rel == "sites.toml" { code_mods::SITES_MAX } else { code_mods::CODE_FILE_MAX };
                 match d {

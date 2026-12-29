@@ -7,7 +7,7 @@
 
 use crate::le::{i32_at, le32, u64_at};
 use crate::nso::{DT_FINI, DT_INIT, Nso, RelocKind};
-use crate::patches::PatchFile;
+use crate::patches::{Kind, PatchFile};
 use a64::{Flow, Insn};
 use build_base::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -344,9 +344,96 @@ fn state_reason(
     None
 }
 
+/// The most passes of [`make_returns`]. The switches for code ([`crate::switches::CODE_SWITCH_MAX`]) allow 18: two mods
+/// of three options and one of two.
+const PASSES_MAX: usize = 64;
+
+/// The options of each mod's `[exefs.choice]` behind switches that write code, by the mods, and how many ways there are
+/// to have one of each mod's, `None` for more than [`PASSES_MAX`]. An option of data alone changes no instruction, so it
+/// is in every pass: what it writes in the tables that name function entries counts whichever option is on.
+fn passes(files: &[PatchFile]) -> (BTreeMap<String, Vec<String>>, Option<usize>) {
+    let mut options: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for f in files.iter().filter(|f| f.built() && f.switch.is_some() && f.kind == Kind::Code) {
+        if let Some(o) = f.option() {
+            let its = options.entry(f.mod_name.clone()).or_default();
+            if !its.iter().any(|i| i == o) {
+                its.push(o.to_owned());
+            }
+        }
+    }
+    let states = options.values().try_fold(1usize, |n, its| n.checked_mul(its.len()));
+    (options, states.filter(|&n| n <= PASSES_MAX))
+}
+
+/// [`make_returns_in`] with each option of the mods' `[exefs.choice]` that writes code in the image in turn
+/// ([`passes`]): the image holds one of a mod's, but each is run when it is chosen. A file that is no option's gets a
+/// return only where every pass makes the same one. With too many passes to make, every branch back is left as it is.
+pub(crate) fn make_returns(main: &Nso, files: &mut [PatchFile], log: &mut dyn FnMut(String)) -> Result<()> {
+    let (options, states) = passes(files);
+    let Some(states) = states else {
+        log(format!(
+            "exefs: the mods' options can be on in more than {PASSES_MAX} ways: a branch back to a hook's call is left as \
+             it is, it may not run as on the console"
+        ));
+        return Ok(());
+    };
+    let was = files.to_vec();
+    let mut first: Option<Vec<PatchFile>> = None;
+    let mut agree = vec![true; files.len()];
+    let mut said = BTreeSet::new();
+    for state in 0..states {
+        let (mut left, mut now) = (state, BTreeMap::new());
+        for (m, its) in &options {
+            now.insert(m.as_str(), its[left % its.len()].as_str());
+            left /= its.len();
+        }
+        let mut view = was.clone();
+        for f in view.iter_mut().filter(|f| f.switch.is_some()) {
+            let aside = f.kind == Kind::Code && f.option().is_some_and(|o| now.get(f.mod_name.as_str()) != Some(&o));
+            f.aside = aside;
+        }
+        make_returns_in(main, &mut view, &mut |line| {
+            if said.insert(line.clone()) {
+                log(line);
+            }
+        })?;
+        match &mut first {
+            None => first = Some(view),
+            Some(first) => {
+                for (i, v) in view.into_iter().enumerate() {
+                    if v.option().is_some() {
+                        // (an option's file is in the image in some of the passes: what they made of it is kept where
+                        // they all say the same)
+                        if v.aside {
+                            continue;
+                        }
+                        if first[i].aside {
+                            first[i] = v;
+                            continue;
+                        }
+                    }
+                    agree[i] &= first[i].writes == v.writes;
+                }
+            }
+        }
+    }
+    for (i, made) in first.into_iter().flatten().enumerate() {
+        let f = &mut files[i];
+        if agree[i] {
+            (f.writes, f.note) = (made.writes, made.note);
+        } else {
+            let line = "a branch back to a hook's call is safe to make a return under some of the options only: left as \
+                        it is, it may not run as on the console";
+            log(format!("exefs: {}/exefs/{}: {line}", f.mod_name, f.file));
+            f.note = if f.note.is_empty() { line.to_owned() } else { format!("{}; {line}", f.note) };
+        }
+    }
+    Ok(())
+}
+
 /// Write each safe return into the files that write its branch ([`Code::writers`]), after the switches are planned
 /// and before the image, switch table and lift take those bytes.
-pub(crate) fn make_returns(main: &Nso, files: &mut [PatchFile], log: &mut dyn FnMut(String)) -> Result<()> {
+fn make_returns_in(main: &Nso, files: &mut [PatchFile], log: &mut dyn FnMut(String)) -> Result<()> {
     let code = Code::new(main, files);
     let hooks: Vec<_> = code
         .edits

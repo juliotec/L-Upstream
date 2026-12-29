@@ -16,6 +16,10 @@ use std::fmt;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+pub mod choice;
+
+pub use choice::Choice;
+
 /// The manifest's file name.
 pub const NAME: &str = "mod.toml";
 /// The manifest's file name in the older format, which is no longer read.

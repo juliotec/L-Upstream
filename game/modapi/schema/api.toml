@@ -1048,3 +1048,8 @@ since = "0.1"
 system = true
 # (The Progress and Collectibles pages, system/debug-progress: catalog, values, set, group of longshot/progress-host. Added
 # last, so no permission's number moved.)
+
+# A field of mod.toml that no member of the API stands for: a mod that needs a Longshot reading it names it in `requires`.
+[[feature]]
+name = "exefs.choice"
+doc = "`[exefs.choice]`: a setting chooses which of the mod's ExeFS patches are applied."

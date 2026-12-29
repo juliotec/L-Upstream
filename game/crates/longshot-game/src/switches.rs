@@ -1,6 +1,7 @@
 //! The mods' ExeFS patches switched at the start (`api::loader::switch`): the build's table (`exefs_switch.txt` in
 //! the game folder) read, each switch set as the loader found its mod ([`hos_patch_on`]), and the bytes written into
-//! the game's main image before any of its code runs. Without a readable table, the flags and image stay all on.
+//! the game's main image before any of its code runs. Without a readable table, the flags and image stay as
+//! built: all on, with one option of each mod whose setting chooses its patches.
 
 use api::loader::{Loader, switch};
 use std::path::Path;
@@ -13,13 +14,27 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[allow(non_upper_case_globals)]
 pub static hos_patch_on: [AtomicU8; 256] = [const { AtomicU8::new(1) }; 256];
 
+/// The byte of an option's switch that is on (the lift's `switch::ASIDE_ON`). The image holds one option of a mod's
+/// `[exefs.choice]`, and the code tests the others for this byte: with every byte as it starts, the image's runs.
+const OPTION_ON: u8 = 2;
+
 /// The switches set and their bytes written: on the host's main thread at `game_init`, after the loader's scan and
-/// before the guest's first instruction. How many bytes were written.
-pub fn apply(loader: &Loader, game_dir: &Path) -> usize {
-    apply_at_start(game_dir, |id| loader.switch_on(id), &hos_patch_on)
+/// before the guest's first instruction. An option's switch is on when its mod is and the mod's setting chooses it now
+/// (`value`: a mod's setting, as JSON text). How many bytes were written.
+pub fn apply(
+    loader: &Loader,
+    game_dir: &Path,
+    value: &dyn Fn(&api::manifest::ModManifest, &str) -> Option<String>,
+) -> usize {
+    let on = |id: &str, option: Option<&str>| {
+        loader.switch_on(id)
+            && option
+                .is_none_or(|o| loader.manifest(id).is_some_and(|m| m.exefs_option(|key| value(&m, key)) == Some(o)))
+    };
+    apply_at_start(game_dir, on, &hos_patch_on)
 }
 
-fn apply_at_start(game_dir: &Path, on: impl Fn(&str) -> bool, flags: &[AtomicU8; 256]) -> usize {
+fn apply_at_start(game_dir: &Path, on: impl Fn(&str, Option<&str>) -> bool, flags: &[AtomicU8; 256]) -> usize {
     let path = game_dir.join(switch::FILE);
     // A fresh guest image always contains every switched patch, including on a second initialization.
     for flag in flags {
@@ -36,9 +51,10 @@ fn apply_at_start(game_dir: &Path, on: impl Fn(&str) -> bool, flags: &[AtomicU8;
             return 0;
         }
     };
-    let decided = switch::apply(&parsed.tables(), |n| on(&parsed.mods[n]));
+    let decided = switch::apply(&parsed.tables(), |n| on(&parsed.mods[n], parsed.options[n].as_deref()));
     for (n, &on) in decided.on.iter().enumerate() {
-        flags[n].store(u8::from(on), Ordering::Relaxed);
+        let byte = if parsed.options[n].is_some() { OPTION_ON } else { 1 };
+        flags[n].store(if on { byte } else { 0 }, Ordering::Relaxed);
     }
     let base = host_sys::info::main_image().base;
     let (mut set, mut outside) = (0usize, 0usize);
@@ -55,12 +71,13 @@ fn apply_at_start(game_dir: &Path, on: impl Fn(&str) -> bool, flags: &[AtomicU8;
     for (n, m) in parsed.mods.iter().enumerate() {
         let on = decided.on.get(n).copied().unwrap_or(false);
         host_sys::log::info(&format!(
-            "mods: {m}: its ExeFS patches are {} at this start (built in behind a switch)",
+            "mods: {m}: its ExeFS patches{} are {} at this start (built in behind a switch)",
+            parsed.options[n].as_ref().map(|o| format!(" of the option {o}")).unwrap_or_default(),
             if on { "on" } else { "off" }
         ));
     }
     host_sys::log::info(&format!(
-        "mods: ExeFS patches: {} of {} switched mods on; {set} bytes of the game's data set to match{}",
+        "mods: ExeFS patches: {} of {} switches on; {set} bytes of the game's data set to match{}",
         decided.count_on(),
         parsed.mods.len(),
         if outside > 0 { " (some lie outside the game's memory: left)" } else { "" }
@@ -83,13 +100,32 @@ fn read_table(path: &Path) -> std::io::Result<switch::Parsed> {
 mod tests {
     use super::*;
 
+    /// The chosen option's bytes and flag alone: the others off, and one the image does not hold on at [`OPTION_ON`].
+    #[test]
+    fn the_chosen_option_is_the_one_switch_of_its_mod_that_is_on() {
+        let dir = std::env::temp_dir().join(format!("longshot-switch-options-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let table = "switch\t0\ta/fly\nswitch\t1\ta/fly\tbird\nswitch\t2\ta/fly\tz\n\
+                     write\t10\taa\tgame\nwrite\t10\t01\t0\nwrite\t10\t02\t1\nwrite\t10\t03\t2\n";
+        std::fs::write(dir.join(switch::FILE), table).unwrap();
+        let flags = [const { AtomicU8::new(0) }; 256];
+        for (chosen, byte, want) in [("bird", 2, [1, 2, 0]), ("z", 3, [1, 0, 2]), ("", 1, [1, 0, 0])] {
+            host_sys::fake::reset();
+            host_sys::fake::map(0x10, 1);
+            apply_at_start(&dir, |_, option| option.is_none_or(|o| o == chosen), &flags);
+            assert_eq!(host_sys::fake::read(0x10, 1), [byte], "{chosen:?}");
+            assert_eq!([0, 1, 2].map(|n: usize| flags[n].load(Ordering::Relaxed)), want, "{chosen:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn an_unreadable_table_keeps_the_all_on_image_and_dispatch() {
         let dir = std::env::temp_dir().join(format!("longshot-switch-table-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(switch::FILE);
         let flags = [const { AtomicU8::new(0) }; 256];
-        let start = || apply_at_start(&dir, |_| false, &flags);
+        let start = || apply_at_start(&dir, |_, _| false, &flags);
         host_sys::fake::reset();
         host_sys::fake::map(0x10, 1);
         for bad in [Some("switch\t0\tmissing\nwrite\t10\t"), Some("switch\t0\tmissing\n"), None] {

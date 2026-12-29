@@ -841,9 +841,11 @@ pub fn code_of(files: &Files, manifest: &ModManifest) -> Result<Vec<(String, Vec
         Files::Package(_) => code_mods::Place::Package,
     };
     let exefs = code_mods::exefs_read(place) && manifest.lists(api::bindings::Permission::Exefs);
-    let mut out = Vec::new();
+    let choice = manifest.exefs_choice.as_ref().filter(|_| exefs);
+    let mut out: Vec<(String, Vec<u8>)> =
+        choice.map(|c| (code_mods::choice::ENTRY.to_owned(), c.text().into_bytes())).into_iter().collect();
     for f in files.files().files() {
-        if api::loader::is_code_file(&f.path, exefs) {
+        if api::loader::is_code_file(&f.path, exefs, choice) {
             let max = if f.path == "sites.toml" { SITES_MAX } else { EXEFS_FILE_MAX };
             out.push((f.path.clone(), files.read(&f.path, max)?));
         }
@@ -1088,6 +1090,41 @@ pub fn missing_source_mods(cache: &Path, profile: &Path) -> Vec<(String, String,
         .collect()
 }
 
+/// The folder of `exefs/` the setting of the mod `m` chooses for the next start of the profile at `profile` (`c`: its
+/// `[exefs.choice]`), empty for an option with no patch: what a build takes of a mod that can't be a switch
+/// (`game_files::code_mods::Scan::choosing`). A mod whose manifest cannot be read has none (the game holds it back).
+#[must_use]
+pub fn exefs_option(profile: &Path, store: &Path, m: &code_mods::CodeMod, c: &code_mods::Choice) -> String {
+    exefs_option_in(&crate::cmd::state::default_user(Some(profile), profile), profile, store, m, c)
+}
+
+/// [`exefs_option`] with the mods' stores in the user folder `user`.
+pub(crate) fn exefs_option_in(
+    user: &Path,
+    profile: &Path,
+    store: &Path,
+    m: &code_mods::CodeMod,
+    c: &code_mods::Choice,
+) -> String {
+    let text = match code_mods::pin_of(store, &m.path) {
+        Some(((id, version, hash), _)) => {
+            let s = Store::at(store.to_path_buf());
+            match s.check_pin(&id, &version, &hash) {
+                Ok(PinState::Ready(r)) => RecordFiles::new(r, s.blobs().clone())
+                    .ok()
+                    .and_then(|r| Files::Store(Box::new(r)).read(manifest::file::NAME, MANIFEST_MAX).ok()),
+                _ => None,
+            }
+        }
+        None => std::fs::read(m.path.join(manifest::file::NAME)).ok(),
+    };
+    let manifest = text.and_then(|t| manifest::parse_toml(&t, Reader::Player).ok());
+    manifest
+        .filter(|m| m.exefs_choice.as_ref() == Some(c))
+        .and_then(|m| m.exefs_option(|key| crate::cmd::state::saved_value(user, profile, &m, key)).map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// The profile's source mods that bring ExeFS code, for the build (`build_driver::read::manifest_mods`, beside the
 /// manual mods `game_files::code_mods` finds in the profile's `mods/`): each `(id, its folder, taken)`. A store
 /// release is read through its record, so its code files (`mod.toml`, `sites.toml`, `exefs/`) are put in a folder of
@@ -1152,7 +1189,8 @@ pub fn store_code_mods(cache: &Path, profile: &Path, log: &mut dyn FnMut(String)
                     std::fs::write(&path, bytes).map_err(|e| ProfileError::io(&path, e))
                 };
                 put(name, &m)?;
-                for (rel, bytes) in &info.code {
+                // (the manifest's own table is among its code, and no file)
+                for (rel, bytes) in info.code.iter().filter(|(rel, _)| rel != code_mods::choice::ENTRY) {
                     put(rel, bytes)?;
                 }
                 build_base::fsx::rename(&tmp, &dir).map_err(|e| ProfileError::io(&dir, e))

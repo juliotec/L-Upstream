@@ -364,6 +364,8 @@ The other unsafe code route is the one emulator mods already use, and it needs n
   eight mods with code are switches (the first in the list: each costs the build its functions once more); a mod
   with a code module, one that writes an import stub, or one sharing a byte with a mod that is no switch is translated
   as the build found it, and switching it needs a build.
+- **One mod, several variants**: a setting can choose which patches are applied
+  ([below](#a-setting-that-chooses-the-patches)).
 - **Two mods writing the same bytes**: the one lower in the list wins each byte. Two patch mods that put their new code
   in the same free space after the game's code cannot both be had: the later wins (placing each mod's new code itself
   is not built).
@@ -406,6 +408,50 @@ The game presents them as it presents a mod's own sites: the same warning, the s
 "Waits for a build" and Restart to apply ([the loader's contract](../dev/reference/mods.md)). A mod that
 needs both a script and code may hold `hooks.unsafe` and `exefs` together: its sites and its patches are one code,
 accepted once.
+
+### A setting that chooses the patches
+
+A mod with variants of one patch can be a single mod: `[exefs.choice]` names a setting, and a folder of `exefs/` for
+each of its options.
+
+```toml
+permissions = ["exefs"]
+requires = ["exefs.choice"]
+
+[[settings]]
+id = "style"
+type = "choice"
+label = "Flight style"
+options = ["Bird", "Z", "Off"]
+restart = true
+
+[exefs.choice]
+setting = "style"
+folders = ["bird", "z", ""]     # exefs/bird/, exefs/z/, and no patch for Off
+```
+
+- **The setting** is a `toggle` (its folders are for off, then on) or a `choice`, with `restart = true`: the patches are
+  set at the start, before the game's code runs. One kept per save (`scope = "save"`) or for a run only
+  (`store = "run"`) is refused: its value is not known then, or is gone at the next start.
+- **The folders**: one for each option, in their order, each named once, 1 to 32 of `a-z`, `0-9`, `_` and `-`. The
+  folder on disk has that very name: `Bird` is not `bird`, on Windows too. `""` is an option with no patch. An `.ips` is
+  named after the game's build, so each option has a folder to hold one.
+- **Files directly in `exefs/`** are applied under every option. Where they and the option write the same byte, the
+  option's wins.
+- **No build to change it.** Each option is a switch of its own, and at most one is on. Each option that writes code takes
+  one of the eight switches there are for code, and so do the files directly in `exefs/` when they write code; an option
+  that writes only data takes none. `mod check` says how many a mod's options can take. When they don't all fit, or the
+  mod can't be a switch for another reason above, the chosen option is built in, and choosing another takes a build.
+- **Code modules** can't be an option's: `mod check` and the build refuse a `subsdk` in an option's folder. One directly in
+  `exefs/` is there under every option, and then changing the option takes a build.
+- **The player's yes covers every option.** The hash is over the patches of every folder and the table itself (as
+  `mod.toml:exefs.choice`: the setting's id, then each folder, each ended by a line feed), chosen or not, so an
+  update of any of them asks again.
+- **`requires = ["exefs.choice"]`**: a Longshot older than this ignores the table and runs the mod without its options'
+  patches. With the line, it says the mod needs a newer one.
+
+Other files that change with the option (an animation, an icon) can come from the content module:
+[`serve()`](content.md) with the same setting.
 
 ### Testing in the fake game
 

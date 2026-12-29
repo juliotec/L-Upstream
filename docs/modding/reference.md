@@ -11750,6 +11750,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `dev.enabled` | function |
 | `dev.keep` | function |
 | `dev.reloading` | event |
+| `exefs.choice` | manifest field |
 | `files` | namespace |
 | `files.bytes` | function |
 | `files.bytesSync` | function |

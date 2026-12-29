@@ -1681,6 +1681,387 @@
    }
   },
   {
+   "name": "a setting that chooses the ExeFS patches",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "z",
+       ""
+      ]
+     }
+    },
+    "requires": [
+     "exefs.choice"
+    ]
+   }
+  },
+  {
+   "name": "a toggle that chooses the ExeFS patches",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "fast",
+      "type": "toggle",
+      "label": "Fast",
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "fast",
+      "folders": [
+       "",
+       "fast"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches with no exefs permission",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "z",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches with no folder named",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "",
+       "",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches in a folder outside exefs/",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "../a",
+       "z",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches naming no setting of the mod",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "fast",
+      "type": "toggle",
+      "label": "Fast",
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "z",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches not one folder an option",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "z"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches with a folder twice",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "bird",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches by a setting without restart",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ]
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "z",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches by a save's setting",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "style",
+      "type": "choice",
+      "label": "Style",
+      "options": [
+       "Bird",
+       "Z",
+       "Off"
+      ],
+      "restart": true,
+      "scope": "save"
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "style",
+      "folders": [
+       "bird",
+       "z",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice of patches by a slider",
+   "valid": false,
+   "field": "exefs",
+   "manifest": {
+    "id": "mooki/free-fly",
+    "name": "Free Fly",
+    "version": "1.0.0",
+    "permissions": [
+     "exefs"
+    ],
+    "settings": [
+     {
+      "id": "n",
+      "type": "slider",
+      "label": "N",
+      "min": 0,
+      "max": 2,
+      "step": 1,
+      "default": 0,
+      "restart": true
+     }
+    ],
+    "exefs": {
+     "choice": {
+      "setting": "n",
+      "folders": [
+       "a",
+       "b",
+       "c"
+      ]
+     }
+    }
+   }
+  },
+  {
    "name": "a player's mod's button",
    "valid": true,
    "manifest": {

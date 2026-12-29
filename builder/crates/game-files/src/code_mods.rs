@@ -183,7 +183,7 @@ pub fn found(profile: Option<&Path>, store: Option<&Path>) -> Vec<mods_stamp::Fo
     Scan::read(profile, store).found()
 }
 
-fn found_of(mods: &[&Hashed], choices: &Choices) -> Vec<mods_stamp::Found> {
+fn found_of(mods: &[&Hashed], choices: &Choices, options: &patches::Options) -> Vec<mods_stamp::Found> {
     mods.iter()
         .map(|h| mods_stamp::Found {
             observe_only: observe_only(&h.m),
@@ -192,6 +192,7 @@ fn found_of(mods: &[&Hashed], choices: &Choices) -> Vec<mods_stamp::Found> {
             id: h.m.id.clone(),
             manifest: true,
             accepted: choices.accepted(&h.m.id, &h.m.from).map(str::to_owned),
+            option: options.get(&h.m.id).cloned(),
         })
         .collect()
 }
@@ -214,13 +215,35 @@ pub struct Scan {
     profile: Option<PathBuf>,
     choices: Choices,
     mods: Vec<Hashed>,
+    options: patches::Options,
 }
 
 impl Scan {
     /// The mods of the profile at `profile` (none: no mods), its pins in the mod store at `store`.
     #[must_use]
     pub fn read(profile: Option<&Path>, store: Option<&Path>) -> Scan {
-        Scan { profile: profile.map(Path::to_path_buf), choices: Choices::read(profile), mods: hashed(profile, store) }
+        Scan {
+            profile: profile.map(Path::to_path_buf),
+            choices: Choices::read(profile),
+            mods: hashed(profile, store),
+            options: Default::default(),
+        }
+    }
+
+    /// These mods with the option each one's setting chooses now, by `chosen`: asked once for each mod whose code has an
+    /// `[exefs.choice]`, the folder of the option (empty for one with no patch). Without this the stamp of a mod that is
+    /// no switch says no option, so changing the setting would not be seen.
+    #[must_use]
+    pub fn choosing(mut self, chosen: &dyn Fn(&ManifestMod, &::code_mods::Choice) -> String) -> Scan {
+        let with = |h: &Hashed| ::code_mods::choice_in(&h.m.files).map(|c| (h.m.id.clone(), chosen(&h.m, &c)));
+        self.options = self.mods.iter().filter_map(with).collect();
+        self
+    }
+
+    /// The options of [`Scan::choosing`], by mod: what [`patches::collect_with`] builds in where a mod is no switch.
+    #[must_use]
+    pub fn options(&self) -> &patches::Options {
+        &self.options
     }
 
     /// [`mods_stamp`] of these mods: the game folder's name, `None` with no mod's code taken (or no profile).
@@ -232,7 +255,8 @@ impl Scan {
         let from: Vec<(String, String)> = mods.iter().map(|h| (h.m.id.clone(), h.m.from.clone())).collect();
         let every: Vec<String> = mods.iter().map(|h| h.m.id.clone()).collect();
         let layout = profile_mods::Layout::new(profile);
-        let stamp = profile_mods::stamp(&layout, &found_of(&mods, &self.choices), &from, &every);
+        let stamp = profile_mods::stamp(&layout, &found_of(&mods, &self.choices, &Default::default()), &from, &every);
+        // (no option: the folder is the same whatever a mod's setting chooses, and is built again there where it must)
         // (a folder's name: the list's hash, short; the build record keeps the whole stamp)
         (!stamp.mods.is_empty()).then(|| stamp.hash.get(..16).unwrap_or(&stamp.hash).to_owned())
     }
@@ -262,7 +286,7 @@ impl Scan {
 
     /// [`found`] of these mods.
     fn found(&self) -> Vec<mods_stamp::Found> {
-        found_of(&kept(&self.mods, &self.choices, |id| self.choices.place(id).1), &self.choices)
+        found_of(&kept(&self.mods, &self.choices, |id| self.choices.place(id).1), &self.choices, &self.options)
     }
 }
 

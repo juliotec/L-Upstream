@@ -58,7 +58,7 @@ pub mod winusb;
 mod sys;
 
 // (the error every function here returns: build_base's)
-pub use build_base::{Error, GoneSite, IoContext, NoCode, Result, disk_full, is_disk_full};
+pub use build_base::{Error, GoneSite, IoContext, NoCode, Result, disk_full, is_disk_full, switch_label};
 
 /// An on/off switch's value, as the game reads one (`gpu/vk/compat/longshot_env.h`): `1`, `on`, `yes`, `true` on;
 /// empty, `0`, `off`, `no`, `false` off (any case, spaces around); `None` for any other word. The one parser of the

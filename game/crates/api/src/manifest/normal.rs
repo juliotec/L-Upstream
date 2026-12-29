@@ -204,6 +204,9 @@ pub fn to_json(m: &ModManifest) -> J {
     if let Some(n) = m.save_flags_max {
         out["saveFlagsMax"] = json!(n);
     }
+    if let Some(c) = &m.exefs_choice {
+        out["exefs"] = json!({"choice": {"setting": c.setting, "folders": c.folders}});
+    }
     out
 }
 

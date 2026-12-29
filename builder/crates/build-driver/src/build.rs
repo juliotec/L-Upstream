@@ -779,7 +779,11 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
                     {
                         // (built in as the profile has them, a function is the version of their state: one that goes
                         // where no code is would keep that, so the build stops before making the image again)
-                        let on = |m: &str| patches.files.iter().any(|f| f.mod_name == m && f.on);
+                        let on = |m: &str| {
+                            let label =
+                                |f: &game_files::patches::PatchFile| build_core::switch_label(&f.mod_name, f.option());
+                            patches.files.iter().any(|f| f.on && f.chosen && label(f) == m)
+                        };
                         if let Some(t) = no_code.iter().find(|t| t.mods.iter().all(|(m, &v)| on(m) == v)) {
                             return Err(no_code_error(t));
                         }
@@ -1093,8 +1097,11 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
         record.features.retain(|f| f != crate::dev_runtime::XESS_CACHE_SIDECAR_FEATURE);
     }
     // (the mods whose code is in this build, as the game will compare them at its start)
-    record.mods =
-        Some(game_files::code_mods::stamp(o.profile.as_deref(), Some(&crate::play::mod_store()), &patches.switches));
+    record.mods = Some(
+        crate::play::scan(o.profile.as_deref())
+            .choosing(&|m, _| patches.options.get(&m.id).cloned().unwrap_or_default())
+            .stamp(&patches.switches),
+    );
     record.streamline = fetched.streamline.map(str::to_string);
     record.runtime_switch = o.prebuilt_runtime.clone();
     record.runtime = prebuilt.map(|(_, m)| m.version);

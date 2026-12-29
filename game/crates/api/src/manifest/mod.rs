@@ -250,9 +250,23 @@ pub struct ModManifest {
     /// `"order": "last"`: the mod list keeps it below the mods that don't ask for it, so its files win and it loads
     /// after them (a mod it depends on still loads first).
     pub loads_last: bool,
+    /// `[exefs.choice]`: the setting that chooses which of its ExeFS patches are applied, `None` when it has none.
+    pub exefs_choice: Option<mod_manifest::Choice>,
 }
 
 impl ModManifest {
+    /// The folder of `exefs/` its `[exefs.choice]` applies now (empty: an option with no patch), by the setting's value
+    /// as JSON text (`value`, asked with its key): `None` for a mod with no choice, or a value that is none of the
+    /// options, where only the files that are no option's apply.
+    pub fn exefs_option(&self, value: impl FnOnce(&str) -> Option<String>) -> Option<&str> {
+        let c = self.exefs_choice.as_ref()?;
+        let at = match serde_json::from_str::<J>(&value(&c.setting)?).ok()? {
+            J::Bool(on) => usize::from(on),
+            v => usize::try_from(v.as_u64()?).ok()?,
+        };
+        c.folders.get(at).map(String::as_str)
+    }
+
     /// The network its grant may hold (`net:*`, `net.lan`, `net:<origin>`, as texts, each once): its **required**
     /// network permissions alone. One rule for what the game sends the network engine (a running mod's grants within
     /// these: an optional origin granted in the game is not sent) and how the builder's engine bounds it (these, as far
@@ -956,6 +970,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
     if replaces.iter().any(|r| r == id) {
         return bad("replaces", "the mod names itself");
     }
+    let exefs_choice = read_exefs(root.get("exefs"), &settings, asks_required(&permissions, Permission::Exefs))?;
     // ("system": read for Longshot's own system mods only; a player's mod.toml's is never read)
     let system_block = if system { read_system(root.get("system"))? } else { None };
     if let Some(t) = system_block.as_ref().and_then(|b| b.title_skip.as_deref())
@@ -1002,7 +1017,64 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         themes,
         system: system_block,
         snapshot,
+        exefs_choice,
     })
+}
+
+fn asks_required(permissions: &[ManifestPermission], p: Permission) -> bool {
+    permissions.iter().any(|x| *x == p)
+}
+
+/// `"exefs"`: `choice`, the setting that chooses which folder of the mod's `exefs/` is applied (`mod_manifest::Choice`),
+/// one of `settings`: a toggle or a choice marked `restart` (the patches are set at the start, before any code runs),
+/// with an option for each folder, whose value is known then (no save is loaded yet).
+fn read_exefs(
+    v: Option<&J>,
+    settings: &[SettingSpec],
+    exefs: bool,
+) -> Result<Option<mod_manifest::Choice>, ManifestError> {
+    let f = "exefs";
+    let Some(v) = v else { return Ok(None) };
+    let choice = match mod_manifest::Choice::of(&serde_json::json!({ "exefs": v })) {
+        Ok(Some(c)) => c,
+        Ok(None) => return Ok(None),
+        Err(why) => return bad(f, why),
+    };
+    if !exefs {
+        return bad(f, "\"choice\" needs the permission \"exefs\" in \"permissions\"");
+    }
+    let id = short(&choice.setting, 40);
+    let Some(s) = settings.iter().find(|s| s.id == choice.setting) else {
+        return bad(f, format!("\"choice\" names no setting of the mod (\"{id}\")"));
+    };
+    let options = match &s.kind {
+        SettingType::Toggle => 2,
+        SettingType::Choice { options } => options.len(),
+        _ => return bad(f, format!("\"choice\" needs a toggle or a choice, which \"{id}\" is not")),
+    };
+    if !s.restart {
+        return bad(f, format!("\"choice\" needs \"{id}\" marked restart = true: patches are set at the start"));
+    }
+    if s.scope == SettingScope::Save || s.store == crate::settings::Store::Save {
+        return bad(
+            f,
+            format!("\"choice\" can't follow \"{id}\", a save's own setting: no save is loaded at the start"),
+        );
+    }
+    if s.store == crate::settings::Store::Run {
+        return bad(f, format!("\"choice\" can't follow \"{id}\", kept for a run only: the next start would lose it"));
+    }
+    if choice.folders.len() != options {
+        return bad(
+            f,
+            format!(
+                "\"folders\" has {} entries and \"{id}\" {options} options{}: one for each, \"\" for no patch",
+                choice.folders.len(),
+                if s.kind == SettingType::Toggle { " (off, then on)" } else { "" }
+            ),
+        );
+    }
+    Ok(Some(choice))
 }
 
 /// `"themes"`: the mod's theme files, each a path in its folder (`/` between folders) ending in `<id>.theme.toml`, the

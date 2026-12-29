@@ -621,6 +621,8 @@ pub enum FeatureKind {
     Module,
     /// A record's field.
     Field,
+    /// A field of the manifest no member stands for.
+    Manifest,
 }
 
 impl FeatureKind {
@@ -635,6 +637,7 @@ impl FeatureKind {
             FeatureKind::Filter => "filter",
             FeatureKind::Module => "module",
             FeatureKind::Field => "field",
+            FeatureKind::Manifest => "manifest field",
         }
     }
 }

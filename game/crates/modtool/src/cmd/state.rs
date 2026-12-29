@@ -648,12 +648,27 @@ fn storage_config(user: &Path, profile: Option<&Path>, disk: Arc<dyn Disk>) -> S
     }
 }
 
-fn default_user(profile: Option<&Path>, game_dir: &Path) -> PathBuf {
+pub(crate) fn default_user(profile: Option<&Path>, game_dir: &Path) -> PathBuf {
     if let Some(data) = build_core::portable::own_data() {
         profile.unwrap_or(&data).join("user")
     } else {
         user_dir(|k| std::env::var(k).ok()).unwrap_or_else(|| game_dir.join("user"))
     }
+}
+
+/// The value of the setting `key` of the mod `m` as the profile at `profile` keeps it, as JSON text: what its next start
+/// reads from the user folder `user` (a value given for a run alone, `--set`, is that run's). `None` for no such setting.
+pub(crate) fn saved_value(user: &Path, profile: &Path, m: &ModManifest, key: &str) -> Option<String> {
+    let parent = crate::packs::parent(profile);
+    let layout = profile_mods::Layout::new(parent.unwrap_or(profile));
+    let mut options = TomlFile::open(&layout.settings(), Some(&layout.settings_old()));
+    if parent.is_some() {
+        options.pack = Some(api::settings::pack::PackSettings::open(profile));
+    }
+    let disk: Arc<dyn Disk> = Arc::new(ReadOnly(Arc::new(OsDisk)));
+    let storage = Storage::new(storage_config(user, Some(profile), disk));
+    let service = Settings::new(Arc::new(options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+    service.value(&storage, &m.id, m, key).ok()
 }
 
 mod pack_settings;

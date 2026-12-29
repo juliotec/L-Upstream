@@ -48,6 +48,9 @@ pub struct Patches {
     pub switches: String,
     /// The mods' code module files (`game_files::modules`), each built in or left out.
     pub modules: Vec<game_files::modules::ModuleFile>,
+    /// The option each mod's setting chose as this build began, for the mods whose setting chooses their patches: what is
+    /// built in where the mod can't be a switch, and what the record says of it.
+    pub options: game_files::patches::Options,
 }
 
 /// How the romfs was placed for the game.

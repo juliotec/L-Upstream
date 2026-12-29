@@ -528,6 +528,12 @@ fn stage_services(saves: &profiles::Run) -> Services {
     services
 }
 
+/// A mod's setting at this start, as JSON text, before any mod runs: read as the content stage's `settings.get` reads it.
+pub fn setting_values(saves: &profiles::Run) -> impl Fn(&api::manifest::ModManifest, &str) -> Option<String> + use<> {
+    let services = stage_services(saves);
+    move |m, key| services.settings.borrow().value(&services.storage.borrow(), &m.id, m, key).ok()
+}
+
 /// What hot reload's rebuild of the RomFS layers needs of the game (`api::loader::LayersHost`): the game's layers,
 /// its RomFS and size table, and a mod's content stage run again on services of the stage's own.
 #[derive(Debug)]

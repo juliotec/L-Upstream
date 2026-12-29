@@ -7119,6 +7119,50 @@ fn a_manifest_mods_exefs_is_its_code_under_the_permission_exefs() {
     assert_eq!(l.rows()[0].exefs.as_ref().map(|e| e.built), Some(1));
 }
 
+/// A mod whose setting chooses its patches: its code is every option's and the table, so an option that is not the chosen
+/// one edited asks the player again; the build's list names each option's files by folder.
+#[test]
+fn an_option_not_chosen_edited_asks_again() {
+    let disk = Arc::new(MemDisk::new());
+    let toml = format!(
+        "{}[[settings]]\nid = \"style\"\ntype = \"choice\"\nlabel = \"Style\"\noptions = [\"Bird\", \"Z\"]\nrestart = true\n\
+         [exefs.choice]\nsetting = \"style\"\nfolders = [\"bird\", \"z\"]\n",
+        script_mod("a/fly", "\"exefs\"")
+    );
+    disk.put("/p/mods/a/fly/mod.toml", toml);
+    disk.put("/p/mods/a/fly/exefs/bird/E0.ips", "BIRD");
+    disk.put("/p/mods/a/fly/exefs/z/E0.ips", "ZZZZ");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/fly\",\"on\":true}]}");
+    let start = |disk: &Arc<MemDisk>| {
+        let mut l = Loader::new(config(disk, &[]));
+        l.scan();
+        l
+    };
+    let l = start(&disk);
+    let hash = l.rows()[0].code_hash.clone().expect("its code");
+    let from = disk_from(&*disk, "/p/mods/a/fly");
+    let trust = format!("{{\"mods\":[{{\"id\":\"a/fly\",\"from\":\"{from}\",\"accepted\":\"{hash}\"}}]}}");
+    disk.put("/p/trust.json", trust);
+    let line = |f: &str, b: &[u8], n: u8| format!("a/fly\t{f}\t{:08x}\tcode\tswitch {n}\n", fnv32(b));
+    let list = format!("# t\n{}{}", line("bird/E0.ips", b"BIRD", 0), line("z/E0.ips", b"ZZZZ", 1));
+    disk.put("/g/exefs_patches.txt", list);
+    let l = start(&disk);
+    let row = l.tab().snapshot(false).rows[0].clone();
+    assert!(!row.asks && !row.build, "accepted, and built in with both options");
+    assert_eq!(l.rows()[0].exefs.as_ref().map(|e| (e.files, e.built, e.fixed)), Some((2, 2, 0)));
+    // (its option in the stamp, by its setting: the first by its default, only while no switch has it)
+    let m = l.manifest("a/fly").unwrap();
+    assert_eq!(m.exefs_option(|_| Some("1".into())), Some("z"));
+    assert_eq!(m.exefs_option(|_| Some("7".into())), None);
+    let of = |l: &Loader| l.mods_stamp_with(&|_, key| (key == "style").then(|| "0".to_owned())).mods[0].option.clone();
+    assert_eq!(of(&l).as_deref(), Some("bird"));
+    disk.put("/g/exefs_switch.txt", "switch\t0\ta/fly\tbird\nswitch\t1\ta/fly\tz\n");
+    assert_eq!(of(&l), None);
+    // (bird is chosen; z edited)
+    disk.put("/p/mods/a/fly/exefs/z/E0.ips", "YYYY");
+    assert!(start(&disk).tab().snapshot(false).rows[0].asks, "an option that is not chosen edited: asked again");
+}
+
 /// A mod of the emulators' layout with patches: it asks, is not held (its RomFS files work), waits for no build
 /// before the player's yes, and after it is stamped and waits for one.
 #[test]

@@ -648,6 +648,9 @@ fn rules() -> J {
         // (past SAVE_FLAGS_MAX only with saveFlagsMax; how many it allows then is the reader's to say)
         {"if": {"not": {"required": ["saveFlagsMax"]}},
          "then": {"properties": {"saveFlags": {"maxItems": SAVE_FLAGS_MAX}}}},
+        {"if": {"required": ["exefs"], "properties": {"exefs": {"required": ["choice"]}}},
+         "then": {"required": ["permissions", "settings"],
+                  "properties": {"permissions": {"contains": {"const": "exefs"}}}}},
         {"if": not_empty("saveFlags"), "then": lists_hold(json!({"const": "storage"}))},
         // (no multiplayer is local)
         {"if": {"properties": {"multiplayer": {"const": "local"}}},
@@ -881,6 +884,21 @@ fn properties() -> J {
             json!({"type": "array", "maxItems": super::SAVE_FLAGS_CEILING, "items": save_flag(), "description":
                 format!("The mod's own save flags, at most {SAVE_FLAGS_MAX} (saveFlagsMax raises it, up to \
                          {c}). Needs storage. Kept with the save slot in storage.save", c = super::SAVE_FLAGS_CEILING)}),
+        ),
+        (
+            "exefs",
+            json!({"type": "object", "additionalProperties": false, "properties": {"choice": {
+                "type": "object", "additionalProperties": false, "required": ["setting", "folders"], "properties": {
+                    "setting": {"type": "string", "maxLength": ID_MAX, "description":
+                        "The id of the mod's setting that chooses: a toggle or a choice, with restart = true"},
+                    "folders": {"type": "array", "minItems": 1, "maxItems": super::file::choice::OPTIONS_MAX,
+                                "contains": {"minLength": 1},
+                                "items": {"type": "string", "pattern": "^[a-z0-9_-]{0,32}$"}, "description":
+                        "A folder of exefs/ for each of its options, in their order (a toggle's: off, then on), \"\" for \
+                         an option with no patch"}
+                }}},
+                "description": "The mod's ExeFS patches. choice: a setting chooses which folder of exefs/ is applied, at \
+                                the start and with no build. Needs the permission exefs"}),
         ),
         (
             "saveFlagsMax",

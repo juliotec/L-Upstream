@@ -365,6 +365,8 @@ mod tests {
             on,
             writes: writes(at, b),
             switch: None,
+            aside: false,
+            chosen: true,
         };
         let sites = [GoneSite { name: "player.update".into(), code: 0x100..0x250 }];
         // (a mod's hook at 0x8000, which goes back to 0x104)

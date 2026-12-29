@@ -2861,3 +2861,41 @@ fn dynamic_denormals_set_beside_fp_native_keys_as_fp_native_alone() {
     assert_eq!(codegen_text(&o), native, "the same units, the same key");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two options of a mod's `[exefs.choice]` write one word: a version for neither and one for the option the image does not
+/// hold, none for both, and the function itself is the option it holds, which the bytes as they start (all 1) run.
+#[test]
+fn options_of_one_mod_have_no_version_with_two_on() {
+    let dir = scratch("switch-options");
+    let mut o = options(&dir);
+    let image = image::Image::load(&o.image).unwrap();
+    let words = [0xd503_201fu32, 0xd280_0029, image.word(F0 + 4).unwrap()];
+    let mut table = String::from("switch\t0\ta/fly\tbird\nswitch\t1\ta/fly\tz\n");
+    for i in 0..4 {
+        let off = F0 + 4 - BASE + i as u64;
+        for (w, set) in words.iter().zip(["game", "0", "1"]) {
+            table.push_str(&format!("write\t{off:x}\t{:02x}\t{set}\n", w.to_le_bytes()[i]));
+        }
+    }
+    o.switches = switches::Switches::parse(&table).unwrap();
+    assert!(o.switches.key_text().ends_with(" options 0:0 1:0"), "{}", o.switches.key_text());
+    let (_, switched) = discover_switched(&o, &image, &quiet()).unwrap();
+    let sw = &switched[&F0];
+    assert_eq!((sw.switches.as_slice(), sw.own, sw.states()), (&[0u8, 1][..], 2, vec![0, 1]));
+    assert_eq!(sw.versions[0].words[&(F0 + 4)], words[0]);
+    assert_eq!(sw.versions[1].words[&(F0 + 4)], words[1]);
+    let out = run(&o, &quiet()).unwrap();
+    let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F0:08x}.ll"))).unwrap();
+    for (state, there) in [(0, true), (1, true), (2, false), (3, false)] {
+        let def = format!("define void @{}(", mir::version_symbol(F0, state));
+        assert_eq!(unit.contains(&def), there, "{def}: {unit}");
+    }
+    // (bird is on at 2 alone: at 1, as every byte starts, the image's z runs)
+    assert!(unit.contains("icmp eq i8") && unit.contains("icmp ne i8"), "{unit}");
+    if let Some(cc) = clang() {
+        for u in &out.units {
+            compiles(&cc, &o.gen_dir.join(format!("{}.ll", u.name)), &o.gen_dir.join("rt"));
+        }
+    }
+    assert!(switches::Switches::parse("switch\t0\ta\t\n").is_err(), "an option with no name");
+}

@@ -12,6 +12,8 @@ const RET: u32 = 0xd65f_03c0;
 const NOP: u32 = 0xd503_201f;
 const GAME: u32 = 0x70;
 const OTHER: u32 = 0x80;
+// (24 bytes of .data that nothing relocates)
+const DATA: u32 = 0x328;
 type Code = Vec<(u32, u32)>;
 
 fn b(pc: u32, to: u32) -> u32 {
@@ -314,6 +316,8 @@ fn another_file_can_hide_an_entry_even_in_the_same_mod() {
         note: String::new(),
         on: true,
         switch: None,
+        aside: false,
+        chosen: true,
         writes: words.into_iter().flat_map(|(pc, w)| (u64::from(pc)..).zip(w.to_le_bytes())).collect(),
     };
     let restore = file("restore", Kind::Data, vec![(OTHER, b(OTHER, HOOK)), (0x330, 1)]);
@@ -388,4 +392,96 @@ fn a_relocation_can_replace_the_branch_after_collection() {
     put(&mut n, EXIT, b(EXIT, BACK) & !0xff);
     n.relocs[0].offset = u64::from(EXIT + 1);
     left(&n, &[("hook", hook())], EXIT, "dynamic linker");
+}
+
+#[test]
+fn an_options_hook_returns_whatever_the_other_options_do() {
+    // Two options of one mod's [exefs.choice], never on together. Both write the hook; `jumps` also enters its routine
+    // from elsewhere, so its own branch back stays, and the other's, in the image or not, is still a return.
+    let n = main_nso();
+    let mut jumps = hook();
+    jumps.push((OTHER, b(OTHER, HOOK)));
+    let d = crate::nup::tests::scratch("returns-options");
+    let write = |folder: &str, code: &Code| {
+        let records: Vec<_> = code.iter().map(|(pc, w)| (pc + 0x100, w.to_le_bytes())).collect();
+        let bytes = super::tests::ips(&records.iter().map(|(o, w)| (*o, w.as_slice())).collect::<Vec<_>>());
+        std::fs::create_dir_all(d.join("exefs").join(folder)).unwrap();
+        std::fs::write(d.join("exefs").join(folder).join("E0.ips"), bytes).unwrap();
+    };
+    write("plain", &hook());
+    write("jumps", &jumps);
+    for folders in ["\"plain\", \"jumps\"", "\"jumps\", \"plain\""] {
+        std::fs::write(d.join("mod.toml"), format!("[exefs.choice]\nsetting = \"style\"\nfolders = [{folders}]\n"))
+            .unwrap();
+        let mods: Vec<Mod> = vec![("m".into(), d.clone(), true)];
+        let files = collect(&n, &mods, |_, _| Ok(()), &mut |_| {}).unwrap();
+        assert_eq!(files.len(), 2, "{folders}");
+        for f in &files {
+            assert!(f.switch.is_some(), "{folders}: {f:?}");
+            let at = |pc: u32| {
+                let byte = |i: u32| f.writes.iter().find(|w| w.0 == u64::from(pc + i)).map(|w| w.1);
+                u32::from_le_bytes([0, 1, 2, 3].map(|i| byte(i).unwrap()))
+            };
+            let want = if f.option() == Some("plain") { RET } else { b(EXIT, BACK) };
+            assert_eq!(at(EXIT), want, "{folders}: {}: {}", f.file, f.note);
+        }
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A mod `m` in `d` with an `[exefs.choice]` of two options, `a` and `b`, each writing its byte at `at` of main's image.
+fn two_options(d: &std::path::Path, m: &str, at: u32) -> Mod {
+    let path = d.join(m);
+    for (folder, byte) in [("a", 0xa1), ("b", 0xb2)] {
+        let dir = path.join("exefs").join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("E0.ips"), super::tests::ips(&[(at + 0x100, &[byte])])).unwrap();
+    }
+    std::fs::write(path.join("mod.toml"), "[exefs.choice]\nsetting = \"s\"\nfolders = [\"a\", \"b\"]\n").unwrap();
+    (m.to_owned(), path, true)
+}
+
+#[test]
+fn options_of_data_alone_take_no_pass_of_their_own() {
+    // (22 mods of two options would be four million passes; none of their bytes is an instruction)
+    let n = main_nso();
+    let d = crate::nup::tests::scratch("returns-data-options");
+    let mut mods: Vec<Mod> = (0..22).map(|i| two_options(&d, &format!("data{i}"), DATA + i)).collect();
+    let hooked = d.join("hook");
+    std::fs::create_dir_all(hooked.join("exefs")).unwrap();
+    let records: Vec<_> = hook().iter().map(|(pc, w)| (pc + 0x100, w.to_le_bytes())).collect();
+    let bytes = super::tests::ips(&records.iter().map(|(o, w)| (*o, w.as_slice())).collect::<Vec<_>>());
+    std::fs::write(hooked.join("exefs/E0.ips"), bytes).unwrap();
+    mods.push(("hook".into(), hooked, true));
+    let files = collect(&n, &mods, |_, _| Ok(()), &mut |_| {}).unwrap();
+    assert_eq!(files.iter().filter(|f| f.kind == Kind::Data && f.switch.is_some()).count(), 44);
+    assert_eq!(word(&n, &files, EXIT), RET);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn too_many_ways_to_combine_options_leave_every_branch() {
+    // (more options with code than the eight switches allow: no plan makes them, and the pass does not go through them)
+    let n = main_nso();
+    let file = |m: &str, folder: &str, writes: Vec<(u64, u8)>| PatchFile {
+        mod_name: m.into(),
+        file: format!("{folder}E0.ips"),
+        hash: String::new(),
+        kind: Kind::Code,
+        note: String::new(),
+        on: true,
+        writes,
+        switch: Some(0),
+        aside: false,
+        chosen: true,
+    };
+    let hooked = hook().iter().flat_map(|(pc, w)| (u64::from(*pc)..).zip(w.to_le_bytes())).collect();
+    let mut files = vec![file("hook", "", hooked)];
+    for m in 0..70 {
+        files.extend(["a/", "b/"].map(|f| file(&format!("m{m}"), f, vec![(u64::from(OTHER), 1)])));
+    }
+    let mut lines = Vec::new();
+    crate::returns::make_returns(&n, &mut files, &mut |line| lines.push(line)).unwrap();
+    assert_eq!(word(&n, &files[..1], EXIT), b(EXIT, BACK));
+    assert!(lines.len() == 1 && lines[0].contains("in more than 64 ways"), "{lines:?}");
 }

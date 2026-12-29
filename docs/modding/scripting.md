@@ -1066,6 +1066,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `dev.enabled`,
 `dev.keep`,
 `dev.reloading`,
+`exefs.choice`,
 `files`,
 `files.bytes`,
 `files.bytesSync`,

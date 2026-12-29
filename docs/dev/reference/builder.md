@@ -207,8 +207,11 @@ starts the game whether the mods still match the build (the game makes the same 
   lower case): a manifest mod whose code the player accepted as it is now (`code_hash`, the hash its acceptance keeps),
   and a mod of the emulators' layout with ExeFS patches or code modules (`local/<folder>`, its `exefs/` files hashed
   by the same rule). `parts`, sorted: `sites` (its `sites.toml`, on or off), `patches` (when it is on, or the build made
-  it a switch: `exefs_switch.txt`), `subsdk` (when it is on). A mod with no part taken is left out.
-- `hash`: SHA-256 (hex) of `longshot mods stamp 1\n` and a line a mod, `<id>\t<code_hash>\t<parts, comma between>\n`.
+  it a switch: `exefs_switch.txt`), `subsdk` (when it is on). A mod with no part taken is left out. `option`: the folder of
+  the option built in, for a mod with an `[exefs.choice]` that is no switch (`""`: one with no patch); behind switches the
+  build is the same whatever the option is, and the stamp has none.
+- `hash`: SHA-256 (hex) of `longshot mods stamp 1\n` and a line a mod, `<id>\t<code_hash>\t<parts, comma between>\n`
+  (`\t<option>` before the line feed for a mod with one).
 - `trust`: SHA-256 (hex) of a line a manifest mod in the list, `<id>\t<accepted hash>\n`, sorted by id.
 
 `game_files::code_mods::current_stamp(game, user, env)` is the stamp now; `mods_stamp::compare(built, now)` says what
@@ -523,6 +526,11 @@ switches' table (`exefs_switch.txt`) is given to the lift (`LiftOptions::switche
   function's unit; the function itself, as lifted with every switch on, first tests its switches' bytes
   (`hos_patch_on[n]`, set by the game at its start: `longshot-game`'s `switches.rs`) and tail calls the version of
   their state when they are not all on (`lift::switch::dispatch`);
+- The options of a mod whose setting chooses its patches (`[exefs.choice]`,
+  [the modder's page](../../modding/unsafe.md#a-setting-that-chooses-the-patches)) are a switch each
+  (`switch <n> <mod> <folder>` in the table), and at most one is on. The image holds the last option and none of the
+  others, and no version is made with two on. The byte of an option the image does not hold counts as on at 2 only, so
+  the bytes as they start (all 1, kept with an unreadable table) run the image's one option;
 - Discovery includes calls and code addresses taken with ADR or ADRP+ADD in the unpatched code, with the usual
   unwind-span filter for address references. Further in-code calls from a version can add entries for up to three
   discovery rounds. If a transfer still has no function, the builder fixes the affected mods as selected in the
@@ -539,7 +547,7 @@ on, the lowest in the list supplies the byte even when it restores the game's va
 the writers in that build and its winner: the log every overlap, a file's note three and a count of the others.
 
 The version 2 switch table records the switch count and write count in its header. If the game cannot read the
-whole table, it keeps the image's bytes and dispatches the all-on code. It also reads complete version 1 tables.
+whole table, it keeps the image's bytes and dispatches the code of its state. It also reads complete version 1 tables.
 
 The lift key for a switch is independent of its profile state. A fixed mod's applied bytes are part of the image.
 Each function a switch changes is translated and compiled once more (three times more for two switches). A mod

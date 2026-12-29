@@ -1458,6 +1458,8 @@ impl SwitchedGame {
             on: self.on,
             writes,
             switch: Some(0),
+            aside: false,
+            chosen: true,
         }]
     }
 }
@@ -1486,6 +1488,7 @@ impl GameFiles for SwitchedGame {
             switches: game_files::switches::table_text(&main, &files).unwrap_or_default(),
             files,
             modules: Vec::new(),
+            options: Default::default(),
         })
     }
     fn image(&self, _: &Path, p: &mut Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {

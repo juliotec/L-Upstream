@@ -940,6 +940,8 @@ mod tests {
             on: true,
             writes: writes.to_vec(),
             switch: None,
+            aside: false,
+            chosen: true,
         }
     }
 

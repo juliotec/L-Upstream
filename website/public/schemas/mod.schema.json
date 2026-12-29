@@ -196,6 +196,33 @@
     {
       "if": {
         "properties": {
+          "exefs": {
+            "required": [
+              "choice"
+            ]
+          }
+        },
+        "required": [
+          "exefs"
+        ]
+      },
+      "then": {
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "exefs"
+            }
+          }
+        },
+        "required": [
+          "permissions",
+          "settings"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "saveFlags": {
             "minItems": 1
           }
@@ -528,6 +555,41 @@
       "maxLength": 1024,
       "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
       "type": "string"
+    },
+    "exefs": {
+      "additionalProperties": false,
+      "description": "The mod's ExeFS patches. choice: a setting chooses which folder of exefs/ is applied, at the start and with no build. Needs the permission exefs",
+      "properties": {
+        "choice": {
+          "additionalProperties": false,
+          "properties": {
+            "folders": {
+              "contains": {
+                "minLength": 1
+              },
+              "description": "A folder of exefs/ for each of its options, in their order (a toggle's: off, then on), \"\" for an option with no patch",
+              "items": {
+                "pattern": "^[a-z0-9_-]{0,32}$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            "setting": {
+              "description": "The id of the mod's setting that chooses: a toggle or a choice, with restart = true",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "setting",
+            "folders"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
     },
     "exports": {
       "description": "The names of the entry module's functions other mods may call: JavaScript names (letters, digits, _, $, not starting with a digit), not default, at most 1024. Only with runtime",

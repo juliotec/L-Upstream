@@ -21,6 +21,14 @@
 //! of its target, found with the image as every switch has it); and a mod whose bytes another mod that is no switch
 //! writes too (its byte's place in the order would be the build's). Mods whose patch files write different values
 //! at a shared byte also take a build to switch. At most [`SWITCH_MAX`] switches.
+//!
+//! **A mod with an `[exefs.choice]`** (`code_mods::Choice`: a setting that chooses which folder of its `exefs/` is
+//! applied) is a switch for the patches directly in its `exefs/` and one more for each option's, each counted among the
+//! [`CODE_SWITCH_MAX`]. At most one option is on at a start, so they may write the same bytes, and the image, which can't
+//! hold them all, has the last one's: the others are left [aside](PatchFile::aside), in the table alone, and the lift
+//! makes no version with two of them on. Such a mod is all switches or none: where it can't be, the option its setting
+//! names at the build is built in ([`PatchFile::chosen`]) and the mods' stamp holds which (`mods_stamp::Entry::option`),
+//! so changing it takes a build.
 
 use crate::nso::Nso;
 use crate::patches::{Kind, PatchFile};
@@ -39,6 +47,17 @@ pub const CODE_SWITCH_MAX: usize = 8;
 /// The files of mod `m`.
 fn of<'a>(files: &'a [PatchFile], m: &'a str) -> impl Iterator<Item = &'a PatchFile> + 'a {
     files.iter().filter(move |f| f.mod_name == m)
+}
+
+/// The switches mod `m`'s files need: one for its own, and one for each of its options with something to apply.
+fn keys<'a>(files: &'a [PatchFile], m: &'a str) -> Vec<Option<&'a str>> {
+    let mut out: Vec<Option<&str>> = Vec::new();
+    for f in of(files, m).filter(|f| f.kind.applies()) {
+        if !out.contains(&f.option()) {
+            out.push(f.option());
+        }
+    }
+    out
 }
 
 /// The patch mods in profile order, each once.
@@ -83,14 +102,17 @@ pub fn plan(
     let mut code_switches = 0usize;
     let mut candidate: BTreeSet<String> = BTreeSet::new();
     for m in mod_names(files) {
-        let code = of(files, m).any(|f| f.kind == Kind::Code);
+        let code: usize =
+            keys(files, m).iter().filter(|k| of(files, m).any(|f| f.option() == **k && f.kind == Kind::Code)).count();
         if overlapping.contains(m) || !of(files, m).any(|f| f.kind.applies()) {
             continue;
         }
-        if code && (code_switches >= CODE_SWITCH_MAX || with_modules.contains(m) || writes_stub(main, files, m)) {
+        if code > 0
+            && (code_switches + code > CODE_SWITCH_MAX || with_modules.contains(m) || writes_stub(main, files, m))
+        {
             continue;
         }
-        code_switches += usize::from(code);
+        code_switches += code;
         candidate.insert(m.to_owned());
     }
     number(files, candidate)
@@ -111,11 +133,11 @@ fn number(files: &mut [PatchFile], mut candidate: BTreeSet<String>) -> usize {
     let mods: Vec<&str> = mod_names(files).collect();
     // (the bytes the mods that are no switch write: a switch must not share one; a mod left out for that is one more
     // such mod, so until none is)
-    let mut numbers: BTreeMap<String, u8>;
+    let mut numbers: BTreeMap<(String, Option<String>), u8>;
     loop {
         let fixed: BTreeSet<u64> = files
             .iter()
-            .filter(|f| f.on && f.kind.applies() && !candidate.contains(&f.mod_name))
+            .filter(|f| f.on && f.kind.applies() && f.chosen && !candidate.contains(&f.mod_name))
             .flat_map(|f| f.writes.iter().map(|w| w.0))
             .collect();
         numbers = BTreeMap::new();
@@ -125,12 +147,15 @@ fn number(files: &mut [PatchFile], mut candidate: BTreeSet<String>) -> usize {
             let bytes: usize = of(files, m).filter(|f| f.kind.applies()).map(|f| f.writes.len()).sum();
             let shares =
                 of(files, m).filter(|f| f.kind.applies()).any(|f| f.writes.iter().any(|w| fixed.contains(&w.0)));
-            if shares || numbers.len() >= SWITCH_MAX || listed + bytes > WRITES_MAX {
+            let own = keys(files, m);
+            if shares || numbers.len() + own.len() > SWITCH_MAX || listed + bytes > WRITES_MAX {
                 dropped.push((*m).to_string());
                 continue;
             }
             listed += bytes;
-            numbers.insert((*m).to_string(), numbers.len() as u8);
+            for k in own {
+                numbers.insert(((*m).to_string(), k.map(str::to_owned)), numbers.len() as u8);
+            }
         }
         if dropped.is_empty() {
             break;
@@ -139,12 +164,23 @@ fn number(files: &mut [PatchFile], mut candidate: BTreeSet<String>) -> usize {
             candidate.remove(&m);
         }
     }
+    // (the option of each mod the image holds: its last)
+    let mut last: BTreeMap<&str, u8> = BTreeMap::new();
+    for ((m, _), &n) in numbers.iter().filter(|((_, option), _)| option.is_some()) {
+        last.entry(m).and_modify(|l| *l = n.max(*l)).or_insert(n);
+    }
     for f in files.iter_mut() {
         f.switch = None;
-        match numbers.get(&f.mod_name) {
-            Some(&n) if f.kind.applies() => f.switch = Some(n),
+        f.aside = false;
+        match numbers.get(&(f.mod_name.clone(), f.option().map(str::to_owned))) {
+            Some(&n) if f.kind.applies() => {
+                f.switch = Some(n);
+                f.aside = f.option().is_some() && last.get(f.mod_name.as_str()) != Some(&n);
+            }
             Some(_) => {}
-            None if !f.on => {
+            // (one of a switched mod's options with nothing to apply keeps what is said of it)
+            None if candidate.contains(&f.mod_name) => {}
+            None if !f.on || !f.chosen => {
                 f.kind = Kind::Off;
                 f.note.clear();
                 f.writes.clear();
@@ -155,7 +191,8 @@ fn number(files: &mut [PatchFile], mut candidate: BTreeSet<String>) -> usize {
     numbers.len()
 }
 
-/// The switch table (`exefs_switch.txt`): a line a switch (`switch`, its number, its mod), then a line a byte
+/// The switch table (`exefs_switch.txt`): a line a switch (`switch`, its number, its mod, and for an option of the mod's
+/// `[exefs.choice]` its folder), then a line a byte
 /// (`write`, its offset from main's start in hex, the byte in hex, and `game` for the game's own or the switch's
 /// number): for every byte a switch writes, the game's own first, then each switch's in the list's order. `None` when
 /// no mod is a switch.
@@ -169,7 +206,8 @@ pub fn table_text(main: &Nso, files: &[PatchFile]) -> Option<String> {
     for f in &switched {
         let n = f.switch.unwrap_or_default();
         if said.insert(n) {
-            rows.push_str(&format!("switch\t{n}\t{}\n", f.mod_name.replace(['\t', '\r', '\n'], " ")));
+            let option = f.option().map(|o| format!("\t{o}")).unwrap_or_default();
+            rows.push_str(&format!("switch\t{n}\t{}{option}\n", f.mod_name.replace(['\t', '\r', '\n'], " ")));
         }
     }
     let mut places: BTreeMap<u64, Vec<(u8, u8)>> = BTreeMap::new();
@@ -205,6 +243,8 @@ mod tests {
             on,
             writes: writes.to_vec(),
             switch: None,
+            aside: false,
+            chosen: true,
         }
     }
 
@@ -237,6 +277,59 @@ mod tests {
                 assert!(table.contains(&format!("write\t330\t{:02x}\tgame", plain[0x330])));
             }
         }
+    }
+
+    /// A file of an option's folder, the option chosen or not.
+    fn option(m: &str, folder: &str, chosen: bool, kind: Kind, writes: &[(u64, u8)]) -> PatchFile {
+        PatchFile { file: format!("{folder}/a.ips"), chosen, ..file(m, kind, true, writes) }
+    }
+
+    #[test]
+    fn each_option_is_a_switch_and_the_image_holds_the_last() {
+        let main = Nso::parse("main".into(), &crate::nso::tests::synthetic(0xe0, false)).unwrap();
+        let mut files = vec![
+            file("fly", Kind::Data, true, &[(0x330, 1), (0x331, 1)]),
+            option("fly", "bird", true, Kind::Code, &[(0x40, 2), (0x330, 2)]),
+            option("fly", "z", false, Kind::Code, &[(0x40, 3)]),
+            file("next", Kind::Code, true, &[(0x44, 4)]),
+        ];
+        assert_eq!(plan(&main, &mut files, &BTreeSet::new(), &BTreeSet::new()), 4);
+        let got: Vec<(Option<u8>, bool)> = files.iter().map(|f| (f.switch, f.aside)).collect();
+        assert_eq!(got, [(Some(0), false), (Some(1), true), (Some(2), false), (Some(3), false)]);
+        let table = table_text(&main, &files).unwrap();
+        let rows: Vec<&str> = table.lines().filter(|l| l.starts_with("switch\t")).collect();
+        assert_eq!(rows, ["switch\t0\tfly", "switch\t1\tfly\tbird", "switch\t2\tfly\tz", "switch\t3\tnext"]);
+        let mut image = main.clone();
+        crate::patches::apply(&mut image, &files).unwrap();
+        assert_eq!((image.image[0x40], image.image[0x330]), (3, 1), "z alone, not bird beside it");
+        // (a version the lift refuses: the chosen option is built in, with the mod's own files under it)
+        fix(&mut files, &BTreeSet::from(["fly".into()]));
+        assert_eq!(files.iter().map(|f| f.switch).collect::<Vec<_>>(), [None, None, None, Some(0)]);
+        assert_eq!(files[2].kind, Kind::Off);
+        let mut image = main.clone();
+        crate::patches::apply(&mut image, &files).unwrap();
+        assert_eq!((image.image[0x40], image.image[0x330], image.image[0x331]), (2, 2, 1), "the option's byte wins");
+    }
+
+    #[test]
+    fn options_that_do_not_all_fit_have_the_chosen_one_built_in() {
+        let main = Nso::parse("main".into(), &crate::nso::tests::synthetic(0xe0, false)).unwrap();
+        let mods = |n: usize, kind: Kind| -> Vec<PatchFile> {
+            let at = if kind == Kind::Code { 0x40 } else { 0x330 };
+            (0..n).map(|i| option("many", &format!("o{i}"), i == 1, kind, &[(at, i as u8 + 1)])).collect()
+        };
+        let none = BTreeSet::new();
+        let mut files = mods(CODE_SWITCH_MAX + 1, Kind::Code);
+        files.push(file("one", Kind::Code, true, &[(0x44, 4)]));
+        assert_eq!(plan(&main, &mut files, &none, &none), 1, "the eight are left to the mods after it");
+        let built: Vec<&str> = files.iter().filter(|f| f.takes()).map(|f| f.file.as_str()).collect();
+        assert_eq!(built, ["o1/a.ips", "one.ips"]);
+        let mut files = mods(CODE_SWITCH_MAX + 1, Kind::Data);
+        assert_eq!(plan(&main, &mut files, &none, &none), CODE_SWITCH_MAX + 1, "options of data are free of the eight");
+        // (a byte a mod that is no switch writes, a code module: the same)
+        let mut files = mods(2, Kind::Code);
+        assert_eq!(plan(&main, &mut files, &BTreeSet::from(["many".into()]), &none), 0);
+        assert_eq!(files.iter().map(|f| f.kind).collect::<Vec<_>>(), [Kind::Off, Kind::Code]);
     }
 
     #[test]

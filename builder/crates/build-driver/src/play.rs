@@ -59,7 +59,15 @@ pub fn mods_stamp(profile: &Path) -> Option<String> {
 /// The mods with code of the profile at `profile`, found once (its pins read from [`mod_store`]): the game folder's
 /// name ([`mods_stamp`]) and the mods now ([`rebuild_reason`]) of one check.
 fn mods_of(profile: &Path) -> Scan {
-    Scan::read(Some(profile), Some(&mod_store()))
+    scan(Some(profile))
+}
+
+/// The mods with code of the profile at `profile` (none: no mods), with the option each one's setting chooses now
+/// (`[exefs.choice]`, `modtool::profile::exefs_option`).
+pub(crate) fn scan(profile: Option<&Path>) -> Scan {
+    let store = mod_store();
+    Scan::read(profile, Some(&store))
+        .choosing(&|m, c| profile.map(|p| modtool::profile::exefs_option(p, &store, m, c)).unwrap_or_default())
 }
 /// The default profile's folder in a version folder.
 pub const PROFILE: &str = "profile";

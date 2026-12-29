@@ -660,6 +660,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         _ if is_map(name) => game_core::map::available(),
         "net" | "net.connect" | "net.fetch" => host_sys::net::available(host_sys::net::Kind::WebSocket),
         "ipc" | "ipc.connect" => host_sys::net::available(host_sys::net::Kind::Ipc),
+        // (this Longshot reads the field: the game build decides nothing)
+        _ if kind == FeatureKind::Manifest => true,
         // (a namespace or a module the lists above do not name: here when one of its members is)
         _ if matches!(kind, FeatureKind::Namespace | FeatureKind::Module) => {
             let prefix = format!("{name}.");
@@ -1060,6 +1062,13 @@ mod tests {
     #[test]
     fn preset_values_are_a_manifest_requirement() {
         let name = "settings.get.presetValues";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
+    }
+
+    /// A mod whose setting chooses its ExeFS patches names it in `requires`: a Longshot before it applies none of them.
+    #[test]
+    fn a_choice_of_patches_is_a_manifest_requirement() {
+        let name = "exefs.choice";
         assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
     }
 

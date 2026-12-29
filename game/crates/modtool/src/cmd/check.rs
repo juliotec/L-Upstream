@@ -202,22 +202,68 @@ fn textures(m: &ModDir, report: &mut Report) {
     }
 }
 
-/// A mod's ExeFS patches (`exefs`, docs/modding/unsafe.md): each `.ips` or `.pchtxt` parsed as the build parses it. Its
-/// build id matching the game's main, and its writes clashing with no hook site, need the game's main: the build checks
+/// A mod's ExeFS patches (`exefs`, docs/modding/unsafe.md): each `.ips` or `.pchtxt` parsed as the build parses it, in
+/// the folders of its `[exefs.choice]` too, with how many of the build's code switches its options can take. Its build id matching the game's main, and its writes clashing with no hook site, need the game's main: the build checks
 /// them, and the Mods tab says what applied.
 fn exefs(m: &ModDir, report: &mut Report) {
     const DIR: &str = "exefs";
-    let Ok(entries) = std::fs::read_dir(m.dir.join(DIR)) else { return };
-    if m.manifest.as_ref().is_ok_and(|man| !man.asks(api::bindings::Permission::Exefs)) {
+    let choice = m.manifest.as_ref().ok().and_then(|man| man.exefs_choice.as_ref());
+    let entries = std::fs::read_dir(m.dir.join(DIR));
+    // (with no exefs/ at all, the folders a choice names are missing all the same)
+    if entries.is_err() && choice.is_none() {
+        return;
+    }
+    if entries.is_ok() && m.manifest.as_ref().is_ok_and(|man| !man.asks(api::bindings::Permission::Exefs)) {
         report.warning("exefs", Some(DIR), "the mod does not ask for exefs, so the build applies no exefs/ patch");
     }
     // (main's image is not known here: any offset a 32-bit IPS can name)
     const SIZE: u64 = 1 << 32;
-    let mut names: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    let (mut names, others): (Vec<_>, Vec<_>) =
+        entries.into_iter().flatten().flatten().map(|e| e.path()).partition(|p| p.is_file());
     names.sort();
-    for path in names {
+    let folders: Vec<&str> = others.iter().filter_map(|p| p.file_name()?.to_str()).collect();
+    let mut files: Vec<(Option<&str>, PathBuf)> = names.into_iter().map(|p| (None, p)).collect();
+    for folder in choice.iter().flat_map(|c| c.named()) {
+        let rel = format!("{DIR}/{folder}");
+        // (Windows and macOS would open it by the name in the table; the build and the game do not take it)
+        if let Some(as_is) = folders.iter().find(|f| **f != folder && f.eq_ignore_ascii_case(folder))
+            && !folders.contains(&folder)
+        {
+            report.error(
+                "exefs",
+                Some(&rel),
+                format!(
+                    "[exefs.choice] names this folder, and it is \"{as_is}\" in {DIR}/: the names must be the same"
+                ),
+            );
+            continue;
+        }
+        let entries = std::fs::read_dir(m.dir.join(&rel)).into_iter().flatten().flatten();
+        let mut its: Vec<_> = entries.map(|e| e.path()).filter(|p| p.is_file()).collect();
+        its.sort();
+        for module in its.iter().filter_map(|p| p.file_name()?.to_str()) {
+            if code_mods::MODULE_NAMES.contains(&module) {
+                report.error(
+                    "exefs",
+                    Some(&format!("{rel}/{module}")),
+                    "a code module can't be an option's: a setting can choose which patches are applied, not which \
+                     modules are loaded. Put it directly in exefs/ (there under every option), or in a mod of its own",
+                );
+            }
+        }
+        if !its.iter().any(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(code_mods::patch_name)) {
+            report.error(
+                "exefs",
+                Some(&rel),
+                "[exefs.choice] names this folder, and it has no .ips or .pchtxt file (an option with no patch is \"\")",
+            );
+        }
+        files.extend(its.into_iter().map(|p| (Some(folder), p)));
+    }
+    let mut writing = BTreeSet::new();
+    for (folder, path) in files {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let rel = format!("{DIR}/{name}");
+        let rel = folder.map_or_else(|| format!("{DIR}/{name}"), |f| format!("{DIR}/{f}/{name}"));
         let ext = path.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
         let parsed = match ext.as_deref() {
             Some("ips") => std::fs::read(&path)
@@ -234,9 +280,34 @@ fn exefs(m: &ModDir, report: &mut Report) {
             }),
             _ => continue,
         };
-        if let Err(why) = parsed {
-            report.error("exefs", Some(&rel), why);
+        match parsed {
+            Ok(()) => {
+                writing.insert(folder);
+            }
+            Err(why) => report.error("exefs", Some(&rel), why),
         }
+    }
+    if choice.is_none() || writing.is_empty() {
+        return;
+    }
+    // (which writes are code is main's to say: the most it can be)
+    const MOST: usize = game_files::switches::CODE_SWITCH_MAX;
+    let own = if writing.contains(&None) { ", and one for the patches directly in exefs/" } else { "" };
+    let takes = format!(
+        "[exefs.choice] takes up to {} of the {MOST} switches a build has for mods with code: one for each option that \
+         writes code{own} (one that writes only data takes none)",
+        writing.len()
+    );
+    if writing.len() > MOST {
+        report.warning(
+            "exefs",
+            Some(DIR),
+            format!(
+                "{takes}. Past {MOST} none is a switch: the chosen option is built in, and another one takes a build"
+            ),
+        );
+    } else {
+        report.hint("exefs", DIR, takes);
     }
 }
 
@@ -1137,6 +1208,58 @@ mod tests {
         let (build, writes) = game_files::patches::parse_pchtxt(&text, 1 << 32).expect("a patch the build reads");
         assert!(build.is_some_and(|b| b.len() == 40), "a build id");
         assert!(writes.into_iter().eq((0x1000..).zip([0x1F, 0x20, 0x03, 0xD5])), "one NOP at 0x1000");
+    }
+
+    /// A mod whose setting chooses its patches, `options` of them each a folder `o<n>`, with `files` in its exefs/.
+    fn choosing(name: &str, options: usize, files: &[&str]) -> crate::testing::Scratch {
+        let folders: Vec<String> = (0..options).map(|n| format!("o{n}")).collect();
+        let patch = "@nsobid-E0F3\n@enabled\n00001000 1F2003D5\n@stop\n";
+        let files: Vec<(&str, &str)> = files.iter().map(|f| (*f, patch)).collect();
+        test_mod(
+            name,
+            json!({"permissions": ["exefs"], "requires": ["exefs.choice"],
+                   "settings": [{"id": "style", "type": "choice", "label": "Style", "options": folders, "restart": true}],
+                   "exefs": {"choice": {"setting": "style", "folders": folders}}}),
+            &files,
+        )
+    }
+
+    #[test]
+    fn a_choice_of_patches_says_how_many_switches_it_takes() {
+        let s = choosing("check-choice", 2, &["exefs/o0/a.pchtxt", "exefs/o1/a.pchtxt", "exefs/all.pchtxt"]);
+        assert!(check_of(s.path()).is_empty(), "{:?}", check_of(s.path()));
+        let hints = findings_of(s.path(), Severity::Hint);
+        assert!(hints.iter().any(|h| h.contains("up to 3 of the 8 switches")), "{hints:?}");
+        let names: Vec<String> = (0..9).map(|n| format!("exefs/o{n}/a.pchtxt")).collect();
+        let s = choosing("check-choice-many", 9, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(check_of(s.path()).is_empty());
+        let warned = findings_of(s.path(), Severity::Warning);
+        assert!(warned.iter().any(|w| w.contains("up to 9 of the 8") && w.contains("takes a build")), "{warned:?}");
+    }
+
+    #[test]
+    fn an_options_folder_has_patches_and_no_code_module() {
+        let s = choosing("check-choice-module", 2, &["exefs/o0/a.pchtxt", "exefs/o0/subsdk9"]);
+        let errors = check_of(s.path());
+        assert!(
+            errors.iter().any(|e| e.contains("exefs/o0/subsdk9") && e.contains("a code module can't be")),
+            "{errors:?}"
+        );
+        assert!(errors.iter().any(|e| e.contains("exefs/o1:") && e.contains("no .ips or .pchtxt")), "{errors:?}");
+    }
+
+    #[test]
+    fn an_options_folder_that_is_not_there_is_an_error() {
+        let s = choosing("check-choice-none", 2, &[]);
+        assert!(!s.path().join("exefs").exists());
+        let errors = check_of(s.path());
+        for folder in ["exefs/o0:", "exefs/o1:"] {
+            assert!(errors.iter().any(|e| e.contains(folder) && e.contains("no .ips or .pchtxt")), "{errors:?}");
+        }
+        let s = choosing("check-choice-case", 2, &["exefs/O0/a.pchtxt", "exefs/o1/a.pchtxt"]);
+        let errors = check_of(s.path());
+        assert!(errors.iter().any(|e| e.contains("exefs/o0:") && e.contains("\"O0\"")), "{errors:?}");
+        assert!(!errors.iter().any(|e| e.contains("exefs/o1:")), "{errors:?}");
     }
 
     #[test]

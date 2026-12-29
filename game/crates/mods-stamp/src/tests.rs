@@ -9,6 +9,7 @@ fn manifest(id: &str, files: &[&str], hash: &str) -> Found {
         code_hash: Some(hash.into()),
         accepted: Some(hash.into()),
         observe_only: false,
+        option: None,
     }
 }
 
@@ -21,6 +22,7 @@ fn emulator(name: &str, files: &[&str], hash: &str) -> Found {
         code_hash: Some(hash.into()),
         accepted: None,
         observe_only: false,
+        option: None,
     }
 }
 
@@ -188,7 +190,10 @@ fn an_observe_only_mods_sites_are_taken_with_no_acceptance_and_kept_out_of_the_t
     assert!(held.mods.is_empty(), "not accepted, not observe-only: held");
     watcher.observe_only = true;
     let taken = of(std::slice::from_ref(&watcher), &[], &[]);
-    assert_eq!(taken.mods, [Entry { id: "a/watch".into(), code_hash: "sha256:w".into(), parts: vec![Part::Sites] }]);
+    assert_eq!(
+        taken.mods,
+        [Entry { id: "a/watch".into(), code_hash: "sha256:w".into(), parts: vec![Part::Sites], option: None }]
+    );
     assert_eq!(taken.trust, hex(&sha256(b"")), "no acceptance relied on");
     // (its code changed: taken as it is, nothing asked again; only the list's hash moves)
     watcher.code_hash = Some("sha256:w2".into());
@@ -199,4 +204,21 @@ fn an_observe_only_mods_sites_are_taken_with_no_acceptance_and_kept_out_of_the_t
     // (a list or trust file that cannot be read still takes no manifest mod's code)
     let broken = stamp(&[watcher], Choices { list: &[], switches: &[], broken: true });
     assert!(broken.mods.is_empty());
+}
+
+/// The option built in of a mod that is no switch is in the stamp, so another one takes a build; behind switches the
+/// build is the same whatever the option is.
+#[test]
+fn an_options_change_takes_a_build_only_without_switches() {
+    let found = |o: &str| [Found { option: Some(o.into()), ..manifest("a/fly", &["exefs/bird/a.ips"], "sha256:1") }];
+    let on = list(&[("a/fly", true)]);
+    let of = |o: &str, switches: &[String]| stamp(&found(o), Choices { list: &on, switches, broken: false });
+    let built = of("bird", &[]);
+    assert_eq!(built.mods[0].option.as_deref(), Some("bird"));
+    assert_eq!(compare(&built, &of("bird", &[])), []);
+    assert_eq!(compare(&built, &of("z", &[])), [Change::Changed("a/fly".into())]);
+    let switches = switch_mods("switch\t0\ta/fly\tbird\nswitch\t1\ta/fly\tz\n");
+    assert_eq!(switches, ["a/fly", "a/fly"]);
+    assert_eq!(of("bird", &switches), of("z", &switches));
+    assert_eq!(of("z", &switches).mods[0].option, None);
 }

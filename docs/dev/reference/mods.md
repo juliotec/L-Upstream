@@ -73,7 +73,8 @@ type, and no host code runs from a mod.
   and writes them into `main` before it relocates it, the lift translates the patched code, and `exefs_patches.txt` in the game folder lists what
   was applied. A file is for the game when its build id (an IPS file's name, a pchtxt's `@nsobid`) is `main`'s. A new
   or changed patch file applies at the next build (play's, or `longshot-builder build --profile`). Turning a mod
-  on or off applies its switched files at the next start. Files fixed at build time need a build to change state.
+  on or off, or choosing another option of one whose setting chooses its patches (`[exefs.choice]`,
+  [unsafe mods](../../modding/unsafe.md#a-setting-that-chooses-the-patches)), applies its switched files at the next start. Files fixed at build time need a build to change state.
   The Mods tab and the log say which files wait for a build. Changed instructions and jump-table entries can both change a
   function's unit ([the builder](builder.md#the-lifts-cache)). A write outside `main`'s image or into the dynamic
   linker's tables makes the whole file unsupported; bytes into a relocated word are left out and counted in the file's

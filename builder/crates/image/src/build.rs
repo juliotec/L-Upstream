@@ -781,6 +781,8 @@ pub(crate) mod tests {
             on: true,
             writes: vec![(0x40, 0xAB)],
             switch: None,
+            aside: false,
+            chosen: true,
         };
         let img = Image::build(modules, &[patch], &Options::default()).expect("one bad module stops the build");
         assert_eq!(img.mem[0x40], 0xAB, "main's patch is built in");
@@ -940,6 +942,8 @@ pub(crate) mod tests {
             on: true,
             writes: vec![(0x40, 0xAB)],
             switch: None,
+            aside: false,
+            chosen: true,
         };
         let img = Image::build(modules, &[patch], &Options::default()).expect("the relative module stops the build");
         assert_eq!(img.mem[0x40], 0xAB);

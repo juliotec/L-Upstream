@@ -13,10 +13,17 @@ use super::{Loader, RowKind, code_hash, switch};
 
 impl Loader {
     /// The stamp of the mods now, after [`Loader::scan`]: what the builder would write into the record if it built the
-    /// game now.
+    /// game now, for mods none of whose settings chooses its patches.
     #[must_use]
     pub fn mods_stamp(&self) -> Stamp {
-        let found: Vec<Found> = (0..self.rows.len()).filter_map(|i| self.stamp_found(i)).collect();
+        self.mods_stamp_with(&|_, _| None)
+    }
+
+    /// [`Loader::mods_stamp`] with the settings' values now (`value`: a mod's setting, as JSON text), which say the
+    /// option of each mod that has an `[exefs.choice]`.
+    #[must_use]
+    pub fn mods_stamp_with(&self, value: &dyn Fn(&crate::manifest::ModManifest, &str) -> Option<String>) -> Stamp {
+        let found: Vec<Found> = (0..self.rows.len()).filter_map(|i| self.stamp_found(i, value)).collect();
         let list: Vec<(String, bool)> = self.list.mods.iter().map(|m| (m.id.clone(), m.enabled)).collect();
         let table = self
             .cfg
@@ -29,7 +36,11 @@ impl Loader {
     }
 
     /// Row `i` as the stamp takes it: a manifest mod (not a system mod), or a mod of the emulators' layout with code.
-    fn stamp_found(&self, i: usize) -> Option<Found> {
+    fn stamp_found(
+        &self,
+        i: usize,
+        value: &dyn Fn(&crate::manifest::ModManifest, &str) -> Option<String>,
+    ) -> Option<Found> {
         let r = &self.rows[i];
         let plain = !r.is_manifest() && r.code_hash.is_some();
         if r.system || !(plain || matches!(r.kind, RowKind::Manifest { .. })) {
@@ -44,6 +55,10 @@ impl Loader {
             code_hash: (!files.is_empty()).then(|| code_hash(&files)),
             accepted,
             observe_only: self.observe_only(i, &names),
+            option: self.manifest(&r.id).and_then(|m| {
+                m.exefs_choice.as_ref()?;
+                Some(m.exefs_option(|key| value(&m, key)).unwrap_or_default().to_owned())
+            }),
             files: names,
         })
     }

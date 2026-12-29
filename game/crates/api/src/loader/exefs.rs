@@ -99,6 +99,8 @@ enum ExefsKind {
     Other,
     /// Changes nothing in this version.
     Empty,
+    /// Of an option of its mod's `[exefs.choice]` that was not the chosen one, where the build made no switch of it.
+    NotChosen,
     /// Cannot be applied (its note says why).
     Bad,
 }
@@ -110,6 +112,7 @@ impl ExefsKind {
             "data" => Self::Data,
             "other" => Self::Other,
             "empty" => Self::Empty,
+            "off" => Self::NotChosen,
             _ => Self::Bad,
         }
     }
@@ -227,6 +230,11 @@ impl Loader {
             .filter(|r| self.manifest(&r.id).is_some_and(|m| m.lists(Permission::Exefs)))
             .map(|r| r.id.clone())
             .collect();
+        // (the folders of a manifest mod's [exefs.choice]: their patches are listed as folder/file)
+        let choices: Vec<(String, mod_manifest::Choice)> = manifest_exefs
+            .iter()
+            .filter_map(|id| Some((id.clone(), self.manifest(id)?.exefs_choice.clone()?)))
+            .collect();
         for r in &mut self.rows {
             let manifest = manifest_exefs.contains(&r.id);
             // (a converted copy's original has no code of its own in the build's lists)
@@ -239,15 +247,39 @@ impl Loader {
             }
             // (the build's lists name a mod by its id, as the builder read it)
             let name = r.id.clone();
-            let mut files: Vec<String> = disk
-                .list(&dir)
-                .unwrap_or_default()
+            let entries = disk.list(&dir).unwrap_or_default();
+            // (by the names listed, as `code_mods::option_folders`: one in other capitals is not the one named)
+            let folder_there =
+                |f: &str| entries.iter().any(|e| e.kind == EntryKind::Dir && e.name.as_deref() == Some(f));
+            let folders: Vec<&str> = choices
+                .iter()
+                .filter(|(id, _)| *id == name)
+                .flat_map(|(_, c)| c.named())
+                .filter(|f| folder_there(f))
+                .collect();
+            let mut files: Vec<String> = entries
                 .into_iter()
                 .filter(|e| e.kind == EntryKind::File)
                 .filter_map(|e| e.name)
                 .filter(|n| patch_name(n))
                 .collect();
             files.sort();
+            let mut option_modules = Vec::new();
+            for folder in &folders {
+                let mut its: Vec<String> = disk
+                    .list(&dir.join(folder))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|e| e.kind == EntryKind::File)
+                    .filter_map(|e| e.name)
+                    .map(|n| format!("{folder}/{n}"))
+                    .collect();
+                its.sort();
+                let (modules, patches): (Vec<_>, Vec<_>) =
+                    its.into_iter().partition(|n| MODULE_NAMES.iter().any(|m| n.ends_with(&format!("/{m}"))));
+                option_modules.extend(modules);
+                files.extend(patches.into_iter().filter(|n| patch_name(n)));
+            }
             let mut e = Exefs::default();
             for file in files {
                 let Ok(bytes) = disk.read(&dir.join(&file), EXEFS_FILE_MAX) else { continue };
@@ -279,6 +311,7 @@ impl Loader {
                     Some(ExefsKind::Code | ExefsKind::Data) => "built into the game",
                     Some(ExefsKind::Other) => "for another game version: not used",
                     Some(ExefsKind::Empty) => "changes nothing in this version",
+                    Some(ExefsKind::NotChosen) => "of an option not chosen when the game was built",
                     Some(ExefsKind::Bad) => "cannot be applied",
                 };
                 match kind {
@@ -291,7 +324,7 @@ impl Loader {
                         }
                     }
                     Some(ExefsKind::Other) => e.other += 1,
-                    Some(ExefsKind::Empty) => e.built += 1,
+                    Some(ExefsKind::Empty | ExefsKind::NotChosen) => e.built += 1,
                     Some(ExefsKind::Bad) => {
                         e.bad += 1;
                         if e.note.is_empty() {
@@ -307,8 +340,10 @@ impl Loader {
             r.modules = MODULE_NAMES
                 .iter()
                 .filter(|n| disk.kind(&dir.join(n)) == Some(EntryKind::File))
-                .map(|&file| {
-                    let fnv = disk.read(&dir.join(file), EXEFS_FILE_MAX).map(|b| format!("{:08x}", fnv32(&b)));
+                .map(|n| (*n).to_owned())
+                .chain(option_modules)
+                .map(|file| {
+                    let fnv = disk.read(&dir.join(&file), EXEFS_FILE_MAX).map(|b| format!("{:08x}", fnv32(&b)));
                     let line = modules.iter().find(|f| {
                         f.len() >= 4 && f[0] == name && f[1] == file && fnv.as_deref().is_ok_and(|h| h == f[2])
                     });
@@ -319,9 +354,9 @@ impl Loader {
                     };
                     log(&format!(
                         "mods: {name}: code module {file}: {}",
-                        modules_note(&[ModuleState { file: file.to_owned(), state, note: note.clone() }], r.enabled)
+                        modules_note(&[ModuleState { file: file.clone(), state, note: note.clone() }], r.enabled)
                     ));
-                    ModuleState { file: file.to_owned(), state, note }
+                    ModuleState { file, state, note }
                 })
                 .collect();
         }
@@ -476,6 +511,8 @@ mod tests {
             on: true,
             writes: Vec::new(),
             switch: None,
+            aside: false,
+            chosen: true,
         };
         let files = [
             file("local/fps", "a.ips", "AAAA", Kind::Code, ""),

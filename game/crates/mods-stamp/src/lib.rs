@@ -16,7 +16,8 @@
 //!   load), so switching it needs no build;
 //! - its ExeFS patches (`exefs/*.ips`, `*.pchtxt`, under the permission `exefs`), and those of a mod of the emulators'
 //!   layout: when it is on, or whatever its switch when the build made it a switch (`exefs_switch.txt`: the game sets
-//!   it at its start);
+//!   it at its start). Of a mod whose setting chooses its patches (`[exefs.choice]`), built in without switches, also
+//!   which option was chosen ([`Entry::option`]): another one takes a build;
 //! - its code modules (`exefs/subsdk0` .. `subsdk9`): when it is on.
 //!
 //! A manifest mod's code is taken only when the player accepted it as it is now (its hash in the trust file), unless
@@ -93,6 +94,9 @@ pub struct Found {
     pub accepted: Option<String>,
     /// A manifest mod whose code needs no acceptance ([`observe_only`] of its files and permissions).
     pub observe_only: bool,
+    /// The folder of the option its setting chooses now, for a mod with an `[exefs.choice]` (empty: an option with no
+    /// patch), `None` for any other mod.
+    pub option: Option<String>,
 }
 
 /// The hooks permission an observe-only mod holds, and the ones that make a mod's code need acceptance.
@@ -136,6 +140,10 @@ pub struct Entry {
     pub code_hash: String,
     /// What of its code the build takes, sorted.
     pub parts: Vec<Part>,
+    /// The folder of the option built in, for a mod whose setting chooses its patches and that is no switch
+    /// ([`Found::option`]); with switches the build is the same whatever the option is, and says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<String>,
 }
 
 impl Entry {
@@ -160,13 +168,15 @@ pub struct Stamp {
     pub trust: String,
 }
 
-/// The canonical text of a list: [`LIST_HEAD`], then a line a mod, `<id>\t<code hash>\t<parts, comma between>`.
+/// The canonical text of a list: [`LIST_HEAD`], then a line a mod, `<id>\t<code hash>\t<parts, comma between>`, and
+/// `\t<option>` for one with an [`Entry::option`].
 #[must_use]
 pub fn list_text(mods: &[Entry]) -> String {
     let mut t = String::from(LIST_HEAD);
     for e in mods {
         let parts: Vec<&str> = e.parts.iter().map(|p| p.name()).collect();
-        t.push_str(&format!("{}\t{}\t{}\n", e.id, e.code_hash, parts.join(",")));
+        let option = e.option.as_ref().map(|o| format!("\t{o}")).unwrap_or_default();
+        t.push_str(&format!("{}\t{}\t{}{option}\n", e.id, e.code_hash, parts.join(",")));
     }
     t
 }
@@ -221,7 +231,8 @@ pub fn stamp(found: &[Found], choices: Choices<'_>) -> Stamp {
         if f.manifest && !f.observe_only {
             accepted.push((f.id.clone(), hash.clone()));
         }
-        mods.push(Entry { id: f.id.clone(), code_hash: hash.clone(), parts });
+        let option = f.option.clone().filter(|_| !switch && parts.contains(&Part::Patches));
+        mods.push(Entry { id: f.id.clone(), code_hash: hash.clone(), parts, option });
     }
     Stamp {
         v: VERSION,
@@ -231,7 +242,8 @@ pub fn stamp(found: &[Found], choices: Choices<'_>) -> Stamp {
     }
 }
 
-/// The mods of a build's switch table (`exefs_switch.txt`: a line `switch\t<n>\t<mod>` each), in its order.
+/// The mods of a build's switch table (`exefs_switch.txt`: a line `switch\t<n>\t<mod>` each, with `\t<option>` for one of
+/// an option's), in its order.
 #[must_use]
 pub fn switch_mods(table: &str) -> Vec<String> {
     table

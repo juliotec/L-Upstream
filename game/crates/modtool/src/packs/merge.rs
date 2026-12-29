@@ -165,7 +165,12 @@ fn folder_hash(dir: &Path) -> Option<String> {
 
 fn has_code(files: &profile::Files, man: &ModManifest) -> bool {
     let exefs = man.lists(api::bindings::Permission::Exefs) && !matches!(files, profile::Files::Package(_));
-    man.sites > 0 || files.files().files().iter().any(|file| api::loader::is_code_file(&file.path, exefs))
+    man.sites > 0
+        || files
+            .files()
+            .files()
+            .iter()
+            .any(|file| api::loader::is_code_file(&file.path, exefs, man.exefs_choice.as_ref()))
 }
 
 /// A mod pinned from GameBanana: its files in a folder of this op's own, fetched and checked by the pin's content hash

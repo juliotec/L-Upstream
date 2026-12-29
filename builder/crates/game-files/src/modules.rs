@@ -299,8 +299,49 @@ pub fn collect(mods: &[patches::Mod], log: &mut dyn FnMut(String)) -> Vec<Module
                 path: p,
             });
         }
+        // (an option's folder of the mod's [exefs.choice] holds patches alone: which modules there are is the image's
+        // layout, one for every option)
+        for folder in option_folders(path) {
+            for file in NAMES.iter().filter(|n| option_modules(path, &folder).iter().any(|m| m == *n)) {
+                let note = "a code module in an option's folder is not supported: which patches are applied can be a \
+                            setting's choice, which modules are loaded can't"
+                    .to_owned();
+                log(format!("exefs: left out   {name}/exefs/{folder}/{file} ({note})"));
+                let p = dir.join(&folder).join(file);
+                let small = std::fs::metadata(&p).is_ok_and(|m| m.len() <= FILE_MAX);
+                let raw = if small { std::fs::read(&p).unwrap_or_default() } else { Vec::new() };
+                out.push(ModuleFile {
+                    mod_name: name.clone(),
+                    file: format!("{folder}/{file}"),
+                    hash: format!("{:08x}", fnv32(&raw)),
+                    built: false,
+                    whole_mod: false,
+                    note,
+                    place: None,
+                    path: p,
+                });
+            }
+        }
     }
     out
+}
+
+/// The folders of `exefs/` the options of the mod at `dir`'s `[exefs.choice]` have ([`code_mods::option_folders`]).
+fn option_folders(dir: &Path) -> Vec<String> {
+    let m = code_mods::InTree { tree: &code_mods::Fs, dir };
+    code_mods::choice_of(&m).iter().flat_map(|c| code_mods::option_folders(&m, c)).collect()
+}
+
+/// The code module files in the folder `folder` of the mod at `dir`'s `exefs/`.
+fn option_modules(dir: &Path, folder: &str) -> Vec<String> {
+    let m = code_mods::InTree { tree: &code_mods::Fs, dir };
+    let files = code_mods::ModRead::list(&m, &format!("exefs/{folder}"));
+    files.into_iter().map(|(n, _)| n).filter(|n| NAMES.contains(&n.as_str())).collect()
+}
+
+/// Whether the folder `folder` of the mod at `dir`'s `exefs/`, an option's, has a code module file.
+pub fn option_has_module(dir: &Path, folder: &str) -> bool {
+    !option_modules(dir, folder).is_empty()
 }
 
 /// The modules the image takes, in order, each named for the image (`mod<n>.<file>`: no game module's name).

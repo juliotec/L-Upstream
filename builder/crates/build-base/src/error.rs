@@ -157,3 +157,10 @@ impl<T> IoContext<T> for std::io::Result<T> {
         self.map_err(|e| Error::io(path, e))
     }
 }
+
+/// A switch of the mods' patches in words: its mod, with the folder of its option for one of a mod whose setting chooses
+/// its patches ([`NoCode::mods`]'s names).
+#[must_use]
+pub fn switch_label(mod_name: &str, option: Option<&str>) -> String {
+    option.map_or_else(|| mod_name.to_owned(), |o| format!("{mod_name} ({o})"))
+}

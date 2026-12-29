@@ -15,6 +15,10 @@
 //!   still have unresolved transfers and constructs the image again, unless the profile's own state is a version
 //!   that goes where no code is ([`build_core::NoCode`]): then it stops.
 //!
+//! The options of one mod's `[exefs.choice]` are each a switch, and at most one of them is on: no version is made with
+//! two. The image holds the last of them and none of the others, so the function as the plan has it, and what runs with
+//! an unreadable table, is one real option.
+//!
 //! The lift's key holds the switches' numbers and bytes ([`Switches::key_text`]). Names identify mods in diagnostics.
 
 use crate::switch::{self, Version};
@@ -48,12 +52,14 @@ impl Place {
 pub struct Switches {
     /// The mod names by switch number, for reporting a switch that needs a build.
     pub mods: Vec<String>,
+    /// The option of its mod each switch is (its folder), by number, `None` for the files that are no option's.
+    pub options: Vec<Option<String>>,
     /// The bytes they write, by offset.
     pub places: Vec<Place>,
 }
 
 impl Switches {
-    /// The read stage's table (`switch <n> <mod>`, then `write <hex offset> <hex byte> <game, always or n>`,
+    /// The read stage's table (`switch <n> <mod>`, with ` <option>` for an option's, then `write <hex offset> <hex byte> <game, always or n>`,
     /// tab-separated; `#` comments), or why not. A byte built in for good (`always`) is the image's: no switch's.
     pub fn parse(text: &str) -> Result<Switches, String> {
         let mut s = Switches::default();
@@ -70,6 +76,14 @@ impl Switches {
                         return Err(bad());
                     }
                     s.mods.push(name.to_owned());
+                    s.options.push(None);
+                }
+                ["switch", k, name, option] => {
+                    if k.parse::<usize>().ok() != Some(s.mods.len()) || s.mods.len() > 253 || option.is_empty() {
+                        return Err(bad());
+                    }
+                    s.mods.push(name.to_owned());
+                    s.options.push(Some(option.to_owned()));
                 }
                 ["write", off, byte, set] => {
                     let off = u64::from_str_radix(off, 16).map_err(|_| bad())?;
@@ -91,13 +105,68 @@ impl Switches {
         Ok(s)
     }
 
-    /// What of the table the lift's output is made of: the switches' numbers and bytes (no mod's name).
+    /// Whether switches `a` and `b` are two options of one mod, never on together.
+    fn exclude(&self, a: u8, b: u8) -> bool {
+        let (a, b) = (usize::from(a), usize::from(b));
+        a != b && self.options[a].is_some() && self.options[b].is_some() && self.mods[a] == self.mods[b]
+    }
+
+    /// Whether the image holds switch `k`'s bytes: every one but the options of a mod before its last.
+    fn in_image(&self, k: u8) -> bool {
+        !(usize::from(k) + 1..self.mods.len()).any(|j| self.exclude(k, j as u8))
+    }
+
+    /// The state of the function changed by the switches `ks` (in the order of the state's bits) that the image holds.
+    fn own_state(&self, ks: &[u8]) -> u32 {
+        ks.iter().enumerate().filter(|&(_, &k)| self.in_image(k)).fold(0, |s, (i, _)| s | 1 << i)
+    }
+
+    /// The states of a function changed by the switches `ks` that can be, but the image's own, in order.
+    fn states(&self, ks: &[u8]) -> Vec<u32> {
+        let own = self.own_state(ks);
+        let on = |state: u32| ks.iter().enumerate().filter(move |(i, _)| state & (1 << i) != 0).map(|(_, &k)| k);
+        (0..=switch::all_on(ks.len()))
+            .filter(|&s| s != own && !on(s).any(|a| on(s).any(|b| self.exclude(a, b))))
+            .collect()
+    }
+
+    /// The switches off in `state` of a function changed by `ks`: a switch that is none of its is as the image has it,
+    /// but off beside another option of its mod.
+    fn off_in(&self, ks: &[u8], state: u32) -> BTreeSet<u8> {
+        let on = |k: u8| match ks.iter().position(|&x| x == k) {
+            Some(i) => state & (1 << i) != 0,
+            None => {
+                self.in_image(k) && !ks.iter().enumerate().any(|(i, &x)| state & (1 << i) != 0 && self.exclude(k, x))
+            }
+        };
+        (0..self.mods.len()).map(|k| k as u8).filter(|&k| !on(k)).collect()
+    }
+
+    /// Switch `k` for a diagnostic, and as the build tells which are on: its mod, with its option.
+    fn label(&self, k: u8) -> String {
+        let k = usize::from(k);
+        build_core::switch_label(&self.mods[k], self.options[k].as_deref())
+    }
+
+    /// What of the table the lift's output is made of: the switches' numbers and bytes, and which are options of one
+    /// mod (no mod's name).
     pub fn key_text(&self) -> String {
         let mut t = format!("switches {}", self.mods.len());
         for p in &self.places {
             t.push_str(&format!(" {:x}:{:02x}", p.offset, p.game));
             for (k, b) in &p.writers {
                 t.push_str(&format!(",{k}={b:02x}"));
+            }
+        }
+        if self.options.iter().any(Option::is_some) {
+            t.push_str(" options");
+            for k in 0..self.mods.len() {
+                // (each option by the first of its mod's)
+                let first = (0..self.mods.len()).find(|&j| j == k || self.exclude(j as u8, k as u8));
+                match first.filter(|_| self.options[k].is_some()) {
+                    Some(j) => t.push_str(&format!(" {k}:{j}")),
+                    None => t.push_str(&format!(" {k}")),
+                }
             }
         }
         t
@@ -166,7 +235,8 @@ pub fn game_view(image: &image::Image, s: &Switches) -> image::Image {
     view
 }
 
-/// Code addresses taken by the unpatched image, and calls in changed words with all switches or one switch off.
+/// Code addresses taken by the unpatched image, and calls in changed words with all switches off, one switch off, or
+/// one option that the image does not hold on.
 pub fn entries(image: &image::Image, s: &Switches) -> Result<BTreeSet<u64>, cfg::entries::Error> {
     let l = Layout::new(image, s);
     let mut out = BTreeSet::new();
@@ -177,7 +247,16 @@ pub fn entries(image: &image::Image, s: &Switches) -> Result<BTreeSet<u64>, cfg:
     }
     let mut view = game_view(image, s);
     out.extend(cfg::entries::module_address_refs(&view, &cfg::entries::modules(&view)?));
-    let states = std::iter::once(switches.clone()).chain(switches.iter().map(|&k| BTreeSet::from([k])));
+    let aside: BTreeSet<u8> = switches.iter().copied().filter(|&k| !s.in_image(k)).collect();
+    let states = std::iter::once(switches.clone()).chain(switches.iter().map(|&k| {
+        let mut off = aside.clone();
+        if !off.remove(&k) {
+            off.insert(k);
+        } else {
+            off.extend(switches.iter().copied().filter(|&j| s.exclude(j, k)));
+        }
+        off
+    }));
     for off in states {
         l.set(&mut view, &off);
         for &w in l.words.keys() {
@@ -196,7 +275,9 @@ pub fn entries(image: &image::Image, s: &Switches) -> Result<BTreeSet<u64>, cfg:
 pub struct Switched {
     /// Its switches' numbers.
     pub switches: Vec<u8>,
-    /// A version for each state but every switch on, by state.
+    /// The state the image holds, which is the function itself: every switch on, but one option of a mod's alone.
+    pub own: u32,
+    /// A version for each other state there can be, by state.
     pub versions: Vec<Version>,
 }
 
@@ -223,6 +304,7 @@ impl Planned {
     /// unlike the game's own (state 0), would keep that ([`build_core::NoCode`]; a call into code is an entry then).
     pub(super) fn fix_switches(&self, image: &image::Image, s: &Switches) -> build_core::Error {
         let name = |k: u8| s.mods[usize::from(k)].clone();
+        let label = |k: u8| s.label(k);
         let mut mods = BTreeSet::new();
         let mut no_code: Vec<build_core::NoCode> = Vec::new();
         for &(e, state, target) in &self.missing {
@@ -231,7 +313,7 @@ impl Planned {
             if image.in_code(target) || self.missing.contains(&(e, 0, target)) {
                 continue;
             }
-            let on = switches.iter().enumerate().map(|(i, &k)| (name(k), state & (1 << i) != 0)).collect();
+            let on = switches.iter().enumerate().map(|(i, &k)| (label(k), state & (1 << i) != 0)).collect();
             let t = build_core::NoCode { entry: e, target, mods: on };
             if !no_code.contains(&t) {
                 no_code.push(t);
@@ -278,8 +360,8 @@ pub fn plan(image: &image::Image, plan: &cfg::plan::Plan, eh_starts: &[u64], s: 
         let mut todo: BTreeMap<BTreeSet<u8>, Vec<u64>> = BTreeMap::new();
         for (&e, ks) in &of {
             let ks: Vec<u8> = ks.iter().copied().collect();
-            for state in 0..switch::all_on(ks.len()) {
-                let off: BTreeSet<u8> = (0..ks.len()).filter(|i| state & (1 << i) == 0).map(|i| ks[i]).collect();
+            for state in s.states(&ks) {
+                let off = s.off_in(&ks, state);
                 if !walked.contains_key(&(e, off.clone())) {
                     todo.entry(off).or_default().push(e);
                 }
@@ -310,6 +392,7 @@ pub fn plan(image: &image::Image, plan: &cfg::plan::Plan, eh_starts: &[u64], s: 
     for (e, ks) in of {
         let switches: Vec<u8> = ks.iter().copied().collect();
         let own = &plan.functions[&e];
+        let own_state = s.own_state(&switches);
         for pc in own.pcs() {
             let target = match cfg::Kind::of(image.word(pc).unwrap_or(0), pc) {
                 cfg::Kind::Bl(t) => plan.callee(t),
@@ -317,13 +400,12 @@ pub fn plan(image: &image::Image, plan: &cfg::plan::Plan, eh_starts: &[u64], s: 
                 _ => continue,
             };
             if !plan.entries.contains(&target) {
-                out.missing.push((e, switch::all_on(switches.len()), target));
+                out.missing.push((e, own_state, target));
             }
         }
         let mut versions = Vec::new();
-        for state in 0..switch::all_on(switches.len()) {
-            let off: BTreeSet<u8> =
-                (0..switches.len()).filter(|i| state & (1 << i) == 0).map(|i| switches[i]).collect();
+        for state in s.states(&switches) {
+            let off = s.off_in(&switches, state);
             let w = walked.remove(&(e, off.clone())).expect("every state walked");
             for &t in w.calls.iter().chain(&w.outside) {
                 if !plan.entries.contains(&plan.callee(t)) {
@@ -354,7 +436,7 @@ pub fn plan(image: &image::Image, plan: &cfg::plan::Plan, eh_starts: &[u64], s: 
                 .collect();
             versions.push(Version { entry: e, state, function: w.function, jump_tables: w.jump_tables, words });
         }
-        out.functions.insert(e, Switched { switches, versions });
+        out.functions.insert(e, Switched { switches, own: own_state, versions });
     }
     Ok(out)
 }

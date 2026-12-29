@@ -69,11 +69,26 @@ pub fn exefs_files(mod_path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The `.ips` and `.pchtxt` files of a mod's exefs folder, by name.
+/// The `.ips` and `.pchtxt` files of a mod's exefs folder, by name; then those of each folder its `[exefs.choice]`
+/// names (`bird/fly.pchtxt`), in the options' order: a chosen option's write over the mod's own.
 pub fn patch_files(mod_path: &Path) -> Vec<String> {
-    let mut names: Vec<String> = exefs_files(mod_path).into_iter().filter(|n| code_mods::patch_name(n)).collect();
-    names.sort();
-    names
+    let sorted = |files: Vec<(String, code_mods::Kind)>| {
+        let patches = files.into_iter().filter(|(n, k)| *k == code_mods::Kind::File && code_mods::patch_name(n));
+        let mut names: Vec<String> = patches.map(|(n, _)| n).collect();
+        names.sort();
+        names
+    };
+    let m = code_mods::InTree { tree: &code_mods::Fs, dir: mod_path };
+    if code_mods::ModRead::kind(&m, "exefs") != Some(code_mods::Kind::Dir) {
+        return Vec::new();
+    }
+    let mut out = sorted(code_mods::ModRead::list(&m, "exefs"));
+    // (the folders the code the player accepted is of: no link, and none by a name in other capitals)
+    for folder in code_mods::choice_of(&m).iter().flat_map(|c| code_mods::option_folders(&m, c)) {
+        let names = sorted(code_mods::ModRead::list(&m, &format!("exefs/{folder}")));
+        out.extend(names.into_iter().map(|n| format!("{folder}/{n}")));
+    }
+    out
 }
 
 // ---- the formats: offset in main's image -> byte
@@ -501,7 +516,7 @@ pub struct PatchFile {
     /// Its mod's name.
     #[serde(rename = "mod")]
     pub mod_name: String,
-    /// The file's name in the mod's exefs folder.
+    /// The file's name in the mod's exefs folder (`<folder>/<name>` for one of an option's: [`PatchFile::option`]).
     pub file: String,
     /// FNV-1a of its bytes, 8 hex digits.
     pub hash: String,
@@ -517,12 +532,41 @@ pub struct PatchFile {
     /// is on or off, the game setting its bytes at its start.
     #[serde(default)]
     pub switch: Option<u8>,
+    /// Of an option the image leaves out: of the options of a mod's `[exefs.choice]` at most one is on, so the image
+    /// holds the last one's writes and the switch table the others' ([`crate::switches`]).
+    #[serde(default)]
+    pub aside: bool,
+    /// Of the option the player's setting names now, or of none: what is built in where the mod can't be a switch. Not
+    /// in the JSON: with switches, the image and the lift are the same whatever the option is.
+    #[serde(skip, default = "yes")]
+    pub chosen: bool,
+}
+
+/// [`PatchFile::chosen`] of a file read from the JSON: one built in is.
+fn yes() -> bool {
+    true
 }
 
 impl PatchFile {
-    /// Whether the image takes its writes: code or data of a mod that is on, or of a switch ([`crate::switches`]).
-    pub fn takes(&self) -> bool {
+    /// Whether the build takes it: code or data of a mod that is on, or of a switch ([`crate::switches`]).
+    pub fn built(&self) -> bool {
         self.kind.applies() && (self.on || self.switch.is_some())
+    }
+
+    /// Whether the image takes its writes: [`PatchFile::built`], and no option left aside.
+    pub fn takes(&self) -> bool {
+        self.built() && !self.aside
+    }
+
+    /// The folder of `exefs/` it is in: the option of its mod's `[exefs.choice]` it is of, `None` for a file directly
+    /// in `exefs/`.
+    pub fn option(&self) -> Option<&str> {
+        self.file.split_once('/').map(|(folder, _)| folder)
+    }
+
+    /// Whether it and `other` are never on together: two options of one mod's `[exefs.choice]`.
+    pub fn excludes(&self, other: &PatchFile) -> bool {
+        self.mod_name == other.mod_name && matches!((self.option(), other.option()), (Some(a), Some(b)) if a != b)
     }
 }
 
@@ -530,11 +574,30 @@ impl PatchFile {
 /// in the files' order. Empty where only one file is read: there is nothing to compare.
 pub type Written = [(u64, usize, u8)];
 
-/// The patch files of `mods` in list order. The read stage refuses files that stop hook sites (`refuse`, with what each
-/// file writes) before the remaining files are compared and their switches planned. Every line said goes to `log`.
+/// The option each mod with an `[exefs.choice]` has now, by its id: the folder its setting names, empty for none.
+pub type Options = BTreeMap<String, String>;
+
+/// What a mod whose option has a code module is told.
+const OPTION_MODULE: &str = "a code module in an option's folder is not supported: this option's patches are left out, as \
+    they may call it (a module directly in exefs/ is there under every option)";
+
+/// The patch files of `mods` in list order ([`collect_with`]), with no setting read: a mod whose setting chooses its
+/// patches has none chosen, which matters only where it can't be a switch.
 pub fn collect(
     main: &Nso,
     mods: &[Mod],
+    refuse: impl FnOnce(&mut [PatchFile], &Written) -> Result<()>,
+    log: &mut dyn FnMut(String),
+) -> Result<Vec<PatchFile>> {
+    collect_with(main, mods, &Options::new(), refuse, log)
+}
+
+/// The patch files of `mods` in list order, with the `options` their settings choose now. The read stage refuses files that stop hook sites (`refuse`, with what each
+/// file writes) before the remaining files are compared and their switches planned. Every line said goes to `log`.
+pub fn collect_with(
+    main: &Nso,
+    mods: &[Mod],
+    options: &Options,
     refuse: impl FnOnce(&mut [PatchFile], &Written) -> Result<()>,
     log: &mut dyn FnMut(String),
 ) -> Result<Vec<PatchFile>> {
@@ -554,14 +617,18 @@ pub fn collect(
     let mut written = Vec::new();
     let compare = files.len() > 1;
     for (name, path, on, f) in files {
-        let p = path.join("exefs").join(&f);
+        let p = f.split('/').fold(path.join("exefs"), |p, part| p.join(part));
         let len = std::fs::metadata(&p).at(&p)?.len();
         let raw = if len > MAX_PATCH_FILE { Vec::new() } else { std::fs::read(&p).at(&p)? };
+        let option = f.split_once('/').map(|(folder, _)| folder);
+        let chosen = option.is_none_or(|o| options.get(&name).is_some_and(|c| c == o));
         // (an off mod's files are read too: one may be switched at the game's start, crate::switches)
-        let (kind, note, writes) = if len > MAX_PATCH_FILE {
+        let (kind, note, writes) = if option.is_some_and(|o| crate::modules::option_has_module(&path, o)) {
+            (Kind::Unsupported, OPTION_MODULE.to_owned(), Writes::new())
+        } else if len > MAX_PATCH_FILE {
             (Kind::Unsupported, format!("{} MB: larger than any patch file", len >> 20), Writes::new())
         } else {
-            m.read_file(&f, &raw, |off, byte| {
+            m.read_file(f.rsplit('/').next().unwrap_or(&f), &raw, |off, byte| {
                 if compare {
                     written.push((off, out.len(), byte));
                 }
@@ -576,6 +643,8 @@ pub fn collect(
             on,
             writes: writes.into_iter().map(|(o, b)| (o as u64, b)).collect(),
             switch: None,
+            aside: false,
+            chosen,
         });
     }
     refuse(&mut out, &written)?;
@@ -648,7 +717,9 @@ const NOTE_OVERLAPS: usize = 3;
 /// Compare the files as written, including bytes equal to main's. At a byte two mods write differently every writer
 /// is fixed at build time, even one currently off, and only the files that are on supply that byte or appear in its
 /// overlap note. A mod's own files are switched together, so a byte only they dispute fixes nothing: all of them take
-/// part, on or off (a mod that is off and no switch takes none of its files anyway).
+/// part, on or off (a mod that is off and no switch takes none of its files anyway). Two options of one mod's
+/// `[exefs.choice]` are never on together: each is compared with the mod's own files, never with the other. With
+/// another mod's, only the chosen one is: a byte they dispute fixes the mod at it.
 fn overlaps(
     main: &Main<'_>,
     files: &mut [PatchFile],
@@ -661,9 +732,8 @@ fn overlaps(
     let mut restored = vec![false; files.len()];
     let mut places = BTreeMap::<Vec<usize>, Places>::new();
     let mut active = Vec::new();
-    let mut previous = Vec::new();
-    let mut shared_from = 0;
-    let mut next = 0;
+    // (for the files that take part at a byte together: where their run of shared bytes starts, and the byte after it)
+    let mut runs = BTreeMap::<Vec<usize>, (u64, u64)>::new();
     for writers in written.chunk_by(|a, b| a.0 == b.0).filter(|w| w.len() > 1) {
         let (off, first_file, first) = writers[0];
         let one_mod = writers.iter().all(|w| files[w.1].mod_name == files[first_file].mod_name);
@@ -672,45 +742,69 @@ fn overlaps(
                 fixed[i] = true;
             }
         }
-        active.clear();
-        let mut last = None;
-        let mut differs = false;
         let game = main.nso.image[off as usize];
-        let mut changed = false;
-        for &(_, i, byte) in writers {
-            let file = &mut files[i];
-            if !file.on && !one_mod {
+        // (among one mod's files, once with each option that writes here)
+        let mut passes: Vec<Option<usize>> = Vec::new();
+        for i in writers.iter().map(|w| w.1).filter(|&i| one_mod && files[i].option().is_some()) {
+            if !passes.iter().flatten().any(|&j| files[i].option() == files[j].option()) {
+                passes.push(Some(i));
+            }
+        }
+        if passes.is_empty() {
+            passes.push(None);
+        }
+        for with in passes {
+            active.clear();
+            let mut last = None;
+            let mut differs = false;
+            let mut changed = false;
+            for &(_, i, byte) in writers {
+                if (!one_mod && !(files[i].on && files[i].chosen)) || with.is_some_and(|w| files[i].excludes(&files[w]))
+                {
+                    continue;
+                }
+                let file = &mut files[i];
+                active.push(i);
+                differs |= last.is_some_and(|v| v != byte);
+                last = Some(byte);
+                // Every lower file that restores main's byte owns that write, including the final one of several
+                // that agree. A file that otherwise changed only data can now write code too.
+                if byte != game {
+                    changed = true;
+                } else if changed {
+                    file.writes.push((off, byte));
+                    restored[i] = true;
+                    if off < main.code_end {
+                        file.kind = Kind::Code;
+                    } else if file.kind == Kind::Empty {
+                        file.kind = Kind::Data;
+                    }
+                }
+            }
+            if active.len() < 2 {
                 continue;
             }
-            active.push(i);
-            differs |= last.is_some_and(|v| v != byte);
-            last = Some(byte);
-            // Every lower file that restores main's byte owns that write, including the final one of several
-            // that agree. A file that otherwise changed only data can now write code too.
-            if byte != game {
-                changed = true;
-            } else if changed {
-                file.writes.push((off, byte));
-                restored[i] = true;
-                if off < main.code_end {
-                    file.kind = Kind::Code;
-                } else if file.kind == Kind::Empty {
-                    file.kind = Kind::Data;
+            let shared_from = match runs.get_mut(&active) {
+                Some((from, next)) => {
+                    if *next != off {
+                        *from = off;
+                    }
+                    *next = off + 1;
+                    *from
+                }
+                None => {
+                    runs.insert(active.clone(), (off, off + 1));
+                    off
+                }
+            };
+            if differs {
+                if let Some(p) = places.get_mut(&active) {
+                    p.add(off, shared_from);
+                } else {
+                    places.entry(active.clone()).or_default().add(off, shared_from);
                 }
             }
         }
-        if off != next || active != previous {
-            shared_from = off;
-        }
-        next = off + 1;
-        if differs {
-            if let Some(p) = places.get_mut(&active) {
-                p.add(off, shared_from);
-            } else {
-                places.entry(active.clone()).or_default().add(off, shared_from);
-            }
-        }
-        std::mem::swap(&mut previous, &mut active);
     }
     let mut notes = vec![String::new(); files.len()];
     let mut named = vec![0usize; files.len()];
@@ -765,6 +859,7 @@ pub fn list_text(files: &[PatchFile]) -> String {
             .to_string(),
     ];
     lines.extend(files.iter().filter(|f| f.on || f.switch.is_some()).map(|f| {
+        // (an option not chosen of a mod built in as chosen is one of its files too: listed `off`)
         // (a switched file's note says so: the game sets its bytes at each start, its mod on or off)
         let note = match f.switch {
             Some(n) if f.note.is_empty() => format!("switch {n}"),
@@ -776,10 +871,10 @@ pub fn list_text(files: &[PatchFile]) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The applied files as the JSON the lift's key and the image read (the code and data files only: the rest change
+/// The files built in as the JSON the lift's key and the image read (the code and data files only: the rest change
 /// nothing in the game).
 pub fn to_json(files: &[PatchFile]) -> Vec<u8> {
-    let applied: Vec<&PatchFile> = files.iter().filter(|f| f.takes()).collect();
+    let applied: Vec<&PatchFile> = files.iter().filter(|f| f.built()).collect();
     serde_json::to_vec(&applied).unwrap_or_default()
 }
 
@@ -800,25 +895,28 @@ pub struct Applied {
 }
 
 /// The code and data files' writes into main's image, before it is relocated (the later file wins); the padding
-/// after main's code that a cave was written into becomes code (its `.text` reaches the last word written).
+/// after main's code that a cave was written into becomes code (its `.text` reaches the last word written, one of an
+/// option left aside too: the game writes it there when that option is chosen).
 pub fn apply(main: &mut Nso, files: &[PatchFile]) -> Result<Applied> {
     let (text_off, text_size) = (main.segments[0].offset, main.segments[0].size);
     let rodata = main.segments[1].offset;
     let mut done = Applied::default();
     let mut cave_end = 0u64;
-    for f in files.iter().filter(|f| f.takes()) {
+    for f in files.iter().filter(|f| f.built()) {
         for &(off, b) in &f.writes {
             // (parse_ips and parse_pchtxt keep every write inside main's image: one past it is the builder's bug)
             let slot = main.image.get_mut(off as usize).ok_or_else(|| {
                 Error::format(format!("{}'s {}", f.mod_name, f.file), format!("a write at {off:#x}, past main's image"))
             })?;
-            *slot = b;
-            done.bytes += 1;
+            if !f.aside {
+                *slot = b;
+                done.bytes += 1;
+            }
             if (text_off + text_size..rodata).contains(&off) {
                 cave_end = cave_end.max((off + 4) & !3);
             }
         }
-        done.files += 1;
+        done.files += usize::from(!f.aside);
     }
     if cave_end != 0 {
         main.segments[0].size = cave_end - text_off;
@@ -834,6 +932,23 @@ mod returns_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder whose name has other capital letters than the table's opens by the table's on Windows and macOS. Its
+    /// patches are not in the hash the player accepted, so the build takes none of them.
+    #[test]
+    fn an_options_folder_in_other_capitals_is_not_the_options() {
+        let d = crate::nup::tests::scratch("patches-option-case");
+        for folder in ["Bird", "z"] {
+            std::fs::create_dir_all(d.join("exefs").join(folder)).unwrap();
+            std::fs::write(d.join("exefs").join(folder).join("E0.ips"), ips(&[(0x140, &[1])])).unwrap();
+        }
+        std::fs::write(d.join("mod.toml"), "[exefs.choice]\nsetting = \"s\"\nfolders = [\"bird\", \"z\"]\n").unwrap();
+        assert_eq!(patch_files(&d), ["z/E0.ips"]);
+        let accepted = code_mods::code_files(&code_mods::InTree { tree: &code_mods::Fs, dir: &d }, true);
+        let accepted: Vec<_> = accepted.iter().filter_map(|(n, _)| n.strip_prefix("exefs/")).collect();
+        assert_eq!(patch_files(&d), accepted, "the build takes what the player accepted, and nothing else");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     pub(super) fn ips(records: &[(u32, &[u8])]) -> Vec<u8> {
         let mut out = b"PATCH".to_vec();
@@ -1126,6 +1241,48 @@ mod tests {
     }
 
     #[test]
+    fn an_options_folders_are_read_and_one_with_a_module_refused() {
+        let d = crate::nup::tests::scratch("patches-choice");
+        let n = Nso::parse("main".into(), &crate::nso::tests::synthetic(0xe0, false)).unwrap();
+        let put = |rel: &str, bytes: &[u8]| {
+            let p = d.join("m").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        };
+        put("mod.toml", b"[exefs.choice]\nsetting = \"style\"\nfolders = [\"z\", \"bird\", \"\"]\n");
+        put("exefs/E0.ips", &ips(&[(0x140, &[0])]));
+        put("exefs/bird/E0.ips", &ips(&[(0x140, &[1])]));
+        put("exefs/z/E0.ips", &ips(&[(0x140, &[2])]));
+        put("exefs/other/E0.ips", &ips(&[(0x140, &[3])]));
+        let mods: Vec<Mod> = vec![("a/fly".into(), d.join("m"), true)];
+        let options = Options::from([("a/fly".to_owned(), "bird".to_owned())]);
+        let read = || collect_with(&n, &mods, &options, |_, _| Ok(()), &mut |_| {}).unwrap();
+        let got: Vec<(String, bool, Option<u8>)> = read().into_iter().map(|f| (f.file, f.chosen, f.switch)).collect();
+        assert_eq!(
+            got,
+            [
+                ("E0.ips".into(), true, Some(0)),
+                ("z/E0.ips".into(), false, Some(1)),
+                ("bird/E0.ips".into(), true, Some(2))
+            ],
+            "its own first, then each option in the table's order; no folder the table does not name"
+        );
+        // (each meets the mod's own file, which it wins over, and never the other)
+        let notes: Vec<String> = read().into_iter().map(|f| f.note).collect();
+        assert!(notes[1].contains("z/E0.ips wins") && !notes[1].contains("bird"), "{notes:?}");
+        assert!(notes[2].contains("bird/E0.ips wins") && !notes[2].contains("exefs/z"), "{notes:?}");
+        // (a code module in an option's folder: that option is left out, and says why)
+        put("exefs/z/subsdk9", b"MOD");
+        let files = read();
+        assert_eq!((files[1].kind, files[1].note.as_str()), (Kind::Unsupported, OPTION_MODULE));
+        assert_eq!(files[2].kind, Kind::Code);
+        let left = crate::modules::collect(&mods, &mut |_| {});
+        assert_eq!((left.len(), left[0].file.as_str(), left[0].built), (1, "z/subsdk9", false));
+        assert!(left[0].note.contains("not supported"), "{}", left[0].note);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn writes_are_classified_against_main() {
         let n = Nso::parse("main".into(), &crate::nso::tests::synthetic(0xe0, false)).unwrap();
         let m = Main::new(&n).unwrap();
@@ -1156,6 +1313,8 @@ mod tests {
             on: true,
             writes: vec![(0xf4, 0xaa)],
             switch: None,
+            aside: false,
+            chosen: true,
         }];
         let done = apply(&mut n, &files).unwrap();
         assert_eq!(done, Applied { bytes: 1, files: 1, cave_end: Some(0xf8) });

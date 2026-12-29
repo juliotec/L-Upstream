@@ -23,7 +23,8 @@
 //! A mod's code ([`code_files`]): its `sites.toml`, and, for a folder in `mods/` whose `mod.toml` asks for `exefs`,
 //! the patch files (`.ips`, `.pchtxt`) and code modules (`subsdk0`..`subsdk9`) directly in its `exefs/` (a pin's too:
 //! the build puts them in a folder of their own for its patcher). A package's code is its `sites.toml` alone
-//! ([`exefs_read`]). Its hash
+//! ([`exefs_read`]). With an `[exefs.choice]` in its `mod.toml`, the patch files of the folders that names are its code
+//! too, and so is that table ([`choice`]). Its hash
 //! ([`code_hash`]) is what the player's acceptance keeps.
 //!
 //! The builder reads all of it with [`find`] (the real files, the archive reader and the mod store); the game reads the
@@ -36,6 +37,8 @@ use sha2::{Digest, Sha256};
 
 #[doc(hidden)]
 pub mod testkit;
+
+pub use mod_manifest::choice::{self, Choice};
 
 /// How deep below the mods folder the walk looks for a mod.
 pub const FIND_DEPTH: usize = 4;
@@ -358,7 +361,8 @@ impl ModRead for InFiles<'_> {
 
 /// A mod's code files (name in the mod, bytes), in the order of the names' bytes: its `sites.toml`, and when `exefs`
 /// (its manifest asks for `exefs` and [`exefs_read`] of its place) the patch files and code modules directly in its
-/// `exefs/`. A file that cannot be read is left out, so the hash differs from any the player accepted.
+/// `exefs/`, and with an `[exefs.choice]` in its manifest those of the patch files in its folders and the table itself
+/// (under [`choice::ENTRY`]). A file that cannot be read is left out, so the hash differs from any the player accepted.
 #[must_use]
 pub fn code_files(m: &dyn ModRead, exefs: bool) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
@@ -375,6 +379,18 @@ pub fn code_files(m: &dyn ModRead, exefs: bool) -> Vec<(String, Vec<u8>)> {
             .map(|(n, _)| n)
             .collect();
         names.sort();
+        if let Some(c) = choice_of(m) {
+            for name in option_folders(m, &c) {
+                let files = m.list(&format!("exefs/{name}"));
+                names.extend(
+                    files
+                        .into_iter()
+                        .filter(|(n, k)| *k == Kind::File && patch_name(n))
+                        .map(|(n, _)| format!("{name}/{n}")),
+                );
+            }
+            out.push((choice::ENTRY.to_owned(), c.text().into_bytes()));
+        }
         for name in names {
             let rel = format!("exefs/{name}");
             if let Some(b) = m.read(&rel, CODE_FILE_MAX) {
@@ -386,15 +402,51 @@ pub fn code_files(m: &dyn ModRead, exefs: bool) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Whether the file at `rel` in a mod is one of its code files by [`code_files`]' rule (for a reader with a file
-/// list).
+/// The `[exefs.choice]` of the mod `m`'s `mod.toml`, `None` for none.
 #[must_use]
-pub fn is_code_file(rel: &str, exefs: bool) -> bool {
+pub fn choice_of(m: &dyn ModRead) -> Option<Choice> {
+    if m.kind(mod_manifest::NAME) != Some(Kind::File) {
+        return None;
+    }
+    Choice::read(&m.read(mod_manifest::NAME, MANIFEST_MAX - 1)?)
+}
+
+/// The folders of `exefs/` that `choice` names and the mod has, in the options' order: what the hash is over, and all the
+/// build takes. By their names as the folder lists them: Windows and macOS open `Bird` as `bird` too, and it is not the
+/// one named.
+#[must_use]
+pub fn option_folders(m: &dyn ModRead, choice: &Choice) -> Vec<String> {
+    let there = m.list("exefs");
+    let is_there = |f: &&str| there.iter().any(|(n, k)| *k == Kind::Dir && n == f);
+    choice.named().filter(is_there).map(str::to_owned).collect()
+}
+
+/// The folder and the name of the patch file at `rel` in `exefs/` (`bird/fly.pchtxt`) when it is one of an option's of
+/// the mod's `[exefs.choice]`.
+#[must_use]
+pub fn option_patch<'r>(choice: &Choice, rel: &'r str) -> Option<(&'r str, &'r str)> {
+    let (folder, name) = rel.split_once('/')?;
+    (!name.contains('/') && patch_name(name) && choice.named().any(|f| f == folder)).then_some((folder, name))
+}
+
+/// The `[exefs.choice]` among a mod's code files ([`code_files`]), `None` for none.
+#[must_use]
+pub fn choice_in(files: &[(String, Vec<u8>)]) -> Option<Choice> {
+    let (_, text) = files.iter().find(|(n, _)| n == choice::ENTRY)?;
+    Choice::of_text(std::str::from_utf8(text).ok()?)
+}
+
+/// Whether the file at `rel` in a mod is one of its code files by [`code_files`]' rule (for a reader with a file
+/// list, which has `choice`, its manifest's `[exefs.choice]`, to put among them too, as [`Choice::text`] under
+/// [`choice::ENTRY`]).
+#[must_use]
+pub fn is_code_file(rel: &str, exefs: bool, choice: Option<&Choice>) -> bool {
     rel == SITES
         || (exefs
-            && rel
-                .strip_prefix("exefs/")
-                .is_some_and(|n| !n.contains('/') && (patch_name(n) || MODULE_NAMES.contains(&n))))
+            && rel.strip_prefix("exefs/").is_some_and(|n| {
+                (!n.contains('/') && (patch_name(n) || MODULE_NAMES.contains(&n)))
+                    || choice.is_some_and(|c| option_patch(c, n).is_some())
+            }))
 }
 
 /// The hash of a mod's code files (from [`code_files`]), the one its acceptance keeps: with its `sites.toml` alone,

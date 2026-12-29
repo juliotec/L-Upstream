@@ -677,7 +677,12 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
         return fail(paths::SCHEMA_DIR, "needs api.toml and types.toml");
     }
     let api = &raw["api.toml"];
-    keys_of("api.toml", api, &["api"], &["module", "context", "thread", "phase", "error", "permission", "value"])?;
+    keys_of(
+        "api.toml",
+        api,
+        &["api"],
+        &["module", "context", "thread", "phase", "error", "permission", "value", "feature"],
+    )?;
     let head = keys("api.toml [api]", &api["api"], &["version", "namespaces"], &[])?;
     let version = text("api.version", &head["version"])?.to_owned();
     if !text::is_version(&version) || !version.starts_with("0.") {
@@ -1711,6 +1716,13 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             return fail(at.clone(), format!("feature '{name}' is already a {}", k.name()));
         }
         features.insert(name.clone(), FeatureKind::Field);
+    }
+    // (a manifest's own field, which no member of the API stands for: one a mod names in `requires` alone)
+    for f in named(api, "feature", |n| text::is_feature_name(n) && n.contains('.'), &[], &[], true)? {
+        let name = s(f, "name");
+        if let Some(k) = features.insert(name.clone(), FeatureKind::Manifest) {
+            return fail(format!("feature {name}"), format!("feature '{name}' is already a {}", k.name()));
+        }
     }
     let features: Vec<Feature> = features.into_iter().map(|(name, kind)| Feature { name, kind }).collect();
 

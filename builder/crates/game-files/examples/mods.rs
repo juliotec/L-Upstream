@@ -29,6 +29,8 @@ fn main() -> ExitCode {
                     on: true,
                     writes: Vec::new(),
                     switch: None,
+                    aside: false,
+                    chosen: true,
                 });
             }
             print!("{}", list_text(&files));

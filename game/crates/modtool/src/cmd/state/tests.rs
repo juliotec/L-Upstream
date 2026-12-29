@@ -1024,3 +1024,39 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
     b
 }
+
+/// The option a build takes of a mod that can't be a switch: the folder its setting names as the profile keeps it, its
+/// default with nothing kept.
+#[test]
+fn the_option_of_a_choice_of_patches_is_the_profiles_saved_one() {
+    let s = Scratch::new("exefs-option");
+    s.write(
+        "profile/mods/me/fly/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/fly", "name": "Fly", "version": "1.0.0", "permissions": ["exefs"],
+            "settings": [{"id": "style", "type": "choice", "label": "Style", "options": ["Bird", "Z", "Off"], "default": 1,
+                          "restart": true}],
+            "exefs": {"choice": {"setting": "style", "folders": ["bird", "z", ""]}}}"#,
+        ),
+    );
+    s.write("profile/mods/me/fly/exefs/bird/a.ips", b"PATCHaEOF");
+    let (profile, user) = (s.path().join("profile"), s.path().join("user"));
+    let mods = code_mods::find(&profile, None);
+    let choice = code_mods::choice_in(&mods[0].files).expect("its table");
+    let of = || crate::profile::exefs_option_in(&user, &profile, &s.path().join("store"), &mods[0], &choice);
+    assert_eq!(of(), "z", "the setting's default");
+    let text = std::fs::read(mods[0].path.join("mod.toml")).unwrap();
+    let m = api::manifest::parse_toml(&text, api::manifest::Reader::Player).unwrap();
+    let mut storage = api::storage::Storage::new(super::storage_config(
+        &user,
+        Some(&profile),
+        std::sync::Arc::new(crate::mods_state::FileDisk(std::sync::Arc::new(api::disk::OsDisk))),
+    ));
+    let options = std::sync::Arc::new(crate::mods_state::TomlFile::open(&s.path().join("none"), None));
+    let mut service = api::settings::Settings::new(options, Box::new(|_, _| None));
+    for (value, folder) in [("0", "bird"), ("2", ""), ("1", "z")] {
+        assert!(service.player_set(&mut storage, "me/fly", &m, "style", Some(value), true));
+        assert!(storage.wait_written(5_000_000_000) && !storage.write_failed());
+        assert_eq!(of(), folder, "{value}");
+    }
+}

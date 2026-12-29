@@ -77,6 +77,9 @@ pub const FILE_MAX: usize = 64 << 20;
 pub struct Parsed {
     /// Each switch's mod, by number: its id.
     pub mods: Vec<String>,
+    /// Each switch's option, by number: the folder of a mod's `[exefs.choice]` whose files it is, `None` for the files
+    /// that are no option's.
+    pub options: Vec<Option<String>>,
     /// Each byte's place (`hos_patch_write_off`).
     pub offsets: Vec<u32>,
     /// Each byte.
@@ -103,7 +106,7 @@ pub struct SwitchError {
     pub text: String,
 }
 
-/// The build's `exefs_switch.txt` (`switch <n> <mod>`, then `write <hex offset> <hex byte> <game or n>`, tab-separated),
+/// The build's `exefs_switch.txt` (`switch <n> <mod>`, with ` <option>` for an option's, then `write <hex offset> <hex byte> <game or n>`, tab-separated),
 /// or why it cannot be used: a line out of shape, a switch not numbered in order, a byte of a switch it does not name,
 /// more than [`SWITCH_MAX`] switches, or an offset past 32 bits. A version 2 header gives the switch and write
 /// counts, so even truncation between complete rows is detected. Older tables have no counts.
@@ -127,12 +130,15 @@ pub fn parse(text: &str) -> Result<Parsed, SwitchError> {
         }
         let f: Vec<&str> = line.split('\t').collect();
         match f[..] {
-            ["switch", n, m] if !m.is_empty() => {
+            ["switch", n, m, ref option @ ..]
+                if !m.is_empty() && option.len() <= 1 && option.iter().all(|o| !o.is_empty()) =>
+            {
                 if n.parse::<usize>().ok() != Some(p.mods.len()) || p.mods.len() >= SWITCH_MAX || !p.offsets.is_empty()
                 {
                     return Err(bad());
                 }
                 p.mods.push(m.to_owned());
+                p.options.push(option.first().map(|&o| o.to_owned()));
             }
             ["write", off, byte, set] => {
                 let off = u32::from_str_radix(off, 16).map_err(|_| bad())?;
@@ -185,6 +191,10 @@ mod tests {
                     write\t330\taa\tgame\nwrite\t330\t07\t0\nwrite\t330\t09\t1\n";
         let p = parse(text).unwrap();
         assert_eq!(p.mods, ["data", "a/mod"]);
+        assert_eq!(p.options, [None, None]);
+        let o = parse(&text.replace("a/mod", "a/mod\tbird")).unwrap();
+        assert_eq!((o.mods, o.options), (p.mods.clone(), vec![None, Some("bird".to_owned())]));
+        assert!(parse(&text.replace("a/mod", "a/mod\t")).is_err(), "an option with no name");
         let a = apply(&p.tables(), |s| s == 0);
         assert_eq!(a.writes, [(0x330, 0xaa), (0x330, 0x07)], "the game's byte, then the switch's that is on");
         let none = apply(&p.tables(), |_| false);

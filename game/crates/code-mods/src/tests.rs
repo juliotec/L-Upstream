@@ -156,3 +156,82 @@ fn a_pins_folder_names_its_pin() {
     assert_eq!(pin_wanted(true, Some("1"), Some("h")), None);
     assert_eq!(pin_wanted(false, Some(""), Some("h")), None);
 }
+
+/// A mod's hash is over every option's patches and the table that says which applies: an option that is not the chosen one
+/// edited, or two options swapped in the table, is code the player has not accepted.
+#[test]
+fn the_hash_covers_every_option_and_the_table() {
+    let d = scratch("choice");
+    let toml = |folders: &str| {
+        format!("id = \"a/fly\"\npermissions = [\"exefs\"]\n[exefs.choice]\nsetting = \"style\"\nfolders = {folders}\n")
+    };
+    put(&d, "m/mod.toml", toml("[\"bird\", \"z\", \"\"]").as_bytes());
+    put(&d, "m/exefs/all.ips", b"ALL");
+    put(&d, "m/exefs/bird/fly.ips", b"BIRD");
+    put(&d, "m/exefs/z/fly.ips", b"Z");
+    put(&d, "m/exefs/z/notes.txt", b"no patch");
+    put(&d, "m/exefs/unnamed/fly.ips", b"NO");
+    let code = |exefs| code_files(&InTree { tree: &Fs, dir: &d.join("m") }, exefs);
+    let names: Vec<String> = code(true).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["exefs/all.ips", "exefs/bird/fly.ips", "exefs/z/fly.ips", choice::ENTRY]);
+    assert_eq!(choice_in(&code(true)).unwrap().folders, ["bird", "z", ""]);
+    assert!(code(false).is_empty(), "none of it without the permission");
+    let c = choice_in(&code(true)).unwrap();
+    assert!(is_code_file("exefs/z/fly.ips", true, Some(&c)) && !is_code_file("exefs/z/fly.ips", true, None));
+    assert!(
+        !is_code_file("exefs/unnamed/fly.ips", true, Some(&c)) && !is_code_file("exefs/z/fly.ips", false, Some(&c))
+    );
+    let hash = || code_hash(&code(true));
+    let was = hash();
+    put(&d, "m/exefs/z/fly.ips", b"Y");
+    assert_ne!(hash(), was, "an option edited, whichever is chosen");
+    put(&d, "m/exefs/z/fly.ips", b"Z");
+    assert_eq!(hash(), was);
+    put(&d, "m/mod.toml", toml("[\"z\", \"bird\", \"\"]").as_bytes());
+    assert_ne!(hash(), was, "the table");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A mod's files where a name opens in any case, as on Windows and macOS: `exefs/Bird` opens as `exefs/bird`.
+struct AnyCase(&'static [(&'static str, &'static str)]);
+
+impl ModRead for AnyCase {
+    fn kind(&self, rel: &str) -> Option<Kind> {
+        let dir = format!("{}/", rel.to_lowercase());
+        let is = |f: &&(&str, &str)| f.0.eq_ignore_ascii_case(rel);
+        let file = self.0.iter().find(is).map(|_| Kind::File);
+        file.or_else(|| self.0.iter().any(|f| f.0.to_lowercase().starts_with(&dir)).then_some(Kind::Dir))
+    }
+
+    fn list(&self, rel: &str) -> Vec<(String, Kind)> {
+        let dir = format!("{}/", rel.to_lowercase());
+        let under = self.0.iter().filter(|f| f.0.to_lowercase().starts_with(&dir));
+        let mut out: Vec<_> = under
+            .map(|f| match f.0[dir.len()..].split_once('/') {
+                Some((folder, _)) => (folder.to_owned(), Kind::Dir),
+                None => (f.0[dir.len()..].to_owned(), Kind::File),
+            })
+            .collect();
+        out.dedup();
+        out
+    }
+
+    fn read(&self, rel: &str, _: u64) -> Option<Vec<u8>> {
+        self.0.iter().find(|f| f.0.eq_ignore_ascii_case(rel)).map(|f| f.1.as_bytes().to_vec())
+    }
+}
+
+/// A folder in other capitals than the table's opens by the table's name on some systems. It is no option's: were it
+/// one for the build alone, its patches could change with the hash the player accepted staying as it is.
+#[test]
+fn an_options_folder_is_the_one_listed_by_its_very_name() {
+    let m = AnyCase(&[
+        ("mod.toml", "[exefs.choice]\nsetting = \"style\"\nfolders = [\"z\", \"bird\", \"gone\"]\n"),
+        ("exefs/Bird/fly.ips", "BIRD"),
+        ("exefs/z/fly.ips", "Z"),
+    ]);
+    assert_eq!(m.kind("exefs/bird"), Some(Kind::Dir), "it opens");
+    assert_eq!(option_folders(&m, &choice_of(&m).unwrap()), ["z"]);
+    let names: Vec<String> = code_files(&m, true).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["exefs/z/fly.ips", choice::ENTRY]);
+}

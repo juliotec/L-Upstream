@@ -1006,6 +1006,9 @@ impl Session {
             // (a switched function's key holds its switches and each version's inputs)
             if let Some(sw) = s.switched.get(&entry) {
                 text.push_str(&format!("\nswitches {:?}", sw.switches));
+                if sw.own != crate::switch::all_on(sw.switches.len()) {
+                    text.push_str(&format!(" own {}", sw.own));
+                }
                 for v in &sw.versions {
                     text.push('\n');
                     text.push_str(&program.version(v).inputs(entry));
@@ -1170,7 +1173,7 @@ impl Session {
             // (a function the mods' switches change: its test of them first, and its other versions beside it)
             let mut versions = Vec::new();
             if let Some(sw) = self.switched.get(&entry) {
-                crate::switch::dispatch(&mut lifted.body, &sw.switches, &sw.states());
+                crate::switch::dispatch(&mut lifted.body, &sw.switches, sw.own, &sw.states());
                 for v in &sw.versions {
                     let mut l = lift(&program.version(v), entry)?;
                     lifted.unsupported.append(&mut l.unsupported);

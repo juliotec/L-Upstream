@@ -96,6 +96,18 @@ impl Report {
         }
     }
 
+    /// A hint on `file`: nothing to mend.
+    pub fn hint(&mut self, code: &'static str, file: &str, text: impl Into<String>) {
+        self.findings.push(Finding {
+            file: Some(file.to_owned()),
+            line: None,
+            col: None,
+            severity: Severity::Hint,
+            code,
+            text: text.into(),
+        });
+    }
+
     /// How many findings are that bad.
     #[must_use]
     pub fn count(&self, severity: Severity) -> usize {

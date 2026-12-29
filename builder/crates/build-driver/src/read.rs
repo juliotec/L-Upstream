@@ -111,9 +111,12 @@ impl GameFiles for ReadStage {
         let mods = manifest_mods(profile, &mut |l| r.log(l))?;
         // (the mods' code modules, placed where the console's loader puts them: image::build::layout)
         let mut modules = game_files::modules::collect(&mods, &mut |l| r.log(l));
-        let files = patches::collect(
+        // (the option each mod's setting chooses now: built in where the mod can't be a switch)
+        let options = crate::play::scan(profile).options().clone();
+        let files = patches::collect_with(
             &main,
             &mods,
+            &options,
             |files, written| {
                 // (the mods whose modules can't be had together left out first: nothing of theirs takes part in what
                 // follows)
@@ -138,18 +141,29 @@ impl GameFiles for ReadStage {
         )?;
         let switched = files.iter().filter_map(|f| f.switch).collect::<BTreeSet<_>>().len();
         if switched > 0 {
-            let code: BTreeSet<&str> = files
+            let code: BTreeSet<(&str, Option<&str>)> = files
                 .iter()
                 .filter(|f| f.switch.is_some() && f.kind == patches::Kind::Code)
-                .map(|f| f.mod_name.as_str())
+                .map(|f| (f.mod_name.as_str(), f.option()))
                 .collect();
             r.log(format!(
-                "exefs: {switched} mod(s) built in behind a switch, {} of them with code (the game sets them at its \
-                 start)",
+                "exefs: {switched} switch(es), one a mod or a mod's option, built in, {} of them with code (the game \
+                 sets them at its start)",
                 code.len()
             ));
         }
-        let mut result = Patches { files, modules, ..Patches::default() };
+        for (m, o) in &options {
+            if files.iter().any(|f| f.mod_name == *m && f.on)
+                && !files.iter().any(|f| f.mod_name == *m && f.switch.is_some())
+            {
+                r.log(format!(
+                    "exefs: {m}: its setting chooses its patches, which can't be behind switches here: the option chosen \
+                     now ({}) is built in, and another one takes a build",
+                    if o.is_empty() { "no patch" } else { o }
+                ));
+            }
+        }
+        let mut result = Patches { files, modules, options, ..Patches::default() };
         result.update_lists(&main);
         Ok(result)
     }
