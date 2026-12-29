@@ -200,7 +200,8 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 
 - **The SDK is replaced at the `nn::` boundary.** `HLE(<mangled name>)` functions in `host/` stand in for the SDK's
   OS-facing functions. The rest of the SDK (libc, `nn::util`, `nn::mem`, NVN2's front end) runs as lifted code. Any
-  OS-facing import with no implementation gets a generated stub that logs its first call.
+  OS-facing import with no implementation gets a generated stub that logs its first call, but for the few that only compute
+  (dates, addresses, a reverb the game runs itself: `COMPUTES` in the build driver's `hle.rs`), which stay the SDK's.
 - **Memory** is one reservation of 512 GB (`host/hos.h`). The image sits at `0x80000000`, the heap grows up from 64 GB,
   and address regions grow down from 512 GB. Memory is committed when it is handed out or first touched.
 - **Guest threads** run on virtual cores (`HOS_VCORES`, on by default).

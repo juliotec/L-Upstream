@@ -41,7 +41,7 @@ TEST_CASE("the other spans are checked whole") {
     const char* rules[][4] = {
         {"host/nn_os_sync.c", "HLE(_ZN2nn2os19GenerateRandomBytesEPvm)", "hos_guest_range(ARG(0), ARG(1))", "GP(ARG(0))"},
         {"host/nn_hid.c", "static void npad_states(Ctx *c)", "hos_guest_range(out, (uint64_t)count * STATE_SIZE)", "int count = (int)ARG(1);"},
-        {"host/nn_hid.c", "HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE)",
+        {"host/nn_hid.c", "static void six_axis_states(Ctx *c)",
          "hos_guest_range(out, (uint64_t)count * 0x60)", nullptr},
         {"host/nn_applet.c", "static void socket_poll(Ctx *c)", "hos_guest_range(fds, 8 * m)", nullptr},
         {"host/nn_diag.c", "HLE(_ZN2nn4diag6detail7PutImplERKNS0_11LogMetaDataEPKcm)", "hos_guest_range(ARG(1), n)", "GP(ARG(1))"},

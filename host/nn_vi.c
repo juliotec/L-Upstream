@@ -6,6 +6,7 @@
 #include "../gpu/vk/vk_api.h"
 #include "background_pause.h"   /* (Pause in background: the game held at its frame's acquire) */
 #include "slow_stretch.h"       /* (a slow stretch's line in the log: each present counted) */
+#include "vi_history.h"         /* (nn::vi::ListFrameHistory) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -127,6 +128,26 @@ HLE(_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE) {
     RET(0);
 }
 HLE(_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb) { RET(0); }
+/* ListDisplays(DisplayInfo*, int) -> how many: {char name[64]; bool limited; s64 layers, width, height}. A game sizes its
+   window by the largest layer: one of no size showed a single pixel over the screen */
+HLE(_ZN2nn2vi12ListDisplaysEPNS0_11DisplayInfoEi) {
+    if ((int)ARG(1) < 1) { RET(0); return; }
+    const uint64_t info = ARG(0);
+    hos_guest_fill(info, 0, 0x60);
+    hos_guest_copy(info, "Default", 8);
+    *(uint8_t *)GP(info + 0x40) = 1;
+    G64(info + 0x48) = 1;
+    G64(info + 0x50) = 3840;
+    G64(info + 0x58) = 2160;
+    RET(1);
+}
+/* the largest buffer the screen takes: 3, 3840x2160 (2: 2560x1440, 1: 1920x1080, 0: 1280x720) */
+HLE(_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE) { G32(ARG(0)) = 3; RET(0); }
+/* (longshot) RefreshRate: Hz. The console's 60, which the game times itself by; the PC's display has its own */
+HLE(_ZN2nn2vi30QueryDisplayCurrentRefreshRateEPNS0_11RefreshRateEPKNS0_7DisplayE) { G32(ARG(0)) = 60; RET(0); }
+/* (Layer *, u16, u16): the brightness of the next frame's content, for the console's screen to map its tones by. Not read here: the picture is shown by the menu's settings */
+HLE(_ZN2nn2vi52SetLayerNextHdrStandardContentLuminanceRangeMetadataEPNS0_5LayerEtt) { RET(0); }
+HLE(_ZN2nn2vi52SetLayerNextHdrExtendedContentLuminanceRangeMetadataEPNS0_5LayerEtt) { RET(0); }
 HLE(_ZN2nn2vi28SetLayerExtendedSwapIntervalEPNS0_5LayerEii) { RET(0); }
 HLE(_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE) { RET(0); }
 
@@ -321,7 +342,7 @@ int hos_vi_native_interval(Ctx *c, int requested) {
    the acquire waited for one interval after the last present before (two textures' behaviour), which held every
    frame over 16.7 ms to the next vsync step (gameplay at 27 ms frames, 5 ms of them in this sleep). HOS_VI_DOUBLE=1:
    that behaviour */
-static int64_t shown_at[16];
+static int64_t shown_at[16], presented_at[16];
 static volatile LONG64 shown_count;
 /* (longshot) The frame phase GAME_PHASE_ACQUIRE (game/phases.h) runs first, on the game's main thread, once a game frame
    in every state, with the frame's number (the acquisitions before it). Here because:
@@ -594,7 +615,8 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     {   /* (the display queue: this frame is shown one interval after the last, or now when the display waits) */
         const int64_t n = shown_count, last = n ? shown_at[(n - 1) & 15] : 0;
         shown = shown_at[n & 15] = last + period > now - slack ? last + period : now - slack;
-        shown_count = n + 1;
+        presented_at[n & 15] = now;
+        __atomic_store_n(&shown_count, n + 1, __ATOMIC_RELEASE);
     }
     /* (longshot) The game's step follows this frame's place in the display queue, not the present call's time: the call
        comes a varying time after the acquire that held the game to its cap, and those times made the step uneven by as
@@ -641,6 +663,22 @@ void hos_vi_native_presented(const int64_t phases[4]) {
         memset(hist, 0, sizeof hist);
         window_start = now, frames_in_window = 0;
     }
+}
+/* nn::vi::GetLatestFrameNumber(u64*, Layer const*) -> Result, and nn::vi::ListFrameHistory(FrameInfo*, int, Layer const*) -> how
+   many, or with no list how many there may be: when each frame was shown. An engine that paces itself places its next frame by
+   them, and with no history waits a whole refresh after each frame's work: 60 a second on a 120 Hz display */
+HLE(_ZN2nn2vi20GetLatestFrameNumberEPmPKNS0_5LayerE) {
+    G64(ARG(0)) = (uint64_t)__atomic_load_n(&shown_count, __ATOMIC_ACQUIRE);
+    RET(0);
+}
+HLE(_ZN2nn2vi16ListFrameHistoryEPNS0_9FrameInfoEiPKNS0_5LayerE) {
+    const int n = (int)ARG(1);
+    if (!ARG(0) || !n) { RET(VI_HISTORY); return; }
+    ViFrameInfo list[VI_HISTORY];
+    const int k = vi_frame_history(list, n, presented_at, shown_at, __atomic_load_n(&shown_count, __ATOMIC_ACQUIRE), hos_now_ns(),
+                                   hos_ticks(), (int64_t)(1000000000ULL / HOS_TICK_HZ));
+    if (k > 0) hos_guest_copy(ARG(0), list, (size_t)k * sizeof *list);
+    RET((uint64_t)k);
 }
 /* (longshot, issue 3851) The renderer told when the game's own pause goes up or away (rx_option_set
    HOS_OPT_GAME_PAUSED): the pause menu or game over, not the title screen, a load or the Insert menu over play. The time it

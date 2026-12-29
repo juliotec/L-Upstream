@@ -13,6 +13,7 @@ foreach(n policy:fsm_common startup:fsm_common windows:fsm_common,fsm_windows sd
   list(POP_FRONT n name)
   ls_test(fullscreen_${name} SOURCES fullscreen_${name}.c NO_DOCTEST CUTS ${n} INCLUDES "${REPO}/host" FLAGS -std=c11 -Wall -Wextra)
 endforeach()
+ls_test(vi_frame_history SOURCES frame_history.c NO_DOCTEST FLAGS -std=c11 WARN)
 ls_test(game_menu_mouse_buttons SOURCES game_menu_mouse.c NO_DOCTEST CUTS gm_mouse FLAGS -std=c11 WARN)
 ls_test(headless_sigterm SOURCES headless_sigterm.cpp headless_sigterm.c NO_DOCTEST CUTS sdl_load_init INCLUDES "${REPO}/gpu/vk/compat"
         FLAGS -Wno-unused-function $<$<COMPILE_LANGUAGE:C>:-std=c11> WARN NEEDS unix)

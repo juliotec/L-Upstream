@@ -1642,6 +1642,22 @@ HLE(_ZN2nn2fs17MountCacheStorageEPKci) {
     snprintf(sub, sizeof sub, "cache\\%d", (int)ARG(1));
     RET(user_mount(gstr(ARG(0)), sub) ? 0 : R_NOT_MOUNTED);
 }
+/* A save's room: a folder of the PC's, so as large as any game asks for, and nothing to make or grow. A game compares the sizes
+   it is given with what it needs, and stops where one cannot be read. */
+#define SAVE_ROOM (16ll << 30)
+static void save_room(Ctx *c) {   /* (long *size, long *journal, ...) */
+    if (ARG(0)) G64(ARG(0)) = SAVE_ROOM;
+    if (ARG(1)) G64(ARG(1)) = SAVE_ROOM;
+    RET(0);
+}
+HLE(_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE) { save_room(c); }
+HLE(_ZN2nn2fs18GetSaveDataSizeMaxEPlS1_) { save_room(c); }
+HLE(_ZN2nn2fs14ExtendSaveDataERKNS_7account3UidEll) { RET(0); }
+HLE(_ZN2nn2fs14EnsureSaveDataERKNS_7account3UidE) { RET(0); }
+HLE(_ZN2nn2fs16GetFreeSpaceSizeEPlPKc) { if (ARG(0)) G64(ARG(0)) = SAVE_ROOM; RET(0); }
+/* nn::aoc, what a game sells beside itself: none is installed. */
+HLE(_ZN2nn3aoc17CountAddOnContentEv) { RET(0); }
+HLE(_ZN2nn3aoc16ListAddOnContentEPiii) { RET(0); }
 /* CreateCacheStorage(int index, long size, long journal) */
 HLE(_ZN2nn2fs18CreateCacheStorageEill) {
     char root[HOS_FS_PATH];

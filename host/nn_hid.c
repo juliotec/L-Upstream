@@ -2154,6 +2154,16 @@ HLE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKj) { npad_states(c); }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj) { npad_states(c); }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj) { npad_states(c); }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj) { npad_states(c); }
+/* The calls that read one state, (State *, what), as the ones for several, (State *, count, what) */
+static void newest_state(Ctx *c, void (*states)(Ctx *)) {
+    ARG(2) = ARG(1), ARG(1) = 1;
+    states(c);
+}
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj) { newest_state(c, npad_states); }
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKj) { newest_state(c, npad_states); }
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj) { newest_state(c, npad_states); }
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj) { newest_state(c, npad_states); }
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj) { newest_state(c, npad_states); }
 /* GetNpadStyleSet(unsigned int const&) -> BitFlagSet<32, NpadStyleTag> */
 HLE(_ZN2nn3hid15GetNpadStyleSetERKj) { RET(G32(ARG(0)) == NPAD_NO1 ? STYLE_FULLKEY : 0); }
 
@@ -2161,9 +2171,18 @@ HLE(_ZN2nn3hid14InitializeNpadEv) {}
 HLE(_ZN2nn3hid18InitializeKeyboardEv) {}
 HLE(_ZN2nn3hid15InitializeMouseEv) {}
 HLE(_ZN2nn3hid14DisconnectNpadERKj) {}
-HLE(_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE) {}
+/* (what the game set, for its own reads of it back: some act on a pad only when its style is among the supported ones) */
+static uint32_t styles_supported = STYLE_FULLKEY, joy_hold;
+HLE(_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE) { joy_hold = (uint32_t)ARG(0); }
+HLE(_ZN2nn3hid18GetNpadJoyHoldTypeEv) { RET(joy_hold); }
+HLE(_ZN2nn3hid20GetNpadJoyAssignmentERKj) { RET(0); }   /* (both Joy-Con as one pad) */
 HLE(_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm) {}
-HLE(_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) {}
+HLE(_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) { styles_supported = (uint32_t)ARG(0); }
+HLE(_ZN2nn3hid24GetSupportedNpadStyleSetEv) { RET(styles_supported); }
+/* A mouse or keyboard as the console's own (the PC's are the pad here, or the host's own aim): none is plugged in */
+HLE(_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi) { RET(0); }
+HLE(_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE) { hos_guest_fill(ARG(0), 0, 0x28); }
+HLE(_ZN2nn3hid17GetKeyboardStatesEPNS0_13KeyboardStateEi) { RET(0); }
 HLE(_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE) {}
 
 /* ShowControllerSupport(ControllerSupportResultInfo*, ControllerSupportArg const&) -> Result: one player, No.1 */
@@ -2191,7 +2210,7 @@ HLE(_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util1
    (revolutions a second), angle[3] (revolutions), direction[3][3], u32 attributes (1 connected), pad}. Newest first.
    (longshot) With Motion controls on and a pad with a gyroscope (host/pad_sdl.c), the state the game aims with
    (host/hos_motion.h: the full state, as the console and Eden build it); else a pad lying still. */
-HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE) {
+static void six_axis_states(Ctx *c) {
     /* (the sampling number goes up once per reading, as the hardware's does: while live it is the readings' own count,
        moved on past the last number handed out; each entry is its own reading, with the time since the one before) */
     static int64_t six_sampling, six_base;
@@ -2261,6 +2280,8 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
     }
     RET(n);
 }
+HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE) { six_axis_states(c); }
+HLE(_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE) { newest_state(c, six_axis_states); }
 /* (longshot) The mods' pad state's gyro (game_host.h): the newest live reading, by the rule GetSixAxisSensorStates hands
    it out with (Motion controls on, a pad with a gyroscope, its motion counting now); an input recording's is not
    looked at, as the mods see the player's controller, not a replay's */
@@ -2396,11 +2417,15 @@ HLE(_ZN2nn3hid6detail27BeginPermitVibrationSessionEv) { RET(0); }
 HLE(_ZN2nn3hid6detail25EndPermitVibrationSessionEv) { RET(0); }
 HLE(_ZN2nn3hid6detail25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE) { RET(0); }
 /* GetVibrationDeviceInfo(VibrationDeviceInfo* {u32 type; u32 position}, handle const&): LRA (1), left 1 / right 2 */
-HLE(_ZN2nn3hid6detail22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE) {
+static void vibration_device_info(Ctx *c) {
     G32(ARG(0)) = 1;
     G32(ARG(0) + 4) = ((G32(ARG(1)) >> 16) & 1) + 1;
     RET(0);
 }
+HLE(_ZN2nn3hid6detail22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE) { vibration_device_info(c); }
+HLE(_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE) { vibration_device_info(c); }
+/* (which of the console's own controllers wake it as a handheld: there is none here) */
+HLE(_ZN2nn3hid29SetNpadHandheldActivationModeENS0_26NpadHandheldActivationModeE) { (void)c; }
 HLE(_ZN2nn3hid6detail18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE) {
     vibration_send(ARG(0), ARG(1));
     RET(0);
@@ -2429,10 +2454,12 @@ HLE(_ZN2nn3hid6detail28FlushEnqueuedVibrationValuesEv) { RET(0); }
    states written: one, with no touches (the lifted SDK version read the touch screen's shared memory, which this
    runtime does not have). TouchScreenState<16>: {s64 sampling number, s32 count, s32 reserved, TouchState[16]}. */
 HLE(_ZN2nn3hid21InitializeTouchScreenEv) {}
-HLE(_ZN2nn3hid20GetTouchScreenStatesILm16EEEiPNS0_16TouchScreenStateIXT_EEEi) {
+static void touch_states(Ctx *c, int touches) {   /* (TouchScreenState<touches>: none held) */
     static volatile LONG64 sampling;
     if ((int)ARG(1) < 1) { RET(0); return; }
-    memset(GP(ARG(0)), 0, 16 + 16 * 0x28);
+    hos_guest_fill(ARG(0), 0, 16 + (uint64_t)touches * 0x28);
     G64(ARG(0)) = (uint64_t)InterlockedIncrement64(&sampling);
     RET(1);
 }
+HLE(_ZN2nn3hid20GetTouchScreenStatesILm16EEEiPNS0_16TouchScreenStateIXT_EEEi) { touch_states(c, 16); }
+HLE(_ZN2nn3hid20GetTouchScreenStatesILm5EEEiPNS0_16TouchScreenStateIXT_EEEi) { touch_states(c, 5); }

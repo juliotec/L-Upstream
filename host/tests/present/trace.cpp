@@ -47,7 +47,7 @@ static void writer_gate() {
     }
 }
 static volatile int present_interval = 1;
-static int64_t next_frame_at, window_start, frames_in_window, shown_at[16];
+static int64_t next_frame_at, window_start, frames_in_window, shown_at[16], presented_at[16];
 static volatile LONG64 presents, shown_count;
 static uint32_t guest32;
 static int scans, steps, sleeps, reads, has_vcore;

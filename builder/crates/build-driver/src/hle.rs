@@ -41,6 +41,24 @@ pub fn os_facing(sym: &str) -> bool {
     p.len() >= 2 && p[0] == "nn" && OS_NAMESPACES.contains(&p[1]) && (p.len() == 3 || (p.len() == 4 && p[2] == "sdk"))
 }
 
+/// The functions of those services that only compute, by service: the SDK's own code runs, as it asks no service of the console.
+/// A stub's 0 in place of one is a wrong date, address or sound.
+const COMPUTES: [(&str, &[&str]); 5] = [
+    ("audio", &["ParseAdpcmHeader"]),
+    ("ldn", &["MakeBroadcastAddress", "MakeSubnetMask"]),
+    ("socket", &["InetHtonl", "InetNtohl", "InetNtop", "InetPton"]),
+    ("ssl", &["GetSslResultFromValue"]),
+    ("time", &["DateToDays", "DaysToDate", "GetDayOfWeek", "IsLeapYear", "IsValidDate"]),
+];
+
+/// Whether `sym` is one of [`COMPUTES`], or of the reverb a game runs on its own threads (`nn::audio::...AuxI3dl2Reverb...`).
+fn computes(sym: &str) -> bool {
+    let Some(p) = nested_name(sym) else { return false };
+    let [_, service, name] = p[..] else { return false };
+    (service == "audio" && name.contains("AuxI3dl2Reverb"))
+        || COMPUTES.iter().any(|(s, names)| *s == service && names.contains(&name))
+}
+
 /// What [`hle_set`] found.
 #[derive(Clone, Debug, Default)]
 pub struct HleSet {
@@ -79,7 +97,11 @@ pub fn hle_set(modules: &[Nso], host: &Host) -> HleSet {
         .filter(|m| m.name != "sdk" && m.name != "rtld") // (every game module: main and the subsdk* the exefs has)
         .flat_map(|m| m.symbols.iter())
         .filter(|s| !s.defined && !s.name.is_empty() && os_facing(&s.name))
-        .filter(|s| function.get(s.name.as_str()).copied().unwrap_or(true) && !hle.contains(&s.name))
+        .filter(|s| match function.get(s.name.as_str()) {
+            Some(function) => *function && !computes(&s.name),
+            None => true,
+        })
+        .filter(|s| !hle.contains(&s.name))
         .map(|s| s.name.clone())
         .collect();
     let counts = (hle.len(), nvn.len(), stubbed.len());
@@ -121,6 +143,11 @@ mod tests {
         assert!(!os_facing("_ZN2nn3hid6detail3Foo3BarEv"), "a member a level further down");
         assert!(!os_facing("_ZN2nn2gx10InitializeEv"), "not an OS namespace");
         assert!(!os_facing("nvnDeviceInitialize"));
+        assert!(computes("_ZN2nn4time10DateToDaysEiii"));
+        assert!(computes("_ZN2nn5audio21ProcessAuxI3dl2ReverbEPNS0_18AuxI3dl2ReverbTypeEPiPKij"));
+        assert!(!computes("_ZN2nn5audio21SetI3dl2ReverbDryGainEPNS0_15I3dl2ReverbTypeEf"), "the renderer's own reverb");
+        assert!(!computes("_ZN2nn4time10InitializeEv"));
+        assert!(!computes("nvnDeviceInitialize"));
         assert_eq!(nested_name("_ZNK2nn3hid1fEv"), Some(vec!["nn", "hid", "f"]));
         assert_eq!(nested_name("_ZN2nn99x"), None);
     }

@@ -93,8 +93,7 @@ const std::map<std::string, std::vector<std::string>> ALLOWED = {
                        "memset(m, 0, 0x100)", "memcpy(m + 0x58, &year, 2)", "memcpy(m + 0x5c, tag_name, n)",
                        "memcpy(GP(ARG(0)), area, n)"}},   // (an NFC tag's records, its application area)
     {"host/nn_hid.c", {"memset(GP(e), 0, STATE_SIZE)", "memcpy(GP(e + 16), stick, 16)", "memset(GP(ARG(0)), 0, 8)",
-                       "memset(GP(e), 0, 0x60)", "memcpy(GP(e + 0x10), v, sizeof v)", "memcpy(GP(v), idle, sizeof idle)",
-                       "memset(GP(ARG(0)), 0, 16 + 16 * 0x28)"}},   // (input states)
+                       "memset(GP(e), 0, 0x60)", "memcpy(GP(e + 0x10), v, sizeof v)", "memcpy(GP(v), idle, sizeof idle)"}},   // (input states)
     {"host/nn_video.c", {"memcpy(GP(out), &p, sizeof p)"}},
     {"host/nvdrv.c", {"memset(GP(p), 0, 16)", "memcpy(GP(p), v, sizeof v)", "memcpy(GP(out2 && out2size >= 0xA0 ? out2 : p + 16), c, 0xA0)"}},
     {"host/nvn_native.c", {"memset(P(0), 0, sizeof(nvn_", "memset(o, 0, sizeof *o)", "memset(b, 0, sizeof *b)",

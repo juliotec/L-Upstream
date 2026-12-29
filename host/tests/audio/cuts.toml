@@ -35,6 +35,20 @@ end_first = true
 source = "host/nn_audio.c"
 between = ["/* (longshot) The Insert menu's Audio output", "/* The device's format,"]
 
+# (renderer_stopped.c)
+[audio_renderer_block]
+source = "host/nn_audio.c"
+parts = [{between = ["static uint64_t renderer_event;", "static HANDLE renderer_thread;"]}, {block = "static void renderer_block("},
+         {block = "static void renderer_block_played("}]
+
+[[audio_renderer_block.mutant]]
+name = "a stopped renderer's voices go on while a stream plays"
+replace = [["    if (!running) {", "    if (0) {"]]
+
+[[audio_renderer_block.mutant]]
+name = "a stopped renderer's frames count and are told"
+replace = [["    if (!running) return;", ""]]
+
 # (test_audio_volume)
 [audio_gain]
 source = "host/nn_audio.c"

@@ -50,6 +50,8 @@ void hos_audio_source_load_async(void);                   /* (audio_source.c) re
 int hos_audio_source_ready(void);
 int hos_audio_source_of(uint64_t data, uint32_t *crc);    /* a wave buffer's asset: its route, -1 when it starts none */
 int hos_audio_source_trace(void);
+int hos_audio_streams_started(void);                      /* (nn_audio_out.c) the sound a game mixes itself */
+void hos_audio_streams_mix(int16_t *pcm, int frames, int channels);
 void hos_system_event_init(uint64_t key, int autoclear);
 void hos_system_event_signal(uint64_t key);
 
@@ -2441,6 +2443,31 @@ static volatile int renderer_running;
 static volatile int64_t elapsed_frames;
 static HANDLE renderer_thread;
 
+/* The renderer's part of a block, while the game has it running (running: read once a block). Stopped, with only output streams
+   playing, the block starts silent, and the voices, the elapsed frames and the event stand until it is started again: the sound
+   goes on from where it was. host/tests/audio/renderer_stopped.c */
+static void renderer_block(int16_t *pcm, int channels, int running) {
+    if (!running) {
+        memset(pcm, 0, sizeof(int16_t) * FRAME * (size_t)channels);
+        memset(speaker_frame, 0, sizeof speaker_frame);   /* (the controller's: not the last block again) */
+        return;
+    }
+    au_lock();
+    if (ncmds && hos_now_ns() - last_update_ns > 50000000) {   /* (no update came: see "parameter updates") */
+        static int logged;
+        if (logged++ < 4) hos_log("audio: %d changes of the game's waited 50 ms for an update: applied without it", ncmds);
+        commit();
+    }
+    render_frame(pcm, channels);
+    voices_watch();
+    au_unlock();
+}
+static void renderer_block_played(int running) {
+    if (!running) return;
+    elapsed_frames++;
+    if (renderer_event) hos_system_event_signal(renderer_event);
+}
+
 static DWORD WINAPI renderer_main(void *p) {
     (void)p;
     hos_thread_boost(2);
@@ -2457,7 +2484,8 @@ static DWORD WINAPI renderer_main(void *p) {
         else if (!late++ && late_said++ < 8)   /* (once a stall: the frames owed are mixed late too) */
             hos_log("audio: the mixer was held up for %lld ms", (long long)((woke - next) / 1000000));
         next = audio_mix_deadline(woke, next, period);
-        if (!renderer_running) continue;
+        const int running = renderer_running;
+        if (!running && !hos_audio_streams_started()) continue;
         /* (longshot) Pause in background (host/background_pause.c): the frame mixed as the game was held is faded out
            (gain_want 0 below), then nothing is mixed, played or signalled until it goes on: the game's sound thread waits
            for its event, elapsed_frames stands, and the voices go on from where they were. The next frame is mixed at
@@ -2470,15 +2498,8 @@ static DWORD WINAPI renderer_main(void *p) {
             continue;
         }
         output_route_update();
-        au_lock();
-        if (ncmds && hos_now_ns() - last_update_ns > 50000000) {   /* (no update came: see "parameter updates") */
-            static int logged;
-            if (logged++ < 4) hos_log("audio: %d changes of the game's waited 50 ms for an update: applied without it", ncmds);
-            commit();
-        }
-        render_frame(pcm, out_channels);
-        voices_watch();
-        au_unlock();
+        renderer_block(pcm, out_channels, running);
+        hos_audio_streams_mix(pcm, FRAME, out_channels);
         void game_audio_mix(int16_t *pcm, size_t frames, int channels);   /* (longshot) game/game.h: the mods' sounds */
         game_audio_mix(pcm, FRAME, out_channels);
         if (gain_frames-- <= 0) gain_want = audio_player_gain(), gain_frames = 20;   /* (the menu read every 100 ms) */
@@ -2495,10 +2516,17 @@ static DWORD WINAPI renderer_main(void *p) {
             memset(pcm, 0, sizeof(int16_t) * FRAME * (size_t)out_channels);
         }
         output_frame(pcm);
-        elapsed_frames++;
-        if (renderer_event) hos_system_event_signal(renderer_event);
+        renderer_block_played(running);
     }
     return 0;   /* (never reached: the mixer runs until the process ends; gcc -Wall's return-type wants it) */
+}
+
+/* The mixer, from the first sound of either kind on */
+void hos_audio_mixer_run(void) {
+    static SRWLOCK once = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&once);
+    if (!renderer_thread) renderer_thread = CreateThread(NULL, 0, renderer_main, NULL, 0, NULL);
+    ReleaseSRWLockExclusive(&once);
 }
 
 /* ---- renderer lifecycle ---------------------------------------------------------------------------------------- */
@@ -2510,7 +2538,7 @@ HLE(_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleEPNS_2os11SystemEv
     hos_system_event_init(renderer_event, 1);
     au_lock();
     au_unlock();
-    if (!renderer_thread) renderer_thread = CreateThread(NULL, 0, renderer_main, NULL, 0, NULL);
+    hos_audio_mixer_run();
     hos_log("audio: renderer opened");
     RET(0);
 }
@@ -2562,6 +2590,9 @@ HLE(_ZN2nn5audio29InitializeAudioRendererConfigEPNS0_19AudioRendererConfigERKNS0
    AudioDeviceName is char[256]. */
 HLE(_ZN2nn5audio39AcquireAudioDeviceNotificationForOutputEPNS_2os11SystemEventE) { hos_system_event_init(ARG(0), 1); }
 HLE(_ZN2nn5audio41GetActiveAudioDeviceChannelCountForOutputEv) { RET(au_speakers()); }
+/* (AudioDeviceName*: 256 characters.) The television or an amplifier behind it, whatever plays here: a game mixes for the device
+   by its name, and the console's own speakers and headphones have mixes of their own */
+HLE(_ZN2nn5audio24GetActiveAudioDeviceNameEPNS0_15AudioDeviceNameE) { snprintf((char *)GP(ARG(0)), 256, "AudioTvOutput"); }
 HLE(_ZN2nn5audio30GetActiveAudioOutputDeviceNameEPNS0_15AudioDeviceNameE) {
     memset(GP(ARG(0)), 0, 256);
     memcpy(GP(ARG(0)), "MainAudioOut", 12);

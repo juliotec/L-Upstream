@@ -304,6 +304,11 @@ HLE(_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb) {}
 HLE(_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb) {}
 HLE(_ZN2nn2oe28SetResumeNotificationEnabledEb) {}
 HLE(_ZN2nn2oe38SetUserInactivityDetectionTimeExtendedEb) {}
+/* GetPseudoDeviceId(util::Uuid*): the console's id for this game, 16 bytes; the same for every player, so it names nobody */
+HLE(_ZN2nn2oe17GetPseudoDeviceIdEPNS_4util4UuidE) {
+    static const uint8_t id[16] = {0x6c, 0x6f, 0x6e, 0x67, 0x73, 0x68, 0x4f, 0x74, 0x80, 0, 0, 0, 0, 0, 0, 1};
+    hos_guest_copy(ARG(0), id, sizeof id);
+}
 /* No system notifications ever arrive: TryPop says none, Pop waits forever (as it would on a quiet console). */
 extern void nvn_output_preview_poll(Ctx *c);
 HLE(_ZN2nn2oe25TryPopNotificationMessageEPj) {
@@ -357,26 +362,27 @@ HLE(_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE) { 
    (longshot) It was a 24-byte SteadyClockTimePoint written through x8; the game reads x0 and leaves x8 unset (it was 0:
    the write faulted at guest 0). MKW does not import it. */
 HLE(_ZN2nn4time19StandardSteadyClock3nowEv) { RET((uint64_t)(hos_now_ns() / 1000000000LL)); }
+/* (a time_point, like the steady clock's: seconds in x0) */
+HLE(_ZN2nn4time26StandardNetworkSystemClock3nowEv) { RET(now_posix()); }
 
-/* (longshot) nn::socket::detail::Poll(pollfd* fds, unsigned long n, int timeout_ms): offline, no descriptor is ever
-   ready. The game's gRPC poll engine (nn.npln.GrpcDispatcher) calls it through a function pointer, past the socket
+/* (longshot) nn::socket::detail::Poll(pollfd* fds, unsigned long n, int timeout_ms): offline, no descriptor but an event's
+   (nn_socket.c) is ever ready. The game's gRPC poll engine (nn.npln.GrpcDispatcher) calls it through a function pointer, past the socket
    imports the runtime stubs, and the SDK's own Poll aborted on the uninitialized socket layer. It waits out the
    timeout (an infinite one in 50 ms steps, which the poll loop takes as a spurious wake) and reports a timeout. */
+int hos_event_fds_poll(uint64_t fds, uint64_t n, int wait_ms);   /* nn_socket.c */
 static void socket_poll(Ctx *c) {
     const uint64_t fds = ARG(0), n = ARG(1);
     const int timeout = (int)ARG(2);
     const uint64_t m = n < 4096 ? n : 4096;
-    if (fds && hos_guest_range(fds, 8 * m))   /* (longshot: the descriptors in guest memory) */
-        for (uint64_t i = 0; i < m; i++) *(uint16_t *)GP(fds + 8 * i + 6) = 0;   /* revents */
-    if (timeout != 0) {
-        const int away = hos_vcore_away();
-        hos_sleep_ns((int64_t)(timeout < 0 || timeout > 50 ? 50 : timeout) * 1000000);
-        if (away) hos_vcore_back();
-    }
-    RET(0);
+    const int there = fds && hos_guest_range(fds, 8 * m);   /* (longshot: the descriptors in guest memory) */
+    const int away = timeout != 0 && hos_vcore_away();
+    const int ready = hos_event_fds_poll(fds, there ? m : 0, timeout < 0 || timeout > 50 ? 50 : timeout);
+    if (away) hos_vcore_back();
+    RET(ready);
 }
 HLE(_ZN2nn6socket6detail4PollEP6pollfdmi) { socket_poll(c); }
 HLE(_ZN2nn6socket6detail4PollEPNS0_6PollFdEmi) { socket_poll(c); }
+HLE(_ZN2nn6socket4PollEP6pollfdmi) { socket_poll(c); }   /* (the rest of the socket layer: nn_socket.c) */
 
 /* (longshot) nn::crypto::GenerateCryptographicallyRandomBytes(void* out, size_t n): the host's own random bytes. The
    SDK fetches them from the csrng service over HIPC, which the runtime does not serve (sm: answers empty), and
@@ -507,6 +513,14 @@ HLE(_ZN2nn7account12ListAllUsersEPiPNS0_3UidEi) {
     if (ARG(0)) G32(ARG(0)) = (uint32_t)n;
     RET(0);
 }
+/* ShowUserSelector(Uid*, UserSelectionSettings const&) -> Result: the console's "who is playing?" screen; the one user is */
+HLE(_ZN2nn7account16ShowUserSelectorEPNS0_3UidERKNS0_21UserSelectionSettingsE) {
+    G64(ARG(0)) = user_uid[0];
+    G64(ARG(0) + 8) = user_uid[1];
+    RET(0);
+}
+/* ListOpenUsers(int* count, Uid* out, int max) -> Result */
+HLE(_ZN2nn7account13ListOpenUsersEPiPNS0_3UidEi) { imp__ZN2nn7account12ListAllUsersEPiPNS0_3UidEi(c); }
 /* OpenUser(UserHandle*, Uid const&) -> Result */
 HLE(_ZN2nn7account8OpenUserEPNS0_10UserHandleERKNS0_3UidE) {
     G64(ARG(0)) = G64(ARG(1));

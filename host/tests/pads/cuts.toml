@@ -397,3 +397,12 @@ replace = [["    return age >= 0 && age <= 100000000;", "    return age <= 10000
 [[headset_pad_glue.mutant]]
 name = "the pose's time not handed out"
 replace = [["*hand_out = hand, *pose_ns = p.time_ns;", "*hand_out = hand;"]]
+
+# (GetNpadState, GetSixAxisSensorState: one state, read as the calls for several do)
+[hid_newest_state]
+source = "host/nn_hid.c"
+block = "static void newest_state("
+
+[[hid_newest_state.mutant]]
+name = "the id left where the count goes"
+replace = [["ARG(2) = ARG(1), ARG(1) = 1;", "ARG(2) = 1;"]]
