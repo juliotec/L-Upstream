@@ -9,8 +9,8 @@
 constexpr uint32_t kControlSize = 216;
 struct Code { bool ok = false; uint64_t key = 0; uint8_t source_byte = 0; std::array<uint8_t, kControlSize> control{}; };
 struct nvn_stage_data { uint64_t control, data; };
-struct GuestProgram { uint64_t serial; uint32_t nstage; nvn_stage_data sd[6]; };
-struct NvnState { GuestProgram prog; };
+struct nvn_prog { uint64_t serial; uint32_t nstage; nvn_stage_data sd[6]; };
+struct NvnState { nvn_prog prog; };
 struct Program { bool failed = false; std::atomic<bool> ready{false}; };
 struct { bool native_mma = false; } dev;
 int guest_read(uint64_t p, void* out, uint64_t n);
@@ -47,6 +47,10 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t) 
 
 bool kept_codes(uint64_t, std::vector<SharedCode>&) { return false; }   // (HOS_NVN_PROG_KEEP's released programs: none here)
 
+struct JoinedPart { nvn_prog prog; uint32_t stages; };   // (split_program.h's: whole programs here, so none of these does anything)
+struct { std::vector<JoinedPart> parts(uint64_t) const { return {}; } } joined_programs;
+void add_taken(std::vector<SharedCode>&, const std::vector<SharedCode>&, uint32_t) {}
+
 #include "cut/live_codes_of.inc"
 
 std::function<void()> pending;
@@ -62,7 +66,7 @@ void defer_graphics(const NvnState& s, Program* raw) {
 
 #include "cut/live_stage_array.inc"
 
-    stage_code[0] = codes_of(s).front();
+    stage_code[0] = codes_of(s.prog).front();
 
 #include "cut/live_job.inc"
 
@@ -73,7 +77,7 @@ static int fixture_main(int argc, char** argv) {
     guest.ctl[0]=1;
     auto draw=[](uint64_t serial) {
         NvnState s{}; s.prog={serial,1,{{serial*2+1,serial*2+2}}};
-        return codes_of(s).size();
+        return codes_of(s.prog).size();
     };
     if (argc==2) {
         NEED(draw(1)==1 && draw(2)==1 && calls==2);

@@ -59,7 +59,10 @@ uint64_t fx_pushed, fx_replayed;
 void rx_nvn_submit(const uint64_t *h, int n) { fx_push(h, n); }
 void rx_nvn_submit_q(const uint64_t *h, int n, uint64_t queue) { (void)queue; rx_nvn_submit(h, n); }
 uint64_t rx_nvn_pushed(void) { return fx_pushed; }
+uint64_t rx_nvn_fence(void) { return fx_pushed; }   /* (syncs: fence_sync.c) */
+uint64_t rx_nvn_fence_q(uint64_t queue) { (void)queue; return fx_pushed; }
 uint64_t rx_nvn_replayed(void) { return fx_replayed; }
+int rx_nvn_wait(uint64_t fence, uint64_t timeout_ns) { (void)timeout_ns; return fence <= fx_replayed; }
 void program_released_locked_c(const nvn_prog *p);   /* (the renderer's nvn_program_released: replay.cpp) */
 void rx_nvn_program_released(const nvn_prog *p) { program_released_locked_c(p); }
 void rx_nvn_program_created(const nvn_prog *p) { (void)p; }

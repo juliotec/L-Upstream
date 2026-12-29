@@ -36,7 +36,7 @@ struct Program { VkPipelineLayout layout = 1; };
 struct Targets { Texture* depth = nullptr; int n = 0; };
 struct nvn_tex { struct { int format = 0, samples = 0, target = 0; } d; uint64_t gpu = 0; };
 struct nvn_view {
-    bool set_levels = false, set_layers = false, set_format = false, set_target = false, set_swizzle = false;
+    bool set_levels = false, set_layers = false, set_format = false, set_target = false, set_swizzle = false, stencil = false;
     int base_level = 0, nlevels = 0, target = 0, min_layer = 0, nlayers = 0, format = 0, swz[4]{};
 };
 struct nvn_p_set_rt { int n = 0; const nvn_tex* color[8]{}; const nvn_tex* depth = nullptr; bool has_cview[8]{}, has_dview = false; nvn_view cview[8]{}, dview; };

@@ -16,6 +16,7 @@
 #include <unordered_set>
 #include "rx_nvn.h"
 #include "longshot_env.h"
+#include "../../../gpu/vk/split_program.h"
 
 extern "C" {
 void fx_open(void);
@@ -46,6 +47,13 @@ void fx_go_on(void);
 long fx_lock_waits(void);
 void fx_yield(void) { std::this_thread::yield(); }
 void fx_present(void);
+uint64_t fx_recording_syncs(int n);
+int fx_sync_fenced(int i);
+int fx_sync_done(int i);
+extern uint64_t fx_gpu;
+uint64_t fx_sync_position(int i);
+void fx_queue_fence(int i);
+extern void (*fx_sync_then)(void);
 void fx_bufs(uint64_t k);
 void fx_call(uint64_t h, void (*during)(void));
 int fx_slots_taken(void);
@@ -104,8 +112,11 @@ struct State {
     uint64_t bind_gen = 0;
     uint64_t tex[kNvnStages][32]{}, sep_tex[kNvnStages][128]{}, samp[kNvnStages][128]{}, img[kNvnStages][32]{};
     uint64_t tex_gen[kNvnStages]{};
+    lsvk::SplitProgram split;
     NVNbufferRange bufs[2]{};   // (the fixture's: the deferred ranges as the replay found them in the record)
 };
+using NvnState = State;
+using lsvk::SplitProgram;
 static void occ_take(State &, DrawArgs &) {}
 static void draw(int, State &s, const DrawArgs &d) {
     if (s.draws < 4) s.args[s.draws] = d;
@@ -655,6 +666,93 @@ int submit_own_case(const char *k) {
         for (uint64_t i = 1; i < 4; i++) own(replay_job(i), 2, "a later submission");
         CHECK(fx_live(r), "FAIL: the game's recording was let go");
         if (!fails) std::printf("PASS: %s: the recording is resolved in place again once its own submission was replayed\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "syncs")) {   // (HOS_NVN_HOLD=1 or not: many syncs fenced in one submission)
+        fx_submit(fx_recording_syncs(200));
+        for (int i = 0; i < 200; i++)
+            CHECK(fx_sync_fenced(i) && fx_sync_position(i) == 1, "FAIL: own sync: sync %d of the submission's 200 waits for %llu, 1 "
+                  "wanted", i, (unsigned long long)fx_sync_position(i));
+        CHECK(!fx_sync_fenced(200), "FAIL: own sync: a sync the submission does not fence is fenced");
+        if (!fails) std::printf("PASS: %s: each sync a submission fences waits for it\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-sync") || !std::strcmp(k, "held-sync-queue")) {   // (HOS_NVN_HOLD=1)
+        // (another thread's flush, stopped right after its push: the submission is pushed, and what is held is not cleared yet)
+        static std::atomic<bool> pushed{false}, go{false};
+        static std::thread flush;
+        static const auto flushing = [] {
+            fx_pushed_then = [] {
+                pushed = true;
+                while (!go) std::this_thread::yield();
+            };
+            flush = std::thread([] { fx_flush(); });
+            while (!pushed) std::this_thread::yield();
+        };
+        if (!std::strcmp(k, "held-sync")) {   // (between the submit's hold and its syncs' fence)
+            fx_sync_then = [] { flushing(); };
+            fx_submit(fx_recording_syncs(1));
+        } else {   // (while the queue is fenced: the fence waits for the flush, which goes on then)
+            fx_submit(fx_recording_syncs(0));
+            flushing();
+            fx_before_hold([] { go = true; });
+            fx_queue_fence(0);
+        }
+        CHECK(pushed, "FAIL: no flush came in between");
+        go = true;
+        if (flush.joinable()) flush.join();
+        const uint64_t at = fx_sync_position(0);
+        CHECK(fx_pushed == 1 && at == 1, "FAIL: own sync: the sync waits for submission %llu, %llu pushed: its own is the first",
+              (unsigned long long)at, (unsigned long long)fx_pushed);
+        if (!fails) std::printf("PASS: %s: a sync fenced while another thread flushes waits for its submission\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-sync-late")) {   // (HOS_NVN_HOLD=1)
+        fx_submit(fx_recording_syncs(1));
+        fx_present();   // (another thread's push before the flush: the held submission comes after it)
+        const uint64_t at = fx_sync_position(0);   // (the wait flushes it)
+        CHECK(fx_pushed == 2 && at == 2, "FAIL: own sync: the sync waits for submission %llu of %llu, its own is the second",
+              (unsigned long long)at, (unsigned long long)fx_pushed);
+        fx_submit(fx_recording_syncs(0));
+        fx_flush();
+        CHECK(fx_sync_position(0) == 2, "FAIL: own sync: a later flush moved the sync to %llu", (unsigned long long)fx_sync_position(0));
+        if (!fails) std::printf("PASS: %s: a sync waits for its own submission, not for a push before it\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-sync-old")) {   // (HOS_NVN_HOLD=1: more flushes than the ring first holds, 64)
+        // (each submission is a flush of its own. The GPU passes the first alone, and the replay goes on: the later ones wait)
+        const uint64_t none = fx_recording_syncs(0), marked = fx_recording_syncs(0);
+        fx_gpu = 0;
+        const auto flush_of = [](uint64_t h) { fx_submit(h), fx_flush(), fx_replayed = fx_pushed; };
+        flush_of(fx_recording_syncs(1));   // (sync 0's: submission 1)
+        flush_of(marked);
+        fx_submit(none), fx_queue_fence(1), fx_flush(), fx_replayed = fx_pushed;   // (the queue's fence, sync 1: submission 3)
+        CHECK(!fx_sync_done(0) && !fx_sync_done(1), "FAIL: own sync: a sync is signalled before the GPU passed anything");
+        fx_gpu = 1;
+        CHECK(fx_sync_done(0) && !fx_sync_done(1), "FAIL: own sync: the GPU passed the first submission alone, the syncs answer %d %d",
+              fx_sync_done(0), fx_sync_done(1));
+        for (int i = 0; i < 300; i++) {
+            flush_of(none);
+            CHECK(fx_sync_done(0), "FAIL: own sync: a sync that was signalled is not any more, %d flushes later", i + 3);
+            CHECK(!fx_sync_done(1) && fx_sync_position(1) == 3, "FAIL: own sync: a sync of submission 3 waits for %llu, %d flushes "
+                  "later, and answers %d with the GPU at 1", (unsigned long long)fx_sync_position(1), i + 1, fx_sync_done(1));
+            const uint64_t at = fx_mark_position(marked);
+            CHECK(at == 2, "FAIL: own copy: a recording's mark says submission %llu, %d flushes after its own, the second",
+                  (unsigned long long)at, i + 2);
+            if (fails) return 1;
+        }
+        fx_gpu = 3;
+        CHECK(fx_sync_done(1), "FAIL: own sync: the GPU passed the sync's submission, and it is not signalled");
+        fx_gpu = 200;   // (what the GPU passed leaves the ring; nothing already signalled comes back)
+        for (int i = 0; i < 300; i++) {
+            flush_of(none);
+            CHECK(fx_sync_done(0) && fx_sync_done(1), "FAIL: own sync: a sync that was signalled is not any more: %d %d",
+                  fx_sync_done(0), fx_sync_done(1));
+            if (fails) return 1;
+        }
+        CHECK(fx_mark_position(marked) <= 2, "FAIL: own copy: the mark of a submission long passed says %llu",
+              (unsigned long long)fx_mark_position(marked));
+        if (!fails) std::printf("PASS: %s: a sync waits for its own flush however many come after it\n", k);
         return fails ? 1 : 0;
     }
     if (!std::strcmp(k, "held-settle")) {   // (HOS_NVN_HOLD=1)

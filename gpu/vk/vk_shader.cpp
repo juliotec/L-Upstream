@@ -583,6 +583,7 @@ bool handle_is_integer(uint32_t handle) {
     bool has_view = false;
     if (!handle || !texture_of((int)(handle & 0xFFFFF), &t, &v, &has_view)) return false;
     const VkFormat f = vk_format(has_view && v.set_format ? v.format : t.d.format).format;
+    if (has_view && v.stencil && has_stencil(f)) return true;   // (the stencil plane alone)
     switch (f) {
     case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT:
     case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT:
@@ -1643,15 +1644,20 @@ const Shader::Profile& profile_graphics(VkShaderStageFlags stage) {
     return !forced && pins_32(stage) ? pinned : profile();
 }
 
-const std::vector<SharedCode>& codes_of(const NvnState& s) {
-    auto& v = codes[s.prog.serial];
-    if (v.empty() && !kept_codes(s.prog.serial, v)) {
+const std::vector<SharedCode>& codes_of(const nvn_prog& prog) {
+    auto& v = codes[prog.serial];
+    if (v.empty())   // (a program bound a stage at a time: its parts' code, of the stages the draw takes from each)
+        if (const auto parts = joined_programs.parts(prog.serial); !parts.empty()) {
+            for (const auto& part : parts) add_taken(v, codes_of(part.prog), part.stages);
+            return v;
+        }
+    if (v.empty() && !kept_codes(prog.serial, v)) {
         std::vector<StageBytes> read;
-        for (uint32_t i = 0; i < s.prog.nstage && i < 6; i++)
-            if (StageBytes b; read_stage_bytes(s.prog.sd[i], b, host->gpu_read)) read.push_back(std::move(b));
+        for (uint32_t i = 0; i < prog.nstage && i < 6; i++)
+            if (StageBytes b; read_stage_bytes(prog.sd[i], b, host->gpu_read)) read.push_back(std::move(b));
         // (released during that read, on the game's thread: the game may have written the memory since; the bytes read at
         // the release, then, and nothing lowered or dumped from this read)
-        if (!kept_codes(s.prog.serial, v))
+        if (!kept_codes(prog.serial, v))
             for (StageBytes& b : read)
                 if (auto code = lower_stage(std::move(b))) v.push_back(std::move(code));
     }
@@ -1680,7 +1686,7 @@ bool kept_code_heads(uint64_t serial, std::vector<SharedCode>& v) {   // (shader
     }
     return true;
 }
-const std::vector<SharedCode>& codes_head_of(const NvnState& s) {
+const std::vector<SharedCode>& codes_head_of(const nvn_prog& prog) {
     auto env_active = [](const char* name, bool dash_off = false) {
         const char* v = getenv(name);
         return v && *v && (!dash_off || std::strcmp(v, "-") != 0);
@@ -1688,14 +1694,19 @@ const std::vector<SharedCode>& codes_head_of(const NvnState& s) {
     static const bool need_full = env_active("RX_VK_DUMP_STAGES") || env_active("RX_VK_DUMP_NATIVE") ||
                                   env_active("RX_VK_REJECT_STAGES") || env_active("RX_VK_REJECT_KEYS", true) ||
                                   env_active("RX_VK_LOWER_SKIP");
-    if (need_full) return codes_of(s);
-    if (const auto it = codes.find(s.prog.serial); it != codes.end() && !it->second.empty()) return it->second;
-    auto& v = code_heads[s.prog.serial];
-    if (v.empty() && !kept_code_heads(s.prog.serial, v) && !created_code_heads(s.prog.serial, v)) {
+    if (need_full) return codes_of(prog);
+    if (const auto it = codes.find(prog.serial); it != codes.end() && !it->second.empty()) return it->second;
+    auto& v = code_heads[prog.serial];
+    if (v.empty())
+        if (const auto parts = joined_programs.parts(prog.serial); !parts.empty()) {
+            for (const auto& part : parts) add_taken(v, codes_head_of(part.prog), part.stages);
+            return v;
+        }
+    if (v.empty() && !kept_code_heads(prog.serial, v) && !created_code_heads(prog.serial, v)) {
         std::vector<SharedCode> read;
-        for (uint32_t i = 0; i < s.prog.nstage && i < 6; i++)
-            if (Code c = read_code_head(s.prog.sd[i]); c.ok) read.push_back(std::make_shared<const Code>(std::move(c)));
-        if (!kept_code_heads(s.prog.serial, v)) v = std::move(read);
+        for (uint32_t i = 0; i < prog.nstage && i < 6; i++)
+            if (Code c = read_code_head(prog.sd[i]); c.ok) read.push_back(std::make_shared<const Code>(std::move(c)));
+        if (!kept_code_heads(prog.serial, v)) v = std::move(read);
     }
     return v;
 }
@@ -2848,7 +2859,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
 /// there are two) and mesh programs; a header-only stage, its per-primitive outputs (shader_lock held)
 const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[8], bool actor_turf) {
     if (!dev.mesh_shader && !dev.mesh_fallback) return nullptr;
-    const auto& cs = codes_head_of(s);
+    const auto& cs = codes_head_of(s.prog);
     SharedCode fsc, prim, task, mesh;
     for (const auto& c : cs) {
         if (c->header_only) prim = c;
@@ -2875,7 +2886,7 @@ const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[
     }
     // (cache miss: lower stage code only when translation is actually needed; recompute identity if lowering dropped a stage)
     fsc.reset(), prim.reset(), task.reset(), mesh.reset();
-    for (const auto& c : codes_of(s)) {
+    for (const auto& c : codes_of(s.prog)) {
         if (c->header_only) prim = c;
         else if (c->stage == 6) task = c;
         else if (c->stage == 7) mesh = c;
@@ -2989,7 +3000,7 @@ std::string program_code_keys(const NvnState& s) {
     std::string out;
     if (!s.has_prog) return out;
     std::lock_guard lk(shader_mu);
-    for (const auto& c : codes_head_of(s)) {
+    for (const auto& c : codes_head_of(s.prog)) {
         char b[40];
         snprintf(b, sizeof b, " %u:%016llx", c->stage, (unsigned long long)c->key);
         out += b;
@@ -3001,7 +3012,7 @@ std::string program_code_keys(const NvnState& s) {
 uint64_t compute_code_key(const NvnState& s) {
     if (!s.has_prog) return 0;
     std::lock_guard lk(shader_mu);
-    for (const auto& c : codes_head_of(s))
+    for (const auto& c : codes_head_of(s.prog))
         if (c->stage == 5 && !c->header_only) return c->key;
     return 0;
 }
@@ -3171,7 +3182,7 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
     PROF_EXACT();   // (the picks' slow path: a translation, a cache read; PROF_PROGRAM samples the rest)
     const bool compute = kind == ProgramKind::Compute;
     std::lock_guard lk(shader_mu);
-    const auto& cs = codes_head_of(s);
+    const auto& cs = codes_head_of(s.prog);
     SharedCode stage_code[8];
     for (const auto& c : cs)
         if (!c->header_only) stage_code[c->stage] = c;
@@ -3198,7 +3209,7 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
     }
     // (cache miss: lower stage code only when translation is actually needed; recompute identity if lowering dropped a stage)
     for (auto& sc : stage_code) sc.reset();
-    for (const auto& c : codes_of(s))
+    for (const auto& c : codes_of(s.prog))
         if (!c->header_only) stage_code[c->stage] = c;
     if (compute ? !stage_code[5] : !stage_code[0]) return nullptr;
     auto lowered_curve = compute ? nullptr : curve_for(stage_code[1].get());
@@ -3286,7 +3297,7 @@ const Program* program_segmented(const NvnState& s, const Program& plain, const 
     for (auto& p : variants)   // (made here under the lock, so ready; one that did not translate stays failed)
         if (p->seg.hash == seg.hash && p->variant == variant && p->seg.entries == seg.entries) return p->failed ? nullptr : p.get();
     // (the stages' codes as program_pick and mesh_program_locked find them for this state, which must be plain's)
-    const std::vector<SharedCode>& cs = codes_of(s);
+    const std::vector<SharedCode>& cs = codes_of(s.prog);
     const bool mesh = plain.mesh || plain.fallback;
     const Code* stage_code[8]{};
     const Code *prim = nullptr, *task = nullptr, *mesh_code = nullptr, *fsc = nullptr;
@@ -3910,15 +3921,17 @@ void program_released(const nvn_prog* p) {
     if (!p) return;
     std::lock_guard lk(shader_mu);
     code_heads.erase(p->serial);
+    for (const uint64_t joined : joined_programs.with(p->serial)) codes.erase(joined), code_heads.erase(joined);
     const auto it = codes.find(p->serial);
-    if (it == codes.end()) return;
     bool held;
     {   // (kept: the code the draws before the release made, for those after it)
         std::lock_guard kl(kept_mu);
         const auto k = kept.find(p->serial);
         held = k != kept.end();
-        if (k != kept.end() && k->second.lowered.empty()) k->second.lowered = it->second;
+        if (it != codes.end() && held && k->second.lowered.empty()) k->second.lowered = it->second;
     }
+    if (!held) joined_programs.forget(p->serial);
+    if (it == codes.end()) return;
     if (held) cs_layout_forget(p->serial);   // (its compute layout from here on: that code's control section, kept_control)
     codes.erase(it);
 }
@@ -3978,6 +3991,9 @@ KeptDropped program_kept_drop(bool (*bound)(uint64_t serial)) {
         d.programs++, d.bytes += it->second.size;
         codes.erase(it->first);
         code_heads.erase(it->first);
+        // (drawn after the release too, from the kept code: what they were joined into has that code again)
+        for (const uint64_t joined : joined_programs.with(it->first)) codes.erase(joined), code_heads.erase(joined);
+        joined_programs.forget(it->first);
         it = kept.erase(it);
     }
     d.now = kept.size();

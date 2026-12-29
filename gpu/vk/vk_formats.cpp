@@ -136,7 +136,9 @@ VkFormatInfo vk_format(int nvn_format) {
     case NVN_FORMAT_RGB10A2UI: return {VK_FORMAT_A2B10G10R10_UINT_PACK32, false, 1, 1};
     case NVN_FORMAT_R11G11B10F: return {VK_FORMAT_B10G11R11_UFLOAT_PACK32, false, 1, 1};
     case NVN_FORMAT_RGB9E5F: return {VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, false, 1, 1};
+    case NVN_FORMAT_RGB_DXT1:   // (its alpha is one: sampled_swizzle)
     case NVN_FORMAT_RGBA_DXT1: return {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, false, 1, 1};
+    case NVN_FORMAT_RGB_DXT1_SRGB:   // (its alpha is one: sampled_swizzle)
     case NVN_FORMAT_RGBA_DXT1_SRGB: return {VK_FORMAT_BC1_RGBA_SRGB_BLOCK, false, 1, 1};
     case NVN_FORMAT_RGBA_DXT3: return {VK_FORMAT_BC2_UNORM_BLOCK, false, 1, 1};
     case NVN_FORMAT_RGBA_DXT3_SRGB: return {VK_FORMAT_BC2_SRGB_BLOCK, false, 1, 1};

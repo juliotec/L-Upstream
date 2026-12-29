@@ -325,6 +325,7 @@ parts = [{between = ["struct DescBound {", "int64_t st_desc_slotgen_saves;"]}, {
 [part_walk]
 source = "gpu/vk/vk_replay.cpp"
 parts = [{block = "OccRun occ_close(NvnState& s, bool samples_passed) {"}, {block = "bool occ_all() {"}, {block = "void occ_take(NvnState& s, DrawArgs& da"},
+         {block = "template <class Gens>\nvoid work_program("},
          {between = ["template <bool kReal, class Gens, class Cond>", "\n// ---- the part plan (RX_VK_PART_PLAN): a walk"]},
          {between = ["struct PlanCut {", "/// (longshot) An operation's guest buffers, before it binds"]},
          {between = ["/// (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h) The ops", "\n// (longshot) RX_VK_DRAW_AHEAD (ahead.h): the helper thread."]},

@@ -90,7 +90,7 @@ typedef struct {
 } nvn_tex;
 /* TOTK reserves 16 bytes for a view on its stack (main+0x823398): packed */
 typedef struct {
-    uint8_t set_levels : 1, set_layers : 1, set_format : 1, set_target : 1, set_swizzle : 1, pad0 : 3;
+    uint8_t set_levels : 1, set_layers : 1, set_format : 1, set_target : 1, set_swizzle : 1, stencil : 1, pad0 : 2;   /* stencil: samples a depth-stencil texture's stencil plane */
     uint8_t base_level, nlevels, target; uint16_t min_layer, nlayers; uint16_t format; uint8_t swz[4]; uint8_t pad1[2];
 } nvn_view;
 NVN_STATIC_ASSERT(sizeof(nvn_view) == 16, "NVNtextureView is 16 bytes in TOTK's NVN");
@@ -107,6 +107,7 @@ typedef struct { uint64_t data, control; } nvn_stage_data;
 typedef struct { uint32_t magic, nstage; nvn_stage_data sd[6]; uint64_t serial; } nvn_prog;
 
 typedef struct { uint32_t magic, fenced; uint64_t fence; } nvn_sync;
+typedef struct { uint64_t sync; } nvn_p_fence_sync;   /* (a guest address: used at the submit) */
 typedef struct { const nvn_pool *pool; int64_t off; } nvn_event_builder;
 typedef struct { uint32_t magic; uint64_t gpu; } nvn_event;   /* gpu: the 32-bit value's address */
 
@@ -169,6 +170,7 @@ enum {
     NOP_PUSH_CONST,                             /* (longshot: nvnCommandBufferPushComputeConstants, PushGraphicsConstants) */
     NOP_CLEAR_BUF,                              /* (longshot: nvnCommandBufferClearBuffer) */
     NOP_DISCARD,                                /* (longshot, PerfInstr: nvnCommandBufferDiscard*, recorded only with RX_VK_PERF_LINES; counted, nothing done) */
+    NOP_FENCE_SYNC,                             /* (nvnCommandBufferFenceSync: the submit reads it, nothing for the replay to do) */
     NOP_COUNT_
 };
 typedef struct { int32_t n; const nvn_tex *color[8]; nvn_view cview[8]; uint8_t has_cview[8]; const nvn_tex *depth; nvn_view dview; uint8_t has_dview; } nvn_p_set_rt;

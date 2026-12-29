@@ -39,6 +39,7 @@ ls_test(same_bind SOURCES same_bind.cpp CUTS same_bind WARN)
 ls_test(push_area SOURCES push_area.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(push_draws SOURCES push_draws.cpp CUTS part_occ_report part_payload pd_apply_state pd_desc_bound INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function WARN)
+ls_test(split_program SOURCES split_program.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(split_ub_flush SOURCES split_ub_flush.cpp CUTS split_ub_decision NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk")
 ls_test(skip_tail_wait SOURCES skip_tail_wait.cpp NO_DOCTEST CUTS skip_tail_before_draw skip_tail_note skip_tail_on skip_tail_wait
         FLAGS -O1 -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter WARN)

@@ -55,6 +55,8 @@ TEST_CASE("a released program keeps its code for the recordings that bind it, an
         {"evicted", {}, nullptr},
         {"evicted", {{"HOS_NVN_PROG_KEEP", "0"}}, "code"},
         {"dump", {{"RX_VK_DUMP_STAGES", "@DUMP@"}}, nullptr},
+        {"joined", {}, nullptr},
+        {"joined_drop", {}, nullptr},
         {"unbound", {}, nullptr},
         {"unbound", {{"HOS_NVN_PROG_KEEP", "0"}}, nullptr},
         {"abandoned", {}, nullptr},

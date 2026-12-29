@@ -114,7 +114,7 @@ TEST_CASE("the cache's stamp: the translator's and the format, and the cache's r
     const std::string rs = read_repo_file("builder/crates/build-compile/src/generated/shader_stamp.rs");
     CHECK(src_has(read_repo_file("builder/crates/build-compile/src/plan.rs"), "-DLONGSHOT_SHADER_STAMP=0x{}ull"));
     std::smatch m;
-    REQUIRE(std::regex_search(rs, m, std::regex(R"(const FILES: \[&str; \d+\] = \[([^\]]*)\];)")));
+    REQUIRE(std::regex_search(rs, m, std::regex(R"(const FILES: \[&str; \d+\] =\s+\[([^\]]*)\];)")));
     const std::string files = m[1];
     CHECK(src_has(files, "\"vk_shader.cpp\""));
     CHECK_FALSE(src_has(files, "vk_progcache"));

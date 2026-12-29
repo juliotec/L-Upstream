@@ -33,7 +33,7 @@ struct Texture {
 struct nvn_texdesc { unsigned swizzle_r=0, swizzle_g=1, swizzle_b=2, swizzle_a=3; int format=42; };
 struct nvn_tex { nvn_texdesc d; };
 struct nvn_view {
-    bool set_levels=false, set_layers=false, set_swizzle=false;
+    bool set_levels=false, set_layers=false, set_swizzle=false, stencil=false;
     uint32_t base_level=0, nlevels=0, min_layer=0, nlayers=0; unsigned swz[4]{0,1,2,3};
 };
 enum class ViewUse { Sample, Attachment, Storage };

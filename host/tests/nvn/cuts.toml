@@ -31,6 +31,7 @@ parts = [
   {block = "NV(nvnCommandBufferCopyCommands) {"},
   {block = "static void *rec(nvn_cmd *o, uint32_t op, size_t payload) {"},
   {between = ["#define REC(o, OP, T)", "\n"]},
+  {block = "NV(nvnCommandBufferFenceSync) {"},
   {between = ["#define RECN(o, OP, T, ARR, N)", "\n"]},
   {between = ["static _Thread_local uint64_t pause_header_frame", "/* HOS_NVN_WATCH_DRAW="]},
   {between = ["static void draw_idx(", "NV(nvnCommandBufferDispatchCompute)"]},
@@ -48,6 +49,14 @@ parts = [
 [[nvn_own_host.mutant]]
 name = "breaks release-resolving, release-called: the free ignores the copies being read"
 replace = [["copy_being_read(copy_reading, nreading, dead[i].p) ? ~0ull", "0 ? ~0ull"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-sync: a submission's syncs fenced by what is pushed and held once its lock is let go"
+replace = [["    fence_syncs(&syncs, flush);", "    (void)flush, fence_syncs(&syncs, held_count() ? rx_nvn_fence() + held_count() : rx_nvn_fence());"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-sync-queue: a queue's fence counts what is pushed and what is held apart"
+replace = [["    if (__atomic_load_n(&nheld, __ATOMIC_ACQUIRE)) {\n        Acq", "    if (held_count()) return rx_nvn_fence() + held_count();\n    if (0) {\n        Acq"]]
 
 [[nvn_own_host.mutant]]
 name = "breaks release-called: inline_recording names no copy"
@@ -202,12 +211,24 @@ name = "breaks settle: if (made[i] == 1) continue;   /* (a copy's: its recording
 replace = [["        if (made[i] == 1) continue;   /* (a copy's: its recording is not read again after the push) */\n", "        __atomic_store_n(&((copy_prefix *)(uintptr_t)own[i] - 1)->queued, to, __ATOMIC_RELEASE);\n        continue;\n"]]
 
 [[nvn_own_host.mutant]]
-name = "breaks held-settle: return g < done ?"
-replace = [["return g < done ?", "return 0 ?"]]
+name = "breaks held-settle: a flush done is never known"
+replace = [["if (g >= __atomic_load_n(&held_gen, __ATOMIC_SEQ_CST)) return ~0ull;", "return ~0ull;"]]
 
 [[nvn_own_host.mutant]]
-name = "breaks held-behind: const uint64_t at = done - g > HELD_RING ? done - HELD_RING "
-replace = [["const uint64_t at = done - g > HELD_RING ? done - HELD_RING : g;", "const uint64_t at = done - 1;"]]
+name = "breaks held-behind: a mark reads the last flush's end"
+replace = [["&r->after[g % r->cap], __ATOMIC_SEQ_CST);\n        /*", "&r->after[(held_gen - 1) % r->cap], __ATOMIC_SEQ_CST);\n        /*"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-sync-old: past the ring a mark reads the oldest flush kept, whose work may wait"
+replace = [["__ATOMIC_SEQ_CST) ? 1 : at;", "__ATOMIC_SEQ_CST) ? r->after[held_first % r->cap] : at;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-sync-old: a flush leaves the ring before the GPU has passed it"
+replace = [["if (rx_nvn_replayed() >= oldest && rx_nvn_wait(oldest, 0)) {", "if (oldest) {"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-sync-old: a flush leaves the ring once replayed, before the GPU has passed it"
+replace = [["if (rx_nvn_replayed() >= oldest && rx_nvn_wait(oldest, 0)) {", "if (rx_nvn_replayed() >= oldest) {"]]
 
 [[nvn_own_host.mutant]]
 name = "breaks program: nvn_cmd *o = CB(P(0));"
@@ -224,8 +245,8 @@ name = "breaks program-released: if (bound_now(it->first)) ++it;"
 replace = [["if (bound_now(it->first)) ++it;", "if (0) ++it;"]]
 
 [[nvn_own_replay_head.mutant]]
-name = "breaks program-released: return s.has_prog && s.prog.serial == serial;"
-replace = [["return s.has_prog && s.prog.serial == serial;", "return s.prog.serial == serial;"]]
+name = "breaks program-released: return (s.has_prog && s.prog.serial == serial)"
+replace = [["return (s.has_prog && s.prog.serial == serial)", "return (s.prog.serial == serial)"]]
 
 [[nvn_own_replay_head.mutant]]
 name = "breaks program: if (bound_now(p.serial)) rebound.emplace(p.serial, p);"
@@ -259,7 +280,7 @@ parts = [
 
 [[nvn_keep_types.mutant]]
 name = "filter_off fails on its own memory: uint32_t nprogs, cap_progs; SRWLOCK plock; } cmd_rec;"
-replace = [["uint32_t nprogs, cap_progs; SRWLOCK plock; } cmd_rec;", "uint32_t nprogs, cap_progs; uint64_t in_slot[64]; SRWLOCK plock; } cmd_rec;"]]
+replace = [["uint32_t nprogs, cap_progs, fences; SRWLOCK plock; } cmd_rec;", "uint32_t nprogs, cap_progs, fences; uint64_t in_slot[64]; SRWLOCK plock; } cmd_rec;"]]
 
 [nvn_keep_host]
 source = "host/nvn_native.c"
@@ -480,8 +501,12 @@ name = "reuse fails on its own code: bool kept_codes(uint64_t serial, std::vecto
 replace = [["bool kept_codes(uint64_t serial, std::vector<SharedCode>& v) {   // (shader_mu held)", "bool kept_codes(uint64_t serial, std::vector<SharedCode>& v) { return false;   // (shader_mu held)"]]
 
 [[nvn_keep_codes.mutant]]
+name = "joined fails on its own code: every stage of a joined program's parts"
+replace = [["add_taken(v, codes_of(part.prog), part.stages);", "add_taken(v, codes_of(part.prog), ~0u);"]]
+
+[[nvn_keep_codes.mutant]]
 name = "race fails on its own code: if (!kept_codes(s.prog.serial, v))"
-replace = [["        if (!kept_codes(s.prog.serial, v))\n", "        if (true)\n"]]
+replace = [["        if (!kept_codes(prog.serial, v))\n", "        if (true)\n"]]
 
 [[nvn_keep_codes.mutant]]
 name = "race fails on its own code: read.push_back(std::move(b));"
@@ -506,7 +531,7 @@ replace = [["if (!p || !host->nvn_program_bound(p->serial)) return r;", "if (!p)
 
 [[nvn_keep_released.mutant]]
 name = "drawn fails on its own code: k != kept.end() && k->second.lowered.empty()) k->second."
-replace = [["k != kept.end() && k->second.lowered.empty()) k->second.lowered = it->second;", "false) (void)0;"]]
+replace = [["held && k->second.lowered.empty()) k->second.lowered = it->second;", "false) (void)0;"]]
 
 [[nvn_keep_released.mutant]]
 name = "cs_torn fails on its own code: if (c && c->stage == stage) return std::memcpy(ctl, c->c"
@@ -551,6 +576,10 @@ replace = [["read_stage_bytes(p->sd[i], b, host->nvn_gpu_snapshot)", "read_stage
 [[nvn_keep_released.mutant]]
 name = "compute fails on its own code: for (const StageBytes& b : it->second.bytes) {"
 replace = [["    for (const StageBytes& b : it->second.bytes) {\n        uint16_t st = 0;", "    for (const StageBytes& b : std::vector<StageBytes>{}) {\n        uint16_t st = 0;"]]
+
+[[nvn_keep_released.mutant]]
+name = "joined_drop fails on its own memory: a joined program's code stays when its part's kept code goes"
+replace = [["        for (const uint64_t joined : joined_programs.with(it->first)) codes.erase(joined), code_heads.erase(joined);\n", ""]]
 
 [[nvn_keep_released.mutant]]
 name = "evicted fails on its own memory: codes.erase(it->first);"
@@ -653,7 +682,7 @@ replace = [["    if (from < 0) {", "    static int v_two = -1;\n    static long 
 # (#1515: a never-fenced sync returns FAILED, as on the console)
 [nvn_sync_wait]
 source = "host/nvn_native.c"
-block = "NV(nvnSyncWait)"
+parts = [{block = "static uint64_t sync_position("}, {block = "NV(nvnSyncWait)"}]
 
 [[nvn_sync_wait.mutant]]
 name = "a never-fenced sync returns TIMEOUT_EXPIRED instead of FAILED"
@@ -757,3 +786,16 @@ replace = [["            hos_writing(d, (size_t)k);\n            memcpy(d, s, k)
 [[nvn_gpu_write.mutant]]
 name = "a moved texture's own storage is announced"
 replace = [["        if (d != s || !rx_nvn_storage_moving_to(gpu, k)) {\n            hos_writing(d, (size_t)k);\n", "        hos_writing(d, (size_t)k);\n        if (d != s || !rx_nvn_storage_moving_to(gpu, k)) {\n"]]
+
+# (nvnCommandBufferFenceSync: what a submission's recordings fence)
+[nvn_fence_sync]
+source = "host/nvn_native.c"
+parts = [{block = "static void sync_fenced("}, {between = ["typedef struct { uint64_t *at; size_t n, cap; } sync_list;", "NV(nvnQueueFenceSync)"]}]
+
+[[nvn_fence_sync.mutant]]
+name = "a list that does not grow: past 64 syncs the game is stopped"
+replace = [["            if (l->n == l->cap) {", "            if (l->n == 64) exit(3);\n            if (l->n == l->cap) {"]]
+
+[[nvn_fence_sync.mutant]]
+name = "a second recording's syncs in the first's place"
+replace = [["l->at[l->n++] = f.sync;", "l->at[0] = f.sync, l->n++;"]]

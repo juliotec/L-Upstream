@@ -21,6 +21,8 @@ uint8_t *fx_mem;
 #define BUFS_G 0x5000ull
 #define PROG_G 0x6000ull   /* (the program object) */
 #define CTL_G 0x8000ull    /* (the recording's control memory: AddControlMemory over it releases the recording) */
+#define SYNC_G 0x40000ull   /* (the game's syncs) */
+void (*fx_sync_then)(void);   /* (a case's, once: another thread's, right before the submit's next write to a sync) */
 _Thread_local int fx_pause_here;   /* (a case's writer thread: its next read of the buffer array waits for fx_go) */
 volatile int fx_paused, fx_go;
 void fx_yield(void);
@@ -29,6 +31,10 @@ static void *hos_guest_range(uint64_t a, uint64_t n) {
         fx_pause_here = 0;
         __atomic_store_n(&fx_paused, 1, __ATOMIC_SEQ_CST);
         while (!__atomic_load_n(&fx_go, __ATOMIC_SEQ_CST)) fx_yield();
+    }
+    if (a >= SYNC_G && a < SYNC_G + 0x10000) {
+        void (*f)(void) = __atomic_exchange_n(&fx_sync_then, (void (*)(void))0, __ATOMIC_SEQ_CST);
+        if (f) f();
     }
     return a < WINDOW && n <= WINDOW - a ? fx_mem + a : NULL;
 }
@@ -83,13 +89,15 @@ static void fx_cas_at(const volatile void *p) {
 
 /* ---- the back end: submits queued; the fixture replays them when a case says (the render thread behind the game) ---- */
 typedef struct { int n; uint64_t h[64]; } fx_job_t;
-static fx_job_t fx_jobs[64];
+#define FX_JOBS 1024
+static fx_job_t fx_jobs[FX_JOBS];
 uint64_t fx_pushed, fx_replayed;
+uint64_t fx_gpu = ~0ull;   /* (a case's: the GPU passed this submission; ~0: whatever is replayed) */
 static SRWLOCK fx_push_lock = SRWLOCK_INIT;   /* (two threads' submits in a case) */
 void (*fx_pushed_then)(void);   /* (a case's, once: what another thread does right after a push, before the submit marks) */
 void rx_nvn_submit(const uint64_t *h, int n) {
     AcquireSRWLockExclusive(&fx_push_lock);
-    if (fx_pushed == 64) exit(4);
+    if (fx_pushed == FX_JOBS) exit(4);
     fx_jobs[fx_pushed].n = n;
     memcpy(fx_jobs[fx_pushed].h, h, 8 * (size_t)n);
     __atomic_store_n(&fx_pushed, fx_pushed + 1, __ATOMIC_RELEASE);
@@ -99,12 +107,15 @@ void rx_nvn_submit(const uint64_t *h, int n) {
 }
 void rx_nvn_submit_q(const uint64_t *h, int n, uint64_t queue) { (void)queue; rx_nvn_submit(h, n); }
 uint64_t rx_nvn_pushed(void) { return __atomic_load_n(&fx_pushed, __ATOMIC_ACQUIRE); }
+uint64_t rx_nvn_fence(void) { return rx_nvn_pushed(); }   /* (which syncs: fence_sync.c) */
+uint64_t rx_nvn_fence_q(uint64_t queue) { (void)queue; return rx_nvn_pushed(); }
 volatile LONG fx_replayed_locked;   /* (asked while resolve_lock was held: a case of one thread wants none) */
 uint64_t rx_nvn_replayed(void) {
     if (fx_watched && TryAcquireSRWLockExclusive(fx_watched)) ReleaseSRWLockExclusive(fx_watched);
     else if (fx_watched) __atomic_add_fetch(&fx_replayed_locked, 1, __ATOMIC_SEQ_CST);
     return fx_replayed;
 }
+int rx_nvn_wait(uint64_t fence, uint64_t timeout_ns) { (void)timeout_ns; return fence <= (fx_gpu == ~0ull ? fx_replayed : fx_gpu); }
 void (*fx_away)(void);   /* (a case's, once: another thread's submit, between a submission's resolve and its push) */
 static int hos_vcore_away(void) {   /* (two threads' submits may come here at once) */
     void (*f)(void) = __atomic_exchange_n(&fx_away, (void (*)(void))0, __ATOMIC_SEQ_CST);
@@ -396,6 +407,22 @@ void fx_watch_mark(uint64_t h) { fx_cas_watch = &((copy_prefix *)(uintptr_t)h - 
 long fx_late_marks(void) { return __atomic_load_n(&fx_cas_late, __ATOMIC_SEQ_CST); }
 long fx_replayed_in_lock(void) { return __atomic_load_n(&fx_replayed_locked, __ATOMIC_SEQ_CST); }
 void fx_flush(void) { held_flush(); }
+uint64_t fx_recording_syncs(int n) {   /* (a recording that fences the first n syncs) */
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = CMD_G;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    for (int i = 0; i < n; i++) {
+        c.x[0] = CMD_G, c.x[1] = SYNC_G + sizeof(nvn_sync) * (uint64_t)i;
+        n_nvnCommandBufferFenceSync(&c, NULL);
+    }
+    return fx_end_taken((nvn_cmd *)(fx_mem + CMD_G));
+}
+static nvn_sync *fx_sync(int i) { return (nvn_sync *)(fx_mem + SYNC_G) + i; }
+int fx_sync_done(int i) { return rx_nvn_wait(sync_position(fx_sync(i)), 0); }   /* (nvnSyncWait's answer to a poll) */
+int fx_sync_fenced(int i) { return fx_sync(i)->fenced == 1; }
+uint64_t fx_sync_position(int i) { return sync_position(fx_sync(i)); }   /* (nvnSyncWait's: what it waits for) */
+void fx_queue_fence(int i) { sync_fenced(fx_sync(i), queue_fence(QUEUE_G)); }   /* (nvnQueueFenceSync) */
 const uint64_t *fx_job(uint64_t i, int *n) { *n = i < fx_pushed ? fx_jobs[i].n : 0; return fx_jobs[i].h; }
 void fx_free_dead(void) {
     AcquireSRWLockExclusive(&copy_lock);

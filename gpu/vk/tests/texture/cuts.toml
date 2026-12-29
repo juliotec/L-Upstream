@@ -704,3 +704,8 @@ parts = [{block = "int encoded_nvn_format("}, {block = "VkImageView presented_vi
 [[tex_presented_view.mutant]]
 name = "the picture read through its own sRGB view"
 replace = [["v.format = encoded_nvn_format(t->d.format)", "v.format = t->d.format"]]
+
+# (the plane of a depth-stencil texture a sampled view reads)
+[tex_view_aspect]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    VkImageAspectFlags aspect = tex->aspect;", "    if (use == ViewUse::Attachment) {\n        nlevels = 1, nlayers = 1;"]

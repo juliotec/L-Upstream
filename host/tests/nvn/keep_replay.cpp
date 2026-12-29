@@ -20,6 +20,7 @@
 #include <vector>
 #include "rx_nvn.h"
 #include "longshot_env.h"
+#include "../../../gpu/vk/split_program.h"
 
 extern "C" {
 void fx_open(void);
@@ -88,7 +89,7 @@ struct Code {   // (the fixture's: a stage's tags, from its code and its control
     uint64_t key = 0;
     uint32_t code_tag = 0, ctl_tag = 0, tail_tag = 0;   // (tail: the code's last word)
     std::array<uint8_t, 0xd8> control{};   // (the control section it was lowered from)
-    bool ok = false;
+    bool ok = false, header_only = false;
 };
 static uint32_t fx_parse_watch;   // (a case's: the parses of code with this tag, counted)
 static int fx_parsed;
@@ -112,7 +113,11 @@ struct State {
     bool has_prog = false;
     uint64_t bind_gen = 0;
     struct { uint32_t n = 0; } cs_push;
+    lsvk::SplitProgram split;
 };
+using lsvk::SplitProgram;
+using lsvk::add_taken;
+using lsvk::joined_programs;
 using NvnState = State;
 static State state;   // (the replay's: the default queue's state and the others')
 static std::unordered_map<uint64_t, State> qstates;
@@ -193,7 +198,7 @@ static int fails;
 #define CHECK(x, ...) do { if (!(x)) { std::printf(__VA_ARGS__); std::printf("\n"); fails++; } } while (0)
 static const Code *stage_code(int st) {   // (a draw now: the bound program's code of that stage; shader_mu held)
     const Code *found = nullptr;
-    for (const auto &c : codes_of(state))
+    for (const auto &c : codes_of(state.prog))
         if (c->stage == st) found = c.get();
     return found;
 }
@@ -640,6 +645,65 @@ int program_keep_case(const char *k) {
         draws(A_TAG, A_CTL_TAG, "the draw after the release");
         CHECK(files() == 1, "FAIL: own files: %zu stage dumps once the draw lowered the program's one stage, 1 wanted", files());
         if (!fails) std::printf("PASS: %s: the release writes no dump, the lowering does\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "joined")) {   // (a program bound a stage at a time: its code is its parts', of the stages taken from them)
+        fx_stage(C_CODE, C_CTL, C_TAG, C_CTL_TAG);
+        stage_type(C_CTL, 1);
+        const uint64_t both[4] = {A_CODE, A_CTL, C_CODE, C_CTL}, vertex[2] = {B_CODE, B_CTL};
+        fx_set_shaders_obj(PROG_G, 2, both);   // (vertex A, fragment C)
+        fx_set_shaders_obj(PROG2_G, 1, vertex);   // (vertex B)
+        nvn_prog second;
+        std::memcpy(&second, fx_mem + PROG2_G, sizeof second);
+        const auto bind = [&](const nvn_prog *p, int stages) {
+            state.split.on = 1, state.split.bind(p, stages);
+            state.prog = state.split.use(false), state.has_prog = state.prog.serial != 0;
+        };
+        bind(fx_prog(), 3);
+        draws(A_TAG, A_CTL_TAG, "the draw of both stages");
+        draws(C_TAG, C_CTL_TAG, "the draw of both stages, its fragment one", 1);
+        bind(&second, 1);
+        draws(B_TAG, B_CTL_TAG, "the draw with the vertex stage bound over");
+        draws(C_TAG, C_CTL_TAG, "the draw with the vertex stage bound over, its fragment one", 1);
+        bind(fx_prog(), 3), bind(nullptr, 2);
+        draws(A_TAG, A_CTL_TAG, "the draw with the fragment stage unbound");
+        draws_none(1, "the draw with the fragment stage unbound");
+        if (!fails) std::printf("PASS: %s: a draw has the stages bound for it\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "joined_drop")) {   // (the kept code of a joined program let go with its part's, though drawn after the release)
+        fx_stage(C_CODE, C_CTL, C_TAG, C_CTL_TAG);
+        stage_type(C_CTL, 1);
+        const uint64_t fragment[2] = {C_CODE, C_CTL};
+        fx_set_shaders_obj(PROG2_G, 1, fragment);
+        nvn_prog v = *fx_prog(), f;
+        std::memcpy(&f, fx_mem + PROG2_G, sizeof f);
+        const uint64_t r = fx_record(0);   // (binds a)
+        fx_set_shaders(B_CODE, B_CTL);   // (a released: kept while r binds it)
+        fx_stage(A_CODE, A_CTL, JUNK, JUNK_CTL);
+        replay_until(1);   // (the release)
+        {
+            std::lock_guard lk(replay_mu);   // (4096 releases since, as in "evicted": its bind is not noted)
+            released_serials.clear(), released_order.clear();
+        }
+        state.split.on = 1, state.split.bind(&v, 1), state.split.bind(&f, 2);   // (as r and another recording bind them)
+        const nvn_prog joined = state.split.use(false);
+        state.prog = joined, state.has_prog = true;
+        draws(A_TAG, A_CTL_TAG, "the draw after the release");
+        draws(C_TAG, C_CTL_TAG, "the draw after the release, its fragment stage", 1);
+        {
+            std::lock_guard lk(shader_mu);
+            code_heads[joined.serial] = codes[joined.serial];   // (as a draw of its headers alone leaves them)
+        }
+        state.split = {}, state.prog = {}, state.has_prog = false;
+        fx_kill(r);
+        fx_free_dead();
+        present();
+        CHECK(kept_n() == 0, "FAIL: own memory: %zu programs' code kept once nothing binds them", kept_n());
+        CHECK(!codes.count(joined.serial) && !code_heads.count(joined.serial), "FAIL: own memory: a joined program's code stays (%zu, "
+              "its headers %zu) after its part's was let go", codes.count(joined.serial), code_heads.count(joined.serial));
+        CHECK(joined_programs.parts(joined.serial).empty(), "FAIL: own memory: a joined program is known after its part was let go");
+        if (!fails) std::printf("PASS: %s: a joined program's code goes with its part's kept code\n", k);
         return fails ? 1 : 0;
     }
     if (!std::strcmp(k, "unbound")) {

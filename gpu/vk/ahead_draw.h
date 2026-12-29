@@ -173,7 +173,7 @@ static uint64_t handle_content(uint32_t handle, uint32_t vt, uint32_t depth) {
     bool has = false;
     if (!texture_of((int)(handle & 0xFFFFF), &t, &v, &has)) return 0;
     uint64_t x = mixh(hash_words(mixh(0x77, t.gpu), &t.d, sizeof t.d), (uint64_t)(handle >> 20) << 16 | vt << 8 | depth << 1 | (has ? 1 : 0));
-    if (has) x = mixh(mixh(x, (uint64_t)v.set_levels << 4 | (uint64_t)v.set_layers << 3 | (uint64_t)v.set_format << 2 | (uint64_t)v.set_target << 1 | (uint64_t)v.set_swizzle),
+    if (has) x = mixh(mixh(x, (uint64_t)v.stencil << 5 | (uint64_t)v.set_levels << 4 | (uint64_t)v.set_layers << 3 | (uint64_t)v.set_format << 2 | (uint64_t)v.set_target << 1 | (uint64_t)v.set_swizzle),
                       mixh((uint64_t)v.base_level << 48 | (uint64_t)v.nlevels << 40 | (uint64_t)v.target << 32 | (uint64_t)v.min_layer << 16 | v.nlayers,
                            (uint64_t)v.format << 32 | (uint32_t)v.swz[0] << 24 | (uint32_t)v.swz[1] << 16 | (uint32_t)v.swz[2] << 8 | v.swz[3]));
     return x | 1;

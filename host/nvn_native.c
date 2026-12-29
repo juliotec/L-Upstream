@@ -21,6 +21,7 @@
 #include "hos.h"
 #include "shadow_slot.h"   /* (the storage a character's shadow map reserves) */
 #include <stdatomic.h>
+#include "nvn_dlss.h"
 #include "scene_format.h"   /* (the scene's light in RGBA16F with PsychoV35) */
 #include "../gpu/render/rx_nvn.h"
 #include "../gpu/vk/vk_api.h"
@@ -1072,9 +1073,7 @@ NV(nvnTextureViewSetSwizzle) {
     v->set_swizzle = 1;
     for (int i = 0; i < 4; i++) v->swz[i] = (uint8_t)U32(i + 1);
 }
-NV(nvnTextureViewSetDepthStencilMode) {
-    if (I(1) != NVN_TEXTURE_DEPTH_STENCIL_MODE_DEPTH) die("stencil-plane texture view sampling");
-}
+NV(nvnTextureViewSetDepthStencilMode) { VW(P(0))->stencil = I(1) == NVN_TEXTURE_DEPTH_STENCIL_MODE_STENCIL; }
 NV(nvnTextureViewGetLevels) { const nvn_view *v = CVW(P(0)); *(int *)P(1) = v->base_level; *(int *)P(2) = v->nlevels; RET(v->set_levels); }
 NV(nvnTextureViewGetLayers) { const nvn_view *v = CVW(P(0)); *(int *)P(1) = v->min_layer; *(int *)P(2) = v->nlayers; RET(v->set_layers); }
 NV(nvnTextureViewGetFormat) { const nvn_view *v = CVW(P(0)); *(int *)P(1) = v->format; RET(v->set_format); }
@@ -1445,33 +1444,58 @@ static int hold_on(void) {   /* (two threads may read the switch at once: the sa
     return v;
 }
 static void copies_after(const uint64_t *h, const int *made, int n, uint64_t after);
+/* Where each flush ended: rx_nvn_pushed() after its pushes, by its number % cap. A flush leaves this ring only once the GPU has
+   passed it, and else the ring grows, so what a mark names is its own flush for good. Read without the lock: a ring grown out of
+   stays as it was for a thread still reading it (each twice the one before: together less than the last) */
 #define HELD_RING 64
-static volatile uint64_t held_flush_after[HELD_RING];   /* (rx_nvn_pushed() after a flush's pushes, by its number % HELD_RING) */
+typedef struct { uint64_t cap; volatile uint64_t *after; } held_ring;
+static volatile uint64_t held_after0[HELD_RING];
+static held_ring held_ring0 = {HELD_RING, held_after0}, *held_ends = &held_ring0;
+static volatile uint64_t held_first;   /* (the oldest flush in the ring) */
 static volatile uint64_t held_gen;   /* (the flushes done; a held submission's mark is HELD_MARK | the number of its flush) */
 #define HELD_MARK (1ull << 63)
 #define SUBMIT_MARK (1ull << 62)   /* (a submission's token on a recording it holds: SUBMIT_MARK | its number) */
 /* Where a recording's mark says its last submission is: rx_nvn_pushed() after its push, or once its flush went, that flush's
-   pushes; ~0 while that is not known yet (held and not flushed, or a submission holds it between its resolve and its mark) */
+   pushes (1, the first push, for a flush the GPU has long passed); ~0 while that is not known yet (held and not flushed, or a
+   submission holds it between its resolve and its mark) */
 static uint64_t mark_position(uint64_t q) {
     if (q & HELD_MARK) {
-        const uint64_t g = q & ~HELD_MARK, done = __atomic_load_n(&held_gen, __ATOMIC_ACQUIRE);
-        /* (a flush older than the ring: the oldest kept, later. A slot only grows: a newer flush's, read meanwhile, is later
-           too) */
-        const uint64_t at = done - g > HELD_RING ? done - HELD_RING : g;
-        return g < done ? __atomic_load_n(&held_flush_after[at % HELD_RING], __ATOMIC_ACQUIRE) : ~0ull;
+        const uint64_t g = q & ~HELD_MARK;
+        if (g >= __atomic_load_n(&held_gen, __ATOMIC_SEQ_CST)) return ~0ull;
+        const held_ring *r = __atomic_load_n(&held_ends, __ATOMIC_SEQ_CST);   /* (after held_gen: it has every flush done by then) */
+        const uint64_t at = __atomic_load_n(&r->after[g % r->cap], __ATOMIC_SEQ_CST);
+        /* (looked at after the slot: a flush that takes the slot has moved held_first past g before) */
+        return g < __atomic_load_n(&held_first, __ATOMIC_SEQ_CST) ? 1 : at;
     }
     return q & SUBMIT_MARK ? ~0ull : q;
+}
+/* (under held_lock) a flush ended here: the oldest one's place is taken once the GPU has passed it, and else the ring grows */
+static void held_ended(uint64_t after) {
+    held_ring *r = held_ends;
+    if (held_gen - held_first == r->cap) {
+        const uint64_t oldest = r->after[held_first % r->cap];
+        if (rx_nvn_replayed() >= oldest && rx_nvn_wait(oldest, 0)) {
+            __atomic_store_n(&held_first, held_first + 1, __ATOMIC_SEQ_CST);
+        } else {
+            held_ring *to = (held_ring *)hos_xrealloc(NULL, sizeof *to, "native NVN: held flushes");
+            to->cap = r->cap * 2;
+            to->after = (volatile uint64_t *)hos_xrealloc(NULL, to->cap * sizeof *to->after, "native NVN: held flushes");
+            for (uint64_t g = held_first; g < held_gen; g++) to->after[g % to->cap] = r->after[g % r->cap];
+            __atomic_store_n(&held_ends, to, __ATOMIC_SEQ_CST), r = to;
+        }
+    }
+    __atomic_store_n(&r->after[held_gen % r->cap], after, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&held_gen, held_gen + 1, __ATOMIC_SEQ_CST);
 }
 /* (under held_lock) what is held goes to the replay; the copies it names are let go once the replay passes the last of it, pushed
    now (a submission the replay counts is never later: another thread's push, a present, may have come in between). The game's
    recordings are not written here: the game may have released one since its submit. Their mark names this flush, read
-   against held_gen and held_flush_after (submit_handle) */
+   against held_gen and held_ends (submit_handle) */
 static void held_go(void) {
     for (LONG i = 0; i < nheld; i++) rx_nvn_submit(held[i].h, held[i].n);
     const uint64_t after = rx_nvn_pushed();
     const LONG n = nheld;
-    __atomic_store_n(&held_flush_after[held_gen % HELD_RING], after, __ATOMIC_RELEASE);
-    __atomic_store_n(&held_gen, held_gen + 1, __ATOMIC_RELEASE);
+    held_ended(after);
     __atomic_store_n(&nheld, 0, __ATOMIC_RELEASE);
     /* (the copies after nheld goes: a fence taken meanwhile counts pushed and nheld, and copy_lock may wait. held[] is the
        caller's, under held_lock) */
@@ -1488,12 +1512,60 @@ static void held_flush(void) {
 }
 static uint64_t held_count(void) { return (uint64_t)__atomic_load_n(&nheld, __ATOMIC_ACQUIRE); }
 
-NV(nvnQueueFenceSync) {
-    nvn_sync *s = (nvn_sync *)P(1); s->fenced = 1;
+static void sync_fenced(nvn_sync *s, uint64_t fence) {
+    s->fence = fence;
+    __atomic_store_n(&s->fenced, 1, __ATOMIC_RELEASE);
+}
+/* The fence of a queue's work so far. With submissions held: the flush that pushes them, as their recordings' marks name it, taken
+   under the lock they are flushed under. (What is pushed and what is held, counted apart, were counted twice while another
+   thread's flush was at it: a fence no submission reached.) A wait finds where that flush ended (sync_position) */
+static uint64_t queue_fence(uint64_t queue) {
+    if (__atomic_load_n(&nheld, __ATOMIC_ACQUIRE)) {
+        AcquireSRWLockExclusive(&held_lock);
+        const uint64_t flush = nheld ? HELD_MARK | held_gen : 0;
+        ReleaseSRWLockExclusive(&held_lock);
+        if (flush) return flush;
+    }
     /* (longshot) the queue's own work: with nothing held, its last submission (a wait for it no longer waits for another
        queue's work stopped at an event wait) */
-    s->fence = held_count() ? rx_nvn_fence() + held_count() : rx_nvn_fence_q((uint64_t)(uintptr_t)P(0));
-    if (sync_log()) hos_log("nvn: FenceSync %p -> %llu (lr %#llx)", (void *)s, (unsigned long long)s->fence, (unsigned long long)c->x[30]);
+    return rx_nvn_fence_q(queue);
+}
+/* What a wait for s waits for: a wait flushes what it waits for, so its place is known then */
+static uint64_t sync_position(const nvn_sync *s) {
+    uint64_t at = mark_position(s->fence);
+    if (at == ~0ull) held_flush(), at = mark_position(s->fence);
+    return at;
+}
+/* The syncs fenced inside a submission's recordings (nvnCommandBufferFenceSync), as many as there are: read while the submission
+   holds the recordings, and fenced with its one fence once it is with the replay (each is reached when the whole submission is,
+   never before the console would) */
+typedef struct { uint64_t *at; size_t n, cap; } sync_list;
+static void recorded_fences(const uint8_t *p, sync_list *l) {
+    for (;;) {
+        nvn_op_hdr h;
+        memcpy(&h, p, sizeof h);
+        if (h.op == NOP_END || h.size < 8) return;
+        if (h.op == NOP_FENCE_SYNC) {
+            nvn_p_fence_sync f;
+            memcpy(&f, p + 8, sizeof f);
+            if (l->n == l->cap) {
+                l->cap = l->cap ? l->cap * 2 : 16;
+                l->at = (uint64_t *)hos_xrealloc(l->at, l->cap * sizeof *l->at, "native NVN: a submission's syncs");
+            }
+            l->at[l->n++] = f.sync;
+        }
+        p += h.size;
+    }
+}
+static void fence_syncs(sync_list *l, uint64_t fence) {
+    for (size_t i = 0; i < l->n; i++) sync_fenced((nvn_sync *)gw(l->at[i], sizeof(nvn_sync)), fence);
+    free(l->at);
+}
+NV(nvnQueueFenceSync) {
+    nvn_sync *s = (nvn_sync *)P(1);
+    sync_fenced(s, queue_fence((uint64_t)(uintptr_t)P(0)));
+    if (sync_log()) hos_log("nvn: FenceSync %p -> %llu (lr %#llx)", (void *)s, (unsigned long long)mark_position(s->fence),
+                            (unsigned long long)c->x[30]);   /* (all ones: held, not flushed yet) */
 }
 /* (the GPU waits the game makes: count and time by kind, logged every 5 s) */
 static volatile LONG64 wait_ns[3], wait_n[3];   /* sync waits that blocked, sync polls that timed out, queue finishes */
@@ -1515,7 +1587,7 @@ static void wait_note(int kind, int64_t t0) {
 NV(nvnSyncWait) {
     const nvn_sync *s = (const nvn_sync *)P(0);
     if (sync_log()) hos_log("nvn: SyncWait %p fence %llu timeout %llu (lr %#llx); latest %llu, done %llu", (void *)s,
-                            (unsigned long long)s->fence, (unsigned long long)U64(1), (unsigned long long)c->x[30],
+                            (unsigned long long)mark_position(s->fence), (unsigned long long)U64(1), (unsigned long long)c->x[30],
                             (unsigned long long)rx_nvn_fence(), (unsigned long long)rx_nvn_replayed());
     if (!s->fenced) {
         static volatile LONG unfenced_n;
@@ -1524,18 +1596,18 @@ NV(nvnSyncWait) {
                     (unsigned long long)c->x[30]);
         RET(NVN_SYNC_WAIT_RESULT_FAILED); return;
     }
-    if (s->fenced == 1 && s->fence > rx_nvn_fence()) held_flush();   /* (a wait flushes what it waits for) */
-    if (rx_nvn_wait(s->fence, 0)) { RET(NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED); return; }
+    const uint64_t fence = sync_position(s);
+    if (rx_nvn_wait(fence, 0)) { RET(NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED); return; }
     static int block = -1;   /* HOS_NVN_SYNC_BLOCK=1 (experiment): a poll waits for the GPU */
     if (block < 0) block = env_on("HOS_NVN_SYNC_BLOCK");
 #ifdef TRACY_ENABLE
     HT_WAIT(tz, "nvnSyncWait");
-    HT_ZONE_TEXTF(tz, "fence %llu, timeout %.3f ms, lr %#llx", (unsigned long long)s->fence, U64(1) / 1e6,
+    HT_ZONE_TEXTF(tz, "fence %llu, timeout %.3f ms, lr %#llx", (unsigned long long)fence, U64(1) / 1e6,
                   (unsigned long long)c->x[30]);
 #endif
     const int away = hos_vcore_away();
     const int64_t t0 = hos_now_ns();
-    const int ok = rx_nvn_wait(s->fence, block ? ~0ull >> 1 : U64(1));
+    const int ok = rx_nvn_wait(fence, block ? ~0ull >> 1 : U64(1));
     wait_note(ok ? 0 : 1, t0);
     if (away) hos_vcore_back();
     RET(ok ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);
@@ -1598,14 +1670,14 @@ int hos_site_present_event_poll(Ctx *A64_NOESC c) {
 int hos_site_frame_limiter_wait(Ctx *A64_NOESC c) {
     const nvn_sync *s = c->x[0] ? (const nvn_sync *)P(0) : NULL;
     if (s && s->fenced) {
-        if (s->fenced == 1 && s->fence > rx_nvn_fence()) held_flush();   /* (as nvnSyncWait: a wait flushes what it waits for) */
-        if (!rx_nvn_wait(s->fence, 0)) {
-            const int r0 = rx_nvn_skip_tail_wait(s->fence, 0);
+        const uint64_t fence = sync_position(s);
+        if (!rx_nvn_wait(fence, 0)) {
+            const int r0 = rx_nvn_skip_tail_wait(fence, 0);
             if (r0 == 1) { RET(NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED); return 0; }
             if (r0 == 0) {
                 const int away = hos_vcore_away();
                 const int64_t t0 = hos_now_ns();
-                const int r = rx_nvn_skip_tail_wait(s->fence, U64(1));
+                const int r = rx_nvn_skip_tail_wait(fence, U64(1));
                 if (away) hos_vcore_back();
                 if (r >= 0) {
                     wait_note(r ? 0 : 1, t0);
@@ -1733,7 +1805,7 @@ static void pool_put(void *b, unsigned cls) {
    object (guest memory). The object holds its slot's number; a slot names the object it belongs to, so a slot number
    that is not the object's own is not used: the object gets a new slot, as an object never initialized does. Slots are
    in chunks that are never freed, so a lookup needs no lock (a command buffer records on one thread at a time). */
-typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; uint64_t *progs; uint32_t nprogs, cap_progs; SRWLOCK plock; } cmd_rec;   /* (progs, plock: rec_prog) */
+typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; uint64_t *progs; uint32_t nprogs, cap_progs, fences; SRWLOCK plock; } cmd_rec;   /* (progs, plock: rec_prog) */
 /* (longshot) A segment's block keeps SEG_PFX bytes free before the recording (seg): room for a recording copy's prefix, so a
    finished recording can become its handle in place (rec_hand_over). end - seg_block is the block's size */
 #define SEG_PFX 32
@@ -1883,6 +1955,7 @@ static unsigned rec_shift = 16;   /* (set when the buckets are made) */
 static unsigned rec_bucket(uint64_t ctl) { return (unsigned)(((ctl >> rec_shift) * 0x9E3779B97F4A7C15ull) >> 48) & (REC_BUCKETS - 1); }
 static SRWLOCK copy_lock = SRWLOCK_INIT;
 static volatile LONG64 copy_bytes;
+#define PAD_FENCES 2   /* (copy_prefix.pad: the recording fences a sync, recorded_fences) */
 #define COPY_MAGIC 0x59504f43444d43ull   /* "CMDCOPY" */
 /* (cls: its pool class; queued: the latest submission that replays it itself, which the replay must pass, 0 before its first;
    held (HOS_NVN_HOLD), HELD_MARK | the number of the flush that pushes it; from a submission's resolve to its mark, its token
@@ -2447,6 +2520,7 @@ NV(nvnCommandBufferBeginRecording) {
     o->recording = 1;
     cmd_rec *r = cmd_host(o);
     r->cur = r->seg;
+    r->fences = 0;
     rec_progs_let_go(r);   /* (a recording begun again before its end: its binds' serials) */
     o->rec_start = o->cmd_used;
     uint8_t *p = cmd_alloc(o, 8);
@@ -2528,6 +2602,8 @@ static uint8_t *recording_copy(cmd_rec *r) {   /* (EndRecording's: its serials, 
     progs_count(r->progs, r->nprogs, 1);   /* (before the list empties: the list or the count has each serial throughout) */
     uint8_t *copy = rec_hand_over(r);
     if (!copy) copy = flatten(r->seg, (size_t)(r->cur - r->seg), r->progs, r->nprogs);
+    if (r->fences) ((copy_prefix *)copy - 1)->pad |= PAD_FENCES;
+    r->fences = 0;
     if (r->nprogs) memset(r->progs - PSEEN, 0, PSEEN * sizeof *r->progs);   /* (rec_prog's: the next recording counts its own) */
     AcquireSRWLockExclusive(&r->plock);
     r->nprogs = 0;
@@ -2672,6 +2748,7 @@ static void inline_recording(nvn_cmd *o, uint64_t h) {
     const size_t hw = pre->hw_bytes != ~0u ? (size_t)pre->hw_bytes : recording_hw_bytes((const uint8_t *)(uintptr_t)h, total);
     cmd_rec *r = cmd_host(o);
     cmd_reserve_rec(r, n);
+    if (pre->pad & PAD_FENCES) r->fences = 1;
     memcpy(r->cur, (const uint8_t *)(uintptr_t)h + 8, n);
     for (uint32_t i = 0; i < pre->nprogs; i++) rec_prog(r, copy_progs(pre)[i]);   /* (its program binds are the caller's now) */
     if (pre->nprogs) {
@@ -2740,6 +2817,13 @@ NV(nvnCommandBufferWaitEvent) {
     if (!e) return;
     nvn_p_wait_event *w = REC(CB(P(0)), NOP_WAIT_EVENT, nvn_p_wait_event);
     w->gpu = e->gpu, w->mode = U32(2), w->value = U32(3);
+}
+/* nvnCommandBufferFenceSync(cmdbuf, sync, condition, flags) */
+NV(nvnCommandBufferFenceSync) {
+    nvn_cmd *o = CB(P(0));
+    if (!U64(1)) return;
+    REC(o, NOP_FENCE_SYNC, nvn_p_fence_sync)->sync = U64(1);
+    cmd_host(o)->fences = 1;
 }
 NV(nvnCommandBufferWaitSync) {
     static volatile LONG n;
@@ -2887,6 +2971,9 @@ NV(nvnCommandBufferClearColor) {
     memcpy(r->rgba, PN(2, 16), 16);
     r->mask = I(3);
 }
+/* (an integer target's: the same 16 bytes, which the clear takes in the target's own type) */
+NV(nvnCommandBufferClearColori) { n_nvnCommandBufferClearColor(c, u_); }
+NV(nvnCommandBufferClearColorui) { n_nvnCommandBufferClearColor(c, u_); }
 NV(nvnCommandBufferClearDepthStencil) {
     nvn_p_clear_ds *r = REC(CB(P(0)), NOP_CLEAR_DS, nvn_p_clear_ds);
     r->depth = F(0);
@@ -3349,6 +3436,92 @@ NV(nvnCommandBufferCopyTextureToTexture) {
     r->dr = *(const NVNcopyRegion *)P(6);
     r->flags = I(7);
 }
+/* ---- the console's DLSS (nvn_dlss.h) ---- */
+#define DLSS_B(i) ((nvn_dlss_builder *)PN(i, sizeof(nvn_dlss_builder)))
+#define DLSS_P(i) ((nvn_dlss_params *)PN(i, sizeof(nvn_dlss_params)))
+NV(nvnDlssNetworkBuilderSetDefaults) {
+    nvn_dlss_builder *b = DLSS_B(0);
+    memset(b, 0, sizeof *b);
+    b->method = NVN_DLSS_QUALITY, b->entries = 1;
+}
+NV(nvnDlssNetworkBuilderSetDevice) { DLSS_B(0)->dev = U64(1); }
+NV(nvnDlssNetworkBuilderSetFlags) { DLSS_B(0)->flags = U32(1); }
+NV(nvnDlssNetworkBuilderSetMethod) { DLSS_B(0)->method = I(1); }
+NV(nvnDlssNetworkBuilderSetPreset) { DLSS_B(0)->preset = I(1); }
+NV(nvnDlssNetworkBuilderSetOutputResolution) { DLSS_B(0)->width = I(1), DLSS_B(0)->height = I(2); }
+NV(nvnDlssNetworkBuilderSetMaxEvaluationEntries) { DLSS_B(0)->entries = I(1); }
+NV(nvnDlssNetworkBuilderSetTextureIDs) { DLSS_B(0)->texture_pool = U64(1); }   /* (the ids are for the network's own images) */
+NV(nvnDlssNetworkBuilderSetStorage) { DLSS_B(0)->memory = U64(1), DLSS_B(0)->memory_size = U64(2); }
+/* (nothing of ours is kept in it: a page, for a game that allocates what it is told) */
+NV(nvnDlssNetworkBuilderGetStorageSize) { RET(0x1000); }
+NV(nvnDlssNetworkBuilderGetMemorySize) { RET(0x1000); }
+NV(nvnDlssNetworkBuilderGetOptimalSettings) {   /* (builder, best w, h, most w, h, least w, h, sharpness: each may be null) */
+    const nvn_dlss_builder *b = DLSS_B(0);
+    int v[6];
+    nvn_dlss_sizes(b->method, b->width, b->height, v, v + 2, v + 4);
+    for (int i = 0; i < 6; i++)
+        if (U64(1 + i)) *(int *)PN(1 + i, 4) = v[i];
+    if (U64(7)) *(float *)PN(7, 4) = 0.0f;
+}
+NV(nvnDlssNetworkInitialize) {
+    const nvn_dlss_builder *b = DLSS_B(1);
+    nvn_dlss_network *n = (nvn_dlss_network *)PN(0, sizeof(nvn_dlss_network));
+    *n = (nvn_dlss_network){NVN_MAGIC('D', 'L', 'S', 'S'), b->method, b->preset, b->width, b->height};
+    hos_log("nvn: the game's DLSS: %dx%d, quality level %d, preset %d, flags %#x: its evaluations are scaled copies", b->width,
+            b->height, b->method, b->preset, b->flags);
+    RET(1);
+}
+NV(nvnDlssNetworkResize) {
+    nvn_dlss_network *n = (nvn_dlss_network *)PN(0, sizeof(nvn_dlss_network));
+    n->width = I(1), n->height = I(2);
+}
+NV(nvnDlssNetworkFinalize) { ((nvn_dlss_network *)PN(0, sizeof(nvn_dlss_network)))->magic = 0; }
+NV(nvnDlssParametersSetDefaults) {
+    nvn_dlss_params *p = DLSS_P(0);
+    memset(p, 0, sizeof *p);
+    p->motion_scale[0] = p->motion_scale[1] = p->pre_exposure = 1.0f;
+}
+#define DLSS_IMAGE(name, field) NV(nvnDlssParametersSet##name) { DLSS_P(0)->field = (nvn_dlss_image){U64(1), U64(2)}; }
+DLSS_IMAGE(InputColor, input)
+DLSS_IMAGE(OutputColor, output)
+DLSS_IMAGE(MotionVectors, motion)
+DLSS_IMAGE(Depth, depth)
+DLSS_IMAGE(BiasCurrentColorMask, bias)
+DLSS_IMAGE(ExposureTexture, exposure)
+#define DLSS_INTS(name, field) NV(nvnDlssParametersSet##name) { DLSS_P(0)->field[0] = I(1), DLSS_P(0)->field[1] = I(2); }
+DLSS_INTS(InputSubrectangleSize, size)
+DLSS_INTS(InputColorSubrectangleBase, input_base)
+DLSS_INTS(DepthSubrectangleBase, depth_base)
+DLSS_INTS(MotionVectorSubrectangleBase, motion_base)
+DLSS_INTS(BiasCurrentColorSubrectangleBase, bias_base)
+DLSS_INTS(OutputSubrectangleBase, output_base)
+NV(nvnDlssParametersSetJitterOffset) { DLSS_P(0)->jitter[0] = F(0), DLSS_P(0)->jitter[1] = F(1); }
+NV(nvnDlssParametersSetMotionVectorScale) { DLSS_P(0)->motion_scale[0] = F(0), DLSS_P(0)->motion_scale[1] = F(1); }
+NV(nvnDlssParametersSetPreExposure) { DLSS_P(0)->pre_exposure = F(0); }
+NV(nvnDlssParametersSetHistoryReset) { DLSS_P(0)->reset = (uint8_t)BOOL(1); }
+NV(nvnDlssParametersSetEvaluationIndex) { DLSS_P(0)->entry = I(1); }
+static void dlss_skipped(const char *why) {
+    static int said;
+    if (!said++) hos_log("nvn: an evaluation of the game's DLSS draws nothing: %s", why);
+}
+NV(nvnCommandBufferEvaluateDlss) {   /* (command buffer, network, parameters) */
+    const nvn_dlss_network *n = (const nvn_dlss_network *)PN(1, sizeof(nvn_dlss_network));
+    const nvn_dlss_params *p = DLSS_P(2);
+    if (n->magic != NVN_MAGIC('D', 'L', 'S', 'S') || !p->input.tex || !p->output.tex) {
+        dlss_skipped("no network, input or output");
+        return;
+    }
+    const nvn_tex *in = (const nvn_tex *)gw(p->input.tex, sizeof(nvn_tex)), *out = (const nvn_tex *)gw(p->output.tex, sizeof(nvn_tex));
+    NVNcopyRegion from, to;
+    if (!nvn_dlss_regions(p, n, (int[2]){(int)in->d.width, (int)in->d.height}, (int[2]){(int)out->d.width, (int)out->d.height}, &from, &to)) {
+        dlss_skipped("its part lies outside its textures");
+        return;
+    }
+    nvn_p_copy_tt *r = REC(CB(P(0)), NOP_COPY_T2T, nvn_p_copy_tt);
+    tex_copy(&r->src, p->input.tex), set_view(&r->sv, &r->has_sv, p->input.view), r->sr = from;
+    tex_copy(&r->dst, p->output.tex), set_view(&r->dv, &r->has_dv, p->output.view), r->dr = to;
+    r->flags = NVN_COPY_FLAGS_LINEAR_FILTER_BIT;
+}
 static void clear_tex(Ctx *c, int is_uint) {
     nvn_p_clear_tex *r = REC(CB(P(0)), NOP_CLEAR_TEX, nvn_p_clear_tex);
     tex_copy(&r->tex, U64(1));
@@ -3477,6 +3650,7 @@ NV(nvnPolygonStateSetDefaults) {
     s->cull = NVN_FACE_NONE, s->front = NVN_FRONT_FACE_CCW, s->mode = NVN_POLYGON_MODE_FILL;
 }
 NV(nvnPolygonStateSetCullFace) { ST(nvn_poly_st, P(0))->cull = U32(1); }
+NV(nvnPolygonStateGetCullFace) { RET(ST(nvn_poly_st, P(0))->cull); }
 NV(nvnPolygonStateSetFrontFace) { ST(nvn_poly_st, P(0))->front = U32(1); }
 NV(nvnPolygonStateSetPolygonMode) { ST(nvn_poly_st, P(0))->mode = U32(1); }
 NV(nvnPolygonStateSetPolygonOffsetEnables) { ST(nvn_poly_st, P(0))->offset_en = U32(1); }
@@ -3490,6 +3664,10 @@ NV(nvnDepthStencilStateSetDepthTestEnable) { ST(nvn_ds_st, P(0))->dt = BOOL(1) !
 NV(nvnDepthStencilStateSetDepthWriteEnable) { ST(nvn_ds_st, P(0))->dw = BOOL(1) != 0; }
 NV(nvnDepthStencilStateSetDepthFunc) { ST(nvn_ds_st, P(0))->df = U32(1); }
 NV(nvnDepthStencilStateSetStencilTestEnable) { ST(nvn_ds_st, P(0))->st = BOOL(1) != 0; }
+NV(nvnDepthStencilStateGetDepthTestEnable) { RET(ST(nvn_ds_st, P(0))->dt); }
+NV(nvnDepthStencilStateGetDepthWriteEnable) { RET(ST(nvn_ds_st, P(0))->dw); }
+NV(nvnDepthStencilStateGetDepthFunc) { RET(ST(nvn_ds_st, P(0))->df); }
+NV(nvnDepthStencilStateGetStencilTestEnable) { RET(ST(nvn_ds_st, P(0))->st); }
 NV(nvnDepthStencilStateSetStencilFunc) {
     nvn_ds_st *s = ST(nvn_ds_st, P(0));
     if (U32(1) & NVN_FACE_FRONT) s->sf_f = U32(2);
@@ -3509,6 +3687,7 @@ NV(nvnVertexAttribStateSetFormat) {
 NV(nvnVertexAttribStateSetStreamIndex) { ST(nvn_va_st, P(0))->stream = U32(1); }
 NV(nvnVertexStreamStateSetDefaults) { memset(P(0), 0, sizeof(nvn_vs_st)); }
 NV(nvnVertexStreamStateSetStride) { ST(nvn_vs_st, P(0))->stride = (uint32_t)U64(1); }
+NV(nvnVertexStreamStateGetStride) { RET(ST(nvn_vs_st, P(0))->stride); }
 NV(nvnVertexStreamStateSetDivisor) { ST(nvn_vs_st, P(0))->divisor = U32(1); }
 
 /* ---- submit ---- */
@@ -3695,6 +3874,7 @@ NV(nvnQueueSubmitCommands) {
             hos_log("nvn: QueueSubmitCommands #%ld: queue %p (its #%llu), %d handles (lr %#llx)", (long)i, (void *)q,
                     (unsigned long long)q->submits, n, (unsigned long long)c->x[30]);
     }
+    sync_list syncs = {0};
     int in_place = 0;   /* (a recording rewritten in place without its token, HOS_NVN_DEFER_COPY=0: counted until its mark) */
     for (int i = 0; i < n; i++) {
         const uint64_t h_tag = (h[i] & REC_HANDLE_TAG) ? h[i] : 0;
@@ -3703,6 +3883,8 @@ NV(nvnQueueSubmitCommands) {
         if (h_tag) rec_handle_verify(h_tag, h[i]);
         else check_handle(h[i]);
         own[i] = h[i];
+        if (((const copy_prefix *)(uintptr_t)h[i] - 1)->pad & PAD_FENCES)   /* (as recorded, whichever copy the replay gets) */
+            recorded_fences((const uint8_t *)(uintptr_t)h[i], &syncs);
         h[i] = submit_handle(h[i], tok, &made[i]);
         if (made[i] == 2 && !in_place) in_place = 1, __atomic_add_fetch(&copy_readers_over, 1, __ATOMIC_SEQ_CST);
         copy_read_end();
@@ -3715,6 +3897,7 @@ NV(nvnQueueSubmitCommands) {
         rx_nvn_submit_q(h, n, (uint64_t)(uintptr_t)q);
         if (away) hos_vcore_back();
         submitted(own, h, made, n, tok, rx_nvn_pushed());
+        if (syncs.n) fence_syncs(&syncs, rx_nvn_fence_q((uint64_t)(uintptr_t)q));
         if (in_place) __atomic_sub_fetch(&copy_readers_over, 1, __ATOMIC_RELEASE);
         return;
     }
@@ -3724,9 +3907,11 @@ NV(nvnQueueSubmitCommands) {
     e->n = n;
     memcpy(e->h, h, 8 * (size_t)n);
     memcpy(e->made, made, sizeof *made * (size_t)n);
-    mark_held(own, made, n, tok, HELD_MARK | held_gen);   /* (held: the flush pushes it; its copies go then, held_go) */
+    const uint64_t flush = HELD_MARK | held_gen;
+    mark_held(own, made, n, tok, flush);   /* (held: the flush pushes it; its copies go then, held_go) */
     __atomic_store_n(&nheld, nheld + 1, __ATOMIC_RELEASE);
     ReleaseSRWLockExclusive(&held_lock);
+    fence_syncs(&syncs, flush);   /* (its own flush's, whatever another thread flushed since) */
     if (in_place) __atomic_sub_fetch(&copy_readers_over, 1, __ATOMIC_RELEASE);
 }
 
@@ -4697,6 +4882,7 @@ static const nvn_impl impls[] = {
     {"nvnCommandBufferSignalEvent", n_nvnCommandBufferSignalEvent},
     {"nvnCommandBufferWaitEvent", n_nvnCommandBufferWaitEvent},
     {"nvnCommandBufferWaitSync", n_nvnCommandBufferWaitSync},
+    {"nvnCommandBufferFenceSync", n_nvnCommandBufferFenceSync},
     {"nvnQueueWaitSync", n_nvnQueueWaitSync},
     {"nvnCommandBufferPushComputeConstants", n_nvnCommandBufferPushComputeConstants},
     {"nvnCommandBufferPushGraphicsConstants", n_nvnCommandBufferPushGraphicsConstants},
@@ -4708,6 +4894,8 @@ static const nvn_impl impls[] = {
     {"nvnCommandBufferUpdateUniformBuffer", n_nvnCommandBufferUpdateUniformBuffer},
     {"nvnCommandBufferSetRenderTargets", n_nvnCommandBufferSetRenderTargets},
     {"nvnCommandBufferClearColor", n_nvnCommandBufferClearColor},
+    {"nvnCommandBufferClearColori", n_nvnCommandBufferClearColori},
+    {"nvnCommandBufferClearColorui", n_nvnCommandBufferClearColorui},
     {"nvnCommandBufferClearDepthStencil", n_nvnCommandBufferClearDepthStencil},
     {"nvnCommandBufferSetViewports", n_nvnCommandBufferSetViewports},
     {"nvnCommandBufferSetViewport", n_nvnCommandBufferSetViewport},
@@ -4826,6 +5014,12 @@ static const nvn_impl impls[] = {
     {"nvnDepthStencilStateSetDepthWriteEnable", n_nvnDepthStencilStateSetDepthWriteEnable},
     {"nvnDepthStencilStateSetDepthFunc", n_nvnDepthStencilStateSetDepthFunc},
     {"nvnDepthStencilStateSetStencilTestEnable", n_nvnDepthStencilStateSetStencilTestEnable},
+    {"nvnDepthStencilStateGetDepthTestEnable", n_nvnDepthStencilStateGetDepthTestEnable},
+    {"nvnDepthStencilStateGetDepthWriteEnable", n_nvnDepthStencilStateGetDepthWriteEnable},
+    {"nvnDepthStencilStateGetDepthFunc", n_nvnDepthStencilStateGetDepthFunc},
+    {"nvnDepthStencilStateGetStencilTestEnable", n_nvnDepthStencilStateGetStencilTestEnable},
+    {"nvnPolygonStateGetCullFace", n_nvnPolygonStateGetCullFace},
+    {"nvnVertexStreamStateGetStride", n_nvnVertexStreamStateGetStride},
     {"nvnDepthStencilStateSetStencilFunc", n_nvnDepthStencilStateSetStencilFunc},
     {"nvnDepthStencilStateSetStencilOp", n_nvnDepthStencilStateSetStencilOp},
     {"nvnVertexAttribStateSetDefaults", n_nvnVertexAttribStateSetDefaults},
@@ -4909,6 +5103,40 @@ static const nvn_impl impls[] = {
     {"nvnCommandBufferSetGeometryProcessingMode", n_nvnCommandBufferSetGeometryProcessingMode},
     {"nvnCommandBufferSetStencilCullCriteria", n_nvnCommandBufferSetStencilCullCriteria},
     {"nvnTexturePoolRegisterImage", n_nvnTexturePoolRegisterImage},
+    {"nvnDlssNetworkBuilderSetDefaults", n_nvnDlssNetworkBuilderSetDefaults},
+    {"nvnDlssNetworkBuilderSetDevice", n_nvnDlssNetworkBuilderSetDevice},
+    {"nvnDlssNetworkBuilderSetFlags", n_nvnDlssNetworkBuilderSetFlags},
+    {"nvnDlssNetworkBuilderSetMethod", n_nvnDlssNetworkBuilderSetMethod},
+    {"nvnDlssNetworkBuilderSetPreset", n_nvnDlssNetworkBuilderSetPreset},
+    {"nvnDlssNetworkBuilderSetOutputResolution", n_nvnDlssNetworkBuilderSetOutputResolution},
+    {"nvnDlssNetworkBuilderSetMaxEvaluationEntries", n_nvnDlssNetworkBuilderSetMaxEvaluationEntries},
+    {"nvnDlssNetworkBuilderSetTextureIDs", n_nvnDlssNetworkBuilderSetTextureIDs},
+    {"nvnDlssNetworkBuilderSetStorage", n_nvnDlssNetworkBuilderSetStorage},
+    {"nvnDlssNetworkBuilderGetStorageSize", n_nvnDlssNetworkBuilderGetStorageSize},
+    {"nvnDlssNetworkBuilderGetMemorySize", n_nvnDlssNetworkBuilderGetMemorySize},
+    {"nvnDlssNetworkBuilderGetOptimalSettings", n_nvnDlssNetworkBuilderGetOptimalSettings},
+    {"nvnDlssNetworkInitialize", n_nvnDlssNetworkInitialize},
+    {"nvnDlssNetworkResize", n_nvnDlssNetworkResize},
+    {"nvnDlssNetworkFinalize", n_nvnDlssNetworkFinalize},
+    {"nvnDlssParametersSetDefaults", n_nvnDlssParametersSetDefaults},
+    {"nvnDlssParametersSetJitterOffset", n_nvnDlssParametersSetJitterOffset},
+    {"nvnDlssParametersSetMotionVectorScale", n_nvnDlssParametersSetMotionVectorScale},
+    {"nvnDlssParametersSetPreExposure", n_nvnDlssParametersSetPreExposure},
+    {"nvnDlssParametersSetHistoryReset", n_nvnDlssParametersSetHistoryReset},
+    {"nvnDlssParametersSetEvaluationIndex", n_nvnDlssParametersSetEvaluationIndex},
+    {"nvnCommandBufferEvaluateDlss", n_nvnCommandBufferEvaluateDlss},
+    {"nvnDlssParametersSetInputColor", n_nvnDlssParametersSetInputColor},
+    {"nvnDlssParametersSetOutputColor", n_nvnDlssParametersSetOutputColor},
+    {"nvnDlssParametersSetMotionVectors", n_nvnDlssParametersSetMotionVectors},
+    {"nvnDlssParametersSetDepth", n_nvnDlssParametersSetDepth},
+    {"nvnDlssParametersSetBiasCurrentColorMask", n_nvnDlssParametersSetBiasCurrentColorMask},
+    {"nvnDlssParametersSetExposureTexture", n_nvnDlssParametersSetExposureTexture},
+    {"nvnDlssParametersSetInputSubrectangleSize", n_nvnDlssParametersSetInputSubrectangleSize},
+    {"nvnDlssParametersSetInputColorSubrectangleBase", n_nvnDlssParametersSetInputColorSubrectangleBase},
+    {"nvnDlssParametersSetDepthSubrectangleBase", n_nvnDlssParametersSetDepthSubrectangleBase},
+    {"nvnDlssParametersSetMotionVectorSubrectangleBase", n_nvnDlssParametersSetMotionVectorSubrectangleBase},
+    {"nvnDlssParametersSetBiasCurrentColorSubrectangleBase", n_nvnDlssParametersSetBiasCurrentColorSubrectangleBase},
+    {"nvnDlssParametersSetOutputSubrectangleBase", n_nvnDlssParametersSetOutputSubrectangleBase},
 /* end of table */
 };
 

@@ -117,6 +117,9 @@ static int drains = 0;
 #include "cut/replay_split_parts.inc"
 #undef vkGetSemaphoreCounterValue
 
+static bool op_is_work(uint32_t) { return true; }
+template <class S> static uint64_t* ubo_gen_for(S&) { return nullptr; }
+template <class S, class G> static void work_program(S&, uint32_t, G&&) {}
 static const char* name(uint32_t op) {
     return op == NOP_DRAW ? "draw" : op == NOP_DRAW_MESH ? "mesh" : op == NOP_DISPATCH ? "dispatch" : "?";
 }
@@ -129,7 +132,7 @@ static int replay_stream(const std::string& stream) {
     rec_cur = &first, rec_cur_value = 1;
     VkCommandBuffer cmd = first.cmd;
     int writer_part = -1;
-    struct { bool render_enabled = true, raster_discard = false; } s;
+    struct { bool render_enabled = true, raster_discard = false; struct { uint32_t on = 0; } split; } s;   // (whole programs)
     const bool early = early_on;
     for (char c : stream) {
         struct { uint32_t op; } h = {c == 'd' ? (uint32_t)NOP_DRAW : c == 'm' ? (uint32_t)NOP_DRAW_MESH : (uint32_t)NOP_DISPATCH};

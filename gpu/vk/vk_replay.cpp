@@ -2931,7 +2931,7 @@ std::unordered_set<uint64_t> released_serials;
 std::deque<uint64_t> released_order;
 std::unordered_map<uint64_t, nvn_prog> rebound;
 bool bound_now(uint64_t serial) {
-    const auto names = [serial](const auto& s) { return s.has_prog && s.prog.serial == serial; };
+    const auto names = [serial](const auto& s) { return (s.has_prog && s.prog.serial == serial) || s.split.has(serial); };
     if (names(state)) return true;
     for (const auto& kv : qstates)
         if (names(kv.second)) return true;
@@ -2962,6 +2962,19 @@ void release_rebound() {
         logf("vk: kept program code let go at a present: %zu programs, %zu bytes, in %lld us (%zu programs kept now) (%lld)", d.programs,
              d.bytes, (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(),
              d.now, (long long)n);
+}
+
+/// Ahead of a draw or a dispatch whose program was bound a stage at a time (split_program.h): that program made the state's
+template <class Gens>
+void work_program(NvnState& s, uint32_t op, [[maybe_unused]] Gens&& ubo_gen) {
+    if (!s.split.on) [[likely]] return;
+    const nvn_prog& prog = s.split.use(op == NOP_DISPATCH || op == NOP_DISPATCH_INDIRECT);
+    const bool has = prog.serial != 0;
+    if (has == s.has_prog && prog.serial == s.prog.serial) return;
+    s.prog = prog, s.has_prog = has, s.bind_gen++;
+#ifdef LSVK_IN_VK_REPLAY
+    ubo_gen()[kProgVattrGenIdx]++;
+#endif
 }
 
 /// The state ops (vk_state.h's NvnState, and the ubo gens kept beside it): s as op leaves it; false for an op that is not
@@ -3010,6 +3023,15 @@ template <bool kReal, class Gens, class Cond>
             if constexpr (kReal) note_rebound(at);   // (the replay's alone: plan_run walks the same ops ahead of it)
             prog = &at;
         }
+        // (a graphics stage bound alone, and every bind after it: kept by stage, and joined at the draw: work_program)
+        if (!s.split.on && SplitProgram::alone(b.stages)) [[unlikely]] {
+            s.split.on = 1;
+            if (s.has_prog) s.split.bind(&s.prog, s.split.whole);
+        }
+        if (s.split.on) {
+            s.split.bind(prog, b.stages);
+            break;
+        }
         // (the same program bound again: its descriptors already stand)
         const bool same = prog && s.has_prog ? std::memcmp(&s.prog, prog, sizeof s.prog) == 0 : !prog && !s.has_prog;
 #ifdef LSVK_IN_VK_REPLAY
@@ -3019,6 +3041,7 @@ template <bool kReal, class Gens, class Cond>
 #endif
         if (prog) s.prog = *prog;
         s.has_prog = prog != nullptr && prog->nstage > 0;
+        s.split.whole = b.stages;
         break;
     }
     case NOP_BIND_STATE: {
@@ -3367,6 +3390,7 @@ void ahead_walk() {
         if (h.op == NOP_END) return;
         if (h.op == NOP_DRAW || h.op == NOP_DRAW_IDX) {
             if (ahead.cancel.load(std::memory_order_relaxed)) return;
+            work_program(s, h.op, [&] { return ug.data(); });
             if (s.render_enabled && !s.raster_discard && s.has_prog) {
                 DrawArgs da;
                 if (h.op == NOP_DRAW) {
@@ -3542,6 +3566,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             s.render_enabled && !s.raster_discard)
             split_part(cmd);
         if (plan_on) plan_at(plan, s, p, end);   // (RX_VK_PART_PLAN)
+        if (s.split.on && op_is_work(h.op)) work_program(s, h.op, [&] { return ubo_gen_for(s); });
         switch (h.op) {
         case NOP_END: return;
         case NOP_BEGIN: case NOP_JUMP: case NOP_CALL: break;
@@ -4143,6 +4168,7 @@ void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, cons
         if (want && (h.op == NOP_DRAW || h.op == NOP_DRAW_IDX || h.op == NOP_DRAW_INDIRECT) && drawn) cut(p);
         // (the render pass, as a model: a draw or a clear that is recorded opens it, an op that ends it ends it. Where one
         // returns early the replay's pass stays as it was: the check counts the cuts where its pass was open)
+        if (s.split.on && op_is_work(h.op)) work_program(s, h.op, [&] { return ug.data(); });
         switch (h.op) {
         case NOP_END: return;
         case NOP_BEGIN: case NOP_JUMP: case NOP_CALL: break;
@@ -4230,7 +4256,7 @@ const struct {
     const char* name;
     size_t at, n;
 } kPlanFields[] = {
-    PLAN_FIELD(prog), PLAN_FIELD(has_prog), PLAN_FIELD(ubo), PLAN_FIELD(ssbo), PLAN_FIELD(tex), PLAN_FIELD(sep_tex), PLAN_FIELD(samp), PLAN_FIELD(img),
+    PLAN_FIELD(prog), PLAN_FIELD(has_prog), PLAN_FIELD(split), PLAN_FIELD(ubo), PLAN_FIELD(ssbo), PLAN_FIELD(tex), PLAN_FIELD(sep_tex), PLAN_FIELD(samp), PLAN_FIELD(img),
     PLAN_FIELD(blend), PLAN_FIELD(color), PLAN_FIELD(chmask), PLAN_FIELD(ms), PLAN_FIELD(poly), PLAN_FIELD(ds), PLAN_FIELD(vattr),
     PLAN_FIELD(nvattr), PLAN_FIELD(vstream), PLAN_FIELD(vbuf), PLAN_FIELD(rt), PLAN_FIELD(rt_serial), PLAN_FIELD(bind_gen),
     PLAN_FIELD(tex_gen), PLAN_FIELD(ssbo_gen), PLAN_FIELD(viewport), PLAN_FIELD(depth_near), PLAN_FIELD(depth_far),

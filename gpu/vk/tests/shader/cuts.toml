@@ -123,7 +123,7 @@ between = ["std::unordered_map<uint64_t, std::vector<SharedCode>> codes;", "\n"]
 
 [live_codes_of]
 source = "gpu/vk/vk_shader.cpp"
-block = "const std::vector<SharedCode>& codes_of(const NvnState& s) {"
+block = "const std::vector<SharedCode>& codes_of(const nvn_prog& prog) {"
 
 
 [live_stage_array]

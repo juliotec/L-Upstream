@@ -20,20 +20,23 @@ static int logs;
 static int flushes;
 static int wait_calls;
 static int wait_results[2];
-static uint64_t wait_timeouts[2];
+static uint64_t wait_timeouts[2], wait_fences[2];
 static int sync_log(void) { return 0; }
 static void hos_log(const char *fmt, ...) { (void)fmt; logs++; }
 uint64_t rx_nvn_fence(void) { return 10; }
 uint64_t rx_nvn_replayed(void) { return 5; }
-static void held_flush(void) { flushes++; }
+#define HELD_MARK (1ull << 63)
+static uint64_t flushed = ~0ull;   /* (where the flush a held submission waits for ended: not known before it) */
+static uint64_t mark_position(uint64_t q) { return q & HELD_MARK ? flushed : q; }
+static void held_flush(void) { flushes++, flushed = 12; }
 static int env_on(const char *name) { (void)name; return 0; }
 static int hos_vcore_away(void) { return 0; }
 static void hos_vcore_back(void) {}
 static int64_t hos_now_ns(void) { return 1000; }
 static void wait_note(int kind, int64_t t0) { (void)kind; (void)t0; }
 int rx_nvn_wait(uint64_t fence, uint64_t timeout_ns) {
-    (void)fence;
     const int i = wait_calls < 2 ? wait_calls : 1;
+    wait_fences[i] = fence;
     wait_timeouts[i] = timeout_ns;
     return wait_results[wait_calls++];
 }
@@ -73,13 +76,17 @@ int main(void) {
     CHECK(call_wait(&s, 1000) == NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED);
     CHECK(wait_calls == 1 && wait_timeouts[0] == 0);
 
-    /* 3. Fenced sync not done, timeout 0: TIMEOUT_EXPIRED. */
+    /* 3. Fenced sync not done, its submission held: flushed, then waited for where that flush ended. Timeout 0:
+       TIMEOUT_EXPIRED. */
     s.fenced = 1;
-    s.fence = 12;
+    s.fence = HELD_MARK | 5;
     wait_results[0] = 0;
     wait_results[1] = 0;
     CHECK(call_wait(&s, 0) == NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);
     CHECK(flushes == 1 && wait_calls == 2 && wait_timeouts[1] == 0);
+    CHECK(wait_fences[0] == 12 && wait_fences[1] == 12);
+    CHECK(call_wait(&s, 0) == NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);
+    CHECK(flushes == 0 && wait_fences[1] == 12);   /* (flushed already) */
 
     /* 4. Fenced sync that becomes done during the wait: CONDITION_SATISFIED. */
     s.fenced = 1;

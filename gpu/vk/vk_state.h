@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "push_area.h"
+#include "split_program.h"
 #include "vk_api.h"
 
 namespace lsvk {
@@ -15,6 +16,7 @@ constexpr int kNvnStages = 8;
 struct NvnState {
     nvn_prog prog{};
     bool has_prog = false;
+    SplitProgram split;          // (a game that binds a program a stage: prog is then what the last draw or dispatch used)
     nvn_p_bind_buf ubo[kNvnStages][16]{}, ssbo[kNvnStages][16]{};
     // (tex: a texture with its sampler, BindTextures; sep_tex and samp: one alone, BindSeparateTextures and Samplers. Slot n of
     // one is not slot n of another: a program may read both)

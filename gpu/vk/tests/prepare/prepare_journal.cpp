@@ -185,7 +185,7 @@ TEST_CASE("the three driver calls are journalled, outside the guards, and the ru
     }
     const std::string stamp = read_repo_file("builder/crates/build-compile/src/generated/shader_stamp.rs");
     std::smatch f;
-    REQUIRE(std::regex_search(stamp, f, std::regex(R"(const FILES: \[&str; \d+\] = \[([^\]]*)\];)")));
+    REQUIRE(std::regex_search(stamp, f, std::regex(R"(const FILES: \[&str; \d+\] =\s+\[([^\]]*)\];)")));
     const std::string files = f[1];
     for (const char* name : {"prepare_journal.h", "vk_draw.cpp", "vk_main.cpp", "vk_internal.h", "driver_faults.h"})
         CHECK_MESSAGE(!src_has(files, std::string("\"") + name + "\""), name);

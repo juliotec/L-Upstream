@@ -145,12 +145,14 @@ static int replay_model(const Stream& st, size_t from, const NvnState& s0, const
         }
         case NOP_DRAW: case NOP_DRAW_IDX: case NOP_DRAW_INDIRECT: case NOP_DRAW_MESH: {
             DrawArgs da;
+            work_program(r, h.op, [&] { return gens.data(); });
             occ_take(r, da);
             r.samples_passed += 16;
             break;
         }
         case NOP_DISPATCH: {   // (dispatch() writes the grid; the compare leaves it out)
             const auto d = payload<nvn_p_dispatch>(a, avail);
+            work_program(r, h.op, [&] { return gens.data(); });
             r.grid[0] = (uint32_t)d.x, r.grid[1] = (uint32_t)d.y, r.grid[2] = (uint32_t)d.z;
             break;
         }
@@ -508,6 +510,25 @@ static void program_copy() {
     PCHECK(replay_model(pointer, 0, s0, gens0, plan) == 0, "the pointer alone: the walk's cut differs from the replay");
 }
 
+/// A program a stage (split_program.h): the walk's cut begins with what the replay's does, a compute program bound between
+static void program_by_stage() {
+    static nvn_prog v, f, c;
+    v = f = c = {};
+    v.nstage = f.nstage = c.nstage = 1, v.serial = 0x21, f.serial = 0x22, c.serial = 0x23;
+    fresh();
+    Stream st;
+    st.op(NOP_BIND_PROGRAM, nvn_p_bind_program_at{{&v, 1}, v});
+    st.op(NOP_BIND_PROGRAM, nvn_p_bind_program_at{{&f, 2}, f});
+    st.draws(1);
+    st.op(NOP_BIND_PROGRAM, nvn_p_bind_program_at{{&c, 0x20}, c});
+    st.dispatch();
+    tail(st);
+    plan_run(plan, s0, gens0, st.at(0), nullptr, false);
+    PCHECK(plan.n >= 1 && plan.cuts[0].s.split.on && plan.cuts[0].s.split.has(0x21) && plan.cuts[0].s.split.has(0x23),
+          "by stage: %d cuts, or the parts are not in the first's state", (int)plan.n);
+    PCHECK(replay_model(st, 0, s0, gens0, plan) == 0, "by stage: the walk's cut differs from the replay");
+}
+
 static void fault() {
     fresh();
     Stream st;
@@ -547,7 +568,7 @@ static void fields() {
 }
 
 TEST_CASE("the part plan's walk against a model of the replay") {
-    for (void (*c)() : {placement, adaptive, before_draw_case, fallback_batch_case, conditions, wait, uniform_updates, program_copy,
+    for (void (*c)() : {placement, adaptive, before_draw_case, fallback_batch_case, conditions, wait, uniform_updates, program_copy, program_by_stage,
                         occlusion, clears, hooks, fault, fields})
         c();
     CHECK(failures == 0);

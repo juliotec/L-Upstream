@@ -2,6 +2,7 @@
 set(texdecode_astc "${REPO}/gpu/vk/texdecode/astc.cpp")
 ls_test(view_3d_flags SOURCES view_3d_flags.cpp CUTS tex_3d_view_flags WARN)
 ls_test(presented_view SOURCES presented_view.cpp CUTS tex_presented_view NEEDS vulkan_headers WARN)
+ls_test(view_aspect SOURCES view_aspect.cpp CUTS tex_view_aspect)
 ls_test(astc_bc_policy SOURCES astc_bc_policy.cpp WARN)
 ls_test(astc_opaque SOURCES astc_opaque.cpp ${texdecode_astc} INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(astc_cpu_860m SOURCES astc_cpu_860m.cpp CUTS policy_astc_on_cpu WARN)

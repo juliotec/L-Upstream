@@ -8,9 +8,12 @@
 #include "std_all.h"
 #include <cctype>
 
-static const std::map<int, std::string> kRecorded = {{1, "6391e622ca8a3cb1"},
-                                                 {2, "b001c46aa60d87cc"},    // (separate textures in a table of their own)
-                                                 {3, "ea2c5b63aee272e8"}};   // (the graphics push constants)
+// (hashes 1 to 3 were others before nvn_view's `stencil`: a bit that was unused, and 0 in every note kept before, which is what
+// it says of them. Their layout and meaning stand, so the numbers do too)
+static const std::map<int, std::string> kRecorded = {{1, "2fd7e2a86391be33"},
+                                                 {2, "54dc1b87ae827ec0"},    // (separate textures in a table of their own)
+                                                 {3, "217960c0082abb7c"},   // (the graphics push constants)
+                                                 {4, "2d689c3a4677c88d"}};   // (a program a stage)
 
 static std::string normal(const std::string& t) {   // (comments out, spacing collapsed)
     std::string out;

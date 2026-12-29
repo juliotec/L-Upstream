@@ -15,6 +15,7 @@ fn tree(name: &str) -> PathBuf {
         ("vk_bank.cpp", "int bank;\n"),
         ("vk_state.h", "struct State { int a; };\n"),
         ("push_area.h", "constexpr int kBank = 24;\n"),
+        ("split_program.h", "constexpr int kStages = 8;\n"),
         ("game_upscale_policy.h", "inline bool network_left_out() { return false; }\n"),
         ("vk_stats.cpp", "int stats = 1;\n"),
     ] {
@@ -45,6 +46,7 @@ fn the_stamp_covers_the_translator_and_nothing_else() {
             "vk_bank.cpp",
             "vk_state.h",
             "push_area.h",
+            "split_program.h",
             "game_upscale_policy.h",
         ]
     );
