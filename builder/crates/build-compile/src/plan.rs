@@ -262,17 +262,16 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     // binds them inside the module and relaxes their GOT loads; only the runtime's functions and data are imported)
     p.split = match st.game_link {
         GameLink::Static => false,
-        GameLink::Module { .. } if linux => true,
+        // (Windows: x86-64 COFF is position-independent as it is, and a global the IR only declares is reached through
+        // a pointer the import fills. llvm-mingw's linker and import libraries, no other's)
+        GameLink::Module { .. } if linux || tc.mingw.is_some() => true,
         GameLink::Module { .. } => {
-            return Err(Error::format(
-                "RX_GAME_MODULE",
-                "the game module is linked on Linux only for now (Windows' needs the runtime's import library)",
-            ));
+            return Err(Error::format("RX_GAME_MODULE", "the game module is linked on Linux and with llvm-mingw only"));
         }
     };
     let module_of = |split: bool| if split { Module::GameModule } else { Module::Game };
     let base = [tc.target.clone(), tc.cpu.clone()].concat();
-    let ir_base = if p.split { [base.clone(), s(&["-fPIC"])].concat() } else { base.clone() };
+    let ir_base = if p.split && linux { [base.clone(), s(&["-fPIC"])].concat() } else { base.clone() };
     let ir_fl = ir_unit_flags(&ir_base, st.ir_level);
     let ir_hot_fl = hot_budget(relevel(&ir_fl, st.ir_level, st.hot_level));
     let ir_cold_fl = relevel(&ir_fl, st.ir_level, st.cold_level);
@@ -286,7 +285,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     let rt_fl = if st.a64_rt_o2 { relevel(&lift_fl, Level::O1, Level::O2) } else { lift_fl.clone() };
     // (the module's C: its symbols hidden, ls_game_module exported by its own attribute; A64_GAME_MODULE leaves the
     // runtime's weak defaults out of a64_rt.c)
-    let in_module = |f: &[String]| [f, &s(MODULE_C_FLAGS)[..]].concat();
+    let in_module = |f: &[String]| [f, &module_c_flags(linux)[..]].concat();
     p.notes.push(format!("the lift's runtime at {} (RX_A64_RT_O2=0: -O1)", if st.a64_rt_o2 { "-O2" } else { "-O1" }));
 
     if with_lift && matches!(o.mode, Mode::Game | Mode::GameOnly) {
@@ -675,7 +674,7 @@ fn plan_host(
             p.split && name == "nn_libc.c" && matches!(st.game_link, GameLink::Module { libc_in_module: true });
         if libc_in_module {
             f.retain(|x| x != "-DA64_RUNTIME");
-            f.extend(s(MODULE_C_FLAGS));
+            f.extend(module_c_flags(linux));
         }
         p.units.push(Unit {
             name,
@@ -1017,6 +1016,11 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
 /// A game module's own C: position-independent, its symbols hidden, rt/'s module side (no runtime defaults).
 const MODULE_C_FLAGS: &[&str] = &["-fPIC", "-fvisibility=hidden", "-DA64_GAME_MODULE"];
 
+/// [`MODULE_C_FLAGS`] on this system: Windows' code is position-independent with no flag, and clang takes none there.
+fn module_c_flags(linux: bool) -> Vec<String> {
+    s(MODULE_C_FLAGS).into_iter().filter(|f| linux || f != "-fPIC").collect()
+}
+
 /// The lift's C files in gen/ (the function table, the import stubs, the named locations, the boot constants, the
 /// runtime).
 pub const LIFT_C: [&str; 7] =
@@ -1336,8 +1340,11 @@ mod tests {
                 "{link}: the two lifted units, six of the lift's C files, and the libc hooks with them"
             );
         }
-        let refused = module_plan(Some("1"), true).err().map(|e| e.to_string()).unwrap_or_default();
-        assert!(refused.contains("Linux only"), "{refused}");
+        // (Windows: the same split, with no -fPIC, which clang refuses there)
+        let p = module_plan(Some("1"), true).unwrap();
+        assert!(p.split && p.units.iter().all(|u| !has(u, "-fPIC")));
+        assert_eq!(p.units.iter().filter(|u| u.module == Module::GameModule).count(), 9);
+        assert!(has(&named(&p, "a64_module.c"), "-DA64_GAME_MODULE"));
     }
 
     #[test]

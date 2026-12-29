@@ -1280,7 +1280,16 @@ fn links(
     // (RX_GAME_MODULE: the module first, whose imports the executable then keeps and exports)
     let mut import_files = Vec::new();
     let mut imports = link::Imports::default();
-    if p.link_game && p.split {
+    if p.link_game && p.split && tc.windows {
+        // (Windows: the names the module lacks first, then the executable that exports them, then the module)
+        let names = match module_needs(r, tc, l, p, cc_id, &threads)? {
+            Ok(n) => n,
+            Err(f) => return Ok(Err(f)),
+        };
+        let def = l.out.join("game_imports.def");
+        build_base::fsx::write_if_changed(&def, link::exports_def(&names).as_bytes())?;
+        import_files = vec![def.display().to_string()];
+    } else if p.link_game && p.split {
         let so = l.out.join(GAME_MODULE_SO);
         match link_game_module(r, tc, l, p, cc_id, &threads, &so)? {
             Ok(i) => imports = i,
@@ -1364,6 +1373,7 @@ fn links(
             cmd.extend(host_libs.iter().cloned());
         } else {
             cmd = windows_exe_link(o, tc, l, p, &exe, &rsp, &rust_link, true)?;
+            cmd.extend(import_files.iter().cloned());
             if s.tracy {
                 // (the client's sockets, the user name it shows the viewer, and its C API's import library for the renderer)
                 cmd.extend(["-lws2_32".into(), "-lsecur32".into()]);
@@ -1395,7 +1405,13 @@ fn links(
             let mb = std::fs::metadata(&exe).map_or(0, |m| m.len() >> 20);
             r.log(format!("linked {}: {mb} MB ({:.0}s)", exe.display(), compile::since(t)));
         }
-        if game_module.is_some() {
+        if p.split && tc.windows {
+            let dll = l.out.join(GAME_MODULE_DLL);
+            if let Err(f) = link_game_module_windows(r, tc, l, p, cc_id, &threads, &exe, &dll)? {
+                return Ok(Err(f));
+            }
+            game_module = Some(dll);
+        } else if game_module.is_some() {
             // (the design's export-list check: every import of the module defined by the executable, else the module
             // would not load, RTLD_NOW naming one symbol at a time)
             let missing = link::missing_exports(&exe, &imports)?;
@@ -1610,6 +1626,9 @@ pub fn linux_file_wraps() -> Vec<String> {
 /// The game module's file, beside the game's executable (host/game_module.c looks there).
 pub const GAME_MODULE_SO: &str = "game.so";
 
+/// The same on Windows.
+pub const GAME_MODULE_DLL: &str = "game.dll";
+
 /// The game module (Linux): its objects linked `-shared` with ls_game_module its one export (the version script),
 /// its sections collected and its functions ordered by the guest profile as the one executable's are; and what it
 /// imports. Its replace sites' thread-local (`hos_site_callee`, a64_rt.c) stays general-dynamic: a module opened
@@ -1661,6 +1680,100 @@ fn link_game_module(
         r.log(format!("linked {}: {mb} MB ({:.0}s)", so.display(), compile::since(t)));
     }
     Ok(Ok(link::module_imports(so)?))
+}
+
+/// The command that links the game module on Windows into `dll`, without the runtime's import library.
+fn windows_module_link(
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    threads: &[String],
+    dll: &Path,
+) -> Result<Vec<String>> {
+    let objs: Vec<PathBuf> =
+        p.units.iter().filter(|u| u.module == Module::GameModule).map(|u| u.object.clone()).collect();
+    let rsp = l.out.join("game_objs.rsp");
+    link::response_file(&rsp, &objs)?;
+    let mut cmd = vec![tc.cc.display().to_string()];
+    cmd.extend(tc.native_target.iter().cloned());
+    cmd.extend(tc.native_link.iter().cloned());
+    cmd.extend(["-shared".into(), "-o".into(), dll.display().to_string(), format!("@{}", rsp.display())]);
+    cmd.extend(p.hot_lto_link.iter().cloned());
+    cmd.extend(threads.iter().cloned());
+    Ok(cmd)
+}
+
+/// (Windows) The runtime's names the game module needs, sorted: what its link says is undefined without the runtime's
+/// import library. lld says so before it makes any code, so this costs reading the objects.
+fn module_needs(
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    threads: &[String],
+) -> Result<std::result::Result<Vec<String>, Failure>> {
+    let probe = l.out.join("game_needs.dll");
+    let mut cmd = windows_module_link(tc, l, p, threads, &probe)?;
+    cmd.push(tc.link_opt("/errorlimit:0"));
+    let res = link::run(&cmd, &probe, cc_id, &|_: &str| {})?;
+    let names = undefined_names(&res.said);
+    if !res.ok && !names.is_empty() {
+        return Ok(Ok(names));
+    }
+    let text =
+        if res.ok { "the game module names nothing of the runtime".into() } else { compile::short(&res.said, 3000) };
+    r.log(format!("the game module's link FAILED: {text}"));
+    Ok(link_failure_of(text))
+}
+
+/// The game module on Windows: linked against an import library made from what the executable `exe` exports, so any
+/// runtime's executable serves. A name `exe` lacks fails the link.
+#[allow(clippy::too_many_arguments)]
+fn link_game_module_windows(
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    threads: &[String],
+    exe: &Path,
+    dll: &Path,
+) -> Result<std::result::Result<(), Failure>> {
+    let (def, lib) = (l.out.join("game_runtime.def"), l.out.join("game_runtime.lib"));
+    let changed = build_base::fsx::write_if_changed(&def, link::import_library_def(exe)?.as_bytes())?;
+    if changed || !lib.is_file() {
+        // (lld as Microsoft's lib: the Windows tools have no llvm-dlltool, builder/tools/windows-x64/llvm-mingw.sh)
+        let tool = tc.cc.with_file_name(format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
+        let (from, to) = (format!("/def:{}", def.display()), format!("/out:{}", lib.display()));
+        let args = ["-flavor", "link", "/lib", "/machine:x64", &from, &to];
+        let made = build_core::child::output(crate::toolchain::clang(&tool).args(args))
+            .map_err(|e| Error::tool(tool.display().to_string(), e.to_string()))?;
+        if !made.status.success() {
+            let _ = std::fs::remove_file(&lib);
+            return Ok(link_failure_of(String::from_utf8_lossy(&made.stderr).into_owned()));
+        }
+    }
+    let mut cmd = windows_module_link(tc, l, p, threads, dll)?;
+    cmd.extend(tc.linker(&[format!("/map:{}", dll.with_extension("map").display())]));
+    cmd.push(lib.display().to_string());
+    let t = Instant::now();
+    let res = link::run(&cmd, dll, cc_id, &|t: &str| r.log(t))?;
+    if !res.ok {
+        let text = compile::short(&res.said, 3000);
+        r.log(format!("the game module's link FAILED ({:.0}s)", compile::since(t)));
+        r.log(text.as_str());
+        return Ok(link_failure_of(text));
+    }
+    if let Some(too_big) = link::image_too_big(dll) {
+        r.log(too_big.as_str());
+        return Ok(link_failure_of(too_big));
+    }
+    if !res.skipped {
+        let mb = std::fs::metadata(dll).map_or(0, |m| m.len() >> 20);
+        r.log(format!("linked {}: {mb} MB ({:.0}s)", dll.display(), compile::since(t)));
+    }
+    Ok(Ok(()))
 }
 
 fn link_failure_of<T>(text: String) -> std::result::Result<T, Failure> {

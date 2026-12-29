@@ -782,8 +782,8 @@ from `game.so` (`game.dll`) beside the executable, and its `ls_game_module` look
 the image's constants (`hos_image_base`, the region table `query_memory` answers from ...) are copies taken at the load; the page marks are `A64_DIRTY` and
 `A64_GPU_PAGES`, which the host's C (compiled with `-DA64_RUNTIME`) reads through the table's pointers.
 
-**The game module's link** (`RX_GAME_MODULE`, Linux, a development switch until the builder carries a runtime built in
-CI). The lifted game is linked apart, as `game.so` beside the executable:
+**The game module's link** (`RX_GAME_MODULE`, Linux and Windows with llvm-mingw, a development switch until the builder
+carries a runtime built in CI). The lifted game is linked apart, as `game.so` (`game.dll`) beside the executable. On Linux:
 
 - **What goes in it**: the lifted units and the lift's C but `a64_fp.c` (the game's Rust calls it, so it stays in the
   runtime), compiled `-fPIC`, the C also `-fvisibility=hidden -DA64_GAME_MODULE` (no runtime defaults in `a64_rt.c`).
@@ -800,7 +800,14 @@ CI). The lifted game is linked apart, as `game.so` beside the executable:
   `EXTERN` for each (`--undefined`: the game's Rust is an archive) and `--export-dynamic-symbol-list`. Then it checks
   that the executable exports every strong import, or the link fails naming those it misses: the module would not load
   (`RTLD_NOW`).
-- **Not yet**: Windows (the executable's import library for `game.dll`), and play from the store.
+- **On Windows** what goes in is the same, with no `-fPIC` (x86-64 COFF needs none), and there are three links. The
+  module's first, without the runtime, stops at the names it lacks (lld says them before it makes any code). The
+  executable's then exports those names (`game_imports.def`), and fails naming any it does not define. Last, `ld.lld`
+  (as Microsoft's `lib`) makes an import library from what the finished executable exports (`game_runtime.def`), and
+  `game.dll` is linked against it, so any runtime's executable serves. That file marks each variable `DATA`, by the
+  section it lies in: a variable taken for a function would be read as the bytes of a jump. A thread-local cannot be
+  imported and stops the build. The module finds the executable by its file name, `longshot-game.exe`.
+- **Not yet**: play from the store.
 
 ## The guest profile
 

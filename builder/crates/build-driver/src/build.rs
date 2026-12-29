@@ -358,7 +358,7 @@ fn finished_files(
     files.push((exe, game_dir.join(exe_name)));
     // (RX_GAME_MODULE: the lifted game apart, beside the runtime, which looks for it there)
     if let Some(m) = &built.game_module {
-        files.push((m.clone(), game_dir.join(build_compile::GAME_MODULE_SO)));
+        files.push((m.clone(), game_dir.join(m.file_name().unwrap_or_default())));
     }
     if let Some(vk) = &built.renderer {
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));

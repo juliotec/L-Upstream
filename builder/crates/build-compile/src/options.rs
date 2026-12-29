@@ -49,8 +49,9 @@ impl Pgo {
 pub enum GameLink {
     /// One executable: the runtime (the host, the game's Rust, the built-in mods) and the lifted game, linked together.
     Static,
-    /// `RX_GAME_MODULE` (Linux; a development switch until the builder carries the runtime): the lifted game is a module
-    /// of its own, `game.so` beside the runtime's executable, which loads it at the start (host/game_module.c).
+    /// `RX_GAME_MODULE` (Linux, Windows; a development switch until the builder carries the runtime): the lifted game is
+    /// a module of its own, `game.so` (`game.dll`) beside the runtime's executable, which loads it at the start
+    /// (host/game_module.c).
     Module {
         /// The guest libc's entry hooks (host/nn_libc.c, every guest memcpy and memset) go into the module, beside the
         /// code that calls them (`RX_GAME_MODULE=1`); else they stay in the runtime, one import's jump a call away

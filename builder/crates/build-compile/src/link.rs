@@ -499,6 +499,85 @@ pub fn missing_exports(exe: &Path, imports: &Imports) -> Result<Vec<String>> {
     Ok(imports.strong.iter().filter(|n| !defined.contains(n.as_str())).cloned().collect())
 }
 
+/// What a name a PE exports is, by the section it lies in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeKind {
+    /// Code: an importer calls it.
+    Code,
+    /// Data: an importer reads its address from the import table. Taken for code, it would read a jump's bytes.
+    Data,
+    /// A thread-local's initial image: no other image can reach the variable itself.
+    ThreadLocal,
+}
+
+/// The names a 64-bit PE exports, in its table's order (sorted by name); `None` when the file is not one, or its
+/// tables run past its end. One with no export table exports nothing.
+pub fn pe_exports(data: &[u8]) -> Option<Vec<(String, PeKind)>> {
+    let u16le = |i: usize| data.get(i..i.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32le = |i: usize| {
+        data.get(i..i.checked_add(4)?).and_then(|b| b.try_into().ok()).map(|b| u32::from_le_bytes(b) as usize)
+    };
+    let pe = u32le(0x3C).filter(|_| data.starts_with(b"MZ"))?;
+    let opt = pe.checked_add(24)?;
+    if data.get(pe..pe + 4)? != b"PE\0\0" || u16le(opt)? != 0x20B {
+        return None;
+    }
+    let table = opt + usize::from(u16le(pe + 20)?);
+    // (a section: its name, its address, its size in the image and in the file, its place in the file, its flags)
+    let sections = (0..usize::from(u16le(pe + 6)?))
+        .map(|i| {
+            let h = table + i * 40;
+            let size = u32le(h + 8)?.max(u32le(h + 16)?);
+            Some((data.get(h..h + 8)?, u32le(h + 12)?, size, u32le(h + 20)?, u32le(h + 36)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let of = |rva: usize| sections.iter().find(|s| rva >= s.1 && rva - s.1 < s.2);
+    let at = |rva: usize| of(rva).and_then(|s| (rva - s.1).checked_add(s.3));
+    let dir = u32le(opt + 112)?;
+    if dir == 0 {
+        return Some(Vec::new());
+    }
+    let dir = at(dir)?;
+    let (functions, names, ordinals) = (at(u32le(dir + 28)?)?, at(u32le(dir + 32)?)?, at(u32le(dir + 36)?)?);
+    const EXECUTE: usize = 0x2000_0000;
+    (0..u32le(dir + 24)?)
+        .map(|i| {
+            let text = data.get(at(u32le(names.checked_add(i.checked_mul(4)?)?)?)?..)?;
+            let name = String::from_utf8_lossy(&text[..text.iter().position(|&b| b == 0)?]).into_owned();
+            let section = of(u32le(functions + usize::from(u16le(ordinals + i * 2)?) * 4)?)?;
+            let kind = match section {
+                s if s.4 & EXECUTE != 0 => PeKind::Code,
+                s if s.0.starts_with(b".tls") => PeKind::ThreadLocal,
+                _ => PeKind::Data,
+            };
+            Some((name, kind))
+        })
+        .collect()
+}
+
+/// The module definition file (.def) that has the runtime's executable keep and export `names`; the link fails naming
+/// any it does not define.
+pub fn exports_def(names: &[String]) -> String {
+    names.iter().fold("EXPORTS\n".into(), |t, n| t + "  " + n + "\n")
+}
+
+/// The .def of the import library a game module links against: what the runtime's executable `exe` exports, by its
+/// file name, each name that is data said to be.
+pub fn import_library_def(exe: &Path) -> Result<String> {
+    let data = std::fs::read(exe).map_err(|e| Error::io(exe, e))?;
+    let bad = |why: String| Error::format(exe.display().to_string(), why);
+    let exports = pe_exports(&data).ok_or_else(|| bad("not a 64-bit PE with a readable export table".into()))?;
+    let mut t = format!("LIBRARY \"{}\"\nEXPORTS\n", exe.file_name().unwrap_or_default().to_string_lossy());
+    for (name, kind) in exports {
+        match kind {
+            PeKind::Code => t.push_str(&format!("  {name}\n")),
+            PeKind::Data => t.push_str(&format!("  {name} DATA\n")),
+            PeKind::ThreadLocal => return Err(bad(format!("{name} is thread-local, which no module can import"))),
+        }
+    }
+    Ok(t)
+}
+
 /// The game module's version script: `ls_game_module` its one export, everything else bound inside it.
 pub const MODULE_VERSION_SCRIPT: &str = "{\n  global: ls_game_module;\n  local: *;\n};\n";
 

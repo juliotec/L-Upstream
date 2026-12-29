@@ -201,3 +201,64 @@ fn a_game_module_s_imports_are_the_executable_s_exports() {
     assert_eq!(missing_exports(&d.join("runtime"), &imports).unwrap(), Vec::<String>::new());
     assert!(module_imports(&d.join("main.c")).is_err(), "not an ELF");
 }
+
+/// A 64-bit PE of three sections (code, data, `.tls`) exporting `names`, each at its section.
+fn pe_exporting(names: &[(&str, u32)]) -> Vec<u8> {
+    let put = |d: &mut Vec<u8>, at: usize, b: &[u8]| d[at..at + b.len()].copy_from_slice(b);
+    let mut d = vec![0u8; 0x1000];
+    put(&mut d, 0, b"MZ");
+    put(&mut d, 0x3C, &0x80u32.to_le_bytes());
+    put(&mut d, 0x80, b"PE\0\0");
+    put(&mut d, 0x86, &4u16.to_le_bytes());
+    put(&mut d, 0x94, &240u16.to_le_bytes());
+    put(&mut d, 0x98, &0x20Bu16.to_le_bytes());
+    put(&mut d, 0x98 + 112, &0x4000u32.to_le_bytes());
+    let sections = [
+        (".text", 0x1000u32, 0x6000_0020u32),
+        (".data", 0x2000, 0xC000_0040),
+        (".tls", 0x3000, 0xC000_0040),
+        (".edata", 0x4000, 0x4000_0040),
+    ];
+    for (i, (name, rva, flags)) in sections.iter().enumerate() {
+        let h = 0x98 + 240 + i * 40;
+        put(&mut d, h, name.as_bytes());
+        for (at, v) in [(8, 0x800), (12, *rva), (16, 0x800), (20, 0x800), (36, *flags)] {
+            put(&mut d, h + at, &v.to_le_bytes());
+        }
+    }
+    // (the export directory at 0x4000, which lies at 0x800: the functions, the names and the ordinals after it)
+    let n = names.len() as u32;
+    for (at, v) in [(20, n), (24, n), (28, 0x4100), (32, 0x4200), (36, 0x4300)] {
+        put(&mut d, 0x800 + at, &v.to_le_bytes());
+    }
+    let mut text = 0x400;
+    for (i, (name, rva)) in names.iter().enumerate() {
+        put(&mut d, 0x900 + i * 4, &rva.to_le_bytes());
+        put(&mut d, 0xA00 + i * 4, &(0x4000 + text as u32).to_le_bytes());
+        put(&mut d, 0xB00 + i * 2, &(i as u16).to_le_bytes());
+        put(&mut d, 0x800 + text, name.as_bytes());
+        text += name.len() + 1;
+    }
+    d
+}
+
+/// The import library's .def says which of the runtime's exports are data: taken for code, the module would read a
+/// jump's bytes for the variable. A thread-local is refused, and so is a file cut short.
+#[test]
+fn a_windows_import_library_knows_the_runtime_s_data_from_its_code() {
+    use build_compile::link::{PeKind, import_library_def, pe_exports};
+    let d = dir("pe-exports");
+    let exe = d.join("longshot-game.exe");
+    let image = pe_exporting(&[("runtime_call", 0x1010), ("runtime_data", 0x2010)]);
+    let found = pe_exports(&image).unwrap();
+    assert_eq!(found, [("runtime_call".to_string(), PeKind::Code), ("runtime_data".to_string(), PeKind::Data)]);
+    std::fs::write(&exe, &image).unwrap();
+    let def = import_library_def(&exe).unwrap();
+    assert_eq!(def, "LIBRARY \"longshot-game.exe\"\nEXPORTS\n  runtime_call\n  runtime_data DATA\n");
+    std::fs::write(&exe, pe_exporting(&[("runtime_tls", 0x3010)])).unwrap();
+    assert!(import_library_def(&exe).unwrap_err().to_string().contains("runtime_tls is thread-local"));
+    for cut in [0, 2, 0x90, 0x150, 0x810, 0x900] {
+        assert_eq!(pe_exports(&image[..cut]), None, "cut at {cut}");
+    }
+    assert_eq!(pe_exports(b"\x7fELF"), None);
+}
